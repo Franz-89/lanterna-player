@@ -30,7 +30,7 @@ pub(super) struct LoadedModel {
 
 /// The 3D model `path` is, parsed, when its extension says it is one; `None` for every other file
 /// (which is not read). A model that cannot be loaded is an error that names why.
-pub(super) fn read_model(path: &Path) -> Result<Option<LoadedModel>> {
+pub(super) fn read_model(path: &Path, layers: ModelLayers) -> Result<Option<LoadedModel>> {
     if !crate::media::formats::is_model_file(path) || address::from_path(path).is_some() {
         return Ok(None);
     }
@@ -38,7 +38,7 @@ pub(super) fn read_model(path: &Path) -> Result<Option<LoadedModel>> {
     let scene = crate::model3d::load(path)?;
     let details = ModelDetails::of(&scene, file_size);
     Ok(Some(LoadedModel {
-        view: Arc::new(ModelView::new(scene)),
+        view: Arc::new(ModelView::with_layers(scene, layers)),
         details,
     }))
 }
@@ -200,7 +200,7 @@ impl Shared {
         path: &Path,
         split: Option<(split::Recording, f64)>,
     ) -> Result<LoadPlan> {
-        if let Some(model) = read_model(path)? {
+        if let Some(model) = read_model(path, *lock(&self.model_layers))? {
             return Ok(LoadPlan {
                 model: Some(model),
                 ..LoadPlan::default()

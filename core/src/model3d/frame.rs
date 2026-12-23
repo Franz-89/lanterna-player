@@ -1,6 +1,7 @@
 //! What a renderer needs to draw one picture of the open model. The engine fills it, the renderers
 //! (OpenGL in core, Direct3D in the Windows app) only read it: no camera or light rule lives in them.
 
+use super::layers::ModelLayers;
 use super::math::Mat4;
 
 /// The colour behind the model, sRGB: dark like the rest of the player, but not black, so that dark
@@ -21,6 +22,9 @@ pub struct ModelFrame {
     pub light: [f32; 3],
     /// Draw the edges of the triangles instead of their faces.
     pub wireframe: bool,
+    /// The layers of the look that are drawn. A renderer draws what the frame says and the engine
+    /// fills it: a layer the file does not have is on here, so the picture is the plain one.
+    pub layers: ModelLayers,
 }
 
 /// The light stands over the viewer's shoulder: along the way back to the eye, a little up and to the left.

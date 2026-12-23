@@ -580,6 +580,8 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
             model: Some(lanterna_core::ModelViewState {
                 wireframe: false,
                 auto_rotate: true,
+                layers: lanterna_core::model3d::ModelLayers::NONE,
+                available: lanterna_core::model3d::ModelLayers::NONE,
             }),
             ..BarFacts::default()
         },
@@ -601,6 +603,8 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
     v.facts.model = Some(lanterna_core::ModelViewState {
         wireframe: true,
         auto_rotate: false,
+        layers: lanterna_core::model3d::ModelLayers::NONE,
+        available: lanterna_core::model3d::ModelLayers::NONE,
     });
     bar.apply_view(&v);
     assert!(!bar.widget(WidgetId::Turntable).unwrap().active);
@@ -616,6 +620,8 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
     v.facts.model = Some(lanterna_core::ModelViewState {
         wireframe: true,
         auto_rotate: false,
+        layers: lanterna_core::model3d::ModelLayers::NONE,
+        available: lanterna_core::model3d::ModelLayers::NONE,
     });
     v.facts.image_info_open = true;
     bar.apply_view(&v);

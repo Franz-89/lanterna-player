@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::super::scene::{AlphaMode, TextureSource, Warning, Wrap};
+use super::super::scene::{AlphaMode, Slot, TextureRole, TextureSource, Warning, Wrap};
 use super::super::{ModelError, ModelFormat, Scene, load, load_bytes};
 
 const F32: u32 = 5126;
@@ -657,7 +657,9 @@ fn materials_carry_their_factors_alpha_mode_and_texture_transform() {
         ],
     });
     let s = parse(&d.gltf(rest)).unwrap();
-    assert_eq!(s.materials[5].emissive, [0.0; 3], "needs its texture");
+    // The factor stays: it scales the glow texture.
+    assert_eq!(s.materials[5].emissive, [1.0; 3]);
+    assert!(s.materials[5].glow_texture.is_some());
     let m = &s.materials[0];
     assert_eq!(m.name, "paint");
     assert_eq!(m.alpha, AlphaMode::Mask(0.3));
@@ -688,6 +690,135 @@ fn materials_carry_their_factors_alpha_mode_and_texture_transform() {
             .iter()
             .all(|w| !matches!(w, Warning::IgnoredExtension(_)))
     );
+}
+
+fn scene_with_material(material: Value, textures: Value) -> Scene {
+    let mut d = Doc::default();
+    let p = d.floats(&TRI, "VEC3");
+    let image = |n: u8| json!({"uri": format!("data:image/png;base64,{}", base64(&[n]))});
+    let rest = json!({
+        "extensionsUsed": ["KHR_texture_transform"],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": p}, "material": 0}]}],
+        "nodes": [{"mesh": 0}],
+        "images": [image(1), image(2), image(3), image(4), image(5)],
+        "samplers": [{"wrapS": 33071, "wrapT": 33648}],
+        "textures": textures,
+        "materials": [material],
+    });
+    parse(&d.gltf(rest)).unwrap()
+}
+
+fn five_textures() -> Value {
+    json!([
+        {"source": 0}, {"source": 1, "sampler": 0}, {"source": 2}, {"source": 3}, {"source": 4}
+    ])
+}
+
+#[test]
+fn a_material_with_all_five_textures_keeps_each_with_its_role_wrap_and_factor() {
+    let s = scene_with_material(
+        json!({
+            "emissiveFactor": [0.5, 0.25, 1.0],
+            "normalTexture": {"index": 1, "scale": 0.8},
+            "occlusionTexture": {"index": 2, "strength": 0.6},
+            "emissiveTexture": {"index": 3, "extensions": {"KHR_texture_transform": {"offset": [0.5, 0.0]}}},
+            "pbrMetallicRoughness": {
+                "baseColorTexture": {"index": 0},
+                "metallicRoughnessTexture": {"index": 4, "extensions": {"KHR_texture_transform": {"scale": [2, 2]}}},
+                "metallicFactor": 0.9, "roughnessFactor": 0.4
+            }
+        }),
+        five_textures(),
+    );
+    let m = &s.materials[0];
+    let role = |slot: Slot| s.textures[m.slot_texture(slot).unwrap().texture as usize].role;
+    assert_eq!(role(Slot::Color), TextureRole::Color);
+    assert_eq!(role(Slot::Relief), TextureRole::Normal);
+    assert_eq!(role(Slot::Metal), TextureRole::Data);
+    assert_eq!(role(Slot::Glow), TextureRole::Glow);
+    assert_eq!(role(Slot::Shadow), TextureRole::Data);
+    assert_eq!(s.textures.len(), 5);
+    assert_eq!(m.relief.unwrap().scale, 0.8);
+    assert_eq!(m.shadow.unwrap().strength, 0.6);
+    assert_eq!(
+        m.emissive,
+        [0.5, 0.25, 1.0],
+        "the factor scales the glow texture"
+    );
+    assert_eq!((m.metallic, m.roughness), (0.9, 0.4));
+    // Each keeps its own transform and its own sampler wrap.
+    assert_eq!(
+        m.glow_texture.unwrap().transform.unwrap().offset,
+        [0.5, 0.0]
+    );
+    assert_eq!(
+        m.metal_texture.unwrap().transform.unwrap().scale,
+        [2.0, 2.0]
+    );
+    assert!(m.base_color_texture.unwrap().transform.is_none());
+    let relief = &s.textures[m.relief.unwrap().texture.texture as usize];
+    assert_eq!((relief.wrap_s, relief.wrap_t), (Wrap::Clamp, Wrap::Mirror));
+    let layers = s.layers();
+    assert_eq!(layers, super::super::ModelLayers::ALL);
+}
+
+#[test]
+fn an_image_that_holds_occlusion_roughness_and_metal_is_one_data_texture() {
+    let s = scene_with_material(
+        json!({
+            "occlusionTexture": {"index": 4},
+            "pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 4}}
+        }),
+        five_textures(),
+    );
+    let m = &s.materials[0];
+    assert_eq!(
+        s.textures.len(),
+        1,
+        "one image, one decode, one GPU texture"
+    );
+    assert_eq!(
+        m.metal_texture.unwrap().texture,
+        m.shadow.unwrap().texture.texture
+    );
+    assert_eq!(s.textures[0].role, TextureRole::Data);
+    // The same image as colour is another texture.
+    let s = scene_with_material(
+        json!({
+            "emissiveTexture": {"index": 0},
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}
+        }),
+        five_textures(),
+    );
+    assert_eq!(s.textures.len(), 2);
+    assert_eq!(
+        (s.textures[0].role, s.textures[1].role),
+        (TextureRole::Color, TextureRole::Glow)
+    );
+}
+
+#[test]
+fn a_texture_on_another_uv_set_is_skipped_with_one_warning_that_counts_them_all() {
+    let s = scene_with_material(
+        json!({
+            "normalTexture": {"index": 1, "texCoord": 1},
+            "occlusionTexture": {"index": 2, "texCoord": 1},
+            "emissiveTexture": {"index": 3},
+            "pbrMetallicRoughness": {
+                "baseColorTexture": {"index": 0, "texCoord": 1},
+                "metallicRoughnessTexture": {"index": 4, "texCoord": 2}
+            }
+        }),
+        five_textures(),
+    );
+    let m = &s.materials[0];
+    assert!(m.base_color_texture.is_none() && m.relief.is_none());
+    assert!(m.shadow.is_none() && m.metal_texture.is_none());
+    assert!(m.glow_texture.is_some(), "the one on set 0 stays");
+    assert!(s.warnings.iter().any(|w| matches!(
+        w,
+        Warning::Skipped { what, count: 4 } if what.contains("UV set")
+    )));
 }
 
 fn with_extensions(required: &[&str], used: &[&str]) -> Vec<u8> {

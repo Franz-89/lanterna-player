@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use lanterna_core::model3d::{DepthRange, TextureStream};
+use lanterna_core::model3d::{DepthRange, ModelLayers, TextureStream};
 use lanterna_core::{MediaInfo, ModelView};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -166,14 +166,22 @@ impl App {
         );
         if !view.scene.textures.is_empty() {
             let hwnd = self.hwnd.0 as isize;
-            self.model.stream = Some(TextureStream::start(&view.scene.textures, move || {
-                // SAFETY: posting to a window handle is allowed from any thread; a window that is gone
-                // ignores it.
-                unsafe {
-                    let _ =
-                        PostMessageW(Some(HWND(hwnd as *mut _)), WM_MODEL, WPARAM(0), LPARAM(0));
-                }
-            }));
+            self.model.stream = Some(TextureStream::start(
+                &view.scene,
+                ModelLayers::ALL,
+                move || {
+                    // SAFETY: posting to a window handle is allowed from any thread; a window that is gone
+                    // ignores it.
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(hwnd as *mut _)),
+                            WM_MODEL,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                },
+            ));
         }
         if let Some(chain) = &self.model.chain {
             let chain = chain.chain().clone();

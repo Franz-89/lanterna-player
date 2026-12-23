@@ -208,12 +208,16 @@ fn the_buttons_of_a_model_follow_its_switches() {
     model.model = Some(ModelViewState {
         wireframe: false,
         auto_rotate: true,
+        layers: crate::model3d::ModelLayers::NONE,
+        available: crate::model3d::ModelLayers::NONE,
     });
     assert!(own.iter().all(|id| model.usable(*id)) && model.usable(Info));
     assert!(model.active(Turntable) && !model.active(Wireframe));
     model.model = Some(ModelViewState {
         wireframe: true,
         auto_rotate: false,
+        layers: crate::model3d::ModelLayers::NONE,
+        available: crate::model3d::ModelLayers::NONE,
     });
     assert!(!model.active(Turntable) && model.active(Wireframe) && !model.active(ResetView));
     assert!(own[1..].iter().all(|id| id.is_toggle()) && !ResetView.is_toggle());

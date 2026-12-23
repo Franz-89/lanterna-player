@@ -30,23 +30,28 @@ pub struct GlslProgram {
     /// `(name of a uniform block, WGSL group)`; one block per group, in both stages (a block that
     /// both stages use has one name per stage).
     pub blocks: Vec<(String, u32)>,
-    /// The combined texture and sampler of group 1, `(name, WGSL group, WGSL binding of the texture)`.
-    pub sampler: (String, u32, u32),
+    /// The combined textures and samplers of group 1, one per slot, in the order of the WGSL
+    /// bindings of the textures: `(name, WGSL group, WGSL binding of the texture)`.
+    pub samplers: Vec<(String, u32, u32)>,
 }
 
 pub struct ModelShaders {
     pub glsl150: GlslProgram,
     pub gles300: GlslProgram,
     /// Shader model 5.0 text with both entry points ([`VERTEX_ENTRY`], [`FRAGMENT_ENTRY`]). Registers:
-    /// `b0` frame, `b1` material, `t0` base texture, `s0` its sampler. The vertex inputs are the
+    /// `b0` frame, `b1` material, `t0` to `t4` the textures of the slots, `s0` to `s4` their samplers. The vertex inputs are the
     /// semantic `LOC` with index 0 to 3.
     pub hlsl: String,
 }
 
-/// The WGSL bindings and the Direct3D registers they become.
+/// The WGSL constant buffer bindings and the Direct3D registers they become.
 const HLSL_BINDINGS: [(u32, u32, hlsl::BindTarget); 2] =
     [(0, 0, hlsl_target(0)), (1, 0, hlsl_target(1))];
-const HLSL_TEXTURE_REGISTER: u32 = 0;
+/// The texture slots: the textures are WGSL group 1 bindings 1 to 5 (registers `t0` to `t4`), their
+/// samplers bindings 6 to 10 (`s0` to `s4`).
+const TEXTURE_SLOTS: u32 = 5;
+const FIRST_TEXTURE_BINDING: u32 = 1;
+const FIRST_SAMPLER_BINDING: u32 = 6;
 
 const fn hlsl_target(register: u32) -> hlsl::BindTarget {
     hlsl::BindTarget {
@@ -137,7 +142,7 @@ fn glsl_program(
         .collect();
     attributes.sort_by_key(|(_, location)| *location);
     let mut blocks = Vec::new();
-    let mut sampler = None;
+    let mut samplers: Vec<(String, u32, u32)> = Vec::new();
     for text in [&vertex, &fragment] {
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("layout(std140) uniform ") {
@@ -161,7 +166,7 @@ fn glsl_program(
                     .unwrap_or_default();
                 let (group, binding) = group_binding(name)
                     .ok_or_else(|| format!("GLSL: cannot read the sampler in `{line}`"))?;
-                sampler = Some((name.to_string(), group, binding));
+                samplers.push((name.to_string(), group, binding));
             }
         }
     }
@@ -175,21 +180,27 @@ fn glsl_program(
             "GLSL: expected the frame and material blocks, found {blocks:?}"
         ));
     }
-    let sampler = sampler.ok_or("GLSL: the fragment stage has no sampler2D")?;
+    samplers.sort_by_key(|(_, _, binding)| *binding);
+    if samplers.len() != TEXTURE_SLOTS as usize {
+        return Err(format!(
+            "GLSL: expected {TEXTURE_SLOTS} sampler2D in the fragment stage, found {samplers:?}"
+        ));
+    }
     Ok(GlslProgram {
         vertex: GlslStage { source: vertex },
         fragment: GlslStage { source: fragment },
         attributes,
         blocks,
-        sampler,
+        samplers,
     })
 }
 
 /// naga's HLSL always indexes a heap of samplers (a Direct3D 12 idea that shader model 5.0 cannot
-/// compile): the sampler becomes a plain `SamplerState` in register `s0`.
+/// compile): the samplers become plain `SamplerState`s in registers `s0` to `s4`, in the order the
+/// shader declares them (colour, relief, metal, glow, shadow).
 fn plain_sampler(text: &str) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
-    let mut replaced = 0;
+    let mut replaced = 0u32;
     for line in text.lines() {
         if line.starts_with("SamplerState nagaSamplerHeap")
             || line.starts_with("SamplerComparisonState nagaComparisonSamplerHeap")
@@ -206,7 +217,7 @@ fn plain_sampler(text: &str) -> Result<String, String> {
         out.push_str(line);
         out.push('\n');
     }
-    if replaced != 1 || out.contains("nagaSamplerHeap") || out.contains("space") {
+    if replaced != TEXTURE_SLOTS || out.contains("nagaSamplerHeap") || out.contains("space") {
         return Err("HLSL: naga's output no longer has the shape `plain_sampler` expects".into());
     }
     Ok(out)
@@ -228,21 +239,23 @@ pub fn generate(wgsl_source: &str) -> Result<ModelShaders, String> {
             .binding_map
             .insert(ResourceBinding { group, binding }, target);
     }
-    options.binding_map.insert(
-        ResourceBinding {
-            group: 1,
-            binding: 1,
-        },
-        hlsl_target(HLSL_TEXTURE_REGISTER),
-    );
-    // The sampler's entry only has to exist: its register is fixed by `plain_sampler`.
-    options.binding_map.insert(
-        ResourceBinding {
-            group: 1,
-            binding: 2,
-        },
-        hlsl_target(0),
-    );
+    for slot in 0..TEXTURE_SLOTS {
+        options.binding_map.insert(
+            ResourceBinding {
+                group: 1,
+                binding: FIRST_TEXTURE_BINDING + slot,
+            },
+            hlsl_target(slot),
+        );
+        // A sampler's entry only has to exist: its register is fixed by `plain_sampler`.
+        options.binding_map.insert(
+            ResourceBinding {
+                group: 1,
+                binding: FIRST_SAMPLER_BINDING + slot,
+            },
+            hlsl_target(slot),
+        );
+    }
     options
         .sampler_buffer_binding_map
         .insert(hlsl::SamplerIndexBufferKey { group: 1 }, hlsl_target(0));
@@ -259,7 +272,7 @@ pub fn generate(wgsl_source: &str) -> Result<ModelShaders, String> {
 
 impl GlslProgram {
     /// The Rust constants of this program, named `<prefix>_ATTRIBUTES`, `<prefix>_BLOCKS` and
-    /// `<prefix>_SAMPLER`.
+    /// `<prefix>_SAMPLERS` (the sampler uniforms in slot order).
     pub fn rust_constants(&self, prefix: &str) -> String {
         let mut out = String::new();
         out.push_str(&format!(
@@ -274,10 +287,11 @@ impl GlslProgram {
             out.push_str(&format!("    ({name:?}, {group}),\n"));
         }
         out.push_str("];\n");
-        out.push_str(&format!(
-            "pub const {prefix}_SAMPLER: &str = {:?};\n",
-            self.sampler.0
-        ));
+        out.push_str(&format!("pub const {prefix}_SAMPLERS: &[&str] = &[\n"));
+        for (name, _, _) in &self.samplers {
+            out.push_str(&format!("    {name:?},\n"));
+        }
+        out.push_str("];\n");
         out
     }
 }

@@ -7,18 +7,24 @@
 // Contract, shared by both renderers (the Rust side is `model3d::shader::{FrameUniforms,
 // MaterialUniforms}`):
 // - Group 0 binding 0 is the per-frame block, group 1 binding 0 the per-material block, group 1
-//   binding 1 the base colour texture and binding 2 its sampler. A part without a texture is drawn
-//   with a 1x1 white texture, so the shader never branches on it.
+//   bindings 1 to 5 the five textures (colour, relief, metal, glow, shadow: `model3d::Slot`) and
+//   bindings 6 to 10 their samplers, one each, because the wrap modes differ. In Direct3D they are
+//   t0..t4 and s0..s4. A slot without a texture, or whose texture has not arrived, is bound to a
+//   placeholder (`model3d::slots`), so the shader never branches on a lookup.
 // - The vertex is the `Vertex` of `Scene`: position, normal, uv (origin top left, as the decoded
 //   textures) and an sRGB RGBA8 colour (unorm8x4).
 // - Positions are in the world: there is no model matrix. `view_proj` already holds the depth range
 //   of the API (-1..1 for OpenGL, 0..1 for Direct3D); the shader writes the clip position as it is.
-// - The base colour texture is an sRGB format (decoded by the sampler); the target is a plain UNORM
-//   format and receives sRGB-encoded colours.
+// - The colour and glow textures are an sRGB format (decoded by the sampler); relief and data
+//   textures are not; the target is a plain UNORM format and receives sRGB-encoded colours.
 // - No face is culled. A model whose triangles wind the wrong way (STL and OBJ files are often
 //   inside out) must not show holes or black faces, so the shader lights the side that faces the
 //   eye: the geometric normal comes from the screen-space derivatives of the position (it points at
 //   the eye whatever the winding), and the interpolated vertex normal is flipped to its side.
+// - The layers (`frame.layers`, `frame.params.y`) are switches of what `fs_main` reads: colour off
+//   is a neutral clay that keeps the alpha, relief off the vertex normal, metal off a rough
+//   non-metal, glow off no emission, shadows off no occlusion. An unlit material shows its colour
+//   whatever the other layers are.
 
 struct Frame {
     view_proj: mat4x4<f32>,
@@ -30,28 +36,40 @@ struct Frame {
     // so the shading does not depend on which axis the file calls up.
     right: vec4<f32>,
     up: vec4<f32>,
-    // x: 1 when drawing the edges of the triangles (flat colour).
+    // x: 1 when drawing the edges of the triangles (flat colour). y: the shadows layer is on.
     params: vec4<f32>,
+    // 1 when the layer is on: x colour, y relief, z metal, w glow.
+    layers: vec4<f32>,
 }
 
 struct Material {
     // Linear, straight alpha.
     base_color: vec4<f32>,
-    // xyz: linear emissive colour.
+    // xyz: linear emissive colour (it scales the glow texture). w: the strength of the relief.
     emissive: vec4<f32>,
-    // The texture transform, uv' = (dot(row_x.xy, uv) + row_x.z, dot(row_y.xy, uv) + row_y.z).
-    uv_x: vec4<f32>,
-    uv_y: vec4<f32>,
-    // x: metallic, y: roughness, z: the alpha cutoff of a masked material.
+    // The texture transforms of the five slots, uv' = (dot(uv_x[k].xy, uv) + uv_x[k].z,
+    // dot(uv_y[k].xy, uv) + uv_y[k].z): colour, relief, metal, glow, shadow.
+    uv_x: array<vec4<f32>, 5>,
+    uv_y: array<vec4<f32>, 5>,
+    // x: metallic, y: roughness, z: the alpha cutoff of a masked material, w: how much the shadow
+    // texture darkens.
     params: vec4<f32>,
-    // x: unlit (1), y: masked (1), z: blended (1).
+    // x: unlit (1), y: masked (1), z: blended (1), w: has a relief texture (1).
     flags: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
-@group(1) @binding(0) var<uniform> material: Material;
-@group(1) @binding(1) var base_texture: texture_2d<f32>;
-@group(1) @binding(2) var base_sampler: sampler;
+@group(1) @binding(0) var<uniform> material_block: Material;
+@group(1) @binding(1) var color_texture: texture_2d<f32>;
+@group(1) @binding(2) var relief_texture: texture_2d<f32>;
+@group(1) @binding(3) var metal_texture: texture_2d<f32>;
+@group(1) @binding(4) var glow_texture: texture_2d<f32>;
+@group(1) @binding(5) var shadow_texture: texture_2d<f32>;
+@group(1) @binding(6) var color_sampler: sampler;
+@group(1) @binding(7) var relief_sampler: sampler;
+@group(1) @binding(8) var metal_sampler: sampler;
+@group(1) @binding(9) var glow_sampler: sampler;
+@group(1) @binding(10) var shadow_sampler: sampler;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -93,25 +111,74 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 fn sky(direction: vec3<f32>) -> f32 {
     return mix(0.07, 0.30, 0.5 + 0.5 * dot(direction, frame.up.xyz));
 }
+// The texture coordinates of a slot: the transform of its two rows applied to the vertex uv.
+fn slot_uv(row_x: vec4<f32>, row_y: vec4<f32>, uv: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(dot(row_x.xy, uv) + row_x.z, dot(row_y.xy, uv) + row_y.z);
+}
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Everything that needs derivatives or a texture lookup comes before the first `discard`.
-    let uv = vec2<f32>(
-        dot(material.uv_x.xy, in.uv) + material.uv_x.z,
-        dot(material.uv_y.xy, in.uv) + material.uv_y.z,
+    // The material as the layers leave it: `material` is the block with the switches applied.
+    var material = material_block;
+    // Everything that needs derivatives or a texture lookup comes before the first `discard`, and a
+    // lookup never sits in a branch: a slot with no texture is bound to a placeholder.
+    let color_uv = slot_uv(material.uv_x[0], material.uv_y[0], in.uv);
+    let relief_uv = slot_uv(material.uv_x[1], material.uv_y[1], in.uv);
+    let texel = textureSample(color_texture, color_sampler, color_uv);
+    let relief_texel = textureSample(relief_texture, relief_sampler, relief_uv);
+    let metal_texel = textureSample(
+        metal_texture,
+        metal_sampler,
+        slot_uv(material.uv_x[2], material.uv_y[2], in.uv),
     );
-    let texel = textureSample(base_texture, base_sampler, uv);
+    let glow_texel = textureSample(
+        glow_texture,
+        glow_sampler,
+        slot_uv(material.uv_x[3], material.uv_y[3], in.uv),
+    );
+    let shadow_texel = textureSample(
+        shadow_texture,
+        shadow_sampler,
+        slot_uv(material.uv_x[4], material.uv_y[4], in.uv),
+    );
     let to_eye = frame.eye.xyz - in.world;
     let v = normalize(to_eye);
-    var geometric = cross(dpdx(in.world), dpdy(in.world));
+    let world_dx = dpdx(in.world);
+    let world_dy = dpdy(in.world);
+    // The relief's coordinates with v up the image, the way the green of a normal map points.
+    let relief_up = vec2<f32>(relief_uv.x, -relief_uv.y);
+    let relief_dx = dpdx(relief_up);
+    let relief_dy = dpdy(relief_up);
+    let face = cross(world_dx, world_dy);
+    var geometric = face;
     let geometric_length = length(geometric);
 
     if frame.params.x > 0.5 {
         return vec4<f32>(linear_to_srgb(vec3<f32>(0.56, 0.68, 0.84)), 1.0);
     }
 
-    let albedo4 = material.base_color * in.color * texel;
+    // The layers. Colour off is a neutral clay that keeps the alpha, so foliage keeps its shape.
+    var albedo4 = material.base_color * in.color * texel;
+    if frame.layers.x < 0.5 {
+        albedo4 = vec4<f32>(0.6, 0.6, 0.6, albedo4.a);
+    }
+    if frame.layers.z > 0.5 {
+        material.params.x = material.params.x * metal_texel.b;
+        material.params.y = material.params.y * metal_texel.g;
+    } else {
+        material.params.x = 0.0;
+        material.params.y = 0.7;
+    }
+    if frame.layers.w > 0.5 {
+        material.emissive = vec4<f32>(material.emissive.xyz * glow_texel.rgb, material.emissive.w);
+    } else {
+        material.emissive = vec4<f32>(0.0, 0.0, 0.0, material.emissive.w);
+    }
+    var occlusion = 1.0;
+    if frame.params.y > 0.5 {
+        occlusion = 1.0 - material.params.w * (1.0 - shadow_texel.r);
+    }
+
     if material.flags.y > 0.5 && albedo4.a < material.params.z {
         discard;
     }
@@ -144,13 +211,32 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         n = geometric;
     }
 
+    // Relief: the normal map bends the normal in the frame of the surface, worked out from how the
+    // position and the texture coordinates change across the screen (the vertex has no tangent).
+    if material.flags.w > 0.5 && frame.layers.y > 0.5 {
+        let across_y = cross(world_dy, n);
+        let across_x = cross(n, world_dx);
+        // The frame comes out turned around when the screen's winding is opposite to the normal's
+        // (a target drawn upside down, Direct3D's rows): turn it back.
+        let handed = select(-1.0, 1.0, dot(face, n) >= 0.0);
+        let tangent = (across_y * relief_dx.x + across_x * relief_dy.x) * handed;
+        let bitangent = (across_y * relief_dx.y + across_x * relief_dy.y) * handed;
+        let largest = max(dot(tangent, tangent), dot(bitangent, bitangent));
+        if largest > 1e-30 {
+            let k = inverseSqrt(largest) * material.emissive.w;
+            let bend = relief_texel.xyz * 2.0 - 1.0;
+            n = normalize(tangent * (k * bend.x) + bitangent * (k * bend.y) + n * bend.z);
+        }
+    }
+
     let metallic = clamp(material.params.x, 0.0, 1.0);
     let roughness = clamp(material.params.y, 0.06, 1.0);
     let key = normalize(frame.light.xyz);
     // A weak fill from the other side, a little below, so the shadow side keeps its shape.
     let fill = normalize(-0.8 * frame.right.xyz - 0.35 * frame.up.xyz + 0.5 * v);
 
-    let ambient = sky(n);
+    // The baked occlusion darkens the light that comes from every direction, not the key light.
+    let ambient = sky(n) * occlusion;
     // Wrapped diffuse: the terminator is soft, nothing goes black.
     let key_diffuse = clamp((dot(n, key) + 0.2) / 1.2, 0.0, 1.0);
     let fill_diffuse = clamp(dot(n, fill), 0.0, 1.0);
@@ -173,7 +259,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let surroundings = 1.6 * sky(reflected) * (1.0 - 0.5 * roughness);
 
     let color = albedo * diffuse_light * diffuse_weight * lift * 0.92
-        + f0 * (0.32 * highlight + metallic * surroundings)
+        + f0 * (0.32 * highlight + metallic * surroundings * occlusion)
         + material.emissive.xyz;
     return vec4<f32>(linear_to_srgb(color), alpha);
 }

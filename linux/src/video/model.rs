@@ -15,7 +15,7 @@ use std::sync::{Arc, Weak};
 use gtk::glib;
 use gtk::prelude::*;
 use lanterna_core::model3d::gl::GlRenderer;
-use lanterna_core::model3d::{DepthRange, Scene, TextureStream};
+use lanterna_core::model3d::{DepthRange, ModelLayers, Scene, TextureStream};
 use lanterna_core::{ModelView, Player};
 
 use super::gl::GlLoader;
@@ -115,7 +115,7 @@ impl ModelPass {
             }
             if !model.scene.textures.is_empty() {
                 let wake = self.wake.clone();
-                self.stream = Some(TextureStream::start(&model.scene.textures, move || wake()));
+                self.stream = Some(TextureStream::start(&model.scene, ModelLayers::ALL, move || wake()));
             }
         }
         if let Some(stream) = &self.stream {

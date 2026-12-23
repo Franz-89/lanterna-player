@@ -7,7 +7,7 @@
 //! `std140` layout and the HLSL `cbuffer` layout at once.
 
 use super::math::{Mat4, multiply};
-use super::{AlphaMode, Material, ModelFrame};
+use super::{AlphaMode, Material, ModelFrame, ModelLayer, Slot};
 
 /// GLSL 1.50 (OpenGL 3.2 core), vertex stage.
 pub const GLSL150_VERTEX: &str = include_str!(concat!(env!("OUT_DIR"), "/model.150.vert"));
@@ -20,7 +20,9 @@ pub const GLSL_ES300_FRAGMENT: &str = include_str!(concat!(env!("OUT_DIR"), "/mo
 
 /// HLSL shader model 5.0 with both stages. Compile the entry points [`HLSL_VERTEX_ENTRY`] as `vs_5_0`
 /// and [`HLSL_FRAGMENT_ENTRY`] as `ps_5_0`. Registers: `b0` [`FrameUniforms`], `b1`
-/// [`MaterialUniforms`], `t0` the base colour texture (an sRGB format), `s0` its sampler. The vertex
+/// [`MaterialUniforms`], `t0` to `t4` the textures of the five [`Slot`]s (colour and glow are sRGB formats,
+/// the others are not: see [`slots`](super::slots)), `s0` to `s4` their samplers (one per texture: the wrap modes
+/// differ). The vertex
 /// inputs are the semantic `LOC` with index 0 (position), 1 (normal), 2 (uv) and 3 (colour,
 /// `R8G8B8A8_UNORM`). The clip position is written as given: pass projection matrices with
 /// [`DepthRange::ZeroToOne`](super::DepthRange). The shader does not cull, so the rasterizer state
@@ -35,7 +37,7 @@ pub mod glsl_layout {
     include!(concat!(env!("OUT_DIR"), "/model_shader_layout.rs"));
 }
 
-/// The per-frame block (`b0`, WGSL group 0): 144 bytes.
+/// The per-frame block (`b0`, WGSL group 0): 160 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameUniforms {
@@ -44,12 +46,14 @@ pub struct FrameUniforms {
     pub light: [f32; 4],
     pub right: [f32; 4],
     pub up: [f32; 4],
-    /// `x` is 1 while the edges of the triangles are drawn.
+    /// `x` is 1 while the edges of the triangles are drawn, `y` is 1 when the Shadows layer is on.
     pub params: [f32; 4],
+    /// 1 when the layer is on: colour, relief, metal, glow.
+    pub layers: [f32; 4],
 }
 
 impl FrameUniforms {
-    pub const SIZE: usize = 144;
+    pub const SIZE: usize = 160;
 
     /// The block for one picture. `flip_y` mirrors the image vertically (a target whose first row
     /// is the top).
@@ -61,6 +65,7 @@ impl FrameUniforms {
             }
         }
         let v = &frame.view;
+        let on = |layer| f32::from(u8::from(frame.layers.contains(layer)));
         // The rows of the rotation part of the view matrix are the camera's axes in the world.
         Self {
             view_proj,
@@ -68,7 +73,18 @@ impl FrameUniforms {
             light: [frame.light[0], frame.light[1], frame.light[2], 0.0],
             right: [v[0], v[4], v[8], 0.0],
             up: [v[1], v[5], v[9], 0.0],
-            params: [f32::from(u8::from(frame.wireframe)), 0.0, 0.0, 0.0],
+            params: [
+                f32::from(u8::from(frame.wireframe)),
+                on(ModelLayer::Shadows),
+                0.0,
+                0.0,
+            ],
+            layers: [
+                on(ModelLayer::Color),
+                on(ModelLayer::Relief),
+                on(ModelLayer::Metal),
+                on(ModelLayer::Glow),
+            ],
         }
     }
 
@@ -83,37 +99,39 @@ impl FrameUniforms {
     }
 }
 
-/// The per-material block (`b1`, WGSL group 1): 96 bytes.
+/// The per-material block (`b1`, WGSL group 1): 224 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MaterialUniforms {
     /// Linear, straight alpha.
     pub base_color: [f32; 4],
+    /// The emissive factor and, in `w`, the scale of the relief.
     pub emissive: [f32; 4],
-    pub uv_x: [f32; 4],
-    pub uv_y: [f32; 4],
-    /// Metallic, roughness, alpha cutoff.
+    /// The first rows of the texture transforms of the five slots (see [`Slot`]).
+    pub uv_x: [[f32; 4]; 5],
+    /// The second rows.
+    pub uv_y: [[f32; 4]; 5],
+    /// Metallic, roughness, alpha cutoff, how much the shadow texture darkens.
     pub params: [f32; 4],
-    /// Unlit, masked, blended (each 0 or 1).
+    /// Unlit, masked, blended, has a relief texture (each 0 or 1).
     pub flags: [f32; 4],
 }
 
 impl MaterialUniforms {
-    pub const SIZE: usize = 96;
+    pub const SIZE: usize = 224;
 
     pub fn new(material: &Material) -> Self {
         // `uv' = offset + rotate(rotation, uv * scale)` as two rows of a 2x3 matrix; the rotation is
         // the glTF extension's counter-clockwise matrix, `[cos -sin; sin cos]`.
-        let (uv_x, uv_y) = match material.base_color_texture.and_then(|t| t.transform) {
-            Some(t) => {
+        let mut uv_x = [[1.0, 0.0, 0.0, 0.0]; 5];
+        let mut uv_y = [[0.0, 1.0, 0.0, 0.0]; 5];
+        for (k, slot) in Slot::ALL.into_iter().enumerate() {
+            if let Some(t) = material.slot_texture(slot).and_then(|t| t.transform) {
                 let (sin, cos) = t.rotation.sin_cos();
-                (
-                    [cos * t.scale[0], -sin * t.scale[1], t.offset[0], 0.0],
-                    [sin * t.scale[0], cos * t.scale[1], t.offset[1], 0.0],
-                )
+                uv_x[k] = [cos * t.scale[0], -sin * t.scale[1], t.offset[0], 0.0];
+                uv_y[k] = [sin * t.scale[0], cos * t.scale[1], t.offset[1], 0.0];
             }
-            None => ([1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]),
-        };
+        }
         let (cutoff, masked, blended) = match material.alpha {
             AlphaMode::Opaque => (0.0, 0.0, 0.0),
             AlphaMode::Mask(cutoff) => (cutoff, 1.0, 0.0),
@@ -122,11 +140,21 @@ impl MaterialUniforms {
         let [r, g, b] = material.emissive;
         Self {
             base_color: material.base_color,
-            emissive: [r, g, b, 0.0],
+            emissive: [r, g, b, material.relief.map_or(1.0, |r| r.scale)],
             uv_x,
             uv_y,
-            params: [material.metallic, material.roughness, cutoff, 0.0],
-            flags: [f32::from(u8::from(material.unlit)), masked, blended, 0.0],
+            params: [
+                material.metallic,
+                material.roughness,
+                cutoff,
+                material.shadow.map_or(0.0, |s| s.strength),
+            ],
+            flags: [
+                f32::from(u8::from(material.unlit)),
+                masked,
+                blended,
+                f32::from(u8::from(material.relief.is_some())),
+            ],
         }
     }
 
@@ -151,25 +179,41 @@ const _: () = assert!(size_of::<MaterialUniforms>() == MaterialUniforms::SIZE);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model3d::{TextureRef, TextureTransform, math::IDENTITY};
+    use crate::model3d::{
+        ModelLayer, ModelLayers, Relief, Shadow, TextureRef, TextureTransform, math::IDENTITY,
+    };
+    use std::mem::offset_of;
 
-    fn frame() -> ModelFrame {
+    fn frame_with(layers: ModelLayers) -> ModelFrame {
         ModelFrame {
             view: IDENTITY,
             projection: IDENTITY,
             eye: [1.0, 2.0, 3.0],
             light: [0.0, 1.0, 0.0],
             wireframe: false,
+            layers,
         }
     }
 
+    fn frame() -> ModelFrame {
+        frame_with(ModelLayers::ALL)
+    }
+
     #[test]
-    fn the_blocks_have_the_size_the_shader_declares() {
-        assert_eq!(FrameUniforms::new(&frame(), false).as_bytes().len(), 144);
+    fn the_blocks_are_laid_out_as_the_shader_declares_them() {
+        assert_eq!(FrameUniforms::new(&frame(), false).as_bytes().len(), 160);
         assert_eq!(
             MaterialUniforms::new(&Material::default()).as_bytes().len(),
-            96
+            224
         );
+        // The offsets of `Frame` and `Material` in `model.wgsl`, in bytes.
+        assert_eq!(offset_of!(FrameUniforms, params), 128);
+        assert_eq!(offset_of!(FrameUniforms, layers), 144);
+        assert_eq!(offset_of!(MaterialUniforms, emissive), 16);
+        assert_eq!(offset_of!(MaterialUniforms, uv_x), 32);
+        assert_eq!(offset_of!(MaterialUniforms, uv_y), 112);
+        assert_eq!(offset_of!(MaterialUniforms, params), 192);
+        assert_eq!(offset_of!(MaterialUniforms, flags), 208);
     }
 
     #[test]
@@ -191,6 +235,74 @@ mod tests {
     }
 
     #[test]
+    fn the_layers_of_the_frame_become_switches() {
+        let u = FrameUniforms::new(&frame(), false);
+        assert_eq!(u.layers, [1.0; 4]);
+        assert_eq!(u.params[1], 1.0, "shadows");
+        let off = ModelLayers::ALL
+            .without(ModelLayer::Relief)
+            .without(ModelLayer::Shadows);
+        let u = FrameUniforms::new(&frame_with(off), false);
+        assert_eq!(u.layers, [1.0, 0.0, 1.0, 1.0]);
+        assert_eq!(u.params[1], 0.0);
+        let none = FrameUniforms::new(&frame_with(ModelLayers::NONE), false);
+        assert_eq!((none.layers, none.params[1]), ([0.0; 4], 0.0));
+    }
+
+    #[test]
+    fn each_slot_has_its_own_texture_transform() {
+        let moved = |x: f32| TextureRef {
+            texture: 0,
+            transform: Some(TextureTransform {
+                offset: [x, 0.0],
+                rotation: 0.0,
+                scale: [1.0, 1.0],
+            }),
+        };
+        let m = Material {
+            relief: Some(Relief {
+                texture: moved(0.5),
+                scale: 2.0,
+            }),
+            glow_texture: Some(moved(0.25)),
+            ..Material::default()
+        };
+        let u = MaterialUniforms::new(&m);
+        let offsets: Vec<f32> = (0..5).map(|k| u.uv_x[k][2]).collect();
+        assert_eq!(offsets, [0.0, 0.5, 0.0, 0.25, 0.0]);
+        assert_eq!(u.uv_x[0], [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(u.uv_y[0], [0.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn relief_and_shadow_ride_in_the_spare_components() {
+        let plain = MaterialUniforms::new(&Material::default());
+        assert_eq!((plain.flags[3], plain.params[3]), (0.0, 0.0));
+        let m = Material {
+            relief: Some(Relief {
+                texture: TextureRef {
+                    texture: 0,
+                    transform: None,
+                },
+                scale: 0.75,
+            }),
+            shadow: Some(Shadow {
+                texture: TextureRef {
+                    texture: 1,
+                    transform: None,
+                },
+                strength: 0.5,
+            }),
+            emissive: [0.1, 0.2, 0.3],
+            ..Material::default()
+        };
+        let u = MaterialUniforms::new(&m);
+        assert_eq!(u.flags[3], 1.0);
+        assert_eq!(u.emissive, [0.1, 0.2, 0.3, 0.75]);
+        assert_eq!(u.params[3], 0.5);
+    }
+
+    #[test]
     fn the_texture_transform_is_two_matrix_rows() {
         let m = Material {
             base_color_texture: Some(TextureRef {
@@ -206,9 +318,10 @@ mod tests {
         let u = MaterialUniforms::new(&m);
         // uv = (1, 0): scaled to (2, 0), rotated by 90 degrees counter-clockwise to (0, 2), then moved.
         let apply = |uv: [f32; 2]| {
+            let (x, y) = (u.uv_x[0], u.uv_y[0]);
             [
-                u.uv_x[0] * uv[0] + u.uv_x[1] * uv[1] + u.uv_x[2],
-                u.uv_y[0] * uv[0] + u.uv_y[1] * uv[1] + u.uv_y[2],
+                x[0] * uv[0] + x[1] * uv[1] + x[2],
+                y[0] * uv[0] + y[1] * uv[1] + y[2],
             ]
         };
         let out = apply([1.0, 0.0]);
@@ -236,9 +349,44 @@ mod tests {
         assert!(GLSL_ES300_FRAGMENT.starts_with("#version 300 es"));
         assert!(HLSL.contains("vs_main") && HLSL.contains("fs_main"));
         assert!(GLSL150_VERTEX.contains(glsl_layout::GLSL150_ATTRIBUTES[0].0));
-        assert!(GLSL150_FRAGMENT.contains(glsl_layout::GLSL150_SAMPLER));
+        assert_eq!(glsl_layout::GLSL150_SAMPLERS.len(), 5);
+        assert_eq!(glsl_layout::GLSL_ES300_SAMPLERS.len(), 5);
+        for sampler in glsl_layout::GLSL150_SAMPLERS {
+            assert!(GLSL150_FRAGMENT.contains(sampler));
+        }
         for (block, _) in glsl_layout::GLSL150_BLOCKS {
             assert!(GLSL150_VERTEX.contains(block) || GLSL150_FRAGMENT.contains(block));
+        }
+    }
+
+    #[test]
+    fn the_hlsl_has_five_textures_and_five_samplers_in_slot_order() {
+        for k in 0..5 {
+            assert!(
+                HLSL.contains(&format!(": register(t{k})")),
+                "texture register t{k}"
+            );
+            assert!(
+                HLSL.contains(&format!(": register(s{k})")),
+                "sampler register s{k}"
+            );
+        }
+        // Slot order: colour, relief, metal, glow, shadow.
+        let register_of = |name: &str| {
+            HLSL.lines()
+                .find(|l| l.contains(name) && l.contains("register(t"))
+                .and_then(|l| l.split("register(t").nth(1))
+                .map(|s| s.chars().next().unwrap())
+        };
+        for (k, name) in ["color", "relief", "metal", "glow", "shadow"]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(
+                register_of(&format!("{name}_texture")),
+                char::from_digit(k as u32, 10),
+                "{name}"
+            );
         }
     }
 }

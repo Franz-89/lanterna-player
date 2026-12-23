@@ -86,6 +86,8 @@ pub(crate) struct MeshBuild {
     /// No two vertices share a position (the loader welded them), so generating normals can skip
     /// the weld.
     pub unique_positions: bool,
+    /// The file has colours per vertex.
+    pub vertex_colors: bool,
 }
 
 impl MeshBuild {
@@ -101,6 +103,7 @@ impl MeshBuild {
             warnings: Vec::new(),
             has_normals: false,
             unique_positions: false,
+            vertex_colors: false,
         }
     }
 
@@ -145,6 +148,7 @@ impl MeshBuild {
             bounds,
             up: self.up,
             warnings: self.warnings,
+            vertex_colors: self.vertex_colors,
         })
     }
 }

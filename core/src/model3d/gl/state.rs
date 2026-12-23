@@ -5,12 +5,14 @@ use glow::HasContext;
 
 /// Uniform buffer binding points the renderer uses: the frame block and the material block.
 pub(super) const UBO_POINTS: usize = 2;
+/// Texture units the model shader reads: one per material slot.
+pub(super) const TEXTURE_UNITS: usize = 5;
 
 /// Everything a draw or an upload may change, read from the context before and written back after.
 ///
 /// What it covers: framebuffer, renderbuffer, program, vertex array, array buffer and uniform buffer
-/// bindings (the generic one and points 0 and 1), the active texture unit and the 2D texture bound
-/// on unit 0, viewport, scissor, depth test and function and mask, blending and its functions, face
+/// bindings (the generic one and points 0 and 1), the active texture unit and the 2D texture and the
+/// sampler bound on each of the first [`TEXTURE_UNITS`] units, viewport, scissor, depth test and function and mask, blending and its functions, face
 /// culling, stencil test, polygon offset, polygon mode (desktop), colour mask, clear colour and
 /// depth, and the pixel unpack state. The element buffer is state of the vertex array and the
 /// renderer only binds buffers while its own array is bound.
@@ -24,7 +26,7 @@ pub(super) struct SavedState {
     uniform_buffer: Option<glow::Buffer>,
     ubo_points: [(u32, i64, i64); UBO_POINTS],
     active_texture: u32,
-    texture0: Option<glow::Texture>,
+    textures: [Option<glow::Texture>; TEXTURE_UNITS],
     unpack_buffer: Option<glow::Buffer>,
     unpack: [i32; 4],
     viewport: [i32; 4],
@@ -46,8 +48,8 @@ pub(super) struct SavedState {
     polygon_mode: Option<[i32; 2]>,
     blend_equation: [i32; 2],
     depth_range: [f32; 2],
-    /// The sampler object bound on unit 0 (where sampler objects exist: GL 3.3, ES 3.0).
-    sampler0: Option<glow::Sampler>,
+    /// The sampler objects bound on the units (where sampler objects exist: GL 3.3, ES 3.0).
+    sampler_objects: [Option<glow::Sampler>; TEXTURE_UNITS],
     samplers: bool,
     multisample: bool,
     /// `CLEAN_CAPS` in order, then `CLEAN_CAPS_DESKTOP` (read as off on ES).
@@ -115,21 +117,20 @@ impl SavedState {
                 )
             });
             let unpack = UNPACK_PARAMETERS.map(|p| gl.get_parameter_i32(p));
-            // Unit 0's texture is read with unit 0 active, then the active unit is read back.
+            // A unit's texture is read with that unit active, then the active unit is read back.
             let active_texture = gl.get_parameter_i32(glow::ACTIVE_TEXTURE) as u32;
-            gl.active_texture(glow::TEXTURE0);
-            let texture0 = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
-            gl.active_texture(active_texture);
             let samplers = es || (gl.version().major, gl.version().minor) >= (3, 3);
-            let sampler0 = if samplers {
-                gl.active_texture(glow::TEXTURE0);
-                let s = gl.get_parameter_sampler(glow::SAMPLER_BINDING);
-                gl.active_texture(active_texture);
-                s
-            } else {
-                None
-            };
+            let mut textures = [None; TEXTURE_UNITS];
+            let mut sampler_objects = [None; TEXTURE_UNITS];
+            for unit in 0..TEXTURE_UNITS {
+                gl.active_texture(glow::TEXTURE0 + unit as u32);
+                textures[unit] = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
+                if samplers {
+                    sampler_objects[unit] = gl.get_parameter_sampler(glow::SAMPLER_BINDING);
+                }
+            }
             let mut caps = [false; CLEAN_CAPS.len() + CLEAN_CAPS_DESKTOP.len()];
+            gl.active_texture(active_texture);
             for (i, cap) in CLEAN_CAPS.iter().enumerate() {
                 caps[i] = gl.is_enabled(*cap);
             }
@@ -149,7 +150,7 @@ impl SavedState {
                     gl.get_parameter_i32(glow::BLEND_EQUATION_ALPHA),
                 ],
                 depth_range,
-                sampler0,
+                sampler_objects,
                 samplers,
                 caps,
                 multisample: !es && gl.is_enabled(MULTISAMPLE),
@@ -162,7 +163,7 @@ impl SavedState {
                 uniform_buffer: gl.get_parameter_buffer(glow::UNIFORM_BUFFER_BINDING),
                 ubo_points,
                 active_texture,
-                texture0,
+                textures,
                 unpack_buffer: gl.get_parameter_buffer(glow::PIXEL_UNPACK_BUFFER_BINDING),
                 unpack,
                 viewport,
@@ -222,8 +223,10 @@ impl SavedState {
                 }
             }
             gl.bind_buffer(glow::UNIFORM_BUFFER, self.uniform_buffer);
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, self.texture0);
+            for (unit, texture) in self.textures.iter().enumerate() {
+                gl.active_texture(glow::TEXTURE0 + unit as u32);
+                gl.bind_texture(glow::TEXTURE_2D, *texture);
+            }
             gl.active_texture(self.active_texture);
             gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, self.unpack_buffer);
             for (p, v) in UNPACK_PARAMETERS.into_iter().zip(self.unpack) {
@@ -281,9 +284,9 @@ impl SavedState {
                 }
             }
             if self.samplers {
-                gl.active_texture(glow::TEXTURE0);
-                gl.bind_sampler(0, self.sampler0);
-                gl.active_texture(self.active_texture);
+                for (unit, sampler) in self.sampler_objects.iter().enumerate() {
+                    gl.bind_sampler(unit as u32, *sampler);
+                }
             }
         }
     }
@@ -309,10 +312,9 @@ pub(super) unsafe fn set_clean(gl: &glow::Context, es: bool) {
             gl.polygon_mode(glow::FRONT_AND_BACK, glow::FILL);
         }
         if es || (gl.version().major, gl.version().minor) >= (3, 3) {
-            let active = gl.get_parameter_i32(glow::ACTIVE_TEXTURE) as u32;
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_sampler(0, None);
-            gl.active_texture(active);
+            for unit in 0..TEXTURE_UNITS as u32 {
+                gl.bind_sampler(unit, None);
+            }
         }
     }
 }

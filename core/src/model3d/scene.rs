@@ -6,6 +6,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 
 use super::format::ModelFormat;
+use super::layers::{ModelLayer, ModelLayers};
 
 /// One interleaved vertex: 36 bytes, the layout of the GPU vertex buffer.
 #[repr(C)]
@@ -64,7 +65,28 @@ pub struct Material {
     pub unlit: bool,
     pub metallic: f32,
     pub roughness: f32,
+    /// The file's emissive factor. It scales the glow texture when there is one, so a renderer that
+    /// does not read the texture must not draw it alone.
     pub emissive: [f32; 3],
+    pub relief: Option<Relief>,
+    /// Roughness in green and metallic in blue; `metallic` and `roughness` multiply them.
+    pub metal_texture: Option<TextureRef>,
+    pub glow_texture: Option<TextureRef>,
+    pub shadow: Option<Shadow>,
+}
+
+/// A normal map and how strongly it bends the normal (glTF's `normalTexture.scale`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Relief {
+    pub texture: TextureRef,
+    pub scale: f32,
+}
+
+/// A baked ambient occlusion texture (red channel) and how much it darkens (0 none, 1 all).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub texture: TextureRef,
+    pub strength: f32,
 }
 
 impl Default for Material {
@@ -79,6 +101,54 @@ impl Default for Material {
             metallic: 0.0,
             roughness: 1.0,
             emissive: [0.0; 3],
+            relief: None,
+            metal_texture: None,
+            glow_texture: None,
+            shadow: None,
+        }
+    }
+}
+
+/// A place of the material where a texture goes, in the order of the shader's bindings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Color,
+    Relief,
+    Metal,
+    Glow,
+    Shadow,
+}
+
+impl Slot {
+    pub const ALL: [Slot; 5] = [
+        Slot::Color,
+        Slot::Relief,
+        Slot::Metal,
+        Slot::Glow,
+        Slot::Shadow,
+    ];
+
+    /// The layer that switches this slot on.
+    pub const fn layer(self) -> ModelLayer {
+        match self {
+            Slot::Color => ModelLayer::Color,
+            Slot::Relief => ModelLayer::Relief,
+            Slot::Metal => ModelLayer::Metal,
+            Slot::Glow => ModelLayer::Glow,
+            Slot::Shadow => ModelLayer::Shadows,
+        }
+    }
+}
+
+impl Material {
+    /// The texture of a slot, with its transform.
+    pub fn slot_texture(&self, slot: Slot) -> Option<TextureRef> {
+        match slot {
+            Slot::Color => self.base_color_texture,
+            Slot::Relief => self.relief.map(|r| r.texture),
+            Slot::Metal => self.metal_texture,
+            Slot::Glow => self.glow_texture,
+            Slot::Shadow => self.shadow.map(|s| s.texture),
         }
     }
 }
@@ -117,12 +187,64 @@ pub enum TextureSource {
     },
 }
 
-/// A texture image that is not decoded yet; see [`decode_texture`](super::decode_texture).
+impl Wrap {
+    /// The index `i` of a row or column folded into `0..n` the way this mode says.
+    pub(crate) fn index(self, i: i64, n: u32) -> usize {
+        let n = i64::from(n.max(1));
+        (match self {
+            Wrap::Repeat => i.rem_euclid(n),
+            Wrap::Clamp => i.clamp(0, n - 1),
+            Wrap::Mirror => {
+                let m = i.rem_euclid(2 * n);
+                if m < n { m } else { 2 * n - 1 - m }
+            }
+        }) as usize
+    }
+}
+
+/// What the pixels of a texture mean. It says how the GPU reads them (sRGB or not) and what the
+/// decoder makes of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextureRole {
+    /// Colour, sRGB.
+    Color,
+    /// Emissive colour, sRGB.
+    Glow,
+    /// Numbers in the channels, not colours: roughness and metal, occlusion.
+    Data,
+    /// A normal map, +Y up (glTF's orientation).
+    Normal,
+    /// A bump map of an OBJ material (`map_bump`): a grey height map becomes a normal map when it
+    /// is decoded (`strength` is the `-bm` multiplier); a coloured image is a normal map already.
+    Bump { strength: f32 },
+}
+
+impl TextureRole {
+    /// True when the GPU decodes the texture from sRGB.
+    pub const fn is_srgb(self) -> bool {
+        matches!(self, TextureRole::Color | TextureRole::Glow)
+    }
+
+    /// The layers a texture of this role can serve (the material slots that use it decide which of
+    /// them really need it: see [`Scene::texture_needs`]).
+    pub const fn layers(self) -> ModelLayers {
+        match self {
+            TextureRole::Color => ModelLayers::only(ModelLayer::Color),
+            TextureRole::Glow => ModelLayers::only(ModelLayer::Glow),
+            TextureRole::Data => ModelLayers::only(ModelLayer::Metal).with(ModelLayer::Shadows),
+            TextureRole::Normal | TextureRole::Bump { .. } => ModelLayers::only(ModelLayer::Relief),
+        }
+    }
+}
+
+/// A texture image that is not decoded yet; see [`decode_texture`](super::decode_texture). The
+/// same image with another role is another `Texture`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Texture {
     pub source: TextureSource,
     pub wrap_s: Wrap,
     pub wrap_t: Wrap,
+    pub role: TextureRole,
 }
 
 /// Axis-aligned bounding box.
@@ -232,6 +354,44 @@ pub struct Scene {
     pub bounds: Bounds,
     pub up: UpAxis,
     pub warnings: Vec<Warning>,
+    /// The file has colours per vertex (set by the loaders, which know it without a scan).
+    pub vertex_colors: bool,
+}
+
+/// When a texture has to be decoded: the layers whose slots use it, and whether its alpha is needed
+/// even with those off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureNeed {
+    pub layers: ModelLayers,
+    /// The alpha channel of a colour texture of a masked or blended material: the shape of the
+    /// part (foliage) must not depend on the Color layer.
+    pub alpha: bool,
+}
+
+impl TextureNeed {
+    /// True when the texture has to be there with `active` layers on.
+    pub fn is_needed(&self, active: ModelLayers) -> bool {
+        self.alpha || self.layers.intersects(active)
+    }
+
+    /// How early the texture is wanted with `active` layers on: 0 colour, 1 relief, 2 metal and
+    /// shadows, 3 glow. A texture several layers use comes with the earliest one that is on.
+    pub fn rank(&self, active: ModelLayers) -> u8 {
+        if self.alpha && !self.layers.intersects(active) {
+            return 0;
+        }
+        self.layers
+            .intersection(active)
+            .iter()
+            .map(|l| match l {
+                ModelLayer::Color => 0,
+                ModelLayer::Relief => 1,
+                ModelLayer::Metal | ModelLayer::Shadows => 2,
+                ModelLayer::Glow => 3,
+            })
+            .min()
+            .unwrap_or(0)
+    }
 }
 
 impl Scene {
@@ -241,5 +401,64 @@ impl Scene {
 
     pub fn vertex_count(&self) -> usize {
         self.vertices.len()
+    }
+
+    /// The layers the file really has, from its materials only (cheap). A layer that is absent
+    /// changes nothing when switched, so the viewer does not offer it.
+    pub fn layers(&self) -> ModelLayers {
+        let mut out = if self.vertex_colors {
+            ModelLayers::only(ModelLayer::Color)
+        } else {
+            ModelLayers::NONE
+        };
+        for m in &self.materials {
+            let rgb_white = m.base_color[..3].iter().all(|&c| c == 1.0);
+            if m.base_color_texture.is_some() || !rgb_white || m.unlit {
+                out = out.with(ModelLayer::Color);
+            }
+            if m.unlit {
+                // An unlit material shows its colour whatever the other layers are.
+                continue;
+            }
+            if m.relief.is_some() {
+                out = out.with(ModelLayer::Relief);
+            }
+            if m.metal_texture.is_some() || m.metallic > 0.0 || m.roughness < 1.0 {
+                out = out.with(ModelLayer::Metal);
+            }
+            if m.emissive.iter().any(|&c| c > 0.0) {
+                out = out.with(ModelLayer::Glow);
+            }
+            if m.shadow.is_some() {
+                out = out.with(ModelLayer::Shadows);
+            }
+        }
+        out
+    }
+
+    /// For each texture, which layers need it (the slots of the materials that name it, an unlit
+    /// material only has its colour). A texture no material names has an empty need.
+    pub fn texture_needs(&self) -> Vec<TextureNeed> {
+        let mut needs = vec![
+            TextureNeed {
+                layers: ModelLayers::NONE,
+                alpha: false,
+            };
+            self.textures.len()
+        ];
+        for m in &self.materials {
+            let slots: &[Slot] = if m.unlit { &Slot::ALL[..1] } else { &Slot::ALL };
+            for &slot in slots {
+                let Some(need) = m
+                    .slot_texture(slot)
+                    .and_then(|t| needs.get_mut(t.texture as usize))
+                else {
+                    continue;
+                };
+                need.layers = need.layers.with(slot.layer());
+                need.alpha |= slot == Slot::Color && m.alpha != AlphaMode::Opaque;
+            }
+        }
+        needs
     }
 }

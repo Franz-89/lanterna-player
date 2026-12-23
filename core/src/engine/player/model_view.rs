@@ -3,7 +3,7 @@
 
 use super::load::LoadedModel;
 use super::*;
-use crate::model3d::{DepthRange, ModelFrame, OrbitCamera, Scene};
+use crate::model3d::{DepthRange, ModelFrame, ModelLayer, ModelLayers, OrbitCamera, Scene};
 use crate::video360::look::ZOOM_STEP;
 
 /// The slow turntable, degrees per second.
@@ -19,12 +19,19 @@ pub struct ModelViewState {
     pub wireframe: bool,
     /// The slow turntable runs.
     pub auto_rotate: bool,
+    /// The layers of the look that are on, among the ones the file has.
+    pub layers: ModelLayers,
+    /// The layers the file has: only these can be switched.
+    pub available: ModelLayers,
 }
 
 struct ViewCtl {
     camera: OrbitCamera,
     wireframe: bool,
     auto_rotate: bool,
+    /// The layers the user has on, for every layer (also the ones this file lacks, which keep the
+    /// choice for the next file).
+    layers: ModelLayers,
     /// Something changed that the host has not drawn yet.
     dirty: bool,
     /// When the animations were last advanced; `None` while none runs.
@@ -38,6 +45,8 @@ struct ViewCtl {
 pub struct ModelView {
     /// The loaded model, as the renderer uploads it.
     pub scene: Arc<Scene>,
+    /// The layers the file has (`Scene::layers`, worked out once).
+    available: ModelLayers,
     ctl: Mutex<ViewCtl>,
 }
 
@@ -48,15 +57,22 @@ fn sane_viewport((w, h): (f64, f64)) -> Option<(f64, f64)> {
 }
 
 impl ModelView {
-    /// A view framing `scene`.
+    /// A view framing `scene`, with every layer on.
     pub fn new(scene: Scene) -> Self {
+        Self::with_layers(scene, ModelLayers::ALL)
+    }
+
+    /// A view framing `scene` with the layers `layers` on (the choice of the user so far).
+    pub fn with_layers(scene: Scene, layers: ModelLayers) -> Self {
         let camera = OrbitCamera::new(&scene.bounds, scene.up, 1.0);
         Self {
+            available: scene.layers(),
             scene: Arc::new(scene),
             ctl: Mutex::new(ViewCtl {
                 camera,
                 wireframe: false,
                 auto_rotate: false,
+                layers,
                 dirty: true,
                 last_tick: None,
                 fit_aspect: 1.0,
@@ -76,7 +92,23 @@ impl ModelView {
         ModelViewState {
             wireframe: c.wireframe,
             auto_rotate: c.auto_rotate,
+            layers: c.layers.intersection(self.available),
+            available: self.available,
         }
+    }
+
+    /// Switches a layer. Returns the choice of the user for every layer (what the next model opens
+    /// with), or `None` and no change when the file does not have the layer.
+    pub fn toggle_layer(&self, layer: ModelLayer) -> Option<ModelLayers> {
+        if !self.available.contains(layer) {
+            return None;
+        }
+        let mut chosen = None;
+        self.change(|c| {
+            c.layers = c.layers.toggled(layer);
+            chosen = Some(c.layers);
+        });
+        chosen
     }
 
     /// A drag starts: coasting and a reset stop, and the turntable too (the user takes over).
@@ -194,6 +226,9 @@ impl ModelView {
             eye: c.camera.eye_position(),
             light: crate::model3d::light_for_view(&view),
             wireframe: c.wireframe,
+            // A layer the file lacks changes nothing when it is off, but a look "off" is not the
+            // plain one (colour off is clay): the frame has it on.
+            layers: c.layers.union(self.available.complement()),
         }
     }
 }
@@ -475,6 +510,18 @@ impl Player {
 
     pub fn model_set_auto_rotate(&self, on: bool) {
         self.with_model(|m| m.set_auto_rotate(on));
+    }
+
+    /// Switches a layer of the look of the open model and remembers the choice for the models
+    /// opened after it (while the app runs). Does nothing when the file does not have the layer.
+    pub fn model_toggle_layer(&self, layer: ModelLayer) {
+        let Some(model) = self.model() else {
+            return;
+        };
+        if let Some(chosen) = model.toggle_layer(layer) {
+            *lock(&self.shared.model_layers) = chosen;
+            self.shared.repaint();
+        }
     }
 
     /// The switches of the open model, `None` when none is open.

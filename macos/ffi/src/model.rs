@@ -40,6 +40,8 @@ impl From<ModelViewState> for lc::ModelViewState {
         Self {
             wireframe: s.wireframe,
             auto_rotate: s.auto_rotate,
+            layers: lc::model3d::ModelLayers::ALL,
+            available: lc::model3d::ModelLayers::NONE,
         }
     }
 }
@@ -163,6 +165,8 @@ mod tests {
         let state = ModelViewState::from(lc::ModelViewState {
             wireframe: true,
             auto_rotate: false,
+            layers: lc::model3d::ModelLayers::NONE,
+            available: lc::model3d::ModelLayers::NONE,
         });
         assert_eq!(
             state,

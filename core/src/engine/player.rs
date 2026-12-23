@@ -29,6 +29,7 @@ use crate::media::profile::{MediaProfile, ResumePolicy};
 pub use crate::media::tracks::{Track, TrackKind};
 use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
 use crate::media::volume_fade::VolumeFade;
+use crate::model3d::ModelLayers;
 use crate::settings::Settings;
 use crate::video360::gopro::open as gopro_open;
 use crate::video360::horizon::UpTrack;
@@ -366,6 +367,7 @@ impl Player {
             stop: AtomicBool::new(false),
             model: Mutex::new(None),
             model_epoch: AtomicU64::new(0),
+            model_layers: Mutex::new(ModelLayers::ALL),
             waiting: AtomicBool::new(false),
             v360: Mutex::new(V360 {
                 override_: None,

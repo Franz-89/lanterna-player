@@ -955,6 +955,8 @@ fn model() -> MenuState {
     s.facts.model = Some(ModelViewState {
         wireframe: false,
         auto_rotate: true,
+        layers: crate::model3d::ModelLayers::NONE,
+        available: crate::model3d::ModelLayers::NONE,
     });
     s
 }

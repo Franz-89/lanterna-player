@@ -160,6 +160,8 @@ fn model_menu(c: &Ctx) -> Vec<Entry> {
     let view = s.facts.model.unwrap_or(ModelViewState {
         wireframe: false,
         auto_rotate: false,
+        layers: crate::model3d::ModelLayers::NONE,
+        available: crate::model3d::ModelLayers::NONE,
     });
     let mut menu = vec![
         Entry::submenu(

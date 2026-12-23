@@ -74,3 +74,190 @@ fn bounds_survive_coordinates_at_the_edge_of_f32() {
     assert_eq!(b.center(), [2.0, 4.0, 6.0]);
     assert!((b.radius() - 0.5 * 56.0f32.sqrt()).abs() < 1e-6);
 }
+
+mod layers {
+    use super::*;
+    use crate::model3d::testing::soup;
+    use crate::model3d::{
+        Material, ModelLayer, ModelLayers, Part, Relief, Shadow, Texture, TextureRef, TextureRole,
+        TextureSource, Warning, Wrap,
+    };
+
+    fn scene(materials: Vec<Material>) -> Scene {
+        let (vertices, indices) = soup(&cube());
+        Scene {
+            format: ModelFormat::Stl,
+            parts: vec![Part {
+                first_index: 0,
+                index_count: indices.len() as u32,
+                material: Some(0),
+            }],
+            bounds: Bounds::from_vertices(&vertices),
+            vertices,
+            indices,
+            materials,
+            textures: Vec::new(),
+            up: UpAxis::Y,
+            warnings: Vec::<Warning>::new(),
+            vertex_colors: false,
+        }
+    }
+
+    fn reference(texture: u32) -> TextureRef {
+        TextureRef {
+            texture,
+            transform: None,
+        }
+    }
+
+    fn layers_of(m: Material) -> Vec<ModelLayer> {
+        scene(vec![m]).layers().iter().collect()
+    }
+
+    #[test]
+    fn a_bare_mesh_has_no_layer() {
+        let bare = load_bytes(&binary_stl(&[0; 80], &cube()), ModelFormat::Stl, None).unwrap();
+        assert_eq!(bare.layers(), ModelLayers::NONE);
+        assert!(layers_of(Material::default()).is_empty());
+    }
+
+    #[test]
+    fn each_layer_comes_from_what_the_material_says() {
+        let white = Material::default();
+        assert_eq!(
+            layers_of(Material {
+                base_color: [1.0, 0.5, 1.0, 1.0],
+                ..white.clone()
+            }),
+            [ModelLayer::Color]
+        );
+        // Alpha alone is not a colour.
+        assert!(
+            layers_of(Material {
+                base_color: [1.0, 1.0, 1.0, 0.5],
+                ..white.clone()
+            })
+            .is_empty()
+        );
+        assert_eq!(
+            layers_of(Material {
+                base_color_texture: Some(reference(0)),
+                ..white.clone()
+            }),
+            [ModelLayer::Color]
+        );
+        assert_eq!(
+            layers_of(Material {
+                relief: Some(Relief {
+                    texture: reference(0),
+                    scale: 1.0
+                }),
+                ..white.clone()
+            }),
+            [ModelLayer::Relief]
+        );
+        for metal in [
+            Material {
+                metallic: 0.2,
+                ..white.clone()
+            },
+            Material {
+                roughness: 0.9,
+                ..white.clone()
+            },
+            Material {
+                metal_texture: Some(reference(0)),
+                ..white.clone()
+            },
+        ] {
+            assert_eq!(layers_of(metal), [ModelLayer::Metal]);
+        }
+        assert_eq!(
+            layers_of(Material {
+                emissive: [0.0, 0.1, 0.0],
+                ..white.clone()
+            }),
+            [ModelLayer::Glow]
+        );
+        assert_eq!(
+            layers_of(Material {
+                shadow: Some(Shadow {
+                    texture: reference(0),
+                    strength: 1.0
+                }),
+                ..white.clone()
+            }),
+            [ModelLayer::Shadows]
+        );
+    }
+
+    #[test]
+    fn vertex_colours_are_a_colour_layer_and_unlit_scenes_have_only_colour() {
+        let mut s = scene(vec![Material::default()]);
+        s.vertex_colors = true;
+        assert_eq!(s.layers(), ModelLayers::only(ModelLayer::Color));
+        let unlit = Material {
+            unlit: true,
+            metallic: 1.0,
+            emissive: [1.0; 3],
+            relief: Some(Relief {
+                texture: reference(0),
+                scale: 1.0,
+            }),
+            ..Material::default()
+        };
+        assert_eq!(layers_of(unlit), [ModelLayer::Color]);
+    }
+
+    #[test]
+    fn the_layers_of_all_the_materials_add_up() {
+        let a = Material {
+            base_color: [0.2; 4],
+            ..Material::default()
+        };
+        let b = Material {
+            emissive: [1.0; 3],
+            ..Material::default()
+        };
+        assert_eq!(
+            scene(vec![a, b]).layers().iter().collect::<Vec<_>>(),
+            [ModelLayer::Color, ModelLayer::Glow]
+        );
+    }
+
+    #[test]
+    fn what_each_texture_is_needed_for_follows_the_slots_that_use_it() {
+        let png = |role| Texture {
+            source: TextureSource::File("x.png".into()),
+            wrap_s: Wrap::Repeat,
+            wrap_t: Wrap::Repeat,
+            role,
+        };
+        let mut s = scene(vec![Material {
+            base_color_texture: Some(reference(0)),
+            metal_texture: Some(reference(1)),
+            shadow: Some(Shadow {
+                texture: reference(1),
+                strength: 1.0,
+            }),
+            glow_texture: Some(reference(2)),
+            ..Material::default()
+        }]);
+        s.textures = vec![
+            png(TextureRole::Color),
+            png(TextureRole::Data),
+            png(TextureRole::Glow),
+            png(TextureRole::Color),
+        ];
+        let needs = s.texture_needs();
+        let layers = |i: usize| needs[i].layers.iter().collect::<Vec<_>>();
+        assert_eq!(layers(0), [ModelLayer::Color]);
+        assert_eq!(layers(1), [ModelLayer::Metal, ModelLayer::Shadows]);
+        assert_eq!(layers(2), [ModelLayer::Glow]);
+        assert!(layers(3).is_empty(), "no material names it");
+        // Needed when ANY of its layers is on.
+        assert!(needs[1].is_needed(ModelLayers::only(ModelLayer::Shadows)));
+        assert!(!needs[1].is_needed(ModelLayers::only(ModelLayer::Color)));
+        assert!(!needs[3].is_needed(ModelLayers::ALL));
+    }
+}

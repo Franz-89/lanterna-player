@@ -1,16 +1,21 @@
-//! Textures that arrive after the first frame: a worker decodes them one after the other while the
+//! Textures that arrive after the first frame: workers decode them one after the other while the
 //! renderer shows the bare mesh, and the host collects each one with [`TextureStream::poll`] on its
 //! GPU thread. Platform neutral: the OpenGL and the Direct3D renderers use the same stream.
+//!
+//! Only the textures the active layers need are decoded (colour first, then relief, metal and
+//! shadows, glow): a layer that is off when the file opens costs neither decoding nor GPU memory,
+//! and [`TextureStream::set_layers`] queues what a layer turned on is missing.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::error::ModelError;
-use super::scene::Texture;
-use super::texture::{DecodedTexture, decode_texture};
+use super::layers::ModelLayers;
+use super::scene::{Scene, Texture, TextureNeed};
+use super::texture::{DecodedTexture, decode_scene_texture};
 
 /// Decoded pixels that wait to be collected: past this the workers pause (one image bigger than
 /// the limit still waits alone), so a host that is slow to poll does not make memory grow.
@@ -29,10 +34,10 @@ pub struct StreamedTexture {
 
 struct Shared {
     queue: Mutex<Queue>,
-    /// Signalled when the queue shrinks (a worker may go on) and when the stream is cancelled.
+    /// Signalled when the queue shrinks (a worker may go on), when work is queued and when the
+    /// stream is cancelled.
     room: Condvar,
     cancelled: AtomicBool,
-    next: AtomicUsize,
     /// Held while `wake` runs; `cancel` takes it, so no `wake` is running or can start once
     /// `cancel` has returned.
     wake_gate: Mutex<()>,
@@ -40,10 +45,15 @@ struct Shared {
 
 #[derive(Default)]
 struct Queue {
+    /// Decoded, waiting for `poll`.
     items: VecDeque<StreamedTexture>,
     bytes: usize,
-    /// Workers that have not finished their loop.
-    running: usize,
+    /// Texture indices to decode, in order.
+    pending: VecDeque<usize>,
+    /// Textures a worker has taken and not yet put in `items`.
+    decoding: usize,
+    /// Which textures were queued once (decoded, decoding, waiting or failed): never again.
+    queued: Vec<bool>,
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -53,29 +63,47 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct TextureStream {
     shared: Arc<Shared>,
     workers: Vec<JoinHandle<()>>,
+    needs: Vec<TextureNeed>,
     total: usize,
+    /// The layers `set_layers` last queued for.
+    layers: Mutex<Option<ModelLayers>>,
 }
 
 impl TextureStream {
-    /// Starts decoding `textures` in order. `wake` is called from a worker thread once for every
-    /// texture queued and once more when the last worker is done: ask the host for a redraw there
-    /// (an idle callback, a `setNeedsDisplay`), do not touch GL, and do not call this stream's
-    /// `cancel` or `drop` from it (that would wait for itself). After [`cancel`](Self::cancel) or
-    /// the drop has returned `wake` is never running and never starts again, so it may hold the
-    /// host's objects. The redraw that follows must call [`poll`](Self::poll) until it returns
-    /// `None`: one redraw may serve several wakes.
-    pub fn start(textures: &[Texture], wake: impl Fn() + Send + Sync + 'static) -> Self {
-        let textures: Arc<[Texture]> = textures.into();
+    /// Starts decoding the textures of `scene` that `layers` need, colour first. `wake` is called from
+    /// a worker thread once for every texture queued: ask the
+    /// host for a redraw there (an idle callback, a `setNeedsDisplay`), do not touch GL, and do not
+    /// call this stream's `cancel` or `drop` from it (that would wait for itself). After
+    /// [`cancel`](Self::cancel) or the drop has returned `wake` is never running and never starts
+    /// again, so it may hold the host's objects. The redraw that follows must call
+    /// [`poll`](Self::poll) until it returns `None`: one redraw may serve several wakes.
+    ///
+    /// The workers stay (asleep) until the stream is dropped, so a host that wants
+    /// [`set_layers`](Self::set_layers) to work keeps the stream for as long as the model is open.
+    pub fn start(
+        scene: &Scene,
+        layers: ModelLayers,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self::start_with(scene, layers, wake, WORKERS)
+    }
+
+    fn start_with(
+        scene: &Scene,
+        layers: ModelLayers,
+        wake: impl Fn() + Send + Sync + 'static,
+        workers: usize,
+    ) -> Self {
+        let textures: Arc<[Texture]> = scene.textures.as_slice().into();
         let wake: Wake = Arc::new(wake);
-        let count = WORKERS.min(textures.len());
+        let count = workers.min(textures.len());
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue {
-                running: count,
+                queued: vec![false; textures.len()],
                 ..Queue::default()
             }),
             room: Condvar::new(),
             cancelled: AtomicBool::new(false),
-            next: AtomicUsize::new(0),
             wake_gate: Mutex::new(()),
         });
         let workers = (0..count)
@@ -87,16 +115,45 @@ impl TextureStream {
                     .ok()
             })
             .collect::<Vec<_>>();
-        if workers.len() < count {
-            // A thread that could not start never decrements `running`: take it off here.
-            let mut q = lock(&shared.queue);
-            q.running -= count - workers.len();
-        }
-        Self {
+        let stream = Self {
             shared,
             workers,
+            needs: scene.texture_needs(),
             total: textures.len(),
+            layers: Mutex::new(None),
+        };
+        stream.set_layers(layers);
+        stream
+    }
+
+    /// Queues the textures `layers` need that were never decoded (the ones a layer that was off
+    /// leaves out), colour first. A call with the layers it already has does nothing, so it is safe
+    /// on every draw. What was decoded stays: switching a layer off frees nothing and switching it
+    /// back on is instant.
+    pub fn set_layers(&self, layers: ModelLayers) {
+        {
+            let mut last = lock(&self.layers);
+            if *last == Some(layers) {
+                return;
+            }
+            *last = Some(layers);
         }
+        if self.workers.is_empty() {
+            return;
+        }
+        let mut q = lock(&self.shared.queue);
+        let mut wanted: Vec<(u8, usize)> = (0..self.needs.len())
+            .filter(|&i| !q.queued[i] && self.needs[i].is_needed(layers))
+            .map(|i| (self.needs[i].rank(layers), i))
+            .collect();
+        // By rank, then in the order of the file.
+        wanted.sort_unstable();
+        for (_, i) in wanted {
+            q.queued[i] = true;
+            q.pending.push_back(i);
+        }
+        drop(q);
+        self.shared.room.notify_all();
     }
 
     /// The next texture that is ready, in the order they finished. `None` when nothing is ready now.
@@ -109,13 +166,14 @@ impl TextureStream {
         Some(item)
     }
 
-    /// True when every texture has been collected or failed and no worker is left.
+    /// True when nothing is waiting to be decoded, nothing is being decoded and everything decoded
+    /// has been collected. It can turn false again after [`set_layers`](Self::set_layers).
     pub fn is_done(&self) -> bool {
         let q = lock(&self.shared.queue);
-        q.running == 0 && q.items.is_empty()
+        q.pending.is_empty() && q.decoding == 0 && q.items.is_empty()
     }
 
-    /// How many textures the stream was given.
+    /// How many textures the scene has.
     pub fn total(&self) -> usize {
         self.total
     }
@@ -125,6 +183,7 @@ impl TextureStream {
         self.shared.cancelled.store(true, Ordering::Release);
         let mut q = lock(&self.shared.queue);
         q.items.clear();
+        q.pending.clear();
         q.bytes = 0;
         drop(q);
         self.shared.room.notify_all();
@@ -151,13 +210,26 @@ fn pixel_bytes(item: &StreamedTexture) -> usize {
 }
 
 fn work(shared: &Shared, textures: &[Texture], wake: &(dyn Fn() + Send + Sync)) {
-    while !shared.cancelled.load(Ordering::Acquire) {
-        let index = shared.next.fetch_add(1, Ordering::Relaxed);
-        let Some(texture) = textures.get(index) else {
-            break;
+    loop {
+        let index = {
+            let mut q = lock(&shared.queue);
+            loop {
+                if shared.cancelled.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Some(index) = q.pending.pop_front() {
+                    q.decoding += 1;
+                    break index;
+                }
+                q = shared
+                    .room
+                    .wait_timeout(q, Duration::from_millis(500))
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+            }
         };
-        // A panic in a decoder must not take the thread (and the `running` count) with it.
-        let result = std::panic::catch_unwind(|| decode_texture(&texture.source))
+        // A panic in a decoder must not take the thread (and the `decoding` count) with it.
+        let result = std::panic::catch_unwind(|| decode_scene_texture(&textures[index]))
             .unwrap_or_else(|_| Err(ModelError::Malformed("the texture decoder failed".into())));
         let item = StreamedTexture { index, result };
         let bytes = pixel_bytes(&item);
@@ -174,18 +246,12 @@ fn work(shared: &Shared, textures: &[Texture], wake: &(dyn Fn() + Send + Sync)) 
                 .0;
         }
         if shared.cancelled.load(Ordering::Acquire) {
-            break;
+            return;
         }
+        q.decoding -= 1;
         q.bytes += bytes;
         q.items.push_back(item);
         drop(q);
-        wake_unless_cancelled(shared, wake);
-    }
-    let mut q = lock(&shared.queue);
-    q.running -= 1;
-    let last = q.running == 0;
-    drop(q);
-    if last {
         wake_unless_cancelled(shared, wake);
     }
 }
@@ -248,7 +314,10 @@ pub fn fit_to_limit(texture: &DecodedTexture, max_side: u32) -> Option<DecodedTe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model3d::{TextureSource, Wrap};
+    use crate::model3d::{
+        AlphaMode, Bounds, Material, ModelFormat, ModelLayer, Relief, Shadow, TextureRef,
+        TextureRole, TextureSource, UpAxis, Wrap,
+    };
     use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
 
@@ -267,6 +336,10 @@ mod tests {
     }
 
     fn texture(bytes: Vec<u8>) -> Texture {
+        with_role(bytes, TextureRole::Color)
+    }
+
+    fn with_role(bytes: Vec<u8>, role: TextureRole) -> Texture {
         Texture {
             source: TextureSource::Embedded {
                 bytes: bytes.into(),
@@ -274,7 +347,67 @@ mod tests {
             },
             wrap_s: Wrap::Repeat,
             wrap_t: Wrap::Repeat,
+            role,
         }
+    }
+
+    fn reference(texture: u32) -> TextureRef {
+        TextureRef {
+            texture,
+            transform: None,
+        }
+    }
+
+    fn scene(textures: Vec<Texture>, materials: Vec<Material>) -> Scene {
+        Scene {
+            format: ModelFormat::Stl,
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            parts: Vec::new(),
+            materials,
+            textures,
+            bounds: Bounds::default(),
+            up: UpAxis::Y,
+            warnings: Vec::new(),
+            vertex_colors: false,
+        }
+    }
+
+    /// A scene whose textures are all colour textures of one material each.
+    fn colour_scene(textures: Vec<Texture>) -> Scene {
+        let materials = (0..textures.len() as u32)
+            .map(|t| Material {
+                base_color_texture: Some(reference(t)),
+                ..Material::default()
+            })
+            .collect();
+        scene(textures, materials)
+    }
+
+    /// One material with a texture in each slot: 0 colour, 1 relief, 2 metal and shadows, 3 glow.
+    fn layered_scene() -> Scene {
+        let textures = vec![
+            // Written in an order that is not the order they are wanted in.
+            with_role(png(4, 4), TextureRole::Glow),
+            with_role(png(4, 4), TextureRole::Data),
+            with_role(png(4, 4), TextureRole::Normal),
+            with_role(png(4, 4), TextureRole::Color),
+        ];
+        let material = Material {
+            base_color_texture: Some(reference(3)),
+            relief: Some(Relief {
+                texture: reference(2),
+                scale: 1.0,
+            }),
+            metal_texture: Some(reference(1)),
+            shadow: Some(Shadow {
+                texture: reference(1),
+                strength: 1.0,
+            }),
+            glow_texture: Some(reference(0)),
+            ..Material::default()
+        };
+        scene(textures, vec![material])
     }
 
     fn collect(stream: &TextureStream, count: usize) -> Vec<StreamedTexture> {
@@ -289,12 +422,20 @@ mod tests {
         got
     }
 
+    fn wait_done(stream: &TextureStream) {
+        let start = Instant::now();
+        while !stream.is_done() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(stream.is_done());
+    }
+
     #[test]
     fn every_texture_arrives_once_and_the_host_is_woken() {
-        let textures: Vec<_> = (1..=5).map(|n| texture(png(n * 4, n * 2))).collect();
+        let scene = colour_scene((1..=5).map(|n| texture(png(n * 4, n * 2))).collect());
         let wakes = Arc::new(AtomicUsize::new(0));
         let counter = wakes.clone();
-        let stream = TextureStream::start(&textures, move || {
+        let stream = TextureStream::start(&scene, ModelLayers::ALL, move || {
             counter.fetch_add(1, Ordering::Relaxed);
         });
         let mut got = collect(&stream, 5);
@@ -308,22 +449,18 @@ mod tests {
             .map(|t| t.result.as_ref().unwrap().width)
             .collect();
         assert_eq!(sizes, [4, 8, 12, 16, 20]);
-        let start = Instant::now();
-        while !stream.is_done() && start.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        assert!(stream.is_done());
+        wait_done(&stream);
         assert!(wakes.load(Ordering::Relaxed) >= 5);
     }
 
     #[test]
     fn a_bad_texture_is_an_error_and_the_rest_still_arrive() {
-        let textures = vec![
+        let scene = colour_scene(vec![
             texture(png(4, 4)),
             texture(b"not an image".to_vec()),
             texture(png(8, 8)),
-        ];
-        let stream = TextureStream::start(&textures, || {});
+        ]);
+        let stream = TextureStream::start(&scene, ModelLayers::ALL, || {});
         let got = collect(&stream, 3);
         assert_eq!(got.len(), 3);
         assert!(got.iter().find(|t| t.index == 1).unwrap().result.is_err());
@@ -332,15 +469,89 @@ mod tests {
 
     #[test]
     fn cancelling_stops_the_workers_and_drops_what_is_queued() {
-        let textures: Vec<_> = (0..40).map(|_| texture(png(64, 64))).collect();
-        let stream = TextureStream::start(&textures, || {});
+        let scene = colour_scene((0..40).map(|_| texture(png(64, 64))).collect());
+        let stream = TextureStream::start(&scene, ModelLayers::ALL, || {});
         stream.cancel();
-        let start = Instant::now();
-        while !stream.is_done() && start.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        assert!(stream.is_done());
+        wait_done(&stream);
         assert!(stream.poll().is_none());
+    }
+
+    #[test]
+    fn after_cancel_the_host_is_never_woken_again() {
+        let scene = colour_scene((0..40).map(|_| texture(png(64, 64))).collect());
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = wakes.clone();
+        let stream = TextureStream::start(&scene, ModelLayers::ALL, move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        stream.cancel();
+        let at_cancel = wakes.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(wakes.load(Ordering::Relaxed), at_cancel);
+        // A layer turned on afterwards queues nothing either.
+        stream.set_layers(ModelLayers::NONE);
+        stream.set_layers(ModelLayers::ALL);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(stream.poll().is_none());
+    }
+
+    #[test]
+    fn a_layer_that_is_off_is_not_decoded_and_turning_it_on_decodes_only_what_is_missing() {
+        let scene = layered_scene();
+        let stream = TextureStream::start(
+            &scene,
+            ModelLayers::only(ModelLayer::Color).with(ModelLayer::Relief),
+            || {},
+        );
+        let first = collect(&stream, 2);
+        assert_eq!(first.len(), 2);
+        wait_done(&stream);
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(stream.poll().is_none(), "metal, shadows and glow stay off");
+        let mut indices: Vec<_> = first.iter().map(|t| t.index).collect();
+        indices.sort_unstable();
+        assert_eq!(indices, [2, 3]);
+
+        // The same layers again and a layer switched off change nothing.
+        stream.set_layers(ModelLayers::only(ModelLayer::Color).with(ModelLayer::Relief));
+        stream.set_layers(ModelLayers::only(ModelLayer::Color));
+        assert!(stream.is_done());
+
+        // Metal wants the shared data image (once, for metal and shadows); colour and relief are
+        // not decoded again.
+        stream.set_layers(ModelLayers::ALL.without(ModelLayer::Glow));
+        let more = collect(&stream, 1);
+        assert_eq!(more[0].index, 1);
+        wait_done(&stream);
+        assert!(stream.poll().is_none());
+
+        stream.set_layers(ModelLayers::ALL);
+        assert_eq!(collect(&stream, 1)[0].index, 0);
+        wait_done(&stream);
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(stream.poll().is_none(), "four textures in all, none twice");
+    }
+
+    #[test]
+    fn textures_come_colour_first_then_relief_metal_and_glow() {
+        let scene = layered_scene();
+        let stream = TextureStream::start_with(&scene, ModelLayers::ALL, || {}, 1);
+        let order: Vec<_> = collect(&stream, 4).iter().map(|t| t.index).collect();
+        // Colour (3), relief (2), the data image of metal and shadows (1), glow (0).
+        assert_eq!(order, [3, 2, 1, 0]);
+    }
+
+    #[test]
+    fn the_alpha_of_a_colour_texture_is_decoded_with_the_colour_layer_off() {
+        let mut scene = colour_scene(vec![texture(png(4, 4)), texture(png(4, 4))]);
+        scene.materials[0].alpha = AlphaMode::Mask(0.5);
+        let stream = TextureStream::start(&scene, ModelLayers::NONE, || {});
+        let got = collect(&stream, 1);
+        assert_eq!(got[0].index, 0, "the masked material's texture shapes it");
+        wait_done(&stream);
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(stream.poll().is_none(), "the opaque one is not needed");
     }
 
     #[test]
@@ -371,7 +582,7 @@ mod tests {
 
     #[test]
     fn an_empty_scene_has_nothing_to_wait_for() {
-        let stream = TextureStream::start(&[], || {});
+        let stream = TextureStream::start(&scene(Vec::new(), Vec::new()), ModelLayers::ALL, || {});
         assert!(stream.is_done());
         assert!(stream.poll().is_none());
         assert_eq!(stream.total(), 0);

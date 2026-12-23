@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use lanterna_core as lc;
 use lc::model3d::gl::GlRenderer;
-use lc::model3d::{DepthRange, Scene, TextureStream};
+use lc::model3d::{DepthRange, ModelLayers, Scene, TextureStream};
 
 use crate::error::LanternaError;
 use crate::listener::RenderHost;
@@ -123,7 +123,7 @@ impl ModelRenderer {
             match unsafe { gpu.gl.set_scene(&scene) } {
                 Ok(()) => {
                     let host = Arc::downgrade(&gpu.host);
-                    gpu.stream = Some(TextureStream::start(&scene.textures, move || {
+                    gpu.stream = Some(TextureStream::start(&scene, ModelLayers::ALL, move || {
                         if let Some(host) = host.upgrade() {
                             host.on_frame_ready();
                         }
