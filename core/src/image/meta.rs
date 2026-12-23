@@ -34,18 +34,36 @@ pub(crate) fn read_exif_tiff(path: &Path) -> Option<Vec<u8>> {
     .unwrap_or_default()
 }
 
+/// The shooting data of a picture as a TIFF block of its own.
+pub(crate) struct Shooting {
+    pub(crate) block: Vec<u8>,
+    /// A text of the user (comment, description, artist, copyright) is not in the block.
+    pub(crate) text_left_out: bool,
+}
+
 /// The shooting data of the picture of `path` as a TIFF block of its own, for a file whose EXIF is
 /// the file itself or lies in a box: a TIFF or camera file, JPEG XL, JPEG XR, JPEG 2000. Camera,
 /// moment, exposure and place are copied from an allow-list, with no maker note and no thumbnail;
 /// orientation says 1. Bounded like [`read`]; `None` when there is nothing or the file cannot be read.
-pub(crate) fn read_shooting_tiff(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_shooting(path: &Path) -> Option<Shooting> {
     catch_unwind(AssertUnwindSafe(|| {
         let mut file = File::open(path).ok()?;
         let mut budget = Budget::new(file.metadata().ok()?.len());
         let found = read_blocks(&mut file, &mut budget);
-        exif::shooting_block(&mut file, &mut budget, &found.exif)
+        exif::shooting_block(&mut file, &mut budget, &found.exif).map(|(block, text_left_out)| {
+            Shooting {
+                block,
+                text_left_out,
+            }
+        })
     }))
     .unwrap_or_default()
+}
+
+/// The block of [`read_shooting`] alone.
+#[cfg(test)]
+pub(crate) fn read_shooting_tiff(path: &Path) -> Option<Vec<u8>> {
+    read_shooting(path).map(|s| s.block)
 }
 
 /// The metadata of one image file.

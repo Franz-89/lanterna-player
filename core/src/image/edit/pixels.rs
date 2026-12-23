@@ -3,6 +3,24 @@
 use crate::error::{CoreError, Result};
 use crate::image::convert::check_dimensions;
 
+/// Most bytes a picture held for editing may take: what is decoded, and what is rendered.
+pub(crate) const MAX_PICTURE_BYTES: usize = 2 * 1024 * 1024 * 1024;
+
+/// How many samples a picture of `width` x `height` with `channels` of `sample_bytes` bytes has,
+/// or an error when it takes more than [`MAX_PICTURE_BYTES`].
+pub(crate) fn picture_samples(
+    width: u32,
+    height: u32,
+    channels: usize,
+    sample_bytes: usize,
+) -> Result<usize> {
+    (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|p| p.checked_mul(channels))
+        .filter(|n| n.saturating_mul(sample_bytes) <= MAX_PICTURE_BYTES)
+        .ok_or_else(|| CoreError::Io("the picture is too large to edit".into()))
+}
+
 /// The samples of a picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Samples {

@@ -189,3 +189,94 @@ fn hostile_exif_in_a_jpeg_never_blocks_the_save() {
     assert!(reported > 0, "some of the damage must be noticed");
     assert!(names(dir.path()).is_empty());
 }
+
+/// A PNG whose header says `width` x `height` at 16 bits with alpha and whose data is no data.
+fn png_header_only(path: &std::path::Path, width: u32, height: u32) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Sixteen);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_chunk(
+            png::chunk::IDAT,
+            &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_png_that_would_take_more_than_the_limit_is_refused_before_its_rows_are_read() {
+    let dir = folder();
+    let path = dir.path().join("big.png");
+    png_header_only(&path, 20_000, 15_000);
+    let error = crate::image::save::png_in::read(&path).err().unwrap();
+    assert!(error.to_string().contains("too large to edit"), "{error}");
+}
+
+#[test]
+fn a_two_hundred_megapixel_picture_is_within_the_limit() {
+    use crate::image::edit::picture_samples;
+    assert!(picture_samples(16_000, 12_500, 3, 1).is_ok());
+    assert!(picture_samples(16_000, 12_500, 4, 2).is_ok());
+    assert!(picture_samples(20_000, 15_000, 4, 2).is_err());
+}
+
+#[test]
+fn texts_beyond_the_budget_are_not_unpacked() {
+    let dir = folder();
+    let path = dir.path().join("texts.png");
+    {
+        let file = std::fs::File::create(&path).unwrap();
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 2, 2);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        // Packed once: the same megabyte of zeros in every chunk.
+        let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut packed, &vec![b'0'; (1 << 20) - 1]).unwrap();
+        let packed = packed.finish().unwrap();
+        for i in 0..2000 {
+            let chunk = [format!("k{i}").as_bytes(), &[0, 0], &packed].concat();
+            writer.write_chunk(png::chunk::zTXt, &chunk).unwrap();
+        }
+        writer.write_image_data(&[0; 12]).unwrap();
+    }
+    let began = std::time::Instant::now();
+    let decoded = crate::image::save::png_in::read(&path).unwrap();
+    assert!(decoded.text_lost);
+    // Unpacking every one of them, two gigabytes, takes far longer.
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn the_generated_display_p3_profile_is_a_complete_version_4_profile() {
+    let icc = crate::image::save::profile::display_p3_icc();
+    assert_eq!(icc[8], 4);
+    assert_eq!(&icc[36..40], b"acsp");
+    // The size, the tag table inside the profile, the md5 id left as zeros, the rendering intent.
+    assert_eq!(
+        u32::from_be_bytes(icc[0..4].try_into().unwrap()) as usize,
+        icc.len()
+    );
+    let tags = u32::from_be_bytes(icc[128..132].try_into().unwrap()) as usize;
+    for i in 0..tags {
+        let e = 132 + i * 12;
+        let at = u32::from_be_bytes(icc[e + 4..e + 8].try_into().unwrap()) as usize;
+        let len = u32::from_be_bytes(icc[e + 8..e + 12].try_into().unwrap()) as usize;
+        assert!(at.is_multiple_of(4) && at + len <= icc.len());
+    }
+    // A v4 profile has the chromatic adaptation tag of the primaries it was made with, and a
+    // media white point; and it still parses as the colour space it names.
+    for tag in [b"wtpt", b"chad", b"desc", b"cprt", b"rXYZ", b"rTRC"] {
+        assert!(
+            icc[132..132 + tags * 12].chunks(12).any(|e| &e[..4] == tag),
+            "{tag:?}"
+        );
+    }
+    assert!(crate::image::edit::ColorSpace::from_icc(&icc).is_ok());
+}

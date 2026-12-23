@@ -226,7 +226,7 @@ impl Adjustments {
     }
 
     /// Turn, mirror, straighten or crop is set.
-    pub(super) fn moves_pixels(&self) -> bool {
+    pub(crate) fn moves_pixels(&self) -> bool {
         self.turns != 0 || self.mirror || self.straighten.abs() > NEUTRAL || self.crop != Crop::FULL
     }
 

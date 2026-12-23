@@ -34,4 +34,5 @@ pub use geometry::{Geometry, output_size};
 pub use glsl::glsl;
 pub use history::{History, MAX_STEPS};
 pub use icc::ProfileError;
+pub(crate) use pixels::picture_samples;
 pub use pixels::{PixelBuf, Samples};

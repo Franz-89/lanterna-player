@@ -46,6 +46,61 @@ pub(super) fn icc_profile(path: &Path, format: ImageFormat) -> Option<Vec<u8>> {
     }
 }
 
+/// What `auxC` properties name as an alpha plane: not a picture of its own that is lost.
+const ALPHA_AUXILIARY: [&[u8]; 2] = [
+    b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha",
+    b"urn:mpeg:hevc:2015:auxid:1",
+];
+
+/// Whether the HEIF or AVIF file at `path` has an auxiliary picture that is not an alpha plane
+/// (an HDR gain map, a depth or matte picture): an `auxC` property among its item properties.
+pub(in crate::image::save) fn has_auxiliary_picture(path: &Path, format: ImageFormat) -> bool {
+    if !matches!(format, ImageFormat::Avif | ImageFormat::Heif) {
+        return false;
+    }
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let Ok(len) = file.metadata().map(|m| m.len()) else {
+        return false;
+    };
+    let mut reader = Reader {
+        budget: Budget::new(len),
+        file,
+    };
+    auxiliary(&mut reader, 0, len, 0, &mut 0)
+}
+
+fn auxiliary(r: &mut Reader, start: u64, end: u64, depth: usize, steps: &mut usize) -> bool {
+    let len = r.budget.len();
+    for b in children(&mut r.file, start, end, len, steps, MAX_ITEMS) {
+        let (body, box_end) = (b.content(), b.end());
+        match &b.kind {
+            b"meta" if depth < MAX_DEPTH => {
+                if auxiliary(r, body + 4, box_end, depth + 1, steps) {
+                    return true;
+                }
+            }
+            b"iprp" | b"ipco" if depth < MAX_DEPTH => {
+                if auxiliary(r, body, box_end, depth + 1, steps) {
+                    return true;
+                }
+            }
+            // A full box: version and flags, then the NUL-ended name of the kind of picture.
+            b"auxC" => {
+                let size = box_end.saturating_sub(body + 4).min(256);
+                let name = r.read(body + 4, size).unwrap_or_default();
+                let name = name.split(|b| *b == 0).next().unwrap_or_default();
+                if !ALPHA_AUXILIARY.contains(&name) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn webp(r: &mut Reader) -> Option<Vec<u8>> {
     let head = r.read(0, 12)?;
     if &head[..4] != b"RIFF" || &head[8..12] != b"WEBP" {

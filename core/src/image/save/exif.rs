@@ -4,6 +4,8 @@
 //!
 //! - Orientation becomes 1, because the pixels are turned upright.
 //! - The size fields (image size of IFD0, pixel dimensions of the EXIF IFD) say the new size.
+//! - Where the subject is (SubjectArea, SubjectLocation) is taken out when the geometry changes: it
+//!   is a place in the old pixels.
 //! - The embedded thumbnail is zeroed, cut off when it ends the block, and no IFD points to it.
 //! - The content identifier of an iPhone's maker note (what ties a photo to its Live Photo clip) is
 //!   taken out of the note.
@@ -20,6 +22,8 @@ const TAG_EXIF_IFD: u16 = 0x8769;
 const TAG_PIXEL_X: u16 = 0xA002;
 const TAG_PIXEL_Y: u16 = 0xA003;
 const TAG_MAKER_NOTE: u16 = 0x927C;
+const TAG_SUBJECT_AREA: u16 = 0x9214;
+const TAG_SUBJECT_LOCATION: u16 = 0xA214;
 const TAG_STRIP_OFFSETS: u16 = 0x0111;
 const TAG_STRIP_BYTES: u16 = 0x0117;
 const TAG_THUMBNAIL_OFFSET: u16 = 0x0201;
@@ -156,8 +160,18 @@ impl Block {
 }
 
 /// The block for a picture of `size` (width, height) made from `original`, a TIFF payload with or
-/// without the `Exif\0\0` header.
+/// without the `Exif\0\0` header, when the geometry of the picture is not the old one's.
 pub(super) fn for_new_picture(original: &[u8], size: (u32, u32)) -> Result<Vec<u8>> {
+    build(original, size, false)
+}
+
+/// Like [`for_new_picture`] for a picture that has the geometry of the old one: the place of the
+/// subject stays.
+pub(super) fn for_same_geometry(original: &[u8], size: (u32, u32)) -> Result<Vec<u8>> {
+    build(original, size, true)
+}
+
+fn build(original: &[u8], size: (u32, u32), same_geometry: bool) -> Result<Vec<u8>> {
     let tiff = original.strip_prefix(b"Exif\0\0").unwrap_or(original);
     if tiff.len() < 8 || tiff.len() > MAX_BLOCK {
         return Err(Problem::Damaged);
@@ -186,6 +200,11 @@ pub(super) fn for_new_picture(original: &[u8], size: (u32, u32)) -> Result<Vec<u
     }
     if let Some(at) = exif_ifd {
         patch_exif_ifd(&mut block, at, size)?;
+        if !same_geometry {
+            for tag in [TAG_SUBJECT_AREA, TAG_SUBJECT_LOCATION] {
+                remove_entry(&mut block, at, tag)?;
+            }
+        }
     }
     if let Some(cut) = drop_thumbnail(&mut block, next)? {
         block.bytes.truncate(cut);
@@ -218,6 +237,21 @@ fn patch_exif_ifd(block: &mut Block, at: usize, size: (u32, u32)) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// Takes the entry `tag` out of the IFD at `at`: the entries after it move up, the vacated bytes
+/// are zeroed and the count goes down. The value it pointed to stays where it is, unused.
+fn remove_entry(block: &mut Block, at: usize, tag: u16) -> Result<()> {
+    let (entries, next) = block.ifd(at)?;
+    let Some(index) = entries.iter().position(|e| e.tag == tag) else {
+        return Ok(());
+    };
+    let first_after = entries[index].at + 12;
+    let moved = block.bytes[first_after..next + 4].to_vec();
+    block.put(entries[index].at, &moved)?;
+    block.zero(entries[index].at + moved.len(), 12)?;
+    let count = block.u16_at(at)? - 1;
+    block.put_u16(at, count)
 }
 
 /// Takes the content identifier out of the Apple maker note at `note` (its entries and offsets

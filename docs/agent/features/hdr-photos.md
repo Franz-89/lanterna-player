@@ -5,9 +5,9 @@ description: JPEG photos with a gain map (Ultra HDR, ISO 21496-1, Apple) - how t
 tags: [core, windows, macos, image, hdr, rendering]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T08:18:24+01:00
+timestamp: 2026-12-23T10:30:48+01:00
 covers: [core/src/image/hdr.rs, core/src/image/hdr/**, core/src/image/pq.rs, core/src/engine/player/hdr.rs, core/tests/integration/hdr.rs, core/tests/common/ultra_hdr.rs, windows/src/platform/hdr_screen.rs, windows/src/platform/hdr_screen/**]
-src_hash: 7d4315a4ac7b
+src_hash: 7c3247e708aa
 ---
 PURPOSE: show on an HDR screen the light a phone recorded beside its SDR photo; neither mpv nor our FFmpeg applies a gain map. On an SDR screen nothing happens.
 ENTRY: `find_gain_map(path, &ImageMeta)` (core/src/image/hdr/find.rs), `render` (hdr/apply.rs), `Player::set_hdr_screen` (engine/player/hdr.rs); Windows `App::sync_hdr_screen` (windows/src/image_mode/hdr.rs); macOS `AppDelegate.syncHdrScreen`, `HDRPolicy.hdrScreen`, `GLRenderer.hdrPictureChanged`.

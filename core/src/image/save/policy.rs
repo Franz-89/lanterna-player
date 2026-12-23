@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::integrity;
 use crate::image::format::ImageFormat;
-use crate::image::hdr::find_gain_map;
+use crate::image::hdr::{find_gain_map, has_other_pictures};
 use crate::image::meta::{self, ImageMeta};
 use crate::image::motion::{MotionSource, find_motion};
 use crate::image::sniff::{Sniffed, sniff};
@@ -61,6 +61,12 @@ pub enum Refusal {
     /// container.
     #[error("only a JPEG or PNG file is overwritten, in the same format")]
     OtherFormat,
+    /// The file holds other pictures (a depth map, another view) that an edited picture would lose.
+    #[error("a photo with other pictures inside is never overwritten")]
+    OtherPictures,
+    /// This system cannot decode the format.
+    #[error("this system cannot open this format")]
+    System,
     /// The file is cut short or damaged: what could be read is saved as a copy, never over it.
     #[error("a damaged file is never overwritten")]
     Damaged,
@@ -89,6 +95,12 @@ pub(super) fn copy_extension(path: &Path, format: OutputFormat) -> String {
     }
 }
 
+/// Whether a system, Windows or not, can decode `format`: JPEG XR goes through the Windows imaging
+/// component.
+pub(super) fn decodable_here(format: ImageFormat, windows: bool) -> bool {
+    windows || format != ImageFormat::JpegXr
+}
+
 /// What is known about a file before anything is decoded.
 pub(super) struct Facts {
     pub(super) sniffed: Sniffed,
@@ -107,6 +119,9 @@ impl Facts {
     pub(super) fn editable(&self, path: &Path) -> Result<(), Refusal> {
         if self.sniffed.animated {
             return Err(Refusal::Animation);
+        }
+        if !decodable_here(self.sniffed.format, cfg!(windows)) {
+            return Err(Refusal::System);
         }
         let float_pnm =
             self.sniffed.format == ImageFormat::Pnm && has_extension(path, &["pfm", "phm"]);
@@ -135,6 +150,9 @@ impl Facts {
             Some(MotionSource::Embedded { .. }) => return Err(Refusal::MotionPhoto),
             Some(MotionSource::Sidecar(_)) => return Err(Refusal::LivePhoto),
             None => {}
+        }
+        if has_other_pictures(path, &self.meta) {
+            return Err(Refusal::OtherPictures);
         }
         let same_container = match format {
             ImageFormat::Jpeg => has_extension(path, &JPEG_EXTENSIONS),

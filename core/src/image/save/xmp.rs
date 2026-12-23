@@ -3,6 +3,8 @@
 //!
 //! - The orientation says 1 and the pixel sizes say the new size, in the attribute form and in the
 //!   element form.
+//! - Face and image regions and the panorama description (`GPano:`) say where things are in the old
+//!   pixels: they are taken out when the new picture is not the old one with the same geometry.
 //! - Camera Raw develop settings (`crs:`) are taken out: the pixels already carry them, and a second
 //!   program would apply them again. So is the embedded thumbnail (`xmp:Thumbnails`).
 //! - A packet that speaks of a gain map, a motion clip, a container directory or an extended part
@@ -28,17 +30,27 @@ const FALSE_IN_A_NEW_FILE: [&str; 11] = [
     "xmpnote",
 ];
 /// Namespaces whose usual prefix the edits rely on.
-const NAMESPACES: [(&str, &str); 4] = [
+const NAMESPACES: [(&str, &str); 8] = [
     ("xmp", "http://ns.adobe.com/xap/1.0/"),
     ("tiff", "http://ns.adobe.com/tiff/1.0/"),
     ("exif", "http://ns.adobe.com/exif/1.0/"),
     ("crs", "http://ns.adobe.com/camera-raw-settings/1.0/"),
+    (
+        "mwg-rs",
+        "http://www.metadataworkinggroup.com/schemas/regions/",
+    ),
+    ("MP", "http://ns.microsoft.com/photo/1.2/"),
+    ("Iptc4xmpExt", "http://iptc.org/std/Iptc4xmpExt/2008-02-29/"),
+    ("GPano", "http://ns.google.com/photos/1.0/panorama/"),
 ];
 const MAX_PACKET: usize = 1 << 20;
 const MAX_TOKENS: usize = 100_000;
 const MAX_DEPTH: usize = 64;
 /// Longest run of white space kept: the padding of a packet is not worth its bytes.
 const MAX_BLANK: usize = 64;
+/// Most attributes one tag may carry: a tag with more is not a description, and the check for a
+/// repeated name would cost more than the packet is worth.
+const MAX_ATTRIBUTES: usize = 256;
 
 /// The packet cannot be carried over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,7 +173,10 @@ fn tag(s: &str) -> Result<(Token<'_>, usize)> {
             .find(|c: char| !is_name_char(c))
             .unwrap_or(trimmed.len());
         let n = &trimmed[..n_end];
-        if !n.chars().next().is_some_and(is_name_start) || attrs.iter().any(|a| a.name == n) {
+        if attrs.len() >= MAX_ATTRIBUTES
+            || !n.chars().next().is_some_and(is_name_start)
+            || attrs.iter().any(|a| a.name == n)
+        {
             return Err(Unsafe);
         }
         let after = trimmed[n_end..].trim_start_matches([' ', '\t', '\r', '\n']);
@@ -288,9 +303,31 @@ fn new_value(name: &str, size: (u32, u32)) -> Option<String> {
     }
 }
 
-/// Whether the element or attribute `name` is left out: develop settings and the thumbnail.
-fn is_left_out(name: &str) -> bool {
-    name.starts_with("crs:") || name == "xmp:Thumbnails"
+/// Whether `name` describes places in the old pixels: regions of faces and of the image, and the
+/// panorama the picture is a part of.
+fn is_tied_to_pixels(name: &str) -> bool {
+    name.starts_with("mwg-rs:")
+        || name == "MP:RegionInfo"
+        || name == "Iptc4xmpExt:ImageRegion"
+        || name.starts_with("GPano:")
+}
+
+/// What an edit takes out of a packet.
+#[derive(Clone, Copy)]
+struct Edit {
+    size: (u32, u32),
+    /// The new picture has the geometry of the old one, so places in it are still true.
+    same_geometry: bool,
+}
+
+impl Edit {
+    /// Whether the element or attribute `name` is left out: develop settings, the thumbnail and,
+    /// unless the geometry stays, what is tied to the old pixels.
+    fn leaves_out(self, name: &str) -> bool {
+        name.starts_with("crs:")
+            || name == "xmp:Thumbnails"
+            || (!self.same_geometry && is_tied_to_pixels(name))
+    }
 }
 
 /// The index just after the end tag of the element that starts at `tokens[i]`.
@@ -318,10 +355,10 @@ fn after_element(tokens: &[Token], i: usize) -> Result<usize> {
 }
 
 /// `tag` rebuilt with the attributes that are left out gone and the sizes and orientation new.
-fn rebuilt(name: &str, attrs: &[Attr], empty: bool, size: (u32, u32)) -> String {
+fn rebuilt(name: &str, attrs: &[Attr], empty: bool, edit: Edit) -> String {
     let mut out = format!("<{name}");
-    for a in attrs.iter().filter(|a| !is_left_out(a.name)) {
-        let value = new_value(a.name, size);
+    for a in attrs.iter().filter(|a| !edit.leaves_out(a.name)) {
+        let value = new_value(a.name, edit.size);
         out.push_str(&format!(
             " {}={q}{}{q}",
             a.name,
@@ -333,8 +370,43 @@ fn rebuilt(name: &str, attrs: &[Attr], empty: bool, size: (u32, u32)) -> String 
     out
 }
 
-/// The packet for a picture of `size`, or [`Unsafe`] when it cannot be carried over.
+/// The packet for a picture of `size` whose geometry is not the old one's, or [`Unsafe`] when it
+/// cannot be carried over.
 pub(super) fn for_new_picture(packet: &str, size: (u32, u32)) -> Result<String> {
+    rewrite(
+        packet,
+        Edit {
+            size,
+            same_geometry: false,
+        },
+    )
+}
+
+/// The packet for a picture of `size` that has the geometry of the old one.
+pub(super) fn for_same_geometry(packet: &str, size: (u32, u32)) -> Result<String> {
+    rewrite(
+        packet,
+        Edit {
+            size,
+            same_geometry: true,
+        },
+    )
+}
+
+/// Whether `packet` has regions or a panorama description, which [`for_new_picture`] takes out.
+pub(super) fn has_places(packet: &str) -> bool {
+    parse(packet).is_ok_and(|tokens| {
+        tokens.iter().any(|t| match &t.kind {
+            Kind::Start { name, attrs, .. } => {
+                is_tied_to_pixels(name) || attrs.iter().any(|a| is_tied_to_pixels(a.name))
+            }
+            _ => false,
+        })
+    })
+}
+
+fn rewrite(packet: &str, edit: Edit) -> Result<String> {
+    let size = edit.size;
     let lower = packet.to_ascii_lowercase();
     if FALSE_IN_A_NEW_FILE.iter().any(|word| lower.contains(word)) {
         return Err(Unsafe);
@@ -348,7 +420,7 @@ pub(super) fn for_new_picture(packet: &str, size: (u32, u32)) -> Result<String> 
     while i < tokens.len() {
         let token = &tokens[i];
         match &token.kind {
-            Kind::Start { name, .. } if is_left_out(name) => {
+            Kind::Start { name, .. } if edit.leaves_out(name) => {
                 i = after_element(&tokens, i)?;
                 continue;
             }
@@ -364,7 +436,7 @@ pub(super) fn for_new_picture(packet: &str, size: (u32, u32)) -> Result<String> 
                     if *empty || end != name {
                         return Err(Unsafe);
                     }
-                    out.push_str(&rebuilt(name, attrs, false, size));
+                    out.push_str(&rebuilt(name, attrs, false, edit));
                     out.push_str(&value);
                     out.push_str(tokens[i + 2].raw);
                     i += 3;
@@ -372,9 +444,9 @@ pub(super) fn for_new_picture(packet: &str, size: (u32, u32)) -> Result<String> 
                 }
                 let changed = attrs
                     .iter()
-                    .any(|a| is_left_out(a.name) || new_value(a.name, size).is_some());
+                    .any(|a| edit.leaves_out(a.name) || new_value(a.name, size).is_some());
                 if changed {
-                    out.push_str(&rebuilt(name, attrs, *empty, size));
+                    out.push_str(&rebuilt(name, attrs, *empty, edit));
                 } else {
                     out.push_str(token.raw);
                 }

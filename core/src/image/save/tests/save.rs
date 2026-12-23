@@ -389,6 +389,29 @@ fn a_png_with_exif_orientation_is_turned_and_keeps_its_shooting_data() {
 }
 
 #[test]
+fn an_exif_chunk_after_the_picture_data_is_used_like_one_before_it() {
+    let dir = folder();
+    let stored = gradient(30, 20);
+    let block = exif(Fixture {
+        orientation: 6,
+        size: (30, 20),
+        ..Fixture::default()
+    });
+    let early = dir.path().join("early.png");
+    encode_png(&stored, &Profile::None, Some(&block), &early).unwrap();
+    let late = file(
+        dir.path(),
+        "late.png",
+        &chunk_after_the_data(&std::fs::read(&early).unwrap(), b"eXIf"),
+    );
+    let saved = copy(&late, &Adjustments::default());
+    assert_eq!(saved.size, (20, 30));
+    assert!(!saved.dropped.contains(&Dropped::Exif));
+    let out = crate::image::save::png_in::read(&saved.path).unwrap();
+    assert_eq!(find_tiff_orientation(out.exif.as_deref().unwrap()), Some(1));
+}
+
+#[test]
 fn copies_get_the_next_free_name_and_never_replace_anything() {
     let dir = folder();
     let path = jpeg(dir.path(), "a.jpg", &gradient(16, 16), None, None);
@@ -653,46 +676,28 @@ fn what_cannot_be_kept_is_reported() {
             .exif
             .is_none()
     );
-    // A block that is too big for a segment is left out of a JPEG and reported.
-    let mut dropped = Vec::new();
-    let big = vec![0u8; 70_000];
-    let to = file(dir.path(), "big.jpg", b"");
-    crate::image::save::write(
-        &gradient(8, 8),
+    // A block that is too big for a segment is left out of a JPEG and reported, and so is an XMP
+    // packet that does not fit one.
+    let mut facts = crate::image::save::policy_facts(&path);
+    let mut big = exif(Fixture::default());
+    big.resize(70_000, 0);
+    facts.meta.xmp = vec![format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><!--{}--></x:xmpmeta>",
+        "x".repeat(70_000)
+    )];
+    let carried = crate::image::save::carry(
+        &path,
+        &facts,
         OutputFormat::Jpeg,
-        crate::image::save::Parts {
-            profile: &Profile::None,
+        ((16, 16), false),
+        crate::image::save::Found {
             exif: Some(big),
-            xmp: None,
-            extras: Default::default(),
+            lost: Vec::new(),
         },
-        &to,
-        &mut dropped,
-    )
-    .unwrap();
-    assert_eq!(dropped, [Dropped::ExifTooLarge]);
-    // An XMP packet that does not fit a segment is left out the same way.
-    let mut dropped = Vec::new();
-    crate::image::save::write(
-        &gradient(8, 8),
-        OutputFormat::Jpeg,
-        crate::image::save::Parts {
-            profile: &Profile::None,
-            exif: None,
-            xmp: Some("x".repeat(70_000)),
-            extras: Default::default(),
-        },
-        &to,
-        &mut dropped,
-    )
-    .unwrap();
-    assert_eq!(dropped, [Dropped::Xmp]);
-    assert!(
-        headers(&std::fs::read(&to).unwrap())
-            .unwrap()
-            .exif
-            .is_none()
     );
+    assert!(carried.exif.is_none() && carried.xmp.is_none());
+    assert!(carried.dropped.contains(&Dropped::ExifTooLarge));
+    assert!(carried.dropped.contains(&Dropped::Xmp));
 }
 
 #[test]
@@ -711,4 +716,39 @@ fn a_motion_photo_is_saved_as_a_still_and_says_the_clip_is_gone() {
         "the clip must not be copied"
     );
     assert!(!bytes.windows(10).any(|w| w == b"MicroVideo"));
+}
+
+#[test]
+fn regions_go_with_a_crop_and_stay_when_the_picture_is_only_encoded_again() {
+    let dir = folder();
+    let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\
+         <rdf:Description xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+         xmlns:mwg-rs=\"http://www.metadataworkinggroup.com/schemas/regions/\">\
+         <dc:title>kept</dc:title><mwg-rs:Regions>faces</mwg-rs:Regions></rdf:Description></rdf:RDF></x:xmpmeta>";
+    let bytes = encode_jpeg(
+        &gradient(32, 24),
+        QUALITY,
+        Metadata {
+            xmp: Some(packet.as_bytes()),
+            ..Metadata::default()
+        },
+    )
+    .unwrap();
+    let path = file(dir.path(), "faces.jpg", &bytes);
+    let text =
+        |saved: &Saved| String::from_utf8_lossy(&std::fs::read(&saved.path).unwrap()).into_owned();
+    let same = copy(&path, &exposure());
+    assert!(text(&same).contains("mwg-rs:Regions") && !same.dropped.contains(&Dropped::Regions));
+    let cropped = Adjustments {
+        crop: crate::image::edit::Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 0.5,
+        },
+        ..Adjustments::default()
+    };
+    let saved = copy(&path, &cropped);
+    assert!(text(&saved).contains("kept") && !text(&saved).contains("mwg-rs:Regions"));
+    assert!(saved.dropped.contains(&Dropped::Regions));
 }

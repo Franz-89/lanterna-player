@@ -53,6 +53,11 @@ impl Extras {
         extras
     }
 
+    /// Whether any room is left for a text, which is worth looking at before it is unpacked.
+    pub(super) fn has_room(used: usize) -> bool {
+        used < MAX_TEXT
+    }
+
     /// Room for one more text of `len` bytes.
     pub(super) fn text_fits(used: &mut usize, len: usize) -> bool {
         *used += len;

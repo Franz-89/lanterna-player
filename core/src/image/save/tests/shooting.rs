@@ -350,3 +350,25 @@ fn a_tiff_picture_saved_through_libmpv_keeps_its_shooting_data() {
     );
     assert!(saved.dropped.is_empty(), "{:?}", saved.dropped);
 }
+
+#[test]
+fn only_a_text_of_the_user_that_is_left_out_is_reported() {
+    let dir = folder();
+    // Make, a long description and a comment: the description and the comment are the user's own.
+    let long = tiff(
+        vec![ascii(0x010F, "Canon"), ascii(0x010E, &"d".repeat(3000))],
+        vec![undefined(0x9286, b"ASCII\0\0\0hello".to_vec())],
+        vec![],
+    );
+    let path = file(dir.path(), "long.tif", &long);
+    let shooting = meta::read_shooting(&path).unwrap();
+    assert!(shooting.text_left_out);
+    // A maker note is left out by design and says nothing.
+    let plain = tiff(
+        vec![ascii(0x010F, "Canon")],
+        vec![undefined(0x927C, vec![7; 50])],
+        vec![],
+    );
+    let path = file(dir.path(), "plain.tif", &plain);
+    assert!(!meta::read_shooting(&path).unwrap().text_left_out);
+}

@@ -38,7 +38,10 @@ impl From<CoreError> for EditError {
 
 impl From<std::io::Error> for EditError {
     fn from(error: std::io::Error) -> Self {
-        if error.kind() == std::io::ErrorKind::PermissionDenied {
+        // Windows says "in use" when another program holds the file and cannot be replaced.
+        const SHARING_VIOLATION: i32 = 32;
+        let in_use = cfg!(windows) && error.raw_os_error() == Some(SHARING_VIOLATION);
+        if error.kind() == std::io::ErrorKind::PermissionDenied || in_use {
             Self::NotWritable
         } else {
             Self::Failed(CoreError::from(error))
