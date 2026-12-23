@@ -115,49 +115,24 @@ pub fn initial_view(projection: Projection) -> ViewState {
     lc::ViewState::initial(&projection.into()).into()
 }
 
+/// The fragment shader of the 360 projection for a desktop OpenGL 3.2 core context (GLSL 150), with
+/// its `#version` line: the one text of the maths all three apps share. The uniforms it declares
+/// (`uTex`, `uSize`, `uTarget`, `uYaw` ... `uEac`) are the app's to upload.
+#[uniffi::export]
+pub fn sphere_fragment_shader() -> String {
+    lc::video360::shader::GL.to_owned()
+}
+
 /// The other lens file of an Insta360 pair (`_00_` <-> `_10_`), whether or not it exists; `None` for any other file.
 #[uniffi::export]
 pub fn insta360_twin_of(path: String) -> Option<String> {
     lc::video360::insta360::twin_of(Path::new(&path)).map(|p| p.to_string_lossy().into_owned())
 }
 
-/// Two-letter language code of the operating system.
-#[uniffi::export]
-pub fn os_language() -> String {
-    lc::os_language()
-}
-
-/// Extensions treated as video, lowercase without the dot.
-#[uniffi::export]
-pub fn video_extensions() -> Vec<String> {
-    lc::media::formats::VIDEO_EXTENSIONS
-        .iter()
-        .map(|e| e.to_string())
-        .collect()
-}
-
 /// Extensions of subtitle files, lowercase without the dot (the list every app's picker offers).
 #[uniffi::export]
 pub fn subtitle_extensions() -> Vec<String> {
     lc::media::formats::SUBTITLE_EXTENSIONS
-        .iter()
-        .map(|e| e.to_string())
-        .collect()
-}
-
-/// Extensions treated as audio, lowercase without the dot.
-#[uniffi::export]
-pub fn audio_extensions() -> Vec<String> {
-    lc::media::formats::AUDIO_EXTENSIONS
-        .iter()
-        .map(|e| e.to_string())
-        .collect()
-}
-
-/// Extensions treated as images, lowercase without the dot.
-#[uniffi::export]
-pub fn image_extensions() -> Vec<String> {
-    lc::media::formats::IMAGE_EXTENSIONS
         .iter()
         .map(|e| e.to_string())
         .collect()
@@ -204,24 +179,6 @@ pub fn key_scope_for_state(has_media: bool, profile: MediaProfile) -> KeyScope {
     lc::media::profile::KeyScope::for_state(has_media, profile.into()).into()
 }
 
-/// Whether a shortcut bound in `binding` acts while `active` is the current scope.
-#[uniffi::export]
-pub fn key_scope_matches(binding: KeyScope, active: KeyScope) -> bool {
-    lc::media::profile::KeyScope::from(binding).matches(active.into())
-}
-
-/// Whether shortcuts bound in `a` and `b` can both act at the same time.
-#[uniffi::export]
-pub fn key_scope_overlaps(a: KeyScope, b: KeyScope) -> bool {
-    lc::media::profile::KeyScope::from(a).overlaps(b.into())
-}
-
-/// The bar set the window shows: the compact bar only in a framed compact window, the timeline bar otherwise.
-#[uniffi::export]
-pub fn bar_set_shown(bar: BarSet, framed: bool) -> BarSet {
-    lc::media::profile::BarSet::from(bar).shown(framed).into()
-}
-
 /// What power hold the current playback needs; `None` lets the Mac and the display sleep.
 #[uniffi::export]
 pub fn keep_awake(
@@ -233,39 +190,6 @@ pub fn keep_awake(
 ) -> Option<KeepAwake> {
     lc::media::profile::keep_awake(has_media, profile.into(), paused, eof_reached, slideshow)
         .map(Into::into)
-}
-
-/// Which playback commands a menu offers for `context`.
-#[uniffi::export]
-pub fn command_capabilities(context: CommandContext) -> CommandCapabilities {
-    lc::media::commands::capabilities(&context.into()).into()
-}
-
-/// A log recording format the player converts, for the Log colors menu.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct LogColorFormat {
-    /// The text `Player::set_log_colors` takes.
-    pub id: String,
-    /// The name in the menu, the same in every language.
-    pub label: String,
-}
-
-/// The log recording formats, in menu order.
-#[uniffi::export]
-pub fn log_color_formats() -> Vec<LogColorFormat> {
-    lc::media::log_video::LogProfile::ALL
-        .into_iter()
-        .map(|p| LogColorFormat {
-            id: p.id().into(),
-            label: p.label().into(),
-        })
-        .collect()
-}
-
-/// Whether the path has a video or audio extension.
-#[uniffi::export]
-pub fn is_media_file(path: String) -> bool {
-    lc::media::formats::is_media_file(Path::new(&path))
 }
 
 /// Whether the picture carries a levelling the "Level horizon" setting can apply (the camera's motion data of a
@@ -330,24 +254,6 @@ pub fn volume_limit(casting: bool) -> f64 {
     lc::volume_limit(casting)
 }
 
-/// Seconds the seek step row offers.
-#[uniffi::export]
-pub fn offered_seek_steps() -> Vec<u32> {
-    lc::settings::choices::SEEK_STEPS.to_vec()
-}
-
-/// Percent the volume step row offers.
-#[uniffi::export]
-pub fn offered_volume_steps() -> Vec<u32> {
-    lc::settings::choices::VOLUME_STEPS.to_vec()
-}
-
-/// The slideshow interval choices in seconds, with `current` added in its sorted place when it is not on the list.
-#[uniffi::export]
-pub fn offered_slideshow_intervals(current: u32) -> Vec<u32> {
-    lc::settings::choices::slideshow_choices(current).0
-}
-
 /// How many files the Recent menu lists.
 #[uniffi::export]
 pub fn offered_recent_menu_limit() -> u32 {
@@ -366,54 +272,6 @@ pub fn audio_delay_step() -> i64 {
     lc::settings::choices::DELAY_STEP_AUDIO_MS
 }
 
-/// The subtitle mode choices in display order.
-#[uniffi::export]
-pub fn offered_subtitle_modes() -> Vec<SubtitleMode> {
-    lc::settings::choices::SUBTITLE_MODES
-        .map(Into::into)
-        .to_vec()
-}
-
-/// The skip-intro choices in display order.
-#[uniffi::export]
-pub fn offered_skip_modes() -> Vec<SkipMode> {
-    lc::settings::choices::SKIP_MODES.map(Into::into).to_vec()
-}
-
-/// The window-size choices in display order.
-#[uniffi::export]
-pub fn offered_window_sizes() -> Vec<WindowSize> {
-    lc::settings::choices::WINDOW_SIZES.map(Into::into).to_vec()
-}
-
-/// The speech model choices in display order.
-#[uniffi::export]
-pub fn offered_speech_models() -> Vec<SpeechModel> {
-    lc::settings::choices::SPEECH_MODELS
-        .map(Into::into)
-        .to_vec()
-}
-
-/// The translation model choices in display order.
-#[uniffi::export]
-pub fn offered_translation_models() -> Vec<TranslationChoice> {
-    lc::settings::choices::TRANSLATION_MODELS
-        .map(Into::into)
-        .to_vec()
-}
-
-/// The playback speeds the menus offer, in order.
-#[uniffi::export]
-pub fn offered_speeds() -> Vec<f64> {
-    lc::media::commands::SPEEDS.to_vec()
-}
-
-/// The rotations the Rotate menu offers, in degrees clockwise.
-#[uniffi::export]
-pub fn offered_rotations() -> Vec<u32> {
-    lc::media::commands::ROTATIONS.to_vec()
-}
-
 /// ISO 639-1 codes of the languages offered for the preferred audio and subtitle languages, in list order.
 #[uniffi::export]
 pub fn preferred_languages() -> Vec<String> {
@@ -421,32 +279,6 @@ pub fn preferred_languages() -> Vec<String> {
         .iter()
         .map(|c| c.to_string())
         .collect()
-}
-
-/// The choices of a preferred-language row: the language codes in display order (a current language that
-/// is not offered comes first, in lowercase), then the app adds its "no preference" option.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct LanguageOptions {
-    pub codes: Vec<String>,
-    /// The option matching the current language; `codes.len()` (the "no preference" option) when none.
-    pub selected: u32,
-}
-
-/// Choices of a preferred-language row and the one matching `current` (the first preferred language).
-#[uniffi::export]
-pub fn preferred_language_options(current: Option<String>) -> LanguageOptions {
-    let options = lc::media::tracks::preferred_language_options(current.as_deref());
-    LanguageOptions {
-        selected: u32::try_from(options.selected).unwrap_or(u32::MAX),
-        codes: options.codes,
-    }
-}
-
-/// Preferred-language list after choosing option `index` of a row built from `preferred_language_options`
-/// for `list`: the choice goes first, the other entries stay as fall-backs (at most three in all).
-#[uniffi::export]
-pub fn apply_preferred_language(list: Vec<String>, index: u32) -> Vec<String> {
-    lc::media::tracks::apply_preferred_language(&list, index as usize)
 }
 
 /// File name of a screenshot: `<title> <timestamp>.png`, the title made safe for a file name by the
@@ -480,12 +312,6 @@ pub fn screenshot_file_path(
 #[uniffi::export]
 pub fn resume_end_margin() -> f64 {
     lc::ResumeRules::default().end_margin
-}
-
-/// Whether two paths name the same file the way the recent list compares them.
-#[uniffi::export]
-pub fn same_recent_file(a: String, b: String) -> bool {
-    lc::library::recent::same_recent_file(Path::new(&a), Path::new(&b))
 }
 
 /// The repeat mode the repeat command switches to: off, the file, the folder, off again.

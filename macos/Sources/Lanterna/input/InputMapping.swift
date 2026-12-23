@@ -1,292 +1,72 @@
 import AppKit
 import LanternaCore
 
-/// What a key press asks the player to do. The table is `KeyBindings.swift`.
-enum KeyAction: Equatable {
-    case togglePause
-    case toggleFullscreen
-    case leaveFullscreen
-    case togglePip
-    /// ← / → : the configured seek step, in the given direction.
-    case seekStep(direction: Int)
-    /// J / L : a fixed number of seconds.
-    case seekSeconds(Double)
-    /// ⇧← / ⇧→ : one frame when paused, a minute otherwise.
-    case frameOrMinute(forward: Bool)
-    /// ↑ / ↓ : the configured volume step.
-    case volumeStep(direction: Int)
-    case toggleMute
-    case cycleSubtitles
-    /// C : subtitles off, or back on with the track used last.
-    case toggleSubtitles
-    case cycleAudio
-    /// G / H : subtitle delay by `step` milliseconds.
-    case subtitleDelay(step: Int)
-    /// ⇧G / ⇧H : audio delay by `step` milliseconds.
-    case audioDelay(step: Int)
-    /// D : clearer dialogue on or off.
-    case toggleClearerDialogue
-    /// B : sets the A point, then the B point of the A-B repeat, then clears it.
-    case repeatAb
-    /// Z : fills the window with the picture, cropping the black bars.
-    case toggleFillScreen
-    case nextFile
-    case previousFile
-    /// 0–9 : jump to that tenth of the duration (0 is the start).
-    case seekPercent(Int)
-    /// , / . : one frame back or forward, only while paused.
-    case frameStep(forward: Bool)
-    /// < / > (⇧, ⇧.) : one speed step (a quarter) down or up.
-    case speedStep(direction: Int)
-    /// ⌥ + arrows (360 video only): turn the view by 15 degrees, `yaw` right (+) and `pitch` up (+).
-    case look(yaw: Int, pitch: Int)
-    /// ⌘+ / ⌘− (360 video only): narrower (+1) or wider (−1) field of view.
-    case zoomView(steps: Int)
-    /// R (360 video only): back to the initial view.
-    case resetView
-    /// X : skips the intro, recap, credits or preview being played.
-    case skipChapter
-    /// ⇧X : marks where the intro of the series starts, then where it ends.
-    case markIntro
-    /// T : the sleep timer's next setting.
-    case cycleSleepTimer
-    /// ⌘V : plays the address on the clipboard.
-    case pasteAddress
-    /// ⇧F10, the Menu key, ⌃↩ : the context menu, at the focused control or the middle of the video.
-    case showContextMenu
-    /// Space (images): starts or stops the slideshow.
-    case toggleSlideshow
-    /// Z (images): fit the window, or the picture's own size.
-    case imageToggleActualSize
-    /// + / − and ⌘+ / ⌘− (images): zoom in (+1) or out (−1) by one step around the middle.
-    case imageZoom(steps: Int)
-    /// ⌘0 (images): back to fit.
-    case imageResetView
-    /// R / ⇧R (images): a quarter turn clockwise (+1) or counterclockwise (−1).
-    case rotateStep(Int)
-    /// I (images and 3D models): opens or closes the information panel of the picture or the model.
-    case showImageInfo
-    /// L (images with a clip): plays the motion of a photo once, or brings the picture back.
-    case toggleMotion
-    /// + / − and ⌘+ / ⌘− (3D models): zoom in (+1) or out (−1) by one step around the middle.
-    case modelZoom(steps: Int)
-    /// ⌘0 (3D models): back to the first view.
-    case modelResetView
-    /// Space (3D models): the turntable starts or stops.
-    case toggleTurntable
-    /// W (3D models): the wireframe is on or off.
-    case toggleWireframe
-
-    /// The mode the key acts in: images and models have their own keys, video and the empty window the timed ones; the
-    /// look keys work on any picture shown as 360 and turn a model. `showImageInfo` is `.any` because it is the key of
-    /// both an image and a model; only `imageAction` and `modelAction` produce it, and video's I stays Picture-in-Picture.
-    var scope: KeyScope {
-        switch self {
-        case .toggleSlideshow, .imageToggleActualSize, .imageZoom, .imageResetView, .rotateStep, .toggleMotion: .image
-        case .modelZoom, .modelResetView, .toggleTurntable, .toggleWireframe: .model
-        case .togglePause, .toggleFullscreen, .leaveFullscreen, .frameOrMinute, .frameStep, .nextFile, .previousFile,
-             .pasteAddress, .showContextMenu, .look, .showImageInfo: .any
-        default: .timed
-        }
-    }
-
-    /// Whether the action belongs to 360 video: elsewhere the key is left alone.
-    var needs360: Bool {
-        switch self {
-        case .look, .zoomView, .resetView: true
-        default: false
-        }
-    }
-
-    /// What the key does to a picture shown as a 360 view when it is one of the zoom and fit keys of a flat picture.
-    var viewInstead: ViewInstead? {
-        switch self {
-        case .imageZoom(let steps): .zoom(steps: steps)
-        case .imageToggleActualSize, .imageResetView, .rotateStep: .reset
-        default: nil
-        }
-    }
-
-    /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
-    var repeats: Bool {
-        switch self {
-        case .seekStep, .seekSeconds, .frameOrMinute, .frameStep, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay, .imageZoom, .modelZoom: true
-        default: false
-        }
-    }
-}
-
-/// The effect of a picture key on the 360 view of a picture: zoom it by the 360 key step, or go back to the first view.
-enum ViewInstead: Equatable {
-    case zoom(steps: Int)
-    case reset
-}
-
-/// Key press to action. Pure: no AppKit state, so the table can be tested.
+/// AppKit key events as the keys of the core's keyboard table (`commandForKey`), which says what each one does.
+/// Pure: no AppKit state, so the translation can be tested.
 enum KeyMap {
     static let returnKey: UInt16 = 36, keypadEnter: UInt16 = 76, escape: UInt16 = 53
-    /// F10 and the Menu key of a PC keyboard (`kVK_F10`, `kVK_ContextualMenu`).
-    static let f10: UInt16 = 109, contextMenu: UInt16 = 110
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
-    static let space: UInt16 = 49
 
-    /// `characters` is `charactersIgnoringModifiers`. Keys with ⌘, ⌃ or ⌥ are never ours (menu shortcuts
-    /// and system ones) except ⌘V (the copied address) and the 360 keys: ⌥ + arrows and ⌘+ / ⌘− (⌃ + arrows belong to Mission
-    /// Control's spaces); ⇧ only changes the arrows.
-    static func action(
+    /// The keys known by their place on the keyboard (`kVK_*`); the others are known by what they type.
+    private static let byCode: [UInt16: ShortcutKey] = [
+        returnKey: .enter, keypadEnter: .enter, escape: .escape, 48: .tab, 49: .space, 51: .backspace,
+        left: .left, right: .right, down: .down, up: .up, 115: .home, 116: .pageUp, 119: .end, 121: .pageDown,
+        122: .function(number: 1), 109: .function(number: 10), 103: .function(number: 11),
+        // The Menu key of a PC keyboard.
+        110: .menu,
+    ]
+
+    /// `characters` is `charactersIgnoringModifiers`.
+    static func key(keyCode: UInt16, characters: String?) -> ShortcutKey? {
+        byCode[keyCode] ?? characters.map { .character(value: $0) }
+    }
+
+    static func mods(_ flags: NSEvent.ModifierFlags) -> KeyMods {
+        KeyMods(
+            command: flags.contains(.command), control: flags.contains(.control), option: flags.contains(.option),
+            shift: flags.contains(.shift))
+    }
+
+    /// The command of a key press for the window; the keys of the menu bar and of the focused bar are not among them.
+    static func command(
         keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags, scope: KeyScope = .timed
-    ) -> KeyAction? {
-        let mods = modifiers.intersection([.command, .control, .option, .shift])
-        let found = (scope == .image ? imageAction(keyCode: keyCode, characters: characters, modifiers: mods) : nil)
-            ?? (scope == .model ? modelAction(keyCode: keyCode, characters: characters, modifiers: mods) : nil)
-            ?? commonAction(keyCode: keyCode, characters: characters, modifiers: mods)
-        guard let found, keyScopeMatches(binding: found.scope, active: scope) else { return nil }
-        return found
+    ) -> Command? {
+        key(keyCode: keyCode, characters: characters).flatMap { commandForKey(key: $0, mods: mods(modifiers), scope: scope) }
     }
+}
 
-    /// The keys of images: previous and next picture, the slideshow, zoom, rotation, the information and the motion
-    /// of a photo. They shadow the keys of the same name in video (arrows, Space, Z, R, I, L, + and −).
-    private static func imageAction(keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags) -> KeyAction? {
-        let plain = mods.isEmpty, shift = mods == [.shift]
-        if plain {
-            switch keyCode {
-            case left: return .previousFile
-            case right: return .nextFile
-            case space: return .toggleSlideshow
-            default: break
-            }
-        }
-        guard let key = characters?.lowercased(), key.count == 1 else { return nil }
-        if mods == [.command] && key == "0" { return .imageResetView }
-        guard plain || shift || mods == [.command] || mods == [.command, .shift] else { return nil }
+extension KeyChord {
+    /// The `keyEquivalent` of a menu item; empty for a key no menu item takes.
+    var menuKey: String {
+        func scalar(_ key: Int) -> String { String(UnicodeScalar(UInt32(key)).map(Character.init) ?? " ") }
         switch key {
-        case "+", "=": return .imageZoom(steps: 1)
-        case "-", "_": return .imageZoom(steps: -1)
-        default: break
-        }
-        guard plain || shift else { return nil }
-        switch key {
-        case "z": return plain ? .imageToggleActualSize : nil
-        case "r": return .rotateStep(plain ? 1 : -1)
-        case "i": return plain ? .showImageInfo : nil
-        case "l": return plain ? .toggleMotion : nil
-        default: return nil
+        case .character(let value): return value.lowercased()
+        case .left: return scalar(NSLeftArrowFunctionKey)
+        case .right: return scalar(NSRightArrowFunctionKey)
+        case .up: return scalar(NSUpArrowFunctionKey)
+        case .down: return scalar(NSDownArrowFunctionKey)
+        case .space: return " "
+        case .enter: return "\r"
+        case .escape: return "\u{1B}"
+        case .tab: return "\t"
+        case .backspace: return "\u{8}"
+        case .pageUp: return scalar(NSPageUpFunctionKey)
+        case .pageDown: return scalar(NSPageDownFunctionKey)
+        case .home: return scalar(NSHomeFunctionKey)
+        case .end: return scalar(NSEndFunctionKey)
+        case .function(let number): return scalar(NSF1FunctionKey + Int(number) - 1)
+        case .print, .menu: return ""
         }
     }
 
-    /// The keys of 3D models: previous and next model, the turntable, zoom, the first view, the wireframe and the
-    /// information. They shadow the keys of the same name in video (arrows, Space, + and −). The look keys (⌥ + arrows)
-    /// are the common ones.
-    private static func modelAction(keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags) -> KeyAction? {
-        let plain = mods.isEmpty
-        if plain {
-            switch keyCode {
-            case left: return .previousFile
-            case right: return .nextFile
-            case space: return .toggleTurntable
-            default: break
-            }
-        }
-        guard let key = characters?.lowercased(), key.count == 1 else { return nil }
-        if mods == [.command] && key == "0" { return .modelResetView }
-        guard plain || mods == [.shift] || mods == [.command] || mods == [.command, .shift] else { return nil }
-        switch key {
-        case "+", "=": return .modelZoom(steps: 1)
-        case "-", "_": return .modelZoom(steps: -1)
-        default: break
-        }
-        switch key {
-        case "w": return plain ? .toggleWireframe : nil
-        case "i": return plain ? .showImageInfo : nil
-        default: return nil
-        }
-    }
-
-    private static func commonAction(
-        keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags
-    ) -> KeyAction? {
-        if let action = view360Action(keyCode: keyCode, characters: characters, modifiers: mods) { return action }
-        if mods == [.command], characters?.lowercased() == "v" { return .pasteAddress }
-        // ⌃↩ is the system's own shortcut for the context menu on macOS 15 and later; bound here so that it works
-        // wherever the system leaves it to the app.
-        if mods == [.control], keyCode == returnKey || keyCode == keypadEnter { return .showContextMenu }
-        let shift = mods == [.shift]
-        guard mods.isEmpty || shift else { return nil }
-        switch keyCode {
-        case returnKey, keypadEnter: return shift ? nil : .toggleFullscreen
-        case escape: return shift ? nil : .leaveFullscreen
-        case f10: return shift ? .showContextMenu : nil
-        case contextMenu: return shift ? nil : .showContextMenu
-        case left: return shift ? .frameOrMinute(forward: false) : .seekStep(direction: -1)
-        case right: return shift ? .frameOrMinute(forward: true) : .seekStep(direction: 1)
-        case up: return shift ? nil : .volumeStep(direction: 1)
-        case down: return shift ? nil : .volumeStep(direction: -1)
-        default: break
-        }
-        guard let key = characters?.lowercased(), key.count == 1 else { return nil }
-        // `<` and `>` are ⇧, and ⇧. on a US keyboard; other layouts report the unshifted character.
-        switch key {
-        case "<": return .speedStep(direction: -1)
-        case ">": return .speedStep(direction: 1)
-        default: break
-        }
-        if shift {
-            switch key {
-            case ",": return .speedStep(direction: -1)
-            case ".": return .speedStep(direction: 1)
-            case "g": return .audioDelay(step: -DelayFormat.audioStep)
-            case "h": return .audioDelay(step: DelayFormat.audioStep)
-            case "x": return .markIntro
-            default: return nil
-            }
-        }
-        switch key {
-        case "k": return .togglePause
-        case "f": return .toggleFullscreen
-        case "i": return .togglePip
-        case "j": return .seekSeconds(-10)
-        case "l": return .seekSeconds(10)
-        case "m": return .toggleMute
-        case "n": return .nextFile
-        case "p": return .previousFile
-        case "s": return .cycleSubtitles
-        case "c": return .toggleSubtitles
-        case ",": return .frameStep(forward: false)
-        case ".": return .frameStep(forward: true)
-        case "a": return .cycleAudio
-        case "g": return .subtitleDelay(step: -DelayFormat.subtitleStep)
-        case "h": return .subtitleDelay(step: DelayFormat.subtitleStep)
-        case "d": return .toggleClearerDialogue
-        case "b": return .repeatAb
-        case "z": return .toggleFillScreen
-        case "r": return .resetView
-        case "x": return .skipChapter
-        case "t": return .cycleSleepTimer
-        default:
-            if let digit = Int(key), (0...9).contains(digit) { return .seekPercent(digit) }
-            return nil
-        }
-    }
-
-    /// The keys with modifiers that only 360 video uses. ⌘+ may arrive as ⌘⇧= on some layouts.
-    private static func view360Action(
-        keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags
-    ) -> KeyAction? {
-        if mods == [.option] {
-            switch keyCode {
-            case left: return .look(yaw: -1, pitch: 0)
-            case right: return .look(yaw: 1, pitch: 0)
-            case up: return .look(yaw: 0, pitch: 1)
-            case down: return .look(yaw: 0, pitch: -1)
-            default: return nil
-            }
-        }
-        guard mods == [.command] || mods == [.command, .shift], let key = characters else { return nil }
-        switch key {
-        case "+", "=": return .zoomView(steps: 1)
-        case "-", "_": return .zoomView(steps: -1)
-        default: return nil
-        }
+    /// The `keyEquivalentModifierMask` of a menu item.
+    var modifiers: NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if mods.command { flags.insert(.command) }
+        if mods.control { flags.insert(.control) }
+        if mods.option { flags.insert(.option) }
+        if mods.shift { flags.insert(.shift) }
+        return flags
     }
 }
 
@@ -397,22 +177,5 @@ enum MonitorRouting {
     static func result<Owner: AnyObject, Event>(owner: Owner?, event: Event, handle: (Owner, Event) -> Event?) -> Event? {
         guard let owner else { return event }
         return handle(owner, event)
-    }
-}
-
-/// What a turn of the wheel or a two-finger scroll does when no panel takes it.
-enum WheelTarget: Equatable {
-    case zoom, volume
-    /// A flat picture (not shown as a 360 view): the wheel zooms around the pointer.
-    case imageZoom
-    /// A 3D model: the wheel zooms around the pointer, and with Shift it moves the model.
-    case modelZoom
-
-    /// Flat video, and the speaker button or volume slider, change the volume; elsewhere on a 360
-    /// video the scroll zooms, and ⌘+scroll zooms even over those controls.
-    static func of(is360: Bool, command: Bool, overVolumeControl: Bool, isImage: Bool = false, isModel: Bool = false) -> WheelTarget {
-        if isModel { return .modelZoom }
-        if isImage, !is360 { return .imageZoom }
-        return is360 && (command || !overVolumeControl) ? .zoom : .volume
     }
 }

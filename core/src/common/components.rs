@@ -1,11 +1,52 @@
 //! The list of bundled libraries in the licence README that ships with the app, as shown in the About panel.
 
+use crate::common::text::{TemplateMode, format_template};
+use crate::input::Texts;
+
 /// A bundled library as listed in the licence README.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Component {
     pub name: String,
     pub version: String,
     pub licence: String,
+}
+
+impl Component {
+    /// The second line of a list entry: version and licence.
+    pub fn detail(&self, text: Texts) -> String {
+        match (self.version.is_empty(), self.licence.is_empty()) {
+            (false, false) => format_template(
+                text("about_component_detail"),
+                &[
+                    ("version", &self.version),
+                    ("separator", text("about_component_separator")),
+                    ("licence", &self.licence),
+                ],
+                TemplateMode::SinglePass,
+            ),
+            (false, true) => self.version.clone(),
+            (true, _) => self.licence.clone(),
+        }
+    }
+
+    /// Everything on one line, for assistive technology.
+    pub fn spoken(&self, text: Texts) -> String {
+        let parts: Vec<&str> = [self.version.as_str(), self.licence.as_str()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect();
+        if parts.is_empty() {
+            return self.name.clone();
+        }
+        format_template(
+            text("about_component_spoken"),
+            &[
+                ("name", &self.name),
+                ("detail", &parts.join(text("about_spoken_separator"))),
+            ],
+            TemplateMode::SinglePass,
+        )
+    }
 }
 
 /// Reads the component lines of the licence README: `name version (licence)  source-url`. Lines

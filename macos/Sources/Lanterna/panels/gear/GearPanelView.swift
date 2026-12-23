@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// The gear panel: the glass layer with the rows drawn on top. Paints `GearPanelModel`; the model decides everything
 /// else. Port of `GearPanel::draw` in `windows/src/panels/gear/gear_panel.rs`. Built on first open, never at launch.
@@ -105,7 +106,7 @@ final class GearContentView: PaintedPanelContentView<GearPanelModel> {
                 role: .menuItem, label: label, rect: visible ?? model.itemRect(i), value: item.valueText, enabled: item.enabled,
                 press: item.isInteractive ? { [weak self] in self?.activate(.item(i)) } : nil)
             if let checked = item.checkedState { row.setAccessibilitySelected(checked) }
-            if item.subpanelTarget != nil { row.setAccessibilityExpanded(false) }
+            if item.target != nil { row.setAccessibilityExpanded(false) }
             if visible == nil { row.setAccessibilityFrame(.zero) }
             out.append(row)
         }
@@ -160,9 +161,9 @@ final class GearContentView: PaintedPanelContentView<GearPanelModel> {
             let textColor = item.enabled ? Theme.text : Theme.iconDisabled
             let iconColor = item.enabled ? Theme.icon : Theme.iconDisabled
             switch item.kind {
-            case .subpanel(_, let icon, let value):
+            case .page(let target, let value):
                 let labelX: CGFloat
-                if let icon {
+                if let icon = target.icon {
                     drawIcon(icon, size: Theme.barIconSize, in: CGRect(x: r.minX + 10, y: r.minY, width: Theme.barIconSize, height: r.height), color: iconColor)
                     labelX = r.minX + 44
                 } else {

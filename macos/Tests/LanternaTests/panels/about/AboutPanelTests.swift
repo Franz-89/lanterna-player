@@ -1,4 +1,5 @@
 import XCTest
+import LanternaCore
 @testable import Lanterna
 
 private let sampleReadme = """
@@ -255,12 +256,11 @@ final class AboutViewTests: XCTestCase {
 
     func testTheContextMenuEndsWithAbout() {
         var s = MenuState()
-        s.aboutEnabled = true
-        guard case .item(let action, let title, _, let enabled, _)? = MenuModel.contextMenu(s).last else { return XCTFail("no item") }
+        guard case .item(let action, let title, _, _, _, _, let enabled)? = MenuModel.contextMenu(s).last else { return XCTFail("no item") }
         XCTAssertEqual(action, .openAbout)
         XCTAssertEqual(title, "Informazioni su Lanterna")
         XCTAssertTrue(enabled)
         let before = MenuModel.contextMenu(s).dropLast().last
-        guard case .item(.openSettings, _, _, _, _)? = before else { return XCTFail("settings must come right before") }
+        guard case .item(.openSettings, _, _, _, _, _, _)? = before else { return XCTFail("settings must come right before") }
     }
 }

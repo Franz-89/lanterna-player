@@ -211,7 +211,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         return item
     }
 
-    /// Adds a command. Its key comes from the keyboard table (`KeyBindings`), the one the shortcuts panel lists.
+    /// Adds a command. Its key comes from the core's keyboard table, the one the shortcuts panel lists.
     @discardableResult
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector, command: MenuCommand) -> NSMenuItem {
         let key = MenuKey.of(command)

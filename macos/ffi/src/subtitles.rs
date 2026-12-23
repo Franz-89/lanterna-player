@@ -27,17 +27,6 @@ pub struct SubtitlePreferences {
     pub can_undo_sync: bool,
 }
 
-/// Where the second track sits by default, and the lowest it can go (percent of the video height).
-#[uniffi::export]
-pub fn secondary_subtitle_default_position() -> u8 {
-    lc::engine::player::SECONDARY_SUBTITLE_POSITION
-}
-
-#[uniffi::export]
-pub fn secondary_subtitle_max_position() -> u8 {
-    lc::engine::player::SECONDARY_SUBTITLE_MAX_POSITION
-}
-
 #[uniffi::export]
 impl Player {
     /// The second track's delay and position and whether a synchronization can be undone. Takes the file's

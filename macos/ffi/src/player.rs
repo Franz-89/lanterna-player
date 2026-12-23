@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use lanterna_core as lc;
 
+use crate::panel_rows::StatisticsReading;
 use crate::*;
 
 /// The player. Create one per window; call `shutdown()` before dropping the last reference.
@@ -211,7 +212,7 @@ impl Player {
     }
 
     /// The log colour conversion of the loaded file as text: `off`, the id of a format from
-    /// `log_color_formats()`, or `lut:` followed by the path of a `.cube` file.
+    /// the core's `LogProfile`, or `lut:` followed by the path of a `.cube` file.
     pub fn log_colors(&self) -> String {
         self.inner.log_colors().id()
     }
@@ -389,11 +390,6 @@ impl Player {
         Ok(self.inner.toggle_motion()?)
     }
 
-    /// Whether the loaded picture has a clip `toggle_motion` can show now (not in a 360 view).
-    pub fn motion_available(&self) -> bool {
-        self.inner.motion_available()
-    }
-
     /// Tells the player whether the screen the picture is shown on shows HDR (`None` when it does not).
     /// A photo with a gain map (`ImageDetails.hdr`) is then shown in HDR once its own picture is on
     /// screen, and `PlayerListener.on_hdr_picture_changed` tells when it takes the picture's place or
@@ -404,7 +400,7 @@ impl Player {
 
     /// What the Statistics panel shows about the loaded file, `None` while nothing is loaded or the file
     /// changed during the reading. Reads libmpv properties, which can wait: call it off the main thread.
-    pub fn statistics(&self) -> Res<Option<PlaybackStatistics>> {
+    pub fn statistics(&self) -> Res<Option<StatisticsReading>> {
         Ok(self.inner.statistics()?.map(Into::into))
     }
 

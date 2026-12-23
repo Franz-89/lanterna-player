@@ -34,17 +34,6 @@ fn remote() -> (Arc<PhoneRemote>, Receiver<()>, Receiver<()>) {
     (PhoneRemote::new(watcher), commands_rx, clients_rx)
 }
 
-fn page() -> PhonePage {
-    PhonePage {
-        language: "en".into(),
-        words: vec![PhoneWord {
-            name: "title".into(),
-            text: "Phone remote control".into(),
-        }],
-        theme: "--text:rgba(1,2,3,1);".into(),
-    }
-}
-
 fn input() -> PhoneInput {
     PhoneInput {
         title: "Episode".into(),
@@ -164,7 +153,7 @@ fn a_session_serves_the_page_refuses_a_wrong_code_and_closes_on_stop() {
     let _serial = serial();
     let (remote, _, _) = remote();
     assert!(!remote.is_on());
-    let session = remote.start(page(), true).unwrap();
+    let session = remote.start("en".into(), true).unwrap();
     assert!(remote.is_on());
     assert!(session.this_mac_only);
     let (host, target) = split(&session.address);
@@ -175,12 +164,15 @@ fn a_session_serves_the_page_refuses_a_wrong_code_and_closes_on_stop() {
     assert!(config.contains("Phone remote control"));
     let wrong = "/r/00000000000000000000000000000000/";
     assert!(read_all(get(&host, wrong)).starts_with("HTTP/1.1 404"));
-    assert!(remote.start(page(), true).is_err(), "one session at a time");
+    assert!(
+        remote.start("en".into(), true).is_err(),
+        "one session at a time"
+    );
     remote.stop();
     assert!(!remote.is_on());
     assert_port_closes(&host, &target);
     // A new session has a new code.
-    let again = remote.start(page(), true).unwrap();
+    let again = remote.start("en".into(), true).unwrap();
     assert_ne!(again.code, session.code);
     remote.stop();
 }
@@ -189,7 +181,7 @@ fn a_session_serves_the_page_refuses_a_wrong_code_and_closes_on_stop() {
 fn the_qr_code_is_the_one_of_the_shown_address() {
     let _serial = serial();
     let (remote, _, _) = remote();
-    let session = remote.start(page(), true).unwrap();
+    let session = remote.start("en".into(), true).unwrap();
     let qr = session.qr.unwrap();
     let expected = qr::encode(&session.address).unwrap();
     assert_eq!(qr.size as usize, qr::SIZE);
@@ -207,7 +199,7 @@ fn the_qr_code_is_the_one_of_the_shown_address() {
 fn state_reaches_the_phone_and_commands_reach_the_app() {
     let _serial = serial();
     let (remote, commands, clients) = remote();
-    let session = remote.start(page(), true).unwrap();
+    let session = remote.start("en".into(), true).unwrap();
     let (host, target) = split(&session.address);
     remote.publish(input(), Some(1));
     let mut events = BufReader::new(get(&host, &format!("{target}events")));
@@ -260,7 +252,7 @@ fn a_thumbnail_is_wanted_only_for_the_current_file_and_session() {
     let _serial = serial();
     let (remote, _, _) = remote();
     assert!(!remote.thumbnail_wanted(1));
-    remote.start(page(), true).unwrap();
+    remote.start("en".into(), true).unwrap();
     assert_eq!(remote.publish(input(), Some(30)), 1);
     assert_eq!(remote.publish(input(), Some(30)), 1);
     assert_eq!(remote.publish(input(), Some(31)), 2);

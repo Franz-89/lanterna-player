@@ -421,22 +421,10 @@ pub fn undo_yields_to_next(kind: ChapterKind, next_shown: bool) -> bool {
     skip::undo_yields_to_next(kind.into(), next_shown)
 }
 
-/// The settings the sleep key goes through, in order.
-#[uniffi::export]
-pub fn sleep_ladder() -> Vec<SleepSetting> {
-    sleep::LADDER.into_iter().map(Into::into).collect()
-}
-
 /// The setting the sleep key moves to from `current`.
 #[uniffi::export]
 pub fn next_sleep_setting(current: SleepSetting) -> SleepSetting {
     sleep::SleepSetting::from(current).next().into()
-}
-
-/// The minutes a label of the setting shows: what is left when known, else the minutes chosen.
-#[uniffi::export]
-pub fn sleep_label_minutes(setting: SleepSetting, minutes_left: Option<u32>) -> Option<u32> {
-    sleep::SleepSetting::from(setting).label_minutes(minutes_left)
 }
 
 /// What the person did with the countdown dialog.
@@ -688,7 +676,6 @@ mod tests {
 
     #[test]
     fn the_shared_rules_reach_swift_unchanged() {
-        assert_eq!(sleep_ladder().len(), 7);
         assert_eq!(
             next_sleep_setting(SleepSetting::EndOfPlaylist),
             SleepSetting::Off

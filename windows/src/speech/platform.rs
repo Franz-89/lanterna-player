@@ -4,23 +4,24 @@
 
 use std::io;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use lanterna_core::common::download::FetchError;
 use lanterna_core::speech::catalog::{Component, ComponentKind};
-use lanterna_core::speech::model_policy::{Hardware, TranslationPolicy};
+use lanterna_core::speech::hardware::Reading;
+use lanterna_core::speech::model_policy::TranslationPolicy;
 use lanterna_core::speech::platform::{Ask, Platform, Sentence, run_tar};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
-use lanterna_core::speech::run::{self, AskKind, SpeechEvent};
-use lanterna_core::speech::{texts, translate_worker, worker};
+use lanterna_core::speech::run::{AskKind, SpeechEvent};
+use lanterna_core::speech::texts;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::procs::{Job, start_in_job};
-use super::{gpu, models, translate};
+use super::{gpu, translate};
 use crate::dialogs::{self, Buttons};
 use crate::strings::{self, Key};
 use crate::updates::download::fetch_verified;
@@ -42,10 +43,6 @@ impl WindowsPlatform {
         })
     }
 }
-
-pub type Handle = run::Handle<TiedChild<Job>>;
-pub type GenerationConfig = worker::Config<WindowsPlatform>;
-pub type TranslationConfig = translate_worker::Config<WindowsPlatform>;
 
 /// The MIT licence of llama.cpp (its release archives do not include it).
 const LLAMA_CPP_LICENCE: &str = include_str!("llama-cpp-LICENSE.txt");
@@ -88,7 +85,8 @@ fn tar() -> Command {
 
 impl Platform for WindowsPlatform {
     type Server = TiedChild<Job>;
-    const TRANSLATION_POLICY: TranslationPolicy = models::POLICY;
+    /// The translation runs on the processor when the graphics card cannot hold the light model.
+    const TRANSLATION_POLICY: TranslationPolicy = TranslationPolicy::CpuFallback;
 
     fn send(&self, event: SpeechEvent) {
         self.events.push(CoreEvent::Speech(event));
@@ -131,8 +129,12 @@ impl Platform for WindowsPlatform {
         command.creation_flags(CREATE_NO_WINDOW.0).spawn()
     }
 
-    fn hardware(&self) -> Arc<Hardware> {
-        gpu::read().hardware
+    fn hardware(&self) -> Reading {
+        gpu::read()
+    }
+
+    fn ffmpeg(&self) -> Option<PathBuf> {
+        super::procs::bundled_ffmpeg()
     }
 
     fn available_ram(&self) -> u64 {

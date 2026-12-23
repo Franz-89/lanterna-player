@@ -51,13 +51,6 @@ fn bundled_codes() -> Vec<&'static str> {
     Lang::ALL.iter().map(|lang| lang.code()).collect()
 }
 
-/// Maps a language tag (`de`, `pt_BR`, `zh-Hans-CN`, `en-GB`) to a bundled language, or `None`.
-/// The rules (case, `_`, primary language, Traditional Chinese) are the core's `match_ui_language`.
-pub fn match_language(tag: &str) -> Option<Lang> {
-    lanterna_core::settings::ui_language::match_ui_language(tag, &bundled_codes())
-        .and_then(Lang::from_code)
-}
-
 /// The user's languages in order of preference (see the core's `system_languages_from`).
 pub fn system_languages() -> Vec<String> {
     lanterna_core::settings::ui_language::system_languages()
@@ -103,7 +96,8 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
 /// The text of the key called `name` in the catalogs (`video_files`), in the active language: for a
 /// name that comes from the core, which does not know this app's `Key`.
 pub fn text_named(name: &str) -> Option<&'static str> {
-    let index = KEY_NAMES.iter().position(|key| *key == name)?;
+    // The generator writes the names in alphabetical order.
+    let index = KEY_NAMES.binary_search(&name).ok()?;
     Some(TEXT[language() as usize][index])
 }
 
@@ -133,24 +127,8 @@ text_functions! {
     about_open_notices => AboutOpenNotices,
     about_tagline => AboutTagline,
     about_version => AboutVersion,
-    acc_elapsed => AccElapsed,
-    acc_fullscreen => AccFullscreen,
-    acc_mute => AccMute,
-    acc_next => AccNext,
-    acc_pause => AccPause,
-    acc_play => AccPlay,
-    acc_previous => AccPrevious,
-    acc_replay => AccReplay,
-    acc_seek => AccSeek,
-    acc_subtitles => AccSubtitles,
-    acc_cast => AccCast,
-    acc_total => AccTotal,
-    acc_unmute => AccUnmute,
-    acc_volume => AccVolume,
-    acc_windowed => AccWindowed,
     all_files => AllFiles,
     app_name => AppName,
-    aspect_auto => AspectAuto,
     compass_north => CompassNorth,
     empty_hint => EmptyHint,
     error_engine => ErrorEngine,
@@ -159,94 +137,34 @@ text_functions! {
     frame_back => FrameBack,
     frame_forward => FrameForward,
     last_file => LastFile,
-    load_subtitles => LoadSubtitles,
     load_subtitles_title => LoadSubtitlesTitle,
     media_files => MediaFiles,
-    menu_360 => Menu360,
     menu_about => MenuAbout,
-    menu_aspect => MenuAspect,
-    menu_audio => MenuAudio,
     menu_button => MenuButton,
-    menu_no_tracks => MenuNoTracks,
-    menu_playback => MenuPlayback,
-    menu_open_file => MenuOpenFile,
-    menu_settings => MenuSettings,
-    menu_speed => MenuSpeed,
-    menu_subtitles => MenuSubtitles,
-    menu_video => MenuVideo,
-    clear_recent => ClearRecent,
-    clearer_dialogue => ClearerDialogue,
     continue_watching => ContinueWatching,
-    menu_open_recent => MenuOpenRecent,
-    menu_output_device => MenuOutputDevice,
-    menu_repeat => MenuRepeat,
-    output_device_default => OutputDeviceDefault,
     output_device_missing => OutputDeviceMissing,
-    remember_recent => RememberRecent,
-    remember_recent_hint => RememberRecentHint,
-    reset_delay => ResetDelay,
-    subtitle_background => SubtitleBackground,
-    subtitle_size => SubtitleSize,
-    mode_always => ModeAlways,
-    mode_auto => ModeAuto,
-    mode_never => ModeNever,
     muted => Muted,
     no_audio_tracks => NoAudioTracks,
-    no_language => NoLanguage,
     no_subtitles => NoSubtitles,
     open_dialog_title => OpenDialogTitle,
     open_file => OpenFile,
     osd_360_off => Osd360Off,
     osd_360_on => Osd360On,
     osd_360_unsupported => Osd360Unsupported,
-    picture_in_picture => PictureInPicture,
-    pip_close => PipClose,
     pip_keep_on_top_hint => PipKeepOnTopHint,
-    pip_restore => PipRestore,
-    projection_auto => ProjectionAuto,
-    projection_off => ProjectionOff,
-    projection_on => ProjectionOn,
-    projection_on_180 => ProjectionOn180,
     reset_view => ResetView,
     screenshot_failed => ScreenshotFailed,
     screenshot_saved => ScreenshotSaved,
-    setting_audio_language => SettingAudioLanguage,
-    setting_hwdec => SettingHwdec,
-    setting_hwdec_hint => SettingHwdecHint,
-    setting_no => SettingNo,
-    setting_remember => SettingRemember,
-    setting_remember_hint => SettingRememberHint,
-    setting_seek_step => SettingSeekStep,
-    setting_subtitle_language => SettingSubtitleLanguage,
-    setting_subtitle_mode => SettingSubtitleMode,
-    setting_ui_language => SettingUiLanguage,
-    setting_ui_language_auto => SettingUiLanguageAuto,
-    setting_volume_step => SettingVolumeStep,
-    setting_window_size => SettingWindowSize,
-    setting_window_size_hint => SettingWindowSizeHint,
-    setting_yes => SettingYes,
     settings_close => SettingsClose,
     settings_footnote => SettingsFootnote,
     settings_title => SettingsTitle,
-    subtitles_unavailable => SubtitlesUnavailable,
     shortcuts_close => ShortcutsClose,
-    shortcuts_spoken_or => ShortcutsSpokenOr,
     shortcuts_title => ShortcutsTitle,
     subtitle_files => SubtitleFiles,
     subtitles_failed => SubtitlesFailed,
     subtitles_loaded => SubtitlesLoaded,
-    window_size_custom => WindowSizeCustom,
-    window_size_double => WindowSizeDouble,
-    window_size_half => WindowSizeHalf,
-    window_size_original => WindowSizeOriginal,
-    subtitles_none => SubtitlesNone,
     subtitles_off => SubtitlesOff,
     unmuted => Unmuted,
-}
-
-/// Spoken name of a shortcut line: the keys, then what they do.
-pub fn shortcut_spoken(keys: &str, description: &str) -> String {
-    messages::shortcut_spoken(&word, keys, description)
 }
 
 /// OSD text for the zoom of a picture: the percentage, or "Fit" while it fills the window.
@@ -300,11 +218,6 @@ pub fn remaining_time(secs: f64) -> String {
     messages::remaining_time(&word, secs)
 }
 
-/// The remaining-time text of an already formatted `time`.
-pub fn remaining_time_text(time: &str) -> String {
-    format_text(Key::RemainingTime, &[("time", time)])
-}
-
 /// A signed delay with the language's millisecond unit: "+100 ms", "\u{2212}50 ms", "0 ms".
 pub fn delay_ms(ms: i64) -> String {
     messages::delay_ms(&word, ms)
@@ -338,11 +251,6 @@ pub fn speed(factor: f64) -> String {
     messages::speed(&word, factor)
 }
 
-/// Label of a speed in the menu: "Normal" at 1, otherwise "0,75×" with the language's separator.
-pub fn speed_label(factor: f64) -> String {
-    messages::speed_label(&word, factor)
-}
-
 /// Accessible name of a time label: "Elapsed time: 01:23".
 pub fn accessibility_time(label: &str, time: &str) -> String {
     messages::accessibility_time(&word, label, time)
@@ -350,15 +258,6 @@ pub fn accessibility_time(label: &str, time: &str) -> String {
 
 pub fn chapter(index: usize, title: &str) -> String {
     messages::chapter(&word, index, title)
-}
-
-/// Value of a seek-step choice of the settings panel.
-pub fn seek_step(seconds: u32) -> String {
-    messages::seek_step(&word, seconds)
-}
-
-pub fn volume_step(percent: u32) -> String {
-    messages::volume_step(&word, percent)
 }
 
 pub fn subtitle_track(label: &str) -> String {
@@ -382,20 +281,6 @@ pub fn audio_window_title(title: &str, artist: Option<&str>) -> String {
 pub fn audio_details(artist: Option<&str>, album: Option<&str>) -> String {
     messages::audio_details(&word, artist, album)
 }
-
-/// The interface languages in selector order, written in their own languages.
-pub const UI_LANGUAGES: [(Lang, &str); 10] = [
-    (Lang::It, "Italiano"),
-    (Lang::En, "English"),
-    (Lang::Es, "Español"),
-    (Lang::Fr, "Français"),
-    (Lang::De, "Deutsch"),
-    (Lang::PtBr, "Português (Brasil)"),
-    (Lang::Ru, "Русский"),
-    (Lang::ZhHans, "简体中文"),
-    (Lang::Ja, "日本語"),
-    (Lang::Ko, "한국어"),
-];
 
 /// Localised name of an ISO 639-1/639-2 language code, when known.
 pub fn language_name(code: &str) -> Option<&'static str> {

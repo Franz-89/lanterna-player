@@ -25,7 +25,7 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::UndoSubtitleSync => ("player.undo-subtitle-sync", None),
         Action::SubtitleDelay(step) => ("player.sub-delay", Some(step.to_variant())),
         Action::Speed(v) => ("player.speed", Some(v.to_variant())),
-        Action::Aspect(a) => ("player.aspect", Some(a.key().to_variant())),
+        Action::Aspect(a) => ("player.aspect", Some(a.label_id().to_variant())),
         Action::Projection(choice) => (
             "player.projection",
             Some(menus::projection_key(*choice).to_variant()),
@@ -42,6 +42,8 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::TogglePip => ("player.pip", None),
         Action::Screenshot => ("player.screenshot", None),
         Action::DelayValue => ("player.disabled", None),
+        // Not in the menu: nothing on Linux lets an app keep its window above the others.
+        Action::ToggleTopmost => ("player.disabled", None),
         Action::ResetSubtitleDelay => ("player.reset-sub-delay", None),
         Action::ResetAudioDelay => ("player.reset-audio-delay", None),
         Action::SubtitleSize(size) => (
@@ -71,8 +73,8 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::ToggleSlideshow => ("player.slideshow", None),
         Action::ToggleMotion => ("player.motion", None),
         Action::ModelResetView => ("player.model-reset-view", None),
-        Action::ToggleModelAutoRotate => ("player.model-auto-rotate", None),
-        Action::ToggleModelWireframe => ("player.model-wireframe", None),
+        Action::ToggleTurntable => ("player.model-auto-rotate", None),
+        Action::ToggleWireframe => ("player.model-wireframe", None),
         Action::ShowImageInfo => ("player.image-info", None),
         Action::SlideshowInterval(secs) => (
             "player.slideshow-interval",

@@ -11,11 +11,17 @@ use super::{ThumbBitmap, Ui};
 use crate::controls::bottom_bar::{self, BarMode};
 use crate::controls::thumb::CoverArt;
 use crate::empty_state::empty;
+use crate::panels::about::about_panel;
+use crate::panels::gear::gear_panel;
+use crate::panels::playlist::playlist_panel;
+use crate::panels::settings::settings_panel;
+use crate::panels::shortcuts::shortcuts_panel;
 use crate::platform::util::Rect;
 use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
 use crate::view360::orient_sphere;
-use lanterna_kit::notice::{self, Severity};
+use lanterna_core::controls::TooltipContent;
+use lanterna_core::controls::notice::{self, Severity};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 
@@ -186,7 +192,8 @@ pub(crate) struct Scene {
     message_wrap_width: f32,
     message_severity: Severity,
     tooltip: Glass,
-    tooltip_size: (f32, f32),
+    /// The widths of the texts of the tooltip: the time or the name, and the chapter.
+    tooltip_texts: (f32, Option<f32>),
     settings: Option<Glass>,
     orient: Glass,
     skip: Panel,
@@ -232,7 +239,7 @@ impl Scene {
             message_wrap_width: 0.0,
             message_severity: Severity::Info,
             tooltip: Glass::new(&gfx)?,
-            tooltip_size: (0.0, 0.0),
+            tooltip_texts: (0.0, None),
             settings: None,
             orient: Glass::new(&gfx)?,
             skip: Panel::new(&gfx, &gfx.root)?,
@@ -478,9 +485,14 @@ impl Scene {
         }
         let r = ui.bar_rect_px();
         let slide = ui.bar_slide_dip();
-        let body = Rect::new(r.x / s, r.y / s + slide, ui.bar.width, ui.bar.mode.height());
+        let body = Rect::new(
+            r.x / s,
+            r.y / s + slide,
+            ui.bar.width(),
+            ui.bar.mode.height(),
+        );
         let radius = match ui.bar.mode {
-            BarMode::Compact => 12.0,
+            BarMode::Compact => theme::AUDIO_BAR_RADIUS,
             BarMode::Pip | BarMode::Timeline | BarMode::Picture | BarMode::Model => body.h / 2.0,
         };
         self.bar.place(&self.gfx, s, body, radius, theme::GLASS)?;
@@ -615,10 +627,7 @@ impl Scene {
                 self.status_width = self.gfx.fonts.measure(&ui.status, &self.gfx.fonts.osd);
             }
             let (pad, h) = (theme::OSD_PAD_X, theme::OSD_PILL_H);
-            let width = (self.status_width.ceil() + 2.0 * pad + 4.0)
-                .min(theme::OSD_W)
-                .min(cw - 16.0)
-                .max(1.0);
+            let width = notice::pill_width(self.status_width, Severity::Info, cw);
             // Centred over the video; below the message line where that is taken (audio window, small window).
             // A notice that wrapped onto several lines is taller: stay below it.
             let extra = if ui.osd_alpha > 0.0 && !ui.osd_text.is_empty() {
@@ -626,13 +635,9 @@ impl Scene {
             } else {
                 0.0
             };
-            let y = if ui.bar.mode == BarMode::Pip {
-                8.0 + h + 8.0 + extra
-            } else if ui.audio.is_some() {
-                theme::OSD_TOP + h + 8.0 + extra
-            } else {
-                ((ch - h) / 2.0).max(theme::OSD_TOP + h + 8.0 + extra)
-            };
+            let pip = ui.bar.mode == BarMode::Pip;
+            let notice_top = if pip { 8.0 } else { theme::OSD_TOP };
+            let y = notice::status_top(ch, notice_top, extra, pip || ui.audio.is_some());
             self.status.place(
                 &self.gfx,
                 s,
@@ -798,100 +803,42 @@ impl Scene {
         } else {
             (v.anchor_px / s, ui.bar_rect_px().y / s)
         };
-        let pad = theme::TOOLTIP_PAD;
-        let caption = theme::TOOLTIP_CAPTION_H;
         let chapter = v.chapter.as_deref().filter(|c| !c.is_empty());
-        let text_block = if chapter.is_some() { 48.0 } else { caption };
         let changed = ui.tooltip_dirty.get();
-        let th = (theme::TOOLTIP_THUMB_W / ui.thumb_aspect)
-            .min(theme::TOOLTIP_THUMB_MAX_H)
-            .min((anchor_y - theme::TOOLTIP_GAP - text_block - pad - 8.0).max(0.0));
-        let tw = (th * ui.thumb_aspect).min(theme::TOOLTIP_THUMB_W);
-        let image = ui
-            .thumb
-            .as_ref()
-            .filter(|_| v.with_thumb && th > 1.0 && tw > 1.0);
         if changed {
-            let time_w = self
-                .gfx
-                .fonts
-                .measure(&v.text, &self.gfx.fonts.button)
-                .ceil()
-                + 32.0;
-            let (w, h) = if image.is_some() {
-                (
-                    (tw + 2.0 * pad).max(time_w).min(theme::TOOLTIP_MAX_W),
-                    pad + th + text_block,
-                )
-            } else if let Some(ch) = chapter {
-                let ch_w = self.gfx.fonts.measure(ch, &self.gfx.fonts.button).ceil() + 24.0;
-                (ch_w.max(time_w).min(theme::TOOLTIP_CAPTION_MAX_W), 50.0)
-            } else {
-                (time_w.min(theme::TOOLTIP_CAPTION_MAX_W), caption)
-            };
-            self.tooltip_size = (w, h);
+            let fonts = &self.gfx.fonts;
+            let width = |text: &str| fonts.measure(text, &fonts.button);
+            self.tooltip_texts = (width(&v.text), chapter.map(width));
         }
-        let (w, h) = self.tooltip_size;
-        let max_x = (ui.content_width_dip() - w - 8.0).max(8.0);
-        let x = (anchor_x - w / 2.0).clamp(8.0, max_x);
-        let y = (anchor_y - theme::TOOLTIP_GAP - h).max(0.0);
-        let radius = theme::TOOLTIP_RADIUS.min(h / 2.0);
-        self.tooltip.place(
-            &self.gfx,
-            s,
-            Rect::new(x, y, w, h),
-            radius,
-            theme::FLOATING_GLASS,
-        )?;
+        let (text_w, chapter_w) = self.tooltip_texts;
+        let thumb = ui.thumb.as_ref().filter(|_| v.with_thumb);
+        let place = TooltipContent {
+            anchor_x,
+            above_y: anchor_y,
+            free_w: ui.content_width_dip(),
+            text_w,
+            chapter_w,
+            picture: thumb.map(|_| ui.thumb_aspect),
+        }
+        .layout();
+        let (body, radius) = (place.body, place.radius);
+        self.tooltip
+            .place(&self.gfx, s, body, radius, theme::FLOATING_GLASS)?;
         self.tooltip
             .front
-            .paint(&self.gfx, (w, h), s, changed, |c: &Canvas| {
-                if let Some(t) = image {
-                    let area = Rect::new((w - tw) / 2.0, pad, tw, th);
-                    let inner = (radius - pad).min(tw / 2.0).min(th / 2.0);
+            .paint(&self.gfx, (body.w, body.h), s, changed, |c: &Canvas| {
+                if let Some((t, area)) = thumb.zip(place.picture) {
+                    let inner = (radius - theme::TOOLTIP_PAD)
+                        .min(area.w / 2.0)
+                        .min(area.h / 2.0);
                     c.draw_bitmap_rounded(&t.bitmap, t.w as f32, t.h as f32, area, inner)?;
                     c.stroke_rrect(area, inner, c.hairline(), theme::BUTTON_BORDER);
-                    if let Some(ch) = chapter {
-                        c.text(
-                            ch,
-                            Rect::new((w - tw) / 2.0, pad + th + 4.0, tw, 20.0),
-                            &c.fonts.button,
-                            theme::TEXT,
-                        );
-                        c.text(
-                            &v.text,
-                            Rect::new(12.0, pad + th + 24.0, w - 24.0, 20.0),
-                            &c.fonts.time,
-                            theme::TEXT_DIM,
-                        );
-                    } else {
-                        c.text(
-                            &v.text,
-                            Rect::new(12.0, h - caption, w - 24.0, caption),
-                            &c.fonts.button,
-                            theme::TEXT,
-                        );
-                    }
-                } else if let Some(ch) = chapter {
-                    c.text(
-                        ch,
-                        Rect::new(12.0, 5.0, w - 24.0, 20.0),
-                        &c.fonts.button,
-                        theme::TEXT,
-                    );
-                    c.text(
-                        &v.text,
-                        Rect::new(12.0, 25.0, w - 24.0, 20.0),
-                        &c.fonts.time,
-                        theme::TEXT_DIM,
-                    );
+                }
+                if let Some((name, area)) = chapter.zip(place.chapter) {
+                    c.text(name, area, &c.fonts.button, theme::TEXT);
+                    c.text(&v.text, place.text, &c.fonts.time, theme::TEXT_DIM);
                 } else {
-                    c.text(
-                        &v.text,
-                        Rect::new(12.0, h - caption, w - 24.0, caption),
-                        &c.fonts.button,
-                        theme::TEXT,
-                    );
+                    c.text(&v.text, place.text, &c.fonts.button, theme::TEXT);
                 }
                 Ok(())
             })?;
@@ -950,11 +897,11 @@ impl Scene {
                 &settings.playlist,
                 &settings.gear,
             ) {
-                (Some(about), _, _, _) => about.draw(c),
-                (_, Some(shortcuts), _, _) => shortcuts.draw(c),
-                (_, _, Some(playlist), _) => playlist.draw(c),
-                (_, _, _, Some(gear)) => gear.draw(c),
-                _ => settings.model.draw(c),
+                (Some(about), _, _, _) => about_panel::draw(about, c),
+                (_, Some(shortcuts), _, _) => shortcuts_panel::draw(shortcuts, c),
+                (_, _, Some(playlist), _) => playlist_panel::draw(playlist, c),
+                (_, _, _, Some(gear)) => gear_panel::draw(gear, c),
+                _ => settings_panel::draw(&settings.model, c),
             },
         )?;
         ui.settings_dirty.set(false);

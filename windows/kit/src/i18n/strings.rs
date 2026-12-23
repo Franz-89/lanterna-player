@@ -3,6 +3,8 @@
 #[cfg(not(any(test, feature = "test-support")))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
+pub use lanterna_core::settings::ui_language::UI_LANGUAGES;
+
 use lanterna_core::common::messages::{self, Word};
 
 include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
@@ -115,7 +117,8 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
 /// The text of the catalog entry called `id` (the `snake_case` name in `shared/i18n`), for the labels core
 /// names by id, such as the file types of the open dialog.
 pub fn text_by_id(id: &str) -> Option<&'static str> {
-    let index = KEY_IDS.iter().position(|known| *known == id)?;
+    // The generator writes the names in alphabetical order.
+    let index = KEY_IDS.binary_search(&id).ok()?;
     Some(TEXT[language() as usize][index])
 }
 
@@ -154,55 +157,17 @@ text_functions! {
     open_dialog_title => OpenDialogTitle,
     media_files => MediaFiles,
     all_files => AllFiles,
-    menu_screenshot => MenuScreenshot,
-    menu_audio => MenuAudio,
-    menu_subtitles => MenuSubtitles,
     menu_speed => MenuSpeed,
-    menu_aspect => MenuAspect,
-    menu_360 => Menu360,
-    menu_playback => MenuPlayback,
-    menu_video => MenuVideo,
-    projection_auto => ProjectionAuto,
-    projection_on => ProjectionOn,
-    projection_on_180 => ProjectionOn180,
-    projection_off => ProjectionOff,
     reset_view => ResetView,
-    menu_no_tracks => MenuNoTracks,
-    subtitles_none => SubtitlesNone,
     load_subtitles => LoadSubtitles,
-    speed_normal => SpeedNormal,
-    aspect_auto => AspectAuto,
-    always_on_top => AlwaysOnTop,
     picture_in_picture => PictureInPicture,
     menu_open_file => MenuOpenFile,
-    menu_settings => MenuSettings,
     menu_about => MenuAbout,
     subtitle_files => SubtitleFiles,
     load_subtitles_title => LoadSubtitlesTitle,
     settings_title => SettingsTitle,
     settings_close => SettingsClose,
-    setting_audio_language => SettingAudioLanguage,
-    setting_subtitle_language => SettingSubtitleLanguage,
-    setting_subtitle_mode => SettingSubtitleMode,
-    setting_remember => SettingRemember,
-    setting_remember_hint => SettingRememberHint,
-    setting_hwdec => SettingHwdec,
-    setting_hwdec_hint => SettingHwdecHint,
-    setting_window_size => SettingWindowSize,
-    setting_window_size_hint => SettingWindowSizeHint,
-    window_size_half => WindowSizeHalf,
-    window_size_original => WindowSizeOriginal,
-    window_size_double => WindowSizeDouble,
-    window_size_custom => WindowSizeCustom,
-    setting_seek_step => SettingSeekStep,
-    setting_volume_step => SettingVolumeStep,
-    setting_auto_update => SettingAutoUpdate,
-    setting_auto_update_hint => SettingAutoUpdateHint,
     settings_footnote => SettingsFootnote,
-    no_language => NoLanguage,
-    mode_auto => ModeAuto,
-    mode_always => ModeAlways,
-    mode_never => ModeNever,
     about_close => AboutClose,
     about_version => AboutVersion,
     about_tagline => AboutTagline,
@@ -232,7 +197,6 @@ text_functions! {
     acc_windowed => AccWindowed,
     shortcuts_title => ShortcutsTitle,
     shortcuts_close => ShortcutsClose,
-    shortcuts_spoken_or => ShortcutsSpokenOr,
 }
 
 /// The title and application name, or just the application name without a title.
@@ -292,10 +256,6 @@ pub fn menu_shortcut(label: &str, shortcut: &str) -> String {
     )
 }
 
-pub fn bar_tooltip_with_key(label: &str, key: &str) -> String {
-    format_text(Key::BarTooltipWithKey, &[("label", label), ("key", key)])
-}
-
 pub fn seek_percent(percent: u8, time: &str) -> String {
     messages::seek_percent(&word, percent, time)
 }
@@ -320,53 +280,11 @@ pub fn accessibility_time(label: &str, time: &str) -> String {
     messages::accessibility_time(&word, label, time)
 }
 
-pub fn seek_step(seconds: u32) -> String {
-    messages::seek_step(&word, seconds)
-}
-
-pub fn volume_step(percent: u32) -> String {
-    messages::volume_step(&word, percent)
-}
-
 pub fn about_version_label(version: &str) -> String {
     format_text(
         Key::AboutVersionLabel,
         &[("label", about_version()), ("version", version)],
     )
-}
-
-pub fn about_component_detail(version: &str, licence: &str) -> String {
-    format_text(
-        Key::AboutComponentDetail,
-        &[
-            ("version", version),
-            ("separator", text(Key::AboutComponentSeparator)),
-            ("licence", licence),
-        ],
-    )
-}
-
-pub fn about_component_spoken(name: &str, version: &str, licence: &str) -> String {
-    let parts: Vec<&str> = [version, licence]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect();
-    if parts.is_empty() {
-        name.to_string()
-    } else {
-        format_text(
-            Key::AboutComponentSpoken,
-            &[
-                ("name", name),
-                ("detail", &parts.join(text(Key::AboutSpokenSeparator))),
-            ],
-        )
-    }
-}
-
-/// Spoken name of a shortcut line: the keys, then what they do.
-pub fn shortcut_spoken(keys: &str, description: &str) -> String {
-    messages::shortcut_spoken(&word, keys, description)
 }
 
 pub fn subtitle_track(label: &str) -> String {
@@ -385,20 +303,6 @@ pub fn audio_track(label: &str) -> String {
 pub fn updated_to(version: &str) -> String {
     format_text(Key::UpdatedTo, &[("version", version)])
 }
-
-/// The interface languages in selector order, written in their own languages.
-pub const UI_LANGUAGES: [(Lang, &str); 10] = [
-    (Lang::It, "Italiano"),
-    (Lang::En, "English"),
-    (Lang::Es, "Español"),
-    (Lang::Fr, "Français"),
-    (Lang::De, "Deutsch"),
-    (Lang::PtBr, "Português (Brasil)"),
-    (Lang::Ru, "Русский"),
-    (Lang::ZhHans, "简体中文"),
-    (Lang::Ja, "日本語"),
-    (Lang::Ko, "한국어"),
-];
 
 /// Localised name of an ISO 639-1/639-2 language code, when known.
 pub fn language_name(code: &str) -> Option<&'static str> {

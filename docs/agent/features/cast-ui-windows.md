@@ -5,9 +5,9 @@ description: The Windows side of casting to a TV - adapter filter, firewall rule
 tags: [cast, windows, firewall]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:46:44+01:00
+timestamp: 2026-12-23T00:21:05+01:00
 covers: [windows/src/cast/**, windows/src/cast.rs]
-src_hash: 78a615f44ce4
+src_hash: 5c2486fa49fe
 ---
 PURPOSE: connect the shared cast core to the Win32 app: which adapters to search from, getting the TV through Windows Defender Firewall, running start/stop on workers, and turning the window into a remote while a TV plays.
 ENTRY: windows/src/cast.rs (module root); `windows/src/cast/cast_ui.rs` (`impl App`: the UI side) around core's `cast::session::Cast` (`CastState::mode`)
@@ -28,7 +28,7 @@ RULES:
 - A new cast cancels subtitle synchronization along with generation and translation.
 - Adapters (`cast/adapters.rs`): up, Ethernet or Wi-Fi interface type, private IPv4, physical or a Hyper-V external switch. Virtual adapter names are filtered by `is_virtual`. Unicast prefix lengths define the phone remote peer scope.
 - Firewall rule (netsh, one elevated `cmd`, started by full System32 path from the System32 folder, so a `cmd.exe` in the current folder is never picked; the wait for the elevated command checks the cancel flag every 200 ms, but the prompt itself stays open until the user answers it): first deletes every inbound rule of this program path (our rule and the block rules Windows creates when a prompt is cancelled), then adds an inbound allow for this exe, profiles private+domain, any protocol, `remoteip=localsubnet`. Matching is by program, so another copy of Lanterna keeps its own rule. A path with `"`, `%` or NUL is refused. `rules_allow`: blocks win over allows.
-- App startup registers `cast::install_ffmpeg_job`. The core's shared ffmpeg launcher puts each child in a kill-on-close job (`cast/children.rs`) for casting and subtitle extraction.
+- App startup registers `cast::install_ffmpeg_job`. The core's shared ffmpeg launcher puts each child in a kill-on-close job (`common/process/children.rs`, re-exported as `cast::children`) for every ffmpeg the runner starts: casting, subtitle extraction, sync, intro probe and speech chunks.
 - A run that was cancelled while a dialog was open must not show the next prompt: `run_start` checks `job.cancelled()` at the top and after every dialog.
 - Opening another file leaves the cast (`cast_leave_for_new_file`, `cast_file_loaded`).
 - The controller gets the job's cancel flag, so stopping a cast ends its wait for the shared route at once.

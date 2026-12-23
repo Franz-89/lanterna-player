@@ -1,26 +1,23 @@
 //! Generated subtitles on Windows: what the worker threads of `lanterna_core::speech` need from this
 //! system ([`platform`]), the words they show, the hardware they run on, and the window side
-//! (`speech_ui.rs`, `translate_ui.rs`, `auto_translate_ui.rs`).
+//! (`speech_ui.rs`).
 
 use std::path::{Path, PathBuf};
 
-pub mod auto_translate_ui;
 pub mod credential;
 pub mod speech_ui;
-pub mod translate_ui;
 
-pub mod auto;
 pub mod gpu;
 pub mod logic;
-pub mod models;
 pub mod platform;
 pub mod procs;
 pub mod translate;
 
-pub use lanterna_core::speech::events::{file_changed, file_session};
+pub use lanterna_core::speech::controller::Input;
+pub use lanterna_core::speech::events::file_changed;
 pub use lanterna_core::speech::install::Part;
 pub use lanterna_core::speech::run::{
-    Dirs, Fail, Outcome, Phase, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent,
+    Dirs, Fail, Phase, SpeechEvent, TFail, TPhase, TranslateEvent,
 };
 
 /// `%LOCALAPPDATA%\Lanterna\models` and `...\subtitles`. A debug build started with

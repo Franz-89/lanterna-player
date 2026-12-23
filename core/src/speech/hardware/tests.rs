@@ -21,10 +21,6 @@ fn card() -> GpuInfo {
 
 /// Reads through `cache` with a loader that gives `answers` in turn, and says how often it was asked.
 fn read_with(cache: &Cache, answers: &[VulkanProbe]) -> (Reading, usize) {
-    read_or_settle(cache, answers, false)
-}
-
-fn read_or_settle(cache: &Cache, answers: &[VulkanProbe], settle: bool) -> (Reading, usize) {
     let mut asked = 0;
     let reading = cache.read(
         cpu,
@@ -33,7 +29,6 @@ fn read_or_settle(cache: &Cache, answers: &[VulkanProbe], settle: bool) -> (Read
             answers[asked - 1].clone()
         },
         Duration::ZERO,
-        settle,
     );
     (reading, asked)
 }
@@ -80,12 +75,6 @@ fn a_card_that_cannot_be_listed_now_is_not_taken_for_none() {
     // The next reading finds it.
     let (reading, _) = read_with(&cache, &[VulkanProbe::Listed(card())]);
     assert!(reading.definitive && reading.hardware.gpu == card());
-    // An application that must decide takes the last answer for good, for every later reader.
-    let cache = Cache::default();
-    let (reading, asked) = read_or_settle(&cache, &[retry(), retry(), retry()], true);
-    assert!(reading.definitive && asked == 3);
-    assert_eq!(cache.known(), Some(Arc::clone(&reading.hardware)));
-    assert_eq!(read_with(&cache, &[]), (reading, 0));
 }
 
 #[test]
@@ -95,26 +84,58 @@ fn the_background_reading_is_repeated_until_definitive_and_then_gives_the_last_a
         definitive,
     };
     let mut calls = 0;
-    let found = read_until_definitive(5, Duration::ZERO, || {
-        calls += 1;
-        if calls < 3 {
-            reading(GpuInfo::none(), false)
-        } else {
-            reading(card(), true)
-        }
-    });
+    let found = read_until_definitive(
+        5,
+        Duration::ZERO,
+        || false,
+        || {
+            calls += 1;
+            if calls < 3 {
+                reading(GpuInfo::none(), false)
+            } else {
+                reading(card(), true)
+            }
+        },
+    );
     assert_eq!((found, calls), (reading(card(), true), 3));
     let mut calls = 0;
-    let last = read_until_definitive(4, Duration::ZERO, || {
-        calls += 1;
-        reading(GpuInfo::none(), false)
-    });
+    let last = read_until_definitive(
+        4,
+        Duration::ZERO,
+        || false,
+        || {
+            calls += 1;
+            reading(GpuInfo::none(), false)
+        },
+    );
     assert_eq!((last, calls), (reading(GpuInfo::none(), false), 4));
 }
 
 #[test]
+fn a_stop_ends_the_wait_for_the_card() {
+    let calls = std::cell::Cell::new(0);
+    let began = std::time::Instant::now();
+    let answer = read_until_definitive(
+        6,
+        Duration::from_secs(60),
+        || calls.get() > 0,
+        || {
+            calls.set(calls.get() + 1);
+            Reading {
+                hardware: Arc::new(Hardware {
+                    gpu: GpuInfo::none(),
+                    cpu: cpu(),
+                }),
+                definitive: false,
+            }
+        },
+    );
+    assert!(!answer.definitive && calls.get() == 1);
+    assert!(began.elapsed() < Duration::from_secs(30));
+}
+
+#[test]
 fn this_computer_is_read_once() {
-    let first = read_settled(cpu);
-    assert_eq!(first, read_settled(|| unreachable!("kept")));
-    assert_eq!(known(), Some(first));
+    let first = read(cpu).hardware;
+    assert_eq!(first, read(|| unreachable!("kept")).hardware);
 }

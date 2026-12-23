@@ -1,8 +1,8 @@
 //! Texts the translation reports: why it is unavailable and what it asks to confirm.
 
-use crate::speech::models::Why;
 use crate::strings;
 use lanterna_core::speech::catalog::Component;
+use lanterna_core::speech::model_policy::Why;
 use lanterna_core::speech::texts;
 use std::path::Path;
 

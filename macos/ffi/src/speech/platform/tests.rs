@@ -1,6 +1,7 @@
 use super::*;
 use crate::strings::Lang;
 use lanterna_core::speech::model_policy::{self, Gpu};
+use lanterna_core::speech::run::Handle;
 use std::sync::atomic::AtomicBool;
 
 #[test]
@@ -29,7 +30,7 @@ fn a_mac_that_cannot_translate_is_told_about_its_chip_or_its_memory() {
 /// environment, and ends when it is dropped.
 #[test]
 fn a_server_is_started_and_ends_with_its_slot() {
-    let platform = MacPlatform::new(Events::new());
+    let platform = MacPlatform::new(Events::new(), None);
     let args = ["30".into()];
     let launch = ServerLaunch {
         exe: Path::new("/bin/sleep"),
@@ -37,7 +38,7 @@ fn a_server_is_started_and_ends_with_its_slot() {
         envs: &[],
         log: None,
     };
-    let handle = Handle::new();
+    let handle = Handle::<TiedChild>::new();
     let server = platform.start_server(&launch).unwrap();
     let pid = server.pid() as libc::pid_t;
     handle.slot.set(server);
@@ -52,7 +53,7 @@ fn a_server_is_started_and_ends_with_its_slot() {
 fn a_question_reaches_the_window_through_the_queue() {
     use lanterna_core::speech::platform::Ask;
     let events = Events::new();
-    let platform = MacPlatform::new(Arc::clone(&events));
+    let platform = MacPlatform::new(Arc::clone(&events), None);
     let asker = std::thread::spawn(move || {
         let ask = Ask {
             session: 7,
@@ -87,9 +88,9 @@ fn a_server_gets_no_vulkan_variable() {
         envs: &[(name.into(), Some("0".into()))],
         log: Some(&log),
     };
-    let slot = Handle::new().slot;
+    let slot = Handle::<TiedChild>::new().slot;
     slot.set(
-        MacPlatform::new(Events::new())
+        MacPlatform::new(Events::new(), None)
             .start_server(&launch)
             .unwrap(),
     );

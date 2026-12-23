@@ -1,7 +1,7 @@
 //! What the ffmpeg of this computer can do for a cast, found out once.
 
 use crate::cast::EncoderCaps;
-use crate::cast::controller::run_capture;
+use crate::common::process::run_capture;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

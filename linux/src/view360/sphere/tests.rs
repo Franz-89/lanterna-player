@@ -407,153 +407,52 @@ fn osmo_360_calibration(side: f64) -> lanterna_core::video360::dji::Calibration 
     }
 }
 
-/// Runs `glslangValidator` (the Khronos reference GLSL front end) on `body` behind the same header
-/// `GlSphere::compile` puts in front of it, for the desktop GL and the GLES variant. Returns the
-/// validator's messages on failure, `None` when it is not installed.
-fn validate_glsl(stage: &str, body: &str, dir: &Path) -> Option<Result<(), String>> {
-    let headers = [
-        ("gl", "#version 150\n"),
-        (
-            "es",
-            "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n",
-        ),
-    ];
-    for (name, header) in headers {
-        let file = dir.join(format!("{name}.{stage}"));
-        std::fs::write(&file, format!("{header}{body}")).unwrap();
-        let out = match std::process::Command::new("glslangValidator")
-            .arg(&file)
-            .output()
-        {
-            Ok(out) => out,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => return Some(Err(e.to_string())),
-        };
-        if !out.status.success() {
-            return Some(Err(format!(
-                "{name} variant: {}",
-                String::from_utf8_lossy(&out.stdout)
-            )));
-        }
+/// Runs `glslangValidator` (the Khronos reference GLSL front end) on `source` as shader `stage`.
+/// Returns the validator's messages on failure, `None` when it is not installed.
+fn validate_glsl(name: &str, stage: &str, source: &str, dir: &Path) -> Option<Result<(), String>> {
+    let file = dir.join(format!("{name}.{stage}"));
+    std::fs::write(&file, source).unwrap();
+    match std::process::Command::new("glslangValidator")
+        .arg(&file)
+        .output()
+    {
+        Ok(out) if out.status.success() => Some(Ok(())),
+        Ok(out) => Some(Err(format!(
+            "{name} variant: {}",
+            String::from_utf8_lossy(&out.stdout)
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(Err(e.to_string())),
     }
-    Some(Ok(()))
 }
 
-/// Every GLSL string the sphere pass hands to the GL driver must compile; a Rust keyword or any
-/// other slip in the text otherwise only shows at run time, as a 360 video drawn flat. CI installs
-/// `glslang` (Fedora) so the check always runs there; locally it is skipped when the tool is absent.
+/// Every GLSL string the sphere pass hands to the GL driver, for desktop GL and for GLES, must
+/// compile; a Rust keyword or any other slip in the text otherwise only shows at run time, as a
+/// 360 video drawn flat. CI installs `glslang` (Fedora) so the check always runs there; locally it
+/// is skipped when the tool is absent.
 #[test]
 fn sphere_shaders_are_valid_glsl() {
-    use super::shaders::{FRAGMENT_SOURCE, VERTEX_SOURCE};
+    use super::shaders::{fragment_source, vertex_source};
     let dir = tempfile::tempdir().unwrap();
-    for (stage, body) in [("vert", VERTEX_SOURCE), ("frag", FRAGMENT_SOURCE)] {
-        match validate_glsl(stage, body, dir.path()) {
-            Some(Ok(())) => {}
-            Some(Err(e)) => panic!("{stage} shader does not compile:\n{e}"),
-            None if std::env::var_os("CI").is_some() => {
-                panic!("glslangValidator is not installed (CI must have it)")
-            }
-            None => {
-                eprintln!("glslangValidator not installed: shader check skipped");
-                return;
+    for es in [false, true] {
+        let name = if es { "es" } else { "gl" };
+        for (stage, source) in [
+            ("vert", vertex_source(es)),
+            ("frag", fragment_source(es).to_owned()),
+        ] {
+            match validate_glsl(name, stage, &source, dir.path()) {
+                Some(Ok(())) => {}
+                Some(Err(e)) => panic!("{stage} shader does not compile:\n{e}"),
+                None if std::env::var_os("CI").is_some() => {
+                    panic!("glslangValidator is not installed (CI must have it)")
+                }
+                None => {
+                    eprintln!("glslangValidator not installed: shader check skipped");
+                    return;
+                }
             }
         }
     }
-}
-
-#[test]
-fn eac_shader_faces_match_core_geometry() {
-    use lanterna_core::video360::gopro::geometry::{EacLayout, Face};
-    let l = EacLayout::max_5k();
-    let face_fn = super::shaders::FRAGMENT_SOURCE
-        .split("EacFace eac_face(")
-        .nth(1)
-        .and_then(|s| s.split("vec4 eac_tap(").next())
-        .expect("eac_face in Linux fragment shader");
-    let vec_lit = |v: [f64; 3]| format!("vec3({:.1}, {:.1}, {:.1})", v[0], v[1], v[2]);
-    for face in Face::ALL {
-        let (a, r, u) = face.frame();
-        let (x0, w, seam) = face.slot(&l);
-        let strip = format!("{}.0", face.strip());
-        let x0_expr = if x0 == 0.0 {
-            "0.0"
-        } else if (x0 - f64::from(l.core + l.overlap)).abs() < 1e-6 {
-            "outer"
-        } else {
-            "outer + centre"
-        };
-        let w_expr = if (w - f64::from(l.core + l.overlap)).abs() < 1e-6 {
-            "outer"
-        } else {
-            "centre"
-        };
-        let expected = format!(
-            "EacFace({}, {}, {}, {strip}, {x0_expr}, {w_expr}, {seam})",
-            vec_lit(a),
-            vec_lit(r),
-            vec_lit(u),
-        );
-        assert!(
-            face_fn.contains(&expected),
-            "missing {expected} in eac_face:\n{face_fn}"
-        );
-    }
-}
-
-/// The text of the shader function `name` up to the next top-level function, comments included.
-fn shader_body<'a>(source: &'a str, name: &str) -> &'a str {
-    let start = source
-        .find(name)
-        .unwrap_or_else(|| panic!("{name} is missing"));
-    let rest = &source[start..];
-    rest.find("\n}\n").map_or(rest, |end| &rest[..end])
-}
-
-/// The picture lookup places the middle of the picture and applies its pose as the core shader
-/// does: the same expressions, under the port's uniform names.
-#[test]
-fn sphere_shader_places_the_picture_and_applies_its_pose_like_core() {
-    use super::shaders::FRAGMENT_SOURCE;
-    let core = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/shaders/equirect.glsl"),
-    )
-    .unwrap()
-    .replace("\r\n", "\n");
-    let port = FRAGMENT_SOURCE
-        .replace("uOffH", "eq_off_h")
-        .replace("uOffV", "eq_off_v")
-        .replace("uCovH", "eq_cov_h")
-        .replace("uCovV", "eq_cov_v");
-    // The longitude is taken from the middle of the picture and wrapped to (-pi, pi], the latitude
-    // too is measured from it.
-    for line in [
-        "float lon = atan(d.x, d.z) - radians(eq_off_h);",
-        "lon -= 2.0 * PI * ceil((lon - PI) / (2.0 * PI));",
-        "float lat = asin(clamp(d.y, -1.0, 1.0)) - radians(eq_off_v);",
-    ] {
-        assert!(
-            shader_body(&core, "vec3 to_uv(").contains(line),
-            "core: {line}"
-        );
-        assert!(
-            shader_body(&port, "vec3 to_uv(").contains(line),
-            "port: {line}"
-        );
-    }
-    // Every ray lookup goes through the pose, the footprint angle stays on the unrotated rays.
-    let after = |source: &str, marker: &str| source[source.rfind(marker).unwrap()..].to_owned();
-    let (core_main, port_main) = (after(&core, "vec4 hook()"), after(&port, "void main()"));
-    for line in [
-        "vec3 d0 = level(r0);",
-        "dot(r0, ray(pos + vec2(px.x, 0.0), aspect))",
-        "dot(r0, ray(pos + vec2(0.0, px.y), aspect))",
-        "to_uv(level(ray(pos + o * px, aspect)))",
-    ] {
-        assert!(core_main.contains(line), "core: {line}");
-        assert!(port_main.contains(line), "port: {line}");
-    }
-    assert!(!port_main.contains("to_uv(ray("), "a lookup skips the pose");
-    assert!(port_main.contains("to_uv(d0)"));
 }
 
 #[test]

@@ -543,7 +543,7 @@ impl Scene {
     fn language(&mut self, setup: &Setup, rect: Rect, label: Rect, body: &IDWriteTextFormat) {
         let value = UI_LANGUAGES
             .iter()
-            .find(|(lang, _)| *lang == setup.lang)
+            .find(|(code, _)| *code == setup.lang.code())
             .map_or("", |(_, label)| *label);
         let arrow = theme::SETTINGS_CONTROL_H;
         self.text(

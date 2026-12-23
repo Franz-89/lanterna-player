@@ -2,7 +2,7 @@ import CoreGraphics
 import LanternaCore
 
 // The settings panel without any drawing: which rows it has, what a click or a key does, where every control
-// sits, and how a change is written into the settings. Port of `windows/src/panels/settings/settings_panel.rs`; the view
+// sits, and how a change is written into the settings. Port of `core/src/panels/settings.rs`; the view
 // (`SettingsPanelView`) only paints this model and forwards events to it. Coordinates are panel-local points,
 // origin top left.
 
@@ -167,7 +167,9 @@ struct SettingsPanelModel {
         }
         if case .info = rows[i].control { return .none }
         let clamped = min(max(index, 0), rows[i].optionCount - 1)
-        guard clamped != rows[i].selected, !rows[i].isDisabled(clamped) else { return .none }
+        let savedDiffers = rows[i].stored.map { $0 != clamped } ?? false
+        guard clamped != rows[i].selected || savedDiffers, !rows[i].isDisabled(clamped) else { return .none }
+        rows[i].stored = nil
         switch rows[i].control {
         case .stepper(let options, _): rows[i].control = .stepper(options: options, selected: clamped)
         case .segmented(let options, _): rows[i].control = .segmented(options: options, selected: clamped)

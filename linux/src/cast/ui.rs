@@ -14,7 +14,8 @@ use gtk::{gdk, glib};
 use lanterna_core::cast::CastPrefs;
 use lanterna_core::cast::machine::{Notice, Phase};
 use lanterna_core::cast::session::{
-    CastEvent, Here, Input, Left, Local, LocalPlayer, Message, Outcome, Request, STOP_WAIT, View,
+    CastEvent, Here, Input, Left, Local, LocalPlayer, Message, Outcome, Request, Resume, STOP_WAIT,
+    View,
 };
 
 use crate::app::state::{Inner, alive};

@@ -35,6 +35,15 @@ impl From<lc::ModelViewState> for ModelViewState {
     }
 }
 
+impl From<ModelViewState> for lc::ModelViewState {
+    fn from(s: ModelViewState) -> Self {
+        Self {
+            wireframe: s.wireframe,
+            auto_rotate: s.auto_rotate,
+        }
+    }
+}
+
 /// One picture of the open model. Matrices are column-major (16 values).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ModelFrame {

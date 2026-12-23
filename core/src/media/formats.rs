@@ -105,20 +105,7 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
     "m4r", "ec3", "dtshd", "bwf", "gsm", "voc", "vqf", "snd", "mpga",
 ];
 
-/// Extensions treated as images (still and animated), lowercase without the dot.
-#[rustfmt::skip]
-pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jpe", "jfif", "mpo", "jps", "insp", "png", "apng", "gif", "webp", "avif", "heic",
-    "heif", "hif", "bmp", "dib", "tif", "tiff", "ico", "tga", "qoi", "pbm", "pgm", "ppm", "pnm",
-    "pam", "pfm", "exr", "hdr", "dds", "psd", "jp2", "j2k", "pcx", "sgi", "rgb", "ras", "xbm",
-    "jls", "dpx", "xwd", "jxl", "svg", "svgz", "cur", "cr2", "cr3", "crw", "nef", "nrw", "arw",
-    "srf", "sr2", "raf", "rw2", "rwl", "orf", "dng", "pef", "srw", "erf", "kdc", "dcr", "dcs",
-    "mrw", "mef", "mos", "iiq", "3fr", "fff", "x3f",
-    // JPEG XR: only Windows has a decoder for it.
-    #[cfg(windows)] "jxr",
-    #[cfg(windows)] "hdp",
-    #[cfg(windows)] "wdp",
-];
+pub use crate::image::format::IMAGE_EXTENSIONS;
 
 /// Extensions treated as 3D models, lowercase without the dot: the formats core can load (`model3d`).
 pub const MODEL_EXTENSIONS: &[&str] = crate::model3d::EXTENSIONS;
@@ -170,11 +157,6 @@ pub fn is_media_file(path: &Path) -> bool {
 /// True when the path has a known video extension.
 pub fn is_video_file(path: &Path) -> bool {
     kind_of_path(path) == Some(MediaKind::Video)
-}
-
-/// True when the path has a known audio extension.
-pub fn is_audio_file(path: &Path) -> bool {
-    kind_of_path(path) == Some(MediaKind::Audio)
 }
 
 fn has_extension(path: &Path, expected: &str) -> bool {
@@ -250,11 +232,6 @@ pub fn unsupported_raw_maker(path: &Path) -> Option<&'static str> {
 /// True when the path has a known 3D model extension.
 pub fn is_model_file(path: &Path) -> bool {
     kind_of_path(path) == Some(MediaKind::Model)
-}
-
-/// True when the path has a known image extension.
-pub fn is_image_file(path: &Path) -> bool {
-    kind_of_path(path) == Some(MediaKind::Image)
 }
 
 /// Characters a screenshot name cannot hold on some platform (Windows' set, which covers the other two).

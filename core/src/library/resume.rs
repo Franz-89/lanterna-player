@@ -78,7 +78,7 @@ impl SubtitlePrefs {
         self.synchronized.is_some()
     }
 
-    /// Whether a track has to be added or selected when the file opens again.
+    /// A track has to be added or selected again when the file opens.
     pub(crate) fn has_tracks(&self) -> bool {
         self.primary_external.is_some() || self.secondary.is_some() || self.synchronized.is_some()
     }

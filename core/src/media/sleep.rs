@@ -13,7 +13,7 @@ pub const FADE_MS: u64 = 10_000;
 pub const POWER_COUNTDOWN_SECS: u32 = 30;
 
 /// What the timer does when it ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SleepAction {
     /// Pause playback.
@@ -29,15 +29,10 @@ pub enum SleepAction {
 
 impl SleepAction {
     pub const ALL: [SleepAction; 4] = [Self::Pause, Self::Close, Self::Suspend, Self::Shutdown];
-
-    /// The actions that stop the PC and so get the countdown.
-    pub fn needs_countdown(self) -> bool {
-        matches!(self, Self::Suspend | Self::Shutdown)
-    }
 }
 
 /// What the timer waits for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum SleepSetting {
     #[default]
     Off,

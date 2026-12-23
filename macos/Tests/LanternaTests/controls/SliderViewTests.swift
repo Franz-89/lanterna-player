@@ -1,3 +1,4 @@
+import LanternaCore
 import XCTest
 @testable import Lanterna
 
@@ -37,8 +38,8 @@ final class SliderViewTests: XCTestCase {
         var model = BarModel(hasMedia: true, duration: 60, volume: 100)
         bar.apply(model)
         // The slider holds the volume as a fraction of its 0...130 range.
-        XCTAssertEqual(bar.volume.value, 100 / VolumeTrack.maxVolume, accuracy: 1e-9)
-        let dragged = VolumeTrack(width: bar.volume.trackWidth).volume(fraction: 0.4, dragging: false) / VolumeTrack.maxVolume
+        XCTAssertEqual(bar.volume.value, 100 / volumeLimit(casting: false), accuracy: 1e-9)
+        let dragged = volumeAt(width: bar.volume.trackWidth, fraction: 0.4, dragging: false) / volumeLimit(casting: false)
         bar.volume.begin(at: 0.4)
         model.volume = 66
         bar.apply(model)           // arrives while dragging: must not pull the slider back
@@ -47,6 +48,6 @@ final class SliderViewTests: XCTestCase {
         XCTAssertEqual(bar.volume.value, dragged, accuracy: 1e-9)
         model.volume = 40          // a later change from the player is shown
         bar.apply(model)
-        XCTAssertEqual(bar.volume.value, 40 / VolumeTrack.maxVolume, accuracy: 1e-9)
+        XCTAssertEqual(bar.volume.value, 40 / volumeLimit(casting: false), accuracy: 1e-9)
     }
 }

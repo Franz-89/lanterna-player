@@ -19,13 +19,7 @@ fn every_accessor_resolves_in_every_language() {
     let original = language();
     for &lang in Lang::ALL {
         set_language(lang);
-        let fns: [fn() -> &'static str; 5] = [
-            app_name,
-            menu_button,
-            pip_keep_on_top_hint,
-            setting_ui_language,
-            setting_ui_language_auto,
-        ];
+        let fns: [fn() -> &'static str; 3] = [app_name, menu_button, pip_keep_on_top_hint];
         for f in fns {
             assert!(!f().is_empty(), "{lang:?}");
         }
@@ -51,8 +45,6 @@ fn formatting_substitutes_placeholders() {
     assert_eq!(chapter(2, ""), "Capitolo 3");
     assert_eq!(chapter(0, "Intro"), "Capitolo 1: Intro");
     assert_eq!(chapter(0, "{number}"), "Capitolo 1: {number}");
-    assert_eq!(seek_step(5), "5 s");
-    assert_eq!(volume_step(10), "10 %");
 }
 
 #[test]
@@ -159,8 +151,9 @@ fn language_list_and_codes() {
         assert_eq!(Lang::from_code(lang.code()), Some(lang));
     }
     assert_eq!(Lang::from_code("xx"), None);
-    for (lang, _) in UI_LANGUAGES {
-        assert!(Lang::ALL.contains(&lang));
+    // The settings offer the languages of core: each has its catalog here.
+    for (code, _) in lanterna_core::settings::ui_language::UI_LANGUAGES {
+        assert!(Lang::from_code(code).is_some(), "{code}");
     }
 }
 
@@ -180,8 +173,6 @@ fn every_language_formats_every_function_without_leftover_braces() {
             speed(1.25),
             chapter(0, ""),
             chapter(0, "Intro"),
-            seek_step(5),
-            volume_step(5),
             subtitle_track("Track"),
             aspect_ratio("16:9"),
             audio_track("Track"),
@@ -199,4 +190,13 @@ fn every_language_formats_every_function_without_leftover_braces() {
         }
     }
     set_language(original);
+}
+
+/// The lookup by name relies on the order the generator writes.
+#[test]
+fn every_text_is_found_by_its_name() {
+    for (index, name) in KEY_NAMES.iter().enumerate() {
+        assert_eq!(text_named(name), Some(TEXT[language() as usize][index]));
+    }
+    assert_eq!(text_named("no_such_text"), None);
 }

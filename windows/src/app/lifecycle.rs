@@ -12,9 +12,11 @@ use crate::i18n::language;
 use crate::menus::menu::Aspect;
 use crate::panels::settings::preferences::{self, AbLoop};
 use crate::platform::timing;
-use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
+use crate::platform::util::WHEEL_NOTCH;
+use crate::speech::speech_ui;
 use crate::video::engine::CoreEvent;
 use crate::window::{self};
+use lanterna_core::input::WheelSteps;
 use lanterna_core::{MediaProfile, PlaybackState, Projection, Repeat};
 use std::cell::OnceCell;
 use std::time::{Duration, Instant};
@@ -41,6 +43,7 @@ impl App {
             win,
         } = init;
         let loading = opts.starts_with_media;
+        let speech = speech_ui::SpeechUi::new(speech_dirs, &events, hwnd, opts.measure);
         let cast = crate::cast::CastState::new(&events);
         let dpi = opts.dpi_override.unwrap_or_else(|| window::dpi_of(hwnd));
         let center_first_video = settings.window.is_none();
@@ -78,9 +81,7 @@ impl App {
             language_updates: language::LanguageUpdates::default(),
             cast,
             remote: crate::phone_remote::PhoneRemote::default(),
-            speech: speech_ui::SpeechUi::new(speech_dirs),
-            auto: auto_translate_ui::AutoUi::default(),
-            translate: translate_ui::TranslateUi::new(),
+            speech,
             subtitle_sync: crate::tracks::sync::SubtitleUi::default(),
             pending_menu: None,
             menu_open: false,
@@ -130,7 +131,7 @@ impl App {
             drag: Drag::None,
             press: None,
             ignore_next_up: false,
-            wheel_rest: Default::default(),
+            wheel_rest: WheelSteps::new(f64::from(WHEEL_NOTCH)),
             focus: None,
             focus_visible: false,
             scrub: None,
@@ -145,8 +146,7 @@ impl App {
             last_tooltip: None,
             bar_tooltip_candidate: None,
             bar_tooltip_for: None,
-            volume_expand_wanted: false,
-            volume_collapse_armed: false,
+            volume_opening: Default::default(),
             projection: Projection::flat(),
             proj_choice: None,
             look: None,
@@ -238,9 +238,7 @@ impl App {
         }
         // The new layer has no panel: close whatever the app believed was open, so both agree.
         self.close_settings();
-        self.volume_expand_wanted = false;
-        if self.volume_collapse_armed {
-            self.volume_collapse_armed = false;
+        if std::mem::take(&mut self.volume_opening).closing {
             // SAFETY: plain timer call on our own window.
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME_COLLAPSE);
@@ -341,7 +339,6 @@ impl App {
         self.cast_shutdown();
         self.speech_shutdown();
         self.cancel_subtitle_sync(false);
-        self.translation_shutdown();
         self.closing_recent = self.stop_recent();
         self.closing_engine = self.engine_ready || self.has_media || self.engine.has_player();
         self.engine.shutdown();
@@ -370,7 +367,6 @@ impl App {
             self.intro_closed();
             self.stop_statistics_poll();
             self.stop_image_info();
-            self.auto.question_withdrawn(false);
             self.save_settings();
             self.hide_and_stop_timers();
             self.thumbs = None;
@@ -380,7 +376,6 @@ impl App {
             self.cast.mode.quit();
             self.speech_shutdown();
             self.cancel_subtitle_sync(false);
-            self.translation_shutdown();
             self.closing_recent = self.stop_recent();
             self.closing_engine = self.engine_ready || self.has_media || self.engine.has_player();
             // The worker saves the resume position first, then stops mpv.
@@ -465,15 +460,8 @@ pub fn thumbnails_dir(
 
 /// `%LOCALAPPDATA%` (the non-roaming data folder), when the shell knows it.
 pub fn local_app_data() -> Option<std::path::PathBuf> {
-    use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-    // SAFETY: the returned string is copied and freed with CoTaskMemFree.
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const _));
-        s.map(std::path::PathBuf::from)
-    }
+    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT};
+    lanterna_kit::util::known_folder(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT).ok()
 }
 
 /// Delay before the next try after `attempts` failed rebuilds in a row: 0.5 s, doubling up to 8 s.

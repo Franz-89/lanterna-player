@@ -9,7 +9,6 @@
 //! pushes the player's state to the phones while any is connected and runs their commands on the
 //! main thread.
 
-mod page;
 pub(crate) mod panel;
 
 use std::cell::RefCell;
@@ -24,18 +23,20 @@ use adw::prelude::*;
 use gtk::glib;
 use lanterna_core::cast::http::LanHttp;
 use lanterna_core::cast::http::remote::{
-    FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemoteTrack, TvView, qr,
+    FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemotePage, RemoteTrack,
+    TvView, qr,
 };
 use lanterna_core::media::profile::Renderer;
+use lanterna_core::panels::remote::remote_rows;
 use lanterna_core::{MediaProfile, TrackKind};
 
 use crate::app::state::Inner;
 use crate::cast::local_networks;
 use crate::controls::thumb::ThumbWorker;
 use crate::i18n::{self, Key};
-use crate::input::Command;
+use crate::input::{Command, text_of};
 use crate::panels::panel::Panel;
-use crate::panels::settings::{PanelKind, SettingsPanel};
+use crate::panels::settings::{PanelKind, rows_panel};
 use crate::theme;
 
 /// How often the state goes to the phones while at least one is connected.
@@ -158,7 +159,12 @@ impl Inner {
             }
         };
         let lan = Arc::clone(&self.remote.borrow().lan);
-        let control = match RemoteControl::start(lan, network, page::build(), wake.clone()) {
+        let control = match RemoteControl::start(
+            lan,
+            network,
+            RemotePage::new(i18n::language().code(), &text_of),
+            wake.clone(),
+        ) {
             Ok(control) => control,
             Err(e) => {
                 log::warn!("phone remote could not start: {e}");
@@ -413,13 +419,17 @@ impl Inner {
             return Vec::new();
         };
         let clients: Vec<String> = r.clients.iter().map(ToString::to_string).collect();
-        panel::remote_rows(&control.address(), control.code(), &clients)
+        remote_rows(&control.address(), control.code(), &clients, &text_of)
     }
 
     fn show_phone_remote_panel(self: &Rc<Self>) {
         let rows = self.phone_remote_rows();
         let qr = self.remote.borrow().image.clone();
-        self.show_panel(|height| Panel::Settings(SettingsPanel::remote(rows, height, qr)));
+        self.show_panel(|height| {
+            let mut panel = rows_panel(PanelKind::Remote, rows, height, &self.layer);
+            panel.remote_qr = qr;
+            Panel::Settings(panel)
+        });
     }
 
     /// The list of connected phones changed: the open panel shows it.
@@ -429,7 +439,7 @@ impl Inner {
         }
         let rows = self.phone_remote_rows();
         let changed = self.layer.with(|m| match &mut m.panel {
-            Some(Panel::Settings(s)) if s.kind == PanelKind::Remote && s.rows != rows => {
+            Some(Panel::Settings(s)) if s.kind == PanelKind::Remote && s.rows() != rows => {
                 s.set_rows(rows);
                 true
             }

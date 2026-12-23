@@ -63,7 +63,7 @@ impl App {
     }
 
     pub fn uia_collapse(&mut self, id: ElemId) -> bool {
-        let ElemId::GearItem(id) = id else {
+        let ElemId::GearRow(id) = id else {
             return false;
         };
         if !self.gear_open {
@@ -76,13 +76,13 @@ impl App {
             .owners
             .iter()
             .find(|(owner, _)| *owner == id)
-            .and_then(|(_, item)| item.subpanel_target())
+            .and_then(|(_, item)| item.page())
         {
             let done = self.gear_input(|g, state| g.close_subpanel(target, state));
             self.flush();
             done
         } else {
-            gear_elem_info(panel, ElemId::GearItem(id))
+            gear_elem_info(panel, ElemId::GearRow(id))
                 .is_some_and(|(info, _)| info.expand_collapse == Some(false))
         }
     }
@@ -91,7 +91,7 @@ impl App {
 pub(crate) fn gear_part_id(panel: &GearPanel, part: Part) -> Option<ElemId> {
     match part {
         Part::Back => Some(ElemId::GearBack(panel.back_id)),
-        Part::Item(i) => panel.item_id(i).map(ElemId::GearItem),
+        Part::Item(i) => panel.item_id(i).map(ElemId::GearRow),
     }
 }
 
@@ -100,7 +100,7 @@ pub(super) fn gear_part(panel: &GearPanel, id: ElemId) -> Option<Part> {
         ElemId::GearBack(id) if id == panel.back_id && panel.back_rect().is_some() => {
             Some(Part::Back)
         }
-        ElemId::GearItem(id) => panel
+        ElemId::GearRow(id) => panel
             .item_index(id)
             .filter(|&i| panel.items[i].is_interactive())
             .map(Part::Item),
@@ -111,7 +111,7 @@ pub(super) fn gear_part(panel: &GearPanel, id: ElemId) -> Option<Part> {
 pub(crate) fn gear_elem_children(panel: &GearPanel, id: ElemId) -> Vec<ElemId> {
     let owner = if id == ElemId::GearPane {
         0
-    } else if let ElemId::GearItem(id) = id
+    } else if let ElemId::GearRow(id) = id
         && let Some(i) = panel.owners.iter().position(|(owner, _)| *owner == id)
     {
         i + 1
@@ -119,13 +119,13 @@ pub(crate) fn gear_elem_children(panel: &GearPanel, id: ElemId) -> Vec<ElemId> {
         return Vec::new();
     };
     if let Some((id, _)) = panel.owners.get(owner) {
-        return vec![ElemId::GearItem(*id)];
+        return vec![ElemId::GearRow(*id)];
     }
     let mut out = Vec::new();
     if panel.back_rect().is_some() {
         out.push(ElemId::GearBack(panel.back_id));
     }
-    out.extend((0..panel.items.len()).filter_map(|i| panel.item_id(i).map(ElemId::GearItem)));
+    out.extend((0..panel.items.len()).filter_map(|i| panel.item_id(i).map(ElemId::GearRow)));
     out
 }
 
@@ -134,8 +134,8 @@ pub(crate) fn gear_elem_parent(panel: &GearPanel, id: ElemId) -> Option<ElemId> 
         ElemId::GearBack(id) if id == panel.back_id && panel.back_rect().is_some() => {
             panel.owners.last()
         }
-        ElemId::GearItem(id) if panel.item_index(id).is_some() => panel.owners.last(),
-        ElemId::GearItem(id) => panel
+        ElemId::GearRow(id) if panel.item_index(id).is_some() => panel.owners.last(),
+        ElemId::GearRow(id) => panel
             .owners
             .iter()
             .position(|(owner, _)| *owner == id)?
@@ -143,7 +143,7 @@ pub(crate) fn gear_elem_parent(panel: &GearPanel, id: ElemId) -> Option<ElemId> 
             .and_then(|i| panel.owners.get(i)),
         _ => return None,
     };
-    Some(owner.map_or(ElemId::GearPane, |(id, _)| ElemId::GearItem(*id)))
+    Some(owner.map_or(ElemId::GearPane, |(id, _)| ElemId::GearRow(*id)))
 }
 
 pub(crate) fn gear_elem_info(panel: &GearPanel, id: ElemId) -> Option<(Info, Option<Rect>)> {
@@ -161,26 +161,26 @@ pub(crate) fn gear_elem_info(panel: &GearPanel, id: ElemId) -> Option<(Info, Opt
             info.focused = panel.focus == Stop::Back;
             Some((info, Some(rect)))
         }
-        ElemId::GearItem(id) => {
+        ElemId::GearRow(id) => {
             let index = panel.item_index(id);
             let item = match index {
                 Some(i) => &panel.items[i],
                 None => &panel.owners.iter().find(|(owner, _)| *owner == id)?.1,
             };
-            let name = item.value_text().map_or_else(
+            let name = item.value().map_or_else(
                 || item.label.clone(),
                 |value| strings::accessibility_time(&item.label, value),
             );
-            let mut info = Info::new(name, Role::MenuItem, format!("GearItem{id}"));
+            let mut info = Info::new(name, Role::MenuItem, format!("GearRow{id}"));
             let rect = index.and_then(|i| panel.visible_item_rect(i));
             info.offscreen = rect.is_none();
             info.enabled = item.enabled;
             info.focusable = item.enabled && index.is_some();
             info.focused = info.focusable && index.is_some_and(|i| panel.focus == Stop::Item(i));
             info.invoke = info.focusable;
-            info.value = item.value_text().map(str::to_string);
-            info.selected = item.checked_state();
-            info.expand_collapse = item.subpanel_target().map(|_| index.is_none());
+            info.value = item.value().map(str::to_string);
+            info.selected = item.checked();
+            info.expand_collapse = item.page().map(|_| index.is_none());
             Some((info, rect))
         }
         _ => None,

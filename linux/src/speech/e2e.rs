@@ -20,9 +20,10 @@ use std::time::{Duration, Instant};
 use lanterna_core::speech::ModelChoice;
 use lanterna_core::speech::catalog::WhisperModel;
 
-use super::platform::{GenerationConfig, Handle, LinuxPlatform};
-use super::{Dirs, Events, Outcome, Part, Phase, SpeechEvent};
+use super::platform::{Handle, LinuxPlatform};
+use super::{Dirs, Events, Part, Phase, SpeechEvent};
 use lanterna_core::speech::coord::Feed;
+use lanterna_core::speech::run::Outcome;
 use lanterna_core::speech::worker;
 
 fn env_path(name: &str) -> PathBuf {
@@ -91,7 +92,7 @@ impl Harness {
         let handle = Handle::new();
         let events = Events::new();
         let feed = Arc::new(Feed::default());
-        let config = GenerationConfig {
+        let config = worker::Config {
             session,
             media: media.to_path_buf(),
             duration: duration_of(&ffmpeg, media),

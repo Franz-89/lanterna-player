@@ -3,19 +3,20 @@
 
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
 
 use lanterna_core::common::download::{FetchError, fetch_verified};
 use lanterna_core::speech::catalog::Component;
-use lanterna_core::speech::model_policy::{Hardware, TranslationPolicy};
+use lanterna_core::speech::hardware::Reading;
+use lanterna_core::speech::model_policy::TranslationPolicy;
 use lanterna_core::speech::platform::{Platform, Sentence};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
-use lanterna_core::speech::run::{self, SpeechEvent};
-use lanterna_core::speech::{texts, translate_worker, worker};
+use lanterna_core::speech::run::SpeechEvent;
+use lanterna_core::speech::texts;
 
-use super::{Events, gpu, models, translate};
+use super::{Events, gpu, translate};
 use crate::i18n::{self, Key};
 
 /// This application, as the worker threads see it.
@@ -29,9 +30,8 @@ impl LinuxPlatform {
     }
 }
 
-pub type Handle = run::Handle<TiedChild>;
-pub type GenerationConfig = worker::Config<LinuxPlatform>;
-pub type TranslationConfig = translate_worker::Config<LinuxPlatform>;
+#[cfg(test)]
+pub type Handle = lanterna_core::speech::run::Handle<TiedChild>;
 
 /// Makes the kernel kill the child when its parent goes away, so a crash of Lanterna cannot leave a
 /// server or an ffmpeg behind.
@@ -64,7 +64,8 @@ fn die_with_parent(cmd: &mut Command) {
 
 impl Platform for LinuxPlatform {
     type Server = TiedChild;
-    const TRANSLATION_POLICY: TranslationPolicy = models::POLICY;
+    /// The translation runs on the processor when the graphics card cannot hold the light model.
+    const TRANSLATION_POLICY: TranslationPolicy = TranslationPolicy::CpuFallback;
 
     fn send(&self, event: SpeechEvent) {
         self.events.push(event);
@@ -101,8 +102,12 @@ impl Platform for LinuxPlatform {
         command.spawn()
     }
 
-    fn hardware(&self) -> Arc<Hardware> {
-        gpu::hardware()
+    fn hardware(&self) -> Reading {
+        gpu::read()
+    }
+
+    fn ffmpeg(&self) -> Option<PathBuf> {
+        crate::cast::find_ffmpeg()
     }
 
     fn available_ram(&self) -> u64 {

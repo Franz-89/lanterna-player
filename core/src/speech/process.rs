@@ -8,12 +8,13 @@ use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::model_policy::{Gpu, GpuInfo, Placement};
 use super::whisper::chunk_wav_args;
+use crate::common::process::{CANCELLED, run_pipe_spawned};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -297,85 +298,29 @@ pub fn extract_chunk_cancellable(
         request.duration,
         request.audio_index,
     );
-    let mut cmd = Command::new(request.ffmpeg);
-    cmd.args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = spawn(&mut cmd).map_err(|e| {
-        ExtractError::Failed(format!("cannot run {}: {e}", request.ffmpeg.display()))
+    let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+    let wav = run_pipe_spawned(
+        request.ffmpeg,
+        &args,
+        request.timeout,
+        stop,
+        |mut out| {
+            let mut wav = Vec::new();
+            out.read_to_end(&mut wav)?;
+            Ok(wav)
+        },
+        spawn,
+    )
+    .map_err(|why| match why.as_str() {
+        CANCELLED => ExtractError::Stopped,
+        _ => ExtractError::Failed(why),
     })?;
-    // What ffmpeg complains about, for the log; read to the end so that it never blocks on a full pipe.
-    let diagnostics = child.stderr.take().map(|mut err| {
-        std::thread::spawn(move || {
-            let mut text = Vec::new();
-            let _ = (&mut err).take(64 * 1024).read_to_end(&mut text);
-            let _ = io::copy(&mut err, &mut io::sink());
-            text
-        })
-    });
-    let mut out = child
-        .stdout
-        .take()
-        .ok_or_else(|| ExtractError::Failed("no stdout".into()))?;
-    let reader = std::thread::spawn(move || {
-        let mut wav = Vec::new();
-        let _ = out.read_to_end(&mut wav);
-        wav
-    });
-    let deadline = Instant::now() + request.timeout;
-    let status = loop {
-        if stop.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader.join();
-            return Err(ExtractError::Stopped);
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                return Err(ExtractError::Failed("ffmpeg timed out".into()));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                return Err(ExtractError::Failed(e.to_string()));
-            }
-        }
-    };
-    let wav = reader.join().unwrap_or_default();
-    let complaint = diagnostics
-        .and_then(|d| d.join().ok())
-        .map(|text| first_line(&text))
-        .unwrap_or_default();
-    if !status.success() {
-        return Err(ExtractError::Failed(if complaint.is_empty() {
-            format!("ffmpeg failed ({status})")
-        } else {
-            format!("ffmpeg failed ({status}): {complaint}")
-        }));
-    }
     // A WAV header alone is 44 bytes.
     if wav.len() <= 44 {
         Err(ExtractError::Empty)
     } else {
         Ok(wav)
     }
-}
-
-/// The first non-empty line of what a program printed, cut to a length that suits a log line.
-fn first_line(text: &[u8]) -> String {
-    String::from_utf8_lossy(text)
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .map(|l| l.chars().take(200).collect())
-        .unwrap_or_default()
 }
 
 /// Silence after which whisper-server is stopped, seconds.

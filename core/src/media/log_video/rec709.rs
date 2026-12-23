@@ -68,16 +68,6 @@ pub fn oetf(l: f64) -> f64 {
     }
 }
 
-/// Inverse of [`oetf`].
-pub fn inverse_oetf(v: f64) -> f64 {
-    let v = v.max(0.0);
-    if v < 4.5 * 0.018 {
-        v / 4.5
-    } else {
-        ((v + 0.099) / 1.099).powf(1.0 / 0.45)
-    }
-}
-
 /// Brings a colour that fell outside the Rec.709 gamut (a negative channel) back by lowering its
 /// saturation until the lowest channel reaches zero, which keeps hue and brightness. A neutral colour
 /// is left alone.

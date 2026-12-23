@@ -5,8 +5,11 @@ use crate::a11y::uia::{ElemId, Info, Range, Role};
 use crate::app::App;
 use crate::controls::bar::Playback;
 use crate::draw::widgets::{Kind, Widget, WidgetId};
+use crate::input::text_of;
 use crate::platform::util::Rect;
 use crate::strings;
+use lanterna_core::controls::BarFacts;
+use lanterna_core::input::Platform;
 
 /// The volume slider as a screen reader sees it: muted reads as zero, and the range ends where
 /// the player's limit does, so a volume above 100 is not reported as 100.
@@ -58,80 +61,19 @@ impl App {
         )
     }
 
-    fn bar_name(&self, w: &Widget, playback: &Playback) -> String {
-        match w.id {
-            WidgetId::PlayPause => if self.st.eof_reached && !self.cast_active() {
-                strings::acc_replay()
-            } else if playback.paused {
-                strings::acc_play()
-            } else {
-                strings::acc_pause()
-            }
-            .to_string(),
-            WidgetId::Previous => strings::acc_previous().to_string(),
-            WidgetId::Next => strings::acc_next().to_string(),
-            WidgetId::Elapsed => {
-                let text = match &w.kind {
-                    Kind::Label { text, .. } => text.as_str(),
-                    _ => "",
-                };
-                strings::accessibility_time(strings::acc_elapsed(), text)
-            }
-            WidgetId::Total => {
-                let text = match &w.kind {
-                    Kind::Label { text, .. } => text.as_str(),
-                    _ => "",
-                };
-                strings::accessibility_time(strings::acc_total(), text)
-            }
-            WidgetId::Seek => strings::acc_seek().to_string(),
-            WidgetId::Mute => if playback.muted {
-                strings::acc_unmute()
-            } else {
-                strings::acc_mute()
-            }
-            .to_string(),
-            WidgetId::Volume => strings::acc_volume().to_string(),
-            WidgetId::Subtitles if !w.enabled => strings::subtitles_unavailable().to_string(),
-            WidgetId::Subtitles => strings::acc_subtitles().to_string(),
-            WidgetId::Zoom => strings::text(if w.active {
-                strings::Key::ZoomFit
-            } else {
-                strings::Key::ZoomActual
-            })
-            .to_string(),
-            WidgetId::Rotate => strings::text(strings::Key::RotateClockwise).to_string(),
-            WidgetId::Motion => strings::text(if w.active {
-                strings::Key::MotionStop
-            } else {
-                strings::Key::MotionPlay
-            })
-            .to_string(),
-            WidgetId::Slideshow => strings::text(strings::Key::Slideshow).to_string(),
-            WidgetId::Info => strings::text(strings::Key::ImageInfo).to_string(),
-            WidgetId::ResetView => strings::reset_view().to_string(),
-            WidgetId::Turntable => strings::text(strings::Key::ModelAutoRotate).to_string(),
-            WidgetId::Wireframe => strings::text(strings::Key::ModelWireframe).to_string(),
-            WidgetId::Settings => strings::settings_title().to_string(),
-            WidgetId::Pip => strings::picture_in_picture().to_string(),
-            WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
-            WidgetId::Fullscreen => if self.win.fullscreen {
-                strings::acc_windowed()
-            } else {
-                strings::acc_fullscreen()
-            }
-            .to_string(),
-            WidgetId::OpenFile => strings::open_file().to_string(),
-            WidgetId::Recent(_) => match &w.kind {
-                Kind::Label { text, .. } => text.clone(),
-                _ => String::new(),
-            },
-            WidgetId::Restore => strings::pip_restore().to_string(),
-            WidgetId::Close => strings::pip_close().to_string(),
-            WidgetId::Skip | WidgetId::NextPlay => match &w.kind {
-                Kind::TextButton { label } => (*label).to_string(),
-                _ => String::new(),
-            },
+    fn bar_name(w: &Widget, facts: &BarFacts) -> String {
+        if w.id == WidgetId::OpenFile {
+            return strings::open_file().to_string();
+        }
+        let own = match &w.kind {
+            Kind::Label { text, .. } => text.as_str(),
+            Kind::TextButton { label } => label,
+            _ => "",
+        };
+        match facts.name(w.id, Platform::Windows).map(text_of) {
+            Some(name) if w.id.is_time() => strings::accessibility_time(name, own),
+            Some(name) => name.to_string(),
+            None => own.to_string(),
         }
     }
 
@@ -168,7 +110,11 @@ impl App {
             _ => Role::Button,
         };
         let playback = self.playback_view();
-        let mut info = Info::new(self.bar_name(w, &playback), role, format!("{id:?}"));
+        let mut info = Info::new(
+            Self::bar_name(w, &self.bar_facts(&playback)),
+            role,
+            format!("{id:?}"),
+        );
         info.rect = self.screen_rect(self.bar_widget_rect_px(rect_widget));
         info.enabled = w.enabled;
         info.focusable = w.is_interactive();
@@ -179,15 +125,7 @@ impl App {
         if id.is_prompt() {
             info.help = ui.prompts.description(id).map(str::to_owned);
         }
-        if matches!(
-            id,
-            WidgetId::Subtitles
-                | WidgetId::Slideshow
-                | WidgetId::Info
-                | WidgetId::Motion
-                | WidgetId::Turntable
-                | WidgetId::Wireframe
-        ) {
+        if id.is_toggle() {
             info.toggle = Some(w.active);
         }
         if matches!(id, WidgetId::Volume | WidgetId::Mute) && self.passthrough_active() {
@@ -245,16 +183,7 @@ impl App {
         };
         let offscreen =
             (!id.is_empty_state() && !id.is_prompt() && !self.controls_visible) || collapsed_volume;
-        let toggle = matches!(
-            id,
-            WidgetId::Subtitles
-                | WidgetId::Slideshow
-                | WidgetId::Info
-                | WidgetId::Motion
-                | WidgetId::Turntable
-                | WidgetId::Wireframe
-        )
-        .then_some(w.active);
+        let toggle = id.is_toggle().then_some(w.active);
         let value = match id {
             WidgetId::Seek => Some(
                 ctx.playback
@@ -268,7 +197,7 @@ impl App {
         };
         Snapshot {
             id: ElemId::Bar(id),
-            name: self.bar_name(w, ctx.playback),
+            name: Self::bar_name(w, &ctx.facts),
             value,
             toggle,
             text_value: if id == WidgetId::Volume {
@@ -292,6 +221,7 @@ impl App {
         let playback = self.playback_view();
         let ctx = SnapshotContext {
             playback: &playback,
+            facts: self.bar_facts(&playback),
             passthrough: self.passthrough_active(),
             casting: self.cast_active(),
             volume_step: f64::from(self.settings.volume_step),
@@ -359,6 +289,7 @@ impl App {
 
 struct SnapshotContext<'a> {
     playback: &'a Playback,
+    facts: BarFacts,
     passthrough: bool,
     casting: bool,
     volume_step: f64,

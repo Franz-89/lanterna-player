@@ -47,7 +47,7 @@ final class GearIntegrationTests: XCTestCase {
     private func state() -> MenuState {
         var s = MenuState()
         s.hasMedia = true
-        s.loadID = controls.loadID
+        s.loadId = controls.loadID.map(Int64.init)
         s.audio = [TrackItem(id: 1, label: "A1"), TrackItem(id: 2, label: "A2")]
         s.audioCurrent = 1
         s.subtitles = [TrackItem(id: 11, label: "S1")]

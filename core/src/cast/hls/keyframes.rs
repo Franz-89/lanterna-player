@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::video360::projection::read_at;
+use crate::common::binary::read_at;
 
 use super::{matroska, mp4};
 

@@ -20,25 +20,6 @@ final class AudioWindowTests: XCTestCase {
         XCTAssertEqual(single.title.minY, 16)
     }
 
-    func testBarSitsBesideTheCoverAndFitsAtTheMinimumWidth() {
-        let bar = AudioGeometry.barFrame(client: CGSize(width: Theme.audioWindowDefaultW, height: 160))
-        XCTAssertEqual(bar, CGRect(x: 160, y: 78, width: 484, height: 66))
-        XCTAssertEqual(bar.maxY, 144, "the bar's bottom lines up with the cover's")
-        let narrow = AudioGeometry.barWidth(client: CGSize(width: Theme.audioWindowMinW, height: 160))
-        for (item, r) in BarLayout.frames(width: narrow, mode: .compact) {
-            XCTAssertGreaterThanOrEqual(r.minX, 0, "\(item)")
-            XCTAssertLessThanOrEqual(r.maxX, narrow, "\(item)")
-            XCTAssertGreaterThanOrEqual(r.minY, 0, "\(item)")
-            XCTAssertLessThanOrEqual(r.maxY, Theme.audioBarH, "\(item)")
-        }
-    }
-
-    func testAudioBarHasOnlyTheAudioControls() {
-        let width = AudioGeometry.barWidth(client: CGSize(width: Theme.audioWindowDefaultW, height: 160))
-        let items = Set(BarLayout.frames(BarLayoutParams(width: width, mode: .compact, pipAllowed: false, volumeExpandT: 1)).keys)
-        XCTAssertEqual(items, [.elapsed, .seek, .total, .previous, .playPause, .next, .mute, .volume])
-    }
-
     func testFullscreenLayoutCentresALargeCoverAboveTheBar() {
         let client = CGSize(width: 1920, height: 1080)
         let layout = AudioGeometry.layout(client: client, compact: false, hasDetails: true)
@@ -123,7 +104,7 @@ final class AudioWindowTests: XCTestCase {
     func testControlsNeverHideForAudio() {
         var s = AutoHide.Situation(controlsVisible: true, hasMedia: true, idle: 60)
         XCTAssertEqual(AutoHide.decide(s), .hide)
-        s.autoHide = mediaProfile(kind: .audio, duration: 0, image: nil).autoHide
+        s.profile = mediaProfile(kind: .audio, duration: 0, image: nil)
         XCTAssertEqual(AutoHide.decide(s), .stay)
     }
 

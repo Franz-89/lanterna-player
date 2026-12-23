@@ -155,26 +155,6 @@ pub fn http_post_multipart(
 }
 
 /// True for the hosts a plain-HTTP transport may talk to.
-/// `url` as it may appear in a log or an error: without the user name and password in front of the host,
-/// the query and the fragment (a key can travel in any of them).
-pub fn safe_url(url: &str) -> String {
-    let url = url.trim();
-    let url = url.split(['?', '#']).next().unwrap_or("");
-    let (scheme, rest) = url.split_once("://").map_or(("", url), |(s, r)| (s, r));
-    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
-    let host = authority.rsplit('@').next().unwrap_or("");
-    let prefix = if scheme.is_empty() {
-        String::new()
-    } else {
-        format!("{scheme}://")
-    };
-    if path.is_empty() {
-        format!("{prefix}{host}")
-    } else {
-        format!("{prefix}{host}/{path}")
-    }
-}
-
 pub fn is_loopback_host(host: &str) -> bool {
     matches!(
         host.to_ascii_lowercase().as_str(),

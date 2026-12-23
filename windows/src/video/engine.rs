@@ -27,7 +27,7 @@ use lanterna_core::{
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-use lanterna_kit::notice::Severity;
+use lanterna_core::controls::notice::Severity;
 
 use crate::platform::timing;
 use crate::strings::Key;

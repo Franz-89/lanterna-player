@@ -54,10 +54,6 @@ impl Font {
         size: theme::FONT_BODY,
         weight: pango::Weight::Normal,
     };
-    pub const CAPTION: Font = Font {
-        size: theme::FONT_BODY,
-        weight: pango::Weight::Semibold,
-    };
     pub const OSD: Font = Font {
         size: theme::FONT_OSD,
         weight: pango::Weight::Semibold,

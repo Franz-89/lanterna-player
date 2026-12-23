@@ -330,14 +330,14 @@ final class PhoneRemoteIntegrationTests: XCTestCase {
 
     func testTheMenuEntryIsCheckedWhileOnAndOffInPictureInPicture() async throws {
         var state = MenuState()
-        XCTAssertFalse(MenuModel.playbackExtras(state).contains { if case .item(.phoneRemote, _, true, _, _) = $0 { true } else { false } })
+        XCTAssertFalse(MenuModel.playback(state).contains { if case .item(.phoneRemote, _, _, _, _, true, _) = $0 { true } else { false } })
         state.remoteOn = true
         state.pip = true
-        guard case .item(.phoneRemote, let title, true, false, nil)? = MenuModel.playbackExtras(state).last else {
+        guard case .item(.phoneRemote, let title, _, nil, _, true, false)? = MenuModel.playback(state).last else {
             return XCTFail("the entry is the last of Playback, checked and disabled in Picture-in-Picture")
         }
         XCTAssertEqual(title, Strings.text(.remoteMenu))
-        XCTAssertFalse(MenuRules.isEnabled(.phoneRemote, MenuContext(pip: true)))
-        XCTAssertTrue(MenuRules.isEnabled(.phoneRemote, MenuContext()))
+        XCTAssertFalse(MenuRules.isEnabled(.phoneRemote, MenuFacts(pip: true)))
+        XCTAssertTrue(MenuRules.isEnabled(.phoneRemote, MenuFacts()))
     }
 }

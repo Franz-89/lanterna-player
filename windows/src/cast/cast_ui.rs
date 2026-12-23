@@ -252,9 +252,8 @@ impl App {
         self.restore_volume();
         // Casting and the speech work compete for the same disk, ffmpeg and graphics card: whatever generates
         // or translates subtitles stops (with its servers), and does not come back by itself.
-        self.speech_cancel(false);
+        self.speech_tell(crate::speech::Input::StopAll);
         self.cancel_subtitle_sync(false);
-        self.translate_cancel(false);
         self.cast.sleep = Some(SleepGuard::new(Hold::System));
         // SAFETY: plain timer call on our own window.
         unsafe {
@@ -349,7 +348,7 @@ impl App {
         }
         // Automatic translation looks at a new file when it has loaded.
         if !matches!(left.resume, Resume::NewFile { .. }) {
-            self.auto_check();
+            self.speech_surroundings_changed();
         }
     }
 

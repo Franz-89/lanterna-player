@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::common::paths::sample;
 use crate::common::poll::poll_until;
+use lanterna_core::engine::mpv::blocking_calls_since_event;
 use lanterna_core::{
     EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection,
     ResumeRules, Settings, Track,
@@ -15,6 +16,8 @@ use lanterna_core::{
 #[derive(Default)]
 pub struct Recorder {
     pub loaded: Mutex<Vec<MediaInfo>>,
+    /// For each loaded file, how often the core waited for mpv between FILE_LOADED and the call.
+    pub loaded_after_calls: Mutex<Vec<u32>>,
     pub eof: Mutex<Vec<EndReason>>,
     pub errors: Mutex<Vec<String>>,
     pub states: AtomicUsize,
@@ -43,6 +46,10 @@ impl PlayerListener for Recorder {
     }
     fn on_file_loaded(&self, info: MediaInfo) {
         self.log.lock().unwrap().push((Instant::now(), Ev::Loaded));
+        self.loaded_after_calls
+            .lock()
+            .unwrap()
+            .push(blocking_calls_since_event());
         self.loaded.lock().unwrap().push(info);
     }
     fn on_end_of_file(&self, reason: EndReason) {

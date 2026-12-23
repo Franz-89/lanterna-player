@@ -1,6 +1,8 @@
 //! The index of pictures of a JPEG file (Multi-Picture Format, CIPA DC-007): where the pictures
 //! after the first lie in the file.
 
+use crate::common::binary::bytes::Endian;
+
 const NAME: &[u8] = b"MPF\0";
 const TAG_ENTRIES: u16 = 0xB002;
 /// Bytes of one picture's entry: its attributes, size, offset, and two dependent pictures.
@@ -12,26 +14,16 @@ const MAX_TAGS: usize = 64;
 
 struct Tiff<'a> {
     bytes: &'a [u8],
-    big: bool,
+    order: Endian,
 }
 
 impl Tiff<'_> {
     fn u16_at(&self, at: usize) -> Option<u16> {
-        let b: [u8; 2] = self.bytes.get(at..at.checked_add(2)?)?.try_into().ok()?;
-        Some(if self.big {
-            u16::from_be_bytes(b)
-        } else {
-            u16::from_le_bytes(b)
-        })
+        self.order.u16(self.bytes, at)
     }
 
     fn u32_at(&self, at: usize) -> Option<u32> {
-        let b: [u8; 4] = self.bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
-        Some(if self.big {
-            u32::from_be_bytes(b)
-        } else {
-            u32::from_le_bytes(b)
-        })
+        self.order.u32(self.bytes, at)
     }
 }
 
@@ -45,14 +37,9 @@ pub(super) fn pictures(payload: &[u8], payload_at: u64) -> Vec<(u64, u64)> {
 
 fn read(payload: &[u8], payload_at: u64) -> Option<Vec<(u64, u64)>> {
     let tiff_bytes = payload.strip_prefix(NAME)?;
-    let big = match tiff_bytes.get(..2)? {
-        b"MM" => true,
-        b"II" => false,
-        _ => return None,
-    };
     let tiff = Tiff {
         bytes: tiff_bytes,
-        big,
+        order: Endian::of_tiff(tiff_bytes)?,
     };
     if tiff.u16_at(2)? != 42 {
         return None;

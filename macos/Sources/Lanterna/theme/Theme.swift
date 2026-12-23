@@ -31,25 +31,8 @@ enum Theme {
 
     /// How far the knob's shadow sits below it.
     static let knobShadowDrop: CGFloat = 0.75
-    /// Height of the clickable time labels in the bar (a pill, like the buttons).
-    static let timeBoxH: CGFloat = 32
-    /// Gap between the groups of the bar, and between the speaker button and the inline volume slider.
-    static let barGroupGap: CGFloat = 8
-    static let barVolumeGap: CGFloat = 4
 
     // MARK: Audio window
-
-    /// Corner radius of the bar beside the cover (the other bars are capsules).
-    static let audioBarRadius: CGFloat = 12
-    /// The single-row audio bar: padding, button sizes, gap between groups, widest inline volume slider and
-    /// icon sizes, as on Windows.
-    static let audioBarPad: CGFloat = 6
-    static let audioButtonSize: CGFloat = 32
-    static let audioPlaySize: CGFloat = 36
-    static let audioGroupGap: CGFloat = 4
-    static let audioVolumeW: CGFloat = 48
-    static let audioIconSize: CGFloat = 18
-    static let audioPlayIconSize: CGFloat = 20
 
     // MARK: Top bar
 
@@ -68,7 +51,6 @@ enum Theme {
     /// The turn of the spinner's arc (radians) and its line.
     static let workingArcSweep: CGFloat = 4.4
     static let workingArcWidth: CGFloat = 1.75
-    static let tooltipMaxH: CGFloat = 168
     static let tooltipThumbBorder = white(0.16)
     /// The glass look: a wash from the top, and the rim, as alphas of white at `glassStops`.
     static let glassStops: [NSNumber] = [0, 0.24, 0.68, 1]
@@ -76,7 +58,6 @@ enum Theme {
 
     // MARK: Picture-in-Picture (the same numbers as Windows)
 
-    static let pipBarPad: CGFloat = 6
     /// Top of the message in the compact window.
     static let pipOsdTop: CGFloat = 8
 

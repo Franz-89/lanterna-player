@@ -167,18 +167,3 @@ fn url_parsing() {
             && !is_loopback_host("10.0.0.1")
     );
 }
-
-#[test]
-fn a_logged_url_has_no_credentials_query_or_fragment() {
-    assert_eq!(
-        safe_url("https://user:pass@api.example.com:8443/v1/chat?key=sk-1&x=2#frag"),
-        "https://api.example.com:8443/v1/chat"
-    );
-    assert_eq!(
-        safe_url(" http://127.0.0.1:11434/v1 "),
-        "http://127.0.0.1:11434/v1"
-    );
-    assert_eq!(safe_url("https://host?token=abc"), "https://host");
-    assert_eq!(safe_url("https://a@b@host/x"), "https://host/x");
-    assert_eq!(safe_url("not a url?secret"), "not a url");
-}

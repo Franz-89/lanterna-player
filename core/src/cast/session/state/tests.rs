@@ -143,6 +143,13 @@ fn a_start_pauses_here_and_casts_from_the_same_position() {
 }
 
 #[test]
+fn a_tv_that_is_loading_does_not_put_the_user_at_the_beginning() {
+    let mut w = Window::loading(FILM);
+    w.tv(Tv::Position(Some(0.0), None));
+    assert_eq!(w.view().position, 1200.0);
+}
+
+#[test]
 fn of_two_quick_starts_the_second_does_nothing() {
     let mut w = Window::connecting(FILM);
     let other = Local {

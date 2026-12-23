@@ -281,7 +281,6 @@ fn settings_round_trip_through_mirror_types() {
     save_settings(s.clone(), d.clone()).unwrap();
     assert_eq!(load_settings(d, None).unwrap(), s);
     assert!(!default_dirs().config_dir.is_empty());
-    assert!(!os_language().is_empty());
 }
 
 #[test]
@@ -375,10 +374,7 @@ fn recent_history_records_orders_and_clears() {
 }
 
 #[test]
-fn format_helpers_expose_the_core_lists() {
-    assert!(video_extensions().contains(&"mp4".to_string()));
-    assert!(audio_extensions().contains(&"mp3".to_string()));
-    assert!(image_extensions().contains(&"png".to_string()));
+fn format_helpers_expose_the_core_kinds() {
     assert_eq!(
         media_kind_of_path("/x/clip.MP4".into()),
         Some(MediaKind::Video)
@@ -392,9 +388,6 @@ fn format_helpers_expose_the_core_lists() {
         Some(MediaKind::Image)
     );
     assert_eq!(media_kind_of_path("/x/notes.txt".into()), None);
-    assert!(is_media_file("/x/song.mp3".into()));
-    assert!(is_media_file("/x/photo.png".into()));
-    assert!(!is_media_file("/x/notes.txt".into()));
 }
 
 #[test]

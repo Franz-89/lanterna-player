@@ -11,8 +11,9 @@ use serde_json::Value;
 use super::SpeechError;
 use super::http::{Field, http_get, http_post_multipart};
 use super::srt::Cue;
+use crate::common::process::pcm::{PcmUse, pcm_args};
 #[cfg(test)]
-use crate::cast::controller::run_capture;
+use crate::common::process::run_capture;
 
 /// What the server heard in one chunk; cue times are relative to the chunk.
 #[derive(Debug, Clone, PartialEq)]
@@ -180,36 +181,17 @@ pub fn chunk_wav_args(
     duration: f64,
     audio_track: u32,
 ) -> Vec<String> {
-    let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error"]
-        .map(String::from)
-        .into();
-    args.extend([
-        "-ss".into(),
-        format!("{:.3}", start.max(0.0)),
-        "-t".into(),
-        format!("{:.3}", duration.max(0.0)),
-        "-i".into(),
-        ffmpeg_input.into(),
-    ]);
-    args.extend(["-map".into(), format!("0:a:{audio_track}?")]);
-    args.extend(
-        [
-            "-vn",
-            "-sn",
-            "-dn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-c:a",
-            "pcm_s16le",
-            "-f",
-            "wav",
-            "-",
-        ]
-        .map(String::from),
-    );
-    args
+    pcm_args(
+        ffmpeg_input.as_ref(),
+        start,
+        duration,
+        &format!("0:a:{audio_track}"),
+        PcmUse::Chunk,
+    )
+    .into_iter()
+    .map(|arg| arg.to_string_lossy().into_owned())
+    .chain(["-f", "wav", "-"].map(String::from))
+    .collect()
 }
 
 /// Runs ffmpeg for one chunk and returns the WAV bytes. Blocks; call it from a worker thread.

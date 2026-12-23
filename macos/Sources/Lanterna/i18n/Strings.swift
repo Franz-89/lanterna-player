@@ -56,10 +56,6 @@ enum Strings {
 
     static var appName: String { text(.appName) }
     static var menu360: String { text(.menu360) }
-    static var projectionAuto: String { text(.projectionAuto) }
-    static var projectionOn: String { text(.projectionOn) }
-    static var projectionOn180: String { text(.projectionOn180) }
-    static var projectionOff: String { text(.projectionOff) }
     static var resetView: String { text(.resetView) }
     static var levelHorizon: String { text(.levelHorizon) }
     static var osd360On: String { text(.osd360On) }
@@ -78,25 +74,8 @@ enum Strings {
     }
     static var about: String { text(.menuAbout) }
     static var settings: String { text(.menuSettings) }
-    static var settingUiLanguage: String { text(.settingUiLanguage) }
-    static var settingUiLanguageAuto: String { text(.settingUiLanguageAuto) }
     static var settingsTitle: String { text(.settingsTitle) }
     static var settingsClose: String { text(.settingsClose) }
-    static var settingAudioLanguage: String { text(.settingAudioLanguage) }
-    static var settingSubtitleLanguage: String { text(.settingSubtitleLanguage) }
-    static var settingSubtitleMode: String { text(.settingSubtitleMode) }
-    static var settingRemember: String { text(.settingRemember) }
-    static var settingRememberHint: String { text(.settingRememberHint) }
-    static var settingHwdec: String { text(.settingHwdec) }
-    static var settingHwdecHint: String { text(.settingHwdecHint) }
-    static var settingWindowSize: String { text(.settingWindowSize) }
-    static var settingWindowSizeHint: String { text(.settingWindowSizeHint) }
-    static var windowSizeHalf: String { text(.windowSizeHalf) }
-    static var windowSizeOriginal: String { text(.windowSizeOriginal) }
-    static var windowSizeDouble: String { text(.windowSizeDouble) }
-    static var windowSizeCustom: String { text(.windowSizeCustom) }
-    static var settingSeekStep: String { text(.settingSeekStep) }
-    static var settingVolumeStep: String { text(.settingVolumeStep) }
     static var aboutClose: String { text(.aboutClose) }
     static var aboutVersion: String { text(.aboutVersion) }
     static var aboutTagline: String { text(.aboutTagline) }
@@ -105,10 +84,6 @@ enum Strings {
     static var aboutOpenLicences: String { text(.aboutOpenLicenses) }
     static var aboutOpenNotices: String { text(.aboutOpenNotices) }
     static var settingsFootnote: String { text(.settingsFootnote) }
-    static var noLanguage: String { text(.noLanguage) }
-    static var modeAuto: String { text(.modeAuto) }
-    static var modeAlways: String { text(.modeAlways) }
-    static var modeNever: String { text(.modeNever) }
     static var settingOn: String { text(.settingYes) }
     static var settingOff: String { text(.settingNo) }
     static var previousValue: String { text(.macPreviousValue) }
@@ -134,16 +109,13 @@ enum Strings {
     static var speedMenu: String { text(.menuSpeed) }
     static var speedNormalLabel: String { text(.speedNormal) }
     static var aspectMenu: String { text(.menuAspect) }
-    static var aspectAuto: String { text(.aspectAuto) }
     static func aspectRatio(_ label: String) -> String { handOverTexts(); return aspectRatioText(label: label) }
-    static var noTracks: String { text(.menuNoTracks) }
     static var alwaysOnTop: String { text(.alwaysOnTop) }
     static var pictureInPicture: String { text(.pictureInPicture) }
     static var pipRestore: String { text(.pipRestore) }
     static var pipClose: String { text(.pipClose) }
     static var openRecent: String { text(.macOpenRecent) }
     static var clearRecents: String { text(.macClearRecents) }
-    static var loadSubtitles: String { text(.loadSubtitles) }
     static var loadSubtitlesMessage: String { text(.macLoadSubtitlesMessage) }
     static var subtitlesLoaded: String { text(.subtitlesLoaded) }
     static var subtitlesFailed: String { text(.subtitlesFailed) }
@@ -157,11 +129,15 @@ enum Strings {
         handOverTexts()
         return seekPercentText(percent: UInt8(percent), time: time)
     }
+    /// What the sleep timer is set to: for minutes, what is left.
+    static func sleepState(_ setting: SleepSetting, minutesLeft: UInt32?) -> String {
+        handOverTexts()
+        return sleepStateText(setting: setting, minutesLeft: minutesLeft)
+    }
     static func speed(_ value: Double) -> String { handOverTexts(); return speedText(factor: value) }
     /// The normal-speed word, or the speed with the decimal separator of the interface language ("0.75×", "0,75×").
     static func speedLabel(_ value: Double) -> String { handOverTexts(); return speedLabelText(factor: value) }
     /// Why a translation model needs more memory: "needs N GB", the size in the language's decimal separator.
-    static func needsMemory(gib: Float) -> String { handOverTexts(); return needsMemoryText(gib: gib) }
     static func audioTrack(_ label: String) -> String { handOverTexts(); return audioTrackText(label: label) }
     static var quit: String { text(.macQuit) }
     static var fileMenu: String { text(.macFileMenu) }
@@ -213,7 +189,7 @@ enum Strings {
     static var subtitles: String { text(.accSubtitles) }
     static var fullscreen: String { text(.accFullscreen) }
     static var windowed: String { text(.accWindowed) }
-    static var remaining: String { text(.macRemaining) }
+    static var remaining: String { text(.accRemaining) }
     static var subtitlesActive: String { text(.macSubtitlesActive) }
     static var subtitlesInactive: String { text(.macSubtitlesInactive) }
     static var videoArea: String { text(.macVideoArea) }

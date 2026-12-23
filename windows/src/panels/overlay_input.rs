@@ -10,10 +10,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use crate::app::App;
 use crate::draw::Ui;
 use crate::input::Mods;
-use crate::panels::scroll::Scroll;
 use crate::panels::settings::settings_panel::PanelKey;
-use crate::panels::settings::settings_ui::WHEEL_STEP;
 use crate::platform::util::WHEEL_NOTCH;
+use lanterna_core::panels::{Scroll, WHEEL_STEP};
 
 /// What the pointer handling needs from a panel model.
 pub(crate) trait OverlayModel {

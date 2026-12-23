@@ -5,13 +5,13 @@ description: The macOS side of casting to a TV - Swift CastController and status
 tags: [cast, macos, swift, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:46:44+01:00
+timestamp: 2026-12-23T00:21:05+01:00
 covers: [macos/Sources/Lanterna/cast/**, macos/Tests/LanternaTests/cast/**]
-src_hash: 13ec3030e1da
+src_hash: 22db5a30a4f2
 ---
 PURPOSE: connect the shared cast core to the AppKit window. The cast mode is core's `cast::session::Cast` behind one lock (`CastCoordinator`, UniFFI object); Swift only draws, drives timers and resumes local playback.
 ENTRY: `macos/Sources/Lanterna/cast/CastController.swift` (`CastController: CastObserver`, main thread); Rust twin `macos/ffi/src/cast.rs` (`CastCoordinator`, files `macos/ffi/src/cast/{devices,machine,outbox,state,types}.rs`, owned by integrations/uniffi-bridge)
-- Swift → Rust: `search(known)`, `start(player, CastRequest)`, `recast(audio, sub, keep_style)`, `stop`, `file_loaded`, `set_opening`, `play/pause/toggle_pause/seek/set_volume`, `shutdown`, `snapshot`
+- Swift → Rust: `search(known)`, `start(player, CastRequest)`, `recast(audio_track, sub_track, keep_sub_style)`, `stop`, `file_loaded`, `set_opening`, `play/pause/toggle_pause/seek/set_volume`, `shutdown`, `snapshot`
 - Rust → Swift (`CastObserver`, called from workers; Swift hops to main): `onSnapshot(CastSnapshot)`, `onNotice`, `onLeft(CastLeft)`, `onPlayNewFile`, `onKnownTvs`
 - UI glue: `ControlsController+Cast.swift` (`castChanged`, `showCastMenu`, `rememberTvs`), `CastStatusView.swift` (the "Casting to X · state" capsule), `CastModel.swift` (texts, overlay of the TV's position on the playback state, `FfmpegLocator`)
 FLOW:

@@ -11,17 +11,14 @@ use crate::app::App;
 use crate::draw::Ui;
 use crate::draw::anim::Target;
 use crate::draw::widgets::WidgetId;
-use crate::input::Mods;
+use crate::input::{Mods, text_of};
 use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::{OverlayModel, nav_key, scroll_key};
 use crate::panels::settings::settings_panel::{
-    self, Outcome, PanelKey, Part, RowId, SettingsPanel,
+    self, Outcome, PanelKey, Part, RowId, SettingsFacts, SettingsPanel, Updates,
 };
 use crate::theme;
 use crate::video::engine::CoreEvent;
-
-/// Dip scrolled per wheel notch.
-pub(crate) const WHEEL_STEP: f32 = 48.0;
 
 /// Remembers the size of the speech models folder so that rebuilding the rows (after every
 /// change and on every progress event) does not walk the folder on the window thread each time.
@@ -94,7 +91,7 @@ impl App {
         }
         self.show_overlay(OverlayKind::Settings, |app| {
             SPACE.with(|c| c.borrow_mut().forget());
-            app.hardware_probe();
+            app.speech_tell(crate::speech::Input::HardwareWanted);
             let rows = app.settings_rows();
             app.with_ui(|ui| ui.open_settings(rows));
         });
@@ -134,29 +131,25 @@ impl App {
         self.sync_bar();
         self.animate(Target::Settings, 0.0, theme::SETTINGS_FADE);
         self.notify_overlay_closed();
-        self.auto_check();
+        self.speech_surroundings_changed();
         self.schedule_idle();
         self.flush();
     }
 
-    pub(super) fn models_view(&self) -> settings_panel::ModelsView {
-        settings_panel::ModelsView::from_hardware(
-            self.auto.hardware.clone(),
-            crate::speech::gpu::available_ram(),
-            self.translation_cpu_check(),
-        )
-        .with_calibrating(self.translate.calibrating())
-    }
-
     /// The rows of the panel for the current settings and the space the speech models use.
     pub(crate) fn settings_rows(&self) -> Vec<settings_panel::Row> {
-        settings_panel::rows_with(
-            &self.settings,
-            self.auto_update_enabled(),
-            SPACE.with(|c| c.borrow_mut().get(Instant::now(), || self.speech_space())),
-            &self.update_check,
-            &self.models_view(),
-        )
+        let facts = SettingsFacts {
+            speech_bytes: SPACE
+                .with(|c| c.borrow_mut().get(Instant::now(), || self.speech_space())),
+            models: &self.models_view().facts(&text_of),
+            updates: Some(Updates {
+                automatic: self.auto_update_enabled(),
+                check: &self.update_check,
+                version: env!("CARGO_PKG_VERSION"),
+            }),
+            saves_beside_videos: true,
+        };
+        settings_panel::settings_rows(&self.settings, &facts, &text_of)
     }
 
     pub(crate) fn settings_model(&mut self) -> Option<&mut settings_panel::SettingsPanel> {
@@ -183,33 +176,26 @@ impl App {
             }
             Outcome::Changed(change) if change.row == RowId::SpeechSpace => {
                 SPACE.with(|c| c.borrow_mut().watch_from(Instant::now()));
-                self.speech_delete_models()
+                self.speech_tell(crate::speech::Input::DeleteModels)
             }
             Outcome::Changed(change) if change.row == RowId::UpdateCheck => self.update_check_now(),
             Outcome::Changed(change) if change.row == RowId::ProcessorCheck => {
-                self.translation_rerun_calibration()
+                self.speech_tell(crate::speech::Input::CheckProcessor)
             }
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
-                    if change.row == RowId::SubtitleMode {
-                        self.auto_recheck_source();
-                    }
-                    if change.row == RowId::TranslationModel {
-                        self.auto_refresh_engine();
-                    }
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
                     }
-                    if change.row == RowId::TranslateAuto && self.settings.translate_auto {
-                        self.auto_enable_from_settings();
-                    } else {
-                        if change.row == RowId::TranslateAuto {
-                            self.auto_option_turned_off();
-                        }
-                        self.commit_settings(change.row != RowId::UiLanguage);
+                    if change.row == RowId::TranslateAuto {
+                        self.speech_automatic_option(self.settings.translate_auto);
                     }
+                    self.commit_settings(change.row != RowId::UiLanguage);
                     match change.row {
-                        RowId::UiLanguage => self.change_ui_language(),
+                        RowId::UiLanguage => {
+                            self.change_ui_language();
+                            self.speech_surroundings_changed();
+                        }
                         RowId::RememberRecent if !self.settings.remember_recent => {
                             self.clear_recent()
                         }
@@ -309,6 +295,7 @@ impl App {
         {
             log::warn!("cannot save settings: {e}");
         }
+        self.speech_surroundings_changed();
     }
 
     pub(crate) fn settings_hover(&mut self, x: i32, y: i32) {
@@ -421,12 +408,12 @@ impl App {
                 self.close_settings();
                 return true;
             }
-            v if v == VK_OEM_COMMA.0 && mods.ctrl && !self.info_panel_open() => {
+            v if v == VK_OEM_COMMA.0 && mods.primary && !self.info_panel_open() => {
                 self.close_settings();
                 return true;
             }
             _ => {
-                if !mods.ctrl
+                if !mods.primary
                     && !mods.alt
                     && let Some(scroll) = scroll_key(vk)
                 {
@@ -446,7 +433,7 @@ impl App {
                 }
             }
         };
-        if mods.ctrl || mods.alt {
+        if mods.primary || mods.alt {
             return false;
         }
         if let Some(outcome) = self.settings_model().map(|m| m.key(key)) {

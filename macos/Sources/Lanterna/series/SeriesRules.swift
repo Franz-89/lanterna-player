@@ -39,33 +39,4 @@ enum SeriesRules {
     }
 
     // MARK: Sleep timer
-
-    /// The choice's own words (the menu rows).
-    static func sleepChoiceText(_ setting: SleepSetting) -> String {
-        switch setting {
-        case .off: Strings.text(.sleepOff)
-        case .minutes(let minutes): Strings.format(.sleepMinutes, ["minutes": "\(minutes)"])
-        case .endOfFile: Strings.text(.sleepEndFile)
-        case .endOfPlaylist: Strings.text(.sleepEndPlaylist)
-        }
-    }
-
-    /// The message of a change and the menu state: for minutes, what is left.
-    static func sleepStateText(_ setting: SleepSetting, minutesLeft: UInt32?) -> String {
-        switch setting {
-        case .off: Strings.text(.osdSleepOff)
-        case .minutes: Strings.format(.osdSleepMinutes, ["minutes": "\(sleepLabelMinutes(setting: setting, minutesLeft: minutesLeft) ?? 0)"])
-        case .endOfFile: Strings.text(.osdSleepEndFile)
-        case .endOfPlaylist: Strings.text(.osdSleepEndPlaylist)
-        }
-    }
-
-    static func sleepActionText(_ action: SleepAction) -> String {
-        switch action {
-        case .pause: Strings.text(.sleepThenPause)
-        case .close: Strings.text(.sleepThenClose)
-        case .suspend: Strings.text(.sleepThenSuspend)
-        case .shutdown: Strings.text(.sleepThenShutdown)
-        }
-    }
 }

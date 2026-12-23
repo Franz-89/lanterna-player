@@ -5,15 +5,16 @@ use crate::controls::model::AbLoop;
 use crate::controls::model::BarView;
 use crate::theme;
 use adw::prelude::*;
+use lanterna_core::controls::BarFacts;
 use lanterna_core::{PlaybackState, TrackKind};
 use std::rc::Rc;
 
 impl Inner {
     // ------------------------------------------------------------------ model -> layer
 
-    fn bar_view(&self) -> BarView {
+    /// What the controls of the bar and their tooltips depend on.
+    pub(super) fn bar_facts(&self) -> BarFacts {
         let st = self.controller.state();
-        let position = self.shown_position(&st);
         // While casting the bar shows the TV: its position, state and volume.
         let tv = self.cast_bar_overrides();
         let (cast_available, casting) = self.cast_bar_flags();
@@ -27,35 +28,48 @@ impl Inner {
             .player()
             .and_then(|player| player.model_state());
         let s = self.s.borrow();
-        BarView {
+        BarFacts {
             has_media: s.wanted,
+            loading: s.loading > 0,
             profile: s.profile,
-            position,
-            duration: tv.as_ref().and_then(|t| t.duration).unwrap_or(st.duration),
-            buffered: if casting { 0.0 } else { st.buffered },
+            is_360: s.projection.is_360() && s.profile.view360,
+            has_duration: tv.as_ref().and_then(|t| t.duration).unwrap_or(st.duration) > 0.0,
             paused: tv.as_ref().map_or(st.paused, |t| t.paused),
             ended: st.eof_reached && !casting,
-            volume: tv.as_ref().map_or(st.volume, |t| t.volume),
             muted: tv.as_ref().map_or(st.muted, |t| t.muted),
             has_previous: self.can_step_file(false),
             has_next: self.can_step_file(true),
             has_subtitles,
             subtitles_on: st.subtitle_track.is_some(),
-            is_360: s.projection.is_360() && s.profile.view360,
-            loading: s.loading > 0,
             image_zoomed,
-            slideshow: st.slideshow,
             can_slideshow: s.folder.is_some_and(|(_, count)| count > 1),
+            slideshow: st.slideshow,
             can_motion,
             motion: st.motion,
-            gear_open,
             image_info_open,
             model,
+            gear_open,
             cast_available,
             casting,
-            passthrough: super::passthrough::volume_locked(st.audio_passthrough, casting),
             fullscreen: self.window.is_fullscreen(),
             show_remaining: s.show_remaining,
+        }
+    }
+
+    fn bar_view(&self) -> BarView {
+        let facts = self.bar_facts();
+        let casting = facts.casting;
+        let st = self.controller.state();
+        let position = self.shown_position(&st);
+        let tv = self.cast_bar_overrides();
+        let s = self.s.borrow();
+        BarView {
+            facts,
+            position,
+            duration: tv.as_ref().and_then(|t| t.duration).unwrap_or(st.duration),
+            buffered: if casting { 0.0 } else { st.buffered },
+            volume: tv.as_ref().map_or(st.volume, |t| t.volume),
+            passthrough: super::passthrough::volume_locked(st.audio_passthrough, casting),
             chapters: s.chapters.clone(),
             // The marks are the local file's: the bar shows the TV while casting.
             ab_loop: if casting { AbLoop::Off } else { s.ab_loop },

@@ -45,8 +45,10 @@ libc = "0.2"
 version = "0.101"
 features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage"]
 
-# The 3D model shader is written once in WGSL and translated to GLSL and HLSL by build.rs.
 [build-dependencies]
+# Reads the sizes of the controls (`shared/theme/theme.toml`).
+toml = "1.2.3"
+# The 3D model shader is written once in WGSL and translated to GLSL and HLSL by build.rs.
 naga = { version = "31", default-features = false, features = ["wgsl-in", "glsl-out", "hlsl-out"] }
 
 [features]

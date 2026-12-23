@@ -10,11 +10,13 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use gtk::glib;
 use lanterna_core::engine::player::PlaybackStatistics;
+use lanterna_core::panels::statistics::{statistics_report, statistics_rows};
 
 use crate::app::state::Inner;
 use crate::i18n::{self, Key};
+use crate::input::text_of;
 use crate::panels::panel::Panel;
-use crate::panels::settings::{Control, PanelKind, Row, RowId, SettingsPanel};
+use crate::panels::settings::{PanelKind, rows_panel};
 
 /// How often the values are read while the panel is open.
 const REFRESH: Duration = Duration::from_secs(1);
@@ -24,152 +26,6 @@ const REFRESH: Duration = Duration::from_secs(1);
 pub(crate) struct Poll {
     pub(crate) token: Arc<AtomicBool>,
     timer: glib::SourceId,
-}
-
-const DASH: &str = "\u{2014}";
-
-fn bitrate(value: Option<f64>) -> String {
-    value.map_or_else(|| DASH.into(), |n| format!("{:.0} kb/s", n / 1000.0))
-}
-
-fn yes_no(value: bool) -> &'static str {
-    if value {
-        i18n::setting_yes()
-    } else {
-        i18n::setting_no()
-    }
-}
-
-/// The rows of the panel, in the order of the Windows panel: the copy button, then one read-only
-/// row per fact. Without a snapshot every fact is a dash and the button is off.
-pub fn statistics_rows(stats: Option<&PlaybackStatistics>) -> Vec<Row> {
-    let get = |read: fn(&PlaybackStatistics) -> Option<String>| stats.and_then(read);
-    let row = |id, label: Key, value: Option<String>| {
-        Row::info(id, i18n::text(label), value.unwrap_or_else(|| DASH.into()))
-    };
-    vec![
-        Row {
-            id: RowId::StatisticsCopy,
-            label: i18n::text(Key::StatisticsReport),
-            hint: None,
-            detail: None,
-            disabled: vec![stats.is_none()],
-            control: Control::Action {
-                value: String::new(),
-                button: i18n::text(Key::StatisticsCopy),
-            },
-        },
-        row(
-            RowId::StatisticsSource,
-            Key::StatisticsSource,
-            get(|s| Some(s.source_label())),
-        ),
-        row(
-            RowId::StatisticsContainer,
-            Key::StatisticsContainer,
-            get(|s| s.container.clone()),
-        ),
-        row(
-            RowId::StatisticsVideoCodec,
-            Key::StatisticsVideoCodec,
-            get(|s| s.video_codec.clone()),
-        ),
-        row(
-            RowId::StatisticsAudioCodec,
-            Key::StatisticsAudioCodec,
-            get(|s| s.audio_codec.clone()),
-        ),
-        row(
-            RowId::StatisticsResolution,
-            Key::StatisticsResolution,
-            get(|s| s.resolution.map(|(w, h)| format!("{w} \u{00d7} {h}"))),
-        ),
-        row(
-            RowId::StatisticsFps,
-            Key::StatisticsFps,
-            get(|s| s.fps.map(|v| format!("{v:.3} fps"))),
-        ),
-        row(
-            RowId::StatisticsHdr,
-            Key::StatisticsHdr,
-            stats.and_then(|s| {
-                s.hdr
-                    .map(|hdr| match s.transfer.as_deref().filter(|_| hdr) {
-                        Some(transfer) => format!("{} ({transfer})", yes_no(hdr)),
-                        None => yes_no(hdr).to_owned(),
-                    })
-            }),
-        ),
-        row(
-            RowId::StatisticsDolbyVision,
-            Key::StatisticsDolbyVision,
-            stats.and_then(|s| {
-                s.dolby_vision.map(|dv| {
-                    s.dolby_vision_profile.map_or_else(
-                        || yes_no(dv).to_owned(),
-                        |p| format!("{} (P{p})", yes_no(dv)),
-                    )
-                })
-            }),
-        ),
-        row(
-            RowId::StatisticsBitrate,
-            Key::StatisticsBitrate,
-            stats.map(|s| {
-                format!(
-                    "{} / {}",
-                    bitrate(s.video_bitrate),
-                    bitrate(s.audio_bitrate)
-                )
-            }),
-        ),
-        row(
-            RowId::StatisticsHwdec,
-            Key::StatisticsHwdec,
-            get(|s| {
-                s.hardware_decoder.as_ref().map(|driver| {
-                    if driver == "no" {
-                        i18n::text(Key::StatisticsSoftware).to_owned()
-                    } else {
-                        driver.clone()
-                    }
-                })
-            }),
-        ),
-        row(
-            RowId::StatisticsDecoderDropped,
-            Key::StatisticsDecoderDropped,
-            get(|s| s.decoder_dropped_frames.map(|n| n.to_string())),
-        ),
-        row(
-            RowId::StatisticsOutputDropped,
-            Key::StatisticsOutputDropped,
-            get(|s| s.output_dropped_frames.map(|n| n.to_string())),
-        ),
-        row(
-            RowId::StatisticsAvSync,
-            Key::StatisticsAvSync,
-            get(|s| s.av_sync_seconds.map(|n| format!("{:+.1} ms", n * 1000.0))),
-        ),
-        row(
-            RowId::StatisticsAudioOutput,
-            Key::StatisticsAudioOutput,
-            get(|s| s.audio_output.clone()),
-        ),
-    ]
-}
-
-/// The report the copy button puts on the clipboard: the title, then one `label: value` line per
-/// fact, as shown (so the source never carries credentials or a query).
-pub fn report(rows: &[Row]) -> String {
-    let mut report = i18n::text(Key::StatisticsTitle).to_owned();
-    report.push('\n');
-    for row in rows {
-        if let Control::Info { value } = &row.control {
-            report.push_str(&format!("{}: {}\n", row.label, value));
-        }
-    }
-    report
 }
 
 /// Whether a read (the statistics, the information of a picture) made for the load that began at
@@ -199,7 +55,9 @@ impl Inner {
 
     fn open_statistics(self: &Rc<Self>) {
         self.show_panel(|height| {
-            Panel::Settings(SettingsPanel::statistics(statistics_rows(None), height))
+            let rows = statistics_rows(None, &text_of);
+            let kind = PanelKind::Statistics;
+            Panel::Settings(rows_panel(kind, rows, height, &self.layer))
         });
         // Placed by `show_panel`, which has just stopped any earlier refresh.
         let token = Arc::new(AtomicBool::new(true));
@@ -257,9 +115,9 @@ impl Inner {
 
     /// Shows `snapshot`, or dashes, in the open panel; the screen is redrawn only when a value changed.
     fn set_statistics_rows(&self, snapshot: Option<&PlaybackStatistics>) {
-        let rows = statistics_rows(snapshot);
+        let rows = statistics_rows(snapshot, &text_of);
         let changed = self.layer.with(|m| match &mut m.panel {
-            Some(Panel::Settings(s)) if s.kind == PanelKind::Statistics && s.rows != rows => {
+            Some(Panel::Settings(s)) if s.kind == PanelKind::Statistics && s.rows() != rows => {
                 s.set_rows(rows);
                 true
             }
@@ -287,7 +145,9 @@ impl Inner {
     /// The copy button: the report on the clipboard, and a notice.
     pub(crate) fn copy_statistics(self: &Rc<Self>) {
         let text = self.layer.read(|m| match &m.panel {
-            Some(Panel::Settings(s)) if s.kind == PanelKind::Statistics => Some(report(&s.rows)),
+            Some(Panel::Settings(s)) if s.kind == PanelKind::Statistics => {
+                Some(statistics_report(s.rows(), &text_of, "\n"))
+            }
             _ => None,
         });
         let Some(text) = text else { return };

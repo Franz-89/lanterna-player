@@ -232,11 +232,7 @@ fn phone_remote_and_tv_share_a_port_and_release_it_independently() {
         RemoteControl::start(
             Arc::clone(&lan),
             RemoteNetwork::new(Ipv4Addr::LOCALHOST, 8).unwrap(),
-            RemotePage {
-                language: "en".into(),
-                strings: serde_json::Value::Null,
-                theme: String::new(),
-            },
+            RemotePage::new("en", &|id| id),
             || {},
         )
         .unwrap()

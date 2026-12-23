@@ -22,40 +22,7 @@ use crate::theme;
 
 /// What the user sees about the timer in words: the menu label and the message of a change.
 pub(crate) fn setting_text(setting: SleepSetting, minutes_left: Option<u32>) -> String {
-    match setting {
-        SleepSetting::Off => i18n::text(Key::OsdSleepOff).into(),
-        SleepSetting::Minutes(_) => i18n::text_with(
-            Key::OsdSleepMinutes,
-            &[(
-                "minutes",
-                &setting.label_minutes(minutes_left).unwrap_or(0).to_string(),
-            )],
-        ),
-        SleepSetting::EndOfFile => i18n::text(Key::OsdSleepEndFile).into(),
-        SleepSetting::EndOfPlaylist => i18n::text(Key::OsdSleepEndPlaylist).into(),
-    }
-}
-
-/// The choice of a setting as the label of the menu and the gear panel.
-pub(crate) fn setting_label(setting: SleepSetting) -> String {
-    match setting {
-        SleepSetting::Off => i18n::text(Key::SleepOff).to_string(),
-        SleepSetting::Minutes(m) => {
-            i18n::text_with(Key::SleepMinutes, &[("minutes", &m.to_string())])
-        }
-        SleepSetting::EndOfFile => i18n::text(Key::SleepEndFile).to_string(),
-        SleepSetting::EndOfPlaylist => i18n::text(Key::SleepEndPlaylist).to_string(),
-    }
-}
-
-/// The words of what happens when the timer ends.
-pub(crate) fn action_label(action: SleepAction) -> &'static str {
-    i18n::text(match action {
-        SleepAction::Pause => Key::SleepThenPause,
-        SleepAction::Close => Key::SleepThenClose,
-        SleepAction::Suspend => Key::SleepThenSuspend,
-        SleepAction::Shutdown => Key::SleepThenShutdown,
-    })
+    lanterna_core::menu::sleep_state(&crate::input::text_of, setting, minutes_left)
 }
 
 /// Carries out an action that stops the PC, without blocking: `done` gets the result when the system has answered (at once for the

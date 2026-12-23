@@ -2,6 +2,7 @@ use super::super::model_policy::GIB;
 use super::*;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 #[test]
 fn a_free_port_can_be_bound_again() {

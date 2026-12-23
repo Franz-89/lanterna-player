@@ -13,11 +13,11 @@ use std::time::Instant;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
+use lanterna_core::controls::{TooltipContent, VolumeTrack, Working};
 
-use super::layout::{self, Rect, Shape, WidgetId, shape_of};
+use super::layout::{self, BarMode, BarSpace, Rect, WidgetId};
 use super::model::{Bar, Kind, Slider, Widget};
 use super::notice::{self, Severity};
-use super::volume::VolumeTrack;
 use crate::a11y;
 use crate::draw::icons::Icon;
 use crate::draw::paint::{Align, Cache, Font, Painter};

@@ -106,6 +106,13 @@ impl App {
         }
     }
 
+    /// The taskbar buttons get icons of the size of the monitor the window is on.
+    pub(crate) fn taskbar_dpi_changed(&mut self, dpi: u32) {
+        if let Some(taskbar) = self.integrations.taskbar.as_mut() {
+            taskbar.set_dpi(dpi);
+        }
+    }
+
     pub(crate) fn media_preview_allowed(&self) -> bool {
         self.info.as_ref().is_none_or(|info| {
             lanterna_core::media::address::parse(&info.path).is_err()

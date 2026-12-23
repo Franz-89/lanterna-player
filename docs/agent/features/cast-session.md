@@ -5,9 +5,9 @@ description: The cast mode of an app window in core (Cast and its pure reducer, 
 tags: [cast, controller, state-machine]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:59:35+01:00
-covers: [core/src/cast/session.rs, core/src/cast/session/**, core/src/cast/interfaces.rs, core/src/cast/interfaces/**, core/tests/cast_session.rs, core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/src/cast/children.rs, core/src/cast/children/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
-src_hash: 8acd53c7aa1c
+timestamp: 2026-12-23T00:21:05+01:00
+covers: [core/src/cast/session.rs, core/src/cast/session/**, core/src/cast/interfaces.rs, core/src/cast/interfaces/**, core/tests/cast_session.rs, core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
+src_hash: 617d0ef68811
 ---
 PURPOSE: cast the open file to one DLNA TV and turn the window into its remote control. Core holds everything that is the same on Windows, macOS and Linux; the apps keep texts, menus, timers, the event queue and the step before a start (Windows firewall).
 ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastSource`, `ControllerConfig`, `FfmpegObserver`)
@@ -28,7 +28,7 @@ FLOW:
 DATA: `Resume`: `Play(pos)` (stop by the user; `Pause(pos)` when both were paused), `Pause(pos)`, `AsBefore { paused }` (the TV never played it), `NewFile { paused, at }` (`at`: where the cast file goes if the new one is refused). `Failure` (`NotStarted`, `FirewallDeclined`, `FirewallError`, `NoEncoder`, `NoFfmpeg`, `Other`).
 - `Phase` (Connecting, Waiting, Playing, Paused, Error) shown after "Casting to <TV>"; `Machine` holds position, duration, `saw_playing`, `reloading`, `stopped_since`, `poll_errors`.
 - Machine constants: `ACCEPT_HINT_AFTER` 4 s (TV still shows nothing: tell the user to accept on the TV), `STOP_DEBOUNCE` 2 s, `END_MARGIN_SECS` 5 s (a stop this close to the end is the end), `POLL_ERRORS_TO_LOSE` 2.
-CONTRACT: `CastListener` (state, position, loaded, error, subtitle_unavailable, no_connection) implemented by `jobs::Relay`; `CastTarget` trait lets tests use a fake controller. `children::set_child_hook(fn(&Child))` lets an app adopt every ffmpeg child (Windows job object that kills them with Lanterna; the other apps do not set one). Settings read by apps: `cast_quality`, `cast_known_tvs`; session prefs `CastPrefs { quality, audio_track, sub_track, keep_sub_style }`.
+CONTRACT: `CastListener` (state, position, loaded, error, subtitle_unavailable, no_connection) implemented by `jobs::Relay`; `CastTarget` trait lets tests use a fake controller. `common::process::children::set_child_hook(fn(&Child))` lets an app adopt every ffmpeg child (Windows job object that kills them with Lanterna; the other apps do not set one). Settings read by apps: `cast_quality`, `cast_known_tvs`; session prefs `CastPrefs { quality, audio_track, sub_track, keep_sub_style }`.
 RULES:
 - Never play here over a TV that still plays, never leave a TV playing after the app closes, never lose the position. The position of the TV is handed to the player while casting (`Player::set_position_elsewhere`), so it is the one saved for the file whatever ends the app.
 - A TV reports 0 while it loads, until it has jumped to the start, and once stopped: `Machine` ignores those (`accepts_position`: within 5 s of the start asked for, or after 8 s of playing for a TV that cannot jump).
@@ -37,7 +37,7 @@ RULES:
 - Commands before the connection or while leaving change nothing, and the apps show nothing for them (`Cast::takes_commands`). A jump while a load is on its way goes out after it (`Report::Started`).
 - Without ffmpeg only a file the TV plays as it is can be cast: a remux or a conversion fails with `CastError::NoFfmpeg` before the TV is told anything (`ControllerConfig::has_ffmpeg`). Seek stays in `[0, duration - 1]`; volume is a whole number 0 to 100; mute is volume 0, gives back at least 10, and any volume above 0 ends it.
 - `Sink` is never called from inside a method of `Cast` (macOS holds a lock there): a worker that cannot start is fed back as a report.
-- `run_pipe_cancellable` shares the launch and child-adoption path with subtitle sync and drains its audio through a streaming reader. `run_stderr_cancellable` shares that process path for the intro stream probe and reads diagnostics even when ffmpeg exits unsuccessfully. Capture caps are 64 KiB for command diagnostics and 1 MiB for the probe. Excess stderr is drained.
+- The ffmpeg runner is `common::process` (features/binary-readers): casting, subtitle extraction, subtitle sync, the intro probe and the speech chunks all use it, so every child goes through the same launch and child-adoption path. `cast::controller::watch_for_request` (the wait for the TV's first request) stays here.
 - Cast mode is one TV, one file; a new file ends the cast (apps call their leave-for-new-file).
 - A stop that is not the end counts only after `STOP_DEBOUNCE` (seeks pass through Stopped); while `reloading` a Stopped is the load's own.
 - Stop/cast race: `epoch` + `gate` mutex. A cast prepares subtitles outside the gate and checks the epoch before installing HTTP resources and loading the TV under the gate. Disconnect releases the TV lease, so a superseded cast cannot clear another controller's resources.

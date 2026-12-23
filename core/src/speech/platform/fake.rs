@@ -4,11 +4,11 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use super::*;
-use crate::speech::model_policy::{CpuInfo, GIB, Gpu, GpuInfo};
+use crate::speech::model_policy::{CpuInfo, GIB, Gpu, GpuInfo, Hardware};
 use crate::speech::run::{Dirs, Handle, TranslateEvent};
 use crate::speech::runtime::Engine;
 
@@ -89,6 +89,8 @@ pub struct Fake {
     pub answer: Option<bool>,
     pub engine: Resolution,
     pub hardware: Arc<Hardware>,
+    /// How many readings go by before the graphics card can be listed.
+    pub unlisted: AtomicUsize,
     pub ram: u64,
     /// How the nth start (from 0) of a server goes.
     pub server: Box<dyn Fn(usize) -> Behaviour + Send + Sync>,
@@ -138,6 +140,7 @@ impl Fake {
             answer: Some(true),
             engine: Resolution::Found(Engine { exe, gpu: true }),
             hardware: hardware(Gpu::Discrete, 12),
+            unlisted: AtomicUsize::new(0),
             ram: 8 * GIB,
             server: Box::new(|_| Behaviour::Serves),
             on_request: Arc::new(Mutex::new(Box::new(reply))),
@@ -280,8 +283,23 @@ impl Platform for Fake {
         self.engine.clone()
     }
 
-    fn hardware(&self) -> Arc<Hardware> {
-        Arc::clone(&self.hardware)
+    fn hardware(&self) -> Reading {
+        let left = |n: usize| n.checked_sub(1);
+        let unlisted = self
+            .unlisted
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, left)
+            .is_ok();
+        Reading {
+            hardware: match unlisted {
+                true => hardware(Gpu::None, 0),
+                false => Arc::clone(&self.hardware),
+            },
+            definitive: !unlisted,
+        }
+    }
+
+    fn ffmpeg(&self) -> Option<PathBuf> {
+        Some(self.dir.path().join("ffmpeg"))
     }
 
     fn available_ram(&self) -> u64 {

@@ -102,7 +102,7 @@ impl App {
                 let mut out = vec![ElemId::AboutClose, ElemId::AboutVersion];
                 out.extend(a.has_licences.then_some(ElemId::AboutLicences));
                 out.extend(a.has_notices.then_some(ElemId::AboutNotices));
-                out.extend((0..a.item_texts().len()).map(ElemId::AboutItem));
+                out.extend((0..a.item_count()).map(ElemId::AboutItem));
                 out
             }
             ElemId::ShortcutsPane => {
@@ -121,7 +121,7 @@ impl App {
                     (0..p.names().len()).map(ElemId::PlaylistItem).collect()
                 })
             }
-            ElemId::GearPane | ElemId::GearItem(_) if self.gear_open => self
+            ElemId::GearPane | ElemId::GearRow(_) if self.gear_open => self
                 .gear_ref()
                 .map_or_else(Vec::new, |g| gear_elem_children(g, id)),
             ElemId::SettingsPane | ElemId::SettingRow(_) => self
@@ -233,10 +233,10 @@ impl App {
             ElemId::ShortcutsClose | ElemId::ShortcutsItem(_) => Some(ElemId::ShortcutsPane),
             ElemId::PlaylistClose | ElemId::PlaylistList => Some(ElemId::PlaylistPane),
             ElemId::PlaylistItem(_) => Some(ElemId::PlaylistList),
-            ElemId::GearBack(_) | ElemId::GearItem(_) if self.gear_open => {
+            ElemId::GearBack(_) | ElemId::GearRow(_) if self.gear_open => {
                 self.gear_ref().and_then(|g| gear_elem_parent(g, id))
             }
-            ElemId::GearBack(_) | ElemId::GearItem(_) => None,
+            ElemId::GearBack(_) | ElemId::GearRow(_) => None,
             ElemId::Bar(_)
             | ElemId::Orient
             | ElemId::AudioTitle
@@ -341,7 +341,7 @@ impl App {
                     .ui
                     .as_ref()
                     .and_then(|u| u.settings.as_ref())
-                    .and_then(|s| s.model.rows.get(i))
+                    .and_then(|s| s.model.rows().get(i))
                     .and_then(|r| {
                         u8::try_from(j)
                             .ok()
@@ -352,7 +352,7 @@ impl App {
                     .ui
                     .as_ref()
                     .and_then(|u| u.settings.as_ref())
-                    .and_then(|s| s.model.rows.get(i))
+                    .and_then(|s| s.model.rows().get(i))
                     .map_or(ElemId::SettingsPane, |r| ElemId::SettingRow(r.id)),
                 None => ElemId::SettingsPane,
             });
@@ -410,7 +410,7 @@ impl App {
                 .and_then(|u| u.settings.as_ref())
                 .and_then(|s| match s.model.focus {
                     Stop::Close => Some(ElemId::SettingsClose),
-                    Stop::Row(i) => s.model.rows.get(i).map(|r| ElemId::SettingRow(r.id)),
+                    Stop::Row(i) => s.model.rows().get(i).map(|r| ElemId::SettingRow(r.id)),
                 });
         }
         self.focus.map(ElemId::Bar)
@@ -446,7 +446,7 @@ impl App {
                 };
                 let invokable = self
                     .settings_model()
-                    .and_then(|m| m.rows.get(i))
+                    .and_then(|m| m.rows().get(i))
                     .is_some_and(|r| {
                         matches!(r.control, Control::Stepper { .. } | Control::Action { .. })
                     });
@@ -460,7 +460,7 @@ impl App {
             ElemId::PlaylistItem(index) => {
                 self.playlist_activate(playlist_panel::Part::File(index))
             }
-            ElemId::GearBack(_) | ElemId::GearItem(_) => self.uia_invoke_gear(id),
+            ElemId::GearBack(_) | ElemId::GearRow(_) => self.uia_invoke_gear(id),
             _ => false,
         };
         self.flush();
@@ -525,7 +525,7 @@ impl App {
                 };
                 let toggleable = self
                     .settings_model()
-                    .and_then(|m| m.rows.get(i))
+                    .and_then(|m| m.rows().get(i))
                     .is_some_and(|r| matches!(r.control, Control::Switch { .. }));
                 toggleable && self.settings_click(Part::Toggle(i))
             }
@@ -543,7 +543,7 @@ impl App {
             ElemId::PlaylistItem(index) => {
                 self.playlist_activate(playlist_panel::Part::File(index))
             }
-            ElemId::GearItem(_) => {
+            ElemId::GearRow(_) => {
                 self.gear_info(id).is_some_and(|i| i.selected.is_some()) && self.uia_invoke_gear(id)
             }
             _ => false,
