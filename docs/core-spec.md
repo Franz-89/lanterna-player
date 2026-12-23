@@ -16,9 +16,10 @@ The image viewer opens still pictures and animations in the player window, with 
 - **Motion photos.** A phone photo with a clip (Google, Samsung, iPhone Live Photo with its `.mov`, HEIF and AVIF) offers Motion: it plays the clip once with sound and shows the photo again.
 - **HDR photos.** A photo with a gain map is shown in HDR on a screen that reports headroom; on any other screen, and in screenshots and copies, it is the SDR picture.
 - **Information panel.** Name, format, dimensions, file size, frames, date taken, camera, lens, exposure, focal length, and whether the photo has a place. Coordinates are never shown. The panel reads the metadata without decoding the picture.
-- **Remembered state.** Nothing is remembered for a picture: no resume position, recent entry, rotation or zoom.
+- **Remembered state.** Nothing is remembered for a picture: no resume position, recent entry, rotation or zoom. A turned JPEG is saved in the file instead.
+- **Rotation of a JPEG.** The turn is written in the file a moment after the last key or click, without a new compression, so other programs show it too. A read-only, changed or damaged file stays as it was: the view stays turned and a notice says that the rotation was not saved. Other formats, animations and the 360 view turn on the view only.
 - **Power.** A still picture lets the display sleep; a slideshow, a playing animation or a motion clip keeps it awake like a video.
-- **Not supported.** Casting a picture to a TV; JPEG XR outside Windows; reading a gain map inside HEIC; HDR output on Linux; editing or saving pictures.
+- **Not supported.** Casting a picture to a TV; JPEG XR outside Windows; reading a gain map inside HEIC; HDR output on Linux; editing pictures, or saving them apart from the rotation of a JPEG.
 
 ## File associations
 

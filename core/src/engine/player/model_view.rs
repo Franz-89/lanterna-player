@@ -266,6 +266,8 @@ impl Shared {
         f.generation += 1;
         self.set_model(f, Some(model.view));
         f.reset_for_model();
+        // The photo that was on screen has gone: a turn of it that waits is written at once.
+        self.rotation_begin(None);
         if let Some(mut playlist) = playlist {
             playlist.set_current_path(path);
             playlist.set_repeat(f.repeat);

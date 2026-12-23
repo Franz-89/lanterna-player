@@ -113,13 +113,19 @@ fn xmp(attributes: &str, inside: &str) -> Vec<u8> {
 /// the TIFF header of the index.
 fn mpf(first_len: u32, second_len: u32, offset: u32) -> Vec<u8> {
     let mut t = b"MM\0\x2A\0\0\0\x08".to_vec();
-    t.extend_from_slice(&1u16.to_be_bytes());
-    // MP Entry: type UNDEFINED, 32 bytes, stored after the IFD (8 + 2 + 12 + 4).
+    t.extend_from_slice(&3u16.to_be_bytes());
+    // The three tags a camera writes, as FFmpeg's `jpeg_mpf` demuxer wants them: the version, the
+    // number of pictures and the entries (type UNDEFINED, 32 bytes, stored after the IFD:
+    // 8 + 2 + 3 * 12 + 4).
+    t.extend_from_slice(&[0xB0, 0x00, 0, 7, 0, 0, 0, 4]);
+    t.extend_from_slice(b"0100");
+    t.extend_from_slice(&[0xB0, 0x01, 0, 4, 0, 0, 0, 1]);
+    t.extend_from_slice(&2u32.to_be_bytes());
     for field in [0xB002u16, 7] {
         t.extend_from_slice(&field.to_be_bytes());
     }
     t.extend_from_slice(&32u32.to_be_bytes());
-    t.extend_from_slice(&26u32.to_be_bytes());
+    t.extend_from_slice(&50u32.to_be_bytes());
     t.extend_from_slice(&0u32.to_be_bytes());
     for (attribute, size, at) in [
         (0x0003_0000u32, first_len, 0),
@@ -222,9 +228,9 @@ pub fn build(p: &Photo) -> Vec<u8> {
             .expect("the index is there")
             + 4;
         let (len, offset) = (primary.len() as u32, (primary.len() - tiff_at) as u32);
-        // Entries start at 26; each holds attributes, size, offset and two dependents.
-        primary[tiff_at + 30..tiff_at + 34].copy_from_slice(&len.to_be_bytes());
-        primary[tiff_at + 50..tiff_at + 54].copy_from_slice(&offset.to_be_bytes());
+        // Entries start at 50; each holds attributes, size, offset and two dependents.
+        primary[tiff_at + 54..tiff_at + 58].copy_from_slice(&len.to_be_bytes());
+        primary[tiff_at + 74..tiff_at + 78].copy_from_slice(&offset.to_be_bytes());
     }
     [primary, map, p.trailer.clone()].concat()
 }

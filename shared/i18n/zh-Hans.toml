@@ -520,6 +520,7 @@ osd_insta360_slow = "此电脑播放 360° 视频时可能会较慢"
 osd_insta360_preview = "此电脑无法实时播放原始视频，正在显示低分辨率预览"
 osd_insta360_missing_twin = "360画面有一半是黑色的：{file}缺失或无法使用"
 osd_insta360_missing_lens = "360画面有一半是黑色的：此视频的一个镜头无法使用"
+rotation_not_saved = "已显示旋转效果，但未保存：无法修改文件"
 
 # Network playback and diagnostics
 menu_open = "打开"

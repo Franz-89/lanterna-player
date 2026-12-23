@@ -101,7 +101,7 @@ pub struct ImageDetails {
     pub animated: bool,
     pub frame_count: Option<u32>,
     pub loop_count: Option<u32>,
-    /// True when core converted the source file into a cached PNG or ICO before handing it to mpv.
+    /// True when core converted the source file into a cached PNG or JPEG before handing it to mpv.
     pub converted: bool,
     /// The picture has a clip that [`Player::play_motion`] can show (a motion photo or a Live Photo).
     pub motion: bool,
@@ -255,4 +255,9 @@ pub trait PlayerListener: Send + Sync {
     /// file loading. A host that picks its own HDR output reads the colours of the picture then.
     /// Loading another file is no such change: it starts as the photo's own picture. Optional.
     fn on_hdr_picture_changed(&self, _shown: bool) {}
+    /// The turn of a JPEG photo was written to its file (`true`: the file says it now, the view stays
+    /// as it is and nothing loads again) or could not be (`false`: the file is read-only, changed on
+    /// disk or not safe to change; the view stays turned). Also told for a photo that was left, or
+    /// when the player ends. Never called for other formats, which turn on the view only. Optional.
+    fn on_picture_rotation_saved(&self, _written: bool) {}
 }

@@ -520,6 +520,7 @@ osd_insta360_slow = "Este PC pode reproduzir o vídeo em 360° lentamente"
 osd_insta360_preview = "Este PC não consegue reproduzir o original em tempo real: exibindo a prévia em baixa resolução"
 osd_insta360_missing_twin = "Metade da visão 360 está preta: {file} está ausente ou não pode ser usado"
 osd_insta360_missing_lens = "Metade da visão 360 está preta: uma lente deste vídeo não pode ser usada"
+rotation_not_saved = "Rotação exibida, mas não salva: o arquivo não pode ser alterado"
 
 # Network playback and diagnostics
 menu_open = "Abrir"

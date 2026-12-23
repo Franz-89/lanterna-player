@@ -244,6 +244,7 @@ Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one an
 - [ ] On a PC or Mac with an HDR screen (HDR turned on), open a phone photo with a gain map: it is brighter in the highlights than on an ordinary screen. Move the window to an ordinary screen: it goes back to SDR without a flash. A screenshot of it is the SDR picture.
 - [ ] Open a Google, Samsung and iPhone motion photo (with its `.mov` beside it): the Motion button appears, the clip plays once with sound, and the photo comes back as it was. L does the same. Next and Previous do not stop on the `.mov`.
 - [ ] Open a 360 photo and an `.insp`: the picture is a 360 view; drag, keys and wheel look around, and Zoom and Rotate of the bar are off.
+- [ ] On copies: turn a JPEG with R, wait a second and open it in another program: it is turned. Do the same with a read-only copy: a notice says that the rotation was not saved and the file is unchanged. Turn an iPhone photo and a HEIC four times: the picture never disappears.
 - [ ] I opens the information panel with the format, size, camera and exposure; a photo with a place says only that it has one, never the coordinates.
 - [ ] Touch and gestures: pinch a photo on a Mac trackpad and on a Linux touch screen or touchpad: the point under the fingers stays still. On Windows a touch screen has no pinch; the wheel and the bar buttons zoom.
 
