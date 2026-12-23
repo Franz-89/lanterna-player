@@ -668,6 +668,7 @@ model_missing_files = "此模型缺少部分文件，颜色或纹理可能显示
 model_blender_preparing = "Blender 正在准备此文件…"
 model_blend_no_blender = "Blender 未安装：此模型的修改器（{names}）不会应用。"
 model_blend_failed = "Blender 无法准备此文件：此模型的修改器（{names}）不会应用。"
+model_blend_network = "此文件指向网络地址，因此 Blender 未打开它：此模型的修改器（{names}）未应用。"
 info_model_triangles = "三角形数"
 info_model_vertices = "顶点数"
 info_model_parts = "部件数"

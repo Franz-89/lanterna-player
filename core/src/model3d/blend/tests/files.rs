@@ -251,6 +251,7 @@ pub fn dna(le: bool, ptr: usize) -> Dna {
                     "MVert *mvert",
                 ],
             ),
+            ("Library", &["ID id", "char filepath[1024]"]),
             (
                 "Material",
                 &[
@@ -324,7 +325,22 @@ pub fn dna(le: bool, ptr: usize) -> Dna {
 pub struct Geometry<'a> {
     pub points: &'a [[f32; 3]],
     pub faces: &'a [&'a [i32]],
+    /// Faces are flat shaded (the 3.6 to 4.x layout only).
+    pub flat: bool,
+    /// A colour attribute of one value everywhere: on the corners (else the points), as bytes
+    /// (else floats). The colour is [`COLOR`] in linear light.
+    pub colors: Option<Colors>,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct Colors {
+    pub corner: bool,
+    pub byte: bool,
+}
+
+/// The colour the colour attributes hold, linear, and the bytes Blender stores for it (sRGB).
+pub const COLOR: [f32; 4] = [0.2, 0.5, 0.8, 1.0];
+pub const COLOR_BYTES: [u8; 4] = [124, 188, 231, 255];
 
 pub const QUAD: Geometry = Geometry {
     points: &[
@@ -334,17 +350,29 @@ pub const QUAD: Geometry = Geometry {
         [0.0, 1.0, 0.0],
     ],
     faces: &[&[0, 1, 2, 3]],
+    flat: false,
+    colors: None,
 };
 
 pub const TRIANGLE: Geometry = Geometry {
     points: &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
     faces: &[&[0, 1, 2]],
+    flat: false,
+    colors: None,
 };
 
 /// The mesh block and its data at address `at` (data takes the addresses after it).
 /// The mesh block is at `id_at` and its data from `at` on (two meshes may use the same `at`: the
 /// memory Blender wrote them from is reused).
-pub fn add_mesh(b: &mut Blend, layout: Layout, name: &str, id_at: u64, at: u64, g: &Geometry) {
+pub fn add_mesh(
+    b: &mut Blend,
+    layout: Layout,
+    name: &str,
+    id_at: u64,
+    at: u64,
+    g: &Geometry,
+    extra: &[(&str, V)],
+) {
     let dna = b.dna;
     let corners: Vec<i32> = g.faces.iter().flat_map(|f| f.iter().copied()).collect();
     let mut offsets = vec![0];
@@ -369,30 +397,47 @@ pub fn add_mesh(b: &mut Blend, layout: Layout, name: &str, id_at: u64, at: u64, 
             ],
         )
     };
-    let mvert: Vec<Vec<u8>> = g
-        .points
-        .iter()
-        .map(|p| dna.emit("MVert", &[("co", V::Fs(p))]))
-        .collect();
-    let mloop: Vec<Vec<u8>> = corners
-        .iter()
-        .map(|&v| dna.emit("MLoop", &[("v", V::I(i64::from(v)))]))
-        .collect();
-    let mpoly: Vec<Vec<u8>> = g
-        .faces
-        .iter()
-        .enumerate()
-        .map(|(i, f)| {
-            dna.emit(
-                "MPoly",
-                &[
-                    ("loopstart", V::I(offsets[i] as i64)),
-                    ("totloop", V::I(f.len() as i64)),
-                    ("flag", V::I(1)),
-                ],
-            )
-        })
-        .collect();
+    let mvert = || -> Vec<Vec<u8>> {
+        g.points
+            .iter()
+            .map(|p| dna.emit("MVert", &[("co", V::Fs(p))]))
+            .collect()
+    };
+    let mloop = || -> Vec<Vec<u8>> {
+        corners
+            .iter()
+            .map(|&v| dna.emit("MLoop", &[("v", V::I(i64::from(v)))]))
+            .collect()
+    };
+    let mpoly = || -> Vec<Vec<u8>> {
+        g.faces
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                dna.emit(
+                    "MPoly",
+                    &[
+                        ("loopstart", V::I(offsets[i] as i64)),
+                        ("totloop", V::I(f.len() as i64)),
+                        ("flag", V::I(1)),
+                    ],
+                )
+            })
+            .collect()
+    };
+    // The colour attribute: its layer type for the legacy layouts, its bytes.
+    let colour = g.colors.map(|c| {
+        let n = if c.corner { nl } else { nv };
+        let data: Vec<u8> = if c.byte {
+            COLOR_BYTES.repeat(n)
+        } else {
+            b.floats(&COLOR).repeat(n)
+        };
+        (c, data)
+    });
+    let extra_v = usize::from(colour.as_ref().is_some_and(|c| !c.0.corner));
+    let extra_l = usize::from(colour.as_ref().is_some_and(|c| c.0.corner));
+    let layer_type = |c: Colors| if c.byte { 17 } else { 47 };
     match layout {
         Layout::Pointers => {
             let mut v: Vec<(&str, V)> = counts.to_vec();
@@ -401,42 +446,45 @@ pub fn add_mesh(b: &mut Blend, layout: Layout, name: &str, id_at: u64, at: u64, 
                 ("mloop", V::P(at + 2)),
                 ("mpoly", V::P(at + 3)),
             ]);
+            v.extend(extra.iter().cloned());
             add_with_name(b, &id, id_at, &v);
-            b.array("DATA", "MVert", at + 1, mvert);
-            b.array("DATA", "MLoop", at + 2, mloop);
-            b.array("DATA", "MPoly", at + 3, mpoly);
+            b.array("DATA", "MVert", at + 1, mvert());
+            b.array("DATA", "MLoop", at + 2, mloop());
+            b.array("DATA", "MPoly", at + 3, mpoly());
         }
         Layout::Layers => {
             // The custom data of each domain: a layer array pointer and a count.
-            let cd = |layers: u64| {
+            let cd = |layers: u64, count: usize| {
                 dna.emit(
                     "CustomData",
-                    &[("layers", V::P(layers)), ("totlayer", V::I(1))],
+                    &[("layers", V::P(layers)), ("totlayer", V::I(count as i64))],
                 )
             };
-            let (vd, ld, pd) = (cd(at + 4), cd(at + 5), cd(at + 6));
+            let (vd, ld, pd) = (
+                cd(at + 4, 1 + extra_v),
+                cd(at + 5, 1 + extra_l),
+                cd(at + 6, 1),
+            );
             let mut v = counts.to_vec();
             v.extend([
                 ("vdata", V::B(&vd)),
                 ("ldata", V::B(&ld)),
                 ("pdata", V::B(&pd)),
             ]);
+            v.extend(extra.iter().cloned());
             add_with_name(b, &id, id_at, &v);
-            b.array("DATA", "MVert", at + 1, mvert);
-            b.array("DATA", "MLoop", at + 2, mloop);
-            b.array("DATA", "MPoly", at + 3, mpoly);
-            b.array(
-                "DATA",
-                "CustomDataLayer",
-                at + 4,
-                vec![layer(0, "", at + 1)],
-            );
-            b.array(
-                "DATA",
-                "CustomDataLayer",
-                at + 5,
-                vec![layer(26, "", at + 2)],
-            );
+            b.array("DATA", "MVert", at + 1, mvert());
+            b.array("DATA", "MLoop", at + 2, mloop());
+            b.array("DATA", "MPoly", at + 3, mpoly());
+            let mut vl = vec![layer(0, "", at + 1)];
+            let mut ll = vec![layer(26, "", at + 2)];
+            if let Some((c, data)) = &colour {
+                let target = if c.corner { &mut ll } else { &mut vl };
+                target.push(layer(layer_type(*c), "Col", at + 7));
+                b.bytes(at + 7, data.clone());
+            }
+            b.array("DATA", "CustomDataLayer", at + 4, vl);
+            b.array("DATA", "CustomDataLayer", at + 5, ll);
             b.array(
                 "DATA",
                 "CustomDataLayer",
@@ -445,19 +493,27 @@ pub fn add_mesh(b: &mut Blend, layout: Layout, name: &str, id_at: u64, at: u64, 
             );
         }
         Layout::Attributes => {
-            let cd = |layers: u64| {
+            let cd = |layers: u64, count: usize| {
                 dna.emit(
                     "CustomData",
-                    &[("layers", V::P(layers)), ("totlayer", V::I(1))],
+                    &[("layers", V::P(layers)), ("totlayer", V::I(count as i64))],
                 )
             };
-            let (vd, ld) = (cd(at + 4), cd(at + 5));
+            let (vd, ld, pd) = (
+                cd(at + 4, 1 + extra_v),
+                cd(at + 5, 1 + extra_l),
+                cd(at + 6, 1),
+            );
             let mut v: Vec<(&str, V)> = counts.to_vec();
             v.extend([
                 ("vdata", V::B(&vd)),
                 ("ldata", V::B(&ld)),
                 ("poly_offset_indices", V::P(at + 3)),
             ]);
+            if g.flat {
+                v.push(("pdata", V::B(&pd)));
+            }
+            v.extend(extra.iter().cloned());
             add_with_name(b, &id, id_at, &v);
             let pts = b.floats(&points_flat);
             b.bytes(at + 1, pts);
@@ -465,25 +521,30 @@ pub fn add_mesh(b: &mut Blend, layout: Layout, name: &str, id_at: u64, at: u64, 
             b.bytes(at + 2, cv);
             let off = b.ints(&offsets);
             b.bytes(at + 3, off);
+            let mut vl = vec![layer(48, "position", at + 1)];
+            let mut ll = vec![layer(11, ".corner_vert", at + 2)];
+            if let Some((c, data)) = &colour {
+                let target = if c.corner { &mut ll } else { &mut vl };
+                target.push(layer(layer_type(*c), "Col", at + 7));
+                b.bytes(at + 7, data.clone());
+            }
+            b.array("DATA", "CustomDataLayer", at + 4, vl);
+            b.array("DATA", "CustomDataLayer", at + 5, ll);
             b.array(
                 "DATA",
                 "CustomDataLayer",
-                at + 4,
-                vec![layer(48, "position", at + 1)],
+                at + 6,
+                vec![layer(50, "sharp_face", at + 8)],
             );
-            b.array(
-                "DATA",
-                "CustomDataLayer",
-                at + 5,
-                vec![layer(11, ".corner_vert", at + 2)],
-            );
+            b.bytes(at + 8, vec![1; np]);
         }
         Layout::Storage => {
+            let count = 2 + usize::from(colour.is_some());
             let storage = dna.emit(
                 "AttributeStorage",
                 &[
                     ("dna_attributes", V::P(at + 1)),
-                    ("dna_attributes_num", V::I(2)),
+                    ("dna_attributes_num", V::I(count as i64)),
                 ],
             );
             let mut v: Vec<(&str, V)> = counts.to_vec();
@@ -491,6 +552,7 @@ pub fn add_mesh(b: &mut Blend, layout: Layout, name: &str, id_at: u64, at: u64, 
                 ("attribute_storage", V::B(&storage)),
                 ("poly_offset_indices", V::P(at + 3)),
             ]);
+            v.extend(extra.iter().cloned());
             add_with_name(b, &id, id_at, &v);
             let attr = |name: u64, ty: i64, domain: i64, holder: u64| {
                 dna.emit(
@@ -504,12 +566,18 @@ pub fn add_mesh(b: &mut Blend, layout: Layout, name: &str, id_at: u64, at: u64, 
                     ],
                 )
             };
-            b.array(
-                "DATA",
-                "Attribute",
-                at + 1,
-                vec![attr(at + 10, 7, 0, at + 12), attr(at + 11, 3, 3, at + 13)],
-            );
+            let mut attributes = vec![attr(at + 10, 7, 0, at + 12), attr(at + 11, 3, 3, at + 13)];
+            if let Some((c, _)) = &colour {
+                // Colour attributes: float colour is type 10, byte colour 9; points are domain 0,
+                // corners 3.
+                attributes.push(attr(
+                    at + 16,
+                    if c.byte { 9 } else { 10 },
+                    if c.corner { 3 } else { 0 },
+                    at + 17,
+                ));
+            }
+            b.array("DATA", "Attribute", at + 1, attributes);
             b.bytes(at + 10, b"position\0".to_vec());
             b.bytes(at + 11, b".corner_vert\0".to_vec());
             let holder = |data: u64, n: i64| {
@@ -525,6 +593,12 @@ pub fn add_mesh(b: &mut Blend, layout: Layout, name: &str, id_at: u64, at: u64, 
             b.bytes(at + 15, cv);
             let off = b.ints(&offsets);
             b.bytes(at + 3, off);
+            if let Some((c, data)) = &colour {
+                b.bytes(at + 16, b"Col\0".to_vec());
+                let n = if c.corner { nl } else { nv };
+                b.raw("DATA", ix, at + 17, 1, holder(at + 18, n as i64));
+                b.bytes(at + 18, data.clone());
+            }
         }
     }
 }
@@ -561,6 +635,17 @@ pub struct Extras {
     pub material: bool,
     /// The preview block of the file (width, height, pixels from the bottom row).
     pub preview: Option<(i32, i32, Vec<u8>)>,
+    /// A colour attribute on the quad; its material reads it when `material` is set.
+    pub colors: Option<Colors>,
+    /// The material takes its colour from the vertex colour node instead of the image.
+    pub vertex_color_material: bool,
+    /// Levels of collections in a fan-out DAG below the scene collection, each level holding the
+    /// next one twice (2^levels paths), in the collection tree and in the layer collection tree.
+    pub dag: usize,
+    /// No view layer is named: the collection tree is walked as it is.
+    pub without_layer: bool,
+    /// Faces of the quad object's mesh, replaced by this many star shaped polygons of 200 corners.
+    pub stars: Option<usize>,
 }
 
 /// A 1 x 1 PNG.
@@ -589,11 +674,19 @@ pub fn scene(layout: Layout, wide: bool, extras: &Extras) -> Vec<u8> {
         data.extend(pixels);
         b.raw("TEST", 0, 0, 1, data);
     }
+    let dag_first = |at: u64| {
+        if extras.dag > 0 {
+            list(at, at + 0x200)
+        } else {
+            list(0, 0)
+        }
+    };
+    let layer = if extras.without_layer { 0 } else { vl };
     b.add(
         "GLOB",
         "FileGlobal",
         0x900,
-        &[("curscene", V::P(scene)), ("cur_view_layer", V::P(vl))],
+        &[("curscene", V::P(scene)), ("cur_view_layer", V::P(layer))],
     );
     // The second base points back at the first when the lists loop.
     let loop_to = if extras.cycles { base1 } else { 0 };
@@ -637,7 +730,7 @@ pub fn scene(layout: Layout, wide: bool, extras: &Extras) -> Vec<u8> {
             &[
                 ("id", V::B(&sc)),
                 ("master_collection", V::P(master)),
-                ("view_layers", V::B(&list(vl, vl))),
+                ("view_layers", V::B(&list(layer, layer))),
             ],
         );
         b.add(
@@ -653,7 +746,10 @@ pub fn scene(layout: Layout, wide: bool, extras: &Extras) -> Vec<u8> {
             "DATA",
             "LayerCollection",
             lc,
-            &[("collection", V::P(master))],
+            &[
+                ("collection", V::P(master)),
+                ("layer_collections", V::B(&dag_first(DAG_LAYER))),
+            ],
         );
         b.add(
             "DATA",
@@ -672,7 +768,11 @@ pub fn scene(layout: Layout, wide: bool, extras: &Extras) -> Vec<u8> {
             "GR",
             "Collection",
             master,
-            &[("id", V::B(&gr)), ("gobject", V::B(&list(co1, co2)))],
+            &[
+                ("id", V::B(&gr)),
+                ("gobject", V::B(&list(co1, co2))),
+                ("children", V::B(&dag_first(DAG_CHILD))),
+            ],
         );
         b.add(
             "DATA",
@@ -686,6 +786,7 @@ pub fn scene(layout: Layout, wide: bool, extras: &Extras) -> Vec<u8> {
             co2,
             &[("next", V::P(loop_to.min(co1))), ("ob", V::P(ob2))],
         );
+        add_dag(&mut b, extras.dag);
     }
     let unit = [
         1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
@@ -722,11 +823,10 @@ pub fn scene(layout: Layout, wide: bool, extras: &Extras) -> Vec<u8> {
         let own_modifiers = dna.emit("ListBase", &[("first", V::P(first)), ("last", V::P(first))]);
         v.push(("modifiers", V::B(&own_modifiers)));
         if extras.material && at == ob1 {
-            v.extend([
-                ("mat", V::P(mat_ptr)),
-                ("matbits", V::P(mat_ptr + 3)),
-                ("totcol", V::I(1)),
-            ]);
+            v.extend([("mat", V::P(mat_ptr)), ("totcol", V::I(1))]);
+            if !extras.vertex_color_material {
+                v.push(("matbits", V::P(mat_ptr + 3)));
+            }
         }
         if extras.hide_triangle && at == ob2 {
             v.push(("restrictflag", V::I(1)));
@@ -742,7 +842,7 @@ pub fn scene(layout: Layout, wide: bool, extras: &Extras) -> Vec<u8> {
         [2.0, 0.0, 0.0],
         [2.0, 2.0, 2.0],
     );
-    if extras.material {
+    if extras.material && !extras.vertex_color_material {
         // The object's array of material pointers follows the object.
         let array = b.pointers(&[mat_ptr + 1]);
         b.bytes(mat_ptr, array);
@@ -771,17 +871,65 @@ pub fn scene(layout: Layout, wide: bool, extras: &Extras) -> Vec<u8> {
         [1.0, 1.0, 1.0],
     );
     let data_at = |me: u64| if extras.shared_addresses { 0x7000 } else { me };
-    add_mesh(&mut b, layout, "Quad", me1, data_at(me1), &QUAD);
-    add_mesh(&mut b, layout, "Triangle", me2, data_at(me2), &TRIANGLE);
+    let star: Vec<[f32; 3]> = (0..200)
+        .map(|i| {
+            let (s, c) = (i as f32 * std::f32::consts::TAU / 200.0).sin_cos();
+            let r = if i % 2 == 0 { 1.0 } else { 0.4 };
+            [r * c, r * s, 0.0]
+        })
+        .collect();
+    let ring: Vec<i32> = (0..200).collect();
+    let rings: Vec<&[i32]> = vec![&ring[..]; extras.stars.unwrap_or(0)];
+    let quad = match extras.stars {
+        Some(_) => Geometry {
+            points: &star,
+            faces: &rings,
+            flat: true,
+            colors: None,
+        },
+        None => Geometry {
+            colors: extras.colors,
+            ..QUAD
+        },
+    };
+    // The vertex colour material is the mesh's own; the other one is linked to the object.
+    let mesh_material: Vec<(&str, V)> = if extras.vertex_color_material {
+        vec![("mat", V::P(mat_ptr)), ("totcol", V::I(1))]
+    } else {
+        Vec::new()
+    };
+    add_mesh(
+        &mut b,
+        layout,
+        "Quad",
+        me1,
+        data_at(me1),
+        &quad,
+        &mesh_material,
+    );
+    if extras.vertex_color_material {
+        // The mesh's array of material pointers follows the mesh.
+        let array = b.pointers(&[mat_ptr + 1]);
+        b.bytes(mat_ptr, array);
+    }
+    add_mesh(
+        &mut b,
+        layout,
+        "Triangle",
+        me2,
+        data_at(me2),
+        &TRIANGLE,
+        &[],
+    );
     if extras.material {
-        add_material(&mut b, mat_ptr);
+        add_material(&mut b, mat_ptr, extras.vertex_color_material);
     }
     b.finish()
 }
 
 /// A material with a Principled node: base colour from a packed image, metallic 0.5, roughness
 /// 0.25, an emission colour with a strength.
-fn add_material(b: &mut Blend, at: u64) {
+fn add_material(b: &mut Blend, at: u64, vertex: bool) {
     let dna = b.dna;
     let list = |a: u64, z: u64| dna.emit("ListBase", &[("first", V::P(a)), ("last", V::P(z))]);
     let id = dna.emit("ID", &[("name", V::S("MAShiny"))]);
@@ -830,7 +978,17 @@ fn add_material(b: &mut Blend, at: u64) {
         "DATA",
         "bNode",
         image_node,
-        &[("idname", V::S("ShaderNodeTexImage")), ("id", V::P(image))],
+        &[
+            (
+                "idname",
+                V::S(if vertex {
+                    "ShaderNodeVertexColor"
+                } else {
+                    "ShaderNodeTexImage"
+                }),
+            ),
+            ("id", V::P(image)),
+        ],
     );
     for (i, name) in names.iter().enumerate() {
         let next = if i + 1 < names.len() {
@@ -907,4 +1065,154 @@ fn add_material(b: &mut Blend, at: u64) {
         &[("size", V::I(PNG.len() as i64)), ("data", V::P(at + 0x60))],
     );
     b.bytes(at + 0x60, PNG.to_vec());
+}
+
+/// Where the first collection of the fan-out DAG is.
+const DAG_CHILD: u64 = 0x10_0000;
+const DAG_COLLECTION: u64 = 0x20_0000;
+const DAG_LAYER: u64 = 0x30_0000;
+const DAG_STEP: u64 = 0x400;
+
+/// `levels` collections in a row, each held twice by the one before it, as children of the scene
+/// collection and as layer collections: the paths through them double at every level.
+fn add_dag(b: &mut Blend, levels: usize) {
+    let dna = b.dna;
+    let list = |a: u64, z: u64| dna.emit("ListBase", &[("first", V::P(a)), ("last", V::P(z))]);
+    for k in 0..levels as u64 {
+        let (child, layer, coll) = (
+            DAG_CHILD + k * DAG_STEP,
+            DAG_LAYER + k * DAG_STEP,
+            DAG_COLLECTION + k * DAG_STEP,
+        );
+        let last_level = k + 1 == levels as u64;
+        let (next_child, next_layer) = (child + DAG_STEP, layer + DAG_STEP);
+        let id = dna.emit("ID", &[("name", V::S("GRLevel"))]);
+        let (children, layers) = if last_level {
+            (list(0, 0), list(0, 0))
+        } else {
+            (
+                list(next_child, next_child + 0x200),
+                list(next_layer, next_layer + 0x200),
+            )
+        };
+        // Two entries of each level, both holding the same lists.
+        for half in [0u64, 0x200] {
+            let next_of = |at: u64| if half == 0 { at + 0x200 } else { 0 };
+            b.add(
+                "DATA",
+                "CollectionChild",
+                child + half,
+                &[("next", V::P(next_of(child))), ("collection", V::P(coll))],
+            );
+            b.add(
+                "DATA",
+                "LayerCollection",
+                layer + half,
+                &[
+                    ("next", V::P(next_of(layer))),
+                    ("collection", V::P(coll)),
+                    ("layer_collections", V::B(&layers)),
+                ],
+            );
+        }
+        b.add(
+            "GR",
+            "Collection",
+            coll,
+            &[("id", V::B(&id)), ("children", V::B(&children))],
+        );
+    }
+}
+
+/// A scene whose only object is an empty showing a collection that holds `k` empties, each showing
+/// the same collection: no mesh anywhere, and `k` to the power of the depth limit of instances.
+pub fn instancing(k: usize) -> Vec<u8> {
+    let dna = dna(true, 8);
+    let mut b = Blend::new(&dna, Head::Old64, "402");
+    let (scene, master, vl, lc, base, co, coll) = (
+        0x1000u64, 0x2000u64, 0x1100u64, 0x1200u64, 0x1300u64, 0x2100u64, 0x3000u64,
+    );
+    let empty = |i: usize| 0x20000 + 0x400 * i as u64;
+    let list = |a: u64, z: u64| dna.emit("ListBase", &[("first", V::P(a)), ("last", V::P(z))]);
+    b.add(
+        "GLOB",
+        "FileGlobal",
+        0x900,
+        &[("curscene", V::P(scene)), ("cur_view_layer", V::P(vl))],
+    );
+    let sc = dna.emit("ID", &[("name", V::S("SCScene"))]);
+    b.add(
+        "SC",
+        "Scene",
+        scene,
+        &[
+            ("id", V::B(&sc)),
+            ("master_collection", V::P(master)),
+            ("view_layers", V::B(&list(vl, vl))),
+        ],
+    );
+    b.add(
+        "DATA",
+        "ViewLayer",
+        vl,
+        &[
+            ("object_bases", V::B(&list(base, base))),
+            ("layer_collections", V::B(&list(lc, lc))),
+        ],
+    );
+    b.add(
+        "DATA",
+        "LayerCollection",
+        lc,
+        &[("collection", V::P(master))],
+    );
+    b.add("DATA", "Base", base, &[("object", V::P(empty(0)))]);
+    let gr = dna.emit("ID", &[("name", V::S("GRScene Collection"))]);
+    b.add(
+        "GR",
+        "Collection",
+        master,
+        &[("id", V::B(&gr)), ("gobject", V::B(&list(co, co)))],
+    );
+    b.add("DATA", "CollectionObject", co, &[("ob", V::P(empty(0)))]);
+    let gr = dna.emit("ID", &[("name", V::S("GRInstanced"))]);
+    let entry = |i: usize| 0x4000 + 0x100 * i as u64;
+    b.add(
+        "GR",
+        "Collection",
+        coll,
+        &[
+            ("id", V::B(&gr)),
+            ("gobject", V::B(&list(entry(0), entry(k - 1)))),
+        ],
+    );
+    for i in 0..k {
+        let next = if i + 1 < k { entry(i + 1) } else { 0 };
+        b.add(
+            "DATA",
+            "CollectionObject",
+            entry(i),
+            &[("next", V::P(next)), ("ob", V::P(empty(i)))],
+        );
+    }
+    for i in 0..k {
+        let id = dna.emit("ID", &[("name", V::S("OBEmpty"))]);
+        b.add(
+            "OB",
+            "Object",
+            empty(i),
+            &[
+                ("id", V::B(&id)),
+                ("type", V::I(0)),
+                ("transflag", V::I(1 << 8)),
+                ("dup_group", V::P(coll)),
+                ("size", V::Fs(&[1.0, 1.0, 1.0])),
+                ("dscale", V::Fs(&[1.0, 1.0, 1.0])),
+                ("quat", V::Fs(&[1.0, 0.0, 0.0, 0.0])),
+                ("dquat", V::Fs(&[1.0, 0.0, 0.0, 0.0])),
+                ("rotmode", V::I(1)),
+            ],
+        );
+    }
+    b.finish()
 }

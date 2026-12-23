@@ -77,3 +77,33 @@ fn the_user_folders_are_all_inside_the_given_one() {
         assert!(folder.starts_with(home));
     }
 }
+
+#[test]
+fn only_applications_of_the_applications_folders_are_started() {
+    let home = Path::new("/Users/me");
+    for ok in [
+        "/Applications/Blender.app",
+        "/Applications/Blender/Blender.app",
+        "/Users/me/Applications/Blender.app",
+        "/Users/me/Applications/3D/Blender 4.2.app",
+    ] {
+        assert!(in_applications_folder(Path::new(ok), Some(home)), "{ok}");
+    }
+    for bad in [
+        "/Applications",
+        "/Applications/a/b/Blender.app",
+        "/Users/me/Downloads/Blender.app",
+        "/Users/me/Downloads/models/Blender.app",
+        "/Users/other/Applications/Blender.app",
+        "/Volumes/Disk/Applications/Blender.app",
+        "/Applications/../tmp/Blender.app",
+        "/tmp/Applications/Blender.app",
+        "Applications/Blender.app",
+    ] {
+        assert!(!in_applications_folder(Path::new(bad), Some(home)), "{bad}");
+    }
+    assert!(!in_applications_folder(
+        Path::new("/Users/me/Applications/Blender.app"),
+        None
+    ));
+}

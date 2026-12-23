@@ -38,8 +38,8 @@ mod threemf;
 use std::path::Path;
 
 pub use blender::{
-    BlenderCommand, BlenderLookup, ModifierNotice, PREPARING_HOLD, installed as installed_blender,
-    is_blend_path, modifier_notice,
+    BlenderCommand, BlenderLookup, ModifierNotice, NoticeReason, PREPARING_HOLD,
+    installed as installed_blender, is_blend_path, modifier_notice,
 };
 pub use camera::OrbitCamera;
 pub use error::ModelError;

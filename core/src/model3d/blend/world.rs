@@ -3,6 +3,7 @@
 //! shown without Blender.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use super::super::math::{IDENTITY, Mat4, multiply};
 use super::file::{File, Rec};
@@ -13,6 +14,9 @@ const MAX_DEPTH: usize = 32;
 const MAX_PLACED: usize = 1 << 18;
 /// Most distinct objects looked at in a collection tree.
 const MAX_OBJECTS: usize = 1 << 20;
+/// Most objects and collections visited while placing instances of collections, however they
+/// nest: a collection may show itself through empties, and each level multiplies the visits.
+const MAX_VISITS: usize = 1 << 18;
 
 const OB_MESH: i64 = 1;
 const OB_EMPTY: i64 = 0;
@@ -30,6 +34,9 @@ const LAYER_COLLECTION_EXCLUDE: i64 = 1 << 4;
 const COLLECTION_HIDE_VIEWPORT: i64 = 1;
 /// `ModifierData::mode`: the modifier works in the viewport.
 const MODIFIER_REALTIME: i64 = 1;
+/// Longest name of a modifier shown, and most names kept.
+const MAX_NAME: usize = 32;
+pub(crate) const MAX_NAMES: usize = 5;
 
 /// A mesh object and its matrix.
 pub(crate) struct Placed<'f, 'a> {
@@ -48,7 +55,7 @@ pub(crate) struct Missing {
 
 impl Missing {
     fn note(&mut self, name: String) {
-        if !self.names.contains(&name) {
+        if self.names.len() < MAX_NAMES && !self.names.contains(&name) {
             self.names.push(name);
         }
     }
@@ -57,6 +64,8 @@ impl Missing {
 pub(crate) struct Collected<'f, 'a> {
     pub placed: Vec<Placed<'f, 'a>>,
     pub missing: Missing,
+    /// Objects left out because a limit was reached.
+    pub skipped: usize,
 }
 
 /// The scene Blender had open: the one the file's global block names, else the first.
@@ -224,17 +233,21 @@ fn kind_name(ty: i64) -> Option<&'static str> {
     })
 }
 
-/// `SubsurfModifierData` as `Subdivision`.
-fn modifier_name(struct_name: &str) -> String {
+/// `SubsurfModifierData` as `Subdivision`. The name comes from the file and reaches the screen, so
+/// only plain letters, digits and spaces (at most 32) are taken; anything else has no name.
+pub(crate) fn modifier_name(struct_name: &str) -> Option<String> {
     let base = struct_name
         .strip_suffix("ModifierData")
         .unwrap_or(struct_name);
     match base {
-        "Subsurf" => return "Subdivision".into(),
-        "Nodes" => return "Geometry Nodes".into(),
-        "Multires" => return "Multiresolution".into(),
-        "ParticleSystem" => return "Particle System".into(),
+        "Subsurf" => return Some("Subdivision".into()),
+        "Nodes" => return Some("Geometry Nodes".into()),
+        "Multires" => return Some("Multiresolution".into()),
+        "ParticleSystem" => return Some("Particle System".into()),
         _ => {}
+    }
+    if base.is_empty() || !base.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
     }
     let mut out = String::new();
     for (i, c) in base.chars().enumerate() {
@@ -243,7 +256,7 @@ fn modifier_name(struct_name: &str) -> String {
         }
         out.push(c);
     }
-    out
+    (out.len() <= MAX_NAME).then_some(out)
 }
 
 /// Modifiers that change the look of a mesh without moving its surface, or work only in other
@@ -302,6 +315,9 @@ fn scene_objects<'f, 'a>(file: &'f File<'a>, scene: &Rec<'f, 'a>) -> Vec<Rec<'f,
             .collect()
     });
     let mut stack: Vec<(Rec<'f, 'a>, bool, usize)> = Vec::new();
+    // A layer collection reached twice in the same state adds nothing the first visit did not.
+    let mut visited: HashSet<(usize, bool)> = HashSet::new();
+    let mut visited_collections: HashSet<usize> = HashSet::new();
     match &layer {
         Some(l) => {
             for lc in l.list("layer_collections") {
@@ -310,7 +326,7 @@ fn scene_objects<'f, 'a>(file: &'f File<'a>, scene: &Rec<'f, 'a>) -> Vec<Rec<'f,
         }
         None => {
             if let Some(c) = scene.target_of("master_collection", "Collection") {
-                collect_plain(&c, &mut out, &mut seen, 0);
+                collect_plain(&c, &mut out, &mut seen, &mut visited_collections, 0);
                 return out;
             }
         }
@@ -325,6 +341,9 @@ fn scene_objects<'f, 'a>(file: &'f File<'a>, scene: &Rec<'f, 'a>) -> Vec<Rec<'f,
             || collection
                 .as_ref()
                 .is_some_and(|c| c.int("flag") & COLLECTION_HIDE_VIEWPORT != 0);
+        if !visited.insert((lc.data.as_ptr() as usize, hidden)) {
+            continue;
+        }
         if !hidden && let Some(c) = &collection {
             for entry in c.list("gobject") {
                 let address = entry.ptr("ob");
@@ -356,9 +375,13 @@ fn collect_plain<'f, 'a>(
     collection: &Rec<'f, 'a>,
     out: &mut Vec<Rec<'f, 'a>>,
     seen: &mut HashSet<u64>,
+    visited: &mut HashSet<usize>,
     depth: usize,
 ) {
-    if depth > MAX_DEPTH || collection.int("flag") & COLLECTION_HIDE_VIEWPORT != 0 {
+    if depth > MAX_DEPTH
+        || collection.int("flag") & COLLECTION_HIDE_VIEWPORT != 0
+        || !visited.insert(collection.data.as_ptr() as usize)
+    {
         return;
     }
     for entry in collection.list("gobject") {
@@ -373,7 +396,7 @@ fn collect_plain<'f, 'a>(
     }
     for child in collection.list("children") {
         if let Some(c) = child.target("collection") {
-            collect_plain(&c, out, seen, depth + 1);
+            collect_plain(&c, out, seen, visited, depth + 1);
         }
     }
 }
@@ -383,9 +406,10 @@ fn collection_objects<'f, 'a>(
     collection: &Rec<'f, 'a>,
     out: &mut Vec<Rec<'f, 'a>>,
     seen: &mut HashSet<u64>,
+    visited: &mut HashSet<usize>,
     depth: usize,
 ) {
-    if depth > MAX_DEPTH {
+    if depth > MAX_DEPTH || !visited.insert(collection.data.as_ptr() as usize) {
         return;
     }
     for entry in collection.list("gobject") {
@@ -400,7 +424,7 @@ fn collection_objects<'f, 'a>(
     }
     for child in collection.list("children") {
         if let Some(c) = child.target("collection") {
-            collection_objects(&c, out, seen, depth + 1);
+            collection_objects(&c, out, seen, visited, depth + 1);
         }
     }
 }
@@ -409,12 +433,19 @@ struct Walker<'f, 'a> {
     out: Collected<'f, 'a>,
     /// Objects already counted as missing something.
     noted: HashSet<usize>,
+    /// Objects and collections visited so far, against `MAX_VISITS`.
+    visits: usize,
+    /// The objects of each collection shown as an instance, with their matrices, found once.
+    shown: HashMap<usize, Rc<Vec<(Rec<'f, 'a>, Mat4)>>>,
 }
 
 impl<'f, 'a> Walker<'f, 'a> {
     /// Takes one object at its matrix: a mesh is placed, an empty may show a collection, other
     /// kinds that need Blender are counted.
     fn object(&mut self, ob: &Rec<'f, 'a>, matrix: Mat4, depth: usize) {
+        if !self.visit() {
+            return;
+        }
         // The start of the object's block tells it from every other object.
         let address = ob.data.as_ptr() as usize;
         let ty = ob.int("type");
@@ -425,6 +456,8 @@ impl<'f, 'a> Walker<'f, 'a> {
                     object: *ob,
                     matrix,
                 });
+            } else {
+                self.out.skipped += 1;
             }
         } else if ty == OB_EMPTY {
             self.instance(ob, matrix, depth);
@@ -434,6 +467,16 @@ impl<'f, 'a> Walker<'f, 'a> {
             self.out.missing.objects += 1;
             self.out.missing.note(name.to_owned());
         }
+    }
+
+    /// Counts a visit; false (and the object counted as left out) once the budget is spent.
+    fn visit(&mut self) -> bool {
+        self.visits += 1;
+        if self.visits > MAX_VISITS {
+            self.out.skipped += 1;
+            return false;
+        }
+        true
     }
 
     /// The modifiers of a mesh object that work in the viewport and change its shape.
@@ -447,7 +490,9 @@ impl<'f, 'a> Walker<'f, 'a> {
                 .is_none_or(|m| m.int("mode") & MODIFIER_REALTIME != 0);
             if enabled && !is_shape_neutral(name) {
                 any = true;
-                self.out.missing.note(modifier_name(name));
+                if let Some(name) = modifier_name(name) {
+                    self.out.missing.note(name);
+                }
             }
         }
         if any && self.noted.insert(address) {
@@ -469,14 +514,41 @@ impl<'f, 'a> Walker<'f, 'a> {
         shift[13] = -offset[1];
         shift[14] = -offset[2];
         let base = multiply(&matrix, &shift);
-        let mut objects = Vec::new();
-        collection_objects(&collection, &mut objects, &mut HashSet::new(), 0);
-        for ob in objects {
-            if self.out.placed.len() >= MAX_PLACED {
+        if !self.visit() {
+            return;
+        }
+        let key = collection.data.as_ptr() as usize;
+        let objects = match self.shown.get(&key) {
+            Some(known) => Rc::clone(known),
+            None => {
+                let mut found = Vec::new();
+                collection_objects(
+                    &collection,
+                    &mut found,
+                    &mut HashSet::new(),
+                    &mut HashSet::new(),
+                    0,
+                );
+                let made: Rc<Vec<_>> = Rc::new(
+                    found
+                        .into_iter()
+                        .map(|ob| {
+                            let m = world_matrix(&ob, 0);
+                            (ob, m)
+                        })
+                        .collect(),
+                );
+                self.shown.insert(key, Rc::clone(&made));
+                made
+            }
+        };
+        for (ob, world) in objects.iter() {
+            if self.visits > MAX_VISITS {
+                self.out.skipped += 1;
                 break;
             }
-            let m = multiply(&base, &world_matrix(&ob, 0));
-            self.object(&ob, m, depth + 1);
+            let m = multiply(&base, world);
+            self.object(ob, m, depth + 1);
         }
     }
 }
@@ -487,14 +559,18 @@ pub(crate) fn collect<'f, 'a>(file: &'f File<'a>) -> Collected<'f, 'a> {
         out: Collected {
             placed: Vec::new(),
             missing: Missing::default(),
+            skipped: 0,
         },
         noted: HashSet::new(),
+        visits: 0,
+        shown: HashMap::new(),
     };
     let Some(scene) = active_scene(file) else {
         return walker.out;
     };
     for ob in scene_objects(file, &scene) {
-        if walker.out.placed.len() >= MAX_PLACED {
+        if walker.out.placed.len() >= MAX_PLACED || walker.visits > MAX_VISITS {
+            walker.out.skipped += 1;
             break;
         }
         let matrix = world_matrix(&ob, 0);

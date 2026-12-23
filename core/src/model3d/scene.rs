@@ -352,8 +352,11 @@ pub enum Warning {
     /// A Blender file that Blender was asked to make the model of and could not: it shows as the
     /// starting mesh the file holds, without its modifiers.
     BlenderFailed,
+    /// A Blender file that names network addresses: Blender is not given it (opening it could reach the
+    /// servers it names), so it shows as the starting mesh the file holds.
+    BlendNetworkPaths,
     /// Objects of a Blender file shown without what Blender computes for them: modifiers (`names`,
-    /// at most three) and kinds of object such as curves and text.
+    /// at most five) and kinds of object such as curves and text.
     MissingModifiers { objects: u32, names: Vec<String> },
 }
 

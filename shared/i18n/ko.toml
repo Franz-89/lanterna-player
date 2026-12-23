@@ -668,6 +668,7 @@ model_missing_files = "이 모델의 일부 파일이 누락되어 색상이나 
 model_blender_preparing = "Blender에서 이 파일을 준비하는 중…"
 model_blend_no_blender = "Blender가 설치되어 있지 않아 이 모델의 모디파이어({names})가 적용되지 않습니다."
 model_blend_failed = "Blender에서 이 파일을 준비하지 못해 이 모델의 모디파이어({names})가 적용되지 않습니다."
+model_blend_network = "이 파일이 네트워크 주소를 참조하므로 Blender에서 열지 않았습니다: 이 모델의 모디파이어 ({names})가 적용되지 않았습니다."
 info_model_triangles = "삼각형 수"
 info_model_vertices = "정점 수"
 info_model_parts = "부품 수"

@@ -668,6 +668,7 @@ model_missing_files = "このモデルの一部のファイルが不足してい
 model_blender_preparing = "Blenderがこのファイルを準備しています…"
 model_blend_no_blender = "Blenderがインストールされていないため、このモデルのモディファイアー（{names}）は適用されません。"
 model_blend_failed = "Blenderがこのファイルを準備できなかったため、このモデルのモディファイアー（{names}）は適用されません。"
+model_blend_network = "このファイルはネットワークアドレスを参照しているため、Blenderで開かれませんでした：このモデルのモディファイアー（{names}）は適用されていません。"
 info_model_triangles = "三角形数"
 info_model_vertices = "頂点数"
 info_model_parts = "パーツ数"

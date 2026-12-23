@@ -8,10 +8,18 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use super::memory::Watch;
 use super::{Job, blender_arguments};
+use crate::common::util::temp_path;
 
 /// The script Blender runs; written beside the user folders of the run.
 const SCRIPT: &str = include_str!("convert.py");
+/// The script that ends Blender when Lanterna is gone (where the system does not do it).
+const WATCH_SCRIPT: &str = include_str!("watch.py");
+/// The start of the name of the folder a run keeps its user folders and its scripts in.
+pub(super) const HOME_PREFIX: &str = "blender-home";
+/// How often the memory of the run is looked at.
+const MEMORY_POLL: Duration = Duration::from_millis(500);
 /// How much of what Blender prints is kept, for the log.
 const LOG_LIMIT: u64 = 16 * 1024;
 /// How often the run is looked at.
@@ -33,7 +41,22 @@ pub(crate) enum Failure {
     Exit(Option<i32>, String),
     /// Blender ended well and wrote nothing.
     NoOutput,
+    /// The run (all its processes) used more memory than it may.
+    OutOfMemory(u64),
+    /// The Microsoft Store Blender ended well and its model is nowhere to be found: its files may go to the
+    /// private folders of its package, which this build cannot be sure to read.
+    StoreOutput,
     Io(String),
+}
+
+impl Failure {
+    /// Whether the failure is about this file, so it is remembered and the file is not given to this
+    /// Blender again: Blender stopped with an error or wrote nothing. Everything else (too long, too
+    /// much, too much memory, cancelled, not started, a cache that cannot be written) says nothing of
+    /// the file.
+    pub(crate) fn is_about_the_file(&self) -> bool {
+        matches!(self, Failure::Exit(..) | Failure::NoOutput)
+    }
 }
 
 impl fmt::Display for Failure {
@@ -48,6 +71,10 @@ impl fmt::Display for Failure {
                 write!(f, "Blender stopped with {code}: {text}")
             }
             Failure::NoOutput => f.write_str("Blender wrote no model"),
+            Failure::OutOfMemory(limit) => {
+                write!(f, "Blender used more than {} MB of memory", limit >> 20)
+            }
+            Failure::StoreOutput => f.write_str("the model of the Store Blender cannot be found"),
             Failure::Io(e) => write!(f, "cannot use the cache: {e}"),
         }
     }
@@ -58,7 +85,9 @@ pub(super) fn run(job: &Job, temp: &Path) -> Result<(), Failure> {
     if job.cancel.load(Ordering::SeqCst) {
         return Err(Failure::Cancelled);
     }
-    let home = job.slot.dir.join("blender-home");
+    // A folder of its own for each run: the clean-up of a run that was cancelled cannot take the
+    // script of the next one with it.
+    let home = temp_path(&job.slot.dir.join(HOME_PREFIX));
     // Blender names the file itself when the one it is given has no extension it knows.
     let output = PathBuf::from(format!("{}.glb", temp.display()));
     let result = run_to(job, &home, &output);
@@ -76,29 +105,30 @@ pub(super) fn run(job: &Job, temp: &Path) -> Result<(), Failure> {
 
 fn run_to(job: &Job, home: &Path, output: &Path) -> Result<(), Failure> {
     let script = home.join("convert.py");
+    let watch = home.join("watch.py");
     for (_, folder) in super::find::user_folders(home) {
         std::fs::create_dir_all(&folder).map_err(|e| Failure::Io(e.to_string()))?;
     }
     std::fs::write(&script, SCRIPT).map_err(|e| Failure::Io(e.to_string()))?;
+    std::fs::write(&watch, WATCH_SCRIPT).map_err(|e| Failure::Io(e.to_string()))?;
     let blender = job.blender;
     let mut command = Command::new(blender.program());
-    let args = blender_arguments(blender, job.source, &script, output);
+    // The file is given by an absolute path in the form Blender reads (no `\\?\` prefix), and Blender
+    // starts in the folder of this run, never in the folder of the model.
+    let source = plain_absolute(job.source);
+    // Where the system does not end Blender with its parent, a script does (not inside a Flatpak, which
+    // has its own way, below).
+    let watching = cfg!(unix) && blender.flatpak.is_none();
+    let args = blender_arguments(
+        blender,
+        &source,
+        watching.then_some(&watch),
+        &script,
+        output,
+    );
     match &blender.flatpak {
         Some(app) => {
-            command.arg("run");
-            if let Some(dir) = job.source.parent() {
-                command.arg(format!("--filesystem={}:ro", dir.display()));
-            }
-            command.arg(format!("--filesystem={}", job.slot.dir.display()));
-            for (var, folder) in super::find::user_folders(home) {
-                command.arg(format!(
-                    "--env={}={}",
-                    var.to_string_lossy(),
-                    folder.display()
-                ));
-            }
-            command.arg(format!("--env=LANTERNA_PARENT_PID={}", std::process::id()));
-            command.arg(app);
+            command.args(flatpak_options(app, &source, &job.slot.dir, home));
         }
         None => {
             for (var, folder) in super::find::user_folders(home) {
@@ -109,6 +139,7 @@ fn run_to(job: &Job, home: &Path, output: &Path) -> Result<(), Failure> {
     }
     command
         .args(args)
+        .current_dir(home)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -118,6 +149,7 @@ fn run_to(job: &Job, home: &Path, output: &Path) -> Result<(), Failure> {
         .map_err(|e| Failure::Spawn(format!("{}: {e}", blender.program().display())))?;
     crate::common::process::children::adopt(&child);
     let pid = child.id();
+    let memory = Watch::start(&child, pid, job.memory_limit);
     let out = child.stdout.take();
     let err = child.stderr.take();
     let readers: Vec<_> = [out.map(Pipe::Out), err.map(Pipe::Err)]
@@ -127,12 +159,19 @@ fn run_to(job: &Job, home: &Path, output: &Path) -> Result<(), Failure> {
         .collect();
     let started = Instant::now();
     let mut size_checked = Instant::now();
+    let mut memory_checked = Instant::now();
     let ended = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) if job.cancel.load(Ordering::SeqCst) => break Err(Failure::Cancelled),
             Ok(None) if started.elapsed() >= job.timeout => {
                 break Err(Failure::TimedOut(job.timeout));
+            }
+            Ok(None) if memory_checked.elapsed() >= MEMORY_POLL => {
+                memory_checked = Instant::now();
+                if memory.peak().is_some_and(|used| used > job.memory_limit) {
+                    break Err(Failure::OutOfMemory(job.memory_limit));
+                }
             }
             Ok(None) if size_checked.elapsed() >= SIZE_POLL => {
                 size_checked = Instant::now();
@@ -165,8 +204,21 @@ fn run_to(job: &Job, home: &Path, output: &Path) -> Result<(), Failure> {
         }
     }
     let printed = tail(&printed);
+    // A run that the system stopped for the memory it asked for is the memory's failure, not the file's
+    // (it ends with an error or a signal, which would else be taken for the file's).
+    if memory.peak().is_some_and(|used| used >= job.memory_limit) {
+        return Err(Failure::OutOfMemory(job.memory_limit));
+    }
     if !status.success() {
         return Err(Failure::Exit(status.code(), printed));
+    }
+    if !output.is_file() && is_store_program(blender.program()) {
+        // The packaged Blender may have written where its package keeps the files it makes.
+        if let Some(found) = store_output(output) {
+            move_file(&found, output).map_err(|e| Failure::Io(e.to_string()))?;
+        } else {
+            return Err(Failure::StoreOutput);
+        }
     }
     match std::fs::metadata(output) {
         Ok(m) if m.is_file() && m.len() > 0 => {
@@ -176,8 +228,94 @@ fn run_to(job: &Job, home: &Path, output: &Path) -> Result<(), Failure> {
                 Ok(())
             }
         }
+        _ if is_store_program(blender.program()) => Err(Failure::StoreOutput),
         _ => Err(Failure::NoOutput),
     }
+}
+
+/// What goes before Blender's own arguments when it runs as a Flatpak: the sandbox may read the folder of the
+/// file and write the folder of the slot, gets the user folders of the run, and ends with its parent
+/// (the sandbox is a PID namespace of its own, so a script could not see our process id).
+pub(super) fn flatpak_options(
+    app: &str,
+    source: &Path,
+    slot_dir: &Path,
+    home: &Path,
+) -> Vec<String> {
+    let mut options = vec!["run".to_string(), "--die-with-parent".to_string()];
+    if let Some(dir) = source.parent() {
+        options.push(format!("--filesystem={}:ro", dir.display()));
+    }
+    options.push(format!("--filesystem={}", slot_dir.display()));
+    for (var, folder) in super::find::user_folders(home) {
+        options.push(format!(
+            "--env={}={}",
+            var.to_string_lossy(),
+            folder.display()
+        ));
+    }
+    options.push(app.to_string());
+    options
+}
+
+/// `path` made absolute, in the form Blender can open: on Windows without the `\\?\` prefix (a path in
+/// that form is not understood by Blender).
+pub(super) fn plain_absolute(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match absolute.to_str().and_then(without_verbatim_prefix) {
+        Some(plain) => PathBuf::from(plain),
+        None => absolute,
+    }
+}
+
+/// `\\?\C:\x` is `C:\x` and `\\?\UNC\server\share` is `\\server\share`; any other text has no such prefix.
+pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{unc}"));
+    }
+    let drive = path.strip_prefix(r"\\?\")?;
+    let mut chars = drive.chars();
+    (chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':'))
+        .then(|| drive.to_string())
+}
+
+/// Whether `program` is the Blender of the Microsoft Store (an app of the `WindowsApps` folder or its alias).
+pub(super) fn is_store_program(program: &Path) -> bool {
+    program
+        .components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps"))
+}
+
+/// Where the Store Blender may have put `output` instead: under the private folder its package keeps
+/// for the files it writes below `%LOCALAPPDATA%` (`Packages\BlenderFoundation.Blender_*\LocalCache\Local`).
+fn store_output(output: &Path) -> Option<PathBuf> {
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    store_copy_of(output, &local)
+}
+
+/// The file the package of the Store Blender holds in place of `output`, when `output` is under `local`.
+pub(super) fn store_copy_of(output: &Path, local: &Path) -> Option<PathBuf> {
+    let relative = output.strip_prefix(local).ok()?;
+    let packages = std::fs::read_dir(local.join("Packages")).ok()?;
+    packages
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("BlenderFoundation.Blender_")
+        })
+        .map(|e| e.path().join("LocalCache").join("Local").join(relative))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Moves a file, by copying when the two places are not on one volume.
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(from, to)?;
+    let _ = std::fs::remove_file(from);
+    Ok(())
 }
 
 enum Pipe {

@@ -52,7 +52,14 @@ fn face_normal(d: &MeshData, start: usize, len: usize) -> V3 {
 
 /// Triangles of a face as corner indices, pushed to `out`. Quads split along the shorter diagonal,
 /// larger polygons by ear clipping in their own plane (a fan when that fails).
-fn triangulate(d: &MeshData, start: usize, len: usize, normal: V3, out: &mut Vec<[u32; 3]>) {
+fn triangulate(
+    d: &MeshData,
+    start: usize,
+    len: usize,
+    normal: V3,
+    budget: &mut u64,
+    out: &mut Vec<[u32; 3]>,
+) {
     let c = |k: usize| (start + k) as u32;
     match len {
         0..=2 => {}
@@ -68,7 +75,7 @@ fn triangulate(d: &MeshData, start: usize, len: usize, normal: V3, out: &mut Vec
             }
         }
         _ => {
-            if len > 256 || !ear_clip(d, start, len, normal, out) {
+            if len > 256 || !ear_clip(d, start, len, normal, budget, out) {
                 for k in 1..len - 1 {
                     out.push([c(0), c(k), c(k + 1)]);
                 }
@@ -77,8 +84,19 @@ fn triangulate(d: &MeshData, start: usize, len: usize, normal: V3, out: &mut Vec
     }
 }
 
-/// Ear clipping of a simple polygon. Gives up (false, nothing pushed) when no ear is found.
-fn ear_clip(d: &MeshData, start: usize, len: usize, normal: V3, out: &mut Vec<[u32; 3]>) -> bool {
+/// Most steps of ear clipping spent on one mesh; the faces after that are fans.
+pub(super) const EAR_BUDGET: u64 = 1 << 25;
+
+/// Ear clipping of a simple polygon. Gives up (false, nothing pushed) when no ear is found or the
+/// budget of steps runs out.
+fn ear_clip(
+    d: &MeshData,
+    start: usize,
+    len: usize,
+    normal: V3,
+    budget: &mut u64,
+    out: &mut Vec<[u32; 3]>,
+) -> bool {
     // Drop the axis the normal points along most.
     let axis = (0..3)
         .max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
@@ -103,6 +121,10 @@ fn ear_clip(d: &MeshData, start: usize, len: usize, normal: V3, out: &mut Vec<[u
     while ring.len() > 3 {
         let n = ring.len();
         let ear = (0..n).find(|&i| {
+            *budget = budget.saturating_sub(n as u64);
+            if *budget == 0 {
+                return true;
+            }
             let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
             if turn(pts[a], pts[b], pts[c]) <= 0.0 {
                 return false;
@@ -114,6 +136,9 @@ fn ear_clip(d: &MeshData, start: usize, len: usize, normal: V3, out: &mut Vec<[u
         let Some(i) = ear else {
             return false;
         };
+        if *budget == 0 {
+            return false;
+        }
         let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
         made.push([(start + a) as u32, (start + b) as u32, (start + c) as u32]);
         ring.remove(i);
@@ -301,6 +326,7 @@ pub(crate) fn build(d: &MeshData, colors: bool) -> Result<Shape, ModelError> {
     let slot_of = |f: usize| usize::from(d.material.get(f).copied().unwrap_or(0));
     let mut tris: Vec<(u16, [u32; 3])> = Vec::new();
     let mut scratch = Vec::new();
+    let mut budget = EAR_BUDGET;
     for f in 0..d.face_start.len() {
         scratch.clear();
         triangulate(
@@ -308,6 +334,7 @@ pub(crate) fn build(d: &MeshData, colors: bool) -> Result<Shape, ModelError> {
             d.face_start[f] as usize,
             d.face_len[f] as usize,
             face_normals[f],
+            &mut budget,
             &mut scratch,
         );
         if (tris.len() + scratch.len()) * 3 > MAX_INDICES {

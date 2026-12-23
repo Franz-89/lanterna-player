@@ -52,26 +52,42 @@ enum ModelRules {
         }
     }
 
-    /// What the notice of a Blender file shown without its modifiers says: at most three distinct modifier names, and whether Blender
-    /// was installed but could not make the model. `nil` when nothing of the file is left out. The same rule as
-    /// `modifier_notice` in the core.
-    static func modifierNotice(_ info: MediaInfo) -> (names: String, blenderFailed: Bool)? {
+    /// Why the modifiers of a Blender file are not applied.
+    enum ModifierReason: Equatable { case noBlender, blenderFailed, networkPaths }
+
+    /// How many modifier names the notice lists.
+    static let modifierNamesShown = 5
+
+    /// What the notice of a Blender file shown without its modifiers says: at most five distinct modifier names, and why they are
+    /// not applied. `nil` when nothing of the file is left out. The same rule as `modifier_notice` in the core.
+    static func modifierNotice(_ info: MediaInfo) -> (names: String, reason: ModifierReason)? {
         var modifiers: [String]?
         var failed = false
+        var network = false
         for warning in info.model?.warnings ?? [] {
             switch warning {
             case .missingModifiers(_, let names): if modifiers == nil { modifiers = names }
             case .blenderFailed: failed = true
+            case .blendNetworkPaths: network = true
             default: break
             }
         }
         guard let modifiers else { return nil }
         var shown: [String] = []
         for name in modifiers where !shown.contains(name) { shown.append(name) }
-        let more = shown.count > 3
-        var text = shown.prefix(3).joined(separator: ", ")
+        let more = shown.count > modifierNamesShown
+        var text = shown.prefix(modifierNamesShown).joined(separator: ", ")
         if more || text.isEmpty { text += "…" }
-        return (text, failed)
+        return (text, network ? .networkPaths : failed ? .blenderFailed : .noBlender)
+    }
+
+    /// The text key of the notice for `reason`.
+    static func modifierNoticeKey(_ reason: ModifierReason) -> Key {
+        switch reason {
+        case .noBlender: .modelBlendNoBlender
+        case .blenderFailed: .modelBlendFailed
+        case .networkPaths: .modelBlendNetwork
+        }
     }
 
     /// Whether the model that opened was missing files it refers to (a texture, a `.bin`).

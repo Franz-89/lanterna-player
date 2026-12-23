@@ -55,7 +55,7 @@ libc = "0.2"
 # JPEG XR is read through the Windows imaging component (WIC).
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.101"
-features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Registry"]
+features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Registry", "Win32_Security", "Win32_System_SystemInformation"]
 
 [build-dependencies]
 # Reads the sizes of the controls (`shared/theme/theme.toml`).

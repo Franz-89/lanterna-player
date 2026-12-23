@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use lanterna_core::model3d::{DepthRange, TextureStream};
+use lanterna_core::model3d::{DepthRange, NoticeReason, TextureStream};
 use lanterna_core::{MediaInfo, ModelView};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -140,10 +140,10 @@ impl App {
             .as_ref()
             .and_then(|m| lanterna_core::model3d::modifier_notice(&m.warnings))
         {
-            let key = if notice.blender_failed {
-                Key::ModelBlendFailed
-            } else {
-                Key::ModelBlendNoBlender
+            let key = match notice.reason {
+                NoticeReason::NoBlender => Key::ModelBlendNoBlender,
+                NoticeReason::BlenderFailed => Key::ModelBlendFailed,
+                NoticeReason::NetworkPaths => Key::ModelBlendNetwork,
             };
             let text = crate::strings::text_with(key, &[("names", &notice.names)]);
             self.osd(Osd::warning(Osd::Message(text)));

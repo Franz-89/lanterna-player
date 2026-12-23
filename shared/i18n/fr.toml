@@ -668,6 +668,7 @@ model_missing_files = "Certains fichiers de ce modèle sont manquants ; les coul
 model_blender_preparing = "Blender prépare ce fichier…"
 model_blend_no_blender = "Blender n'est pas installé : les modificateurs de ce modèle ({names}) ne sont pas appliqués."
 model_blend_failed = "Blender n'a pas pu préparer ce fichier : les modificateurs de ce modèle ({names}) ne sont pas appliqués."
+model_blend_network = "Ce fichier pointe vers des adresses réseau, donc Blender ne l'a pas ouvert : les modificateurs de ce modèle ({names}) ne sont pas appliqués."
 info_model_triangles = "Triangles"
 info_model_vertices = "Sommets"
 info_model_parts = "Parties"

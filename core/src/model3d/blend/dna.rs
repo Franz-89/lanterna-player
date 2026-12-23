@@ -20,6 +20,8 @@ pub(crate) struct Field {
     pub size: usize,
     /// The structure a member of struct type has.
     pub struct_index: Option<usize>,
+    /// A `char` array (a text buffer).
+    pub char_array: bool,
 }
 
 #[derive(Debug)]
@@ -204,6 +206,7 @@ impl Dna {
                     } else {
                         by_name.get(types[field_type]).copied()
                     },
+                    char_array: !pointer && count > 1 && types[field_type] == "char",
                 });
                 offset = offset.saturating_add(field_size);
             }

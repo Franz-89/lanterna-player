@@ -29,12 +29,14 @@ fn system() -> Option<(PathBuf, Option<String>)> {
 
 #[cfg(target_os = "macos")]
 fn system() -> Option<(PathBuf, Option<String>)> {
+    let home = dirs::home_dir();
     let mut candidates: Vec<PathBuf> = launch_services_apps()
         .into_iter()
+        .filter(|app| in_applications_folder(app, home.as_deref()))
         .map(|app| app.join("Contents/MacOS/Blender"))
         .collect();
     candidates.push("/Applications/Blender.app/Contents/MacOS/Blender".into());
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = &home {
         candidates.push(home.join("Applications/Blender.app/Contents/MacOS/Blender"));
     }
     candidates.extend(in_path("blender"));
@@ -81,6 +83,25 @@ fn in_path(name: &str) -> Vec<PathBuf> {
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(name))
         .collect()
+}
+
+/// Whether the application bundle `app` is a child of `/Applications` or of `<home>/Applications`, or one
+/// folder deeper (`/Applications/Blender/Blender.app`). An app that Spotlight finds anywhere else (a
+/// download, the folder of a file the user was sent) is not started: macOS would not check it with
+/// Gatekeeper when a program starts it.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn in_applications_folder(app: &Path, home: Option<&Path>) -> bool {
+    let mut roots = vec![PathBuf::from("/Applications")];
+    roots.extend(home.map(|h| h.join("Applications")));
+    roots.iter().any(|root| {
+        app.strip_prefix(root).is_ok_and(|rest| {
+            let names: Vec<_> = rest.components().collect();
+            (1..=2).contains(&names.len())
+                && names
+                    .iter()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+        })
+    })
 }
 
 /// The applications LaunchServices knows by Blender's bundle identifier.

@@ -2,7 +2,6 @@
 # GLB file. The path of the output is the last argument. Nothing here reads the file as code.
 import os
 import sys
-import threading
 
 CANNOT_EXPORT = 4
 FAILED = 5
@@ -12,25 +11,6 @@ def quit_with(code):
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(code)
-
-
-def watch_parent():
-    # Where the system does not end a child with its parent, a Blender whose Lanterna died goes too.
-    pid = int(os.environ.get("LANTERNA_PARENT_PID", "0") or 0)
-    if pid <= 0 or sys.platform == "win32":
-        return
-
-    def loop():
-        import time
-
-        while True:
-            time.sleep(2.0)
-            try:
-                os.kill(pid, 0)
-            except OSError:
-                os._exit(FAILED)
-
-    threading.Thread(target=loop, daemon=True).start()
 
 
 def exporter_options(bpy):
@@ -43,8 +23,12 @@ def exporter_options(bpy):
 def main():
     import bpy
 
-    watch_parent()
     out = sys.argv[-1]
+    try:
+        # No network, whatever the version does by default (the setting does not exist in the oldest ones).
+        bpy.context.preferences.system.use_online_access = False
+    except Exception:
+        pass
     if bpy.app.version < (2, 80, 0):
         quit_with(CANNOT_EXPORT)
     known = exporter_options(bpy)

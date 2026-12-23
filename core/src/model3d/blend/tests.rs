@@ -4,12 +4,13 @@
 
 mod builder;
 pub(in crate::model3d) mod files;
+pub(in crate::model3d) mod limits;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use super::super::{ModelError, ModelFormat, Scene, TextureSource, UpAxis, Warning, load_bytes};
-use super::{file, names_network_paths, preview};
+use super::{file, preview};
 pub(in crate::model3d) use builder::{gzip, zstd};
 use files::{Extras, Layout, scene as scene_file};
 
@@ -210,24 +211,6 @@ fn the_preview_comes_top_row_first() {
 }
 
 #[test]
-fn network_paths_are_found_in_the_unpacked_bytes() {
-    let mut file = plain(Layout::Layers);
-    assert!(!names_network_paths(&file));
-    // A path relative to the file (`//textures`) is no network path.
-    file.extend_from_slice(b"\0//textures/a.png\0C:\\Users\\me\\a.png\0");
-    assert!(!names_network_paths(&file));
-    let mut bad = file.clone();
-    bad.extend_from_slice(b"\\\\server\\share\\a.png\0");
-    assert!(names_network_paths(&bad));
-    // Packed in a compressed file, the check still sees it.
-    assert!(names_network_paths(&gzip(&bad)));
-    assert!(names_network_paths(&zstd(&bad, 400)));
-    assert!(!names_network_paths(&zstd(&file, 400)));
-    // A file that cannot be looked into is not vouched for.
-    assert!(names_network_paths(&[0x1f, 0x8b, 1, 2, 3]));
-}
-
-#[test]
 fn files_that_are_not_blend_files_are_errors() {
     assert!(open(b"").is_err());
     assert!(open(b"BLENDER").is_err());
@@ -425,4 +408,127 @@ fn normals_match_blender_export() {
         }
         println!("{name}: {same} of {total} vertices have Blender's normal");
     }
+}
+
+/// Colour attributes made by Blender 5.3: float and byte, on points and on corners.
+#[test]
+#[ignore = "needs samples/models/blend"]
+fn colors_match_blender() {
+    let dir = samples();
+    let bytes = std::fs::read(dir.join("colors.blend")).unwrap();
+    let scene = load_bytes(&bytes, ModelFormat::Blend, Some(&dir)).unwrap();
+    assert!(!scene.vertices.is_empty());
+    for v in &scene.vertices {
+        for k in 0..4 {
+            let d = i32::from(v.color[k]) - i32::from(files::COLOR_BYTES[k]);
+            assert!(d.abs() <= 1, "{:?}", v.color);
+        }
+    }
+    println!(
+        "colors: {} vertices all {:?}",
+        scene.vertices.len(),
+        scene.vertices[0].color
+    );
+}
+
+/// The leaves of a structure: offset and size of every member that is not itself a structure,
+/// structures inside it (and the first few elements of arrays of them) opened up.
+fn leaves(
+    dna: &super::dna::Dna,
+    index: usize,
+    base: usize,
+    nest: usize,
+    out: &mut Vec<(usize, usize)>,
+) {
+    let st = &dna.structs[index];
+    for f in &st.fields {
+        match f.struct_index {
+            Some(inner) if nest < 4 && dna.structs[inner].size > 0 => {
+                let each = dna.structs[inner].size;
+                for k in 0..(f.size / each).min(4) {
+                    leaves(dna, inner, base + f.offset + k * each, nest + 1, out);
+                }
+            }
+            _ => out.push((base + f.offset, f.size)),
+        }
+    }
+}
+
+/// Calls `f` with `bytes` damaged one member at a time: every member of the first two structures
+/// of every block set to zero, all ones, a large count, and the address of another block (pointers to the wrong kind of block, loops). Returns how many files were made.
+pub(in crate::model3d) fn for_each_field_mutation(bytes: &[u8], mut f: impl FnMut(&[u8])) -> usize {
+    let parsed = file::File::parse(bytes).expect("a valid file to damage");
+    let addresses: Vec<u64> = parsed
+        .blocks
+        .iter()
+        .map(|b| b.old)
+        .filter(|&a| a != 0)
+        .collect();
+    let mut copy = bytes.to_vec();
+    let mut made = 0;
+    for (number, block) in parsed.blocks.iter().enumerate() {
+        let index = block.sdna as usize;
+        if block.code == *b"DNA1" || index == 0 || index >= parsed.dna.structs.len() {
+            continue;
+        }
+        let size = parsed.dna.structs[index].size;
+        if size == 0 {
+            continue;
+        }
+        for element in 0..(block.len / size).min(2) {
+            let mut members = Vec::new();
+            leaves(&parsed.dna, index, element * size, 0, &mut members);
+            for (offset, width) in members {
+                let width = width.min(8);
+                let at = block.start + offset;
+                if width == 0 || at + width > bytes.len() {
+                    continue;
+                }
+                for k in 0..4 {
+                    let value: u64 = match k {
+                        0 => 0,
+                        1 => u64::MAX,
+                        2 => 0x7FFF_FFFF,
+                        _ => addresses[(number * 7 + element + 3) % addresses.len()],
+                    };
+                    let le = value.to_le_bytes();
+                    let be = value.to_be_bytes();
+                    let cut = if parsed.le {
+                        &le[..width]
+                    } else {
+                        &be[8 - width..]
+                    };
+                    copy[at..at + width].copy_from_slice(cut);
+                    f(&copy);
+                    made += 1;
+                }
+                copy[at..at + width].copy_from_slice(&bytes[at..at + width]);
+            }
+        }
+    }
+    made
+}
+
+/// `bytes` with the member `field` of the first block holding a `structure` set to `value`.
+pub(in crate::model3d) fn with_member(
+    bytes: &[u8],
+    structure: &str,
+    field: &str,
+    value: i64,
+) -> Vec<u8> {
+    let parsed = file::File::parse(bytes).unwrap();
+    let index = parsed.dna.index_of(structure).unwrap();
+    let block = parsed
+        .blocks
+        .iter()
+        .find(|b| b.sdna as usize == index)
+        .unwrap();
+    let member = parsed.dna.structs[index].field(field).unwrap();
+    let mut out = bytes.to_vec();
+    let at = block.start + member.offset;
+    let le = value.to_le_bytes();
+    let be = value.to_be_bytes();
+    let w = member.size.min(8);
+    out[at..at + w].copy_from_slice(if parsed.le { &le[..w] } else { &be[8 - w..] });
+    out
 }

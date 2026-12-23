@@ -621,9 +621,7 @@ fn produce_model(inner: &Inner, models: &mut ModelWork, job: &Job) -> Result<Opt
 /// The picture saved in a Blender file, centred on the background of the pictures of models, as a JPEG.
 /// `None` when the file has none.
 fn blend_preview_jpeg(path: &Path) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(path).ok()?;
-    let preview = model3d::blend::preview(&bytes)?;
-    drop(bytes);
+    let preview = model3d::blend::preview_file(path)?;
     let (pw, ph) = (preview.width as usize, preview.height as usize);
     if pw == 0 || ph == 0 || preview.rgba.len() < pw * ph * 4 {
         return None;

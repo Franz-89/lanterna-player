@@ -14,6 +14,9 @@ use super::dna::{Dna, Field};
 /// Largest unpacked file. A compressed file can be a few kilobytes of a very long run, so the
 /// size is enforced while unpacking.
 pub(crate) const MAX_UNPACKED: usize = 1 << 30;
+/// Most blocks of one file (a scene of a million objects has fewer); the tables of the blocks
+/// take memory in proportion.
+pub(crate) const MAX_BLOCKS: usize = 1 << 21;
 
 /// A group no block has: lookups with it find IDs only.
 pub(crate) const NO_GROUP: u32 = u32::MAX;
@@ -39,14 +42,19 @@ pub(crate) fn unpack_up_to(
 ) -> Result<Cow<'_, [u8]>, ModelError> {
     if bytes.starts_with(&[0x1f, 0x8b]) {
         let mut out = Vec::new();
-        flate2::read::MultiGzDecoder::new(bytes)
+        let read = flate2::read::MultiGzDecoder::new(bytes)
             .take(limit as u64 + 1)
-            .read_to_end(&mut out)
-            .map_err(|e| bad(format!("the compressed file is damaged: {e}")))?;
+            .read_to_end(&mut out);
+        // A file cut short on purpose (only its start was read) gives what it had.
+        if let Err(e) = read
+            && !(cut && !out.is_empty())
+        {
+            return Err(bad(format!("the compressed file is damaged: {e}")));
+        }
         return finish_unpacked(out, limit, cut);
     }
     if bytes.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
-        return finish_unpacked(unzstd(bytes, limit)?, limit, cut);
+        return finish_unpacked(unzstd(bytes, limit, cut)?, limit, cut);
     }
     Ok(Cow::Borrowed(bytes))
 }
@@ -67,7 +75,7 @@ fn finish_unpacked(
 
 /// Blender's zstd files are a run of frames followed by a skippable frame (the seek table). Stops
 /// once more than `limit` bytes are out.
-fn unzstd(bytes: &[u8], limit: usize) -> Result<Vec<u8>, ModelError> {
+fn unzstd(bytes: &[u8], limit: usize, cut: bool) -> Result<Vec<u8>, ModelError> {
     let mut source = bytes;
     let mut out = Vec::new();
     while out.len() <= limit {
@@ -87,14 +95,22 @@ fn unzstd(bytes: &[u8], limit: usize) -> Result<Vec<u8>, ModelError> {
             break;
         }
         let before = (out.len(), source.len());
-        let mut decoder =
-            ruzstd::decoding::StreamingDecoder::new_with_max_window_size(&mut source, MAX_WINDOW)
-                .map_err(|e| bad(format!("the compressed file is damaged: {e}")))?;
+        let mut decoder = match ruzstd::decoding::StreamingDecoder::new_with_max_window_size(
+            &mut source,
+            MAX_WINDOW,
+        ) {
+            Ok(d) => d,
+            Err(_) if cut && !out.is_empty() => break,
+            Err(e) => return Err(bad(format!("the compressed file is damaged: {e}"))),
+        };
         let room = (limit + 1 - out.len()) as u64;
-        (&mut decoder)
-            .take(room)
-            .read_to_end(&mut out)
-            .map_err(|e| bad(format!("the compressed file is damaged: {e}")))?;
+        let read = (&mut decoder).take(room).read_to_end(&mut out);
+        if let Err(e) = read {
+            if cut && !out.is_empty() {
+                break;
+            }
+            return Err(bad(format!("the compressed file is damaged: {e}")));
+        }
         // A frame that gave nothing and moved nothing would loop for ever.
         if (out.len(), source.len()) == before {
             break;
@@ -436,6 +452,9 @@ fn read_blocks(data: &[u8], h: &Header, lenient: bool) -> Result<Vec<Block>, Mod
                 break;
             }
             return Err(bad("the file ends inside a block"));
+        }
+        if blocks.len() >= MAX_BLOCKS {
+            return Err(bad("the file has too many blocks"));
         }
         if code != *b"DATA" {
             group = blocks.len() as u32;

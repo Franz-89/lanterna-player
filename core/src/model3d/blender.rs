@@ -7,6 +7,7 @@
 //! run it and what to show while it works is the player's (`engine/player/blend_open.rs`).
 
 mod find;
+mod memory;
 mod notice;
 mod run;
 
@@ -20,7 +21,8 @@ use crate::common::file_cache;
 use crate::common::util::{file_key, sweep_stale_tmp};
 use crate::error::{CoreError, Result};
 
-pub use notice::{ModifierNotice, modifier_notice};
+pub(crate) use memory::default_limit as memory_limit;
+pub use notice::{ModifierNotice, NoticeReason, modifier_notice};
 pub(crate) use run::Failure;
 
 /// Bumped whenever what the script asks of the exporter changes, so older results are made again.
@@ -204,6 +206,8 @@ pub(crate) struct Job<'a> {
     pub(crate) cancel: &'a AtomicBool,
     pub(crate) timeout: Duration,
     pub(crate) output_limit: u64,
+    /// Most memory, in bytes, the run and everything it starts may use.
+    pub(crate) memory_limit: u64,
 }
 
 /// Runs Blender on `job.source` and moves its GLB to the slot. The error says why not; a run that was
@@ -212,11 +216,17 @@ pub(crate) fn convert(job: &Job) -> std::result::Result<PathBuf, Failure> {
     let slot = job.slot;
     std::fs::create_dir_all(&slot.dir).map_err(|e| Failure::Io(e.to_string()))?;
     sweep_stale_tmp(&slot.dir, STALE_TMP_AGE);
+    sweep_stale_homes(&slot.dir);
     let temp = crate::common::util::temp_path(&slot.dir.join("blend"));
     let made = run::run(job, &temp);
     if let Err(e) = made {
         let _ = std::fs::remove_file(&temp);
         let _ = std::fs::remove_dir(&slot.dir);
+        // Only a failure that is about the file is remembered: a run that was too long, too big, too
+        // hungry, cancelled, or that could not start says nothing of what Blender makes of the file.
+        if e.is_about_the_file() {
+            slot.note_failure(&e.to_string());
+        }
         return Err(e);
     }
     if let Err(e) = std::fs::rename(&temp, &slot.glb) {
@@ -230,10 +240,33 @@ pub(crate) fn convert(job: &Job) -> std::result::Result<PathBuf, Failure> {
     Ok(slot.glb.clone())
 }
 
-/// Whether the unpacked bytes of a `.blend` file name a network path (`\\\\server\\share`): Windows would
-/// contact the server when Blender opens such a file.
-pub(crate) fn names_network_paths(bytes: &[u8]) -> bool {
-    super::blend::names_network_paths(bytes)
+/// Removes the folders of runs that ended without cleaning up (the process was killed).
+fn sweep_stale_homes(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(run::HOME_PREFIX)
+            && entry
+                .metadata()
+                .ok()
+                .filter(|m| m.is_dir())
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age >= STALE_TMP_AGE);
+        if old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Whether the `.blend` file at `path` (its `bytes` are given), or a library it links, names a network
+/// path, or cannot be looked into: Windows would contact the server when Blender opens such a file.
+pub(crate) fn names_network_paths(path: &Path, bytes: &[u8]) -> bool {
+    super::blend::links_network_path(path, bytes)
 }
 
 /// The format a scene made from the GLB Blender wrote is shown as.
@@ -266,10 +299,13 @@ fn fnv(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// The arguments before the file name and the program-specific ones, in the order Blender takes them.
+/// The arguments of a run, in the order Blender takes them: what is set before anything is read, the
+/// script that watches the parent (when there is one) before the file is, then the file, the script
+/// that writes the model, and the output after `--`.
 pub(crate) fn blender_arguments(
     blender: &BlenderCommand,
     input: &Path,
+    watch: Option<&Path>,
     script: &Path,
     output: &Path,
 ) -> Vec<OsString> {
@@ -278,12 +314,19 @@ pub(crate) fn blender_arguments(
         "--factory-startup".into(),
         "--disable-autoexec".into(),
     ];
-    // The extension repositories of 4.2 and later can reach the network; nothing here may.
+    // The extension repositories of 4.2 and later can reach the network; nothing here may. An older
+    // Blender does not know the option and takes it for a file to open (the run then ends with an
+    // error), so it is given only when the version is known to be 4.2 or later. The script also turns
+    // online access off, and it is off in the factory settings.
     if blender.version().is_some_and(|v| v >= (4, 2)) {
         args.push("--offline-mode".into());
     }
+    args.extend(["--python-exit-code".into(), "3".into()]);
+    if let Some(watch) = watch {
+        args.extend(["-P".into(), watch.into()]);
+    }
     args.push(input.into());
-    args.extend(["--python-exit-code".into(), "3".into(), "-P".into()]);
+    args.push("-P".into());
     args.push(script.into());
     args.push("--".into());
     args.push(output.into());

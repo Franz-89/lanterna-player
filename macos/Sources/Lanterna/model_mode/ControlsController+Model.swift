@@ -109,7 +109,7 @@ extension ControlsController {
         if ModelRules.hasMissingFiles(loaded) { osd(Strings.text(.modelMissingFiles), severity: .warning) }
         // A Blender file shown without the modifiers only Blender can apply says so.
         if let notice = ModelRules.modifierNotice(loaded) {
-            osd(Strings.format(notice.blenderFailed ? .modelBlendFailed : .modelBlendNoBlender, ["names": notice.names]), severity: .warning)
+            osd(Strings.format(ModelRules.modifierNoticeKey(notice.reason), ["names": notice.names]), severity: .warning)
         }
     }
 }

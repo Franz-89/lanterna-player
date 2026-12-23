@@ -9,6 +9,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::hand_over::HandOver;
 use super::load::{LoadPlan, LoadedModel, loaded_model};
 use super::*;
 use crate::model3d::blender::{self, BlenderCommand, Job, Slot};
@@ -112,6 +113,26 @@ impl Shared {
         }
     }
 
+    /// Whether a Blender file is being made ready. Nothing may open another file meanwhile on its own
+    /// (the end of the file that plays, the slideshow): that would stop Blender.
+    pub(super) fn blend_preparing(&self) -> bool {
+        lock(&self.blend_job).is_some()
+    }
+
+    /// The conversion `cancel` belongs to is over. The listener hears that the waiting is over unless a
+    /// newer conversion has taken its place (it ends the waiting itself). Told under the lock of the job,
+    /// so a `false` of the old one can never come after the `true` of the new one.
+    pub(super) fn end_blend_job(&self, cancel: &Arc<AtomicBool>) {
+        let mut job = lock(&self.blend_job);
+        let current = job.as_ref().is_some_and(|j| Arc::ptr_eq(&j.cancel, cancel));
+        if current {
+            *job = None;
+        }
+        if current || job.is_none() {
+            self.call_listener("on_file_preparing", |l| l.on_file_preparing(false));
+        }
+    }
+
     /// Starts the background open of `path` and returns: the file that is open stays the open file
     /// until the model is ready. Under the `file` lock, which is held only for this.
     pub(super) fn defer_blend(
@@ -129,23 +150,46 @@ impl Shared {
         let opens = f.opens;
         let path = path.to_path_buf();
         let worker_cancel = Arc::clone(&cancel);
+        // A model is no file for a TV: the hand-over does not wait for it (it would stay `Opening`
+        // if the open were refused).
+        {
+            let mut hand_over = lock(&self.hand_over);
+            if *hand_over == HandOver::Opening {
+                *hand_over = HandOver::No;
+            }
+        }
+        // The slideshow waits for the model (its timer counts again only if the open is refused).
+        lock(&self.slideshow).hold();
         // Set before the worker exists, still under the `file` lock: a cancel cannot come between, and
         // the worker's end is told after the start.
-        *lock(&self.blend_job) = Some(BlendJob { cancel });
-        self.call_listener("on_file_preparing", |l| l.on_file_preparing(true));
+        {
+            let mut job = lock(&self.blend_job);
+            *job = Some(BlendJob { cancel });
+            self.call_listener("on_file_preparing", |l| l.on_file_preparing(true));
+        }
         let spawned = std::thread::Builder::new()
             .name("lanterna-blender".into())
             .spawn(move || {
+                // Told however the worker ends, a panic included.
+                let mut end = JobEnd {
+                    weak: weak.clone(),
+                    cancel: Arc::clone(&worker_cancel),
+                    done: false,
+                };
                 // The player is held only once the model is made: Blender can run for minutes.
                 let started = Instant::now();
                 let made = make_scene(&path, &pending, &worker_cancel);
                 if let Some(shared) = weak.upgrade() {
+                    shared.end_blend_job(&worker_cancel);
+                    end.done = true;
                     shared.blend_done(&path, playlist, made, &worker_cancel, opens, started);
                 }
             });
         if let Err(e) = spawned {
-            self.cancel_blend();
-            self.call_listener("on_file_preparing", |l| l.on_file_preparing(false));
+            if let Some(job) = lock(&self.blend_job).take() {
+                self.call_listener("on_file_preparing", |l| l.on_file_preparing(false));
+                job.cancel.store(true, Ordering::SeqCst);
+            }
             return Err(CoreError::OpenRefused(format!(
                 "cannot start the conversion: {e}"
             )));
@@ -162,22 +206,14 @@ impl Shared {
         opens: u64,
         started: Instant,
     ) {
-        // The job is over from here: nothing of it can be cancelled any more.
-        {
-            let mut job = lock(&self.blend_job);
-            if job.as_ref().is_some_and(|j| Arc::ptr_eq(&j.cancel, cancel)) {
-                *job = None;
-            }
-        }
-        self.call_listener("on_file_preparing", |l| l.on_file_preparing(false));
+        // The job is over (`end_blend_job`): nothing of it can be cancelled any more.
         let (scene, file_size) = match made {
             Ok(made) => made,
             Err(CoreError::Cancelled) => return,
             Err(e) => {
                 log::warn!("cannot open {}: {e}", path.display());
                 if !cancel.load(Ordering::SeqCst) && !self.stop.load(Ordering::SeqCst) {
-                    let feature = e.unsupported_model_feature().map(str::to_string);
-                    self.call_listener("on_model_refused", |l| l.on_model_refused(feature));
+                    self.blend_refused(path, &e, playlist.is_none(), opens);
                 }
                 return;
             }
@@ -205,30 +241,69 @@ impl Shared {
             self.call_listener("on_model_refused", |l| l.on_model_refused(None));
         }
     }
+
+    /// The file cannot be opened, and it was not given up on meanwhile. The file that was open stays and the
+    /// playlist stays where the step put it, as for any file that cannot be opened (the next step goes
+    /// past it). A file chosen in a step (`stepped`) that gives way to the next one of a selection does
+    /// so, as in a step that fails at once. A running slideshow counts its interval again.
+    fn blend_refused(&self, path: &Path, e: &CoreError, stepped: bool, opens: u64) {
+        let slideshow_again = || {
+            let mut ss = lock(&self.slideshow);
+            if ss.is_running() {
+                ss.shown(Instant::now(), Duration::ZERO);
+            }
+            drop(ss);
+            self.wake_events();
+        };
+        if stepped && lock(&self.file).opens == opens && self.open_after_failed() {
+            let message = format!("cannot open {}: {e}", path.display());
+            self.call_listener("on_file_skipped", |l| l.on_file_skipped(message));
+            slideshow_again();
+            return;
+        }
+        let feature = e.unsupported_model_feature().map(str::to_string);
+        self.call_listener("on_model_refused", |l| l.on_model_refused(feature));
+        slideshow_again();
+    }
+}
+
+/// Tells the end of the conversion if the worker ends without having told it (it panicked).
+struct JobEnd {
+    weak: std::sync::Weak<Shared>,
+    cancel: Arc<AtomicBool>,
+    done: bool,
+}
+
+impl Drop for JobEnd {
+    fn drop(&mut self) {
+        if !self.done
+            && let Some(shared) = self.weak.upgrade()
+        {
+            shared.end_blend_job(&self.cancel);
+        }
+    }
 }
 
 /// The scene of the Blender file `path` and the size of the file: what Blender made of it, else its
 /// starting mesh (with the note that Blender could not, when it was tried).
 fn make_scene(path: &Path, pending: &PendingBlend, cancel: &AtomicBool) -> Result<(Scene, u64)> {
     let file_size = std::fs::metadata(path)?.len();
-    let ours = |failed: bool| -> Result<(Scene, u64)> {
+    let ours = |note: Option<Warning>| -> Result<(Scene, u64)> {
         let mut scene = crate::model3d::load(path)?;
-        if failed {
-            scene.warnings.push(Warning::BlenderFailed);
-        }
+        scene.warnings.extend(note);
         Ok((scene, file_size))
     };
     if file_size > blender::INPUT_LIMIT {
-        return ours(false);
+        return ours(None);
     }
     // A file that names a network path is not given to Blender: Windows would contact the server.
     let bytes = std::fs::read(path)?;
-    if blender::names_network_paths(&bytes) {
+    if blender::names_network_paths(path, &bytes) {
         log::info!(
             "{} names a network path: not given to Blender",
             path.display()
         );
-        return ours(false);
+        return ours(Some(Warning::BlendNetworkPaths));
     }
     drop(bytes);
     let job = Job {
@@ -238,14 +313,15 @@ fn make_scene(path: &Path, pending: &PendingBlend, cancel: &AtomicBool) -> Resul
         cancel,
         timeout: blender::TIME_LIMIT,
         output_limit: blender::OUTPUT_LIMIT,
+        memory_limit: blender::memory_limit(),
     };
     let glb = match blender::convert(&job).map_err(CoreError::from) {
         Ok(glb) => glb,
         Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
         Err(e) => {
+            // `convert` remembers the failures that are about the file.
             log::warn!("Blender could not convert {}: {e}", path.display());
-            pending.slot.note_failure(&e.to_string());
-            return ours(true);
+            return ours(Some(Warning::BlenderFailed));
         }
     };
     match scene_of_glb(&glb) {
@@ -257,7 +333,7 @@ fn make_scene(path: &Path, pending: &PendingBlend, cancel: &AtomicBool) -> Resul
             );
             pending.slot.forget();
             pending.slot.note_failure("unusable result");
-            ours(true)
+            ours(Some(Warning::BlenderFailed))
         }
     }
 }

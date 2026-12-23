@@ -67,7 +67,29 @@ impl Case {
             cancel,
             timeout,
             output_limit: limit,
+            memory_limit: u64::MAX,
         })
+    }
+
+    fn convert_with_memory(
+        &self,
+        cancel: &AtomicBool,
+        timeout: Duration,
+        memory_limit: u64,
+    ) -> std::result::Result<PathBuf, Failure> {
+        convert(&Job {
+            blender: &self.blender,
+            source: &self.input,
+            slot: &self.slot(),
+            cancel,
+            timeout,
+            output_limit: OUTPUT_LIMIT,
+            memory_limit,
+        })
+    }
+
+    fn slot(&self) -> Slot {
+        Slot::of(&self.dir.path().join("cache"), &self.input, &self.blender).unwrap()
     }
 
     fn seen(&self) -> String {
@@ -129,9 +151,31 @@ fn blender_is_given_no_scripts_of_the_file_and_only_our_user_folders() {
         &args[..3],
         ["-b", "--factory-startup", "--disable-autoexec"]
     );
-    assert!(at("--disable-autoexec") < at(&c.input.to_string_lossy()));
-    assert!(at(&c.input.to_string_lossy()) < at("--python-exit-code"));
+    let input = run::plain_absolute(&c.input).to_string_lossy().into_owned();
+    assert!(at("--disable-autoexec") < at(&input));
+    assert!(at("--python-exit-code") < at(&input));
     assert!(at("-P") < at("--"));
+    // The script that watches the parent comes before the file is read (not where the system or
+    // Flatpak does it), the one that writes the model after.
+    let scripts: Vec<usize> = args
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| **a == "-P")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(scripts.len(), if cfg!(unix) { 2 } else { 1 }, "{args:?}");
+    assert_eq!(scripts[0] < at(&input), cfg!(unix), "{args:?}");
+    assert!(*scripts.last().unwrap() > at(&input));
+    // Blender starts in the folder of the run, never in the folder of the model.
+    let cwd = seen
+        .lines()
+        .find_map(|l| l.strip_prefix("cwd "))
+        .map(PathBuf::from)
+        .unwrap();
+    assert!(
+        cwd.starts_with(c.dir.path().join("cache")) && cwd != c.dir.path(),
+        "{cwd:?}"
+    );
     assert_eq!(args[at("--python-exit-code") + 1], "3");
     assert!(args.last().unwrap().ends_with(".glb"));
     // The data folder of the fake says 5.3, so the network stays off.
@@ -162,14 +206,17 @@ fn a_blender_older_than_4_2_is_not_given_the_offline_option() {
     let args = blender_arguments(
         &blender,
         Path::new("in.blend"),
+        None,
         Path::new("s.py"),
         Path::new("o.glb"),
     );
     assert!(!args.iter().any(|a| a == "--offline-mode"));
+    // A version that is not known gets no option an old Blender would take for a file to open.
     let unknown = BlenderCommand::of_program(dir.path().join("none.exe"));
     let args = blender_arguments(
         &unknown,
         Path::new("in.blend"),
+        None,
         Path::new("s.py"),
         Path::new("o.glb"),
     );
@@ -186,14 +233,10 @@ fn a_failing_blender_gives_its_exit_and_what_it_printed_and_leaves_nothing() {
         Failure::Exit(Some(3), text) => assert!(text.contains("boom"), "{text}"),
         other => panic!("{other:?}"),
     }
-    assert!(
-        !c.dir.path().join("cache").join("models").exists() || {
-            std::fs::read_dir(c.dir.path().join("cache/models"))
-                .unwrap()
-                .count()
-                == 0
-        }
-    );
+    // Only the note that it failed is left, no output and no folder of the run.
+    let slot = c.slot();
+    assert!(slot.known_to_fail() && slot.cached().is_none());
+    assert_eq!(std::fs::read_dir(&slot.dir).unwrap().count(), 1);
 }
 
 #[test]
@@ -328,6 +371,190 @@ fn only_a_blend_extension_is_a_blender_file() {
     assert!(!is_blend_path(Path::new("blend")));
 }
 
+/// What a failed run leaves in the memory of the slot, for every way a run can end.
+#[test]
+fn only_a_failure_about_the_file_is_remembered() {
+    // Blender ended with an error, or wrote nothing: about the file.
+    for script in ["fail", "nothing"] {
+        let c = case(script);
+        assert!(
+            c.convert(&AtomicBool::new(false), SECONDS, OUTPUT_LIMIT)
+                .unwrap_err()
+                .is_about_the_file()
+        );
+        assert!(c.slot().known_to_fail(), "{script}");
+    }
+    // Too long.
+    let c = case("hang");
+    let err = c
+        .convert(
+            &AtomicBool::new(false),
+            Duration::from_millis(300),
+            OUTPUT_LIMIT,
+        )
+        .unwrap_err();
+    assert!(matches!(err, Failure::TimedOut(_)));
+    assert!(!c.slot().known_to_fail(), "timeout");
+    // Too much written.
+    let c = case("huge");
+    let err = c
+        .convert(&AtomicBool::new(false), SECONDS, 1 << 20)
+        .unwrap_err();
+    assert!(matches!(err, Failure::TooBig(_)));
+    assert!(!c.slot().known_to_fail(), "too big");
+    // Too much memory.
+    let c = case("mem");
+    let err = c
+        .convert_with_memory(&AtomicBool::new(false), SECONDS, 24 << 20)
+        .unwrap_err();
+    assert!(matches!(err, Failure::OutOfMemory(_)), "{err:?}");
+    assert!(!c.slot().known_to_fail(), "memory");
+    assert_stopped(&c);
+    // Not started.
+    let mut c = case("ok x");
+    c.blender = BlenderCommand::of_program(c.dir.path().join("missing-blender"));
+    assert!(matches!(
+        c.convert(&AtomicBool::new(false), SECONDS, OUTPUT_LIMIT)
+            .unwrap_err(),
+        Failure::Spawn(_)
+    ));
+    assert!(!c.slot().known_to_fail(), "spawn");
+    // Cancelled, before it starts.
+    let c = case("hang");
+    assert_eq!(
+        c.convert(&AtomicBool::new(true), SECONDS, OUTPUT_LIMIT)
+            .unwrap_err(),
+        Failure::Cancelled
+    );
+    assert!(!c.slot().known_to_fail(), "cancelled");
+    // The cache cannot be used (its place is a file).
+    let c = case("ok x");
+    std::fs::write(c.dir.path().join("cache"), b"not a folder").unwrap();
+    let err = c
+        .convert(&AtomicBool::new(false), SECONDS, OUTPUT_LIMIT)
+        .unwrap_err();
+    assert!(matches!(err, Failure::Io(_)), "{err:?}");
+    assert!(!err.is_about_the_file());
+    assert!(!c.slot().known_to_fail(), "io");
+    assert!(!Failure::StoreOutput.is_about_the_file());
+}
+
+/// A run that is cancelled while Blender works is not remembered either.
+#[test]
+fn a_cancelled_run_is_not_remembered() {
+    let c = case("hang");
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancel);
+    let beat = PathBuf::from(format!("{}.beat", c.input.display()));
+    let helper = std::thread::spawn(move || {
+        while !beat.is_file() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        flag.store(true, Ordering::SeqCst);
+    });
+    assert_eq!(
+        c.convert(&cancel, SECONDS, OUTPUT_LIMIT).unwrap_err(),
+        Failure::Cancelled
+    );
+    helper.join().unwrap();
+    assert!(!c.slot().known_to_fail());
+}
+
+#[test]
+fn a_run_cleans_up_only_its_own_folder() {
+    let c = case("");
+    let glb = some_glb(c.dir.path());
+    std::fs::write(
+        &c.input,
+        format!("ok {}", glb.display().to_string().replace('\\', "/")),
+    )
+    .unwrap();
+    // The folder of another run (still working, or one that was cancelled) is not touched.
+    let slot = c.slot();
+    let other = slot.dir.join(format!("{}.1-1.tmp", run::HOME_PREFIX));
+    std::fs::create_dir_all(other.join("config")).unwrap();
+    std::fs::write(other.join("convert.py"), b"script of another run").unwrap();
+    c.convert(&AtomicBool::new(false), SECONDS, OUTPUT_LIMIT)
+        .unwrap();
+    assert_eq!(
+        std::fs::read(other.join("convert.py")).unwrap(),
+        b"script of another run"
+    );
+    // The home of this run is named by the run.
+    let seen = c.seen();
+    let cwd = seen.lines().find_map(|l| l.strip_prefix("cwd ")).unwrap();
+    assert_ne!(Path::new(cwd), other);
+}
+
+#[test]
+fn a_flatpak_blender_ends_with_us_by_flatpak_and_is_not_told_our_pid() {
+    let options = run::flatpak_options(
+        "org.blender.Blender",
+        Path::new("/home/me/models/a.blend"),
+        Path::new("/home/me/.cache/lanterna/models/k"),
+        Path::new("/home/me/.cache/lanterna/models/k/blender-home.1-1.tmp"),
+    );
+    assert_eq!(options[..2], ["run", "--die-with-parent"]);
+    assert_eq!(options.last().unwrap(), "org.blender.Blender");
+    assert!(options.contains(&"--filesystem=/home/me/models:ro".to_string()));
+    assert!(
+        options
+            .iter()
+            .any(|o| o.starts_with("--env=BLENDER_USER_CONFIG="))
+    );
+    assert!(!options.iter().any(|o| o.contains("LANTERNA_PARENT_PID")));
+}
+
+#[test]
+fn a_file_is_given_by_a_plain_absolute_path() {
+    assert_eq!(
+        run::without_verbatim_prefix(r"\\?\C:\Users\a\b.blend").as_deref(),
+        Some(r"C:\Users\a\b.blend")
+    );
+    assert_eq!(
+        run::without_verbatim_prefix(r"\\?\UNC\server\share\b.blend").as_deref(),
+        Some(r"\\server\share\b.blend")
+    );
+    assert_eq!(run::without_verbatim_prefix(r"C:\Users\b.blend"), None);
+    assert_eq!(run::without_verbatim_prefix("/home/a/b.blend"), None);
+    assert!(run::plain_absolute(Path::new("some.blend")).is_absolute());
+}
+
+#[test]
+fn the_package_of_the_store_blender_is_looked_into_for_a_missing_model() {
+    assert!(run::is_store_program(Path::new(
+        r"C:\Users\a\AppData\Local\Microsoft\WindowsApps\blender.exe"
+    )));
+    assert!(run::is_store_program(Path::new(
+        r"C:\Program Files\WindowsApps\BlenderFoundation.Blender_1_x64\blender.exe"
+    )));
+    assert!(!run::is_store_program(Path::new(
+        r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
+    )));
+    let local = tempfile::tempdir().unwrap();
+    let output = local.path().join("Lanterna").join("cache").join("m.glb");
+    assert_eq!(run::store_copy_of(&output, local.path()), None);
+    let private = local
+        .path()
+        .join("Packages")
+        .join("BlenderFoundation.Blender_3zy_x64")
+        .join("LocalCache")
+        .join("Local")
+        .join("Lanterna")
+        .join("cache");
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::write(private.join("m.glb"), b"glb").unwrap();
+    assert_eq!(
+        run::store_copy_of(&output, local.path()),
+        Some(private.join("m.glb"))
+    );
+    // A model under another folder than the local data is not looked for.
+    assert_eq!(
+        run::store_copy_of(Path::new("/elsewhere/m.glb"), local.path()),
+        None
+    );
+}
+
 /// Needs a real Blender: `LANTERNA_BLENDER` is its program and `LANTERNA_BLEND_FILE` a `.blend` file whose
 /// modifiers make it more than its starting mesh. Run with `--ignored`.
 #[test]
@@ -347,6 +574,7 @@ fn the_real_blender_makes_a_model_with_the_modifiers_applied() {
         cancel: &AtomicBool::new(false),
         timeout: TIME_LIMIT,
         output_limit: OUTPUT_LIMIT,
+        memory_limit: memory_limit(),
     })
     .expect("conversion");
     eprintln!("converted in {:.1} s", started.elapsed().as_secs_f64());
@@ -357,5 +585,10 @@ fn the_real_blender_makes_a_model_with_the_modifiers_applied() {
     eprintln!("triangles: {triangles}, starting mesh: {starting:?}");
     assert!(triangles > 0);
     // Nothing of Blender's own configuration is left in the cache folder.
-    assert!(!slot.dir.join("blender-home").exists());
+    assert!(
+        !std::fs::read_dir(&slot.dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("blender-home"))
+    );
 }

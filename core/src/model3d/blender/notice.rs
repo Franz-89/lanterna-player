@@ -3,15 +3,25 @@
 use crate::model3d::Warning;
 
 /// How many modifier names the notice lists.
-const NAMES_SHOWN: usize = 3;
+const NAMES_SHOWN: usize = 5;
+
+/// Why the modifiers of a Blender file are not applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeReason {
+    /// Blender is not installed.
+    NoBlender,
+    /// Blender is installed but could not make the model.
+    BlenderFailed,
+    /// The file names network addresses, so Blender was not given it.
+    NetworkPaths,
+}
 
 /// What the notice of a Blender file says, when something of it is missing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModifierNotice {
-    /// The modifiers that are not applied, at most three, as written in the notice ("Subdivision, Mirror").
+    /// The modifiers that are not applied, at most five, as written in the notice ("Subdivision, Mirror").
     pub names: String,
-    /// Blender is installed but could not make the model (otherwise it is not installed).
-    pub blender_failed: bool,
+    pub reason: NoticeReason,
 }
 
 /// The notice for the warnings of a loaded model, or `None` when nothing of the file is left out.
@@ -32,9 +42,17 @@ pub fn modifier_notice(warnings: &[Warning]) -> Option<ModifierNotice> {
     if more || text.is_empty() {
         text.push('…');
     }
+    let has = |wanted: fn(&Warning) -> bool| warnings.iter().any(wanted);
+    let reason = if has(|w| matches!(w, Warning::BlendNetworkPaths)) {
+        NoticeReason::NetworkPaths
+    } else if has(|w| matches!(w, Warning::BlenderFailed)) {
+        NoticeReason::BlenderFailed
+    } else {
+        NoticeReason::NoBlender
+    };
     Some(ModifierNotice {
         names: text,
-        blender_failed: warnings.iter().any(|w| matches!(w, Warning::BlenderFailed)),
+        reason,
     })
 }
 
@@ -56,18 +74,23 @@ mod tests {
     }
 
     #[test]
-    fn at_most_three_distinct_names_are_listed() {
+    fn at_most_five_distinct_names_are_listed() {
         let n = modifier_notice(&[missing(&["Subdivision", "Mirror", "Subdivision"])]).unwrap();
         assert_eq!(n.names, "Subdivision, Mirror");
-        assert!(!n.blender_failed);
-        let n = modifier_notice(&[missing(&["A", "B", "C", "D"])]).unwrap();
-        assert_eq!(n.names, "A, B, C…");
+        assert_eq!(n.reason, NoticeReason::NoBlender);
+        let n = modifier_notice(&[missing(&["A", "B", "C", "D", "E"])]).unwrap();
+        assert_eq!(n.names, "A, B, C, D, E");
+        let n = modifier_notice(&[missing(&["A", "B", "C", "D", "E", "F"])]).unwrap();
+        assert_eq!(n.names, "A, B, C, D, E…");
         assert_eq!(modifier_notice(&[missing(&[])]).unwrap().names, "…");
     }
 
     #[test]
-    fn a_failed_blender_is_told_apart() {
+    fn a_failed_blender_and_a_file_with_network_paths_are_told_apart() {
         let n = modifier_notice(&[Warning::BlenderFailed, missing(&["Bevel"])]).unwrap();
-        assert!(n.blender_failed);
+        assert_eq!(n.reason, NoticeReason::BlenderFailed);
+        let n = modifier_notice(&[Warning::BlendNetworkPaths, missing(&["Bevel"])]).unwrap();
+        assert_eq!(n.reason, NoticeReason::NetworkPaths);
+        assert_eq!(modifier_notice(&[Warning::BlendNetworkPaths]), None);
     }
 }

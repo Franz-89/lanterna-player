@@ -10,6 +10,7 @@
 //! - `dna.rs`: the structure table of the file; fields are read by name through it.
 //! - `world.rs`: the active scene, visible objects, parents and instanced collections.
 //! - `mesh.rs`, `attrs.rs`: the mesh in every layout; `shape.rs`: triangles and normals.
+//! - `network.rs`: paths that name another machine, in the file and in the libraries it links.
 //! - `material.rs`: the Principled node and its image textures.
 
 mod attrs;
@@ -17,6 +18,7 @@ mod dna;
 mod file;
 mod material;
 mod mesh;
+mod network;
 mod shape;
 mod world;
 
@@ -77,15 +79,30 @@ pub fn preview(bytes: &[u8]) -> Option<Preview> {
     })
 }
 
+/// The embedded preview of the file at `path`, reading no more of it than the preview needs (it
+/// sits at the start of the file).
+pub fn preview_file(path: &Path) -> Option<Preview> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(PREVIEW_WINDOW as u64)
+        .read_to_end(&mut head)
+        .ok()?;
+    preview(&head)
+}
+
 /// True when the file names a network location (`\\server\share`): a program that opens it would
 /// contact that server on Windows. A file that cannot be unpacked to look is not vouched for.
+/// Linked libraries are not followed; see [`links_network_path`].
 pub fn names_network_paths(bytes: &[u8]) -> bool {
-    let Ok(data) = file::unpack(bytes) else {
-        return true;
-    };
-    data.windows(3).any(|w| {
-        w[0] == b'\\' && w[1] == b'\\' && (w[2].is_ascii_alphanumeric() || b"_.$?-".contains(&w[2]))
-    })
+    network::names_network_paths(bytes)
+}
+
+/// [`names_network_paths`] for the file at `path` (whose `bytes` are given) and every library it
+/// links, resolved beside it, recursively, within limits of files and size.
+pub fn links_network_path(path: &Path, bytes: &[u8]) -> bool {
+    network::links_network_path(path, bytes)
 }
 
 /// The pointer at `index` of the pointer array `array` points to.
@@ -196,10 +213,22 @@ pub(super) fn load(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene, Model
             count: failed,
         });
     }
+    if collected.skipped > 0 {
+        build.warnings.push(Warning::Skipped {
+            what: "objects past the limits of the reader".into(),
+            count: collected.skipped,
+        });
+    }
     if collected.missing.objects > 0 {
         build.warnings.push(Warning::MissingModifiers {
             objects: collected.missing.objects,
-            names: collected.missing.names.iter().take(3).cloned().collect(),
+            names: collected
+                .missing
+                .names
+                .iter()
+                .take(world::MAX_NAMES)
+                .cloned()
+                .collect(),
         });
     }
     build.finish()

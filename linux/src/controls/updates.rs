@@ -10,6 +10,7 @@ use crate::platform::util;
 use crate::view360::insta360::insta360_notice;
 use crate::{i18n, theme};
 use gtk::glib;
+use lanterna_core::model3d::NoticeReason;
 
 /// The words for why a `.cube` file cannot be used: the core's text, or ours when the file is not there.
 fn lut_reason(reason: &str) -> String {
@@ -300,10 +301,10 @@ impl Inner {
             .as_ref()
             .and_then(|m| lanterna_core::model3d::modifier_notice(&m.warnings))
         {
-            let key = if notice.blender_failed {
-                Key::ModelBlendFailed
-            } else {
-                Key::ModelBlendNoBlender
+            let key = match notice.reason {
+                NoticeReason::NoBlender => Key::ModelBlendNoBlender,
+                NoticeReason::BlenderFailed => Key::ModelBlendFailed,
+                NoticeReason::NetworkPaths => Key::ModelBlendNetwork,
             };
             self.osd_warning(move || i18n::text_with(key, &[("names", &notice.names)]));
         }

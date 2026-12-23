@@ -308,6 +308,59 @@ fn blend_survives_damage() {
     shake("zstd blend", &zst, ModelFormat::Blend, None);
 }
 
+/// A file damaged one member at a time (pointers into other blocks, counts, sizes), through every
+/// entry point of the reader.
+#[test]
+fn blend_survives_damage_to_every_member() {
+    use super::blend::tests::files::{Colors, Extras, Layout, instancing, scene};
+    use super::blend::tests::for_each_field_mutation;
+    use super::blend::tests::limits::paths_file;
+    let extras = Extras {
+        material: true,
+        modifiers: vec![("SubsurfModifierData", 1)],
+        preview: Some((1, 1, vec![9, 9, 9, 255])),
+        dag: 3,
+        colors: Some(Colors {
+            corner: true,
+            byte: false,
+        }),
+        ..Extras::default()
+    };
+    let mut files = vec![
+        ("instances", instancing(3)),
+        (
+            "paths",
+            paths_file(&["//a.png", "\\\\host\\a"], &["//lib.blend"], &[b"//x\0"]),
+        ),
+    ];
+    for layout in [
+        Layout::Pointers,
+        Layout::Layers,
+        Layout::Attributes,
+        Layout::Storage,
+    ] {
+        files.push(("scene", scene(layout, true, &extras)));
+    }
+    let mut total = 0;
+    for (name, bytes) in files {
+        total += for_each_field_mutation(&bytes, |damaged| {
+            let started = Instant::now();
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                let _ = load_bytes(damaged, ModelFormat::Blend, None);
+                let _ = super::blend::names_network_paths(damaged);
+                let _ = super::blend::preview(damaged);
+            }));
+            assert!(result.is_ok(), "{name}: a damaged member panicked");
+            assert!(
+                started.elapsed().as_secs() < 5,
+                "{name}: took {:?}",
+                started.elapsed()
+            );
+        });
+    }
+    assert!(total > 1000, "{total}");
+}
+
 #[test]
 fn fbx_survives_damage() {
     let [ascii, binary] = super::fbx::tests::both(&super::fbx::tests::sample());

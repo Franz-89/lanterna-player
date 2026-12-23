@@ -484,6 +484,11 @@ impl Shared {
             return;
         }
         self.flush_resume();
+        // A Blender file is being made ready: going on to the next file would stop Blender. The file
+        // that ended stays on its last frame until the model shows.
+        if self.blend_preparing() {
+            return;
+        }
         if lock(&self.slideshow).is_running() && self.slideshow_step() {
             return;
         }
