@@ -1854,8 +1854,8 @@ Still to do, found during this work:
 ### 10.0 Decisions
 
 - Formats in the first version: OBJ (+ MTL and textures), STL (binary and ASCII), PLY (ASCII, binary little and big endian), glTF 2.0 (`.gltf` with external or data-URI buffers, `.glb`).
-  - Later (10.I): Draco (`KHR_draco_mesh_compression`), meshopt (`EXT_meshopt_compression`), KTX2/Basis textures, WebP textures, 3MF. Until then such a file opens with a clear message naming the missing feature, never a crash or an empty view.
-  - Not planned: FBX (closed format), USDZ, animations and skinning (the first pose is shown), morph targets.
+  - Later (10.J): Draco (`KHR_draco_mesh_compression`), meshopt (`EXT_meshopt_compression`), KTX2/Basis textures, WebP textures, 3MF. Until then such a file opens with a clear message naming the missing feature, never a crash or an empty view.
+  - Not planned in the first version: FBX, USDZ (see 10.J), animations and skinning (the first pose is shown), morph targets.
 - Parsers (research of 2026-12-22, Gemini, in the scratchpad; crate claims checked on crates.io before adding):
   - STL, PLY, OBJ and MTL are hand-written in core. They are simple formats, and a parser of our own gives the speed we want: the whole file read at once, parsing split across threads with `rayon` (already a dependency), no copy between parse and GPU buffer, no new dependency. Floats use `str::parse` (Eisel-Lemire in std); a faster float crate is added only if the benchmark shows parsing floats is the bottleneck.
   - glTF uses the `gltf` crate (MIT/Apache) with `default-features = false`, without `import`: buffers and images are resolved by our code, so a `.glb` is read once and textures decode in parallel.
@@ -1950,6 +1950,24 @@ Still to do, found during this work:
 - [x] User checks in `docs/user-checks.md`
 - [ ] Release notes and website, with the release that ships the viewer
 
-### 10.I Compressed and less common formats (later)
+### 10.I Material layers
 
-- [ ] Draco, meshopt, KTX2/Basis and WebP textures, 3MF
+- Decisions: the viewer also draws relief (normal and bump maps), metal and roughness, glow and baked shadows; each layer the file has can be switched on and off (gear panel, menu, keys 1 to 5). The first model opens with all of them on, the next ones with the last choice while the app runs. A layer that is off is not loaded. Tangents come from the shader, so a vertex stays 36 bytes. Thumbnails do not change.
+- [ ] Core: materials, texture roles, bump to normal map, texture stream by layer
+- [ ] Shader and OpenGL renderer
+- [ ] Commands, menu, gear panel and texts
+- [ ] Windows: Direct3D renderer and controls
+- [ ] Linux and macOS
+- [ ] Pictures compared before and after, opening times unchanged, cards, review, PR merged
+
+### 10.J More formats
+
+- Order and measured size (Windows app, 21 MB): WebP textures (already in the app), Draco (0.4 MB), meshopt (0.02 MB), FBX (0.3 MB, `ufbx`), 3MF (own reader: the `threemf` crate needs 0.7 s for a 5 MB file), point clouds (no library), KTX2 (0.8 MB), USDZ last (3.3 MB, `openusd`), only if it reads real files well.
+- Not planned: `.blend` (modifiers are computed by Blender, the file only holds the starting mesh). STEP needs a CAD engine (Open CASCADE, about 7.6 MB as WebAssembly): only as an optional download. Gaussian splats need a renderer of their own.
+- [ ] WebP textures
+- [ ] Draco and meshopt
+- [ ] FBX
+- [ ] 3MF
+- [ ] Point clouds
+- [ ] KTX2 textures
+- [ ] USDZ: trial on real files, then the decision
