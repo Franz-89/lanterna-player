@@ -2,8 +2,8 @@
 //! next episode.
 
 use super::Rect;
-use super::sizes::*;
 use super::text::rough_width;
+use crate::theme::*;
 
 const GAP_ABOVE_BAR: f32 = 14.0;
 const MIN_W: f32 = 112.0;

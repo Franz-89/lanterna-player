@@ -21,7 +21,6 @@ fn the_texts_use_the_words_handed_over() {
     assert_eq!(track_label_text(None, Some("ita".into()), 1), "Italian");
     assert_eq!(track_label_text(None, None, 3), "Track 3");
     assert_eq!(language_name_text("xx".into()), None);
-    assert_eq!(needs_memory_text(5.5), "needs a Mac with 5.5 GB of memory");
     assert_eq!(audio_window_title_text("Song".into(), None), None);
 }
 

@@ -40,7 +40,7 @@ import Testing
             .imageInfoCamera, .imageInfoLens, .imageInfoExposure, .imageInfoFocal, .imageInfoLocation,
         ].map { Strings.text($0) })
         #expect(values(rows).first == "IMG_0042.jpg")
-        #expect(rows.allSatisfy { $0.id.isImageInfo && !$0.id.isStatistics && !$0.id.isRemote })
+        #expect(rows.allSatisfy { !$0.id.isRemote })
     }
 
     @Test func aLocationIsAYesInTheWordsOfTheAppNeverACoordinate() {
@@ -94,7 +94,7 @@ import Testing
         let rows = ImageInfoRows.make(modelRows)
         #expect(rows.map(\.id) == [
             .imageInfoName, .imageInfoFormat, .imageInfoTriangles, .imageInfoVertices, .imageInfoParts, .imageInfoTextures,
-            .imageInfoFileSize, .imageInfoMissing,
+            .imageInfoFileSize, .imageInfoMissingFiles,
         ])
         // Name, Format and File size are the picture's labels; the others are the model's.
         #expect(rows.map(\.label) == [
@@ -103,16 +103,14 @@ import Testing
             Strings.text(.imageInfoFileSize), Strings.text(.infoModelMissing),
         ])
         #expect(values(rows) == ["benchy.glb", "glTF Binary", "225,154", "112,501", "6", "2", "11.4 MB", "benchy.mtl"])
-        #expect(rows.allSatisfy { $0.id.isImageInfo && !$0.id.isStatistics && !$0.id.isRemote })
+        #expect(rows.allSatisfy { !$0.id.isRemote })
         // A model without textures or missing files has fewer rows, never an empty one.
         #expect(ImageInfoRows.make(Array(modelRows.prefix(4))).count == 4)
     }
 
     @Test func thePictureInformationIsNotASetting() {
-        #expect(SettingsRowID.settingsRows.allSatisfy { !$0.isImageInfo })
-        #expect(SettingsRowID.allCases.filter(\.isImageInfo).count == 16)
         var settings = Settings.forTests()
-        for id in SettingsRowID.allCases where id.isImageInfo {
+        for id in ImageInfoRows.make(everyRow).map(\.id) {
             #expect(!SettingsRows.apply(SettingsChange(row: id, index: 1), to: &settings), "\(id)")
         }
     }

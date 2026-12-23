@@ -4,18 +4,17 @@ use crate::controls::layout::Rect;
 use crate::draw::icons::Icon;
 use crate::draw::paint::{Align, Font, Painter};
 use crate::i18n;
+use crate::input::text_of;
 use crate::panels::panel::Frame;
 use crate::panels::panel::frame;
 use crate::panels::panel::highlight;
-use crate::panels::settings::{self, Control, Part, Row, SettingsPanel, Stop};
+use crate::panels::settings::{Control, Part, Row, RowId, SettingsPanel, Stop};
 use crate::theme::{self, Color};
 
-// ---------------------------------------------------------------------------------------- settings
-
 pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
-    let close_bg = highlight(s.hot == Some(Part::Close), s.pressed == Some(Part::Close));
+    let close_bg = highlight(s.hot, s.pressed, Part::Close);
     let f = Frame {
-        title: s.kind.title(),
+        title: text_of(s.kind.title()),
         close_bg,
         close_focused: s.focus_visible && s.focus == Stop::Close,
         height: s.height,
@@ -23,59 +22,51 @@ pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
         scroll: s.scroll,
     };
     frame(p, f, || {
-        for (i, row) in s.rows.iter().enumerate() {
-            let top = s.row_top(i) - s.scroll;
+        for (i, row) in s.rows().iter().enumerate() {
             if let Some(heading) = row.id.heading() {
-                let h = row.id.heading_height();
                 p.text(
-                    i18n::text(heading),
-                    Rect::new(
-                        theme::SETTINGS_PAD,
-                        top - h,
-                        SettingsPanel::inner_w(),
-                        h - 4.0,
-                    ),
+                    text_of(heading),
+                    s.heading_rect(i),
                     Align::Left,
                     Font::BODY,
                     theme::WARM,
                 );
             }
-            if top < s.height && top + row.height() > theme::SETTINGS_HEADER_H {
+            if s.is_row_visible(i) {
                 draw_row(p, s, i, row);
             }
         }
-        if !s.kind.has_footnote() {
-            return;
+        if s.kind.has_footnote() {
+            p.text_wrapped(
+                i18n::settings_footnote(),
+                s.footnote_rect(),
+                Font::NOTE,
+                theme::TEXT_DIM,
+            );
         }
-        let foot_top = s.row_top(s.rows.len()) - s.scroll;
-        p.text_wrapped(
-            i18n::settings_footnote(),
-            Rect::new(
-                theme::SETTINGS_PAD,
-                foot_top + 4.0,
-                SettingsPanel::inner_w(),
-                s.footnote_h,
-            ),
-            Font::NOTE,
-            theme::TEXT_DIM,
-        );
     });
 }
 
 pub(crate) fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
-    let hl = |part: Part| highlight(s.hot == Some(part), s.pressed == Some(part));
+    let hl = |part: Part| highlight(s.hot, s.pressed, part);
     let r = s.control_rect(i);
-    let top = s.row_top(i) - s.scroll;
     let focused = s.focus_visible && s.focus == Stop::Row(i);
     let radius = theme::CONTROL_RADIUS;
-    if !matches!(row.control, Control::Switch { .. }) {
-        p.text(
-            row.label,
-            Rect::new(r.x, top, r.w, 21.0),
-            Align::Left,
-            Font::BODY,
-            theme::TEXT,
-        );
+    let is_switch = matches!(row.control, Control::Switch { .. });
+    if let Some(bg) = hl(Part::Toggle(i)).filter(|_| is_switch) {
+        p.fill_rrect(r.inflate(8.0, 0.0), radius, bg.faded(0.55));
+    }
+    p.text(
+        row.label,
+        s.label_rect(i),
+        Align::Left,
+        Font::BODY,
+        theme::TEXT,
+    );
+    if let Some(hint) = row.hint_text() {
+        p.text_wrapped(hint, s.hint_rect(i), Font::NOTE, theme::TEXT_DIM);
+    }
+    if !is_switch && !row.is_info() {
         p.fill_rrect(r, radius, theme::BUTTON_BG);
         p.stroke_rrect(r, radius, p.hairline, theme::BUTTON_BORDER);
         p.stroke_rrect(r.inflate(-1.0, -1.0), radius - 1.0, 1.0, Color::black(0.15));
@@ -85,28 +76,9 @@ pub(crate) fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
     }
     match &row.control {
         Control::Switch { on } => {
-            if let Some(bg) = hl(Part::Toggle(i)) {
-                p.fill_rrect(r.inflate(8.0, 0.0), radius, bg.faded(0.55));
-            }
-            p.text(
-                row.label,
-                Rect::new(r.x, top + 8.0, r.w - 64.0, 22.0),
-                Align::Left,
-                Font::BODY,
-                theme::TEXT,
-            );
-            if let Some(h) = row.hint {
-                p.text(
-                    h,
-                    Rect::new(r.x, top + 29.0, r.w - 64.0, 20.0),
-                    Align::Left,
-                    Font::NOTE,
-                    theme::TEXT_DIM,
-                );
-            }
             let pill = Rect::new(
                 r.right() - theme::SWITCH_W,
-                r.center().1 - theme::SWITCH_H / 2.0,
+                s.switch_center(i) - theme::SWITCH_H / 2.0,
                 theme::SWITCH_W,
                 theme::SWITCH_H,
             );
@@ -139,22 +111,19 @@ pub(crate) fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
             }
         }
         Control::Info { value } => {
-            if row.id == settings::RowId::RemoteQr {
-                if let Some(matrix) = &s.remote_qr {
-                    crate::remote::panel::draw_qr(p, r, matrix);
-                }
-                return;
+            p.text_wrapped(value, r, Font::NOTE, theme::TEXT_DIM);
+            if row.id == RowId::RemoteQr
+                && let Some(matrix) = &s.remote_qr
+            {
+                crate::remote::panel::draw_qr(p, r, matrix);
             }
-            p.text(
-                value,
-                Rect::new(r.x + 14.0, r.y, r.w - 28.0, r.h),
-                Align::Left,
-                Font::BUTTON,
-                theme::TEXT,
-            );
         }
-        Control::Action { value, button } => {
-            let off = row.is_disabled(0);
+        Control::Action {
+            value,
+            button,
+            enabled,
+        } => {
+            let off = !enabled;
             let b = SettingsPanel::action_button(r);
             p.text(
                 value,
@@ -183,7 +152,7 @@ pub(crate) fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
             );
         }
         Control::Stepper { options, selected } => {
-            let arrow = SettingsPanel::stepper_arrow_w();
+            let arrow = theme::SETTINGS_CONTROL_H;
             for (part, x, icon) in [
                 (Part::Previous(i), r.x, Icon::ChevronLeft),
                 (Part::Next(i), r.right() - arrow, Icon::ChevronRight),
@@ -206,10 +175,13 @@ pub(crate) fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
                 theme::TEXT,
             );
         }
-        Control::Segmented { options, selected } => {
-            let w = r.w / options.len().max(1) as f32;
+        Control::Segmented {
+            options, selected, ..
+        } => {
             for (j, label) in options.iter().enumerate() {
-                let seg = Rect::new(r.x + w * j as f32, r.y, w, r.h);
+                let Some(seg) = s.segment_rect(i, j) else {
+                    continue;
+                };
                 let face = seg.inflate(-3.0, -3.0);
                 if j == *selected {
                     p.fill_rrect(
@@ -243,18 +215,5 @@ pub(crate) fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
                 );
             }
         }
-    }
-    if let Some(detail) = &row.detail {
-        p.text_wrapped(
-            detail,
-            Rect::new(
-                r.x + 2.0,
-                r.bottom() + settings::DETAIL_GAP - 2.0,
-                r.w - 4.0,
-                row.detail_height() - settings::DETAIL_GAP,
-            ),
-            Font::NOTE,
-            theme::TEXT_DIM,
-        );
     }
 }

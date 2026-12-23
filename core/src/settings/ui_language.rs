@@ -4,6 +4,20 @@
 //! The languages themselves are generated from each app's catalog, so every function takes the codes
 //! the app bundles (`"it"`, `"pt-BR"`, `"zh-Hans"`...) and returns one of them.
 
+/// The interface languages in the order the settings list them, by code, written in their own language.
+pub const UI_LANGUAGES: [(&str, &str); 10] = [
+    ("it", "Italiano"),
+    ("en", "English"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("de", "Deutsch"),
+    ("pt-BR", "Português (Brasil)"),
+    ("ru", "Русский"),
+    ("zh-Hans", "简体中文"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+];
+
 /// Where the interface language came from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LanguageSource {

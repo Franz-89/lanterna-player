@@ -8,6 +8,7 @@ mod audio;
 
 pub use audio::*;
 pub use lanterna_core::controls::{BarMode, BarSpace, Rect, WidgetId, fraction_at, track_segments};
+pub use lanterna_core::panels::gear::{gear_max_height, gear_rect};
 
 /// From the bottom of the window to a little above the bar: the strip subtitles must stay out of.
 pub fn bar_strip(pip: bool) -> f32 {
@@ -36,37 +37,12 @@ pub fn panel_rect(client_w: f32, client_h: f32, top: f32, panel_w: f32) -> Rect 
     )
 }
 
-/// Tallest the gear panel may be: `GEAR_MAX_H_FRACTION` of the window, and never up into the
-/// header (`top`) or the inset above the bar's top (`bar_top`).
-pub fn gear_max_height(client_h: f32, bar_top: f32, top: f32) -> f32 {
-    let room = (bar_top - theme::GEAR_GAP - top - theme::SETTINGS_INSET).max(0.0);
-    (client_h * theme::GEAR_MAX_H_FRACTION).min(room)
-}
-
-/// Where the gear panel sits: `GEAR_GAP` above the bar and aligned to the bar's right edge, kept
-/// `SETTINGS_INSET` from the window edges and below the header (`top`).
-pub fn gear_rect(client_w: f32, bar: Rect, top: f32, height: f32) -> Rect {
-    let w = theme::GEAR_W;
-    let inset = theme::SETTINGS_INSET;
-    let x = (bar.right() - w).clamp(inset, (client_w - inset - w).max(inset));
-    let y = (bar.y - theme::GEAR_GAP - height).max(top + inset);
-    Rect::new(x, y, w, height)
-}
-
 /// Strip at the bottom of the window, in physical pixels, that subtitles must stay above while the
 /// bar is `controls_t` shown: the bar, its margin and a small gap, scaled by the fade so the
 /// subtitles move with it. `None` when the bar is gone.
 pub fn subtitle_inset_px(controls_t: f32, scale: f32, pip: bool) -> Option<u32> {
     let px = (bar_strip(pip) * controls_t.clamp(0.0, 1.0) * scale.max(1.0)).round();
     (px >= 1.0).then_some(px as u32)
-}
-
-/// Width of the OSD pill for a text `text_w` wide in a window `client_w` wide.
-pub fn osd_width(text_w: f32, client_w: f32) -> f32 {
-    (text_w.ceil() + 2.0 * theme::OSD_PAD_X + 4.0)
-        .min(theme::OSD_W)
-        .min(client_w - 16.0)
-        .max(1.0)
 }
 
 pub use lanterna_core::common::motion::settle;

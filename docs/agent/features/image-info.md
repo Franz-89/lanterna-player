@@ -5,9 +5,9 @@ description: What a picture file or a 3D model says about itself (EXIF, XMP; for
 tags: [image, exif, xmp, metadata, panel, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:52:51+01:00
+timestamp: 2026-12-23T01:08:00+01:00
 covers: [core/src/image/info.rs, core/src/image/meta.rs, core/src/image/meta/**, core/src/engine/player/image_info.rs, windows/src/panels/image_info.rs, windows/src/panels/image_info/**, macos/Sources/Lanterna/panels/image_info/**, macos/Tests/LanternaTests/panels/image_info/**, linux/src/panels/image_info.rs, linux/src/panels/image_info/**]
-src_hash: 587880198773
+src_hash: 1ec91c9e42fc
 ---
 PURPOSE: read the metadata of a picture without decoding it (or the facts of an open 3D model), say it in rows an app only has to label, and show them in a panel.
 ENTRY: `Player::image_info` (core/src/engine/player/image_info.rs) → `Option<Vec<InfoRow>>`; it answers for an open 3D model too (the name stays: the panel, the FFI and the apps are the picture ones, reused). `image::meta::read(path)` → `ImageMeta { exif, xmp, size, content_id }` (size from JPEG and PNG headers only, `content_id` from an iPhone's MakerNote, features/motion-photos), for any code that needs the XMP packets.
@@ -31,5 +31,5 @@ RULES:
 GOTCHAS:
 - `orientation.rs` keeps its own short IFD0 walk for the check at load (byte order and JPEG marker rules are the shared ones of `common::binary`); it does not use this reader.
 - Compressed JPEG XL metadata (`brob`) is skipped.
-CHANGE: new row → `InfoField`, `info_rows`, the UniFFI mirror, a label in every app. New container → a reader in `meta/blocks/`. Verify: `cargo test -p lanterna-core --lib image::meta`, `image::info`.
-SEE: features/image-formats, features/image-mode, features/playback-statistics, features/panels-scaffold
+CHANGE: new row → `InfoField`, `info_rows`, the UniFFI mirror, its label in core `panels/image_info.rs` (features/panel-models). New container → a reader in `meta/blocks/`. Verify: `cargo test -p lanterna-core --lib image::meta`, `image::info`.
+SEE: features/panel-models, features/image-formats, features/image-mode, features/playback-statistics, features/panels-scaffold

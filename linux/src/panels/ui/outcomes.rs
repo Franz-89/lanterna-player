@@ -64,7 +64,6 @@ impl Inner {
         self.refresh_osd();
         self.update_tooltip();
         self.refresh_gear();
-        self.measure_footnote();
         self.layer.queue_draw();
     }
 

@@ -159,11 +159,6 @@ pub fn is_video_file(path: &Path) -> bool {
     kind_of_path(path) == Some(MediaKind::Video)
 }
 
-/// True when the path has a known audio extension.
-pub fn is_audio_file(path: &Path) -> bool {
-    kind_of_path(path) == Some(MediaKind::Audio)
-}
-
 fn has_extension(path: &Path, expected: &str) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -237,11 +232,6 @@ pub fn unsupported_raw_maker(path: &Path) -> Option<&'static str> {
 /// True when the path has a known 3D model extension.
 pub fn is_model_file(path: &Path) -> bool {
     kind_of_path(path) == Some(MediaKind::Model)
-}
-
-/// True when the path has a known image extension.
-pub fn is_image_file(path: &Path) -> bool {
-    kind_of_path(path) == Some(MediaKind::Image)
 }
 
 /// Characters a screenshot name cannot hold on some platform (Windows' set, which covers the other two).

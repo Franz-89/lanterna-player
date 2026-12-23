@@ -5,59 +5,28 @@ import Testing
 @testable import Lanterna
 
 @Suite @MainActor struct StatisticsPanelTests {
-    private func reading(source: String = "/v/a.mkv") -> PlaybackStatistics {
-        PlaybackStatistics(
-            source: source, sourceLabel: SourceName.loggable(source), container: "matroska,webm", videoCodec: "h264", audioCodec: "aac",
-            width: 1920, height: 1080, fps: 23.976, hdr: true, transfer: "pq", dolbyVision: true, dolbyVisionProfile: 8,
-            videoBitrate: 4_500_000, audioBitrate: 192_000, hardwareDecoder: "videotoolbox", decoderDroppedFrames: 2,
-            outputDroppedFrames: 1, avSyncSeconds: -0.0123, audioOutput: "coreaudio / auto / floatp")
-    }
-
-    private func values(_ rows: [SettingsRow]) -> [String] {
-        rows.compactMap { if case .info(let value) = $0.control { value } else { nil } }
-    }
-
-    @Test func theRowsAndTheirOrderAreTheWindowsOnes() {
-        let rows = StatisticsRows.make(reading())
-        #expect(rows.map(\.id) == [
-            .statisticsCopy, .statisticsSource, .statisticsContainer, .statisticsVideoCodec, .statisticsAudioCodec,
-            .statisticsResolution, .statisticsFps, .statisticsHdr, .statisticsDolbyVision, .statisticsBitrate,
-            .statisticsHwdec, .statisticsDecoderDropped, .statisticsOutputDropped, .statisticsAvSync, .statisticsAudioOutput,
-        ])
-        #expect(rows.allSatisfy { $0.id.isStatistics })
-        #expect(rows.dropFirst().map(\.label) == [
-            .statisticsSource, .statisticsContainer, .statisticsVideoCodec, .statisticsAudioCodec, .statisticsResolution,
-            .statisticsFps, .statisticsHdr, .statisticsDolbyVision, .statisticsBitrate, .statisticsHwdec, .statisticsDecoderDropped,
-            .statisticsOutputDropped, .statisticsAvSync, .statisticsAudioOutput,
-        ].map { Strings.text($0) })
-    }
-
-    @Test func valuesAreWrittenLikeOnWindows() {
-        #expect(values(StatisticsRows.make(reading())) == [
-            "/v/a.mkv", "matroska,webm", "h264", "aac", "1920 \u{00d7} 1080", "23.976 fps", "\(Strings.text(.settingYes)) (pq)",
-            "\(Strings.text(.settingYes)) (P8)", "4500 kb/s / 192 kb/s", "videotoolbox", "2", "1", "-12.3 ms", "coreaudio / auto / floatp",
-        ])
+    /// A reading as the core gives it: the copy button and a few of the facts.
+    private func reading(source: String = "/v/a.mkv") -> StatisticsReading {
+        func fact(_ id: RowId, _ label: Key, _ value: String) -> PanelRow {
+            PanelRow(id: id, label: Strings.text(label), hint: nil, detail: nil, control: .info(value: value))
+        }
+        var rows = [
+            PanelRow(
+                id: .statisticsCopy, label: Strings.text(.statisticsReport), hint: nil, detail: nil,
+                control: .action(value: "", button: Strings.text(.statisticsCopy), enabled: true)),
+            fact(.statisticsSource, .statisticsSource, "/v/a.mkv"),
+            fact(.statisticsHwdec, .statisticsHwdec, "videotoolbox"),
+        ]
+        while rows.count < 15 { rows.append(fact(.statisticsFps, .statisticsFps, "23.976 fps")) }
+        return StatisticsReading(source: source, rows: rows)
     }
 
     @Test func missingReadingsAreDashesAndTheCopyButtonWaits() {
         let rows = StatisticsRows.make(nil)
-        #expect(values(rows).allSatisfy { $0 == StatisticsRows.missing })
+        #expect(rows.count == 15)
+        #expect(rows.dropFirst().allSatisfy { $0.control == .info(value: "\u{2014}") })
         #expect(rows[0].actionDisabled)
         #expect(!StatisticsRows.make(reading())[0].actionDisabled)
-        var partial = reading()
-        partial.hdr = nil
-        partial.hardwareDecoder = "no"
-        partial.audioBitrate = nil
-        let shown = values(StatisticsRows.make(partial))
-        #expect(shown[6] == StatisticsRows.missing)
-        #expect(shown[9] == Strings.text(.statisticsSoftware))
-        #expect(shown[8] == "4500 kb/s / \(StatisticsRows.missing)")
-    }
-
-    @Test func aMacReadsVideoToolboxAsMpvNamesIt() {
-        #expect(StatisticsRows.hardwareDecoderName("videotoolbox") == "videotoolbox")
-        #expect(StatisticsRows.hardwareDecoderName("videotoolbox-copy") == "videotoolbox-copy")
-        #expect(StatisticsRows.hardwareDecoderName("no") == Strings.text(.statisticsSoftware))
     }
 
     @Test func theReportListsTheTitleAndEveryReadingButNotTheButton() {
@@ -67,14 +36,6 @@ import Testing
         #expect(lines.count == 15)
         #expect(lines[1] == "\(Strings.text(.statisticsSource)): /v/a.mkv")
         #expect(!report.contains(Strings.text(.statisticsCopy) + ":"))
-    }
-
-    @Test func anAddressIsShownAndCopiedWithoutItsCredentialsOrQuery() {
-        let address = "https://user:secret@example.test/dir/clip.mp4?token=abc#frag"
-        let rows = StatisticsRows.make(reading(source: address))
-        let report = StatisticsRows.report(rows)
-        for hidden in ["user", "secret", "token", "abc", "frag"] { #expect(!report.contains(hidden), "\(hidden)") }
-        #expect(report.contains("https://example.test/dir/clip.mp4"))
     }
 
     // MARK: The panel
@@ -127,8 +88,6 @@ import Testing
     }
 
     @Test func theStatisticsAreNotASetting() {
-        #expect(SettingsRowID.settingsRows.allSatisfy { !$0.isStatistics })
-        #expect(SettingsRowID.allCases.filter(\.isStatistics).count == 15)
         var settings = Settings.forTests()
         #expect(!SettingsRows.apply(SettingsChange(row: .statisticsCopy, index: 1), to: &settings))
     }

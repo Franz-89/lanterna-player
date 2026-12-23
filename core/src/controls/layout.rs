@@ -10,8 +10,8 @@
 //! own pixels.
 
 use super::WidgetId::{self, *};
-use super::sizes::*;
 use super::{BarMode, Rect};
+use crate::theme::*;
 
 /// A bar that misses its width by a rounding error still fits.
 const ROUNDING: f32 = 0.01;

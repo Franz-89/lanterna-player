@@ -1,8 +1,6 @@
 //! The shared decisions of `lanterna_core::speech` the window code uses, under one name, and the ones
 //! Windows decides in its own way.
 
-pub use lanterna_core::speech::catalog::megabytes;
-pub use lanterna_core::speech::model_policy::Gpu;
 pub use lanterna_core::speech::translate::TranslateFail;
 
 /// The path names a file on a disk or a network share (a drive letter or a `\\server\share` path), not a

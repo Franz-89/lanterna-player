@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:52:51+01:00
+timestamp: 2026-12-23T01:08:00+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: 23da7050fd91
+src_hash: 378ae6ff1605
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:

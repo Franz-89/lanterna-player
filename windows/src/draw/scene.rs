@@ -11,12 +11,17 @@ use super::{ThumbBitmap, Ui};
 use crate::controls::bottom_bar::{self, BarMode};
 use crate::controls::thumb::CoverArt;
 use crate::empty_state::empty;
+use crate::panels::about::about_panel;
+use crate::panels::gear::gear_panel;
+use crate::panels::playlist::playlist_panel;
+use crate::panels::settings::settings_panel;
+use crate::panels::shortcuts::shortcuts_panel;
 use crate::platform::util::Rect;
 use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
 use crate::view360::orient_sphere;
 use lanterna_core::controls::TooltipContent;
-use lanterna_kit::notice::{self, Severity};
+use lanterna_core::controls::notice::{self, Severity};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 
@@ -622,10 +627,7 @@ impl Scene {
                 self.status_width = self.gfx.fonts.measure(&ui.status, &self.gfx.fonts.osd);
             }
             let (pad, h) = (theme::OSD_PAD_X, theme::OSD_PILL_H);
-            let width = (self.status_width.ceil() + 2.0 * pad + 4.0)
-                .min(theme::OSD_W)
-                .min(cw - 16.0)
-                .max(1.0);
+            let width = notice::pill_width(self.status_width, Severity::Info, cw);
             // Centred over the video; below the message line where that is taken (audio window, small window).
             // A notice that wrapped onto several lines is taller: stay below it.
             let extra = if ui.osd_alpha > 0.0 && !ui.osd_text.is_empty() {
@@ -633,13 +635,9 @@ impl Scene {
             } else {
                 0.0
             };
-            let y = if ui.bar.mode == BarMode::Pip {
-                8.0 + h + 8.0 + extra
-            } else if ui.audio.is_some() {
-                theme::OSD_TOP + h + 8.0 + extra
-            } else {
-                ((ch - h) / 2.0).max(theme::OSD_TOP + h + 8.0 + extra)
-            };
+            let pip = ui.bar.mode == BarMode::Pip;
+            let notice_top = if pip { 8.0 } else { theme::OSD_TOP };
+            let y = notice::status_top(ch, notice_top, extra, pip || ui.audio.is_some());
             self.status.place(
                 &self.gfx,
                 s,
@@ -899,11 +897,11 @@ impl Scene {
                 &settings.playlist,
                 &settings.gear,
             ) {
-                (Some(about), _, _, _) => about.draw(c),
-                (_, Some(shortcuts), _, _) => shortcuts.draw(c),
-                (_, _, Some(playlist), _) => playlist.draw(c),
-                (_, _, _, Some(gear)) => gear.draw(c),
-                _ => settings.model.draw(c),
+                (Some(about), _, _, _) => about_panel::draw(about, c),
+                (_, Some(shortcuts), _, _) => shortcuts_panel::draw(shortcuts, c),
+                (_, _, Some(playlist), _) => playlist_panel::draw(playlist, c),
+                (_, _, _, Some(gear)) => gear_panel::draw(gear, c),
+                _ => settings_panel::draw(&settings.model, c),
             },
         )?;
         ui.settings_dirty.set(false);

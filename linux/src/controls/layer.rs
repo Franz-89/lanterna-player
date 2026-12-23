@@ -13,7 +13,7 @@ use std::time::Instant;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
-use lanterna_core::controls::{TooltipContent, VolumeTrack};
+use lanterna_core::controls::{TooltipContent, VolumeTrack, Working};
 
 use super::layout::{self, BarMode, BarSpace, Rect, WidgetId};
 use super::model::{Bar, Kind, Slider, Widget};

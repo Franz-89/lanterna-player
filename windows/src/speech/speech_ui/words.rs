@@ -56,8 +56,7 @@ pub(super) fn notice(notice: Notice) -> Osd {
     };
     match notice.severity() {
         Severity::Info => key.into(),
-        Severity::Warning => Osd::warning(key),
-        Severity::Error => Osd::error(key),
+        severity => Osd::Flagged(severity, Box::new(key.into())),
     }
 }
 

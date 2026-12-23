@@ -1,5 +1,5 @@
-//! Generates what core takes from files shared by the three apps: the sizes of the controls over the video
-//! (`../shared/theme/theme.toml`, for `controls::sizes`), and the GLSL and HLSL text of `shaders/model.wgsl`
+//! Generates what core takes from files shared by the three apps: the interface values
+//! (`../shared/theme/theme.toml`, for the `theme` module), and the GLSL and HLSL text of `shaders/model.wgsl`
 //! (for `model3d::shader`).
 
 use std::path::{Path, PathBuf};
@@ -67,17 +67,17 @@ const REQUIRED_SIZES: [&str; 49] = [
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    write_sizes(&out);
+    write_theme(&out);
     write_model_shaders(&out);
 }
 
-fn write_sizes(out: &Path) {
+fn write_theme(out: &Path) {
     println!("cargo:rerun-if-changed=../shared/build/theme_values.rs");
     let theme = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .join("../shared/theme/theme.toml");
     theme_values::require(&theme, "sizes", &REQUIRED_SIZES);
-    let sizes = theme_values::generate(&theme, &["sizes"]);
-    write_if_changed(&out.join("sizes.rs"), &sizes);
+    let values = theme_values::generate(&theme);
+    write_if_changed(&out.join("theme.rs"), &values);
 }
 
 fn write_model_shaders(out: &Path) {

@@ -9,7 +9,6 @@ pub mod speech_ui;
 
 pub mod gpu;
 pub mod logic;
-pub mod models;
 pub mod platform;
 pub mod procs;
 pub mod translate;

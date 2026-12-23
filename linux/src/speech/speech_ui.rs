@@ -17,6 +17,7 @@ use lanterna_core::speech::controller::{
     Surroundings, Work,
 };
 use lanterna_core::speech::driver::Driver;
+use lanterna_core::speech::model_policy;
 use lanterna_core::{MediaInfo, MediaProfile, Settings};
 
 use crate::app::state::{Inner, alive};
@@ -29,7 +30,7 @@ use crate::panels::settings::ModelsView;
 use crate::speech::logic;
 use crate::speech::platform::LinuxPlatform;
 use crate::speech::{
-    self, Dirs, Events, Phase, Question, SpeechEvent, TPhase, TranslateEvent, gpu, models,
+    self, Dirs, Events, Phase, Question, SpeechEvent, TPhase, TranslateEvent, gpu,
 };
 use crate::theme;
 
@@ -298,7 +299,7 @@ impl Inner {
     }
 
     fn speech_confirm_delete(&self) {
-        let size = logic::megabytes(self.speech_space()).to_string();
+        let size = catalog::megabytes(self.speech_space()).to_string();
         let text = i18n::text_with(Key::SpeechDeleteConfirm, &[("size", &size)]);
         let events = Arc::clone(&self.speech.borrow().events);
         confirm::ask(&self.window, &text, Buttons::YesNo, move |yes| {
@@ -375,14 +376,10 @@ impl Inner {
     }
 
     /// What the settings show about the graphics card and the processor.
-    pub(crate) fn models_view(&self) -> ModelsView {
-        self.models_view_for(&self.controller.settings())
-    }
-
     pub(crate) fn models_view_for(&self, settings: &Settings) -> ModelsView {
         let speech = self.speech.borrow();
-        let check = models::effective_cpu_check(
-            &models::DebugOverrides::from_env(),
+        let check = model_policy::effective_cpu_check(
+            &model_policy::DebugOverrides::from_env(),
             settings.translation_cpu_check.as_ref(),
             speech.controller.session_check(),
         );

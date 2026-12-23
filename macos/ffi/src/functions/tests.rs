@@ -55,21 +55,11 @@ fn an_empty_prefix_touches_nothing() {
 }
 
 #[test]
-fn track_cycling_and_language_choices_reach_the_core_rules() {
+fn track_cycling_reaches_the_core_rules() {
     assert_eq!(next_track_id(vec![1, 2, 3], Some(3), true), None);
     assert_eq!(next_track_id(vec![1, 2, 3], Some(3), false), Some(1));
     assert_eq!(next_track_id(vec![4, 5], Some(99), false), Some(4));
     assert_eq!(preferred_languages().len(), 10);
-    let sv = preferred_language_options(Some("sv".into()));
-    assert_eq!(
-        (sv.selected, sv.codes[0].as_str(), sv.codes.len()),
-        (0, "sv", 11)
-    );
-    assert_eq!(preferred_language_options(None).selected, 10);
-    assert_eq!(
-        apply_preferred_language(vec!["it".into(), "en".into()], 1),
-        vec!["en", "it"]
-    );
 }
 
 #[test]
@@ -214,9 +204,6 @@ fn an_open_is_checked_by_the_core_rules() {
     assert!(check_open_files(vec![]).is_err());
     std::fs::remove_dir_all(&dir).ok();
 }
-
-#[test]
-fn the_offered_choices_are_the_cores() {}
 
 #[test]
 fn media_profiles_follow_core() {

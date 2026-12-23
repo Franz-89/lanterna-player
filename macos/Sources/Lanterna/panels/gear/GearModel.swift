@@ -91,7 +91,7 @@ enum GearRefresh: Equatable {
 }
 
 /// The state and layout of the gear panel, in panel coordinates (origin top left): the pages, the rows, the
-/// keyboard stop, the scrolling and the hit test. Port of `GearPanel` in `windows/src/panels/gear/gear_panel.rs`;
+/// keyboard stop, the scrolling and the hit test. Port of `GearPanel` in `core/src/panels/gear.rs`;
 /// the view only paints it.
 struct GearPanelModel: PanelPointerModel {
     static let headerTop: CGFloat = 4

@@ -51,7 +51,7 @@ fn the_names_of_the_choices_lead_back_to_them() {
     for aspect in Aspect::ALL {
         assert_eq!(aspect_from_key(aspect.label_id()), Some(aspect));
     }
-    for (size, _) in SUBTITLE_SIZES {
+    for (size, _) in lanterna_core::menu::SUBTITLE_SIZES {
         assert_eq!(subtitle_size_from_key(subtitle_size_key(size)), Some(size));
     }
     for (mode, _) in core::REPEAT_MODES {

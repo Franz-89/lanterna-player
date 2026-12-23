@@ -7,7 +7,6 @@ mod e2e;
 pub mod gpu;
 pub mod keyring;
 pub mod logic;
-pub mod models;
 pub mod platform;
 pub mod translate;
 #[cfg(test)]

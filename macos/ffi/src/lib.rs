@@ -51,6 +51,7 @@ mod messages;
 mod mirror;
 mod model;
 mod model_render;
+mod panel_rows;
 mod phone_remote;
 mod playback;
 mod player;

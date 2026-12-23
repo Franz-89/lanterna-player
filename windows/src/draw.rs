@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use lanterna_core::RecentEntry;
+use lanterna_core::controls::Working;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
@@ -22,7 +23,6 @@ use self::widgets::{Kind, Widget, WidgetId};
 use crate::audio_mode::ui_audio::AudioView;
 use crate::controls::bottom_bar::{BarMode, BarView, BottomBar};
 use crate::controls::thumb::Image;
-use crate::controls::ui_bar::Working;
 use crate::empty_state::empty;
 use crate::panels::about::about_panel::AboutPanel;
 use crate::panels::gear::gear_panel::GearPanel;
@@ -33,8 +33,8 @@ use crate::platform::util::Rect;
 use crate::series::prompts::{PromptButton, Prompts};
 use crate::theme;
 use crate::view360::orient_sphere::OrientView;
+use lanterna_core::controls::notice::Severity;
 use lanterna_core::controls::{BarSpace, time_width, widest_times};
-use lanterna_kit::notice::Severity;
 
 /// Content of the seek tooltip.
 #[derive(Debug, Clone, PartialEq)]

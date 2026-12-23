@@ -155,9 +155,8 @@ fn model_menu(c: &Ctx) -> Vec<Entry> {
         Entry::Separator,
         playlist_entry(c),
     ];
-    if c.platform == Platform::Linux {
-        files.extend([shuffle(c), phone_remote(c)]);
-    }
+    // A model is part of the folder's playlist, and the phone can step through it: the same on the three apps.
+    files.extend([shuffle(c), phone_remote(c)]);
     let view = s.facts.model.unwrap_or(ModelViewState {
         wireframe: false,
         auto_rotate: false,

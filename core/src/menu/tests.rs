@@ -998,8 +998,13 @@ fn a_model_has_a_menu_of_its_own() {
         assert_eq!(labels(&menu), wanted, "{platform:?}");
         let files = labels(submenu(&menu, title));
         assert_eq!(files[..4], playback);
-        // Nothing else on Linux leads to these two.
-        assert_eq!(files.len() == 6, linux);
+        // A model is part of the folder's playlist and the phone can step through it: on the three apps.
+        assert_eq!(files[4..], ["menu_shuffle", "remote_menu"], "{platform:?}");
+        assert!(
+            item(&menu, &Action::ToggleShuffle).is_some(),
+            "{platform:?}"
+        );
+        assert!(item(&menu, &Action::PhoneRemote).is_some(), "{platform:?}");
         assert_eq!(labels(submenu(&menu, "model_files")), view);
         let on: Vec<_> = [
             Action::ModelResetView,

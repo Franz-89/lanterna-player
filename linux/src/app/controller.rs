@@ -8,10 +8,6 @@
 //!
 //! It also owns the settings the window needs (volume and window size): loaded at start, saved on
 //! change (volume, a second after the last change) and on close.
-//!
-//! Commands and accessors beyond what the window uses today are for the overlay widgets of the
-//! following steps.
-#![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};

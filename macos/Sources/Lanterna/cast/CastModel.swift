@@ -58,18 +58,6 @@ enum CastModel {
         case .noEncoder: (Strings.text(.castNoEncoder), .error, nil)
         }
     }
-
-    /// The quality choices of the settings row, in the order of its options.
-    static let qualities: [CastQuality] = [.auto, .p1080, .p720, .p2160]
-
-    static func qualityName(_ quality: CastQuality) -> String {
-        switch quality {
-        case .auto: Strings.text(.castQualityAuto)
-        case .p1080: Strings.text(.castQuality1080)
-        case .p720: Strings.text(.castQuality720)
-        case .p2160: Strings.text(.castQuality2160)
-        }
-    }
 }
 
 /// Where the `ffmpeg` that converts videos for the TV is: next to the bundled libmpv (`Contents/Frameworks`, or

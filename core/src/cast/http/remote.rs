@@ -14,8 +14,10 @@ pub mod qr;
 mod rules;
 #[cfg(test)]
 mod tests;
+mod words;
 
 pub use rules::{FileWatch, RemoteInput, TvView};
+pub use words::{RemotePage, text_ids};
 
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_STREAMS: usize = 4;
@@ -178,14 +180,6 @@ impl RemoteState {
             ..Self::default()
         }
     }
-}
-
-/// Localized UI strings and theme values supplied by the host's generated catalogs.
-pub struct RemotePage {
-    pub language: String,
-    pub strings: serde_json::Value,
-    /// CSS custom properties generated from the host theme.
-    pub theme: String,
 }
 
 #[derive(Default)]

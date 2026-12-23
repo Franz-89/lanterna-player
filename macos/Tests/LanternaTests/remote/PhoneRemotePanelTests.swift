@@ -26,7 +26,7 @@ import Testing
         #expect(rows[3].detail == Strings.text(.remoteNoPhones))
         #expect(self.rows(clients: ["10.0.0.2", "10.0.0.3"])[3].detail == "10.0.0.2\n10.0.0.3")
         #expect(rows.allSatisfy { $0.id.isRemote })
-        #expect(SettingsRowID.settingsRows.allSatisfy { !$0.isRemote })
+        #expect(SettingsRows.rows(for: Settings.forTests()).allSatisfy { !$0.id.isRemote })
     }
 
     @Test func theQrRowStaysOnScreenInASmallWindowAndTheOthersWrapTheirText() {
@@ -77,16 +77,5 @@ import Testing
         let code = children.first { $0.accessibilityLabel() == Strings.text(.remoteCode) }
         #expect(code?.accessibilityValue() as? String == "abc")
         #expect(view.accessibilityLabel() == Strings.text(.remoteTitle))
-    }
-
-    @Test func thePagePassesTheWindowsWordsAndColoursAsCss() {
-        let page = PhoneRemotePage.make()
-        #expect(page.language == Strings.language.code)
-        #expect(page.words.map(\.name).first == "title")
-        #expect(page.words.count == 26)
-        #expect(page.words.first { $0.name == "undo" }?.text == Strings.text(.skipUndo))
-        #expect(page.theme.hasPrefix("--background:rgba("))
-        #expect(page.theme.contains("--accent:rgba(255,194,99,1);"))
-        #expect(page.theme.split(separator: ";").count == 9)
     }
 }

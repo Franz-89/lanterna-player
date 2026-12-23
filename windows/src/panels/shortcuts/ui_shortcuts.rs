@@ -3,7 +3,7 @@
 use crate::draw::SettingsUi;
 use crate::draw::Ui;
 use crate::draw::gfx::Result;
-use crate::panels::settings::settings_panel::SettingsPanel;
+use crate::panels::settings::settings_panel::{PanelKind, rows_panel};
 use crate::panels::shortcuts::shortcuts_panel::{self, ShortcutsPanel};
 pub use lanterna_kit::gfx;
 
@@ -27,7 +27,8 @@ impl Ui {
             shortcuts_panel::Face::Cap => fonts.measure(t, &fonts.button),
             shortcuts_panel::Face::Desc => fonts.measure(t, &fonts.note),
         };
-        let panel = ShortcutsPanel::new(self.shortcuts_width(), height, &measure, model_open);
+        let panel =
+            shortcuts_panel::shortcuts_panel(self.shortcuts_width(), height, &measure, model_open);
         self.replace_overlay(|prev, t| match prev {
             Some(s) => SettingsUi {
                 about: None,
@@ -37,7 +38,7 @@ impl Ui {
             },
             None => SettingsUi {
                 shortcuts: Some(panel),
-                ..SettingsUi::bare(SettingsPanel::new(Vec::new(), height), t)
+                ..SettingsUi::bare(rows_panel(PanelKind::Settings, Vec::new(), height), t)
             },
         })
     }

@@ -51,7 +51,6 @@ enum Theme {
     /// The turn of the spinner's arc (radians) and its line.
     static let workingArcSweep: CGFloat = 4.4
     static let workingArcWidth: CGFloat = 1.75
-    static let tooltipMaxH: CGFloat = 168
     static let tooltipThumbBorder = white(0.16)
     /// The glass look: a wash from the top, and the rim, as alphas of white at `glassStops`.
     static let glassStops: [NSNumber] = [0, 0.24, 0.68, 1]

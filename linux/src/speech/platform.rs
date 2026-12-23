@@ -16,7 +16,7 @@ use lanterna_core::speech::process::{ServerLaunch, TiedChild};
 use lanterna_core::speech::run::SpeechEvent;
 use lanterna_core::speech::texts;
 
-use super::{Events, gpu, models, translate};
+use super::{Events, gpu, translate};
 use crate::i18n::{self, Key};
 
 /// This application, as the worker threads see it.
@@ -64,7 +64,8 @@ fn die_with_parent(cmd: &mut Command) {
 
 impl Platform for LinuxPlatform {
     type Server = TiedChild;
-    const TRANSLATION_POLICY: TranslationPolicy = models::POLICY;
+    /// The translation runs on the processor when the graphics card cannot hold the light model.
+    const TRANSLATION_POLICY: TranslationPolicy = TranslationPolicy::CpuFallback;
 
     fn send(&self, event: SpeechEvent) {
         self.events.push(event);

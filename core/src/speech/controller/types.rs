@@ -287,12 +287,7 @@ pub enum Notice {
 }
 
 /// How a notice is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Severity {
-    Info,
-    Warning,
-    Error,
-}
+pub use crate::controls::notice::Severity;
 
 impl Notice {
     pub fn severity(self) -> Severity {

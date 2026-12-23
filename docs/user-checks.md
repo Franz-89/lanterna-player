@@ -269,3 +269,37 @@ Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one an
 - [ ] Open Statistics on a real 4K HDR video; compare the values with the media, copy the report and read the paste. With an address that has dummy credentials and a query, check the panel, the copied report, the window title and the log show none of them.
 - [ ] Check Statistics with a screen reader and at high DPI, and that opening the panel, changing file and closing it leaves no timer running.
 - [ ] On Linux with passthrough on and an AC-3 file, unplug the receiver (or pick an output that refuses the bitstream) while it plays and at start: the sound should come back decoded within a few seconds, the volume and mute work again, and the next file tries the receiver again. Mute before the receiver starts and check the speaker button turns it off.
+
+## After the code audit: rules moved into core (all platforms)
+
+Short checks on real devices. Everything below should look and behave as before.
+
+### Windows
+
+- [ ] Open a 360° video and drag the view: the picture follows the pointer; the shared shader gives the same picture as before.
+- [ ] With Narrator on, move over the control bar, the menus and the setup window: every control is read with its name, role and value.
+- [ ] Start an update download, disconnect the network for a minute (or stop the app), then start again: the download resumes and does not start from zero.
+- [ ] Start casting for the first time: the firewall question appears once and the cast works after answering it.
+- [ ] Sign out of Windows during a cast and sign in again: the TV does not keep playing from a dead session.
+- [ ] With generated subtitles on, switch the audio track twice quickly: the subtitles end up matching the final track.
+
+### macOS
+
+- [ ] Open the menus while a file is loading: they open, and the entries that need a loaded file are off.
+- [ ] Enter picture-in-picture: the small window has the same size as on Windows and Linux and keeps it after reopening.
+- [ ] Turn on automatic translation for the first time: the model download asks first and, once done, the translated subtitles appear.
+- [ ] Run `Lanterna a.mkv b.mkv` from Terminal: both files go to the playlist (see the open item in the plan).
+
+### Linux
+
+- [ ] With Orca on, move through the menus: each entry is read with its name and state.
+- [ ] In the Flatpak, open the subtitles row of the gear panel: it shows the same rows as the system build.
+- [ ] Play audio with a cover: the media panel of the desktop shows the cover picture.
+- [ ] Set the sleep timer to suspend: the countdown shows, then the PC suspends and wakes without the player running again by itself.
+
+### Casting to a real TV (any platform)
+
+- [ ] Press stop while the TV is still loading: the app returns to local playback with no error and no stuck spinner.
+- [ ] Open another file during a cast: the TV changes to the new file.
+- [ ] Close the app during a cast: the TV stops.
+- [ ] Use the TV remote (play, pause, volume, seek): the app shows the same state.

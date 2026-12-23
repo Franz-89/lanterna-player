@@ -296,7 +296,7 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
         Key::Settings,
         None,
         Role::Group,
-        p.kind.title(),
+        text_of(p.kind.title()),
         at,
     ));
     let parent = Some(Key::Settings);
@@ -307,8 +307,7 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
         SettingsPanel::close_rect(),
         p.focus == Stop::Close,
     ));
-    let parts = p.parts();
-    for (i, row) in p.rows.iter().enumerate() {
+    for (i, row) in p.rows().iter().enumerate() {
         let control = p.control_rect(i);
         let focused = p.focus == Stop::Row(i);
         let mut s = Spec::new(Key::Row(i), parent, Role::Group, row.label, control);
@@ -318,7 +317,7 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
                 // Read-only: the label with the value as its description. The QR code has no
                 // value: it is described by the link it holds, from the link row.
                 s.description = Some(if row.id == RowId::RemoteQr {
-                    p.rows
+                    p.rows()
                         .iter()
                         .find(|r| r.id == RowId::RemoteAddress)
                         .and_then(|r| r.detail.clone())
@@ -330,13 +329,13 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
             Control::Switch { on } => {
                 s.role = Role::Switch;
                 s.checked = Some(*on);
-                s.description = row.hint.map(str::to_string);
+                s.description = row.hint_text().map(str::to_string);
                 s.focused = focused;
             }
             Control::Stepper { .. } => {
                 // Windows: a button that moves to the next choice, the choice as its value.
                 s.role = Role::Button;
-                s.description = Some(row.selected_label());
+                s.description = Some(row.selected_label(&text_of));
                 s.focused = focused;
             }
             Control::Action { value, .. } => {
@@ -350,15 +349,18 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
                 });
                 s.focused = focused;
             }
-            Control::Segmented { .. } => {}
+            // The choices follow as nodes of their own; the row says what they are for.
+            Control::Segmented { .. } => {
+                s.description = row.hint_text().map(str::to_string);
+            }
         }
         out.push(s);
-        if let Control::Segmented { options, selected } = &row.control {
+        if let Control::Segmented {
+            options, selected, ..
+        } = &row.control
+        {
             for (j, option) in options.iter().enumerate() {
-                let r = parts
-                    .iter()
-                    .find(|(part, _)| *part == SettingsPart::Segment(i, j))
-                    .map_or(control, |(_, r)| *r);
+                let r = p.segment_rect(i, j).unwrap_or(control);
                 let mut c = Spec::new(
                     Key::Segment(i, j),
                     Some(Key::Row(i)),
@@ -415,7 +417,7 @@ pub(super) fn about_specs(a: &AboutPanel, at: Rect, out: &mut Vec<Spec>) {
             i18n::about_open_notices(),
         ));
     }
-    for (n, text) in a.item_texts().into_iter().enumerate() {
+    for (n, text) in a.item_texts(&text_of).into_iter().enumerate() {
         out.push(Spec::new(
             Key::AboutItem(n),
             parent,

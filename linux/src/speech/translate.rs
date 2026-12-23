@@ -4,8 +4,8 @@ use std::path::Path;
 
 use lanterna_core::speech::catalog::Component;
 
-use super::models::Why;
 use crate::i18n;
+use lanterna_core::speech::model_policy::Why;
 
 mod texts;
 

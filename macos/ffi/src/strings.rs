@@ -10,7 +10,7 @@ use std::sync::RwLock;
 
 use lanterna_core::common::messages::Word;
 use lanterna_core::input::{Platform, text_ids};
-use lanterna_core::{controls, menu};
+use lanterna_core::{cast::http::remote, controls, menu, panels};
 
 macro_rules! keys {
     ($($variant:ident => $name:literal,)*) => {
@@ -54,6 +54,8 @@ pub fn set_texts(texts: HashMap<String, String>) {
         .chain(text_ids(Platform::MacOs))
         .chain(menu::text_ids(Platform::MacOs))
         .chain(controls::text_ids().iter().copied())
+        .chain(panels::text_ids().iter().copied())
+        .chain(remote::text_ids())
         .filter_map(|name| {
             let text = texts.get(name)?;
             let same = held
