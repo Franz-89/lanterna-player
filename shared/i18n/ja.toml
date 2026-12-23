@@ -668,6 +668,7 @@ model_missing_files = "このモデルの一部のファイルが不足してい
 info_model_triangles = "三角形数"
 info_model_vertices = "頂点数"
 info_model_parts = "パーツ数"
+info_model_points = "点の数"
 info_model_textures = "テクスチャ"
 info_model_missing = "不足ファイル"
 

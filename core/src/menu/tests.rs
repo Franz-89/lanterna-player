@@ -957,6 +957,7 @@ fn model() -> MenuState {
         auto_rotate: true,
         layers: crate::model3d::ModelLayers::NONE,
         available: crate::model3d::ModelLayers::NONE,
+        triangles: true,
     });
     s
 }
@@ -1026,6 +1027,30 @@ fn a_model_has_a_menu_of_its_own() {
     let key = |a: &Action| item(&menu, a).unwrap().2;
     assert_eq!(key(&Action::ToggleWireframe), "W");
     assert_eq!(key(&Action::ShowImageInfo), "I");
+}
+
+#[test]
+fn the_wireframe_and_the_layers_need_what_they_act_on() {
+    let mut facts = model().facts;
+    let can = facts.availability(Platform::MacOs);
+    assert!(can.model && can.model_wireframe && !can.model_layers);
+    let view = facts.model.as_mut().unwrap();
+    view.triangles = false;
+    view.available = crate::model3d::ModelLayers::ALL;
+    let can = facts.availability(Platform::MacOs);
+    assert!(can.model && !can.model_wireframe && can.model_layers);
+    facts.has_media = false;
+    let can = facts.availability(Platform::MacOs);
+    assert!(!can.model && !can.model_wireframe && !can.model_layers);
+}
+
+#[test]
+fn the_wireframe_entry_is_off_for_a_cloud() {
+    let mut s = model();
+    s.facts.model.as_mut().unwrap().triangles = false;
+    let menu = menu(&s);
+    assert!(!item(&menu, &Action::ToggleWireframe).unwrap().1);
+    assert!(item(&menu, &Action::ToggleTurntable).unwrap().1);
 }
 
 #[test]

@@ -584,6 +584,7 @@ fn model_state() -> MenuState {
         auto_rotate: false,
         layers: ModelLayers::only(ModelLayer::Color),
         available: ModelLayers::only(ModelLayer::Color).with(ModelLayer::Glow),
+        triangles: true,
     });
     s
 }

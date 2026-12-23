@@ -368,6 +368,8 @@ mod tests {
             up: UpAxis::Y,
             warnings: Vec::new(),
             vertex_colors: false,
+            points: Vec::new(),
+            cloud: Default::default(),
         }
     }
 

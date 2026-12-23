@@ -373,6 +373,7 @@ impl Player {
             stop: AtomicBool::new(false),
             model: Mutex::new(None),
             model_epoch: AtomicU64::new(0),
+            model_dragging: AtomicBool::new(false),
             model_layers: Mutex::new(ModelLayers::ALL),
             waiting: AtomicBool::new(false),
             hand_over: Mutex::default(),

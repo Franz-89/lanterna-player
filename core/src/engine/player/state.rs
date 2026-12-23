@@ -294,6 +294,8 @@ pub(super) struct Shared {
     pub(super) model: Mutex<Option<Arc<ModelView>>>,
     /// Counts the changes of `model`: an mpv event that was being handled while it changed is repaired.
     pub(super) model_epoch: AtomicU64,
+    /// The host holds a drag of the model: a model that opens meanwhile starts out moving.
+    pub(super) model_dragging: AtomicBool,
     /// The layers of the look the user has on, kept across models (a leaf lock): the next model opens
     /// with them. Not saved: the first model of a run has every layer on.
     pub(super) model_layers: Mutex<ModelLayers>,

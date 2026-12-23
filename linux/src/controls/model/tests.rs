@@ -578,6 +578,7 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
             has_media: true,
             profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Model),
             model: Some(lanterna_core::ModelViewState {
+                triangles: true,
                 wireframe: false,
                 auto_rotate: true,
                 layers: lanterna_core::model3d::ModelLayers::NONE,
@@ -604,6 +605,7 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
     assert!(!bar.widget(WidgetId::Wireframe).unwrap().active);
     // The switches are the model's: the buttons follow them.
     v.facts.model = Some(lanterna_core::ModelViewState {
+        triangles: true,
         wireframe: true,
         auto_rotate: false,
         layers: lanterna_core::model3d::ModelLayers::NONE,
@@ -614,6 +616,7 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
     assert!(bar.widget(WidgetId::Wireframe).unwrap().active);
     // With layers the gear opens, and it is lit while its panel is open.
     v.facts.model = Some(lanterna_core::ModelViewState {
+        triangles: true,
         wireframe: true,
         auto_rotate: false,
         layers: lanterna_core::model3d::ModelLayers::ALL,
@@ -636,6 +639,7 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
     assert!(info.visible && info.enabled && !info.active);
     assert!(bar.focus_order().contains(&WidgetId::Info));
     v.facts.model = Some(lanterna_core::ModelViewState {
+        triangles: true,
         wireframe: true,
         auto_rotate: false,
         layers: lanterna_core::model3d::ModelLayers::NONE,

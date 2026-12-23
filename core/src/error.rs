@@ -36,7 +36,7 @@ pub enum CoreError {
     #[error("unsupported RAW format ({maker})")]
     UnsupportedRaw { maker: String },
     /// A 3D model needs something the loaders do not have yet (`feature` names it in English, for
-    /// example "Draco" or "point clouds"); the file that was open stays open, and the shell
+    /// example "Draco" or "line models"); the file that was open stays open, and the shell
     /// shows a notice that names the feature.
     #[error("unsupported 3D model feature: {feature}")]
     UnsupportedModel { feature: String },

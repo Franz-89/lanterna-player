@@ -676,6 +676,7 @@ fn the_layers_of_a_model_gear_are_switches_that_follow_their_state() {
                 lanterna_core::media::formats::MediaKind::Model,
             ),
             model: Some(ModelViewState {
+                triangles: true,
                 wireframe: false,
                 auto_rotate: false,
                 layers,

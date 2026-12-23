@@ -409,9 +409,9 @@ final class InputController {
 
     func mouseUp(_ event: NSEvent) {
         defer { pressEvent = nil }
-        if let drag = modelDrag {
+        if modelDrag != nil {
             modelDrag = nil
-            controls.endModelDrag(drag.kind)
+            controls.endModelDrag()
             return
         }
         if endPan() { return }

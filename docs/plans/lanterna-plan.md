@@ -1979,7 +1979,7 @@ Still to do, found during this work:
 - [x] Draco and meshopt
 - [x] FBX
 - [x] 3MF
-- [ ] Point clouds
+- [x] Point clouds
 - [x] KTX2 textures
 - [ ] USDZ: trial on real files, then the decision
 - [x] `.blend`: trial of the conversion through Blender

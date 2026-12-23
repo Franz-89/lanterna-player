@@ -116,6 +116,8 @@ pub struct ModelDetails {
     pub format: crate::model3d::ModelFormat,
     pub triangles: u64,
     pub vertices: u64,
+    /// Points of a cloud (0 for a mesh).
+    pub points: u64,
     /// Ranges of the index buffer drawn with one material.
     pub parts: u32,
     /// Texture images the model names (not decoded yet when the file opens).
@@ -132,6 +134,7 @@ impl ModelDetails {
             format: scene.format,
             triangles: scene.triangle_count() as u64,
             vertices: scene.vertex_count() as u64,
+            points: scene.point_count() as u64,
             parts: u32::try_from(scene.parts.len()).unwrap_or(u32::MAX),
             textures: u32::try_from(scene.textures.len()).unwrap_or(u32::MAX),
             file_size,

@@ -46,6 +46,7 @@ fn scrolling_up_zooms_in() {
 fn only_a_missing_file_warns_about_files() {
     use lanterna_core::model3d::ModelFormat;
     let details = |warnings| ModelDetails {
+        points: 0,
         format: ModelFormat::Obj,
         triangles: 1,
         vertices: 3,

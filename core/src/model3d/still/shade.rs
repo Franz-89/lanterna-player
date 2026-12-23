@@ -39,7 +39,7 @@ pub(super) const MIRRORED: &[&str] = &[
     "if n_length > 1e-6",
 ];
 
-type V3 = [f32; 3];
+pub(super) type V3 = [f32; 3];
 
 fn dot(a: V3, b: V3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -154,6 +154,11 @@ impl<'a> Shader<'a> {
         }
     }
 
+    /// The eye in the world.
+    pub(super) fn eye(&self) -> V3 {
+        xyz(self.frame.eye)
+    }
+
     pub(super) fn view_proj(&self) -> [f64; 16] {
         self.view_proj
     }
@@ -252,6 +257,48 @@ impl<'a> Shader<'a> {
         })
     }
 
+    /// The light on a surface with unit normal `n` seen along `v`, as `lighting` in `model.wgsl`.
+    pub(super) fn light(
+        &self,
+        albedo: V3,
+        n: V3,
+        v: V3,
+        (metallic, roughness): (f32, f32),
+        emissive: V3,
+    ) -> V3 {
+        let up = xyz(self.frame.up);
+        let right = xyz(self.frame.right);
+        let sky = |d: V3| mix(0.07, 0.30, 0.5 + 0.5 * dot(d, up));
+        let key = normalize(xyz(self.frame.light));
+        let fill = normalize(add(
+            add(scale(right, -0.8), scale(up, -0.35)),
+            scale(v, 0.5),
+        ));
+
+        let ambient = sky(n);
+        let key_diffuse = ((dot(n, key) + 0.2) / 1.2).clamp(0.0, 1.0);
+        let fill_diffuse = dot(n, fill).clamp(0.0, 1.0);
+        let diffuse_light = ambient + 0.66 * key_diffuse + 0.1 * fill_diffuse;
+        let diffuse_weight = 1.0 - 0.3 * metallic;
+        let luminance = dot(albedo, [0.2126, 0.7152, 0.0722]);
+        let lift = 1.0 + 0.9 * (1.0 - luminance.clamp(0.0, 1.0).sqrt());
+
+        let f0: V3 = std::array::from_fn(|k| mix(0.04, albedo[k], metallic));
+        let h = normalize(add(key, v));
+        let r4 = roughness * roughness * roughness * roughness;
+        let shininess = (2.0 / r4 - 2.0).clamp(4.0, 400.0);
+        let normalization = ((shininess + 8.0) / 25.0).min(6.0);
+        let highlight = dot(n, h).max(0.0).powf(shininess)
+            * normalization
+            * (dot(n, key) * 4.0).clamp(0.0, 1.0);
+        let reflected = sub(scale(n, 2.0 * dot(v, n)), v);
+        let surroundings = 1.6 * sky(reflected) * (1.0 - 0.5 * roughness);
+
+        let diffuse = diffuse_light * diffuse_weight * lift * 0.92;
+        let specular = 0.32 * highlight + metallic * surroundings;
+        std::array::from_fn(|k| albedo[k] * diffuse + f0[k] * specular + emissive[k])
+    }
+
     /// The colour of the sample, as `fs_main` computes it.
     pub(super) fn shade(&self, slot: u32, first_index: usize, x: i32, y: i32) -> Option<Shaded> {
         let slot = self.slots.get(slot as usize)?;
@@ -286,40 +333,9 @@ impl<'a> Shader<'a> {
             n = geometric;
         }
 
-        let up = xyz(self.frame.up);
-        let right = xyz(self.frame.right);
-        let sky = |d: V3| mix(0.07, 0.30, 0.5 + 0.5 * dot(d, up));
         let metallic = u.params[0].clamp(0.0, 1.0);
         let roughness = u.params[1].clamp(0.06, 1.0);
-        let key = normalize(xyz(self.frame.light));
-        let fill = normalize(add(
-            add(scale(right, -0.8), scale(up, -0.35)),
-            scale(v, 0.5),
-        ));
-
-        let ambient = sky(n);
-        let key_diffuse = ((dot(n, key) + 0.2) / 1.2).clamp(0.0, 1.0);
-        let fill_diffuse = dot(n, fill).clamp(0.0, 1.0);
-        let diffuse_light = ambient + 0.66 * key_diffuse + 0.1 * fill_diffuse;
-        let diffuse_weight = 1.0 - 0.3 * metallic;
-        let luminance = dot(albedo, [0.2126, 0.7152, 0.0722]);
-        let lift = 1.0 + 0.9 * (1.0 - luminance.clamp(0.0, 1.0).sqrt());
-
-        let f0: V3 = std::array::from_fn(|k| mix(0.04, albedo[k], metallic));
-        let h = normalize(add(key, v));
-        let r4 = roughness * roughness * roughness * roughness;
-        let shininess = (2.0 / r4 - 2.0).clamp(4.0, 400.0);
-        let normalization = ((shininess + 8.0) / 25.0).min(6.0);
-        let highlight = dot(n, h).max(0.0).powf(shininess)
-            * normalization
-            * (dot(n, key) * 4.0).clamp(0.0, 1.0);
-        let reflected = sub(scale(n, 2.0 * dot(v, n)), v);
-        let surroundings = 1.6 * sky(reflected) * (1.0 - 0.5 * roughness);
-
-        let diffuse = diffuse_light * diffuse_weight * lift * 0.92;
-        let specular = 0.32 * highlight + metallic * surroundings;
-        let color: V3 =
-            std::array::from_fn(|k| albedo[k] * diffuse + f0[k] * specular + emissive[k]);
+        let color = self.light(albedo, n, v, (metallic, roughness), emissive);
         Some(pack(color, alpha))
     }
 }
