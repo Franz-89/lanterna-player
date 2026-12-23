@@ -34,6 +34,7 @@ mod stl;
 mod texture;
 mod texture_stream;
 mod threemf;
+mod usd;
 
 use std::path::Path;
 
