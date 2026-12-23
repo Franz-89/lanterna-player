@@ -27,14 +27,17 @@ impl Inner {
             Some(Panel::Shortcuts(s)) => s.hit(lx, ly).map(PanelPart::Shortcuts),
             Some(Panel::Playlist(l)) => l.hit(lx, ly).map(PanelPart::Playlist),
             Some(Panel::Gear(g)) => g.hit(lx, ly).map(PanelPart::Gear),
-            None => None,
+            Some(Panel::Edit(_)) | None => None,
         }))
     }
 
     /// Hover over the panel; true while the pointer is on it.
-    pub(crate) fn panel_hover(&self, x: f32, y: f32) -> bool {
+    pub(crate) fn panel_hover(self: &Rc<Self>, x: f32, y: f32) -> bool {
         if !self.panel_open() {
             return false;
+        }
+        if self.editing() {
+            return self.edit_hover(x, y);
         }
         let hit = self.panel_hit(x, y);
         let hot = hit.flatten();
@@ -75,7 +78,7 @@ impl Inner {
                 };
                 update_hot(&mut g.hot, new, pressed)
             }
-            None => false,
+            Some(Panel::Edit(_)) | None => false,
         });
         if changed {
             self.layer.queue_draw();
@@ -84,14 +87,15 @@ impl Inner {
     }
 
     /// The pointer left the window: nothing of the panel is hot any more.
-    pub(crate) fn panel_hover_clear(&self) {
+    pub(crate) fn panel_hover_clear(self: &Rc<Self>) {
+        self.edit_pointer_left();
         self.layer.with(|m| match &mut m.panel {
             Some(Panel::Settings(s)) => s.hot = None,
             Some(Panel::About(a)) => a.hot = None,
             Some(Panel::Shortcuts(s)) => s.hot = None,
             Some(Panel::Playlist(l)) => l.hot = None,
             Some(Panel::Gear(g)) => g.hot = None,
-            None => {}
+            Some(Panel::Edit(_)) | None => {}
         });
         self.layer.queue_draw();
     }
@@ -100,6 +104,9 @@ impl Inner {
     pub(crate) fn panel_press(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) -> bool {
         if !self.panel_open() {
             return false;
+        }
+        if self.editing() {
+            return self.edit_press(gesture, x, y);
         }
         match self.panel_hit(x, y) {
             None => {
@@ -152,6 +159,9 @@ impl Inner {
 
     /// The button went up (or the gesture ended). Returns true when it finished a press on the panel.
     pub(crate) fn panel_release(self: &Rc<Self>, x: f32, y: f32) -> bool {
+        if self.edit_release(x, y) {
+            return true;
+        }
         let Some(part) = self.s.borrow_mut().panel_pressed.take() else {
             return false;
         };
@@ -163,7 +173,8 @@ impl Inner {
     }
 
     /// The press was cancelled: nothing is pressed any more.
-    pub(crate) fn panel_cancel(&self) {
+    pub(crate) fn panel_cancel(self: &Rc<Self>) {
+        self.edit_cancel();
         if self.s.borrow_mut().panel_pressed.take().is_some() {
             self.set_panel_pressed(None);
         }
@@ -205,9 +216,12 @@ impl Inner {
     }
 
     /// The wheel over the panel scrolls it. Returns true when it was used.
-    pub(crate) fn panel_wheel(&self, delta: f64) -> bool {
+    pub(crate) fn panel_wheel(self: &Rc<Self>, delta: f64) -> bool {
         if !self.panel_open() {
             return false;
+        }
+        if self.editing() {
+            return self.edit_wheel(delta);
         }
         let Some((x, y)) = self.s.borrow().mouse else {
             return false;
@@ -222,7 +236,7 @@ impl Inner {
             Some(Panel::Shortcuts(s)) => s.scroll_by(by),
             Some(Panel::Playlist(l)) => l.scroll_by(by),
             Some(Panel::Gear(g)) => g.scroll_by(by),
-            None => {}
+            Some(Panel::Edit(_)) | None => {}
         });
         self.layer.queue_draw();
         // Another part may now lie under the pointer, which did not move.

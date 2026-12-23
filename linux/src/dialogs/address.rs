@@ -94,11 +94,11 @@ impl Inner {
     /// close, as they do when a file opens from the picker.
     pub(crate) fn open_address_input(self: &Rc<Self>, input: &str) {
         match address_to_open(input) {
-            Some(path) => {
-                self.close_panel();
-                self.close_gear();
-                self.controller.open(path);
-            }
+            Some(path) => self.after_editor(move |i| {
+                i.close_panel();
+                i.close_gear();
+                i.controller.open(path);
+            }),
             None => self.osd_error(|| i18n::text(Key::AddressInvalid).to_owned()),
         }
     }

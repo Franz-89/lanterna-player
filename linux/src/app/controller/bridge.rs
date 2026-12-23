@@ -1,6 +1,10 @@
 //! How the player's events reach the main loop: the raw events, the bridge and its listener.
 
+use lanterna_core::EditEnd;
+use lanterna_core::image::save::{EditError, Saved};
+
 use super::*;
+use crate::panels::photo_edit::EditNews;
 
 // ---------------------------------------------------------------------------------------------
 // Core -> main loop
@@ -112,6 +116,8 @@ pub(crate) enum Raw {
         loaded_at: Option<Instant>,
         rows: Option<Vec<InfoRow>>,
     },
+    /// The photo editor has news.
+    Edit(crate::panels::photo_edit::EditNews),
 }
 
 /// Queue shared between the core's threads and the main loop.
@@ -229,5 +235,17 @@ impl PlayerListener for BridgeListener {
         if !written {
             self.0.push(Raw::RotationNotSaved);
         }
+    }
+
+    fn on_edit_ready(&self, result: Result<(), EditError>) {
+        self.0.push(Raw::Edit(EditNews::Ready(result)));
+    }
+
+    fn on_edit_saved(&self, result: Result<Saved, EditError>) {
+        self.0.push(Raw::Edit(EditNews::Saved(result)));
+    }
+
+    fn on_edit_ended(&self, reason: EditEnd) {
+        self.0.push(Raw::Edit(EditNews::Ended(reason)));
     }
 }

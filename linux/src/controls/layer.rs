@@ -157,7 +157,7 @@ impl Layer {
 
     /// `f` runs when a screen reader sets the value of the seek or volume slider; it returns
     /// whether the value was taken.
-    pub fn connect_a11y_value(&self, f: impl Fn(WidgetId, f64) -> bool + 'static) {
+    pub fn connect_a11y_value(&self, f: impl Fn(a11y::Key, f64) -> bool + 'static) {
         *self.imp().on_value.borrow_mut() = Some(Rc::new(f));
     }
 

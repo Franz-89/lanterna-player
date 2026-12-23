@@ -66,7 +66,7 @@ impl Inner {
                     i.osd_error(move || i18n::error_open().to_owned());
                 }
                 if !paths.is_empty() {
-                    i.controller.open_paths(paths);
+                    i.after_editor(move |i| i.controller.open_paths(paths));
                 }
             })
         });

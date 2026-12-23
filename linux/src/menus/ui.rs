@@ -480,7 +480,9 @@ impl Inner {
                     return;
                 };
                 let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
-                alive(&weak, |i| i.controller.open(path));
+                alive(&weak, |i| {
+                    i.after_editor(move |i| i.controller.open(path));
+                });
             }
         });
         actions.add_action(&open_recent);
@@ -502,6 +504,7 @@ impl Inner {
         plain("open-address", true, |i| i.address_dialog());
         plain("statistics", true, |i| i.toggle_statistics());
         plain("image-info", true, |i| i.execute(Command::ShowImageInfo));
+        plain("edit-picture", true, |i| i.execute(Command::EditPicture));
         plain("motion", true, |i| i.execute(Command::ToggleMotion));
         plain("model-reset-view", true, |i| {
             i.execute(Command::ModelResetView)

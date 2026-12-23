@@ -21,6 +21,7 @@ use gtk::prelude::*;
 use lanterna_core::{Player, RenderHost, Still};
 
 use super::dmabuf::{FOURCC_XRGB8888, Memory, Targets};
+use super::edit_pass::EditPassGl;
 use super::model::{Drawn, ModelPass, Wake, keep_ticking};
 use super::still::{self, Picture, Stills};
 use super::{Hooks, VideoFrame};
@@ -53,6 +54,7 @@ struct Inner {
     loader: RefCell<Option<Arc<GlLoader>>>,
     /// The second pass of 360 video, in our context.
     sphere: RefCell<Option<SpherePass>>,
+    edit: RefCell<Option<EditPassGl>>,
     /// The renderer of 3D models, in our context, made when the first one is drawn.
     model: RefCell<ModelPass>,
     /// An animation of the model drives the redraws (see `keep_ticking`).
@@ -115,6 +117,7 @@ impl OffloadView {
             context: RefCell::new(None),
             loader: RefCell::new(None),
             sphere: RefCell::new(None),
+            edit: RefCell::new(None),
             model: RefCell::new(ModelPass::new(wake)),
             ticking: Rc::new(Cell::new(false)),
             targets: RefCell::new(None),
@@ -243,6 +246,7 @@ impl Inner {
             .collect();
         let targets = Targets::new(&loader, &formats)?;
         *self.sphere.borrow_mut() = SpherePass::new(&loader);
+        *self.edit.borrow_mut() = EditPassGl::new(&loader);
         *self.loader.borrow_mut() = Some(loader);
         let mut slot = self.targets.borrow_mut();
         let targets = slot.insert(targets);
@@ -452,6 +456,14 @@ impl Inner {
 
     /// Draws mpv's current frame, or the 360 view of it, into the buffer `fbo`.
     fn draw_video(&self, player: &Player, fbo: i32, size: (i32, i32)) -> Result<bool, String> {
+        // The photo editor's preview; a dmabuf has its first row at the top.
+        if let Some(pass) = self.edit.borrow_mut().as_mut()
+            && let Some(drawn) = pass.render(player, fbo, size, true, |fbo, w, h| {
+                player.render_frame(fbo, w, h, false)
+            })
+        {
+            return drawn;
+        }
         let mut sphere = self.sphere.borrow_mut();
         let active = sphere::active(player);
         if let Some(pass) = sphere.as_mut() {
@@ -548,6 +560,9 @@ impl Inner {
             surface.disconnect(watch);
         }
         if let Some(mut pass) = self.sphere.borrow_mut().take() {
+            pass.free();
+        }
+        if let Some(mut pass) = self.edit.borrow_mut().take() {
             pass.free();
         }
         self.ticking.set(false);

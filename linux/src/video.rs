@@ -10,6 +10,7 @@
 //! switches to the GLArea path by itself, keeping the file and its position.
 
 mod dmabuf;
+mod edit_pass;
 pub(crate) mod gl;
 mod glarea;
 mod model;

@@ -43,6 +43,9 @@ impl Inner {
         if crate::pip::is_pip() || !self.profile().gear {
             return;
         }
+        if self.leave_editor_for(|i| i.open_gear()) {
+            return;
+        }
         let Some(load) = self.current_gear_load() else {
             return;
         };

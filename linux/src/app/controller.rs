@@ -161,6 +161,8 @@ pub enum Update {
         loaded_at: Option<Instant>,
         rows: Option<Vec<InfoRow>>,
     },
+    /// The photo editor has news.
+    Edit(crate::panels::photo_edit::EditNews),
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -578,6 +580,8 @@ impl Controller {
                     rows,
                 }),
                 Raw::ImageInfo { .. } => {}
+                Raw::Edit(_) if self.closing.get() => {}
+                Raw::Edit(news) => self.notify(&Update::Edit(news)),
                 Raw::Recent {
                     generation,
                     entries,

@@ -5,6 +5,7 @@ use lanterna_core::panels::{close_rect, scroll_thumb, viewport_height};
 
 use super::about::AboutPanel;
 use super::gear::GearPanel;
+use super::photo_edit::EditUi;
 use super::playlist::PlaylistPanel;
 use super::settings::SettingsPanel;
 use super::shortcuts::ShortcutsPanel;
@@ -21,6 +22,8 @@ pub enum Panel {
     Playlist(PlaylistPanel),
     /// The small settings panel above the bar's gear button.
     Gear(GearPanel),
+    /// The photo editor.
+    Edit(Box<EditUi>),
 }
 
 impl Panel {
@@ -32,6 +35,10 @@ impl Panel {
             Panel::Shortcuts(p) => p.set_size(ShortcutsPanel::width_for(client_w), height),
             Panel::Playlist(p) => p.set_size(PlaylistPanel::width_for(client_w), height),
             Panel::Gear(p) => p.set_max_height(height),
+            Panel::Edit(p) => {
+                p.panel.set_height(height);
+                p.height = height;
+            }
         }
     }
 
@@ -53,6 +60,7 @@ impl Panel {
             Panel::Shortcuts(p) => p.height,
             Panel::Playlist(p) => p.height,
             Panel::Gear(p) => p.height(),
+            Panel::Edit(p) => p.height,
         }
     }
 
@@ -63,6 +71,7 @@ impl Panel {
             Panel::Shortcuts(s) => crate::panels::shortcuts::draw(s, p),
             Panel::Playlist(l) => crate::panels::playlist::draw(l, p),
             Panel::Gear(g) => crate::panels::gear::draw::draw(g, p),
+            Panel::Edit(e) => crate::panels::photo_edit::draw::draw_edit(p, e),
         }
     }
 }
