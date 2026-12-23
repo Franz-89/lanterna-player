@@ -1174,12 +1174,14 @@
 
 Still to do, found during this work:
 
-- [ ] macOS and Linux: check camera RAW pictures and the new icons in the running apps, once those changes are merged
-- [ ] Linux: the open dialog takes one file only; Windows and macOS take several and make a playlist (`linux/src/dialogs/ui.rs` `pick_file` → `open_multiple`)
-- [ ] macOS: `Lanterna a.mkv b.mkv` on the command line plays only the first file; Windows and Linux make a playlist (`macos/Sources/Lanterna/app/CommandArguments.swift`)
-- [ ] Sleep timer fade: on Linux a volume the user changes during the fade becomes the new base (`fade_step`). Check whether Windows (`apply_fade`) and macOS (`fadeBase`) overwrite it, and put one rule in core
-- [ ] Shortcuts panel: same order of the rows on the three apps (Windows is the reference)
-- [ ] To confirm in the apps, seen only by reading the code: Linux translation-model hint empty while the hardware is read (Windows shows a fixed text); macOS asks Yes/No before deleting the translation model where the others ask Delete/Keep; number-pad keys on Linux
+- [x] macOS and Linux: camera RAW pictures checked in the running apps
+- [ ] macOS and Linux: check the new icons in the running apps, once that change is merged
+- [x] Linux: the open dialog takes one file only; Windows and macOS take several and make a playlist (`linux/src/dialogs/ui.rs` `pick_file` → `open_multiple`)
+- [x] macOS: `Lanterna a.mkv b.mkv` on the command line plays only the first file; Windows and Linux make a playlist (`macos/Sources/Lanterna/app/CommandArguments.swift`)
+- [x] Sleep timer fade: on Linux a volume the user changes during the fade becomes the new base (`fade_step`). Check whether Windows (`apply_fade`) and macOS (`fadeBase`) overwrite it, and put one rule in core
+- [x] Shortcuts panel: same order of the rows on the three apps (Windows is the reference)
+- [x] To confirm in the apps, seen only by reading the code: Linux translation-model hint empty while the hardware is read (Windows shows a fixed text); macOS asks Yes/No before deleting the translation model where the others ask Delete/Keep; number-pad keys on Linux Checked in the code: the hint and the number pad are right on Linux, and the question before deleting the model is Yes/No on all three apps.
+- [ ] Photo editor: rules written once per app to move to core, after the editor is merged. The course of a session (what waits for it to close, saving, late answers), the queue of requests, the keys the panel takes, what is off while editing, the room for the picture beside the panel and the shape of the crop frame
 - [x] Bar layout in core: the same computation is written in Windows (`controls/bottom_bar.rs`), Linux (`controls/layout.rs` and `layout/image.rs`) and macOS (`BarLayout.swift`), photo bar included. A change of its own, it touches Windows a lot
 - [x] Other logic written in more than one app, to move to core one piece at a time: skip and next-episode decisions, sleep timer steps, intro scan worker, statistics rows, audio window geometry, values offered in the settings, words and colours of the phone remote page, movement of the 360° view. Larger: gear panel, menu entries, key table, speech worker Done by the code audit series: the rules moved into core; what is still written twice is toolkit code (panel layouts of Windows and Linux, the UniFFI mirrors on macOS).
 - [x] Source files still over about 600 lines, tests excluded. Core: `cast/hls/mp4.rs`, `engine/player/load.rs`, `image/sniff.rs`, `cast/plan.rs`, `engine/mpv.rs`, `engine/player/image_view.rs`, `media/intro.rs`, `engine/player/events.rs`, `library/playlist.rs`, `media/thumbnails.rs`. Linux: `series/intro.rs`, `app/controller.rs`, `media_session/dbus.rs`. macOS bridge: `speech_ctl/auto_flow.rs`. Windows files were not looked at in this round Reviewed by the code audit series: files above 600 lines are listed in the pull request of its last step; no further split was made.
