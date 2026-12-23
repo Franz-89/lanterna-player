@@ -297,6 +297,11 @@ pub struct FolderPlaylist {
     index: usize,
     repeat: Repeat,
     shuffle: Option<Shuffle>,
+    /// Made from two or more files handed over together, not from a folder.
+    selection: bool,
+    /// The current entry was reached by going on, or by opening the playlist: not by going back and
+    /// not by picking it.
+    going_on: bool,
     /// Whether an entry is the clip of the photo beside it, for the entries that were looked at.
     /// It lives with the playlist: a new folder or selection reads the files again.
     clips: HashMap<PathBuf, bool>,
@@ -318,6 +323,8 @@ impl FolderPlaylist {
             index,
             repeat: Repeat::Off,
             shuffle: None,
+            selection: false,
+            going_on: true,
             clips: HashMap::new(),
         }
     }
@@ -434,6 +441,7 @@ impl FolderPlaylist {
     }
 
     /// Builds a playlist in input order, keeping only supported media and one entry per recording.
+    /// Two or more paths that give an entry make it a selection (see [`is_selection`](Self::is_selection)).
     pub fn from_files(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Self {
         Self::for_selected_open(paths).0
     }
@@ -451,13 +459,15 @@ impl FolderPlaylist {
         let mut seen = std::collections::HashSet::new();
         let mut first_selected = None;
         // `resolved`: the path is already one entry per recording (an AVCHD folder's clip).
+        // Whether the path gave an entry of its own.
         let mut push_path = |path: &Path, resolved: bool| {
             if resolved {
                 first_selected.get_or_insert_with(|| path.to_path_buf());
-                if seen.insert(recording_entry_key(path)) {
+                let new = seen.insert(recording_entry_key(path));
+                if new {
                     items.push(path.to_path_buf());
                 }
-                return;
+                return new;
             }
             let primary = primary_of(path);
             first_selected.get_or_insert_with(|| primary.clone());
@@ -467,26 +477,35 @@ impl FolderPlaylist {
                 .map_or(primary.as_path(), |(run, _)| run.first());
             let deduplicate =
                 recording.is_some() || crate::video360::insta360::is_insta360_name(entry);
-            if !deduplicate || seen.insert(recording_entry_key(entry)) {
+            let new = !deduplicate || seen.insert(recording_entry_key(entry));
+            if new {
                 items.push(entry.to_path_buf());
             }
+            new
         };
+        let mut files = 0;
         for path in &collected {
             if path.is_dir()
                 && let Some(avchd) = avchd::resolve_folder(path)
             {
                 // The folder was just resolved: its entries are already one per recording.
+                let mut new = false;
                 for entry in &avchd.entries {
-                    push_path(entry, true);
+                    new |= push_path(entry, true);
                 }
+                files += usize::from(new);
                 continue;
             }
             if is_cover(path) || !is_accepted_media_file(path) {
                 continue;
             }
-            push_path(path, false);
+            files += usize::from(push_path(path, false));
         }
-        (Self::new(items, 0), first_selected)
+        let playlist = Self {
+            selection: files > 1,
+            ..Self::new(items, 0)
+        };
+        (playlist, first_selected)
     }
 
     /// Builds a playlist from an already ordered selection (supported extensions only). `current`
@@ -516,6 +535,20 @@ impl FolderPlaylist {
                 .unwrap_or(0);
         }
         playlist
+    }
+
+    /// Whether the files were handed over together, two or more in one go: they play one after another.
+    /// The parts of one recording are one file, and so is a video with files that are not media
+    /// (see [`decide_file_end`](crate::media::file_end::decide_file_end)). The playlist of a single
+    /// file is its folder, which does not. It stays so wherever the user moves in the playlist.
+    pub fn is_selection(&self) -> bool {
+        self.selection
+    }
+
+    /// Whether the entry after the current one takes its place when the current one cannot be opened:
+    /// in a selection, unless the user went back to it or picked it.
+    pub(crate) fn gives_way(&self) -> bool {
+        self.selection && self.going_on
     }
 
     pub fn repeat(&self) -> Repeat {
@@ -607,6 +640,7 @@ impl FolderPlaylist {
     pub(crate) fn select(&mut self, index: usize) {
         debug_assert!(index < self.items.len());
         self.index = index;
+        self.going_on = false;
     }
 
     pub fn current(&self) -> Option<&Path> {
@@ -616,6 +650,7 @@ impl FolderPlaylist {
     /// Moves to the next file, wrapping at the end in [`Repeat::Folder`] mode.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<&Path> {
+        self.going_on = true;
         if self.index + 1 < self.items.len() {
             self.index += 1;
             self.current()
@@ -639,6 +674,7 @@ impl FolderPlaylist {
 
     /// Moves to the previous file, wrapping at the start in [`Repeat::Folder`] mode.
     pub fn previous(&mut self) -> Option<&Path> {
+        self.going_on = false;
         if self.index > 0 {
             self.index -= 1;
             self.current()

@@ -27,6 +27,10 @@ struct SeriesHooks {
     var setFadeGain: (Double) -> Void
     /// Plays the file after the one loaded as this load, unless another file is open by then.
     var stepToNextFile: (Int?) -> Void
+    /// The files of the playlist were chosen together: they play one after another.
+    var playsSelection: () -> Bool = { false }
+    /// A modal question about the open file waits for its answer.
+    var questionOpen: () -> Bool = { false }
     /// "Then close Lanterna": the app quits.
     var quit: () -> Void
     /// Shows the "going to sleep" dialog; `answer` gets 0 for Cancel, 1 for "Do it now", `nil` when it closed otherwise.
@@ -68,6 +72,8 @@ final class SeriesController {
     var countdown: PowerCountdown?
     /// The sleep timer ran out: playback is being paused, which takes a moment, and nothing else may start a file.
     var sleepStopped = false
+    /// The file ended while a question was open: the next one waits for the answer.
+    var heldEnd: HeldEnd?
     /// The intro of the series: what is known of it, and the core's object that marks and searches (made on first use).
     var intro = IntroTracking()
     var introFFI: SeriesIntro?
@@ -114,6 +120,7 @@ final class SeriesController {
         nextCounting = false
         autoKind = nil
         sleepStopped = false
+        heldEnd = nil
         cancelCountdown()
         hidePrompts()
         playlistChanged()
@@ -133,6 +140,7 @@ final class SeriesController {
     /// There is no file any more (it could not be played).
     func mediaFailed() {
         introStop()
+        heldEnd = nil
         skip = SkipTracker(segments: [], mode: skipMode)
         next = NextEpisode(trigger: nil)
         nextLabel = nil
@@ -182,7 +190,7 @@ final class SeriesController {
         let nextArmed = autoNextEnabled && next.hasTrigger() && next.isCandidate() && !next.isCancelled()
         let shown = skipShown != .hidden || nextShown
         return (controls.hasMedia && (skipping || nextArmed || shown)) || sleepTimer.isActive() || countdown != nil
-            || fading
+            || fading || heldEnd != nil
     }
 
     /// Starts the clock when something needs it: a skippable chapter, an armed next-episode button, a visible
@@ -208,6 +216,7 @@ final class SeriesController {
             next.hold(nowMs: now)
             hidePrompts()
         }
+        decideHeldEnd()
         // The gear panel lists the minutes left.
         controls.refreshGear()
         if !needsTimer {
@@ -245,7 +254,8 @@ final class SeriesController {
         LanternaCore.promptsAllowed(
             facts: PromptFacts(
                 hasMedia: controls.hasMedia, loading: false, seriesProfile: controls.profile.series, pip: controls.window.isPip,
-                casting: controls.cast.isActive, eofReached: controls.state.eofReached, overlayOpen: overlayOpen))
+                casting: controls.cast.isActive, eofReached: controls.state.eofReached, overlayOpen: overlayOpen,
+                questionOpen: hooks.questionOpen()))
     }
 
     /// Removes both buttons.
@@ -286,6 +296,8 @@ extension SeriesHooks {
                 controls?.player?.runKeyed("sleep fade") { try $0.setFadeGain(gain: gain) }
             },
             stepToNextFile: { [weak controls] load in controls?.stepFile(forward: true, play: true, expecting: load) },
+            playsSelection: { [weak controls] in controls?.player?.player?.playsSelection() ?? false },
+            questionOpen: { [weak controls] in controls?.speech.asks ?? false },
             quit: { NSApp.terminate(nil) },
             presentCountdown: { [weak controls] text, answer in
                 SheetCountdown(window: controls?.window, text: text, answer: answer)

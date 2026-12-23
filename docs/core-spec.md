@@ -2,6 +2,17 @@
 
 The rules every app follows because they live in `lanterna-core` (`core/`). Per-app specs: [Windows](windows-app-spec.md), [macOS](macos-app-spec.md), [Linux](linux-app-spec.md). Checks for a person: [user-checks.md](user-checks.md). Code-level detail: `docs/agent/`.
 
+## Files chosen together
+
+Two or more files opened in one go (Open dialog, drop, file manager, command line) are a selection: they play one after another in the order received, without a setting. The parts of one recording count as one file, and files that are not media do not count.
+
+- At the end of a file the next one of the selection starts by itself, also in picture-in-picture and while casting, when the TV gets it. Previous, Next, a click in the playlist panel and shuffle move inside the selection and do not end it.
+- After the last file playback stays on its last frame; with Repeat folder the selection starts again.
+- Repeat file, a sleep timer that ends with the file and a next episode the user cancelled keep playback at the end of the file.
+- A picture or a 3D model has no end, so the selection waits there; a slideshow goes on. A file that cannot be opened shows the usual error and the next one plays; a file that fails in the middle (a network share that went away) stops playback with the error.
+- A question about the open file (translate it, download what it needs, delete the models) holds the next file until it is answered. An open side panel does not.
+- One file opened alone has its folder as playlist and stays on its last frame, as before: the folder goes on only with Repeat folder, the next episode of a series, the sleep timer "end of the playlist" or a slideshow.
+
 ## Pictures
 
 The image viewer opens still pictures and animations in the player window, with the controls of a photo instead of those of a video. The format list is `IMAGE_EXTENSIONS` in `core/src/media/formats.rs`; content decides the format, the extension only when a format has no signature.

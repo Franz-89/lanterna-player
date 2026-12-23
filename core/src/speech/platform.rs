@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::catalog::Component;
-use super::events::{ReplySender, await_reply};
+use super::events::{QuestionOpen, ReplySender, await_reply};
 use super::hardware::Reading;
 use super::install::{self, InstallBackend, InstallError, InstallRequest, Part, unpack_into};
 use super::model_policy::{Capacity, TranslationPolicy, Why};
@@ -55,6 +55,12 @@ pub struct Ask {
     pub translation: bool,
     pub kind: AskKind,
     pub text: String,
+}
+
+/// Every question of a run goes through here, wherever the application shows it.
+pub(super) fn ask_user(platform: &impl Platform, ask: Ask, stop: &Arc<AtomicBool>) -> bool {
+    let _open = QuestionOpen::new();
+    platform.ask(ask, stop)
 }
 
 /// One application, as the speech runs see it. Every method is called on a worker thread.

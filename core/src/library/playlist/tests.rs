@@ -191,6 +191,58 @@ fn explicit_selection_keeps_input_order_and_filters_extensions() {
 }
 
 #[test]
+fn two_or_more_files_handed_over_are_a_selection_and_a_folder_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b, cover] = ["a.mkv", "b.mkv", "cover.jpg"].map(|n| touch(dir.path(), n));
+    assert!(FolderPlaylist::from_files([&a, &b]).is_selection());
+    assert!(FolderPlaylist::from_selection([&a, &b], Some(&b)).is_selection());
+    // What is left of the request counts: one file is no selection.
+    let text = touch(dir.path(), "notes.txt");
+    assert!(!FolderPlaylist::from_files([&a, &text]).is_selection());
+    let song = touch(dir.path(), "song.mp3");
+    assert!(!FolderPlaylist::from_files([&song, &cover]).is_selection());
+    let lenses = ["VID_1_00_001.insv", "VID_1_10_001.insv"].map(|n| touch(dir.path(), n));
+    assert!(!FolderPlaylist::from_files(&lenses).is_selection());
+    assert!(FolderPlaylist::from_files([&lenses[1], &a]).is_selection());
+    assert!(!FolderPlaylist::from_files([&a]).is_selection());
+    assert!(!FolderPlaylist::for_file(&a).is_selection());
+}
+
+#[test]
+fn a_selection_stays_one_wherever_the_user_goes_in_it() {
+    let mut pl = FolderPlaylist::from_files(["a.mkv", "b.mkv", "c.mkv"]);
+    pl.set_repeat(Repeat::Folder);
+    pl.set_shuffle(true);
+    assert!(pl.is_selection());
+    for _ in 0..4 {
+        pl.next();
+    }
+    pl.previous();
+    pl.set_shuffle(false);
+    pl.select(2);
+    pl.set_current_path(Path::new("c.mkv"));
+    pl.next();
+    assert!(pl.is_selection());
+    assert!(pl.clone().is_selection());
+}
+
+#[test]
+fn an_entry_gives_way_only_when_going_on_in_a_selection() {
+    let mut pl = FolderPlaylist::from_files(["a.mkv", "b.mkv", "c.mkv"]);
+    assert!(pl.gives_way());
+    pl.next();
+    assert!(pl.gives_way());
+    pl.previous();
+    assert!(!pl.gives_way());
+    pl.next();
+    pl.select(2);
+    assert!(!pl.gives_way());
+    let mut folder = FolderPlaylist::from_files(["a.mkv"]);
+    folder.next();
+    assert!(!folder.gives_way());
+}
+
+#[test]
 fn only_folder_repeat_wraps_in_both_directions() {
     let mut pl = FolderPlaylist::from_files(["a.mkv", "b.mkv"]);
     pl.set_repeat(Repeat::File);

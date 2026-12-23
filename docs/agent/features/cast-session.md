@@ -5,9 +5,9 @@ description: The cast mode of an app window in core (Cast and its pure reducer, 
 tags: [cast, controller, state-machine]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:21:05+01:00
+timestamp: 2026-12-23T10:08:48+01:00
 covers: [core/src/cast/session.rs, core/src/cast/session/**, core/src/cast/interfaces.rs, core/src/cast/interfaces/**, core/tests/cast_session.rs, core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
-src_hash: 617d0ef68811
+src_hash: 5c7c7436ca52
 ---
 PURPOSE: cast the open file to one DLNA TV and turn the window into its remote control. Core holds everything that is the same on Windows, macOS and Linux; the apps keep texts, menus, timers, the event queue and the step before a start (Windows firewall).
 ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastSource`, `ControllerConfig`, `FfmpegObserver`)
@@ -38,7 +38,9 @@ RULES:
 - Without ffmpeg only a file the TV plays as it is can be cast: a remux or a conversion fails with `CastError::NoFfmpeg` before the TV is told anything (`ControllerConfig::has_ffmpeg`). Seek stays in `[0, duration - 1]`; volume is a whole number 0 to 100; mute is volume 0, gives back at least 10, and any volume above 0 ends it.
 - `Sink` is never called from inside a method of `Cast` (macOS holds a lock there): a worker that cannot start is fed back as a report.
 - The ffmpeg runner is `common::process` (features/binary-readers): casting, subtitle extraction, subtitle sync, the intro probe and the speech chunks all use it, so every child goes through the same launch and child-adoption path. `cast::controller::watch_for_request` (the wait for the TV's first request) stays here.
+- A cast that ended with its file leaves the player paused, but not by the user: `Player::ended_elsewhere` marks it, and the next file that is opened plays. The mark goes with that load, when the user plays or jumps here, and when a cast begins; a file opened for a TV stays paused and passes the mark on. A file that was paused before the cast, and paused on the TV when the user stopped it, leaves their pause.
 - Cast mode is one TV, one file; a new file ends the cast (apps call their leave-for-new-file).
+- The next file of a selection follows on the same TV as a new cast: on `Left` with `Message::Ended` the app asks `decide_tv_end`; when it goes on it calls `Cast::next_file_follows`, steps to the next file, and on its load, after `Cast::file_loaded`, starts a cast on `Cast::tv_for_next` with the state read from the player (the app's own is still that of the old file) and calls `next_file_done`. `Cast::start` takes that file as playing, not as paused by the user. The player owns the hand-over (`engine/player/hand_over.rs`, `Player::hand_over_next`): it is for the file the next step forward opens, past broken ones, which does not play here; it ends by itself when the step opens nothing or is refused, when the file fails, and as soon as anything else is asked to open a file, and a picture or a model is never handed over. Its step, like the one past a broken file, is a `Step`: reading a file can take long on a slow share, so it opens its file only while nothing else was opened since it began (`load_step`). So the apps have nothing to cancel. The "ended" notice is not shown when a file follows. A single file or episode ends the cast.
 - A stop that is not the end counts only after `STOP_DEBOUNCE` (seeks pass through Stopped); while `reloading` a Stopped is the load's own.
 - Stop/cast race: `epoch` + `gate` mutex. A cast prepares subtitles outside the gate and checks the epoch before installing HTTP resources and loading the TV under the gate. Disconnect releases the TV lease, so a superseded cast cannot clear another controller's resources.
 - `cast` can block (long subtitle extraction): call it from a worker. Everything else returns at once.

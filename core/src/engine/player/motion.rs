@@ -128,7 +128,7 @@ impl Shared {
             None => mpv.set_property_string("aid", "no")?,
         }
         // A TV that is not silent yet keeps the player paused: the clip must not sound over it.
-        mpv.set_property_bool("pause", self.waiting.load(Ordering::SeqCst))?;
+        mpv.set_property_bool("pause", self.is_waiting())?;
         Ok(tracks)
     }
 
@@ -166,7 +166,7 @@ impl Shared {
             ("the audio", mpv.set_property_string("aid", &playing.audio)),
             (
                 "the pause",
-                mpv.set_property_bool("pause", self.waiting.load(Ordering::SeqCst)),
+                mpv.set_property_bool("pause", self.is_waiting()),
             ),
         ];
         for (what, result) in steps {

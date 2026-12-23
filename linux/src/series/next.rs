@@ -6,7 +6,10 @@ use adw::prelude::*;
 use std::time::Duration;
 
 use lanterna_core::Repeat;
-use lanterna_core::media::file_end::{FileEnd, FileEndFacts, decide_file_end};
+use lanterna_core::media::file_end::{
+    FileEnd, FileEndFacts, HeldEnd, HeldEndPlan, decide_file_end, decide_tv_end, held_end_plan,
+    overlay_holds_next,
+};
 use lanterna_core::media::next_episode::NextView;
 use lanterna_core::media::prompts::{
     NextKey, PromptKeyAction, autoplay_eligible, autoplay_settings_enabled, next_prompt_key,
@@ -195,6 +198,7 @@ impl Inner {
 
     /// A file reached its end: what the playlist should do.
     pub(crate) fn series_file_ended(self: &Rc<Self>) -> FileEnd {
+        let held = self.series.borrow_mut().held_end.take();
         let is_last = self.is_last_file();
         let sleep_fired = self.series.borrow_mut().sleep.file_ended(is_last);
         if sleep_fired {
@@ -209,8 +213,9 @@ impl Inner {
             sr.next_label = following;
             sr.next.set_enabled(enabled);
         }
-        let overlay_held = self.s.borrow().panel_open
-            && (self.series.borrow().next_counting || self.next_autoplay_eligible());
+        let selection = self.plays_selection();
+        let next_due = self.series.borrow().next_counting || self.next_autoplay_eligible();
+        let overlay_held = overlay_holds_next(self.s.borrow().panel_open, next_due, selection);
         if overlay_held {
             log::info!("next episode: file ended while overlay open, stopping");
             {
@@ -248,15 +253,85 @@ impl Inner {
             in_pip: crate::pip::is_pip(),
             autoplay_eligible: autoplay_eligible(enabled, has_trigger, candidate, cancelled),
             next_started: started,
+            selection,
+            repeat: self.controller.repeat(),
+            can_step: self.can_step_file(true),
+            question_open: self.speech_asks(),
+            held: held.is_some(),
         });
         if finished {
             self.series.borrow_mut().next_counting = false;
             self.show_next(None, self.series_now_ms());
         }
         if decision == FileEnd::Advanced {
-            log::info!("next episode: file ended, playing next");
+            log::info!("file ended, playing the next one (selection: {selection})");
+            // The loop belongs to the file that ended; the next one is on its way.
+            self.clear_ab_loop();
+            self.begin_loading();
             self.play_following_episode();
+        } else if decision == FileEnd::Wait {
+            self.hold_end(HeldEnd::Here);
         }
         decision
+    }
+
+    /// The next file waits for the answer to an open question; the clock looks for it.
+    fn hold_end(self: &Rc<Self>, end: HeldEnd) {
+        log::info!("file ended under a question: the next one waits");
+        self.series.borrow_mut().held_end = Some(end);
+        self.series_ensure_timer();
+    }
+
+    /// One beat for an end that waits for an answer.
+    pub(super) fn decide_held_end(self: &Rc<Self>) {
+        let held = self.series.borrow().held_end;
+        let Some(held) = held else {
+            return;
+        };
+        let st = self.controller.state();
+        let at_end = st.eof_reached && self.s.borrow().wanted && self.s.borrow().loading == 0;
+        let casting = self.cast_active();
+        match held_end_plan(held, self.speech_asks(), at_end, st.paused, casting) {
+            HeldEndPlan::Keep => {}
+            HeldEndPlan::Forget => self.series.borrow_mut().held_end = None,
+            HeldEndPlan::Decide if held == HeldEnd::Here => {
+                self.series_file_ended();
+            }
+            HeldEndPlan::Decide => {
+                self.cast_goes_on();
+            }
+        }
+    }
+
+    fn plays_selection(&self) -> bool {
+        self.controller
+            .player()
+            .is_some_and(|p| p.plays_selection())
+    }
+
+    /// The file being cast reached its end on the TV: whether the next one goes there now.
+    pub(crate) fn series_tv_ended(self: &Rc<Self>) -> bool {
+        let held = self.series.borrow_mut().held_end.take();
+        let is_last = self.is_last_file();
+        let (sleep_stopped, next_cancelled) = {
+            let sr = self.series.borrow();
+            let sleep = sr.sleep_hold.is_held() || sr.sleep.waits_for_end(is_last);
+            (sleep, sr.next.is_cancelled())
+        };
+        let decision = decide_tv_end(FileEndFacts {
+            sleep_stopped,
+            next_cancelled,
+            is_last,
+            selection: self.plays_selection(),
+            repeat: self.controller.repeat(),
+            can_step: self.can_step_file(true),
+            question_open: self.speech_asks(),
+            held: held.is_some(),
+            ..FileEndFacts::default()
+        });
+        if decision == FileEnd::Wait {
+            self.hold_end(HeldEnd::OnTv);
+        }
+        decision == FileEnd::Advanced
     }
 }

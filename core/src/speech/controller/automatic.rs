@@ -303,6 +303,11 @@ impl Controller {
         }
     }
 
+    /// The offer to translate is on screen, or closing.
+    pub(super) fn offers(&self) -> bool {
+        self.auto.offer.is_some()
+    }
+
     pub(super) fn question_answered(&mut self, id: u64, yes: bool, never: bool, a: &mut Actions) {
         let Some(offer) = self.auto.offer.take_if(|o| o.id == id) else {
             return;

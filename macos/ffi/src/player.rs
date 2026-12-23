@@ -187,6 +187,11 @@ impl Player {
         self.inner.is_shuffled()
     }
 
+    /// Whether the files of the playlist were chosen together, two or more in one go.
+    pub fn plays_selection(&self) -> bool {
+        self.inner.plays_selection()
+    }
+
     /// The playlist in playback order (folder or files opened together); `None` before any file.
     pub fn playlist(&self) -> Option<PlaylistInfo> {
         self.inner.playlist().map(|list| PlaylistInfo {

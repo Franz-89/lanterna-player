@@ -5,9 +5,9 @@ description: The screen shown while no file is open: lantern, open prompt and th
 tags: [empty-state, recent, ui]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T01:08:00+01:00
+timestamp: 2026-12-23T09:52:03+01:00
 covers: [windows/src/empty_state/**, windows/src/empty_state.rs, macos/Sources/Lanterna/empty_state/**, linux/src/empty_state/**, linux/src/empty_state.rs, core/src/common/start_screen.rs, core/src/common/start_screen/**, macos/ffi/src/start_screen.rs]
-src_hash: 99f8e281d211
+src_hash: b57d444a1186
 ---
 PURPOSE: what the window shows before a file plays: the lantern, the app name, a hint and an "open file" button; once files were watched, up to five "Continue watching" rows (thumbnail, name, progress) that reopen a file where it was left. Also holds, per app, the progress tracking of the open file; the thread that keeps `recent.json` current is the core's (resume-recent).
 ENTRY: Windows `empty::layout_recent`, `recent_ui::History` + `App::{refresh_recent, open_recent, clear_recent, track_recent_progress}` (`windows/src/empty_state/`); Linux `widget.rs` widget + `recent.rs` (re-exports the core worker) + `ui.rs` (`set_empty`, `sync_recent_view`); macOS `EmptyStateView`, `RecentTracker`, `RecentRowsView`, `RecentThumbnails`, `RecentFiles` (`macos/Sources/Lanterna/empty_state/`).
@@ -22,6 +22,7 @@ DATA: no own storage; reads `recent.json` (see resume-recent). Texts: `empty_hin
 CONTRACT: All three use core `RecentTracker`/`Progress` (macOS through the FFI object `RecentTracking`); the macOS Swift `RecentTracker` (`@unchecked Sendable`, one background queue, `RecentHistory` FFI) is a thin wrapper with `quitWait` 1 s (the longest a closing app waits for the last save). macOS also feeds the system recent-documents store (`RecentStore`, Dock and Finder menus) and clears it with the list.
 RULES:
 - Only the Open button and the rows take pointer/keyboard focus; Tab order = button, then rows; Linux keeps the focused part inside the rows still shown after a resize (`clamp_focus` in `widget/layout.rs`).
+- The start screen draws the app name, so the bar above it shows no title meanwhile (Linux: `HeaderBar::set_show_title`, in `window::build` and `set_empty`); a short window would draw one over the other.
 - The lantern shrinks to 0.55 in short windows so the error pill fits above the lens (Windows scene, macOS view, Linux widget).
 - The block is `EMPTY_W` wide, narrower than the client minus 20 when rows show; height `ROWS_Y + rows × pitch + pad`.
 - Files not found are not shown but stay in the list (unreachable drive rule, see resume-recent).

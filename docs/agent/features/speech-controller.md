@@ -5,9 +5,9 @@ description: The pure state machine every app drives for the speech features - i
 tags: [speech, state-machine, translation, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:21:05+01:00
+timestamp: 2026-12-23T10:32:29+01:00
 covers: [core/src/speech/controller.rs, core/src/speech/controller/**, core/src/speech/driver.rs, core/src/speech/driver/**]
-src_hash: 57f7f913a7b5
+src_hash: d8d28923edc1
 ---
 PURPOSE: decide once, for Windows, Linux and macOS, what happens when a file loads, the audio changes, a thread answers or the user presses a button. `Controller::on(Input) -> Vec<Action>` has no lock, no thread and no callback, so a test replays any order of events; the apps translate their events into inputs, carry out the actions and own words, dialogs and drawing.
 ENTRY: core/src/speech/controller.rs (`Controller::on`, file loads, deletion of the models, read-only answers for menus and settings), controller/types.rs (`Input`, `Action`, `Work`, `PlayerWork`, `Notice`, `Change`, `Media`, `Playback`, `Surroundings`, `Abilities`)
@@ -24,6 +24,7 @@ FLOW:
 4. Answers come back as `Input::Event(SpeechEvent)`. A run is in the state before its start action is returned, so no event can come too early; the driver reports a run that could not start as `Finished`.
 RULES:
 - File loads: `Input::Opening`, `Loaded` and `Closed` carry the new number of `events::file_changed`. A run ends with the load it started on, a reload of the same path included. An open that is refused (`OpenRefused`; without an `Opening` before it, it is ignored) changes nothing for the file that plays: its runs go on, and what fell into the moment is asked again: a swap (it still selects if it was to select, and removes what an unheard swap may have added: `Swap::interrupt`), a lookup, the source of a translation (`find_source`). A translation that had hidden the original is still selected with its first text.
+- `Controller::asks`: an offer, the question before the deletion, or a question of a run (`platform::ask_user` counts them) waits for its answer. The next file does not start by itself meanwhile (features/series-playback).
 - The playback known at a load counts only when it already names the new file and the file before had another path (`Now::fresh`); after `UserChoseSubtitle` nothing is decided until the next playback report (`Now::choosing`).
 - Audio switch: generated subtitles that are shown and say what the audio said follow it (`source::follows_audio`, `generated_source`: a run that already moved counts, whatever is on screen); what is saved for the new audio shows while the run gets ready (`shows_cached`). An external audio file is no switch. Any other subtitles stay, and so does the run.
 - Track: one swap at a time; the text that grew meanwhile makes one more. Language, stream and key are those of the entry the player shows, taken over only when it answered with a track id. `Select` says whether an add selects: the first text of a run the user asked for always, any other only when the player has no such track yet, never against a later choice of the user (`UserChose` is read when the command runs). A swap that fails is tried again with the next text, or at once when one came meanwhile.
