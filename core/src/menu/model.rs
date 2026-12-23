@@ -148,6 +148,7 @@ pub enum Action {
     ImageZoomOut,
     ShowStatistics,
     ShowImageInfo,
+    EditPicture,
     /// 3D models: back to the first view.
     ModelResetView,
     /// 3D models: the model turns by itself.

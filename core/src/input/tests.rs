@@ -275,9 +275,16 @@ fn a_file_answers_only_what_its_kind_has() {
         Command::ImageZoom(1),
         Command::RotateStep(1),
         Command::ShowImageInfo,
+        Command::EditPicture,
     ] {
         assert!(runs(command, &picture), "{command:?}");
     }
+    assert!(!runs(Command::EditPicture, &video));
+    let sphere = Situation {
+        is_360: true,
+        ..picture
+    };
+    assert!(!runs(Command::EditPicture, &sphere));
     assert!(!runs(Command::ToggleSlideshow, &video));
 }
 
@@ -564,6 +571,8 @@ fn hints_name_the_key_of_the_open_kind_of_file() {
     assert_eq!(tip(Command::TogglePause, timed).as_deref(), Some("k"));
     assert_eq!(tip(Command::PreviousFile, image).as_deref(), Some("←"));
     assert_eq!(tip(Command::RotateStep(1), image).as_deref(), Some("r"));
+    assert_eq!(tip(Command::EditPicture, image).as_deref(), Some("e"));
+    assert_eq!(tip(Command::EditPicture, timed), None);
     let model = KeyScope::Model;
     assert_eq!(tip(Command::PreviousFile, model).as_deref(), Some("←"));
     assert_eq!(

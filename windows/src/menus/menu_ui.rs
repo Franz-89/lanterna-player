@@ -429,6 +429,7 @@ impl App {
             Action::OpenAddress => self.execute(Command::OpenAddress),
             Action::ShowStatistics => self.execute(Command::ShowStatistics),
             Action::ShowImageInfo => self.execute(Command::ShowImageInfo),
+            Action::EditPicture => self.execute(Command::EditPicture),
             Action::ModelResetView => self.execute(Command::ModelResetView),
             Action::ToggleTurntable => self.execute(Command::ToggleTurntable),
             Action::ToggleWireframe => self.execute(Command::ToggleWireframe),

@@ -138,6 +138,8 @@ pub struct MediaProfile {
     pub image_pipeline: bool,
     /// The information panel is offered (a picture or a 3D model: `Player::image_info`).
     pub info: bool,
+    /// The photo editor can open the picture (a still of a file, not an animation or a network picture).
+    pub edit: bool,
     /// How much of the screen the window takes.
     pub layout: WindowLayout,
     /// Which engine opens and draws the file.
@@ -191,6 +193,7 @@ impl MediaProfile {
         picture: true,
         image_pipeline: false,
         info: false,
+        edit: false,
         layout: WindowLayout::Full,
         renderer: Renderer::Mpv,
         bar: BarSet::Timeline,
@@ -232,6 +235,7 @@ impl MediaProfile {
         picture: false,
         image_pipeline: false,
         info: false,
+        edit: false,
         layout: WindowLayout::Compact,
         renderer: Renderer::Mpv,
         bar: BarSet::Compact,
@@ -273,6 +277,7 @@ impl MediaProfile {
         picture: true,
         image_pipeline: true,
         info: true,
+        edit: true,
         layout: WindowLayout::Full,
         renderer: Renderer::Mpv,
         bar: BarSet::Picture,
@@ -316,6 +321,7 @@ impl MediaProfile {
         picture: false,
         image_pipeline: false,
         info: true,
+        edit: false,
         layout: WindowLayout::Full,
         renderer: Renderer::Model,
         bar: BarSet::Model,
@@ -346,9 +352,14 @@ impl MediaProfile {
             profile.play_pause = true;
             profile.click_to_pause = true;
             profile.frame_step = true;
+            profile.edit = false;
             if duration > 0.0 {
                 profile.timeline = true;
             }
+        }
+        // Core did not look into the file: it comes from the network, or it is no picture core knows.
+        if image.is_some_and(|img| img.format.is_none()) {
+            profile.edit = false;
         }
         profile
     }
@@ -690,7 +701,7 @@ mod tests {
         assert_eq!(video.artwork, Artwork::Frame);
         assert_eq!(video.session, SessionKind::Video);
         assert_eq!(video.resume, ResumePolicy::Rules);
-        assert!(video.picture && !video.image_pipeline && !video.info);
+        assert!(video.picture && !video.image_pipeline && !video.info && !video.edit);
         assert!(video.history && video.full_screen && video.gear && video.display_awake);
 
         let audio = MediaProfile::for_kind(MediaKind::Audio);
@@ -700,7 +711,7 @@ mod tests {
         assert_eq!(audio.artwork, Artwork::Cover);
         assert_eq!(audio.session, SessionKind::Music);
         assert_eq!(audio.resume, ResumePolicy::LongOnly);
-        assert!(!audio.picture && !audio.image_pipeline && !audio.info);
+        assert!(!audio.picture && !audio.image_pipeline && !audio.info && !audio.edit);
         assert!(audio.history && !audio.full_screen && !audio.gear && !audio.display_awake);
 
         let image = MediaProfile::for_kind(MediaKind::Image);
@@ -710,7 +721,7 @@ mod tests {
         assert_eq!(image.artwork, Artwork::Frame);
         assert_eq!(image.session, SessionKind::Picture);
         assert_eq!(image.resume, ResumePolicy::Never);
-        assert!(image.picture && image.image_pipeline && image.info);
+        assert!(image.picture && image.image_pipeline && image.info && image.edit);
         assert!(!image.history && image.full_screen && image.gear && image.display_awake);
     }
 
@@ -722,6 +733,18 @@ mod tests {
         assert_eq!(BarSet::Timeline.shown(false), BarSet::Timeline);
         assert_eq!(BarSet::Picture.shown(true), BarSet::Picture);
         assert_eq!(BarSet::Picture.shown(false), BarSet::Picture);
+    }
+
+    #[test]
+    fn only_a_still_picture_core_has_read_is_edited() {
+        let still = image_info(false, 0.0);
+        assert!(MediaProfile::for_info(&still).edit);
+        assert!(!MediaProfile::for_info(&image_info(true, 0.0)).edit);
+        let unread = ImageDetails {
+            format: None,
+            ..still.image.unwrap()
+        };
+        assert!(!MediaProfile::for_parts(MediaKind::Image, 0.0, Some(&unread)).edit);
     }
 
     #[test]
@@ -768,7 +791,7 @@ mod tests {
         assert_eq!(model.resume, ResumePolicy::Never);
         assert!(model.history && model.full_screen && model.auto_hide);
         assert!(!model.gear && !model.display_awake && !model.picture && !model.image_pipeline);
-        assert!(model.info);
+        assert!(model.info && !model.edit);
         assert!(
             !model.subtitles
                 && !model.seek_preview

@@ -13,7 +13,7 @@ pub struct NoteSetting {
 }
 
 #[derive(Default)]
-pub(super) struct NoteHeights {
+pub(in crate::panels) struct NoteHeights {
     /// By language, bits of the width and bits of the scale, then by text.
     heights: HashMap<(&'static str, u32, u32), HashMap<String, f32>>,
     len: usize,
@@ -23,7 +23,7 @@ impl NoteHeights {
     /// Readings and progress texts change often: past this many texts the measuring starts over.
     pub(super) const MAX: usize = 512;
 
-    pub(super) fn get(
+    pub(in crate::panels) fn get(
         &mut self,
         text: &str,
         width: f32,

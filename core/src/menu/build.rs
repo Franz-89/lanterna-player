@@ -249,6 +249,11 @@ fn image_info(c: &Ctx) -> Entry {
     .with_keys(c.keys(&[Command::ShowImageInfo]))
 }
 
+fn edit_picture(c: &Ctx) -> Entry {
+    Entry::plain(Action::EditPicture, c.text("edit_picture"), c.can.edit)
+        .with_keys(c.keys(&[Command::EditPicture]))
+}
+
 fn playback(c: &Ctx) -> Vec<Entry> {
     let (s, can) = (c.s, c.can);
     // The playback menu of a picture is its own; the bar tells which one the file has.
@@ -335,7 +340,7 @@ fn video(c: &Ctx) -> Vec<Entry> {
         items.push(Entry::submenu(c.text("menu_zoom"), can.zoom, zoom(c)));
     }
     if profile.image_pipeline {
-        items.push(image_info(c));
+        items.extend([image_info(c), edit_picture(c)]);
     }
     // R turns a picture, and in its 360 view (where Rotate is off) it resets the view instead.
     let turn_keys = if c.scope == KeyScope::Image && !s.facts.is_360 {

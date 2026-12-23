@@ -96,6 +96,10 @@ impl BottomBar {
                 icon(Icon::RotateRight, theme::PANEL_ICON_SIZE),
             ),
             Widget::new(
+                WidgetId::Edit,
+                icon(Icon::GraphicEq, theme::PANEL_ICON_SIZE),
+            ),
+            Widget::new(
                 WidgetId::Motion,
                 icon(Icon::MotionPhotosOn, theme::PANEL_ICON_SIZE),
             ),

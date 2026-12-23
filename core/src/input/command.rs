@@ -93,6 +93,8 @@ pub enum Command {
     RotateStep(i32),
     /// The information panel of the picture or the 3D model.
     ShowImageInfo,
+    /// Opens or closes the photo editor.
+    EditPicture,
     /// Plays the motion of a photo, or brings the picture back.
     ToggleMotion,
     /// Zooms a 3D model in (+) or out (-) around the centre.
@@ -235,6 +237,7 @@ impl Situation {
             }
             Command::RotateStep(_) => p.rotate,
             Command::ShowImageInfo => p.info,
+            Command::EditPicture => p.edit && !self.is_360,
             Command::ToggleMotion => p.image_pipeline,
             Command::LookStep { .. } => self.is_360 || self.model(),
             Command::ZoomView(_) | Command::ResetView => self.is_360,

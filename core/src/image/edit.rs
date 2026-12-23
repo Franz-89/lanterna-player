@@ -18,12 +18,15 @@ mod pixels;
 mod power;
 pub(crate) mod preview;
 mod render;
+mod room;
 mod sample;
+mod turn;
 mod white;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) use adjustments::MIN_LEVELS_SPAN;
 pub use adjustments::{Adjustments, Crop, Effect, EffectParams, Levels, MAX_STRAIGHTEN};
 pub use analysis::{Histogram, histogram};
 pub use auto::{Enhance, White, auto_enhance, auto_white, white_from_point};
@@ -38,3 +41,5 @@ pub use icc::ProfileError;
 pub(crate) use pixels::picture_samples;
 pub use pixels::{PixelBuf, Samples};
 pub use preview::{EditPass, edit_pass_glsl};
+pub use room::crop_inside;
+pub(crate) use room::{Area, Room};

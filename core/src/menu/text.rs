@@ -162,6 +162,7 @@ pub fn text_ids(platform: Platform) -> Vec<&'static str> {
         "acc_previous",
         "always_on_top",
         "clearer_dialogue",
+        "edit_picture",
         "image_info",
         "model_auto_rotate",
         "model_files",

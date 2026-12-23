@@ -13,6 +13,7 @@ use crate::theme::{SETTINGS_HEADER_H, SETTINGS_PAD, SETTINGS_W};
 pub mod about;
 pub mod gear;
 pub mod image_info;
+pub mod photo_edit;
 pub mod playlist;
 pub mod remote;
 mod scroll;

@@ -135,10 +135,11 @@ fn a_narrow_bar_lets_its_controls_go_in_order() {
             960
         ),
         [
-            (660, vec![Total]),
-            (596, vec![Elapsed]),
-            (540, vec![Info]),
-            (502, vec![Motion]),
+            (698, vec![Total]),
+            (634, vec![Elapsed]),
+            (578, vec![Info]),
+            (540, vec![Motion]),
+            (502, vec![Edit]),
             (464, vec![Rotate]),
             (426, vec![Zoom]),
             (388, vec![Previous, Next]),
@@ -240,11 +241,11 @@ fn a_picture_without_a_timeline_gets_a_bar_as_wide_as_its_buttons() {
     };
     let layout = bar_layout(&still);
     let buttons = [
-        Previous, Next, Zoom, Rotate, Slideshow, Info, Settings, Fullscreen,
+        Previous, Next, Zoom, Rotate, Edit, Slideshow, Info, Settings, Fullscreen,
     ];
     assert_eq!(ids(&layout), buttons);
-    // Eight buttons, six gaps of 2, the gap between the groups and the two ends.
-    assert_eq!(layout.width, 8.0 * 36.0 + 6.0 * 2.0 + 8.0 + 24.0);
+    // Nine buttons, seven gaps of 2, the gap between the groups and the two ends.
+    assert_eq!(layout.width, 9.0 * 36.0 + 7.0 * 2.0 + 8.0 + 24.0);
     let motion = bar_layout(&LayoutParams {
         motion: true,
         play_pause: true,

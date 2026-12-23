@@ -78,6 +78,8 @@ pub struct Availability {
     pub phone_remote: bool,
     pub statistics: bool,
     pub image_info: bool,
+    /// The photo editor opens: a still picture of a file, flat and settled.
+    pub edit: bool,
     /// The view of a 3D model can be turned back, turned by itself and drawn as edges.
     pub model: bool,
     pub zoom: bool,
@@ -135,6 +137,7 @@ impl MenuFacts {
             phone_remote: !self.pip,
             statistics: open && !self.pip && !model,
             image_info: open && p.info && !self.pip,
+            edit: flat && p.edit && !self.address && !self.pip,
             model: open && self.model.is_some(),
             zoom: open && p.zoom_pan && !self.is_360,
             aspect: open && p.aspect,

@@ -335,6 +335,7 @@ impl App {
             WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),
             WidgetId::Motion => self.execute(Command::ToggleMotion),
             WidgetId::Info => self.execute(Command::ShowImageInfo),
+            WidgetId::Edit => self.execute(Command::EditPicture),
             WidgetId::ResetView => self.execute(Command::ModelResetView),
             WidgetId::Turntable => self.execute(Command::ToggleTurntable),
             WidgetId::Wireframe => self.execute(Command::ToggleWireframe),

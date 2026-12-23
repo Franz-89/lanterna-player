@@ -501,6 +501,13 @@ impl App {
                 }
                 usable
             }
+            ElemId::Bar(WidgetId::Edit) => {
+                let usable = self.bar_info(WidgetId::Edit).is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::EditPicture);
+                }
+                usable
+            }
             ElemId::Bar(WidgetId::Turntable) => {
                 let usable = self
                     .bar_info(WidgetId::Turntable)

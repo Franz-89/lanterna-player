@@ -116,6 +116,8 @@ impl App {
             Command::PasteAddress => self.paste_address(),
             Command::ShowStatistics => self.toggle_statistics(),
             Command::ShowImageInfo => self.toggle_image_info(),
+            // The panel of the photo editor is not drawn here yet.
+            Command::EditPicture => {}
             Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Media),
             Command::Screenshot => self.screenshot(),
             Command::Quit | Command::CloseWindow => self.request_close(),

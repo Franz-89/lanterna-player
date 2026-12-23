@@ -119,6 +119,7 @@ impl ElemId {
                 WidgetId::ResetView => 124,
                 WidgetId::Turntable => 125,
                 WidgetId::Wireframe => 126,
+                WidgetId::Edit => 127,
                 WidgetId::Recent(i) => 8000 + i32::from(i),
             },
             ElemId::Orient => 150,

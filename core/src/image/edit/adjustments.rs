@@ -7,7 +7,7 @@ pub const MAX_STRAIGHTEN: f32 = 45.0;
 /// Smallest side of the crop, as a fraction of the turned picture.
 const MIN_CROP: f32 = 0.001;
 /// Smallest distance between the black and the white of the levels.
-const MIN_LEVELS_SPAN: f32 = 0.05;
+pub(crate) const MIN_LEVELS_SPAN: f32 = 0.05;
 /// Values closer to neutral than this count as unchanged.
 const NEUTRAL: f32 = 1e-6;
 

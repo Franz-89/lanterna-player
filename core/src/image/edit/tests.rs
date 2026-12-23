@@ -12,4 +12,6 @@ mod icc;
 mod identity;
 mod perf;
 mod preview;
+mod room;
 mod shapes;
+mod turn;

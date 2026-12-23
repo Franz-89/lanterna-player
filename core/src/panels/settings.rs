@@ -18,7 +18,7 @@ mod heights;
 mod models;
 mod rows;
 
-use heights::NoteHeights;
+pub(super) use heights::NoteHeights;
 pub use heights::NoteSetting;
 pub use models::{ModelFacts, ModelsView, ProcessorCheck, graphics_card, translation_detail};
 pub use rows::{SettingsFacts, UpdateCheckStatus, Updates, apply_change, settings_rows};
