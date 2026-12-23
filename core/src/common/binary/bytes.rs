@@ -17,6 +17,22 @@ impl Endian {
         }
     }
 
+    /// `v` as the two bytes of a number in this byte order.
+    pub(crate) fn u16_bytes(self, v: u16) -> [u8; 2] {
+        match self {
+            Endian::Big => v.to_be_bytes(),
+            Endian::Little => v.to_le_bytes(),
+        }
+    }
+
+    /// `v` as the four bytes of a number in this byte order.
+    pub(crate) fn u32_bytes(self, v: u32) -> [u8; 4] {
+        match self {
+            Endian::Big => v.to_be_bytes(),
+            Endian::Little => v.to_le_bytes(),
+        }
+    }
+
     pub(crate) fn u16(self, b: &[u8], at: usize) -> Option<u16> {
         let v = b.get(at..at.checked_add(2)?)?.try_into().ok()?;
         Some(match self {

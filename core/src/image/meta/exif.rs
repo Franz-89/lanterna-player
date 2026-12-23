@@ -137,14 +137,14 @@ struct Tiff<'a, R> {
     order: Endian,
 }
 
-/// Reads the TIFF payload that fills `len` bytes of `r` from `start`. `None` when it is not one.
-pub(super) fn parse<R: Read + Seek>(
-    r: &mut R,
-    budget: &mut Budget,
+/// Opens the TIFF payload that fills `len` bytes of `r` from `start`, and gives it with the offset
+/// of its first IFD. `None` when it is not one.
+fn open<'a, R: Read + Seek>(
+    r: &'a mut R,
+    budget: &'a mut Budget,
     start: u64,
     len: u64,
-    root: Root,
-) -> Option<Parsed> {
+) -> Option<(Tiff<'a, R>, u64)> {
     let mut start = start;
     let mut len = len;
     if len >= 6 && budget.read_at(r, start, 6).as_deref() == Some(b"Exif\0\0") {
@@ -156,18 +156,34 @@ pub(super) fn parse<R: Read + Seek>(
     }
     let head = budget.read_at(r, start, HEADER)?;
     let order = Endian::of_tiff(&head)?;
-    let mut tiff = Tiff {
+    let tiff = Tiff {
         r,
         budget,
         start,
         len,
         order,
     };
-    // 42 is TIFF; the Olympus (`RO`, `RS`) and Panasonic (`U`) files keep the layout with their own number.
-    if !matches!(tiff.u16_of(&head[2..]), 42 | 0x4F52 | 0x5352 | 0x0055) {
+    // 42 is TIFF; the Olympus (`RO`, `RS`) and Panasonic (`U`) files keep the layout with their own
+    // number, and a JPEG XR file with its own (0xBC01).
+    if !matches!(
+        tiff.u16_of(&head[2..]),
+        42 | 0x4F52 | 0x5352 | 0x0055 | 0x01BC
+    ) {
         return None;
     }
     let first = u64::from(tiff.u32_of(&head[4..]));
+    Some((tiff, first))
+}
+
+/// Reads the TIFF payload that fills `len` bytes of `r` from `start`. `None` when it is not one.
+pub(super) fn parse<R: Read + Seek>(
+    r: &mut R,
+    budget: &mut Budget,
+    start: u64,
+    len: u64,
+    root: Root,
+) -> Option<Parsed> {
+    let (mut tiff, first) = open(r, budget, start, len)?;
     let mut out = Parsed::default();
     let mut stamps = Stamps::default();
     match root {
@@ -203,6 +219,9 @@ pub(super) fn parse<R: Read + Seek>(
     out.apple_headroom = stamps.apple_headroom;
     Some(out)
 }
+
+mod shooting;
+pub(super) use shooting::build as shooting_block;
 
 impl<R: Read + Seek> Tiff<'_, R> {
     fn u16_of(&self, b: &[u8]) -> u16 {

@@ -42,6 +42,15 @@ pub(in crate::image) struct PngSpec<'a> {
     pub(in crate::image) animation: Option<Animation>,
 }
 
+/// Chunks of the picture's own that travel with it: text and physical size.
+#[derive(Default)]
+pub(in crate::image) struct Ancillary {
+    pub(in crate::image) latin1: Vec<png::text_metadata::TEXtChunk>,
+    pub(in crate::image) compressed: Vec<png::text_metadata::ZTXtChunk>,
+    pub(in crate::image) international: Vec<png::text_metadata::ITXtChunk>,
+    pub(in crate::image) pixel_dims: Option<png::PixelDimensions>,
+}
+
 /// Streams one or more full-canvas frames to a PNG file.
 pub(in crate::image) struct PngWriter {
     writer: png::Writer<BufWriter<File>>,
@@ -49,6 +58,15 @@ pub(in crate::image) struct PngWriter {
 
 impl PngWriter {
     pub(in crate::image) fn create(out: &Path, spec: PngSpec<'_>) -> Result<Self> {
+        Self::create_with(out, spec, Ancillary::default())
+    }
+
+    /// Like [`create`](Self::create), with `ancillary` chunks written before the picture data.
+    pub(in crate::image) fn create_with(
+        out: &Path,
+        spec: PngSpec<'_>,
+        ancillary: Ancillary,
+    ) -> Result<Self> {
         let file = File::create(out)?;
         let mut info = png::Info::with_size(spec.width, spec.height);
         info.color_type = spec.color;
@@ -57,6 +75,10 @@ impl PngWriter {
             info.icc_profile = Some(Cow::Borrowed(icc));
         }
         info.exif_metadata = spec.exif.map(Cow::Borrowed);
+        info.uncompressed_latin1_text = ancillary.latin1;
+        info.compressed_latin1_text = ancillary.compressed;
+        info.utf8_text = ancillary.international;
+        info.pixel_dims = ancillary.pixel_dims;
 
         let mut encoder = png::Encoder::with_info(BufWriter::new(file), info)
             .map_err(|e| CoreError::Io(e.to_string()))?;

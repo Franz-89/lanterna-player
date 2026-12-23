@@ -5,9 +5,9 @@ description: The one set of byte, box, EBML and JPEG readers that read untrusted
 tags: [mp4, bmff, ebml, jpeg, ffmpeg, process]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:29:11+01:00
+timestamp: 2026-12-23T08:18:24+01:00
 covers: [core/src/common/binary.rs, core/src/common/binary/**, core/src/common/process.rs, core/src/common/process/**, core/src/common/srt_file.rs, core/src/common/srt_file/**]
-src_hash: b354c165e4f1
+src_hash: b8810d747a3f
 ---
 PURPOSE: every file reader of core (image metadata, motion photos, 360 detection, camera files, split recordings, cast HLS, RAW previews) walks untrusted bytes; one set of readers with explicit limits means a fix or a cap is made once. One runner starts every ffmpeg so each child is tied to the app the same way.
 ENTRY: core/src/common/binary/bmff.rs `box_header`, `children`, `all_children`, `find_moov`, `mem_boxes`, `track_entry`, `movie_duration`; bytes.rs `Endian`, `be16/be32/be64/be_i32/le32`; ebml.rs `ebml_at`, `find_segment`, `ebml_iter`; jpeg.rs `marker`; binary.rs `read_at`. core/src/common/process.rs `run_capture`, `run_pipe_cancellable`, `run_pipe_spawned`, `run_stderr_cancellable`, `CANCELLED`; process/pcm.rs `pcm_args`; process/children.rs `set_child_hook`; srt_file.rs `decode_srt`, `read_srt_file`, `extract_srt_args`.

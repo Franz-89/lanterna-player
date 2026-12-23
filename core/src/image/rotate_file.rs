@@ -82,14 +82,14 @@ pub(crate) fn compose(orientation: u8, quarter_turns: u32) -> u8 {
 
 /// What says a file is still the one that was read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FileIdentity {
+pub struct FileIdentity {
     len: u64,
     modified: Option<SystemTime>,
 }
 
 impl FileIdentity {
     /// The identity of the file `path` leads to (a link is followed).
-    pub(crate) fn of(path: &Path) -> io::Result<Self> {
+    pub fn of(path: &Path) -> io::Result<Self> {
         Ok(Self::from(&fs::metadata(path)?))
     }
 }
@@ -697,17 +697,10 @@ struct Rewrite<'a> {
 
 impl Rewrite<'_> {
     fn run(&self) -> Result<FileIdentity, SaveError> {
-        let temporary = temporary_path(self.real);
-        let made = self.write_checked(&temporary).and_then(|()| {
-            #[cfg(not(windows))]
-            attributes::carry_over(self.real, &temporary)?;
-            // Last look before the original is replaced.
-            if FileIdentity::of(self.real)? != self.expected {
-                return Err(SaveError::Changed);
-            }
-            replace(self.real, &temporary)?;
-            Ok(())
-        });
+        let temporary = temporary_path(self.real, "rotating");
+        let made = self
+            .write_checked(&temporary)
+            .and_then(|()| install(self.real, &temporary, self.expected));
         if let Err(e) = made {
             let _ = fs::remove_file(&temporary);
             return Err(e);
@@ -783,8 +776,25 @@ impl Rewrite<'_> {
     }
 }
 
-/// A name for the copy, in the folder of the file: hidden, and no picture's.
-fn temporary_path(real: &Path) -> PathBuf {
+/// Puts the finished, checked copy `temporary` in the place of the file `real`, which must still
+/// be the one `expected` describes (the last look before it is replaced). The copy takes over the
+/// attributes of the file.
+pub(crate) fn install(
+    real: &Path,
+    temporary: &Path,
+    expected: FileIdentity,
+) -> Result<(), SaveError> {
+    #[cfg(not(windows))]
+    attributes::carry_over(real, temporary)?;
+    if FileIdentity::of(real)? != expected {
+        return Err(SaveError::Changed);
+    }
+    replace(real, temporary)
+}
+
+/// A name for the copy, in the folder of the file: hidden, and no picture's. `purpose` is the part
+/// of the name that says what the copy is for.
+pub(crate) fn temporary_path(real: &Path, purpose: &str) -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let name = real
         .file_name()
@@ -792,7 +802,7 @@ fn temporary_path(real: &Path) -> PathBuf {
         .unwrap_or_default();
     let unique = NEXT.fetch_add(1, Ordering::Relaxed);
     real.with_file_name(format!(
-        ".{name}.{}-{unique}.rotating.tmp",
+        ".{name}.{}-{unique}.{purpose}.tmp",
         std::process::id()
     ))
 }
