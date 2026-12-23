@@ -5,9 +5,9 @@ description: How each app shows an open 3D model: bar, pointer and keys, menu en
 tags: [model3d, viewer, windows, direct3d, linux, gtk, macos, input, menus]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T21:04:35+01:00
+timestamp: 2026-12-23T21:10:17+01:00
 covers: [windows/src/model_view.rs, windows/src/model_view/**, linux/src/model_mode.rs, linux/src/model_mode/**, macos/Sources/Lanterna/model_mode/**, macos/Tests/LanternaTests/model_mode/**]
-src_hash: 58f3ce5dff62
+src_hash: b4aca51d5210
 ---
 PURPOSE: a 3D model opens like any file (open dialog, drop, recent, folder, command line) and is turned, moved and zoomed with the pointer and the keys. The camera, the inertia, the turntable and the drawing are the core's (features/model3d-view); an app owns a surface, forwards input, shows the switches and says when something went wrong.
 ENTRY: Windows: `ModelHost` + `App::model_loaded` / `model_draw` / `model_tick` / `on_model_wake` / `sync_model_mode` → windows/src/model_view/host.rs; gestures and commands (`model_press`, `model_drag_move`, `model_drag_end`, `model_wheel`, `on_gesture`, `model_command`) → windows/src/model_view/input.rs; renderer → windows/src/model_view/d3d.rs (`D3dRenderer`) and its folder. Linux: `Inner::begin_model_drag` / `model_drag_move` / `end_model_drag`, `model_zoom_wheel` / `model_zoom_key` / `model_zoom_pinch`, `model_reset_view`, `model_toggle_auto_rotate`, `model_toggle_wireframe`, `model_look_step` → linux/src/model_mode/ui.rs; pure rules → linux/src/model_mode.rs; drawing → linux/src/video/model.rs (features/video-render-linux). macOS: `ControlsController+Model.swift` (commands, drag, zoom), `ModelRules.swift` (clock, scroll, drag kind), `BarLayout+Model.swift`, `PlayerController+Model.swift`; drawing → `GLRenderer.drawModel` → `ModelRenderer` in macos/ffi/src/model_render.rs (features/video-render-macos, integrations/uniffi-bridge).
