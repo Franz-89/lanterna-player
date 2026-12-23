@@ -5,9 +5,9 @@ description: Core's model of the editor's panel and of the crop frame over the p
 tags: [panels, image, editor, core, windows, macos, linux, accessibility]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T15:27:53+01:00
+timestamp: 2026-12-23T21:08:02+01:00
 covers: [core/src/panels/photo_edit.rs, core/src/panels/photo_edit/**, windows/src/panels/photo_edit.rs, windows/src/panels/photo_edit/**, linux/src/panels/photo_edit.rs, linux/src/panels/photo_edit/**, macos/ffi/src/photo_edit.rs, macos/ffi/src/photo_edit/**, macos/Sources/Lanterna/panels/photo_edit/**, macos/Tests/LanternaTests/panels/photo_edit/**]
-src_hash: b32db0ab8a25
+src_hash: 901b2bb280d3
 ---
 PURPOSE: one model of the whole interface of the photo editor; an app paints what it lists and forwards pointer and keys.
 ENTRY: `EditPanel` (panels/photo_edit.rs): `new(&EditStart, EditState, height, PanelTexts)`; `parts()` → `PartView`s in Tab order; `pointer_*`, `key`, `wheel`, `press`, `set_value` (screen readers), `editor_key` (keys of the whole editor); over the picture `set_picture`, `picture_down/move/up`, `picture_cursor`, `crop_frame()` → `CropFrame`.
