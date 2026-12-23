@@ -172,8 +172,12 @@ fn blender_is_given_no_scripts_of_the_file_and_only_our_user_folders() {
         .find_map(|l| l.strip_prefix("cwd "))
         .map(PathBuf::from)
         .unwrap();
+    // The system may tell the folder by its real name (the temporary folder of macOS is a link).
+    let real = c.dir.path().canonicalize().unwrap();
     assert!(
-        cwd.starts_with(c.dir.path().join("cache")) && cwd != c.dir.path(),
+        [c.dir.path(), &real]
+            .iter()
+            .any(|root| cwd.starts_with(root.join("cache"))),
         "{cwd:?}"
     );
     assert_eq!(args[at("--python-exit-code") + 1], "3");
