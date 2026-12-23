@@ -1,6 +1,6 @@
 //! The 360 orientation sphere: a round glass widget showing the three world axes as seen from the
-//! viewer. The world frame is rotated by the current view (yaw, pitch, roll), so the centre of the
-//! disc is where the video looks: X (right, red), Y (up, green) and Z (the front of the video, blue).
+//! viewer. The world frame is rotated by the current view (yaw, pitch, roll) and seen from outside along
+//! the line of sight: X (right, red), Y (up, green) and Z (the front of the video, blue).
 //! The glass itself is drawn once by the scene; only this content is redrawn when the view changes.
 
 use crate::draw::gfx::{Canvas, Result};
@@ -39,7 +39,7 @@ pub fn hit(rect: Rect, x_px: i32, y_px: i32) -> bool {
 }
 
 /// A world vector as the viewer sees it: `x` to the right, `y` up (both on the screen, y up here)
-/// and `z` along the line of sight: positive is ahead, in the half of the sphere being looked at.
+/// and `z` towards the viewer: positive is the near half of the sphere, negative the far one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Seen {
     pub x: f32,
@@ -142,8 +142,8 @@ pub fn draw(c: &Canvas, d: f32, view: OrientView, hot: bool) -> Result<()> {
     let (horizon, meridian) = rings(&view);
     let ring = |segs: &[(Seen, Seen)], front: bool, width: f32, alpha: f32| {
         for (i, (a, b)) in segs.iter().enumerate() {
-            let ahead = (a.z + b.z) * 0.5 >= 0.0;
-            if ahead != front {
+            let near = (a.z + b.z) * 0.5 >= 0.0;
+            if near != front {
                 continue;
             }
             // the far half is dashed
@@ -226,7 +226,7 @@ pub fn draw(c: &Canvas, d: f32, view: OrientView, hot: bool) -> Result<()> {
             BLUE.with_alpha(alpha.max(0.65)),
         );
     }
-    // where the view points
+    // the centre of the sphere
     c.fill_circle(mid, mid, 1.5, theme::TEXT);
     Ok(())
 }

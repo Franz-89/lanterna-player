@@ -1,14 +1,15 @@
 //! The numbers behind the 360 orientation sphere, the round widget that shows the three world axes as
-//! the viewer sees them. The world is turned by the current view, so the centre of the disc is where the
-//! video looks. Drawing is up to each app; this is the geometry.
+//! the viewer sees them. The world is turned by the current view and seen from outside along the line of
+//! sight, like an object in front of the viewer: looking up shows it from below, looking down from above.
+//! Drawing is up to each app; this is the geometry.
 
 use std::f64::consts::TAU;
 
 /// Steps round one great circle (and the rim) of the sphere.
 pub const RING_SEGMENTS: usize = 72;
 
-/// A world vector as the viewer sees it: `x` to the right, `y` up and `z` along the line of sight
-/// (positive is ahead, in the half of the sphere being looked at).
+/// A world vector as the viewer sees it: `x` to the right, `y` up and `z` towards the viewer
+/// (positive is the near half of the sphere, negative the far half, where the view points).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Seen {
     pub x: f64,
@@ -45,7 +46,7 @@ pub struct Arm {
 
 /// Orthographic view of the world vector `v` from a camera turned by `yaw`, `pitch` and `roll`
 /// (degrees). This is the inverse of the rotations the shader applies to a ray (roll about the line of
-/// sight, then pitch, then yaw).
+/// sight, then pitch, then yaw), with the depth turned from "ahead" to "towards the viewer".
 pub fn project(yaw: f64, pitch: f64, roll: f64, v: [f64; 3]) -> Seen {
     let [mut x, mut y, mut z] = v;
     let (sy, cy) = yaw.to_radians().sin_cos();
@@ -54,7 +55,7 @@ pub fn project(yaw: f64, pitch: f64, roll: f64, v: [f64; 3]) -> Seen {
     (y, z) = (cp * y - sp * z, sp * y + cp * z);
     let (sr, cr) = roll.to_radians().sin_cos();
     (x, y) = (cr * x - sr * y, sr * x + cr * y);
-    Seen { x, y, z }
+    Seen { x, y, z: -z }
 }
 
 fn circle(yaw: f64, pitch: f64, roll: f64, point: impl Fn(f64) -> [f64; 3]) -> Vec<Seen> {
