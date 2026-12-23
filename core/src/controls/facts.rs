@@ -6,7 +6,7 @@ use super::layout::LayoutParams;
 use crate::ModelViewState;
 use crate::common::text::{TemplateMode, format_template};
 use crate::input::{Command, Platform, Texts, tooltip_key};
-use crate::media::profile::{KeyScope, MediaProfile};
+use crate::media::profile::{KeyScope, MediaProfile, Renderer};
 use crate::menu::{Availability, MenuFacts};
 
 /// The state of the player the controls of the bar depend on.
@@ -83,7 +83,12 @@ impl BarFacts {
             Previous => can.previous_file,
             Next => can.next_file,
             PlayPause => can.play_pause,
-            Elapsed | Total | Settings => self.has_media,
+            Elapsed | Total => self.has_media,
+            // A model's gear lists its layers: nothing to open when the file has none.
+            Settings if self.profile.renderer == Renderer::Model => {
+                self.has_media && self.model.is_some_and(|m| !m.available.is_empty())
+            }
+            Settings => self.has_media,
             Seek => can.seek && self.has_duration,
             Subtitles => can.subtitles && self.has_subtitles,
             Zoom => can.zoom,

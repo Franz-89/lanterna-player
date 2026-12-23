@@ -461,3 +461,48 @@ fn a_projection_choice_while_a_model_is_open_is_not_kept_for_the_next_file() {
         f.player.shutdown();
     });
 }
+
+#[test]
+fn the_layers_the_user_switched_off_stay_off_for_the_next_model_and_a_missing_layer_is_not_switchable()
+ {
+    use lanterna_core::model3d::ModelLayer;
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "lamp.mtl",
+            "newmtl lamp\nKd 0.8 0.4 0.2\nKe 0.5 0.5 0.5\n",
+        );
+        let lamp = write(
+            dir.path(),
+            "lamp.obj",
+            &format!("mtllib lamp.mtl\nusemtl lamp\n{TRIANGLE}"),
+        );
+        let bare = write(dir.path(), "bare.obj", TRIANGLE);
+        let f = start(&dll, |_| {});
+        let p = &f.player;
+
+        open_model(&f, &lamp);
+        let state = p.model_state().unwrap();
+        assert!(state.available.contains(ModelLayer::Glow) && state.layers == state.available);
+        p.model_toggle_layer(ModelLayer::Glow);
+        assert!(!p.model_state().unwrap().layers.contains(ModelLayer::Glow));
+
+        // A model with no layers shows its plain picture, and a switch it cannot make is ignored.
+        open_model(&f, &bare);
+        let state = p.model_state().unwrap();
+        assert!(state.available.is_empty() && state.layers.is_empty());
+        p.model_toggle_layer(ModelLayer::Glow);
+        let frame = p
+            .model_frame(640.0, 480.0, DepthRange::MinusOneToOne)
+            .unwrap();
+        assert!(frame.layers.contains(ModelLayer::Glow), "the plain picture");
+
+        // The choice of the first model is what the next one with the layer opens with.
+        open_model(&f, &lamp);
+        let state = p.model_state().unwrap();
+        assert!(!state.layers.contains(ModelLayer::Glow));
+        assert!(state.layers.contains(ModelLayer::Color));
+        quiet(&f);
+    });
+}

@@ -155,6 +155,7 @@ mod tests {
             bounds: Bounds::default(),
             up: UpAxis::Y,
             warnings: vec![],
+            vertex_colors: false,
         }
     }
 

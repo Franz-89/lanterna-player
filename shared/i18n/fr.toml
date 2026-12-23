@@ -655,6 +655,12 @@ gear_back = "Retour"
 
 # 3D models
 model_wireframe = "Filaire"
+model_layers = "Couches"
+model_layer_color = "Couleur et textures"
+model_layer_relief = "Relief"
+model_layer_metal = "Métallicité et rugosité"
+model_layer_glow = "Émission"
+model_layer_shadows = "Ombres précalculées"
 model_auto_rotate = "Rotation automatique"
 model_unsupported = "Ce modèle 3D utilise {feature}, que Lanterna ne peut pas encore ouvrir."
 model_damaged = "Ce modèle 3D est endommagé et ne peut pas être ouvert."

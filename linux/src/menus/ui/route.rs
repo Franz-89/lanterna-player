@@ -1,6 +1,18 @@
 //! The name and target of the GTK action each menu entry runs.
 
 use super::*;
+use lanterna_core::model3d::ModelLayer;
+
+/// The name of the GTK check action of a layer of the look of a 3D model.
+pub(super) const fn model_layer_action(layer: ModelLayer) -> &'static str {
+    match layer {
+        ModelLayer::Color => "player.model-layer-color",
+        ModelLayer::Relief => "player.model-layer-relief",
+        ModelLayer::Metal => "player.model-layer-metal",
+        ModelLayer::Glow => "player.model-layer-glow",
+        ModelLayer::Shadows => "player.model-layer-shadows",
+    }
+}
 
 /// Action name and target of an entry.
 pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
@@ -75,6 +87,7 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::ModelResetView => ("player.model-reset-view", None),
         Action::ToggleTurntable => ("player.model-auto-rotate", None),
         Action::ToggleWireframe => ("player.model-wireframe", None),
+        Action::ToggleModelLayer(layer) => (model_layer_action(*layer), None),
         Action::ShowImageInfo => ("player.image-info", None),
         Action::EditPicture => ("player.edit-picture", None),
         Action::SlideshowInterval(secs) => (

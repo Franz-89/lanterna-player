@@ -228,12 +228,27 @@ Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one an
 - [ ] On a Mac: the same with the trackpad (two-finger pinch zooms, ⌥ + arrows turn), on a Retina screen the edges are smooth, and the model stays in place while the window is resized and in full screen.
 - [ ] On a real Linux PC (Wayland and X11): the same, also with `LANTERNA_VIDEO=offload`, and on a PC with two graphics cards.
 - [ ] With a touch screen: one finger turns, two fingers zoom.
+- [ ] Layers, with `samples/models/gltf/DamagedHelmet` (colour, relief, metal, glow and shadows): the model first shows plain, then the textures arrive. Keys 1 to 5 switch colour, relief, metal, glow and shadows; with 1 off the helmet is grey clay, with 4 off the visor lights stop glowing. The menu (right click ▸ 3D models ▸ Layers) shows five checked entries with their keys, and they follow the keys.
+- [ ] Click the gear (Settings) of the bar with the helmet open: five switches; click several in a row: each one changes the picture and the panel stays open. Esc or a click outside closes it.
+- [ ] Open a bare model (`samples/models/stl/3DBenchy.stl`): the gear is off, keys 1 to 5 do nothing and there is no Layers submenu. With `samples/models/casual-effects/crytek_sponza/sponza.obj` (bump maps), relief shows bricks with depth.
+- [ ] Switch glow off on the helmet, then open another model with Next: it opens with glow off if it has that layer, and the gear shows it unchecked. Closing and starting the app gives all layers on again.
 - [ ] Leave the turntable running, then minimise the window: the processor and the graphics card go quiet; the turntable goes on when the window is back.
 - [ ] Open a model, then a video, a photo, a song and the model again with Previous and Next: each has its own bar, nothing of the previous file stays on screen, and the video starts as fast as usual.
 - [ ] Move the window between two screens with different scaling while a model is open: the model stays sharp.
 - [ ] Open an `.obj` without its `.mtl` or textures: the model shows in plain colour, a notice says that files are missing, and Information (I) names them.
 - [ ] Open a few models, then go back to the start screen: "Continue watching" shows a picture of each. On the Mac and on Linux, Now Playing and the media controls show it too.
 - [ ] After installing, right-click an `.obj`, an `.stl` and a `.glb` in Explorer, in Finder and in a Linux file manager: "Open with" lists Lanterna, and the default program is the one it was before. On Windows, Settings ▸ Apps ▸ Default apps ▸ Lanterna lists the 3D types, and uninstalling removes them.
+
+## Photo editor
+
+Work on copies of your photos.
+
+- [ ] On each system, open a phone photo and press E: the panel opens at once. Move the sliders of Light and Color, bend a curve, choose an effect: the picture follows without delay. Hold the compare button: the original shows.
+- [ ] Crop: drag corners, sides and the inside of the frame, choose a shape, straighten, turn and mirror. Zoom and pan the picture and resize the window: the frame stays on the picture.
+- [ ] Save a copy and open it in another program: it looks as in the editor, upright, with date and camera. Then Overwrite on a copy of an iPhone, a Samsung and a Pixel photo: the question names what would be lost, or says why it is refused.
+- [ ] With unsaved changes press Next, open another panel, open a file from the file manager, close the window (on the Mac also Command+Q): each asks first, and "keep editing" changes nothing.
+- [ ] Use the editor with the keyboard only, then with NVDA or Narrator, VoiceOver and Orca: every slider, tab and button has a name and says its value.
+- [ ] On a Mac with an HDR screen and on a real Linux PC with an Intel, AMD or NVIDIA card: the colours do not jump when the editor opens or closes, and saved copies match the preview.
 
 ## Pictures: associations, HDR, motion, 360 and touch
 

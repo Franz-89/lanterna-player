@@ -58,3 +58,41 @@ fn the_panel_and_the_tooltips_speak_the_language_of_the_interface() {
     let tip = tooltip_key(Command::ToggleSlideshow, KeyScope::Image);
     assert_eq!(tip.as_deref(), Some("Space"));
 }
+
+fn model_situation(layers: &[ModelLayer]) -> CommandSituation {
+    CommandSituation {
+        has_media: true,
+        profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Model).into(),
+        is360: false,
+        paused: false,
+        casting: false,
+        model_layers: layers.to_vec(),
+    }
+}
+
+#[test]
+fn the_digits_toggle_the_layers_of_a_model_and_only_those_the_file_has() {
+    for (digit, layer) in ["1", "2", "3", "4", "5"].into_iter().zip([
+        ModelLayer::Color,
+        ModelLayer::Relief,
+        ModelLayer::Metal,
+        ModelLayer::Glow,
+        ModelLayer::Shadows,
+    ]) {
+        let key = command_for_key(typed(digit), KeyMods::default(), KeyScope::Model);
+        assert_eq!(key, Some(Command::ToggleModelLayer(layer)), "{digit}");
+        let toggle = Command::ToggleModelLayer(layer);
+        assert_eq!(
+            resolve_command(toggle, model_situation(&[layer])),
+            Some(toggle)
+        );
+        assert_eq!(resolve_command(toggle, model_situation(&[])), None);
+    }
+    // A video has no layers whatever the situation says.
+    let mut video = model_situation(&ModelLayer::ALL);
+    video.profile = lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Video).into();
+    assert_eq!(
+        resolve_command(Command::ToggleModelLayer(ModelLayer::Color), video),
+        None
+    );
+}

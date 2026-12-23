@@ -550,6 +550,8 @@ impl App {
             ElemId::EditPart(part) => {
                 self.edit_info(id).is_some_and(|i| i.toggle.is_some()) && self.edit_press(part)
             }
+            // A layer of a model in the gear: the same as pressing its row.
+            ElemId::GearRow(_) if self.gear_open => self.uia_invoke_gear(id),
             ElemId::SettingRow(row_id) => {
                 let Some(i) = self.settings_row_index(row_id) else {
                     return false;

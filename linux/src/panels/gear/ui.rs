@@ -15,6 +15,7 @@ use crate::i18n;
 use crate::menus::Action;
 use crate::panels::panel::Panel;
 use crate::theme;
+use lanterna_core::model3d::ModelLayers;
 use lanterna_core::panels::Scroll;
 
 /// What the open panel was last built from: it is rebuilt only when this changes (or when the
@@ -31,6 +32,8 @@ pub(crate) struct GearStatus {
     projection: Option<lanterna_core::ProjectionOverride>,
     is_360: bool,
     slideshow_interval_secs: u32,
+    /// The layers a model has on: they change from the keys and the menu while the panel is open.
+    model_layers: Option<ModelLayers>,
 }
 
 impl Inner {
@@ -44,6 +47,10 @@ impl Inner {
             return;
         }
         if self.leave_editor_for(|i| i.open_gear()) {
+            return;
+        }
+        // The gear of a model lists its layers: a file with none has nothing to show.
+        if self.model_open() && self.model_layers_available().is_empty() {
             return;
         }
         let Some(load) = self.current_gear_load() else {
@@ -85,6 +92,11 @@ impl Inner {
             projection: self.s.borrow().proj_choice,
             is_360: self.is_360(),
             slideshow_interval_secs: self.controller.settings().slideshow_interval_secs,
+            model_layers: self
+                .controller
+                .player()
+                .and_then(|player| player.model_state())
+                .map(|state| state.layers),
         }
     }
 
@@ -184,6 +196,13 @@ impl Inner {
             Outcome::Close => self.close_panel(),
             // The screen reader reads the new page from the rebuilt rows.
             Outcome::Navigated => self.layer.queue_draw(),
+            // A switch of a model: the action runs, the panel stays and `sync_bar` rebuilds its rows in place (the
+            // focus stays on the row; the accessibility tree reports the new state).
+            Outcome::Switch(action) => {
+                if load.is_some() && self.current_gear_load() == load {
+                    self.gear_pick(action);
+                }
+            }
             Outcome::Pick(action) => {
                 self.close_panel();
                 if load.is_some() && self.current_gear_load() == load {
@@ -221,6 +240,7 @@ impl Inner {
             Action::Projection(choice) => self.set_projection_choice(choice),
             Action::ResetView => self.reset_view(),
             Action::SlideshowInterval(secs) => self.set_slideshow_interval(secs),
+            Action::ToggleModelLayer(layer) => self.model_toggle_layer(layer),
             // No page of the panel lists the others.
             _ => {}
         }

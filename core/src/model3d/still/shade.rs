@@ -126,8 +126,13 @@ impl<'a> Shader<'a> {
                         .as_ref()
                         .map(|_| (texture as usize, (t.wrap_s, t.wrap_t)))
                 });
+            let mut uniforms = MaterialUniforms::new(material);
+            if material.glow_texture.is_some() {
+                // The glow texture is not drawn here: its factor alone would light the whole surface.
+                uniforms.emissive = [0.0; 4];
+            }
             Slot {
-                uniforms: MaterialUniforms::new(material),
+                uniforms,
                 texture,
                 cutoff: match material.alpha {
                     AlphaMode::Mask(c) => Some(c),
@@ -182,7 +187,8 @@ impl<'a> Shader<'a> {
     }
 
     fn transformed(&self, slot: &Slot, uv: [f32; 2]) -> [f32; 2] {
-        let (rx, ry) = (slot.uniforms.uv_x, slot.uniforms.uv_y);
+        // The colour slot's transform.
+        let (rx, ry) = (slot.uniforms.uv_x[0], slot.uniforms.uv_y[0]);
         [
             rx[0] * uv[0] + rx[1] * uv[1] + rx[2],
             ry[0] * uv[0] + ry[1] * uv[1] + ry[2],

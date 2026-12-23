@@ -27,7 +27,7 @@ use rayon::prelude::*;
 use super::color::linear_to_srgb_u8;
 use super::math::{DepthRange, multiply};
 use super::plan::{DrawPlan, Run};
-use super::{BACKGROUND, ModelFrame, OrbitCamera, Scene, light_for_view};
+use super::{BACKGROUND, ModelFrame, ModelLayers, OrbitCamera, Scene, light_for_view};
 use raster::{BAND_ROWS, Band, Context, Seq};
 use shade::Shader;
 
@@ -82,6 +82,7 @@ pub fn home_frame(scene: &Scene, aspect: f64) -> ModelFrame {
         eye: camera.eye_position(),
         light: light_for_view(&view),
         wireframe: false,
+        layers: ModelLayers::ALL,
     }
 }
 

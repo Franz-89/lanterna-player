@@ -655,6 +655,12 @@ gear_back = "返回"
 
 # 3D models
 model_wireframe = "线框"
+model_layers = "图层"
+model_layer_color = "颜色和纹理"
+model_layer_relief = "凹凸"
+model_layer_metal = "金属度和粗糙度"
+model_layer_glow = "自发光"
+model_layer_shadows = "烘焙阴影"
 model_auto_rotate = "自动旋转"
 model_unsupported = "此 3D 模型使用了 {feature}，Lanterna 暂时无法打开。"
 model_damaged = "此 3D 模型已损坏，无法打开。"

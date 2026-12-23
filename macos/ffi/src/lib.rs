@@ -17,7 +17,7 @@
 //!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
 //!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
 //! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`, `coverArt(path:)`.
-//! - 3D models: `ModelDetails`, `ModelFormat`, `ModelWarning`, `ModelViewState`, `ModelFrame`, `DepthRange`, and the object
+//! - 3D models: `ModelDetails`, `ModelFormat`, `ModelWarning`, `ModelLayer`, `ModelViewState`, `ModelFrame`, `DepthRange`, and the object
 //!   `ModelRenderer`: `ModelRenderer(host:)` (context current), `draw(player:fbo:width:height:now:)` draws the open 3D
 //!   model into a framebuffer, `clearScene()`, `release()`.
 //! - The photo editor: `Player.beginPhotoEdit()` gives a `BegunEdit`, from which the object `PhotoEditor` makes its panel

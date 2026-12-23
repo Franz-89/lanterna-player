@@ -5,6 +5,7 @@ use super::Topic as T;
 use super::{Chord, Command, Key as K, Mods, Platform};
 use crate::media::profile::KeyScope;
 use crate::media::profile::KeyScope::{Any, Image, Model, Timed};
+use crate::model3d::ModelLayer;
 use crate::settings::choices::{DELAY_STEP_AUDIO_MS, DELAY_STEP_SUB_MS};
 
 /// The heading a row is listed under in the shortcuts panel.
@@ -349,6 +350,11 @@ pub static ROWS: &[Row] = &[
     row(K::Space, NONE, Model, C::ToggleTurntable, T::Models, "model_auto_rotate").when(When::Unfocused),
     row(K::Char('i'), NONE, Model, C::ShowImageInfo, T::Models, "image_info"),
     row(K::Char('w'), NONE, Model, C::ToggleWireframe, T::Models, "model_wireframe"),
+    row(K::Char('1'), NONE, Model, C::ToggleModelLayer(ModelLayer::Color), T::Models, "model_layer_color"),
+    row(K::Char('2'), NONE, Model, C::ToggleModelLayer(ModelLayer::Relief), T::Models, "model_layer_relief"),
+    row(K::Char('3'), NONE, Model, C::ToggleModelLayer(ModelLayer::Metal), T::Models, "model_layer_metal"),
+    row(K::Char('4'), NONE, Model, C::ToggleModelLayer(ModelLayer::Glow), T::Models, "model_layer_glow"),
+    row(K::Char('5'), NONE, Model, C::ToggleModelLayer(ModelLayer::Shadows), T::Models, "model_layer_shadows"),
     row(K::Char('+'), PRIMARY, Model, C::ModelZoom(1), T::Models, "shortcut_zoom_in"),
     row(K::Char('+'), NONE, Model, C::ModelZoom(1), T::Models, "shortcut_zoom_in"),
     row(K::Char('-'), PRIMARY, Model, C::ModelZoom(-1), T::Models, "shortcut_zoom_out"),

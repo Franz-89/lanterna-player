@@ -433,6 +433,7 @@ impl App {
             Action::ModelResetView => self.execute(Command::ModelResetView),
             Action::ToggleTurntable => self.execute(Command::ToggleTurntable),
             Action::ToggleWireframe => self.execute(Command::ToggleWireframe),
+            Action::ToggleModelLayer(layer) => self.execute(Command::ToggleModelLayer(layer)),
             Action::PhoneRemote => self.open_phone_remote(),
             Action::VolumePassthrough => {}
             Action::OpenRecent(path) if self.settings.remember_recent => self.open_path(path),

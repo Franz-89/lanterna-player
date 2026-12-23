@@ -655,6 +655,12 @@ gear_back = "Zurück"
 
 # 3D models
 model_wireframe = "Drahtgitter"
+model_layers = "Ebenen"
+model_layer_color = "Farbe und Texturen"
+model_layer_relief = "Relief"
+model_layer_metal = "Metallizität und Rauheit"
+model_layer_glow = "Emission"
+model_layer_shadows = "Vorgebackene Schatten"
 model_auto_rotate = "Automatisch drehen"
 model_unsupported = "Dieses 3D-Modell verwendet {feature}, was Lanterna noch nicht öffnen kann."
 model_damaged = "Dieses 3D-Modell ist beschädigt und kann nicht geöffnet werden."

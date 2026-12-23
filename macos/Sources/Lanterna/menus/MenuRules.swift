@@ -45,6 +45,8 @@ enum MenuCommand: CaseIterable {
     case editPicture
     /// Video > "3D models": back to the first view, the turntable and the wireframe.
     case modelResetView, modelAutoRotate, modelWireframe
+    /// Video > 3D models > "Layers": the layers of the look the open file has.
+    case modelLayersMenu
     /// Playback > "Play motion": the clip of a motion photo.
     case motion
 
@@ -84,6 +86,7 @@ enum MenuRules {
         case .imageInfo: return can.imageInfo
         case .editPicture: return can.edit
         case .modelResetView, .modelAutoRotate, .modelWireframe: return can.model
+        case .modelLayersMenu: return can.model && facts.model?.available.isEmpty == false
         case .playPause: return can.playPause
         case .seekForward, .seekBack: return can.seek
         case .speedUp, .speedDown, .speedMenu: return can.speed

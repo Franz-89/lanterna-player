@@ -6,6 +6,7 @@ use lanterna_core::input::Platform::MacOs;
 
 use crate::media::{KeyScope, MediaProfile};
 use crate::mirror::mirror_enum;
+use crate::model::{ModelLayer, layer_set};
 use crate::strings::by_id;
 
 /// Everything the user can ask for with the keyboard, the menus or the phone. The definition repeats the
@@ -71,6 +72,7 @@ pub enum Command {
     ModelResetView,
     ToggleTurntable,
     ToggleWireframe,
+    ToggleModelLayer(ModelLayer),
 }
 
 /// A key without AppKit.
@@ -188,6 +190,8 @@ pub struct CommandSituation {
     pub is360: bool,
     pub paused: bool,
     pub casting: bool,
+    /// The layers the open 3D model has (`ModelViewState.available`).
+    pub model_layers: Vec<ModelLayer>,
 }
 
 /// The command the window runs for a key press while no control of the bar has the keyboard. The keys of the
@@ -212,6 +216,7 @@ pub fn resolve_command(command: Command, situation: CommandSituation) -> Option<
         is_360: situation.is360,
         paused: situation.paused,
         casting: situation.casting,
+        model_layers: layer_set(&situation.model_layers),
     })
 }
 

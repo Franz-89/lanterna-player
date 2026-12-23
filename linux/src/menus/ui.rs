@@ -13,6 +13,7 @@ use lanterna_core::TrackKind;
 use lanterna_core::input::{Chord, Platform};
 use lanterna_core::media::formats::SUBTITLE_EXTENSIONS;
 use lanterna_core::menu::ItemKind;
+use lanterna_core::model3d::ModelLayer;
 
 use crate::app::state::{Inner, alive};
 use crate::dialogs::open;
@@ -27,7 +28,7 @@ mod actions;
 mod popover;
 mod route;
 
-use route::route;
+use route::{model_layer_action, route};
 
 /// Applies a choice; false when it was refused (the radio state then stays as it was).
 type Handler = Box<dyn Fn(&Rc<Inner>, &glib::Variant) -> bool>;
@@ -431,7 +432,7 @@ impl Inner {
         );
         // Check items: the menu is rebuilt from the settings before it opens, so the state only
         // has to follow the click until then.
-        for (name, run) in [
+        let plain = [
             (
                 "sub-background",
                 (|i: &Rc<Inner>| i.toggle_subtitle_background()) as fn(&Rc<Inner>),
@@ -449,7 +450,17 @@ impl Inner {
             ("phone-remote", |i| i.open_phone_remote()),
             ("load-lut", |i| i.load_lut_dialog()),
             ("pip", |i| i.toggle_pip()),
-        ] {
+        ]
+        .map(|(name, run)| (name, Box::new(run) as Box<dyn Fn(&Rc<Inner>)>));
+        // One for each layer of a 3D model; the entries exist only for the layers the file has.
+        let layers = ModelLayer::ALL.map(|layer| {
+            let run = Box::new(move |i: &Rc<Inner>| i.execute(Command::ToggleModelLayer(layer)));
+            (
+                model_layer_action(layer).trim_start_matches("player."),
+                run as Box<dyn Fn(&Rc<Inner>)>,
+            )
+        });
+        for (name, run) in plain.into_iter().chain(layers) {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
             let weak = weak.clone();
             action.connect_activate(move |action, _| {
@@ -458,7 +469,7 @@ impl Inner {
                     .and_then(|s| s.get::<bool>())
                     .unwrap_or(false);
                 action.set_state(&(!on).to_variant());
-                alive(&weak, run);
+                alive(&weak, |i| run(i));
             });
             actions.add_action(&action);
         }

@@ -60,7 +60,7 @@ final class InputController {
     private var situation: CommandSituation {
         CommandSituation(
             hasMedia: controls.hasMedia, profile: controls.profile, is360: controls.look.is360, paused: controls.state.paused,
-            casting: controls.cast.isActive)
+            casting: controls.cast.isActive, modelLayers: controls.modelState?.available ?? [])
     }
 
     /// Runs `asked`, or what it means now (`resolveCommand`). Returns whether it applied: a key that does nothing is left
@@ -148,6 +148,7 @@ final class InputController {
         case .modelResetView: controls.resetModelView()
         case .toggleTurntable: controls.toggleTurntable()
         case .toggleWireframe: controls.toggleWireframe()
+        case .toggleModelLayer(let layer): controls.toggleModelLayer(layer)
         // Run above, or turned into a frame or a minute by the core.
         case .toggleFullscreen, .leaveFullscreen, .cycleSleepTimer, .pasteAddress, .showMenu, .togglePip, .skipIntro, .markIntro, .frameOrMinute:
             return false

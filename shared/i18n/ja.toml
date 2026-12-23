@@ -655,6 +655,12 @@ gear_back = "戻る"
 
 # 3D models
 model_wireframe = "ワイヤーフレーム"
+model_layers = "レイヤー"
+model_layer_color = "色とテクスチャ"
+model_layer_relief = "凹凸"
+model_layer_metal = "メタリックと粗さ"
+model_layer_glow = "発光"
+model_layer_shadows = "ベイク済みの影"
 model_auto_rotate = "自動回転"
 model_unsupported = "この 3D モデルは {feature} を使用しているため、Lanterna ではまだ開けません。"
 model_damaged = "この 3D モデルは破損しているため、開けません。"

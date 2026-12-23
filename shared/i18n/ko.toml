@@ -655,6 +655,12 @@ gear_back = "뒤로"
 
 # 3D models
 model_wireframe = "와이어프레임"
+model_layers = "레이어"
+model_layer_color = "색상 및 텍스처"
+model_layer_relief = "요철"
+model_layer_metal = "금속성 및 거칠기"
+model_layer_glow = "발광"
+model_layer_shadows = "베이크된 그림자"
 model_auto_rotate = "자동 회전"
 model_unsupported = "이 3D 모델은 {feature}을(를) 사용하므로 Lanterna에서 아직 열 수 없습니다."
 model_damaged = "이 3D 모델이 손상되어 열 수 없습니다."

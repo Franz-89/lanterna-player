@@ -422,6 +422,7 @@ fn geometry(ctx: &Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
         first_index += count;
     }
     build.has_normals = jobs.iter().all(|j| j.normal.is_some());
+    build.vertex_colors = jobs.iter().any(|j| j.color.is_some());
     build.vertices = vertices;
     build.indices = indices;
     Ok(())

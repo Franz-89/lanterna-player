@@ -30,6 +30,11 @@ extension GearRow {
         if case .action(_, let kind, let checked) = kind, kind != .plain { checked } else { nil }
     }
 
+    /// A row that switches something on or off and leaves the panel open: a layer of a 3D model.
+    var isSwitch: Bool {
+        if case .action(.toggleModelLayer(_), _, _) = kind { true } else { false }
+    }
+
     var key: GearRowKey? {
         switch kind {
         case .page(let target, _): .page(target)
@@ -82,6 +87,8 @@ enum GearOutcome: Equatable {
     case navigated
     /// A choice was made: run it, then close.
     case pick(MenuAction)
+    /// A switch was flipped: run it, keep the panel open and list the new state in place.
+    case `switch`(MenuAction)
 }
 
 enum GearRefresh: Equatable {
@@ -341,7 +348,7 @@ struct GearPanelModel: PanelPointerModel {
             case .page(let target, _):
                 openSubpanel(target, state)
                 return .navigated
-            case .action(let action, _, _): return .pick(action)
+            case .action(let action, _, _): return items[i].isSwitch ? .switch(action) : .pick(action)
             case .divider: return .none
             }
         }

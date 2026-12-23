@@ -294,6 +294,9 @@ pub(super) struct Shared {
     pub(super) model: Mutex<Option<Arc<ModelView>>>,
     /// Counts the changes of `model`: an mpv event that was being handled while it changed is repaired.
     pub(super) model_epoch: AtomicU64,
+    /// The layers of the look the user has on, kept across models (a leaf lock): the next model opens
+    /// with them. Not saved: the first model of a run has every layer on.
+    pub(super) model_layers: Mutex<ModelLayers>,
     /// A TV plays in place of this player: nothing starts here (see `Player::set_waiting`).
     pub(super) waiting: AtomicBool,
     /// The next file of a cast, on its way to the TV (`hand_over.rs`). A leaf lock.

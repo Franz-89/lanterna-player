@@ -44,6 +44,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     var castMenu = NSMenu()
     var sleepMenu = NSMenu()
     var introMenu = NSMenu()
+    var modelLayersMenu = NSMenu()
     /// The aspect ratio forced on the video (it stays across files, as mpv keeps it).
     var aspect = AspectChoice.auto
 
@@ -81,6 +82,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         castMenu = NSMenu(title: Strings.text(.menuCast))
         sleepMenu = NSMenu(title: Strings.text(.menuSleepTimer))
         introMenu = NSMenu(title: Strings.text(.menuIntro))
+        modelLayersMenu = NSMenu(title: Strings.text(.modelLayers))
         let main = NSMenu()
         main.addItem(submenu(Strings.appName) { menu in
             add(menu, Strings.about, #selector(showAbout(_:)), command: .about)
@@ -169,6 +171,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 add(model, Strings.resetView, #selector(modelResetView(_:)), command: .modelResetView)
                 add(model, Strings.text(.modelAutoRotate), #selector(modelAutoRotate(_:)), command: .modelAutoRotate)
                 add(model, Strings.text(.modelWireframe), #selector(modelWireframe(_:)), command: .modelWireframe)
+                model.addItem(lazySubmenu(Strings.text(.modelLayers), modelLayersMenu, command: .modelLayersMenu))
             })
             menu.addItem(lazySubmenu(Strings.text(.menuLogColors), logColorsMenu, command: .logColorsMenu))
             menu.addItem(lazySubmenu(Strings.menu360, projectionMenu, command: .projectionMenu))

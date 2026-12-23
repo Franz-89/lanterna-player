@@ -296,3 +296,69 @@ fn gear_refresh_reports_value_name_and_checked_choice_changes() {
         }]
     );
 }
+
+#[test]
+fn a_layer_row_of_a_model_gear_is_a_switch_that_a_screen_reader_hears_change() {
+    use super::gear::{gear_elem_info, gear_part};
+    use crate::a11y::events::{Change, Snapshot, changes};
+    use crate::menus::menu::{MenuFacts, MenuState};
+    use crate::panels::gear::gear_panel::{GearPanel, Outcome, Part};
+    use lanterna_core::ModelViewState;
+    use lanterna_core::media::profile::MediaProfile;
+    use lanterna_core::model3d::{ModelLayer, ModelLayers};
+
+    let state = |layers| MenuState {
+        facts: MenuFacts {
+            has_media: true,
+            profile: MediaProfile::for_kind(lanterna_core::MediaKind::Model),
+            model: Some(ModelViewState {
+                wireframe: false,
+                auto_rotate: false,
+                layers,
+                available: ModelLayers::only(ModelLayer::Color).with(ModelLayer::Glow),
+            }),
+            ..MenuFacts::default()
+        },
+        ..MenuState::default()
+    };
+    let mut panel = GearPanel::new(
+        &state(ModelLayers::only(ModelLayer::Color)),
+        500.0,
+        None,
+        true,
+    );
+    let rows: Vec<_> = (0..panel.items.len())
+        .map(|i| ElemId::GearRow(panel.item_id(i).unwrap()))
+        .collect();
+    assert_eq!(rows.len(), 2, "colour and glow");
+    let info = |p: &GearPanel, id| gear_elem_info(p, id).unwrap().0;
+    // A switch has a toggle state and no selection; it can be invoked like any row.
+    let (colour, glow) = (info(&panel, rows[0]), info(&panel, rows[1]));
+    assert_eq!((colour.toggle, glow.toggle), (Some(true), Some(false)));
+    assert!(colour.selected.is_none() && glow.invoke);
+    assert!(gear_part(&panel, rows[1]).is_some());
+    // Pressing it asks the app to switch, and the row keeps its identity when the state changes.
+    let on = state(ModelLayers::ALL);
+    assert!(matches!(
+        panel.click(Part::Item(1), &on),
+        Outcome::Switch(_)
+    ));
+    let before = Snapshot::of(rows[1], &glow);
+    panel.refresh(&on);
+    assert_eq!(
+        panel.item_id(1),
+        Some(match rows[1] {
+            ElemId::GearRow(id) => id,
+            _ => unreachable!(),
+        })
+    );
+    let after = Snapshot::of(rows[1], &info(&panel, rows[1]));
+    assert_eq!(
+        changes(&[before], &[after]),
+        vec![Change::Toggle {
+            id: rows[1],
+            old: false,
+            new: true
+        }]
+    );
+}

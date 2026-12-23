@@ -7,6 +7,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SPACE, VK_TAB, VK_UP,
 };
 
+use lanterna_core::model3d::ModelLayers;
+
 use crate::a11y::{
     events::{Snapshot, changes},
     uia,
@@ -33,6 +35,8 @@ pub(crate) struct GearStatus {
     projection: Option<lanterna_core::ProjectionOverride>,
     is_360: bool,
     slideshow_interval_secs: u32,
+    /// The layers a model has on: they change from the keys and the menu while the panel is open.
+    model_layers: Option<ModelLayers>,
 }
 
 impl OverlayModel for GearPanel {
@@ -65,6 +69,10 @@ impl App {
             return;
         };
         if self.leave_editor_for(move |app| app.open_gear(by_keyboard)) {
+            return;
+        }
+        // The gear of a model lists its layers: a file with none has nothing to show.
+        if self.model_is_open() && self.model_state().is_none_or(|s| s.available.is_empty()) {
             return;
         }
         let state = self.gear_menu_state();
@@ -106,6 +114,7 @@ impl App {
             projection: self.proj_choice,
             is_360: self.is_360(),
             slideshow_interval_secs: self.settings.slideshow_interval_secs,
+            model_layers: self.model_state().map(|s| s.layers),
         }
     }
 
@@ -158,6 +167,11 @@ impl App {
 
     fn update_gear(&mut self) {
         let before = self.gear_snapshots();
+        self.refresh_gear_rows(&before);
+    }
+
+    /// Rebuilds the rows of the open page from the player's state; `before` is what a screen reader knew.
+    fn refresh_gear_rows(&mut self, before: &[Snapshot]) {
         let focus = self.uia_focus();
         let had_press = self.gear_ref().is_some_and(|g| g.pressed.is_some());
         let state = self.gear_menu_state();
@@ -168,7 +182,7 @@ impl App {
             self.release_gear_mouse();
         }
         if result != RefreshResult::Unchanged {
-            self.gear_changed(&before, result == RefreshResult::StructureChanged);
+            self.gear_changed(before, result == RefreshResult::StructureChanged);
             if self.uia_focus() != focus {
                 self.notify_focus_changed();
             }
@@ -204,6 +218,15 @@ impl App {
             Outcome::Navigated => {
                 self.gear_changed(&before, true);
                 self.notify_focus_changed();
+            }
+            Outcome::Switch(action) => {
+                // The panel stays: the action runs, then the rows are rebuilt in place (the focus stays on
+                // the row, and a screen reader hears the new state).
+                let load = self.gear_ref().and_then(|g| g.loaded_at);
+                if load.is_some() && self.current_gear_load() == load {
+                    self.on_menu_action(action);
+                    self.refresh_gear_rows(&before);
+                }
             }
             Outcome::Pick(action) => {
                 let load = self.gear_ref().and_then(|g| g.loaded_at);

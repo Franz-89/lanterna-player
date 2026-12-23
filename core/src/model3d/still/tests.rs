@@ -3,8 +3,8 @@ use std::sync::Arc;
 use super::*;
 use crate::model3d::math::{Vec3, look_at, perspective};
 use crate::model3d::{
-    AlphaMode, Bounds, DepthRange, Material, ModelFormat, Part, Scene, Texture, TextureRef,
-    TextureSource, UpAxis, Vertex, Wrap,
+    AlphaMode, Bounds, DepthRange, Material, ModelFormat, ModelLayers, Part, Scene, Texture,
+    TextureRef, TextureRole, TextureSource, UpAxis, Vertex, Wrap,
 };
 
 const SIZE: u32 = 64;
@@ -21,6 +21,7 @@ fn scene_of(vertices: Vec<Vertex>, indices: Vec<u32>, materials: Vec<Material>) 
             },
             wrap_s: Wrap::Clamp,
             wrap_t: Wrap::Clamp,
+            role: TextureRole::Color,
         })
         .collect();
     Scene {
@@ -37,6 +38,7 @@ fn scene_of(vertices: Vec<Vertex>, indices: Vec<u32>, materials: Vec<Material>) 
         textures,
         up: UpAxis::Y,
         warnings: Vec::new(),
+        vertex_colors: false,
     }
 }
 
@@ -76,6 +78,7 @@ fn front() -> ModelFrame {
         eye: eye.to_f32(),
         light: light_for_view(&view),
         wireframe: false,
+        layers: ModelLayers::ALL,
     }
 }
 

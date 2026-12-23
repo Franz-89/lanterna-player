@@ -11,6 +11,8 @@ extension ControlsController {
     func toggleGear(byKeyboard: Bool = false) {
         guard hasMedia, profile.gear, !window.isPip else { return }
         if leaveEditor(for: { [weak self] in self?.toggleGear(byKeyboard: byKeyboard) }) { return }
+        // The gear of a model lists its layers: a file with none has nothing to show.
+        if isModelScope, modelState?.available.isEmpty ?? true { return }
         settingsPanel?.close()
         if gear == nil { gear = makeGear() }
         gear?.toggle(byKeyboard: byKeyboard)

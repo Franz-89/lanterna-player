@@ -5,9 +5,9 @@ description: macOS video output: libmpv render API into a CAOpenGLLayer, EDR/HDR
 tags: [macos, video, hdr, opengl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T09:52:03+01:00
+timestamp: 2026-12-23T14:07:31+01:00
 covers: [macos/Sources/Lanterna/video/**, macos/Tests/LanternaTests/video/**]
-src_hash: 83e4b61e5be8
+src_hash: 51f57041656e
 ---
 PURPOSE: draw mpv frames on macOS with the render API (no mpv window), keep HDR videos in extended dynamic range (EDR) on capable screens, and supply cover art for audio files and artwork for Now Playing.
 ENTRY: macos/Sources/Lanterna/video/VideoRenderer.swift `makeVideoRenderer` (called in app/Startup.swift off the main thread); GLRenderer (`LanternaGLRenderer`), GLVideoLayer, VideoView (created in app/AppDelegate.swift), CoverArtLoader (AppDelegate `covers`), ArtworkGenerator.shared, LibMpv.path.
@@ -32,6 +32,7 @@ RULES:
 - `CoverArtLoader`: embedded picture, else `cover|folder|front|albumart` image next to the file (core ThumbnailGenerator.coverArt), decoded ≤ 1600 px with orientation; generation counter drops stale answers.
 - `ArtworkGenerator`: one shared `ThumbnailGenerator` (one libmpv instance), `MissCache` (256) remembers files without picture.
 - A photo's picture can turn HDR or back with no file load: `hdrPictureChanged(shown:)` waits for the new transfer curve, then `decide`; leaving HDR waits `HDRPolicy.captureGrace` (features/hdr-photos).
+- Photo editor: while the bridge's `EditPassSource` gives a pass, `EditPassDrawer` has mpv draw into a texture (16-bit float on the EDR layer) and draws it into the layer with the changes.
 GOTCHAS:
 - Apple marks OpenGL as obsolete, but mpv's render API on macOS uses it.
 - Context is made from the 8-bit pixel format; the EDR layer asks for the float format, so one context serves both.

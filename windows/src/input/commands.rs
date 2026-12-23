@@ -9,6 +9,7 @@ use crate::platform::util::fmt_time;
 use crate::strings::{self, Key};
 use lanterna_core::SeekPrecision;
 use lanterna_core::input::{Situation, percent_target, step_speed};
+use lanterna_core::model3d::ModelLayers;
 
 impl App {
     /// Runs `cmd`, or what it means now ([`Command::resolve`]).
@@ -135,7 +136,8 @@ impl App {
             Command::ModelZoom(_)
             | Command::ModelResetView
             | Command::ToggleTurntable
-            | Command::ToggleWireframe => {}
+            | Command::ToggleWireframe
+            | Command::ToggleModelLayer(_) => {}
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 self.reconcile_focus();
@@ -176,6 +178,9 @@ impl App {
             is_360: self.is_360(),
             paused: self.st.paused,
             casting: self.cast_active(),
+            model_layers: self
+                .model_state()
+                .map_or(ModelLayers::NONE, |s| s.available),
         }
     }
 
