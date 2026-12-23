@@ -722,7 +722,9 @@ fn the_models_are_deleted_only_after_a_yes_and_never_under_a_run_at_work() {
     b.phase(1, Phase::Waiting);
     assert_eq!(b.does(Input::DeleteModels), ["confirm delete"]);
     assert_eq!(b.does(Input::DeleteModels), [""; 0], "it is open");
+    assert!(b.c.asks() && b.c.asks_itself());
     assert_eq!(b.event(SpeechEvent::DeleteAnswer(false)), [""; 0]);
+    assert!(!b.c.asks_itself());
     assert!(b.c.generation().is_some());
     // The run began to work while the question was open.
     b.does(Input::DeleteModels);

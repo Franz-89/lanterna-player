@@ -271,6 +271,17 @@ Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one an
 - [ ] Check Statistics with a screen reader and at high DPI, and that opening the panel, changing file and closing it leaves no timer running.
 - [ ] On Linux with passthrough on and an AC-3 file, unplug the receiver (or pick an output that refuses the bitstream) while it plays and at start: the sound should come back decoded within a few seconds, the volume and mute work again, and the next file tries the receiver again. Mute before the receiver starts and check the speaker button turns it off.
 
+## Files chosen together (all platforms)
+
+- [ ] Choose three short videos in the Open dialog, then drop three on the window, then select three in the file manager and open them (on Windows with Enter: they arrive as a burst): each time they play one after another, and the last one stays on its last frame.
+- [ ] Open one video of a folder with several: at its end it stays, and the next one does not start.
+- [ ] With three files chosen together, press Next, Previous and a row of the playlist panel, and turn shuffle on: at the end of each file the next one of the list still starts. With Repeat folder the first one follows the last; with Repeat file the same file goes on.
+- [ ] Choose two episodes together and turn the setting for next episodes off: the second one starts at the real end of the first. With the setting on, the countdown shows as usual and the second one starts once. Press Esc during the countdown: playback stays at the end of the first.
+- [ ] With two files chosen together, ask for generated subtitles near the end of the first, with the models not downloaded: the question about the download stays, the second file waits, and it starts once the question is answered. With the playlist panel or the settings open instead, it starts at once.
+- [ ] Put a damaged file between two good ones and open the three together: the error shows and the third one plays, with the window, full screen or picture-in-picture as it was.
+- [ ] Cast the first of three files chosen together to a real TV: at its end the TV plays the second, then the third, nothing is heard from the computer in between, and after the last one the cast ends with its notice. Stop the cast during the second file: it goes on in the window from there.
+- [ ] Cast one file to a real TV, let it end there, then open another file by hand: it plays at once in the window. Pause a file, cast it, pause it on the TV, stop the cast and open another file: that one opens paused.
+
 ## After the code audit: rules moved into core (all platforms)
 
 Short checks on real devices. Everything below should look and behave as before.
@@ -289,7 +300,7 @@ Short checks on real devices. Everything below should look and behave as before.
 - [ ] Open the menus while a file is loading: they open, and the entries that need a loaded file are off.
 - [ ] Enter picture-in-picture: the small window has the same size as on Windows and Linux and keeps it after reopening.
 - [ ] Turn on automatic translation for the first time: the model download asks first and, once done, the translated subtitles appear.
-- [ ] Run `Lanterna a.mkv b.mkv` from Terminal: both files go to the playlist (see the open item in the plan).
+- [ ] Run `Lanterna a.mkv b.mkv` from Terminal: both files go to the playlist and the second one starts at the end of the first.
 
 ### Linux
 

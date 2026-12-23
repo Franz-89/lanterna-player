@@ -16,7 +16,7 @@ use super::generation::{
     StartFailure, lookup_generation_cache, run_generation,
 };
 use super::model_policy::{Gpu, Hardware, Placement, effective_speech_choice, pick_model};
-use super::platform::{Ask, EnginePlan, Platform, Sentence, download};
+use super::platform::{Ask, EnginePlan, Platform, Sentence, ask_user, download};
 use super::process::{ChunkRequest, ExtractError, server_args, server_env, thread_count};
 pub use super::run::Lookup;
 use super::run::{AskKind, Dirs, Fail, Handle, Outcome, Phase, SpeechEvent, guarded};
@@ -122,7 +122,8 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
         if missing.iter().any(|c| !c.is_pinned()) {
             return Outcome::Failed(Fail::Unavailable);
         }
-        let agreed = platform.ask(
+        let agreed = ask_user(
+            platform,
             Ask {
                 session: cfg.session,
                 translation: false,

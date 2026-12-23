@@ -327,6 +327,11 @@ impl Inner {
 
     // ------------------------------------------------------------------ what the window shows
 
+    /// A question about the open file waits for its answer.
+    pub(crate) fn speech_asks(&self) -> bool {
+        self.speech.borrow().controller.asks()
+    }
+
     /// Bytes the speech models use on the disk.
     pub(crate) fn speech_space(&self) -> u64 {
         catalog::space_used(&self.speech.borrow().dirs().models)

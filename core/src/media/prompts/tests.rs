@@ -41,6 +41,10 @@ fn prompts_need_an_open_series_file_and_a_free_video() {
             overlay_open: true,
             ..ready()
         },
+        PromptFacts {
+            question_open: true,
+            ..ready()
+        },
     ] {
         assert!(!prompts_allowed(blocked), "{blocked:?}");
     }

@@ -25,6 +25,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onUserSeek: (() -> Void)?
     /// An Insta360 file plays slowly and has no LRV preview to fall back to.
     var onSlow: (() -> Void)?
+    /// A file of a selection could not be opened; the next one is on its way.
+    var onSkipped: (() -> Void)?
     /// The log colour conversion remembered for the file could not be applied: (file name, reason).
     var onLogColorsGone: ((String, String) -> Void)?
     /// The player swapped the picture for its HDR rendering (true) or back to the photo's own (false).
@@ -372,6 +374,11 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     }
 
     func onPlaybackRestarted() {}
+
+    func onFileSkipped(message: String) {
+        Log.error("skipped a file of the selection: \(message)")
+        DispatchQueue.main.async { [self] in onSkipped?() }
+    }
 
     func onSlowPlayback() {
         DispatchQueue.main.async { [self] in onSlow?() }

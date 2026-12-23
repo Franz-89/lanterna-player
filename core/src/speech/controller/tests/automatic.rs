@@ -70,11 +70,14 @@ const OPTION_ON: [&str; 2] = ["save TranslateAuto(true)", "refresh settings"];
 #[test]
 fn foreign_subtitles_are_offered_once_and_a_yes_sets_the_engine_up() {
     let mut b = Bench::wanted(false);
+    assert!(!b.c.asks_itself());
     assert_eq!(b.engine(MISSING), ["offer 1 eng it"]);
+    assert!(b.c.asks() && b.c.asks_itself());
     assert_eq!(b.plays(), [""; 0]);
     let mut words = OPTION_ON.to_vec();
     words.push("find source of 1 for 1");
     assert_eq!(b.answers(1, true, false), words);
+    assert!(!b.c.asks_itself());
     assert_eq!(b.sourced(1), ["translate 1"], "it may ask for the download");
     // The first text says that the setup worked.
     assert!(b.enabling());

@@ -5,9 +5,9 @@ description: The GTK4 side of generated and translated subtitles - the platform 
 tags: [speech, linux, gtk, flatpak, whisper, llama]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:35:20+01:00
+timestamp: 2026-12-23T09:52:03+01:00
 covers: [linux/src/speech/**]
-src_hash: 089bf5cda8e2
+src_hash: d6eeb94dc9ba
 ---
 PURPOSE: give the shared speech runs (features/speech-generation, features/speech-translation) what they need from Linux, native or Flatpak, and show them in the GTK app: questions, the track in mpv and the menu/settings states. The differences from Windows are the engine search, the processor facts and the Flatpak rules.
 ENTRY: `linux/src/speech/mod.rs` (module root); `platform.rs` (`LinuxPlatform`: the core trait `Platform`); `speech_ui.rs` (`SpeechUi`: core `Controller` + `Driver`; `impl Inner`, quick main-loop code), `speech_ui/words.rs` (notices, track titles, buttons), `speech_ui/indicator.rs`

@@ -20,6 +20,8 @@ pub struct PromptFacts {
     pub eof_reached: bool,
     /// A panel (settings, gear, playlist...) is open or still fading out.
     pub overlay_open: bool,
+    /// A modal question waits for its answer: its file must not be replaced meanwhile.
+    pub question_open: bool,
 }
 
 /// Whether the prompts over the video may show now.
@@ -31,6 +33,7 @@ pub fn prompts_allowed(facts: PromptFacts) -> bool {
         && !facts.casting
         && !facts.eof_reached
         && !facts.overlay_open
+        && !facts.question_open
 }
 
 /// What one beat of the clock does with the prompts.

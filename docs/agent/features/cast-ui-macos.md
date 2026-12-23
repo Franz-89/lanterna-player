@@ -5,14 +5,15 @@ description: The macOS side of casting to a TV - Swift CastController and status
 tags: [cast, macos, swift, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:21:05+01:00
+timestamp: 2026-12-23T09:52:03+01:00
 covers: [macos/Sources/Lanterna/cast/**, macos/Tests/LanternaTests/cast/**]
-src_hash: 22db5a30a4f2
+src_hash: 5b8af34e720a
 ---
 PURPOSE: connect the shared cast core to the AppKit window. The cast mode is core's `cast::session::Cast` behind one lock (`CastCoordinator`, UniFFI object); Swift only draws, drives timers and resumes local playback.
 ENTRY: `macos/Sources/Lanterna/cast/CastController.swift` (`CastController: CastObserver`, main thread); Rust twin `macos/ffi/src/cast.rs` (`CastCoordinator`, files `macos/ffi/src/cast/{devices,machine,outbox,state,types}.rs`, owned by integrations/uniffi-bridge)
 - Swift → Rust: `search(known)`, `start(player, CastRequest)`, `recast(audio_track, sub_track, keep_sub_style)`, `stop`, `file_loaded`, `set_opening`, `play/pause/toggle_pause/seek/set_volume`, `shutdown`, `snapshot`
 - Rust → Swift (`CastObserver`, called from workers; Swift hops to main): `onSnapshot(CastSnapshot)`, `onNotice`, `onLeft(CastLeft)`, `onPlayNewFile`, `onKnownTvs`
+- next file of a selection: `CastController.goesOn` (from `finish` on `Message::Ended`, when `SeriesController.tvEnded` says so) opens it, `nextLoaded` (end of the file load) casts it to the same TV; the player forgets it by itself when it does not open (features/cast-session); core state through `CastCoordinator.{next_file_follows, tv_for_next, next_file_done}`
 - UI glue: `ControlsController+Cast.swift` (`castChanged`, `showCastMenu`, `rememberTvs`), `CastStatusView.swift` (the "Casting to X · state" capsule), `CastModel.swift` (texts, overlay of the TV's position on the playback state, `FfmpegLocator`)
 FLOW:
 1. `connect(rememberedTvs:)`: creates `CastCoordinator(observer: self, ffmpegPath: FfmpegLocator.find())`. First search 3 s after launch, then every 5 min while not casting; button list refreshes if the last search is older than 10 s, menus 60 s. Remembered TVs are searched at startup only when there are some, so the Local Network permission prompt appears the first time the user opens the list.

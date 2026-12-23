@@ -5,8 +5,16 @@ use super::*;
 impl Inner {
     // ------------------------------------------------------------------ starting
 
+    /// The state a cast starts from. A file that has just loaded for the TV is told here before its own
+    /// state, so that one is read from the player.
+    fn cast_state(&self) -> lanterna_core::PlaybackState {
+        let follows = self.cast.borrow().mode.tv_for_next().is_some();
+        let player = self.controller.player().filter(|_| follows);
+        player.map_or_else(|| self.controller.state(), |p| p.state())
+    }
+
     fn cast_prefs(&self) -> CastPrefs {
-        let st = self.controller.state();
+        let st = self.cast_state();
         CastPrefs {
             quality: self.controller.settings().cast_quality,
             audio_track: st.audio_track,
@@ -19,7 +27,7 @@ impl Inner {
     fn cast_request(&self, device_id: u64) -> Option<Request> {
         let device = self.cast.borrow().mode.tvs.device(device_id).cloned()?;
         let info = self.controller.media()?;
-        let st = self.controller.state();
+        let st = self.cast_state();
         let player = self.controller.player();
         Some(Request {
             device,
@@ -157,6 +165,9 @@ impl Inner {
         drop(sleep);
         // The file is at the position of the TV already.
         self.controller.set_paused(left.resume.paused());
+        if left.message == Some(Message::Ended) && self.cast_goes_on() {
+            return;
+        }
         if let Some(message) = left.message {
             let (key, severity) = message_text(message);
             // Even a plain one (the video ended) stays long enough to be read.
@@ -169,6 +180,29 @@ impl Inner {
             self.speech_surroundings_changed();
         }
         self.schedule_idle();
+    }
+
+    /// The file ended on the TV and another one of its selection follows there: it is on its way, and
+    /// `cast_next_loaded` casts it.
+    pub(crate) fn cast_goes_on(self: &Rc<Self>) -> bool {
+        if !self.series_tv_ended() || !self.cast.borrow_mut().mode.next_file_follows() {
+            return false;
+        }
+        log::info!("cast: the file ended, the next one follows");
+        self.clear_ab_loop();
+        self.begin_loading();
+        self.controller.next_in_folder();
+        true
+    }
+
+    /// The file that has just loaded goes to the TV when it follows the one that ended there.
+    pub(crate) fn cast_next_loaded(self: &Rc<Self>) {
+        let tv = self.cast.borrow().mode.tv_for_next();
+        if let Some(tv) = tv {
+            self.start_cast(tv);
+            self.cast.borrow_mut().mode.next_file_done();
+            self.refresh_cast_menus();
+        }
     }
 
     /// The user asks to stop: playback resumes here from where the TV was, once it is silent.
