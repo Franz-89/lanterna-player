@@ -5,9 +5,9 @@ description: Linux video output in GTK4: GtkGLArea default path, optional Waylan
 tags: [linux, video, gtk, wayland]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T14:07:31+01:00
+timestamp: 2026-12-23T21:08:02+01:00
 covers: [linux/src/video/**, linux/src/video.rs]
-src_hash: 1ee1167f5a0a
+src_hash: f440a4e4ed40
 ---
 PURPOSE: show libmpv frames in a GTK4 window with the render API, by default through a `GtkGLArea`, optionally as dmabuf textures GTK can hand to a Wayland compositor without a copy.
 ENTRY: linux/src/video.rs `VideoView::new`, `set_player`, `release`, `redraw`, `new_file`, `set_video_size`, `set_model_error_handler`; backends `glarea::GlAreaView`, `offload::OffloadView`; GL lookup linux/src/video/gl.rs; player created in linux/src/app/startup.rs `create_player` (`render_api = true`).

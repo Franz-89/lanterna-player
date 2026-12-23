@@ -5,9 +5,9 @@ description: The editing session on the picture on screen - its calls and events
 tags: [core, player, image, editor, preview, glsl, hooks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T10:55:04+01:00
+timestamp: 2026-12-23T21:08:02+01:00
 covers: [core/src/engine/player/edit.rs, core/src/engine/player/edit/**, core/src/engine/player/shader_lists.rs, core/shaders/edit-host-main.glsl, core/shaders/edit-sample.glsl, core/shaders/edit-screen.glsl, core/tests/edit_preview.rs, core/tests/integration/edit.rs, core/tests/common/icc.rs, core/tests/common/wgl.rs, core/tests/common/window.rs]
-src_hash: 0217fa6722dd
+src_hash: 2cc18eab2692
 ---
 PURPOSE: edit the photo on screen with every change visible at once. Nothing of it exists before `edit_begin`, and normal viewing pays nothing for it.
 ENTRY: engine/player/edit/api.rs, on `Player`: `edit_begin` → `EditStart`; `edit_state`; `edit_set`, `edit_begin_gesture`, `edit_commit`, `edit_undo`, `edit_redo`, `edit_reset`; `edit_compare`, `edit_crop_tool`, `edit_picture_rect`; `edit_histogram`, `edit_auto_white`, `edit_white_at`, `edit_enhance`; `edit_will_lack` (for the warning before an overwrite), `edit_save`, `edit_cancel_save`; `edit_end`; `edit_pass` for hosts. Listener: `on_edit_ready`, `on_edit_saved`, `on_edit_ended`.
@@ -17,7 +17,7 @@ FLOW:
 3. `edit_save` runs on its own worker (features/photo-save). Before the first overwrite the original is copied to the folder of the session, and later saves start from it.
 4. `edit_end`, another file, or the file changed on disk: mpv's options and the view from before come back; an overwritten file is loaded again.
 DATA: preview where mpv draws (Windows): two user hooks, written to a folder of the session in the cache. MAIN places the pixels (mirror, straighten, crop, zoom and pan at the resolution of the window, with `keepaspect=no`), OUTPUT colours them with `Chain::glsl`. Numbers are dynamic parameters; the colour hook is written again only when a curve changes. Quarter turns alone use `video-rotate`.
-- Preview where the host draws (macOS, Linux; `render_api`): `edit_pass(width, height)` gives the size of the texture mpv draws into (`flip_y` false), uniforms and the curve table; the shader is `image::edit::edit_pass_glsl(es)`. Upload the table when `curves_revision` changes.
+- Preview where the host draws (macOS, Linux; `render_api`): `edit_pass(width, height)` gives the size of the texture mpv draws into (`flip_y` false), uniforms and the curve table; the shader is `image::edit::edit_pass_glsl(es)`. Upload the table when its `Arc` is another one (`Arc::ptr_eq`): a count would start again with every session.
 RULES:
 - Locks: `file`, then `v360_apply`, then one leaf of `image_view`, `edit`, `shader_list`. `edit_installed` only with `v360_apply`. `edit` is never held across another lock or an mpv call.
 - shader_lists.rs is the only owner of `glsl-shaders` and `glsl-shader-opts`: each user changes its own entries (prefix `edit_`, `eq_`).

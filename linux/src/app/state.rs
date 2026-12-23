@@ -416,7 +416,12 @@ impl Controls {
                 // The editor asks about what would be lost first; closing goes on when it is closed.
                 let mut asking = false;
                 alive(&weak, |i| {
-                    asking = i.leave_editor_for(|i| i.window.close());
+                    asking = i.leave_editor_for(|i| {
+                        // An editor with nothing to lose closes at once, still inside this request: GTK takes no
+                        // second one before the first is answered.
+                        let window = i.window.clone();
+                        glib::idle_add_local_once(move || window.close());
+                    });
                 });
                 if asking {
                     return glib::Propagation::Stop;

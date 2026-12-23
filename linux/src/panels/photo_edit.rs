@@ -12,6 +12,8 @@ mod open;
 mod picture;
 mod requests;
 
+pub(crate) use open::{open_from_desktop, step_from_desktop};
+
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;

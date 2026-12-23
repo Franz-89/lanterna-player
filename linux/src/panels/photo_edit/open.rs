@@ -1,5 +1,6 @@
 //! Opening and closing the photo editor, what the player says about it, and what waits for it to close.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -12,8 +13,8 @@ use lanterna_core::{CoreError, EditEnd, EditStart, EditState, MediaProfile};
 
 use super::geometry::{profile_while_editing, still_leaving};
 use super::{EditNews, EditUi, Editing, Next, Session, histogram, requests};
-use crate::app::controller::Raw;
-use crate::app::state::Inner;
+use crate::app::controller::{Controller, Raw};
+use crate::app::state::{ACTIVE, Inner};
 use crate::input::text_of;
 use crate::panels::panel::Panel;
 use crate::panels::settings::panel_texts;
@@ -523,5 +524,46 @@ impl Inner {
         if !asked && let Some(act) = waiting.take() {
             act(self);
         }
+    }
+
+    /// Next or previous file asked from outside the window (the desktop's media keys): the editor closes first, and
+    /// stays when there is no file to go to.
+    fn step_from_desktop(self: &Rc<Self>, forward: bool) {
+        if self.photo_edit.borrow().open.is_some() && !self.can_step_file(forward) {
+            return;
+        }
+        self.after_editor(move |i| {
+            if forward {
+                i.controller.next_in_folder();
+            } else {
+                i.controller.previous_in_folder();
+            }
+        });
+    }
+}
+
+/// The controls of the window, once there is one (main thread).
+fn window_controls() -> Option<Rc<Inner>> {
+    ACTIVE.with(|a| a.borrow().upgrade())
+}
+
+/// Opens files the desktop hands over (a second launch, a media player client). In the editor the question about what
+/// would be lost comes first; when the user stays in it nothing opens.
+pub(crate) fn open_from_desktop(controller: &Rc<Controller>, paths: Vec<PathBuf>) {
+    match window_controls() {
+        // A launch without a file only shows the window: the editor stays open.
+        Some(inner) if !paths.is_empty() => {
+            inner.after_editor(move |i| i.controller.open_paths(paths));
+        }
+        _ => controller.open_paths(paths),
+    }
+}
+
+/// Steps to the next or previous file for the desktop, after the same question.
+pub(crate) fn step_from_desktop(controller: &Rc<Controller>, forward: bool) {
+    match window_controls() {
+        Some(inner) => inner.step_from_desktop(forward),
+        None if forward => controller.next_in_folder(),
+        None => controller.previous_in_folder(),
     }
 }

@@ -469,8 +469,6 @@ pub struct EditPass {
     pub picture: (u32, u32),
     pub uniforms: Vec<(&'static str, f32)>,
     pub curves: Arc<Vec<u16>>,
-    /// Changes with `curves`: the texture is made again only then.
-    pub curves_revision: u64,
     /// Changes with every change of the adjustments.
     pub revision: u64,
 }
