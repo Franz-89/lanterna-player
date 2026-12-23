@@ -35,6 +35,8 @@ struct Waiting {
     /// A hand-over is under way, and its file has loaded.
     hand_over: AtomicBool,
     handed_over: AtomicBool,
+    /// The load that was seen to its end on the TV.
+    ended: Mutex<Option<Instant>>,
 }
 
 impl Waiting {
@@ -75,6 +77,9 @@ impl LocalPlayer for Waiting {
     }
     fn set_waiting(&self, waiting: bool) {
         self.waiting.store(waiting, Ordering::SeqCst);
+    }
+    fn ended_elsewhere(&self, loaded_at: Instant) {
+        *self.ended.lock().unwrap() = Some(loaded_at);
     }
     fn hand_over_next(&self) {
         self.hand_over.store(true, Ordering::SeqCst);
@@ -122,6 +127,7 @@ impl App {
                 waiting: AtomicBool::new(false),
                 hand_over: AtomicBool::new(false),
                 handed_over: AtomicBool::new(false),
+                ended: Mutex::new(None),
             }),
             lan: Arc::new(LanHttp::default()),
             file,
@@ -236,6 +242,7 @@ fn a_cast_plays_is_controlled_and_goes_back_to_the_player() {
         })
     );
     assert!(!app.cast.is_casting());
+    assert_eq!(*app.player.ended.lock().unwrap(), None);
     let load = app.player.loaded_at().unwrap();
     assert_eq!(*app.player.moved.lock().unwrap(), Some((load, 40.0)));
 }
@@ -309,6 +316,8 @@ fn ended_on_the_tv(tv: &Fake) -> App {
     let left = app.left().unwrap();
     assert_eq!(left.message, Some(Message::Ended));
     assert!(left.resume.paused());
+    let load = app.player.loaded_at();
+    assert_eq!(*app.player.ended.lock().unwrap(), load, "nobody paused it");
     app.here.clear();
     app
 }

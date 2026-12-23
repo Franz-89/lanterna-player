@@ -332,6 +332,7 @@ impl Cast {
                 log::info!("cast: left the cast mode ({:?})", left.resume);
                 self.move_here(left.resume);
                 self.ended = self.ended_by(left);
+                self.pause_is_nobodys(left);
             }
         }
         self.keep_player_waiting();
@@ -371,6 +372,16 @@ impl Cast {
             tv: self.tvs.id_of(&job.device.key)?,
             player: job.player.clone()?,
         })
+    }
+
+    /// The file ended on the TV: the player here is paused, but not by the user.
+    fn pause_is_nobodys(&self, left: &Left) {
+        if left.message == Some(Message::Ended)
+            && let Some(link) = &self.link
+            && let (Some(player), Some(load)) = (&link.job.player, link.loaded_at)
+        {
+            player.ended_elsewhere(load);
+        }
     }
 
     /// The file that was cast goes on from here. Nothing happens to a file opened in its place.

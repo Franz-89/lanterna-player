@@ -280,6 +280,7 @@ Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one an
 - [ ] With two files chosen together, ask for generated subtitles near the end of the first, with the models not downloaded: the question about the download stays, the second file waits, and it starts once the question is answered. With the playlist panel or the settings open instead, it starts at once.
 - [ ] Put a damaged file between two good ones and open the three together: the error shows and the third one plays, with the window, full screen or picture-in-picture as it was.
 - [ ] Cast the first of three files chosen together to a real TV: at its end the TV plays the second, then the third, nothing is heard from the computer in between, and after the last one the cast ends with its notice. Stop the cast during the second file: it goes on in the window from there.
+- [ ] Cast one file to a real TV, let it end there, then open another file by hand: it plays at once in the window. Pause a file, cast it, pause it on the TV, stop the cast and open another file: that one opens paused.
 
 ## After the code audit: rules moved into core (all platforms)
 

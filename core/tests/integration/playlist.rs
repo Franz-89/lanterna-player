@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::common::mpv::run_mpv;
 use crate::common::paths::{sample, sample_or_skip};
+use crate::common::poll::poll_until;
 use crate::support::*;
 use lanterna_core::library::playlist::can_step;
 use lanterna_core::media::file_end::{FileEnd, FileEndFacts, decide_file_end};
@@ -433,5 +434,174 @@ fn a_file_of_a_selection_seen_before_starts_where_it_was_left() {
         assert!((8.5..14.0).contains(&start), "{start}");
         assert_eq!(loaded[5].resume_position, None, "from the beginning");
         f.player.shutdown();
+    });
+}
+
+/// Opens `path` and tells whether it plays by itself.
+fn plays_when_opened(f: &Fixture, path: &std::path::Path) -> bool {
+    let before = played(f).len();
+    f.player.open(path).unwrap();
+    wait_for(20, "the file opened by hand", || {
+        played(f).len() == before + 1
+    });
+    poll_until(
+        std::time::Duration::from_millis(1500),
+        std::time::Duration::from_millis(20),
+        || !f.player.state().paused && f.player.state().position > 0.1,
+    )
+}
+
+/// The pause a cast leaves behind when its file ended on the TV is not the user's.
+#[test]
+fn a_file_opened_after_a_cast_ended_with_its_file_plays() {
+    run_mpv(120, |dll| {
+        let (_dir, [a, b, broken]) = short_clips(["a.wav", "b.wav", "broken.wav"]);
+        let f = start(&dll, |_| {});
+        let p = &f.player;
+        // What a cast does: the file waits here, paused, until the TV has played it to its end.
+        let cast = |ended: bool| {
+            assert!(plays_when_opened(&f, &a), "before the cast");
+            p.set_waiting(true);
+            p.set_paused(true).unwrap();
+            wait_for(10, "paused for the cast", || p.state().paused);
+            let load = p.loaded_at().unwrap();
+            p.move_from_elsewhere(load, 0.8);
+            if ended {
+                p.ended_elsewhere(load);
+            }
+            p.set_waiting(false);
+            p.set_paused(true).unwrap();
+        };
+        cast(true);
+        assert!(plays_when_opened(&f, &b), "a file opened by hand");
+        // The user went on in the file first, and paused it: the pause is theirs.
+        for jump in [true, false] {
+            cast(true);
+            if jump {
+                p.seek_absolute(0.2).unwrap();
+            } else {
+                p.set_paused(false).unwrap();
+                p.set_paused(true).unwrap();
+            }
+            assert!(!plays_when_opened(&f, &b), "jump: {jump}");
+            p.set_paused(false).unwrap();
+        }
+        // The user stopped the cast while it was paused.
+        cast(false);
+        assert!(!plays_when_opened(&f, &b), "after a stop by the user");
+        p.set_paused(false).unwrap();
+        // An earlier end is nothing to a later cast, nor a load that is gone.
+        cast(true);
+        p.set_waiting(true);
+        p.set_waiting(false);
+        p.ended_elsewhere(std::time::Instant::now());
+        assert!(!plays_when_opened(&f, &b), "after another cast");
+        p.set_paused(false).unwrap();
+        // The next file for the TV stays paused; when it fails, the one opened by hand plays.
+        cast(true);
+        p.open_files([&a, &b]).unwrap();
+        wait_for(20, "the end of a", || {
+            let st = p.state();
+            st.eof_reached && st.paused && p.folder_position() == Some((0, 2))
+        });
+        p.ended_elsewhere(p.loaded_at().unwrap());
+        p.hand_over_next();
+        assert!(p.next_in_folder().unwrap());
+        wait_for(20, "b for the TV", || p.is_handed_over());
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let st = p.state();
+        assert!(st.paused && st.position < 0.1, "{st:?}");
+        p.end_hand_over();
+        assert!(plays_when_opened(&f, &a), "after the hand-over");
+        cast(true);
+        let errors = f.rec.errors.lock().unwrap().len();
+        p.set_selection(&[a.clone(), broken.clone()]).unwrap();
+        p.hand_over_next();
+        assert!(p.next_in_folder().unwrap());
+        wait_for(20, "the failure", || {
+            f.rec.errors.lock().unwrap().len() > errors
+        });
+        assert!(plays_when_opened(&f, &b), "after a next file that failed");
+        p.shutdown();
+    });
+}
+
+/// A named pipe in place of a file: whoever reads the file waits until [`SlowFile::answers`].
+#[cfg(unix)]
+struct SlowFile(PathBuf);
+
+#[cfg(unix)]
+impl SlowFile {
+    fn in_place_of(path: &std::path::Path) -> SlowFile {
+        std::fs::remove_file(path).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(path).status();
+        assert!(made.unwrap().success());
+        SlowFile(path.to_path_buf())
+    }
+
+    /// The read under way ends without anything read, and from now on there is a good file.
+    fn answers(self) {
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.0)
+            .unwrap();
+        let good = self.0.with_extension("good");
+        std::fs::write(&good, wav(1)).unwrap();
+        std::fs::rename(&good, &self.0).unwrap();
+        // The reader has the pipe open by now, and finds it empty and closed.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(pipe);
+    }
+}
+
+/// While the next file is still being read (a slow share) the user opens another one: that one plays,
+/// here, and the slow one does not come after it.
+#[cfg(unix)]
+#[test]
+fn a_file_opened_while_the_next_one_is_read_wins() {
+    run_mpv(120, |dll| {
+        for (for_tv, picks) in [(true, false), (true, true), (false, false)] {
+            let what = format!("for a TV: {for_tv}, picked: {picks}");
+            let names = ["a.wav", "broken.wav", "slow.mp4", "own.wav", "last.wav"];
+            let (_dir, [a, broken, slow, own, last]) = short_clips(names);
+            let f = start(&dll, |_| {});
+            let p = &f.player;
+            // Without a TV it is the step past the broken file that reads the slow one.
+            let files = if for_tv {
+                vec![&a, &slow, &own, &last]
+            } else {
+                vec![&a, &broken, &slow, &own, &last]
+            };
+            p.open_files(files).unwrap();
+            wait_for(20, "the end of a", || !f.rec.eof.lock().unwrap().is_empty());
+            let pipe = SlowFile::in_place_of(&slow);
+            if for_tv {
+                p.ended_elsewhere(p.loaded_at().unwrap());
+                p.hand_over_next();
+            }
+            std::thread::scope(|scope| {
+                let step = scope.spawn(|| p.next_in_folder().unwrap());
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                assert_eq!(step.is_finished(), !for_tv, "{what}: it is being read");
+                assert_eq!(played(&f), ["a.wav"], "{what}");
+                if picks {
+                    assert!(p.play_playlist_item(2, &own).unwrap());
+                } else {
+                    p.open(&own).unwrap();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                pipe.answers();
+                assert_eq!(step.join().unwrap(), !for_tv, "{what}");
+            });
+            wait_for(20, "the file opened by hand plays to its end", || {
+                f.rec.eof.lock().unwrap().len() == 2
+            });
+            assert_eq!(played(&f), ["a.wav", "own.wav"], "{what}");
+            assert!(!p.is_handed_over(), "{what}");
+            let at = p.playlist().unwrap();
+            assert!(at.current().unwrap().ends_with("own.wav"), "{what}");
+            p.shutdown();
+        }
     });
 }

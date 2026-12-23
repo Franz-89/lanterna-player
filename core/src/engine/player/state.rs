@@ -18,6 +18,8 @@ pub(super) struct FileCtx {
     pub(super) key: Option<String>,
     /// Incremented on each load request, so work done in a superseded hook is discarded.
     pub(super) generation: u64,
+    /// Counts the loads of another file (not those that stand in for the open one).
+    pub(super) opens: u64,
     pub(super) loaded: bool,
     /// The load point published in `MediaInfo` for file-specific commands.
     pub(super) loaded_at: Option<Instant>,
@@ -55,6 +57,9 @@ pub(super) struct FileCtx {
     /// Where a TV has got to in this file while the player waits, paused: the position to save. `None` once the
     /// playback goes on here.
     pub(super) elsewhere: Option<f64>,
+    /// The player is paused only because a cast ended, or because a file for a TV was opened paused: the
+    /// next file plays (see `Player::ended_elsewhere`).
+    pub(super) paused_by_cast: bool,
     /// Media info gathered inside the `on_preloaded` hook, consumed at FILE_LOADED.
     pub(super) pending: Option<PendingLoad>,
     /// Tracks selected in the hook. mpv emits no `aid`/`sid` change when the value equals the
@@ -120,6 +125,12 @@ impl FileCtx {
             .or_else(|| self.preview.as_ref().map(|p| p.identity.clone()))
             .or_else(|| self.joined_path.clone())
             .or_else(|| self.converted_from.clone())
+    }
+
+    /// Playback goes on here, or jumps: what a cast left behind counts no more.
+    pub(super) fn goes_on_here(&mut self) {
+        self.elsewhere = None;
+        self.paused_by_cast = false;
     }
 
     pub(super) fn is_loaded_at(&self, expected: Instant) -> bool {

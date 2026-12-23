@@ -327,9 +327,12 @@ impl Shared {
         self.record_resume(f);
         // `keep-open` pauses mpv at the end of a file and the pause would outlive it.
         // The same goes for the pause a 3D model left behind: with a model open mpv is idle, and a pause
-        // set (or kept from the end of the video before it) would hold the next file.
+        // set (or kept from the end of the video before it) would hold the next file. And for the pause
+        // left by a cast that ended with its file.
         let paused_by_end = !same_recording
-            && (self.model_open() || self.mpv.get_property_bool("eof-reached").unwrap_or(false));
+            && (f.paused_by_cast
+                || self.model_open()
+                || self.mpv.get_property_bool("eof-reached").unwrap_or(false));
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
@@ -363,6 +366,11 @@ impl Shared {
         // mpv has the new file: a model that was open is closed (a refused load leaves it open).
         self.set_model(f, None);
         self.hand_over_loads(f.generation + 1, same_recording);
+        if !same_recording {
+            f.opens += 1;
+            // Held back for a TV, the pause is still nobody's.
+            f.paused_by_cast = paused_by_end && self.is_waiting();
+        }
         self.unpause_for_new_file(paused_by_end);
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();

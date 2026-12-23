@@ -464,7 +464,7 @@ impl Shared {
                 return true;
             }
             drop(f);
-            self.step_playlist(true)
+            self.step_playlist(true, None)
         };
         match target {
             Some(path) => {

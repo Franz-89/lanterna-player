@@ -1,5 +1,6 @@
 //! Transport and playlist: open, pause, seek, volume, chapters and folder navigation.
 
+use super::hand_over::{Step, Stepped};
 use super::*;
 
 /// Maximum player volume in percent (allows boosting above 100 %).
@@ -126,12 +127,12 @@ impl Shared {
                 // Submit while loads are excluded. The event loop handles the command reply.
                 self.mpv.command_async(0, args)?;
                 file.seek_flag = true;
-                file.elsewhere = None;
+                file.goes_on_here();
             }
             return Ok(());
         }
         file.seek_flag = true;
-        file.elsewhere = None;
+        file.goes_on_here();
         drop(file);
         self.mpv.command(args)
     }
@@ -143,6 +144,7 @@ impl Player {
     /// [`CoreError::OpenRefused`] or [`CoreError::UnsupportedRaw`] before anything changes.
     pub fn open(&self, path: &Path) -> Result<()> {
         let s = self.alive()?;
+        s.another_file_wanted();
         if let Some(address) = address::from_path(path) {
             return s.load_address(address);
         }
@@ -159,13 +161,16 @@ impl Player {
 
     /// Opens a direct HTTP(S) address and clears the local playlist.
     pub fn open_address(&self, input: &str) -> Result<()> {
-        self.alive()?.load_address(address::parse(input)?)
+        let s = self.alive()?;
+        s.another_file_wanted();
+        s.load_address(address::parse(input)?)
     }
 
     /// Replaces the playlist with the supported files in the selection and opens the first one. Two or
     /// more paths are files chosen together: they play one after another.
     pub fn open_files(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
         let s = self.alive()?;
+        s.another_file_wanted();
         let mut paths: Vec<PathBuf> = paths
             .into_iter()
             .map(|p| p.as_ref().to_path_buf())
@@ -247,6 +252,7 @@ impl Player {
         if paused && (s.is_waiting() || self.restart_if_finished()?) {
             return Ok(());
         }
+        lock(&s.file).paused_by_cast = false;
         s.mpv.command(&["cycle", "pause"])
     }
 
@@ -258,6 +264,9 @@ impl Player {
         };
         if !paused && (s.is_waiting() || self.restart_if_finished()?) {
             return Ok(());
+        }
+        if !paused {
+            lock(&s.file).paused_by_cast = false;
         }
         s.mpv.set_property_bool("pause", paused)
     }
@@ -371,6 +380,7 @@ impl Player {
         if !path.is_file() {
             return Err(CoreError::Io(format!("not a file: {}", path.display())));
         }
+        s.another_file_wanted();
         // Reads the files, so it runs without the lock; the checks are repeated once it is taken.
         let plan = s.load_plan(path, crate::media::split::for_file(path))?;
         {
@@ -471,15 +481,18 @@ impl Player {
 
     fn step_folder(&self, forward: bool) -> Result<bool> {
         let s = self.alive()?;
-        s.hand_over_step(forward);
-        let stepped = self.step_folder_now(forward);
-        if !matches!(stepped, Ok(true)) {
+        let step = s.hand_over_step(forward);
+        let stepped = self.step_folder_now(forward, step);
+        // An overtaken step leaves the hand-over to what came after it.
+        let stands = |step| s.step_stands(&lock(&s.file), step);
+        if !matches!(stepped, Ok(true)) && step.is_some_and(stands) {
             s.hand_over_ends();
         }
         stepped
     }
 
-    fn step_folder_now(&self, forward: bool) -> Result<bool> {
+    /// `step`: this one opens the file for a TV.
+    fn step_folder_now(&self, forward: bool, step: Option<Step>) -> Result<bool> {
         let s = self.alive()?;
         {
             let mut f = lock(&s.file);
@@ -488,14 +501,19 @@ impl Player {
             }
             f.skipped = 0;
         }
-        let target = s.step_playlist(forward);
+        let target = s.step_playlist(forward, step);
         match target {
             Some(p) => {
                 // A file that cannot open (a model that cannot be read, like a picture that cannot be
                 // decoded) leaves the playlist index on it: the next step goes past it. In a selection
                 // going on does that by itself.
-                match s.load(&p, None) {
-                    Ok(()) => {}
+                let opened = match step {
+                    Some(step) => s.load_step(&p, step),
+                    None => s.load(&p, None).map(|()| Stepped::Opened),
+                };
+                match opened {
+                    Ok(Stepped::Opened) => {}
+                    Ok(Stepped::Overtaken) => return Ok(false),
                     Err(e) if forward && s.open_after_failed() => {
                         let message = format!("cannot open {}: {e}", p.display());
                         s.call_listener("on_file_skipped", |l| l.on_file_skipped(message));
@@ -514,7 +532,21 @@ impl Player {
     /// While `true` a TV plays in place of this player, which does not start: not when it is told to, and not
     /// for a file opened at the end of another one. Pausing works.
     pub fn set_waiting(&self, waiting: bool) {
+        if waiting {
+            // The cast follows the user from here on: a pause is theirs.
+            lock(&self.shared.file).paused_by_cast = false;
+        }
         self.shared.waiting.store(waiting, Ordering::SeqCst);
+    }
+
+    /// The load `loaded_at` was seen to its end on a TV: the player stays paused, but nobody paused it.
+    /// Another file that is opened plays, unless the user plays or jumps in this one first (then a pause
+    /// is theirs again). Ignored when another load is open.
+    pub fn ended_elsewhere(&self, loaded_at: Instant) {
+        let mut file = lock(&self.shared.file);
+        if file.is_loaded_at(loaded_at) {
+            file.paused_by_cast = true;
+        }
     }
 
     /// The load of the open file, as reported in `MediaInfo::loaded_at`. `None` while nothing is loaded.

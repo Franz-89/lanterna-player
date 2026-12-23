@@ -28,6 +28,8 @@ pub trait LocalPlayer: Send + Sync {
     fn move_from_elsewhere(&self, loaded_at: Instant, secs: f64);
     /// See [`Player::set_waiting`](crate::Player::set_waiting).
     fn set_waiting(&self, waiting: bool);
+    /// See [`Player::ended_elsewhere`](crate::Player::ended_elsewhere).
+    fn ended_elsewhere(&self, loaded_at: Instant);
     /// See [`Player::hand_over_next`](crate::Player::hand_over_next).
     fn hand_over_next(&self);
     /// See [`Player::is_handed_over`](crate::Player::is_handed_over).
@@ -53,6 +55,9 @@ impl LocalPlayer for crate::Player {
     }
     fn set_waiting(&self, waiting: bool) {
         crate::Player::set_waiting(self, waiting);
+    }
+    fn ended_elsewhere(&self, loaded_at: Instant) {
+        crate::Player::ended_elsewhere(self, loaded_at);
     }
     fn hand_over_next(&self) {
         crate::Player::hand_over_next(self);

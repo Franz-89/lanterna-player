@@ -264,6 +264,8 @@ impl Shared {
         self.cancel_level_track();
         let identity = path.to_string_lossy().into_owned();
         f.generation += 1;
+        f.opens += 1;
+        f.paused_by_cast = false;
         self.hand_over_loads(f.generation, false);
         self.set_model(f, Some(model.view));
         f.reset_for_model();

@@ -378,7 +378,7 @@ impl Shared {
             return false;
         }
         if name == "pause" && matches!(value, MpvNode::Flag(false)) {
-            lock(&self.file).elsewhere = None;
+            lock(&self.file).goes_on_here();
         }
         let mut notify_eof = false;
         let mut save_now = false;
