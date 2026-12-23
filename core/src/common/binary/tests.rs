@@ -26,3 +26,16 @@ fn reads_stay_inside_the_file() {
     assert_eq!(read_at(&mut r, u64::MAX, 2, 16), None);
     assert_eq!(read_at(&mut r, 0, u64::MAX, 16), None);
 }
+
+#[test]
+fn integers_are_written_in_both_orders_and_read_back() {
+    for order in [Endian::Big, Endian::Little] {
+        assert_eq!(order.u16(&order.u16_bytes(0xABCD), 0), Some(0xABCD));
+        assert_eq!(
+            order.u32(&order.u32_bytes(0x0102_0304), 0),
+            Some(0x0102_0304)
+        );
+    }
+    assert_eq!(Endian::Big.u16_bytes(0x0102), [1, 2]);
+    assert_eq!(Endian::Little.u32_bytes(0x0102_0304), [4, 3, 2, 1]);
+}

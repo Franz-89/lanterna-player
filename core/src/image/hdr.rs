@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 mod apply;
 mod colour;
+pub(crate) use colour::join_profile;
 mod find;
 mod mpf;
 mod params;
@@ -14,7 +15,7 @@ mod params;
 mod tests;
 
 pub(crate) use apply::render;
-pub use find::find_gain_map;
+pub use find::{find_gain_map, has_other_pictures};
 pub use params::{GainForm, GainMapParams};
 
 /// The screen the picture is shown on, as the host measured it. Values are rounded to

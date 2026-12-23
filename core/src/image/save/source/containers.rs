@@ -1,0 +1,179 @@
+//! The ICC profile of the containers libmpv decodes without showing it: WebP, AVIF and HEIC, TIFF.
+//! Every read is bounded by the budget of the file; a profile that cannot be found is none.
+
+use std::fs::File;
+use std::path::Path;
+
+use crate::common::binary::bmff::children;
+use crate::common::binary::bytes::{Endian, le32};
+use crate::image::format::ImageFormat;
+use crate::image::meta::Budget;
+
+/// Boxes deeper than this are not entered.
+const MAX_DEPTH: usize = 5;
+/// Chunks, boxes or entries looked at in one file.
+const MAX_ITEMS: usize = 256;
+const TAG_ICC: u16 = 0x8773;
+/// The largest profile taken.
+const MAX_PROFILE: u64 = 8 * 1024 * 1024;
+
+struct Reader {
+    file: File,
+    budget: Budget,
+}
+
+impl Reader {
+    fn read(&mut self, at: u64, n: u64) -> Option<Vec<u8>> {
+        self.budget.read_at(&mut self.file, at, n)
+    }
+}
+
+/// The profile of the picture in `path`, when its container carries one.
+pub(super) fn icc_profile(path: &Path, format: ImageFormat) -> Option<Vec<u8>> {
+    let file = File::open(path).ok()?;
+    let mut reader = Reader {
+        budget: Budget::new(file.metadata().ok()?.len()),
+        file,
+    };
+    match format {
+        ImageFormat::Webp => webp(&mut reader),
+        ImageFormat::Avif | ImageFormat::Heif => {
+            let len = reader.budget.len();
+            boxes(&mut reader, 0, len, 0, &mut 0)
+        }
+        ImageFormat::Tiff => tiff(&mut reader),
+        _ => None,
+    }
+}
+
+/// What `auxC` properties name as an alpha plane: not a picture of its own that is lost.
+const ALPHA_AUXILIARY: [&[u8]; 2] = [
+    b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha",
+    b"urn:mpeg:hevc:2015:auxid:1",
+];
+
+/// Whether the HEIF or AVIF file at `path` has an auxiliary picture that is not an alpha plane
+/// (an HDR gain map, a depth or matte picture): an `auxC` property among its item properties.
+pub(in crate::image::save) fn has_auxiliary_picture(path: &Path, format: ImageFormat) -> bool {
+    if !matches!(format, ImageFormat::Avif | ImageFormat::Heif) {
+        return false;
+    }
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let Ok(len) = file.metadata().map(|m| m.len()) else {
+        return false;
+    };
+    let mut reader = Reader {
+        budget: Budget::new(len),
+        file,
+    };
+    auxiliary(&mut reader, 0, len, 0, &mut 0)
+}
+
+fn auxiliary(r: &mut Reader, start: u64, end: u64, depth: usize, steps: &mut usize) -> bool {
+    let len = r.budget.len();
+    for b in children(&mut r.file, start, end, len, steps, MAX_ITEMS) {
+        let (body, box_end) = (b.content(), b.end());
+        match &b.kind {
+            b"meta" if depth < MAX_DEPTH => {
+                if auxiliary(r, body + 4, box_end, depth + 1, steps) {
+                    return true;
+                }
+            }
+            b"iprp" | b"ipco" if depth < MAX_DEPTH => {
+                if auxiliary(r, body, box_end, depth + 1, steps) {
+                    return true;
+                }
+            }
+            // A full box: version and flags, then the NUL-ended name of the kind of picture.
+            b"auxC" => {
+                let size = box_end.saturating_sub(body + 4).min(256);
+                let name = r.read(body + 4, size).unwrap_or_default();
+                let name = name.split(|b| *b == 0).next().unwrap_or_default();
+                if !ALPHA_AUXILIARY.contains(&name) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn webp(r: &mut Reader) -> Option<Vec<u8>> {
+    let head = r.read(0, 12)?;
+    if &head[..4] != b"RIFF" || &head[8..12] != b"WEBP" {
+        return None;
+    }
+    let mut at = 12u64;
+    for _ in 0..MAX_ITEMS {
+        let header = r.read(at, 8)?;
+        let size = u64::from(le32(&header, 4)?);
+        if &header[..4] == b"ICCP" {
+            return (size <= MAX_PROFILE)
+                .then(|| r.read(at + 8, size))
+                .flatten();
+        }
+        // The picture data ends the places a profile can be.
+        if matches!(&header[..4], b"VP8 " | b"VP8L" | b"ALPH") {
+            return None;
+        }
+        at = at.checked_add(8 + size + (size & 1))?;
+    }
+    None
+}
+
+/// The first `colr` box with a profile among the boxes `start..end`, in `meta`, `iprp` and `ipco`.
+fn boxes(r: &mut Reader, start: u64, end: u64, depth: usize, steps: &mut usize) -> Option<Vec<u8>> {
+    let len = r.budget.len();
+    for b in children(&mut r.file, start, end, len, steps, MAX_ITEMS) {
+        let (body, box_end) = (b.content(), b.end());
+        match &b.kind {
+            // A full box: version and flags come first.
+            b"meta" if depth < MAX_DEPTH => {
+                if let Some(found) = boxes(r, body + 4, box_end, depth + 1, steps) {
+                    return Some(found);
+                }
+            }
+            b"iprp" | b"ipco" if depth < MAX_DEPTH => {
+                if let Some(found) = boxes(r, body, box_end, depth + 1, steps) {
+                    return Some(found);
+                }
+            }
+            b"colr" => {
+                let kind = r.read(body, 4)?;
+                if matches!(&kind[..], b"prof" | b"rICC") {
+                    let len = box_end.checked_sub(body + 4)?;
+                    return (len <= MAX_PROFILE)
+                        .then(|| r.read(body + 4, len))
+                        .flatten();
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn tiff(r: &mut Reader) -> Option<Vec<u8>> {
+    let head = r.read(0, 8)?;
+    let order = Endian::of_tiff(&head)?;
+    if order.u16(&head, 2)? != 42 {
+        return None;
+    }
+    let ifd = u64::from(order.u32(&head, 4)?);
+    let count = u64::from(order.u16(&r.read(ifd, 2)?, 0)?).min(MAX_ITEMS as u64);
+    let entries = r.read(ifd + 2, count * 12)?;
+    for entry in entries.as_chunks::<12>().0 {
+        if order.u16(entry, 0)? != TAG_ICC {
+            continue;
+        }
+        let len = u64::from(order.u32(entry, 4)?);
+        let at = u64::from(order.u32(entry, 8)?);
+        return (len > 4 && len <= MAX_PROFILE)
+            .then(|| r.read(at, len))
+            .flatten();
+    }
+    None
+}
