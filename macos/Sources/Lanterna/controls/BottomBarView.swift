@@ -62,7 +62,7 @@ final class BottomBarView: NSView {
     /// information of the picture.
     let zoom = IconButton(icon: .zoomIn, size: Theme.panelIconSize, label: Strings.text(.zoomActual))
     let rotate = IconButton(icon: .rotateRight, size: Theme.panelIconSize, label: Strings.text(.rotateClockwise))
-    let edit = IconButton(icon: .graphicEq, size: Theme.panelIconSize, label: Strings.text(.editPicture))
+    let edit = IconButton(icon: .edit, size: Theme.panelIconSize, label: Strings.text(.editPicture))
     let motion = IconButton(icon: .motionPhotosOn, size: Theme.panelIconSize, label: Strings.text(.motionPlay))
     let slideshow = IconButton(icon: .slideshow, size: Theme.panelIconSize, label: Strings.text(.slideshow))
     let info = IconButton(icon: .info, size: Theme.panelIconSize, label: Strings.text(.imageInfo))

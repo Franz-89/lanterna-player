@@ -2,21 +2,21 @@ import LanternaCore
 
 /// The icons of the photo editor.
 enum PhotoEditIcons {
-    /// The icon of `icon`: one of those the app has, until the editor has a set of its own.
+    /// The icon that core names for `icon`.
     static func symbol(_ icon: EditorIcon) -> MaterialIcon {
         switch icon {
-        case .crop: .fullscreen
-        case .light: .bedtime
-        case .color: .motionPhotosOn
-        case .curves: .graphicEq
-        case .effects: .deployedCode
-        case .turnLeft: .replay
+        case .crop: .crop
+        case .light: .exposure
+        case .color: .palette
+        case .curves: .showChart
+        case .effects: .filterVintage
+        case .turnLeft: .rotateLeft
         case .turnRight: .rotateRight
-        case .mirror: .rotation3d
-        case .undo: .chevronLeft
-        case .redo: .chevronRight
-        case .reset: .centerFocusStrong
-        case .compare: .slideshow
+        case .mirror: .flip
+        case .undo: .undo
+        case .redo: .redo
+        case .reset: .restartAlt
+        case .compare: .compare
         }
     }
 }

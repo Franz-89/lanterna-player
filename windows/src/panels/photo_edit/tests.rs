@@ -214,7 +214,7 @@ fn the_name_of_an_icon_stays_inside_the_panel() {
 }
 
 #[test]
-fn every_icon_has_a_stand_in_of_its_own() {
+fn every_icon_is_a_different_one() {
     use EditIcon::*;
     let all = [
         Crop, Light, Color, Curves, Effects, TurnLeft, TurnRight, Mirror, Undo, Redo, Reset,

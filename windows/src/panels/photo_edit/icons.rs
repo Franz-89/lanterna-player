@@ -7,22 +7,21 @@ use crate::draw::icons::Icon;
 use crate::platform::util::Rect;
 use crate::theme::Color;
 
-/// The icon of the repo that stands for `icon`. The ones that `EditIcon::symbol` names are not all in
-/// `shared/icons/material`: until they are, the closest one takes their place.
+/// The icon that `EditIcon::symbol` names.
 pub(super) const fn symbol(icon: EditIcon) -> Icon {
     match icon {
-        EditIcon::Crop => Icon::Fullscreen,
-        EditIcon::Light => Icon::Bedtime,
-        EditIcon::Color => Icon::MotionPhotosOn,
-        EditIcon::Curves => Icon::GraphicEq,
-        EditIcon::Effects => Icon::DeployedCode,
-        EditIcon::TurnLeft => Icon::Replay,
+        EditIcon::Crop => Icon::Crop,
+        EditIcon::Light => Icon::Exposure,
+        EditIcon::Color => Icon::Palette,
+        EditIcon::Curves => Icon::ShowChart,
+        EditIcon::Effects => Icon::FilterVintage,
+        EditIcon::TurnLeft => Icon::RotateLeft,
         EditIcon::TurnRight => Icon::RotateRight,
-        EditIcon::Mirror => Icon::Rotation3d,
-        EditIcon::Undo => Icon::ChevronLeft,
-        EditIcon::Redo => Icon::ChevronRight,
-        EditIcon::Reset => Icon::CenterFocusStrong,
-        EditIcon::Compare => Icon::Slideshow,
+        EditIcon::Mirror => Icon::Flip,
+        EditIcon::Undo => Icon::Undo,
+        EditIcon::Redo => Icon::Redo,
+        EditIcon::Reset => Icon::RestartAlt,
+        EditIcon::Compare => Icon::Compare,
     }
 }
 

@@ -1732,10 +1732,12 @@ Still to do, found during this work:
 
 #### 7.M.4 Apps
 
-- [ ] Windows: Edit button in the picture bar, menu entry, key (E if free on the three apps), panel, crop frame, curve editor, accessibility
+- [x] Windows: Edit button in the picture bar, menu entry, key E, panel, crop frame, curve editor, accessibility
 - [ ] macOS and Linux: the same
-- [ ] Text in the ten languages (Codex), specs, cards, `docs/user-checks.md`
+- [x] Text in the ten languages (Codex), specs, cards, `docs/user-checks.md`
 - [ ] Targets measured again on the three platforms and recorded here; start-up time and memory of the viewer unchanged; checks with real photos
+- Measured on Windows (release, 12 MP photo, 10 runs each, 2026-12-23): first frame 242 ms with the editor in the app, 244.5 ms before it; private memory 375.8 MB and 375.9 MB; exe +0.8 MB. From E to the panel at most 69 ms the first time, 13 to 16 ms later. Real RAW, gain map, WebP, AVIF, TIFF and PNG files: the copy matches the preview. Open: HEIC, macOS, Linux.
+- In a window too small for picture and panel (a photo of about 400 x 500 pixels) the panel covers the picture.
 
 ## Phase 8 — Android app (`android/`)
 

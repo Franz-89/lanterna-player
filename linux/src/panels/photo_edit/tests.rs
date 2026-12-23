@@ -162,12 +162,12 @@ fn every_picture_cursor_has_a_name_of_the_theme() {
 }
 
 #[test]
-fn the_icons_are_the_stand_ins_of_the_windows_app() {
-    assert_eq!(BAR_ICON, Icon::GraphicEq);
-    assert_eq!(symbol(EditIcon::Curves), Icon::GraphicEq);
-    assert_eq!(symbol(EditIcon::Crop), Icon::Fullscreen);
-    assert_eq!(symbol(EditIcon::Undo), Icon::ChevronLeft);
-    assert_eq!(symbol(EditIcon::Redo), Icon::ChevronRight);
+fn the_icons_are_the_ones_core_names() {
+    assert_eq!(BAR_ICON, Icon::Edit);
+    assert_eq!(symbol(EditIcon::Curves), Icon::ShowChart);
+    assert_eq!(symbol(EditIcon::Crop), Icon::Crop);
+    assert_eq!(symbol(EditIcon::Undo), Icon::Undo);
+    assert_eq!(symbol(EditIcon::Redo), Icon::Redo);
 }
 
 #[test]
