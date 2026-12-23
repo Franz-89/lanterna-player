@@ -173,7 +173,13 @@ impl Slot {
 
     /// Blender failed on this file before (with this Blender).
     pub(crate) fn known_to_fail(&self) -> bool {
-        self.failed.is_file()
+        self.failed.is_file() || store_misses().contains(&self.glb)
+    }
+
+    /// The Store Blender made no output that can be found: remembered until the app ends, not on disk
+    /// (a later version of the Store app may write where it can be found).
+    pub(crate) fn note_store_miss(&self) {
+        store_misses().insert(self.glb.clone());
     }
 
     pub(crate) fn note_failure(&self, why: &str) {
@@ -196,6 +202,17 @@ impl Slot {
             Some(&self.key),
         );
     }
+}
+
+/// The outputs of the Store Blender that could not be found, in this run of the app.
+fn store_misses() -> std::sync::MutexGuard<'static, std::collections::HashSet<PathBuf>> {
+    static MISSES: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    > = std::sync::OnceLock::new();
+    MISSES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 /// What a run needs.
@@ -226,6 +243,8 @@ pub(crate) fn convert(job: &Job) -> std::result::Result<PathBuf, Failure> {
         // hungry, cancelled, or that could not start says nothing of what Blender makes of the file.
         if e.is_about_the_file() {
             slot.note_failure(&e.to_string());
+        } else if matches!(e, Failure::StoreOutput) {
+            slot.note_store_miss();
         }
         return Err(e);
     }

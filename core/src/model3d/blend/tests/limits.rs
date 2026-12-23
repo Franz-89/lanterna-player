@@ -2,22 +2,15 @@
 //! that name other machines, colours, previews read from disk.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use super::builder::{Blend, Head, V, gzip, zstd};
-use super::files::{self, COLOR_BYTES, Colors, Extras, Layout, dna, instancing, scene};
+use super::files::{self, COLOR_BYTES, Colors, Extras, Layout, dna, forest, instancing, scene};
 use super::{open, triangles};
 use crate::model3d::ModelError;
 use crate::model3d::blend::file::{File, MAX_BLOCKS};
 use crate::model3d::blend::network::is_network_path;
-use crate::model3d::blend::world::{collect, modifier_name};
+use crate::model3d::blend::world::{collect, collect_within, modifier_name};
 use crate::model3d::blend::{links_network_path, names_network_paths, preview_file};
-
-fn timed<R>(f: impl FnOnce() -> R) -> (R, Duration) {
-    let started = Instant::now();
-    let r = f();
-    (r, started.elapsed())
-}
 
 #[test]
 fn collections_held_twice_by_each_level_are_visited_once() {
@@ -28,53 +21,87 @@ fn collections_held_twice_by_each_level_are_visited_once() {
             ..Extras::default()
         };
         let bytes = scene(Layout::Layers, true, &extras);
-        let (scene, took) = timed(|| open(&bytes).unwrap());
-        assert_eq!(triangles(&scene), 3);
-        assert!(took.as_secs() < 1, "{without_layer}: {took:?}");
+        let file = File::parse(&bytes).unwrap();
+        let collected = collect(&file);
+        // A few collections per level; walking every path would take 2^32 steps.
+        assert!(collected.scene_work < 200, "{}", collected.scene_work);
+        assert_eq!(collected.placed.len(), 2);
+        assert_eq!(triangles(&open(&bytes).unwrap()), 3);
     }
 }
 
 #[test]
 fn instances_that_show_themselves_are_cut_by_a_budget() {
+    // Ten empties, each showing a collection of the same ten: 10^8 visits without a budget.
     let bytes = instancing(10);
-    let (result, took) = timed(|| open(&bytes));
-    assert!(matches!(result, Err(ModelError::Empty)));
-    assert!(took.as_secs() < 1, "{took:?}");
+    assert!(matches!(open(&bytes), Err(ModelError::Empty)));
     let file = File::parse(&bytes).unwrap();
-    let collected = collect(&file);
-    assert!(collected.placed.is_empty());
-    assert!(collected.skipped > 0);
-    // A small fan of instances is all shown: nothing is skipped.
+    for budget in [1000, 50_000] {
+        let collected = collect_within(&file, budget);
+        assert!(collected.placed.is_empty());
+        assert!(collected.skipped > 0);
+        assert!(collected.visits <= budget + 20, "{}", collected.visits);
+    }
+    // A small fan of instances is all walked: nothing is cut.
     let bytes = instancing(2);
     let file = File::parse(&bytes).unwrap();
-    assert!(collect(&file).skipped > 0 || triangles_free(&bytes));
-}
-
-/// A file with no mesh has no triangles; this only says the walk ended.
-fn triangles_free(bytes: &[u8]) -> bool {
-    matches!(open(bytes), Err(ModelError::Empty))
+    let collected = collect(&file);
+    assert_eq!(collected.skipped, 0);
+    assert!(collected.visits > 100);
 }
 
 #[test]
-fn a_mesh_of_polygons_that_would_cost_too_much_to_clip_still_loads() {
-    let extras = Extras {
-        stars: Some(20_000),
-        ..Extras::default()
+fn polygons_are_ear_clipped_until_the_budget_is_spent_and_fanned_after() {
+    use crate::model3d::blend::mesh::MeshData;
+    use crate::model3d::blend::shape::{Clipping, build_within};
+    let star: Vec<[f32; 3]> = (0..200)
+        .map(|i| {
+            let (s, c) = (i as f32 * std::f32::consts::TAU / 200.0).sin_cos();
+            let r = if i % 2 == 0 { 1.0 } else { 0.4 };
+            [r * c, r * s, 0.0]
+        })
+        .collect();
+    let faces = 40usize;
+    let data = MeshData {
+        positions: star,
+        corner_vert: (0..faces).flat_map(|_| 0..200u32).collect(),
+        face_start: (0..faces as u32).map(|f| f * 200).collect(),
+        face_len: vec![200; faces],
+        material: Vec::new(),
+        flat: vec![true; faces],
+        sharp_edges: Vec::new(),
+        smooth_cos: None,
+        uv: Vec::new(),
+        color: Vec::new(),
     };
-    let bytes = scene(Layout::Attributes, true, &extras);
-    let (scene, took) = timed(|| open(&bytes).unwrap());
-    assert_eq!(triangles(&scene), 20_000 * 198 + 1);
-    assert!(took.as_secs() < 20, "{took:?}");
+    let (shape, none) = build_within(&data, false, 0).unwrap();
+    assert_eq!(
+        none,
+        Clipping {
+            clipped: 0,
+            fanned: faces
+        }
+    );
+    assert_eq!(shape.indices.len(), faces * 198 * 3);
+    let (shape, some) = build_within(&data, false, 100_000).unwrap();
+    assert_eq!(some.clipped + some.fanned, faces);
+    assert!(some.clipped >= 1 && some.fanned >= 1, "{some:?}");
+    assert_eq!(shape.indices.len(), faces * 198 * 3);
+    let (_, all) = build_within(&data, false, u64::MAX).unwrap();
+    assert_eq!(all.fanned, 0);
 }
 
 #[test]
 fn a_file_of_too_many_blocks_is_refused() {
     let dna = dna(true, 8);
     let mut b = Blend::new(&dna, Head::Old64, "280");
-    for _ in 0..=MAX_BLOCKS {
+    for _ in 0..100 {
         b.raw("DATA", 0, 0, 0, Vec::new());
     }
-    assert!(open(&b.finish()).is_err());
+    let bytes = b.finish();
+    assert!(File::parse_within(&bytes, 200).is_ok());
+    assert!(File::parse_within(&bytes, 50).is_err());
+    const { assert!(MAX_BLOCKS >= 1 << 20) };
 }
 
 #[test]
@@ -316,9 +343,7 @@ fn libraries_that_link_each_other_end() {
         "b.blend",
         &paths_file(&[], &["//a.blend", "//b.blend"], &[]),
     );
-    let (verdict, took) = timed(|| links_network_path(&a_path, &a));
-    assert!(!verdict);
-    assert!(took.as_secs() < 2);
+    assert!(!links_network_path(&a_path, &a));
 }
 
 #[test]
@@ -371,13 +396,125 @@ fn a_mesh_that_declares_far_more_than_it_holds_is_refused_without_the_memory() {
         for field in ["totvert", "totpoly", "totloop"] {
             for value in [i64::from(i32::MAX), 1 << 24, 5000, -1] {
                 let damaged = super::super::tests::with_member(&bytes, "Mesh", field, value);
-                let (result, took) = timed(|| open(&damaged));
+                let result = open(&damaged);
                 // The first mesh is the quad; the triangle may still show.
                 if let Ok(scene) = result {
                     assert!(triangles(&scene) <= 1);
                 }
-                assert!(took.as_secs() < 1, "{layout:?} {field} {value}: {took:?}");
             }
         }
     }
+}
+
+#[test]
+fn a_hundred_thousand_instances_of_one_collection_are_all_placed() {
+    let bytes = forest(100_000, None);
+    let started = std::time::Instant::now();
+    let scene = open(&bytes).unwrap();
+    assert_eq!(triangles(&scene), 100_000);
+    // Printed, not asserted: it depends on the machine.
+    eprintln!(
+        "forest of 100000 instances loaded in {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn a_child_shared_by_many_collections_is_charged_to_the_budget() {
+    // A hundred collections, each holding the same child of 2000 entries: 200,000 steps.
+    let bytes = forest(100, Some(2000));
+    let file = File::parse(&bytes).unwrap();
+    let collected = collect_within(&file, 5000);
+    assert!(
+        collected.skipped > 0,
+        "the shared child was walked for free"
+    );
+    assert!(collected.visits <= 5000 + 2100, "{}", collected.visits);
+    let all = collect_within(&file, 1 << 22);
+    assert_eq!(all.skipped, 0);
+}
+
+/// A file holding a library packed in itself.
+fn packed_library(inner: &[u8]) -> Vec<u8> {
+    let dna = dna(true, 8);
+    let mut b = Blend::new(&dna, Head::Old64, "280");
+    let id = dna.emit("ID", &[("name", V::S("LIlibrary"))]);
+    b.add(
+        "LI",
+        "Library",
+        0x1000,
+        &[
+            ("id", V::B(&id)),
+            ("filepath", V::S("//packed.blend")),
+            ("packedfile", V::P(0x2000)),
+        ],
+    );
+    b.add(
+        "DATA",
+        "PackedFile",
+        0x2000,
+        &[("size", V::I(inner.len() as i64)), ("data", V::P(0x3000))],
+    );
+    b.bytes(0x3000, inner.to_vec());
+    b.finish()
+}
+
+#[test]
+fn a_packed_library_is_looked_into_like_a_linked_one() {
+    let bad = paths_file(&["\\\\host\\a.png"], &[], &[]);
+    let clean = paths_file(&["//a.png"], &[], &[]);
+    assert!(names_network_paths(&packed_library(&bad)));
+    assert!(names_network_paths(&packed_library(&gzip(&bad))));
+    assert!(!names_network_paths(&packed_library(&clean)));
+    // Packed in a packed library, and in a linked file.
+    assert!(names_network_paths(&packed_library(&packed_library(&bad))));
+    let dir = tempfile::tempdir().unwrap();
+    let outer = paths_file(&[], &["//lib.blend"], &[]);
+    let outer_path = write(dir.path(), "main.blend", &outer);
+    write(dir.path(), "lib.blend", &packed_library(&bad));
+    assert!(links_network_path(&outer_path, &outer));
+    // A packed file that is not all there is not vouched for.
+    let mut cut = packed_library(&clean);
+    cut.truncate(cut.len() - 40);
+    assert!(open(&cut).is_err());
+    // Nesting without end is stopped by the limit on files.
+    let mut nested = clean.clone();
+    for _ in 0..70 {
+        nested = packed_library(&nested);
+    }
+    assert!(names_network_paths(&nested));
+}
+
+#[test]
+fn text_arrays_in_long_arrays_of_structures_are_all_looked_at() {
+    use super::builder::Dna;
+    let dna = Dna::new(
+        true,
+        8,
+        &[
+            ("Link", &["void *next"]),
+            ("Slot", &["char path[64]"]),
+            ("Holder", &["Slot slots[12]"]),
+        ],
+    );
+    let make = |slot: usize, path: &str| {
+        let mut b = Blend::new(&dna, Head::Old64, "280");
+        let mut slots = vec![0u8; 12 * 64];
+        slots[slot * 64..slot * 64 + path.len()].copy_from_slice(path.as_bytes());
+        b.add("DATA", "Holder", 0x1000, &[("slots", V::B(&slots))]);
+        b.finish()
+    };
+    assert!(names_network_paths(&make(11, "\\\\host\\x")));
+    assert!(names_network_paths(&make(0, "\\\\host\\x")));
+    assert!(!names_network_paths(&make(11, "//x")));
+}
+
+#[test]
+fn the_number_of_libraries_queued_is_bounded() {
+    let names: Vec<String> = (0..300).map(|i| format!("//missing{i}.blend")).collect();
+    let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+    let main = paths_file(&[], &refs, &[]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "main.blend", &main);
+    assert!(links_network_path(&path, &main));
 }

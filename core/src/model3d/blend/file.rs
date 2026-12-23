@@ -230,9 +230,14 @@ impl Header {
 impl<'a> File<'a> {
     /// Reads the header, the block table and the DNA.
     pub fn parse(data: &'a [u8]) -> Result<Self, ModelError> {
+        Self::parse_within(data, MAX_BLOCKS)
+    }
+
+    /// [`parse`](Self::parse) for a file of at most `max_blocks` blocks.
+    pub fn parse_within(data: &'a [u8], max_blocks: usize) -> Result<Self, ModelError> {
         let h = Header::parse(data)?;
         let (le, ptr_size, version) = (h.le, h.ptr_size, h.version);
-        let blocks = read_blocks(data, &h, false)?;
+        let blocks = read_blocks(data, &h, false, max_blocks)?;
         let dna_block = blocks
             .iter()
             .find(|b| &b.code == b"DNA1")
@@ -396,7 +401,12 @@ impl<'a> File<'a> {
 
 /// The blocks of the file in order. With `lenient` a cut file gives the blocks before the cut
 /// instead of an error.
-fn read_blocks(data: &[u8], h: &Header, lenient: bool) -> Result<Vec<Block>, ModelError> {
+fn read_blocks(
+    data: &[u8],
+    h: &Header,
+    lenient: bool,
+    max_blocks: usize,
+) -> Result<Vec<Block>, ModelError> {
     let (le, ptr_size, header) = (h.le, h.ptr_size, h.block_header);
     let int = |at: usize| -> Option<i64> {
         let b: [u8; 4] = data.get(at..at + 4)?.try_into().ok()?;
@@ -453,7 +463,7 @@ fn read_blocks(data: &[u8], h: &Header, lenient: bool) -> Result<Vec<Block>, Mod
             }
             return Err(bad("the file ends inside a block"));
         }
-        if blocks.len() >= MAX_BLOCKS {
+        if blocks.len() >= max_blocks {
             return Err(bad("the file has too many blocks"));
         }
         if code != *b"DATA" {
@@ -479,7 +489,7 @@ pub(crate) fn first_block<'a>(
     code: &[u8; 4],
 ) -> Result<Option<(&'a [u8], bool)>, ModelError> {
     let h = Header::parse(data)?;
-    let blocks = read_blocks(data, &h, true)?;
+    let blocks = read_blocks(data, &h, true, MAX_BLOCKS)?;
     Ok(blocks
         .iter()
         .find(|b| &b.code == code)

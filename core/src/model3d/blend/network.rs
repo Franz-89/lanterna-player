@@ -24,7 +24,11 @@ const MAX_FILES: usize = 64;
 /// Most unpacked bytes read, all files together.
 const MAX_BYTES: usize = 1 << 30;
 /// Deepest nesting of structures looked into for text arrays.
-const MAX_NEST: usize = 6;
+const MAX_NEST: usize = 12;
+/// Most text arrays of one structure (nested ones included) that are looked at.
+const MAX_OFFSETS: usize = 1 << 16;
+/// Most distinct libraries queued over a whole walk.
+const MAX_QUEUED: usize = 4 * MAX_FILES;
 
 fn separator(b: u8) -> bool {
     b == b'/' || b == b'\\'
@@ -106,42 +110,59 @@ fn scheme_with_host(s: &[u8]) -> bool {
         && host.iter().all(|&b| printable(b))
 }
 
-/// The offsets of the text arrays of a structure, structures inside it included.
-fn text_arrays(dna: &Dna, index: usize, base: usize, nest: usize, out: &mut Vec<usize>) {
+/// The offsets of the text arrays of a structure, structures inside it included. False when a
+/// limit cut the list short (what is beyond it was not looked at).
+fn text_arrays(dna: &Dna, index: usize, base: usize, nest: usize, out: &mut Vec<usize>) -> bool {
     let Some(st) = dna.structs.get(index) else {
-        return;
+        return true;
     };
     for f in &st.fields {
-        if out.len() >= 1024 {
-            return;
-        }
         if f.char_array && f.size >= MIN_ARRAY {
+            if out.len() >= MAX_OFFSETS {
+                return false;
+            }
             out.push(base + f.offset);
-        } else if let Some(inner) = f.struct_index
-            && nest < MAX_NEST
-        {
+        } else if let Some(inner) = f.struct_index {
             let each = dna.structs[inner].size;
             if each == 0 {
                 continue;
             }
-            for k in 0..(f.size / each).min(8) {
-                text_arrays(dna, inner, base + f.offset + k * each, nest + 1, out);
+            if nest >= MAX_NEST {
+                return false;
+            }
+            for k in 0..f.size / each {
+                if !text_arrays(dna, inner, base + f.offset + k * each, nest + 1, out) {
+                    return false;
+                }
             }
         }
     }
+    true
 }
 
-/// What a file says about paths: whether one is on the network, and the libraries it links.
-pub(crate) struct Paths {
+/// What a file says about paths: whether one is on the network, the libraries it links by path,
+/// those it holds packed, and whether a limit kept some part of it from being looked at.
+pub(crate) struct Paths<'a> {
     pub network: bool,
+    pub incomplete: bool,
     pub libraries: Vec<Vec<u8>>,
+    pub packed: Vec<&'a [u8]>,
+}
+
+impl Paths<'_> {
+    /// Not safe to hand to a program that follows paths.
+    fn unsafe_to_open(&self) -> bool {
+        self.network || self.incomplete
+    }
 }
 
 /// Looks at every place of the file that holds a path.
-pub(crate) fn scan(file: &File) -> Paths {
+pub(crate) fn scan<'a>(file: &File<'a>) -> Paths<'a> {
     let mut paths = Paths {
         network: false,
+        incomplete: false,
         libraries: Vec::new(),
+        packed: Vec::new(),
     };
     let mut arrays: Vec<Option<Vec<usize>>> = vec![None; file.dna.structs.len()];
     for block in &file.blocks {
@@ -163,126 +184,184 @@ pub(crate) fn scan(file: &File) -> Paths {
         }
         let offsets = arrays[index].get_or_insert_with(|| {
             let mut out = Vec::new();
-            text_arrays(&file.dna, index, 0, 0, &mut out);
+            if !text_arrays(&file.dna, index, 0, 0, &mut out) {
+                // Past the limit: not safe, whatever the part that was seen says.
+                out.push(usize::MAX);
+            }
             out
         });
         let is_library = file.dna.structs[index].name == "Library";
         for element in 0..bytes.len() / size {
             let item = &bytes[element * size..(element + 1) * size];
             for &at in offsets.iter() {
-                if let Some(string) = item.get(at..)
+                if at == usize::MAX {
+                    paths.incomplete = true;
+                } else if let Some(string) = item.get(at..)
                     && is_network_path(string)
                 {
                     paths.network = true;
                 }
             }
-            if is_library
-                && paths.libraries.len() < 4 * MAX_FILES
-                && let Some(field) = file.dna.structs[index].field("filepath")
-                && let Some(string) = item.get(field.offset..field.offset + field.size)
-            {
-                let t = text(string);
-                if !t.is_empty() {
-                    paths.libraries.push(t.to_vec());
-                }
+            if is_library {
+                library(file, block, index, &bytes[element * size..], &mut paths);
             }
         }
-        if paths.network {
+        if paths.unsafe_to_open() {
             break;
         }
     }
     paths
 }
 
-/// True when the bytes of a file name a network path (libraries it links are not followed: see
-/// [`links_network_path`]). A file that cannot be read to look is not vouched for.
-pub(crate) fn names_network_paths(bytes: &[u8]) -> bool {
-    let Ok(data) = file::unpack(bytes) else {
-        return true;
-    };
-    match File::parse(&data) {
-        Ok(file) => scan(&file).network,
-        Err(_) => true,
+/// The path of a `Library` and the file it holds packed, if any.
+fn library<'a>(
+    file: &File<'a>,
+    block: &file::Block,
+    index: usize,
+    from_item: &'a [u8],
+    paths: &mut Paths<'a>,
+) {
+    let st = &file.dna.structs[index];
+    if let Some(field) = st.field("filepath")
+        && let Some(string) = from_item.get(field.offset..field.offset + field.size)
+    {
+        let t = text(string);
+        if !t.is_empty() {
+            if paths.libraries.len() >= MAX_QUEUED {
+                paths.incomplete = true;
+            } else {
+                paths.libraries.push(t.to_vec());
+            }
+        }
     }
+    let rec = file::Rec {
+        file,
+        data: from_item,
+        st: index,
+        group: block.group,
+    };
+    if let Some(packed) = rec.target_of("packedfile", "PackedFile")
+        && let Ok(size) = usize::try_from(packed.int("size"))
+        && size > 0
+    {
+        match packed.bytes("data") {
+            Some(data) if size <= data.len() => {
+                if paths.packed.len() >= MAX_QUEUED {
+                    paths.incomplete = true;
+                } else {
+                    paths.packed.push(&data[..size]);
+                }
+            }
+            // A packed file that is not all there cannot be looked into.
+            _ => paths.incomplete = true,
+        }
+    }
+}
+
+/// True when the bytes of a file name a network path, in the file or in a library it holds packed
+/// (libraries it links by path are not followed: see [`links_network_path`]). A file that cannot
+/// be read to look is not vouched for.
+pub(crate) fn names_network_paths(bytes: &[u8]) -> bool {
+    let mut walk = Walk::new();
+    walk.unsafe_file(None, bytes, true)
 }
 
 /// Like [`names_network_paths`], and the libraries the file links are looked at too, beside the file
 /// at `path`, and theirs in turn: at most 64 files and a total size. A library that cannot be read
 /// is fine (Blender cannot read it either); one past the limits is not.
 pub(crate) fn links_network_path(path: &Path, bytes: &[u8]) -> bool {
-    let mut seen: HashSet<PathBuf> = HashSet::new();
-    seen.insert(canonical(path));
-    let mut spent = Spent { files: 1, bytes: 0 };
-    let mut queue: Vec<PathBuf> = Vec::new();
-    if looks_unsafe(path, bytes, true, &mut spent, &mut seen, &mut queue) {
+    let mut walk = Walk::new();
+    walk.seen.insert(canonical(path));
+    if walk.unsafe_file(Some(path), bytes, true) {
         return true;
     }
-    while let Some(next) = queue.pop() {
+    while let Some(next) = walk.queue.pop() {
         let Ok(meta) = std::fs::metadata(&next) else {
             continue;
         };
         if !meta.is_file() {
             continue;
         }
-        spent.files += 1;
-        if spent.files > MAX_FILES || meta.len() > (MAX_BYTES - spent.bytes) as u64 {
+        walk.files += 1;
+        if walk.files > MAX_FILES || meta.len() > (MAX_BYTES - walk.bytes) as u64 {
             return true;
         }
         let Ok(bytes) = std::fs::read(&next) else {
             continue;
         };
-        if looks_unsafe(&next, &bytes, false, &mut spent, &mut seen, &mut queue) {
+        if walk.unsafe_file(Some(&next), &bytes, false) {
             return true;
         }
     }
     false
 }
 
-struct Spent {
+/// The state of a walk over a file and the libraries it links or holds.
+struct Walk {
     files: usize,
     bytes: usize,
+    seen: HashSet<PathBuf>,
+    queue: Vec<PathBuf>,
 }
 
 fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// One file of the walk: true when it names a network path or the walk went past its limits;
-/// the libraries it links not seen yet go to `queue`.
-fn looks_unsafe(
-    path: &Path,
-    bytes: &[u8],
-    first: bool,
-    spent: &mut Spent,
-    seen: &mut HashSet<PathBuf>,
-    queue: &mut Vec<PathBuf>,
-) -> bool {
-    let data = match file::unpack_up_to(bytes, MAX_BYTES - spent.bytes, false) {
-        Ok(data) => data,
-        Err(ModelError::Malformed(m)) if m.contains("too large") => return true,
-        Err(_) => return first,
-    };
-    spent.bytes += data.len();
-    let Ok(parsed) = File::parse(&data) else {
-        return first;
-    };
-    let found = scan(&parsed);
-    if found.network {
-        return true;
-    }
-    let dir = path.parent().unwrap_or(Path::new(""));
-    for lib in found.libraries {
-        let name = String::from_utf8_lossy(&lib).into_owned();
-        #[cfg(not(windows))]
-        let name = name.replace('\\', "/");
-        let target = match name.strip_prefix("//") {
-            Some(rest) => dir.join(rest),
-            None if Path::new(&name).is_absolute() => PathBuf::from(&name),
-            None => dir.join(&name),
-        };
-        if seen.insert(canonical(&target)) {
-            queue.push(target);
+impl Walk {
+    fn new() -> Self {
+        Self {
+            files: 1,
+            bytes: 0,
+            seen: HashSet::new(),
+            queue: Vec::new(),
         }
     }
-    false
+
+    /// One file of the walk, and the files packed in it: true when it names a network path or the
+    /// walk went past its limits. The libraries it links by path, not seen yet, go to the queue
+    /// (when `path` says where they are looked for).
+    fn unsafe_file(&mut self, path: Option<&Path>, bytes: &[u8], first: bool) -> bool {
+        let data = match file::unpack_up_to(bytes, MAX_BYTES - self.bytes, false) {
+            Ok(data) => data,
+            Err(ModelError::Malformed(m)) if m.contains("too large") => return true,
+            Err(_) => return first,
+        };
+        self.bytes += data.len();
+        let Ok(parsed) = File::parse(&data) else {
+            return first;
+        };
+        let found = scan(&parsed);
+        if found.unsafe_to_open() {
+            return true;
+        }
+        if let Some(path) = path {
+            let dir = path.parent().unwrap_or(Path::new(""));
+            for lib in &found.libraries {
+                let name = String::from_utf8_lossy(lib).into_owned();
+                #[cfg(not(windows))]
+                let name = name.replace('\\', "/");
+                let target = match name.strip_prefix("//") {
+                    Some(rest) => dir.join(rest),
+                    None if Path::new(&name).is_absolute() => PathBuf::from(&name),
+                    None => dir.join(&name),
+                };
+                if self.seen.insert(canonical(&target)) {
+                    if self.seen.len() > MAX_QUEUED {
+                        return true;
+                    }
+                    self.queue.push(target);
+                }
+            }
+        }
+        // A packed library is a file like a linked one: same limits, its own libraries beside
+        // this file.
+        for packed in found.packed {
+            self.files += 1;
+            if self.files > MAX_FILES || self.unsafe_file(path, packed, false) {
+                return true;
+            }
+        }
+        false
+    }
 }

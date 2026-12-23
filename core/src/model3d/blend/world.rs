@@ -16,7 +16,7 @@ const MAX_PLACED: usize = 1 << 18;
 const MAX_OBJECTS: usize = 1 << 20;
 /// Most objects and collections visited while placing instances of collections, however they
 /// nest: a collection may show itself through empties, and each level multiplies the visits.
-const MAX_VISITS: usize = 1 << 18;
+const MAX_VISITS: usize = 1 << 21;
 
 const OB_MESH: i64 = 1;
 const OB_EMPTY: i64 = 0;
@@ -66,6 +66,10 @@ pub(crate) struct Collected<'f, 'a> {
     pub missing: Missing,
     /// Objects left out because a limit was reached.
     pub skipped: usize,
+    /// Objects and collections visited while placing, and collections walked to find the scene's
+    /// objects: the work done, for the tests.
+    pub visits: usize,
+    pub scene_work: usize,
 }
 
 /// The scene Blender had open: the one the file's global block names, else the first.
@@ -288,7 +292,11 @@ fn is_shape_neutral(struct_name: &str) -> bool {
 }
 
 /// The first visible objects of the scene: those of the collections the view layer shows.
-fn scene_objects<'f, 'a>(file: &'f File<'a>, scene: &Rec<'f, 'a>) -> Vec<Rec<'f, 'a>> {
+fn scene_objects<'f, 'a>(
+    file: &'f File<'a>,
+    scene: &Rec<'f, 'a>,
+    work: &mut usize,
+) -> Vec<Rec<'f, 'a>> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let master = scene.ptr("master_collection");
@@ -326,7 +334,7 @@ fn scene_objects<'f, 'a>(file: &'f File<'a>, scene: &Rec<'f, 'a>) -> Vec<Rec<'f,
         }
         None => {
             if let Some(c) = scene.target_of("master_collection", "Collection") {
-                collect_plain(&c, &mut out, &mut seen, &mut visited_collections, 0);
+                collect_plain(&c, &mut out, &mut seen, &mut visited_collections, work, 0);
                 return out;
             }
         }
@@ -344,6 +352,7 @@ fn scene_objects<'f, 'a>(file: &'f File<'a>, scene: &Rec<'f, 'a>) -> Vec<Rec<'f,
         if !visited.insert((lc.data.as_ptr() as usize, hidden)) {
             continue;
         }
+        *work += 1;
         if !hidden && let Some(c) = &collection {
             for entry in c.list("gobject") {
                 let address = entry.ptr("ob");
@@ -376,6 +385,7 @@ fn collect_plain<'f, 'a>(
     out: &mut Vec<Rec<'f, 'a>>,
     seen: &mut HashSet<u64>,
     visited: &mut HashSet<usize>,
+    work: &mut usize,
     depth: usize,
 ) {
     if depth > MAX_DEPTH
@@ -384,6 +394,7 @@ fn collect_plain<'f, 'a>(
     {
         return;
     }
+    *work += 1;
     for entry in collection.list("gobject") {
         let address = entry.ptr("ob");
         if let Some(ob) = entry.target_of("ob", "Object")
@@ -396,7 +407,7 @@ fn collect_plain<'f, 'a>(
     }
     for child in collection.list("children") {
         if let Some(c) = child.target("collection") {
-            collect_plain(&c, out, seen, visited, depth + 1);
+            collect_plain(&c, out, seen, visited, work, depth + 1);
         }
     }
 }
@@ -407,12 +418,18 @@ fn collection_objects<'f, 'a>(
     out: &mut Vec<Rec<'f, 'a>>,
     seen: &mut HashSet<u64>,
     visited: &mut HashSet<usize>,
+    steps: &mut usize,
+    budget: usize,
     depth: usize,
 ) {
-    if depth > MAX_DEPTH || !visited.insert(collection.data.as_ptr() as usize) {
+    if depth > MAX_DEPTH || *steps > budget || !visited.insert(collection.data.as_ptr() as usize) {
         return;
     }
-    for entry in collection.list("gobject") {
+    let entries = collection.list("gobject");
+    // Every entry looked at is a step of the visit budget, a collection shared by many parents
+    // included.
+    *steps += entries.len() + 1;
+    for entry in entries {
         let address = entry.ptr("ob");
         if let Some(ob) = entry.target_of("ob", "Object")
             && ob.int("restrictflag") & OB_HIDE_VIEWPORT == 0
@@ -422,9 +439,11 @@ fn collection_objects<'f, 'a>(
             out.push(ob);
         }
     }
-    for child in collection.list("children") {
+    let children = collection.list("children");
+    *steps += children.len();
+    for child in children {
         if let Some(c) = child.target("collection") {
-            collection_objects(&c, out, seen, visited, depth + 1);
+            collection_objects(&c, out, seen, visited, steps, budget, depth + 1);
         }
     }
 }
@@ -433,8 +452,9 @@ struct Walker<'f, 'a> {
     out: Collected<'f, 'a>,
     /// Objects already counted as missing something.
     noted: HashSet<usize>,
-    /// Objects and collections visited so far, against `MAX_VISITS`.
+    /// Objects and collections visited so far, against `budget`.
     visits: usize,
+    budget: usize,
     /// The objects of each collection shown as an instance, with their matrices, found once.
     shown: HashMap<usize, Rc<Vec<(Rec<'f, 'a>, Mat4)>>>,
 }
@@ -472,7 +492,7 @@ impl<'f, 'a> Walker<'f, 'a> {
     /// Counts a visit; false (and the object counted as left out) once the budget is spent.
     fn visit(&mut self) -> bool {
         self.visits += 1;
-        if self.visits > MAX_VISITS {
+        if self.visits > self.budget {
             self.out.skipped += 1;
             return false;
         }
@@ -522,13 +542,21 @@ impl<'f, 'a> Walker<'f, 'a> {
             Some(known) => Rc::clone(known),
             None => {
                 let mut found = Vec::new();
+                let mut steps = 0;
                 collection_objects(
                     &collection,
                     &mut found,
                     &mut HashSet::new(),
                     &mut HashSet::new(),
+                    &mut steps,
+                    self.budget,
                     0,
                 );
+                self.visits += steps;
+                if self.visits > self.budget {
+                    self.out.skipped += 1;
+                    return;
+                }
                 let made: Rc<Vec<_>> = Rc::new(
                     found
                         .into_iter()
@@ -543,7 +571,7 @@ impl<'f, 'a> Walker<'f, 'a> {
             }
         };
         for (ob, world) in objects.iter() {
-            if self.visits > MAX_VISITS {
+            if self.visits > self.budget {
                 self.out.skipped += 1;
                 break;
             }
@@ -555,26 +583,38 @@ impl<'f, 'a> Walker<'f, 'a> {
 
 /// The visible objects of the active scene and what cannot be shown.
 pub(crate) fn collect<'f, 'a>(file: &'f File<'a>) -> Collected<'f, 'a> {
+    collect_within(file, MAX_VISITS)
+}
+
+/// [`collect`] with a given budget of visits.
+pub(crate) fn collect_within<'f, 'a>(file: &'f File<'a>, budget: usize) -> Collected<'f, 'a> {
     let mut walker = Walker {
         out: Collected {
             placed: Vec::new(),
             missing: Missing::default(),
             skipped: 0,
+            visits: 0,
+            scene_work: 0,
         },
         noted: HashSet::new(),
         visits: 0,
+        budget,
         shown: HashMap::new(),
     };
     let Some(scene) = active_scene(file) else {
         return walker.out;
     };
-    for ob in scene_objects(file, &scene) {
-        if walker.out.placed.len() >= MAX_PLACED || walker.visits > MAX_VISITS {
+    let mut work = 0;
+    let objects = scene_objects(file, &scene, &mut work);
+    walker.out.scene_work = work;
+    for ob in objects {
+        if walker.out.placed.len() >= MAX_PLACED || walker.visits > budget {
             walker.out.skipped += 1;
             break;
         }
         let matrix = world_matrix(&ob, 0);
         walker.object(&ob, matrix, 0);
     }
+    walker.out.visits = walker.visits;
     walker.out
 }

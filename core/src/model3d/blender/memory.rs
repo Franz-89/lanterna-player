@@ -11,6 +11,14 @@ pub(crate) fn default_limit() -> u64 {
     physical().map_or(u64::MAX, |total| total / 100 * SHARE)
 }
 
+/// Notes `now` in `highest` and returns the most seen so far.
+#[cfg(any(unix, test))]
+fn keep_highest(highest: &std::sync::atomic::AtomicU64, now: u64) -> u64 {
+    highest
+        .fetch_max(now, std::sync::atomic::Ordering::SeqCst)
+        .max(now)
+}
+
 #[cfg(windows)]
 pub(super) use windows_job::Watch;
 
@@ -131,18 +139,24 @@ mod unix_group {
 
     pub(in super::super) struct Watch {
         group: u32,
+        /// The most seen so far: the group is gone when the run has ended, and a look then says nothing.
+        highest: std::sync::atomic::AtomicU64,
     }
 
     impl Watch {
         pub(in super::super) fn start(_child: &Child, pid: u32, _limit: u64) -> Watch {
             // The child made its own group (see `prepare_process`): the group id is its process id.
-            Watch { group: pid }
+            Watch {
+                group: pid,
+                highest: std::sync::atomic::AtomicU64::new(0),
+            }
         }
 
-        /// The resident memory of every process of the group now. It is the use at this moment: the
-        /// run looks every half second, and a peak between two looks is not seen.
+        /// The most resident memory the processes of the group have had at one of the looks (the run
+        /// looks every half second, and a peak between two looks is not seen).
         pub(in super::super) fn peak(&self) -> Option<u64> {
-            resident_of_group(self.group)
+            let now = resident_of_group(self.group).unwrap_or(0);
+            Some(super::keep_highest(&self.highest, now))
         }
     }
 
@@ -229,6 +243,15 @@ mod unix_group {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_highest_value_seen_is_kept() {
+        let highest = std::sync::atomic::AtomicU64::new(0);
+        assert_eq!(super::keep_highest(&highest, 5), 5);
+        assert_eq!(super::keep_highest(&highest, 9), 9);
+        // The group is gone at the end of the run: the look then sees nothing.
+        assert_eq!(super::keep_highest(&highest, 0), 9);
+    }
+
     use super::*;
 
     #[test]

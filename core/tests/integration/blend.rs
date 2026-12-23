@@ -467,6 +467,40 @@ fn the_end_of_the_file_that_plays_does_not_go_on_while_a_blend_file_is_prepared(
 }
 
 #[test]
+fn the_end_of_the_file_that_plays_is_told_when_the_blend_file_is_refused() {
+    if !crate::common::paths::sample_or_skip("h264-1080p.mp4", true) {
+        return;
+    }
+    run_mpv(120, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("01.mp4");
+        std::fs::copy(crate::common::paths::sample("h264-1080p.mp4", true), &video).unwrap();
+        let blend = blend_file(dir.path(), "02.blend", "fail 4000");
+        let f = start(&dll, with_blender);
+        f.player.set_repeat(Repeat::Off).unwrap();
+        f.player.open_files([&video, &blend]).unwrap();
+        wait_for(20, "the video", || loaded(&f) == 1);
+        let duration = f.rec.loaded.lock().unwrap()[0].duration;
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(10, "the notice", || preparing(&f) == [true]);
+        f.player
+            .seek_absolute_with(duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        wait_for(10, "the end of the video", || {
+            f.player.mpv_property("eof-reached").ok().as_deref() == Some("yes")
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!f.rec.eof.lock().unwrap().contains(&EndReason::Eof));
+        // Blender gives up: the end that was held back is told now.
+        wait_for(30, "the end of the file", || {
+            f.rec.eof.lock().unwrap().contains(&EndReason::Eof)
+        });
+        assert_eq!(preparing(&f), [true, false]);
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn a_hand_over_to_a_tv_does_not_wait_for_a_blend_file_that_is_refused() {
     if !crate::common::paths::sample_or_skip("h264-1080p.mp4", true) {
         return;

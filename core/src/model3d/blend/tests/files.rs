@@ -251,7 +251,10 @@ pub fn dna(le: bool, ptr: usize) -> Dna {
                     "MVert *mvert",
                 ],
             ),
-            ("Library", &["ID id", "char filepath[1024]"]),
+            (
+                "Library",
+                &["ID id", "char filepath[1024]", "PackedFile *packedfile"],
+            ),
             (
                 "Material",
                 &[
@@ -1213,6 +1216,201 @@ pub fn instancing(k: usize) -> Vec<u8> {
                 ("rotmode", V::I(1)),
             ],
         );
+    }
+    b.finish()
+}
+
+/// A scene shaped like a forest: `n` empties, each showing the same collection, which holds one
+/// triangle object. With `shared` set the collection is instead one of `n` (at most a thousand
+/// are kept apart) that each hold the same child, and that child lists `shared` entries.
+pub fn forest(n: usize, shared: Option<usize>) -> Vec<u8> {
+    let dna = dna(true, 8);
+    let mut b = Blend::new(&dna, Head::Old64, "402");
+    let (scene, master, vl, lc) = (0x1000u64, 0x2000u64, 0x1100u64, 0x1200u64);
+    let empty = |i: usize| 0x1000_0000 + 0x400 * i as u64;
+    let base = |i: usize| 0x2000_0000 + 0x100 * i as u64;
+    let entry = |i: usize| 0x3000_0000 + 0x100 * i as u64;
+    let list = |a: u64, z: u64| dna.emit("ListBase", &[("first", V::P(a)), ("last", V::P(z))]);
+    b.add(
+        "GLOB",
+        "FileGlobal",
+        0x900,
+        &[("curscene", V::P(scene)), ("cur_view_layer", V::P(vl))],
+    );
+    let sc = dna.emit("ID", &[("name", V::S("SCScene"))]);
+    b.add(
+        "SC",
+        "Scene",
+        scene,
+        &[
+            ("id", V::B(&sc)),
+            ("master_collection", V::P(master)),
+            ("view_layers", V::B(&list(vl, vl))),
+        ],
+    );
+    b.add(
+        "DATA",
+        "ViewLayer",
+        vl,
+        &[
+            ("object_bases", V::B(&list(base(0), base(n - 1)))),
+            ("layer_collections", V::B(&list(lc, lc))),
+        ],
+    );
+    b.add(
+        "DATA",
+        "LayerCollection",
+        lc,
+        &[("collection", V::P(master))],
+    );
+    for i in 0..n {
+        let next = if i + 1 < n { base(i + 1) } else { 0 };
+        b.add(
+            "DATA",
+            "Base",
+            base(i),
+            &[("next", V::P(next)), ("object", V::P(empty(i)))],
+        );
+    }
+    let gr = dna.emit("ID", &[("name", V::S("GRScene Collection"))]);
+    b.add(
+        "GR",
+        "Collection",
+        master,
+        &[
+            ("id", V::B(&gr)),
+            ("gobject", V::B(&list(entry(0), entry(n - 1)))),
+        ],
+    );
+    for i in 0..n {
+        let next = if i + 1 < n { entry(i + 1) } else { 0 };
+        b.add(
+            "DATA",
+            "CollectionObject",
+            entry(i),
+            &[("next", V::P(next)), ("ob", V::P(empty(i)))],
+        );
+    }
+    let unit = [
+        1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let shown = |i: usize| {
+        let distinct = if shared.is_some() { i % 1000 } else { 0 };
+        0x4000_0000 + 0x1000 * distinct as u64
+    };
+    for i in 0..n {
+        let id = dna.emit("ID", &[("name", V::S("OBEmpty"))]);
+        b.add(
+            "OB",
+            "Object",
+            empty(i),
+            &[
+                ("id", V::B(&id)),
+                ("type", V::I(0)),
+                ("transflag", V::I(1 << 8)),
+                ("dup_group", V::P(shown(i))),
+                ("loc", V::Fs(&[(i % 100) as f32, (i / 100) as f32, 0.0])),
+                ("size", V::Fs(&[1.0, 1.0, 1.0])),
+                ("dscale", V::Fs(&[1.0, 1.0, 1.0])),
+                ("quat", V::Fs(&[1.0, 0.0, 0.0, 0.0])),
+                ("dquat", V::Fs(&[1.0, 0.0, 0.0, 0.0])),
+                ("parentinv", V::Fs(&unit)),
+                ("rotmode", V::I(1)),
+            ],
+        );
+    }
+    let (member, child) = (0x5000_0000u64, 0x6000_0000u64);
+    let add_collection = |b: &mut Blend, at: u64, objects: &[u64], children: &[u64]| {
+        let id = dna.emit("ID", &[("name", V::S("GRPart"))]);
+        let objects_list = if objects.is_empty() {
+            list(0, 0)
+        } else {
+            list(at + 0x80, at + 0x80 + 0x100 * (objects.len() as u64 - 1))
+        };
+        let children_list = if children.is_empty() {
+            list(0, 0)
+        } else {
+            list(at + 0x40, at + 0x40)
+        };
+        b.add(
+            "GR",
+            "Collection",
+            at,
+            &[
+                ("id", V::B(&id)),
+                ("gobject", V::B(&objects_list)),
+                ("children", V::B(&children_list)),
+            ],
+        );
+        if let Some(&c) = children.first() {
+            b.add(
+                "DATA",
+                "CollectionChild",
+                at + 0x40,
+                &[("collection", V::P(c))],
+            );
+        }
+        for (k, &ob) in objects.iter().enumerate() {
+            let next = if k + 1 < objects.len() {
+                at + 0x80 + 0x100 * (k as u64 + 1)
+            } else {
+                0
+            };
+            b.add(
+                "DATA",
+                "CollectionObject",
+                at + 0x80 + 0x100 * k as u64,
+                &[("next", V::P(next)), ("ob", V::P(ob))],
+            );
+        }
+    };
+    match shared {
+        None => {
+            // One collection holding one triangle object.
+            let id = dna.emit("ID", &[("name", V::S("OBTriangle"))]);
+            b.add(
+                "OB",
+                "Object",
+                member,
+                &[
+                    ("id", V::B(&id)),
+                    ("type", V::I(1)),
+                    ("data", V::P(0x7000_0000)),
+                    ("size", V::Fs(&[1.0, 1.0, 1.0])),
+                    ("dscale", V::Fs(&[1.0, 1.0, 1.0])),
+                    ("quat", V::Fs(&[1.0, 0.0, 0.0, 0.0])),
+                    ("dquat", V::Fs(&[1.0, 0.0, 0.0, 0.0])),
+                    ("parentinv", V::Fs(&unit)),
+                    ("rotmode", V::I(1)),
+                ],
+            );
+            add_mesh(
+                &mut b,
+                Layout::Attributes,
+                "Tri",
+                0x7000_0000,
+                0x7000_0000,
+                &TRIANGLE,
+                &[],
+            );
+            add_collection(&mut b, shown(0), &[member], &[]);
+        }
+        Some(entries) => {
+            // The shared child lists `entries` entries of one object; each of up to a thousand
+            // collections has it as its child.
+            let id = dna.emit("ID", &[("name", V::S("OBDummy"))]);
+            b.add(
+                "OB",
+                "Object",
+                member,
+                &[("id", V::B(&id)), ("type", V::I(0))],
+            );
+            let objects = vec![member; entries];
+            add_collection(&mut b, child, &objects, &[]);
+            for i in 0..n.min(1000) {
+                add_collection(&mut b, shown(i), &[], &[child]);
+            }
+        }
     }
     b.finish()
 }

@@ -289,10 +289,11 @@ pub trait PlayerListener: Send + Sync {
     /// A Blender file that opens in the background has started to be prepared (`true`) or is no longer
     /// (`false`: it opened, failed, or another file was opened first). The file that was open stays open
     /// and plays meanwhile; the app says that the new one is being prepared. Optional.
+    /// Called while a lock of the player is held: it must not call back into the player.
     fn on_file_preparing(&self, _preparing: bool) {}
     /// A 3D model that was being prepared in the background cannot be opened (see
     /// [`on_file_preparing`](Self::on_file_preparing)): nothing changed, the file that was open stays open.
     /// `feature` names what the model needs that is not supported, or is `None` for a damaged file.
-    /// Optional.
+    /// Optional. Called while a lock of the player may be held: it must not call back into the player.
     fn on_model_refused(&self, _feature: Option<String>) {}
 }

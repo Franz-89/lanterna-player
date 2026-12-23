@@ -456,7 +456,11 @@ fn leaves(
 
 /// Calls `f` with `bytes` damaged one member at a time: every member of the first two structures
 /// of every block set to zero, all ones, a large count, and the address of another block (pointers to the wrong kind of block, loops). Returns how many files were made.
-pub(in crate::model3d) fn for_each_field_mutation(bytes: &[u8], mut f: impl FnMut(&[u8])) -> usize {
+pub(in crate::model3d) fn for_each_field_mutation(
+    bytes: &[u8],
+    every: usize,
+    mut f: impl FnMut(&[u8]),
+) -> usize {
     let parsed = file::File::parse(bytes).expect("a valid file to damage");
     let addresses: Vec<u64> = parsed
         .blocks
@@ -466,6 +470,7 @@ pub(in crate::model3d) fn for_each_field_mutation(bytes: &[u8], mut f: impl FnMu
         .collect();
     let mut copy = bytes.to_vec();
     let mut made = 0;
+    let mut counter = 0usize;
     for (number, block) in parsed.blocks.iter().enumerate() {
         let index = block.sdna as usize;
         if block.code == *b"DNA1" || index == 0 || index >= parsed.dna.structs.len() {
@@ -498,6 +503,11 @@ pub(in crate::model3d) fn for_each_field_mutation(bytes: &[u8], mut f: impl FnMu
                     } else {
                         &be[8 - width..]
                     };
+                    counter += 1;
+                    // A fixed sample: every `every`th member and value.
+                    if !counter.is_multiple_of(every) {
+                        continue;
+                    }
                     copy[at..at + width].copy_from_slice(cut);
                     f(&copy);
                     made += 1;

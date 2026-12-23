@@ -50,6 +50,8 @@ fn main() {
             std::fs::copy(glb, &out).expect("copy");
         }
         "fail" => {
+            let wait: u64 = words.next().and_then(|w| w.parse().ok()).unwrap_or(0);
+            std::thread::sleep(Duration::from_millis(wait));
             eprintln!("Error: Python: Traceback: boom");
             std::process::exit(3);
         }

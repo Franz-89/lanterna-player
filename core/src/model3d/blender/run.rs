@@ -209,6 +209,11 @@ fn run_to(job: &Job, home: &Path, output: &Path) -> Result<(), Failure> {
     if memory.peak().is_some_and(|used| used >= job.memory_limit) {
         return Err(Failure::OutOfMemory(job.memory_limit));
     }
+    // Killed by a signal we did not send (our own kills end the run before this point): the system's
+    // out-of-memory killer, whatever the looks at the memory saw.
+    if killed_by_the_system(&status) {
+        return Err(Failure::OutOfMemory(job.memory_limit));
+    }
     if !status.success() {
         return Err(Failure::Exit(status.code(), printed));
     }
@@ -258,6 +263,17 @@ pub(super) fn flatpak_options(
     options
 }
 
+#[cfg(unix)]
+fn killed_by_the_system(status: &std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    status.signal() == Some(libc::SIGKILL)
+}
+
+#[cfg(not(unix))]
+fn killed_by_the_system(_status: &std::process::ExitStatus) -> bool {
+    false
+}
+
 /// `path` made absolute, in the form Blender can open: on Windows without the `\\?\` prefix (a path in
 /// that form is not understood by Blender).
 pub(super) fn plain_absolute(path: &Path) -> PathBuf {
@@ -280,20 +296,33 @@ pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
 }
 
 /// Whether `program` is the Blender of the Microsoft Store (an app of the `WindowsApps` folder or its alias).
+#[cfg(windows)]
 pub(super) fn is_store_program(program: &Path) -> bool {
     program
         .components()
         .any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps"))
 }
 
+#[cfg(not(windows))]
+pub(super) fn is_store_program(_program: &Path) -> bool {
+    false
+}
+
 /// Where the Store Blender may have put `output` instead: under the private folder its package keeps
 /// for the files it writes below `%LOCALAPPDATA%` (`Packages\BlenderFoundation.Blender_*\LocalCache\Local`).
+#[cfg(windows)]
 fn store_output(output: &Path) -> Option<PathBuf> {
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
     store_copy_of(output, &local)
 }
 
+#[cfg(not(windows))]
+fn store_output(_output: &Path) -> Option<PathBuf> {
+    None
+}
+
 /// The file the package of the Store Blender holds in place of `output`, when `output` is under `local`.
+#[cfg(windows)]
 pub(super) fn store_copy_of(output: &Path, local: &Path) -> Option<PathBuf> {
     let relative = output.strip_prefix(local).ok()?;
     let packages = std::fs::read_dir(local.join("Packages")).ok()?;

@@ -58,6 +58,7 @@ fn triangulate(
     len: usize,
     normal: V3,
     budget: &mut u64,
+    clipping: &mut Clipping,
     out: &mut Vec<[u32; 3]>,
 ) {
     let c = |k: usize| (start + k) as u32;
@@ -76,12 +77,22 @@ fn triangulate(
         }
         _ => {
             if len > 256 || !ear_clip(d, start, len, normal, budget, out) {
+                clipping.fanned += 1;
                 for k in 1..len - 1 {
                     out.push([c(0), c(k), c(k + 1)]);
                 }
+            } else {
+                clipping.clipped += 1;
             }
         }
     }
+}
+
+/// How the polygons of five corners or more were split.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct Clipping {
+    pub clipped: usize,
+    pub fanned: usize,
 }
 
 /// Most steps of ear clipping spent on one mesh; the faces after that are fans.
@@ -307,6 +318,16 @@ fn corner_normals(d: &MeshData, face_normals: &[V3]) -> (Vec<[f32; 3]>, Vec<u32>
 /// Builds the shape of `d`: `slots` is how many material slots the mesh has, `colors` whether the
 /// vertex colours are drawn.
 pub(crate) fn build(d: &MeshData, colors: bool) -> Result<Shape, ModelError> {
+    build_within(d, colors, EAR_BUDGET).map(|b| b.0)
+}
+
+/// [`build`] with a budget of ear clipping steps; also says how many polygons (of five corners or
+/// more) were ear clipped and how many were split as fans.
+pub(crate) fn build_within(
+    d: &MeshData,
+    colors: bool,
+    ear_budget: u64,
+) -> Result<(Shape, Clipping), ModelError> {
     let nl = d.corner_vert.len();
     let face_normals: Vec<V3> = d
         .face_start
@@ -326,7 +347,8 @@ pub(crate) fn build(d: &MeshData, colors: bool) -> Result<Shape, ModelError> {
     let slot_of = |f: usize| usize::from(d.material.get(f).copied().unwrap_or(0));
     let mut tris: Vec<(u16, [u32; 3])> = Vec::new();
     let mut scratch = Vec::new();
-    let mut budget = EAR_BUDGET;
+    let mut budget = ear_budget;
+    let mut clipping = Clipping::default();
     for f in 0..d.face_start.len() {
         scratch.clear();
         triangulate(
@@ -335,6 +357,7 @@ pub(crate) fn build(d: &MeshData, colors: bool) -> Result<Shape, ModelError> {
             d.face_len[f] as usize,
             face_normals[f],
             &mut budget,
+            &mut clipping,
             &mut scratch,
         );
         if (tris.len() + scratch.len()) * 3 > MAX_INDICES {
@@ -405,11 +428,12 @@ pub(crate) fn build(d: &MeshData, colors: bool) -> Result<Shape, ModelError> {
         }
         indices.extend(t.iter().map(|&c| id[c as usize]));
     }
-    Ok(Shape {
+    let shape = Shape {
         vertices,
         indices,
         runs,
         normals: true,
         colors: use_color,
-    })
+    };
+    Ok((shape, clipping))
 }
