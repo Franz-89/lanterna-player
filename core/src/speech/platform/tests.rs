@@ -1,6 +1,7 @@
 use super::fake::*;
 use super::*;
 use crate::speech::catalog::{UNPINNED_SIZE, WHISPER_RUNTIME, WHISPER_SMALL};
+use crate::speech::events::question_open;
 use crate::speech::runtime::Engine;
 use std::sync::atomic::Ordering;
 

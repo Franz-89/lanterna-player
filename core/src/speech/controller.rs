@@ -557,7 +557,7 @@ impl Controller {
     /// the offer to translate, the consent to a download, the deletion of the models. The next file
     /// does not start by itself over it (`media::file_end`).
     pub fn asks(&self) -> bool {
-        self.asks_itself() || crate::speech::platform::question_open()
+        self.asks_itself() || crate::speech::events::question_open()
     }
 
     fn asks_itself(&self) -> bool {

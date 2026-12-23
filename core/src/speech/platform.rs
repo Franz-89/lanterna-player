@@ -7,11 +7,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::catalog::Component;
-use super::events::{ReplySender, await_reply};
+use super::events::{QuestionOpen, ReplySender, await_reply};
 use super::hardware::Reading;
 use super::install::{self, InstallBackend, InstallError, InstallRequest, Part, unpack_into};
 use super::model_policy::{Capacity, TranslationPolicy, Why};
@@ -57,24 +57,9 @@ pub struct Ask {
     pub text: String,
 }
 
-/// The questions of the runs that wait for their answer. An application is one window.
-static OPEN_QUESTIONS: AtomicUsize = AtomicUsize::new(0);
-
-/// Whether a run waits for the answer to a question.
-pub(super) fn question_open() -> bool {
-    OPEN_QUESTIONS.load(Ordering::SeqCst) > 0
-}
-
 /// Every question of a run goes through here, wherever the application shows it.
 pub(super) fn ask_user(platform: &impl Platform, ask: Ask, stop: &Arc<AtomicBool>) -> bool {
-    struct Open;
-    impl Drop for Open {
-        fn drop(&mut self) {
-            OPEN_QUESTIONS.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
-    OPEN_QUESTIONS.fetch_add(1, Ordering::SeqCst);
-    let _open = Open;
+    let _open = QuestionOpen::new();
     platform.ask(ask, stop)
 }
 
