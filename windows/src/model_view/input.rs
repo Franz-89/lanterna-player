@@ -227,6 +227,7 @@ impl App {
             Command::ToggleWireframe => {
                 player.model_set_wireframe(!state.is_some_and(|s| s.wireframe));
             }
+            Command::ToggleModelLayer(layer) => player.model_toggle_layer(layer),
             Command::LookStep { yaw, pitch } => {
                 player.model_key_orbit(f64::from(yaw), f64::from(pitch));
             }

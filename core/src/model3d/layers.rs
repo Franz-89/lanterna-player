@@ -40,8 +40,8 @@ impl ModelLayer {
     }
 }
 
-/// A set of layers: one bit each.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// A set of layers: one bit each. The default is no layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ModelLayers(u8);
 
 impl ModelLayers {

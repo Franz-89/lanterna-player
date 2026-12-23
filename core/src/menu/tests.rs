@@ -1038,6 +1038,91 @@ fn a_model_plays_nothing_and_has_no_gear() {
     assert!(page(GearPage::Root, &s).is_empty());
 }
 
+/// A model that has colour and metal, with the colour on and the metal off.
+fn model_with_layers() -> MenuState {
+    use crate::model3d::{ModelLayer, ModelLayers};
+    let mut s = model();
+    let view = s.facts.model.as_mut().unwrap();
+    view.available = ModelLayers::only(ModelLayer::Color).with(ModelLayer::Metal);
+    view.layers = ModelLayers::only(ModelLayer::Color);
+    s
+}
+
+#[test]
+fn the_layers_a_model_has_are_a_submenu_of_its_group_and_a_page_of_the_gear() {
+    use crate::model3d::ModelLayer;
+    let on = |layer| Action::ToggleModelLayer(layer);
+    for platform in Platform::ALL {
+        let menu = context_menu(&model_with_layers(), platform, &names);
+        assert_eq!(
+            labels(submenu(&menu, "model_files")),
+            [
+                "reset_view",
+                "model_auto_rotate",
+                "model_wireframe",
+                "model_layers",
+                "image_info"
+            ],
+            "{platform:?}"
+        );
+        assert_eq!(
+            labels(submenu(&menu, "model_layers")),
+            ["model_layer_color", "model_layer_metal"]
+        );
+        let color = item(&menu, &on(ModelLayer::Color)).unwrap();
+        let metal = item(&menu, &on(ModelLayer::Metal)).unwrap();
+        assert_eq!((color.0, color.1), (true, true));
+        assert_eq!((metal.0, metal.1), (false, true));
+        // The layers the file lacks are not offered.
+        assert!(item(&menu, &on(ModelLayer::Glow)).is_none());
+    }
+    let menu = menu(&model_with_layers());
+    assert_eq!(item(&menu, &on(ModelLayer::Color)).unwrap().2, "1");
+    assert_eq!(item(&menu, &on(ModelLayer::Metal)).unwrap().2, "3");
+    // A file with none has no submenu, and a gear with nothing to list.
+    let bare = menu_of_bare_model();
+    assert!(!labels(submenu(&bare, "model_files")).contains(&"model_layers"));
+    assert!(page(GearPage::Root, &model()).is_empty());
+    // The root of the gear is the same check rows, and a row is known by its layer.
+    let (title, rows) = gear_page(
+        GearPage::Root,
+        &model_with_layers(),
+        Platform::Windows,
+        &names,
+    );
+    assert_eq!(title, None);
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|r| (r.label.as_str(), r.checked(), r.key(), r.is_interactive()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "model_layer_color",
+                Some(true),
+                Some(GearRowKey::ModelLayer(ModelLayer::Color)),
+                true
+            ),
+            (
+                "model_layer_metal",
+                Some(false),
+                Some(GearRowKey::ModelLayer(ModelLayer::Metal)),
+                true
+            ),
+        ]
+    );
+    assert!(gear_page_applies(
+        GearPage::Root,
+        &model_with_layers(),
+        Platform::Windows
+    ));
+}
+
+fn menu_of_bare_model() -> Vec<Entry> {
+    menu(&model())
+}
+
 fn facts_of_video() -> Availability {
     can(facts(MediaKind::Video))
 }

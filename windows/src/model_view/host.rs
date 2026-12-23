@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use lanterna_core::model3d::{DepthRange, ModelLayers, TextureStream};
+use lanterna_core::model3d::{DepthRange, TextureStream};
 use lanterna_core::{MediaInfo, ModelView};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -166,22 +166,17 @@ impl App {
         );
         if !view.scene.textures.is_empty() {
             let hwnd = self.hwnd.0 as isize;
-            self.model.stream = Some(TextureStream::start(
-                &view.scene,
-                ModelLayers::ALL,
-                move || {
-                    // SAFETY: posting to a window handle is allowed from any thread; a window that is gone
-                    // ignores it.
-                    unsafe {
-                        let _ = PostMessageW(
-                            Some(HWND(hwnd as *mut _)),
-                            WM_MODEL,
-                            WPARAM(0),
-                            LPARAM(0),
-                        );
-                    }
-                },
-            ));
+            let layers = view
+                .frame(f64::from(w), f64::from(h), DepthRange::ZeroToOne)
+                .layers;
+            self.model.stream = Some(TextureStream::start(&view.scene, layers, move || {
+                // SAFETY: posting to a window handle is allowed from any thread; a window that is gone
+                // ignores it.
+                unsafe {
+                    let _ =
+                        PostMessageW(Some(HWND(hwnd as *mut _)), WM_MODEL, WPARAM(0), LPARAM(0));
+                }
+            }));
         }
         if let Some(chain) = &self.model.chain {
             let chain = chain.chain().clone();
@@ -258,6 +253,11 @@ impl App {
         }
         let (w, h) = (w as u32, h as u32);
         let frame = view.frame(f64::from(w), f64::from(h), DepthRange::ZeroToOne);
+        // A layer switched on after the file opened loads its textures now (a no-op otherwise); the
+        // stream stays for as long as the model is open.
+        if let Some(stream) = &self.model.stream {
+            stream.set_layers(frame.layers);
+        }
         let result = (|| -> Result<(), D3dError> {
             let (Some(renderer), Some(chain)) =
                 (self.model.renderer.as_mut(), self.model.chain.as_mut())

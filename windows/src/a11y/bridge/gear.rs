@@ -2,9 +2,10 @@
 
 use crate::a11y::uia::{ElemId, Info, Role};
 use crate::app::App;
-use crate::panels::gear::gear_panel::{GearPanel, Part, Stop};
+use crate::panels::gear::gear_panel::{GearPanel, GearRowKind, Part, Stop};
 use crate::platform::util::Rect;
 use crate::strings::{self, Key};
+use lanterna_core::menu::ItemKind;
 
 impl App {
     pub(crate) fn gear_info(&self, id: ElemId) -> Option<Info> {
@@ -179,7 +180,15 @@ pub(crate) fn gear_elem_info(panel: &GearPanel, id: ElemId) -> Option<(Info, Opt
             info.focused = info.focusable && index.is_some_and(|i| panel.focus == Stop::Item(i));
             info.invoke = info.focusable;
             info.value = item.value().map(str::to_string);
-            info.selected = item.checked();
+            // A switch is announced as on or off; a choice among others as selected.
+            match item.kind {
+                GearRowKind::Action {
+                    kind: ItemKind::Check,
+                    checked,
+                    ..
+                } => info.toggle = Some(checked),
+                _ => info.selected = item.checked(),
+            }
             info.expand_collapse = item.page().map(|_| index.is_none());
             Some((info, rect))
         }

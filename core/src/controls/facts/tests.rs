@@ -231,3 +231,30 @@ fn the_buttons_of_a_model_follow_its_switches() {
         Some("model_auto_rotate")
     );
 }
+
+#[test]
+fn the_gear_of_a_model_is_on_only_when_the_file_has_a_layer() {
+    use crate::model3d::{ModelLayer, ModelLayers};
+    let mut model = of(MediaKind::Model);
+    assert!(!model.enabled(Settings), "nothing drawn yet");
+    let view = |available| ModelViewState {
+        wireframe: false,
+        auto_rotate: false,
+        layers: available,
+        available,
+    };
+    model.model = Some(view(ModelLayers::NONE));
+    assert!(!model.enabled(Settings) && !model.usable(Settings));
+    model.model = Some(view(ModelLayers::only(ModelLayer::Relief)));
+    assert!(model.usable(Settings));
+    model.gear_open = true;
+    assert!(model.active(Settings));
+    assert_eq!(
+        model
+            .tooltip(Settings, Platform::Windows, KeyScope::Model, &names)
+            .as_deref(),
+        Some("settings_title")
+    );
+    // Other files keep the gear whatever a model says.
+    assert!(of(MediaKind::Video).enabled(Settings));
+}

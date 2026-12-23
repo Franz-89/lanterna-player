@@ -9,6 +9,7 @@ use crate::media::commands::{ROTATIONS, SPEEDS};
 use crate::media::log_video::{LogColors, LogProfile};
 use crate::media::profile::{BarSet, KeyScope, Renderer};
 use crate::media::sleep::{LADDER, SleepAction};
+use crate::model3d::ModelLayer;
 use crate::settings::choices::RECENT_MENU_LIMIT;
 use crate::{AbLoop, ModelViewState};
 
@@ -163,35 +164,37 @@ fn model_menu(c: &Ctx) -> Vec<Entry> {
         layers: crate::model3d::ModelLayers::NONE,
         available: crate::model3d::ModelLayers::NONE,
     });
+    let mut group = vec![
+        Entry::plain(Action::ModelResetView, c.text("reset_view"), can.model)
+            .with_keys(c.keys(&[Command::ModelResetView])),
+        Entry::check(
+            Action::ToggleTurntable,
+            c.text("model_auto_rotate"),
+            view.auto_rotate,
+            can.model,
+        )
+        .with_keys(c.keys(&[Command::ToggleTurntable])),
+        Entry::check(
+            Action::ToggleWireframe,
+            c.text("model_wireframe"),
+            view.wireframe,
+            can.model,
+        )
+        .with_keys(c.keys(&[Command::ToggleWireframe])),
+    ];
+    // The layers of the look the file has; a file with none has no such submenu.
+    let layers = model_layer_entries(c, view);
+    if !layers.is_empty() {
+        group.push(Entry::submenu(c.text("model_layers"), can.model, layers));
+    }
+    group.push(image_info(c));
     let mut menu = vec![
         Entry::submenu(
             c.text_on("menu_playback", Some("mac_playback_menu"), None),
             true,
             files,
         ),
-        Entry::submenu(
-            c.text("model_files"),
-            true,
-            vec![
-                Entry::plain(Action::ModelResetView, c.text("reset_view"), can.model)
-                    .with_keys(c.keys(&[Command::ModelResetView])),
-                Entry::check(
-                    Action::ToggleTurntable,
-                    c.text("model_auto_rotate"),
-                    view.auto_rotate,
-                    can.model,
-                )
-                .with_keys(c.keys(&[Command::ToggleTurntable])),
-                Entry::check(
-                    Action::ToggleWireframe,
-                    c.text("model_wireframe"),
-                    view.wireframe,
-                    can.model,
-                )
-                .with_keys(c.keys(&[Command::ToggleWireframe])),
-                image_info(c),
-            ],
-        ),
+        Entry::submenu(c.text("model_files"), true, group),
         Entry::Separator,
     ];
     if let Some(topmost) = topmost(c) {
@@ -199,6 +202,33 @@ fn model_menu(c: &Ctx) -> Vec<Entry> {
     }
     menu.extend(app_entries(c));
     menu
+}
+
+/// One check entry per layer of the look the open model has (none for a model that has none).
+pub(super) fn model_layer_entries(c: &Ctx, view: ModelViewState) -> Vec<Entry> {
+    view.available
+        .iter()
+        .map(|layer| {
+            Entry::check(
+                Action::ToggleModelLayer(layer),
+                c.text(layer_text(layer)),
+                view.layers.contains(layer),
+                c.can.model,
+            )
+            .with_keys(c.keys(&[Command::ToggleModelLayer(layer)]))
+        })
+        .collect()
+}
+
+/// The name of the text of a layer.
+const fn layer_text(layer: ModelLayer) -> &'static str {
+    match layer {
+        ModelLayer::Color => "model_layer_color",
+        ModelLayer::Relief => "model_layer_relief",
+        ModelLayer::Metal => "model_layer_metal",
+        ModelLayer::Glow => "model_layer_glow",
+        ModelLayer::Shadows => "model_layer_shadows",
+    }
 }
 
 fn previous_file(c: &Ctx) -> Entry {

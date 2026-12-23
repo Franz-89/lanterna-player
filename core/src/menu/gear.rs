@@ -6,6 +6,7 @@ use crate::common::messages;
 use crate::input::{Platform, Texts};
 use crate::media::profile::BarSet;
 use crate::media::sleep::{SleepAction, SleepSetting};
+use crate::model3d::ModelLayer;
 use crate::settings::choices::slideshow_choices;
 
 /// A page: the root list, or one it opens in place.
@@ -79,6 +80,7 @@ pub enum GearRowKey {
     Projection(usize),
     ResetView,
     SlideshowInterval(u32),
+    ModelLayer(ModelLayer),
 }
 
 impl GearRow {
@@ -143,6 +145,7 @@ impl GearRow {
                 .map(K::Projection),
             Action::ResetView => Some(K::ResetView),
             Action::SlideshowInterval(secs) => Some(K::SlideshowInterval(*secs)),
+            Action::ToggleModelLayer(layer) => Some(K::ModelLayer(*layer)),
             // No page lists the others.
             _ => None,
         }
@@ -238,8 +241,8 @@ fn root(c: &Ctx) -> Vec<GearRow> {
     // The root of a picture is its own; the bar tells which one the file has.
     match s.facts.profile.bar {
         BarSet::Picture => return picture_root(c),
-        // Its profile has no gear.
-        BarSet::Model => return Vec::new(),
+        // The root of a model is its layers; a model without any has no gear (the bar greys it).
+        BarSet::Model => return model_root(c),
         BarSet::Timeline | BarSet::Compact => {}
     }
     let mut items = vec![
@@ -314,6 +317,14 @@ fn picture_root(c: &Ctx) -> Vec<GearRow> {
         c.say(|t| messages::seek_step(t, s.slideshow_interval_secs)),
     ));
     items
+}
+
+/// The layers of the look the open model has, as check rows.
+fn model_root(c: &Ctx) -> Vec<GearRow> {
+    c.s.facts
+        .model
+        .map(|view| rows(build::model_layer_entries(c, view)))
+        .unwrap_or_default()
 }
 
 fn subtitle_name(c: &Ctx, id: Option<i64>) -> String {

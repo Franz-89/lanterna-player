@@ -1,5 +1,5 @@
 //! The Direct3D 11 renderer of 3D models. It draws what core gives it: a [`ModelFrame`] (camera,
-//! light, wireframe), the [`Scene`] buffers, and the uniform blocks of `lanterna_core::model3d::shader`,
+//! light, wireframe, layers), the [`Scene`] buffers, and the uniform blocks of `lanterna_core::model3d::shader`,
 //! with the bytecode that `build.rs` compiled from the one WGSL shader.
 //!
 //! The renderer owns its own device, separate from the one of the interface (Direct2D and
@@ -18,6 +18,7 @@ mod pipeline;
 mod target;
 #[cfg(test)]
 mod tests;
+mod textures;
 
 use lanterna_core::model3d::shader::FrameUniforms;
 use lanterna_core::model3d::{BACKGROUND, DecodedTexture, ModelFrame, Scene};
@@ -154,7 +155,8 @@ impl D3dRenderer {
         self.scene.is_some()
     }
 
-    /// Uploads one decoded texture (sRGB, with mipmaps). A texture that was set before is replaced.
+    /// Uploads one decoded texture with mipmaps, sRGB or not as its role says. A texture that was set
+    /// before is replaced.
     pub fn set_texture(&mut self, index: usize, texture: &DecodedTexture) -> Result<(), D3dError> {
         let Some(scene) = self.scene.as_mut() else {
             return Err(D3dError::Failed("set_texture needs a scene".into()));

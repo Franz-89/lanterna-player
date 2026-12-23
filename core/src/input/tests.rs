@@ -424,6 +424,11 @@ fn with_a_model_open_the_panel_lists_only_what_acts_on_it() {
                 "model_auto_rotate",
                 "image_info",
                 "model_wireframe",
+                "model_layer_color",
+                "model_layer_relief",
+                "model_layer_metal",
+                "model_layer_glow",
+                "model_layer_shadows",
                 "shortcut_zoom_in",
                 "shortcut_zoom_out",
                 "reset_view",
@@ -491,6 +496,50 @@ fn a_model_has_its_own_keys_and_the_look_keys() {
             assert_eq!(command.resolve(&open), Some(command), "{command:?}");
         }
     }
+}
+
+#[test]
+fn the_digits_switch_the_layers_of_a_model_that_has_them() {
+    use crate::model3d::{ModelLayer, ModelLayers};
+    let model = KeyScope::Model;
+    let has = |layers| Situation {
+        model_layers: layers,
+        ..situation(MediaKind::Model)
+    };
+    for platform in Platform::ALL {
+        for (digit, layer) in ['1', '2', '3', '4', '5'].into_iter().zip(ModelLayer::ALL) {
+            let command = Command::ToggleModelLayer(layer);
+            assert_eq!(
+                key(platform, Key::Char(digit), "", model),
+                Some(command),
+                "{platform:?} {digit}"
+            );
+            // Only the layers the file has: another one does nothing.
+            assert_eq!(command.resolve(&has(ModelLayers::ALL)), Some(command));
+            assert_eq!(
+                command.resolve(&has(ModelLayers::only(layer))),
+                Some(command)
+            );
+            assert_eq!(command.resolve(&has(ModelLayers::ALL.without(layer))), None);
+            assert_eq!(command.resolve(&has(ModelLayers::NONE)), None);
+            // A video keeps the digits for the seek, and has no layers.
+            assert_eq!(command.resolve(&situation(MediaKind::Video)), None);
+        }
+        assert_eq!(
+            key(platform, Key::Char('5'), "", KeyScope::Timed),
+            Some(Command::SeekPercent(5))
+        );
+    }
+    let tip = |layer| {
+        tooltip_key(
+            Platform::Windows,
+            Command::ToggleModelLayer(layer),
+            model,
+            &english,
+        )
+    };
+    assert_eq!(tip(ModelLayer::Color).as_deref(), Some("1"));
+    assert_eq!(tip(ModelLayer::Shadows).as_deref(), Some("5"));
 }
 
 #[test]
