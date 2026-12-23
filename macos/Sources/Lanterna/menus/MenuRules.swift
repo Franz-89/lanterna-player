@@ -82,8 +82,9 @@ enum MenuRules {
         case .motion: return can.motion
         case .zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut: return can.zoom
         case .imageInfo: return can.imageInfo
-        case .modelResetView, .modelAutoRotate, .modelWireframe: return can.model
-        case .modelLayersMenu: return can.model && facts.model?.available.isEmpty == false
+        case .modelResetView, .modelAutoRotate: return can.model
+        case .modelWireframe: return can.modelWireframe
+        case .modelLayersMenu: return can.modelLayers
         case .playPause: return can.playPause
         case .seekForward, .seekBack: return can.seek
         case .speedUp, .speedDown, .speedMenu: return can.speed

@@ -179,14 +179,18 @@ fn model_menu(c: &Ctx) -> Vec<Entry> {
             Action::ToggleWireframe,
             c.text("model_wireframe"),
             view.wireframe,
-            can.model && view.triangles,
+            can.model_wireframe,
         )
         .with_keys(c.keys(&[Command::ToggleWireframe])),
     ];
     // The layers of the look the file has; a file with none has no such submenu.
     let layers = model_layer_entries(c, view);
     if !layers.is_empty() {
-        group.push(Entry::submenu(c.text("model_layers"), can.model, layers));
+        group.push(Entry::submenu(
+            c.text("model_layers"),
+            can.model_layers,
+            layers,
+        ));
     }
     group.push(image_info(c));
     let mut menu = vec![
