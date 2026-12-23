@@ -39,6 +39,7 @@ use crate::video360::projection::{
 };
 use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
+pub use edit::{EditEnd, EditSave, EditStart, EditState};
 pub use model_view::{AUTO_ROTATE_DEG_PER_SEC, ModelView, ModelViewState};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
@@ -62,6 +63,7 @@ const RESUME_GUARD: Duration = Duration::from_secs(3);
 mod bitstream;
 mod clip_steps;
 mod dialogue;
+mod edit;
 mod events;
 mod hdr;
 mod image_info;
@@ -76,6 +78,7 @@ mod options;
 mod refine;
 mod render;
 mod rotation_save;
+mod shader_lists;
 mod speed_watch;
 mod state;
 mod statistics;
@@ -228,6 +231,7 @@ impl Player {
         let shader_cache = config.data_dir.join("shader-cache");
         std::fs::create_dir_all(&shader_cache)?;
         let shader_path = view360::install_shader_or_path(&config.data_dir);
+        edit::sweep(&config.cache_dir);
         let opt = |k: &str, v: &str| (k.to_string(), v.to_string());
         let mut options = vec![
             opt("vo", "gpu-next"),
@@ -399,6 +403,8 @@ impl Player {
             data_dir: config.data_dir.clone(),
             cache_dir: config.cache_dir.clone(),
             log: Mutex::new(LogApplied::default()),
+            edit: Mutex::default(),
+            edit_installed: Mutex::default(),
             shader_list: Mutex::new(()),
         });
 
@@ -492,6 +498,7 @@ impl Player {
     pub fn shutdown(&self) {
         // The turns of photos not saved yet are written before the player ends.
         self.shared.rotation_drain();
+        self.shared.edit_drain();
         self.shared.stop_and_save();
         *lock(&self.shared.wake) = true;
         self.shared.wake_cv.notify_all();

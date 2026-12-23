@@ -322,7 +322,12 @@ pub(super) struct Shared {
     pub(super) cache_dir: PathBuf,
     /// The log-colour conversion that is in mpv now.
     pub(super) log: Mutex<LogApplied>,
-    /// Held while mpv's `glsl-shaders` list is read and written back: the log hook and the 360 shader share it.
+    /// The photo editor's session (see `edit.rs`). A leaf lock.
+    pub(super) edit: Mutex<super::edit::EditSlot>,
+    /// What of that session is in mpv. Taken only with `v360_apply` held.
+    pub(super) edit_installed: Mutex<Option<super::edit::Installed>>,
+    /// Held while mpv's `glsl-shaders` and `glsl-shader-opts` are read and written back
+    /// (`shader_lists.rs`): the log hook, the 360 shader and the photo editor share them.
     pub(super) shader_list: Mutex<()>,
 }
 

@@ -260,4 +260,18 @@ pub trait PlayerListener: Send + Sync {
     /// disk or not safe to change; the view stays turned). Also told for a photo that was left, or
     /// when the player ends. Never called for other formats, which turn on the view only. Optional.
     fn on_picture_rotation_saved(&self, _written: bool) {}
+    /// The photo editor has read the picture: the histogram and the automatic values can be asked
+    /// for. An error means the picture cannot be read, so it cannot be saved either. Once for each
+    /// session. Optional.
+    fn on_edit_ready(&self, _result: std::result::Result<(), crate::image::save::EditError>) {}
+    /// A save of the photo editor ended ([`Player::edit_save`]): the file written, or why not.
+    /// Optional.
+    fn on_edit_saved(
+        &self,
+        _result: std::result::Result<crate::image::save::Saved, crate::image::save::EditError>,
+    ) {
+    }
+    /// The photo editor closed without [`Player::edit_end`]: another file was opened, or the file
+    /// changed on disk. Optional.
+    fn on_edit_ended(&self, _reason: super::EditEnd) {}
 }

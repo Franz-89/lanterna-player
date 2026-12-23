@@ -50,6 +50,7 @@ fn through_mpv(path: &Path, adjustments: &Adjustments) -> Option<Result<Saved, E
     Some(save(
         &SaveRequest {
             source: path,
+            original: None,
             adjustments,
             mode: Mode::Copy,
             cache_dir: &cache,

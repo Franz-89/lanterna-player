@@ -109,6 +109,9 @@ impl Shared {
                 _ => return,
             }
         }
+        if self.editing() {
+            return;
+        }
         let (generation, source, sniffed) = {
             let f = lock(&self.file);
             let (Some(sniffed), Some(source)) = (f.image, f.converted_from.as_deref()) else {
@@ -224,8 +227,10 @@ impl Shared {
         wanted: impl FnOnce(&Shared) -> bool,
     ) {
         let result = made.and_then(|made| {
+            // Asked with the lock held, so what `wanted` looks at does not change before the swap.
+            let mut f = lock(&self.file);
             if wanted(self) {
-                self.swap_rendering(generation, &made.file)
+                self.swap_in(&mut f, generation, &made.file)
             } else {
                 Ok(())
             }
@@ -245,15 +250,6 @@ impl Shared {
         self.wake_events();
     }
 
-    /// Shows `file`, a better rendering of the picture on screen, in place of it: mpv gets it as a
-    /// video track and selects it, so the picture stays on screen, nothing is loaded again and no
-    /// event of a new file arrives. The rendering added before is removed, so mpv holds at most two.
-    /// Does nothing when another file loaded meanwhile, or the picture is shown as a 360 view.
-    fn swap_rendering(&self, generation: u64, file: &Path) -> Result<()> {
-        let mut f = lock(&self.file);
-        self.swap_in(&mut f, generation, file)
-    }
-
     /// Lets mpv probe the next file it opens by itself: a still is opened with the demuxer named
     /// (`image::load_options`), and file-local options reach what `video-add` opens as well, which
     /// is not that kind of file. The demuxer of the picture is open already and stays.
@@ -266,8 +262,12 @@ impl Shared {
         }
     }
 
-    /// [`Self::swap_rendering`] with the file lock held. A clip on screen keeps the screen: the
-    /// rendering waits for the picture to come back.
+    /// Shows `file`, a better rendering of the picture on screen, in place of it: mpv gets it as a
+    /// video track and selects it, so the picture stays on screen, nothing is loaded again and no
+    /// event of a new file arrives. The rendering added before is removed, so mpv holds at most two.
+    /// Does nothing when another file loaded meanwhile, or the picture is shown as a 360 view. A clip
+    /// on screen keeps the screen: the rendering waits for the picture to come back. The caller holds
+    /// `file`.
     pub(super) fn swap_in(&self, f: &mut FileCtx, generation: u64, file: &Path) -> Result<()> {
         if self.stop.load(Ordering::SeqCst)
             || f.generation != generation

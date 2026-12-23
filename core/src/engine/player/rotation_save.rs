@@ -69,6 +69,15 @@ impl SavedFile {
     }
 }
 
+/// The orientation a file says after the saves of its turn.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Written {
+    pub(super) orientation: u8,
+    /// The quarter turns from the orientation it was loaded with to this one.
+    pub(super) turns: u32,
+    pub(super) identity: FileIdentity,
+}
+
 /// One save for a worker.
 #[derive(Debug, Clone)]
 pub(super) struct Job {
@@ -189,6 +198,15 @@ impl RotationState {
             .min()
     }
 
+    fn written(&self, generation: u64) -> Option<Written> {
+        let file = self.files.iter().find(|f| f.generation == generation)?;
+        Some(Written {
+            orientation: file.stored,
+            turns: (0..4).find(|t| compose(file.loaded, *t) == file.stored)?,
+            identity: file.identity,
+        })
+    }
+
     fn busy_with(&self, path: &Path) -> bool {
         self.files
             .iter()
@@ -275,6 +293,12 @@ impl Shared {
             sniffed.orientation,
             identity?,
         ))
+    }
+
+    /// What the file of the picture of `generation` says now, for the photo editor; `None` when it is
+    /// not one that is saved.
+    pub(super) fn rotation_written(&self, generation: u64) -> Option<Written> {
+        lock(&self.rotation.state).written(generation)
     }
 
     /// The user's rotation of the picture on screen is now `degrees`.

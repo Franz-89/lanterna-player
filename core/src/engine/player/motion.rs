@@ -45,7 +45,7 @@ impl Shared {
         let Some(source) = f.motion.clone() else {
             return Ok(false);
         };
-        if !f.loaded || !f.is_image() || f.address.is_some() {
+        if !f.loaded || !f.is_image() || f.address.is_some() || self.editing() {
             return Ok(false);
         }
         let apply = lock(&self.v360_apply);
@@ -279,6 +279,10 @@ impl Player {
             return false;
         };
         let f = lock(&s.file);
-        f.motion.is_some() && f.loaded && f.is_image() && lock(&s.image_view).usable()
+        f.motion.is_some()
+            && f.loaded
+            && f.is_image()
+            && !s.editing()
+            && lock(&s.image_view).usable()
     }
 }

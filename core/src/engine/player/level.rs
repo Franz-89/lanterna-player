@@ -45,7 +45,7 @@ pub(super) struct V360 {
     /// ([`Projection::covers_sphere`]); a narrower panorama opens flat and keeps its metadata for
     /// the user's "On".
     pub(super) picture: bool,
-    /// Which of [`REDRAW_SLOPES`] mpv has.
+    /// Which of its two values `sigmoid-slope` has (see [`Shared::redraw_still`]).
     pub(super) redraw_slope: usize,
     /// What is in effect: the override, else the metadata, else flat.
     pub(super) projection: Projection,
@@ -64,9 +64,8 @@ pub(super) struct V360 {
     pub(super) dynamic: Option<Rotation>,
 }
 
-/// Two values of `sigmoid-slope` nobody can tell apart (the first is mpv's default); see
-/// [`Shared::push_view_options`].
-const REDRAW_SLOPES: [&str; 2] = ["6.5", "6.500001"];
+/// How the names of the 360 shader's parameters start.
+const OPTIONS: &str = "eq_";
 
 /// The continuous level is pushed to mpv only when it turned by more than this, degrees.
 const LEVEL_PUSH_DEGREES: f64 = 0.05;
@@ -325,16 +324,13 @@ impl Shared {
     fn activate_360(&self, opts: &str) {
         let saved = self.force_360_options();
         // Parameters first, so the very first frame already has the right view.
-        let result = self
-            .mpv
-            .set_property_string("glsl-shader-opts", opts)
-            .and_then(|()| {
-                self.edit_shader_list(|list| {
-                    list.retain(|entry| *entry != self.shader_path);
-                    // Last: the log conversion, when there is one, runs first.
-                    list.push(self.shader_path.clone());
-                })
-            });
+        let result = self.set_shader_options(OPTIONS, opts).and_then(|()| {
+            self.edit_shader_list(|list| {
+                list.retain(|entry| *entry != self.shader_path);
+                // Last: the log conversion, when there is one, runs first.
+                list.push(self.shader_path.clone());
+            })
+        });
         match result {
             Ok(()) => {
                 let mut v = lock(&self.v360);
@@ -363,26 +359,13 @@ impl Shared {
     }
 
     /// Gives mpv the options of the view on screen. Caller must hold `self.v360_apply`.
-    ///
-    /// While a still picture is shown mpv keeps the frame it has drawn and does not see that a
-    /// shader parameter changed: the view would stay where it is. A renderer option that changes
-    /// with it makes mpv draw the frame again. `sigmoid-slope` shapes only the upscaling, which the
-    /// 360 shader does by itself, and moves by a millionth.
     fn push_view_options(&self, opts: &str) {
-        if let Err(e) = self.mpv.set_property_string("glsl-shader-opts", opts) {
+        if let Err(e) = self.set_shader_options(OPTIONS, opts) {
             log::warn!("cannot set the 360 view: {e}");
             return;
         }
-        let slope = {
-            let mut v = lock(&self.v360);
-            if !v.picture {
-                return;
-            }
-            v.redraw_slope = 1 - v.redraw_slope;
-            REDRAW_SLOPES[v.redraw_slope]
-        };
-        if let Err(e) = self.mpv.set_property_string("sigmoid-slope", slope) {
-            log::warn!("cannot draw the 360 picture again: {e}");
+        if lock(&self.v360).picture {
+            self.redraw_still();
         }
     }
 
@@ -422,6 +405,7 @@ impl Shared {
                 break;
             }
             let _serial = lock(&self.v360_apply);
+            let edited = self.push_edit_locked();
             if !self.render_api {
                 let opts = {
                     let v = lock(&self.v360);
@@ -432,6 +416,9 @@ impl Shared {
                 }
             }
             self.apply_image_props_locked();
+            if edited {
+                self.redraw_still();
+            }
         }
     }
 

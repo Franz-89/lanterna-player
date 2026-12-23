@@ -5,9 +5,9 @@ description: Which threads exist in core and in each app, which callbacks arrive
 tags: [threading, libmpv, callbacks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T07:54:23+01:00
+timestamp: 2026-12-23T10:02:53+01:00
 covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**]
-src_hash: 403df7c67e2a
+src_hash: dc0e02f4b6b5
 ---
 PURPOSE: Map of threads and callback directions so a change does not block the UI thread, call libmpv from a wakeup callback, or free the render context from the wrong place.
 ENTRY: core/src/engine/player.rs (`Player::new` spawns the workers, `Player::shutdown` stops them); core/src/engine/player/events.rs (`Shared::run`, event loop); core/src/engine/player/level.rs (`Shared::run_view`)
@@ -15,7 +15,7 @@ FLOW:
 1. libmpv wakes up (any thread) → wakeup callback only sets the `wake` flag and notifies `wake_cv`.
 2. Event thread `lanterna-events` (`Shared::run`): waits on `wake_cv` (500 ms timeout, shorter while a held-back position waits for its 100 ms interval), runs each turn (`Shared::turn`) under a panic guard, drains `Mpv::wait_event(Duration::ZERO)`, updates `PlaybackState`/`FileCtx` under their mutexes, then calls the `PlayerListener` once per batch (`notify_state` coalesces to one `on_state_changed`). Also runs periodic resume saves (15 s), the resume guard expiry and the slow-playback watch.
 3. `on_preloaded` hook (`MpvEvent::Hook`) runs on the event thread while mpv waits: picks tracks, applies the part offset or resume start, reads the projection result from the `lanterna-detect` thread (3 s cap), then always `hook_continue`.
-4. View thread `lanterna-view` (`Shared::run_view`): pushes the 360 view to mpv as `glsl-shader-opts`, coalescing updates (skipped when `render_api` is on: the host projects), and image zoom and pan on every host.
+4. View thread `lanterna-view` (`Shared::run_view`): pushes the 360 view to mpv as `glsl-shader-opts`, coalescing updates (skipped when `render_api` is on: the host projects), image zoom and pan on every host, and the changes of the photo editor (features/photo-edit-session).
 5. Other core threads: `lanterna-level-track` (builds the Insta360 level track, one at a time, cancelled by flag), `lanterna-thumbs` (one worker with its own headless `Mpv`, queue + condvar), `lanterna-download` (verified downloads), cast threads (`lanterna-cast`, `lanterna-cast-stop`, `cast-watchdog`, `cast-http-accept`/`-conn`, `cast-ffmpeg-stderr`, `dlna-worker` + `dlna-poller` of `CastSession`), speech runs `lanterna-speech` and `lanterna-translate` (one each at most is current; a panic ends the run as a failure), short ones of the speech driver (`lanterna-speech-cache`, `-saved`, `-hardware`, `-engine`, `-delete`), `lanterna-speech-reaper` (waits for a killed server) and the child-process readers.
 6. Host side, per platform, every core callback hops to the UI thread:
 - Windows: `windows/src/video/engine.rs` `Events` queue (coalesces state and cast position) + one `PostMessageW(WM_CORE)`; a `lanterna-engine` worker owns the `Player` and runs UI commands in order so the UI never waits on mpv.
@@ -43,6 +43,6 @@ GOTCHAS:
 - Linux GL drawing and macOS `CAOpenGLLayer` drawing run on the main thread; only the update callback comes from mpv's threads.
 - `ThumbnailGenerator` has its own libmpv instance; a second `MpvLib::load` of the same path returns the already mapped library.
 - Cast events (`CastListener`, `SessionListener`) come from worker threads and need the same hop as player events.
-- `Shared.log` (`LogApplied`) is a mutex of its own, and `Shared.shader_list` is held while `glsl-shaders` is read and written back (log hook and 360 shader); log colour changes run on the engine worker, `restore_log_colors` on the load path and `sync_log_range` on the event thread (features/log-video).
+- `Shared.log` (`LogApplied`) is a mutex of its own, and `Shared.shader_list` is held while `glsl-shaders` and `glsl-shader-opts` are read and written back (log hook, 360 shader and photo editor, engine/player/shader_lists.rs); log colour changes run on the engine worker, `restore_log_colors` on the load path and `sync_log_range` on the event thread (features/log-video).
 CHANGE: new core callback → add a default-empty method to the trait, forward it in every host adapter (windows `UiListener`, linux `BridgeListener`, macos `ListenerAdapter` in macos/ffi/src/listener.rs and Swift `PlayerController`). New worker thread → give it a `lanterna-` name, a stop flag, and join or detach on shutdown. Verify with `cargo test -p lanterna-core -- --test-threads=1`.
 SEE: system/architecture, integrations/libmpv-api, integrations/libmpv-render, integrations/uniffi-bridge, features/playback-engine, features/cast-session

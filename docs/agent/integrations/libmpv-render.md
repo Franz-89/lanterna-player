@@ -5,9 +5,9 @@ description: How hosts draw video through libmpv's OpenGL render API (macOS, Lin
 tags: [libmpv, render, opengl, video]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T10:10:21+01:00
+timestamp: 2026-12-23T10:04:11+01:00
 covers: [core/src/engine/mpv/render.rs, core/src/engine/player/render.rs, core/tests/rendering.rs, core/tests/integration/render.rs]
-src_hash: a6684865091a
+src_hash: 9c584ec40b57
 ---
 PURPOSE: Two ways to put mpv's picture on screen. Windows gives mpv a child window (`wid`, `vo=gpu-next`). macOS and Linux cannot (mpv ignores `wid` on macOS; GTK cannot hand mpv a surface), so they own a GL surface and ask mpv to render into its framebuffer each frame (`PlayerConfig::render_api = true`, `vo=libmpv`). Core exposes that mode as a small, platform-neutral API.
 ENTRY: `Player::attach_gl_renderer`, `render_frame`, `render_still` (a screenshot, engine/player/still.rs), `report_swap`, `detach_renderer` (core/src/engine/player/render.rs); `GlRenderContext` (core/src/engine/mpv/render.rs); hosts: linux/src/video/glarea.rs, linux/src/video/offload.rs, macos/Sources/Lanterna/video/{GLRenderer,GLVideoLayer}.swift, macos/ffi/src/player.rs
@@ -25,6 +25,7 @@ DATA:
 - Platform runtime settings through `Player::set_mpv_property`/`mpv_property` (text): macOS switches `target-trc`, `target-prim`, `target-peak`, `dither-depth` for HDR on an EDR screen and reads `video-params/gamma` (`macos/Sources/Lanterna/video/HDR.swift`).
 - 360 in render mode: the host reads `Player::shown_projection()`/view and projects the picture itself (a second GL pass renders the flat picture offscreen with `flip_y = false`, then the sphere pass draws it); the core view thread then pushes nothing to mpv.
 RULES:
+- While `Player::edit_pass` gives a pass, the host draws mpv's picture into a texture of the size it says and then runs the pass; the size given to `edit_pass` is the one of the surface, not that of `render_frame` (features/photo-edit-session).
 - libmpv requires create, `update`, `render`, `report_swap` and `free` with the GL context current on the calling thread, and the context freed before the `Mpv` handle.
 - `render_frame` calls `update()` before `render()`; a bad target (`width`/`height` <= 0 or `fbo` < 0) is `InvalidArgument`; no renderer → `InvalidArgument`.
 - `glFenceSync` is answered with a stub that creates nothing and `vd-lavc-dr=no` is set: libmpv 0.40/0.41 leak one fence per rendered frame in render-API mode (mpv issue 17217; with Mesa virgl each fence is a file descriptor and the process dies after about 35 s). Remove only when every shipped libmpv has the upstream fix.

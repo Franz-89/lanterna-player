@@ -19,12 +19,16 @@ impl Player {
     /// Forces 360 on or off for the current file (for videos whose metadata is missing or wrong);
     /// `None` goes back to what the file says. The choice lasts until another file is loaded, the
     /// view restarts from the straight-ahead direction, and the listener's `on_projection_changed`
-    /// is called (on the event thread) when the result differs.
+    /// is called (on the event thread) when the result differs. Does nothing while the photo editor
+    /// is open.
     pub fn set_projection(&self, choice: Option<ProjectionOverride>) -> Result<()> {
         // A 3D model is no sphere, and a choice kept now would apply to the next file.
         let Some(s) = self.playing()? else {
             return Ok(());
         };
+        if s.editing() {
+            return Ok(());
+        }
         // A clip of a motion photo on screen is not a picture to turn into a sphere.
         s.stop_motion_locked(&mut lock(&s.file));
         let before = lock(&s.v360).projection;

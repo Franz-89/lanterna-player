@@ -9,6 +9,7 @@ mod common;
 #[path = "../common/ultra_hdr.rs"]
 mod ultra_hdr;
 
+mod edit;
 mod gopro_max;
 mod hdr;
 mod image;

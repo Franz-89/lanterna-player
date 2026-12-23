@@ -191,6 +191,19 @@ impl ImageView {
         }
     }
 
+    /// Where the picture lies in the viewport, in physical pixels from its top left corner: left,
+    /// top, width and height.
+    pub fn rect(&self, image: (f64, f64), viewport: (f64, f64)) -> [f64; 4] {
+        let scale = self.scale(image, viewport);
+        let (w, h) = (scale * image.0, scale * image.1);
+        [
+            (viewport.0 - w) / 2.0 + self.pan.0,
+            (viewport.1 - h) / 2.0 + self.pan.1,
+            w,
+            h,
+        ]
+    }
+
     /// Computes mpv's `video-zoom`, `video-pan-x` and `video-pan-y` for this view.
     pub fn mpv_props(&self, image: (f64, f64), viewport: (f64, f64)) -> MpvImageProps {
         if !valid_size(image) || !valid_size(viewport) {

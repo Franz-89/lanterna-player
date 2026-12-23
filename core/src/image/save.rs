@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::engine::mpv::MpvLib;
-use crate::image::edit::{Adjustments, Chain, PixelBuf};
+use crate::image::edit::{Adjustments, Chain, ColorSpace, PixelBuf};
 use crate::image::hdr::find_gain_map;
 use crate::image::meta::Exif;
 use crate::image::motion::{MotionSource, find_motion};
@@ -69,6 +69,8 @@ pub enum Mode {
 pub struct SaveRequest<'a> {
     /// The picture to edit.
     pub source: &'a Path,
+    /// Where its original pixels and metadata are read from when `source` was overwritten already.
+    pub original: Option<&'a Path>,
     pub adjustments: &'a Adjustments,
     pub mode: Mode,
     /// A folder for what converted formats and libmpv need while the picture is read.
@@ -118,6 +120,76 @@ pub struct Saved {
     pub identity: FileIdentity,
 }
 
+/// What the editor may do with a file, from one look at it.
+pub(crate) struct Verdict {
+    pub(crate) edit: Result<(), Refusal>,
+    pub(crate) overwrite: Result<(), Refusal>,
+}
+
+/// [`can_edit`] and [`can_overwrite`] together.
+pub(crate) fn verdict(path: &Path) -> Verdict {
+    match Facts::read(path) {
+        Some(facts) => Verdict {
+            edit: facts.editable(path),
+            overwrite: facts.overwritable(path),
+        },
+        None => Verdict {
+            edit: Err(Refusal::NotAPicture),
+            overwrite: Err(Refusal::NotAPicture),
+        },
+    }
+}
+
+/// The upright picture at `path` with its colour space, as a save reads it.
+pub(crate) fn read_picture(
+    path: &Path,
+    cache_dir: &Path,
+    mpv: Option<&Arc<MpvLib>>,
+    cancel: &AtomicBool,
+) -> Result<(PixelBuf, ColorSpace), EditError> {
+    let source = read_source(path, cache_dir, mpv, cancel)?;
+    Ok((source.pixels, source.space))
+}
+
+fn read_source(
+    path: &Path,
+    cache_dir: &Path,
+    mpv: Option<&Arc<MpvLib>>,
+    cancel: &AtomicBool,
+) -> Result<Source, EditError> {
+    let facts = Facts::read(path).ok_or(EditError::NotEditable(Refusal::NotAPicture))?;
+    facts.editable(path).map_err(EditError::NotEditable)?;
+    let env = Env {
+        cache_dir,
+        mpv,
+        cancel,
+    };
+    Ok(source::read(path, &facts, &env)?)
+}
+
+/// Writes the picture at `original` with `adjustments` to the PNG file `to` (a screenshot of the
+/// editor): the pixels and the colour profile, nothing else of the file.
+pub(crate) fn write_png(
+    original: &Path,
+    adjustments: &Adjustments,
+    cache_dir: &Path,
+    mpv: Option<&Arc<MpvLib>>,
+    to: &Path,
+) -> Result<(), EditError> {
+    let cancel = AtomicBool::new(false);
+    let source = read_source(original, cache_dir, mpv, &cancel)?;
+    let size = (source.pixels.width(), source.pixels.height());
+    let edited = Chain::new(adjustments, &source.space, size).render(&source.pixels, &cancel)?;
+    let chunks = Extras::default().png;
+    Ok(png_out::encode_png(
+        &edited,
+        &source.profile,
+        None,
+        chunks,
+        to,
+    )?)
+}
+
 /// What is known about the file at `path`, for the tests that time the steps.
 #[cfg(test)]
 fn policy_facts(path: &Path) -> policy::Facts {
@@ -141,6 +213,7 @@ fn lost(path: &Path, facts: &Facts) -> Vec<Dropped> {
 /// Saves the picture of `request`. Stops with [`EditError::Cancelled`] soon after `cancel` is set.
 pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditError> {
     let path = request.source;
+    let original = request.original.unwrap_or(path);
     let running = || {
         if cancel.load(Ordering::Relaxed) {
             Err(EditError::Cancelled)
@@ -149,8 +222,8 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
         }
     };
     running()?;
-    let facts = Facts::read(path).ok_or(EditError::NotEditable(Refusal::NotAPicture))?;
-    facts.editable(path).map_err(EditError::NotEditable)?;
+    let facts = Facts::read(original).ok_or(EditError::NotEditable(Refusal::NotAPicture))?;
+    facts.editable(original).map_err(EditError::NotEditable)?;
     let (real, temporary) = match request.mode {
         Mode::Copy => (None, Temporary::create(path)?),
         Mode::Overwrite { expected } => {
@@ -180,7 +253,7 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
         profile,
         exif,
         extras,
-    } = source::read(path, &facts, &env)?;
+    } = source::read(original, &facts, &env)?;
     running()?;
     let chain = Chain::new(
         request.adjustments,
@@ -192,7 +265,7 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
     running()?;
     let format = OutputFormat::of(facts.sniffed.format);
     let size = (edited.width(), edited.height());
-    let mut dropped = lost(path, &facts);
+    let mut dropped = lost(original, &facts);
     extras.lost.iter().for_each(|d| note(&mut dropped, *d));
     let exif = exif.and_then(|block| match exif::for_new_picture(&block, size) {
         Ok(block) => Some(block),

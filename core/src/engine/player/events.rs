@@ -139,6 +139,7 @@ impl Shared {
         self.check_hdr();
         self.check_hdr_notice();
         self.check_rotation_save();
+        self.check_edit();
         self.start_level_track();
         let notice = lock(&self.projection_notice).take();
         if let Some((generation, p)) = notice
@@ -497,6 +498,7 @@ impl Shared {
             EndFileReason::Eof => self.on_eof(),
             EndFileReason::Error => {
                 self.clear_log_colors();
+                self.clear_finished_edit();
                 let recovered = {
                     let mut f = lock(&self.file);
                     let was_loaded = std::mem::replace(&mut f.loaded, false);

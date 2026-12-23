@@ -95,6 +95,10 @@ impl Player {
                 "rotation must be 0, 90, 180 or 270 degrees".into(),
             ));
         }
+        // The photo editor has the turn while it is open.
+        if s.editing() {
+            return Ok(());
+        }
         s.change_file_preferences(
             |mpv| apply_rotation(mpv, degrees),
             |prefs| prefs.rotation = Some(degrees),
