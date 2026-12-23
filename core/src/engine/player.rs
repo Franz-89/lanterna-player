@@ -416,6 +416,7 @@ impl Player {
             me: std::sync::OnceLock::new(),
             blender: config.blender,
             blend_job: Mutex::new(None),
+            blend_carry: Mutex::new(None),
         });
         let _ = shared.me.set(Arc::downgrade(&shared));
 

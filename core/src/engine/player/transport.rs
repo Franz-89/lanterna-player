@@ -143,6 +143,12 @@ impl Player {
     /// start (not a file, tracker `.mod`, or unsupported camera RAW) fails with
     /// [`CoreError::OpenRefused`] or [`CoreError::UnsupportedRaw`] before anything changes.
     pub fn open(&self, path: &Path) -> Result<()> {
+        let result = self.open_inner(path);
+        self.settle_open(result.is_ok());
+        result
+    }
+
+    fn open_inner(&self, path: &Path) -> Result<()> {
         let s = self.alive()?;
         s.another_file_wanted();
         if let Some(address) = address::from_path(path) {
@@ -161,6 +167,12 @@ impl Player {
 
     /// Opens a direct HTTP(S) address and clears the local playlist.
     pub fn open_address(&self, input: &str) -> Result<()> {
+        let result = self.open_address_inner(input);
+        self.settle_open(result.is_ok());
+        result
+    }
+
+    fn open_address_inner(&self, input: &str) -> Result<()> {
         let s = self.alive()?;
         s.another_file_wanted();
         s.load_address(address::parse(input)?)
@@ -169,6 +181,12 @@ impl Player {
     /// Replaces the playlist with the supported files in the selection and opens the first one. Two or
     /// more paths are files chosen together: they play one after another.
     pub fn open_files(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
+        let result = self.open_files_inner(paths);
+        self.settle_open(result.is_ok());
+        result
+    }
+
+    fn open_files_inner(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
         let s = self.alive()?;
         s.another_file_wanted();
         let mut paths: Vec<PathBuf> = paths
@@ -367,6 +385,12 @@ impl Player {
 
     /// Plays the selected row without replacing its playlist. Stale rows are ignored.
     pub fn play_playlist_item(&self, index: usize, path: &Path) -> Result<bool> {
+        let result = self.play_playlist_item_inner(index, path);
+        self.settle_open(matches!(result, Ok(true)));
+        result
+    }
+
+    fn play_playlist_item_inner(&self, index: usize, path: &Path) -> Result<bool> {
         let s = self.alive()?;
         let stale = |f: &FileCtx| {
             f.playlist.as_ref().is_none_or(|playlist| {
@@ -402,6 +426,18 @@ impl Player {
         }
         s.flush_resume();
         Ok(true)
+    }
+
+    /// An open by the user is over: what a Blender job it cancelled held back is released if no file
+    /// was opened (and dropped if one was).
+    fn settle_open(&self, opened: bool) {
+        if let Ok(s) = self.alive() {
+            if opened {
+                lock(&s.blend_carry).take();
+            } else {
+                s.release_carried();
+            }
+        }
     }
 
     pub fn seek_relative(&self, secs: f64) -> Result<()> {

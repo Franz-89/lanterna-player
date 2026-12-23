@@ -332,6 +332,24 @@ impl Shared {
         f: &mut FileCtx,
         path: &Path,
         playlist: Option<FolderPlaylist>,
+        plan: LoadPlan,
+        same_recording: bool,
+    ) -> Result<()> {
+        let result = self.load_file_inner(f, path, playlist, plan, same_recording);
+        // What a job cancelled by this open held back goes with the open, or is released if it failed.
+        if result.is_ok() {
+            lock(&self.blend_carry).take();
+        } else {
+            self.release_carried();
+        }
+        result
+    }
+
+    fn load_file_inner(
+        &self,
+        f: &mut FileCtx,
+        path: &Path,
+        playlist: Option<FolderPlaylist>,
         mut plan: LoadPlan,
         same_recording: bool,
     ) -> Result<()> {
@@ -341,7 +359,7 @@ impl Shared {
         if let Some(pending) = plan.blend.take() {
             return self.defer_blend(f, path, playlist, pending);
         }
-        self.cancel_blend();
+        self.cancel_blend_for_open();
         // A clip on screen goes before the file does, and the picture is back if the load is refused.
         f.rendering_waiting = None;
         self.stop_motion_locked(f);

@@ -361,6 +361,68 @@ fn a_slideshow_waits_for_the_model_and_a_refused_one_is_passed() {
 }
 
 #[test]
+fn a_slideshow_goes_on_when_the_open_that_cancelled_the_preparation_fails() {
+    run_mpv(120, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let glb = made_glb(dir.path());
+        let png = |name: &str, c| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, crate::image::make_png(16, 16, c)).unwrap();
+            p
+        };
+        let p1 = png("01.png", [255, 0, 0]);
+        let slow = ok_blend(dir.path(), "02.blend", &glb, 60000);
+        let p3 = png("03.png", [0, 0, 255]);
+        let f = start(&dll, |cfg| {
+            with_blender(cfg);
+            cfg.settings.slideshow_interval_secs = 1;
+        });
+        f.player.open_files([&p1, &slow, &p3]).unwrap();
+        wait_for(20, "the first picture", || loaded(&f) == 1);
+        assert!(f.player.set_slideshow(true).unwrap());
+        wait_for(10, "the notice", || preparing(&f) == [true]);
+        // The user picks a file that is not there: nothing replaces the job, and the show goes on.
+        assert!(f.player.open(&dir.path().join("missing.png")).is_err());
+        wait_for(20, "the next picture", || loaded(&f) == 2);
+        assert_eq!(f.rec.loaded.lock().unwrap()[1].path, p3.to_string_lossy());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn the_end_of_the_file_that_plays_is_told_when_the_open_that_cancelled_the_preparation_fails() {
+    if !crate::common::paths::sample_or_skip("h264-1080p.mp4", true) {
+        return;
+    }
+    run_mpv(120, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("01.mp4");
+        std::fs::copy(crate::common::paths::sample("h264-1080p.mp4", true), &video).unwrap();
+        let blend = blend_file(dir.path(), "02.blend", "hang");
+        let f = start(&dll, with_blender);
+        f.player.set_repeat(Repeat::Off).unwrap();
+        f.player.open_files([&video, &blend]).unwrap();
+        wait_for(20, "the video", || loaded(&f) == 1);
+        let duration = f.rec.loaded.lock().unwrap()[0].duration;
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(10, "the notice", || preparing(&f) == [true]);
+        f.player
+            .seek_absolute_with(duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        wait_for(10, "the end of the video", || {
+            f.player.mpv_property("eof-reached").ok().as_deref() == Some("yes")
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!f.rec.eof.lock().unwrap().contains(&EndReason::Eof));
+        assert!(f.player.open(&dir.path().join("missing.mp4")).is_err());
+        wait_for(20, "the end of the file", || {
+            f.rec.eof.lock().unwrap().contains(&EndReason::Eof)
+        });
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn a_slideshow_passes_a_blend_file_that_is_refused() {
     run_mpv(120, |dll| {
         let dir = tempfile::tempdir().unwrap();

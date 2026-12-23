@@ -206,9 +206,8 @@ impl Slot {
 
 /// The outputs of the Store Blender that could not be found, in this run of the app.
 fn store_misses() -> std::sync::MutexGuard<'static, std::collections::HashSet<PathBuf>> {
-    static MISSES: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashSet<PathBuf>>,
-    > = std::sync::OnceLock::new();
+    static MISSES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+        std::sync::OnceLock::new();
     MISSES
         .get_or_init(Default::default)
         .lock()

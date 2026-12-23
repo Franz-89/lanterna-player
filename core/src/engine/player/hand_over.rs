@@ -112,7 +112,7 @@ impl Shared {
 
     /// The user opens a file: it is not for the TV, and no step that is still reading comes after it.
     pub(super) fn another_file_wanted(&self) {
-        self.cancel_blend();
+        self.cancel_blend_for_open();
         self.hand_over_ends();
     }
 

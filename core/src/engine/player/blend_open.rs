@@ -121,6 +121,48 @@ impl Shared {
         }
     }
 
+    /// Stops the conversion for an open that follows. What the job held back (the end of the file that
+    /// plays, the slideshow) is carried until that open has opened its file or failed.
+    pub(super) fn cancel_blend_for_open(&self) {
+        let mut job = lock(&self.blend_job);
+        if job.as_ref().is_some_and(|j| j.loading) {
+            return;
+        }
+        if let Some(job) = job.take() {
+            job.cancel.store(true, Ordering::SeqCst);
+            let mut carry = lock(&self.blend_carry);
+            *carry = Some(carry.unwrap_or(false) || job.eof_held);
+        }
+    }
+
+    /// The open that cancelled a job failed: gives back what the job held back, once.
+    pub(super) fn release_carried(&self) {
+        let Some(eof_held) = lock(&self.blend_carry).take() else {
+            return;
+        };
+        if self.stop.load(Ordering::SeqCst) || self.blend_preparing() {
+            return;
+        }
+        self.give_back_held(eof_held);
+    }
+
+    /// The slideshow counts its interval again and the end of the file that was held back is told.
+    fn give_back_held(&self, eof_held: bool) {
+        {
+            let mut ss = lock(&self.slideshow);
+            if ss.is_running() {
+                ss.shown(Instant::now(), Duration::ZERO);
+            }
+        }
+        self.wake_events();
+        if eof_held && !self.blend_preparing() {
+            if lock(&self.slideshow).is_running() && self.slideshow_step() {
+                return;
+            }
+            self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Eof));
+        }
+    }
+
     /// The worker is about to load the model: true if the job is still the current one and not
     /// cancelled. From here on the job stays marked as running until the load is over.
     fn begin_loading(&self, cancel: &Arc<AtomicBool>) -> bool {
@@ -173,21 +215,8 @@ impl Shared {
                 self.call_listener("on_file_preparing", |l| l.on_file_preparing(false));
             }
         }
-        if !give_back {
-            return;
-        }
-        {
-            let mut ss = lock(&self.slideshow);
-            if ss.is_running() {
-                ss.shown(Instant::now(), Duration::ZERO);
-            }
-        }
-        self.wake_events();
-        if eof_held && !self.blend_preparing() {
-            if lock(&self.slideshow).is_running() && self.slideshow_step() {
-                return;
-            }
-            self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Eof));
+        if give_back {
+            self.give_back_held(eof_held);
         }
     }
 
@@ -203,7 +232,9 @@ impl Shared {
         let Some(weak) = self.me.get().cloned() else {
             return Err(CoreError::Shutdown);
         };
-        self.cancel_blend();
+        self.cancel_blend_for_open();
+        // What the job this one replaces held back is held by this one now.
+        let carried = lock(&self.blend_carry).take();
         let cancel = Arc::new(AtomicBool::new(false));
         let opens = f.opens;
         let path = path.to_path_buf();
@@ -225,7 +256,7 @@ impl Shared {
             *job = Some(BlendJob {
                 cancel,
                 loading: false,
-                eof_held: false,
+                eof_held: carried.unwrap_or(false),
             });
             self.call_listener("on_file_preparing", |l| l.on_file_preparing(true));
         }

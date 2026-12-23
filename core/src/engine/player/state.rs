@@ -356,6 +356,9 @@ pub(super) struct Shared {
     pub(super) blender: Option<crate::model3d::BlenderLookup>,
     /// The worker that makes the model of the Blender file being opened (`blend_open.rs`). A leaf lock.
     pub(super) blend_job: Mutex<Option<super::blend_open::BlendJob>>,
+    /// What a job that another open cancelled still held back (`Some(end of file held)`), until that
+    /// open has opened its file (it is dropped) or failed (it is released). A leaf lock.
+    pub(super) blend_carry: Mutex<Option<bool>>,
 }
 
 impl FileCtx {
