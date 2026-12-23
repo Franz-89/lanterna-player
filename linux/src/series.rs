@@ -5,7 +5,7 @@
 
 pub(crate) mod intro;
 mod next;
-pub(crate) use lanterna_core::media::file_end::FileEnd;
+pub(crate) use lanterna_core::media::file_end::{FileEnd, HeldEnd};
 pub(crate) mod prompts;
 mod skip;
 pub(crate) mod sleep;
@@ -68,6 +68,8 @@ pub(crate) struct Series {
     pub next_counting: bool,
     /// The next episode was asked for from this file: it is never asked for twice.
     pub next_started: bool,
+    /// The file ended while a question was open: the next one waits for the answer.
+    pub held_end: Option<HeldEnd>,
     /// The sleep timer paused the file and the user has not resumed it.
     pub sleep_hold: SleepHold,
     /// Length and load of the open file, and whether it has a picture.
@@ -104,6 +106,7 @@ impl Series {
             next_shown: false,
             next_counting: false,
             next_started: false,
+            held_end: None,
             sleep_hold: SleepHold::None,
             duration: 0.0,
             loaded_at: None,
@@ -204,6 +207,7 @@ impl Inner {
             sr.next = NextEpisode::new(trigger);
             sr.next_counting = false;
             sr.next_started = false;
+            sr.held_end = None;
             sr.sleep_hold = SleepHold::None;
             sr.auto_kind = None;
             sr.duration = info.duration;
@@ -234,6 +238,7 @@ impl Inner {
             sr.next_label = None;
             sr.next_counting = false;
             sr.next_started = false;
+            sr.held_end = None;
             sr.sleep_hold = SleepHold::None;
             sr.auto_kind = None;
             sr.loaded_at = None;
@@ -331,6 +336,7 @@ impl Inner {
             || sr.sleep.is_active()
             || sr.countdown.is_some()
             || sr.fading
+            || sr.held_end.is_some()
     }
 
     /// Whether the prompts over the video may show now.
@@ -345,6 +351,7 @@ impl Inner {
             casting: self.cast_active(),
             eof_reached: eof,
             overlay_open: s.panel_open,
+            question_open: self.speech_asks(),
         })
     }
 
@@ -373,6 +380,7 @@ impl Inner {
             }
             self.series_hide_prompts();
         }
+        self.decide_held_end();
         if !self.series_needs_timer() {
             self.series.borrow_mut().timer = None;
             return false;

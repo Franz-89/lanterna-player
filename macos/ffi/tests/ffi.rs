@@ -80,6 +80,7 @@ impl PlayerListener for Recorder {
         self.cv.notify_all();
     }
     fn on_playback_restarted(&self) {}
+    fn on_file_skipped(&self, _: String) {}
     fn on_slow_playback(&self) {}
     fn on_log_colors_unavailable(&self, _: String, _: String) {}
     fn on_hdr_picture_changed(&self, _: bool) {}

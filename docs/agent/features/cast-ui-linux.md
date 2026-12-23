@@ -5,14 +5,15 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:15:04+01:00
+timestamp: 2026-12-23T09:52:03+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
-src_hash: 15019a7a9d42
+src_hash: f701e137a68a
 ---
 PURPOSE: connect the shared cast core to the GTK app, without the firewall step Windows has: search from the right interfaces, find an ffmpeg, run start/stop on workers and make the window a remote while a TV plays.
 ENTRY: `linux/src/cast.rs` (module root: `events`, `machine`, `media_keys`, `network`, `sleep_guard`, `state`); `linux/src/cast/ui.rs` and `cast/ui/{search,session,commands,bar}.rs` (`impl Inner`, the UI side) around core's `cast::session::Cast` (`CastState::mode`)
 - search: `schedule_cast_search`, `search_before_menu`, `search_again` → `Cast::search`
 - start/stop: `start_cast(device_id)` → `cast_request` → `Cast::start`; `stop_cast`, `cast_left`, `cast_shutdown`; `carry_out(Outcome)` does what the core asks (`cast/ui/session.rs`)
+- next file of a selection: `cast_goes_on` (from `cast_left` on `Message::Ended`, when `series_tv_ended` says so) opens it, `cast_next_loaded` (end of the file load) casts it to the same TV; the player forgets it by itself when it does not open (features/cast-session)
 - events: `main_loop_sink` queues `CastEvent`s for the main loop (`cast/events.rs`) → `on_cast_event`; transport commands in `cast/ui/commands.rs`; media keys (MPRIS) routed by `cast/media_keys.rs` (`MediaKey`)
 FLOW:
 1. Search: first 3 s after launch, then every 5 min while not casting, refreshed before the list opens (button 10 s, menus 60 s). `search_addresses()` → `CastEvent::Devices`; the main loop stores the remembered TVs in settings.

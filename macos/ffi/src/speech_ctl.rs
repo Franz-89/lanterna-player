@@ -406,6 +406,11 @@ impl SpeechController {
         lock(&self.shared.state).controller.translation_original()
     }
 
+    /// A question about the open file waits for its answer.
+    pub fn asks(&self) -> bool {
+        lock(&self.shared.state).controller.asks()
+    }
+
     pub fn menu_state(&self) -> SpeechMenuState {
         self.shared.menu_state()
     }

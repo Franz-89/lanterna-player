@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use lanterna_core::TrackKind;
 use lanterna_core::cast::machine::Notice;
 use lanterna_core::cast::session::{
     CastEvent, Here, Input, Left, Local, LocalPlayer, Message, Outcome, Request, Resume, STOP_WAIT,
 };
 use lanterna_core::cast::{CastPrefs, local_ip_towards};
 use lanterna_core::media::profile::SessionKind;
+use lanterna_core::{PlaybackState, TrackKind};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::app::{App, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK};
@@ -189,11 +189,20 @@ impl App {
 
     // ------------------------------------------------------------------ starting
 
+    /// The state a cast starts from. A file that has just loaded for the TV is told here before its own
+    /// state, so that one is read from the player.
+    fn cast_state(&self) -> PlaybackState {
+        let follows = self.cast.mode.tv_for_next().is_some();
+        let player = self.engine.player().filter(|_| follows);
+        player.map_or_else(|| self.st.clone(), |p| p.state())
+    }
+
     fn cast_prefs(&self) -> CastPrefs {
+        let st = self.cast_state();
         CastPrefs {
             quality: self.settings.cast_quality,
-            audio_track: self.st.audio_track,
-            sub_track: self.st.subtitle_track,
+            audio_track: st.audio_track,
+            sub_track: st.subtitle_track,
             keep_sub_style: self.cast.keep_sub_style,
         }
     }
@@ -215,6 +224,7 @@ impl App {
             log::warn!("cast: {} is missing", ffmpeg.display());
         }
         let (owner, tv) = (self.hwnd.0 as isize, device.ip);
+        let st = self.cast_state();
         Some(Request {
             device,
             path: PathBuf::from(&info.path),
@@ -223,11 +233,11 @@ impl App {
             ffmpeg: ffmpeg.is_file().then_some(ffmpeg),
             prefs: self.cast_prefs(),
             local: Local {
-                position: self.st.position,
-                duration: self.st.duration,
+                position: st.position,
+                duration: st.duration,
                 // The state holds the user's volume, never the faded output.
-                volume: self.st.volume,
-                paused: self.st.paused,
+                volume: st.volume,
+                paused: st.paused,
             },
             lan: Arc::clone(&self.remote.lan),
             preflight: Some(Box::new(move |cancel| {
@@ -341,6 +351,9 @@ impl App {
         let paused = left.resume.paused();
         self.engine
             .run("resume after casting", move |p| p.set_paused(paused));
+        if left.message == Some(Message::Ended) && self.cast_goes_on() {
+            return;
+        }
         if let Some(message) = left.message {
             let notice = message_osd(message);
             let hold = notice.severity().hold().max(theme::OSD_HOLD_LONG);
@@ -349,6 +362,25 @@ impl App {
         // Automatic translation looks at a new file when it has loaded.
         if !matches!(left.resume, Resume::NewFile { .. }) {
             self.speech_surroundings_changed();
+        }
+    }
+
+    /// The file ended on the TV and another one of its selection follows there: it is on its way, and
+    /// `cast_next_loaded` casts it.
+    pub(crate) fn cast_goes_on(&mut self) -> bool {
+        if !self.series_tv_ended() || !self.cast.mode.next_file_follows() {
+            return false;
+        }
+        log::info!("cast: the file ended, the next one follows");
+        self.step_file(true, false);
+        true
+    }
+
+    /// The file that has just loaded goes to the TV when it follows the one that ended there.
+    pub(crate) fn cast_next_loaded(&mut self) {
+        if let Some(tv) = self.cast.mode.tv_for_next() {
+            self.start_cast(tv);
+            self.cast.mode.next_file_done();
         }
     }
 

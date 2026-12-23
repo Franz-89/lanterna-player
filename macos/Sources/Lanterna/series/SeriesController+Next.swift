@@ -106,7 +106,10 @@ extension SeriesController {
     }
 
     /// A file reached its end: what the playlist should do.
+    @discardableResult
     func fileEnded() -> FileEnd {
+        let held = heldEnd != nil
+        heldEnd = nil
         let last = isLastFile
         if sleepTimer.fileEnded(isLastFile: last) {
             sleepFire()
@@ -116,7 +119,8 @@ extension SeriesController {
         next.setCandidate(candidate: following != nil)
         nextLabel = following
         next.setEnabled(enabled: nextAutoplaySettingsEnabled)
-        if overlayOpen && (nextCounting || autoplayEligible) {
+        let selection = hooks.playsSelection()
+        if overlayHoldsNext(overlayOpen: overlayOpen, nextDue: nextCounting || autoplayEligible, selection: selection) {
             next.cancel()
             nextCounting = false
             showNext(nil)
@@ -127,7 +131,8 @@ extension SeriesController {
             facts: FileEndFacts(
                 sleepStopped: sleepStopped, overlayHeld: false, nextFinishedAtEnd: finished, nextCancelled: next.isCancelled(),
                 sleepPlaysThrough: sleepTimer.playsThrough(), isLast: last, inPip: controls.window.isPip,
-                autoplayEligible: autoplayEligible, nextStarted: false))
+                autoplayEligible: autoplayEligible, nextStarted: false, selection: selection, repeat: controls.repeatMode,
+                canStep: controls.canStep(forward: true), questionOpen: hooks.questionOpen(), held: held))
         if finished {
             nextCounting = false
             showNext(nil)
@@ -135,6 +140,42 @@ extension SeriesController {
         } else if decision == .advanced {
             startNextFile()
         }
+        if decision == .wait { holdEnd(.here) }
         return decision
+    }
+
+    /// The next file waits for the answer to an open question; the clock looks for it.
+    private func holdEnd(_ end: HeldEnd) {
+        heldEnd = end
+        ensureTimer()
+    }
+
+    /// One beat for an end that waits for an answer.
+    func decideHeldEnd() {
+        guard let held = heldEnd else { return }
+        let plan = heldEndPlan(
+            held: held, questionOpen: hooks.questionOpen(), atEnd: controls.hasMedia && controls.localState.eofReached,
+            paused: controls.localState.paused, casting: controls.cast.isActive)
+        switch plan {
+        case .keep: break
+        case .forget: heldEnd = nil
+        case .decide:
+            if held == .here { fileEnded() } else { _ = controls.cast.goesOn() }
+        }
+    }
+
+    /// The file being cast reached its end on the TV: whether the next one goes there now.
+    func tvEnded() -> Bool {
+        let held = heldEnd != nil
+        heldEnd = nil
+        let last = isLastFile
+        let decision = decideTvEnd(
+            facts: FileEndFacts(
+                sleepStopped: sleepStopped || sleepTimer.waitsForEnd(isLastFile: last), overlayHeld: false, nextFinishedAtEnd: false,
+                nextCancelled: next.isCancelled(), sleepPlaysThrough: false, isLast: last, inPip: controls.window.isPip,
+                autoplayEligible: false, nextStarted: false, selection: hooks.playsSelection(), repeat: controls.repeatMode,
+                canStep: controls.canStep(forward: true), questionOpen: hooks.questionOpen(), held: held))
+        if decision == .wait { holdEnd(.onTv) }
+        return decision == .advanced
     }
 }
