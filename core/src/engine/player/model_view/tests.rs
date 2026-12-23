@@ -1,7 +1,7 @@
 use super::*;
 use crate::model3d::testing::{binary_stl, cube};
+use crate::model3d::{MIN_BUDGET, MOVING_BUDGET, ModelLayer, ModelLayers};
 use crate::model3d::{ModelFormat, load_bytes};
-use crate::model3d::{ModelLayer, ModelLayers};
 
 const VIEWPORT: (f64, f64) = (800.0, 600.0);
 
@@ -388,27 +388,98 @@ fn a_cloud_has_no_wireframe() {
     assert!(view().state().triangles);
 }
 
+/// A cloud with more points than a moving frame needs to draw whole.
+fn big_cloud_view() -> ModelView {
+    use crate::model3d::{Bounds, Point, testing::empty_scene};
+    let mut scene = empty_scene(ModelFormat::Ply);
+    scene.points = (0..MIN_BUDGET + 1000)
+        .map(|i| Point::new([(i % 500) as f32, (i / 500) as f32, 0.0], [255; 4], None))
+        .collect();
+    scene.bounds = Bounds::from_points(&scene.points);
+    ModelView::new(scene)
+}
+
+fn budget(v: &ModelView) -> usize {
+    v.frame(800.0, 600.0, DepthRange::MinusOneToOne)
+        .point_budget
+}
+
 #[test]
-fn the_frame_says_when_the_view_is_moving_and_one_more_picture_follows_the_stop() {
-    let v = cloud_view();
-    let moving = |v: &ModelView| v.frame(800.0, 600.0, DepthRange::MinusOneToOne).moving;
-    assert!(!moving(&v));
-    v.tick(0.0);
+fn a_drag_draws_a_prefix_and_exactly_one_whole_picture_follows_the_release() {
+    let v = big_cloud_view();
+    assert!(v.tick(0.0));
+    assert_eq!(budget(&v), usize::MAX);
     v.begin_drag();
-    assert!(moving(&v));
-    v.release(0.5);
-    assert!(!moving(&v) || v.is_animating());
-    // Let any inertia run out: the last tick that sees the end asks for the full picture.
-    let mut now = 0.5;
-    let mut redraws_after_rest = 0;
-    for _ in 0..400 {
+    assert!(v.tick(0.1));
+    assert!(budget(&v) < usize::MAX);
+    v.release(0.2);
+    // The release itself is a change; after it nothing is drawn but the one whole picture.
+    let mut redraws = 0;
+    let mut now = 0.2;
+    for _ in 0..50 {
         now += 0.02;
-        if v.tick(now) && !v.is_animating() {
-            redraws_after_rest += 1;
-        }
+        redraws += usize::from(v.tick(now));
     }
-    assert!(!moving(&v));
-    assert!(redraws_after_rest <= 1);
-    v.reset();
-    assert!(moving(&v), "an animation is a movement");
+    assert_eq!(redraws, 1, "one picture, whole, and then rest");
+    assert_eq!(budget(&v), usize::MAX);
+    assert!(!v.is_animating());
+}
+
+#[test]
+fn a_zoom_step_counts_as_moving_until_the_view_has_been_still_a_moment() {
+    let v = big_cloud_view();
+    v.tick(0.0);
+    v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+    assert!(v.tick(0.1));
+    assert!(budget(&v) < usize::MAX);
+    assert!(v.is_animating(), "the host keeps ticking while it settles");
+    std::thread::sleep(std::time::Duration::from_millis(220));
+    assert!(v.tick(0.4), "the whole picture is drawn once");
+    assert_eq!(budget(&v), usize::MAX);
+    assert!(!v.is_animating());
+    assert!(!v.tick(0.5), "nothing is drawn at rest");
+    // A key step is the same.
+    v.key_orbit(1.0, 0.0);
+    assert!(budget(&v) < usize::MAX);
+}
+
+#[test]
+fn a_mesh_or_a_small_cloud_never_settles() {
+    for v in [view(), cloud_view()] {
+        v.tick(0.0);
+        v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+        v.key_orbit(1.0, 0.0);
+        assert!(!v.is_animating());
+        assert_eq!(budget(&v), usize::MAX);
+    }
+}
+
+#[test]
+fn the_budget_halves_on_slow_frames_and_grows_back_on_quick_ones() {
+    let v = big_cloud_view();
+    v.begin_drag();
+    let first = budget(&v);
+    assert_eq!(first, MOVING_BUDGET);
+    let mut last = first;
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(35));
+        let now = budget(&v);
+        assert!(now <= last / 2 + 1 && now >= MIN_BUDGET, "{last} -> {now}");
+        last = now;
+    }
+    for _ in 0..5 {
+        let now = budget(&v);
+        assert!(now > last, "{last} -> {now}");
+        last = now;
+    }
+    assert!(last <= MOVING_BUDGET);
+}
+
+#[test]
+fn a_view_that_opens_during_a_drag_starts_out_moving() {
+    let v = big_cloud_view();
+    v.set_dragging(true);
+    assert!(budget(&v) < usize::MAX);
+    v.release(0.0);
+    assert_eq!(budget(&v), usize::MAX);
 }

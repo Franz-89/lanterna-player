@@ -1,11 +1,13 @@
 //! PLY: ASCII, binary little endian and binary big endian. Any elements and properties are
 //! accepted; the ones the viewer does not use are skipped. PLY is Y-up here.
 
+use rayon::prelude::*;
+
 use super::Point;
 use super::error::ModelError;
 use super::format::ModelFormat;
 use super::mesh::{MeshBuild, PARALLEL_MIN_TRIANGLES, par_map};
-use super::points::PointsBuild;
+use super::points::{MAX_POINTS, PointsBuild};
 use super::scan::{Tokens, line_of, parse_f32, parse_f64, parse_i64};
 use super::scene::{Scene, UpAxis, Vertex, Warning};
 
@@ -286,7 +288,7 @@ struct Extra {
     opacity: f32,
 }
 
-fn vertex_plan(element: &Element) -> Result<VertexPlan, ModelError> {
+fn vertex_plan(element: &Element, cloud: bool) -> Result<VertexPlan, ModelError> {
     let mut seen = [false; 3 + 3];
     let slots: Vec<Slot> = element
         .props
@@ -326,7 +328,9 @@ fn vertex_plan(element: &Element) -> Result<VertexPlan, ModelError> {
         return Err(malformed("the vertex element has no x, y and z"));
     }
     let has_v = slots.iter().any(|s| matches!(s, Slot::Uv(1)));
-    let splat = (0..3).all(|k| slots.iter().any(|s| matches!(s, Slot::Dc(i) if *i == k)))
+    // Only a file with no faces is read as splats: a mesh keeps its own colours.
+    let splat = cloud
+        && (0..3).all(|k| slots.iter().any(|s| matches!(s, Slot::Dc(i) if *i == k)))
         && slots.iter().any(|s| matches!(s, Slot::Opacity));
     let has_colors = splat || slots.iter().any(|s| matches!(s, Slot::Color(_)));
     Ok(VertexPlan {
@@ -386,16 +390,25 @@ fn face_list(element: &Element) -> Option<usize> {
 }
 
 /// The points of the chunks that are finite, in file order.
-fn collect_points(chunks: Vec<Vec<Point>>) -> Vec<Point> {
-    let mut all = Vec::with_capacity(chunks.iter().map(Vec::len).sum());
-    for chunk in chunks {
-        all.extend(
-            chunk
-                .into_iter()
-                .filter(|p| p.position.iter().all(|c| c.is_finite())),
-        );
+fn collect_points(mut chunks: Vec<Vec<Point>>) -> Vec<Point> {
+    chunks
+        .par_iter_mut()
+        .for_each(|c| c.retain(|p| p.position.iter().all(|v| v.is_finite())));
+    // Where each chunk starts in the result: the copy is one parallel pass over the output.
+    let mut starts = Vec::with_capacity(chunks.len());
+    let mut total = 0;
+    for c in &chunks {
+        starts.push(total);
+        total += c.len();
     }
-    all
+    (0..total)
+        .into_par_iter()
+        .with_min_len(1 << 14)
+        .map(|i| {
+            let k = starts.partition_point(|&s| s <= i) - 1;
+            chunks[k][i - starts[k]]
+        })
+        .collect()
 }
 
 /// The vertex rows, as triangle vertices or as points.
@@ -577,8 +590,13 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
         }
 
         if is_vertex {
-            let plan = vertex_plan(element)?;
+            let plan = vertex_plan(element, !wants_faces)?;
             let rows = if !wants_faces {
+                if element.count > MAX_POINTS {
+                    return Err(malformed(format!(
+                        "the cloud has more than {MAX_POINTS} points"
+                    )));
+                }
                 let row = Points {
                     element,
                     plan: &plan,
@@ -658,7 +676,6 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
             build.points = PointsBuild {
                 points: collect_points(chunks),
                 colors: has_colors,
-                normals: has_normals,
             };
         }
         Rows::Triangles(chunks) => {

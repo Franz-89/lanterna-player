@@ -12,16 +12,18 @@ mod tests;
 
 use rayon::prelude::*;
 
+use super::error::ModelError;
 use super::scene::{Bounds, Scene, UpAxis};
 
 pub(crate) use order::spread;
 
-/// Clouds with more points than this are drawn in part while the camera moves.
+/// The most points a frame draws while the camera moves, and the least (see [`Budget`]).
 pub const MOVING_BUDGET: usize = 3_000_000;
+pub const MIN_BUDGET: usize = 250_000;
 /// Clouds with more points than this have their points in an even order (see [`order`]): a prefix of
 /// this many is what the still picture draws, and what a moving camera draws is longer.
 pub const SPREAD_ABOVE: usize = 1_000_000;
-/// Most points a scene holds (their buffer is below 512 MiB).
+/// Most points a scene holds (their buffer is 640 MiB).
 pub const MAX_POINTS: usize = 1 << 25;
 
 /// One point: 20 bytes, the layout of the GPU instance buffer.
@@ -80,26 +82,39 @@ pub struct CloudInfo {
     pub size: f32,
     /// The file has colours for its points (the ramp of a bare cloud is not one).
     pub colors: bool,
+    /// `dot(position, ramp.xyz) + ramp.w` goes from 0 (the bottom of the cloud along its up axis) to
+    /// 1 (the top): the soft ramp that shows the shape of a cloud with nothing else to show it.
+    pub ramp: [f32; 4],
 }
 
 /// The points a loader found, before the scene adopts them.
 #[derive(Default)]
 pub(crate) struct PointsBuild {
     pub points: Vec<Point>,
+    /// The file declares colours for its points.
     pub colors: bool,
-    pub normals: bool,
 }
+
+/// Colours whose channels all lie within this many steps are one colour.
+const SAME_COLOR: u8 = 8;
+/// Points looked at to tell whether the colours are one.
+const COLOR_SAMPLE: usize = 1 << 20;
 
 impl PointsBuild {
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
     }
 
-    /// Takes the points into `scene`: bounds, a ramp when nothing else shows the shape, the size
-    /// from the density, the even order.
-    pub fn attach(mut self, scene: &mut Scene, has_triangles: bool) {
+    /// Takes the points into `scene`: bounds, a ramp when nothing else shows the shape (no normals,
+    /// and no colours or all the same), the size from the density, the even order.
+    pub fn attach(mut self, scene: &mut Scene, has_triangles: bool) -> Result<(), ModelError> {
         if self.points.is_empty() {
-            return;
+            return Ok(());
+        }
+        if self.points.len() > MAX_POINTS {
+            return Err(ModelError::Malformed(format!(
+                "the cloud has more than {MAX_POINTS} points"
+            )));
         }
         let cloud = Bounds::from_points(&self.points);
         scene.bounds = if has_triangles {
@@ -107,32 +122,79 @@ impl PointsBuild {
         } else {
             cloud
         };
-        if !self.colors && !self.normals {
-            ramp(&mut self.points, &cloud, scene.up);
+        let ramp = ramp_of(&cloud, scene.up);
+        // What the points say, not what the header promised: a column of zero normals is no normals.
+        let normals = self.points.par_iter().any(Point::has_normal);
+        let base = if self.colors {
+            single_color(&self.points)
+        } else {
+            Some([255; 3])
+        };
+        let ramped = !normals && base.is_some();
+        if let (true, Some(base)) = (ramped, base) {
+            apply_ramp(&mut self.points, &ramp, base);
         }
         scene.cloud = CloudInfo {
             size: size::point_size(&self.points, &cloud),
-            colors: self.colors,
+            colors: self.colors && !ramped,
+            ramp,
         };
         scene.points = spread(self.points);
+        Ok(())
     }
 }
 
-/// A soft grey along the up axis, so the shape of a cloud without colours and normals reads.
-fn ramp(points: &mut [Point], bounds: &Bounds, up: UpAxis) {
+/// The colour all the points share (within [`SAME_COLOR`]), if they do.
+fn single_color(points: &[Point]) -> Option<[u8; 3]> {
+    let stride = (points.len() / COLOR_SAMPLE).max(1);
+    let (mut lo, mut hi) = ([255u8; 3], [0u8; 3]);
+    let mut sum = [0u64; 3];
+    let mut count = 0u64;
+    for p in points.iter().step_by(stride) {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p.color[k]);
+            hi[k] = hi[k].max(p.color[k]);
+            sum[k] += u64::from(p.color[k]);
+        }
+        count += 1;
+    }
+    (0..3)
+        .all(|k| hi[k] - lo[k] <= SAME_COLOR)
+        .then(|| sum.map(|c| (c / count) as u8))
+}
+
+/// The ramp of a cloud: its position along the up axis, 0 to 1.
+fn ramp_of(bounds: &Bounds, up: UpAxis) -> [f32; 4] {
     let axis = match up {
         UpAxis::Y => 1,
         UpAxis::Z => 2,
     };
-    let (low, span) = (
-        bounds.min[axis],
-        (bounds.max[axis] - bounds.min[axis]).max(1e-30),
-    );
+    let span = (bounds.max[axis] - bounds.min[axis]).max(1e-30);
+    let mut ramp = [0.0; 4];
+    ramp[axis] = 1.0 / span;
+    ramp[3] = -bounds.min[axis] / span;
+    ramp
+}
+
+/// The soft grey of the ramp for `t` (0 to 1) as a fraction of the full colour: what a bare cloud
+/// shows, and what the renderers show for a cloud without normals when the Colour layer is off.
+pub fn ramp_level(t: f32) -> f32 {
+    (110.0 + 120.0 * t.clamp(0.0, 1.0)) / 255.0
+}
+
+/// Multiplies the colour of every point by the ramp of its height: `base` is the colour all of
+/// them have (white for a cloud with no colours).
+fn apply_ramp(points: &mut [Point], ramp: &[f32; 4], base: [u8; 3]) {
     points.par_chunks_mut(1 << 16).for_each(|chunk| {
         for p in chunk {
-            let t = ((p.position[axis] - low) / span).clamp(0.0, 1.0);
-            let grey = (110.0 + 120.0 * t) as u8;
-            p.color = [grey, grey, grey, 255];
+            let t: f32 = (0..3).map(|k| p.position[k] * ramp[k]).sum::<f32>() + ramp[3];
+            let level = ramp_level(t);
+            p.color = [
+                (f32::from(base[0]) * level + 0.5) as u8,
+                (f32::from(base[1]) * level + 0.5) as u8,
+                (f32::from(base[2]) * level + 0.5) as u8,
+                255,
+            ];
         }
     });
 }
@@ -181,13 +243,9 @@ impl Bounds {
 }
 
 /// How many points a draw takes of `total` and how much larger each is drawn so the surface stays
-/// closed: all of them at rest, a prefix of at most [`MOVING_BUDGET`] while the camera moves.
-pub fn drawn(total: usize, moving: bool) -> (usize, f32) {
-    let count = if moving {
-        total.min(MOVING_BUDGET)
-    } else {
-        total
-    };
+/// closed: a prefix of at most `budget` (all of them at rest, see `ModelFrame::point_budget`).
+pub fn drawn(total: usize, budget: usize) -> (usize, f32) {
+    let count = total.min(budget);
     let grow = if count == 0 {
         1.0
     } else {

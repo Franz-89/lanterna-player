@@ -82,7 +82,7 @@ fn front_frame(aspect: f64, wireframe: bool) -> ModelFrame {
         light: [0.0, 0.0, 1.0],
         wireframe,
         layers: ModelLayers::ALL,
-        moving: false,
+        point_budget: usize::MAX,
     }
 }
 
@@ -115,7 +115,7 @@ fn orbit_frame(scene: &Scene, aspect: f64, wireframe: bool) -> ModelFrame {
         light: light_of(&view),
         wireframe,
         layers: ModelLayers::ALL,
-        moving: false,
+        point_budget: usize::MAX,
     }
 }
 
@@ -418,7 +418,7 @@ fn snapshot(gl: &glow::Context, es: bool) -> Vec<i32> {
         let mut range = [0.0f32; 2];
         gl.get_parameter_f32_slice(glow::DEPTH_RANGE, &mut range);
         v.extend(range.map(|x| (x * 1000.0) as i32));
-        for i in 0..2 {
+        for i in 0..3 {
             v.push(gl.get_parameter_indexed_i32(glow::UNIFORM_BUFFER_BINDING, i));
         }
         v
@@ -1056,7 +1056,7 @@ fn inside_frame(scene: &Scene, aspect: f64, at: ([f32; 3], [f32; 3])) -> ModelFr
         light: light_of(&view),
         wireframe: false,
         layers: ModelLayers::ALL,
-        moving: false,
+        point_budget: usize::MAX,
     }
 }
 

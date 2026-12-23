@@ -69,6 +69,8 @@ struct Cloud {
     size: vec4<f32>,
     // x, y: 1 / the width and the height of the viewport in pixels.
     pixel: vec4<f32>,
+    // dot(position, ramp.xyz) + ramp.w: 0 at the bottom of the cloud along its up axis, 1 at the top.
+    ramp: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -330,7 +332,17 @@ fn point_vs(in: PointInput) -> PointOutput {
     out.clip = clip;
     out.world = in.position;
     out.normal = in.normal;
-    out.color = srgb_to_linear(in.color.rgb);
+    var color = srgb_to_linear(in.color.rgb);
+    if frame.layers.x < 0.5 {
+        // Colour off: clay, and a point with no normal keeps the ramp so the shape still reads.
+        if in.normal.w < 0.5 {
+            let t = clamp(dot(in.position, cloud.ramp.xyz) + cloud.ramp.w, 0.0, 1.0);
+            color = srgb_to_linear(vec3<f32>((110.0 + 120.0 * t) / 255.0));
+        } else {
+            color = vec3<f32>(0.6);
+        }
+    }
+    out.color = color;
     out.quad = vec3<f32>(corner, pixels);
     return out;
 }
@@ -341,10 +353,7 @@ fn point_fs(in: PointOutput) -> @location(0) vec4<f32> {
     if in.quad.z > 3.0 && dot(in.quad.xy, in.quad.xy) > 1.0 {
         discard;
     }
-    var albedo = in.color;
-    if frame.layers.x < 0.5 {
-        albedo = vec3<f32>(0.6);
-    }
+    let albedo = in.color;
     if in.normal.w < 0.5 {
         return vec4<f32>(linear_to_srgb(albedo), 1.0);
     }

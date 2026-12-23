@@ -126,7 +126,7 @@ impl MeshBuild {
             self.vertices = Vec::new();
             self.indices = Vec::new();
             self.parts = Vec::new();
-            return Ok(self.into_scene(Bounds::default(), false));
+            return self.into_scene(Bounds::default(), false);
         }
         let n = self.vertices.len();
         if self.indices.par_iter().any(|&i| i as usize >= n) {
@@ -154,10 +154,10 @@ impl MeshBuild {
             });
         }
         let bounds = Bounds::from_vertices(&self.vertices);
-        Ok(self.into_scene(bounds, true))
+        self.into_scene(bounds, true)
     }
 
-    fn into_scene(mut self, bounds: Bounds, has_triangles: bool) -> Scene {
+    fn into_scene(mut self, bounds: Bounds, has_triangles: bool) -> Result<Scene, ModelError> {
         let points = std::mem::take(&mut self.points);
         let mut scene = Scene {
             format: self.format,
@@ -173,7 +173,7 @@ impl MeshBuild {
             points: Vec::new(),
             cloud: Default::default(),
         };
-        points.attach(&mut scene, has_triangles);
-        scene
+        points.attach(&mut scene, has_triangles)?;
+        Ok(scene)
     }
 }

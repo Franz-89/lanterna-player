@@ -38,6 +38,17 @@ impl PointProgram {
                 glsl_layout::POINTS150_BLOCKS,
             )
         };
+        // One instance per point needs a divisor on the attributes: GL 3.3, ES 3.0, or the
+        // extension on a 3.2 context.
+        let version = gl.version();
+        if !version.is_embedded
+            && (version.major, version.minor) < (3, 3)
+            && !gl
+                .supported_extensions()
+                .contains("GL_ARB_instanced_arrays")
+        {
+            return Err("point clouds need OpenGL 3.3 (or ARB_instanced_arrays)".into());
+        }
         // SAFETY: the context is current (caller); the objects are created and owned here.
         unsafe {
             let program = compile_program(gl, vertex, fragment, attributes, blocks)?;
@@ -78,6 +89,9 @@ pub(super) struct Cloud {
     pub total: usize,
 }
 
+/// Bytes of the cloud sent to the GPU at a time.
+const UPLOAD_PIECE: usize = 8 << 20;
+
 impl Cloud {
     /// Uploads the points (static draw). `created` takes the buffer, so the caller can delete it
     /// when a later step fails.
@@ -104,11 +118,13 @@ impl Cloud {
             let vao = gl.create_vertex_array()?;
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
-            gl.buffer_data_u8_slice(
-                glow::ARRAY_BUFFER,
-                bytes_of(points, bytes),
-                glow::STATIC_DRAW,
-            );
+            // Allocate, then fill in pieces: the driver commits its memory as it goes instead of
+            // copying the whole cloud through one staging block.
+            gl.buffer_data_size(glow::ARRAY_BUFFER, bytes as i32, glow::STATIC_DRAW);
+            let all = bytes_of(points, bytes);
+            for (k, piece) in all.chunks(UPLOAD_PIECE).enumerate() {
+                gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, (k * UPLOAD_PIECE) as i32, piece);
+            }
             let stride = POINT_BYTES as i32;
             gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
             gl.vertex_attrib_pointer_f32(1, 4, glow::UNSIGNED_BYTE, true, stride, 12);

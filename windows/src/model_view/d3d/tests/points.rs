@@ -7,7 +7,11 @@ use lanterna_core::model3d::{CloudInfo, MOVING_BUDGET, Point};
 fn cloud(points: Vec<Point>, size: f32) -> Scene {
     let mut s = scene(vec![], vec![], vec![]);
     s.points = points;
-    s.cloud = CloudInfo { size, colors: true };
+    s.cloud = CloudInfo {
+        size,
+        colors: true,
+        ..CloudInfo::default()
+    };
     s
 }
 
@@ -111,6 +115,7 @@ fn points_and_triangles_share_the_depth() {
     s.cloud = CloudInfo {
         size: 0.2,
         colors: true,
+        ..CloudInfo::default()
     };
     let p = draw(&mut r, &s, &clip_frame());
     assert!(
@@ -141,13 +146,88 @@ fn a_moving_view_draws_a_prefix_and_the_rest_comes_at_rest() {
     let mut r = renderer();
     r.set_scene(&cloud(points, 0.2)).expect("upload");
     let mut frame = clip_frame();
-    frame.moving = true;
+    frame.point_budget = MOVING_BUDGET;
     let moving = draw_loaded(&mut r, &frame, W, H);
     assert!(near(moving.rgb(W / 4, H / 2), RED, 3));
     assert!(near(moving.rgb(3 * W / 4, H / 2), background(), 1));
-    frame.moving = false;
+    frame.point_budget = usize::MAX;
     let rest = draw_loaded(&mut r, &frame, W, H);
     assert!(near(rest.rgb(3 * W / 4, H / 2), GREEN, 3));
+}
+
+#[test]
+fn a_cloud_bigger_than_one_buffer_draws_across_the_buffers() {
+    // One buffer holds 4M points: the last ones are in a second buffer.
+    let first = 4 << 20;
+    let points: Vec<Point> = (0..first + 1000)
+        .map(|i| {
+            if i < first {
+                red(-0.5, 0.0, 0.5)
+            } else {
+                green(0.5, 0.0, 0.5)
+            }
+        })
+        .collect();
+    let mut r = renderer();
+    r.set_scene(&cloud(points, 0.2)).expect("upload");
+    let mut frame = clip_frame();
+    frame.point_budget = MOVING_BUDGET;
+    let part = draw_loaded(&mut r, &frame, W, H);
+    assert!(near(part.rgb(3 * W / 4, H / 2), background(), 1));
+    frame.point_budget = first + 10;
+    let across = draw_loaded(&mut r, &frame, W, H);
+    assert!(near(across.rgb(3 * W / 4, H / 2), GREEN, 3));
+    frame.point_budget = usize::MAX;
+    let all = draw_loaded(&mut r, &frame, W, H);
+    assert!(near(all.rgb(W / 4, H / 2), RED, 3));
+    assert!(near(all.rgb(3 * W / 4, H / 2), GREEN, 3));
+}
+
+#[test]
+fn colour_off_shows_the_ramp_of_a_cloud_without_normals_and_clay_with_them() {
+    let mut r = renderer();
+    let mut frame = clip_frame();
+    frame.layers =
+        lanterna_core::model3d::ModelLayers::ALL.toggled(lanterna_core::model3d::ModelLayer::Color);
+    let mut s = cloud(vec![red(0.0, -0.5, 0.5), red(0.0, 0.5, 0.5)], 0.2);
+    s.cloud.ramp = [0.0, 1.0, 0.0, 0.5];
+    let p = draw(&mut r, &s, &frame);
+    let (high, low) = (p.rgb(W / 2, H / 4), p.rgb(W / 2, 3 * H / 4));
+    assert!(
+        i32::from(high[0]) > i32::from(low[0]) + 20,
+        "{low:?} {high:?}"
+    );
+    assert_eq!(low[0], low[1], "grey, not red");
+    let lit = |y| Point::new([0.0, y, 0.5], [255, 0, 0, 255], Some([0.0, 0.0, 1.0]));
+    let p = draw(&mut r, &cloud(vec![lit(-0.5), lit(0.5)], 0.2), &frame);
+    let (top, bottom) = (p.rgb(W / 2, H / 4), p.rgb(W / 2, 3 * H / 4));
+    assert!(near(top, bottom, 3));
+    assert_eq!(top[0], top[1], "clay is grey");
+}
+
+/// (peak, current) working set of this process in megabytes.
+fn memory_megabytes() -> (f64, f64) {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        size: u32,
+        faults: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        rest: [usize; 6],
+    }
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, size: u32) -> i32;
+    }
+    let mut counters = Counters {
+        size: size_of::<Counters>() as u32,
+        ..Counters::default()
+    };
+    // SAFETY: the structure has the layout of PROCESS_MEMORY_COUNTERS and its size is given.
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.size) };
+    let mb = |b: usize| b as f64 / 1_048_576.0;
+    (mb(counters.peak_working_set), mb(counters.working_set))
 }
 
 /// Loads the clouds of `LANTERNA_CLOUDS` (a file or a folder, default `samples/models/points`) on the
@@ -207,12 +287,16 @@ fn render_clouds() {
             eye: camera.eye_position(),
             light: [0.3, 0.8, 0.5],
             wireframe: false,
-            moving: false,
+            point_budget: usize::MAX,
             layers: ModelLayers::ALL,
         };
         let target = offscreen(&r, w, h);
         let timed = |r: &mut D3dRenderer, moving: bool| {
-            let frame = ModelFrame { moving, ..frame };
+            let point_budget = if moving { MOVING_BUDGET } else { usize::MAX };
+            let frame = ModelFrame {
+                point_budget,
+                ..frame
+            };
             r.draw(&frame, &target).expect("draw");
             let t = Instant::now();
             for _ in 0..10 {
@@ -230,8 +314,9 @@ fn render_clouds() {
         let (moving_ms, moving) = timed(&mut r, true);
         write_png(&out.join(format!("d3d_{name}_moving.png")), &moving);
         let (rest_ms, _) = timed(&mut r, false);
+        let (peak, now) = memory_megabytes();
         eprintln!(
-            "{name:<22} {:>9} points  upload {upload_ms:>6.1} ms  first {first_ms:>6.1} ms  moving {moving_ms:>6.2} ms  rest {rest_ms:>6.2} ms",
+            "{name:<22} {:>9} points  upload {upload_ms:>6.1} ms  first {first_ms:>6.1} ms  moving {moving_ms:>6.2} ms  rest {rest_ms:>6.2} ms  memory peak {peak:.0} MB now {now:.0} MB",
             scene.points.len()
         );
     }

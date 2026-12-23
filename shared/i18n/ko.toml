@@ -668,7 +668,7 @@ model_missing_files = "이 모델의 일부 파일이 누락되어 색상이나 
 info_model_triangles = "삼각형 수"
 info_model_vertices = "정점 수"
 info_model_parts = "부품 수"
-info_model_points = "Points"
+info_model_points = "점 수"
 info_model_textures = "텍스처"
 info_model_missing = "누락된 파일"
 

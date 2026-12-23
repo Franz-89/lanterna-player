@@ -129,7 +129,7 @@ fn clip_frame() -> ModelFrame {
         eye: [0.0, 0.0, 5.0],
         light: [0.0, 0.0, 1.0],
         wireframe: false,
-        moving: false,
+        point_budget: usize::MAX,
         layers: lanterna_core::model3d::ModelLayers::ALL,
     }
 }
@@ -520,7 +520,7 @@ fn the_camera_of_core_frames_a_cube_in_depth_zero_to_one() {
         eye: camera.eye_position(),
         light: [0.3, 0.8, 0.5],
         wireframe: false,
-        moving: false,
+        point_budget: usize::MAX,
         layers: lanterna_core::model3d::ModelLayers::ALL,
     };
     let p = draw(&mut r, &s, &frame);
@@ -587,7 +587,7 @@ fn a_sample_looks_like_the_opengl_picture() {
         eye: camera.eye_position(),
         light: v.map(|c| (c / len) as f32),
         wireframe: false,
-        moving: false,
+        point_budget: usize::MAX,
         layers: lanterna_core::model3d::ModelLayers::ALL,
     };
     let mut r = renderer();

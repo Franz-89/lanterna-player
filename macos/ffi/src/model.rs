@@ -94,8 +94,8 @@ pub struct ModelFrame {
     /// Unit vector from the model to the main light (3 values); it follows the camera.
     pub light: Vec<f32>,
     pub wireframe: bool,
-    /// The view is moving: a very big cloud is drawn in part.
-    pub moving: bool,
+    /// The most points of a cloud this picture draws (`u64::MAX`: all).
+    pub point_budget: u64,
     /// The layers of the look that are drawn.
     pub layers: Vec<ModelLayer>,
 }
@@ -108,7 +108,7 @@ impl From<lc::model3d::ModelFrame> for ModelFrame {
             eye: f.eye.to_vec(),
             light: f.light.to_vec(),
             wireframe: f.wireframe,
-            moving: f.moving,
+            point_budget: u64::try_from(f.point_budget).unwrap_or(u64::MAX),
             layers: layer_list(f.layers),
         }
     }
@@ -270,14 +270,14 @@ mod tests {
             eye: [1.0, 2.0, 3.0],
             light: [0.0, 0.0, 1.0],
             wireframe: true,
-            moving: true,
+            point_budget: 5,
             layers: lc::model3d::ModelLayers::only(ModelLayer::Glow),
         });
         assert_eq!(frame.view, view.to_vec());
         assert_eq!(frame.projection, projection.to_vec());
         assert_eq!(frame.eye, vec![1.0, 2.0, 3.0]);
         assert_eq!(frame.light, vec![0.0, 0.0, 1.0]);
-        assert!(frame.wireframe && frame.moving);
+        assert!(frame.wireframe && frame.point_budget == 5);
         assert_eq!(frame.layers, vec![ModelLayer::Glow]);
     }
 }

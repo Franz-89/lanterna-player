@@ -61,7 +61,11 @@ fn cloud(points: Vec<Point>, size: f32) -> Scene {
         warnings: vec![],
         vertex_colors: false,
         points,
-        cloud: CloudInfo { size, colors: true },
+        cloud: CloudInfo {
+            size,
+            colors: true,
+            ..CloudInfo::default()
+        },
     }
 }
 
@@ -75,7 +79,7 @@ fn front_frame(moving: bool) -> ModelFrame {
         light: [0.0, 0.0, 1.0],
         wireframe: false,
         layers: ModelLayers::ALL,
-        moving,
+        point_budget: if moving { MOVING_BUDGET } else { usize::MAX },
     }
 }
 
@@ -181,6 +185,70 @@ fn a_wireframe_frame_still_shows_a_cloud() {
     assert!(near(pixel(&p, 64, 32, 32), RED, 3));
 }
 
+#[test]
+fn the_cloud_block_binding_of_the_host_is_given_back() {
+    let context = context_or_skip!();
+    let gl = &context.gl;
+    let canvas = Canvas::new(gl, 64, 64);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        let host = gl.create_buffer().unwrap();
+        gl.bind_buffer(glow::UNIFORM_BUFFER, Some(host));
+        gl.buffer_data_size(glow::UNIFORM_BUFFER, 256, glow::DYNAMIC_DRAW);
+        gl.bind_buffer_range(glow::UNIFORM_BUFFER, 2, Some(host), 16, 64);
+        let bound = |gl: &glow::Context| {
+            (
+                gl.get_parameter_indexed_i32(glow::UNIFORM_BUFFER_BINDING, 2),
+                gl.get_parameter_indexed_i64(glow::UNIFORM_BUFFER_START, 2),
+                gl.get_parameter_indexed_i64(glow::UNIFORM_BUFFER_SIZE, 2),
+            )
+        };
+        let before = bound(gl);
+        renderer
+            .set_scene(&cloud(vec![point([0.0; 3], RED)], 0.4))
+            .expect("upload");
+        assert_eq!(bound(gl), before, "the upload moved binding 2");
+        renderer
+            .draw(&front_frame(false), canvas.id(), 64, 64)
+            .expect("draw");
+        assert_eq!(bound(gl), before, "the draw moved binding 2");
+        gl.delete_buffer(host);
+        renderer.delete();
+        canvas.delete(gl);
+    }
+}
+
+#[test]
+fn colour_off_gives_clay_to_a_lit_cloud_and_the_ramp_to_a_bare_one() {
+    let context = context_or_skip!();
+    let mut frame = front_frame(false);
+    frame.layers = ModelLayers::ALL.toggled(model3d::ModelLayer::Color);
+    // Two points one above the other, no normals: the ramp makes the upper one lighter.
+    let mut scene = cloud(
+        vec![point([0.0, -0.5, 0.0], RED), point([0.0, 0.5, 0.0], RED)],
+        0.3,
+    );
+    scene.bounds = Bounds::from_points(&scene.points);
+    scene.cloud = CloudInfo {
+        size: 0.3,
+        colors: true,
+        ramp: [0.0, 1.0, 0.0, 0.5],
+    };
+    let p = draw(&context, &scene, &frame);
+    let (low, high) = (pixel(&p, 64, 32, 32 - 9), pixel(&p, 64, 32, 32 + 9));
+    assert!(high[0] > low[0] + 20, "{low:?} {high:?}");
+    assert_eq!(low[0], low[1], "grey, not red: {low:?}");
+    // With a normal the colour layer off is the flat clay.
+    let lit = |y| Point::new([0.0, y, 0.0], [255, 0, 0, 255], Some([0.0, 0.0, 1.0]));
+    let mut scene = cloud(vec![lit(-0.5), lit(0.5)], 0.3);
+    scene.bounds = Bounds::from_points(&scene.points);
+    let p = draw(&context, &scene, &frame);
+    let (low, high) = (pixel(&p, 64, 32, 32 - 9), pixel(&p, 64, 32, 32 + 9));
+    assert_eq!(low, high);
+    assert_eq!(low[0], low[1]);
+}
+
 fn models_dir() -> PathBuf {
     std::env::var_os("LANTERNA_CLOUDS")
         .map(PathBuf::from)
@@ -281,10 +349,22 @@ fn render_clouds() {
             };
             let load_ms = t.elapsed().as_secs_f64() * 1e3;
             let (peak_load, _) = memory_megabytes();
+            // A one-point cloud first: what it costs is the program, not the buffer.
+            let t = Instant::now();
+            renderer
+                .set_scene(&cloud(vec![point([0.0; 3], RED)], 1.0))
+                .expect("upload");
+            gl.finish();
+            let program_ms = t.elapsed().as_secs_f64() * 1e3;
             let t = Instant::now();
             renderer.set_scene(&scene).expect("upload");
             gl.finish();
             let upload_ms = t.elapsed().as_secs_f64() * 1e3;
+            // The program is built once per renderer: the second upload is the buffer alone.
+            let t = Instant::now();
+            renderer.set_scene(&scene).expect("upload");
+            gl.finish();
+            let warm_ms = t.elapsed().as_secs_f64() * 1e3;
             let camera = OrbitCamera::new(&scene.bounds, scene.up, aspect);
             let view = camera.view_matrix();
             let frame = ModelFrame {
@@ -294,7 +374,7 @@ fn render_clouds() {
                 light: [0.3, 0.8, 0.5],
                 wireframe: false,
                 layers: ModelLayers::ALL,
-                moving: false,
+                point_budget: usize::MAX,
             };
             let t = Instant::now();
             renderer.draw(&frame, canvas.id(), w, h).expect("draw");
@@ -302,7 +382,11 @@ fn render_clouds() {
             let first_ms = t.elapsed().as_secs_f64() * 1e3;
             write_png(&out.join(format!("gl_{name}.png")), &canvas.read(gl), w, h);
             let timed = |renderer: &mut GlRenderer, moving: bool| {
-                let frame = ModelFrame { moving, ..frame };
+                let point_budget = if moving { MOVING_BUDGET } else { usize::MAX };
+                let frame = ModelFrame {
+                    point_budget,
+                    ..frame
+                };
                 renderer.draw(&frame, canvas.id(), w, h).expect("draw");
                 let t = Instant::now();
                 for _ in 0..10 {
@@ -321,7 +405,7 @@ fn render_clouds() {
             let rest_ms = timed(&mut renderer, false);
             let (peak, now) = memory_megabytes();
             eprintln!(
-                "{name:<22} {:>9} points  load {load_ms:>8.0} ms  upload {upload_ms:>6.1} ms  first \
+                "{name:<22} {:>9} points  load {load_ms:>8.0} ms  program {program_ms:>5.1} ms  upload {upload_ms:>6.1} ms (again {warm_ms:>6.1})  first \
                  {first_ms:>6.1} ms  moving {moving_ms:>6.2} ms  rest {rest_ms:>6.2} ms  \
                  memory peak at load {peak_load:.0} MB, peak {peak:.0} MB, now {now:.0} MB  (error {:#x})",
                 scene.point_count(),

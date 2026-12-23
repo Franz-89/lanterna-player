@@ -1179,3 +1179,29 @@ fn buffers_that_name_the_same_data_are_read_once_and_the_total_is_bounded() {
     ]));
     assert!(super::load_buffers(&root, None, Some(dir.path()), 150).is_err());
 }
+
+#[test]
+fn indexed_points_are_the_vertices_the_indices_name_in_that_order() {
+    let mut d = Doc::default();
+    let p = d.floats(&[0., 0., 0., 1., 0., 0., 0., 1., 0.], "VEC3");
+    let i = d.indices16(&[2, 2, 0]);
+    let rest = json!({
+        "meshes": [{"primitives": [{"attributes": {"POSITION": p}, "indices": i, "mode": 0}]}],
+        "nodes": [{"mesh": 0}],
+    });
+    let s = parse(&d.gltf(rest)).unwrap();
+    let at: Vec<[f32; 3]> = s.points.iter().map(|p| p.position).collect();
+    assert_eq!(at, [[0., 1., 0.], [0., 1., 0.], [0., 0., 0.]]);
+
+    let mut d = Doc::default();
+    let p = d.floats(&TRI, "VEC3");
+    let i = d.indices16(&[0, 3]);
+    let rest = json!({
+        "meshes": [{"primitives": [{"attributes": {"POSITION": p}, "indices": i, "mode": 0}]}],
+        "nodes": [{"mesh": 0}],
+    });
+    assert!(
+        parse(&d.gltf(rest)).is_err(),
+        "an index past the last vertex"
+    );
+}

@@ -81,7 +81,7 @@ fn front() -> ModelFrame {
         light: light_for_view(&view),
         wireframe: false,
         layers: ModelLayers::ALL,
-        moving: false,
+        point_budget: usize::MAX,
     }
 }
 
@@ -434,7 +434,11 @@ fn cloud_of(points: Vec<Point>, size: f32) -> Scene {
     let mut scene = scene_of(Vec::new(), Vec::new(), Vec::new());
     scene.parts.clear();
     scene.points = points;
-    scene.cloud = crate::model3d::CloudInfo { size, colors: true };
+    scene.cloud = crate::model3d::CloudInfo {
+        size,
+        colors: true,
+        ..Default::default()
+    };
     scene
 }
 
@@ -470,6 +474,7 @@ fn points_hide_behind_a_triangle_in_front_of_them() {
     scene.cloud = crate::model3d::CloudInfo {
         size: 0.3,
         colors: true,
+        ..Default::default()
     };
     let image = render_frame(&scene, &front(), SIZE, SIZE);
     // The point at z = 2 is in front of the triangle at z = 1, the one at z = 0 is behind it.
@@ -477,4 +482,25 @@ fn points_hide_behind_a_triangle_in_front_of_them() {
     scene.points.remove(1);
     let image = render_frame(&scene, &front(), SIZE, SIZE);
     assert_eq!(pixel(&image, 32, 32), [0, 0, 255]);
+}
+
+#[test]
+fn colour_off_ramps_a_cloud_without_normals_and_makes_clay_of_a_lit_one() {
+    use crate::model3d::{ModelLayer, ModelLayers};
+    let frame = ModelFrame {
+        layers: ModelLayers::ALL.toggled(ModelLayer::Color),
+        ..front()
+    };
+    let at = |y: f32, normal| Point::new([0.0, y, 0.0], RED, normal);
+    let mut scene = cloud_of(vec![at(-1.0, None), at(1.0, None)], 0.6);
+    scene.cloud.ramp = [0.0, 0.5, 0.0, 0.5];
+    let image = render_frame(&scene, &frame, SIZE, SIZE);
+    let (high, low) = (pixel(&image, 32, 32 - 14), pixel(&image, 32, 32 + 14));
+    assert!(high[0] > low[0] + 20, "{low:?} {high:?}");
+    assert_eq!(low[0], low[1], "grey, not red");
+    let normal = Some([0.0, 0.0, 1.0]);
+    let lit = cloud_of(vec![at(-1.0, normal), at(1.0, normal)], 0.6);
+    let image = render_frame(&lit, &frame, SIZE, SIZE);
+    let (a, b) = (pixel(&image, 32, 32 - 14), pixel(&image, 32, 32 + 14));
+    assert!(a[0].abs_diff(b[0]) <= 3 && a[0] == a[1], "{a:?} {b:?}");
 }

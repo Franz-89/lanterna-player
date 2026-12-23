@@ -27,7 +27,7 @@ use super::Point;
 use super::error::ModelError;
 use super::format::ModelFormat;
 use super::mesh::{MeshBuild, PARALLEL_MIN_TRIANGLES, par_map};
-use super::points::PointsBuild;
+use super::points::{MAX_POINTS, PointsBuild};
 use super::scan::line_of;
 use super::scene::{Part, Scene, UpAxis, Vertex, Warning};
 use mtl::Libraries;
@@ -195,7 +195,8 @@ fn build(chunks: Vec<Chunk>, base_dir: Option<&Path>) -> Result<Scene, ModelErro
     let parallel = total_corners / 3 >= PARALLEL_MIN_TRIANGLES;
     let ids = point_ids(&chunks, &prefixes, total_v, total_corners)?;
     if !ids.is_empty() {
-        let per_vertex_normals = total_n == total_v;
+        // The normals of a cloud come one per vertex; in a file with faces they belong to corners.
+        let per_vertex_normals = total_corners == 0 && total_n == total_v;
         mesh.points = PointsBuild {
             points: ids
                 .par_iter()
@@ -210,7 +211,6 @@ fn build(chunks: Vec<Chunk>, base_dir: Option<&Path>) -> Result<Scene, ModelErro
                 })
                 .collect(),
             colors: any_color,
-            normals: per_vertex_normals,
         };
     }
     if total_corners == 0 {
@@ -379,10 +379,18 @@ fn point_ids(
     total_v: usize,
     total_corners: usize,
 ) -> Result<Vec<u32>, ModelError> {
+    let too_many = || ModelError::Malformed(format!("more than {MAX_POINTS} points"));
     if total_corners == 0 {
+        if total_v > MAX_POINTS {
+            return Err(too_many());
+        }
         return Ok((0..total_v as u32).collect());
     }
-    let mut ids = Vec::new();
+    let named: usize = chunks.iter().map(|c| c.point_refs.len()).sum();
+    if named > MAX_POINTS {
+        return Err(too_many());
+    }
+    let mut ids = Vec::with_capacity(named);
     for (c, p) in chunks.iter().zip(prefixes) {
         for &s in &c.point_refs {
             ids.push(

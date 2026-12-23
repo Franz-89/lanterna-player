@@ -563,3 +563,21 @@ fn an_unlit_material_keeps_its_glow() {
     let needs = scene.texture_needs();
     assert!(needs[0].layers.contains(crate::model3d::ModelLayer::Glow));
 }
+
+#[test]
+fn normals_of_the_corners_are_not_the_normals_of_the_points() {
+    // Four `vn`, four `v` (a coincidence of counts), faces, and one point: the point has no normal.
+    let scene = load_text(
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 5 5 5\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nvn 1 0 0\n\
+         f 1//1 2//2 3//3\np 4\n",
+    );
+    assert_eq!(scene.points.len(), 1);
+    assert!(!scene.points[0].has_normal());
+}
+
+#[test]
+fn a_point_list_longer_than_the_most_points_is_refused() {
+    let refs = " 1".repeat(crate::model3d::MAX_POINTS + 1);
+    let text = format!("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\np{refs}\n");
+    assert!(load(text.as_bytes(), None).is_err());
+}

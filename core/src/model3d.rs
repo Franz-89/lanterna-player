@@ -43,7 +43,8 @@ pub use layers::{ModelLayer, ModelLayers};
 pub use math::{DepthRange, Mat3, Mat4};
 pub use plan::{Blended, DrawPlan, Run};
 pub use points::{
-    CloudInfo, MAX_POINTS, MOVING_BUDGET, Point, SPREAD_ABOVE, drawn as points_drawn,
+    CloudInfo, MAX_POINTS, MIN_BUDGET, MOVING_BUDGET, Point, SPREAD_ABOVE, drawn as points_drawn,
+    ramp_level,
 };
 pub use scene::{
     AlphaMode, Bounds, Material, Part, Relief, Scene, Shadow, Slot, Texture, TextureNeed,

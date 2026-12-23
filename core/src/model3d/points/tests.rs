@@ -38,8 +38,25 @@ fn grid(n: usize) -> Vec<Point> {
         .collect()
 }
 
+/// The largest gap between the blocks of 64 scan positions that the first `prefix` points of the
+/// spread order come from, in multiples of the ideal gap (the blocks are dealt whole).
+fn worst_gap(n: usize, prefix: usize) -> f64 {
+    // Scan order is the point's number: it is stored in x and y.
+    let scan = grid(n);
+    let spread = spread(scan);
+    let mut at: Vec<usize> = spread[..prefix]
+        .iter()
+        .map(|p| (p.position[1] as usize * 1000 + p.position[0] as usize) / 64)
+        .collect();
+    at.dedup();
+    at.sort_unstable();
+    at.dedup();
+    let gap = at.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(n);
+    gap as f64 / (n.div_ceil(64) as f64 / at.len() as f64)
+}
+
 #[test]
-fn the_even_order_is_a_permutation_and_any_prefix_covers_the_cloud() {
+fn the_even_order_is_a_permutation() {
     let n = SPREAD_ABOVE + 12_345;
     let scan = grid(n);
     let spread = spread(scan.clone());
@@ -50,15 +67,21 @@ fn the_even_order_is_a_permutation_and_any_prefix_covers_the_cloud() {
     a.sort_unstable();
     b.sort_unstable();
     assert_eq!(a, b, "no point lost or doubled");
-    // The first tenth of the scan is the bottom tenth of the rows; the first tenth of the spread
-    // order reaches every tenth of the rows.
-    let rows = n / 1000;
-    let mut seen = [0usize; 10];
-    for p in &spread[..n / 10] {
-        seen[(p.position[1] as usize * 10 / rows).min(9)] += 1;
+    assert_eq!(spread[..], super::spread(scan)[..], "deterministic");
+}
+
+#[test]
+fn any_prefix_of_the_even_order_has_no_big_gap() {
+    for n in [1_048_576, 1_000_192, 1_300_000, 2_000_000, 3_000_017] {
+        for fraction in [0.02, 0.1, 0.3, 0.77] {
+            let prefix = (n as f64 * fraction) as usize;
+            let worst = worst_gap(n, prefix);
+            assert!(
+                worst < 3.0,
+                "n {n} prefix {prefix}: gap {worst:.1} times the ideal"
+            );
+        }
     }
-    assert!(seen.iter().all(|&c| c > n / 10 / 20), "{seen:?}");
-    assert_eq!(spread[..], super::spread(scan.clone())[..], "deterministic");
 }
 
 #[test]
@@ -104,12 +127,118 @@ fn degenerate_clouds_still_get_a_size() {
 
 #[test]
 fn a_partial_draw_grows_the_points() {
-    assert_eq!(drawn(1000, true), (1000, 1.0));
-    assert_eq!(drawn(1000, false), (1000, 1.0));
+    assert_eq!(drawn(1000, usize::MAX), (1000, 1.0));
+    assert_eq!(drawn(1000, 5000), (1000, 1.0));
     let total = 12 * MOVING_BUDGET;
-    assert_eq!(drawn(total, false), (total, 1.0));
-    let (count, grow) = drawn(total, true);
+    assert_eq!(drawn(total, usize::MAX), (total, 1.0));
+    let (count, grow) = drawn(total, MOVING_BUDGET);
     assert_eq!(count, MOVING_BUDGET);
     assert!((grow - 12f32.sqrt()).abs() < 1e-4);
-    assert_eq!(drawn(0, true), (0, 1.0));
+    assert_eq!(drawn(0, 10), (0, 1.0));
+}
+
+#[test]
+fn a_stray_point_at_the_end_of_the_range_does_not_break_the_size() {
+    let mut cloud: Vec<Point> = (0..400 * 400)
+        .map(|i| point((i % 400) as f32, (i / 400) as f32, 0.0))
+        .collect();
+    cloud.push(point(f32::MAX, f32::MIN, f32::MAX));
+    cloud.push(point(-3.0e38, 3.0e38, 1.0e38));
+    let size = size::point_size(&cloud, &Bounds::from_points(&cloud));
+    assert!(size.is_finite() && size > 0.0, "{size}");
+}
+
+#[test]
+fn copies_of_one_point_do_not_make_the_size_huge_or_slow() {
+    // 95% of the points are one point; the rest is a sheet with a spacing of 1.
+    let mut cloud: Vec<Point> = (0..95_000).map(|_| point(5.0, 5.0, 0.0)).collect();
+    cloud.extend((0..5_000).map(|i| point((i % 71) as f32, (i / 71) as f32, 0.0)));
+    let started = std::time::Instant::now();
+    let size = size::point_size(&cloud, &Bounds::from_points(&cloud));
+    assert!(
+        started.elapsed().as_millis() < 100,
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(size > 0.0 && size < 3.0, "{size}");
+}
+
+#[test]
+fn too_many_points_are_refused() {
+    use crate::model3d::{ModelError, ModelFormat};
+    let build = PointsBuild {
+        points: vec![point(0.0, 0.0, 0.0); MAX_POINTS + 1],
+        colors: false,
+    };
+    let mut scene = crate::model3d::testing::empty_scene(ModelFormat::Ply);
+    assert!(matches!(
+        build.attach(&mut scene, false),
+        Err(ModelError::Malformed(_))
+    ));
+}
+
+fn attached(points: Vec<Point>, colors: bool) -> Scene {
+    use crate::model3d::ModelFormat;
+    let mut scene = crate::model3d::testing::empty_scene(ModelFormat::Ply);
+    PointsBuild { points, colors }
+        .attach(&mut scene, false)
+        .unwrap();
+    scene
+}
+
+fn tower(color: [u8; 4], normal: Option<[f32; 3]>) -> Vec<Point> {
+    (0..1000)
+        .map(|i| Point::new([0.0, i as f32, 0.0], color, normal))
+        .collect()
+}
+
+#[test]
+fn one_colour_and_no_normals_gets_the_ramp_times_that_colour() {
+    let scene = attached(tower([200, 100, 50, 255], None), true);
+    assert!(!scene.cloud.colors, "the ramp is not a Colour layer");
+    let (low, high) = (&scene.points[0], &scene.points[999]);
+    assert!(low.color[0] < high.color[0] && low.color[2] < high.color[2]);
+    // The ratios of the colour stay.
+    assert!(high.color[0] > high.color[1] && high.color[1] > high.color[2]);
+    // White gives the grey of a bare cloud.
+    let white = attached(tower([255; 4], None), true);
+    let bare = attached(tower([255; 4], None), false);
+    assert_eq!(white.points[0].color, bare.points[0].color);
+    assert!(bare.points[999].color[0] > bare.points[0].color[0]);
+    // Colours within a few steps are one colour.
+    let mut near = tower([250, 250, 250, 255], None);
+    near[3].color = [255, 254, 253, 255];
+    assert!(!attached(near, true).cloud.colors);
+}
+
+#[test]
+fn real_colours_and_normals_keep_their_look() {
+    let varied: Vec<Point> = (0..1000)
+        .map(|i| Point::new([0.0, i as f32, 0.0], [(i % 256) as u8, 0, 0, 255], None))
+        .collect();
+    let scene = attached(varied, true);
+    assert!(scene.cloud.colors);
+    assert_eq!(scene.points[5].color, [5, 0, 0, 255]);
+    // One colour with normals is lit, not ramped; the Colour layer stays.
+    let lit = attached(tower([10, 20, 30, 255], Some([0.0, 0.0, 1.0])), true);
+    assert!(lit.cloud.colors);
+    assert_eq!(lit.points[7].color, [10, 20, 30, 255]);
+}
+
+#[test]
+fn normals_come_from_the_data_not_the_header() {
+    // Every normal had no length: the points have none, so the cloud is ramped.
+    let zero = attached(tower([255; 4], Some([0.0; 3])), false);
+    assert!(!zero.points[0].has_normal());
+    assert!(zero.points[999].color[0] > zero.points[0].color[0]);
+}
+
+#[test]
+fn the_ramp_runs_from_the_bottom_to_the_top_along_the_up_axis() {
+    let scene = attached(tower([255; 4], None), false);
+    let r = scene.cloud.ramp;
+    let t = |p: &Point| (0..3).map(|k| p.position[k] * r[k]).sum::<f32>() + r[3];
+    assert!((t(&scene.points[0])).abs() < 1e-5);
+    assert!((t(&scene.points[999]) - 1.0).abs() < 1e-5);
+    assert!((ramp_level(0.0) - 110.0 / 255.0).abs() < 1e-6);
 }

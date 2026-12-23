@@ -40,7 +40,7 @@ use super::error::ModelError;
 use super::format::ModelFormat;
 use super::mesh::{MeshBuild, PARALLEL_MIN_TRIANGLES};
 use super::place::Placement;
-use super::points::PointsBuild;
+use super::points::{MAX_POINTS, PointsBuild};
 use super::resource::{self, BUFFER_LIMIT};
 use super::scene::{Part, Scene, UpAxis, Vertex, Warning};
 use accessor::{Acc, Ctx, bad, fill, fill_indices, read_indices};
@@ -354,7 +354,8 @@ fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
             }
             let vcount = pos.count;
             let icount = if mode == Mode::Points {
-                0
+                // Indexed points: one point for each index.
+                indices.as_ref().map_or(0, |a| a.count)
             } else {
                 triangle_indices(mode, indices.as_ref().map_or(vcount, |a| a.count))
             };
@@ -395,14 +396,18 @@ fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
                 prim,
             };
             if prim.mode == Mode::Points {
-                ptotal += prim.vcount;
+                ptotal += if prim.icount > 0 {
+                    prim.icount
+                } else {
+                    prim.vcount
+                };
                 point_jobs.push(job);
             } else {
                 vtotal += prim.vcount;
                 itotal += prim.icount;
                 jobs.push(job);
             }
-            if vtotal + ptotal > MAX_VERTICES || itotal > MAX_INDICES {
+            if vtotal + ptotal > MAX_VERTICES || itotal > MAX_INDICES || ptotal > MAX_POINTS {
                 return Err(bad("the model has too many vertices"));
             }
         }
@@ -480,16 +485,24 @@ fn read_points(jobs: &[Job]) -> Result<PointsBuild, ModelError> {
             let mut vertices = vec![Vertex::default(); job.vcount];
             fill_vertices(job, &mut vertices)?;
             let normal = job.normal.is_some();
-            Ok(vertices
+            let point = |v: &Vertex| Point::new(v.position, v.color, normal.then_some(v.normal));
+            let Some(acc) = &job.indices else {
+                return Ok(vertices.iter().map(point).collect());
+            };
+            // Indexed points: the vertex each index names, in the order of the indices.
+            let picks = read_indices(acc)?;
+            if picks.iter().any(|&i| i as usize >= vertices.len()) {
+                return Err(bad("an index points past the last vertex"));
+            }
+            Ok(picks
                 .iter()
-                .map(|v| Point::new(v.position, v.color, normal.then_some(v.normal)))
+                .map(|&i| point(&vertices[i as usize]))
                 .collect())
         })
         .collect::<Result<_, ModelError>>()?;
     Ok(PointsBuild {
         points: chunks.concat(),
         colors: jobs.iter().any(|j| j.color.is_some()),
-        normals: jobs.iter().any(|j| j.normal.is_some()),
     })
 }
 

@@ -668,7 +668,7 @@ model_missing_files = "Mancano alcuni file di questo modello; i colori o le text
 info_model_triangles = "Triangoli"
 info_model_vertices = "Vertici"
 info_model_parts = "Parti"
-info_model_points = "Points"
+info_model_points = "Punti"
 info_model_textures = "Texture"
 info_model_missing = "File mancanti"
 

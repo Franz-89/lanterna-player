@@ -118,7 +118,7 @@ pub const POINT_MIN_PIXELS: f32 = 1.5;
 /// A point never takes more than this many pixels, so a close one does not swallow the screen.
 pub const POINT_MAX_PIXELS: f32 = 16.0;
 
-/// The block of a cloud (`b2`, WGSL group 2): 32 bytes.
+/// The block of a cloud (`b2`, WGSL group 2): 48 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CloudUniforms {
@@ -127,10 +127,12 @@ pub struct CloudUniforms {
     pub size: [f32; 4],
     /// 1 / width and 1 / height of the viewport, in pixels.
     pub pixel: [f32; 4],
+    /// The soft ramp along the up axis (see [`CloudInfo::ramp`]).
+    pub ramp: [f32; 4],
 }
 
 impl CloudUniforms {
-    pub const SIZE: usize = 32;
+    pub const SIZE: usize = 48;
 
     /// The block for drawing the cloud of a scene with `total` points in a viewport of `width` x
     /// `height` pixels, and how many points to draw (see [`points_drawn`](super::points_drawn)): a
@@ -141,7 +143,7 @@ impl CloudUniforms {
         total: usize,
         (width, height): (u32, u32),
     ) -> (Self, usize) {
-        let (count, grow) = points_drawn(total, frame.moving);
+        let (count, grow) = points_drawn(total, frame.point_budget);
         let (w, h) = (width.max(1) as f32, height.max(1) as f32);
         let uniforms = Self {
             size: [
@@ -152,6 +154,7 @@ impl CloudUniforms {
                 frame.projection[5].abs() * 0.5 * h,
             ],
             pixel: [1.0 / w, 1.0 / h, 0.0, 0.0],
+            ramp: cloud.ramp,
         };
         (uniforms, count)
     }
@@ -255,7 +258,7 @@ mod tests {
             light: [0.0, 1.0, 0.0],
             wireframe: false,
             layers,
-            moving: false,
+            point_budget: usize::MAX,
         }
     }
 

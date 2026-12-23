@@ -15,6 +15,8 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 
 const POINT_BYTES: usize = size_of::<Point>();
+/// Points per buffer: 80 MB, well inside what a Direct3D 11 device must take for one resource.
+const CHUNK_POINTS: usize = 4 << 20;
 
 /// The dynamic constant buffer of the cloud block (`b2`).
 pub(super) fn create_block(device: &ID3D11Device) -> Result<ID3D11Buffer, D3dError> {
@@ -33,9 +35,9 @@ pub(super) fn create_block(device: &ID3D11Device) -> Result<ID3D11Buffer, D3dErr
     buffer.ok_or_else(|| D3dError::Failed("cloud constants: no buffer".into()))
 }
 
-/// The points of the loaded scene.
+/// The points of the loaded scene, in buffers of `CHUNK_POINTS` (one resource has a size limit).
 pub(super) struct GpuCloud {
-    buffer: ID3D11Buffer,
+    chunks: Vec<(ID3D11Buffer, usize)>,
     info: CloudInfo,
     total: usize,
 }
@@ -46,28 +48,32 @@ impl GpuCloud {
         points: &[Point],
         info: CloudInfo,
     ) -> Result<Self, D3dError> {
-        let bytes = points.len() * POINT_BYTES;
-        let desc = D3D11_BUFFER_DESC {
-            ByteWidth: u32::try_from(bytes)
-                .ok()
-                .filter(|&b| b <= i32::MAX as u32)
-                .ok_or_else(|| D3dError::Failed("the cloud is too big for a GPU buffer".into()))?,
-            Usage: D3D11_USAGE_IMMUTABLE,
-            BindFlags: D3D11_BIND_VERTEX_BUFFER.0 as u32,
-            ..Default::default()
-        };
-        let data = D3D11_SUBRESOURCE_DATA {
-            pSysMem: points.as_ptr().cast(),
-            SysMemPitch: 0,
-            SysMemSlicePitch: 0,
-        };
-        let mut buffer = None;
-        // SAFETY: `points` lives through the call and holds `ByteWidth` bytes of plain data.
-        ctx("the points", unsafe {
-            device.CreateBuffer(&desc, Some(&data), Some(&mut buffer))
-        })?;
+        let chunks = points
+            .chunks(CHUNK_POINTS)
+            .map(|piece| {
+                let desc = D3D11_BUFFER_DESC {
+                    ByteWidth: (piece.len() * POINT_BYTES) as u32,
+                    Usage: D3D11_USAGE_IMMUTABLE,
+                    BindFlags: D3D11_BIND_VERTEX_BUFFER.0 as u32,
+                    ..Default::default()
+                };
+                let data = D3D11_SUBRESOURCE_DATA {
+                    pSysMem: piece.as_ptr().cast(),
+                    SysMemPitch: 0,
+                    SysMemSlicePitch: 0,
+                };
+                let mut buffer = None;
+                // SAFETY: `piece` lives through the call and holds `ByteWidth` bytes of plain data.
+                ctx("the points", unsafe {
+                    device.CreateBuffer(&desc, Some(&data), Some(&mut buffer))
+                })?;
+                let buffer =
+                    buffer.ok_or_else(|| D3dError::Failed("the points: no buffer".into()))?;
+                Ok((buffer, piece.len()))
+            })
+            .collect::<Result<Vec<_>, D3dError>>()?;
         Ok(Self {
-            buffer: buffer.ok_or_else(|| D3dError::Failed("the points: no buffer".into()))?,
+            chunks,
             info,
             total: points.len(),
         })
@@ -104,18 +110,27 @@ impl GpuCloud {
             context.OMSetDepthStencilState(&p.depth_write, 0);
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             context.IASetInputLayout(&p.point_layout);
-            let (stride, offset) = (POINT_BYTES as u32, 0u32);
-            context.IASetVertexBuffers(
-                0,
-                1,
-                Some(&Some(self.buffer.clone())),
-                Some(&stride),
-                Some(&offset),
-            );
             context.VSSetShader(&p.point_vertex_shader, None);
             context.PSSetShader(&p.point_pixel_shader, None);
             context.VSSetConstantBuffers(2, Some(&[Some(block.clone())]));
-            context.DrawInstanced(4, count as u32, 0, 0);
+            // The first `count` points: whole buffers, then the head of the next one.
+            let (stride, offset) = (POINT_BYTES as u32, 0u32);
+            let mut left = count;
+            for (buffer, len) in &self.chunks {
+                if left == 0 {
+                    break;
+                }
+                let take = left.min(*len);
+                context.IASetVertexBuffers(
+                    0,
+                    1,
+                    Some(&Some(buffer.clone())),
+                    Some(&stride),
+                    Some(&offset),
+                );
+                context.DrawInstanced(4, take as u32, 0, 0);
+                left -= take;
+            }
         }
         Ok(())
     }

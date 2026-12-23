@@ -3,15 +3,15 @@
 
 use glow::HasContext;
 
-/// Uniform buffer binding points the renderer uses: the frame block and the material block.
-pub(super) const UBO_POINTS: usize = 2;
+/// Uniform buffer binding points the renderer uses: the frame, material and cloud blocks.
+pub(super) const UBO_POINTS: usize = 3;
 /// Texture units the model shader reads: one per material slot.
 pub(super) const TEXTURE_UNITS: usize = 5;
 
 /// Everything a draw or an upload may change, read from the context before and written back after.
 ///
 /// What it covers: framebuffer, renderbuffer, program, vertex array, array buffer and uniform buffer
-/// bindings (the generic one and points 0 and 1), the active texture unit and the 2D texture and the
+/// bindings (the generic one and points 0 to 2), the active texture unit and the 2D texture and the
 /// sampler bound on each of the first [`TEXTURE_UNITS`] units, viewport, scissor, depth test and function and mask, blending and its functions, face
 /// culling, stencil test, polygon offset, polygon mode (desktop), colour mask, clear colour and
 /// depth, and the pixel unpack state. The element buffer is state of the vertex array and the

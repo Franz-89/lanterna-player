@@ -205,10 +205,13 @@ impl GlRenderer {
             if !scene.points.is_empty() && self.points.is_none() {
                 match PointProgram::create(&self.gl, self.es) {
                     Ok(program) => self.points = Some(program),
-                    Err(e) => {
+                    // A context that cannot instance: the triangles still show, a cloud alone
+                    // is refused.
+                    Err(e) if !scene.has_triangles() => {
                         saved.restore(&self.gl);
                         return Err(e);
                     }
+                    Err(_) => {}
                 }
             }
             let uploaded = self.upload(scene, vertex_bytes, index_bytes);
@@ -278,7 +281,7 @@ impl GlRenderer {
             gl.buffer_data_u8_slice(glow::UNIFORM_BUFFER, &blocks, glow::STATIC_DRAW);
             check_memory(gl, "the materials")?;
 
-            let cloud = if scene.points.is_empty() {
+            let cloud = if scene.points.is_empty() || self.points.is_none() {
                 None
             } else {
                 Some(Cloud::upload(gl, &scene.points, scene.cloud, &mut created)?)

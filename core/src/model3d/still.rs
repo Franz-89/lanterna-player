@@ -84,7 +84,7 @@ pub fn home_frame(scene: &Scene, aspect: f64) -> ModelFrame {
         light: light_for_view(&view),
         wireframe: false,
         layers: ModelLayers::ALL,
-        moving: false,
+        point_budget: usize::MAX,
     }
 }
 

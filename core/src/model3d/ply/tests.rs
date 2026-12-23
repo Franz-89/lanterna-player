@@ -510,3 +510,44 @@ fn unused_ascii_elements_are_skipped_without_collecting_their_lines() {
     text.push_str("0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n");
     assert_eq!(load(text.as_bytes()).unwrap().triangle_count(), 1);
 }
+
+#[test]
+fn zero_normals_in_the_file_are_no_normals() {
+    use V::*;
+    let header = "element vertex 2\nproperty float x\nproperty float y\nproperty float z\n\
+        property float nx\nproperty float ny\nproperty float nz\n";
+    let rows: [&[V]; 2] = [
+        &[F32(0.), F32(0.), F32(0.), F32(0.), F32(0.), F32(0.)],
+        &[F32(0.), F32(2.), F32(0.), F32(0.), F32(0.), F32(0.)],
+    ];
+    let scene = load(&ply(Encoding::Little, header, &rows)).unwrap();
+    assert!(scene.points.iter().all(|p| !p.has_normal()));
+    // With nothing to show the shape, the ramp does: the upper point is lighter.
+    assert!(scene.points[1].color[0] > scene.points[0].color[0]);
+}
+
+#[test]
+fn splat_columns_in_a_file_with_faces_do_not_make_it_a_cloud() {
+    use V::*;
+    let header = "element vertex 3\nproperty float x\nproperty float y\nproperty float z\n\
+        property float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\nproperty float opacity\n\
+        element face 1\nproperty list uchar int vertex_indices\n";
+    let row = |x: f32, y: f32| [F32(x), F32(y), F32(0.), F32(0.), F32(0.), F32(0.), F32(-9.)];
+    let (a, b, c) = (row(0., 0.), row(1., 0.), row(0., 1.));
+    let face = [U8(3), I32(0), I32(1), I32(2)];
+    let rows: [&[V]; 4] = [&a, &b, &c, &face];
+    let scene = load(&ply(Encoding::Little, header, &rows)).unwrap();
+    assert_eq!(scene.triangle_count(), 1);
+    assert!(
+        scene.points.is_empty(),
+        "the faint splat rule is not applied to a mesh"
+    );
+}
+
+#[test]
+fn a_header_that_claims_too_many_points_is_refused_before_anything_is_allocated() {
+    let header =
+        "element vertex 4000000000\nproperty float x\nproperty float y\nproperty float z\n";
+    let rows: [&[V]; 1] = [&[V::F32(0.), V::F32(0.), V::F32(0.)]];
+    assert!(load(&ply(Encoding::Little, header, &rows)).is_err());
+}

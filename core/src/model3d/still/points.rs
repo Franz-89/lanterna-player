@@ -8,7 +8,7 @@ use super::raster::{Band, clip_of};
 use super::shade::{Shader, V3};
 use super::texels::decode_srgb;
 use super::{SUPERSAMPLE, encode};
-use crate::model3d::{ModelFrame, ModelLayer, Point, SPREAD_ABOVE, Scene};
+use crate::model3d::{ModelFrame, ModelLayer, Point, SPREAD_ABOVE, Scene, ramp_level};
 
 /// The most a point takes of the picture, in picture pixels (a thumbnail is small).
 const MAX_PIXELS: f32 = 6.0;
@@ -39,7 +39,11 @@ pub(super) fn splats(
     let view_proj = shader.view_proj();
     let pixels_per_unit = frame.projection[5].abs() * 0.5 * height as f32;
     let samples = SUPERSAMPLE as f32;
-    let colored = frame.layers.contains(ModelLayer::Color);
+    let clay = if frame.layers.contains(ModelLayer::Color) {
+        Ok(())
+    } else {
+        Err(&scene.cloud.ramp)
+    };
     let eye = shader.eye();
     scene.points[..count]
         .par_iter()
@@ -65,18 +69,23 @@ pub(super) fn splats(
                 x: span(sx, width)?,
                 y: span(sy, height)?,
                 z: (clip[2] * inv) as f32,
-                rgb: encoded(shader, p, eye, colored),
+                rgb: encoded(shader, p, eye, clay),
             })
         })
         .collect()
 }
 
 /// The encoded colour of a point: its colour as it is, or lit like a mesh when it has a normal.
-fn encoded(shader: &Shader, p: &Point, eye: V3, colored: bool) -> [f32; 3] {
-    let mut albedo: V3 = if colored {
-        std::array::from_fn(|k| decode_srgb(p.color[k]))
-    } else {
-        [0.6; 3]
+/// With the Colour layer off (`clay` holds the cloud's ramp) it is grey clay, or the ramp when it
+/// has no normal.
+fn encoded(shader: &Shader, p: &Point, eye: V3, clay: Result<(), &[f32; 4]>) -> [f32; 3] {
+    let mut albedo: V3 = match clay {
+        Ok(()) => std::array::from_fn(|k| decode_srgb(p.color[k])),
+        Err(_) if p.has_normal() => [0.6; 3],
+        Err(ramp) => {
+            let t: f32 = (0..3).map(|k| p.position[k] * ramp[k]).sum::<f32>() + ramp[3];
+            [decode_srgb((ramp_level(t) * 255.0 + 0.5) as u8); 3]
+        }
     };
     if p.has_normal() {
         let to_eye: V3 = std::array::from_fn(|k| eye[k] - p.position[k]);
