@@ -3,12 +3,27 @@ use serde_json::{Value, json};
 use super::super::scene::{AlphaMode, Slot, TextureRole, TextureSource, Warning, Wrap};
 use super::super::{ModelError, ModelFormat, Scene, load, load_bytes};
 
+mod draco;
+mod ktx2;
+mod meshopt;
+mod webp;
+
 const F32: u32 = 5126;
 const U8: u32 = 5121;
 const I8: u32 = 5120;
 const U16: u32 = 5123;
 const I16: u32 = 5122;
 const U32: u32 = 5125;
+
+/// The embedded images of a texture source, best first (a choice lists several).
+fn embedded(source: &crate::model3d::TextureSource) -> Vec<Vec<u8>> {
+    use crate::model3d::TextureSource;
+    match source {
+        TextureSource::Embedded { bytes, .. } => vec![bytes.to_vec()],
+        TextureSource::Choice(all) => all.iter().flat_map(embedded).collect(),
+        TextureSource::File(_) => Vec::new(),
+    }
+}
 
 fn base64(data: &[u8]) -> String {
     const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -846,33 +861,29 @@ fn with_extensions(required: &[&str], used: &[&str]) -> Vec<u8> {
 }
 
 #[test]
-fn compressed_and_unknown_required_extensions_are_refused_by_name() {
+fn unknown_required_extensions_are_refused_by_name() {
     let name = |bytes: Vec<u8>| match parse(&bytes) {
         Err(ModelError::Unsupported(n)) => n,
         other => panic!("{other:?}"),
     };
     assert_eq!(
-        name(with_extensions(
-            &["KHR_draco_mesh_compression"],
-            &["KHR_draco_mesh_compression"]
-        )),
-        "Draco"
-    );
-    assert_eq!(
-        name(with_extensions(&["EXT_meshopt_compression"], &[])),
-        "meshopt"
-    );
-    assert_eq!(
         name(with_extensions(&["VENDOR_magic"], &[])),
         "VENDOR_magic"
     );
-    assert!(
-        parse(&with_extensions(
-            &["KHR_mesh_quantization"],
-            &["KHR_mesh_quantization"]
-        ))
-        .is_ok()
-    );
+    // The ones that are handled are accepted, also in a file that has nothing compressed.
+    for known in [
+        "KHR_mesh_quantization",
+        "KHR_draco_mesh_compression",
+        "EXT_meshopt_compression",
+        "KHR_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_texture_basisu",
+    ] {
+        assert!(
+            parse(&with_extensions(&[known], &[known])).is_ok(),
+            "{known}"
+        );
+    }
 }
 
 #[test]

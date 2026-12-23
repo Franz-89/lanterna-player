@@ -436,6 +436,29 @@ fn position_hash(key: [u32; 3]) -> u64 {
     h ^ (h >> 31)
 }
 
+/// The hash of a key of `N` words (the position hash for three).
+fn key_hash<const N: usize>(key: [u32; N]) -> u64 {
+    if N == 3 {
+        return position_hash([key[0], key[1], key[2]]);
+    }
+    let mut h = 0x9E37_79B9_7F4A_7C15u64;
+    for &k in &key {
+        h = (h.rotate_left(29) ^ u64::from(k)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    }
+    h ^ (h >> 31)
+}
+
+/// For each of `n` items, the lowest index of an item with the same key of `N` words: the weld of
+/// a loader that knows which attribute values each corner uses (equal indices, equal vertex).
+pub(crate) fn weld_keys<const N: usize, K>(n: usize, key_of: K) -> Vec<u32>
+where
+    K: Fn(usize) -> [u32; N] + Sync,
+{
+    let parallel = n > PARALLEL_MIN_TRIANGLES * 3;
+    // A mesh from a modelling program shares most of its corners with a neighbour.
+    weld_by(n, parallel, n / 2, &key_of)
+}
+
 /// True when positions repeat among the first vertices (a soup shares every position between
 /// several triangles that sit next to each other).
 fn repeats_early(vertices: &[Vertex]) -> bool {
@@ -481,9 +504,9 @@ fn weld(vertices: &[Vertex], parallel: bool, soup: bool) -> Vec<u32> {
 /// four times bigger, up to twice the item count. Past that (keys that crowd into the same slots on
 /// purpose) the items are sorted instead, which costs the same for any input and gives the same
 /// answer.
-fn weld_by<K>(n: usize, parallel: bool, slots: usize, key_of: &K) -> Vec<u32>
+fn weld_by<const N: usize, K>(n: usize, parallel: bool, slots: usize, key_of: &K) -> Vec<u32>
 where
-    K: Fn(usize) -> [u32; 3] + Sync,
+    K: Fn(usize) -> [u32; N] + Sync,
 {
     let cap = n.saturating_mul(2).next_power_of_two().max(16);
     let mut size = slots.next_power_of_two().max(16);
@@ -498,13 +521,13 @@ where
 
 /// [`weld_by`] by sorting the items by key and index: the first of every run of equal keys is the
 /// lowest index.
-fn weld_sorted<K>(n: usize, parallel: bool, key_of: &K) -> Vec<u32>
+fn weld_sorted<const N: usize, K>(n: usize, parallel: bool, key_of: &K) -> Vec<u32>
 where
-    K: Fn(usize) -> [u32; 3] + Sync,
+    K: Fn(usize) -> [u32; N] + Sync,
 {
     #[cfg(test)]
     SORT_FALLBACKS.fetch_add(1, Relaxed);
-    let mut order: Vec<([u32; 3], u32)> = par_map(n, parallel, |i| (key_of(i), i as u32));
+    let mut order: Vec<([u32; N], u32)> = par_map(n, parallel, |i| (key_of(i), i as u32));
     if parallel {
         order.par_sort_unstable();
     } else {
@@ -548,9 +571,14 @@ const MAX_PROBES: usize = 64;
 /// One attempt of [`weld_by`] with a table of `size` slots (a power of two); `None` when it was
 /// too small. An entry holds the high half of the hash (to skip other keys without reading them)
 /// and the item number plus one.
-fn weld_with<K>(n: usize, parallel: bool, size: usize, key_of: &K) -> Option<Vec<u32>>
+fn weld_with<const N: usize, K>(
+    n: usize,
+    parallel: bool,
+    size: usize,
+    key_of: &K,
+) -> Option<Vec<u32>>
 where
-    K: Fn(usize) -> [u32; 3] + Sync,
+    K: Fn(usize) -> [u32; N] + Sync,
 {
     let mask = size - 1;
     let limit = MAX_PROBES.min(size);
@@ -562,7 +590,7 @@ where
 
     for_each_index(n, parallel, |v| {
         let key = key_of(v);
-        let h = position_hash(key);
+        let h = key_hash(key);
         let mut slot = h as usize & mask;
         for _ in 0..limit {
             let mut e = table[slot].load(Relaxed);
@@ -585,7 +613,7 @@ where
     }
     Some(par_map(n, parallel, |v| {
         let key = key_of(v);
-        let h = position_hash(key);
+        let h = key_hash(key);
         let mut slot = h as usize & mask;
         loop {
             let e = table[slot].load(Relaxed);

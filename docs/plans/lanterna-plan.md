@@ -1968,8 +1968,8 @@ Still to do, found during this work:
 - [x] Shader and OpenGL renderer
 - [x] Commands, menu, gear panel and texts
 - [x] Windows: Direct3D renderer and controls
-- [ ] Linux and macOS
-- [ ] Pictures compared before and after, opening times unchanged, cards, review, PR merged
+- [x] Linux and macOS
+- [x] Pictures compared before and after, opening times unchanged, cards, review, PR merged
 
 ### 10.J More formats
 
@@ -1977,12 +1977,12 @@ Still to do, found during this work:
 - `.blend`: the file holds the starting mesh and the list of modifiers, which Blender computes. Candidate: when Blender is installed, it converts the file in the background (no window, scripts off, temporary glb) and Lanterna shows the result; without it, the starting mesh with a notice. A small reader (`blend` crate, 0.07 MB) opened files from 2.80 to 5.2 in 4 to 7 ms. Tried with Blender 5.3.1: files from 2.80 to 5.2 convert in 1.7 to 2.7 s, of which about 1.5 s is Blender starting; a cube with bevel and array goes from 12 to 900 triangles as it should; a million triangles take 5.5 s. The result is kept in the cache, so the wait is only for the first opening.
 - STEP needs a CAD engine (Open CASCADE, about 7.6 MB as WebAssembly): only as an optional download, if it is wanted at all.
 - Gaussian splats need a renderer of their own: a separate evaluation, after the other formats.
-- [ ] WebP textures
-- [ ] Draco and meshopt
-- [ ] FBX
-- [ ] 3MF
+- [x] WebP textures
+- [x] Draco and meshopt
+- [x] FBX
+- [x] 3MF
 - [ ] Point clouds
-- [ ] KTX2 textures
+- [x] KTX2 textures
 - [ ] USDZ: trial on real files, then the decision
 - [x] `.blend`: trial of the conversion through Blender
 - [ ] `.blend`: conversion through the installed Blender with a waiting notice and a cache; the starting mesh with a notice without it

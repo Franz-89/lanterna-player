@@ -124,6 +124,8 @@ fn model_format_name(format: ModelFormat) -> &'static str {
         ModelFormat::Ply => "PLY",
         ModelFormat::Gltf => "glTF 2.0",
         ModelFormat::Glb => "glTF 2.0 binary (glb)",
+        ModelFormat::Fbx => "Autodesk FBX",
+        ModelFormat::ThreeMf => "3MF",
     }
 }
 
