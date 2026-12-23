@@ -1,6 +1,7 @@
 //! The panel laid over the video: the settings, about, shortcuts, playlist or gear panel, drawn in panel-local
 //! coordinates (the origin is the panel's top-left corner). The models are the core's. The layer places the glass body and fades and slides it in.
 
+use lanterna_core::panels::gear::gear_width;
 use lanterna_core::panels::{close_rect, scroll_thumb, viewport_height};
 
 use super::about::AboutPanel;
@@ -31,7 +32,10 @@ impl Panel {
             Panel::About(p) => p.set_height(height),
             Panel::Shortcuts(p) => p.set_size(ShortcutsPanel::width_for(client_w), height),
             Panel::Playlist(p) => p.set_size(PlaylistPanel::width_for(client_w), height),
-            Panel::Gear(p) => p.set_max_height(height),
+            Panel::Gear(p) => {
+                p.width = gear_width(client_w);
+                p.set_max_height(height);
+            }
         }
     }
 
@@ -41,7 +45,7 @@ impl Panel {
         match self {
             Panel::Shortcuts(_) => ShortcutsPanel::width_for(client_w),
             Panel::Playlist(_) => PlaylistPanel::width_for(client_w),
-            Panel::Gear(_) => theme::GEAR_W,
+            Panel::Gear(_) => gear_width(client_w),
             _ => theme::SETTINGS_W,
         }
     }
