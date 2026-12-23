@@ -222,7 +222,7 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 
 ## 3D models
 
-Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one and one with textures.
+Files to try: any `.obj`, `.stl`, `.ply`, `.gltf`, `.glb`, `.fbx` or `.3mf`, best a large one and one with textures.
 
 - [ ] On Windows, with a real mouse and keyboard: drag turns the model and it slows down gently after a quick release; Shift + drag and the middle button move it; the wheel zooms where the pointer is; Ctrl + arrows turn it; W, Space, Ctrl+0, I and double click do what the shortcuts panel (F1) says.
 - [ ] On a Mac: the same with the trackpad (two-finger pinch zooms, ⌥ + arrows turn), on a Retina screen the edges are smooth, and the model stays in place while the window is resized and in full screen.
@@ -230,6 +230,7 @@ Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one an
 - [ ] With a touch screen: one finger turns, two fingers zoom.
 - [ ] Layers, with `samples/models/gltf/DamagedHelmet` (colour, relief, metal, glow and shadows): the model first shows plain, then the textures arrive. Keys 1 to 5 switch colour, relief, metal, glow and shadows; with 1 off the helmet is grey clay, with 4 off the visor lights stop glowing. The menu (right click ▸ 3D models ▸ Layers) shows five checked entries with their keys, and they follow the keys.
 - [ ] Compressed models, with `samples/models/gltf/CarConcept/glTF-KTX-BasisU-Draco`, `BrainStem/glTF-Meshopt` and `CarConcept/glTF-WEBP`: each opens as fast as its plain variant and looks the same, textures included.
+- [ ] FBX and 3MF, with `samples/models/fbx/threejs/monkey.fbx` (its checker texture sits in `monkey.fbm/`), `samples/models/fbx/ufbx-data/blender_340_z_up_7400_binary.fbx` and `samples/models/3mf/3mf-samples/sphere_logo.3mf`: each opens upright, the monkey and the sphere show their textures, and a 3MF from your own slicer shows its colours. Double-click a `.fbx` and a `.3mf` in Explorer, Finder and a Linux file manager: Lanterna is offered in "Open with".
 - [ ] Click the gear (Settings) of the bar with the helmet open: five switches; click several in a row: each one changes the picture and the panel stays open. Esc or a click outside closes it.
 - [ ] Open a bare model (`samples/models/stl/3DBenchy.stl`): the gear is off, keys 1 to 5 do nothing and there is no Layers submenu. With `samples/models/casual-effects/crytek_sponza/sponza.obj` (bump maps), relief shows bricks with depth.
 - [ ] Switch glow off on the helmet, then open another model with Next: it opens with glow off if it has that layer, and the gear shows it unchecked. Closing and starting the app gives all layers on again.
@@ -238,7 +239,7 @@ Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one an
 - [ ] Move the window between two screens with different scaling while a model is open: the model stays sharp.
 - [ ] Open an `.obj` without its `.mtl` or textures: the model shows in plain colour, a notice says that files are missing, and Information (I) names them.
 - [ ] Open a few models, then go back to the start screen: "Continue watching" shows a picture of each. On the Mac and on Linux, Now Playing and the media controls show it too.
-- [ ] After installing, right-click an `.obj`, an `.stl` and a `.glb` in Explorer, in Finder and in a Linux file manager: "Open with" lists Lanterna, and the default program is the one it was before. On Windows, Settings ▸ Apps ▸ Default apps ▸ Lanterna lists the 3D types, and uninstalling removes them.
+- [ ] After installing, right-click an `.obj`, an `.stl`, a `.glb` and a `.3mf` in Explorer, in Finder and in a Linux file manager: "Open with" lists Lanterna, and the default program is the one it was before. On Windows, Settings ▸ Apps ▸ Default apps ▸ Lanterna lists the 3D types, and uninstalling removes them.
 
 ## Pictures: associations, HDR, motion, 360 and touch
 

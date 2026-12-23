@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use lanterna_core::model3d::{self, EXTENSIONS};
 
-const RUNS: usize = 3;
+const RUNS: usize = 5;
 
 fn models_dir() -> PathBuf {
     std::env::var_os("LANTERNA_MODELS")

@@ -19,3 +19,10 @@ pub enum ModelError {
     #[error("the model has no geometry")]
     Empty,
 }
+
+impl ModelError {
+    /// A [`Malformed`](Self::Malformed) error with the given text.
+    pub(crate) fn malformed(message: impl Into<String>) -> Self {
+        Self::Malformed(message.into())
+    }
+}

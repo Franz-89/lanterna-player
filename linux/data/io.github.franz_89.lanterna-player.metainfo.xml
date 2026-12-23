@@ -287,6 +287,7 @@
     <mediatype>model/stl</mediatype>
     <mediatype>model/gltf+json</mediatype>
     <mediatype>model/gltf-binary</mediatype>
+    <mediatype>model/3mf</mediatype>
   </provides>
 
   <releases>

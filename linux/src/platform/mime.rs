@@ -168,6 +168,7 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     ("stl", &["model/stl"]),
     ("gltf", &["model/gltf+json"]),
     ("glb", &["model/gltf-binary"]),
+    ("3mf", &["model/3mf"]),
 ];
 
 /// Extensions the core opens for which shared-mime-info has no type (raw or rare containers): the
@@ -177,7 +178,7 @@ pub const NO_MIME_TYPE: &[&str] = &[
     "dav", "nuv", "gxf", "vro", "w64", "caf", "eac3", "ec3", "thd", "mlp", "mpa", "mp1", "bwf",
     "vqf", // Pictures without a shared-mime-info type.
     "pam", "jls", "dpx", "dcs", "rwl", // 3D models.
-    "ply",
+    "ply", "fbx",
 ];
 
 #[cfg(test)]

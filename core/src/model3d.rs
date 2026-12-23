@@ -1,4 +1,4 @@
-//! 3D models: loading OBJ, STL, PLY and glTF files into a [`Scene`] that a renderer uploads as it is.
+//! 3D models: loading OBJ, STL, PLY, glTF, FBX and 3MF files into a [`Scene`] that a renderer uploads as it is.
 //!
 //! One file per concern: `scene` (the data), `format` (extensions and sniffing), one loader per
 //! format, `normals` (missing normals), `mesh` (what the loaders of plain triangle meshes share),
@@ -12,6 +12,7 @@ pub mod slots;
 
 mod color;
 mod error;
+mod fbx;
 mod format;
 mod frame;
 mod gltf;
@@ -19,6 +20,7 @@ mod layers;
 mod mesh;
 mod normals;
 mod obj;
+mod place;
 mod plan;
 mod ply;
 mod resource;
@@ -28,6 +30,7 @@ mod still;
 mod stl;
 mod texture;
 mod texture_stream;
+mod threemf;
 
 use std::path::Path;
 
@@ -68,6 +71,8 @@ pub fn load_bytes(
         ModelFormat::Stl => stl::load(bytes),
         ModelFormat::Ply => ply::load(bytes),
         ModelFormat::Gltf | ModelFormat::Glb => gltf::load(bytes, base_dir),
+        ModelFormat::Fbx => fbx::load(bytes, base_dir),
+        ModelFormat::ThreeMf => threemf::load(bytes),
     }
 }
 

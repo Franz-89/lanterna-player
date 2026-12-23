@@ -276,3 +276,31 @@ fn gltf_survives_damage() {
     let json = GLTF_JSON.replace(r#","uri":"BUFFER""#, "");
     shake("glb", &glb(&json, &bin), ModelFormat::Glb, Some(dir.path()));
 }
+
+#[test]
+fn fbx_survives_damage() {
+    let [ascii, binary] = super::fbx::tests::both(&super::fbx::tests::sample());
+    shake("ascii fbx", &ascii, ModelFormat::Fbx, None);
+    shake("binary fbx", &binary, ModelFormat::Fbx, None);
+}
+
+#[test]
+fn threemf_survives_damage() {
+    use super::threemf::tests::{model, package};
+    let part = model(
+        r#"<object id="1" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="1" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object><object id="2"><components><component objectid="1" transform="1 0 0 0 1 0 0 0 1 1 2 3"/></components></object>"#,
+        r#"<item objectid="2"/>"#,
+    );
+    shake(
+        "deflated 3mf",
+        &package(&part, true),
+        ModelFormat::ThreeMf,
+        None,
+    );
+    shake(
+        "stored 3mf",
+        &package(&part, false),
+        ModelFormat::ThreeMf,
+        None,
+    );
+}

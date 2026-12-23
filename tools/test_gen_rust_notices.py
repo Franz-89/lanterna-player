@@ -57,6 +57,13 @@ class LicenceFiles(unittest.TestCase):
             self.assertIn("Copyright (c) 2016-2026 Arseny Kapoulkine\n\nPermission is hereby granted.", text)
             self.assertNotIn("int f", text)
 
+    def test_ufbx_notice_carries_the_mit_terms_and_the_authors(self):
+        with tempfile.TemporaryDirectory() as d:
+            pkg = {"name": "ufbx", "manifest_path": str(Path(d) / "Cargo.toml"), "authors": ["B. Author <b@example.com>"]}
+            text, = gen.notice_texts(pkg)
+        self.assertIn("Copyright (c) B. Author", text)
+        self.assertIn("Permission is hereby granted", text)
+
     def test_vad_notices_include_the_bundled_c_library(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

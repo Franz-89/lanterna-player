@@ -10,10 +10,12 @@ pub enum ModelFormat {
     Ply,
     Gltf,
     Glb,
+    Fbx,
+    ThreeMf,
 }
 
 /// File extensions of the supported formats, lowercase and without the dot.
-pub const EXTENSIONS: &[&str] = &["obj", "stl", "ply", "gltf", "glb"];
+pub const EXTENSIONS: &[&str] = &["obj", "stl", "ply", "gltf", "glb", "fbx", "3mf"];
 
 impl ModelFormat {
     fn from_extension(ext: &str) -> Option<Self> {
@@ -23,6 +25,8 @@ impl ModelFormat {
             "ply" => Some(Self::Ply),
             "gltf" => Some(Self::Gltf),
             "glb" => Some(Self::Glb),
+            "fbx" => Some(Self::Fbx),
+            "3mf" => Some(Self::ThreeMf),
             _ => None,
         }
     }
@@ -44,8 +48,17 @@ pub fn sniff(bytes: &[u8], by_extension: Option<ModelFormat>) -> Option<ModelFor
         return Some(ModelFormat::Ply);
     }
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    if text.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') {
+    let first = text.iter().position(|b| !b.is_ascii_whitespace());
+    if first.map(|i| text[i]) == Some(b'{') {
         return Some(ModelFormat::Gltf);
+    }
+    if bytes.starts_with(b"PK") && super::threemf::is_package(bytes) {
+        return Some(ModelFormat::ThreeMf);
+    }
+    if bytes.starts_with(b"Kaydara FBX Binary")
+        || first.is_some_and(|i| text[i..].starts_with(b"; FBX"))
+    {
+        return Some(ModelFormat::Fbx);
     }
     if by_extension.is_some() {
         return by_extension;

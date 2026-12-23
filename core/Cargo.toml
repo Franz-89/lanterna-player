@@ -39,6 +39,8 @@ draco-core = { version = "=2.5.1", default-features = false, features = ["decode
 meshopt = { version = "0.7", default-features = false }
 # KTX2 textures (Basis Universal ETC1S and UASTC, zstd) transcoded to RGBA8; pure Rust.
 basisu = "=0.1.1"
+# FBX files (ufbx, a C library written for untrusted input, built through `cc`); reads FBX only, never other files.
+ufbx = "=0.11.7"
 # OpenGL entry points of the 3D model renderer, loaded through the host's `get_proc_address`.
 glow = { version = "0.18", default-features = false }
 

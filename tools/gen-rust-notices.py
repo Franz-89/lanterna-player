@@ -22,6 +22,21 @@ import re
 import subprocess
 import sys
 
+MIT_TEXT = (
+    "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and "
+    "associated documentation files (the \"Software\"), to deal in the Software without restriction, including "
+    "without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell "
+    "copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the "
+    "following conditions:\n\n"
+    "The above copyright notice and this permission notice shall be included in all copies or substantial "
+    "portions of the Software.\n\n"
+    "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT "
+    "LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO "
+    "EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN "
+    "AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE "
+    "OR OTHER DEALINGS IN THE SOFTWARE."
+)
+
 LICENCE_FILE = re.compile(r"^(licen[cs]e|copying|notice|unlicense)([-_. ].*)?$", re.IGNORECASE)
 
 
@@ -112,6 +127,14 @@ def notice_texts(pkg):
         yield (
             f"meshopt (Rust bindings): Copyright (c) {authors}. Licensed under the MIT license or the Apache "
             "License 2.0, at your option.\n\nmeshoptimizer (bundled in the crate):\n\n" + "\n".join(notice).strip("\n")
+        )
+    if pkg["name"] == "ufbx":
+        # The crate (bindings and the bundled ufbx C library) ships no licence file; it is offered
+        # under MIT or the Unlicense and Lanterna takes the MIT terms.
+        authors = ", ".join(pkg.get("authors") or ["the authors of the ufbx crate"])
+        yield (
+            f"ufbx (Rust bindings and the bundled ufbx C library): Copyright (c) {authors}. Licensed under the MIT "
+            "license or the Unlicense, at your option.\n\n" + MIT_TEXT
         )
     if pkg["name"] == "webrtc-vad":
         for name in ("LICENSE", "PATENTS", "AUTHORS"):

@@ -216,6 +216,8 @@
                 <string>public.3d-content</string>
                 <string>org.khronos.gltf</string>
                 <string>org.khronos.glb</string>
+                <string>com.autodesk.fbx</string>
+                <string>org.3mf.model</string>
             </array>
         </dict>
     </array>
@@ -1474,6 +1476,44 @@
                 <key>public.mime-type</key>
                 <array>
                     <string>model/gltf-binary</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.autodesk.fbx</string>
+            <key>UTTypeDescription</key>
+            <string>Autodesk FBX 3D model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.3d-content</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>fbx</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.3mf.model</string>
+            <key>UTTypeDescription</key>
+            <string>3MF 3D model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.3d-content</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>3mf</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>model/3mf</string>
                 </array>
             </dict>
         </dict>
