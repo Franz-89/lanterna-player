@@ -148,6 +148,7 @@ impl Inner {
                     i18n::text(Key::ModelDamaged).to_owned()
                 });
             }
+            Update::Preparing(preparing) => self.osd_preparing(*preparing),
             // A network source started and failed: nothing plays any more.
             Update::Error(message) if error_class(message) == ErrorClass::PlayAddress => {
                 self.osd_error(|| i18n::text(Key::AddressFailed).to_owned());
@@ -292,6 +293,19 @@ impl Inner {
             .is_some_and(crate::model_mode::lacks_files)
         {
             self.osd_key(Key::ModelMissingFiles, theme::OSD_HOLD);
+        }
+        // A Blender file shown without the modifiers only Blender can apply says so.
+        if let Some(notice) = info
+            .model
+            .as_ref()
+            .and_then(|m| lanterna_core::model3d::modifier_notice(&m.warnings))
+        {
+            let key = if notice.blender_failed {
+                Key::ModelBlendFailed
+            } else {
+                Key::ModelBlendNoBlender
+            };
+            self.osd_warning(move || i18n::text_with(key, &[("names", &notice.names)]));
         }
         if let Some((key, file)) = insta360_notice(info) {
             self.osd_warning(move || match &file {

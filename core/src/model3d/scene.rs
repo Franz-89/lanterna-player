@@ -349,6 +349,12 @@ pub enum Warning {
     IgnoredExtension(String),
     /// Parts of the file that were left out (for example degenerate faces).
     Skipped { what: String, count: usize },
+    /// A Blender file that Blender was asked to make the model of and could not: it shows as the
+    /// starting mesh the file holds, without its modifiers.
+    BlenderFailed,
+    /// Objects of a Blender file shown without what Blender computes for them: modifiers (`names`,
+    /// at most three) and kinds of object such as curves and text.
+    MissingModifiers { objects: u32, names: Vec<String> },
 }
 
 /// A loaded model: one vertex buffer, one index buffer (maybe empty: a scan is only points), and the materials and textures its parts use.

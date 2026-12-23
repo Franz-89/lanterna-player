@@ -67,6 +67,9 @@ pub enum CoreEvent {
     /// A 3D model file was refused: the feature it needs that is not supported, or `None` when the
     /// file is damaged. The file that was open stays open.
     ModelRefused(Option<String>),
+    /// A Blender file is being prepared in the background (`true`), or no longer is. The file that was
+    /// open stays open and plays meanwhile.
+    Preparing(bool),
     /// The first frame after loading was displayed.
     FirstFrame,
     /// The 360 mode of the current file changed (a manual choice).
@@ -284,6 +287,12 @@ impl PlayerListener for UiListener {
     fn on_slow_playback(&self) {
         self.events
             .push(CoreEvent::Notice(Key::OsdInsta360Slow, Severity::Warning));
+    }
+    fn on_file_preparing(&self, preparing: bool) {
+        self.events.push(CoreEvent::Preparing(preparing));
+    }
+    fn on_model_refused(&self, feature: Option<String>) {
+        self.events.push(CoreEvent::ModelRefused(feature));
     }
     fn on_picture_rotation_saved(&self, written: bool) {
         // A turn that is written needs no word: the view was turned already. One that could not be

@@ -60,6 +60,7 @@ impl App {
                 CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
                 CoreEvent::UnsupportedRaw(maker) => self.on_unsupported_raw(&maker),
                 CoreEvent::ModelRefused(feature) => self.on_model_refused(feature.as_deref()),
+                CoreEvent::Preparing(preparing) => self.on_file_preparing(preparing),
                 CoreEvent::FirstFrame => self.on_first_frame(),
                 CoreEvent::Ready => {
                     self.engine_ready = true;
@@ -427,6 +428,22 @@ impl App {
             None => strings::text(Key::ModelDamaged).to_string(),
         };
         self.refuse_open(Osd::error(Osd::Message(text)));
+    }
+
+    /// A Blender file is made ready in the background: the notice stays until it is, however long Blender
+    /// takes, and goes when the file opened, failed or was given up for another.
+    fn on_file_preparing(&mut self, preparing: bool) {
+        if preparing {
+            self.osd_for(
+                Key::ModelBlenderPreparing,
+                lanterna_core::model3d::PREPARING_HOLD,
+            );
+        } else if matches!(
+            self.osd_message,
+            Some(Osd::Text(Key::ModelBlenderPreparing))
+        ) {
+            self.on_osd_timer();
+        }
     }
 
     fn on_unsupported_raw(&mut self, maker: &str) {

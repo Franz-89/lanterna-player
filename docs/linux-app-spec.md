@@ -76,7 +76,7 @@ The picture rules are shared (`docs/core-spec.md`). On Linux:
 The 3D model rules are shared (`docs/core-spec.md`). On Linux:
 
 - Drawn with OpenGL or OpenGL ES, in the surface that shows the video.
-- The `.desktop` file and the AppStream metadata list the MIME types of OBJ, STL, glTF, GLB and 3MF, only to offer Lanterna in "Open With". PLY and FBX have no shared MIME type and are opened from "Open with" by name only.
+- The `.desktop` file and the AppStream metadata list the MIME types of OBJ, STL, glTF, GLB, 3MF and Blender (`application/x-blender`), only to offer Lanterna in "Open With". PLY and FBX have no shared MIME type and are opened from "Open with" by name only.
 
 ## Rejected approaches
 

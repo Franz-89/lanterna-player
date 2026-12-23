@@ -278,6 +278,37 @@ fn gltf_survives_damage() {
 }
 
 #[test]
+fn blend_survives_damage() {
+    use super::blend::tests::files::{Extras, Layout, scene};
+    let extras = Extras {
+        material: true,
+        modifiers: vec![("SubsurfModifierData", 1)],
+        preview: Some((1, 1, vec![9, 9, 9, 255])),
+        ..Extras::default()
+    };
+    for layout in [
+        Layout::Pointers,
+        Layout::Layers,
+        Layout::Attributes,
+        Layout::Storage,
+    ] {
+        let bytes = scene(layout, true, &extras);
+        shake(
+            &format!("blend {layout:?}"),
+            &bytes,
+            ModelFormat::Blend,
+            None,
+        );
+    }
+    // Damage inside a compressed file is mostly found by the decompressor.
+    let bytes = scene(Layout::Storage, true, &extras);
+    let zipped = super::blend::tests::gzip(&bytes);
+    shake("gzip blend", &zipped, ModelFormat::Blend, None);
+    let zst = super::blend::tests::zstd(&bytes, 700);
+    shake("zstd blend", &zst, ModelFormat::Blend, None);
+}
+
+#[test]
 fn fbx_survives_damage() {
     let [ascii, binary] = super::fbx::tests::both(&super::fbx::tests::sample());
     shake("ascii fbx", &ascii, ModelFormat::Fbx, None);

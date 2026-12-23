@@ -405,6 +405,7 @@ impl Shared {
         playlist: Option<FolderPlaylist>,
         model: LoadedModel,
     ) -> Result<()> {
+        self.cancel_blend();
         self.record_resume(f);
         let prev_iv = {
             let mut iv = lock(&self.image_view);

@@ -1128,6 +1128,7 @@ dependencies = [
  "resvg",
  "rustix",
  "rustls",
+ "ruzstd",
  "serde",
  "serde_json",
  "sha2",

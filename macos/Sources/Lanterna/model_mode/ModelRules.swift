@@ -52,6 +52,28 @@ enum ModelRules {
         }
     }
 
+    /// What the notice of a Blender file shown without its modifiers says: at most three distinct modifier names, and whether Blender
+    /// was installed but could not make the model. `nil` when nothing of the file is left out. The same rule as
+    /// `modifier_notice` in the core.
+    static func modifierNotice(_ info: MediaInfo) -> (names: String, blenderFailed: Bool)? {
+        var modifiers: [String]?
+        var failed = false
+        for warning in info.model?.warnings ?? [] {
+            switch warning {
+            case .missingModifiers(_, let names): if modifiers == nil { modifiers = names }
+            case .blenderFailed: failed = true
+            default: break
+            }
+        }
+        guard let modifiers else { return nil }
+        var shown: [String] = []
+        for name in modifiers where !shown.contains(name) { shown.append(name) }
+        let more = shown.count > 3
+        var text = shown.prefix(3).joined(separator: ", ")
+        if more || text.isEmpty { text += "…" }
+        return (text, failed)
+    }
+
     /// Whether the model that opened was missing files it refers to (a texture, a `.bin`).
     static func hasMissingFiles(_ info: MediaInfo) -> Bool {
         for warning in info.model?.warnings ?? [] {

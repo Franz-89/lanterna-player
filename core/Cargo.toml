@@ -39,6 +39,8 @@ draco-core = { version = "=2.5.1", default-features = false, features = ["decode
 meshopt = { version = "0.7", default-features = false }
 # KTX2 textures (Basis Universal ETC1S and UASTC, zstd) transcoded to RGBA8; pure Rust.
 basisu = "=0.1.1"
+# Blender files saved with zstd compression (a run of frames and a seek table); the decoder only, written for untrusted input.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 # FBX files (ufbx, a C library written for untrusted input, built through `cc`); reads FBX only, never other files.
 ufbx = "=0.11.7"
 # OpenGL entry points of the 3D model renderer, loaded through the host's `get_proc_address`.
@@ -53,7 +55,7 @@ libc = "0.2"
 # JPEG XR is read through the Windows imaging component (WIC).
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.101"
-features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage"]
+features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Registry"]
 
 [build-dependencies]
 # Reads the sizes of the controls (`shared/theme/theme.toml`).

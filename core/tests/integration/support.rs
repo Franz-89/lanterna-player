@@ -38,6 +38,10 @@ pub struct Recorder {
     pub edit_ready: Mutex<Vec<bool>>,
     pub edit_saved: Mutex<Vec<Result<Saved, EditError>>>,
     pub edit_ended: Mutex<Vec<EditEnd>>,
+    /// What the listener heard of a Blender file being prepared, in order.
+    pub preparing: Mutex<Vec<bool>>,
+    /// The 3D models that could not be opened in the background: the feature, or none for a damaged file.
+    pub model_refused: Mutex<Vec<Option<String>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +106,12 @@ impl PlayerListener for Recorder {
     }
     fn on_edit_ended(&self, reason: EditEnd) {
         self.edit_ended.lock().unwrap().push(reason);
+    }
+    fn on_file_preparing(&self, preparing: bool) {
+        self.preparing.lock().unwrap().push(preparing);
+    }
+    fn on_model_refused(&self, feature: Option<String>) {
+        self.model_refused.lock().unwrap().push(feature);
     }
 }
 

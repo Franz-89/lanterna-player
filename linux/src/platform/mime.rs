@@ -169,6 +169,8 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     ("gltf", &["model/gltf+json"]),
     ("glb", &["model/gltf-binary"]),
     ("3mf", &["model/3mf"]),
+    // Blender owns these files; Lanterna is only one more program that opens them.
+    ("blend", &["application/x-blender"]),
 ];
 
 /// Extensions the core opens for which shared-mime-info has no type (raw or rare containers): the

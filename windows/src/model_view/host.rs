@@ -134,6 +134,20 @@ impl App {
         }) {
             self.osd(Osd::warning(Key::ModelMissingFiles));
         }
+        // A Blender file shown without the modifiers only Blender can apply says so.
+        if let Some(notice) = info
+            .model
+            .as_ref()
+            .and_then(|m| lanterna_core::model3d::modifier_notice(&m.warnings))
+        {
+            let key = if notice.blender_failed {
+                Key::ModelBlendFailed
+            } else {
+                Key::ModelBlendNoBlender
+            };
+            let text = crate::strings::text_with(key, &[("names", &notice.names)]);
+            self.osd(Osd::warning(Osd::Message(text)));
+        }
     }
 
     fn model_prepare(&mut self, view: &Arc<ModelView>) -> Result<(), D3dError> {

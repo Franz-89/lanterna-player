@@ -50,6 +50,8 @@ impl PlayerListener for Window {
     fn on_log_colors_unavailable(&self, _: String, _: String) {}
     fn on_hdr_picture_changed(&self, _: bool) {}
     fn on_picture_rotation_saved(&self, _: bool) {}
+    fn on_file_preparing(&self, _: bool) {}
+    fn on_model_refused(&self, _: Option<String>) {}
 }
 
 struct Host {

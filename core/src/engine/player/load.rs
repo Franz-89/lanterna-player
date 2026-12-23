@@ -20,6 +20,9 @@ pub(super) struct LoadPlan {
     rotation_identity: Option<FileIdentity>,
     /// The file is a 3D model, already parsed: mpv never loads it.
     pub(super) model: Option<LoadedModel>,
+    /// The file is a Blender file that Blender has to turn into a model first: it opens in the
+    /// background (see `blend_open.rs`) and the file that is open stays so until then.
+    pub(super) blend: Option<super::blend_open::PendingBlend>,
 }
 
 /// A 3D model read from its file, ready to become the open file.
@@ -41,12 +44,20 @@ pub(super) fn read_model(
     }
     let file_size = std::fs::metadata(path).map_or(0, |m| m.len());
     let scene = crate::model3d::load(path)?;
+    Ok(Some(loaded_model(scene, file_size, layers())))
+}
+
+/// A parsed `scene` of a file of `file_size` bytes, ready to become the open file.
+pub(super) fn loaded_model(
+    scene: crate::model3d::Scene,
+    file_size: u64,
+    layers: ModelLayers,
+) -> LoadedModel {
     let details = ModelDetails::of(&scene, file_size);
-    let layers = layers();
-    Ok(Some(LoadedModel {
+    LoadedModel {
         view: Arc::new(ModelView::with_layers(scene, layers)),
         details,
-    }))
+    }
 }
 
 /// What `path` is when it opens as a picture: not an address, not named as a video or audio file,
@@ -67,6 +78,22 @@ struct Joined {
 }
 
 impl LoadPlan {
+    /// A model that is read already.
+    pub(super) fn of_model(model: LoadedModel) -> Self {
+        Self {
+            model: Some(model),
+            ..Self::default()
+        }
+    }
+
+    /// A Blender file that opens once Blender has made its model.
+    pub(super) fn of_blend(pending: super::blend_open::PendingBlend) -> Self {
+        Self {
+            blend: Some(pending),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn single(insta: insta360_open::OpenPlan) -> Self {
         Self {
             insta: Some(insta),
@@ -77,6 +104,7 @@ impl LoadPlan {
             software: false,
             rotation_identity: None,
             model: None,
+            blend: None,
         }
     }
 
@@ -206,6 +234,9 @@ impl Shared {
         path: &Path,
         split: Option<(split::Recording, f64)>,
     ) -> Result<LoadPlan> {
+        if let Some(plan) = self.blend_plan(path)? {
+            return Ok(plan);
+        }
         if let Some(model) = read_model(path, || *lock(&self.model_layers))? {
             return Ok(LoadPlan {
                 model: Some(model),
@@ -244,6 +275,7 @@ impl Shared {
                 software: false,
                 rotation_identity,
                 model: None,
+                blend: None,
             };
         }
         let hardware = lock(&self.settings).hardware_decoding;
@@ -270,6 +302,7 @@ impl Shared {
                     software: false,
                     rotation_identity: None,
                     model: None,
+                    blend: None,
                 };
             }
         }
@@ -288,6 +321,7 @@ impl Shared {
             software,
             rotation_identity: None,
             model: None,
+            blend: None,
         }
     }
 
@@ -304,6 +338,10 @@ impl Shared {
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
+        if let Some(pending) = plan.blend.take() {
+            return self.defer_blend(f, path, playlist, pending);
+        }
+        self.cancel_blend();
         // A clip on screen goes before the file does, and the picture is back if the load is refused.
         f.rendering_waiting = None;
         self.stop_motion_locked(f);

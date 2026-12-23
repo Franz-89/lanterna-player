@@ -65,6 +65,7 @@ impl Shared {
             self.record_resume(&f);
         }
         self.cancel_level_track();
+        self.cancel_blend();
         self.flush_resume();
     }
 
