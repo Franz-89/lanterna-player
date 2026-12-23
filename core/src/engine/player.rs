@@ -75,6 +75,7 @@ mod motion;
 mod options;
 mod refine;
 mod render;
+mod rotation_save;
 mod speed_watch;
 mod state;
 mod statistics;
@@ -392,6 +393,7 @@ impl Player {
             sharper: Mutex::default(),
             prefetch: Mutex::default(),
             hdr: Mutex::default(),
+            rotation: Arc::default(),
             state_dirty: AtomicBool::new(false),
             position_pace: Mutex::default(),
             data_dir: config.data_dir.clone(),
@@ -488,6 +490,8 @@ impl Player {
     /// host forgot to detach is freed here (without a current GL context, so call
     /// [`Player::detach_renderer`] first); no host callback runs after this returns.
     pub fn shutdown(&self) {
+        // The turns of photos not saved yet are written before the player ends.
+        self.shared.rotation_drain();
         self.shared.stop_and_save();
         *lock(&self.shared.wake) = true;
         self.shared.wake_cv.notify_all();

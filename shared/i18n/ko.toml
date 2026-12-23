@@ -520,6 +520,7 @@ osd_insta360_slow = "이 PC에서는 360° 동영상이 느리게 재생될 수 
 osd_insta360_preview = "이 PC에서는 원본을 실시간으로 재생할 수 없어 저해상도 미리보기를 표시합니다"
 osd_insta360_missing_twin = "360 화면의 절반이 검게 표시됩니다: {file}이 없거나 사용할 수 없습니다"
 osd_insta360_missing_lens = "360 화면의 절반이 검게 표시됩니다: 이 동영상의 렌즈 하나를 사용할 수 없습니다"
+rotation_not_saved = "회전이 표시되지만 저장되지 않았습니다: 파일을 변경할 수 없습니다"
 
 # Network playback and diagnostics
 menu_open = "열기"

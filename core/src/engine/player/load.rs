@@ -1,6 +1,7 @@
 //! Loading a file on the event thread: media, projection, resume, preferences and track choice.
 
 use super::*;
+use crate::image::rotate_file::FileIdentity;
 use crate::media::split;
 
 #[derive(Default)]
@@ -15,6 +16,8 @@ pub(super) struct LoadPlan {
     sensor: Option<(u32, u32)>,
     /// Decode in software: the file is multilayer HEVC.
     software: bool,
+    /// The file of a JPEG picture as it was before it was read: what a save of its turn checks.
+    rotation_identity: Option<FileIdentity>,
     /// The file is a 3D model, already parsed: mpv never loads it.
     pub(super) model: Option<LoadedModel>,
 }
@@ -66,6 +69,7 @@ impl LoadPlan {
             converted: None,
             sensor: None,
             software: false,
+            rotation_identity: None,
             model: None,
         }
     }
@@ -206,6 +210,12 @@ impl Shared {
     }
 
     fn load_plan_for_mpv(&self, path: &Path, split: Option<(split::Recording, f64)>) -> LoadPlan {
+        // A turn of this file that is not written yet is, so that what is read is what the user sees.
+        self.rotation_settle(path);
+        let rotation_identity = (crate::image::format_of_path(path)
+            == Some(crate::image::ImageFormat::Jpeg))
+        .then(|| FileIdentity::of(path).ok())
+        .flatten();
         if let Some(sniffed) = sniff_image(path) {
             let (sniffed, converted, sensor) = if sniffed.format.needs_conversion() {
                 let cache = self.cache_dir.join("images");
@@ -226,6 +236,7 @@ impl Shared {
                 converted,
                 sensor,
                 software: false,
+                rotation_identity,
                 model: None,
             };
         }
@@ -251,6 +262,7 @@ impl Shared {
                     converted: None,
                     sensor: None,
                     software: false,
+                    rotation_identity: None,
                     model: None,
                 };
             }
@@ -268,6 +280,7 @@ impl Shared {
             converted: None,
             sensor: None,
             software,
+            rotation_identity: None,
             model: None,
         }
     }
@@ -309,6 +322,7 @@ impl Shared {
         let converted = plan.converted.is_some();
         let sensor = plan.sensor;
         let software = plan.software;
+        let rotation_identity = plan.rotation_identity;
         let plan = &plan.insta;
         self.record_resume(f);
         // `keep-open` pauses mpv at the end of a file and the pause would outlive it.
@@ -376,6 +390,12 @@ impl Shared {
         f.loaded = false;
         f.kind = None;
         f.image = image;
+        let savable = if source_address.is_none() && joined.is_none() && !converted {
+            Self::savable_file(f.generation, target, image.as_ref(), rotation_identity)
+        } else {
+            None
+        };
+        self.rotation_begin(savable);
         f.motion = None;
         f.gain_map = None;
         f.motion_tracks = None;
@@ -700,24 +720,7 @@ impl Shared {
                 .source_path()
                 .unwrap_or_else(|| self.mpv.get_property_string("path").unwrap_or_default()),
         };
-        let mut selected_vid = None;
         let (key, prefs, choice) = if is_image {
-            if sniffed.is_some_and(|s| {
-                matches!(
-                    s.format,
-                    crate::image::ImageFormat::Ico | crate::image::ImageFormat::Cur
-                )
-            }) && let Some(vid) = largest_video_track(&list)
-            {
-                if let Err(e) = self
-                    .mpv
-                    .set_property_string("file-local-options/vid", &vid.to_string())
-                {
-                    log::warn!("cannot select largest icon track {vid}: {e}");
-                } else {
-                    selected_vid = Some(vid);
-                }
-            }
             (
                 None,
                 FilePrefs::default(),
@@ -794,7 +797,6 @@ impl Shared {
                 converted: f.converted_from.is_some(),
                 motion: f.motion.is_some(),
                 hdr: f.gain_map.is_some(),
-                selected_vid,
             },
         );
         info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;

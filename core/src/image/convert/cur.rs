@@ -1,30 +1,11 @@
-//! CUR to ICO converter: changes the header type to 1 and zeroes each entry's hotspot fields.
-
-use std::fs::File;
-use std::io::Read;
-use std::path::Path;
+//! The header rewrite that turns a CUR into an ICO, in memory: the type becomes 1 and the hotspot
+//! fields of each entry are zeroed. The ICO converter takes it from there.
 
 use crate::error::{CoreError, Result};
-
-use super::{MAX_SOURCE_BYTES, check_file_size};
 
 const HEADER_BYTES: usize = 6;
 const ENTRY_BYTES: usize = 16;
 const MAX_ENTRIES: usize = 256;
-
-pub(super) fn convert(source: &Path, out: &Path) -> Result<()> {
-    check_file_size(source, MAX_SOURCE_BYTES)?;
-    let mut bytes = Vec::new();
-    File::open(source)?
-        .take(MAX_SOURCE_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_SOURCE_BYTES {
-        return Err(CoreError::Io("CUR file exceeds size limit".into()));
-    }
-    rewrite_cur_as_ico(&mut bytes)?;
-    std::fs::write(out, &bytes)?;
-    Ok(())
-}
 
 pub(super) fn rewrite_cur_as_ico(bytes: &mut [u8]) -> Result<()> {
     if bytes.len() < HEADER_BYTES || bytes[0..4] != [0x00, 0x00, 0x02, 0x00] {
@@ -52,23 +33,20 @@ pub(super) fn rewrite_cur_as_ico(bytes: &mut [u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn rewrites_type_and_zeroes_hotspots_for_all_entries() {
-        let fixture =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/image/pointer.cur");
-        let dir = tempfile::tempdir().unwrap();
-        let out = dir.path().join("pointer.ico");
-        convert(&fixture, &out).unwrap();
-
-        let ico = std::fs::read(&out).unwrap();
-        assert_eq!(&ico[0..4], &[0, 0, 1, 0]);
-        let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
-        assert!(count >= 1);
-        for i in 0..count {
+        let mut bytes = vec![0, 0, 2, 0, 2, 0];
+        for hotspot in [[1u8, 0, 2, 0], [3, 0, 4, 0]] {
+            bytes.extend_from_slice(&[16, 16, 0, 0]);
+            bytes.extend_from_slice(&hotspot);
+            bytes.extend_from_slice(&[0; 8]);
+        }
+        rewrite_cur_as_ico(&mut bytes).unwrap();
+        assert_eq!(&bytes[0..4], &[0, 0, 1, 0]);
+        for i in 0..2 {
             let entry = HEADER_BYTES + i * ENTRY_BYTES;
-            assert_eq!(&ico[entry + 4..entry + 8], &[0, 0, 0, 0]);
+            assert_eq!(&bytes[entry + 4..entry + 8], &[0, 0, 0, 0]);
         }
     }
 

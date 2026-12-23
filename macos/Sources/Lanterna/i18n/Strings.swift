@@ -62,6 +62,7 @@ enum Strings {
     static var osd360Off: String { text(.osd360Off) }
     static var osd360Unsupported: String { text(.osd360Unsupported) }
     static var insta360Slow: String { text(.osdInsta360Slow) }
+    static var rotationNotSaved: String { text(.rotationNotSaved) }
     static var insta360Preview: String { text(.osdInsta360Preview) }
     static var insta360MissingLens: String { text(.osdInsta360MissingLens) }
     static func insta360MissingTwin(file: String) -> String { format(.osdInsta360MissingTwin, ["file": file]) }

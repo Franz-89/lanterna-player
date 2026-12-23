@@ -29,6 +29,8 @@ pub struct Recorder {
     pub slow_notices: AtomicUsize,
     /// What the listener heard of the HDR rendering of the picture, in order.
     pub hdr_changes: Mutex<Vec<bool>>,
+    /// What the listener heard of the turn of a photo written to its file, in order.
+    pub rotation_saved: Mutex<Vec<bool>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +80,9 @@ impl PlayerListener for Recorder {
     }
     fn on_hdr_picture_changed(&self, shown: bool) {
         self.hdr_changes.lock().unwrap().push(shown);
+    }
+    fn on_picture_rotation_saved(&self, written: bool) {
+        self.rotation_saved.lock().unwrap().push(written);
     }
 }
 

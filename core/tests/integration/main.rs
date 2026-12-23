@@ -23,6 +23,8 @@ mod playlist;
 mod projection;
 mod render;
 mod resume;
+mod rotation;
+mod rotation_seek;
 mod spatial;
 mod split;
 #[cfg(target_os = "macos")]

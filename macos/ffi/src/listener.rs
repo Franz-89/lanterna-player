@@ -31,6 +31,10 @@ pub trait PlayerListener: Send + Sync {
     /// (`video-out-params/gamma`) to pick the output. Another file loading starts as the photo's own
     /// picture, with no call.
     fn on_hdr_picture_changed(&self, shown: bool);
+    /// The turn of a JPEG photo was written to its file (`true`) or could not be (`false`: read-only,
+    /// changed on disk or not safe to change; the view stays turned). The view never reloads for it.
+    /// Never called for other formats.
+    fn on_picture_rotation_saved(&self, written: bool);
 }
 
 /// What the app provides to the OpenGL render API. Implemented in Swift.
@@ -82,6 +86,9 @@ impl lc::PlayerListener for ListenerAdapter {
     }
     fn on_hdr_picture_changed(&self, shown: bool) {
         self.0.on_hdr_picture_changed(shown);
+    }
+    fn on_picture_rotation_saved(&self, written: bool) {
+        self.0.on_picture_rotation_saved(written);
     }
 }
 

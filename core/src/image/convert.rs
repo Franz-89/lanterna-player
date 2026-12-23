@@ -1,4 +1,4 @@
-//! Image conversion for formats libmpv cannot open directly (JPEG XL, JPEG XR, SVG, CUR, camera RAW).
+//! Image conversion for formats libmpv cannot open directly (JPEG XL, JPEG XR, SVG, ICO, CUR, camera RAW).
 
 use std::path::Path;
 
@@ -7,6 +7,7 @@ use crate::error::{CoreError, Result};
 use super::format::ImageFormat;
 
 mod cur;
+mod ico;
 mod jxl;
 pub(in crate::image) mod png_out;
 mod raw;
@@ -16,7 +17,7 @@ mod wic;
 
 pub(crate) use raw::Made;
 
-/// Maximum input file size for JPEG XL and CUR conversions (512 MiB).
+/// Maximum input file size for JPEG XL, ICO and CUR conversions (512 MiB).
 pub(in crate::image) const MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
 /// Maximum input file size for SVG, both raw and decompressed (64 MiB).
 pub(super) const MAX_SVG_BYTES: u64 = 64 * 1024 * 1024;
@@ -27,7 +28,7 @@ pub(super) const MAX_SIDE: u32 = 65_535;
 /// Maximum total pixels per picture.
 pub(super) const MAX_PIXELS: u64 = 400_000_000;
 
-/// Converts `source` of `format` into `out` (a PNG/APNG or ICO file libmpv can open).
+/// Converts `source` of `format` into `out` (a PNG or APNG file libmpv can open).
 /// `long_side` is the wanted length of the longer side of a drawing (other formats keep their own
 /// size). Any decoder panic is caught and returned as an error.
 pub(crate) fn convert(
@@ -45,7 +46,9 @@ pub(crate) fn convert(
         ImageFormat::JpegXr => Err(CoreError::Unsupported(
             "JPEG XR pictures can only be opened on Windows".into(),
         )),
-        ImageFormat::Cur => cur::convert(source, out),
+        ImageFormat::Ico | ImageFormat::Cur => {
+            ico::convert(source, format == ImageFormat::Cur, out)
+        }
         ImageFormat::Raw => Err(CoreError::Unsupported(
             "a camera file is made by `raw_first` and `raw_full`".into(),
         )),

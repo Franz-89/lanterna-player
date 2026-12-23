@@ -520,6 +520,7 @@ osd_insta360_slow = "このPCでは360°動画の再生が遅くなる場合が�
 osd_insta360_preview = "このPCではオリジナルをリアルタイムで再生できないため、低解像度のプレビューを表示しています"
 osd_insta360_missing_twin = "360映像の半分が黒くなっています: {file} がないか、使用できません"
 osd_insta360_missing_lens = "360映像の半分が黒くなっています: この動画の片方のレンズを使用できません"
+rotation_not_saved = "回転を表示していますが、保存されていません：ファイルを変更できません"
 
 # Network playback and diagnostics
 menu_open = "開く"

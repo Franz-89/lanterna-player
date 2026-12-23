@@ -17,6 +17,17 @@ pub const STILL_OPTIONS: [(&str, &str); 3] = [
     ("loop-file", "no"),
 ];
 
+/// What a still needs so that the refresh seek of a turn (`video-rotate`) leaves its picture on
+/// screen. The demuxer FFmpeg picks for a JPEG with an index of pictures (`jpeg_mpf`: phones, Ultra
+/// HDR, many cameras) cannot seek: mpv's seek ends in "Operation not permitted", playback finishes
+/// and the window goes black. `jpeg_pipe` reads the same files and seeks.
+fn seek_options(format: ImageFormat) -> Option<&'static str> {
+    match format {
+        ImageFormat::Jpeg => Some("demuxer-lavf-format=jpeg_pipe"),
+        _ => None,
+    }
+}
+
 /// Whether an image gets a seekable timeline in the UI and state snapshots.
 pub fn has_timeline(sniffed: &Sniffed) -> bool {
     sniffed.animated && sniffed.duration.is_some_and(|d| d >= TIMELINE_MIN_SECS)
@@ -33,11 +44,15 @@ fn loop_file_option(loop_count: Option<u32>) -> String {
 /// Per-file mpv options passed to `loadfile` for an image.
 pub fn load_options(sniffed: &Sniffed) -> String {
     if !sniffed.animated {
-        return STILL_OPTIONS
+        let options = STILL_OPTIONS
             .iter()
             .fold(COMMON_OPTIONS.to_string(), |all, (name, value)| {
                 format!("{all},{name}={value}")
             });
+        return match seek_options(sniffed.format) {
+            Some(more) => format!("{options},{more}"),
+            None => options,
+        };
     }
     if has_timeline(sniffed) {
         let loop_val = loop_file_option(sniffed.loop_count);
@@ -79,6 +94,15 @@ mod tests {
         assert_eq!(
             load_options(&s),
             "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,panscan=0,video-aspect-override=no,image-display-duration=inf,keep-open=no,loop-file=no"
+        );
+    }
+
+    #[test]
+    fn a_jpeg_is_read_by_the_demuxer_that_can_seek() {
+        let jpeg = load_options(&sniffed(ImageFormat::Jpeg, false, None, None));
+        assert!(
+            jpeg.ends_with(",loop-file=no,demuxer-lavf-format=jpeg_pipe"),
+            "{jpeg}"
         );
     }
 

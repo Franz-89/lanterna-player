@@ -140,6 +140,8 @@ pub enum Update {
     },
     /// The open Insta360 file plays slowly on this computer and has no LRV preview to switch to.
     SlowPlayback,
+    /// The turn of a JPEG photo could not be written to its file: it stays on the view only.
+    RotationNotSaved,
     /// The player levels the horizon (or stops) as the settings now say: the 360 picture is drawn
     /// differently.
     LevelApplied,
@@ -551,6 +553,7 @@ impl Controller {
                 }
                 Raw::Playlist => self.notify(&Update::Playlist),
                 Raw::SlowPlayback => self.notify(&Update::SlowPlayback),
+                Raw::RotationNotSaved => self.notify(&Update::RotationNotSaved),
                 Raw::LevelApplied => self.notify(&Update::LevelApplied),
                 Raw::Statistics {
                     token,
