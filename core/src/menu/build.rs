@@ -163,6 +163,7 @@ fn model_menu(c: &Ctx) -> Vec<Entry> {
         auto_rotate: false,
         layers: crate::model3d::ModelLayers::NONE,
         available: crate::model3d::ModelLayers::NONE,
+        triangles: false,
     });
     let mut group = vec![
         Entry::plain(Action::ModelResetView, c.text("reset_view"), can.model)
@@ -178,7 +179,7 @@ fn model_menu(c: &Ctx) -> Vec<Entry> {
             Action::ToggleWireframe,
             c.text("model_wireframe"),
             view.wireframe,
-            can.model,
+            can.model && view.triangles,
         )
         .with_keys(c.keys(&[Command::ToggleWireframe])),
     ];

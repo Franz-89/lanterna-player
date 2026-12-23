@@ -10,7 +10,9 @@
 //! - Normals come from the file only when every face corner has one; if even one corner lacks it
 //!   they are all generated (crease angle), and `vn` is ignored so welding is not blocked.
 //! - `usemtl` starts a new part; adjacent runs of one material are one part.
-//! - `l` and `p` elements are skipped and counted in a [`Warning::Skipped`].
+//! - `l` elements are skipped and counted in a [`Warning::Skipped`]. A file with no faces is a cloud of
+//!   its vertices (with the `vn` of each one when there is one per vertex); in a file with faces the
+//!   vertices that `p` elements name are points.
 
 mod mtl;
 mod parse;
@@ -21,9 +23,11 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
+use super::Point;
 use super::error::ModelError;
 use super::format::ModelFormat;
 use super::mesh::{MeshBuild, PARALLEL_MIN_TRIANGLES, par_map};
+use super::points::PointsBuild;
 use super::scan::line_of;
 use super::scene::{Part, Scene, UpAxis, Vertex, Warning};
 use mtl::Libraries;
@@ -189,6 +193,29 @@ fn build(chunks: Vec<Chunk>, base_dir: Option<&Path>) -> Result<Scene, ModelErro
     let mut mesh = MeshBuild::new(ModelFormat::Obj, UpAxis::Y);
     mesh.vertex_colors = any_color;
     let parallel = total_corners / 3 >= PARALLEL_MIN_TRIANGLES;
+    let ids = point_ids(&chunks, &prefixes, total_v, total_corners)?;
+    if !ids.is_empty() {
+        let per_vertex_normals = total_n == total_v;
+        mesh.points = PointsBuild {
+            points: ids
+                .par_iter()
+                .map(|&g| {
+                    let g = g as usize;
+                    let normal = per_vertex_normals.then(|| normals[g]);
+                    Point::new(
+                        positions[g],
+                        if any_color { colors[g] } else { WHITE },
+                        normal,
+                    )
+                })
+                .collect(),
+            colors: any_color,
+            normals: per_vertex_normals,
+        };
+    }
+    if total_corners == 0 {
+        return finish_with_warnings(mesh, &chunks);
+    }
 
     // Resolve every corner to global indices.
     let mut corner_slices: Vec<(&Chunk, &Prefix, usize)> = Vec::new();
@@ -342,10 +369,36 @@ fn build(chunks: Vec<Chunk>, base_dir: Option<&Path>) -> Result<Scene, ModelErro
     mesh.textures = lib.textures;
     mesh.warnings = lib.warnings;
 
+    finish_with_warnings(mesh, &chunks)
+}
+
+/// The vertices that are points: all of them in a file with no faces, else the ones `p` names.
+fn point_ids(
+    chunks: &[Chunk],
+    prefixes: &[Prefix],
+    total_v: usize,
+    total_corners: usize,
+) -> Result<Vec<u32>, ModelError> {
+    if total_corners == 0 {
+        return Ok((0..total_v as u32).collect());
+    }
+    let mut ids = Vec::new();
+    for (c, p) in chunks.iter().zip(prefixes) {
+        for &s in &c.point_refs {
+            ids.push(
+                resolve(s, p.v, total_v)
+                    .ok_or_else(|| ModelError::Malformed(OUT_OF_RANGE.into()))?,
+            );
+        }
+    }
+    Ok(ids)
+}
+
+fn finish_with_warnings(mut mesh: MeshBuild, chunks: &[Chunk]) -> Result<Scene, ModelError> {
     let skipped: usize = chunks.iter().map(|c| c.skipped).sum();
     if skipped > 0 {
         mesh.warnings.push(Warning::Skipped {
-            what: "lines and points".into(),
+            what: "lines".into(),
             count: skipped,
         });
     }

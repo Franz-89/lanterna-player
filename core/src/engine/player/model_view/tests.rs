@@ -372,3 +372,43 @@ fn the_layers_a_view_starts_with_are_the_ones_it_is_given() {
     let frame = v.frame(1.0, 1.0, DepthRange::MinusOneToOne);
     assert!(!frame.layers.contains(ModelLayer::Glow) && frame.layers.contains(ModelLayer::Color));
 }
+
+fn cloud_view() -> ModelView {
+    let ply = b"ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 2 3\n";
+    ModelView::new(load_bytes(ply, ModelFormat::Ply, None).unwrap())
+}
+
+#[test]
+fn a_cloud_has_no_wireframe() {
+    let v = cloud_view();
+    assert!(!v.state().triangles);
+    v.set_wireframe(true);
+    assert!(!v.state().wireframe);
+    assert!(!v.frame(800.0, 600.0, DepthRange::MinusOneToOne).wireframe);
+    assert!(view().state().triangles);
+}
+
+#[test]
+fn the_frame_says_when_the_view_is_moving_and_one_more_picture_follows_the_stop() {
+    let v = cloud_view();
+    let moving = |v: &ModelView| v.frame(800.0, 600.0, DepthRange::MinusOneToOne).moving;
+    assert!(!moving(&v));
+    v.tick(0.0);
+    v.begin_drag();
+    assert!(moving(&v));
+    v.release(0.5);
+    assert!(!moving(&v) || v.is_animating());
+    // Let any inertia run out: the last tick that sees the end asks for the full picture.
+    let mut now = 0.5;
+    let mut redraws_after_rest = 0;
+    for _ in 0..400 {
+        now += 0.02;
+        if v.tick(now) && !v.is_animating() {
+            redraws_after_rest += 1;
+        }
+    }
+    assert!(!moving(&v));
+    assert!(redraws_after_rest <= 1);
+    v.reset();
+    assert!(moving(&v), "an animation is a movement");
+}

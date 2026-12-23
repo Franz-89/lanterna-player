@@ -94,7 +94,9 @@ impl BarFacts {
             Motion => can.motion,
             Slideshow => can.slideshow,
             Info => can.image_info,
-            ResetView | Turntable | Wireframe => can.model,
+            ResetView | Turntable => can.model,
+            // Edges mean nothing for a cloud of points.
+            Wireframe => can.model && self.model.is_some_and(|m| m.triangles),
             Pip => can.pip,
             Mute | Volume | Cast | Fullscreen | Restore | Close | Skip | NextPlay | OpenFile
             | Recent(_) => true,

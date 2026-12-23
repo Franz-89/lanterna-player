@@ -1,5 +1,6 @@
 //! The buffers, material blocks and textures of the open model, and how they are drawn.
 
+use super::cloud::GpuCloud;
 use super::pipeline::Pipeline;
 use super::textures::{self, Placeholders, sampler_index};
 use super::{D3dError, ctx};
@@ -19,9 +20,12 @@ pub(super) const INDEX_BYTES: usize = 4;
 
 /// What the loaded model uses on the GPU.
 pub struct GpuScene {
-    pub(super) vertex_buffer: ID3D11Buffer,
-    pub(super) index_buffer: ID3D11Buffer,
+    /// The triangles; `None` for a scene that is only points.
+    pub(super) vertex_buffer: Option<ID3D11Buffer>,
+    pub(super) index_buffer: Option<ID3D11Buffer>,
     index_count: u32,
+    /// The points, if the scene has any.
+    pub(super) cloud: Option<GpuCloud>,
     /// One block per material; the last slot is the default material.
     materials: Vec<ID3D11Buffer>,
     /// The scene texture each of the five slots of each material names (`slots::named`).
@@ -74,7 +78,7 @@ fn bytes_of<T: Copy>(slice: &[T]) -> &[u8] {
 /// Creates the buffers of `scene` on `device`. It needs only the device, not the immediate
 /// context, so it can run on a worker thread while the window keeps answering.
 pub fn upload_scene(device: &ID3D11Device, scene: &Scene) -> Result<GpuScene, D3dError> {
-    if scene.vertices.is_empty() || scene.indices.len() < 3 {
+    if !scene.has_triangles() && scene.points.is_empty() {
         return Err(D3dError::Failed("the model has nothing to draw".into()));
     }
     let vertex_bytes = scene.vertices.len() * VERTEX_BYTES;
@@ -86,18 +90,30 @@ pub fn upload_scene(device: &ID3D11Device, scene: &Scene) -> Result<GpuScene, D3
             scene.indices.len()
         )));
     }
-    let vertex_buffer = buffer(
-        device,
-        "the vertices",
-        D3D11_BIND_VERTEX_BUFFER.0 as u32,
-        bytes_of(&scene.vertices),
-    )?;
-    let index_buffer = buffer(
-        device,
-        "the indices",
-        D3D11_BIND_INDEX_BUFFER.0 as u32,
-        bytes_of(&scene.indices),
-    )?;
+    let triangles = scene.has_triangles();
+    let vertex_buffer = triangles
+        .then(|| {
+            buffer(
+                device,
+                "the vertices",
+                D3D11_BIND_VERTEX_BUFFER.0 as u32,
+                bytes_of(&scene.vertices),
+            )
+        })
+        .transpose()?;
+    let index_buffer = triangles
+        .then(|| {
+            buffer(
+                device,
+                "the indices",
+                D3D11_BIND_INDEX_BUFFER.0 as u32,
+                bytes_of(&scene.indices),
+            )
+        })
+        .transpose()?;
+    let cloud = (!scene.points.is_empty())
+        .then(|| GpuCloud::upload(device, &scene.points, scene.cloud))
+        .transpose()?;
     // One block per material, and the default material after them.
     let default = Material::default();
     let slots = scene.materials.len() + 1;
@@ -130,6 +146,7 @@ pub fn upload_scene(device: &ID3D11Device, scene: &Scene) -> Result<GpuScene, D3
         vertex_buffer,
         index_buffer,
         index_count: scene.indices.len() as u32,
+        cloud,
         materials,
         slot_textures,
         texture_sampler,
@@ -165,15 +182,22 @@ impl GpuScene {
         Ok(())
     }
 
-    /// Draws the scene with the pipeline state set up by the caller (shaders, layout, buffers,
-    /// frame block): opaque and masked runs by material, then the blended runs far to near; or
-    /// the hidden-line wireframe.
-    pub(super) fn draw(
+    /// True when the scene has triangles to draw.
+    pub(super) fn has_triangles(&self) -> bool {
+        self.index_count > 0
+    }
+
+    /// Draws the opaque and masked triangles by material, with the pipeline state set up by the
+    /// caller (shaders, layout, buffers, frame block); or the whole hidden-line wireframe.
+    pub(super) fn draw_opaque(
         &mut self,
         context: &ID3D11DeviceContext,
         p: &Pipeline,
         frame: &ModelFrame,
     ) -> Result<(), D3dError> {
+        if !self.has_triangles() {
+            return Ok(());
+        }
         let mut bound = Bound { slot: u32::MAX };
         // SAFETY: every object bound belongs to the device of `context` and outlives the calls.
         unsafe {
@@ -196,13 +220,28 @@ impl GpuScene {
             for run in &self.plan.opaque {
                 self.draw_run(context, run, &mut bound);
             }
-            if !self.plan.blended.is_empty() {
-                context.OMSetBlendState(&p.alpha, None, u32::MAX);
-                context.OMSetDepthStencilState(&p.depth_test, 0);
-                self.plan.sort_blended(frame.eye);
-                for run in self.plan.sorted_blended() {
-                    self.draw_run(context, run, &mut bound);
-                }
+        }
+        Ok(())
+    }
+
+    /// Draws the blended triangles far to near, after the opaque ones (and the points).
+    pub(super) fn draw_blended(
+        &mut self,
+        context: &ID3D11DeviceContext,
+        p: &Pipeline,
+        frame: &ModelFrame,
+    ) -> Result<(), D3dError> {
+        if frame.wireframe || self.plan.blended.is_empty() {
+            return Ok(());
+        }
+        let mut bound = Bound { slot: u32::MAX };
+        // SAFETY: as in `draw_opaque`.
+        unsafe {
+            context.OMSetBlendState(&p.alpha, None, u32::MAX);
+            context.OMSetDepthStencilState(&p.depth_test, 0);
+            self.plan.sort_blended(frame.eye);
+            for run in self.plan.sorted_blended() {
+                self.draw_run(context, run, &mut bound);
             }
         }
         Ok(())

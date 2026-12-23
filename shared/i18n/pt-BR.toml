@@ -668,6 +668,7 @@ model_missing_files = "Alguns arquivos deste modelo estão ausentes; as cores ou
 info_model_triangles = "Triângulos"
 info_model_vertices = "Vértices"
 info_model_parts = "Partes"
+info_model_points = "Points"
 info_model_textures = "Texturas"
 info_model_missing = "Arquivos ausentes"
 

@@ -74,6 +74,7 @@ pub enum RowId {
     ImageInfoParts,
     ImageInfoTextures,
     ImageInfoMissingFiles,
+    ImageInfoPoints,
     SkipIntro,
     AutoNextEpisode,
     RemoteQr,

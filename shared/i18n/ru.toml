@@ -668,6 +668,7 @@ model_missing_files = "Некоторые файлы этой модели от�
 info_model_triangles = "Треугольники"
 info_model_vertices = "Вершины"
 info_model_parts = "Части"
+info_model_points = "Points"
 info_model_textures = "Текстуры"
 info_model_missing = "Отсутствующие файлы"
 

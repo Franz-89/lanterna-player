@@ -23,6 +23,8 @@ pub struct ModelViewState {
     pub layers: ModelLayers,
     /// The layers the file has: only these can be switched.
     pub available: ModelLayers,
+    /// The file has triangles: only then does the wireframe mean anything (a cloud has no edges).
+    pub triangles: bool,
 }
 
 struct ViewCtl {
@@ -32,6 +34,10 @@ struct ViewCtl {
     /// The layers the user has on, for every layer (also the ones this file lacks, which keep the
     /// choice for the next file).
     layers: ModelLayers,
+    /// A drag (orbit or pan) is on.
+    dragging: bool,
+    /// The last tick found the camera moving: when it stops, the picture is drawn once more, whole.
+    was_moving: bool,
     /// Something changed that the host has not drawn yet.
     dirty: bool,
     /// When the animations were last advanced; `None` while none runs.
@@ -73,6 +79,8 @@ impl ModelView {
                 wireframe: false,
                 auto_rotate: false,
                 layers,
+                dragging: false,
+                was_moving: false,
                 dirty: true,
                 last_tick: None,
                 fit_aspect: 1.0,
@@ -94,6 +102,7 @@ impl ModelView {
             auto_rotate: c.auto_rotate,
             layers: c.layers.intersection(self.available),
             available: self.available,
+            triangles: self.scene.has_triangles(),
         }
     }
 
@@ -115,6 +124,7 @@ impl ModelView {
     pub fn begin_drag(&self) {
         self.change(|c| {
             c.auto_rotate = false;
+            c.dragging = true;
             c.camera.begin_drag();
         });
     }
@@ -139,7 +149,10 @@ impl ModelView {
 
     /// The drag ends at `now`: the model keeps turning when the pointer was moving.
     pub fn release(&self, now: f64) {
-        self.change(|c| c.camera.release(now));
+        self.change(|c| {
+            c.dragging = false;
+            c.camera.release(now);
+        });
     }
 
     /// Zooms by wheel notches (positive in) towards `pointer`, pixels from the top left of the viewport.
@@ -172,9 +185,12 @@ impl ModelView {
         self.change(|c| c.camera.reset_animated());
     }
 
-    /// Draws the edges of the triangles instead of their faces.
+    /// Draws the edges of the triangles instead of their faces. A scene without triangles has no
+    /// edges: nothing changes.
     pub fn set_wireframe(&self, on: bool) {
-        self.change(|c| c.wireframe = on);
+        if self.scene.has_triangles() {
+            self.change(|c| c.wireframe = on);
+        }
     }
 
     /// Starts or stops the slow turntable (it also stops by itself when the user drags).
@@ -204,6 +220,9 @@ impl ModelView {
         }
         c.last_tick =
             (now.is_finite() && (c.auto_rotate || c.camera.is_animating())).then_some(now);
+        // A picture that was drawn in part while the camera moved is drawn whole once it rests.
+        let moving = c.dragging || c.auto_rotate || c.camera.is_animating();
+        changed |= std::mem::replace(&mut c.was_moving, moving) && !moving;
         std::mem::take(&mut c.dirty) | changed
     }
 
@@ -225,10 +244,11 @@ impl ModelView {
             projection: c.camera.projection_matrix(aspect, depth),
             eye: c.camera.eye_position(),
             light: crate::model3d::light_for_view(&view),
-            wireframe: c.wireframe,
+            wireframe: c.wireframe && self.scene.has_triangles(),
             // A layer the file lacks changes nothing when it is off, but a look "off" is not the
             // plain one (colour off is clay): the frame has it on.
             layers: c.layers.union(self.available.complement()),
+            moving: c.dragging || c.camera.is_animating() || c.auto_rotate,
         }
     }
 }

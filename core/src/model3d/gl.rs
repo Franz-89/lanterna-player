@@ -32,11 +32,13 @@ use super::shader::{self, FrameUniforms, MaterialUniforms, glsl_layout};
 use super::slots::{self, SlotBinding};
 use super::{BACKGROUND, DecodedTexture, Material, ModelFrame, Scene};
 
+mod points;
 mod state;
 mod target;
 mod textures;
 
 use super::plan::{DrawPlan, Run};
+use points::{Cloud, PointProgram};
 use state::{SavedState, TEXTURE_UNITS, set_clean};
 use target::{Target, drain_errors};
 use textures::{ANISOTROPY, MAX_TEXTURE_MAX_ANISOTROPY, Placeholders};
@@ -66,6 +68,8 @@ struct Uploaded {
     textures: Vec<Option<glow::Texture>>,
     /// Edges of the triangles as line indices, built the first time wireframe is drawn on ES.
     edges: Edges,
+    /// The points of the scene, if it has any.
+    cloud: Option<Cloud>,
 }
 
 /// The line indices of the wireframe on ES, built the first time they are needed.
@@ -90,6 +94,8 @@ pub struct GlRenderer {
     copy_program: glow::Program,
     copy_sampler: Option<glow::UniformLocation>,
     copy_vao: glow::VertexArray,
+    /// The shader of the points, built when the first scene with points is loaded.
+    points: Option<PointProgram>,
     scene: Option<Uploaded>,
     target: Option<Target>,
     deleted: bool,
@@ -157,6 +163,7 @@ impl GlRenderer {
             copy_program: parts.copy_program,
             copy_sampler: parts.copy_sampler,
             copy_vao: parts.copy_vao,
+            points: None,
             scene: None,
             target: None,
             deleted: false,
@@ -183,7 +190,7 @@ impl GlRenderer {
             self.release_scene();
             let vertex_bytes = scene.vertices.len() * VERTEX_BYTES;
             let index_bytes = scene.indices.len() * INDEX_BYTES;
-            if scene.vertices.is_empty() || scene.indices.len() < 3 {
+            if !scene.has_triangles() && scene.points.is_empty() {
                 return Err("the model has nothing to draw".into());
             }
             if vertex_bytes > i32::MAX as usize || index_bytes > i32::MAX as usize {
@@ -195,6 +202,15 @@ impl GlRenderer {
             }
             let saved = SavedState::save(&self.gl, self.es);
             drain_errors(&self.gl);
+            if !scene.points.is_empty() && self.points.is_none() {
+                match PointProgram::create(&self.gl, self.es) {
+                    Ok(program) => self.points = Some(program),
+                    Err(e) => {
+                        saved.restore(&self.gl);
+                        return Err(e);
+                    }
+                }
+            }
             let uploaded = self.upload(scene, vertex_bytes, index_bytes);
             saved.restore(&self.gl);
             self.scene = Some(uploaded?);
@@ -262,6 +278,12 @@ impl GlRenderer {
             gl.buffer_data_u8_slice(glow::UNIFORM_BUFFER, &blocks, glow::STATIC_DRAW);
             check_memory(gl, "the materials")?;
 
+            let cloud = if scene.points.is_empty() {
+                None
+            } else {
+                Some(Cloud::upload(gl, &scene.points, scene.cloud, &mut created)?)
+            };
+
             let slot_textures = (0..slots)
                 .map(|slot| {
                     slots::named(
@@ -286,6 +308,7 @@ impl GlRenderer {
                 roles: scene.textures.iter().map(|t| t.role).collect(),
                 textures: vec![None; scene.textures.len()],
                 edges: Edges::Unbuilt,
+                cloud,
             })
         })();
         if result.is_err() {
@@ -452,7 +475,7 @@ impl GlRenderer {
             gl.clear_depth_f32(1.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
-            self.draw_scene(frame, flip);
+            self.draw_scene(frame, flip, (width, height));
 
             // Resolve the samples into a plain RGBA8 texture (same format and size on both sides, so
             // the blit is valid everywhere), then draw that into the host's framebuffer with a
@@ -494,7 +517,7 @@ impl GlRenderer {
         Ok(())
     }
 
-    unsafe fn draw_scene(&mut self, frame: &ModelFrame, flip: bool) {
+    unsafe fn draw_scene(&mut self, frame: &ModelFrame, flip: bool, size: (i32, i32)) {
         let gl = &self.gl;
         let Some(up) = self.scene.as_mut() else {
             return;
@@ -513,7 +536,7 @@ impl GlRenderer {
             gl.bind_buffer_base(glow::UNIFORM_BUFFER, FRAME_POINT, Some(self.frame_buffer));
             let mut bound = Bound::default();
 
-            if frame.wireframe {
+            if frame.wireframe && up.index_count > 0 {
                 // Hidden lines: the faces go into the depth buffer only, pushed back a little, then
                 // the edges are drawn where they are in front.
                 gl.color_mask(false, false, false, false);
@@ -544,12 +567,28 @@ impl GlRenderer {
                     gl.draw_elements(glow::TRIANGLES, up.index_count, glow::UNSIGNED_INT, 0);
                     gl.polygon_mode(glow::FRONT_AND_BACK, glow::FILL);
                 }
+                draw_cloud(
+                    gl,
+                    up,
+                    self.points.as_ref(),
+                    (self.program, self.vao),
+                    frame,
+                    size,
+                );
                 return;
             }
 
             for run in &up.plan.opaque {
                 draw_run(gl, up, &self.placeholders, run, &mut bound);
             }
+            draw_cloud(
+                gl,
+                up,
+                self.points.as_ref(),
+                (self.program, self.vao),
+                frame,
+                size,
+            );
             if !up.plan.blended.is_empty() {
                 gl.enable(glow::BLEND);
                 gl.blend_func_separate(
@@ -602,6 +641,9 @@ impl GlRenderer {
             if let Some(t) = self.target.take() {
                 t.delete(&self.gl);
             }
+            if let Some(points) = self.points.take() {
+                points.delete(&self.gl);
+            }
             self.gl.delete_program(self.program);
             self.gl.delete_program(self.copy_program);
             self.gl.delete_vertex_array(self.copy_vao);
@@ -625,6 +667,9 @@ impl GlRenderer {
             }
             if let Edges::Ready(b, _) = up.edges {
                 gl.delete_buffer(b);
+            }
+            if let Some(cloud) = &up.cloud {
+                cloud.delete(gl);
             }
             for t in up.textures.into_iter().flatten() {
                 gl.delete_texture(t);
@@ -656,6 +701,26 @@ impl Default for Bound {
         Self {
             slot: u32::MAX,
             textures: [None; TEXTURE_UNITS],
+        }
+    }
+}
+
+/// The points of the scene, after the opaque triangles (they write depth like them).
+unsafe fn draw_cloud(
+    gl: &glow::Context,
+    up: &Uploaded,
+    program: Option<&PointProgram>,
+    triangles: (glow::Program, glow::VertexArray),
+    frame: &ModelFrame,
+    size: (i32, i32),
+) {
+    if let (Some(cloud), Some(program)) = (&up.cloud, program) {
+        // SAFETY: the context is current (caller); the objects are ours.
+        unsafe {
+            cloud.draw(gl, program, frame, size);
+            // The blended triangles that follow read the triangle layout again.
+            gl.use_program(Some(triangles.0));
+            gl.bind_vertex_array(Some(triangles.1));
         }
     }
 }

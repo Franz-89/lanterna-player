@@ -7,7 +7,7 @@
 //! `std140` layout and the HLSL `cbuffer` layout at once.
 
 use super::math::{Mat4, multiply};
-use super::{AlphaMode, Material, ModelFrame, ModelLayer, Slot};
+use super::{AlphaMode, CloudInfo, Material, ModelFrame, ModelLayer, Slot, points_drawn};
 
 /// GLSL 1.50 (OpenGL 3.2 core), vertex stage.
 pub const GLSL150_VERTEX: &str = include_str!(concat!(env!("OUT_DIR"), "/model.150.vert"));
@@ -17,6 +17,15 @@ pub const GLSL150_FRAGMENT: &str = include_str!(concat!(env!("OUT_DIR"), "/model
 pub const GLSL_ES300_VERTEX: &str = include_str!(concat!(env!("OUT_DIR"), "/model.es300.vert"));
 /// GLSL ES 3.00 (OpenGL ES 3.0), fragment stage.
 pub const GLSL_ES300_FRAGMENT: &str = include_str!(concat!(env!("OUT_DIR"), "/model.es300.frag"));
+
+/// The same for the points of a cloud (`point_vs`, `point_fs`): GLSL 1.50 and ES 3.00.
+pub const POINTS_GLSL150_VERTEX: &str = include_str!(concat!(env!("OUT_DIR"), "/points.150.vert"));
+pub const POINTS_GLSL150_FRAGMENT: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/points.150.frag"));
+pub const POINTS_GLSL_ES300_VERTEX: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/points.es300.vert"));
+pub const POINTS_GLSL_ES300_FRAGMENT: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/points.es300.frag"));
 
 /// HLSL shader model 5.0 with both stages. Compile the entry points [`HLSL_VERTEX_ENTRY`] as `vs_5_0`
 /// and [`HLSL_FRAGMENT_ENTRY`] as `ps_5_0`. Registers: `b0` [`FrameUniforms`], `b1`
@@ -31,6 +40,11 @@ pub const GLSL_ES300_FRAGMENT: &str = include_str!(concat!(env!("OUT_DIR"), "/mo
 pub const HLSL: &str = include_str!(concat!(env!("OUT_DIR"), "/model.hlsl"));
 pub const HLSL_VERTEX_ENTRY: &str = "vs_main";
 pub const HLSL_FRAGMENT_ENTRY: &str = "fs_main";
+/// The entry points of a cloud in the same text: draw 4 vertices (a strip) per instance, one
+/// instance per [`Point`](super::Point) (`LOC0` position, `LOC1` colour `R8G8B8A8_UNORM`, `LOC2` normal
+/// `R8G8B8A8_SNORM`); `b0` is the [`FrameUniforms`], `b2` the [`CloudUniforms`].
+pub const HLSL_POINT_VERTEX_ENTRY: &str = "point_vs";
+pub const HLSL_POINT_FRAGMENT_ENTRY: &str = "point_fs";
 
 /// What GLSL needs to bind by name (the text has no binding qualifiers).
 pub mod glsl_layout {
@@ -92,6 +106,54 @@ impl FrameUniforms {
     pub fn with_edges(mut self) -> Self {
         self.params[0] = 1.0;
         self
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        block_as_bytes(self)
+    }
+}
+
+/// A point never takes less than this many pixels, so a far cloud does not vanish.
+pub const POINT_MIN_PIXELS: f32 = 1.5;
+/// A point never takes more than this many pixels, so a close one does not swallow the screen.
+pub const POINT_MAX_PIXELS: f32 = 16.0;
+
+/// The block of a cloud (`b2`, WGSL group 2): 32 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CloudUniforms {
+    /// The diameter in world units, the least and the most in pixels, pixels per world unit at
+    /// distance 1.
+    pub size: [f32; 4],
+    /// 1 / width and 1 / height of the viewport, in pixels.
+    pub pixel: [f32; 4],
+}
+
+impl CloudUniforms {
+    pub const SIZE: usize = 32;
+
+    /// The block for drawing the cloud of a scene with `total` points in a viewport of `width` x
+    /// `height` pixels, and how many points to draw (see [`points_drawn`](super::points_drawn)): a
+    /// partial draw makes each point larger so the surface stays closed.
+    pub fn new(
+        frame: &ModelFrame,
+        cloud: &CloudInfo,
+        total: usize,
+        (width, height): (u32, u32),
+    ) -> (Self, usize) {
+        let (count, grow) = points_drawn(total, frame.moving);
+        let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+        let uniforms = Self {
+            size: [
+                cloud.size * grow,
+                POINT_MIN_PIXELS,
+                POINT_MAX_PIXELS,
+                // The projection's scale of y, times half the height: pixels at distance 1.
+                frame.projection[5].abs() * 0.5 * h,
+            ],
+            pixel: [1.0 / w, 1.0 / h, 0.0, 0.0],
+        };
+        (uniforms, count)
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -175,6 +237,7 @@ fn block_as_bytes<T>(block: &T) -> &[u8] {
 
 const _: () = assert!(size_of::<FrameUniforms>() == FrameUniforms::SIZE);
 const _: () = assert!(size_of::<MaterialUniforms>() == MaterialUniforms::SIZE);
+const _: () = assert!(size_of::<CloudUniforms>() == CloudUniforms::SIZE);
 
 #[cfg(test)]
 mod tests {
@@ -192,6 +255,7 @@ mod tests {
             light: [0.0, 1.0, 0.0],
             wireframe: false,
             layers,
+            moving: false,
         }
     }
 

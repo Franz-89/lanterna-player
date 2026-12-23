@@ -16,6 +16,7 @@
 //! lighting come from the shader text: `shade.rs` lists each of them with the line it copies and a
 //! test fails when `model.wgsl` changes one.
 
+mod points;
 mod raster;
 mod shade;
 #[cfg(test)]
@@ -83,6 +84,7 @@ pub fn home_frame(scene: &Scene, aspect: f64) -> ModelFrame {
         light: light_for_view(&view),
         wireframe: false,
         layers: ModelLayers::ALL,
+        moving: false,
     }
 }
 
@@ -125,6 +127,10 @@ pub fn render_frame(scene: &Scene, frame: &ModelFrame, width: u32, height: u32) 
     bands
         .par_iter_mut()
         .for_each(|band| band.shade(&shader, &opaque, background));
+    let splats = points::splats(scene, frame, &shader, (sw as i32, sh as i32));
+    bands
+        .par_iter_mut()
+        .for_each(|band| band.draw_points(&splats));
     for band in &mut bands {
         band.reset_budget(OVERDRAW_BUDGET);
     }

@@ -1093,6 +1093,7 @@ dependencies = [
  "libloading",
  "log",
  "naga",
+ "png",
  "serde_json",
  "tempfile",
  "windows",

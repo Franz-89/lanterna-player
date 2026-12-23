@@ -67,6 +67,8 @@ fn scene_of(vertices: Vec<Vertex>, indices: Vec<u32>, materials: Vec<Material>) 
         up: UpAxis::Y,
         warnings: vec![],
         vertex_colors: false,
+        points: Vec::new(),
+        cloud: Default::default(),
     }
 }
 
@@ -80,6 +82,7 @@ fn front_frame(aspect: f64, wireframe: bool) -> ModelFrame {
         light: [0.0, 0.0, 1.0],
         wireframe,
         layers: ModelLayers::ALL,
+        moving: false,
     }
 }
 
@@ -112,6 +115,7 @@ fn orbit_frame(scene: &Scene, aspect: f64, wireframe: bool) -> ModelFrame {
         light: light_of(&view),
         wireframe,
         layers: ModelLayers::ALL,
+        moving: false,
     }
 }
 
@@ -1052,6 +1056,7 @@ fn inside_frame(scene: &Scene, aspect: f64, at: ([f32; 3], [f32; 3])) -> ModelFr
         light: light_of(&view),
         wireframe: false,
         layers: ModelLayers::ALL,
+        moving: false,
     }
 }
 

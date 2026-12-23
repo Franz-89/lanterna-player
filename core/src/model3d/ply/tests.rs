@@ -209,19 +209,127 @@ fn polygons_are_fans_and_short_faces_are_counted() {
 }
 
 #[test]
-fn point_clouds_are_unsupported() {
+fn a_file_without_faces_is_a_cloud_in_every_encoding() {
     use V::*;
-    let cloud = "element vertex 2\nproperty float x\nproperty float y\nproperty float z\n";
-    let empty_faces = format!("{cloud}element face 0\nproperty list uchar int vertex_indices\n");
+    let plain = "element vertex 2\nproperty float x\nproperty float y\nproperty float z\n";
+    let empty_faces = format!("{plain}element face 0\nproperty list uchar int vertex_indices\n");
     for enc in ENCODINGS {
-        let rows: [&[V]; 2] = [&[F32(0.), F32(0.), F32(0.)], &[F32(1.), F32(1.), F32(1.)]];
-        for header in [cloud, empty_faces.as_str()] {
-            assert!(matches!(
-                load(&ply(enc, header, &rows)),
-                Err(ModelError::Unsupported(m)) if m == "point clouds"
-            ));
+        let rows: [&[V]; 2] = [&[F32(0.), F32(0.), F32(0.)], &[F32(1.), F32(2.), F32(3.)]];
+        for header in [plain, empty_faces.as_str()] {
+            let scene = load(&ply(enc, header, &rows)).unwrap();
+            assert!(!scene.has_triangles());
+            assert_eq!(scene.points.len(), 2);
+            assert_eq!(scene.points[1].position, [1.0, 2.0, 3.0]);
+            assert_eq!(scene.bounds.max, [1.0, 2.0, 3.0]);
+            // Nothing to show the shape: the grey ramp along the up axis (Y), not a file colour.
+            assert!(!scene.cloud.colors && !scene.points[1].has_normal());
+            assert!(scene.points[0].color[0] < scene.points[1].color[0]);
         }
     }
+}
+
+#[test]
+fn a_cloud_keeps_its_colours_and_normals() {
+    use V::*;
+    let header = "element vertex 2\nproperty float x\nproperty float y\nproperty float z\n\
+        property float nx\nproperty float ny\nproperty float nz\n\
+        property uchar red\nproperty uchar green\nproperty uchar blue\n";
+    for enc in ENCODINGS {
+        let rows: [&[V]; 2] = [
+            &[
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(2.),
+                U8(10),
+                U8(20),
+                U8(30),
+            ],
+            &[
+                F32(1.),
+                F32(1.),
+                F32(1.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                U8(1),
+                U8(2),
+                U8(3),
+            ],
+        ];
+        let scene = load(&ply(enc, header, &rows)).unwrap();
+        assert!(scene.cloud.colors);
+        assert_eq!(scene.points[0].color, [10, 20, 30, 255]);
+        assert_eq!(scene.points[0].normal, [0, 0, 127, 127]);
+        // A normal with no length is no normal.
+        assert!(!scene.points[1].has_normal());
+    }
+}
+
+#[test]
+fn a_gaussian_splat_is_a_plain_point_and_faint_ones_are_dropped() {
+    use V::*;
+    let header = "element vertex 3\nproperty float x\nproperty float y\nproperty float z\n\
+        property float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\n\
+        property float opacity\nproperty float scale_0\nproperty float rot_0\n";
+    for enc in ENCODINGS {
+        let rows: [&[V]; 3] = [
+            &[
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(1.0),
+                F32(-1.0),
+                F32(4.),
+                F32(0.),
+                F32(1.),
+            ],
+            &[
+                F32(1.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(-5.),
+                F32(0.),
+                F32(1.),
+            ],
+            &[
+                F32(2.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(0.),
+                F32(1.),
+            ],
+        ];
+        let scene = load(&ply(enc, header, &rows)).unwrap();
+        // sigmoid(-5) is below 0.1: the second splat is gone.
+        assert_eq!(scene.points.len(), 2);
+        assert_eq!(scene.points[1].position[0], 2.0);
+        // 0.5 + 0.2820948 * f_dc, as a byte.
+        assert_eq!(scene.points[0].color, [128, 199, 56, 255]);
+        assert!(scene.cloud.colors && !scene.points[0].has_normal());
+    }
+}
+
+#[test]
+fn points_that_are_not_finite_are_dropped() {
+    use V::*;
+    let header = "element vertex 2\nproperty float x\nproperty float y\nproperty float z\n";
+    let rows: [&[V]; 2] = [
+        &[F32(f32::NAN), F32(0.), F32(0.)],
+        &[F32(1.), F32(1.), F32(1.)],
+    ];
+    let scene = load(&ply(Encoding::Little, header, &rows)).unwrap();
+    assert_eq!(scene.points.len(), 1);
 }
 
 #[test]

@@ -1,11 +1,16 @@
 //! PLY: ASCII, binary little endian and binary big endian. Any elements and properties are
 //! accepted; the ones the viewer does not use are skipped. PLY is Y-up here.
 
+use super::Point;
 use super::error::ModelError;
 use super::format::ModelFormat;
 use super::mesh::{MeshBuild, PARALLEL_MIN_TRIANGLES, par_map};
+use super::points::PointsBuild;
 use super::scan::{Tokens, line_of, parse_f32, parse_f64, parse_i64};
 use super::scene::{Scene, UpAxis, Vertex, Warning};
+
+mod rows;
+use rows::{Points, Vertices, read_rows};
 
 /// Elements per task when an element is decoded in parallel.
 const CHUNK: usize = 16_384;
@@ -258,6 +263,9 @@ enum Slot {
     Normal(usize),
     Color(usize),
     Uv(usize),
+    /// A Gaussian splat's colour (`f_dc_0..2`) and opacity (the logit).
+    Dc(usize),
+    Opacity,
 }
 
 struct VertexPlan {
@@ -267,6 +275,15 @@ struct VertexPlan {
     /// The vertex has a `t` / `v` coordinate. PLY puts the texture origin at the bottom left, the
     /// scene at the top left, so it is flipped (as OBJ's is).
     has_v: bool,
+    /// The vertex is a Gaussian splat: `f_dc_*` and `opacity` give the colour and whether to keep it.
+    splat: bool,
+}
+
+/// What a vertex carries that [`Vertex`] has no room for.
+#[derive(Default)]
+struct Extra {
+    dc: [f32; 3],
+    opacity: f32,
 }
 
 fn vertex_plan(element: &Element) -> Result<VertexPlan, ModelError> {
@@ -289,6 +306,10 @@ fn vertex_plan(element: &Element) -> Result<VertexPlan, ModelError> {
                 "green" | "g" | "diffuse_green" => Slot::Color(1),
                 "blue" | "b" | "diffuse_blue" => Slot::Color(2),
                 "alpha" | "a" | "diffuse_alpha" => Slot::Color(3),
+                "f_dc_0" => Slot::Dc(0),
+                "f_dc_1" => Slot::Dc(1),
+                "f_dc_2" => Slot::Dc(2),
+                "opacity" => Slot::Opacity,
                 "s" | "u" | "texture_u" | "texture_s" => Slot::Uv(0),
                 "t" | "v" | "texture_v" | "texture_t" => Slot::Uv(1),
                 _ => Slot::Ignore,
@@ -305,12 +326,15 @@ fn vertex_plan(element: &Element) -> Result<VertexPlan, ModelError> {
         return Err(malformed("the vertex element has no x, y and z"));
     }
     let has_v = slots.iter().any(|s| matches!(s, Slot::Uv(1)));
-    let has_colors = slots.iter().any(|s| matches!(s, Slot::Color(_)));
+    let splat = (0..3).all(|k| slots.iter().any(|s| matches!(s, Slot::Dc(i) if *i == k)))
+        && slots.iter().any(|s| matches!(s, Slot::Opacity));
+    let has_colors = splat || slots.iter().any(|s| matches!(s, Slot::Color(_)));
     Ok(VertexPlan {
         slots,
-        has_normals: seen[3..].iter().all(|&s| s),
+        has_normals: !splat && seen[3..].iter().all(|&s| s),
         has_colors,
         has_v,
+        splat,
     })
 }
 
@@ -324,7 +348,12 @@ fn color_byte(ty: Ty, v: f64) -> u8 {
     scaled.round().clamp(0.0, 255.0) as u8
 }
 
-fn read_vertex<S: Source>(s: &mut S, element: &Element, plan: &VertexPlan) -> Option<Vertex> {
+fn read_vertex<S: Source>(
+    s: &mut S,
+    element: &Element,
+    plan: &VertexPlan,
+    extra: &mut Extra,
+) -> Option<Vertex> {
     let mut v = Vertex::default();
     for (p, slot) in element.props.iter().zip(&plan.slots) {
         if let Some(count) = p.list {
@@ -339,6 +368,8 @@ fn read_vertex<S: Source>(s: &mut S, element: &Element, plan: &VertexPlan) -> Op
             Slot::Normal(i) => v.normal[i] = value as f32,
             Slot::Color(i) => v.color[i] = color_byte(p.ty, value),
             Slot::Uv(i) => v.uv[i] = value as f32,
+            Slot::Dc(i) => extra.dc[i] = value as f32,
+            Slot::Opacity => extra.opacity = value as f32,
         }
     }
     if plan.has_v {
@@ -352,6 +383,25 @@ fn face_list(element: &Element) -> Option<usize> {
     element.props.iter().position(|p| {
         p.list.is_some() && matches!(p.name.as_str(), "vertex_indices" | "vertex_index")
     })
+}
+
+/// The points of the chunks that are finite, in file order.
+fn collect_points(chunks: Vec<Vec<Point>>) -> Vec<Point> {
+    let mut all = Vec::with_capacity(chunks.iter().map(Vec::len).sum());
+    for chunk in chunks {
+        all.extend(
+            chunk
+                .into_iter()
+                .filter(|p| p.position.iter().all(|c| c.is_finite())),
+        );
+    }
+    all
+}
+
+/// The vertex rows, as triangle vertices or as points.
+enum Rows {
+    Triangles(Vec<Vec<Vertex>>),
+    Cloud(Vec<Vec<Point>>),
 }
 
 #[derive(Default)]
@@ -477,7 +527,12 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
     };
     let mut ascii_pos = header.body;
 
-    let mut vertices: Option<(Vec<Vertex>, bool, bool)> = None;
+    let mut vertices: Option<(Rows, bool, bool)> = None;
+    // A file with no faces to read is a cloud of points.
+    let wants_faces = header
+        .elements
+        .iter()
+        .any(|e| e.name == "face" && e.count > 0 && face_list(e).is_some());
     let mut faces = Faces::default();
     let mut has_faces = false;
 
@@ -523,57 +578,38 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
 
         if is_vertex {
             let plan = vertex_plan(element)?;
-            let bad = |i: usize| malformed(format!("bad vertex {i}"));
-            let parsed: Vec<Result<Vec<Vertex>, ModelError>> = if ascii {
-                let (ranges, next) =
-                    lines(bytes, ascii_pos, element.count).ok_or_else(truncated)?;
-                ascii_pos = next;
-                par_map(element.count.div_ceil(CHUNK), parallel, |c| {
-                    ranges[c * CHUNK..((c + 1) * CHUNK).min(ranges.len())]
-                        .iter()
-                        .map(|&(a, b)| {
-                            read_vertex(&mut AsciiLine(Tokens::new(&bytes[a..b])), element, &plan)
-                                .ok_or_else(|| {
-                                    malformed(format!("bad vertex on line {}", line_of(bytes, a)))
-                                })
-                        })
-                        .collect()
-                })
-            } else if let Some(stride) = element.stride() {
-                let end = element
-                    .count
-                    .checked_mul(stride)
-                    .and_then(|n| n.checked_add(bin.pos))
-                    .filter(|&e| e <= bytes.len())
-                    .ok_or_else(truncated)?;
-                let (base, big) = (bin.pos, bin.big);
-                bin.pos = end;
-                par_map(element.count.div_ceil(CHUNK), parallel, |c| {
-                    (c * CHUNK..((c + 1) * CHUNK).min(element.count))
-                        .map(|i| {
-                            let mut s = Binary {
-                                data: &bytes[base + i * stride..base + (i + 1) * stride],
-                                pos: 0,
-                                big,
-                            };
-                            read_vertex(&mut s, element, &plan).ok_or_else(|| bad(i))
-                        })
-                        .collect()
-                })
+            let rows = if !wants_faces {
+                let row = Points {
+                    element,
+                    plan: &plan,
+                };
+                read_rows(
+                    &row,
+                    element,
+                    bytes,
+                    &mut bin,
+                    &mut ascii_pos,
+                    ascii,
+                    parallel,
+                )
+                .map(Rows::Cloud)
             } else {
-                let mut all = Vec::with_capacity(element.count);
-                for _ in 0..element.count {
-                    all.push(read_vertex(&mut bin, element, &plan).ok_or_else(truncated)?);
-                }
-                vec![Ok(all)]
-            };
-            // Reserve for what was really parsed, after every chunk is known to be good.
-            let parsed = parsed.into_iter().collect::<Result<Vec<_>, _>>()?;
-            let mut all = Vec::with_capacity(parsed.iter().map(Vec::len).sum());
-            for chunk in parsed {
-                all.extend(chunk);
-            }
-            vertices = Some((all, plan.has_normals, plan.has_colors));
+                let row = Vertices {
+                    element,
+                    plan: &plan,
+                };
+                read_rows(
+                    &row,
+                    element,
+                    bytes,
+                    &mut bin,
+                    &mut ascii_pos,
+                    ascii,
+                    parallel,
+                )
+                .map(Rows::Triangles)
+            }?;
+            vertices = Some((rows, plan.has_normals, plan.has_colors));
         } else if let Some(list) = face_list {
             has_faces = has_faces || element.count > 0;
             // Real faces take a byte or more per index: never reserve past the bytes that remain.
@@ -614,16 +650,24 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
         }
     }
 
-    let (vertices, has_normals, has_colors) =
+    let (rows, has_normals, has_colors) =
         vertices.ok_or_else(|| malformed("the file has no vertex element"))?;
-    if !has_faces {
-        return Err(ModelError::Unsupported("point clouds".into()));
-    }
     let mut build = MeshBuild::new(ModelFormat::Ply, UpAxis::Y);
-    build.vertices = vertices;
-    build.indices = faces.indices;
-    build.has_normals = has_normals;
-    build.vertex_colors = has_colors;
+    match rows {
+        Rows::Cloud(chunks) => {
+            build.points = PointsBuild {
+                points: collect_points(chunks),
+                colors: has_colors,
+                normals: has_normals,
+            };
+        }
+        Rows::Triangles(chunks) => {
+            build.vertices = chunks.concat();
+            build.indices = faces.indices;
+            build.has_normals = has_normals;
+            build.vertex_colors = has_colors;
+        }
+    }
     if faces.skipped > 0 {
         build.warnings.push(Warning::Skipped {
             what: "faces with fewer than three vertices".into(),

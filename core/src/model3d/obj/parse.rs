@@ -27,7 +27,9 @@ pub(super) struct Chunk {
     /// `(corner offset in the chunk, material name)` for each `usemtl` that changes the material.
     pub materials: Vec<(usize, Vec<u8>)>,
     pub libraries: Vec<Vec<u8>>,
-    /// Lines and points.
+    /// Vertices named by `p` elements, in the encoding of [`Chunk::corners`].
+    pub point_refs: Vec<i32>,
+    /// `l` elements.
     pub skipped: usize,
     /// Faces with fewer than three vertices.
     pub degenerate: usize,
@@ -198,7 +200,18 @@ fn parse_line(
             cur.advance(6);
             c.libraries.push(cur.rest().to_vec());
         }
-        b'l' | b'p' if sep(second) => c.skipped += 1,
+        b'p' if sep(second) => {
+            cur.advance(1);
+            while !cur.at_end() {
+                let bad = (line_start, "bad point index");
+                let i = cur.int_here().ok_or(bad)?;
+                c.point_refs.push(encode(i, c.pos.len()).ok_or(bad)?);
+                if !cur.at_boundary() {
+                    return Err(bad);
+                }
+            }
+        }
+        b'l' if sep(second) => c.skipped += 1,
         _ => {}
     }
     Ok(())

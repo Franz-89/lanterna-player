@@ -5,7 +5,8 @@
 //! straight into the interleaved vertex buffer, one rayon job per primitive. Every placement of a
 //! mesh in the default scene becomes its own copy of the primitives, with the node transform applied.
 //!
-//! - Only triangle primitives are loaded; points and lines are skipped with a warning.
+//! - Triangles, strips and fans are meshes; primitives in POINTS mode are the points of the scene (their
+//!   indices are ignored, every position is a point); lines are skipped with a warning.
 //! - Normals come from the file only when every primitive has them; otherwise they are generated for
 //!   the whole scene, so smoothing is consistent.
 //! - UV set 0 and `COLOR_0` are read; images are handed over undecoded.
@@ -33,11 +34,13 @@ use ::gltf::json::validation::Checked;
 use ::gltf::json::{self, Index};
 use rayon::prelude::*;
 
+use super::Point;
 use super::color::{alpha_u8, linear_to_srgb_u8};
 use super::error::ModelError;
 use super::format::ModelFormat;
 use super::mesh::{MeshBuild, PARALLEL_MIN_TRIANGLES};
 use super::place::Placement;
+use super::points::PointsBuild;
 use super::resource::{self, BUFFER_LIMIT};
 use super::scene::{Part, Scene, UpAxis, Vertex, Warning};
 use accessor::{Acc, Ctx, bad, fill, fill_indices, read_indices};
@@ -267,10 +270,7 @@ fn mesh_costs(root: &json::Root, served: &HashSet<usize>) -> Vec<[usize; 2]> {
                 let Checked::Valid(mode) = prim.mode else {
                     continue;
                 };
-                if matches!(
-                    mode,
-                    Mode::Points | Mode::Lines | Mode::LineLoop | Mode::LineStrip
-                ) {
+                if matches!(mode, Mode::Lines | Mode::LineLoop | Mode::LineStrip) {
                     continue;
                 }
                 let Some(&position) = prim.attributes.get(&Checked::Valid(Semantic::Positions))
@@ -278,6 +278,11 @@ fn mesh_costs(root: &json::Root, served: &HashSet<usize>) -> Vec<[usize; 2]> {
                     continue;
                 };
                 let vertices = count(position);
+                if mode == Mode::Points {
+                    // Points are counted with the vertices; they have no indices.
+                    cost[0] = cost[0].saturating_add(vertices);
+                    continue;
+                }
                 let indices = triangle_indices(mode, prim.indices.map_or(vertices, count));
                 if vertices > 0 && indices > 0 {
                     cost[0] = cost[0].saturating_add(vertices);
@@ -333,10 +338,7 @@ fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
             } else {
                 mode
             };
-            if matches!(
-                mode,
-                Mode::Points | Mode::Lines | Mode::LineLoop | Mode::LineStrip
-            ) {
+            if matches!(mode, Mode::Lines | Mode::LineLoop | Mode::LineStrip) {
                 not_triangles += uses;
                 continue;
             }
@@ -351,8 +353,12 @@ fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
                 continue;
             }
             let vcount = pos.count;
-            let icount = triangle_indices(mode, indices.as_ref().map_or(vcount, |a| a.count));
-            if vcount == 0 || icount == 0 {
+            let icount = if mode == Mode::Points {
+                0
+            } else {
+                triangle_indices(mode, indices.as_ref().map_or(vcount, |a| a.count))
+            };
+            if vcount == 0 || (icount == 0 && mode != Mode::Points) {
                 continue;
             }
             let mut color = attribute(prim, Semantic::Colors(0))?;
@@ -380,22 +386,29 @@ fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
         }
     }
     let mut jobs: Vec<Job> = Vec::new();
-    let (mut vtotal, mut itotal) = (0usize, 0usize);
+    let mut point_jobs: Vec<Job> = Vec::new();
+    let (mut vtotal, mut itotal, mut ptotal) = (0usize, 0usize, 0usize);
     for place in &placements.list {
         for prim in &prims[place.mesh] {
-            vtotal += prim.vcount;
-            itotal += prim.icount;
-            if vtotal > MAX_VERTICES || itotal > MAX_INDICES {
-                return Err(bad("the model has too many vertices"));
-            }
-            jobs.push(Job {
+            let job = Job {
                 place: &place.at,
                 prim,
-            });
+            };
+            if prim.mode == Mode::Points {
+                ptotal += prim.vcount;
+                point_jobs.push(job);
+            } else {
+                vtotal += prim.vcount;
+                itotal += prim.icount;
+                jobs.push(job);
+            }
+            if vtotal + ptotal > MAX_VERTICES || itotal > MAX_INDICES {
+                return Err(bad("the model has too many vertices"));
+            }
         }
     }
     for (count, what) in [
-        (not_triangles, "point and line primitives"),
+        (not_triangles, "line primitives"),
         (no_positions, "primitives without positions"),
         (
             no_data,
@@ -409,9 +422,9 @@ fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
             });
         }
     }
-    if jobs.is_empty() {
+    if jobs.is_empty() && point_jobs.is_empty() {
         return if not_triangles > 0 {
-            Err(ModelError::Unsupported("point and line models".into()))
+            Err(ModelError::Unsupported("line models".into()))
         } else {
             Err(ModelError::Empty)
         };
@@ -455,7 +468,29 @@ fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
     build.vertex_colors = jobs.iter().any(|j| j.color.is_some());
     build.vertices = vertices;
     build.indices = indices;
+    build.points = read_points(&point_jobs)?;
     Ok(())
+}
+
+/// The points of every placement of every POINTS primitive.
+fn read_points(jobs: &[Job]) -> Result<PointsBuild, ModelError> {
+    let chunks: Vec<Vec<Point>> = jobs
+        .par_iter()
+        .map(|job| {
+            let mut vertices = vec![Vertex::default(); job.vcount];
+            fill_vertices(job, &mut vertices)?;
+            let normal = job.normal.is_some();
+            Ok(vertices
+                .iter()
+                .map(|v| Point::new(v.position, v.color, normal.then_some(v.normal)))
+                .collect())
+        })
+        .collect::<Result<_, ModelError>>()?;
+    Ok(PointsBuild {
+        points: chunks.concat(),
+        colors: jobs.iter().any(|j| j.color.is_some()),
+        normals: jobs.iter().any(|j| j.normal.is_some()),
+    })
 }
 
 fn fill_job(
@@ -464,6 +499,20 @@ fn fill_job(
     vertices: &mut [Vertex],
     indices: &mut [u32],
 ) -> Result<(), ModelError> {
+    fill_vertices(job, vertices)?;
+    write_indices(job, base, indices)?;
+    if job.place.flip {
+        indices
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .for_each(|t| t.swap(1, 2));
+    }
+    Ok(())
+}
+
+/// The attributes of a primitive placed once.
+fn fill_vertices(job: &Job, vertices: &mut [Vertex]) -> Result<(), ModelError> {
     let place = job.place;
     fill::<3>(&job.pos, vertices, |v, p| v.position = place.point(p))?;
     if let Some(acc) = &job.normal {
@@ -492,14 +541,6 @@ fn fill_job(
             })?,
             _ => return Err(bad("COLOR_0 must be a vec3 or a vec4")),
         }
-    }
-    write_indices(job, base, indices)?;
-    if place.flip {
-        indices
-            .as_chunks_mut::<3>()
-            .0
-            .iter_mut()
-            .for_each(|t| t.swap(1, 2));
     }
     Ok(())
 }

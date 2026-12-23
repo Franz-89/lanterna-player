@@ -420,7 +420,7 @@ fn strips_and_fans_become_triangles() {
 }
 
 #[test]
-fn points_and_lines_are_skipped_with_a_warning() {
+fn points_are_kept_and_lines_are_skipped_with_a_warning() {
     let mut d = Doc::default();
     let p = d.floats(&TRI, "VEC3");
     let rest = json!({
@@ -433,14 +433,22 @@ fn points_and_lines_are_skipped_with_a_warning() {
     });
     let s = parse(&d.gltf(rest)).unwrap();
     assert_eq!(s.triangle_count(), 1);
+    assert_eq!(s.points.len(), 3);
+    assert_eq!(s.points[1].position, [TRI[3], TRI[4], TRI[5]]);
     assert!(s.warnings.contains(&Warning::Skipped {
-        what: "point and line primitives".into(),
-        count: 2
+        what: "line primitives".into(),
+        count: 1
     }));
 
     let mut d = Doc::default();
     let p = d.floats(&TRI, "VEC3");
     let rest = json!({"meshes": [{"primitives": [{"attributes": {"POSITION": p}, "mode": 0}]}], "nodes": [{"mesh": 0}]});
+    let s = parse(&d.gltf(rest)).unwrap();
+    assert!((s.triangle_count(), s.points.len()) == (0, 3));
+
+    let mut d = Doc::default();
+    let p = d.floats(&TRI, "VEC3");
+    let rest = json!({"meshes": [{"primitives": [{"attributes": {"POSITION": p}, "mode": 1}]}], "nodes": [{"mesh": 0}]});
     assert!(matches!(
         parse(&d.gltf(rest)),
         Err(ModelError::Unsupported(_))

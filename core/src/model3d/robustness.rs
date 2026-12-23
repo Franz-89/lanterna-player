@@ -304,3 +304,77 @@ fn threemf_survives_damage() {
         None,
     );
 }
+
+/// A PLY cloud with colours and normals, or a Gaussian splat when `splat` is set.
+fn ply_cloud(format: &str, splat: bool) -> Vec<u8> {
+    let big = format.ends_with("big_endian");
+    let extra = if splat {
+        "property float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\nproperty float opacity\n"
+    } else {
+        "property float nx\nproperty float ny\nproperty float nz\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n"
+    };
+    let mut out = format!(
+        "ply\nformat {format} 1.0\nelement vertex 6\nproperty float x\nproperty float y\nproperty float z\n{extra}end_header\n"
+    )
+    .into_bytes();
+    for i in 0..6u8 {
+        let mut values = vec![f32::from(i), f32::from(i) * 0.5, 1.0];
+        let tail: Vec<u8> = if splat {
+            values.extend([0.1, 0.2, 0.3, if i == 4 { -9.0 } else { 2.0 }]);
+            Vec::new()
+        } else {
+            values.extend([0.0, 0.0, 1.0]);
+            vec![i * 40, 255 - i * 40, 7]
+        };
+        if format == "ascii" {
+            let text: Vec<String> = values.iter().map(f32::to_string).collect();
+            let tail: Vec<String> = tail.iter().map(u8::to_string).collect();
+            out.extend_from_slice(format!("{} {}\n", text.join(" "), tail.join(" ")).as_bytes());
+        } else {
+            for v in values {
+                out.extend_from_slice(&if big {
+                    v.to_be_bytes()
+                } else {
+                    v.to_le_bytes()
+                });
+            }
+            out.extend_from_slice(&tail);
+        }
+    }
+    out
+}
+
+#[test]
+fn clouds_survive_damage() {
+    for format in ["ascii", "binary_little_endian", "binary_big_endian"] {
+        shake(
+            &format!("{format} cloud"),
+            &ply_cloud(format, false),
+            ModelFormat::Ply,
+            None,
+        );
+        shake(
+            &format!("{format} splat"),
+            &ply_cloud(format, true),
+            ModelFormat::Ply,
+            None,
+        );
+    }
+    let obj = "v 0 0 0 1 0 0\nv 1 0 0\nv 1 1 0\nvn 0 0 1\nvn 0 1 0\nvn 1 0 0\n";
+    shake("obj cloud", obj.as_bytes(), ModelFormat::Obj, None);
+    let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"scale":[2,2,2]}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":0}]}],
+"buffers":[{"byteLength":36,"uri":"BUFFER"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]}"#;
+    let bin = gltf_buffer();
+    let uri = format!(
+        "data:application/octet-stream;base64,{}",
+        base64(&bin[..36])
+    );
+    shake(
+        "gltf points",
+        json.replace("BUFFER", &uri).as_bytes(),
+        ModelFormat::Gltf,
+        None,
+    );
+}

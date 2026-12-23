@@ -17,6 +17,10 @@
 //   of the API (-1..1 for OpenGL, 0..1 for Direct3D); the shader writes the clip position as it is.
 // - The colour and glow textures are an sRGB format (decoded by the sampler); relief and data
 //   textures are not; the target is a plain UNORM format and receives sRGB-encoded colours.
+// - A cloud of points has its own entry points, `point_vs` and `point_fs`, drawn with 4 vertices per
+//   point (a strip, the corner comes from the vertex index) and the `Point` of `Scene` as an
+//   instance: position, colour (unorm8x4, sRGB) and normal (snorm8x4, `w` 0 when there is none).
+//   They read the frame block and the cloud block (group 2 binding 0, `b2` in Direct3D) only.
 // - No face is culled. A model whose triangles wind the wrong way (STL and OBJ files are often
 //   inside out) must not show holes or black faces, so the shader lights the side that faces the
 //   eye: the geometric normal comes from the screen-space derivatives of the position (it points at
@@ -58,7 +62,17 @@ struct Material {
     flags: vec4<f32>,
 }
 
+// What the points of a cloud are drawn with.
+struct Cloud {
+    // x: the diameter of a point in world units (already grown for a partial draw), y and z: the least
+    // and the most it takes on the screen in pixels, w: pixels that a world unit takes at distance 1.
+    size: vec4<f32>,
+    // x, y: 1 / the width and the height of the viewport in pixels.
+    pixel: vec4<f32>,
+}
+
 @group(0) @binding(0) var<uniform> frame: Frame;
+@group(2) @binding(0) var<uniform> cloud: Cloud;
 @group(1) @binding(0) var<uniform> material_block: Material;
 @group(1) @binding(1) var color_texture: texture_2d<f32>;
 @group(1) @binding(2) var relief_texture: texture_2d<f32>;
@@ -114,6 +128,50 @@ fn sky(direction: vec3<f32>) -> f32 {
 // The texture coordinates of a slot: the transform of its two rows applied to the vertex uv.
 fn slot_uv(row_x: vec4<f32>, row_y: vec4<f32>, uv: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dot(row_x.xy, uv) + row_x.z, dot(row_y.xy, uv) + row_y.z);
+}
+
+// The light on a surface with unit normal `n` seen along `v` (unit, towards the eye): linear colour.
+// The meshes and the points share it.
+fn lighting(
+    albedo: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    occlusion: f32,
+    emissive: vec3<f32>,
+) -> vec3<f32> {
+    let key = normalize(frame.light.xyz);
+    // A weak fill from the other side, a little below, so the shadow side keeps its shape.
+    let fill = normalize(-0.8 * frame.right.xyz - 0.35 * frame.up.xyz + 0.5 * v);
+
+    // The baked occlusion darkens the light that comes from every direction, not the key light.
+    let ambient = sky(n) * occlusion;
+    // Wrapped diffuse: the terminator is soft, nothing goes black.
+    let key_diffuse = clamp((dot(n, key) + 0.2) / 1.2, 0.0, 1.0);
+    let fill_diffuse = clamp(dot(n, fill), 0.0, 1.0);
+    let diffuse_light = ambient + 0.66 * key_diffuse + 0.1 * fill_diffuse;
+    // There is no environment to reflect, so a metal keeps most of its diffuse shading: a metal that
+    // reflected nothing would be black. Dark albedos get a lift (white stays as it is), because
+    // textures of stone, wood and leather would otherwise read as night.
+    let diffuse_weight = 1.0 - 0.3 * metallic;
+    let luminance = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let lift = 1.0 + 0.9 * (1.0 - sqrt(clamp(luminance, 0.0, 1.0)));
+
+    // A restrained highlight from the key light, wider on rough materials, tinted on metals.
+    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+    let h = normalize(key + v);
+    let shininess = clamp(2.0 / (roughness * roughness * roughness * roughness) - 2.0, 4.0, 400.0);
+    let normalization = min((shininess + 8.0) / 25.0, 6.0);
+    let highlight = pow(max(dot(n, h), 0.0), shininess) * normalization * clamp(dot(n, key) * 4.0, 0.0, 1.0);
+    // What a metal shows of its surroundings.
+    let reflected = reflect(-v, n);
+    let surroundings = 1.6 * sky(reflected) * (1.0 - 0.5 * roughness);
+
+    let color = albedo * diffuse_light * diffuse_weight * lift * 0.92
+        + f0 * (0.32 * highlight + metallic * surroundings * occlusion)
+        + emissive;
+    return color;
 }
 
 @fragment
@@ -235,35 +293,65 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let metallic = clamp(material.params.x, 0.0, 1.0);
     let roughness = clamp(material.params.y, 0.06, 1.0);
-    let key = normalize(frame.light.xyz);
-    // A weak fill from the other side, a little below, so the shadow side keeps its shape.
-    let fill = normalize(-0.8 * frame.right.xyz - 0.35 * frame.up.xyz + 0.5 * v);
+    return vec4<f32>(
+        linear_to_srgb(lighting(albedo, n, v, metallic, roughness, occlusion, material.emissive.xyz)),
+        alpha,
+    );
+}
 
-    // The baked occlusion darkens the light that comes from every direction, not the key light.
-    let ambient = sky(n) * occlusion;
-    // Wrapped diffuse: the terminator is soft, nothing goes black.
-    let key_diffuse = clamp((dot(n, key) + 0.2) / 1.2, 0.0, 1.0);
-    let fill_diffuse = clamp(dot(n, fill), 0.0, 1.0);
-    let diffuse_light = ambient + 0.66 * key_diffuse + 0.1 * fill_diffuse;
-    // There is no environment to reflect, so a metal keeps most of its diffuse shading: a metal that
-    // reflected nothing would be black. Dark albedos get a lift (white stays as it is), because
-    // textures of stone, wood and leather would otherwise read as night.
-    let diffuse_weight = 1.0 - 0.3 * metallic;
-    let luminance = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let lift = 1.0 + 0.9 * (1.0 - sqrt(clamp(luminance, 0.0, 1.0)));
+struct PointInput {
+    @builtin(vertex_index) corner: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) normal: vec4<f32>,
+}
 
-    // A restrained highlight from the key light, wider on rough materials, tinted on metals.
-    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
-    let h = normalize(key + v);
-    let shininess = clamp(2.0 / (roughness * roughness * roughness * roughness) - 2.0, 4.0, 400.0);
-    let normalization = min((shininess + 8.0) / 25.0, 6.0);
-    let highlight = pow(max(dot(n, h), 0.0), shininess) * normalization * clamp(dot(n, key) * 4.0, 0.0, 1.0);
-    // What a metal shows of its surroundings.
-    let reflected = reflect(-v, n);
-    let surroundings = 1.6 * sky(reflected) * (1.0 - 0.5 * roughness);
+struct PointOutput {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    // xyz: the normal, w: 1 when the point has one.
+    @location(1) normal: vec4<f32>,
+    // Linear.
+    @location(2) color: vec3<f32>,
+    // xy: where on the quad (-1..1), z: its diameter in pixels.
+    @location(3) quad: vec3<f32>,
+}
 
-    let color = albedo * diffuse_light * diffuse_weight * lift * 0.92
-        + f0 * (0.32 * highlight + metallic * surroundings * occlusion)
-        + material.emissive.xyz;
-    return vec4<f32>(linear_to_srgb(color), alpha);
+// A point is a quad that faces the camera, 4 vertices of a strip. Its size in the world is the
+// density of the cloud, kept between a least and a most number of pixels so that it neither
+// vanishes in the distance nor swallows the screen close up.
+@vertex
+fn point_vs(in: PointInput) -> PointOutput {
+    var out: PointOutput;
+    let corner = vec2<f32>(f32(in.corner & 1u), f32((in.corner >> 1u) & 1u)) * 2.0 - vec2<f32>(1.0);
+    var clip = frame.view_proj * vec4<f32>(in.position, 1.0);
+    let pixels = clamp(cloud.size.x * cloud.size.w / max(clip.w, 1e-6), cloud.size.y, cloud.size.z);
+    clip = vec4<f32>(clip.xy + corner * pixels * cloud.pixel.xy * clip.w, clip.z, clip.w);
+    out.clip = clip;
+    out.world = in.position;
+    out.normal = in.normal;
+    out.color = srgb_to_linear(in.color.rgb);
+    out.quad = vec3<f32>(corner, pixels);
+    return out;
+}
+
+@fragment
+fn point_fs(in: PointOutput) -> @location(0) vec4<f32> {
+    // A big point is a disc; a small one stays a square, which is what the eye expects of a pixel.
+    if in.quad.z > 3.0 && dot(in.quad.xy, in.quad.xy) > 1.0 {
+        discard;
+    }
+    var albedo = in.color;
+    if frame.layers.x < 0.5 {
+        albedo = vec3<f32>(0.6);
+    }
+    if in.normal.w < 0.5 {
+        return vec4<f32>(linear_to_srgb(albedo), 1.0);
+    }
+    let v = normalize(frame.eye.xyz - in.world);
+    var n = normalize(in.normal.xyz);
+    if dot(n, v) < 0.0 {
+        n = -n;
+    }
+    return vec4<f32>(linear_to_srgb(lighting(albedo, n, v, 0.0, 1.0, 1.0, vec3<f32>(0.0))), 1.0);
 }

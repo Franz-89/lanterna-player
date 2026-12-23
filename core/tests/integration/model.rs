@@ -10,8 +10,12 @@ use lanterna_core::model3d::DepthRange;
 use lanterna_core::{CoreError, InfoField, MediaKind};
 
 const TRIANGLE: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
-/// A PLY with vertices and no faces: a point cloud, which the loaders do not draw.
-const POINT_CLOUD: &str = "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n";
+/// A glTF with one line primitive and nothing else: lines are not drawn.
+const LINES_ONLY: &str = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":1}]}],
+"buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}],
+"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}]}"#;
 
 fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     let path = dir.join(name);
@@ -140,19 +144,16 @@ fn a_refused_model_leaves_the_open_model_and_the_playing_video() {
     run_mpv(120, |dll| {
         let dir = tempfile::tempdir().unwrap();
         let first = write(dir.path(), "a.obj", TRIANGLE);
-        let cloud = write(dir.path(), "cloud.ply", POINT_CLOUD);
+        let lines = write(dir.path(), "lines.gltf", LINES_ONLY);
         let broken = write(dir.path(), "empty.obj", "# nothing\n");
         let missing = dir.path().join("gone.obj");
         let f = start(&dll, |_| {});
         open_model(&f, &first);
         let model = f.player.model().unwrap();
 
-        let err = f
-            .player
-            .open(&cloud)
-            .expect_err("a point cloud is not drawn");
+        let err = f.player.open(&lines).expect_err("lines are not drawn");
         assert!(err.is_open_refused(), "{err}");
-        assert_eq!(err.unsupported_model_feature(), Some("point clouds"));
+        assert_eq!(err.unsupported_model_feature(), Some("line models"));
         assert!(matches!(
             f.player.open(&broken),
             Err(CoreError::InvalidModel(_))
@@ -178,7 +179,7 @@ fn a_refused_model_leaves_the_open_model_and_the_playing_video() {
         if sample_or_skip("multi-audio-subs.mkv", true) {
             open_and_wait(&f, "multi-audio-subs.mkv");
             let before = loaded_count(&f);
-            assert!(f.player.open(&cloud).is_err());
+            assert!(f.player.open(&lines).is_err());
             std::thread::sleep(Duration::from_millis(500));
             assert_eq!(loaded_count(&f), before);
             assert!(f.player.model().is_none());
@@ -231,7 +232,7 @@ fn next_and_previous_walk_the_models_of_the_folder_only() {
         let dir = tempfile::tempdir().unwrap();
         let a = write(dir.path(), "a.obj", TRIANGLE);
         write(dir.path(), "b.obj", TRIANGLE);
-        let cloud = write(dir.path(), "c.ply", POINT_CLOUD);
+        let lines = write(dir.path(), "c.gltf", LINES_ONLY);
         write(dir.path(), "d.obj", TRIANGLE);
         // Neighbours that are not models, and the side files of a glTF.
         write(dir.path(), "clip.mkv", "not a video");
@@ -256,11 +257,11 @@ fn next_and_previous_walk_the_models_of_the_folder_only() {
         let err = f
             .player
             .next_in_folder()
-            .expect_err("c.ply is a point cloud");
+            .expect_err("c.gltf has only lines");
         assert_eq!(
             err.unsupported_model_feature(),
-            Some("point clouds"),
-            "{cloud:?}"
+            Some("line models"),
+            "{lines:?}"
         );
         assert!(
             f.player

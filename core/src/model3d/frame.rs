@@ -25,6 +25,9 @@ pub struct ModelFrame {
     /// The layers of the look that are drawn. A renderer draws what the frame says and the engine
     /// fills it: a layer the file does not have is on here, so the picture is the plain one.
     pub layers: ModelLayers,
+    /// The camera is moving (a drag, coasting, an animation): a big cloud draws only a prefix of its
+    /// points, and all of them as soon as the camera rests.
+    pub moving: bool,
 }
 
 /// The light stands over the viewer's shoulder: along the way back to the eye, a little up and to the left.

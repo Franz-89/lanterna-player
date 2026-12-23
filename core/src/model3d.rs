@@ -23,6 +23,7 @@ mod obj;
 mod place;
 mod plan;
 mod ply;
+mod points;
 mod resource;
 mod scan;
 mod scene;
@@ -41,6 +42,9 @@ pub use frame::{BACKGROUND, ModelFrame, light_for_view};
 pub use layers::{ModelLayer, ModelLayers};
 pub use math::{DepthRange, Mat3, Mat4};
 pub use plan::{Blended, DrawPlan, Run};
+pub use points::{
+    CloudInfo, MAX_POINTS, MOVING_BUDGET, Point, SPREAD_ABOVE, drawn as points_drawn,
+};
 pub use scene::{
     AlphaMode, Bounds, Material, Part, Relief, Scene, Shadow, Slot, Texture, TextureNeed,
     TextureRef, TextureRole, TextureSource, TextureTransform, UpAxis, Vertex, Warning, Wrap,

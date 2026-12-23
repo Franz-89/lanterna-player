@@ -1,0 +1,334 @@
+//! The OpenGL renderer on clouds of points: pixel tests that need no files, and an ignored run over
+//! the clouds in `samples/models/points` that writes PNGs and prints times and memory.
+//!
+//! Windows only (a hidden window with a WGL 3.2 core context, or ES 3.0). With no context every test
+//! says so and passes.
+//!
+//! - `cargo test -p lanterna-core --test model3d_points -- --nocapture` runs the pixel tests.
+//! - `LANTERNA_RENDER_OUT=<folder> cargo test -p lanterna-core --release --test model3d_points
+//!   render_clouds -- --ignored --nocapture` renders the clouds (`LANTERNA_CLOUDS` names a file or
+//!   folder of other ones).
+#![cfg(windows)]
+#![allow(unsafe_code)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use glow::HasContext;
+use lanterna_core::model3d::gl::GlRenderer;
+use lanterna_core::model3d::math::{Vec3, look_at, perspective};
+use lanterna_core::model3d::{
+    self, BACKGROUND, Bounds, CloudInfo, DepthRange, MOVING_BUDGET, ModelFormat, ModelFrame,
+    ModelLayers, OrbitCamera, Point, Scene, UpAxis,
+};
+
+#[path = "common/wgl.rs"]
+mod wgl;
+use wgl::{Canvas, Context};
+
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+
+fn pixel(pixels: &[u8], width: u32, x: u32, y_from_bottom: u32) -> [u8; 4] {
+    let i = ((y_from_bottom * width + x) * 4) as usize;
+    pixels[i..i + 4].try_into().unwrap()
+}
+
+fn near(a: [u8; 4], b: [u8; 3], tolerance: i32) -> bool {
+    (0..3).all(|k| (i32::from(a[k]) - i32::from(b[k])).abs() <= tolerance)
+}
+
+fn background() -> [u8; 3] {
+    BACKGROUND.map(|c| (c * 255.0 + 0.5) as u8)
+}
+
+fn point(position: [f32; 3], color: [u8; 3]) -> Point {
+    Point::new(position, [color[0], color[1], color[2], 255], None)
+}
+
+fn cloud(points: Vec<Point>, size: f32) -> Scene {
+    Scene {
+        format: ModelFormat::Ply,
+        vertices: vec![],
+        indices: vec![],
+        parts: vec![],
+        materials: vec![],
+        textures: vec![],
+        bounds: Bounds::default(),
+        up: UpAxis::Y,
+        warnings: vec![],
+        vertex_colors: false,
+        points,
+        cloud: CloudInfo { size, colors: true },
+    }
+}
+
+/// Looks down -Z from z = 3 at the origin, 60 degrees, GL depth range.
+fn front_frame(moving: bool) -> ModelFrame {
+    let eye = [0.0, 0.0, 3.0];
+    ModelFrame {
+        view: look_at(Vec3::from_f32(eye), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)),
+        projection: perspective(1.0, 1.0, 0.1, 20.0, DepthRange::MinusOneToOne),
+        eye,
+        light: [0.0, 0.0, 1.0],
+        wireframe: false,
+        layers: ModelLayers::ALL,
+        moving,
+    }
+}
+
+macro_rules! context_or_skip {
+    () => {
+        match Context::new() {
+            Ok(context) => context,
+            Err(why) => {
+                eprintln!("SKIPPED: no OpenGL 3.2 context here ({why})");
+                return;
+            }
+        }
+    };
+}
+
+/// Draws `scene` in a 64 x 64 picture and returns the pixels.
+fn draw(context: &Context, scene: &Scene, frame: &ModelFrame) -> Vec<u8> {
+    let gl = &context.gl;
+    let canvas = Canvas::new(gl, 64, 64);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        renderer.set_scene(scene).expect("upload");
+        renderer.draw(frame, canvas.id(), 64, 64).expect("draw");
+        assert_eq!(gl.get_error(), glow::NO_ERROR);
+        let pixels = canvas.read(gl);
+        renderer.delete();
+        canvas.delete(gl);
+        pixels
+    }
+}
+
+fn checks(context: &Context) {
+    // At distance 3 and 60 degrees, one world unit is 64 / (2 * 3 * tan 30) = 18.5 pixels.
+    let at = |x: f32, y: f32, z: f32, c| point([x, y, z], c);
+    let p = draw(
+        context,
+        &cloud(vec![at(-0.8, 0.8, 0.0, RED)], 0.3),
+        &front_frame(false),
+    );
+    // Upper left (rows are counted from the bottom).
+    assert!(
+        near(pixel(&p, 64, 32 - 15, 32 + 15), RED, 3),
+        "{:?}",
+        pixel(&p, 64, 17, 47)
+    );
+    assert!(near(pixel(&p, 64, 48, 16), background(), 1));
+
+    // The nearer point wins in any order.
+    for red_first in [true, false] {
+        let (near_red, far_green) = (at(0.0, 0.0, 0.5, RED), at(0.0, 0.0, -0.5, GREEN));
+        let points = if red_first {
+            vec![near_red, far_green]
+        } else {
+            vec![far_green, near_red]
+        };
+        let p = draw(context, &cloud(points, 0.4), &front_frame(false));
+        assert!(
+            near(pixel(&p, 64, 32, 32), RED, 3),
+            "{:?}",
+            pixel(&p, 64, 32, 32)
+        );
+    }
+
+    // A moving view draws a prefix of an even order; at rest everything.
+    let n = 2 * MOVING_BUDGET + 4;
+    let points: Vec<Point> = (0..n)
+        .map(|i| {
+            if i < MOVING_BUDGET {
+                at(-0.6, 0.0, 0.0, RED)
+            } else {
+                at(0.6, 0.0, 0.0, GREEN)
+            }
+        })
+        .collect();
+    let scene = cloud(points, 0.3);
+    let moving = draw(context, &scene, &front_frame(true));
+    assert!(near(pixel(&moving, 64, 32 - 11, 32), RED, 3));
+    assert!(near(pixel(&moving, 64, 32 + 11, 32), background(), 1));
+    let rest = draw(context, &scene, &front_frame(false));
+    assert!(near(pixel(&rest, 64, 32 + 11, 32), GREEN, 3));
+}
+
+#[test]
+fn points_land_where_they_should_and_the_nearer_one_wins() {
+    checks(&context_or_skip!());
+}
+
+#[test]
+fn the_same_on_an_opengl_es_context() {
+    match Context::new_es() {
+        Ok(context) => checks(&context),
+        Err(why) => eprintln!("SKIPPED: no OpenGL ES 3.0 context here ({why})"),
+    }
+}
+
+#[test]
+fn a_wireframe_frame_still_shows_a_cloud() {
+    let context = context_or_skip!();
+    let mut frame = front_frame(false);
+    frame.wireframe = true;
+    let p = draw(&context, &cloud(vec![point([0.0; 3], RED)], 0.4), &frame);
+    assert!(near(pixel(&p, 64, 32, 32), RED, 3));
+}
+
+fn models_dir() -> PathBuf {
+    std::env::var_os("LANTERNA_CLOUDS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/models/points"))
+}
+
+fn write_png(path: &Path, pixels: &[u8], width: u32, height: u32) {
+    let mut upright = Vec::with_capacity(pixels.len());
+    for row in pixels.chunks_exact((width * 4) as usize).rev() {
+        upright.extend_from_slice(row);
+    }
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&upright)
+        .unwrap();
+}
+
+/// (peak, current) working set of this process in megabytes.
+fn memory_megabytes() -> (f64, f64) {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        size: u32,
+        faults: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        rest: [usize; 6],
+    }
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, size: u32) -> i32;
+    }
+    let mut counters = Counters {
+        size: size_of::<Counters>() as u32,
+        ..Counters::default()
+    };
+    // SAFETY: the structure has the layout of PROCESS_MEMORY_COUNTERS and its size is given.
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.size) };
+    let mb = |b: usize| b as f64 / 1_048_576.0;
+    (mb(counters.peak_working_set), mb(counters.working_set))
+}
+
+fn files_of(path: &Path) -> Vec<PathBuf> {
+    if path.is_file() {
+        return vec![path.to_path_buf()];
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for p in entries.flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ply")) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Loads each cloud, draws it moving and at rest, writes a picture and prints times and memory. Run
+/// one file per process for a memory figure that is that cloud's.
+#[test]
+#[ignore = "writes pictures and prints numbers; needs samples/models/points and LANTERNA_RENDER_OUT"]
+fn render_clouds() {
+    let Some(out) = std::env::var_os("LANTERNA_RENDER_OUT").map(PathBuf::from) else {
+        eprintln!("SKIPPED: set LANTERNA_RENDER_OUT to a folder");
+        return;
+    };
+    let context = context_or_skip!();
+    let gl = &context.gl;
+    std::fs::create_dir_all(&out).unwrap();
+    let (w, h) = (1280u32, 720u32);
+    let canvas = Canvas::new(gl, w, h);
+    let aspect = f64::from(w) / f64::from(h);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        eprintln!("GL: {}", gl.get_parameter_string(glow::RENDERER));
+        for path in files_of(&models_dir()) {
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let t = Instant::now();
+            let scene = match model3d::load(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("{name:<22} cannot load: {e}");
+                    continue;
+                }
+            };
+            let load_ms = t.elapsed().as_secs_f64() * 1e3;
+            let (peak_load, _) = memory_megabytes();
+            let t = Instant::now();
+            renderer.set_scene(&scene).expect("upload");
+            gl.finish();
+            let upload_ms = t.elapsed().as_secs_f64() * 1e3;
+            let camera = OrbitCamera::new(&scene.bounds, scene.up, aspect);
+            let view = camera.view_matrix();
+            let frame = ModelFrame {
+                view,
+                projection: camera.projection_matrix(aspect, DepthRange::MinusOneToOne),
+                eye: camera.eye_position(),
+                light: [0.3, 0.8, 0.5],
+                wireframe: false,
+                layers: ModelLayers::ALL,
+                moving: false,
+            };
+            let t = Instant::now();
+            renderer.draw(&frame, canvas.id(), w, h).expect("draw");
+            gl.finish();
+            let first_ms = t.elapsed().as_secs_f64() * 1e3;
+            write_png(&out.join(format!("gl_{name}.png")), &canvas.read(gl), w, h);
+            let timed = |renderer: &mut GlRenderer, moving: bool| {
+                let frame = ModelFrame { moving, ..frame };
+                renderer.draw(&frame, canvas.id(), w, h).expect("draw");
+                let t = Instant::now();
+                for _ in 0..10 {
+                    renderer.draw(&frame, canvas.id(), w, h).expect("draw");
+                }
+                gl.finish();
+                t.elapsed().as_secs_f64() * 1e2
+            };
+            let moving_ms = timed(&mut renderer, true);
+            write_png(
+                &out.join(format!("gl_{name}_moving.png")),
+                &canvas.read(gl),
+                w,
+                h,
+            );
+            let rest_ms = timed(&mut renderer, false);
+            let (peak, now) = memory_megabytes();
+            eprintln!(
+                "{name:<22} {:>9} points  load {load_ms:>8.0} ms  upload {upload_ms:>6.1} ms  first \
+                 {first_ms:>6.1} ms  moving {moving_ms:>6.2} ms  rest {rest_ms:>6.2} ms  \
+                 memory peak at load {peak_load:.0} MB, peak {peak:.0} MB, now {now:.0} MB  (error {:#x})",
+                scene.point_count(),
+                gl.get_error()
+            );
+        }
+        renderer.delete();
+    }
+    canvas.delete(gl);
+}
