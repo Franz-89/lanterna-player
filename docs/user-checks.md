@@ -246,7 +246,7 @@ Work on copies of your photos.
 - [ ] On each system, open a phone photo and press E: the panel opens at once. Move the sliders of Light and Color, bend a curve, choose an effect: the picture follows without delay. Hold the compare button: the original shows.
 - [ ] Crop: drag corners, sides and the inside of the frame, choose a shape, straighten, turn and mirror. Zoom and pan the picture and resize the window: the frame stays on the picture.
 - [ ] Save a copy and open it in another program: it looks as in the editor, upright, with date and camera. Then Overwrite on a copy of an iPhone, a Samsung and a Pixel photo: the question names what would be lost, or says why it is refused.
-- [ ] With unsaved changes press Next, open another panel, open a file from the file manager, close the window (on the Mac also Command+Q): each asks first, and "keep editing" changes nothing.
+- [ ] With unsaved changes press Next, open another panel, open a file from the file manager, close the window (on the Mac also Command+Q and Log Out): each asks first, and "keep editing" changes nothing.
 - [ ] Use the editor with the keyboard only, then with NVDA or Narrator, VoiceOver and Orca: every slider, tab and button has a name and says its value.
 - [ ] On a Mac with an HDR screen and on a real Linux PC with an Intel, AMD or NVIDIA card: the colours do not jump when the editor opens or closes, and saved copies match the preview.
 

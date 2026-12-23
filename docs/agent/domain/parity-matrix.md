@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:29:11+01:00
+timestamp: 2026-12-23T14:26:46+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -38,7 +38,7 @@ GOTCHAS:
   - Screenshots save the same picture on all three apps (360 view as seen, whole frame or picture with log colors and rotation), except an unturned picture with transparency: Windows saves it over mpv's checkerboard as on screen, macOS and Linux keep the transparency (a turned one has the checkerboard everywhere). A frame the macOS or Linux app draws itself has 8 bits per channel, mpv's own capture 16 for a 10-bit source.
   - Log colors (Video ▸ Log colors, features/log-video): all three apps have the menu and the shared core path. The hook runs in the render API renderer on macOS and Linux with a synthetic log clip; check it with a real log file. Screenshots include the conversion everywhere.
   - GoPro MAX `.360`: core (`render_api`), Linux (`SpherePass` + `shaders.rs`) and macOS (`SpherePass` + `View360.swift` + `GLVideoLayer.swift`) now implement the EAC cubemap view (the 3K mode and GPMF levelling are not implemented on any platform). The three apps project with one GLSL text (`core/shaders/sphere.glsl`, assembled per target by `core/src/video360/shader.rs`: mpv user shader, GLSL 150, GLES 3.00); the maths cannot differ between them, only the uniform upload and the draw in each app.
-  - Photo editor (features/photo-edit-panel): the same panel, crop frame, keys and rules on all three apps. The preview uses mpv's hooks on Windows and one OpenGL pass of the app on macOS and Linux; on GLES the curves have 8 bits per channel. Linux has no high contrast colours for the crop frame because it has no such mode. The macOS menu bar shows no key for Edit, as for Information. Logging out of macOS with unsaved changes stops until the question is answered. Live checks on a Mac and on a Linux desktop are open.
+  - Photo editor (features/photo-edit-panel): the same panel, crop frame, keys and rules on all three apps. The preview uses mpv's hooks on Windows and one OpenGL pass of the app on macOS and Linux; on GLES the curves have 8 bits per channel. Linux has no high contrast colours for the crop frame because it has no such mode. The macOS menu bar shows no key for Edit, as for Information. Logging out of macOS with unsaved changes stops until the question is answered; Windows and Linux let the session end and the changes are lost. Live checks on a Mac and on a Linux desktop are open.
 - Differences by design:
   - When Lanterna is killed, the ffmpeg jobs it started end at once on Windows (job object) and Linux (parent-death signal); macOS has no such setting, so there they run to their end.
   - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.

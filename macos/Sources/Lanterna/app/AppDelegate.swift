@@ -93,10 +93,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 _ = cleanSavedKeys(dir: defaultDirs().configDir)
             }
         }
-        sessionEnd = SessionEnd { [weak self] in
-            self?.shutdownPlayer()
-            self?.flushFiles()
-        }
+        sessionEnd = SessionEnd(
+            powerOff: { [weak self] in
+                // The photo editor asks about its changes first (`applicationShouldTerminate`); `applicationWillTerminate`
+                // saves when the app really quits.
+                guard let self, self.controls?.isEditing != true else { return }
+                self.shutdownPlayer()
+                self.flushFiles()
+            },
+            save: { [weak self] in
+                self?.shutdownPlayer()
+                self?.flushFiles()
+            })
         sessionEnd?.install()
         #if DEBUG
         // `--debug-settings`: opens the settings panel once the window is up.
@@ -145,6 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !shutDown, controls?.leaveEditor(for: { DispatchQueue.main.async { NSApp.terminate(nil) } }) == true else {
             return .terminateNow
         }
+        // Nothing was unsaved: the editor has closed, and a log out must not stop for it.
+        if controls?.isEditing != true { return .terminateNow }
         NSApp.activate()
         return .terminateCancel
     }
