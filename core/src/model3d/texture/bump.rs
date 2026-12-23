@@ -11,56 +11,121 @@ use crate::model3d::Wrap;
 /// has smaller steps from pixel to pixel, so the slope is scaled by the size.
 const GAIN: f32 = 3.0;
 /// Channels of a grey pixel differ by at most this much.
-const GREY_TOLERANCE: u8 = 4;
+const GREY_TOLERANCE: i32 = 4;
+/// A normal map is blue: its mean blue is above its mean red and green by at least this much.
+const BLUE_MARGIN: u64 = 24;
 /// The rows of a conversion that one thread takes at a time.
 const ROWS_PER_JOB: usize = 16;
 
-/// True when no pixel has colour: the image is a height map.
-fn is_grey(texture: &DecodedTexture) -> bool {
-    texture.rgba.par_chunks(1 << 16).all(|chunk| {
-        chunk.as_chunks::<4>().0.iter().all(|p| {
-            let (lo, hi) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
-            hi - lo <= GREY_TOLERANCE
+/// What the pixels of an image add up to, to tell a height map from a normal map.
+#[derive(Default, Clone, Copy)]
+struct Census {
+    /// Pixels that are not fully transparent.
+    seen: u64,
+    /// Of those, the ones with colour.
+    coloured: u64,
+    sum: [u64; 3],
+}
+
+impl Census {
+    fn add(mut self, p: &[u8]) -> Self {
+        if p[3] == 0 {
+            return self;
+        }
+        self.seen += 1;
+        let (lo, hi) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+        self.coloured += u64::from(i32::from(hi) - i32::from(lo) > GREY_TOLERANCE);
+        for k in 0..3 {
+            self.sum[k] += u64::from(p[k]);
+        }
+        self
+    }
+
+    fn merge(mut self, other: Self) -> Self {
+        self.seen += other.seen;
+        self.coloured += other.coloured;
+        for k in 0..3 {
+            self.sum[k] += other.sum[k];
+        }
+        self
+    }
+
+    /// A normal map is mostly coloured pixels and, on average, bluer than it is red or green (a flat
+    /// one is all (128, 128, 255)). Anything else, a grey picture with a few tinted pixels or a
+    /// tinted height map (sepia is red, not blue), is a height map. An image with nothing visible
+    /// is left as it is.
+    fn is_normal_map(&self) -> bool {
+        let n = self.seen.max(1);
+        let [r, g, b] = self.sum.map(|s| s / n);
+        self.coloured * 2 > self.seen && b > r + BLUE_MARGIN && b > g + BLUE_MARGIN
+    }
+}
+
+fn census(texture: &DecodedTexture) -> Census {
+    texture
+        .rgba
+        .par_chunks(1 << 16)
+        .map(|chunk| {
+            chunk
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .fold(Census::default(), |c, p| c.add(p))
         })
-    })
+        .reduce(Census::default, Census::merge)
+}
+
+/// The heights of row `y` (wrapped as `wrap` says), padded by one texel on each side with the
+/// wrapped neighbours: `padded[x + 1]` is the height of column `x`.
+fn height_row(texture: &DecodedTexture, y: i64, wrap: (Wrap, Wrap), padded: &mut Vec<f32>) {
+    let (w, h) = (texture.width as usize, texture.height as usize);
+    let row = wrap.1.index(y, h as u32) * w * 4;
+    let height = |x: usize| {
+        let p = &texture.rgba[row + x * 4..row + x * 4 + 3];
+        (f32::from(p[0]) + f32::from(p[1]) + f32::from(p[2])) / (3.0 * 255.0)
+    };
+    padded.clear();
+    padded.push(height(wrap.0.index(-1, w as u32)));
+    padded.extend((0..w).map(height));
+    padded.push(height(wrap.0.index(w as i64, w as u32)));
 }
 
 /// The texture as a normal map (+Y up, green up the image, the glTF orientation): a grey image is a
 /// height map whose slope, a Sobel filter over the 3 x 3 texels around each one, tilts the normal
-/// away from the high side (white is high) by `strength`; edges wrap as `wrap` says. A coloured
-/// image is a normal map already and comes back as it is.
+/// away from the high side (white is high) by `strength`; edges wrap as `wrap` says. An image that
+/// is a normal map already (see [`Census::is_normal_map`]) comes back as it is.
 pub(super) fn to_normal_map(
     texture: DecodedTexture,
     strength: f32,
     wrap: (Wrap, Wrap),
 ) -> DecodedTexture {
     let (w, h) = (texture.width as usize, texture.height as usize);
-    if w == 0 || h == 0 || texture.rgba.len() != w * h * 4 || !is_grey(&texture) {
+    if w == 0 || h == 0 || texture.rgba.len() != w * h * 4 {
         return texture;
     }
-    let height = |x: i64, y: i64| -> f32 {
-        let at = (wrap.1.index(y, h as u32) * w + wrap.0.index(x, w as u32)) * 4;
-        let p = &texture.rgba[at..at + 3];
-        (f32::from(p[0]) + f32::from(p[1]) + f32::from(p[2])) / (3.0 * 255.0)
-    };
+    let census = census(&texture);
+    if census.seen == 0 || census.is_normal_map() {
+        return texture;
+    }
     let gain =
         if strength.is_finite() { strength } else { 1.0 } * GAIN * (w.max(h) as f32 / 1024.0);
     let mut rgba = vec![0u8; w * h * 4];
     rgba.par_chunks_mut(w * 4 * ROWS_PER_JOB)
         .enumerate()
         .for_each(|(job, rows)| {
+            // Three padded rows slide down the job: each height row is worked out once and the
+            // texels in between need no wrapping.
+            let first = (job * ROWS_PER_JOB) as i64;
+            let (mut above, mut here, mut below) = (Vec::new(), Vec::new(), Vec::new());
+            height_row(&texture, first - 1, wrap, &mut above);
+            height_row(&texture, first, wrap, &mut here);
             for (r, row) in rows.chunks_exact_mut(w * 4).enumerate() {
-                let y = (job * ROWS_PER_JOB + r) as i64;
+                height_row(&texture, first + r as i64 + 1, wrap, &mut below);
                 for (x, out) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    let x = x as i64;
-                    let [tl, t, tr] =
-                        [height(x - 1, y - 1), height(x, y - 1), height(x + 1, y - 1)];
-                    let [l, r] = [height(x - 1, y), height(x + 1, y)];
-                    let [bl, b, br] =
-                        [height(x - 1, y + 1), height(x, y + 1), height(x + 1, y + 1)];
+                    let (t, m, b) = (&above[x..x + 3], &here[x..x + 3], &below[x..x + 3]);
                     // Height change per texel to the right and down the image.
-                    let dx = ((tr + 2.0 * r + br) - (tl + 2.0 * l + bl)) / 8.0;
-                    let dy = ((bl + 2.0 * b + br) - (tl + 2.0 * t + tr)) / 8.0;
+                    let dx = ((t[2] + 2.0 * m[2] + b[2]) - (t[0] + 2.0 * m[0] + b[0])) / 8.0;
+                    let dy = ((b[0] + 2.0 * b[1] + b[2]) - (t[0] + 2.0 * t[1] + t[2])) / 8.0;
                     // The normal leans away from rising ground; "up" in the image is up the rows.
                     let n = [-dx * gain, dy * gain, 1.0];
                     let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
@@ -69,6 +134,8 @@ pub(super) fn to_normal_map(
                     }
                     out[3] = 255;
                 }
+                std::mem::swap(&mut above, &mut here);
+                std::mem::swap(&mut here, &mut below);
             }
         });
     DecodedTexture {
@@ -81,6 +148,33 @@ pub(super) fn to_normal_map(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "a measurement; run in release"]
+    fn time_a_4096_square_height_map() {
+        let image = || {
+            let mut rgba = Vec::with_capacity(4096 * 4096 * 4);
+            for i in 0..4096u32 * 4096 {
+                let v = ((i % 4096) ^ (i / 4096)) as u8;
+                rgba.extend_from_slice(&[v, v, v, 255]);
+            }
+            DecodedTexture {
+                width: 4096,
+                height: 4096,
+                rgba,
+            }
+        };
+        let best = (0..5)
+            .map(|_| {
+                let texture = image();
+                let t = std::time::Instant::now();
+                std::hint::black_box(to_normal_map(texture, 1.0, (Wrap::Repeat, Wrap::Repeat)));
+                t.elapsed()
+            })
+            .min()
+            .unwrap();
+        eprintln!("bump 4096x4096: best of 5 {best:?}");
+    }
 
     const CLAMP: (Wrap, Wrap) = (Wrap::Clamp, Wrap::Clamp);
 
@@ -168,5 +262,93 @@ mod tests {
             to_normal_map(normal_map.clone(), 1.0, (Wrap::Repeat, Wrap::Repeat)),
             normal_map
         );
+    }
+
+    fn lean(mut image: DecodedTexture, at: (u32, u32), pixel: [u8; 4]) -> DecodedTexture {
+        let i = ((at.1 * image.width + at.0) * 4) as usize;
+        image.rgba[i..i + 4].copy_from_slice(&pixel);
+        image
+    }
+
+    #[test]
+    fn one_tinted_pixel_does_not_turn_a_height_map_into_a_normal_map() {
+        let tinted = lean(step_right(), (3, 1), [250, 10, 10, 255]);
+        let converted = to_normal_map(tinted, 1.0, CLAMP);
+        assert!(pixel(&converted, 511, 2)[0] < 60, "still converted");
+        assert_eq!(pixel(&converted, 100, 2), [128, 128, 255, 255]);
+    }
+
+    #[test]
+    fn a_height_map_with_a_tint_is_still_one_and_transparent_pixels_do_not_count() {
+        // Sepia: every pixel coloured, but red above blue.
+        let sepia = |v: u8| {
+            [
+                v,
+                (f32::from(v) * 0.85) as u8,
+                (f32::from(v) * 0.6) as u8,
+                255,
+            ]
+        };
+        let mut image = grey(1024, 4, |_, _| 0);
+        for y in 0..4 {
+            for x in 0..1024 {
+                let v = if x < 512 { 40 } else { 250 };
+                image = lean(image, (x, y), sepia(v));
+            }
+        }
+        assert!(pixel(&to_normal_map(image, 1.0, CLAMP), 511, 2)[0] < 60);
+        // A normal map with a transparent grey border stays a normal map.
+        let mut normal = grey(8, 8, |_, _| 0);
+        for y in 0..8 {
+            for x in 0..8 {
+                let pixel = if x < 4 {
+                    [128, 128, 255, 255]
+                } else {
+                    [90, 90, 90, 0]
+                };
+                normal = lean(normal, (x, y), pixel);
+            }
+        }
+        assert_eq!(to_normal_map(normal.clone(), 1.0, CLAMP), normal);
+    }
+
+    #[test]
+    fn a_mostly_flat_normal_map_stays_a_normal_map() {
+        let mut flat = DecodedTexture {
+            width: 16,
+            height: 16,
+            rgba: [128, 128, 255, 255].repeat(256),
+        };
+        flat = lean(flat, (2, 2), [90, 160, 240, 255]);
+        assert_eq!(to_normal_map(flat.clone(), 1.0, CLAMP), flat);
+    }
+
+    #[test]
+    fn the_conversion_of_the_inside_equals_the_direct_formula() {
+        // Every texel of a noisy image against the nine-neighbour formula, wrapping included.
+        let image = grey(23, 17, |x, y| ((x * 37 + y * 91 + x * y * 13) % 251) as u8);
+        let converted = to_normal_map(image.clone(), 0.7, (Wrap::Repeat, Wrap::Mirror));
+        let gain = 0.7 * GAIN * (23.0 / 1024.0);
+        let height = |x: i64, y: i64| {
+            let at = (Wrap::Mirror.index(y, 17) * 23 + Wrap::Repeat.index(x, 23)) * 4;
+            f32::from(image.rgba[at]) / 255.0
+        };
+        for y in 0..17i64 {
+            for x in 0..23i64 {
+                let dx = ((height(x + 1, y - 1) + 2.0 * height(x + 1, y) + height(x + 1, y + 1))
+                    - (height(x - 1, y - 1) + 2.0 * height(x - 1, y) + height(x - 1, y + 1)))
+                    / 8.0;
+                let dy = ((height(x - 1, y + 1) + 2.0 * height(x, y + 1) + height(x + 1, y + 1))
+                    - (height(x - 1, y - 1) + 2.0 * height(x, y - 1) + height(x + 1, y - 1)))
+                    / 8.0;
+                let n = [-dx * gain, dy * gain, 1.0];
+                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                let got = pixel(&converted, x as u32, y as u32);
+                for k in 0..3 {
+                    let want = ((n[k] / len * 0.5 + 0.5) * 255.0).round() as i32;
+                    assert!((i32::from(got[k]) - want).abs() <= 1, "({x},{y}) {k}");
+                }
+            }
+        }
     }
 }

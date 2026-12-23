@@ -202,10 +202,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     var n = in.normal;
     let n_length = length(n);
+    // -1 when the vertex normal pointed away from the eye and was turned round: glTF turns the
+    // whole frame of a back face, so the bend of the relief turns with it.
+    var side = 1.0;
     if n_length > 1e-6 {
         n = n / n_length;
         if dot(n, geometric) < 0.0 {
             n = -n;
+            side = -1.0;
         }
     } else {
         n = geometric;
@@ -225,7 +229,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         if largest > 1e-30 {
             let k = inverseSqrt(largest) * material.emissive.w;
             let bend = relief_texel.xyz * 2.0 - 1.0;
-            n = normalize(tangent * (k * bend.x) + bitangent * (k * bend.y) + n * bend.z);
+            n = normalize(tangent * (k * bend.x * side) + bitangent * (k * bend.y * side) + n * bend.z);
         }
     }
 

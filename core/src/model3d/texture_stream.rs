@@ -6,16 +6,14 @@
 //! shadows, glow): a layer that is off when the file opens costs neither decoding nor GPU memory,
 //! and [`TextureStream::set_layers`] queues what a layer turned on is missing.
 
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
-use std::time::Duration;
-
 use super::error::ModelError;
 use super::layers::ModelLayers;
 use super::scene::{Scene, Texture, TextureNeed};
 use super::texture::{DecodedTexture, decode_scene_texture};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
 
 /// Decoded pixels that wait to be collected: past this the workers pause (one image bigger than
 /// the limit still waits alone), so a host that is slow to poll does not make memory grow.
@@ -34,8 +32,8 @@ pub struct StreamedTexture {
 
 struct Shared {
     queue: Mutex<Queue>,
-    /// Signalled when the queue shrinks (a worker may go on), when work is queued and when the
-    /// stream is cancelled.
+    /// Signalled (with `notify_all`, after the change made under the queue lock) when the queue
+    /// shrinks (a worker may go on), when work is queued and when the stream is cancelled.
     room: Condvar,
     cancelled: AtomicBool,
     /// Held while `wake` runs; `cancel` takes it, so no `wake` is running or can start once
@@ -142,6 +140,9 @@ impl TextureStream {
             return;
         }
         let mut q = lock(&self.shared.queue);
+        if self.shared.cancelled.load(Ordering::Acquire) {
+            return;
+        }
         let mut wanted: Vec<(u8, usize)> = (0..self.needs.len())
             .filter(|&i| !q.queued[i] && self.needs[i].is_needed(layers))
             .map(|i| (self.needs[i].rank(layers), i))
@@ -180,8 +181,8 @@ impl TextureStream {
 
     /// Stops the workers (the one that is decoding finishes its image first) and drops what is queued.
     pub fn cancel(&self) {
-        self.shared.cancelled.store(true, Ordering::Release);
         let mut q = lock(&self.shared.queue);
+        self.shared.cancelled.store(true, Ordering::Release);
         q.items.clear();
         q.pending.clear();
         q.bytes = 0;
@@ -221,11 +222,11 @@ fn work(shared: &Shared, textures: &[Texture], wake: &(dyn Fn() + Send + Sync)) 
                     q.decoding += 1;
                     break index;
                 }
-                q = shared
-                    .room
-                    .wait_timeout(q, Duration::from_millis(500))
-                    .unwrap_or_else(|e| e.into_inner())
-                    .0;
+                // No timeout: every change a worker waits for (work queued, room made, cancel) is
+                // made under the queue lock and followed by `notify_all`, and the worker tests its
+                // condition under that same lock, so a wake-up cannot fall between the test and the
+                // wait.
+                q = shared.room.wait(q).unwrap_or_else(|e| e.into_inner());
             }
         };
         // A panic in a decoder must not take the thread (and the `decoding` count) with it.
@@ -239,16 +240,13 @@ fn work(shared: &Shared, textures: &[Texture], wake: &(dyn Fn() + Send + Sync)) 
             && !q.items.is_empty()
             && q.bytes + bytes > PENDING_BYTES
         {
-            q = shared
-                .room
-                .wait_timeout(q, Duration::from_millis(200))
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        }
-        if shared.cancelled.load(Ordering::Acquire) {
-            return;
+            q = shared.room.wait(q).unwrap_or_else(|e| e.into_inner());
         }
         q.decoding -= 1;
+        if shared.cancelled.load(Ordering::Acquire) {
+            // What was decoded is dropped, but the count must reach zero: `is_done` is true after a cancel.
+            return;
+        }
         q.bytes += bytes;
         q.items.push_back(item);
         drop(q);
@@ -319,7 +317,7 @@ mod tests {
         TextureRole, TextureSource, UpAxis, Wrap,
     };
     use std::sync::atomic::AtomicUsize;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut out = Vec::new();
@@ -405,6 +403,7 @@ mod tests {
                 strength: 1.0,
             }),
             glow_texture: Some(reference(0)),
+            emissive: [1.0; 3],
             ..Material::default()
         };
         scene(textures, vec![material])
@@ -469,11 +468,38 @@ mod tests {
 
     #[test]
     fn cancelling_stops_the_workers_and_drops_what_is_queued() {
-        let scene = colour_scene((0..40).map(|_| texture(png(64, 64))).collect());
-        let stream = TextureStream::start(&scene, ModelLayers::ALL, || {});
-        stream.cancel();
+        // A worker cancelled in the middle of a decode must still give its slot back: the stream
+        // is done after a cancel, whatever the workers were doing. Many rounds, so that the cancel
+        // lands at every point of the decode.
+        let scene = colour_scene((0..6).map(|_| texture(png(256, 256))).collect());
+        for round in 0..400u64 {
+            let stream = TextureStream::start(&scene, ModelLayers::ALL, || {});
+            std::thread::sleep(Duration::from_micros(round % 40 * 50));
+            stream.cancel();
+            wait_done(&stream);
+            assert!(stream.poll().is_none());
+            // Nothing is queued after a cancel, so it stays done.
+            stream.set_layers(ModelLayers::NONE);
+            stream.set_layers(ModelLayers::ALL);
+            assert!(stream.is_done());
+        }
+    }
+
+    #[test]
+    fn workers_that_wait_are_woken_by_every_change_they_wait_for() {
+        // One worker, so that the second texture waits for the first and the queue is empty after
+        // it: a wake-up for new work (set_layers), for room (poll) and for the end (drop) must all
+        // reach a worker that has no timeout to fall back on.
+        let scene = layered_scene();
+        let stream =
+            TextureStream::start_with(&scene, ModelLayers::only(ModelLayer::Color), || {}, 1);
+        assert_eq!(collect(&stream, 1).len(), 1);
         wait_done(&stream);
-        assert!(stream.poll().is_none());
+        std::thread::sleep(Duration::from_millis(60));
+        stream.set_layers(ModelLayers::ALL);
+        let rest = collect(&stream, 3);
+        assert_eq!(rest.len(), 3, "a sleeping worker woke up for new work");
+        drop(stream);
     }
 
     #[test]

@@ -416,28 +416,31 @@ impl Scene {
             if m.base_color_texture.is_some() || !rgb_white || m.unlit {
                 out = out.with(ModelLayer::Color);
             }
+            // What the material adds to its colour, lit or not.
+            if m.emissive.iter().any(|&c| c > 0.0) {
+                out = out.with(ModelLayer::Glow);
+            }
             if m.unlit {
-                // An unlit material shows its colour whatever the other layers are.
+                // An unlit material shows its colour (and its glow) whatever the other layers are.
                 continue;
             }
-            if m.relief.is_some() {
+            if m.relief.is_some_and(|r| r.scale != 0.0) {
                 out = out.with(ModelLayer::Relief);
             }
             if m.metal_texture.is_some() || m.metallic > 0.0 || m.roughness < 1.0 {
                 out = out.with(ModelLayer::Metal);
             }
-            if m.emissive.iter().any(|&c| c > 0.0) {
-                out = out.with(ModelLayer::Glow);
-            }
-            if m.shadow.is_some() {
+            if m.shadow.is_some_and(|s| s.strength > 0.0) {
                 out = out.with(ModelLayer::Shadows);
             }
         }
         out
     }
 
-    /// For each texture, which layers need it (the slots of the materials that name it, an unlit
-    /// material only has its colour). A texture no material names has an empty need.
+    /// For each texture, which layers need it: the slots of the materials that name it and that
+    /// show something (no glow slot without an emissive colour, no shadow slot of strength 0, no
+    /// relief slot of scale 0; an unlit material only has its colour and its glow). A texture no
+    /// material names has an empty need.
     pub fn texture_needs(&self) -> Vec<TextureNeed> {
         let mut needs = vec![
             TextureNeed {
@@ -447,8 +450,18 @@ impl Scene {
             self.textures.len()
         ];
         for m in &self.materials {
-            let slots: &[Slot] = if m.unlit { &Slot::ALL[..1] } else { &Slot::ALL };
-            for &slot in slots {
+            for slot in Slot::ALL {
+                let shows = match slot {
+                    Slot::Color => true,
+                    Slot::Glow => m.emissive.iter().any(|&c| c > 0.0),
+                    _ if m.unlit => false,
+                    Slot::Relief => m.relief.is_some_and(|r| r.scale != 0.0),
+                    Slot::Shadow => m.shadow.is_some_and(|s| s.strength > 0.0),
+                    Slot::Metal => true,
+                };
+                if !shows {
+                    continue;
+                }
                 let Some(need) = m
                     .slot_texture(slot)
                     .and_then(|t| needs.get_mut(t.texture as usize))

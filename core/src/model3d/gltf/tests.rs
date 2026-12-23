@@ -667,7 +667,8 @@ fn materials_carry_their_factors_alpha_mode_and_texture_transform() {
     assert_eq!(m.base_color, [0.5, 0.25, 1., 0.75]);
     assert_eq!(
         (m.metallic, m.roughness, m.emissive),
-        (0.4, 0.6, [0.1, 0.2, 0.3])
+        (0.4, 0.6, [0.0; 3]),
+        "KHR_materials_unlit uses the base colour only"
     );
     let tr = m.base_color_texture.unwrap().transform.unwrap();
     assert_eq!(
@@ -719,11 +720,11 @@ fn a_material_with_all_five_textures_keeps_each_with_its_role_wrap_and_factor() 
     let s = scene_with_material(
         json!({
             "emissiveFactor": [0.5, 0.25, 1.0],
-            "normalTexture": {"index": 1, "scale": 0.8},
-            "occlusionTexture": {"index": 2, "strength": 0.6},
+            "normalTexture": {"index": 1, "scale": 0.8, "extensions": {"KHR_texture_transform": {"offset": [0.1, 0.2], "rotation": 0.5}}},
+            "occlusionTexture": {"index": 2, "strength": 0.6, "texCoord": 1, "extensions": {"KHR_texture_transform": {"scale": [3, 4], "texCoord": 0}}},
             "emissiveTexture": {"index": 3, "extensions": {"KHR_texture_transform": {"offset": [0.5, 0.0]}}},
             "pbrMetallicRoughness": {
-                "baseColorTexture": {"index": 0},
+                "baseColorTexture": {"index": 0, "extensions": {"KHR_texture_transform": {"offset": [0.9, 0.9]}}},
                 "metallicRoughnessTexture": {"index": 4, "extensions": {"KHR_texture_transform": {"scale": [2, 2]}}},
                 "metallicFactor": 0.9, "roughnessFactor": 0.4
             }
@@ -755,7 +756,19 @@ fn a_material_with_all_five_textures_keeps_each_with_its_role_wrap_and_factor() 
         m.metal_texture.unwrap().transform.unwrap().scale,
         [2.0, 2.0]
     );
-    assert!(m.base_color_texture.unwrap().transform.is_none());
+    let base = m.base_color_texture.unwrap().transform.unwrap();
+    assert_eq!((base.offset, base.scale), ([0.9, 0.9], [1.0, 1.0]));
+    // The normal and occlusion textures have their own transform, never the base colour's.
+    let normal = m.relief.unwrap().texture.transform.unwrap();
+    assert_eq!(
+        (normal.offset, normal.rotation, normal.scale),
+        ([0.1, 0.2], 0.5, [1.0, 1.0])
+    );
+    let occlusion = m.shadow.unwrap().texture.transform.unwrap();
+    assert_eq!(
+        (occlusion.offset, occlusion.rotation, occlusion.scale),
+        ([0.0, 0.0], 0.0, [3.0, 4.0])
+    );
     let relief = &s.textures[m.relief.unwrap().texture.texture as usize];
     assert_eq!((relief.wrap_s, relief.wrap_t), (Wrap::Clamp, Wrap::Mirror));
     let layers = s.layers();

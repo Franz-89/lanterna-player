@@ -192,7 +192,7 @@ mod layers {
     }
 
     #[test]
-    fn vertex_colours_are_a_colour_layer_and_unlit_scenes_have_only_colour() {
+    fn vertex_colours_are_a_colour_layer_and_unlit_scenes_have_colour_and_glow_only() {
         let mut s = scene(vec![Material::default()]);
         s.vertex_colors = true;
         assert_eq!(s.layers(), ModelLayers::only(ModelLayer::Color));
@@ -206,7 +206,7 @@ mod layers {
             }),
             ..Material::default()
         };
-        assert_eq!(layers_of(unlit), [ModelLayer::Color]);
+        assert_eq!(layers_of(unlit), [ModelLayer::Color, ModelLayer::Glow]);
     }
 
     #[test]
@@ -241,6 +241,7 @@ mod layers {
                 strength: 1.0,
             }),
             glow_texture: Some(reference(2)),
+            emissive: [1.0; 3],
             ..Material::default()
         }]);
         s.textures = vec![
@@ -259,5 +260,101 @@ mod layers {
         assert!(needs[1].is_needed(ModelLayers::only(ModelLayer::Shadows)));
         assert!(!needs[1].is_needed(ModelLayers::only(ModelLayer::Color)));
         assert!(!needs[3].is_needed(ModelLayers::ALL));
+    }
+}
+
+mod needs {
+    use super::*;
+    use crate::model3d::{
+        Material, ModelLayer, Relief, Shadow, Texture, TextureRef, TextureRole, TextureSource, Wrap,
+    };
+
+    fn scene_with(material: Material, textures: usize) -> Scene {
+        let (vertices, indices) = crate::model3d::testing::soup(&cube());
+        Scene {
+            format: ModelFormat::Stl,
+            parts: vec![crate::model3d::Part {
+                first_index: 0,
+                index_count: indices.len() as u32,
+                material: Some(0),
+            }],
+            bounds: Bounds::from_vertices(&vertices),
+            vertices,
+            indices,
+            materials: vec![material],
+            textures: (0..textures)
+                .map(|_| Texture {
+                    source: TextureSource::File("x.png".into()),
+                    wrap_s: Wrap::Repeat,
+                    wrap_t: Wrap::Repeat,
+                    role: TextureRole::Data,
+                })
+                .collect(),
+            up: UpAxis::Y,
+            warnings: Vec::new(),
+            vertex_colors: false,
+        }
+    }
+
+    fn at(texture: u32) -> TextureRef {
+        TextureRef {
+            texture,
+            transform: None,
+        }
+    }
+
+    #[test]
+    fn a_slot_that_shows_nothing_does_not_need_its_texture() {
+        let m = Material {
+            emissive: [0.0; 3],
+            glow_texture: Some(at(0)),
+            relief: Some(Relief {
+                texture: at(1),
+                scale: 0.0,
+            }),
+            shadow: Some(Shadow {
+                texture: at(2),
+                strength: 0.0,
+            }),
+            ..Material::default()
+        };
+        let s = scene_with(m, 3);
+        assert!(s.texture_needs().iter().all(|n| n.layers.is_empty()));
+        assert!(s.layers().is_empty());
+        let m = Material {
+            emissive: [0.0, 0.2, 0.0],
+            glow_texture: Some(at(0)),
+            relief: Some(Relief {
+                texture: at(1),
+                scale: 0.5,
+            }),
+            shadow: Some(Shadow {
+                texture: at(2),
+                strength: 0.1,
+            }),
+            ..Material::default()
+        };
+        let s = scene_with(m, 3);
+        let needs = s.texture_needs();
+        assert!(needs[0].layers.contains(ModelLayer::Glow));
+        assert!(needs[1].layers.contains(ModelLayer::Relief));
+        assert!(needs[2].layers.contains(ModelLayer::Shadows));
+    }
+
+    #[test]
+    fn an_unlit_material_needs_its_colour_and_its_glow_only() {
+        let m = Material {
+            unlit: true,
+            emissive: [1.0; 3],
+            glow_texture: Some(at(0)),
+            relief: Some(Relief {
+                texture: at(1),
+                scale: 1.0,
+            }),
+            ..Material::default()
+        };
+        let needs = scene_with(m, 2).texture_needs();
+        assert!(needs[0].layers.contains(ModelLayer::Glow));
+        assert!(needs[1].layers.is_empty());
     }
 }

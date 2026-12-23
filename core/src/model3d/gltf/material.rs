@@ -143,6 +143,30 @@ impl Textures<'_, '_> {
     }
 }
 
+/// The `KHR_texture_transform` in the raw extensions of a normal or occlusion texture info (the
+/// crate only types them for the other infos) and the UV set it may override.
+fn raw_transform(
+    extensions: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> (Option<TextureTransform>, Option<u32>) {
+    let Some(t) = extensions.and_then(|e| e.get("KHR_texture_transform")) else {
+        return (None, None);
+    };
+    let pair = |key: &str, default: [f32; 2]| {
+        t.get(key)
+            .and_then(|v| v.as_array())
+            .filter(|a| a.len() == 2)
+            .and_then(|a| Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32]))
+            .unwrap_or(default)
+    };
+    let transform = TextureTransform {
+        offset: pair("offset", [0.0, 0.0]),
+        rotation: t.get("rotation").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+        scale: pair("scale", [1.0, 1.0]),
+    };
+    let tex_coord = t.get("texCoord").and_then(|v| v.as_u64()).map(|n| n as u32);
+    (Some(transform), tex_coord)
+}
+
 /// A texture info with its `KHR_texture_transform` and the UV set that extension may override.
 fn named(info: &json::texture::Info, role: TextureRole) -> Named {
     let transform = info
@@ -190,19 +214,19 @@ pub(super) fn convert(ctx: &Ctx, base_dir: Option<&Path>, out: &mut MeshBuild) {
             .metallic_roughness_texture
             .as_ref()
             .and_then(|info| textures.reference(named(info, TextureRole::Data), out));
+        // `KHR_materials_unlit` uses the base colour only: no emission.
+        let unlit = m.extensions.as_ref().is_some_and(|e| e.unlit.is_some());
         let glow_texture = m
             .emissive_texture
             .as_ref()
+            .filter(|_| !unlit)
             .and_then(|info| textures.reference(named(info, TextureRole::Glow), out));
-        // This build of the `gltf` crate does not read extensions of the normal and occlusion
-        // texture infos, so they take the transform of the base colour (what exporters write: one
-        // mapping for the whole material).
-        let inherited = base_color_texture.and_then(|t| t.transform);
         let relief = m.normal_texture.as_ref().and_then(|n| {
+            let (transform, tex_coord) = raw_transform(n.extensions.as_ref().map(|e| &e.others));
             let named = Named {
                 index: n.index.value(),
-                tex_coord: n.tex_coord,
-                transform: inherited,
+                tex_coord: tex_coord.unwrap_or(n.tex_coord),
+                transform,
                 role: TextureRole::Normal,
             };
             textures.reference(named, out).map(|texture| Relief {
@@ -211,10 +235,11 @@ pub(super) fn convert(ctx: &Ctx, base_dir: Option<&Path>, out: &mut MeshBuild) {
             })
         });
         let shadow = m.occlusion_texture.as_ref().and_then(|o| {
+            let (transform, tex_coord) = raw_transform(o.extensions.as_ref().map(|e| &e.others));
             let named = Named {
                 index: o.index.value(),
-                tex_coord: o.tex_coord,
-                transform: inherited,
+                tex_coord: tex_coord.unwrap_or(o.tex_coord),
+                transform,
                 role: TextureRole::Data,
             };
             textures.reference(named, out).map(|texture| Shadow {
@@ -228,10 +253,10 @@ pub(super) fn convert(ctx: &Ctx, base_dir: Option<&Path>, out: &mut MeshBuild) {
             base_color_texture,
             alpha,
             double_sided: m.double_sided,
-            unlit: m.extensions.as_ref().is_some_and(|e| e.unlit.is_some()),
+            unlit,
             metallic: pbr.metallic_factor.0,
             roughness: pbr.roughness_factor.0,
-            emissive: m.emissive_factor.0,
+            emissive: if unlit { [0.0; 3] } else { m.emissive_factor.0 },
             relief,
             metal_texture,
             glow_texture,

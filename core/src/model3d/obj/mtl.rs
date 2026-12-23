@@ -12,8 +12,11 @@ use crate::model3d::scene::{
 
 /// Libraries read per model; more are left out with a warning.
 const MAX_LIBRARIES: usize = 16;
-/// Textures per model, and materials over all libraries.
-const MAX_TEXTURES: usize = 1024;
+/// Colour textures per model, and the textures of the other roles (relief, glow): a model that
+/// fills the first still gets its relief and glow, and the other way round.
+const MAX_COLOR_TEXTURES: usize = 1024;
+const MAX_OTHER_TEXTURES: usize = 1024;
+/// Materials over all libraries.
 const MAX_MATERIALS: usize = 1 << 16;
 
 /// The materials of every library an OBJ names, in the order the libraries were listed.
@@ -28,6 +31,8 @@ pub(super) struct Libraries {
     missing: HashSet<PathBuf>,
     /// What was left out because of a limit.
     left_out: LeftOut,
+    color_textures: usize,
+    other_textures: usize,
 }
 
 /// The role of a texture as a hashable key: the kind and the bits of a bump strength.
@@ -132,10 +137,17 @@ impl Libraries {
         if let Some(&i) = self.texture_index.get(&key) {
             return Some(i);
         }
-        if self.textures.len() >= MAX_TEXTURES {
+        let is_color = role == TextureRole::Color;
+        let (used, cap) = if is_color {
+            (&mut self.color_textures, MAX_COLOR_TEXTURES)
+        } else {
+            (&mut self.other_textures, MAX_OTHER_TEXTURES)
+        };
+        if *used >= cap {
             self.left_out.textures += 1;
             return None;
         }
+        *used += 1;
         if !resource::is_file(&path) {
             self.missing(path.clone());
         }

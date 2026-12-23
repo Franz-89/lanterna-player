@@ -848,6 +848,8 @@ struct Quad {
     textures: Vec<(model3d::TextureRole, [u8; 4])>,
     /// Which of the textures have arrived (their pixels are set).
     arrived: Vec<bool>,
+    /// The camera looks at the back of the square (its vertex normal points away from the eye).
+    behind: bool,
 }
 
 impl Quad {
@@ -856,6 +858,7 @@ impl Quad {
             material,
             textures: Vec::new(),
             arrived: Vec::new(),
+            behind: false,
         }
     }
 
@@ -911,10 +914,20 @@ impl Quad {
                     renderer.set_texture(i, &one).unwrap();
                 }
             }
+            let base = if self.behind {
+                let eye = [0.0, 0.0, -3.0];
+                ModelFrame {
+                    view: look_at(Vec3::from_f32(eye), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)),
+                    eye,
+                    ..front_frame(1.0, false)
+                }
+            } else {
+                front_frame(1.0, false)
+            };
             let frame = ModelFrame {
                 light,
                 layers,
-                ..front_frame(1.0, false)
+                ..base
             };
             renderer.draw(&frame, canvas.id(), w, h).unwrap();
             assert_eq!(gl.get_error(), glow::NO_ERROR);
@@ -980,6 +993,28 @@ fn a_normal_map_leaning_along_u_or_up_the_image_lights_the_side_it_leans_to() {
     let down = brightness(relief_quad([128, 36, 200, 255], true).lit(&context, FROM_ABOVE));
     assert!(up > flat_above + 20, "{up} against flat {flat_above}");
     assert!(down < flat_above - 20, "{down} against flat {flat_above}");
+}
+
+/// The back of a surface is the front mirrored (glTF turns the whole frame of a back face): seen from
+/// behind, a bump that leans to +U on the front leans to the opposite side of the world, and the light
+/// that shows it comes from there.
+#[test]
+fn the_relief_of_a_back_face_bends_the_way_the_surface_does() {
+    let context = context_or_skip!();
+    // Behind the square, the world's -X is on the right of the picture: light from there.
+    let from_minus_x = [-0.8, 0.0, -0.6];
+    let behind = |texel| {
+        let mut quad = relief_quad(texel, true);
+        quad.behind = true;
+        quad
+    };
+    let mut plain = Quad::new(dim());
+    plain.behind = true;
+    let flat = brightness(plain.lit(&context, from_minus_x));
+    let toward = brightness(behind([220, 128, 200, 255]).lit(&context, from_minus_x));
+    let away = brightness(behind([36, 128, 200, 255]).lit(&context, from_minus_x));
+    assert!(toward > flat + 20, "{toward} against flat {flat}");
+    assert!(away < flat - 20, "{away} against flat {flat}");
 }
 
 #[test]

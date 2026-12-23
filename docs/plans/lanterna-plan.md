@@ -1953,10 +1953,10 @@ Still to do, found during this work:
 ### 10.I Material layers
 
 - Decisions: the viewer also draws relief (normal and bump maps), metal and roughness, glow and baked shadows; each layer the file has can be switched on and off (gear panel, menu, keys 1 to 5). The first model opens with all of them on, the next ones with the last choice while the app runs. A layer that is off is not loaded. Tangents come from the shader, so a vertex stays 36 bytes. Thumbnails do not change.
-- [ ] Core: materials, texture roles, bump to normal map, texture stream by layer
-- [ ] Shader and OpenGL renderer
-- [ ] Commands, menu, gear panel and texts
-- [ ] Windows: Direct3D renderer and controls
+- [x] Core: materials, texture roles, bump to normal map, texture stream by layer
+- [x] Shader and OpenGL renderer
+- [x] Commands, menu, gear panel and texts
+- [x] Windows: Direct3D renderer and controls
 - [ ] Linux and macOS
 - [ ] Pictures compared before and after, opening times unchanged, cards, review, PR merged
 

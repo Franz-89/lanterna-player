@@ -505,3 +505,44 @@ fn norm_bump_and_glow_maps_become_relief_and_glow() {
     );
     assert!(scene.warnings.is_empty());
 }
+
+#[test]
+fn colour_textures_and_the_others_have_caps_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = String::new();
+    for i in 0..1100 {
+        lib.push_str(&format!("newmtl c{i}\nmap_Kd c{i}.png\n"));
+    }
+    for i in 0..30 {
+        lib.push_str(&format!("newmtl n{i}\nnorm n{i}.png\nmap_Ke e{i}.png\n"));
+    }
+    std::fs::write(dir.path().join("big.mtl"), lib).unwrap();
+    let scene = load_in(&format!("mtllib big.mtl\n{QUAD}f 1 2 3\n"), dir.path());
+    let count = |f: fn(&TextureRole) -> bool| scene.textures.iter().filter(|t| f(&t.role)).count();
+    assert_eq!(count(|r| *r == TextureRole::Color), 1024);
+    assert_eq!(
+        count(|r| *r != TextureRole::Color),
+        60,
+        "relief and glow are not crowded out"
+    );
+}
+
+#[test]
+fn an_unlit_material_keeps_its_glow() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("e.png"), b"x").unwrap();
+    std::fs::write(
+        dir.path().join("lamp.mtl"),
+        "newmtl lamp\nillum 0\nKd 0 0 0\nKe 1 1 1\nmap_Ke e.png\n",
+    )
+    .unwrap();
+    let scene = load_in(
+        &format!("mtllib lamp.mtl\nusemtl lamp\n{QUAD}f 1 2 3\n"),
+        dir.path(),
+    );
+    let m = &scene.materials[0];
+    assert!(m.unlit && m.glow_texture.is_some() && m.emissive == [1.0; 3]);
+    assert!(scene.layers().contains(crate::model3d::ModelLayer::Glow));
+    let needs = scene.texture_needs();
+    assert!(needs[0].layers.contains(crate::model3d::ModelLayer::Glow));
+}

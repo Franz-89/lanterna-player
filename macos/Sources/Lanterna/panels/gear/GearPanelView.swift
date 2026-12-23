@@ -53,7 +53,8 @@ final class GearPanelView: GlassPanelView {
         setAccessibilityLabel(Strings.settingsTitle)
         if result != .unchanged {
             content.needsDisplay = true
-            if result == .structureChanged { content.refreshAccessibility() }
+            // A switch that flipped is an `.updated` refresh: its value is read again too.
+            content.refreshAccessibility()
         }
         return result
     }
