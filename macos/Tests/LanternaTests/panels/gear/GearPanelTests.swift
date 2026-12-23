@@ -282,6 +282,14 @@ import Testing
         }
     }
 
+    @Test func aNarrowWindowTakesTheInsetsFromThePanelAndItsRows() {
+        #expect(CGFloat(gearWidth(clientW: 1280)) == Theme.gearW)
+        var p = panel(state(audio: 1, subtitles: 0))
+        p.width = CGFloat(gearWidth(clientW: Float(Theme.minimumContentSize.width)))
+        #expect(p.width == Theme.minimumContentSize.width - 2 * Theme.settingsInset)
+        #expect(p.itemRect(0).maxX == p.width - Theme.gearPad)
+    }
+
     @Test func theHitTestFindsBackAndRowsAndNothingOutside() {
         let s = state(audio: 1, subtitles: 2)
         var p = panel(s)

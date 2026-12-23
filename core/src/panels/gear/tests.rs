@@ -548,12 +548,31 @@ fn the_panel_sits_above_the_bar_and_keeps_to_the_window() {
     // A narrow window: the bar's right edge is past what fits, the panel stays inside the inset.
     let narrow = gear_rect(400.0, Rect::new(0.0, 600.0, 400.0, 60.0), 0.0, 200.0);
     assert_eq!(narrow.right(), 400.0 - SETTINGS_INSET);
+    // The smallest window is as wide as the panel: the panel gives up the insets.
+    let least = gear_rect(320.0, Rect::new(32.0, 104.0, 256.0, 60.0), 0.0, 80.0);
+    assert_eq!(
+        (least.x, least.right()),
+        (SETTINGS_INSET, 320.0 - SETTINGS_INSET)
+    );
+    assert_eq!(gear_width(320.0 + 2.0 * SETTINGS_INSET), GEAR_W);
     // Never taller than 70% of the window, nor than the room above the bar.
     assert_eq!(gear_max_height(720.0, 600.0, 0.0), 504.0);
     assert_eq!(
         gear_max_height(720.0, 200.0, 0.0),
         200.0 - GEAR_GAP - SETTINGS_INSET
     );
+}
+
+#[test]
+fn the_rows_follow_the_width_of_the_panel() {
+    let s = sample_state(2, 1);
+    let mut p = gear(&s, 500.0, None, false);
+    assert_eq!(p.item_rect(0).right(), GEAR_W - GEAR_PAD);
+    p.width = gear_width(320.0);
+    assert_eq!(p.item_rect(0).right(), 296.0 - GEAR_PAD);
+    assert_eq!(p.hit(292.0, p.item_rect(0).y + 1.0), None);
+    p.open_subpanel(GearPage::Speed, &s);
+    assert_eq!(p.back_rect().unwrap().right(), 296.0 - GEAR_PAD);
 }
 
 fn model_state() -> MenuState {
