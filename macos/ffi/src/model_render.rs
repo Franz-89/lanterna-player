@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use lanterna_core as lc;
 use lc::model3d::gl::GlRenderer;
-use lc::model3d::{DepthRange, ModelLayers, Scene, TextureStream};
+use lc::model3d::{DepthRange, Scene, TextureStream};
 
 use crate::error::LanternaError;
 use crate::listener::RenderHost;
@@ -111,6 +111,12 @@ impl ModelRenderer {
                 message: format!("bad render target {fbo} {width}x{height}"),
             });
         }
+        view.tick(now);
+        let frame = view.frame(
+            f64::from(width),
+            f64::from(height),
+            DepthRange::MinusOneToOne,
+        );
         let mut failure = None;
         if !gpu
             .scene
@@ -123,7 +129,7 @@ impl ModelRenderer {
             match unsafe { gpu.gl.set_scene(&scene) } {
                 Ok(()) => {
                     let host = Arc::downgrade(&gpu.host);
-                    gpu.stream = Some(TextureStream::start(&scene, ModelLayers::ALL, move || {
+                    gpu.stream = Some(TextureStream::start(&scene, frame.layers, move || {
                         if let Some(host) = host.upgrade() {
                             host.on_frame_ready();
                         }
@@ -133,8 +139,11 @@ impl ModelRenderer {
             }
             gpu.scene = Some(scene);
         }
-        // The mesh shows first; each texture that has arrived is uploaded now, until none is left.
+        // The mesh shows first; each texture that has arrived is uploaded now, until none is left. A layer switched on
+        // after the file opened queues what it is missing (a no-op otherwise); the stream stays for as long as the
+        // model is open so that it can.
         if let Some(stream) = &gpu.stream {
+            stream.set_layers(frame.layers);
             while let Some(texture) = stream.poll() {
                 match texture.result {
                     // SAFETY: as above.
@@ -148,15 +157,6 @@ impl ModelRenderer {
                 }
             }
         }
-        if gpu.stream.as_ref().is_some_and(TextureStream::is_done) {
-            gpu.stream = None;
-        }
-        view.tick(now);
-        let frame = view.frame(
-            f64::from(width),
-            f64::from(height),
-            DepthRange::MinusOneToOne,
-        );
         // SAFETY: as above; `fbo` is a framebuffer of that context at least `width` x `height` pixels.
         let drawn = unsafe { gpu.gl.draw(&frame, fbo as u32, width as u32, height as u32) };
         if let Some(message) = failure {

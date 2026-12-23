@@ -17,13 +17,43 @@ pub enum DepthRange {
 
 mirror_enum!(lc::model3d::DepthRange, DepthRange; MinusOneToOne, ZeroToOne);
 
+/// A layer of the look of a 3D model, in the order of the keys 1 to 5. The definition repeats the core's; the compiler
+/// checks that the two are the same.
+pub(crate) type ModelLayer = lc::model3d::ModelLayer;
+
+#[uniffi::remote(Enum)]
+pub enum ModelLayer {
+    Color,
+    Relief,
+    Metal,
+    Glow,
+    Shadows,
+}
+
+/// The layers of a set, in the order of the keys.
+pub(crate) fn layer_list(set: lc::model3d::ModelLayers) -> Vec<ModelLayer> {
+    set.iter().collect()
+}
+
+/// The set of the layers in a list (a layer twice counts once).
+pub(crate) fn layer_set(list: &[ModelLayer]) -> lc::model3d::ModelLayers {
+    list.iter()
+        .fold(lc::model3d::ModelLayers::NONE, |set, &layer| {
+            set.with(layer)
+        })
+}
+
 /// What the view switches of the open model say.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ModelViewState {
     /// The triangles are drawn as edges.
     pub wireframe: bool,
     /// The slow turntable runs.
     pub auto_rotate: bool,
+    /// The layers of the look that are on, among the ones the file has.
+    pub layers: Vec<ModelLayer>,
+    /// The layers the file has: only these can be switched.
+    pub available: Vec<ModelLayer>,
 }
 
 impl From<lc::ModelViewState> for ModelViewState {
@@ -31,6 +61,8 @@ impl From<lc::ModelViewState> for ModelViewState {
         ModelViewState {
             wireframe: s.wireframe,
             auto_rotate: s.auto_rotate,
+            layers: layer_list(s.layers),
+            available: layer_list(s.available),
         }
     }
 }
@@ -40,8 +72,8 @@ impl From<ModelViewState> for lc::ModelViewState {
         Self {
             wireframe: s.wireframe,
             auto_rotate: s.auto_rotate,
-            layers: lc::model3d::ModelLayers::ALL,
-            available: lc::model3d::ModelLayers::NONE,
+            layers: layer_set(&s.layers),
+            available: layer_set(&s.available),
         }
     }
 }
@@ -58,6 +90,8 @@ pub struct ModelFrame {
     /// Unit vector from the model to the main light (3 values); it follows the camera.
     pub light: Vec<f32>,
     pub wireframe: bool,
+    /// The layers of the look that are drawn.
+    pub layers: Vec<ModelLayer>,
 }
 
 impl From<lc::model3d::ModelFrame> for ModelFrame {
@@ -68,6 +102,7 @@ impl From<lc::model3d::ModelFrame> for ModelFrame {
             eye: f.eye.to_vec(),
             light: f.light.to_vec(),
             wireframe: f.wireframe,
+            layers: layer_list(f.layers),
         }
     }
 }
@@ -121,6 +156,12 @@ impl Player {
         self.inner.model_set_auto_rotate(on);
     }
 
+    /// Switches a layer of the look (colour, relief, metal, glow, shadows) of the open model. Does nothing when the
+    /// file does not have the layer; the choice carries over to the models opened after it.
+    pub fn model_toggle_layer(&self, layer: ModelLayer) {
+        self.inner.model_toggle_layer(layer);
+    }
+
     /// The switches of the open model, `None` when the open file is not a model.
     pub fn model_state(&self) -> Option<ModelViewState> {
         self.inner.model_state().map(Into::into)
@@ -161,19 +202,47 @@ mod tests {
     }
 
     #[test]
-    fn the_view_switches_are_copied() {
-        let state = ModelViewState::from(lc::ModelViewState {
+    fn the_view_switches_and_their_layers_go_both_ways() {
+        use lc::model3d::ModelLayers;
+        let core_state = lc::ModelViewState {
             wireframe: true,
             auto_rotate: false,
-            layers: lc::model3d::ModelLayers::NONE,
-            available: lc::model3d::ModelLayers::NONE,
-        });
+            layers: ModelLayers::only(ModelLayer::Color).with(ModelLayer::Shadows),
+            available: ModelLayers::only(ModelLayer::Color)
+                .with(ModelLayer::Glow)
+                .with(ModelLayer::Shadows),
+        };
+        let state = ModelViewState::from(core_state);
         assert_eq!(
             state,
             ModelViewState {
                 wireframe: true,
-                auto_rotate: false
+                auto_rotate: false,
+                layers: vec![ModelLayer::Color, ModelLayer::Shadows],
+                available: vec![ModelLayer::Color, ModelLayer::Glow, ModelLayer::Shadows],
             }
+        );
+        assert_eq!(lc::ModelViewState::from(state), core_state);
+    }
+
+    #[test]
+    fn a_state_without_layers_has_empty_lists() {
+        let state = ModelViewState::from(lc::ModelViewState {
+            wireframe: false,
+            auto_rotate: true,
+            layers: lc::model3d::ModelLayers::NONE,
+            available: lc::model3d::ModelLayers::NONE,
+        });
+        assert!(state.layers.is_empty() && state.available.is_empty());
+    }
+
+    #[test]
+    fn a_layer_twice_in_a_list_counts_once() {
+        let set = layer_set(&[ModelLayer::Glow, ModelLayer::Glow, ModelLayer::Relief]);
+        assert_eq!(
+            layer_list(set),
+            vec![ModelLayer::Relief, ModelLayer::Glow],
+            "the order is the keys', not the list's"
         );
     }
 
@@ -191,11 +260,13 @@ mod tests {
             eye: [1.0, 2.0, 3.0],
             light: [0.0, 0.0, 1.0],
             wireframe: true,
+            layers: lc::model3d::ModelLayers::only(ModelLayer::Glow),
         });
         assert_eq!(frame.view, view.to_vec());
         assert_eq!(frame.projection, projection.to_vec());
         assert_eq!(frame.eye, vec![1.0, 2.0, 3.0]);
         assert_eq!(frame.light, vec![0.0, 0.0, 1.0]);
         assert!(frame.wireframe);
+        assert_eq!(frame.layers, vec![ModelLayer::Glow]);
     }
 }

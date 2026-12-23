@@ -33,6 +33,14 @@ extension ControlsController {
         syncBar()
     }
 
+    /// The keys 1 to 5, the menus and the gear panel: a layer of the look (colour, relief, metal, glow, shadows) is switched.
+    /// Does nothing when the file does not have the layer; the core keeps the choice for the next model.
+    func toggleModelLayer(_ layer: ModelLayer) {
+        guard let state = modelState, state.available.contains(layer) else { return }
+        player?.toggleModelLayer(layer)
+        syncBar()
+    }
+
     /// The zoom keys: `steps` presses around the middle of the view.
     func zoomModel(steps: Int) {
         guard isModelScope, let point = modelCentre() else { return }

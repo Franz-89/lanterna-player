@@ -48,6 +48,8 @@ final class GearController: NSObject {
         var rotation: UInt32
         var projection: ProjectionOverride?
         var slideshowInterval: UInt32
+        /// The layers of a 3D model that are on: they change from the keys and the menu while the panel is open.
+        var modelLayers: [ModelLayer]
         var loading: Bool
     }
 
@@ -107,7 +109,7 @@ final class GearController: NSObject {
             speed: s.speed, audio: s.audioCurrent, subtitle: s.subtitleCurrent, secondary: s.secondary.current,
             original: s.secondary.original, chapter: s.chapterCurrent, casting: s.cast.casting,
             tracks: s.audio.map(\.id) + s.subtitles.map(\.id), rotation: s.rotation, projection: s.projection,
-            slideshowInterval: s.slideshowIntervalSecs, loading: s.loading)
+            slideshowInterval: s.slideshowIntervalSecs, modelLayers: s.model?.layers ?? [], loading: s.loading)
     }
 
     /// Something the panel lists may have changed (the player's state or the track list): the rows are rebuilt when
@@ -161,6 +163,13 @@ final class GearController: NSObject {
             guard let panel, !panel.model.isStale(current: loadID()) else { return close() }
             close()
             source()?.run(action)
+        case .switch(let action):
+            // The panel stays: the action runs, then the rows are listed again in place (the keyboard stays on the row) and
+            // a screen reader is told the new state.
+            guard let panel, !panel.model.isStale(current: loadID()) else { return close() }
+            source()?.run(action)
+            refresh(force: true)
+            panel.content.refreshAccessibility()
         }
     }
 

@@ -90,7 +90,8 @@ final class View360KeyTests: XCTestCase {
         XCTAssertEqual(action(27, "-", .command), .zoomView(-1))
         XCTAssertEqual(action(15, "r", []), .resetView)
         let flat = CommandSituation(
-            hasMedia: true, profile: mediaProfile(kind: .video, duration: 100, image: nil), is360: false, paused: false, casting: false)
+            hasMedia: true, profile: mediaProfile(kind: .video, duration: 100, image: nil), is360: false, paused: false, casting: false,
+            modelLayers: [])
         XCTAssertNil(resolveCommand(command: .resetView, situation: flat), "a flat video leaves the keys of the view alone")
         XCTAssertNil(resolveCommand(command: .zoomView(1), situation: flat))
     }

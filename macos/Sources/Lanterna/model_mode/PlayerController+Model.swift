@@ -35,4 +35,6 @@ extension PlayerController {
     func setModelWireframe(_ on: Bool) { player?.modelSetWireframe(on: on) }
 
     func setModelAutoRotate(_ on: Bool) { player?.modelSetAutoRotate(on: on) }
+
+    func toggleModelLayer(_ layer: ModelLayer) { player?.modelToggleLayer(layer: layer) }
 }

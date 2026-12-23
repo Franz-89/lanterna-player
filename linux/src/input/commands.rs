@@ -397,6 +397,7 @@ impl Inner {
             Command::ModelResetView => self.model_reset_view(),
             Command::ToggleTurntable => self.model_toggle_auto_rotate(),
             Command::ToggleWireframe => self.model_toggle_wireframe(),
+            Command::ToggleModelLayer(layer) => self.model_toggle_layer(layer),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 let focus = self.s.borrow().focus;
@@ -422,6 +423,7 @@ impl Inner {
             is_360: self.is_360(),
             paused: self.controller.state().paused,
             casting: self.cast_active(),
+            model_layers: self.model_layers_available(),
         }
     }
 

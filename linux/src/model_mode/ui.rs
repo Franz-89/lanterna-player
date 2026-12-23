@@ -8,6 +8,7 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::Player;
+use lanterna_core::model3d::{ModelLayer, ModelLayers};
 
 use super::{DragKind, ModelDrag, drag_for_press, seconds, wheel_zoom_steps, zoom_point};
 use crate::app::state::{Inner, alive};
@@ -199,6 +200,22 @@ impl Inner {
         };
         if let Some(state) = player.model_state() {
             player.model_set_auto_rotate(!state.auto_rotate);
+            self.sync_bar();
+        }
+    }
+
+    /// The layers the open model has; none when no model is open.
+    pub(crate) fn model_layers_available(&self) -> ModelLayers {
+        self.model_player()
+            .and_then(|player| player.model_state())
+            .map_or(ModelLayers::NONE, |state| state.available)
+    }
+
+    /// A layer of the look (colour, relief, metal, glow, shadows) on or off; the core ignores one the
+    /// file does not have. The bar, the menu and the open gear follow (`sync_bar`).
+    pub(crate) fn model_toggle_layer(self: &Rc<Self>, layer: ModelLayer) {
+        if let Some(player) = self.model_player() {
+            player.model_toggle_layer(layer);
             self.sync_bar();
         }
     }
