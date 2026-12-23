@@ -301,7 +301,7 @@ impl ModelView {
             c.camera.refit(fit);
         }
         let view = c.camera.view_matrix();
-        let budget = self.next_budget(&mut c);
+        let budget = self.next_budget(&mut c, Instant::now());
         ModelFrame {
             view,
             projection: c.camera.projection_matrix(aspect, depth),
@@ -325,7 +325,7 @@ impl ModelView {
     /// gap is the user's pace and says nothing. One sooner than `FAST_FRAME` gives a quarter back,
     /// between `MIN_BUDGET` and `MOVING_BUDGET`. A single step (a wheel notch, a key) says nothing
     /// about the speed either. At rest: all points.
-    fn next_budget(&self, c: &mut ViewCtl) -> usize {
+    fn next_budget(&self, c: &mut ViewCtl, now: Instant) -> usize {
         if !self.big_cloud || !self.moving(c) {
             // Every movement starts from the most: a step has no frame time to learn from, and
             // the slow frames of an earlier drag may have been the user's pace, not the renderer's.
@@ -333,7 +333,6 @@ impl ModelView {
             c.budget = MOVING_BUDGET;
             return usize::MAX;
         }
-        let now = Instant::now();
         let animated = c.auto_rotate || c.camera.is_animating();
         let continuous = c.dragging || animated;
         let queued = std::mem::take(&mut c.moves) >= 2;
