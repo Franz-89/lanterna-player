@@ -404,6 +404,21 @@ fn budget(v: &ModelView) -> usize {
         .point_budget
 }
 
+/// The budget of a frame asked for `ms` after `start`: a busy machine cannot change the gap.
+fn budget_at(v: &ModelView, start: Instant, ms: u64) -> usize {
+    v.next_budget(&mut lock(&v.ctl), start + Duration::from_millis(ms))
+}
+
+/// The last step stays fresh, however long the test takes to look.
+fn keep_unsettled(v: &ModelView) {
+    lock(&v.ctl).moved_at = Some(Instant::now() + Duration::from_secs(3600));
+}
+
+/// The last step is longer ago than the view needs to settle.
+fn let_settle(v: &ModelView) {
+    lock(&v.ctl).moved_at = None;
+}
+
 #[test]
 fn a_drag_draws_a_prefix_and_exactly_one_whole_picture_follows_the_release() {
     let v = big_cloud_view();
@@ -430,16 +445,18 @@ fn a_zoom_step_counts_as_moving_until_the_view_has_been_still_a_moment() {
     let v = big_cloud_view();
     v.tick(0.0);
     v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+    keep_unsettled(&v);
     assert!(v.tick(0.1));
     assert!(budget(&v) < usize::MAX);
     assert!(v.is_animating(), "the host keeps ticking while it settles");
-    std::thread::sleep(std::time::Duration::from_millis(220));
+    let_settle(&v);
     assert!(v.tick(0.4), "the whole picture is drawn once");
     assert_eq!(budget(&v), usize::MAX);
     assert!(!v.is_animating());
     assert!(!v.tick(0.5), "nothing is drawn at rest");
     // A key step is the same.
     v.key_orbit(1.0, 0.0);
+    keep_unsettled(&v);
     assert!(budget(&v) < usize::MAX);
 }
 
@@ -458,20 +475,20 @@ fn a_mesh_or_a_small_cloud_never_settles() {
 fn the_budget_halves_on_slow_frames_and_grows_back_on_quick_ones() {
     let v = big_cloud_view();
     v.begin_drag();
-    let first = budget(&v);
+    let start = Instant::now();
+    let first = budget_at(&v, start, 0);
     assert_eq!(first, MOVING_BUDGET);
     let mut last = first;
-    for _ in 0..3 {
+    for i in 1..=3 {
         // Moves queue up (two since the last frame) and the frame comes late.
         v.orbit(1.0, 0.0, VIEWPORT, 0.0);
         v.orbit(1.0, 0.0, VIEWPORT, 0.0);
-        std::thread::sleep(std::time::Duration::from_millis(35));
-        let now = budget(&v);
+        let now = budget_at(&v, start, 35 * i);
         assert!(now <= last / 2 + 1 && now >= MIN_BUDGET, "{last} -> {now}");
         last = now;
     }
-    for _ in 0..5 {
-        let now = budget(&v);
+    for i in 1..=5 {
+        let now = budget_at(&v, start, 105 + 10 * i);
         assert!(now > last, "{last} -> {now}");
         last = now;
     }
@@ -482,12 +499,12 @@ fn the_budget_halves_on_slow_frames_and_grows_back_on_quick_ones() {
 fn sparse_moves_never_lower_the_budget() {
     let v = big_cloud_view();
     v.begin_drag();
-    budget(&v);
-    for _ in 0..4 {
+    let start = Instant::now();
+    budget_at(&v, start, 0);
+    for i in 1..=4 {
         // One move per frame, 40 ms apart: the gap is the user's pace.
         v.orbit(1.0, 0.0, VIEWPORT, 0.0);
-        std::thread::sleep(std::time::Duration::from_millis(40));
-        assert_eq!(budget(&v), MOVING_BUDGET);
+        assert_eq!(budget_at(&v, start, 40 * i), MOVING_BUDGET);
     }
 }
 
@@ -495,18 +512,19 @@ fn sparse_moves_never_lower_the_budget() {
 fn a_new_movement_starts_from_the_full_budget() {
     let v = big_cloud_view();
     v.begin_drag();
-    budget(&v);
-    for _ in 0..3 {
+    let start = Instant::now();
+    budget_at(&v, start, 0);
+    for i in 1..=3 {
         v.orbit(1.0, 0.0, VIEWPORT, 0.0);
         v.orbit(1.0, 0.0, VIEWPORT, 0.0);
-        std::thread::sleep(std::time::Duration::from_millis(35));
-        budget(&v);
+        budget_at(&v, start, 35 * i);
     }
-    assert!(budget(&v) < MOVING_BUDGET);
+    assert!(budget_at(&v, start, 127) < MOVING_BUDGET);
     v.release(0.0);
-    std::thread::sleep(std::time::Duration::from_millis(220));
+    let_settle(&v);
     assert_eq!(budget(&v), usize::MAX, "at rest");
     v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+    keep_unsettled(&v);
     assert_eq!(budget(&v), MOVING_BUDGET);
 }
 
