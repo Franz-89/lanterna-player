@@ -23,6 +23,7 @@ final class StillTests: XCTestCase {
         func onPlaybackRestarted() {}
         func onTracksChanged(tracks: [Track]) {}
         func onProjectionChanged(projection: Projection) {}
+        func onFileSkipped(message: String) {}
         func onSlowPlayback() {}
         func onLogColorsUnavailable(file: String, reason: String) {}
         func onHdrPictureChanged(shown: Bool) {}

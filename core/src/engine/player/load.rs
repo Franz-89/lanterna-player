@@ -163,7 +163,7 @@ impl Shared {
     /// from the start, not paused. A player that waits for a TV opens every file paused.
     fn unpause_for_new_file(&self, needed: bool) {
         if needed
-            && !self.waiting.load(Ordering::SeqCst)
+            && !self.is_waiting()
             && let Err(e) = self.mpv.set_property_bool("pause", false)
         {
             log::warn!("cannot play the file opened after the end of another: {e}");
@@ -362,6 +362,7 @@ impl Shared {
         }
         // mpv has the new file: a model that was open is closed (a refused load leaves it open).
         self.set_model(f, None);
+        self.hand_over_loads(f.generation + 1, same_recording);
         self.unpause_for_new_file(paused_by_end);
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();
@@ -424,6 +425,7 @@ impl Shared {
             playlist.set_repeat(f.repeat);
             playlist.set_shuffle(f.shuffle);
             f.playlist = Some(playlist);
+            f.skipped = 0;
         }
         if stop_slideshow {
             if self.stop_slideshow_locked() {

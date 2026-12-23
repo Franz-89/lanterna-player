@@ -10,7 +10,7 @@ use crate::theme;
 use crate::video::engine::CoreEvent;
 use crate::window;
 use lanterna_core::media::profile::{Artwork, WindowLayout};
-use lanterna_core::{EndReason, MediaInfo, MediaProfile, PlaybackState, Projection, Repeat};
+use lanterna_core::{EndReason, MediaInfo, MediaProfile, PlaybackState, Projection};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -375,6 +375,7 @@ impl App {
             self.osd(message);
         }
         self.after_media_change();
+        self.cast_next_loaded();
         self.activity();
     }
 
@@ -386,16 +387,6 @@ impl App {
                 crate::series::FileEnd::Continue
             };
             if end == crate::series::FileEnd::Advanced {
-                return;
-            }
-            if end == crate::series::FileEnd::Continue
-                && self.repeat == Repeat::Folder
-                && self.has_media
-                && !self.loading
-                && !self.cast_active()
-                && self.can_step_file(true)
-            {
-                self.step_file(true, true);
                 return;
             }
             self.show_cursor();

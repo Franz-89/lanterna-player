@@ -5,6 +5,9 @@ use super::*;
 #[derive(Default)]
 pub(super) struct FileCtx {
     pub(super) playlist: Option<FolderPlaylist>,
+    /// Entries of a selection in a row that could not be opened since the last step, pick or load that
+    /// worked (see `give_way.rs`).
+    pub(super) skipped: usize,
     pub(super) address: Option<String>,
     /// The first file of an EDL timeline, and the optional start of the part explicitly opened.
     pub(super) joined_path: Option<String>,
@@ -282,6 +285,8 @@ pub(super) struct Shared {
     pub(super) model_epoch: AtomicU64,
     /// A TV plays in place of this player: nothing starts here (see `Player::set_waiting`).
     pub(super) waiting: AtomicBool,
+    /// The next file of a cast, on its way to the TV (`hand_over.rs`). A leaf lock.
+    pub(super) hand_over: Mutex<super::hand_over::HandOver>,
     pub(super) v360: Mutex<V360>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
     pub(super) v360_apply: Mutex<()>,

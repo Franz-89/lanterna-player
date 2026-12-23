@@ -162,7 +162,8 @@ impl Player {
         self.alive()?.load_address(address::parse(input)?)
     }
 
-    /// Replaces the playlist with the supported files in the selection and opens the first one.
+    /// Replaces the playlist with the supported files in the selection and opens the first one. Two or
+    /// more paths are files chosen together: they play one after another.
     pub fn open_files(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
         let s = self.alive()?;
         let mut paths: Vec<PathBuf> = paths
@@ -243,7 +244,7 @@ impl Player {
             return Ok(());
         };
         let paused = s.mpv.get_property_bool("pause").unwrap_or(false);
-        if paused && (s.waiting.load(Ordering::SeqCst) || self.restart_if_finished()?) {
+        if paused && (s.is_waiting() || self.restart_if_finished()?) {
             return Ok(());
         }
         s.mpv.command(&["cycle", "pause"])
@@ -255,7 +256,7 @@ impl Player {
         let Some(s) = self.playing()? else {
             return Ok(());
         };
-        if !paused && (s.waiting.load(Ordering::SeqCst) || self.restart_if_finished()?) {
+        if !paused && (s.is_waiting() || self.restart_if_finished()?) {
             return Ok(());
         }
         s.mpv.set_property_bool("pause", paused)
@@ -333,6 +334,15 @@ impl Player {
             .map(|p| (p.index(), p.items().len()))
     }
 
+    /// Whether the files of the current playlist were chosen together
+    /// (see [`FolderPlaylist::is_selection`]).
+    pub fn plays_selection(&self) -> bool {
+        lock(&self.shared.file)
+            .playlist
+            .as_ref()
+            .is_some_and(FolderPlaylist::is_selection)
+    }
+
     /// Whether the current playlist is being played in shuffled order.
     pub fn is_shuffled(&self) -> bool {
         lock(&self.shared.file)
@@ -372,6 +382,7 @@ impl Player {
                 return Err(CoreError::Io(format!("not a file: {}", path.display())));
             }
             let played = plan.identity(path).to_path_buf();
+            f.skipped = 0;
             s.load_file(&mut f, path, None, plan, false)?;
             if let Some(playlist) = &mut f.playlist {
                 playlist.select(index);
@@ -460,15 +471,37 @@ impl Player {
 
     fn step_folder(&self, forward: bool) -> Result<bool> {
         let s = self.alive()?;
-        if lock(&s.file).playlist.is_none() {
-            return Ok(false);
+        s.hand_over_step(forward);
+        let stepped = self.step_folder_now(forward);
+        if !matches!(stepped, Ok(true)) {
+            s.hand_over_ends();
+        }
+        stepped
+    }
+
+    fn step_folder_now(&self, forward: bool) -> Result<bool> {
+        let s = self.alive()?;
+        {
+            let mut f = lock(&s.file);
+            if f.playlist.is_none() {
+                return Ok(false);
+            }
+            f.skipped = 0;
         }
         let target = s.step_playlist(forward);
         match target {
             Some(p) => {
                 // A file that cannot open (a model that cannot be read, like a picture that cannot be
-                // decoded) leaves the playlist index on it: the next step goes past it.
-                s.load(&p, None)?;
+                // decoded) leaves the playlist index on it: the next step goes past it. In a selection
+                // going on does that by itself.
+                match s.load(&p, None) {
+                    Ok(()) => {}
+                    Err(e) if forward && s.open_after_failed() => {
+                        let message = format!("cannot open {}: {e}", p.display());
+                        s.call_listener("on_file_skipped", |l| l.on_file_skipped(message));
+                    }
+                    Err(e) => return Err(e),
+                }
                 Ok(true)
             }
             None => {

@@ -5,7 +5,7 @@ description: How a file moves through the player, how the cast mode state machin
 tags: [lifecycle, state-machine, player, cast, speech]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:36:56+01:00
+timestamp: 2026-12-23T09:52:03+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -20,7 +20,7 @@ FLOW:
 2. mpv `StartFile` → `eof_reached = false`. Hook `on_preloaded` (blocks mpv ≤ 3 s for detection): reads media info, chooses audio/subtitle tracks (`choose_tracks_with_file_prefs`), applies the resume position, stores `pending` MediaInfo; dropped if the generation changed.
 3. mpv `FileLoaded` → `on_file_loaded` publishes `pending`: `FileCtx.loaded = true`, listener `on_file_loaded(info)`; `PlaybackRestart` → `on_playback_restarted` (first call after load = first frame on screen).
 4. Playing: property changes fold into `PlaybackState` → `on_state_changed` (snapshots; buffered time only above 0.5 s change). Position is saved to the resume store every 15 s and on stop; a just-applied resume seek protects the stored value for 3 s (`guard`).
-5. End: `EndFile` reason Eof → `on_eof`: parks on last frame (`keep-open`), `at_end` stops position saving, resume position cleared, listener hears `EndReason::Eof` once (`eof_notified`); a seek back clears `at_end`. Reason Error → try to fall back from a failed LRV preview, else `on_error` + `EndReason::Error`. Reason Quit → `EndReason::Quit`. Stop (our own replace) reports nothing.
+5. End: `EndFile` reason Eof → `on_eof`: parks on last frame (`keep-open`), `at_end` stops position saving, resume position cleared, listener hears `EndReason::Eof` once (`eof_notified`); a seek back clears `at_end`. Reason Error → try to fall back from a failed LRV preview, else in a selection the next file is opened in its place (`on_file_skipped`, features/playlist), else `on_error` + `EndReason::Error`. Reason Quit → `EndReason::Quit`. Stop (our own replace) reports nothing.
 6. `shutdown` (also on drop): `stop_and_save` once, render context freed before the mpv handle.
 - Picture (the same `Player::load`, with these differences):
 1. `load_plan`: an extension that is not video or audio is sniffed by content before the playback lock; a picture that mpv cannot read is converted into the cache and mpv gets the cached file.

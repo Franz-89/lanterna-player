@@ -184,26 +184,26 @@ impl SleepTimer {
     /// The volume factor for the file's last seconds when the timer waits for the end of the file
     /// (or of the playlist, in its last file).
     pub fn end_gain(&self, remaining_secs: f64, is_last_file: bool) -> f64 {
-        let waits = match self.setting {
-            SleepSetting::EndOfFile => true,
-            SleepSetting::EndOfPlaylist => is_last_file,
-            _ => false,
-        };
-        if waits && remaining_secs.is_finite() && remaining_secs >= 0.0 {
+        if self.waits_for_end(is_last_file) && remaining_secs.is_finite() && remaining_secs >= 0.0 {
             fade_gain((remaining_secs * 1000.0) as u64)
         } else {
             1.0
         }
     }
 
-    /// A file reached its end. True when that is what the timer waited for; the timer is then
-    /// cleared.
-    pub fn file_ended(&mut self, is_last_file: bool) -> bool {
-        let done = match self.setting {
+    /// Whether the timer waits for the end of this file, or of the playlist that ends with it.
+    pub fn waits_for_end(&self, is_last_file: bool) -> bool {
+        match self.setting {
             SleepSetting::EndOfFile => true,
             SleepSetting::EndOfPlaylist => is_last_file,
             _ => false,
-        };
+        }
+    }
+
+    /// A file reached its end. True when that is what the timer waited for; the timer is then
+    /// cleared.
+    pub fn file_ended(&mut self, is_last_file: bool) -> bool {
+        let done = self.waits_for_end(is_last_file);
         if done {
             self.setting = SleepSetting::Off;
         }

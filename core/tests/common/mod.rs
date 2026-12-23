@@ -275,8 +275,9 @@ fn handle(
         "GetPositionInfo" => {
             let s = state.lock().unwrap();
             format!(
-                "<Track>1</Track><TrackDuration>0:03:00</TrackDuration><RelTime>0:00:{:02}</RelTime><AbsTime>NOT_IMPLEMENTED</AbsTime>",
-                s.rel_secs
+                "<Track>1</Track><TrackDuration>0:03:00</TrackDuration><RelTime>0:{:02}:{:02}</RelTime><AbsTime>NOT_IMPLEMENTED</AbsTime>",
+                s.rel_secs / 60,
+                s.rel_secs % 60
             )
         }
         "GetVolume" => format!(

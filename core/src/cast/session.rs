@@ -66,12 +66,22 @@ struct Link {
     loaded_at: Option<Instant>,
 }
 
+/// A TV and the player here, from the end of a file there to the start of the next one.
+struct Ended {
+    tv: u64,
+    player: Arc<dyn LocalPlayer>,
+}
+
 pub struct Cast {
     pub tvs: Tvs,
     state: State,
     link: Option<Link>,
     /// The player that waits for the TV, also after the cast until the TV is silent.
     waiting: Option<Arc<dyn LocalPlayer>>,
+    /// The TV on which the file has just ended, and the player here: the next file may follow on it.
+    ended: Option<Ended>,
+    /// The TV that gets the file being opened here, for as long as the player says that one is.
+    next_on: Option<Ended>,
     tools: Arc<CastTools>,
     stops: Stops,
     sink: Sink,
@@ -80,6 +90,7 @@ pub struct Cast {
 impl Drop for Cast {
     /// A player never stays held back for a TV that is no longer looked after.
     fn drop(&mut self) {
+        self.next_file_done();
         if let Some(player) = self.waiting.take() {
             player.set_waiting(false);
         }
@@ -93,6 +104,8 @@ impl Cast {
             state: State::default(),
             link: None,
             waiting: None,
+            ended: None,
+            next_on: None,
             tools: Arc::default(),
             stops: Stops::default(),
             sink,
@@ -156,13 +169,17 @@ impl Cast {
 
     /// Starts casting. `None` when a cast is running (also one that is stopping) or the app is closing.
     pub fn start(&mut self, request: Request) -> Option<Outcome> {
-        let actions = self
-            .state
-            .apply(Input::Start(request.local), &self.moment(false));
+        let mut local = request.local;
+        if self.tv_for_next().is_some() {
+            // The file waits here only for the TV: nobody paused it.
+            local.paused = false;
+        }
+        let actions = self.state.apply(Input::Start(local), &self.moment(false));
         let (id, start_at) = actions.iter().find_map(|a| match a {
             Action::Tv(TvAction::Cast { id, start_at }) => Some((*id, *start_at)),
             _ => None,
         })?;
+        self.ended = None;
         log::info!(
             "cast: starting on {} ({}) at {start_at:.1} s",
             request.device.name,
@@ -191,6 +208,7 @@ impl Cast {
             recasts: Arc::clone(&recasts),
         });
         self.keep_player_waiting();
+        self.next_file_done();
         let mut here: Vec<Here> = actions.into_iter().filter_map(here_of).collect();
         if !start::spawn_start(job, recasts, request.preflight) {
             let failed = Report::Failed(Failure::Other);
@@ -225,8 +243,39 @@ impl Cast {
             Some(link) => link.loaded_at = link.job.player.as_ref().and_then(|p| p.loaded_at()),
             None => {}
         }
+        if self.tv_for_next().is_none() {
+            self.next_file_done();
+        }
         self.save_position();
         Outcome::default()
+    }
+
+    /// The file ended on the TV ([`Message::Ended`]) and the app is about to open the next one here, for
+    /// the same TV: the player opens it without playing. Once it has loaded, start a cast of it on
+    /// [`Cast::tv_for_next`] and then call [`Cast::next_file_done`]. When the step opens nothing, the file
+    /// fails or another one is opened, the player forgets the TV by itself
+    /// ([`Player::hand_over_next`](crate::Player::hand_over_next)): the app has nothing to tell. `false`
+    /// when that TV is not in the list any more.
+    pub fn next_file_follows(&mut self) -> bool {
+        let Some(ended) = self.ended.take() else {
+            return false;
+        };
+        ended.player.hand_over_next();
+        self.next_on = Some(ended);
+        true
+    }
+
+    /// The TV that gets the file that has just loaded, when it is the next one of a cast.
+    pub fn tv_for_next(&self) -> Option<u64> {
+        let next = self.next_on.as_ref()?;
+        next.player.is_handed_over().then_some(next.tv)
+    }
+
+    /// The file that loaded for the TV went there or did not: the player here is free again.
+    pub fn next_file_done(&mut self) {
+        if let Some(next) = self.next_on.take() {
+            next.player.end_hand_over();
+        }
     }
 
     /// The user chose other tracks: the TV loads the file again from where it is. Several quick choices should
@@ -282,6 +331,7 @@ impl Cast {
             if let Here::Left(left) = action {
                 log::info!("cast: left the cast mode ({:?})", left.resume);
                 self.move_here(left.resume);
+                self.ended = self.ended_by(left);
             }
         }
         self.keep_player_waiting();
@@ -308,6 +358,19 @@ impl Cast {
         } else if let Some(player) = self.waiting.take() {
             player.set_waiting(false);
         }
+    }
+
+    /// Where the next file can follow: the file ended on the TV and no other one is being opened here.
+    fn ended_by(&self, left: &Left) -> Option<Ended> {
+        let job = &self.link.as_ref()?.job;
+        let ended = left.message == Some(Message::Ended);
+        if !ended || !matches!(left.resume, Resume::Pause(_)) {
+            return None;
+        }
+        Some(Ended {
+            tv: self.tvs.id_of(&job.device.key)?,
+            player: job.player.clone()?,
+        })
     }
 
     /// The file that was cast goes on from here. Nothing happens to a file opened in its place.

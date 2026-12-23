@@ -553,6 +553,17 @@ impl Controller {
         }
     }
 
+    /// A modal question about the open file, or about the models it may be using, waits for its answer:
+    /// the offer to translate, the consent to a download, the deletion of the models. The next file
+    /// does not start by itself over it (`media::file_end`).
+    pub fn asks(&self) -> bool {
+        self.asks_itself() || crate::speech::platform::question_open()
+    }
+
+    fn asks_itself(&self) -> bool {
+        self.offers() || self.deleting == Deleting::Asking
+    }
+
     /// An automatic translation is on and what is being watched is not translated yet.
     pub fn working(&self) -> bool {
         self.working

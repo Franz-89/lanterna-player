@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::catalog::Component;
@@ -55,6 +55,27 @@ pub struct Ask {
     pub translation: bool,
     pub kind: AskKind,
     pub text: String,
+}
+
+/// The questions of the runs that wait for their answer. An application is one window.
+static OPEN_QUESTIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a run waits for the answer to a question.
+pub(super) fn question_open() -> bool {
+    OPEN_QUESTIONS.load(Ordering::SeqCst) > 0
+}
+
+/// Every question of a run goes through here, wherever the application shows it.
+pub(super) fn ask_user(platform: &impl Platform, ask: Ask, stop: &Arc<AtomicBool>) -> bool {
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            OPEN_QUESTIONS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    OPEN_QUESTIONS.fetch_add(1, Ordering::SeqCst);
+    let _open = Open;
+    platform.ask(ask, stop)
 }
 
 /// One application, as the speech runs see it. Every method is called on a worker thread.

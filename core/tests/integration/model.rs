@@ -355,26 +355,6 @@ fn commands_for_the_playing_file_do_nothing_while_a_model_is_open() {
     });
 }
 
-/// A mono 8-bit WAV of `secs` seconds of silence: a real file mpv plays to its end.
-fn wav(secs: u32) -> Vec<u8> {
-    let data = 8000 * secs;
-    let mut out = Vec::new();
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&1u16.to_le_bytes()); // mono
-    out.extend_from_slice(&8000u32.to_le_bytes());
-    out.extend_from_slice(&8000u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&8u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data.to_le_bytes());
-    out.resize(out.len() + data as usize, 0x80);
-    out
-}
-
 #[test]
 fn a_file_played_to_its_end_then_a_model_then_a_file_plays_and_is_not_paused() {
     run_mpv(120, |dll| {

@@ -264,6 +264,7 @@ impl Shared {
         self.cancel_level_track();
         let identity = path.to_string_lossy().into_owned();
         f.generation += 1;
+        self.hand_over_loads(f.generation, false);
         self.set_model(f, Some(model.view));
         f.reset_for_model();
         // The photo that was on screen has gone: a turn of it that waits is written at once.
@@ -326,6 +327,7 @@ impl Shared {
             };
             info.loaded_at = Instant::now();
             f.loaded_at = Some(info.loaded_at);
+            f.skipped = 0;
             info
         };
         self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));

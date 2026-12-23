@@ -20,6 +20,8 @@ pub struct Recorder {
     pub loaded_after_calls: Mutex<Vec<u32>>,
     pub eof: Mutex<Vec<EndReason>>,
     pub errors: Mutex<Vec<String>>,
+    /// The files of a selection that gave way to the next one.
+    pub skipped: Mutex<Vec<String>>,
     pub states: AtomicUsize,
     pub restarts: AtomicUsize,
     /// Everything the listener saw, in order, with the time of the call.
@@ -57,6 +59,9 @@ impl PlayerListener for Recorder {
     }
     fn on_error(&self, message: String) {
         self.errors.lock().unwrap().push(message);
+    }
+    fn on_file_skipped(&self, message: String) {
+        self.skipped.lock().unwrap().push(message);
     }
     fn on_playback_restarted(&self) {
         self.log
@@ -149,4 +154,24 @@ pub fn resume_config(dll: &Path, data: &Path, rules: ResumeRules) -> PlayerConfi
 pub fn start_player(cfg: PlayerConfig) -> (Arc<Player>, Arc<Recorder>) {
     let rec = Arc::new(Recorder::default());
     (Player::new(cfg, rec.clone()).unwrap(), rec)
+}
+
+/// A mono 8-bit WAV of `secs` seconds of silence: a real file mpv plays to its end.
+pub fn wav(secs: u32) -> Vec<u8> {
+    let data = 8000 * secs;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&8000u32.to_le_bytes());
+    out.extend_from_slice(&8000u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&8u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data.to_le_bytes());
+    out.resize(out.len() + data as usize, 0x80);
+    out
 }

@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use crate::common::mpv::run_mpv;
 use crate::common::paths::{sample, sample_or_skip};
 use crate::support::*;
+use lanterna_core::library::playlist::can_step;
+use lanterna_core::media::file_end::{FileEnd, FileEndFacts, decide_file_end};
 
 /// Copies the sample under each episode name into a fresh folder (kept alive by the returned guard).
 fn copy_episode_samples<const N: usize>(names: [&str; N]) -> (tempfile::TempDir, [PathBuf; N]) {
@@ -140,6 +142,296 @@ fn episode_samples_open_in_season_order_with_their_skippable_chapters() {
                 .path
                 .ends_with("S01E10 - Tenth.mkv")
         );
+        f.player.shutdown();
+    });
+}
+
+/// One-second recordings under these names; a name that starts with "broken" is no recording at all.
+fn short_clips<const N: usize>(names: [&str; N]) -> (tempfile::TempDir, [PathBuf; N]) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = names.map(|name| dir.path().join(name));
+    for (path, name) in paths.iter().zip(names) {
+        let broken = name.starts_with("broken");
+        let bytes = if broken { b"nothing".to_vec() } else { wav(1) };
+        std::fs::write(path, bytes).unwrap();
+    }
+    (dir, paths)
+}
+
+/// The names of the files that have loaded, in order.
+fn played(f: &Fixture) -> Vec<String> {
+    let loaded = f.rec.loaded.lock().unwrap();
+    let name = |path: &str| {
+        let name = std::path::Path::new(path).file_name().unwrap();
+        name.to_string_lossy().into_owned()
+    };
+    loaded.iter().map(|info| name(&info.path)).collect()
+}
+
+/// Does what the apps do: at each end of a file it follows the rule, until playback stays (or
+/// `ends` files have ended). Returns whether it stayed.
+fn play_like_an_app(f: &Fixture, repeat: lanterna_core::Repeat, ends: usize) -> bool {
+    for ended in 1..=ends {
+        wait_for(20, "the end of a file", || {
+            f.rec.eof.lock().unwrap().len() == ended
+        });
+        let end = decide_file_end(FileEndFacts {
+            selection: f.player.plays_selection(),
+            repeat,
+            is_last: !can_step(f.player.folder_position(), true, lanterna_core::Repeat::Off),
+            can_step: can_step(f.player.folder_position(), true, repeat),
+            ..FileEndFacts::default()
+        });
+        if end != FileEnd::Advanced {
+            return true;
+        }
+        assert!(f.player.next_in_folder().unwrap());
+    }
+    false
+}
+
+#[test]
+fn files_opened_together_play_to_the_end_of_the_last_one() {
+    run_mpv(60, |dll| {
+        let (_dir, [a, b, c, _other]) = short_clips(["c.wav", "a.wav", "b.wav", "other.wav"]);
+        let f = start(&dll, |_| {});
+        f.player.open_files([&a, &b, &c]).unwrap();
+        assert!(f.player.plays_selection());
+        assert!(play_like_an_app(&f, lanterna_core::Repeat::Off, 9));
+        assert_eq!(played(&f), ["c.wav", "a.wav", "b.wav"]);
+        assert_eq!(f.player.folder_position(), Some((2, 3)));
+        assert!(f.player.state().eof_reached);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_selection_starts_again_with_repeat_folder() {
+    run_mpv(60, |dll| {
+        let (_dir, [a, b]) = short_clips(["a.wav", "b.wav"]);
+        let f = start(&dll, |_| {});
+        let repeat = lanterna_core::Repeat::Folder;
+        f.player.set_repeat(repeat).unwrap();
+        f.player.open_files([&a, &b]).unwrap();
+        assert!(!play_like_an_app(&f, repeat, 3));
+        wait_for(20, "the fourth start", || played(&f).len() == 4);
+        assert_eq!(played(&f), ["a.wav", "b.wav", "a.wav", "b.wav"]);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_single_file_stays_at_its_end() {
+    run_mpv(60, |dll| {
+        let (_dir, [a, _b]) = short_clips(["a.wav", "b.wav"]);
+        let f = start(&dll, |_| {});
+        f.player.open(&a).unwrap();
+        assert!(!f.player.plays_selection());
+        assert!(play_like_an_app(&f, lanterna_core::Repeat::Off, 9));
+        assert_eq!(played(&f), ["a.wav"]);
+        assert_eq!(f.player.folder_position(), Some((0, 2)));
+        assert!(f.player.state().eof_reached);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn files_added_to_the_one_that_plays_make_a_selection() {
+    run_mpv(60, |dll| {
+        let (_dir, [a, b, _other]) = short_clips(["a.wav", "b.wav", "other.wav"]);
+        let f = start(&dll, |_| {});
+        f.player.open(&a).unwrap();
+        wait_for(20, "a loaded", || played(&f).len() == 1);
+        f.player.set_selection(&[a, b]).unwrap();
+        assert!(f.player.plays_selection());
+        assert!(play_like_an_app(&f, lanterna_core::Repeat::Off, 9));
+        assert_eq!(played(&f), ["a.wav", "b.wav"]);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_selection_goes_past_files_that_cannot_be_opened() {
+    run_mpv(90, |dll| {
+        let (_dir, [first, a, broken, gone, b, model, last]) = short_clips([
+            "broken1.wav",
+            "a.wav",
+            "broken2.wav",
+            "gone.wav",
+            "b.wav",
+            "broken.glb",
+            "broken3.wav",
+        ]);
+        let f = start(&dll, |_| {});
+        let all = [&first, &a, &broken, &gone, &b, &model, &last];
+        f.player.open_files(all).unwrap();
+        std::fs::remove_file(&gone).unwrap();
+        assert!(!play_like_an_app(&f, lanterna_core::Repeat::Off, 2));
+        // Nothing comes after the last one: its failure is told as any other.
+        wait_for(20, "the last file failed", || {
+            f.rec.errors.lock().unwrap().len() == 1
+        });
+        assert_eq!(played(&f), ["a.wav", "b.wav"]);
+        assert_eq!(f.rec.skipped.lock().unwrap().len(), 4);
+        assert_eq!(f.player.folder_position(), Some((6, 7)));
+
+        // Going back to a broken file, or picking it, does not jump away from it.
+        f.player.play_playlist_item(4, &b).unwrap();
+        wait_for(20, "b again", || played(&f).len() == 3);
+        f.player.play_playlist_item(2, &broken).unwrap();
+        wait_for(20, "the picked file failed", || {
+            f.rec.errors.lock().unwrap().len() == 2
+        });
+        assert_eq!(f.player.folder_position(), Some((2, 7)));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_repeated_selection_without_a_playable_file_ends() {
+    run_mpv(60, |dll| {
+        let (_dir, [a, b, c]) = short_clips(["broken1.wav", "broken2.wav", "broken3.wav"]);
+        let f = start(&dll, |_| {});
+        f.player.set_repeat(lanterna_core::Repeat::Folder).unwrap();
+        f.player.open_files([&a, &b, &c]).unwrap();
+        wait_for(20, "the failure is told", || {
+            f.rec.errors.lock().unwrap().len() == 1
+        });
+        assert_eq!(f.rec.skipped.lock().unwrap().len(), 2);
+        assert!(played(&f).is_empty());
+        // Going on again tries every entry once more, not only the next one.
+        for errors in 2..=3 {
+            f.player.next_in_folder().unwrap();
+            wait_for(20, "the failure is told again", || {
+                f.rec.errors.lock().unwrap().len() == errors
+            });
+            assert_eq!(f.rec.skipped.lock().unwrap().len(), 2 * errors);
+        }
+        f.player.shutdown();
+    });
+}
+
+/// The player is free: it plays when it is told to.
+fn plays_when_told(f: &Fixture) {
+    f.player.set_paused(false).unwrap();
+    wait_for(10, "playing", || !f.player.state().paused);
+}
+
+/// A file for the TV is opened paused, and nothing plays until the hand-over is over.
+#[test]
+fn the_next_file_for_a_tv_opens_without_playing() {
+    run_mpv(60, |dll| {
+        let (_dir, [a, broken, b, c]) = short_clips(["a.wav", "broken.wav", "b.wav", "c.wav"]);
+        let f = start(&dll, |_| {});
+        f.player.open_files([&a, &broken, &b, &c]).unwrap();
+        wait_for(20, "the end of a", || !f.rec.eof.lock().unwrap().is_empty());
+        f.player.hand_over_next();
+        assert!(!f.player.is_handed_over());
+        assert!(f.player.next_in_folder().unwrap());
+        f.player.set_paused(false).unwrap();
+        wait_for(20, "b loaded", || played(&f) == ["a.wav", "b.wav"]);
+        assert!(f.player.is_handed_over(), "also past a broken file");
+        assert_eq!(f.rec.skipped.lock().unwrap().len(), 1);
+        f.player.toggle_pause().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(f.player.state().paused);
+        f.player.end_hand_over();
+        assert!(!f.player.is_handed_over());
+        plays_when_told(&f);
+        f.player.shutdown();
+    });
+}
+
+/// A hand-over that comes to nothing leaves the player free, and the file opened next is not for the TV.
+#[test]
+fn a_next_file_that_fails_ends_the_hand_over() {
+    run_mpv(120, |dll| {
+        let names = ["a.wav", "broken1.wav", "broken.glb", "b.wav"];
+        let (_dir, [a, broken, model, b]) = short_clips(names);
+        let f = start(&dll, |_| {});
+        let first_of = |files: &[&PathBuf]| {
+            let before = played(&f).len();
+            f.player.open_files(files).unwrap();
+            wait_for(20, "the first file", || played(&f).len() == before + 1);
+            f.player.hand_over_next();
+        };
+        let opens_for_itself = |what: &str| {
+            let before = played(&f).len();
+            f.player.open(&b).unwrap();
+            wait_for(20, what, || played(&f).len() == before + 1);
+            assert!(!f.player.is_handed_over(), "{what}");
+            plays_when_told(&f);
+        };
+        // There is no next file.
+        first_of(&[&a]);
+        assert!(!f.player.next_in_folder().unwrap());
+        plays_when_told(&f);
+        opens_for_itself("after a step that opened nothing");
+        // It is refused before it starts, and none is left.
+        first_of(&[&a, &model]);
+        assert!(f.player.next_in_folder().is_err());
+        plays_when_told(&f);
+        opens_for_itself("after a refused file");
+        // It fails after it started, and none is left.
+        first_of(&[&a, &broken]);
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(20, "the failure", || {
+            f.rec.errors.lock().unwrap().len() == 1
+        });
+        opens_for_itself("after a file that failed");
+        // The user does something else first.
+        first_of(&[&a, &b]);
+        opens_for_itself("another file");
+        first_of(&[&a, &b]);
+        f.player.previous_in_folder().unwrap();
+        plays_when_told(&f);
+        first_of(&[&a, &b]);
+        assert!(f.player.play_playlist_item(1, &b).unwrap());
+        wait_for(20, "the picked file", || {
+            played(&f).last().unwrap() == "b.wav"
+        });
+        assert!(!f.player.is_handed_over());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_file_of_a_selection_seen_before_starts_where_it_was_left() {
+    run_mpv(120, |dll| {
+        let (_dir, [left, seen]) = copy_episode_samples(["left.mkv", "seen.mkv"]);
+        let (_clips, [first, second]) = short_clips(["first.wav", "second.wav"]);
+        let data = tempfile::tempdir().unwrap();
+        let (player, rec) = start_player(resume_config(&dll, data.path(), TEST_RESUME_RULES));
+        let f = Fixture { player, rec, data };
+        // One film is left in the middle, the other is seen to its end.
+        f.player.open(&left).unwrap();
+        wait_for(20, "left loaded", || played(&f).len() == 1);
+        f.player.seek_absolute(9.0).unwrap();
+        wait_for(20, "the jump", || f.player.state().position >= 9.0);
+        f.player.open(&seen).unwrap();
+        wait_for(20, "seen loaded", || played(&f).len() == 2);
+        f.player.set_speed(4.0).unwrap();
+        f.player.seek_absolute(18.0).unwrap();
+        wait_for(30, "the end of seen", || {
+            f.rec.eof.lock().unwrap().len() == 1
+        });
+        f.player
+            .open_files([&first, &left, &second, &seen])
+            .unwrap();
+        wait_for(20, "the end of first", || {
+            f.rec.eof.lock().unwrap().len() == 2
+        });
+        assert!(f.player.plays_selection());
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(20, "left again", || played(&f).len() == 4);
+        f.player.next_in_folder().unwrap();
+        wait_for(20, "second", || played(&f).len() == 5);
+        f.player.next_in_folder().unwrap();
+        wait_for(20, "seen again", || played(&f).len() == 6);
+        let loaded = f.rec.loaded.lock().unwrap().clone();
+        let start = loaded[3].resume_position.expect("a remembered position");
+        assert!((8.5..14.0).contains(&start), "{start}");
+        assert_eq!(loaded[5].resume_position, None, "from the beginning");
         f.player.shutdown();
     });
 }

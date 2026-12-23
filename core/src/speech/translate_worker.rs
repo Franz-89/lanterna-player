@@ -22,7 +22,7 @@ use super::model_policy::{
     CalibrationOutcome, CpuState, DebugOverrides, Hardware, Placement, Plan, Why, availability,
     calibration_limit, capacity, choose_translation, to_save,
 };
-use super::platform::{Ask, EnginePlan, Platform, Sentence, download, verify_component};
+use super::platform::{Ask, EnginePlan, Platform, Sentence, ask_user, download, verify_component};
 use super::process::{
     ManagedChild, ServerSlot, generate_api_key, llama_args_with_key, server_env, thread_count,
 };
@@ -208,7 +208,8 @@ impl<P: Platform> Run<'_, P> {
     /// A question of this run: true when the user agreed. A silent run never asks.
     fn ask(&self, kind: AskKind, sentence: Sentence) -> bool {
         !self.cfg.silent
-            && self.platform.ask(
+            && ask_user(
+                self.platform,
                 Ask {
                     session: self.cfg.session,
                     translation: true,

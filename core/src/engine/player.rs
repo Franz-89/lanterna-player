@@ -63,6 +63,8 @@ mod bitstream;
 mod clip_steps;
 mod dialogue;
 mod events;
+mod give_way;
+mod hand_over;
 mod hdr;
 mod image_info;
 mod image_view;
@@ -367,6 +369,7 @@ impl Player {
             model: Mutex::new(None),
             model_epoch: AtomicU64::new(0),
             waiting: AtomicBool::new(false),
+            hand_over: Mutex::default(),
             v360: Mutex::new(V360 {
                 override_: None,
                 detected: None,

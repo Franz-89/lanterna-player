@@ -32,6 +32,9 @@ struct Waiting {
     /// The position when it was written to disk.
     saved: Mutex<Option<f64>>,
     waiting: AtomicBool,
+    /// A hand-over is under way, and its file has loaded.
+    hand_over: AtomicBool,
+    handed_over: AtomicBool,
 }
 
 impl Waiting {
@@ -73,6 +76,16 @@ impl LocalPlayer for Waiting {
     fn set_waiting(&self, waiting: bool) {
         self.waiting.store(waiting, Ordering::SeqCst);
     }
+    fn hand_over_next(&self) {
+        self.hand_over.store(true, Ordering::SeqCst);
+    }
+    fn is_handed_over(&self) -> bool {
+        self.handed_over.load(Ordering::SeqCst)
+    }
+    fn end_hand_over(&self) {
+        self.hand_over.store(false, Ordering::SeqCst);
+        self.handed_over.store(false, Ordering::SeqCst);
+    }
     fn save_resume_now(&self) {
         *self.saved.lock().unwrap() = self.elsewhere();
     }
@@ -107,6 +120,8 @@ impl App {
                 moved: Mutex::new(None),
                 saved: Mutex::new(None),
                 waiting: AtomicBool::new(false),
+                hand_over: AtomicBool::new(false),
+                handed_over: AtomicBool::new(false),
             }),
             lan: Arc::new(LanHttp::default()),
             file,
@@ -274,6 +289,77 @@ fn a_new_file_waits_for_the_tv_and_a_cast_of_it_to_the_same_tv_is_not_stopped() 
     app.cast.quit();
     assert!(app.cast.stops().wait(STOP_WAIT));
     assert_eq!(transport(&tv), "STOPPED");
+}
+
+/// A cast whose file has just come to its end on the TV.
+fn ended_on_the_tv(tv: &Fake) -> App {
+    let mut app = App::new();
+    app.cast.tvs.found(vec![device(tv)]);
+    app.start(tv);
+    app.until_playing();
+    app.until("the jump to the start", |_| {
+        tv.state.lock().unwrap().rel_secs == 25
+    });
+    tv.state.lock().unwrap().rel_secs = 178;
+    app.until("the last seconds", |app| {
+        app.player.elsewhere() == Some(178.0)
+    });
+    tv.state.lock().unwrap().transport = "STOPPED".into();
+    app.until("the end", |app| app.left().is_some());
+    let left = app.left().unwrap();
+    assert_eq!(left.message, Some(Message::Ended));
+    assert!(left.resume.paused());
+    app.here.clear();
+    app
+}
+
+#[test]
+fn the_next_file_can_follow_on_the_tv_where_the_file_ended() {
+    let tv = Fake::start_with_sink(SINK);
+    let mut app = ended_on_the_tv(&tv);
+    let known = app.cast.tvs.list()[0].id;
+    assert_eq!(app.cast.tv_for_next(), None, "nothing follows by itself");
+    assert!(!app.player.waiting.load(Ordering::SeqCst));
+    assert!(app.cast.next_file_follows());
+    assert!(
+        app.player.hand_over.load(Ordering::SeqCst),
+        "the next file must not play here first"
+    );
+    assert_eq!(app.cast.tv_for_next(), None, "it has not loaded");
+    app.player.handed_over.store(true, Ordering::SeqCst);
+    let next = app.file.with_extension("mkv");
+    let outcome = app.cast.file_loaded(&next);
+    assert!(outcome.here.is_empty(), "{outcome:?}");
+    assert_eq!(app.cast.tv_for_next(), Some(known));
+    // The player waits for the TV: that is no pause of the user.
+    let mut request = app.request(&tv);
+    request.local.paused = true;
+    let outcome = app.cast.start(request).unwrap();
+    app.take(outcome);
+    app.cast.next_file_done();
+    assert_eq!(app.cast.tv_for_next(), None);
+    assert!(!app.player.hand_over.load(Ordering::SeqCst));
+    assert!(app.player.waiting.load(Ordering::SeqCst), "the TV has it");
+    app.until_playing();
+    app.cast.input(Input::Stop);
+    app.until("the stop", |app| app.left().is_some());
+    assert!(!app.left().unwrap().resume.paused());
+    assert!(!app.player.waiting.load(Ordering::SeqCst));
+    assert!(!app.cast.next_file_follows(), "that file did not end");
+}
+
+#[test]
+fn a_next_file_that_does_not_open_leaves_the_player_free() {
+    let tv = Fake::start_with_sink(SINK);
+    let mut app = ended_on_the_tv(&tv);
+    assert!(app.cast.next_file_follows());
+    // The player gave it up; the user opens another file, which is not one for the TV.
+    app.player.hand_over.store(false, Ordering::SeqCst);
+    app.cast.file_loaded(&app.file.with_extension("mkv"));
+    assert_eq!(app.cast.tv_for_next(), None);
+    // Nothing is left of the old cast when a later file happens to be handed over by another one.
+    app.player.handed_over.store(true, Ordering::SeqCst);
+    assert_eq!(app.cast.tv_for_next(), None);
 }
 
 #[test]
