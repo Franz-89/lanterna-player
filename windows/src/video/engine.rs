@@ -279,6 +279,12 @@ impl PlayerListener for UiListener {
     fn on_log_colors_unavailable(&self, file: String, reason: String) {
         self.events.push(CoreEvent::LogColorsGone { file, reason });
     }
+    fn on_file_skipped(&self, message: String) {
+        // One file of a selection: the next one is on its way, so nothing here goes.
+        log::warn!("skipped a file of the selection: {message}");
+        self.events
+            .push(CoreEvent::Notice(Key::ErrorOpen, Severity::Error));
+    }
     fn on_slow_playback(&self) {
         self.events
             .push(CoreEvent::Notice(Key::OsdInsta360Slow, Severity::Warning));

@@ -156,6 +156,18 @@ impl Shared {
         self.with(|cast| cast.file_loaded(Path::new(path)));
     }
 
+    pub(super) fn next_file_follows(&self) -> bool {
+        self.lock().next_file_follows()
+    }
+
+    pub(super) fn tv_for_next(&self) -> Option<u64> {
+        self.lock().tv_for_next()
+    }
+
+    pub(super) fn next_file_done(&self) {
+        self.lock().next_file_done();
+    }
+
     pub(super) fn search(&self, known: Vec<CoreKnownTv>) -> bool {
         let mut started = false;
         self.with(|cast| {

@@ -123,6 +123,8 @@ final class SeriesIntegrationTests: XCTestCase {
     private var seeks: [(Double, Int?)] = []
     private var steps = 0
     private var stepLoads: [Int?] = []
+    private var selection = false
+    private var question = false
     private var pauses = 0
     /// The fade factors the series asked the player for.
     private var volumes: [Double] = []
@@ -160,7 +162,8 @@ final class SeriesIntegrationTests: XCTestCase {
             settings: { [unowned self] in settings }, saveSettings: { [unowned self] in settings = $0 },
             playlist: { [unowned self] in playlist }, seek: { [unowned self] in seeks.append(($0, $1)) },
             pause: { [unowned self] in pauses += 1 }, setFadeGain: { [unowned self] in volumes.append($0) },
-            stepToNextFile: { [unowned self] in steps += 1; stepLoads.append($0) }, quit: { [unowned self] in quits += 1 },
+            stepToNextFile: { [unowned self] in steps += 1; stepLoads.append($0) }, playsSelection: { [unowned self] in selection },
+            questionOpen: { [unowned self] in question }, quit: { [unowned self] in quits += 1 },
             presentCountdown: { [unowned self] text, answer in
                 let dialog = FakeCountdownDialog(text: text, answer: answer)
                 dialogs.append(dialog)
@@ -415,6 +418,82 @@ final class SeriesIntegrationTests: XCTestCase {
         play(at: 39.9)
         XCTAssertEqual(series.fileEnded(), .advanced)
         XCTAssertEqual(steps, 1)
+    }
+
+    // MARK: Files chosen together
+
+    func testFilesChosenTogetherGoOnWithoutTheNextEpisodeAndStayAfterTheLast() {
+        settings.autoNextEpisode = false
+        series.settingsChanged()
+        play(at: 31)
+        XCTAssertEqual(series.fileEnded(), .continue)
+        selection = true
+        XCTAssertEqual(series.fileEnded(), .advanced)
+        XCTAssertEqual(stepLoads, [controls.loadID])
+        XCTAssertTrue(series.tvEnded())
+        controls.folder = (1, 2)
+        XCTAssertEqual(series.fileEnded(), .continue)
+        XCTAssertFalse(series.tvEnded())
+        XCTAssertEqual(steps, 1)
+    }
+
+    func testTheSleepTimerAndACancelledCountdownKeepASelectionAtTheEnd() {
+        selection = true
+        series.sleepTimer.set(setting: .endOfFile, nowMs: nowMs)
+        XCTAssertFalse(series.tvEnded())
+        XCTAssertEqual(series.fileEnded(), .stop)
+        series.sleepTimer.set(setting: .off, nowMs: nowMs)
+        series.sleepStopped = false
+        play(at: 31)
+        series.nextCancel()
+        XCTAssertEqual(series.fileEnded(), .stop)
+        XCTAssertFalse(series.tvEnded())
+        XCTAssertEqual(steps, 0)
+    }
+
+    func testAQuestionHoldsTheNextFileUntilItIsAnswered() {
+        selection = true
+        question = true
+        play(at: 40, paused: true)
+        controls.localState.eofReached = true
+        XCTAssertEqual(series.fileEnded(), .wait)
+        advance(250)
+        series.tick()
+        XCTAssertEqual(steps, 0)
+        question = false
+        advance(250)
+        series.tick()
+        XCTAssertEqual(steps, 1)
+        XCTAssertNil(series.heldEnd)
+    }
+
+    func testPlayingTheFileAgainForgetsTheHeldEnd() {
+        selection = true
+        question = true
+        play(at: 40, paused: true)
+        controls.localState.eofReached = true
+        XCTAssertEqual(series.fileEnded(), .wait)
+        controls.localState.eofReached = false
+        play(at: 2)
+        XCTAssertNil(series.heldEnd)
+        question = false
+        play(at: 3)
+        XCTAssertEqual(steps, 0)
+    }
+
+    func testRepeatFolderStartsAgainAtTheLastFile() {
+        controls.folder = (1, 2)
+        controls.setRepeat(.folder)
+        XCTAssertEqual(series.fileEnded(), .advanced)
+        XCTAssertEqual(steps, 1)
+    }
+
+    func testRepeatFileWinsOverASelection() {
+        selection = true
+        controls.setRepeat(.file)
+        XCTAssertFalse(series.tvEnded())
+        XCTAssertEqual(series.fileEnded(), .continue)
+        XCTAssertEqual(steps, 0)
     }
 
     // MARK: Picture-in-picture

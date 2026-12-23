@@ -5,9 +5,9 @@ description: The Win32 side of generated and translated subtitles - the platform
 tags: [speech, windows, whisper, llama, translation]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:35:20+01:00
+timestamp: 2026-12-23T09:52:03+01:00
 covers: [windows/src/speech/**]
-src_hash: 97f913e0afad
+src_hash: f9d0aa29b8cc
 ---
 PURPOSE: give the shared speech runs (features/speech-generation, features/speech-translation) what they need from Windows and show them: the track in mpv and the menu, settings and OSD states. On Windows (and Linux) translation may run on the processor after a calibration; macOS has no processor path.
 ENTRY: `windows/src/speech/mod.rs` (module root, `resolve_dirs`); `platform.rs` (`WindowsPlatform`: the core trait `Platform`); `speech_ui.rs` (`SpeechUi`: core `Controller` + `Driver`; `impl App`, quick UI-thread code), `speech_ui/words.rs` (notices as `Osd`, track titles)

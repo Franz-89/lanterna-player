@@ -1,6 +1,7 @@
 use super::fake::*;
 use super::*;
 use crate::speech::catalog::{UNPINNED_SIZE, WHISPER_RUNTIME, WHISPER_SMALL};
+use crate::speech::events::question_open;
 use crate::speech::runtime::Engine;
 use std::sync::atomic::Ordering;
 
@@ -56,7 +57,8 @@ fn a_question_goes_to_the_window_and_waits_for_its_answer() {
     let asker = |session| {
         let (platform, stop) = (Plain(tx.clone()), Arc::clone(&stop));
         std::thread::spawn(move || {
-            platform.ask(
+            ask_user(
+                &platform,
                 Ask {
                     session,
                     translation: true,
@@ -74,6 +76,7 @@ fn a_question_goes_to_the_window_and_waits_for_its_answer() {
     let waiting = asker(7);
     let (session, asked) = question();
     assert_eq!((session, asked.text.as_str()), (7, "Delete?"));
+    assert!(question_open());
     assert!(asked.translation && asked.kind == AskKind::DeleteKeep);
     asked.answer(true);
     asked.answer(false);

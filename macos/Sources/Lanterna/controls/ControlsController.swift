@@ -212,6 +212,7 @@ final class ControlsController: NSObject {
         player.refreshAudioDevices()
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
+        player.onSkipped = { [weak self] in self?.showError(Strings.cannotOpen) }
         player.onRotationSaved = { [weak self] written in
             if !written { self?.osd(Strings.rotationNotSaved, severity: .warning) }
         }
@@ -320,6 +321,7 @@ final class ControlsController: NSObject {
         if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
         if let notice = Insta360Notice.text(for: loaded) { osd(notice, severity: .warning) }
         announceModelWarnings(loaded)
+        cast.nextLoaded()
         syncBar()
         activity()
     }

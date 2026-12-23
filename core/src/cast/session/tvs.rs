@@ -60,6 +60,11 @@ impl Tvs {
         self.devices.iter().find(|k| k.id == id).map(|k| &k.device)
     }
 
+    pub(super) fn id_of(&self, key: &str) -> Option<u64> {
+        let known = self.devices.iter().find(|k| k.device.key == key)?;
+        Some(known.id)
+    }
+
     pub fn is_searching(&self) -> bool {
         self.searching.load(Ordering::SeqCst)
     }

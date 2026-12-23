@@ -4,7 +4,7 @@
 
 pub(crate) mod intro;
 mod next;
-pub(crate) use lanterna_core::media::file_end::FileEnd;
+pub(crate) use lanterna_core::media::file_end::{FileEnd, HeldEnd};
 pub(crate) mod prompts;
 mod skip;
 pub(crate) mod sleep;
@@ -65,6 +65,8 @@ pub(crate) struct SeriesState {
     pub next_label: Option<String>,
     pub next_shown: bool,
     pub next_counting: bool,
+    /// The file ended while a question was open: the next one waits for the answer.
+    pub held_end: Option<HeldEnd>,
     pub ticking: bool,
 }
 
@@ -90,6 +92,7 @@ impl SeriesState {
             next_label: None,
             next_shown: false,
             next_counting: false,
+            held_end: None,
             ticking: false,
         }
     }
@@ -118,6 +121,7 @@ impl App {
         self.series.skip = SkipTracker::new(segments, self.settings.skip_intro);
         self.series.next = NextEpisode::new(trigger);
         self.series.next_counting = false;
+        self.series.held_end = None;
         self.series.auto_kind = None;
         self.series.sleep_stopped = false;
         // Whoever opens another file is awake; late events of the open file are not that.
@@ -176,6 +180,7 @@ impl App {
     /// progress gives the volume back.
     pub(crate) fn series_file_gone(&mut self, why: &str) {
         self.end_countdown_cancelled(why);
+        self.series.held_end = None;
         self.restore_volume();
     }
 
@@ -225,6 +230,7 @@ impl App {
             || self.series.sleep.is_active()
             || self.series.countdown.is_some()
             || self.series.fading
+            || self.series.held_end.is_some()
     }
 
     /// Whether any modal overlay panel (gear, settings, about, shortcuts, playlist, etc.) is open
@@ -243,6 +249,7 @@ impl App {
             casting: self.cast_active(),
             eof_reached: self.st.eof_reached,
             overlay_open: self.overlay_open(),
+            question_open: self.speech_asks(),
         })
     }
 
@@ -266,6 +273,7 @@ impl App {
                 self.series_hide_prompts();
             }
         }
+        self.decide_held_end();
         if !self.series_needs_timer() {
             // SAFETY: plain timer call on our own window.
             unsafe {

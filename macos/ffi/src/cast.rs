@@ -111,6 +111,22 @@ impl CastCoordinator {
         self.shared.file_loaded(&path);
     }
 
+    /// The file ended on the TV and the app is about to open the next one for the same TV: the player
+    /// opens it without playing. False when that TV is not in the list any more.
+    pub fn next_file_follows(&self) -> bool {
+        self.shared.next_file_follows()
+    }
+
+    /// The TV that gets the file that has just loaded: start a cast of it there.
+    pub fn tv_for_next(&self) -> Option<u64> {
+        self.shared.tv_for_next()
+    }
+
+    /// That file went to the TV, or did not: the player is free again.
+    pub fn next_file_done(&self) {
+        self.shared.next_file_done();
+    }
+
     pub fn play(&self) {
         self.shared.input(Input::Play);
     }

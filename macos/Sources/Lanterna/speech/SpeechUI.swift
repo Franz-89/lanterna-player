@@ -68,6 +68,9 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     // MARK: Commands (main thread)
 
+    /// A question about the open file waits for its answer.
+    var asks: Bool { controller?.asks() ?? false }
+
     var menuState: SpeechMenuState {
         controller?.menuState()
             ?? SpeechMenuState(
