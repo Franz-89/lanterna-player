@@ -20,21 +20,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, SC_KEYMENU, SC_MAXIMIZE, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOZORDER,
     SendMessageW, SetCursor, SetWindowPos, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
     WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES,
-    WM_ENDSESSION, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+    WM_ENDSESSION, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GESTURE, WM_GETMINMAXINFO,
     WM_GETOBJECT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MENUCHAR, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSCHAR,
-    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MENUCHAR, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE,
+    WM_SIZING, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
 };
 
 use crate::a11y::uia;
 use crate::app::single;
 use crate::app::{
-    self, DEFER_CLOSE, DEFER_CORE, DEFER_EXTERNAL, DEFER_SIZE, TIMER_ANIM, TIMER_BAR_TOOLTIP,
-    TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE,
-    TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_REBUILD, TIMER_REMOTE,
-    TIMER_SERIES, TIMER_STATISTICS, TIMER_THUMB, TIMER_UPDATE, TIMER_VOLUME_COLLAPSE,
-    TIMER_WORKING, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST,
+    self, DEFER_CLOSE, DEFER_CORE, DEFER_EXTERNAL, DEFER_MODEL, DEFER_SIZE, TIMER_ANIM,
+    TIMER_BAR_TOOLTIP, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK,
+    TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_REBUILD,
+    TIMER_REMOTE, TIMER_SERIES, TIMER_STATISTICS, TIMER_THUMB, TIMER_UPDATE, TIMER_VOLUME_COLLAPSE,
+    TIMER_WORKING, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_MODEL,
     WM_RECENT_THUMBS, WM_THUMB, with_app,
 };
 use crate::media_session::smtc::{self, WM_SMTC, WM_SMTC_THUMBNAIL};
@@ -278,6 +278,10 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 call(app::App::on_thumb_ready);
                 LRESULT(0)
             }
+            WM_MODEL => {
+                call_or_defer(DEFER_MODEL, app::App::on_model_wake);
+                LRESULT(0)
+            }
             WM_RECENT_THUMBS => {
                 call(app::App::on_recent_thumbs);
                 LRESULT(0)
@@ -378,6 +382,24 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 let (x, y) = point_of(lp);
                 call(|a| a.on_button_down(x, y, msg == WM_LBUTTONDBLCLK));
                 LRESULT(0)
+            }
+            WM_MBUTTONDOWN => {
+                let (x, y) = point_of(lp);
+                call(|a| a.on_middle_down(x, y));
+                LRESULT(0)
+            }
+            WM_MBUTTONUP => {
+                call(app::App::on_middle_up);
+                LRESULT(0)
+            }
+            WM_GESTURE => {
+                let mut handled = false;
+                call(|a| handled = a.on_gesture(lp));
+                if handled {
+                    LRESULT(0)
+                } else {
+                    DefWindowProcW(hwnd, msg, wp, lp)
+                }
             }
             WM_LBUTTONUP => {
                 let (x, y) = point_of(lp);

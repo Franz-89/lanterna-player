@@ -93,7 +93,11 @@ impl Inner {
             ended: st.eof_reached,
             something_open: s.popover_open || s.panel_open || s.full_question.is_some(),
             screen_reader: self.screen_reader.runs(),
-            in_use: in_use || s.drag != Drag::None || s.pressed.is_some() || s.image_pan.is_some(),
+            in_use: in_use
+                || s.drag != Drag::None
+                || s.pressed.is_some()
+                || s.image_pan.is_some()
+                || s.model_drag.is_some(),
             idle: s.last_activity.elapsed(),
         }
         .auto_hide(theme::HIDE_AFTER)

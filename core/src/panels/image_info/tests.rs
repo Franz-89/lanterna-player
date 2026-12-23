@@ -32,3 +32,54 @@ fn each_fact_becomes_a_read_only_row_in_the_same_order() {
             .all(|r| matches!(r.control, Control::Info { .. }))
     );
 }
+
+#[test]
+fn the_model_rows_are_labelled_in_core_order() {
+    let text = |field, value: &str| InfoRow {
+        field,
+        value: InfoValue::Text(value.into()),
+    };
+    let facts = [
+        text(InfoField::FileName, "chair.glb"),
+        text(InfoField::Format, "glTF binary"),
+        text(InfoField::Triangles, "1,200"),
+        text(InfoField::Vertices, "700"),
+        text(InfoField::Parts, "3"),
+        text(InfoField::Textures, "2"),
+        text(InfoField::FileSize, "1.2 MB"),
+        text(InfoField::MissingFiles, "a.png"),
+    ];
+    let rows = image_info_rows(&facts, &t);
+    let ids: Vec<RowId> = rows.iter().map(|r| r.id).collect();
+    assert_eq!(
+        ids,
+        [
+            RowId::ImageInfoName,
+            RowId::ImageInfoFormat,
+            RowId::ImageInfoTriangles,
+            RowId::ImageInfoVertices,
+            RowId::ImageInfoParts,
+            RowId::ImageInfoTextures,
+            RowId::ImageInfoFileSize,
+            RowId::ImageInfoMissingFiles,
+        ]
+    );
+    let labels: Vec<&str> = rows.iter().map(|r| r.label).collect();
+    assert_eq!(
+        labels,
+        [
+            t("image_info_name"),
+            t("image_info_format"),
+            t("info_model_triangles"),
+            t("info_model_vertices"),
+            t("info_model_parts"),
+            t("info_model_textures"),
+            t("image_info_file_size"),
+            t("info_model_missing"),
+        ]
+    );
+    assert!(
+        rows.iter()
+            .all(|r| matches!(r.control, Control::Info { .. }))
+    );
+}

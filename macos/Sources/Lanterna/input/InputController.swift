@@ -22,6 +22,8 @@ final class InputController {
     private var pendingPause: DispatchWorkItem?
     /// Where the pointer was at the last step of a drag that pans an enlarged picture; `nil` when none does.
     private var panLast: NSPoint?
+    /// A drag that turns or moves a 3D model, with where the pointer was at its last step; `nil` when none goes.
+    private var modelDrag: (kind: ModelRules.Drag, last: NSPoint)?
 
     // Scrolling and pinching
     private var scroll = ScrollTracker()
@@ -100,6 +102,7 @@ final class InputController {
         }
         guard let player = player() else { return false }
         switch command {
+        case .lookStep(let yaw, let pitch) where controls.isModelScope: controls.orbitModel(yaw: Int(yaw), pitch: Int(pitch))
         case .lookStep(let yaw, let pitch): controls.look.lookStep(yaw: Int(yaw), pitch: Int(pitch))
         case .zoomView(let steps): controls.look.zoom(notches: Double(steps))
         case .resetView: controls.look.resetView()
@@ -140,6 +143,10 @@ final class InputController {
             // Not a picture with a clip: the key is not ours.
             guard controls.motionOffered else { return false }
             controls.toggleMotion()
+        case .modelZoom(let steps): controls.zoomModel(steps: Int(steps))
+        case .modelResetView: controls.resetModelView()
+        case .toggleTurntable: controls.toggleTurntable()
+        case .toggleWireframe: controls.toggleWireframe()
         // Run above, or turned into a frame or a minute by the core.
         case .toggleFullscreen, .leaveFullscreen, .cycleSleepTimer, .pasteAddress, .showMenu, .togglePip, .skipIntro, .markIntro, .frameOrMinute:
             return false
@@ -261,6 +268,11 @@ final class InputController {
     }
 
     func mouseDragged(_ event: NSEvent) {
+        // On a 3D model the drag turns or moves the model (also in fullscreen), and never the window.
+        if modelDrag != nil {
+            stepModelDrag(to: event.locationInWindow)
+            return
+        }
         // On 360 video the drag looks around (also in fullscreen) instead of moving the window.
         if panLast != nil {
             panPicture(to: event.locationInWindow)
@@ -273,6 +285,16 @@ final class InputController {
         guard let press = pressEvent, !dragged, press.clickCount == 1,
             DragRule.isDrag(from: press.locationInWindow, to: event.locationInWindow)
         else { return }
+        if controls.isModelScope {
+            // The left button turns the model, Shift with it (or the middle button) moves it; any other button is not ours.
+            guard let kind = ModelRules.drag(button: press.buttonNumber, shift: press.modifierFlags.contains(.shift)) else { return }
+            dragged = true
+            cancelPendingPause()
+            controls.beginModelDrag()
+            modelDrag = (kind, press.locationInWindow)
+            stepModelDrag(to: event.locationInWindow)
+            return
+        }
         if controls.hasMedia, controls.look.is360 {
             dragged = true
             cancelPendingPause()
@@ -292,6 +314,53 @@ final class InputController {
         dragged = true
         cancelPendingPause()
         window.performDrag(with: press)
+    }
+
+    /// The middle button: a drag moves a 3D model; on anything else the button does nothing.
+    func otherMouseDown(_ event: NSEvent) {
+        guard event.buttonNumber == 2, controls.isModelScope else { return }
+        pressEvent = event
+        dragged = false
+    }
+
+    func otherMouseDragged(_ event: NSEvent) {
+        guard event.buttonNumber == 2, controls.isModelScope else { return }
+        mouseDragged(event)
+    }
+
+    func otherMouseUp(_ event: NSEvent) {
+        guard event.buttonNumber == 2, controls.isModelScope || modelDrag != nil else { return }
+        mouseUp(event)
+    }
+
+    // MARK: 3D models
+
+    /// Turns or moves the model by what the pointer has moved since the last step.
+    private func stepModelDrag(to location: NSPoint) {
+        guard let drag = modelDrag else { return }
+        modelDrag = (drag.kind, location)
+        // `locationInWindow` has its y axis pointing up whatever the view does.
+        let move = ImageRules.physicalDelta(
+            CGSize(width: location.x - drag.last.x, height: location.y - drag.last.y),
+            flipped: false, backingScale: window.backingScaleFactor)
+        controls.dragModel(drag.kind, dx: move.dx, dy: move.dy)
+    }
+
+    /// The wheel or a smooth scroll over a model zooms towards the pointer (with Shift it moves the model). Momentum after
+    /// the fingers lift is ignored.
+    private func scrollModel(_ event: NSEvent, up: CGFloat) {
+        guard event.momentumPhase.isEmpty,
+            let result = ModelRules.scroll(
+                up: up, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
+                shift: event.modifierFlags.contains(.shift), backingScale: window.backingScaleFactor)
+        else { return }
+        switch result {
+        case .zoom(let steps):
+            guard let point = imagePoint(event.locationInWindow) else { return }
+            controls.zoomModel(steps: steps, at: (point.x, point.y))
+        case .pan(let dx, let dy):
+            controls.dragModel(.pan, dx: dx, dy: dy)
+        }
     }
 
     // MARK: Pictures
@@ -339,6 +408,11 @@ final class InputController {
 
     func mouseUp(_ event: NSEvent) {
         defer { pressEvent = nil }
+        if let drag = modelDrag {
+            modelDrag = nil
+            controls.endModelDrag(drag.kind)
+            return
+        }
         if endPan() { return }
         if controls.look.endDrag(coast: true) { return }
         // A click on a file without click-to-pause pauses nothing.
@@ -367,10 +441,14 @@ final class InputController {
         let forward = inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
         // On a 360 video the scroll zooms (⌘ also over the volume controls); otherwise it is the volume.
         let target = wheelTarget(
-            is360: controls.look.is360, imageZoom: controls.isImageScope && !controls.look.is360,
+            model: controls.isModelScope, is360: controls.look.is360, imageZoom: controls.isImageScope && !controls.look.is360,
             command: event.modifierFlags.contains(.command), overVolumeControl: isOverVolumeControl(event))
         if target == .imageZoom {
             scrollImage(event, up: up)
+            return
+        }
+        if target == .model {
+            scrollModel(event, up: up)
             return
         }
         guard event.hasPreciseScrollingDeltas else {
@@ -398,7 +476,7 @@ final class InputController {
         switch target {
         case .zoom: controls.look.zoom(notches: Double(steps))
         case .volume: stepVolume(by: steps)
-        case .imageZoom: break
+        case .imageZoom, .model: break
         }
     }
 
@@ -436,6 +514,13 @@ final class InputController {
     // MARK: Pinch
 
     func magnify(_ event: NSEvent) {
+        // On a 3D model the pinch zooms towards the pointer.
+        if controls.isModelScope {
+            if let point = imagePoint(event.locationInWindow) {
+                controls.zoomModel(factor: 1 + Double(event.magnification), at: (point.x, point.y))
+            }
+            return
+        }
         // On a flat picture the pinch zooms around the pointer.
         if controls.isFlatPicture {
             controls.zoomImage(by: 1 + Double(event.magnification), at: imagePoint(event.locationInWindow))

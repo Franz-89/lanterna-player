@@ -19,7 +19,7 @@ impl Ui {
 
     /// Shows the shortcuts panel in the overlay (replacing the settings or the About panel if shown). It is
     /// built here, on first use, so that the startup path never pays for it.
-    pub fn open_shortcuts(&mut self) -> Result<()> {
+    pub fn open_shortcuts(&mut self, model_open: bool) -> Result<()> {
         let height = self.settings_rect_px().h / self.scale;
         // The widths come from DirectWrite, once, so the long texts of other languages fit.
         let fonts = gfx::Fonts::new()?;
@@ -27,7 +27,8 @@ impl Ui {
             shortcuts_panel::Face::Cap => fonts.measure(t, &fonts.button),
             shortcuts_panel::Face::Desc => fonts.measure(t, &fonts.note),
         };
-        let panel = shortcuts_panel::shortcuts_panel(self.shortcuts_width(), height, &measure);
+        let panel =
+            shortcuts_panel::shortcuts_panel(self.shortcuts_width(), height, &measure, model_open);
         self.replace_overlay(|prev, t| match prev {
             Some(s) => SettingsUi {
                 about: None,

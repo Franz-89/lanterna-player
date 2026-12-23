@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:22:03+01:00
+timestamp: 2026-12-23T01:08:00+01:00
 covers: [core/src/menu.rs, core/src/menu/**, macos/ffi/src/menu.rs, macos/ffi/src/menu/**, windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 34b5d1d52ee4
+src_hash: 3c73f607c0a1
 ---
 PURPOSE: every player action reachable from a menu: tracks, subtitles, speed and repeat, picture, 360, cast, speech, recent files, settings. Core decides what the menus list, in which order, what is on, checked or greyed and which keys stand beside an entry, and it builds the pages of the gear panel from the same lists; the apps draw them with native menus and run the action that is picked.
 ENTRY:
@@ -27,6 +27,7 @@ CONTRACT:
 RULES:
 - `Availability` is the one table of what can be used: the context menu, the menu bar (`MenuRules.isEnabled`, which adds only the bare-key rule) and the gear panel read it. Everything that needs a settled file (Fill screen, Rotate, Shuffle, Log colors, Playlist) is off while one loads.
 - A file offers what its `MediaProfile` allows. A picture has its own start of the Playback menu and no Audio or Subtitles menu, sleep timer or intro; music keeps Video for the statistics. Without a file the Audio, Subtitles and Playback menus stay on: they hold preferences, the sleep timer and the phone remote.
+- A 3D model has a short menu of its own (`model_menu`, features/model3d-app) and no gear: it plays nothing, so repeat and the statistics are off too.
 - While a TV plays, speed, chapters and the A-B repeat are off, as entries and as keys: they act on the player here, which waits. Volume and mute also work with nothing open. Pictures cannot be cast. An address cannot be cast on macOS and Linux (domain/parity-matrix).
 - The compact window turns off the settings, About (not the keyboard shortcuts of the Mac menu bar), the playlist, the statistics, the picture information and the phone remote: they have no room or do nothing there.
 - A label that says what the entry does now (stop generating at 40 %, pause the motion) carries no check. `Action::DelayValue` and `VolumePassthrough` are lines that only show something.
@@ -44,4 +45,4 @@ GOTCHAS:
 - `Action` is repeated in macos/ffi/src/menu.rs as `MenuAction`: a new variant does not compile until it has its line there and in the match of each app.
 - macos/Tests/LanternaTests/menus/EmptyOpenMenuTests.swift also holds `FileAssociationTests`: `Info.plist` document types must reach every video, audio and picture extension, be viewers with rank `Alternate`, name no system RAW type (it would take the default from Preview), and the Mac lists must equal the core's (system/build-macos).
 CHANGE: new entry → a variant of `Action`, the entry in core/src/menu (its text in `shared/i18n` and in `text_ids`), its rule in `Availability` if it has one, its line in macos/ffi/src/menu.rs, and the action in the three apps (Windows `on_menu_action`, Linux `route` plus the GTK action, macOS `MainMenu.perform`). For the macOS menu bar also `MainMenu.install` and `MenuCommand`. Tests: core `menu::tests`; the apps test only their drawing.
-SEE: features/log-video, features/series-playback, features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/controls-bottom-bar, features/pip, features/phone-remote
+SEE: features/model3d-app, features/log-video, features/series-playback, features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/controls-bottom-bar, features/pip, features/phone-remote

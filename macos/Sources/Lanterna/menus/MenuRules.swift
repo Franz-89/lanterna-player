@@ -41,6 +41,8 @@ enum MenuCommand: CaseIterable {
     case slideshow, zoomMenu, zoomFit, zoomActual, zoomIn, zoomOut
     /// Video > "Information": the information panel of the picture.
     case imageInfo
+    /// Video > "3D models": back to the first view, the turntable and the wireframe.
+    case modelResetView, modelAutoRotate, modelWireframe
     /// Playback > "Play motion": the clip of a motion photo.
     case motion
 
@@ -78,6 +80,7 @@ enum MenuRules {
         case .motion: return can.motion
         case .zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut: return can.zoom
         case .imageInfo: return can.imageInfo
+        case .modelResetView, .modelAutoRotate, .modelWireframe: return can.model
         case .playPause: return can.playPause
         case .seekForward, .seekBack: return can.seek
         case .speedUp, .speedDown, .speedMenu: return can.speed

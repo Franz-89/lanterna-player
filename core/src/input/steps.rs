@@ -65,20 +65,25 @@ pub enum WheelTarget {
     Zoom,
     /// Zooms a flat picture at the pointer.
     ImageZoom,
+    /// Zooms a 3D model at the pointer.
+    Model,
     /// Steps the volume.
     Volume,
 }
 
 /// Where a wheel turn goes. On a 360 view it zooms, except over the speaker button and the volume slider, where
 /// it stays the volume unless the `primary` modifier is held. On a flat picture (`image_zoom`) it zooms at the
-/// pointer, with or without the modifier. On flat video it is the volume.
+/// pointer, with or without the modifier, and on a 3D model always. On flat video it is the volume.
 pub fn wheel_target(
+    model: bool,
     is_360: bool,
     image_zoom: bool,
     primary: bool,
     over_volume_control: bool,
 ) -> WheelTarget {
-    if is_360 && (primary || !over_volume_control) {
+    if model {
+        WheelTarget::Model
+    } else if is_360 && (primary || !over_volume_control) {
         WheelTarget::Zoom
     } else if image_zoom && !is_360 {
         WheelTarget::ImageZoom

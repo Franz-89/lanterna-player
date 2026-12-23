@@ -170,6 +170,7 @@ impl App {
             has_next: self.can_step_file(true),
             slideshow: self.st.slideshow,
             can_motion: self.motion_offered(),
+            model: self.model_state(),
             can_repeat_ab: self.can_repeat_ab(),
             chapter_count: self.info.as_ref().map_or(0, |info| info.chapters.len()),
             audio_count: tracks.iter().filter(|t| t.kind == TrackKind::Audio).count(),
@@ -428,6 +429,9 @@ impl App {
             Action::OpenAddress => self.execute(Command::OpenAddress),
             Action::ShowStatistics => self.execute(Command::ShowStatistics),
             Action::ShowImageInfo => self.execute(Command::ShowImageInfo),
+            Action::ModelResetView => self.execute(Command::ModelResetView),
+            Action::ToggleTurntable => self.execute(Command::ToggleTurntable),
+            Action::ToggleWireframe => self.execute(Command::ToggleWireframe),
             Action::PhoneRemote => self.open_phone_remote(),
             Action::VolumePassthrough => {}
             Action::OpenRecent(path) if self.settings.remember_recent => self.open_path(path),

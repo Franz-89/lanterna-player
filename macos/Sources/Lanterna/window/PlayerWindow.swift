@@ -143,6 +143,11 @@ final class PlayerWindow: NSWindow {
 
     var videoSize: NSSize?
     var aspectLocked = true
+    /// A 3D model is open: it has no shape of its own, so the window keeps the shape the user gave it instead of the
+    /// aspect ratio of a video seen before.
+    var modelOpen = false {
+        didSet { if oldValue != modelOpen { applyAspect() } }
+    }
 
     /// Whether the window keeps the video's aspect ratio. A 360 video does not: its picture is shown
     /// through a perspective view that fills any window shape (Windows only fits the first size).
@@ -152,7 +157,7 @@ final class PlayerWindow: NSWindow {
     }
 
     func applyAspect() {
-        if aspectLocked, windowLayout != .compact, let videoSize {
+        if aspectLocked, !modelOpen, windowLayout != .compact, let videoSize {
             contentAspectRatio = videoSize
         } else {
             // Setting the resize increments replaces any aspect ratio.
@@ -222,6 +227,18 @@ final class PlayerWindow: NSWindow {
 
     override func mouseUp(with event: NSEvent) {
         if let input { input.mouseUp(event) } else { super.mouseUp(with: event) }
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if let input { input.otherMouseDown(event) } else { super.otherMouseDown(with: event) }
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        if let input { input.otherMouseDragged(event) } else { super.otherMouseDragged(with: event) }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if let input { input.otherMouseUp(event) } else { super.otherMouseUp(with: event) }
     }
 
     override func scrollWheel(with event: NSEvent) {

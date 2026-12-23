@@ -125,10 +125,7 @@ impl App {
         if id.is_prompt() {
             info.help = ui.prompts.description(id).map(str::to_owned);
         }
-        if matches!(
-            id,
-            WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
-        ) {
+        if id.is_toggle() {
             info.toggle = Some(w.active);
         }
         if matches!(id, WidgetId::Volume | WidgetId::Mute) && self.passthrough_active() {
@@ -186,11 +183,7 @@ impl App {
         };
         let offscreen =
             (!id.is_empty_state() && !id.is_prompt() && !self.controls_visible) || collapsed_volume;
-        let toggle = matches!(
-            id,
-            WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
-        )
-        .then_some(w.active);
+        let toggle = id.is_toggle().then_some(w.active);
         let value = match id {
             WidgetId::Seek => Some(
                 ctx.playback

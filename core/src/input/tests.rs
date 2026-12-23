@@ -3,7 +3,7 @@ use crate::media::formats::MediaKind;
 use crate::media::profile::{KeyScope, MediaProfile};
 use std::collections::HashMap;
 
-const SCOPES: [KeyScope; 2] = [KeyScope::Timed, KeyScope::Image];
+const SCOPES: [KeyScope; 3] = [KeyScope::Timed, KeyScope::Image, KeyScope::Model];
 
 fn mods(names: &str) -> Mods {
     Mods {
@@ -354,9 +354,10 @@ fn the_picture_keys_act_on_the_view_of_a_picture_shown_as_a_sphere() {
 #[test]
 fn the_panel_lists_each_topic_once_and_every_listed_key() {
     for platform in Platform::ALL {
-        let groups = shortcut_groups(platform, &names);
+        let groups = shortcut_groups(platform, &names, false);
         let titles: Vec<&str> = groups.iter().map(|g| g.title.as_str()).collect();
-        assert_eq!(titles, Topic::ALL.map(Topic::title_id));
+        let topics = Topic::ALL.iter().filter(|topic| **topic != Topic::Models);
+        assert_eq!(titles, topics.map(|t| t.title_id()).collect::<Vec<_>>());
         let shown: usize = groups
             .iter()
             .flat_map(|g| &g.entries)
@@ -364,7 +365,7 @@ fn the_panel_lists_each_topic_once_and_every_listed_key() {
             .sum();
         let listed = ROWS
             .iter()
-            .filter(|r| r.listed && r.platforms.has(platform))
+            .filter(|r| r.listed && r.platforms.has(platform) && r.scope != KeyScope::Model)
             .count();
         assert_eq!(shown, listed, "{platform:?}");
         for entry in groups.iter().flat_map(|g| &g.entries) {
@@ -376,8 +377,70 @@ fn the_panel_lists_each_topic_once_and_every_listed_key() {
 }
 
 #[test]
+fn with_a_model_open_the_panel_lists_only_what_acts_on_it() {
+    let ctrl = |platform| {
+        if platform == Platform::MacOs {
+            "⌘"
+        } else {
+            "key_ctrl"
+        }
+    };
+    for platform in Platform::ALL {
+        let groups = shortcut_groups(platform, &names, true);
+        let titles: Vec<&str> = groups.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "menu_playback",
+                "shortcuts_window",
+                "model_files",
+                "shortcuts_general",
+                "shortcuts_focus"
+            ],
+            "{platform:?}"
+        );
+        let lines = |title: &str| -> Vec<&str> {
+            let group = groups.iter().find(|g| g.title == title).unwrap();
+            group
+                .entries
+                .iter()
+                .map(|e| e.description.as_str())
+                .collect()
+        };
+        assert_eq!(
+            lines("menu_playback"),
+            ["shortcut_playlist", "acc_previous", "acc_next"]
+        );
+        assert_eq!(
+            lines("shortcuts_window"),
+            ["acc_fullscreen", "acc_windowed"]
+        );
+        assert_eq!(
+            lines("model_files"),
+            [
+                "shortcut_look",
+                "acc_previous",
+                "acc_next",
+                "model_auto_rotate",
+                "image_info",
+                "model_wireframe",
+                "shortcut_zoom_in",
+                "shortcut_zoom_out",
+                "reset_view",
+            ]
+        );
+        for gone in ["statistics_title", "menu_screenshot"] {
+            assert!(!lines("shortcuts_general").contains(&gone), "{gone}");
+        }
+        let models = groups.iter().find(|g| g.title == "model_files").unwrap();
+        let reset = models.entries.last().unwrap();
+        assert_eq!(reset.alternatives, [[ctrl(platform), "0"]]);
+    }
+}
+
+#[test]
 fn a_line_of_the_panel_shows_symbols_and_speaks_words() {
-    let first = &shortcut_groups(Platform::Windows, &english)[0].entries[0];
+    let first = &shortcut_groups(Platform::Windows, &english, false)[0].entries[0];
     assert_eq!(first.alternatives, [["Space"], ["K"]]);
     assert_eq!(first.spoken, "Space or K: shortcut_play_pause");
     let frame = Chord {
@@ -390,6 +453,100 @@ fn a_line_of_the_panel_shows_symbols_and_speaks_words() {
         frame.caps(Platform::MacOs, true, &english),
         ["⇧", "Left arrow"]
     );
+}
+
+#[test]
+fn a_model_has_its_own_keys_and_the_look_keys() {
+    let model = KeyScope::Model;
+    let open = situation(MediaKind::Model);
+    for platform in Platform::ALL {
+        let primary = "primary";
+        let look = if platform == Platform::MacOs {
+            "alt"
+        } else {
+            "primary"
+        };
+        for (pressed, held, command) in [
+            (Key::Left, "", Command::PreviousFile),
+            (Key::Right, "", Command::NextFile),
+            (Key::Space, "", Command::ToggleTurntable),
+            (Key::Char('w'), "", Command::ToggleWireframe),
+            (Key::Char('i'), "", Command::ShowImageInfo),
+            (Key::Char('+'), "", Command::ModelZoom(1)),
+            (Key::Char('+'), primary, Command::ModelZoom(1)),
+            (Key::Char('-'), "", Command::ModelZoom(-1)),
+            (Key::Char('-'), primary, Command::ModelZoom(-1)),
+            (Key::Char('0'), primary, Command::ModelResetView),
+            (Key::Left, look, Command::LookStep { yaw: -1, pitch: 0 }),
+            (Key::Up, look, Command::LookStep { yaw: 0, pitch: 1 }),
+            (Key::Char('p'), "", Command::PreviousFile),
+            (Key::Char('n'), "", Command::NextFile),
+            (Key::Char('f'), "", Command::ToggleFullscreen),
+        ] {
+            assert_eq!(
+                key(platform, pressed, held, model),
+                Some(command),
+                "{platform:?} {held} {pressed:?}"
+            );
+            assert_eq!(command.resolve(&open), Some(command), "{command:?}");
+        }
+    }
+}
+
+#[test]
+fn a_model_answers_nothing_of_a_video_and_a_video_nothing_of_a_model() {
+    let open = situation(MediaKind::Model);
+    for command in [
+        Command::TogglePause,
+        Command::SeekStep(1),
+        Command::SeekPercent(3),
+        Command::FrameOrMinute(1),
+        Command::FrameStep(1),
+        Command::VolumeStep(1),
+        Command::ToggleMute,
+        Command::SpeedStep(1),
+        Command::NextChapter,
+        Command::SkipIntro,
+        Command::MarkIntro,
+        Command::CycleSleepTimer,
+        Command::ToggleSubtitles,
+        Command::CycleAudio,
+        Command::ToggleClearerDialogue,
+        Command::CycleRepeat,
+        Command::RepeatAb,
+        Command::ToggleFillScreen,
+        Command::Screenshot,
+        Command::ShowStatistics,
+        Command::TogglePip,
+        Command::ZoomView(1),
+        Command::ResetView,
+        Command::ToggleSlideshow,
+        Command::ImageZoom(1),
+        Command::ImageResetView,
+        Command::ToggleMotion,
+        Command::RotateStep(1),
+    ] {
+        assert_eq!(command.resolve(&open), None, "{command:?}");
+    }
+    let own = [
+        Command::ModelZoom(1),
+        Command::ModelResetView,
+        Command::ToggleTurntable,
+        Command::ToggleWireframe,
+    ];
+    for command in own {
+        for kind in [MediaKind::Video, MediaKind::Audio, MediaKind::Image] {
+            assert_eq!(command.resolve(&situation(kind)), None, "{command:?}");
+        }
+        assert_eq!(command.resolve(&Situation::default()), None);
+    }
+    for command in [
+        Command::ShowPlaylist,
+        Command::OpenSettings,
+        Command::OpenFile,
+    ] {
+        assert_eq!(command.resolve(&open), Some(command));
+    }
 }
 
 #[test]
@@ -407,6 +564,18 @@ fn hints_name_the_key_of_the_open_kind_of_file() {
     assert_eq!(tip(Command::TogglePause, timed).as_deref(), Some("k"));
     assert_eq!(tip(Command::PreviousFile, image).as_deref(), Some("←"));
     assert_eq!(tip(Command::RotateStep(1), image).as_deref(), Some("r"));
+    let model = KeyScope::Model;
+    assert_eq!(tip(Command::PreviousFile, model).as_deref(), Some("←"));
+    assert_eq!(
+        tip(Command::ToggleTurntable, model).as_deref(),
+        Some("Space")
+    );
+    assert_eq!(tip(Command::ToggleWireframe, model).as_deref(), Some("w"));
+    assert_eq!(
+        tip(Command::ModelResetView, model).as_deref(),
+        Some("Ctrl+0")
+    );
+    assert_eq!(tip(Command::ShowImageInfo, model).as_deref(), Some("i"));
 }
 
 #[test]
@@ -483,18 +652,31 @@ fn speed_goes_by_quarters_and_digits_by_tenths() {
 }
 
 #[test]
-fn the_wheel_zooms_a_view_or_a_picture_and_is_the_volume_elsewhere() {
-    // (is_360, image_zoom, primary, over the volume controls)
-    assert_eq!(wheel_target(true, false, false, false), WheelTarget::Zoom);
-    assert_eq!(wheel_target(true, false, false, true), WheelTarget::Volume);
-    assert_eq!(wheel_target(true, false, true, true), WheelTarget::Zoom);
+fn the_wheel_zooms_a_view_a_picture_or_a_model_and_is_the_volume_elsewhere() {
+    // (model, is_360, image_zoom, primary, over the volume controls)
+    assert_eq!(
+        wheel_target(false, true, false, false, false),
+        WheelTarget::Zoom
+    );
+    assert_eq!(
+        wheel_target(false, true, false, false, true),
+        WheelTarget::Volume
+    );
+    assert_eq!(
+        wheel_target(false, true, false, true, true),
+        WheelTarget::Zoom
+    );
     for (primary, over) in [(false, false), (true, false), (false, true)] {
+        for is_360 in [false, true] {
+            let target = wheel_target(true, is_360, false, primary, over);
+            assert_eq!(target, WheelTarget::Model);
+        }
         assert_eq!(
-            wheel_target(false, true, primary, over),
+            wheel_target(false, false, true, primary, over),
             WheelTarget::ImageZoom
         );
         assert_eq!(
-            wheel_target(false, false, primary, over),
+            wheel_target(false, false, false, primary, over),
             WheelTarget::Volume
         );
     }

@@ -53,9 +53,15 @@ extension ControlsController {
                 return true
             }
             guard event.keyCode == 49 else { return false }
-            // Space toggles pause (the slideshow on a picture; a still has nothing to pause).
+            // Space toggles pause (the slideshow on a picture, the turntable on a model; a still has nothing to pause).
             if event.isARepeat { return true }
-            if isImageScope { toggleSlideshow() } else if profile.playPause { player?.togglePause() }
+            if isImageScope {
+                toggleSlideshow()
+            } else if isModelScope {
+                toggleTurntable()
+            } else if profile.playPause {
+                player?.togglePause()
+            }
             activity()
             return true
         case KeyMap.escape:

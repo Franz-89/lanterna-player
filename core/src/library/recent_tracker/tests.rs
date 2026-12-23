@@ -22,6 +22,7 @@ fn info(path: &str, duration: f64, resume: Option<f64>) -> MediaInfo {
         insta360_missing_lens: false,
         insta360_preview: false,
         image: None,
+        model: None,
         loaded_at: Instant::now(),
     }
 }

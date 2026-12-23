@@ -13,6 +13,7 @@ use lanterna_core::cast::http::remote::{
     FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemotePage, RemoteTrack,
     TvView, qr,
 };
+use lanterna_core::media::profile::Renderer;
 use lanterna_core::{MediaProfile, SeekPrecision, TrackKind};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
@@ -162,8 +163,9 @@ impl App {
             && self.media_preview_allowed()
             && let Some(info) = media
         {
-            let secs = MediaProfile::for_info(info)
-                .seek_preview
+            // A frame of a video, the one still of a 3D model (duration 0), or the cover (audio): pictures show none.
+            let profile = MediaProfile::for_info(info);
+            let secs = (profile.seek_preview || profile.renderer == Renderer::Model)
                 .then(|| (info.duration * 0.1).max(0.0));
             thumbnail = Some((
                 PathBuf::from(&info.path),

@@ -199,3 +199,31 @@ fn a_tooltip_names_the_key_that_does_the_same() {
         assert_eq!(tip.replace("key_space", "Space"), expected);
     }
 }
+
+#[test]
+fn the_buttons_of_a_model_follow_its_switches() {
+    let mut model = of(MediaKind::Model);
+    let own = [ResetView, Turntable, Wireframe];
+    assert!(!own.iter().any(|id| model.usable(*id)), "nothing drawn yet");
+    model.model = Some(ModelViewState {
+        wireframe: false,
+        auto_rotate: true,
+    });
+    assert!(own.iter().all(|id| model.usable(*id)) && model.usable(Info));
+    assert!(model.active(Turntable) && !model.active(Wireframe));
+    model.model = Some(ModelViewState {
+        wireframe: true,
+        auto_rotate: false,
+    });
+    assert!(!model.active(Turntable) && model.active(Wireframe) && !model.active(ResetView));
+    assert!(own[1..].iter().all(|id| id.is_toggle()) && !ResetView.is_toggle());
+    let tip = |id| model.tooltip(id, Platform::Linux, KeyScope::Model, &names);
+    assert_eq!(tip(Wireframe).as_deref(), Some("model_wireframe (w)"));
+    assert_eq!(tip(Info).as_deref(), Some("image_info (i)"));
+    assert!(tip(Turntable).unwrap().starts_with("model_auto_rotate ("));
+    assert!(tip(ResetView).unwrap().starts_with("reset_view ("));
+    assert_eq!(
+        model.name(Turntable, Platform::MacOs),
+        Some("model_auto_rotate")
+    );
+}

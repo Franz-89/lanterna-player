@@ -14,15 +14,20 @@ use crate::i18n;
 use crate::input::text_of;
 use crate::theme;
 
-/// The panel in the language of the interface. The widths of the texts are measured on `widget`, once, so the long
-/// texts of other languages fit.
-pub fn shortcuts_panel(widget: &gtk::Widget, width: f32, height: f32) -> ShortcutsPanel {
+/// The panel in the language of the interface, listing the keys that act on what is open (`model_open`: a 3D model).
+/// The widths of the texts are measured on `widget`, once, so the long texts of other languages fit.
+pub fn shortcuts_panel(
+    widget: &gtk::Widget,
+    width: f32,
+    height: f32,
+    model_open: bool,
+) -> ShortcutsPanel {
     let measure = |text: &str, face: Face| match face {
         Face::Cap => paint::text_width(widget, text, Font::BUTTON),
         Face::Desc => paint::text_width(widget, text, Font::NOTE),
     };
-    let groups = shortcut_groups(Platform::Linux, &text_of);
-    ShortcutsPanel::new(groups, width, height, &measure)
+    let groups = shortcut_groups(Platform::Linux, &text_of, model_open);
+    ShortcutsPanel::new(groups, width, height, &measure).with_model_open(model_open)
 }
 
 pub fn draw(s: &ShortcutsPanel, p: &Painter) {

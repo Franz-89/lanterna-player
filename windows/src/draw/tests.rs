@@ -3,6 +3,7 @@ use crate::panels::playlist::playlist_panel;
 use crate::panels::settings::settings_panel::{self, Part};
 use crate::strings::{self, Lang};
 use lanterna_core::Settings;
+use lanterna_core::controls::BarFacts;
 
 #[test]
 fn language_refresh_keeps_the_open_panel_and_replaces_the_button_label() {
@@ -120,6 +121,17 @@ fn client_bounds_and_hit_testing_agree_at_fractional_dpi() {
         assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
         assert_eq!(ui.settings_hit(client.0 - 1, 25), None);
 
+        // A bar without a file has nothing to press.
+        ui.bar.apply_view(&BarView {
+            facts: BarFacts {
+                has_media: true,
+                has_duration: true,
+                ..BarFacts::default()
+            },
+            duration: 120.0,
+            volume: 100.0,
+            ..BarView::default()
+        });
         for pip in [false, true] {
             ui.set_pip(pip).unwrap();
             let bar = ui.bar_rect_px();
@@ -130,6 +142,7 @@ fn client_bounds_and_hit_testing_agree_at_fractional_dpi() {
                         as u32
                 );
             }
+            assert!(ui.bar.widget(WidgetId::PlayPause).unwrap().is_interactive());
             for widget in ui.bar.widgets.iter().filter(|w| w.is_interactive()) {
                 let (x, y) = widget.rect.center();
                 assert_eq!(
@@ -208,7 +221,7 @@ fn any_modal_overlay_hides_series_prompts_until_closed() {
     ui.close_settings().unwrap();
     assert_eq!(ui.prompts.visible().count(), 2);
 
-    ui.open_shortcuts().unwrap();
+    ui.open_shortcuts(false).unwrap();
     assert_eq!(ui.prompts.visible().count(), 0);
     ui.close_settings().unwrap();
     assert_eq!(ui.prompts.visible().count(), 2);

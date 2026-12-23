@@ -5,14 +5,14 @@ description: The single dark theme: shared theme.toml values generated into Rust
 tags: [theme, colors, build]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:21:05+01:00
+timestamp: 2026-12-23T01:08:00+01:00
 covers: [shared/theme/**, shared/build/theme_values.rs, windows/kit/src/theme.rs, core/build.rs, core/src/theme.rs, core/src/theme/**, linux/src/theme.rs, macos/Sources/Lanterna/theme/**, macos/Tests/LanternaTests/theme/**, macos/tools/gen-theme.py, macos/tools/test_gen_theme.py]
-src_hash: 114a044bea52
+src_hash: 5a9159b6beb7
 ---
 PURPOSE: one look on three platforms: every colour, size and duration of the interface in one place. Values that are identical on Windows, Linux and macOS live once in `shared/theme/theme.toml`; the rest stays in each app's theme file. The app has one dark theme and no theme setting.
 ENTRY: `shared/theme/theme.toml`; Rust generator `theme_values::generate` (`shared/build/theme_values.rs`); Swift generator `macos/tools/gen-theme.py`; per-app theme: `windows/kit/src/theme.rs`, `linux/src/theme.rs`, `macos/Sources/Lanterna/theme/Theme.swift` and `Motion.swift`.
 FLOW:
-1. `core/build.rs` calls `theme_values::generate(theme.toml)` → `OUT_DIR/theme.rs`, included by `core/src/theme.rs` (`lanterna_core::theme`), which defines `Color`. The controls and the panels of core use the values directly; the `theme` modules of the Windows kit and of the Linux app re-export them and add what only they have.
+1. `core/build.rs` first checks with `theme_values::require` that `[sizes]` has every key the controls read (`REQUIRED_SIZES`; a missing section or key stops the build naming the file and the key), then calls `theme_values::generate(theme.toml)` → `OUT_DIR/theme.rs`, included by `core/src/theme.rs` (`lanterna_core::theme`), which defines `Color`. The same script turns the WGSL of the 3D model shader into GLSL and HLSL (features/model3d-view). The controls and the panels of core use the values directly; the `theme` modules of the Windows kit and of the Linux app re-export them and add what only they have.
 2. `macos/build.sh` runs `gen-theme.py` → `Sources/Lanterna/Generated/ThemeValues.swift` (`extension Theme`, git-ignored), keys in lowerCamelCase, durations in seconds, `RENAMES` for keys the Mac names differently (`glass_light` → `glassWash`, `rim` → `rim` + `glassRim`, `top_shade` → `topShade`, `shadow_pad` → `glassShadowReach`, `shadow_drop` → `glassShadowDrop`).
 3. Sections of `theme.toml`: `[colors]` (r, g, b, a in 0..1, sRGB), `[stops_white]`/`[stops_black]` (four alphas top to bottom, the glass look), `[sizes]` (dip on Windows/Linux, points on macOS, floats), `[sizes_u32]`, `[window_ints]`, `[durations_ms]`.
 4. Tests: `core/src/theme/tests.rs` and `ThemeSharedValuesTests.swift` pin every shared constant; a deliberate change of a shared value edits the TOML and the pin together.

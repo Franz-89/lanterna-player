@@ -10,7 +10,7 @@ pub(crate) fn render_png(dir: &str) {
     let widget: gtk::Widget = gtk::DrawingArea::new().upcast();
     for (w, h) in [(1280.0_f32, 720.0_f32), (800.0, 480.0)] {
         let at = crate::controls::layout::panel_rect(w, h, 47.0, ShortcutsPanel::width_for(w));
-        let panel = shortcuts_panel(&widget, at.w, at.h);
+        let panel = shortcuts_panel(&widget, at.w, at.h, false);
         let snap = gtk::Snapshot::new();
         let backdrop = gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0);
         snap.append_color(&backdrop, &gtk::graphene::Rect::new(0.0, 0.0, w, h));

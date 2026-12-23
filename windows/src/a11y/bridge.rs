@@ -501,6 +501,24 @@ impl App {
                 }
                 usable
             }
+            ElemId::Bar(WidgetId::Turntable) => {
+                let usable = self
+                    .bar_info(WidgetId::Turntable)
+                    .is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::ToggleTurntable);
+                }
+                usable
+            }
+            ElemId::Bar(WidgetId::Wireframe) => {
+                let usable = self
+                    .bar_info(WidgetId::Wireframe)
+                    .is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::ToggleWireframe);
+                }
+                usable
+            }
             ElemId::SettingRow(row_id) => {
                 let Some(i) = self.settings_row_index(row_id) else {
                     return false;

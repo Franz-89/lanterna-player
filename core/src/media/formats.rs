@@ -10,11 +10,18 @@ pub enum MediaKind {
     Video,
     Audio,
     Image,
+    /// A 3D model: opened and drawn by core and the apps, never loaded by mpv.
+    Model,
 }
 
 impl MediaKind {
     /// Every kind, in the order the open dialogs list them.
-    pub const ALL: [MediaKind; 3] = [MediaKind::Video, MediaKind::Audio, MediaKind::Image];
+    pub const ALL: [MediaKind; 4] = [
+        MediaKind::Video,
+        MediaKind::Audio,
+        MediaKind::Image,
+        MediaKind::Model,
+    ];
 
     /// The extensions of this kind, lowercase without the dot.
     pub const fn extensions(self) -> &'static [&'static str] {
@@ -22,17 +29,19 @@ impl MediaKind {
             MediaKind::Video => VIDEO_EXTENSIONS,
             MediaKind::Audio => AUDIO_EXTENSIONS,
             MediaKind::Image => IMAGE_EXTENSIONS,
+            MediaKind::Model => MODEL_EXTENSIONS,
         }
     }
 
     /// Whether a file of kind `candidate` belongs in the folder playlist of an opened file of this kind:
-    /// opening an image includes photos and videos of the folder, opening a video keeps videos only, and
-    /// opening an audio file keeps audio only.
+    /// opening an image includes photos and videos of the folder, opening a video keeps videos only, opening
+    /// an audio file keeps audio only, and opening a 3D model keeps models only.
     pub const fn queues_with(self, candidate: MediaKind) -> bool {
         match self {
             MediaKind::Image => matches!(candidate, MediaKind::Image | MediaKind::Video),
             MediaKind::Video => matches!(candidate, MediaKind::Video),
             MediaKind::Audio => matches!(candidate, MediaKind::Audio),
+            MediaKind::Model => matches!(candidate, MediaKind::Model),
         }
     }
 
@@ -41,7 +50,7 @@ impl MediaKind {
     pub const fn is_cover_beside(self, other: MediaKind) -> bool {
         match self {
             MediaKind::Image => matches!(other, MediaKind::Audio),
-            MediaKind::Video | MediaKind::Audio => false,
+            MediaKind::Video | MediaKind::Audio | MediaKind::Model => false,
         }
     }
 
@@ -49,7 +58,7 @@ impl MediaKind {
     /// sniffed for one.
     const fn never_a_picture(self) -> bool {
         match self {
-            MediaKind::Video | MediaKind::Audio => true,
+            MediaKind::Video | MediaKind::Audio | MediaKind::Model => true,
             MediaKind::Image => false,
         }
     }
@@ -66,13 +75,14 @@ pub struct KindFormats {
 
 /// The file types of the open dialogs, in dialog order. The "all media files" entry is the union of these
 /// and comes first; the apps build it by looping.
-pub fn openable() -> [KindFormats; 3] {
+pub fn openable() -> [KindFormats; 4] {
     MediaKind::ALL.map(|kind| KindFormats {
         kind,
         label_key: match kind {
             MediaKind::Video => "video_files",
             MediaKind::Audio => "audio_files",
             MediaKind::Image => "image_files",
+            MediaKind::Model => "model_files",
         },
         extensions: kind.extensions(),
     })
@@ -97,6 +107,9 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
 
 pub use crate::image::format::IMAGE_EXTENSIONS;
 
+/// Extensions treated as 3D models, lowercase without the dot: the formats core can load (`model3d`).
+pub const MODEL_EXTENSIONS: &[&str] = crate::model3d::EXTENSIONS;
+
 /// Extensions of the subtitle files the apps offer in their "load subtitles" picker, lowercase without the dot.
 pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"];
 
@@ -109,6 +122,8 @@ pub fn kind_of_path(path: &Path) -> Option<MediaKind> {
         Some(MediaKind::Audio)
     } else if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
         Some(MediaKind::Image)
+    } else if MODEL_EXTENSIONS.contains(&extension.as_str()) {
+        Some(MediaKind::Model)
     } else {
         None
     }
@@ -212,6 +227,11 @@ pub fn unsupported_raw_maker(path: &Path) -> Option<&'static str> {
         _ => return None,
     };
     Some(maker)
+}
+
+/// True when the path has a known 3D model extension.
+pub fn is_model_file(path: &Path) -> bool {
+    kind_of_path(path) == Some(MediaKind::Model)
 }
 
 /// Characters a screenshot name cannot hold on some platform (Windows' set, which covers the other two).

@@ -5,9 +5,9 @@ description: Core's models of the panels over the video (settings, statistics, p
 tags: [panels, settings, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:35:20+01:00
+timestamp: 2026-12-23T01:08:00+01:00
 covers: [core/src/panels.rs, core/src/panels/**, macos/ffi/src/panel_rows.rs, macos/ffi/src/panel_rows/**]
-src_hash: ba408e866867
+src_hash: 811056ff9bd0
 ---
 PURPOSE: what a panel lists, where every part sits, what is under the pointer, how the keyboard walks through it and how it scrolls are one model in core. Windows and Linux only measure texts, paint and act on the outcomes; the Mac takes the rows from here and keeps its own Swift panels.
 ENTRY: `core/src/panels.rs` (`Scroll`, `PanelKey`, `close_rect`, `viewport_height`, `scroll_thumb`, `text_ids`) and one module for each panel: `about::AboutPanel`, `shortcuts::ShortcutsPanel`, `playlist::PlaylistPanel`, `gear::GearPanel`, `settings::SettingsPanel`. Rows: `settings::settings_rows`, `statistics::statistics_rows`, `image_info::image_info_rows`, `remote::remote_rows`. Bridge: `macos/ffi/src/panel_rows.rs`.

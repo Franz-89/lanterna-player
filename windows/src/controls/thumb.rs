@@ -143,6 +143,13 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
     let apartment = Apartment::enter_best_effort(COINIT_MULTITHREADED);
     let mut generator: Option<ThumbnailGenerator> = None;
     loop {
+        // The generator starts its mpv with the first job that needs it: a failure shows after a job.
+        if generator
+            .as_ref()
+            .is_some_and(ThumbnailGenerator::unavailable)
+        {
+            shared.failed.store(true, Ordering::SeqCst);
+        }
         let (gen_id, request, remote) = {
             let mut s = lock(&shared.slot);
             loop {

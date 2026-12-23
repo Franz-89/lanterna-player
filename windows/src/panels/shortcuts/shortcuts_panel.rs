@@ -16,10 +16,15 @@ use crate::platform::util::Rect;
 use crate::strings;
 use crate::theme;
 
-/// The panel in the language of the interface.
-pub fn shortcuts_panel(width: f32, height: f32, measure: Measure) -> ShortcutsPanel {
-    let groups = shortcut_groups(Platform::Windows, &text_of);
-    ShortcutsPanel::new(groups, width, height, measure)
+/// The panel in the language of the interface, listing the keys that act on what is open (`model_open`: a 3D model).
+pub fn shortcuts_panel(
+    width: f32,
+    height: f32,
+    measure: Measure,
+    model_open: bool,
+) -> ShortcutsPanel {
+    let groups = shortcut_groups(Platform::Windows, &text_of, model_open);
+    ShortcutsPanel::new(groups, width, height, measure).with_model_open(model_open)
 }
 
 pub fn draw(p: &ShortcutsPanel, c: &Canvas) -> Result<()> {

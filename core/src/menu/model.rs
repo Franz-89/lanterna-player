@@ -148,6 +148,12 @@ pub enum Action {
     ImageZoomOut,
     ShowStatistics,
     ShowImageInfo,
+    /// 3D models: back to the first view.
+    ModelResetView,
+    /// 3D models: the model turns by itself.
+    ToggleTurntable,
+    /// 3D models: the edges instead of the faces.
+    ToggleWireframe,
     Aspect(Aspect),
     ToggleFillScreen,
     Rotate(u32),

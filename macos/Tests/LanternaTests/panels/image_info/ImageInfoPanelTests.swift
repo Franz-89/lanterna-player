@@ -15,6 +15,14 @@ import Testing
         ]
     }
 
+    /// What the core says for a 3D model, in its order.
+    private var modelRows: [InfoRow] {
+        [
+            text(.fileName, "benchy.glb"), text(.format, "glTF Binary"), text(.triangles, "225,154"), text(.vertices, "112,501"),
+            text(.parts, "6"), text(.textures, "2"), text(.fileSize, "11.4 MB"), text(.missingFiles, "benchy.mtl"),
+        ]
+    }
+
     private func values(_ rows: [SettingsRow]) -> [String] {
         rows.compactMap { if case .info(let value) = $0.control { value } else { nil } }
     }
@@ -82,6 +90,24 @@ import Testing
         #expect(model.scroll <= scrolled && model.scroll == min(scrolled, model.maxScroll))
     }
 
+    @Test func aModelsRowsAreLabelledWithTheModelWordsAndKeepTheCoresOrder() {
+        let rows = ImageInfoRows.make(modelRows)
+        #expect(rows.map(\.id) == [
+            .imageInfoName, .imageInfoFormat, .imageInfoTriangles, .imageInfoVertices, .imageInfoParts, .imageInfoTextures,
+            .imageInfoFileSize, .imageInfoMissingFiles,
+        ])
+        // Name, Format and File size are the picture's labels; the others are the model's.
+        #expect(rows.map(\.label) == [
+            Strings.text(.imageInfoName), Strings.text(.imageInfoFormat), Strings.text(.infoModelTriangles),
+            Strings.text(.infoModelVertices), Strings.text(.infoModelParts), Strings.text(.infoModelTextures),
+            Strings.text(.imageInfoFileSize), Strings.text(.infoModelMissing),
+        ])
+        #expect(values(rows) == ["benchy.glb", "glTF Binary", "225,154", "112,501", "6", "2", "11.4 MB", "benchy.mtl"])
+        #expect(rows.allSatisfy { !$0.id.isRemote })
+        // A model without textures or missing files has fewer rows, never an empty one.
+        #expect(ImageInfoRows.make(Array(modelRows.prefix(4))).count == 4)
+    }
+
     @Test func thePictureInformationIsNotASetting() {
         var settings = Settings.forTests()
         for id in ImageInfoRows.make(everyRow).map(\.id) {
@@ -98,6 +124,11 @@ import Testing
         for kind in [MediaKind.video, .audio] {
             #expect(!ImageInfoPanel.offered(hasMedia: true, profile: mediaProfile(kind: kind, duration: 100, image: nil)), "\(kind)")
         }
+        // A 3D model has an information panel too: the profile's `info` field says so, not `imagePipeline`.
+        let model = mediaProfile(kind: .model, duration: 0, image: nil)
+        #expect(!model.imagePipeline && model.info)
+        #expect(ImageInfoPanel.offered(hasMedia: true, profile: model))
+        #expect(!ImageInfoPanel.offered(hasMedia: false, profile: model))
         #expect(!ImageInfoPanel.offered(hasMedia: false, profile: mediaProfile(kind: .image, duration: 0, image: nil)))
         #expect(!ImageInfoPanel.offered(hasMedia: false, profile: defaultMediaProfile()))
     }

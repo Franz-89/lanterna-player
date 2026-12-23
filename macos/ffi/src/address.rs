@@ -47,6 +47,11 @@ pub enum InfoField {
     Exposure,
     Focal,
     Location,
+    Triangles,
+    Vertices,
+    Parts,
+    Textures,
+    MissingFiles,
 }
 
 mirror_enum!(
@@ -63,6 +68,11 @@ mirror_enum!(
     Exposure,
     Focal,
     Location,
+    Triangles,
+    Vertices,
+    Parts,
+    Textures,
+    MissingFiles,
 );
 
 /// The value of an information row.

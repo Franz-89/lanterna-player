@@ -164,6 +164,8 @@ pub struct Item {
 }
 
 pub struct ShortcutsPanel {
+    /// Whether the list is the one of a 3D model: an app builds a new panel when the open file changes that.
+    pub model_open: bool,
     pub groups: Vec<Group>,
     pub width: f32,
     pub height: f32,
@@ -182,6 +184,12 @@ impl ShortcutsPanel {
         (client_w - 2.0 * SETTINGS_INSET).clamp(0.0, MAX_W)
     }
 
+    /// Marks the panel as the one listing the keys of a 3D model.
+    pub fn with_model_open(mut self, model_open: bool) -> ShortcutsPanel {
+        self.model_open = model_open;
+        self
+    }
+
     pub fn new(groups: Vec<Group>, width: f32, height: f32, measure: Measure) -> ShortcutsPanel {
         let mut widths = HashMap::new();
         for e in groups.iter().flat_map(|g| &g.entries) {
@@ -195,6 +203,7 @@ impl ShortcutsPanel {
                 .or_insert_with(|| measure(&e.description, Face::Desc));
         }
         let mut p = ShortcutsPanel {
+            model_open: false,
             groups,
             width,
             height,

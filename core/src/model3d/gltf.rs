@@ -111,10 +111,10 @@ fn check_extensions(root: &json::Root, warnings: &mut Vec<Warning>) -> Result<()
     for name in &root.extensions_required {
         match name.as_str() {
             "KHR_draco_mesh_compression" => {
-                return Err(ModelError::Unsupported("Draco compression".into()));
+                return Err(ModelError::Unsupported("Draco".into()));
             }
             "EXT_meshopt_compression" | "KHR_meshopt_compression" => {
-                return Err(ModelError::Unsupported("meshopt compression".into()));
+                return Err(ModelError::Unsupported("meshopt".into()));
             }
             n if SUPPORTED_EXTENSIONS.contains(&n) => {}
             n => return Err(ModelError::Unsupported(n.to_string())),

@@ -66,6 +66,10 @@ pub enum Command {
     RotateStep(i32),
     ShowImageInfo,
     ToggleMotion,
+    ModelZoom(i32),
+    ModelResetView,
+    ToggleTurntable,
+    ToggleWireframe,
 }
 
 /// A key without AppKit.
@@ -247,8 +251,8 @@ pub struct ShortcutGroup {
 
 /// The keyboard table by topic, in display order and in the interface language.
 #[uniffi::export]
-pub fn shortcut_groups() -> Vec<ShortcutGroup> {
-    core::shortcut_groups(MacOs, &by_id)
+pub fn shortcut_groups(model_open: bool) -> Vec<ShortcutGroup> {
+    core::shortcut_groups(MacOs, &by_id, model_open)
         .into_iter()
         .map(|group| ShortcutGroup {
             title: group.title,
@@ -322,20 +326,23 @@ pub fn percent_target(digit: u8, duration: f64) -> f64 {
 pub enum WheelTarget {
     Zoom,
     ImageZoom,
+    /// Zooms a 3D model at the pointer.
+    Model,
     Volume,
 }
 
-mirror_enum!(core::WheelTarget, WheelTarget; Zoom, ImageZoom, Volume);
+mirror_enum!(core::WheelTarget, WheelTarget; Zoom, ImageZoom, Model, Volume);
 
 /// Where a wheel turn or a two-finger scroll goes.
 #[uniffi::export]
 pub fn wheel_target(
+    model: bool,
     is360: bool,
     image_zoom: bool,
     command: bool,
     over_volume_control: bool,
 ) -> WheelTarget {
-    core::wheel_target(is360, image_zoom, command, over_volume_control).into()
+    core::wheel_target(model, is360, image_zoom, command, over_volume_control).into()
 }
 
 #[cfg(test)]

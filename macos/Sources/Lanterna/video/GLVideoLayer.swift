@@ -63,6 +63,14 @@ final class GLVideoLayer: CAOpenGLLayer {
         if let player = renderer.player, width > 0, height > 0, !renderer.awaitsOutput {
             var framebuffer: GLint = 0
             glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
+            if renderer.drawModel(player: player, framebuffer: framebuffer, width: width, height: height) {
+                // A 3D model: no mpv frame, no colour check, no 360 pass. The renderer leaves its own state saved.
+                glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(framebuffer))
+                glFlush()
+                super.draw(inCGLContext: ctx, pixelFormat: pf, forLayerTime: t, displayTime: ts)
+                onDraw?(false)
+                return
+            }
             // Only a sphere comes back as a record: a flat video is a plain "nothing".
             let projection = player.shownSphere()
             let newFrame = renderer.takeFrameReady()

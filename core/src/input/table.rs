@@ -4,7 +4,7 @@ use super::Command as C;
 use super::Topic as T;
 use super::{Chord, Command, Key as K, Mods, Platform};
 use crate::media::profile::KeyScope;
-use crate::media::profile::KeyScope::{Any, Image, Timed};
+use crate::media::profile::KeyScope::{Any, Image, Model, Timed};
 use crate::settings::choices::{DELAY_STEP_AUDIO_MS, DELAY_STEP_SUB_MS};
 
 /// The heading a row is listed under in the shortcuts panel.
@@ -18,13 +18,14 @@ pub enum Topic {
     Video,
     View360,
     Images,
+    Models,
     General,
     Focus,
 }
 
 impl Topic {
     /// Display order of the panel.
-    pub const ALL: [Topic; 10] = [
+    pub const ALL: [Topic; 11] = [
         Topic::Playback,
         Topic::Seeking,
         Topic::Volume,
@@ -33,6 +34,7 @@ impl Topic {
         Topic::Video,
         Topic::View360,
         Topic::Images,
+        Topic::Models,
         Topic::General,
         Topic::Focus,
     ];
@@ -48,6 +50,7 @@ impl Topic {
             Topic::Video => "menu_video",
             Topic::View360 => "menu_360",
             Topic::Images => "image_files",
+            Topic::Models => "model_files",
             Topic::General => "shortcuts_general",
             Topic::Focus => "shortcuts_focus",
         }
@@ -338,6 +341,18 @@ pub static ROWS: &[Row] = &[
     row(K::Char('0'), PRIMARY, Image, C::ImageResetView, T::Images, "shortcut_zoom_fit"),
     row(K::Char('r'), NONE, Image, C::RotateStep(1), T::Images, "rotate_clockwise"),
     row(K::Char('r'), SHIFT, Image, C::RotateStep(-1), T::Images, "rotate_counterclockwise"),
+
+    // The look keys turn a model too: the panel lists them here while one is open.
+    row(K::Left, NONE, Model, C::PreviousFile, T::Models, "acc_previous"),
+    row(K::Right, NONE, Model, C::NextFile, T::Models, "acc_next"),
+    row(K::Space, NONE, Model, C::ToggleTurntable, T::Models, "model_auto_rotate").when(When::Unfocused),
+    row(K::Char('i'), NONE, Model, C::ShowImageInfo, T::Models, "image_info"),
+    row(K::Char('w'), NONE, Model, C::ToggleWireframe, T::Models, "model_wireframe"),
+    row(K::Char('+'), PRIMARY, Model, C::ModelZoom(1), T::Models, "shortcut_zoom_in"),
+    row(K::Char('+'), NONE, Model, C::ModelZoom(1), T::Models, "shortcut_zoom_in"),
+    row(K::Char('-'), PRIMARY, Model, C::ModelZoom(-1), T::Models, "shortcut_zoom_out"),
+    row(K::Char('-'), NONE, Model, C::ModelZoom(-1), T::Models, "shortcut_zoom_out"),
+    row(K::Char('0'), PRIMARY, Model, C::ModelResetView, T::Models, "reset_view"),
 
     row(K::Char('o'), PRIMARY, Any, C::OpenFile, T::General, "open_file").mac(MENU),
     row(K::Char('l'), PRIMARY, Any, C::OpenAddress, T::General, "menu_address").mac(MENU),
