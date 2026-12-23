@@ -24,10 +24,11 @@ import Testing
         #expect(MediaFiles.pick(from: []) == nil)
     }
 
-    @Test func panelFiltersAreTheFiveOfWindows() {
+    @Test func panelFiltersAreThoseOfWindows() {
         let filters = MediaFiles.filters()
-        #expect(filters.map(\.title) == ["Tutti i file multimediali", "Video", "Audio", "Immagini", "Tutti i file"])
-        let (media, video, audio, image, all) = (filters[0], filters[1], filters[2], filters[3], filters[4])
+        #expect(filters.map(\.title) == ["Tutti i file multimediali", "Video", "Audio", "Immagini", "Modelli 3D", "Tutti i file"])
+        let (media, video, audio, image, model, all) = (
+            filters[0], filters[1], filters[2], filters[3], filters[4], filters[5])
         #expect(all.contentTypes.isEmpty)
         #expect(video.contentTypes.contains(.movie))
         #expect(!video.contentTypes.contains(.audio))
@@ -35,6 +36,8 @@ import Testing
         #expect(media.contentTypes.contains(.movie) && media.contentTypes.contains(.audio))
         #expect(media.contentTypes.contains(.image) && image.contentTypes.contains(.image))
         #expect(!image.contentTypes.contains(.movie))
+        #expect(media.contentTypes.contains(.threeDContent) && model.contentTypes.contains(.threeDContent))
+        #expect(!model.contentTypes.contains(.image))
     }
 
     /// The menu is made by looping over the core's `openableFormats()`: one entry per kind in its order, named by the
@@ -83,33 +86,36 @@ import Testing
 }
 
 @Suite struct MenuRulesTests {
-    private func enabled(_ c: MenuCommand, _ ctx: MenuContext) -> Bool { MenuRules.isEnabled(c, ctx) }
+    private func enabled(_ c: MenuCommand, _ ctx: MenuFacts) -> Bool { MenuRules.isEnabled(c, ctx) }
 
     @Test func withoutMediaOnlyTheFileAndWindowItemsWork() {
-        let ctx = MenuContext()
+        let ctx = MenuFacts()
         let on = MenuCommand.allCases.filter { enabled($0, ctx) }
-        #expect(Set(on) == [.about, .open, .openAddress, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu, .phoneRemote])
+        #expect(Set(on) == [.about, .open, .openAddress, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu, .phoneRemote, .volumeUp, .volumeDown, .mute])
     }
 
     @Test func pictureInPictureNeedsAFileAndFreezesAlwaysOnTop() {
-        #expect(!enabled(.pictureInPicture, MenuContext()))
-        #expect(enabled(.pictureInPicture, MenuContext(hasMedia: true)))
-        #expect(enabled(.alwaysOnTop, MenuContext()))
-        #expect(!enabled(.alwaysOnTop, MenuContext(hasMedia: true, pip: true)))
+        #expect(!enabled(.pictureInPicture, MenuFacts()))
+        #expect(enabled(.pictureInPicture, MenuFacts(hasMedia: true)))
+        #expect(enabled(.alwaysOnTop, MenuFacts()))
+        #expect(!enabled(.alwaysOnTop, MenuFacts(hasMedia: true, pip: true)))
     }
 
     @Test func playbackItemsFollowTheMedia() {
-        var ctx = MenuContext(hasMedia: true)
+        var ctx = MenuFacts(hasMedia: true)
         #expect(enabled(.playPause, ctx) && enabled(.screenshot, ctx) && enabled(.mute, ctx))
         #expect(!enabled(.nextFile, ctx) && !enabled(.previousFile, ctx))
         #expect(!enabled(.nextChapter, ctx) && !enabled(.audioTracks, ctx) && !enabled(.speedReset, ctx))
-        ctx.hasNextFile = true; ctx.chapterCount = 3; ctx.audioTrackCount = 2; ctx.speed = 1.5
-        #expect(enabled(.nextFile, ctx) && enabled(.nextChapter, ctx) && enabled(.audioTracks, ctx) && enabled(.speedReset, ctx))
+        ctx.hasNext = true; ctx.chapterCount = 3; ctx.audioCount = 2
+        #expect(enabled(.nextFile, ctx) && enabled(.nextChapter, ctx) && enabled(.audioTracks, ctx))
+        #expect(MenuRules.isEnabled(.speedReset, ctx, speed: 1.5))
+        ctx.casting = true
+        #expect(!enabled(.nextChapter, ctx) && enabled(.chaptersMenu, ctx) && !enabled(.speedUp, ctx), "a TV has no speed and no chapters")
         #expect(!enabled(.previousFile, ctx))
     }
 
     @Test func audioFilesTurnOffWhatNeedsAPicture() {
-        let ctx = MenuContext(hasMedia: true, is360: true, profile: mediaProfile(kind: .audio, duration: 0, image: nil))
+        let ctx = MenuFacts(hasMedia: true, is360: true, profile: mediaProfile(kind: .audio, duration: 0, image: nil))
         for command in [MenuCommand.loadSubtitles, .screenshot, .pictureInPicture, .aspectMenu, .projectionMenu, .projectionMode, .resetView, .fillScreen, .rotateMenu] {
             #expect(!enabled(command, ctx), "\(command) must be off for audio")
         }
@@ -121,37 +127,39 @@ import Testing
         var custom = mediaProfile(kind: .audio, duration: 0, image: nil)
         custom.screenshot = true
         custom.rotate = true
-        let partial = MenuContext(hasMedia: true, profile: custom)
+        let partial = MenuFacts(hasMedia: true, profile: custom)
         #expect(enabled(.screenshot, partial) && enabled(.rotateMenu, partial))
         #expect(!enabled(.loadSubtitles, partial) && !enabled(.pictureInPicture, partial) && !enabled(.aspectMenu, partial) && !enabled(.fillScreen, partial))
     }
 
     @Test func aMuteThatIsOnCanBeTurnedOffWhilePassthroughHasTheVolume() {
-        var ctx = MenuContext(hasMedia: true, passthrough: true)
+        var ctx = MenuFacts(hasMedia: true, passthrough: true)
         #expect(!enabled(.mute, ctx) && !enabled(.volumeUp, ctx) && !enabled(.volumeDown, ctx))
         ctx.muted = true
         #expect(enabled(.mute, ctx), "turning mute off is always allowed")
         #expect(!enabled(.volumeUp, ctx) && !enabled(.volumeDown, ctx))
-        #expect(enabled(.mute, MenuContext(hasMedia: true)))
+        #expect(enabled(.mute, MenuFacts(hasMedia: true)))
     }
 
     @Test func castingNeedsAFileThatIsNotAnAddress() {
-        var ctx = MenuContext(hasMedia: true)
+        var ctx = MenuFacts(hasMedia: true)
         #expect(enabled(.castMenu, ctx))
         ctx.address = true
         #expect(!enabled(.castMenu, ctx))
-        #expect(!enabled(.castMenu, MenuContext()))
+        #expect(!enabled(.castMenu, MenuFacts()))
     }
 
-    @Test func settingsAreAlwaysAvailable() {
-        #expect(enabled(.settings, MenuContext(hasMedia: true)))
-        #expect(enabled(.settings, MenuContext()))
+    @Test func thePanelsAreOffInTheCompactWindow() {
+        #expect(enabled(.settings, MenuFacts(hasMedia: true)))
+        #expect(enabled(.settings, MenuFacts()))
+        #expect(enabled(.shortcuts, MenuFacts(hasMedia: true, pip: true)))
+        #expect(!enabled(.settings, MenuFacts(hasMedia: true, pip: true)) && !enabled(.about, MenuFacts(hasMedia: true, pip: true)))
     }
 
     @Test func bareKeyItemsNeedThePlayerWindow() {
-        let ctx = MenuContext(hasMedia: true, playerWindowIsKey: false)
-        #expect(!enabled(.playPause, ctx) && !enabled(.volumeUp, ctx))
-        #expect(enabled(.screenshot, ctx) && enabled(.open, ctx))
+        func behind(_ command: MenuCommand) -> Bool { MenuRules.isEnabled(command, MenuFacts(hasMedia: true), playerWindowIsKey: false) }
+        #expect(!behind(.playPause) && !behind(.volumeUp))
+        #expect(behind(.screenshot) && behind(.open))
     }
 }
 
@@ -188,13 +196,34 @@ import Testing
             let identifier = try #require(declared[ext] ?? UTType(filenameExtension: ext)?.identifier, "no UTI for .\(ext)")
             #expect(listed.contains(identifier), ".\(ext) (\(identifier)) missing from CFBundleDocumentTypes")
         }
+        // Pictures: the type is listed itself, or the system's type for the extension conforms to a listed one
+        // (`public.image`, `public.camera-raw-image`), which Launch Services honours.
+        let listedTypes = listed.compactMap { UTType($0) }
+        for ext in offeredKinds.flatMap({ extensions(of: $0) }) {
+            let identifier = try #require(declared[ext] ?? UTType(filenameExtension: ext)?.identifier, "no UTI for .\(ext)")
+            let conforming = UTType(identifier).map { type in listedTypes.contains { type.conforms(to: $0) } } ?? false
+            #expect(listed.contains(identifier) || conforming, ".\(ext) (\(identifier)) missing from CFBundleDocumentTypes")
+        }
     }
 
-    /// The kinds Info.plist gives a document type, and the ones it leaves to the system (pictures: the app opens them
-    /// but does not claim them in Finder). A new kind is in neither list until someone decides about its document
-    /// type, so this fails and says so.
+    /// macOS prefers the app that names a file's exact type over one that names a general type, whatever the rank.
+    /// Preview only names `public.camera-raw-image`, so naming a system RAW type here would make Lanterna the default.
+    @Test func infoPlistNamesNoSystemRawType() throws {
+        let (_, docTypes) = try infoPlistDocumentTypes()
+        let listed = docTypes.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
+        #expect(listed.contains(UTType.rawImage.identifier))
+        let systemRaw = listed.filter { identifier in
+            guard let type = UTType(identifier), type != .rawImage else { return false }
+            return type.conforms(to: .rawImage) && !identifier.hasPrefix("io.github.franz-89.lanterna.")
+        }
+        #expect(systemRaw.isEmpty, "the general RAW type already covers \(systemRaw)")
+    }
+
+    /// The kinds whose every extension Info.plist names, and the ones it only offers to open through a general type
+    /// or as an alternative (pictures: `public.image`; 3D models: `public.3d-content`; never the default app). A new kind is in neither list until someone decides about
+    /// its document type, so this fails and says so.
     private let associatedKinds: Set<MediaKind> = [.video, .audio]
-    private let unassociatedKinds: Set<MediaKind> = [.image]
+    private let offeredKinds: Set<MediaKind> = [.image, .model]
 
     private func extensions(of kind: MediaKind) -> [String] {
         openableFormats().first { $0.kind == kind }?.extensions ?? []
@@ -206,13 +235,13 @@ import Testing
 
     @Test func infoPlistDecidesEveryKind() {
         let kinds = Set(mediaKinds())
-        #expect(kinds == associatedKinds.union(unassociatedKinds), "a new kind needs a decision about Info.plist document types")
-        #expect(associatedKinds.isDisjoint(with: unassociatedKinds))
-        for kind in associatedKinds { #expect(!extensions(of: kind).isEmpty) }
+        #expect(kinds == associatedKinds.union(offeredKinds), "a new kind needs a decision about Info.plist document types")
+        #expect(associatedKinds.isDisjoint(with: offeredKinds))
+        for kind in kinds { #expect(!extensions(of: kind).isEmpty) }
     }
 
     /// The Mac lists (the core's, through `openableFormats()`) must stay equal (same order) to the core's
-    /// `VIDEO_EXTENSIONS` and `AUDIO_EXTENSIONS`, which the Windows app and the folder playlist use, so the two cannot
+    /// `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS` and `IMAGE_EXTENSIONS` (the 3D list lives with its readers), which the Windows app and the folder playlist use, so the two cannot
     /// drift apart again.
     @Test func extensionsMatchCoreLists() throws {
         let coreURL = URL(fileURLWithPath: #filePath)
@@ -223,11 +252,23 @@ import Testing
             let start = try #require(source.range(of: "\(name): &[&str] ="))
             let rest = source[start.upperBound...]
             let end = try #require(rest.range(of: "];"))
-            return rest[..<end.lowerBound].split(separator: "\"").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
+            // Extensions only some platforms decode (`#[cfg(windows)]`) are not in the Mac list.
+            let body = rest[..<end.lowerBound].split(separator: "\n").filter { !$0.contains("#[cfg(") }.joined(separator: "\n")
+            return body.split(separator: "\"").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
         }
         #expect(!(try list("VIDEO_EXTENSIONS")).isEmpty)
         #expect(extensions(of: .video) == (try list("VIDEO_EXTENSIONS")))
         #expect(extensions(of: .audio) == (try list("AUDIO_EXTENSIONS")))
+        // The picture list is one table of `"ext" => Format` pairs in `core/src/image/format.rs`; the ones after
+        // `windows_only` are not in the Mac list.
+        let imageURL = coreURL.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("image/format.rs")
+        let imageSource = try String(contentsOf: imageURL, encoding: .utf8)
+        let table = try #require(imageSource.range(of: "image_extensions! {\n"))
+        let rest = imageSource[table.upperBound...]
+        let end = try #require(rest.range(of: "windows_only"))
+        let images = rest[..<end.lowerBound].split(separator: "\"").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
+        #expect(extensions(of: .image) == images)
     }
 
     /// The audio document type exists, is a viewer like the video one, and every audio extension reaches it.
@@ -238,5 +279,29 @@ import Testing
         #expect(audio["CFBundleTypeRole"] as? String == video["CFBundleTypeRole"] as? String)
         #expect(audio["LSHandlerRank"] as? String == video["LSHandlerRank"] as? String)
         #expect((audio["LSItemContentTypes"] as? [String])?.contains("public.audio") == true)
+    }
+
+    /// Pictures are only offered: a viewer with the `Alternate` rank never becomes the default for a type, and
+    /// the document type reaches every picture through `public.image` and `public.camera-raw-image`.
+    @Test func imageDocumentTypeOnlyOffersTheApp() throws {
+        let (_, docTypes) = try infoPlistDocumentTypes()
+        let image = try #require(docTypes.first { $0["CFBundleTypeName"] as? String == "Image" })
+        #expect(image["CFBundleTypeRole"] as? String == "Viewer")
+        #expect(image["LSHandlerRank"] as? String == "Alternate")
+        let types = image["LSItemContentTypes"] as? [String] ?? []
+        #expect(types.contains("public.image") && types.contains("public.camera-raw-image"))
+        #expect(docTypes.allSatisfy { $0["LSHandlerRank"] as? String == "Alternate" })
+    }
+
+    /// 3D models are only offered. OBJ, STL and PLY are reached through the general `public.3d-content`: Preview
+    /// names only that one up to macOS 15, so naming their exact types would take the default from it. It names
+    /// the glTF types itself where it reads them.
+    @Test func modelDocumentTypeLeavesTheDefaultToPreview() throws {
+        let (_, docTypes) = try infoPlistDocumentTypes()
+        let model = try #require(docTypes.first { $0["CFBundleTypeName"] as? String == "3D model" })
+        #expect(model["CFBundleTypeRole"] as? String == "Viewer")
+        #expect(model["LSHandlerRank"] as? String == "Alternate")
+        let types = model["LSItemContentTypes"] as? [String] ?? []
+        #expect(Set(types) == [UTType.threeDContent.identifier, "org.khronos.gltf", "org.khronos.glb"])
     }
 }

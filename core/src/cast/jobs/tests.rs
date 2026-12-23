@@ -1,8 +1,9 @@
 use super::*;
 use crate::cast::{AudioAction, CastMode, Container, SubAction, VideoAction};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
 
 /// A controller that records what it is told and answers as configured.
 #[derive(Default)]
@@ -13,8 +14,10 @@ struct Fake {
     fail_cast: bool,
     volume: Option<u8>,
     position: Option<f64>,
-    /// `disconnect` blocks until this channel is released or closed.
-    disconnect_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// `close` panics.
+    panics: bool,
+    /// `settle` blocks until this channel is released or closed.
+    settle_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Fake {
@@ -73,12 +76,20 @@ impl CastTarget for Fake {
         self.calls.lock().unwrap().push("volume");
         self.volume
     }
-    fn disconnect(&self) {
-        let gate = self.disconnect_gate.lock().unwrap().take();
+    fn close(&self) -> Closed {
+        self.calls.lock().unwrap().push("close");
+        assert!(!self.panics, "the close fails");
+        Closed {
+            position: self.position,
+            silent: true,
+        }
+    }
+    fn settle(&self) {
+        let gate = self.settle_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.recv();
         }
-        self.calls.lock().unwrap().push("disconnect");
+        self.calls.lock().unwrap().push("settle");
     }
 }
 
@@ -162,79 +173,46 @@ fn failure_is_reported_unless_cancelled() {
 }
 
 #[test]
-fn disconnect_within_waits_for_the_close() {
-    let fake = Arc::new(Fake::default());
-    disconnect_within(Arc::clone(&fake), Duration::from_secs(5), || ());
-    assert_eq!(fake.calls(), ["disconnect"]);
-}
-
-#[test]
-fn disconnect_within_gives_up_after_the_limit_but_the_close_goes_on() {
+fn stop_in_background_reports_the_answer_without_waiting_for_the_rest() {
     let (release, gate) = channel();
     let fake = Arc::new(Fake {
-        disconnect_gate: Mutex::new(Some(gate)),
-        ..Fake::default()
-    });
-    let counter = Arc::new(AtomicUsize::new(0));
-    struct Ticket(Arc<AtomicUsize>);
-    impl Drop for Ticket {
-        fn drop(&mut self) {
-            self.0.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
-    let held = Arc::clone(&counter);
-    // The fake close is blocked until the test releases it, so the wait can only end by timing out.
-    disconnect_within(Arc::clone(&fake), Duration::from_millis(50), move || {
-        held.fetch_add(1, Ordering::SeqCst);
-        Ticket(held)
-    });
-    assert!(
-        fake.calls().is_empty(),
-        "returned at the limit, the close has not finished"
-    );
-    assert_eq!(
-        counter.load(Ordering::SeqCst),
-        1,
-        "ticket still held while the close runs"
-    );
-    release.send(()).unwrap();
-    let end = Instant::now() + Duration::from_secs(5);
-    while counter.load(Ordering::SeqCst) > 0 && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(
-        counter.load(Ordering::SeqCst),
-        0,
-        "ticket dropped when the close ends"
-    );
-    assert_eq!(fake.calls(), ["disconnect"]);
-}
-
-#[test]
-fn stop_in_background_stops_reports_then_disconnects() {
-    let fake = Arc::new(Fake {
         position: Some(12.5),
+        settle_gate: Mutex::new(Some(gate)),
         ..Fake::default()
     });
     let (tx, rx) = channel();
-    let seen = Arc::clone(&fake);
-    stop_in_background(Some(Arc::clone(&fake)), (), move |p| {
-        tx.send((p, seen.calls())).unwrap()
+    let (ticket, ticket_dropped) = channel::<()>();
+    assert!(stop_in_background(
+        Some(Arc::clone(&fake)),
+        ticket,
+        move |c| tx.send(c.position).unwrap()
+    ));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(12.5));
+    // A load the TV has not answered yet: the next cast to it still has to wait.
+    let waiting = ticket_dropped.recv_timeout(Duration::from_millis(50));
+    assert_eq!(waiting, Err(RecvTimeoutError::Timeout));
+    release.send(()).unwrap();
+    let over = ticket_dropped.recv_timeout(Duration::from_secs(5));
+    assert_eq!(over, Err(RecvTimeoutError::Disconnected));
+    assert_eq!(fake.calls(), ["close", "settle"]);
+}
+
+#[test]
+fn stop_in_background_reports_also_when_closing_panics() {
+    let fake = Arc::new(Fake {
+        panics: true,
+        ..Fake::default()
     });
-    let (position, calls_at_report) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(position, Some(12.5));
-    assert_eq!(calls_at_report, ["stop"], "reported before the disconnect");
-    let end = Instant::now() + Duration::from_secs(5);
-    while fake.calls().len() < 2 && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(fake.calls(), ["stop", "disconnect"]);
+    let (tx, rx) = channel();
+    stop_in_background(Some(fake), (), move |c| tx.send(c).unwrap());
+    let closed = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(!closed.silent, "nobody knows what the TV does");
 }
 
 #[test]
 fn stop_in_background_without_controller_still_reports() {
     let (tx, rx) = channel();
-    stop_in_background::<Fake>(None, (), move |p| tx.send(p).unwrap());
+    stop_in_background::<Fake>(None, (), move |c| tx.send(c.position).unwrap());
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), None);
 }
 
@@ -272,7 +250,6 @@ struct TestJob {
     log: Arc<Mutex<Vec<String>>>,
     /// Called inside `cast`, to queue another request while this one runs.
     during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    failed: Arc<AtomicBool>,
     /// Called the first time `cancelled` is asked: a request that lands right after the controller
     /// was published, before the start begins to cast.
     on_cancel_check: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -290,7 +267,6 @@ impl TestJob {
             cancel: Arc::new(AtomicBool::new(false)),
             log: Arc::clone(log),
             during: Mutex::new(None),
-            failed: Arc::new(AtomicBool::new(false)),
             on_cancel_check: Mutex::new(None),
         }
     }
@@ -312,9 +288,6 @@ impl RecastJob for TestJob {
         if let Some(f) = self.during.lock().unwrap().take() {
             f();
         }
-    }
-    fn spawn_failed(&self) {
-        self.failed.store(true, Ordering::SeqCst);
     }
 }
 
@@ -380,7 +353,7 @@ fn cancelled_start_closes_and_unpublishes_the_controller() {
     recasts.run_connected(&start, Arc::clone(&fake));
     assert!(log.lock().unwrap().is_empty());
     assert!(controller_of(&slot).is_none());
-    assert_eq!(fake.calls(), ["disconnect"]);
+    assert_eq!(fake.calls(), ["close", "settle"]);
 }
 
 #[test]
@@ -448,7 +421,7 @@ fn controller_removed_before_the_queued_cast_ends_the_drain() {
 }
 
 #[test]
-fn stop_in_background_keeps_the_sink_alive_until_after_the_disconnect() {
+fn stop_in_background_keeps_the_sink_alive_until_the_end() {
     struct Spy(Arc<Fake>);
     impl Drop for Spy {
         fn drop(&mut self) {
@@ -464,7 +437,7 @@ fn stop_in_background_keeps_the_sink_alive_until_after_the_disconnect() {
     while fake.calls().len() < 3 && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(fake.calls(), ["stop", "disconnect", "sink dropped"]);
+    assert_eq!(fake.calls(), ["close", "settle", "sink dropped"]);
 }
 
 #[test]

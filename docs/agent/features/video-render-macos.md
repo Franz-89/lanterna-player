@@ -5,9 +5,9 @@ description: macOS video output: libmpv render API into a CAOpenGLLayer, EDR/HDR
 tags: [macos, video, hdr, opengl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:06:32+01:00
+timestamp: 2026-12-23T07:45:10+01:00
 covers: [macos/Sources/Lanterna/video/**, macos/Tests/LanternaTests/video/**]
-src_hash: aa6ba412bfa9
+src_hash: 78bd58f70f62
 ---
 PURPOSE: draw mpv frames on macOS with the render API (no mpv window), keep HDR videos in extended dynamic range (EDR) on capable screens, and supply cover art for audio files and artwork for Now Playing.
 ENTRY: macos/Sources/Lanterna/video/VideoRenderer.swift `makeVideoRenderer` (called in app/Startup.swift off the main thread); GLRenderer (`LanternaGLRenderer`), GLVideoLayer, VideoView (created in app/AppDelegate.swift), CoverArtLoader (AppDelegate `covers`), ArtworkGenerator.shared, LibMpv.path.
@@ -18,7 +18,9 @@ FLOW:
 4. HDR: `fileLoaded(hasVideo, headroom)` marks colours unknown; the first frame triggers `checkColour` on `colourQueue` (reads `video-out-params/gamma`, the picture after the video filters; `logColorsChanged()` repeats the check when the log colour conversion has changed in mpv's output) → `decide` → `HDRPolicy.output(gamma, headroom)`. EDR → set mpv `target-trc=pq`, `target-prim=display-p3`, `target-peak=<headroom*100 nits, 101..10000>`, `dither-depth=no`; SDR → all `auto`. Pixel format changes (8-bit ↔ 16-bit float) → `onLayerChange` → `VideoView.replaceLayer` swaps the layer in one transaction.
 5. `VideoView` observes screen changes (`didChangeScreen`, `didChangeScreenParameters`) → `screenChanged(headroom:)`; headroom is the screen's `maximumPotentialExtendedDynamicRangeColorComponentValue`.
 6. Screenshots the app draws (`GLRenderer+Still.swift`, features/screenshots): on main, into an 8-bit framebuffer.
-7. Shutdown: `detach()` frees the sphere pass and the render context with the GL context current, before `Player.shutdown`.
+7. 3D models: `onFileLoaded` calls `modelShown(true)`: colour state is reset and an EDR output goes back to SDR (mpv's SDR options on `colourQueue`, then `onLayerChange` swaps the layer; the one CGL context keeps the GL objects). `GLVideoLayer.draw` asks `GLRenderer.drawModel` first: it makes the `ModelRenderer` (macos/ffi/src/model_render.rs) on the first model, draws into the layer's framebuffer and skips mpv, the colour check and the sphere pass; false (no model open) falls through. `modelShown(false)` frees the scene buffers; the renderer stays.
+8. A moving model (`modelIsAnimating`) → `onModelAnimating` → `VideoView` runs a `CADisplayLink` that sets the layer dirty; nothing runs at rest. A renderer or scene failure → `onModelFailure` once per model (features/model3d-app).
+9. Shutdown: `detach()` frees the model renderer and the sphere pass and the render context with the GL context current, before `Player.shutdown`.
 DATA: `ColourOutput` (`sdr`, `edr(peakNits)`), `ColourCheck` state machine (decided, unchecked, querying, switching, switched) under `frameLock`.
 CONTRACT: core Player render API (`attachGlRenderer`, `renderFrame`, `detachRenderer`, `mpvProperty`, `setMpvProperty`, `shownProjection`, `view`) through the UniFFI bridge; `RenderHost.getProcAddress` resolves GL symbols with `dlsym` on OpenGL.framework. `LANTERNA_MPV_DLL` overrides `LibMpv.path`; else the bundled `Contents/Frameworks/libmpv.2.dylib`; debug builds fall back to Homebrew, release never does.
 RULES:

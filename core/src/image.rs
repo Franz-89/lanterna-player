@@ -22,6 +22,7 @@ pub mod view;
 
 pub use format::{ImageFormat, format_of_path};
 pub use hdr::{GainMapSource, HdrScreen, find_gain_map};
+pub(crate) use info::file_size_text;
 pub use info::{InfoFacts, InfoField, InfoRow, InfoValue, info_rows};
 pub use meta::{Exif, ImageMeta, Taken};
 pub use motion::{MotionSource, find_motion};

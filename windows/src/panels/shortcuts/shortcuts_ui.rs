@@ -12,6 +12,7 @@ use crate::input::Mods;
 use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::{OverlayModel, nav_key, scroll_key};
 use crate::panels::shortcuts::shortcuts_panel::{Outcome, Part, ShortcutsPanel};
+use lanterna_core::media::profile::KeyScope;
 
 impl OverlayModel for ShortcutsPanel {
     type Part = Part;
@@ -40,9 +41,15 @@ impl App {
         if (self.settings_open && self.shortcuts_open) || self.win.is_pip() || self.ui.is_none() {
             return;
         }
+        let model_open = self.shortcuts_for_model();
         self.show_overlay(OverlayKind::Shortcuts, |app| {
-            app.with_ui(|ui| ui.open_shortcuts())
+            app.with_ui(|ui| ui.open_shortcuts(model_open))
         });
+    }
+
+    /// The open file is a 3D model: the panel lists the shortcuts that act on it.
+    pub(crate) fn shortcuts_for_model(&self) -> bool {
+        KeyScope::for_state(self.has_media, self.profile) == KeyScope::Model
     }
 
     pub(super) fn shortcuts_model(&mut self) -> Option<&mut ShortcutsPanel> {
@@ -110,11 +117,11 @@ impl App {
                 // Only the focused Close button may be activated; without the ring the key does nothing.
                 return true;
             }
-            v if v == VK_ESCAPE.0 || (v == VK_F1.0 && !mods.ctrl && !mods.alt) => {
+            v if v == VK_ESCAPE.0 || (v == VK_F1.0 && !mods.primary && !mods.alt) => {
                 self.close_settings();
                 return true;
             }
-            v if v == VK_OEM_COMMA.0 && mods.ctrl => {
+            v if v == VK_OEM_COMMA.0 && mods.primary => {
                 // The settings take the overlay over.
                 self.open_settings();
                 return true;
@@ -133,7 +140,7 @@ impl App {
                 }
             }
         };
-        if mods.ctrl || mods.alt {
+        if mods.primary || mods.alt {
             return false;
         }
         if let Some(outcome) = self.shortcuts_model().map(|m| m.key(key)) {

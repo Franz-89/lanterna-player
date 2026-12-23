@@ -12,7 +12,7 @@ import XCTest
 
     private func panel(client: CGSize) -> ShortcutsPanelModel {
         ShortcutsPanelModel(
-            groups: ShortcutGroups.from(KeyBindings.all), width: ShortcutsPanelModel.width(forClient: client.width),
+            groups: ShortcutGroups.current(), width: ShortcutsPanelModel.width(forClient: client.width),
             height: client.height - 2 * Theme.settingsInset, measure: fake)
     }
 
@@ -22,30 +22,23 @@ import XCTest
 
     // MARK: The table
 
-    /// The keys `KeyMap` reads must be the ones the table lists: the panel is generated from the table.
-    @Test func everyKeyMapRowIsWhatKeyMapDoes() {
-        for b in KeyBindings.all {
-            guard case .keyMap(let action) = b.handler else { continue }
-            let chars: String? = if case .char(let c) = b.chord.key { c } else { nil }
-            // The row holds in every mode its scope covers.
-            for active in [KeyScope.timed, .image] where keyScopeMatches(binding: b.scope, active: active) {
-                let found = KeyMap.action(
-                    keyCode: b.chord.key.keyCode ?? 255, characters: chars, modifiers: b.chord.modifiers, scope: active)
-                #expect(found == action, "\(b.chord.caps(spoken: false)) should be \(action) in \(active)")
-            }
+    /// Every item of the menu bar that has a key in the table shows it, and the window leaves it to the menu or does the
+    /// same thing with it.
+    @Test func theWindowNeverGivesAMenuKeyAnotherMeaning() throws {
+        for item in MenuCommand.allCases {
+            guard let command = item.keyCommand else { continue }
+            let chord = try #require(menuBarChord(command: command), "\(item) has no key")
+            let window = commandForKey(key: chord.key, mods: chord.mods, scope: .timed)
+            #expect(window == nil || window == command, "\(item)")
         }
     }
 
-    /// Every key `KeyMap` knows has a row (letters and arrows are checked on a sample of the table's own actions).
-    @Test func theTableListsEveryPlainLetterKeyMapUses() {
-        let letters = Set(KeyBindings.all.compactMap { b -> String? in
-            guard case .keyMap = b.handler, b.chord.modifiers.isEmpty, case .char(let c) = b.chord.key else { return nil }
-            return c
-        })
-        for letter in "kfijlmnpsar" {
-            #expect(KeyMap.action(keyCode: 255, characters: String(letter), modifiers: []) != nil)
-            #expect(letters.contains(String(letter)), "\(letter) is not in the table")
-        }
+    @Test func everyKeyOfTheKeyboardThatTheTableNamesIsTranslated() {
+        #expect(KeyMap.key(keyCode: 49, characters: " ") == .space)
+        #expect(KeyMap.key(keyCode: 76, characters: "\u{3}") == .enter)
+        #expect(KeyMap.key(keyCode: 122, characters: nil) == .function(number: 1))
+        #expect(KeyMap.key(keyCode: 40, characters: "K") == .character(value: "K"))
+        #expect(KeyMap.key(keyCode: 40, characters: nil) == nil)
     }
 
     @Test func menuKeysComeFromTheTableAndBareKeysAreBare() {
@@ -53,30 +46,20 @@ import XCTest
             guard let key = MenuKey.of(command) else { continue }
             #expect(key.modifiers.isEmpty == command.usesBareKey, "\(command)")
         }
-        #expect(MenuKey.of(.open) == MenuKey(KeyChord.char("o", .command)))
+        #expect(MenuKey.of(.open) == MenuKey(key: "o", modifiers: .command))
         #expect(MenuKey.of(.fullscreen)?.modifiers == [.command, .control])
         #expect(MenuKey.of(.shortcuts)?.key == String(UnicodeScalar(UInt32(NSF1FunctionKey))!))
-    }
-
-    @Test func aChordDoesOneThingInEveryMode() {
-        // Space and Return mean something else while the keyboard is on a bar control.
-        let bindings = KeyBindings.all.filter { if case .barFocus = $0.handler { false } else { true } }
-        for (i, a) in bindings.enumerated() {
-            for b in bindings[(i + 1)...] where a.chord == b.chord && keyScopeOverlaps(a: a.scope, b: b.scope) {
-                #expect(a.text == b.text, "\(a.chord.caps(spoken: false)) is bound to two different things in one mode")
-            }
-        }
     }
 
     // MARK: Groups
 
     @Test func theTableBecomesGroupsAndLines() {
-        let groups = ShortcutGroups.from(KeyBindings.all)
-        #expect(groups.count == KeyTopic.allCases.count)
+        let groups = ShortcutGroups.current()
+        #expect(groups.count == 10)
         #expect(groups.first?.title == Strings.text(.menuPlayback))
         let play = entry(groups, Strings.text(.shortcutPlayPause))
         #expect(play?.alternatives == [[Strings.text(.keySpace)], ["K"]])
-        // The menu and KeyMap both bind the arrows: one chord, listed once.
+        // The menu bar and the window both act on the arrows: one chord, listed once.
         #expect(entry(groups, Strings.text(.shortcutSeekBack))?.alternatives == [["←"]])
         #expect(entry(groups, Strings.text(.openFile))?.alternatives == [["⌘", "O"]])
         #expect(entry(groups, Strings.text(.openFile))?.spoken == "⌘+O: \(Strings.text(.openFile))")
@@ -86,14 +69,8 @@ import XCTest
         #expect(entry(groups, Strings.text(.shortcutFrameBack))?.alternatives == [["⇧", "←"]])
     }
 
-    @Test func everyBindingShowsUpInsideOneLine() {
-        let groups = ShortcutGroups.from(KeyBindings.all)
-        let chords = groups.flatMap(\.entries).flatMap(\.alternatives)
-        for b in KeyBindings.all { #expect(chords.contains(b.chord.caps(spoken: false)), "\(b.chord.caps(spoken: false))") }
-    }
-
     @Test func spokenNamesUseWordsForArrows() {
-        let groups = ShortcutGroups.from(KeyBindings.all)
+        let groups = ShortcutGroups.current()
         let back = entry(groups, Strings.text(.shortcutFrameBack))
         #expect(back?.spoken == "⇧+\(Strings.text(.keyLeft)): \(Strings.text(.shortcutFrameBack))")
     }
@@ -131,7 +108,7 @@ import XCTest
 
     @Test func theItemsListTitlesAndLinesInReadingOrder() {
         let m = panel(client: CGSize(width: 1920, height: 1080))
-        let groups = ShortcutGroups.from(KeyBindings.all)
+        let groups = ShortcutGroups.current()
         #expect(m.items.count == groups.count + groups.flatMap(\.entries).count)
         #expect(m.items.first?.isTitle == true)
     }
@@ -207,11 +184,11 @@ import XCTest
 
 @Suite struct ShortcutsFocusGroupTests {
     @Test func theFocusGroupListsTabSpaceAndReturn() {
-        let groups = ShortcutGroups.from(KeyBindings.all)
-        let focus = groups.first { $0.title == KeyTopic.focus.title }
+        let groups = ShortcutGroups.current()
+        let focus = groups.first { $0.title == Strings.text(.shortcutsFocus) }
         #expect(focus != nil)
         #expect(focus?.entries.count == 2)
-        #expect(groups.last?.title == KeyTopic.focus.title)
+        #expect(groups.last?.title == Strings.text(.shortcutsFocus))
     }
 }
 
@@ -225,7 +202,7 @@ final class ShortcutsPanelLayoutTests: XCTestCase {
 
     private func panel(client: CGSize) -> ShortcutsPanelModel {
         ShortcutsPanelModel(
-            groups: ShortcutGroups.from(KeyBindings.all), width: ShortcutsPanelModel.width(forClient: client.width),
+            groups: ShortcutGroups.current(), width: ShortcutsPanelModel.width(forClient: client.width),
             height: client.height - 2 * Theme.settingsInset, measure: fake)
     }
 

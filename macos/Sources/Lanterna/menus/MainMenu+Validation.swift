@@ -5,27 +5,25 @@ import UniformTypeIdentifiers
 extension MainMenu {
     // MARK: State
 
-    private var context: MenuContext {
+    /// What decides which entries can be used.
+    private var facts: MenuFacts {
         let info = controls.info
-        return MenuContext(
-            hasMedia: controls.hasMedia,
-            hasPreviousFile: controls.folder.map { $0.index > 0 } ?? false,
-            hasNextFile: controls.folder.map { $0.index + 1 < $0.count } ?? false,
-            chapterCount: info?.chapters.count ?? 0,
-            audioTrackCount: info?.tracks.filter { $0.kind == .audio }.count ?? 0,
-            speed: controls.state.speed,
-            is360: controls.look.is360,
-            playerWindowIsKey: NSApp.keyWindow === window,
-            pip: window.isPip, profile: controls.profile, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0,
-            passthrough: controls.passthroughActive, muted: controls.state.muted,
-            address: SourceName.isAddress(controls.state.path ?? ""), canSlideshow: controls.canSlideshow,
-            canMotion: controls.motionOffered, loading: player()?.loading ?? false)
+        return MenuFacts(
+            hasMedia: controls.hasMedia, loading: player()?.loading ?? false, profile: controls.profile, is360: controls.look.is360,
+            canLevel: controls.look.canLevel, pip: window.isPip, casting: controls.cast.isActive, address: playsAddress,
+            playlistCount: playlistCount, hasPrevious: controls.canStep(forward: false), hasNext: controls.canStep(forward: true),
+            slideshow: controls.state.slideshow, canMotion: controls.motionOffered, model: controls.modelState, canRepeatAb: controls.canRepeatAb,
+            chapterCount: UInt32(clamping: info?.chapters.count ?? 0),
+            audioCount: UInt32(clamping: info?.tracks.filter { $0.kind == .audio }.count ?? 0),
+            passthrough: controls.passthroughActive, muted: controls.state.muted)
     }
+
+    private var playlistCount: UInt32 { UInt32(clamping: controls.folder?.count ?? 0) }
+    private var playsAddress: Bool { SourceName.isAddress(controls.state.path ?? "") }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if let item = item as? ActionItem { return item.entryEnabled }
         guard let item = item as? CommandItem, let command = item.command else { return true }
-        let context = context
         switch command {
         case .playPause: item.title = controls.state.paused ? Strings.play : Strings.pause
         case .seekForward: item.title = Strings.seekForward(seekStep)
@@ -35,17 +33,22 @@ extension MainMenu {
         case .alwaysOnTop: item.state = isTopmost ? .on : .off
         case .pictureInPicture: item.state = window.isPip ? .on : .off
         case .repeatAb:
-            item.title = Strings.text(controls.abLoop.menuKey)
+            item.title = controls.abLoop.menuTitle
             item.state = controls.abLoop != .off ? .on : .off
+        case .modelAutoRotate: item.state = controls.modelState?.autoRotate == true ? .on : .off
+        case .modelWireframe: item.state = controls.modelState?.wireframe == true ? .on : .off
         case .motion:
             item.title = Strings.text(controls.state.motion ? .motionStop : .motionPlay)
-        case .shuffle: item.state = controls.shuffled && context.playlistCount > 1 ? .on : .off
+        case .shuffle: item.state = controls.shuffled && playlistCount > 1 ? .on : .off
         case .fillScreen: item.state = controls.fillScreen ? .on : .off
-        case .sleepMenu: item.title = MenuModel.sleepTitle(controls.series.sleepMenuState)
+        case .sleepMenu: 
+            let sleep = controls.series.sleepMenuState
+            Strings.handOverTexts()
+            item.title = sleepMenuTitle(setting: sleep.setting, minutesLeft: sleep.minutesLeft)
         case .phoneRemote: item.state = controls.createdPhoneRemote?.isOn == true ? .on : .off
         default: break
         }
-        return MenuRules.isEnabled(command, context)
+        return MenuRules.isEnabled(command, facts, speed: controls.state.speed, playerWindowIsKey: NSApp.keyWindow === window)
     }
 
     /// What the dynamic menus show now. Recent files are read only for the menu that lists them.
@@ -64,24 +67,25 @@ extension MainMenu {
         state.subtitleCurrent = controls.state.subtitleTrack
         state.speed = controls.state.speed
         state.chapters = controls.info?.chapters ?? []
-        state.chapterCurrent = ChapterText.playing(at: controls.state.position, starts: state.chapters.map(\.start))
-        state.loadID = controls.loadID
+        state.chapterCurrent = ChapterText.playing(at: controls.state.position, starts: state.chapters.map(\.start)).map(UInt32.init)
+        state.loadId = controls.loadID.map(Int64.init)
         state.subtitleDelay = controls.subtitleDelay
         state.audioDelay = controls.audioDelay
         state.repeatMode = controls.repeatMode
         state.abLoop = controls.abLoop
         state.canRepeatAb = controls.canRepeatAb
-        state.playlistCount = controls.folder?.count ?? 0
+        state.playlistCount = playlistCount
+        state.address = playsAddress
         state.shuffled = controls.shuffled
         state.fillScreen = controls.fillScreen
-        state.rotation = controls.rotation
+        state.rotation = UInt32(clamping: controls.rotation)
         state.hasPrevious = controls.canStep(forward: false)
         state.hasNext = controls.canStep(forward: true)
         state.slideshow = controls.state.slideshow
-        state.canSlideshow = controls.canSlideshow
         state.canMotion = controls.motionOffered
         state.motion = controls.state.motion
         state.imageView = controls.imageViewState
+        state.model = controls.modelState
         state.logColors = controls.logColors
         if let settings = player()?.settings {
             state.slideshowIntervalSecs = settings.slideshowIntervalSecs
@@ -99,8 +103,6 @@ extension MainMenu {
         state.levelHorizon = player()?.settings?.levelHorizon ?? true
         state.topmost = isTopmost
         state.pip = window.isPip
-        state.settingsEnabled = MenuRules.isEnabled(.settings, context)
-        state.aboutEnabled = MenuRules.isEnabled(.about, context)
         state.cast = controls.cast.menuState
         state.speech = controls.speech.menuState
         state.secondary = controls.secondaryMenuState
@@ -109,48 +111,23 @@ extension MainMenu {
         state.remoteOn = controls.createdPhoneRemote?.isOn == true
         state.intro = controls.series.introMenuState
         state.subStyle = controls.cast.subStyleState(info: controls.info, subtitleTrack: controls.state.subtitleTrack)
-        if withRecents { state.recents = RecentFiles.list(recents) }
+        if withRecents { state.recents = RecentFiles.list(recents).map { RecentItem(path: $0.path, title: $0.title) } }
         return state
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        let entries: [MenuEntry]
-        if menu === audioTopMenu {
-            refreshAudioOptions(menu)
-            return
-        } else if menu === audioMenu {
-            entries = MenuModel.audioTracks(menuState())
-        } else if menu === repeatMenu {
-            entries = MenuModel.repeatModes(menuState())
-        } else if menu === rotateMenu {
-            entries = MenuModel.rotations(menuState())
-        } else if menu === chaptersMenu {
-            entries = MenuModel.chapters(menuState(), timestamps: true)
-        } else if menu === logColorsMenu {
-            entries = MenuModel.logColors(menuState())
-        } else if menu === subtitleMenu {
-            entries = MenuModel.subtitles(menuState())
-        } else if menu === speedMenu {
-            entries = MenuModel.speed(menuState())
-        } else if menu === aspectMenu {
-            entries = MenuModel.aspect(menuState())
-        } else if menu === projectionMenu {
-            entries = MenuModel.projection(menuState())
-        } else if menu === recentMenu {
-            recents.refresh()
-            entries = MenuModel.recents(menuState(withRecents: true))
-        } else if menu === introMenu {
-            // The key lives in the keyboard table: a key equivalent here would only ever mark the start.
-            entries = MenuModel.intro(menuState()).map(\.withoutKey)
-        } else if menu === sleepMenu {
-            entries = MenuModel.sleep(menuState())
-        } else if menu === castMenu {
-            controls.cast.searchBeforeMenu(fromButton: false)
-            entries = MenuModel.cast(menuState().cast)
-        } else {
-            return
-        }
-        fill(menu, entries)
+        if menu === audioTopMenu { return refreshAudioOptions(menu) }
+        let parts: [(NSMenu, MenuPart)] = [
+            (audioMenu, .audioTracks), (subtitleMenu, .subtitles), (speedMenu, .speed), (repeatMenu, .`repeat`), (chaptersMenu, .chapters),
+            (introMenu, .intro), (sleepMenu, .sleep), (aspectMenu, .aspect), (rotateMenu, .rotate), (logColorsMenu, .logColors),
+            (projectionMenu, .projection), (recentMenu, .recent), (castMenu, .cast),
+        ]
+        guard let part = parts.first(where: { $0.0 === menu })?.1 else { return }
+        if part == .recent { recents.refresh() }
+        if part == .cast { controls.cast.searchBeforeMenu(fromButton: false) }
+        fill(menu, MenuModel.part(part, menuState(withRecents: part == .recent)))
+        // The key of the intro lives in the keyboard table: a key equivalent here would only ever mark the start.
+        if part == .intro { menu.items.forEach { $0.keyEquivalent = "" } }
     }
 
     /// Puts the delay, output device and clearer dialogue lines after the tracks of the Audio menu.
@@ -159,7 +136,7 @@ extension MainMenu {
         var state = menuState()
         controls.checkRememberedDevice()
         state.audioDevices = player()?.audioDevices() ?? []
-        var items = MenuModel.audioOptions(state).map { item(for: $0) }
+        var items = MenuModel.part(.audioOptions, state).map { item(for: $0) }
         items.append(.separator())
         for (offset, item) in items.enumerated() {
             item.tag = Self.dynamicTag

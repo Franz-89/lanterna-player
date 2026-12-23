@@ -43,7 +43,7 @@ impl Inner {
         };
         self.cancel_subtitle_sync(false);
         self.s.borrow_mut().last_secondary_subtitle = None;
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         self.controller.select_subtitle(id);
         self.cast_tracks_changed();
         self.osd(render, theme::OSD_HOLD);
@@ -91,17 +91,14 @@ impl Inner {
     }
 
     /// Index, title and start of each chapter of the open file.
-    pub(crate) fn menu_chapters(&self) -> Vec<(usize, String, f64)> {
+    pub(crate) fn menu_chapters(&self) -> Vec<ChapterItem> {
         let s = self.s.borrow();
         s.chapters
             .iter()
             .enumerate()
-            .map(|(i, start)| {
-                (
-                    i,
-                    s.chapter_titles.get(i).cloned().unwrap_or_default(),
-                    *start,
-                )
+            .map(|(i, start)| ChapterItem {
+                title: s.chapter_titles.get(i).cloned().unwrap_or_default(),
+                start: *start,
             })
             .collect()
     }

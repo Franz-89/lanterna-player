@@ -4,6 +4,8 @@
 use std::fs::File;
 use std::path::Path;
 
+use crate::common::binary::bmff::children;
+use crate::common::binary::bytes::{Endian, le32};
 use crate::image::format::ImageFormat;
 use crate::image::meta::Budget;
 
@@ -37,7 +39,7 @@ pub(super) fn icc_profile(path: &Path, format: ImageFormat) -> Option<Vec<u8>> {
         ImageFormat::Webp => webp(&mut reader),
         ImageFormat::Avif | ImageFormat::Heif => {
             let len = reader.budget.len();
-            boxes(&mut reader, 0, len, 0)
+            boxes(&mut reader, 0, len, 0, &mut 0)
         }
         ImageFormat::Tiff => tiff(&mut reader),
         _ => None,
@@ -52,7 +54,7 @@ fn webp(r: &mut Reader) -> Option<Vec<u8>> {
     let mut at = 12u64;
     for _ in 0..MAX_ITEMS {
         let header = r.read(at, 8)?;
-        let size = u64::from(u32::from_le_bytes(header[4..8].try_into().ok()?));
+        let size = u64::from(le32(&header, 4)?);
         if &header[..4] == b"ICCP" {
             return (size <= MAX_PROFILE)
                 .then(|| r.read(at + 8, size))
@@ -68,34 +70,19 @@ fn webp(r: &mut Reader) -> Option<Vec<u8>> {
 }
 
 /// The first `colr` box with a profile among the boxes `start..end`, in `meta`, `iprp` and `ipco`.
-fn boxes(r: &mut Reader, start: u64, end: u64, depth: usize) -> Option<Vec<u8>> {
-    let mut at = start;
-    for _ in 0..MAX_ITEMS {
-        if at + 8 > end {
-            return None;
-        }
-        let head = r.read(at, 8)?;
-        let mut size = u64::from(u32::from_be_bytes(head[..4].try_into().ok()?));
-        let mut header = 8;
-        if size == 1 {
-            size = u64::from_be_bytes(r.read(at + 8, 8)?.try_into().ok()?);
-            header = 16;
-        } else if size == 0 {
-            size = end - at;
-        }
-        let box_end = at
-            .checked_add(size)
-            .filter(|e| size >= header && *e <= end)?;
-        let body = at + header;
-        match &head[4..8] {
+fn boxes(r: &mut Reader, start: u64, end: u64, depth: usize, steps: &mut usize) -> Option<Vec<u8>> {
+    let len = r.budget.len();
+    for b in children(&mut r.file, start, end, len, steps, MAX_ITEMS) {
+        let (body, box_end) = (b.content(), b.end());
+        match &b.kind {
             // A full box: version and flags come first.
             b"meta" if depth < MAX_DEPTH => {
-                if let Some(found) = boxes(r, body + 4, box_end, depth + 1) {
+                if let Some(found) = boxes(r, body + 4, box_end, depth + 1, steps) {
                     return Some(found);
                 }
             }
             b"iprp" | b"ipco" if depth < MAX_DEPTH => {
-                if let Some(found) = boxes(r, body, box_end, depth + 1) {
+                if let Some(found) = boxes(r, body, box_end, depth + 1, steps) {
                     return Some(found);
                 }
             }
@@ -110,46 +97,25 @@ fn boxes(r: &mut Reader, start: u64, end: u64, depth: usize) -> Option<Vec<u8>> 
             }
             _ => {}
         }
-        at = box_end;
     }
     None
 }
 
 fn tiff(r: &mut Reader) -> Option<Vec<u8>> {
     let head = r.read(0, 8)?;
-    let big = match &head[..2] {
-        b"MM" => true,
-        b"II" => false,
-        _ => return None,
-    };
-    let u16_of = |b: &[u8]| {
-        let b: [u8; 2] = b.try_into().ok()?;
-        Some(if big {
-            u16::from_be_bytes(b)
-        } else {
-            u16::from_le_bytes(b)
-        })
-    };
-    let u32_of = |b: &[u8]| {
-        let b: [u8; 4] = b.try_into().ok()?;
-        Some(if big {
-            u32::from_be_bytes(b)
-        } else {
-            u32::from_le_bytes(b)
-        })
-    };
-    if u16_of(&head[2..4])? != 42 {
+    let order = Endian::of_tiff(&head)?;
+    if order.u16(&head, 2)? != 42 {
         return None;
     }
-    let ifd = u64::from(u32_of(&head[4..8])?);
-    let count = u64::from(u16_of(&r.read(ifd, 2)?)?).min(MAX_ITEMS as u64);
+    let ifd = u64::from(order.u32(&head, 4)?);
+    let count = u64::from(order.u16(&r.read(ifd, 2)?, 0)?).min(MAX_ITEMS as u64);
     let entries = r.read(ifd + 2, count * 12)?;
     for entry in entries.as_chunks::<12>().0 {
-        if u16_of(&entry[..2])? != TAG_ICC {
+        if order.u16(entry, 0)? != TAG_ICC {
             continue;
         }
-        let len = u64::from(u32_of(&entry[4..8])?);
-        let at = u64::from(u32_of(&entry[8..12])?);
+        let len = u64::from(order.u32(entry, 4)?);
+        let at = u64::from(order.u32(entry, 8)?);
         return (len > 4 && len <= MAX_PROFILE)
             .then(|| r.read(at, len))
             .flatten();

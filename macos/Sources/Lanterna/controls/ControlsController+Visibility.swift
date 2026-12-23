@@ -53,9 +53,15 @@ extension ControlsController {
                 return true
             }
             guard event.keyCode == 49 else { return false }
-            // Space toggles pause (the slideshow on a picture; a still has nothing to pause).
+            // Space toggles pause (the slideshow on a picture, the turntable on a model; a still has nothing to pause).
             if event.isARepeat { return true }
-            if isImageScope { toggleSlideshow() } else if profile.playPause { player?.togglePause() }
+            if isImageScope {
+                toggleSlideshow()
+            } else if isModelScope {
+                toggleTurntable()
+            } else if profile.playPause {
+                player?.togglePause()
+            }
             activity()
             return true
         case KeyMap.escape:
@@ -64,10 +70,9 @@ extension ControlsController {
             activity()
             return true
         default:
-            let maximum = cast.isActive ? VolumeTrack.normalVolume : VolumeTrack.maxVolume
-            let step = Double(player?.settings?.volumeStep ?? 5)
+            let maximum = volumeLimit(casting: cast.isActive)
             guard let change = Self.volumeFocusKey(
-                on: bar.focused, bar: bar, keyCode: event.keyCode, repeating: event.isARepeat, shift: shift, current: state.volume, maximum: maximum, step: step)
+                on: bar.focused, bar: bar, event: event, current: state.volume, maximum: maximum, step: player?.settings?.volumeStep ?? 5)
             else { return false }
             activity()
             setVolume(change.volume / volumeRange)
@@ -110,10 +115,10 @@ extension ControlsController {
     private func situation() -> AutoHide.Situation {
         let pointer = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return AutoHide.Situation(
-            controlsVisible: view.isShown, hasMedia: hasMedia, paused: profile.playPause && state.paused, endOfFile: state.eofReached,
+            controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
             settingsOpen: settingsOpen || gearOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (window.isPip || view.isOverBar(pointer) || view.isOverCompass(pointer)),
             assistiveTechnology: NSWorkspace.shared.isVoiceOverEnabled,
-            dragging: bar.seek.isDragging || bar.volume.isDragging || bar.isVolumeOpen, autoHide: profile.autoHide,
+            dragging: bar.seek.isDragging || bar.volume.isDragging || bar.isVolumeOpen, profile: profile,
             idle: Date().timeIntervalSince(lastActivity))
     }
 

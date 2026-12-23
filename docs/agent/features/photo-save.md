@@ -5,9 +5,9 @@ description: How core reads a picture at full resolution, runs the editor chain 
 tags: [core, image, editor, save, exif, xmp, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T23:41:37+01:00
+timestamp: 2026-12-23T08:18:24+01:00
 covers: [core/src/image/save.rs, core/src/image/save/**]
-src_hash: 29fe6dbec694
+src_hash: 4e46ad237251
 ---
 PURPOSE: turn a photo and its `Adjustments` into a file. The original is the user's own: every doubt ends in a refusal with the file untouched, and what the new file lacks is always reported.
 ENTRY: `save(&SaveRequest, &AtomicBool)` → `Saved` (path, format, size, `dropped`, identity); `can_edit`, `can_overwrite` → `Refusal` with the reason for the apps (save.rs, policy.rs).

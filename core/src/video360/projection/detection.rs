@@ -1,12 +1,11 @@
 //! Entry point: which projection a file carries, read from its container.
 
 use super::*;
+use crate::common::binary::read_at;
 
 /// Largest XMP packet or `sv3d` box that is read, and the cap on `Tracks` content.
 pub(super) const MAX_SMALL_BOX: u64 = 64 * 1024;
 pub(super) const MAX_TRACKS: u64 = 1024 * 1024;
-/// Header reads allowed per file: a damaged file cannot make detection loop.
-pub(crate) const MAX_STEPS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Container {
@@ -126,25 +125,6 @@ fn detect_insta360(path: &Path) -> Option<Projection> {
         ),
     };
     Some(Projection::dual_fisheye(lenses))
-}
-
-/// Reads exactly `n` bytes at `pos`, `None` when they are not all inside the file.
-pub(crate) fn read_at<R: Read + Seek>(r: &mut R, pos: u64, n: u64, len: u64) -> Option<Vec<u8>> {
-    if pos.checked_add(n)? > len {
-        return None;
-    }
-    r.seek(SeekFrom::Start(pos)).ok()?;
-    let mut buf = vec![0u8; usize::try_from(n).ok()?];
-    r.read_exact(&mut buf).ok()?;
-    Some(buf)
-}
-
-pub(crate) fn be32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
-
-pub(super) fn be_i32(b: &[u8], at: usize) -> Option<i32> {
-    be32(b, at).map(|v| v as i32)
 }
 
 /// Smallest coverage, degrees, the 360 shader accepts (its `eq_cov_h`/`eq_cov_v` minimum); a

@@ -12,7 +12,7 @@ final class AccessibilityTests: XCTestCase {
         controls = ControlsView()
         controls.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
         window.contentView?.addSubview(controls)
-        bar.apply(BarModel(hasMedia: true, position: 83, duration: 296, paused: true, volume: 50), force: true)
+        bar.apply(BarModel(hasMedia: true, position: 83, duration: 296, paused: true, volume: 50, hasSubtitles: true), force: true)
     }
 
     override func tearDown() {

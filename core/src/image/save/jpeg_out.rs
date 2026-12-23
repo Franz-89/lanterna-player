@@ -5,6 +5,7 @@ use image::ExtendedColorType;
 use image::codecs::jpeg::JpegEncoder;
 
 use super::exif::MAX_JPEG_EXIF;
+use crate::common::binary::jpeg::{Marker, marker};
 use crate::error::{CoreError, Result};
 use crate::image::edit::{PixelBuf, Samples};
 
@@ -136,8 +137,11 @@ fn insert_segments(encoded: Vec<u8>, metadata: Metadata) -> Result<Vec<u8>> {
         push_segment(&mut segments, 0xFE, &[comment])?;
     }
     // The encoder writes the SOI and a JFIF segment first.
-    let at = match encoded.get(2..6) {
-        Some([0xFF, 0xE0, hi, lo]) => 2 + 2 + usize::from(u16::from_be_bytes([*hi, *lo])),
+    let at = match marker(encoded.get(2..).unwrap_or_default()) {
+        Marker::Segment {
+            code: 0xE0,
+            payload,
+        } => 6 + payload as usize,
         _ => 2,
     };
     if encoded.len() < at {

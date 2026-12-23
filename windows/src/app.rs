@@ -8,7 +8,7 @@ use crate::draw::{TooltipView, Ui};
 use crate::menus::menu::{self, Aspect};
 use crate::video::engine::{Engine, Events};
 use crate::window::WindowState;
-use lanterna_core::video360::look::{Inertia, Sample};
+use lanterna_core::video360::look::{Inertia, LookDrag};
 use lanterna_core::{
     MediaInfo, MediaProfile, PlaybackState, Projection, ProjectionOverride, Repeat, Settings,
     ViewState,
@@ -31,7 +31,7 @@ use crate::controls::osd::Osd;
 use crate::empty_state::recent_ui;
 use crate::i18n::language;
 use crate::panels::settings::preferences::{self, AbLoop};
-use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
+use crate::speech::speech_ui;
 
 pub(crate) fn video_dimensions(info: &MediaInfo) -> (u32, u32) {
     if matches!(info.video_rotation, 90 | 270) {
@@ -50,6 +50,8 @@ pub const WM_EXTERNAL_REQUEST: u32 = WM_APP + 4;
 /// The context menu was requested; it is shown from the message loop, outside any state borrow.
 pub const WM_MENU_REQUEST: u32 = WM_APP + 6;
 pub const WM_RECENT_THUMBS: u32 = WM_APP + 8;
+/// A texture of the 3D model on screen is decoded (from a worker thread).
+pub const WM_MODEL: u32 = WM_APP + 9;
 
 pub const TIMER_ANIM: usize = 1;
 pub const TIMER_IDLE: usize = 2;
@@ -132,15 +134,6 @@ pub(crate) struct VideoPress {
     pub(crate) y: i32,
 }
 
-/// A drag that looks around a 360 video.
-#[derive(Debug)]
-pub(crate) struct LookDrag {
-    /// Last pointer position handled.
-    pub(crate) last: (i32, i32),
-    /// Recent movements, for the release speed.
-    pub(crate) samples: Vec<Sample>,
-}
-
 /// Everything `App::new` needs from `main`.
 pub struct AppInit {
     pub hwnd: HWND,
@@ -199,8 +192,6 @@ pub struct App {
     pub(crate) remote: crate::phone_remote::PhoneRemote,
     /// Generated subtitles: the run in progress and the track it feeds.
     pub(crate) speech: speech_ui::SpeechUi,
-    pub(crate) auto: auto_translate_ui::AutoUi,
-    pub(crate) translate: translate_ui::TranslateUi,
     pub(crate) subtitle_sync: crate::tracks::sync::SubtitleUi,
 
     // context menu, overlays and window modes
@@ -257,9 +248,15 @@ pub struct App {
     pub(crate) pressed: Option<WidgetId>,
     pub(crate) drag: Drag,
     pub(crate) press: Option<VideoPress>,
+    /// The drag that orbits or pans the 3D model.
+    pub(crate) model_drag: Option<crate::model_view::input::ModelDrag>,
+    /// The last distance between two fingers of a pinch.
+    pub(crate) pinch_distance: Option<u64>,
+    /// The 3D model on screen.
+    pub(crate) model: crate::model_view::host::ModelHost,
     pub(crate) ignore_next_up: bool,
     /// Wheel movement not yet worth a volume step.
-    pub(crate) wheel_rest: crate::platform::util::WheelRest,
+    pub(crate) wheel_rest: lanterna_core::input::WheelSteps,
     pub(crate) focus: Option<WidgetId>,
     pub(crate) focus_visible: bool,
     pub(crate) scrub: Option<f64>,
@@ -276,8 +273,7 @@ pub struct App {
     pub(crate) last_tooltip: Option<TooltipView>,
     pub(crate) bar_tooltip_candidate: Option<WidgetId>,
     pub(crate) bar_tooltip_for: Option<WidgetId>,
-    pub(crate) volume_expand_wanted: bool,
-    pub(crate) volume_collapse_armed: bool,
+    pub(crate) volume_opening: lanterna_core::controls::VolumeOpening,
 
     // 360 video
     pub(crate) projection: Projection,
@@ -320,6 +316,8 @@ pub const DEFER_EXTERNAL: u32 = 4;
 pub const DEFER_CLOSE: u32 = 8;
 /// A `WM_ENDSESSION` arrived while the state was borrowed (its flags are in `DEFERRED_END_SESSION`).
 pub const DEFER_END_SESSION: u32 = 16;
+/// A `WM_MODEL` wake-up arrived while the state was borrowed.
+pub const DEFER_MODEL: u32 = 32;
 
 /// Why [`with_app`] could not run its closure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,6 +393,9 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Result<R, Unavailable> {
             if flags & DEFER_END_SESSION != 0 {
                 let end = DEFERRED_END_SESSION.with(Cell::get);
                 app.end_session(end);
+            }
+            if flags & DEFER_MODEL != 0 {
+                app.on_model_wake();
             }
             if flags & DEFER_CLOSE != 0 {
                 app.close_requested();

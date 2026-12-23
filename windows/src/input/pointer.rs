@@ -4,9 +4,10 @@ use crate::app::App;
 use crate::app::{Drag, TIMER_CLICK, VideoPress};
 use crate::draw::anim::Target;
 use crate::draw::widgets::WidgetId;
-use crate::input::{Command, WheelTarget, wheel_target};
+use crate::input::Command;
 use crate::theme;
 use crate::window;
+use lanterna_core::input::{WheelTarget, wheel_target};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, ReleaseCapture, SetCapture};
@@ -91,6 +92,7 @@ impl App {
         match self.drag {
             Drag::Seek(track) => self.scrub_to(track, x, false),
             Drag::Volume => self.volume_to(x, true),
+            Drag::None if self.model_drag.is_some() => self.model_drag_move(x, y),
             Drag::None if self.look.is_some() => self.look_move(x, y),
             Drag::None if self.image_pan.is_some() => self.image_pan_move(x, y),
             Drag::None => {
@@ -191,6 +193,8 @@ impl App {
             } else {
                 self.toggle_fullscreen();
             }
+        } else if self.model_press(x, y, crate::model_view::input::Button::Left) {
+            // The drag turns the model (or pans it with Shift); it never moves the window.
         } else {
             // SAFETY: capturing the mouse for our own window.
             unsafe {
@@ -218,6 +222,7 @@ impl App {
             self.flush();
             return;
         }
+        self.model_drag_end();
         self.end_look(true);
         self.end_image_pan();
         let drag = std::mem::replace(&mut self.drag, Drag::None);
@@ -264,6 +269,7 @@ impl App {
         self.sync_volume_expand();
         self.press = None;
         self.orient_pressed = false;
+        self.model_drag_end();
         self.end_look(false);
         self.end_image_pan();
         if let Some(id) = self.pressed.take()
@@ -291,22 +297,24 @@ impl App {
             Some(WidgetId::Mute | WidgetId::Volume)
         );
         let target = wheel_target(
+            self.model_is_open(),
             self.is_360(),
             self.can_image_zoom_pan(),
-            Self::mods().ctrl,
+            Self::mods().primary,
             over_volume,
         );
         match target {
+            WheelTarget::Model => self.model_wheel(delta, at),
             WheelTarget::ImageZoom => self.zoom_image_by_wheel(delta, at),
             WheelTarget::Zoom => {
-                let steps = self.wheel_rest.push(delta);
+                let steps = self.wheel_rest.push(f64::from(delta));
                 if steps != 0 {
                     // Wheel up (positive) zooms in.
                     self.zoom_view(f64::from(steps));
                 }
             }
             WheelTarget::Volume => {
-                let steps = self.wheel_rest.push(delta);
+                let steps = self.wheel_rest.push(f64::from(delta));
                 if steps != 0 {
                     self.execute(Command::VolumeStep(steps));
                 }
@@ -327,6 +335,9 @@ impl App {
             WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),
             WidgetId::Motion => self.execute(Command::ToggleMotion),
             WidgetId::Info => self.execute(Command::ShowImageInfo),
+            WidgetId::ResetView => self.execute(Command::ModelResetView),
+            WidgetId::Turntable => self.execute(Command::ToggleTurntable),
+            WidgetId::Wireframe => self.execute(Command::ToggleWireframe),
             WidgetId::Settings => self.toggle_gear(self.focus == Some(WidgetId::Settings)),
             WidgetId::Pip => self.execute(Command::TogglePip),
             WidgetId::Cast => {

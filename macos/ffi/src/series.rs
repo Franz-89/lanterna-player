@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use lanterna_core as lc;
 use lanterna_core::media::chapters::{self as chapters, ChapterKind as CoreKind};
-use lanterna_core::media::{next_episode, skip, sleep};
+use lanterna_core::media::{file_end, next_episode, prompts, skip, sleep, volume_fade};
 
 use crate::mirror::mirror_enum;
 use crate::sync::lock_unpoisoned;
@@ -396,6 +396,222 @@ impl Default for SleepTimer {
     }
 }
 
+// MARK: Rules the three apps share
+
+/// Whether a chapter of this kind sits at the end of the video (credits, preview).
+#[uniffi::export]
+pub fn chapter_is_end(kind: ChapterKind) -> bool {
+    CoreKind::from(kind).is_end()
+}
+
+/// Whether the next-episode button owns this chapter instead of the skip button.
+#[uniffi::export]
+pub fn end_skip_yields_to_next(
+    segment: SkipSegment,
+    duration: f64,
+    next_shown: bool,
+    autoplay_eligible: bool,
+) -> bool {
+    skip::end_skip_yields_to_next(segment.into(), duration, next_shown, autoplay_eligible)
+}
+
+/// Whether the undo of an automatic skip gives way to the next-episode button.
+#[uniffi::export]
+pub fn undo_yields_to_next(kind: ChapterKind, next_shown: bool) -> bool {
+    skip::undo_yields_to_next(kind.into(), next_shown)
+}
+
+/// The setting the sleep key moves to from `current`.
+#[uniffi::export]
+pub fn next_sleep_setting(current: SleepSetting) -> SleepSetting {
+    sleep::SleepSetting::from(current).next().into()
+}
+
+/// What the person did with the countdown dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PowerChoice {
+    Now,
+    Cancel,
+    Closed,
+}
+
+mirror_enum!(sleep::PowerChoice, PowerChoice; Now, Cancel, Closed);
+
+/// How the countdown dialog ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PowerAnswer {
+    Now,
+    Cancelled,
+    Expired,
+}
+
+mirror_enum!(sleep::PowerAnswer, PowerAnswer; Now, Cancelled, Expired);
+
+/// Reads the dialog: `withdrawn` is whether the app closed it at the deadline.
+#[uniffi::export]
+pub fn read_power_answer(choice: PowerChoice, withdrawn: bool) -> PowerAnswer {
+    sleep::read_power_answer(choice.into(), withdrawn).into()
+}
+
+/// Whether an answer carries the power action out, given whether the deadline passed.
+#[uniffi::export]
+pub fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bool {
+    sleep::power_goes_ahead(answer.into(), deadline_passed)
+}
+
+/// What the end of a file means for the playlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FileEnd {
+    Advanced,
+    Stop,
+    Continue,
+}
+
+mirror_enum!(file_end::FileEnd, FileEnd; Advanced, Stop, Continue);
+
+/// What the app knows at the end of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FileEndFacts {
+    pub sleep_stopped: bool,
+    pub overlay_held: bool,
+    pub next_finished_at_end: bool,
+    pub next_cancelled: bool,
+    pub sleep_plays_through: bool,
+    pub is_last: bool,
+    pub in_pip: bool,
+    pub autoplay_eligible: bool,
+    pub next_started: bool,
+}
+
+/// What the end of a file means for the playlist, given the facts.
+#[uniffi::export]
+pub fn decide_file_end(facts: FileEndFacts) -> FileEnd {
+    file_end::decide_file_end(file_end::FileEndFacts {
+        sleep_stopped: facts.sleep_stopped,
+        overlay_held: facts.overlay_held,
+        next_finished_at_end: facts.next_finished_at_end,
+        next_cancelled: facts.next_cancelled,
+        sleep_plays_through: facts.sleep_plays_through,
+        is_last: facts.is_last,
+        in_pip: facts.in_pip,
+        autoplay_eligible: facts.autoplay_eligible,
+        next_started: facts.next_started,
+    })
+    .into()
+}
+
+/// What the app knows when it asks whether the buttons over the video may show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct PromptFacts {
+    pub has_media: bool,
+    pub loading: bool,
+    pub series_profile: bool,
+    pub pip: bool,
+    pub casting: bool,
+    pub eof_reached: bool,
+    pub overlay_open: bool,
+}
+
+/// Whether the prompts over the video may show now.
+#[uniffi::export]
+pub fn prompts_allowed(facts: PromptFacts) -> bool {
+    prompts::prompts_allowed(prompts::PromptFacts {
+        has_media: facts.has_media,
+        loading: facts.loading,
+        series_profile: facts.series_profile,
+        pip: facts.pip,
+        casting: facts.casting,
+        eof_reached: facts.eof_reached,
+        overlay_open: facts.overlay_open,
+    })
+}
+
+/// What one beat of the clock does with the prompts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TickPlan {
+    Prompts,
+    Hold,
+}
+
+mirror_enum!(prompts::TickPlan, TickPlan; Prompts, Hold);
+
+/// `sleep_holding`: the sleep timer fired in this beat or its pause is still on its way.
+#[uniffi::export]
+pub fn tick_plan(sleep_holding: bool, prompts_allowed: bool) -> TickPlan {
+    prompts::tick_plan(sleep_holding, prompts_allowed).into()
+}
+
+/// Whether "next episode automatically" is on and nothing forbids it.
+#[uniffi::export]
+pub fn autoplay_settings_enabled(
+    auto_next: bool,
+    sleep: SleepSetting,
+    repeat_file: bool,
+    ab_loop_set: bool,
+) -> bool {
+    prompts::autoplay_settings_enabled(auto_next, sleep.into(), repeat_file, ab_loop_set)
+}
+
+/// Whether the countdown may run for this file.
+#[uniffi::export]
+pub fn autoplay_eligible(
+    settings_enabled: bool,
+    has_trigger: bool,
+    candidate: bool,
+    cancelled: bool,
+) -> bool {
+    prompts::autoplay_eligible(settings_enabled, has_trigger, candidate, cancelled)
+}
+
+/// The keys that can act on the next-episode button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum NextKey {
+    Escape,
+    Enter,
+}
+
+mirror_enum!(prompts::NextKey, NextKey; Escape, Enter);
+
+/// What a key does to the next-episode button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PromptKeyAction {
+    Cancel,
+    PlayNow,
+}
+
+mirror_enum!(prompts::PromptKeyAction, PromptKeyAction; Cancel, PlayNow);
+
+/// What a key does to the next-episode button; `modified`: a modifier key is down.
+#[uniffi::export]
+pub fn next_prompt_key(
+    key: Option<NextKey>,
+    modified: bool,
+    repeat: bool,
+    has_focus: bool,
+    prompt_active: bool,
+) -> Option<PromptKeyAction> {
+    prompts::next_prompt_key(
+        key.map(Into::into),
+        modified,
+        repeat,
+        has_focus,
+        prompt_active,
+    )
+    .map(Into::into)
+}
+
+/// Whether the volume may fade: not while casting, with passthrough audio or with nothing open.
+#[uniffi::export]
+pub fn fade_allowed(casting: bool, passthrough: bool, open: bool) -> bool {
+    volume_fade::fade_allowed(casting, passthrough, open)
+}
+
+/// The factor to ask the player for this beat: the fade's own while it may run, 1 when it may not.
+#[uniffi::export]
+pub fn gain_to_ask(gain: f64, allowed: bool) -> f64 {
+    volume_fade::gain_to_ask(gain, allowed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,6 +672,38 @@ mod tests {
         timer.set(SleepSetting::EndOfFile, 0);
         assert!(timer.file_ended(false));
         assert_eq!(sleep_minutes(), vec![15, 30, 60, 90]);
+    }
+
+    #[test]
+    fn the_shared_rules_reach_swift_unchanged() {
+        assert_eq!(
+            next_sleep_setting(SleepSetting::EndOfPlaylist),
+            SleepSetting::Off
+        );
+        assert_eq!(
+            read_power_answer(PowerChoice::Closed, true),
+            PowerAnswer::Expired
+        );
+        assert!(power_goes_ahead(PowerAnswer::Expired, true));
+        assert_eq!(tick_plan(true, true), TickPlan::Hold);
+        assert_eq!(
+            next_prompt_key(Some(NextKey::Escape), false, false, true, true),
+            Some(PromptKeyAction::Cancel)
+        );
+        let facts = FileEndFacts {
+            sleep_stopped: false,
+            overlay_held: false,
+            next_finished_at_end: false,
+            next_cancelled: false,
+            sleep_plays_through: false,
+            is_last: false,
+            in_pip: true,
+            autoplay_eligible: true,
+            next_started: false,
+        };
+        assert_eq!(decide_file_end(facts), FileEnd::Advanced);
+        assert_eq!(gain_to_ask(0.5, false), 1.0);
+        assert!(fade_allowed(false, false, true));
     }
 
     #[test]

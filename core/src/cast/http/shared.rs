@@ -1,4 +1,4 @@
-//! Leases for the one Windows LAN listener. Either feature can start it and the last one closes it.
+//! Leases for the one LAN listener. Either feature can start it and the last one closes it.
 
 use super::{remote::Session, *};
 

@@ -34,6 +34,9 @@ fn every_expected_icon_exists_and_stays_within_the_24x24_box() {
         Icon::Slideshow,
         Icon::Info,
         Icon::MotionPhotosOn,
+        Icon::CenterFocusStrong,
+        Icon::Rotation3d,
+        Icon::DeployedCode,
         Icon::Timer,
         Icon::View360,
     ];

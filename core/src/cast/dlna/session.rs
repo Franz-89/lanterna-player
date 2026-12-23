@@ -67,8 +67,12 @@ struct St {
     poke: bool,
     force_state: bool,
     shutdown: bool,
+    /// The worker is running a `Load` or a `Play`: the TV may start playing when it answers.
+    starting: bool,
     /// The shutdown threw away a `Stop` that had not gone out yet.
     stop_dropped: bool,
+    /// The shutdown came while the TV was being started.
+    start_cut: bool,
     /// Counts the loads queued: a load that fails while a newer one exists is not an error.
     load_seq: u64,
 }
@@ -128,7 +132,9 @@ impl CastSession {
                 poke: false,
                 force_state: false,
                 shutdown: false,
+                starting: false,
                 stop_dropped: false,
+                start_cut: false,
                 load_seq: 0,
             }),
             worker_cv: Condvar::new(),
@@ -164,6 +170,7 @@ impl CastSession {
             Command::Shutdown => {
                 g.shutdown = true;
                 g.stop_dropped = g.queue.iter().any(|c| matches!(c, Command::Stop));
+                g.start_cut = g.starting;
                 g.queue.clear();
                 self.shared.down.store(true, Ordering::SeqCst);
             }
@@ -220,8 +227,8 @@ impl CastSession {
     /// Ends the session and waits for the threads; a thread stuck in a slow call is left to finish
     /// alone after a short grace period (it sends no more events).
     ///
-    /// Queued commands are dropped. True when one of them was a `Stop`: the TV was never told, and
-    /// the caller has to do it.
+    /// Queued commands are dropped. True when the caller has to stop the TV: one of them was a `Stop`, or
+    /// the TV was being started and may play after a stop sent past the queue.
     pub fn shutdown(&self) -> bool {
         self.send(Command::Shutdown);
         let handles = std::mem::take(&mut *lock(&self.threads));
@@ -234,7 +241,25 @@ impl CastSession {
                 let _ = h.join();
             }
         }
+        let mut g = lock(&self.shared.st);
+        std::mem::take(&mut g.stop_dropped) | std::mem::take(&mut g.start_cut)
+    }
+}
+
+impl CastSession {
+    /// After a [`Command::Shutdown`]: true, once, when it threw away a `Stop`, so the TV still has to be told.
+    pub fn take_dropped_stop(&self) -> bool {
         std::mem::take(&mut lock(&self.shared.st).stop_dropped)
+    }
+
+    /// After the shutdown: waits until nothing this session sent can make the TV play any more. A load ends
+    /// at the request it is at, and one that had got to `Play` sends a last `Stop`: two requests at most.
+    pub fn wait_for_start(&self) {
+        let deadline =
+            Instant::now() + self.shared.renderer.request_timeout * 2 + Duration::from_secs(1);
+        while lock(&self.shared.st).starting && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -253,12 +278,14 @@ fn worker(sh: Arc<Shared>) {
                     return;
                 }
                 if let Some(c) = g.queue.pop_front() {
+                    g.starting = matches!(c, Command::Load { .. } | Command::Play);
                     break (c, g.load_seq);
                 }
                 g = sh.worker_cv.wait(g).unwrap_or_else(|e| e.into_inner());
             }
         };
         run(&sh, cmd, seq);
+        lock(&sh.st).starting = false;
         sh.poke();
     }
 }
@@ -281,6 +308,10 @@ fn run(sh: &Shared, cmd: Command, seq: u64) {
             let _ = r.stop();
             // The TV refusing an item that a newer load already replaced is not an error: the newer load decides.
             let superseded = || lock(&sh.st).load_seq != seq;
+            // Closing: whoever shut the session down stops the TV, which must not start after that.
+            if sh.quiet() {
+                return;
+            }
             if let Err(e) = r.set_uri(&url, &didl) {
                 if superseded() {
                     log::info!("dlna: a load that was replaced meanwhile failed ({e}): ignored");
@@ -288,6 +319,9 @@ fn run(sh: &Shared, cmd: Command, seq: u64) {
                 }
                 sh.set_loaded(false, false);
                 return sh.error(CommandKind::Load, e);
+            }
+            if sh.quiet() {
+                return;
             }
             sh.set_loaded(true, true);
             if let Err(e) = r.play() {
@@ -297,6 +331,11 @@ fn run(sh: &Shared, cmd: Command, seq: u64) {
                 }
                 sh.set_loaded(false, false);
                 return sh.error(CommandKind::Load, e);
+            }
+            if sh.quiet() {
+                // The session was shut down while the TV was starting.
+                let _ = r.stop();
+                return;
             }
             if superseded() {
                 return;
@@ -308,7 +347,12 @@ fn run(sh: &Shared, cmd: Command, seq: u64) {
                 fail(CommandKind::Seek, r.seek(t));
             }
         }
-        Command::Play => fail(CommandKind::Play, r.play()),
+        Command::Play => {
+            fail(CommandKind::Play, r.play());
+            if sh.quiet() {
+                let _ = r.stop();
+            }
+        }
         Command::Pause => fail(CommandKind::Pause, r.pause()),
         Command::Seek(t) => fail(CommandKind::Seek, r.seek(t)),
         Command::Stop => {

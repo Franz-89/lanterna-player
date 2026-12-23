@@ -28,10 +28,7 @@ pub fn set_language(_: Lang) {
 fn placeholders_are_filled() {
     set_language(Lang::En);
     assert_eq!(
-        text_with(
-            Key::SpeechDownloadItem,
-            &[("name", "Engine"), ("size", "20")]
-        ),
-        "• Engine: 20 MB"
+        text_with(Key::TranslationReasonServer, &[("code", "502")]),
+        "the service answered with error 502"
     );
 }

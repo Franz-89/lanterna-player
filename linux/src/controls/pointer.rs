@@ -5,11 +5,11 @@ use crate::app::state::Inner;
 use crate::app::state::alive;
 use crate::controls::layout;
 use crate::controls::layout::WidgetId;
-use crate::controls::volume::VolumeTrack;
 use crate::draw::anim::Target;
 use crate::{i18n, theme};
 use adw::prelude::*;
 use gtk::glib;
+use lanterna_core::controls::VolumeTrack;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -114,6 +114,16 @@ impl Inner {
             let from_video = s.wanted && id.is_none() && !in_bar && !on_header && can_drag;
             s.window_drag_from = from_video.then_some((x, y));
         }
+        // A 3D model: the drag turns it (with Shift it moves it) and never moves the window.
+        if id.is_none() && !in_bar && !on_header {
+            let shift = gesture
+                .current_event_state()
+                .contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            if self.begin_model_drag((x, y), false, false, shift) {
+                self.s.borrow_mut().window_drag_from = None;
+                return;
+            }
+        }
         if id.is_none() && !in_bar && !on_header && self.orient_hit(x, y) {
             // The orientation sphere: a click there resets the view; it never starts a drag.
             {
@@ -172,6 +182,10 @@ impl Inner {
             self.image_pan_move(x, y);
             return;
         }
+        if self.s.borrow().model_drag.is_some() {
+            self.model_drag_move(x, y);
+            return;
+        }
         self.maybe_move_window(gesture, x, y);
         let (pressed, drag) = {
             let s = self.s.borrow();
@@ -197,6 +211,7 @@ impl Inner {
         self.panel_cancel();
         self.end_look(false);
         self.end_image_pan();
+        self.end_model_drag();
         {
             let mut s = self.s.borrow_mut();
             s.window_drag_from = None;
@@ -252,6 +267,10 @@ impl Inner {
             return;
         }
         if self.end_image_pan() {
+            self.activity();
+            return;
+        }
+        if self.end_model_drag() {
             self.activity();
             return;
         }
@@ -336,10 +355,13 @@ impl Inner {
                     self.scrub_seek(t);
                 }
             }
-            Drag::Volume if self.cast_active() => self.cast_set_volume((frac * 100.0).round()),
+            Drag::Volume if self.cast_active() => {
+                let v = VolumeTrack::new(rect.w, true).volume(frac as f32, dragging);
+                self.cast_set_volume(v);
+            }
             Drag::Volume => {
                 // Two parts: normal volume, then the boost to 130 % after the gap at 100 %.
-                let v = VolumeTrack::new(rect.w).volume(frac as f32, dragging);
+                let v = VolumeTrack::new(rect.w, false).volume(frac as f32, dragging);
                 self.controller.set_volume(v);
                 // Dragging the slider unmutes, like the keys and the wheel (all three apps).
                 if v > 0.0 && self.controller.state().muted {

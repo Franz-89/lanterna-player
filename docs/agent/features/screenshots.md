@@ -5,9 +5,9 @@ description: Saving the current picture as a PNG in Pictures/Lanterna: who draws
 tags: [screenshot, core, platform]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T14:27:28+01:00
+timestamp: 2026-12-23T00:52:51+01:00
 covers: [windows/src/video/screenshot.rs, core/src/engine/player/still.rs, core/tests/integration/still.rs, macos/ffi/src/still.rs]
-src_hash: 08b75598c09d
+src_hash: d15c793c9000
 ---
 PURPOSE: let the user keep a still of the video (key, menu). One naming rule and one save command for all apps; each app only chooses the folder, the title and how it tells the result.
 ENTRY: core `Player::screenshot(path)` (engine/player/still.rs) → mpv `screenshot-to-file`, or `RenderHost::save_still` where the host draws; `Player::render_still` for that host; core `media::formats::screenshot_path`, `screenshot_name`, `screenshot_base` (features/media-formats). Windows: windows/src/video/screenshot.rs `App::screenshot`. macOS: macos/Sources/Lanterna/menus/MainMenu+Actions.swift `takeScreenshot`, `ScreenshotName` (platform/MediaFiles.swift), `PlayerController.screenshot(to:done:)` (app/PlayerController+Commands.swift). Linux: linux/src/input/commands/screenshot.rs `screenshot`, `screenshots_dir`; `Controller::screenshot` (app/controller/commands.rs). Stills drawn by the host: macos/Sources/Lanterna/video/GLRenderer+Still.swift, StillPicture.swift; linux/src/video/still.rs.
@@ -29,7 +29,7 @@ RULES:
 - mpv overwrites silently, so the core makes names unique; never build the name in the app.
 - A 360 view is saved as seen, at the window size: `video` would render it at the merged source size (GoPro MAX 8192x1344: seconds to encode, a strip of the sphere). Flat videos and 360 set to Off are saved at source size.
 - `render_still` changes mpv options only for its own draw and puts them back when it returns, also on an error (`Held`): subtitles (first and second) off, `target-*` and `dither-depth` auto (an HDR output never reaches the file), and for a frame `FORCED_OPTIONS` (no zoom, pan, crop). It ends before the GL thread draws the window again. The Windows `window` capture hides subtitles for as long as it takes and does not put back one that was set meanwhile.
-- `render_still` has a second thread change and restore the options while the GL thread takes mpv's frames (`GlRenderContext::take_frame`, no draw): mpv answers such a change only after its video thread, which may wait up to 200 ms per option for the GL thread. A frame gets a small draw first, because mpv reads the place options again only when the target size changes.
+- `render_still` has a second thread change and restore the options while the GL thread takes mpv's frames (`GlRenderContext::take_frame`, no draw): mpv answers such a change only after its video thread, which may wait up to 200 ms per option for the GL thread. The test of a playing video counts in mpv's log how often that wait was given up (none allowed), not the time: a still waits for some frames of the video and takes 80 to 350 ms by the state of the machine. A frame gets a small draw first, because mpv reads the place options again only when the target size changes.
 - Whoever sets one of these options (`still::is_still_option`) holds `Shared::still_options`, or the value would be lost or the temporary one kept: subtitle visibility, fill screen, the zoom of a picture, entering and leaving 360, `set_mpv_property`. It is a leaf lock, and never held while a PNG is written (mpv's command returns only then, a second or more for a large picture).
 - A capture first waits (2 s at most, `wait_for_log_colors`) until mpv puts out the picture with the log colours that are set. A view or frame without `video-out-params/dw` (no picture yet) is an error.
 - A host stops waiting when its renderer is detached (quit), and after 10 s; a file opened meanwhile makes the capture fail.
@@ -47,5 +47,6 @@ GOTCHAS:
 - Linux: GTK sets the GL viewport only when the area is resized and the redraw reads its size from it, so `offscreen` puts the viewport back. macOS: the sphere pass's texture is marked empty after a still, or the layer would show it without subtitles.
 - A host still larger than `GL_MAX_TEXTURE_SIZE` is shrunk in proportion.
 - The Windows folder lookup can fail (known folder missing): the app shows the failed notice without calling the core.
+- `Player::screenshot` and `render_still` return `Unsupported` while a 3D model is open.
 CHANGE: new naming or limits → `screenshot_base`/`screenshot_path` in core/src/media/formats.rs + tests/formats; new platform glue copies the Windows/Linux pattern (folder, timestamp, core path, run off UI thread, OSD). New kind of picture only the renderer draws → `Shared::capture`. Verify: `cargo test -p lanterna-core formats`, `cargo test -p lanterna-core --test integration still:: -- --test-threads=1` (macOS, offscreen OpenGL), `swift test --filter StillTests`.
 SEE: features/media-formats, features/playback-engine, features/menus, features/input-shortcuts, features/osd, features/audio-mode, features/video-360, features/log-video, integrations/libmpv-render, features/hdr-photos

@@ -18,19 +18,10 @@ use crate::view360::orient_sphere;
 use crate::view360::orient_sphere::OrientView;
 use crate::{i18n, theme};
 use lanterna_core::video360::look as look360;
-use lanterna_core::video360::look::{Inertia, Sample};
-
-/// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
-const SAMPLE_KEEP: f64 = 0.25;
+use lanterna_core::video360::look::LookDrag;
 
 /// How often the subtitle of a 360 video is read from mpv.
 const SUBTITLE_POLL: std::time::Duration = std::time::Duration::from_millis(120);
-
-/// A drag that looks around a 360 video.
-pub(crate) struct LookDrag {
-    last: (f32, f32),
-    samples: Vec<Sample>,
-}
 
 impl Inner {
     /// True when the open video is shown as a sphere.
@@ -203,13 +194,16 @@ impl Inner {
     /// A touchpad pinch on a 360 video or a flat picture: `scale` is the pinch so far (1 at the start).
     pub(crate) fn on_pinch(self: &Rc<Self>, scale: f64) {
         let image = self.can_image_zoom_pan();
-        if !(image || self.is_360()) || scale <= 0.0 {
+        let model = self.model_open();
+        if !(image || model || self.is_360()) || scale <= 0.0 {
             return;
         }
         let last = std::mem::replace(&mut self.s.borrow_mut().pinch_last, scale);
         let factor = scale / last;
         if (factor - 1.0).abs() > 1e-3 {
-            if image {
+            if model {
+                self.model_zoom_pinch(factor);
+            } else if image {
                 self.zoom_image_by_pinch(factor);
             } else {
                 self.zoom_by(factor);
@@ -368,10 +362,7 @@ impl Inner {
     /// point.
     pub(crate) fn begin_look(&self, from: (f32, f32)) {
         self.cancel_view_motion();
-        self.s.borrow_mut().look = Some(LookDrag {
-            last: from,
-            samples: Vec::new(),
-        });
+        self.s.borrow_mut().look = Some(LookDrag::begin((f64::from(from.0), f64::from(from.1))));
         self.overlay.set_cursor_from_name(Some("grabbing"));
     }
 
@@ -385,25 +376,16 @@ impl Inner {
         let (dyaw, dpitch) = {
             let mut s = self.s.borrow_mut();
             let Some(l) = s.look.as_mut() else { return };
-            let (dx, dy) = (x - l.last.0, y - l.last.1);
-            if dx == 0.0 && dy == 0.0 {
-                return;
-            }
-            l.last = (x, y);
-            let (dyaw, dpitch) = look360::drag_to_angles(
-                f64::from(dx),
-                f64::from(dy),
+            let Some(angles) = l.moved(
+                (f64::from(x), f64::from(y)),
+                now,
                 fov,
                 f64::from(w),
                 f64::from(h),
-            );
-            l.samples.push(Sample {
-                t: now,
-                dyaw,
-                dpitch,
-            });
-            l.samples.retain(|s| now - s.t <= SAMPLE_KEEP);
-            (dyaw, dpitch)
+            ) else {
+                return;
+            };
+            angles
         };
         self.rotate(dyaw, dpitch);
     }
@@ -421,7 +403,7 @@ impl Inner {
                 self.overlay.set_cursor(None::<&gdk::Cursor>);
             }
         }
-        if coast && let Some(v) = Inertia::from_release(&l.samples, self.seconds()) {
+        if coast && let Some(v) = l.release(self.seconds()) {
             {
                 let mut s = self.s.borrow_mut();
                 s.inertia = Some(v);

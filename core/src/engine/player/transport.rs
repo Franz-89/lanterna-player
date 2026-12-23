@@ -5,6 +5,22 @@ use super::*;
 /// Maximum player volume in percent (allows boosting above 100 %).
 pub const VOLUME_MAX: f64 = 130.0;
 
+/// The volume of 100 %: the top of the range while the window controls a TV, and the mark where the
+/// boost above it starts.
+pub const VOLUME_NORMAL: f64 = 100.0;
+
+/// The largest volume the controls reach: [`VOLUME_MAX`] while playing here, [`VOLUME_NORMAL`] while the
+/// window controls a TV.
+pub fn volume_limit(casting: bool) -> f64 {
+    if casting { VOLUME_NORMAL } else { VOLUME_MAX }
+}
+
+/// The volume after `steps` steps of `step` percent from `current`, kept between 0 and `limit`
+/// (see [`volume_limit`]).
+pub fn step_volume(current: f64, steps: i32, step: u32, limit: f64) -> f64 {
+    (current + f64::from(steps) * f64::from(step)).clamp(0.0, limit)
+}
+
 /// A path that is not a regular file cannot be opened; the refusal leaves the playing file alone.
 fn require_file(path: &Path) -> Result<()> {
     if path.is_file() {
@@ -38,6 +54,33 @@ fn check_playable_file(path: &Path) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// The first file of an AVCHD folder and its playlist, `None` for any other path.
+fn avchd_start(path: &Path) -> Option<(PathBuf, FolderPlaylist)> {
+    if !path.is_dir() {
+        return None;
+    }
+    let playlist = FolderPlaylist::for_avchd(path)?;
+    let first = playlist.current().map(Path::to_path_buf)?;
+    Some((first, playlist))
+}
+
+/// What [`Player::open`](super::Player::open) would refuse for `path`, found without opening anything:
+/// a path that is not a file (a folder is fine when it is an AVCHD recording, an address is fine), an
+/// unsupported camera RAW file, a tracker `.mod` file. Reads the file system. The apps ask before they
+/// stop the TV or the speech work for a new file, so a refused open changes nothing.
+pub fn check_open(path: &Path) -> Result<()> {
+    if address::from_path(path).is_some() || avchd_start(path).is_some() {
+        return Ok(());
+    }
+    check_playable_file(path)
+}
+
+/// What [`Player::open_files`](super::Player::open_files) would refuse for these paths, found
+/// without opening anything: no file of the selection can be played.
+pub fn check_open_files(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
+    first_playable(paths).map(|_| ())
 }
 
 /// The file a selection starts with and the playlist around it, or a refusal when it has none.
@@ -74,15 +117,21 @@ impl Shared {
 
     fn seek_command_for(&self, args: &[&str], loaded_at: Option<Instant>) -> Result<()> {
         let mut file = lock(&self.file);
+        // Nothing to seek in a 3D model.
+        if self.model_open() {
+            return Ok(());
+        }
         if let Some(expected) = loaded_at {
             if file.is_loaded_at(expected) {
                 // Submit while loads are excluded. The event loop handles the command reply.
                 self.mpv.command_async(0, args)?;
                 file.seek_flag = true;
+                file.elsewhere = None;
             }
             return Ok(());
         }
         file.seek_flag = true;
+        file.elsewhere = None;
         drop(file);
         self.mpv.command(args)
     }
@@ -97,17 +146,14 @@ impl Player {
         if let Some(address) = address::from_path(path) {
             return s.load_address(address);
         }
-        if path.is_dir()
-            && let Some(playlist) = FolderPlaylist::for_avchd(path)
-            && let Some(first) = playlist.current().map(Path::to_path_buf)
-        {
+        if let Some((first, playlist)) = avchd_start(path) {
             let split = crate::media::split::for_file(&first);
-            let plan = s.load_plan(&first, split);
+            let plan = s.load_plan(&first, split)?;
             return s.load_planned(&first, Some(playlist), plan);
         }
         check_playable_file(path)?;
         let (playlist, split) = FolderPlaylist::for_open(path);
-        let plan = s.load_plan(path, split);
+        let plan = s.load_plan(path, split)?;
         s.load_planned(path, Some(playlist), plan)
     }
 
@@ -119,8 +165,31 @@ impl Player {
     /// Replaces the playlist with the supported files in the selection and opens the first one.
     pub fn open_files(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
         let s = self.alive()?;
-        let (path, playlist) = first_playable(paths)?;
-        s.load(&path, Some(playlist))
+        let mut paths: Vec<PathBuf> = paths
+            .into_iter()
+            .map(|p| p.as_ref().to_path_buf())
+            .collect();
+        // A model that cannot be read is skipped like a camera RAW file when another file of the
+        // selection can open; the error is the model's when none can.
+        let mut refused = None;
+        loop {
+            let (path, playlist) = match first_playable(&paths) {
+                Ok(first) => first,
+                Err(e) => return Err(refused.unwrap_or(e)),
+            };
+            match s.load(&path, Some(playlist)) {
+                Err(e)
+                    if e.is_open_refused()
+                        && crate::media::formats::is_model_file(&path)
+                        && paths.len() > 1 =>
+                {
+                    paths.retain(|p| *p != path);
+                    refused.get_or_insert(e);
+                }
+                Err(e) => return Err(refused.unwrap_or(e)),
+                Ok(()) => return Ok(()),
+            }
+        }
     }
 
     /// Replaces the playlist with an ordered selection without reloading: the file that is playing
@@ -170,8 +239,11 @@ impl Player {
 
     /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn toggle_pause(&self) -> Result<()> {
-        let s = self.alive()?;
-        if s.mpv.get_property_bool("pause").unwrap_or(false) && self.restart_if_finished()? {
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
+        let paused = s.mpv.get_property_bool("pause").unwrap_or(false);
+        if paused && (s.waiting.load(Ordering::SeqCst) || self.restart_if_finished()?) {
             return Ok(());
         }
         s.mpv.command(&["cycle", "pause"])
@@ -179,10 +251,14 @@ impl Player {
 
     /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn set_paused(&self, paused: bool) -> Result<()> {
-        if !paused && self.restart_if_finished()? {
+        // A pause set while a 3D model is open would stay for the next video.
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
+        if !paused && (s.waiting.load(Ordering::SeqCst) || self.restart_if_finished()?) {
             return Ok(());
         }
-        self.alive()?.mpv.set_property_bool("pause", paused)
+        s.mpv.set_property_bool("pause", paused)
     }
 
     /// With `keep-open` the player stays paused on the last frame at the end of a file, and plain
@@ -190,6 +266,10 @@ impl Player {
     /// after the end is not missed. Returns whether playback restarted.
     fn restart_if_finished(&self) -> Result<bool> {
         let s = self.alive()?;
+        // On its way to where a TV was: mpv may not have left the end yet.
+        if lock(&s.file).elsewhere.is_some() {
+            return Ok(false);
+        }
         if !s.mpv.get_property_bool("eof-reached").unwrap_or(false) {
             return Ok(false);
         }
@@ -282,7 +362,7 @@ impl Player {
             return Err(CoreError::Io(format!("not a file: {}", path.display())));
         }
         // Reads the files, so it runs without the lock; the checks are repeated once it is taken.
-        let plan = s.load_plan(path, crate::media::split::for_file(path));
+        let plan = s.load_plan(path, crate::media::split::for_file(path))?;
         {
             let mut f = lock(&s.file);
             if stale(&f) {
@@ -310,11 +390,23 @@ impl Player {
     }
 
     /// Volume in percent, clamped to 0..=[`VOLUME_MAX`].
+    /// This is the user's volume (keys, wheel, slider, menu, media keys, remote): it is kept, shown
+    /// in the state and saved; a sleep-timer fade in progress scales from it at once.
     pub fn set_volume(&self, volume: f64) -> Result<()> {
         check_finite(volume)?;
-        self.alive()?
-            .mpv
-            .set_property_f64("volume", volume.clamp(0.0, VOLUME_MAX))
+        let s = self.alive()?;
+        let volume = volume.clamp(0.0, VOLUME_MAX);
+        let output = lock(&s.volume).set_user(volume);
+        lock(&s.state).volume = volume;
+        s.mpv.set_property_f64("volume", output)
+    }
+
+    /// The sleep timer's fade: the output plays at `gain` (0..=1) times the user's volume, which
+    /// stays as it is. 1 ends the fade.
+    pub fn set_fade_gain(&self, gain: f64) -> Result<()> {
+        let s = self.alive()?;
+        let output = lock(&s.volume).set_gain(gain);
+        s.mpv.set_property_f64("volume", output)
     }
 
     pub fn set_muted(&self, muted: bool) -> Result<()> {
@@ -374,6 +466,8 @@ impl Player {
         let target = s.step_playlist(forward);
         match target {
             Some(p) => {
+                // A file that cannot open (a model that cannot be read, like a picture that cannot be
+                // decoded) leaves the playlist index on it: the next step goes past it.
                 s.load(&p, None)?;
                 Ok(true)
             }
@@ -381,6 +475,43 @@ impl Player {
                 s.slideshow_interact();
                 Ok(false)
             }
+        }
+    }
+
+    /// While `true` a TV plays in place of this player, which does not start: not when it is told to, and not
+    /// for a file opened at the end of another one. Pausing works.
+    pub fn set_waiting(&self, waiting: bool) {
+        self.shared.waiting.store(waiting, Ordering::SeqCst);
+    }
+
+    /// The load of the open file, as reported in `MediaInfo::loaded_at`. `None` while nothing is loaded.
+    pub fn loaded_at(&self) -> Option<Instant> {
+        let file = lock(&self.shared.file);
+        file.loaded.then_some(file.loaded_at).flatten()
+    }
+
+    /// Tells where a TV has got to in the load `loaded_at` while this player waits, paused: from now on that
+    /// is the position saved for the file, whatever ends the playback (another file, closing the app, a
+    /// crash). Ignored when another load is open. It counts until the playback goes on or jumps here.
+    pub fn set_position_elsewhere(&self, loaded_at: Instant, secs: f64) {
+        let mut file = lock(&self.shared.file);
+        if secs.is_finite() && secs >= 0.0 && file.is_loaded_at(loaded_at) {
+            file.elsewhere = Some(secs);
+        }
+    }
+
+    /// The TV is done: the load `loaded_at` goes to the position it had got to, which stays the one to save
+    /// until the playback goes on. Ignored when another load is open.
+    pub fn move_from_elsewhere(&self, loaded_at: Instant, secs: f64) {
+        self.set_position_elsewhere(loaded_at, secs);
+        let mut file = lock(&self.shared.file);
+        if file.elsewhere != Some(secs) || !file.is_loaded_at(loaded_at) {
+            return;
+        }
+        let args = ["seek", &format!("{secs:.3}"), SeekPrecision::Exact.flags()];
+        match self.alive().and_then(|s| s.mpv.command_async(0, &args)) {
+            Ok(()) => file.seek_flag = true,
+            Err(e) => log::warn!("cannot go to the position of the TV: {e}"),
         }
     }
 
@@ -397,6 +528,17 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_steps_stop_at_the_limit_of_the_target() {
+        assert_eq!(volume_limit(false), 130.0);
+        assert_eq!(volume_limit(true), 100.0);
+        assert_eq!(step_volume(100.0, 1, 5, volume_limit(false)), 105.0);
+        assert_eq!(step_volume(128.0, 1, 5, volume_limit(false)), 130.0);
+        assert_eq!(step_volume(98.0, 1, 5, volume_limit(true)), 100.0);
+        assert_eq!(step_volume(2.0, -1, 5, volume_limit(false)), 0.0);
+        assert_eq!(step_volume(50.0, -3, 2, volume_limit(false)), 44.0);
+    }
 
     #[test]
     fn an_intro_seek_requires_the_original_load_to_be_ready() {

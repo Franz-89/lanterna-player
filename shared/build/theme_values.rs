@@ -1,8 +1,7 @@
-//! Build-script helper for the interface values shared by the three apps (`shared/theme/theme.toml`):
-//! loading, validation and the generation of the Rust constants. Included by the build scripts of the
-//! Windows kit and of the Linux app with `#[path]`, so the rules exist once. The generated file is
-//! `include!`d by each app's `theme` module, which defines `Color` (`Color::rgba(r, g, b, a)`). Panics
-//! with the name of the file at fault, which is how a build script reports an error.
+//! Build-script helper for the interface values shared by the three apps (`shared/theme/theme.toml`): loading,
+//! validation and the generation of the Rust constants, for the `theme` module of core, which defines `Color`
+//! (`Color::rgba(r, g, b, a)`). Panics with the name of the file at fault, which is how a build script reports an
+//! error.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -27,8 +26,29 @@ pub fn generate(path: &Path) -> String {
     generate_from(&input, &path.display().to_string())
 }
 
+/// Stops the build unless `section` of the file at `path` has every key of `keys`: the code that reads the
+/// generated constants names them, and a missing one would otherwise show up as an unknown name in Rust code.
+pub fn require(path: &Path, section: &str, keys: &[&str]) {
+    let source = path.display().to_string();
+    let input =
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    let table: toml::Table =
+        toml::from_str(&input).unwrap_or_else(|e| panic!("{source}: invalid TOML: {e}"));
+    let entries = table
+        .get(section)
+        .unwrap_or_else(|| panic!("{source}: missing section [{section}]"))
+        .as_table()
+        .unwrap_or_else(|| panic!("{source}: [{section}] must be a table"));
+    for key in keys {
+        assert!(
+            entries.contains_key(*key),
+            "{source}: [{section}] is missing the key `{key}`"
+        );
+    }
+}
+
 /// Same as `generate`, for a text already read; `source` names it in error messages.
-pub fn generate_from(input: &str, source: &str) -> String {
+fn generate_from(input: &str, source: &str) -> String {
     let table: toml::Table =
         toml::from_str(input).unwrap_or_else(|e| panic!("{source}: invalid TOML: {e}"));
     for name in table.keys() {
@@ -42,7 +62,7 @@ pub fn generate_from(input: &str, source: &str) -> String {
     );
     for section in SECTIONS {
         let Some(entries) = table.get(section) else {
-            continue;
+            panic!("{source}: missing section [{section}]");
         };
         let entries = entries
             .as_table()

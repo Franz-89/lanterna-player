@@ -6,8 +6,11 @@ use adw::prelude::*;
 use std::time::Duration;
 
 use lanterna_core::Repeat;
+use lanterna_core::media::file_end::{FileEnd, FileEndFacts, decide_file_end};
 use lanterna_core::media::next_episode::NextView;
-use lanterna_core::media::sleep::SleepSetting;
+use lanterna_core::media::prompts::{
+    NextKey, PromptKeyAction, autoplay_eligible, autoplay_settings_enabled, next_prompt_key,
+};
 
 use super::prompts::{CountdownClock, Prompt};
 use crate::app::state::Inner;
@@ -17,107 +20,25 @@ use crate::i18n::{self, Key as Text};
 use crate::input::{Key, Mods};
 use crate::theme;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PromptKeyAction {
-    Cancel,
-    PlayNow,
-}
-
-/// Only fresh, unmodified Escape or Enter presses act on the next-episode prompt.
-pub(super) fn decide_next_prompt_key(
-    key: Key,
-    mods: Mods,
-    repeat: bool,
-    has_focus: bool,
-    prompt_active: bool,
-) -> Option<PromptKeyAction> {
-    if !prompt_active || repeat || mods.ctrl || mods.alt || mods.shift {
-        return None;
-    }
-    match key {
-        Key::Escape => Some(PromptKeyAction::Cancel),
-        Key::Enter if !has_focus => Some(PromptKeyAction::PlayNow),
-        _ => None,
-    }
-}
-
-/// What the end of a file in picture-in-picture needs to know: no button or countdown shows there,
-/// but the file plays to its real end and the next episode then starts by itself when the
-/// countdown would have been allowed in the normal window.
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct PipEnd {
-    pub in_pip: bool,
-    /// "Next episode automatically" is on and neither repeat file, an A-B loop nor an end-of-file
-    /// sleep timer forbids it.
-    pub autoplay_allowed: bool,
-    /// The next file is the following episode.
-    pub following_episode: bool,
-    /// The file has a countdown trigger (it is long enough).
-    pub has_trigger: bool,
-    /// The next episode was already started (by Enter, or by this end).
-    pub started: bool,
-}
-
-impl PipEnd {
-    fn plays_on(self) -> bool {
-        self.in_pip
-            && self.autoplay_allowed
-            && self.following_episode
-            && self.has_trigger
-            && !self.started
-    }
-}
-
-pub(super) fn decide_file_end(
-    sleep_stopped: bool,
-    overlay_held: bool,
-    next_finished_at_eof: bool,
-    next_cancelled: bool,
-    sleep_plays_through: bool,
-    is_last: bool,
-    pip: PipEnd,
-) -> FileEnd {
-    if sleep_stopped || overlay_held {
-        return FileEnd::Stop;
-    }
-    if next_finished_at_eof {
-        return FileEnd::Advanced;
-    }
-    if next_cancelled {
-        return FileEnd::Stop;
-    }
-    if pip.plays_on() {
-        return FileEnd::Advanced;
-    }
-    if sleep_plays_through && !is_last {
-        return FileEnd::Advanced;
-    }
-    FileEnd::Continue
-}
-
-/// What the end of a file means for the playlist.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileEnd {
-    /// The next file was started.
-    Advanced,
-    /// Playback stays at the end: the timer ran out or the next episode was cancelled.
-    Stop,
-    /// Nothing from this feature; the usual end-of-file rules apply.
-    Continue,
-}
-
 impl Inner {
     pub(crate) fn next_autoplay_settings_enabled(&self) -> bool {
-        self.controller.settings().auto_next_episode
-            && self.series.borrow().sleep.setting() != SleepSetting::EndOfFile
-            && self.controller.repeat() != Repeat::File
-            && self.s.borrow().ab_loop == AbLoop::Off
+        autoplay_settings_enabled(
+            self.controller.settings().auto_next_episode,
+            self.series.borrow().sleep.setting(),
+            self.controller.repeat() == Repeat::File,
+            self.s.borrow().ab_loop != AbLoop::Off,
+        )
     }
 
     pub(crate) fn next_autoplay_eligible(&self) -> bool {
         let enabled = self.next_autoplay_settings_enabled();
         let sr = self.series.borrow();
-        enabled && sr.next.has_trigger() && sr.next.is_candidate() && !sr.next.is_cancelled()
+        autoplay_eligible(
+            enabled,
+            sr.next.has_trigger(),
+            sr.next.is_candidate(),
+            sr.next.is_cancelled(),
+        )
     }
 
     /// Returns true when the countdown advanced playback to the next file.
@@ -207,7 +128,13 @@ impl Inner {
                 !s.panel_open && !s.popover_open && self.next_prompt_active(),
             )
         };
-        match decide_next_prompt_key(key, mods, repeat, has_focus, active) {
+        let key = match key {
+            Key::Escape => Some(NextKey::Escape),
+            Key::Enter => Some(NextKey::Enter),
+            _ => None,
+        };
+        let modified = mods.primary || mods.alt || mods.shift;
+        match next_prompt_key(key, modified, repeat, has_focus, active) {
             Some(PromptKeyAction::Cancel) => {
                 self.next_cancel();
                 true
@@ -302,26 +229,26 @@ impl Inner {
                 sr.sleep.plays_through(),
             )
         };
-        let pip = {
+        let (has_trigger, candidate, started) = {
             let sr = self.series.borrow();
-            PipEnd {
-                in_pip: crate::pip::is_pip(),
-                autoplay_allowed: enabled,
-                following_episode: sr.next.is_candidate(),
-                has_trigger: sr.next.has_trigger(),
-                started: sr.next_started,
-            }
+            (
+                sr.next.has_trigger(),
+                sr.next.is_candidate(),
+                sr.next_started,
+            )
         };
         let sleep_held = self.series.borrow().sleep_hold.is_held();
-        let decision = decide_file_end(
-            sleep_held,
-            false,
-            finished,
-            cancelled,
-            plays_through,
+        let decision = decide_file_end(FileEndFacts {
+            sleep_stopped: sleep_held,
+            overlay_held: false,
+            next_finished_at_end: finished,
+            next_cancelled: cancelled,
+            sleep_plays_through: plays_through,
             is_last,
-            pip,
-        );
+            in_pip: crate::pip::is_pip(),
+            autoplay_eligible: autoplay_eligible(enabled, has_trigger, candidate, cancelled),
+            next_started: started,
+        });
         if finished {
             self.series.borrow_mut().next_counting = false;
             self.show_next(None, self.series_now_ms());

@@ -9,7 +9,6 @@ use crate::controls::scrub::Throttle;
 use crate::controls::thumb::{ThumbCache, ThumbWorker};
 use crate::draw::anim::Animator;
 use crate::empty_state::widget::Empty;
-use crate::input::WheelSteps;
 use crate::panels::about::licences::Licences;
 use crate::theme;
 use adw::prelude::*;
@@ -101,7 +100,7 @@ pub(crate) struct State {
     pub(crate) scrub_throttle: Throttle,
     pub(crate) scrub_timer: Option<glib::SourceId>,
     /// The volume slider beside the speaker: wanted open, or closing after its delay.
-    pub(crate) volume_expand: crate::controls::volume::VolumeExpandState,
+    pub(crate) volume_opening: lanterna_core::controls::VolumeOpening,
     pub(crate) volume_collapse_timer: Option<glib::SourceId>,
     pub(crate) popover_open: bool,
     /// Aspect ratio chosen from the menu for the open file.
@@ -124,7 +123,7 @@ pub(crate) struct State {
     pub(crate) held: std::collections::HashSet<u32>,
     /// The control with the keyboard focus ring (Tab), if any.
     pub(crate) focus: Option<WidgetId>,
-    pub(crate) wheel: WheelSteps,
+    pub(crate) wheel: lanterna_core::input::WheelSteps,
     /// Where a press on the video started, while it may still become a window drag.
     pub(crate) window_drag_from: Option<(f32, f32)>,
     /// The press became a window drag: it is not a click.
@@ -168,9 +167,11 @@ pub(crate) struct State {
     /// The 360 mode chosen from the menu for the open file (`None`: automatic).
     pub(crate) proj_choice: Option<ProjectionOverride>,
     /// A drag on the video that turns a 360 view.
-    pub(crate) look: Option<crate::view360::look::LookDrag>,
+    pub(crate) look: Option<lanterna_core::video360::look::LookDrag>,
     /// A drag that moves an enlarged picture: where the pointer was last.
     pub(crate) image_pan: Option<(f32, f32)>,
+    /// A drag that turns or moves a 3D model.
+    pub(crate) model_drag: Option<crate::model_mode::ModelDrag>,
     /// Whether the slideshow ran at the last state report (a change is told on screen).
     pub(crate) last_slideshow: bool,
     /// The view keeps turning after a drag was released.
@@ -212,16 +213,12 @@ pub(crate) struct Inner {
     pub(crate) s: RefCell<State>,
     /// The TVs found and the cast mode.
     pub(crate) cast: RefCell<crate::cast::CastState>,
-    /// What the cast worker threads report, for the main loop.
-    pub(crate) cast_events: std::sync::Arc<crate::cast::Events>,
-    /// The generated subtitles: the run, the track and what the worker threads report.
+    /// The generated and translated subtitles: what the controller of the core knows, its worker
+    /// threads, and what is on screen of them.
     pub(crate) speech: RefCell<crate::speech::speech_ui::SpeechUi>,
-    /// The translation of subtitles: the run and the translated track.
-    pub(crate) translate: RefCell<crate::speech::translate_ui::TranslateUi>,
-    /// Automatic translation: the question, the option's runs and the indicator.
-    pub(crate) auto: RefCell<crate::speech::auto_translate_ui::AutoUi>,
     /// The audio alignment of the subtitles that runs, if one does.
     pub(crate) sync: RefCell<crate::tracks::sync::SubtitleSyncUi>,
+    pub(crate) screen_reader: crate::platform::screen_reader::ScreenReader,
     /// Skip button, next episode and sleep timer.
     pub(crate) series: RefCell<crate::series::Series>,
     /// The phone remote session, off until the user opens it.
@@ -269,7 +266,6 @@ pub fn stop_speech() {
         inner.cancel_subtitle_sync(false);
         inner.intro_closed();
         inner.speech_shutdown();
-        inner.translate_shutdown();
     }
 }
 
@@ -282,6 +278,7 @@ impl Controls {
         video: crate::video::VideoView,
     ) -> Controls {
         let inner = Rc::new(Inner {
+            screen_reader: crate::platform::screen_reader::ScreenReader::start(),
             video,
             layer: parts.layer,
             window: window.clone(),
@@ -291,12 +288,10 @@ impl Controls {
             controller: controller.clone(),
             menus: std::cell::OnceCell::new(),
             cast: RefCell::new(crate::cast::CastState::new()),
-            cast_events: crate::cast::Events::new(),
             speech: RefCell::new(crate::speech::speech_ui::SpeechUi::new(
                 crate::speech::Dirs::resolve(),
+                !controller.persists(),
             )),
-            translate: RefCell::new(crate::speech::translate_ui::TranslateUi::new()),
-            auto: RefCell::default(),
             sync: RefCell::default(),
             series: RefCell::new(crate::series::Series::new()),
             remote: RefCell::new(crate::remote::Remote::new()),
@@ -334,7 +329,7 @@ impl Controls {
                 tooltip_visible: false,
                 scrub_throttle: Throttle::new(theme::SCRUB_INTERVAL),
                 scrub_timer: None,
-                volume_expand: Default::default(),
+                volume_opening: Default::default(),
                 volume_collapse_timer: None,
                 popover_open: false,
                 aspect: crate::menus::Aspect::Auto,
@@ -346,7 +341,7 @@ impl Controls {
                 ready: false,
                 held: std::collections::HashSet::new(),
                 focus: None,
-                wheel: WheelSteps::default(),
+                wheel: lanterna_core::input::WheelSteps::new(1.0),
                 window_drag_from: None,
                 window_dragged: false,
                 idle_timer: None,
@@ -358,6 +353,7 @@ impl Controls {
                 pip_hint_shown: false,
                 look: None,
                 image_pan: None,
+                model_drag: None,
                 last_slideshow: false,
                 inertia: None,
                 inertia_t: Instant::now(),
@@ -395,6 +391,7 @@ impl Controls {
         inner.install_menus();
         inner.install_cast();
         inner.install_remote();
+        inner.install_model_mode();
         inner.install_speech();
         inner.install_credentials_cleanup();
         let weak = Rc::downgrade(&inner);

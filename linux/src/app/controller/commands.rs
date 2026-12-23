@@ -1,24 +1,11 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
-use lanterna_core::library::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
-use lanterna_core::media::address;
-use lanterna_core::media::formats::is_media_file;
-use lanterna_core::video360::insta360::{full_resolution_for_lrv, lrv_original_of};
+use lanterna_core::library::playlist::{
+    OpenSelection, OpenSelectionPolicy, OpenTarget, prepare_open, split_addresses,
+};
+use lanterna_core::video360::insta360::full_resolution_offer;
 
 use super::*;
-
-/// The entry of an explicit selection that is an Insta360 LRV preview whose complete original sits
-/// beside it, with that original's path: only the entry this request starts playing is eligible,
-/// the first media file. Reads the disk, so it runs on the command thread.
-pub(super) fn preview_to_ask_about(paths: &[PathBuf]) -> Option<(usize, PathBuf)> {
-    let single = paths.len() == 1;
-    let index = paths.iter().position(|p| single || is_media_file(p))?;
-    let preview = &paths[index];
-    // The name decides first: most files are not LRVs and need no disk access.
-    lrv_original_of(preview)?;
-    preview.is_file().then_some(())?;
-    Some((index, full_resolution_for_lrv(preview)?))
-}
 
 impl Controller {
     // ---- commands (queued; they never block the main loop)
@@ -104,29 +91,19 @@ impl Controller {
         let bridge = self.bridge.clone();
         let serial = self.open_serial.get();
         self.run("open", None, move |p| {
-            // An address is not a file on disk (pruning missing files would drop it) and cannot
-            // join a playlist of files: files win, and the notice names no address.
-            let (addresses, paths): (Vec<_>, Vec<_>) = paths
-                .into_iter()
-                .partition(|path| address::from_path(path).is_some());
-            if paths.is_empty() {
-                let [first, rest @ ..] = addresses.as_slice() else {
-                    return Ok(());
-                };
-                if !rest.is_empty() {
-                    bridge.push(Raw::Error(
-                        "cannot open more than one address at a time".into(),
-                    ));
+            let (target, notice) = split_addresses(paths);
+            if let Some(notice) = notice {
+                bridge.push(Raw::Error(notice.to_string()));
+            }
+            let paths = match target {
+                OpenTarget::Nothing => return Ok(()),
+                OpenTarget::Address(address) => {
+                    return p.open(&address).inspect_err(|e| {
+                        bridge.push(Raw::Error(format!("cannot open address: {e}")))
+                    });
                 }
-                return p
-                    .open(first)
-                    .inspect_err(|e| bridge.push(Raw::Error(format!("cannot open address: {e}"))));
-            }
-            if !addresses.is_empty() {
-                bridge.push(Raw::Error(
-                    "cannot open an address together with files".into(),
-                ));
-            }
+                OpenTarget::Files(paths) => paths,
+            };
             let selection = prepare_open(
                 paths,
                 OpenSelectionPolicy {
@@ -136,7 +113,7 @@ impl Controller {
             );
             let selection = if may_ask {
                 let paths = selection.into_paths();
-                if let Some((index, original)) = preview_to_ask_about(&paths) {
+                if let Some((index, original)) = full_resolution_offer(&paths) {
                     bridge.push(Raw::FullResolution {
                         serial,
                         paths,
@@ -160,6 +137,8 @@ impl Controller {
             result.inspect_err(|e| {
                 if let Some(maker) = e.unsupported_raw_maker() {
                     bridge.push(Raw::UnsupportedCamera(maker.to_string()));
+                } else if let Some(refusal) = refusal_of(e) {
+                    bridge.push(refusal);
                 } else {
                     bridge.push(Raw::Error(format!(
                         "cannot open {}: {e}",
@@ -503,7 +482,9 @@ impl Controller {
                     Ok(())
                 }
                 Err(e) => {
-                    bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display())));
+                    bridge.push(refusal_of(&e).unwrap_or_else(|| {
+                        Raw::Error(format!("cannot open {}: {e}", path.display()))
+                    }));
                     Err(e)
                 }
             }

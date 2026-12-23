@@ -14,7 +14,13 @@ impl Shared {
     }
 
     pub(super) fn record_resume(&self, f: &FileCtx) {
-        if f.blocks_resume() || !lock(&self.settings).remember_position {
+        // Only while the player waits: once it plays, its own position counts, however it was started.
+        let elsewhere = f.elsewhere.filter(|_| lock(&self.state).paused);
+        let blocked = match elsewhere {
+            Some(_) => !f.loaded,
+            None => f.blocks_resume(),
+        };
+        if blocked || !lock(&self.settings).remember_position {
             return;
         }
         let (Some(key), Some(kind)) = (f.key.as_deref(), f.kind) else {
@@ -22,7 +28,11 @@ impl Shared {
         };
         let (position, duration, address_seekable) = {
             let st = lock(&self.state);
-            (st.position, st.duration, st.address_seekable)
+            (
+                elsewhere.unwrap_or(st.position),
+                st.duration,
+                st.address_seekable,
+            )
         };
         if (f.address.is_none() || address_seekable)
             && self
@@ -114,6 +124,8 @@ impl Shared {
                 ev => self.handle(ev, &mut dirty),
             }
         }
+        // After the mpv events that were waiting: a model that opened replaced their file.
+        dirty |= self.check_model_loaded();
         if dirty
             || self.state_dirty.swap(false, Ordering::SeqCst)
             || lock(&self.position_pace).flush_due(Instant::now())
@@ -164,7 +176,30 @@ impl Shared {
         }
     }
 
+    /// One mpv event. Events about the file a 3D model replaced are dropped; one that was being handled
+    /// while the model opened may have written the state of that file, which is put back afterwards.
     fn handle(&self, ev: MpvEvent, dirty: &mut bool) {
+        let epoch = self.model_epoch.load(Ordering::SeqCst);
+        self.handle_event(ev, dirty);
+        if self.model_epoch.load(Ordering::SeqCst) != epoch {
+            self.reassert_model_state();
+            *dirty = true;
+        }
+    }
+
+    fn handle_event(&self, ev: MpvEvent, dirty: &mut bool) {
+        // Kept also while a clip plays or a 3D model is open: the next file starts from what the output is then.
+        if let MpvEvent::PropertyChange { name, value, .. } = &ev
+            && name == "audio-out-params/format"
+        {
+            let passthrough = bitstream_output(value.as_str()) && !self.output_is_null();
+            self.output_is_bitstream
+                .store(passthrough, Ordering::SeqCst);
+        }
+        // While a 3D model is open the events of mpv are about a file that is gone.
+        if super::model_view::ignored_while_model_open(&ev) && self.model_open() {
+            return;
+        }
         match ev {
             MpvEvent::StartFile => {
                 self.reset_bitstream();
@@ -342,6 +377,9 @@ impl Shared {
         if name == "time-pos" && is_image && !image_timeline {
             return false;
         }
+        if name == "pause" && matches!(value, MpvNode::Flag(false)) {
+            lock(&self.file).elsewhere = None;
+        }
         let mut notify_eof = false;
         let mut save_now = false;
         let mut rearm_watch = false;
@@ -366,11 +404,12 @@ impl Shared {
                     save_now = *v && !st.paused;
                     st.paused = *v;
                 }
-                ("volume", MpvNode::Double(v)) => st.volume = *v,
+                // The state shows the user's volume, not the faded output mpv reports.
+                ("volume", MpvNode::Double(_)) => st.volume = lock(&self.volume).user(),
                 ("mute", MpvNode::Flag(v)) => st.muted = *v,
                 ("speed", MpvNode::Double(v)) => st.speed = *v,
-                ("audio-out-params/format", value) => {
-                    let passthrough = bitstream_output(value.as_str()) && !self.output_is_null();
+                ("audio-out-params/format", _) => {
+                    let passthrough = self.output_is_bitstream.load(Ordering::SeqCst);
                     if passthrough == st.audio_passthrough {
                         return false;
                     }
@@ -450,6 +489,10 @@ impl Shared {
     }
 
     fn on_end_file(&self, reason: EndFileReason, error: Option<String>, dirty: &mut bool) {
+        // The end of a file a 3D model replaced is not the model's.
+        if self.model_open() {
+            return;
+        }
         match reason {
             EndFileReason::Eof => self.on_eof(),
             EndFileReason::Error => {
@@ -489,11 +532,24 @@ impl Shared {
     }
 
     /// FILE_LOADED publishes the information prepared by the hook unless another load superseded it.
+    ///
+    /// mpv's playback thread now opens the decoders and the audio output (about 100 ms), and every
+    /// call to it waits for them. So what the listener needs was read in the hook or observed, and
+    /// mpv is asked only for a file that has something to put back.
     fn on_file_loaded(&self) {
         let loaded_at = Instant::now();
         let info = {
             let mut f = lock(&self.file);
-            let Some(mut info) = f.pending.take() else {
+            // A file that a 3D model replaced meanwhile is not announced.
+            if self.model_open() {
+                return;
+            }
+            let Some(PendingLoad {
+                mut info,
+                address_seekable,
+                address_preview,
+            }) = f.pending.take()
+            else {
                 return;
             };
             info.loaded_at = loaded_at;
@@ -540,20 +596,15 @@ impl Shared {
             if wake_image {
                 self.wake_view();
             }
-            let speed = self.mpv.get_property_f64("speed").unwrap_or(1.0);
-            let address_seekable =
-                f.address.is_some() && address::seekable(&self.mpv, info.duration);
-            let address_preview =
-                address_seekable && address::preview_allowed(&self.mpv, info.duration);
-            let output = self.mpv.get_property_string("audio-out-params/format").ok();
-            let passthrough = bitstream_output(output.as_deref()) && !self.output_is_null();
-            log::debug!(
-                "playback loaded: address={} seekable={} speed={speed}x audio_passthrough={passthrough}",
-                f.address.is_some(),
-                address_seekable
-            );
+            // No change is reported when the output stays as the previous file left it.
+            let passthrough = self.output_is_bitstream.load(Ordering::SeqCst);
             let mut st = lock(&self.state);
-            st.speed = speed;
+            log::debug!(
+                "playback loaded: address={} seekable={} speed={}x audio_passthrough={passthrough}",
+                f.address.is_some(),
+                address_seekable,
+                st.speed
+            );
             st.address_seekable = address_seekable;
             st.address_preview = address_preview;
             st.audio_passthrough = passthrough;
@@ -598,10 +649,14 @@ impl Shared {
                 .as_mut()
                 .and_then(|p| p.carried.take())
                 .or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
+            let put_back = carried.is_some();
             if let Some(carried) = carried {
                 carried.apply(&self.mpv);
             }
-            if let Some(key) = f.key.as_deref() {
+            // Otherwise the tracks are the ones chosen in the hook.
+            if let Some(key) = f.key.as_deref()
+                && (put_back || lock(&self.resume).subtitle_preferences(key).has_tracks())
+            {
                 let (primary, secondary) = self.restore_subtitles(key, &f);
                 let mut st = lock(&self.state);
                 st.subtitle_track = primary;
@@ -610,9 +665,9 @@ impl Shared {
             (info, f.generation, f.log_notice.take())
         };
         let (info, generation, log_notice) = info;
+        self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
         // The picture exists now, so its declared range is known.
         self.sync_log_range();
-        self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
         if let Some((file, reason)) = log_notice {
             self.call_listener("on_log_colors_unavailable", |l| {
                 l.on_log_colors_unavailable(file, reason)

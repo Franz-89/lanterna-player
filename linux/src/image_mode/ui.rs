@@ -21,6 +21,7 @@ impl Inner {
     /// changing the bar.
     pub(crate) fn sync_bar_set(self: &Rc<Self>) {
         self.end_image_pan();
+        self.end_model_drag();
         if !self.profile().pip && crate::pip::is_pip() {
             self.leave_pip();
         }

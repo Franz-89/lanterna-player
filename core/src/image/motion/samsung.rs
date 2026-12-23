@@ -5,6 +5,7 @@
 use std::io::{Read, Seek};
 
 use super::Budget;
+use crate::common::binary::bytes::le32 as le32_at;
 
 const MOTION_BLOCK: &[u8] = b"MotionPhoto_Data";
 /// Entries and name bytes read: a real trailer lists a handful.
@@ -16,7 +17,7 @@ const TAIL: u64 = 8;
 const BLOCK_HEAD: u64 = 8;
 
 fn le32(b: &[u8]) -> Option<u64> {
-    Some(u64::from(u32::from_le_bytes(b.get(..4)?.try_into().ok()?)))
+    le32_at(b, 0).map(u64::from)
 }
 
 /// `(offset, len)` of the clip behind the trailer of the file `r`.

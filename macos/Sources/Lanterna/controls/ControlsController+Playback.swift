@@ -29,7 +29,7 @@ extension ControlsController {
 
     /// The D key and the menu item: the settings carry the choice.
     func toggleClearerDialogue() {
-        guard hasMedia, let player, var settings = player.settings else { return }
+        guard let player, var settings = player.settings else { return }
         settings.clearerDialogue.toggle()
         player.updateSettings(settings)
         clearerDialogueNotice()
@@ -94,10 +94,19 @@ extension ControlsController {
         }
     }
 
+    /// Where the player is at this moment, for the actions that record or compare a time: `state` holds the position last
+    /// reported, which can be a tenth of a second old.
+    /// The reported position stays when the player has gone on to another file, or when a TV plays this one.
+    var positionNow: Double {
+        guard !cast.isActive, let now = player?.currentState(), now.path == state.path else { return state.position }
+        return now.position
+    }
+
     /// B and the menu item: sets A, then B (the stretch loops, drawn on the seek bar), then clears.
     func cycleAbLoop() {
         guard canRepeatAb, let info else { return }
-        let position = min(max(scrub ?? settling?.target ?? state.position, 0), state.duration)
+        // The last committed seek while the player catches up, never the pointer of a drag in progress.
+        let position = min(max(settling?.target ?? positionNow, 0), state.duration)
         let old = abLoop
         abLoop = old.advance(at: position)
         let range = abLoop.range

@@ -32,21 +32,12 @@ fn read_trak<R: Read + Seek>(
     steps: &mut usize,
     out: &mut Mp4Tracks,
 ) {
-    let kids = children(r, trak.content(), trak.end(), len, steps, 32);
-    let Some(mdia) = kids.iter().find(|k| &k.kind == b"mdia") else {
+    let Some(track) = track_entry(r, trak, len, steps, Walk::Lenient) else {
         return;
     };
-    let kids = children(r, mdia.content(), mdia.end(), len, steps, 16);
-    let Some(hdlr) = kids.iter().find(|k| &k.kind == b"hdlr") else {
-        return;
-    };
-    // full box (4) + pre_defined (4) + handler_type (4)
-    let Some(h) = read_at(r, hdlr.content(), 12, len) else {
-        return;
-    };
-    match &h[8..12] {
-        b"soun" => out.audio = true,
-        b"vide" => match read_video_entry(r, &kids, len, steps) {
+    match track.handler.as_ref() {
+        Some(b"soun") => out.audio = true,
+        Some(b"vide") => match read_video_entry(r, track.entry, len) {
             VideoEntry::Cover => {}
             VideoEntry::Picture(t) => {
                 out.declared_video += 1;
@@ -67,21 +58,7 @@ enum VideoEntry {
     Unreadable,
 }
 
-fn read_video_entry<R: Read + Seek>(
-    r: &mut R,
-    mdia_kids: &[BoxHdr],
-    len: u64,
-    steps: &mut usize,
-) -> VideoEntry {
-    let entry = (|| {
-        let minf = mdia_kids.iter().find(|k| &k.kind == b"minf")?;
-        let kids = children(r, minf.content(), minf.end(), len, steps, 16);
-        let stbl = kids.iter().find(|k| &k.kind == b"stbl")?;
-        let kids = children(r, stbl.content(), stbl.end(), len, steps, 32);
-        let stsd = kids.iter().find(|k| &k.kind == b"stsd")?;
-        // full box (4) + entry count (4), then the first sample entry.
-        box_header(r, stsd.content() + 8, stsd.end(), len)
-    })();
+fn read_video_entry<R: Read + Seek>(r: &mut R, entry: Option<BoxHdr>, len: u64) -> VideoEntry {
     let Some(entry) = entry else {
         return VideoEntry::Unreadable;
     };

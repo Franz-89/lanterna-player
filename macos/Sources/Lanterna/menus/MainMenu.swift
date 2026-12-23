@@ -164,6 +164,11 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 add(zoom, Strings.text(.shortcutZoomOut), #selector(imageZoomOut(_:)), command: .zoomOut)
             })
             add(menu, Strings.text(.imageInfo), #selector(showImageInfo(_:)), command: .imageInfo)
+            menu.addItem(submenu(Strings.text(.modelFiles)) { model in
+                add(model, Strings.resetView, #selector(modelResetView(_:)), command: .modelResetView)
+                add(model, Strings.text(.modelAutoRotate), #selector(modelAutoRotate(_:)), command: .modelAutoRotate)
+                add(model, Strings.text(.modelWireframe), #selector(modelWireframe(_:)), command: .modelWireframe)
+            })
             menu.addItem(lazySubmenu(Strings.text(.menuLogColors), logColorsMenu, command: .logColorsMenu))
             menu.addItem(lazySubmenu(Strings.menu360, projectionMenu, command: .projectionMenu))
         })
@@ -206,7 +211,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         return item
     }
 
-    /// Adds a command. Its key comes from the keyboard table (`KeyBindings`), the one the shortcuts panel lists.
+    /// Adds a command. Its key comes from the core's keyboard table, the one the shortcuts panel lists.
     @discardableResult
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector, command: MenuCommand) -> NSMenuItem {
         let key = MenuKey.of(command)

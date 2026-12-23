@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use lanterna_core::controls::PromptText;
 use lanterna_core::media::chapters::ChapterKind;
 use lanterna_core::media::next_episode::COUNTDOWN_MS;
 
@@ -11,18 +12,6 @@ use crate::controls::layout::Rect;
 use crate::controls::model::Widget;
 use crate::draw::paint::{Align, Font, Painter};
 use crate::theme;
-
-/// Space between the buttons and the top of the bar.
-pub const GAP_ABOVE_BAR: f32 = 14.0;
-/// Height of a button.
-pub const BUTTON_H: f32 = theme::SETTINGS_CONTROL_H;
-const PAD_X: f32 = 16.0;
-const MIN_W: f32 = 112.0;
-
-/// Whether a chapter kind sits at the end of an episode (its button goes to the right).
-pub fn is_end(kind: ChapterKind) -> bool {
-    matches!(kind, ChapterKind::Credits | ChapterKind::Preview)
-}
 
 /// How much of the button the countdown has filled, 0 at the start and 1 at the end.
 pub fn countdown_progress(remaining_ms: u64) -> f32 {
@@ -82,7 +71,7 @@ impl Prompt {
         Self {
             label: label.to_owned(),
             message,
-            end: is_end(kind),
+            end: kind.is_end(),
             ..Self::default()
         }
     }
@@ -97,31 +86,13 @@ impl Prompt {
         }
     }
 
-    /// The width of the button, from an estimate of its texts (a wide character takes a whole em).
-    pub fn width(&self, bar_w: f32) -> f32 {
-        let width = |s: &str, size: f32| {
-            s.chars()
-                .map(|c| if c.len_utf8() >= 3 { size } else { size * 0.60 })
-                .sum::<f32>()
-        };
-        let text = width(&self.label, theme::FONT_BODY).max(
-            self.message
-                .as_deref()
-                .map_or(0.0, |s| width(s, theme::FONT_SMALL)),
-        );
-        (text + 2.0 * PAD_X).max(MIN_W).min(bar_w)
-    }
-
-    /// Where the button goes, in bar coordinates: above the bar, at its left or right end.
-    pub fn place(&self, bar_w: f32) -> Rect {
-        let w = self.width(bar_w);
-        let x = if self.end { bar_w - w } else { 0.0 };
-        Rect::new(x, -GAP_ABOVE_BAR - BUTTON_H, w, BUTTON_H)
-    }
-
-    /// The button is wide enough to read.
-    pub fn fits(&self, bar_w: f32) -> bool {
-        self.width(bar_w) > 2.0 * PAD_X
+    /// What the place of the button depends on.
+    pub fn text(&self) -> PromptText<'_> {
+        PromptText {
+            label: &self.label,
+            message: self.message.as_deref(),
+            at_end: self.end,
+        }
     }
 
     /// What a screen reader says besides the name.
@@ -135,7 +106,12 @@ pub fn draw(p: &Painter, w: &Widget, prompt: &Prompt, now: Instant) {
     let r = w.rect;
     let face = if w.pressed { r.inflate(-2.0, -1.0) } else { r };
     let radius = face.h / 2.0;
-    let text = Rect::new(r.x + PAD_X, r.y, (r.w - 2.0 * PAD_X).max(0.0), r.h);
+    let text = Rect::new(
+        r.x + theme::PROMPT_PAD_X,
+        r.y,
+        (r.w - 2.0 * theme::PROMPT_PAD_X).max(0.0),
+        r.h,
+    );
     if let Some(countdown) = prompt.countdown {
         p.wash(
             face,

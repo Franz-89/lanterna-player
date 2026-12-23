@@ -12,10 +12,8 @@ use crate::app::state::Inner;
 use crate::controls::layout;
 use crate::controls::layout::Rect;
 use crate::draw::anim::Target;
-use crate::draw::paint;
-use crate::draw::paint::Font;
 use crate::i18n;
-use crate::input::Key;
+use crate::input::{Key, text_of};
 use crate::panels::about;
 use crate::panels::about::AboutPanel;
 use crate::panels::about::licences::discover_licences;
@@ -24,18 +22,17 @@ use crate::panels::gear;
 use crate::panels::panel::Panel;
 use crate::panels::playlist;
 use crate::panels::settings;
-use crate::panels::settings::{PanelKey, PanelKind, SettingsPanel};
+use crate::panels::settings::{PanelKey, PanelKind};
 use crate::panels::shortcuts;
 use crate::panels::shortcuts::ShortcutsPanel;
 use crate::theme;
 use lanterna_core::Settings;
+use lanterna_core::panels::{Scroll, WHEEL_STEP};
 
 mod keyboard;
 mod outcomes;
 mod pointer;
 
-/// Pixels scrolled per wheel notch.
-const WHEEL_STEP: f32 = 48.0;
 /// Height of the header bar when it has not been measured yet.
 const HEADER_FALLBACK: f32 = 47.0;
 
@@ -114,14 +111,23 @@ impl Inner {
         if crate::pip::is_pip() {
             return;
         }
-        self.hardware_wanted();
-        let rows = settings::rows_with(
-            &self.controller.settings(),
-            self.speech_space(),
-            &self.models_view(),
-        );
-        self.show_panel(|height| Panel::Settings(SettingsPanel::new(rows, height)));
-        self.measure_footnote();
+        self.speech_tell(crate::speech::Input::HardwareWanted);
+        let rows = self.settings_rows(&self.controller.settings());
+        self.show_panel(|height| {
+            let kind = PanelKind::Settings;
+            Panel::Settings(settings::rows_panel(kind, rows, height, &self.layer))
+        });
+    }
+
+    fn settings_rows(&self, settings: &Settings) -> Vec<settings::Row> {
+        let facts = settings::SettingsFacts {
+            speech_bytes: self.speech_space(),
+            models: &self.models_view_for(settings).facts(&text_of),
+            // The package manager updates the app.
+            updates: None,
+            saves_beside_videos: crate::platform::sandbox::can_write_beside_videos(),
+        };
+        settings::settings_rows(settings, &facts, &text_of)
     }
 
     /// Builds the rows of the open settings panel again (the space the speech models use changed).
@@ -140,13 +146,12 @@ impl Inner {
         if !showing {
             return false;
         }
-        let speech_bytes = self.speech_space();
-        let view = self.models_view_for(settings);
+        let rows = self.settings_rows(settings);
         self.layer.with(|m| {
             if let Some(Panel::Settings(s)) = &mut m.panel
                 && s.kind == PanelKind::Settings
             {
-                s.refresh(settings, speech_bytes, &view);
+                s.set_rows(rows);
                 true
             } else {
                 false
@@ -154,39 +159,37 @@ impl Inner {
         })
     }
 
-    /// Measures the wrapped settings footnote in the active language and gives its height to the
-    /// panel, so that the scroll extent includes all of it.
-    fn measure_footnote(self: &Rc<Self>) {
-        let height = paint::wrapped_height(
-            self.layer.upcast_ref(),
-            i18n::settings_footnote(),
-            Font::NOTE,
-            SettingsPanel::inner_w(),
-        );
-        self.layer.with(|m| {
-            if let Some(Panel::Settings(s)) = &mut m.panel {
-                s.set_footnote_height(height);
-            }
-        });
-    }
-
     /// F1 and Ctrl+?: opens the shortcuts panel, or closes it when it is the one showing.
     pub(crate) fn toggle_shortcuts(self: &Rc<Self>) {
         self.toggle_panel(|p| matches!(p, Panel::Shortcuts(_)), Self::open_shortcuts);
+    }
+
+    /// Another file loaded: an open shortcuts list that is not the one of its kind goes (the keys
+    /// of a model and of the other files differ).
+    pub(crate) fn shortcuts_file_changed(self: &Rc<Self>) {
+        let model_open = self.model_open();
+        let stale = self
+            .layer
+            .read(|m| matches!(&m.panel, Some(Panel::Shortcuts(p)) if p.model_open != model_open));
+        if stale {
+            self.close_panel();
+        }
     }
 
     pub(super) fn open_shortcuts(self: &Rc<Self>) {
         if crate::pip::is_pip() {
             return;
         }
-        // The widths come from Pango, once, so the long texts of other languages fit.
-        let widget = self.layer.upcast_ref::<gtk::Widget>().clone();
-        let measure = |text: &str, face: shortcuts::Face| match face {
-            shortcuts::Face::Cap => paint::text_width(&widget, text, Font::BUTTON),
-            shortcuts::Face::Desc => paint::text_width(&widget, text, Font::NOTE),
-        };
         let width = ShortcutsPanel::width_for(self.layer.width() as f32);
-        self.show_panel(|height| Panel::Shortcuts(ShortcutsPanel::new(width, height, &measure)));
+        let model_open = self.model_open();
+        self.show_panel(|height| {
+            Panel::Shortcuts(shortcuts::shortcuts_panel(
+                self.layer.upcast_ref(),
+                width,
+                height,
+                model_open,
+            ))
+        });
     }
 
     pub(crate) fn open_about(self: &Rc<Self>) {
@@ -200,6 +203,7 @@ impl Inner {
         self.s.borrow_mut().licences = Some(found.clone());
         self.show_panel(|height| {
             Panel::About(AboutPanel::new(
+                env!("CARGO_PKG_VERSION"),
                 found.components,
                 has_folder,
                 has_notices,
@@ -261,7 +265,7 @@ impl Inner {
         self.schedule_idle();
         self.layer.queue_draw();
         // The question waited for the panel to close.
-        self.auto_check();
+        self.speech_surroundings_changed();
     }
 
     // ------------------------------------------------------------------ subtitles above the bar
@@ -285,7 +289,7 @@ impl Inner {
             None
         };
         // What mpv is told is a whole percentage: many steps of the fade give the same one.
-        let pos = layout::sub_pos_for_inset(inset, height_px);
+        let pos = lanterna_core::subtitle_pos_for_inset(inset, height_px);
         let changed = std::mem::replace(&mut self.s.borrow_mut().sub_pos, pos) != pos;
         if changed {
             self.controller.set_subtitle_inset(inset, height_px);

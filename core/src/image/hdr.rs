@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 mod apply;
 mod colour;
+pub(crate) use colour::join_profile;
 mod find;
 mod mpf;
 mod params;

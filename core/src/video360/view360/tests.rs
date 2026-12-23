@@ -303,7 +303,7 @@ fn the_shader_places_the_picture_and_levels_it_in_mode_0() {
     // latitude too, before the coverage division.
     let to_uv = shader_source_of("vec3 to_uv(vec3 d) {");
     assert!(
-        to_uv.contains("float lon = atan(d.x, d.z) - radians(eq_off_h);"),
+        to_uv.contains("float lon = atan(d.x, d.z) - radians(uOffH);"),
         "{to_uv}"
     );
     assert!(
@@ -311,16 +311,16 @@ fn the_shader_places_the_picture_and_levels_it_in_mode_0() {
         "{to_uv}"
     );
     assert!(
-        to_uv.contains("float lat = asin(clamp(d.y, -1.0, 1.0)) - radians(eq_off_v);"),
+        to_uv.contains("float lat = asin(clamp(d.y, -1.0, 1.0)) - radians(uOffV);"),
         "{to_uv}"
     );
     assert!(
-        to_uv.contains("0.5 + lon / radians(eq_cov_h)")
-            && to_uv.contains("0.5 - lat / radians(eq_cov_v)")
+        to_uv.contains("0.5 + lon / radians(uCovH)")
+            && to_uv.contains("0.5 - lat / radians(uCovV)")
     );
     // A picture that wraps all round keeps its seam whatever its place.
     assert!(
-        SHADER_SOURCE.contains("uv.x = (eq_cov_h >= 359.9) ? fract(uv.x) : clamp(uv.x, 0.0, 1.0);")
+        SHADER_SOURCE.contains("uv.x = (uCovH >= 359.9) ? fract(uv.x) : clamp(uv.x, 0.0, 1.0);")
     );
     // Both parameters exist, within the ranges the options keep them in.
     for (name, limit) in [("eq_off_h", "180"), ("eq_off_v", "90")] {
@@ -334,7 +334,10 @@ fn the_shader_places_the_picture_and_levels_it_in_mode_0() {
     }
     // The pose turns every ray into the picture's frame before it is looked up, also when the
     // output pixel covers several source pixels.
-    let mode0 = SHADER_SOURCE.split("vec4 hook() {").nth(1).expect("hook");
+    let mode0 = SHADER_SOURCE
+        .split("vec4 sphere_pixel(")
+        .nth(1)
+        .expect("hook");
     assert!(mode0.contains("vec3 d0 = level(r0);"));
     assert!(mode0.contains("to_uv(level(ray(pos + o * px, aspect)))"));
 }

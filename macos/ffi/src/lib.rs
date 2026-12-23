@@ -6,9 +6,9 @@
 //! Swift-facing API (names are the Swift names):
 //!
 //! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `ImageFormat`, `ImageDetails`,
-//!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `WindowLayout`, `BarSet`, `Artwork`, `SessionKind`,
-//!   `ResumePolicy`, `KindFormats`, `CommandContext`,
-//!   `CommandCapabilities`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
+//!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `WindowLayout`, `BarSet`, `Renderer`, `Artwork`, `SessionKind`,
+//!   `ResumePolicy`, `KindFormats`, `MenuState`, `MenuFacts`,
+//!   `MenuAvailability`, `MenuEntry`, `MenuAction`, `GearRow`, `Command`, `CommandSituation`, `ShortcutKey`, `KeyMods`, `KeyChord`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
 //!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
 //!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
 //!   `ViewState`, and for two-lens cameras `DualFisheye`, `FisheyeLens`.
@@ -17,26 +17,41 @@
 //!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
 //!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
 //! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`, `coverArt(path:)`.
+//! - 3D models: `ModelDetails`, `ModelFormat`, `ModelWarning`, `ModelViewState`, `ModelFrame`, `DepthRange`, and the object
+//!   `ModelRenderer`: `ModelRenderer(host:)` (context current), `draw(player:fbo:width:height:now:)` draws the open 3D
+//!   model into a framebuffer, `clearScene()`, `release()`.
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `imageExtensions()`, `mediaKindOfPath(path:)`,
-//!   `mediaKinds()`, `openableFormats()`, `barSetShown(bar:framed:)`,
+//!   `mediaKinds()`, `openableFormats()`, `barMode(bar:framed:)`, `barLayout(params:volumeOpen:)`, `barControls(facts:)`,
 //!   `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `keyScopeForState(hasMedia:profile:)`,
-//!   `keyScopeMatches(binding:active:)`, `keyScopeOverlaps(a:b:)`, `keepAwake(hasMedia:profile:paused:eofReached:slideshow:)`,
-//!   `commandCapabilities(context:)`,
+//!   `keepAwake(hasMedia:profile:paused:eofReached:slideshow:)`,
+//!   `commandForKey(key:mods:scope:)`, `resolveCommand(command:situation:)`,
+//!   `menuBarChord(command:)`, `shortcutGroups(modelOpen:)`, `contextMenuEntries(state:)`, `menuPartEntries(part:state:)`,
+//!   `menuAvailability(facts:)`, `gearContent(page:state:)`,
 //!   `isMediaFile(path:)`, `insta360TwinOf(path:)`, `nextTrackId(ids:current:allowOff:)`, `preferredLanguages()`,
 //!   `preferredLanguageOptions(current:)`, `applyPreferredLanguage(list:index:)`, `screenshotFileName(title:fallback:timestamp:)`.
 
 mod about;
 mod address;
+mod audio_width;
+mod bar;
 mod chapters;
+mod controls;
 mod error;
 mod functions;
 mod image_rules;
+mod input;
 mod intro;
 mod listener;
+mod look;
 mod media;
+mod menu;
+mod messages;
 mod mirror;
+mod model;
+mod model_render;
+mod panel_rows;
 mod phone_remote;
 mod playback;
 mod player;
@@ -44,12 +59,14 @@ mod recent;
 mod recent_tracking;
 mod series;
 mod settings;
+mod start_screen;
 mod still;
 mod sync;
 mod thumbnail;
 mod ui_language;
 mod view360;
 mod window_fit;
+mod window_frames;
 mod window_rules;
 
 pub mod cast;
@@ -60,13 +77,21 @@ mod subtitles;
 
 pub use about::*;
 pub use address::*;
+pub use audio_width::*;
+pub use bar::*;
 pub use cast::*;
+pub use controls::*;
 pub use error::*;
 pub use functions::*;
 pub use image_rules::*;
+pub use input::*;
 pub use intro::*;
 pub use listener::*;
 pub use media::*;
+pub use menu::*;
+pub use messages::*;
+pub use model::*;
+pub use model_render::*;
 pub use phone_remote::*;
 pub use playback::*;
 pub use player::*;
@@ -75,6 +100,7 @@ pub use recent_tracking::*;
 pub use series::*;
 pub use settings::*;
 pub use speech_ctl::*;
+pub use start_screen::*;
 pub use still::*;
 pub use subtitles::*;
 pub use thumbnail::*;

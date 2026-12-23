@@ -8,7 +8,7 @@ extension ControlsController {
     var keyScope: KeyScope { keyScopeForState(hasMedia: hasMedia, profile: profile) }
 
     /// A picture is open, flat or shown as a 360 view: the image keys and the slideshow apply. In the 360 view
-    /// the zoom and fit keys act on the view instead (`KeyAction.viewInstead`).
+    /// the zoom and fit keys act on the view instead (`resolveCommand`).
     var isImageScope: Bool { keyScope == .image }
 
     /// A picture is open and flat: zoom and pan act on the picture itself.

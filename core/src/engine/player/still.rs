@@ -282,7 +282,9 @@ impl Player {
     /// file is left (never an empty one). Not on the GL thread of a `render_api` host: it waits for it.
     pub fn screenshot(&self, path: &Path) -> Result<()> {
         let p = path_str(path)?;
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Err(CoreError::Unsupported("a screenshot of a 3D model".into()));
+        };
         let result = s.save_picture(p);
         let written = std::fs::metadata(path).map_or(0, |m| m.len());
         if result.is_ok() && written > 0 {
@@ -305,7 +307,9 @@ impl Player {
     /// mpv answers a change of these options only after its video thread, and that one may be waiting for
     /// this thread to take a frame. Another thread therefore changes them, while this one takes the frames.
     pub fn render_still(&self, still: Still, fbo: i32, width: i32, height: i32) -> Result<()> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Err(CoreError::Unsupported("a screenshot of a 3D model".into()));
+        };
         let picture = lock(&s.image_view).is_image;
         std::thread::scope(|scope| {
             let (changed, ready) = channel::<()>();

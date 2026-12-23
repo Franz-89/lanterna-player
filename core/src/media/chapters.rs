@@ -19,6 +19,13 @@ pub enum ChapterKind {
     Preview,
 }
 
+impl ChapterKind {
+    /// Credits and preview belong to the end of the video; intro and recap to the start.
+    pub fn is_end(self) -> bool {
+        matches!(self, Self::Credits | Self::Preview)
+    }
+}
+
 /// A chapter range that can be skipped: playing from `start` up to `end` (seconds).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkipSegment {

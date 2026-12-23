@@ -5,9 +5,9 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T23:42:09+01:00
+timestamp: 2026-12-23T08:18:24+01:00
 covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/format.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/refine.rs, core/tests/integration/image.rs, core/tests/fixtures/image/**]
-src_hash: df1bbd3c6243
+src_hash: 9771c62ea2df
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
@@ -19,7 +19,7 @@ FLOW:
 4. `MediaInfo.image` = `ImageDetails`; `duration` = one pass when `has_timeline`, else 0; `video_rotation` from EXIF orientation.
 DATA: `Sniffed { format, animated, frame_count, loop_count (0 = forever, n = passes), duration of one pass, orientation 1..=8 }`. Nothing is stored: `FileCtx::key` is None for images, so no resume, recent entry, rotation or speed is remembered (a turned JPEG is saved in the file itself: features/photo-rotation).
 CONTRACT:
-- `ImageFormat`, `ImageDetails`, `MediaKind::Image`, `image_extensions` mirrored in macos/ffi. `MediaProfile::for_info` (features/media-formats) says what an image offers.
+- `ImageFormat`, `ImageDetails`, `MediaKind::Image`, `IMAGE_EXTENSIONS`. `MediaProfile::for_info` (features/media-formats) says what an image offers.
 - Zoom and pan: apps send `Player::zoom_image(factor, cursor)`, `pan_image`, `toggle_image_actual_size`, `reset_image_view` and read `image_view() → ImageViewState { scale, fit, pannable }` (None for other files and in a 360 view). Units are physical pixels, cursor from viewport top left. Maths in core/src/image/view.rs (no mpv); core/src/engine/player/image_view.rs turns it into file-local `video-zoom`, `video-pan-x/y`. Viewport comes from mpv `osd-dimensions`, image size from `video-params`: apps report nothing.
 - App steps on top of the view (`core/src/image/steps.rs`): key zoom 1.25, wheel zoom 1.2 per notch, zoom message percentage, quarter-turn rotation, and `actual_size_step` (Toggle from Fit, Zoom by 1/scale, Keep within 0.005 of 1:1). The apps call these; none keeps its own copy.
 - Slideshow: `Player::set_slideshow(on) → running`, `PlaybackState::slideshow`, setting `slideshow_interval_secs` (1..=3600, default 5). Clock in core/src/image/slideshow.rs, checked by the event thread, which steps by itself: apps only show the state.
@@ -59,5 +59,5 @@ GOTCHAS:
 - `BufReader::seek` drops its buffer: short skips go through `seek_rel`, which stays in the buffer.
 - TGA has no size before decoding: `on_file_loaded` asks mpv.
 - FFmpeg plays the GIF loop count as passes, browsers as repeats after the first; `loop_count` follows browsers.
-CHANGE: new format mpv does not read → the same list plus `needs_conversion` and a converter. New format mpv reads → `IMAGE_EXTENSIONS`, `ImageFormat`, `sniff`, macos/ffi mirror, decoder list test in core/tests/integration/playback.rs. Verify `cargo test -p lanterna-core image`.
+CHANGE: new format mpv does not read → the same list plus `needs_conversion` and a converter. New format mpv reads → the extension table in format.rs (`IMAGE_EXTENSIONS` and `format_of_path` come from it), `ImageFormat`, `sniff`, macos/ffi mirror, decoder list test in core/tests/integration/playback.rs. Verify `cargo test -p lanterna-core image`.
 SEE: features/media-formats, features/playback-engine, features/playlist, features/resume-recent, features/video-360, features/hdr-photos, features/photo-rotation

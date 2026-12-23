@@ -1,6 +1,6 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io;
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use lanterna_kit::platform::com::Apartment as ComApartment;
@@ -8,12 +8,11 @@ use windows::Win32::Foundation::{ERROR_SUCCESS, PROPERTYKEY, WIN32_ERROR};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoTaskMemFree, IPersistFile,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, IPersistFile,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    IShellLinkW, KF_FLAG_DONT_VERIFY, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify,
-    SHGetKnownFolderPath, ShellLink,
+    IShellLinkW, KF_FLAG_DONT_VERIFY, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellLink,
 };
 use windows::core::{GUID, Interface, PCWSTR};
 
@@ -60,11 +59,7 @@ pub fn random_id() -> io::Result<String> {
 }
 
 pub(crate) fn known_folder(id: &GUID) -> io::Result<PathBuf> {
-    // The returned path is owned by the caller and freed with CoTaskMemFree.
-    let path = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None) }.map_err(com_error)?;
-    let dir = unsafe { OsString::from_wide(path.as_wide()) };
-    unsafe { CoTaskMemFree(Some(path.0.cast())) };
-    Ok(dir.into())
+    lanterna_kit::util::known_folder(id, KF_FLAG_DONT_VERIFY).map_err(com_error)
 }
 
 pub(crate) fn notify_associations(registry: &Registry) {

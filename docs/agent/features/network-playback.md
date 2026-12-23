@@ -5,9 +5,9 @@ description: HTTP and HTTPS playback, address identity in recents and resume, an
 tags: [network, playback, address]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:05:58+01:00
+timestamp: 2026-12-23T01:08:00+01:00
 covers: [core/src/media/address.rs, macos/ffi/src/address.rs, macos/Tests/LanternaTests/network/**]
-src_hash: 28cb9bb57f80
+src_hash: 2e33966b25a5
 ---
 PURPOSE: open a direct HTTP(S) media source, including HLS or DASH, with the same playback and library controls as a local source.
 ENTRY: `media::address::parse`, `Player::open_address` → `Shared::load_address`. Windows `App::prompt_address` / `paste_address` → `Engine::open`. macOS File ▸ Address… (⌘L) → `AppDelegate.openAddressSheet` (`AddressDialog` sheet), ⌘V → `AppDelegate.pasteAddress`, both → `openAddress`. Linux `Inner::{address_dialog, paste_address, open_address_input}` (`linux/src/dialogs/address.rs`) → `Controller::open` (`open_now` sends a single address path to `Player::open`).

@@ -154,10 +154,8 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
             }
             let color = if !w.enabled {
                 theme::ICON_DISABLED
-            } else if matches!(
-                w.id,
-                WidgetId::Cast | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
-            ) && w.active
+            } else if (w.id == WidgetId::Cast || (w.id.is_toggle() && w.id != WidgetId::Subtitles))
+                && w.active
             {
                 theme::WARM
             } else {
@@ -174,11 +172,7 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
             // A line under the CC while the subtitles are on, under the slideshow icon while it runs,
             // under the information icon while its panel is open and under the motion icon while
             // the clip plays.
-            if matches!(
-                w.id,
-                WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
-            ) && w.active
-            {
+            if w.id.is_toggle() && w.active {
                 p.fill_rrect(
                     Rect::new(
                         cx - theme::CC_UNDERLINE_W / 2.0,
@@ -226,7 +220,7 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
 
 /// Faint pill behind a hovered button (fades with the hover amount).
 pub(super) fn draw_hover(p: &Painter, w: &Widget) {
-    if w.hover_t <= 0.0 || !w.enabled || shape_of(w.id) == Shape::Slider {
+    if w.hover_t <= 0.0 || !w.enabled || w.id.is_slider() {
         return;
     }
     let r = w.rect;
@@ -255,18 +249,19 @@ pub(super) fn draw_slider(
     let (_, cy) = rect.center();
     let track = Rect::new(rect.x, cy - th / 2.0, rect.w, th);
     let dim = if enabled { 1.0 } else { 0.5 };
-    // The volume has two parts, normal and boost, with a gap at 100 %.
-    let volume = (id == WidgetId::Volume && !s.ticks.is_empty()).then(|| VolumeTrack::new(track.w));
-    let knob_at = volume.as_ref().map_or(s.value, |v| v.knob(s.value));
+    // The volume has two parts, normal and boost, with a gap at 100 %; a TV's has only the first.
+    let volume = (id == WidgetId::Volume).then(|| VolumeTrack::new(track.w, s.ticks.is_empty()));
+    let knob_at = volume.map_or(s.value, |v| v.knob(f64::from(s.value) * v.limit()));
+    let parts = volume.and_then(|v| v.parts);
     let played_x = track.x + track.w * knob_at;
     let buffered_x = track.x + track.w * s.buffered;
     for (a, b) in layout::track_segments(&s.ticks) {
         let gap = theme::CHAPTER_GAP / 2.0;
-        let (x0, x1) = if let Some(volume) = &volume {
+        let (x0, x1) = if let Some((normal_end, boost_start)) = parts {
             if a == 0.0 {
-                (track.x, track.x + track.w * volume.normal_end)
+                (track.x, track.x + track.w * normal_end)
             } else {
-                (track.x + track.w * volume.boost_start, track.right())
+                (track.x + track.w * boost_start, track.right())
             }
         } else {
             (
@@ -277,7 +272,7 @@ pub(super) fn draw_slider(
         if x1 <= x0 {
             continue;
         }
-        let played_color = if id == WidgetId::Volume && (a > 0.0 || volume.is_none()) {
+        let played_color = if id == WidgetId::Volume && (a > 0.0 || parts.is_none()) {
             theme::WARM
         } else {
             theme::SLIDER_PLAYED
@@ -331,10 +326,7 @@ pub(super) fn draw_slider(
         };
         p.fill_circle(played_x, cy + 0.75, knob + 1.0, Color::black(0.28));
         p.fill_circle(played_x, cy, knob, knob_color);
-        if let Some(notch) = volume
-            .as_ref()
-            .and_then(|v| v.split_notch(track, played_x, cy, knob))
-        {
+        if let Some(notch) = volume.and_then(|v| v.notch(track, played_x, knob)) {
             p.fill_rrect(notch, 0.5, theme::GLASS);
         }
     }
@@ -346,19 +338,18 @@ pub(super) fn draw_tooltip(p: &Painter, tip: &Tooltip, bar_y: f32, w: f32) {
     } else {
         Font::BUTTON
     };
-    let time_w = p.measure(&tip.text, time_font);
-    let chapter_w = tip.chapter.as_ref().map(|c| p.measure(c, Font::BUTTON));
-    let g = layout::tooltip_geometry(
-        tip.anchor_x,
-        bar_y,
-        w,
-        time_w,
-        chapter_w,
-        tip.aspect,
-        tip.with_thumb,
-    );
+    let g = TooltipContent {
+        anchor_x: tip.anchor_x,
+        above_y: bar_y,
+        free_w: w,
+        text_w: p.measure(&tip.text, time_font),
+        chapter_w: tip.chapter.as_ref().map(|c| p.measure(c, Font::BUTTON)),
+        picture: tip.with_thumb.then_some(tip.aspect),
+    }
+    .layout();
+    let at = |r: Rect| Rect::new(g.body.x + r.x, g.body.y + r.y, r.w, r.h);
     p.glass(g.body, g.radius, theme::FLOATING_GLASS);
-    if let Some(area) = g.image {
+    if let Some(area) = g.picture.map(at) {
         let inner = (g.radius - theme::TOOLTIP_PAD)
             .min(area.w / 2.0)
             .min(area.h / 2.0);
@@ -368,18 +359,13 @@ pub(super) fn draw_tooltip(p: &Painter, tip: &Tooltip, bar_y: f32, w: f32) {
         }
         p.stroke_rrect(area, inner, p.hairline, theme::BUTTON_BORDER);
     }
-    match (&tip.chapter, g.chapter) {
+    let text = at(g.text);
+    match (&tip.chapter, g.chapter.map(at)) {
         (Some(chapter), Some(at)) => {
             p.text(chapter, at, Align::Center, Font::BUTTON, theme::TEXT);
-            p.text(
-                &tip.text,
-                g.time,
-                Align::Center,
-                Font::TIME,
-                theme::TEXT_DIM,
-            );
+            p.text(&tip.text, text, Align::Center, Font::TIME, theme::TEXT_DIM);
         }
-        _ => p.text(&tip.text, g.time, Align::Center, Font::BUTTON, theme::TEXT),
+        _ => p.text(&tip.text, text, Align::Center, Font::BUTTON, theme::TEXT),
     }
 }
 
@@ -412,7 +398,7 @@ pub(super) fn draw_subtitle(p: &Painter, m: &Model, w: f32, h: f32) {
         weight: gtk::pango::Weight::Normal,
     };
     let rest = h * 0.05;
-    let strip = layout::bar_height(m.pip) + layout::bar_margin(m.pip) + theme::SUBTITLE_BAR_GAP;
+    let strip = layout::bar_strip(m.pip);
     let bottom = h - (rest + (strip - rest).max(0.0) * m.controls_t);
     let line_h = (size * 1.3).round();
     let lines: Vec<&str> = m
@@ -451,7 +437,7 @@ pub(super) fn osd_top(m: &Model, w: f32, h: f32) -> f32 {
 /// line where that is taken (the compact windows).
 pub(super) fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
     let text_w = p.measure(&m.status, Font::OSD);
-    let width = layout::osd_width(text_w, w);
+    let width = notice::pill_width(text_w, Severity::Info, w);
     let hgt = theme::OSD_PILL_H;
     // A notice that wrapped onto several lines is taller: stay below it.
     let extra = if m.osd_alpha > 0.0 && !m.osd_text.is_empty() {
@@ -466,12 +452,8 @@ pub(super) fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
     } else {
         0.0
     };
-    let below_message = osd_top(m, w, h) + hgt + 8.0 + extra;
-    let top = if m.pip || m.audio.is_some() {
-        below_message
-    } else {
-        ((h - hgt) / 2.0).max(below_message)
-    };
+    let compact = m.pip || m.audio.is_some();
+    let top = notice::status_top(h, osd_top(m, w, h), extra, compact);
     let body = Rect::new((w - width) / 2.0, top, width, hgt);
     p.glass(body, hgt / 2.0, theme::FLOATING_GLASS);
     p.text(

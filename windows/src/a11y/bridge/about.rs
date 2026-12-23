@@ -2,6 +2,7 @@
 
 use crate::a11y::uia::{ElemId, Info, Role};
 use crate::app::App;
+use crate::input::text_of;
 use crate::panels::about::about_panel;
 use crate::platform::util::Rect;
 use crate::strings;
@@ -11,7 +12,7 @@ impl App {
     pub(crate) fn about_item_at(&self, x: i32, y: i32) -> Option<ElemId> {
         let a = self.about_ref()?;
         let (lx, ly) = self.ui.as_ref()?.overlay_local_point(x, y);
-        (0..a.item_texts().len())
+        (0..a.item_count())
             .find(|i| a.item_rect(*i).contains(lx, ly) && a.is_visible(a.item_rect(*i)))
             .map(ElemId::AboutItem)
     }
@@ -40,7 +41,7 @@ impl App {
             ElemId::AboutItem(n) => {
                 let r = a.item_rect(n);
                 let mut i = Info::new(
-                    a.item_texts().get(n)?.clone(),
+                    a.item_texts(&text_of).get(n)?.clone(),
                     Role::Text,
                     format!("AboutItem{n}"),
                 );

@@ -248,3 +248,12 @@ fn an_absolute_path_is_local_and_a_stream_is_not() {
     assert!(!is_local_file("a.mkv") && !is_local_file("") && !is_local_file("dvd://1"));
     assert!(is_local_file("/home/me/Films/a.mkv") && is_local_file("/mnt/nas/a b.mkv"));
 }
+
+#[cfg(windows)]
+#[test]
+fn the_tag_of_a_subtitle_file_ignores_the_case_and_the_separators_of_its_path() {
+    assert_eq!(
+        external_file_tag(Path::new("C:/a.srt")),
+        external_file_tag(Path::new("c:\\A.srt"))
+    );
+}

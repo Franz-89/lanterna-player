@@ -58,6 +58,7 @@ enum MediaFiles {
         case .video: .movie
         case .audio: .audio
         case .image: .image
+        case .model: .threeDContent
         }
     }
 
@@ -87,31 +88,36 @@ enum MediaFiles {
         }
     }
 
-    /// The request for the paths on the command line: an address as the first argument opens on its own; otherwise the
-    /// files (an address among them is left out) go through the same preparation as Finder and drops, so unsupported
-    /// ones are dropped and one file keeps its folder as the playlist.
+    /// The request for the paths on the command line, told apart by the core as on the other apps: files win over
+    /// addresses, else the first address opens on its own. The files go through the same preparation as Finder and
+    /// drops, so unsupported ones are dropped and one file keeps its folder as the playlist.
     static func request(fromArguments arguments: [String]) -> OpenRequest? {
-        guard let first = arguments.first else { return nil }
-        if SourceName.isAddress(first) { return .single(first) }
-        let files = arguments.filter { !SourceName.isAddress($0) }
-        switch prepareOpenFiles(paths: files) {
+        let split = splitOpenRequest(paths: arguments)
+        if let address = split.address { return .single(address) }
+        if split.files.isEmpty { return nil }
+        switch prepareOpenFiles(paths: split.files) {
         case .single(let path): return .single(path)
         case .playlist(let paths): return .playlist(paths)
         }
     }
 
-    /// Why a request cannot start, or `nil`. A folder (unless AVCHD), a broken alias or a path that
-    /// vanished is refused before anything changes, so the file that plays keeps playing. Reads the
-    /// file system: not for the main thread.
-    static func refusal(for request: OpenRequest) -> String? {
-        func isOpenable(_ path: String) -> Bool {
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return false }
-            return !isDirectory.boolValue || isAvchdFolder(path: path)
-        }
-        switch request {
-        case .single(let path): return SourceName.isAddress(path) || isOpenable(path) ? nil : "not a file: \(path)"
-        case .playlist(let paths): return paths.contains(where: isOpenable) ? nil : "no supported media files"
+    /// What the core left out of the command-line request (an address among files, several addresses), or `nil`.
+    static func notice(fromArguments arguments: [String]) -> String? {
+        splitOpenRequest(paths: arguments).notice
+    }
+
+    /// Why a request cannot start, or `nil`: the core's own refusal (a folder that is not AVCHD, a path that
+    /// vanished, a RAW format that cannot play), asked before anything changes so that the file that plays keeps
+    /// playing. Reads the file system: not for the main thread.
+    static func refusal(for request: OpenRequest) -> Error? {
+        do {
+            switch request {
+            case .single(let path): try checkOpen(path: path)
+            case .playlist(let paths): try checkOpenFiles(paths: paths)
+            }
+            return nil
+        } catch {
+            return error
         }
     }
 

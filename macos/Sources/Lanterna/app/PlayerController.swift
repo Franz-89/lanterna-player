@@ -33,6 +33,9 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onRotationSaved: ((Bool) -> Void)?
     /// The track list of the loaded file changed (a subtitle track was added or removed).
     var onTracks: (([Track]) -> Void)?
+    /// A step to another file was refused because it is a 3D model the app cannot open: (line for the log, text for the
+    /// screen). The file that was open stays.
+    var onOpenRefused: ((String, String) -> Void)?
 
     /// Written on the main thread at shutdown and read on the command queue: always under `lock`.
     private(set) var player: Player? {
@@ -61,8 +64,18 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// entries that need a settled file, like the other apps do.
     var loading: Bool { lock.withLock { gate.isLoading } }
 
-    private func beginOpening() { lock.withLock { gate.began() } }
-    private func endOpening() { lock.withLock { gate.settled() } }
+    private func beginOpening() { changeGate { $0.began() } }
+    private func endOpening() { speech?.openRefused(loading: changeGate { $0.settled() }) }
+    /// Whether a file is still being opened after the change.
+    @discardableResult
+    private func changeGate(_ change: (inout OpenGate) -> Void) -> Bool {
+        let loading = lock.withLock {
+            change(&gate)
+            return gate.isLoading
+        }
+        cast?.openingChanged(loading)
+        return loading
+    }
 
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
     init() throws {
@@ -128,20 +141,21 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         _ request: MediaFiles.OpenRequest,
         refused: @escaping @Sendable (String) -> Void,
         unsupportedRaw: (@Sendable (String) -> Void)? = nil,
+        modelRefused: (@Sendable (String, String) -> Void)? = nil,
         failed: @escaping @Sendable (String) -> Void
     ) {
         beginOpening()
         commands.async { [self] in
-            if let reason = MediaFiles.refusal(for: request) {
+            if let error = MediaFiles.refusal(for: request) {
                 DispatchQueue.main.async { [self] in
                     endOpening()
-                    refused(reason)
+                    report(error, refused: refused, unsupportedRaw: unsupportedRaw, modelRefused: modelRefused, failed: failed)
                 }
                 return
             }
             DispatchQueue.main.async { [self] in
-                // Another file: the TV stops and the new file plays here.
-                cast?.leaveForNewFile()
+                // A TV keeps playing until the new file has loaded (`ControlsController.fileLoaded`), so a refused
+                // open does not end the cast.
                 speech?.opening()
                 subtitleSync?.tracksChanged()
                 commands.async { [self] in
@@ -151,24 +165,33 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                         case .single(let path): try player.open(path: path)
                         case .playlist(let paths): try player.openFiles(paths: paths)
                         }
-                    } catch LanternaError.UnsupportedRaw(let maker) {
-                        DispatchQueue.main.async { [self] in
-                            endOpening()
-                            if let unsupportedRaw { unsupportedRaw(maker) } else { refused(Strings.unsupportedRaw(maker)) }
-                        }
-                    } catch LanternaError.OpenRefused(let message) {
-                        DispatchQueue.main.async { [self] in
-                            endOpening()
-                            refused(message)
-                        }
                     } catch {
                         DispatchQueue.main.async { [self] in
                             endOpening()
-                            failed("\(error)")
+                            report(error, refused: refused, unsupportedRaw: unsupportedRaw, modelRefused: modelRefused, failed: failed)
                         }
                     }
                 }
             }
+        }
+    }
+
+    /// Tells the caller why an open did not start: a refusal (nothing changed), an unsupported camera RAW file,
+    /// a 3D model it cannot read, or a failure. Main thread.
+    private func report(
+        _ error: Error, refused: (String) -> Void, unsupportedRaw: ((String) -> Void)?,
+        modelRefused: ((String, String) -> Void)?, failed: (String) -> Void
+    ) {
+        // A 3D model the app cannot open: the file that plays keeps playing, and the notice says why.
+        if let refusal = Self.modelRefusal(error) {
+            if let modelRefused { modelRefused(refusal.log, refusal.notice) } else { refused(refusal.notice) }
+            return
+        }
+        switch error {
+        case LanternaError.UnsupportedRaw(let maker):
+            if let unsupportedRaw { unsupportedRaw(maker) } else { refused(Strings.unsupportedRaw(maker)) }
+        case LanternaError.OpenRefused(let message): refused(message)
+        default: failed("\(error)")
         }
     }
 
@@ -222,10 +245,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         if let casting { return casting.setMuted(muted) }
         run("mute") { try $0.setMuted(muted: muted) }
     }
-    /// Told of every volume the user chooses (keys, slider, wheel, menu, gear, media keys), before it is applied.
-    var userVolume: ((Double) -> Void)?
     func setVolume(_ volume: Double) {
-        userVolume?(volume)
         if let casting { return casting.setVolume(volume) }
         runKeyed("volume") { try $0.setVolume(volume: volume) }
     }
@@ -250,12 +270,41 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// folder) must carry on.
     func stepFile(forward: Bool, play: Bool = false) {
         onStartingFile?()
-        cast?.leaveForNewFile()
         speech?.opening()
         subtitleSync?.tracksChanged()
-        run("change file") { player in
-            let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
-            if changed, play { try player.setPaused(paused: false) }
+        run("change file") { [weak self] player in
+            var changed = false
+            // Without another file the one that plays goes on, also when the step fails.
+            defer {
+                if !changed {
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.speech?.openRefused(loading: self.loading)
+                    }
+                }
+            }
+            do {
+                changed = forward ? try player.nextInFolder() : try player.previousInFolder()
+                if changed, play { try player.setPaused(paused: false) }
+            } catch {
+                // A 3D model the app cannot open says why, as any file that is refused does.
+                if let refusal = Self.modelRefusal(error) {
+                    DispatchQueue.main.async { self?.onOpenRefused?(refusal.log, refusal.notice) }
+                }
+                throw error
+            }
+        }
+    }
+
+    /// What a refused 3D model says: the line for the log and the text for the screen. `nil` for any other error.
+    static func modelRefusal(_ error: Error) -> (log: String, notice: String)? {
+        switch error {
+        case LanternaError.UnsupportedModel(let feature):
+            return ("unsupported 3D model feature (\(feature))", Strings.modelUnsupported(feature))
+        case LanternaError.InvalidModel(let message):
+            return ("damaged 3D model: \(message)", Strings.text(.modelDamaged))
+        default:
+            return nil
         }
     }
     /// `(index, count)` of the current file in its folder (index from 0), if known.
@@ -295,7 +344,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         Timing.markLoaded()
         Timing.mark("fileLoaded")
         DispatchQueue.main.async { [self] in
-            lock.withLock { gate.loaded() }
+            changeGate { $0.loaded() }
             if let handler = onFileLoaded {
                 handler(info)
             } else {

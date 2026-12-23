@@ -17,24 +17,15 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::cast::http::remote::RemoteThumbnail;
+use lanterna_core::common::latest::Latest;
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::media::formats;
 use lanterna_core::media::profile::Artwork;
+use lanterna_core::media::thumbnails::BUCKET_SECS;
 use lanterna_core::{MediaProfile, ThumbnailGenerator};
-
-/// Seconds covered by one thumbnail; the core caches one JPEG per bucket.
-pub const BUCKET_SECS: u64 = 5;
 
 /// Thumbnails kept as textures (about 230 KB each).
 const CACHE_SIZE: usize = 48;
-
-pub fn bucket_of(secs: f64) -> u64 {
-    if secs.is_finite() && secs > 0.0 {
-        secs as u64 / BUCKET_SECS
-    } else {
-        0
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThumbRequest {
@@ -65,50 +56,6 @@ impl ThumbImage {
             self.width as usize * 4,
         )
         .upcast()
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Latest-wins slot
-
-/// One pending request, replaced by every newer one. A generation number lets the worker tell,
-/// after a slow job, whether the world was reset (file changed, tooltip hidden) while it worked.
-pub struct Latest<T> {
-    pending: Option<(u64, T)>,
-    generation: u64,
-}
-
-impl<T> Default for Latest<T> {
-    fn default() -> Self {
-        Latest {
-            pending: None,
-            generation: 0,
-        }
-    }
-}
-
-impl<T> Latest<T> {
-    pub fn put(&mut self, request: T) {
-        self.pending = Some((self.generation, request));
-    }
-
-    pub fn take(&mut self) -> Option<(u64, T)> {
-        self.pending.take()
-    }
-
-    /// Forgets the pending request and makes every job in flight obsolete.
-    pub fn cancel(&mut self) {
-        self.generation += 1;
-        self.pending = None;
-    }
-
-    /// Nothing is waiting: a job that ended in an error was not superseded by a newer one.
-    pub fn is_idle(&self) -> bool {
-        self.pending.is_none()
-    }
-
-    pub fn is_current(&self, generation: u64) -> bool {
-        generation == self.generation
     }
 }
 
@@ -349,6 +296,10 @@ impl Drop for ThumbWorker {
 fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
     let mut generator: Option<Arc<ThumbnailGenerator>> = None;
     loop {
+        // The generator starts its mpv with the first job that needs it: a failure shows after a job.
+        if generator.as_ref().is_some_and(|g| g.unavailable()) {
+            shared.failed.store(true, Ordering::SeqCst);
+        }
         let job = {
             let mut s = lock(&shared.slot);
             loop {
@@ -423,9 +374,9 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                     if !live {
                         break;
                     }
-                    let cover = MediaProfile::for_kind(formats::playback_kind_of_path(&path))
-                        .artwork
-                        == Artwork::Cover;
+                    let artwork =
+                        MediaProfile::for_kind(formats::playback_kind_of_path(&path)).artwork;
+                    let cover = artwork == Artwork::Cover;
                     let produced = if cover {
                         g.cover_art(&path)
                             .map_err(|e| e.to_string())

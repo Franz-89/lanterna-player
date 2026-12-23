@@ -40,9 +40,9 @@ impl App {
                 CoreEvent::TracksChanged(tracks) => {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {
-                        info.tracks = tracks;
+                        info.tracks.clone_from(&tracks);
                         self.intro_state_changed();
-                        self.auto_check();
+                        self.speech_tracks_changed(&tracks);
                         self.refresh_gear();
                         self.sync_bar();
                         self.sync_bar_tooltip();
@@ -56,25 +56,11 @@ impl App {
                 CoreEvent::AddressPicked(picked) => self.on_address_picked(picked),
                 CoreEvent::Statistics(poll, stats) => self.on_statistics(&poll, stats.as_deref()),
                 CoreEvent::ImageInfo(token, path, rows) => self.on_image_info(&token, &path, rows),
+                CoreEvent::OpenNotice(text) => self.osd(Osd::warning(Osd::Message(text))),
                 CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
                 CoreEvent::UnsupportedRaw(maker) => self.on_unsupported_raw(&maker),
-                CoreEvent::FirstFrame => {
-                    if self.opts.measure {
-                        // SAFETY: plain timer call.
-                        unsafe {
-                            SetTimer(Some(self.hwnd), TIMER_MEASURE, 300, None);
-                        }
-                    } else {
-                        self.touch_first_recent();
-                        self.check_remembered_device();
-                        self.schedule_integrations(150);
-                        // SAFETY: plain timer call.
-                        unsafe {
-                            let _ = KillTimer(Some(self.hwnd), TIMER_UPDATE);
-                        }
-                        self.trigger_update_tasks(true);
-                    }
-                }
+                CoreEvent::ModelRefused(feature) => self.on_model_refused(feature.as_deref()),
+                CoreEvent::FirstFrame => self.on_first_frame(),
                 CoreEvent::Ready => {
                     self.engine_ready = true;
                     if !self.opts.starts_with_media && !self.opts.measure {
@@ -87,6 +73,7 @@ impl App {
                     log::error!("engine failed: {msg}");
                     self.series_file_gone("the engine failed");
                     self.loading = false;
+                    self.speech_open_refused();
                     self.osd(Osd::error(Key::ErrorEngine));
                     self.after_media_change();
                 }
@@ -145,6 +132,7 @@ impl App {
                 CoreEvent::PlaylistChanged { merged } => {
                     if merged && self.has_media {
                         self.loading = false;
+                        self.speech_open_refused();
                     }
                     self.sync_playlist();
                     self.series_playlist_changed();
@@ -179,7 +167,6 @@ impl App {
                 }
                 CoreEvent::RemoteCommands => self.on_phone_remote_commands(),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
-                CoreEvent::Translate(event) => self.on_translate_event(event),
                 CoreEvent::SubtitleSync(event) => self.on_subtitle_sync_event(event),
                 CoreEvent::Intro(event) => self.on_intro_event(event),
                 CoreEvent::PowerAnswer(id, answer) => self.on_power_answer(id, answer),
@@ -248,8 +235,6 @@ impl App {
         }
         self.intro_state_changed();
         self.speech_state();
-        self.translate_state();
-        self.auto_check();
         self.sync_integrations();
         if let Some((target, until)) = self.seek_shown
             && ((self.st.position - target).abs() < 1.0 || Instant::now() > until)
@@ -266,6 +251,7 @@ impl App {
         self.cancel_subtitle_sync(false);
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
+            self.cast_file_loaded(&info.path);
             self.projection = info.projection;
             self.info = Some(info);
             self.intro_closed();
@@ -281,9 +267,7 @@ impl App {
         self.read_file_preferences(info.path.clone());
         self.recent_loaded(&info);
         self.cast_file_loaded(&info.path);
-        crate::speech::file_changed();
         self.speech_loaded(&info);
-        self.translate_loaded(&info);
         self.has_media = true;
         self.loading = false;
         self.title = info
@@ -323,17 +307,22 @@ impl App {
         let cover_path = (covers && lanterna_core::media::address::parse(&info.path).is_err())
             .then(|| PathBuf::from(&info.path));
         let insta360_notice = insta360_notice(&info);
+        // The shortcuts panel lists what acts on the open kind of file: it closes when that changes.
+        let model_changed = (self.profile.keys == lanterna_core::media::profile::KeyScope::Model)
+            != (profile.keys == lanterna_core::media::profile::KeyScope::Model);
         self.profile = profile;
         self.info = Some(info);
+        if model_changed && self.shortcuts_open {
+            self.close_settings();
+        }
         self.sync_hdr_screen();
         self.image_info_loaded();
         self.subtitle_sync.prefs = Default::default();
         self.read_subtitle_preferences();
         self.series_loaded();
-        self.auto_loaded();
-        self.auto_check();
         self.set_layout(profile.layout, audio_width);
         self.sync_bar_set();
+        self.sync_model_mode(was_compact);
         self.sync_orient();
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
@@ -421,6 +410,34 @@ impl App {
         self.refuse_open(Osd::error(Key::ErrorOpen));
     }
 
+    /// The first picture of the session is on screen.
+    pub(crate) fn on_first_frame(&mut self) {
+        if self.opts.measure {
+            // SAFETY: plain timer call.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_MEASURE, 300, None);
+            }
+        } else {
+            self.touch_first_recent();
+            self.check_remembered_device();
+            self.schedule_integrations(150);
+            // SAFETY: plain timer call.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_UPDATE);
+            }
+            self.trigger_update_tasks(true);
+        }
+    }
+
+    fn on_model_refused(&mut self, feature: Option<&str>) {
+        log::warn!("3D model refused: {feature:?}");
+        let text = match feature {
+            Some(feature) => strings::text_with(Key::ModelUnsupported, &[("feature", feature)]),
+            None => strings::text(Key::ModelDamaged).to_string(),
+        };
+        self.refuse_open(Osd::error(Osd::Message(text)));
+    }
+
     fn on_unsupported_raw(&mut self, maker: &str) {
         log::warn!("unsupported RAW format ({maker})");
         self.refuse_open(Osd::error(Osd::UnsupportedRaw(maker.to_string())));
@@ -429,6 +446,7 @@ impl App {
     fn refuse_open(&mut self, notice: Osd) {
         self.end_countdown_cancelled("a file failed to open");
         self.loading = false;
+        self.speech_open_refused();
         self.osd(notice);
         self.after_media_change();
         if self.has_media {
@@ -442,9 +460,7 @@ impl App {
         self.record_recent_progress();
         log::warn!("playback error: {msg}");
         self.series_file_gone("the file failed or was closed");
-        crate::speech::file_changed();
-        self.speech_cancel(false);
-        self.translate_cancel(false);
+        self.speech_closed();
         self.intro_closed();
         self.has_media = false;
         self.loading = false;
@@ -453,6 +469,12 @@ impl App {
         self.last_secondary_subtitle_track = None;
         self.ab_loop = AbLoop::Off;
         if self.playlist_open || self.info_panel_open() || self.gear_open {
+            self.close_settings();
+        }
+        // The shortcuts of a 3D model do not fit the empty window.
+        if self.shortcuts_open
+            && self.profile.keys == lanterna_core::media::profile::KeyScope::Model
+        {
             self.close_settings();
         }
         self.file_prefs = lanterna_core::FilePrefs::default();
@@ -480,6 +502,7 @@ impl App {
             }
         }
         self.sync_bar_set();
+        self.sync_model_mode(false);
         self.projection = Projection::flat();
         self.end_look(false);
         self.cancel_view_motion();

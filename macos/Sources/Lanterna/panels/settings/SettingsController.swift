@@ -33,8 +33,12 @@ final class SettingsController: NSObject {
     var onOpenChanged: ((Bool) -> Void)?
     /// Called after the user picked another interface language (already saved in the settings).
     var onLanguageChanged: (() -> Void)?
+    /// Whether the open file is a 3D model: the shortcuts panel lists the keys of what is open.
+    var modelOpen: () -> Bool = { false }
     /// Called after a setting changed and was saved, with the row that changed.
     var onSettingChanged: ((SettingsRowID) -> Void)?
+    /// The switch of the automatic translation was turned on or off. Told before the setting is saved.
+    var onTranslateAuto: ((Bool) -> Void)?
     /// The bytes the speech models use, for their row.
     var speechRows: (() -> UInt64)?
     /// A button of an action row was pressed.
@@ -255,6 +259,7 @@ final class SettingsController: NSObject {
         case .changed(let change):
             guard let player = player(), var settings = player.settings else { return }
             if SettingsRows.apply(change, to: &settings) {
+                if change.row == .translateAuto { onTranslateAuto?(settings.translateAuto) }
                 player.updateSettings(settings)
                 if change.row == .uiLanguage { onLanguageChanged?() }
                 onSettingChanged?(change.row)

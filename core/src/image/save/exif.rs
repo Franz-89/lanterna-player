@@ -11,6 +11,8 @@
 //! The bytes come from a file nobody vouches for: every read and write is bounded by the block,
 //! and anything that does not fit is [`Problem::Damaged`], never a panic.
 
+use crate::common::binary::bytes::Endian;
+
 const TAG_IMAGE_WIDTH: u16 = 0x0100;
 const TAG_IMAGE_LENGTH: u16 = 0x0101;
 const TAG_ORIENTATION: u16 = 0x0112;
@@ -50,34 +52,16 @@ struct Entry {
 
 struct Block {
     bytes: Vec<u8>,
-    big: bool,
+    order: Endian,
 }
 
 impl Block {
     fn u16_at(&self, at: usize) -> Result<u16> {
-        let b: [u8; 2] = self
-            .bytes
-            .get(at..at.checked_add(2).ok_or(Problem::Damaged)?)
-            .and_then(|b| b.try_into().ok())
-            .ok_or(Problem::Damaged)?;
-        Ok(if self.big {
-            u16::from_be_bytes(b)
-        } else {
-            u16::from_le_bytes(b)
-        })
+        self.order.u16(&self.bytes, at).ok_or(Problem::Damaged)
     }
 
     fn u32_at(&self, at: usize) -> Result<u32> {
-        let b: [u8; 4] = self
-            .bytes
-            .get(at..at.checked_add(4).ok_or(Problem::Damaged)?)
-            .and_then(|b| b.try_into().ok())
-            .ok_or(Problem::Damaged)?;
-        Ok(if self.big {
-            u32::from_be_bytes(b)
-        } else {
-            u32::from_le_bytes(b)
-        })
+        self.order.u32(&self.bytes, at).ok_or(Problem::Damaged)
     }
 
     fn put(&mut self, at: usize, bytes: &[u8]) -> Result<()> {
@@ -90,21 +74,11 @@ impl Block {
     }
 
     fn put_u16(&mut self, at: usize, v: u16) -> Result<()> {
-        let b = if self.big {
-            v.to_be_bytes()
-        } else {
-            v.to_le_bytes()
-        };
-        self.put(at, &b)
+        self.put(at, &self.order.u16_bytes(v))
     }
 
     fn put_u32(&mut self, at: usize, v: u32) -> Result<()> {
-        let b = if self.big {
-            v.to_be_bytes()
-        } else {
-            v.to_le_bytes()
-        };
-        self.put(at, &b)
+        self.put(at, &self.order.u32_bytes(v))
     }
 
     fn zero(&mut self, at: usize, len: usize) -> Result<()> {
@@ -188,14 +162,10 @@ pub(super) fn for_new_picture(original: &[u8], size: (u32, u32)) -> Result<Vec<u
     if tiff.len() < 8 || tiff.len() > MAX_BLOCK {
         return Err(Problem::Damaged);
     }
-    let big = match &tiff[..2] {
-        b"MM" => true,
-        b"II" => false,
-        _ => return Err(Problem::Damaged),
-    };
+    let order = Endian::of_tiff(tiff).ok_or(Problem::Damaged)?;
     let mut block = Block {
         bytes: tiff.to_vec(),
-        big,
+        order,
     };
     if block.u16_at(2)? != 42 {
         return Err(Problem::Damaged);
@@ -255,15 +225,15 @@ fn patch_exif_ifd(block: &mut Block, at: usize, size: (u32, u32)) -> Result<()> 
 /// is zeroed.
 fn drop_apple_identifier(block: &mut Block, note: usize, len: usize) -> Result<()> {
     let order_at = note + APPLE_NOTE.len() + 2;
-    let big = match block.bytes.get(order_at..order_at + 2) {
-        Some(b"MM") => true,
-        Some(b"II") => false,
-        _ => return Err(Problem::Damaged),
-    };
+    let order = block
+        .bytes
+        .get(order_at..)
+        .and_then(Endian::of_tiff)
+        .ok_or(Problem::Damaged)?;
     // The note has its own byte order.
     let own = Block {
         bytes: block.bytes[note..note + len].to_vec(),
-        big,
+        order,
     };
     let ifd = order_at + 2 - note;
     let (entries, next) = own.ifd(ifd)?;
@@ -289,12 +259,7 @@ fn drop_apple_identifier(block: &mut Block, note: usize, len: usize) -> Result<(
     block.put(from, &moved)?;
     block.zero(from + moved.len(), 12)?;
     let count = own.u16_at(ifd)? - 1;
-    let bytes = if big {
-        count.to_be_bytes()
-    } else {
-        count.to_le_bytes()
-    };
-    block.put(count_at, &bytes)?;
+    block.put(count_at, &order.u16_bytes(count))?;
     if let Some((at, n)) = text {
         block.zero(note + at, n)?;
     }

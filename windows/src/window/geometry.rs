@@ -39,6 +39,7 @@ impl App {
         }
         self.after_geometry_change();
         self.redraw_all();
+        self.model_resized();
     }
 
     pub(crate) fn can_fit_video(&self) -> bool {
@@ -141,6 +142,7 @@ impl App {
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
+        self.taskbar_dpi_changed(dpi);
         // The resize above defers on_size; run it now so the scale applies even if the size did not change.
         self.on_size();
     }

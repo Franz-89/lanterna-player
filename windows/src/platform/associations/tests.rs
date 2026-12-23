@@ -12,3 +12,14 @@ fn never_writes_the_installer_language_value() {
         }
     }
 }
+
+#[test]
+fn every_file_class_is_refreshed_with_the_language() {
+    for &lang in Lang::ALL {
+        let values = association_values(lang);
+        for class in [VIDEO_CLASS, AUDIO_CLASS, IMAGE_CLASS, MODEL_CLASS] {
+            let (_, names) = values.iter().find(|(path, _)| *path == class).unwrap();
+            assert!(names.iter().any(|(name, _)| *name == "FriendlyTypeName"));
+        }
+    }
+}

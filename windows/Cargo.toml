@@ -11,7 +11,7 @@ name = "lanterna"
 path = "src/main.rs"
 
 [dependencies]
-lanterna-core = { path = "../core", features = ["subtitle-sync"] }
+lanterna-core = { path = "../core", features = ["pinned-download", "subtitle-sync"] }
 lanterna-kit = { path = "kit" }
 libloading = "0.9.1"
 log = { version = "0.4.35", features = ["std"] }
@@ -67,6 +67,7 @@ features = [
   "Win32_UI_Controls",
   "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Input_Touch",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
@@ -78,3 +79,4 @@ tempfile = "3.27.0"
 
 [build-dependencies]
 embed-resource = "3"
+naga = { version = "31", default-features = false, features = ["wgsl-in", "glsl-out", "hlsl-out"] }

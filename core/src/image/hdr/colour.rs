@@ -2,6 +2,7 @@
 //! them to BT.2020, the primaries the HDR picture is written in. The transfer curve is always the
 //! sRGB one: every profile a phone embeds (sRGB, Display P3) uses it.
 
+use crate::common::binary::bytes::be32;
 use crate::image::matrix::{
     D50, D65, Matrix, Primaries, SRGB, apply, d65_to_d50, invert, mul, narrow, rgb_to_xyz, xyz_of,
 };
@@ -30,12 +31,6 @@ pub(super) fn matrix_to_bt2020(icc: Option<&[u8]>) -> [[f32; 3]; 3] {
     });
     // The standards' own numbers can always be inverted: the fallback is the sRGB matrix.
     narrow(&matrix.unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]))
-}
-
-fn be32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(
-        b.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
 }
 
 /// The tag `name` of the profile: its data.
@@ -79,7 +74,7 @@ fn profile_colorants(profile: &[u8]) -> Option<Matrix> {
 /// The ICC profile put together from the `ICC_PROFILE` APP2 segments of a JPEG (each: the name, the
 /// number of the chunk from 1, how many there are, the data). `None` when a chunk is missing, or
 /// they disagree.
-pub(super) fn join_profile<'a>(segments: impl Iterator<Item = &'a [u8]>) -> Option<Vec<u8>> {
+pub(crate) fn join_profile<'a>(segments: impl Iterator<Item = &'a [u8]>) -> Option<Vec<u8>> {
     let mut chunks: Vec<(u8, &[u8])> = Vec::new();
     let mut total = None;
     for segment in segments {

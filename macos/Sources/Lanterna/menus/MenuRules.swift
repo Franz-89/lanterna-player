@@ -41,6 +41,8 @@ enum MenuCommand: CaseIterable {
     case slideshow, zoomMenu, zoomFit, zoomActual, zoomIn, zoomOut
     /// Video > "Information": the information panel of the picture.
     case imageInfo
+    /// Video > "3D models": back to the first view, the turntable and the wireframe.
+    case modelResetView, modelAutoRotate, modelWireframe
     /// Playback > "Play motion": the clip of a motion photo.
     case motion
 
@@ -57,83 +59,50 @@ enum MenuCommand: CaseIterable {
     }
 }
 
-/// What the menu needs to know to enable or disable its items.
-struct MenuContext: Equatable {
-    var hasMedia = false
-    var hasPreviousFile = false
-    var hasNextFile = false
-    var chapterCount = 0
-    var audioTrackCount = 0
-    var speed = 1.0
-    /// Whether the current video is shown as a sphere.
-    var is360 = false
-    /// Whether the player window is the key window.
-    var playerWindowIsKey = true
-    /// Whether the window is the small Picture-in-Picture one.
-    var pip = false
-    /// What the kind of the open file allows.
-    var profile = defaultMediaProfile()
-    /// The video has a length, so a stretch of it can loop.
-    var canRepeatAb = false
-    /// Files in the playlist.
-    var playlistCount = 0
-    /// The audio goes to a receiver, which has the volume.
-    var passthrough = false
-    var muted = false
-    /// The open file is a network address.
-    var address = false
-    /// The slideshow runs, or the folder has more than one file to show.
-    var canSlideshow = false
-    /// The flat picture has a clip to play.
-    var canMotion = false
-    /// A file is being opened: the entries that need a settled file are off until it loads.
-    var loading = false
-}
-
 enum MenuRules {
-    static func isEnabled(_ command: MenuCommand, _ c: MenuContext) -> Bool {
-        if command.usesBareKey && !c.playerWindowIsKey { return false }
-        let caps = commandCapabilities(context: CommandContext(
-            hasMedia: c.hasMedia, profile: c.profile, is360: c.is360,
-            loading: c.loading, pip: c.pip, playlistCount: UInt32(clamping: c.playlistCount)))
+    /// Whether an item of the menu bar can be used: the rules are the core's (`menuAvailability`).
+    /// `playerWindowIsKey`: an item with a bare key works only there, or it would swallow typing in another window.
+    static func isEnabled(_ command: MenuCommand, _ facts: MenuFacts, speed: Double = 1, playerWindowIsKey: Bool = true) -> Bool {
+        if command.usesBareKey && !playerWindowIsKey { return false }
+        let can = menuAvailability(facts: facts)
         switch command {
-        case .alwaysOnTop, .phoneRemote: return !c.pip
-        case .statistics: return c.hasMedia && !c.pip
-        // The volume is the receiver's while the audio goes out as a bitstream.
-        case .volumeUp, .volumeDown: return c.hasMedia && c.profile.volume && !c.passthrough
-        // A mute that is on can be turned off whatever the audio output.
-        case .mute: return c.hasMedia && c.profile.volume && (!c.passthrough || c.muted)
-        // A TV cannot play an address the app does not serve: the entry would only fail.
-        case .castMenu: return c.hasMedia && !c.address
-        case .about, .open, .openAddress, .close, .fullscreen, .recentMenu, .settings, .shortcuts: return true
-        // A picture has no sleep timer or series to mark.
-        case .sleepMenu: return !c.hasMedia || c.profile.sleepTimer
-        case .introMenu: return !c.hasMedia || c.profile.introMenu
-        case .slideshow: return c.hasMedia && c.canSlideshow
-        case .motion: return c.hasMedia && c.canMotion
-        case .zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut: return c.hasMedia && c.profile.zoomPan && !c.is360
-        case .imageInfo: return ImageInfoPanel.offered(hasMedia: c.hasMedia, profile: c.profile) && !c.pip
-        case .playPause: return c.hasMedia && c.profile.playPause
-        case .seekForward, .seekBack: return c.hasMedia && c.profile.timeline
-        case .speedUp, .speedDown, .speedMenu: return c.hasMedia && c.profile.speed
-        case .repeatMenu, .cycleRepeat: return c.hasMedia
-        case .loadSubtitles: return caps.subtitles
-        case .screenshot: return caps.screenshot
-        case .pictureInPicture: return caps.pip
-        case .aspectMenu: return caps.aspect
-        case .projectionMenu, .projectionMode: return caps.view360
-        case .resetView: return caps.view360 && c.is360
-        case .fillScreen: return caps.fillScreen
-        case .rotateMenu: return caps.rotate
-        case .logColorsMenu: return caps.logColors
-        case .repeatAb: return c.hasMedia && c.canRepeatAb
-        case .shuffle: return caps.shuffle
-        case .playlist: return caps.playlist
-        case .nextFile: return c.hasMedia && c.hasNextFile
-        case .previousFile: return c.hasMedia && c.hasPreviousFile
-        case .nextChapter, .previousChapter, .chaptersMenu: return c.hasMedia && c.chapterCount > 0
-        case .speedReset: return c.hasMedia && c.profile.speed && abs(c.speed - 1) > 0.001
-        case .audioTracks: return c.hasMedia && c.audioTrackCount > 0
+        case .open, .openAddress, .close, .fullscreen, .recentMenu, .shortcuts: return true
+        case .about, .settings: return can.panels
+        case .alwaysOnTop: return can.alwaysOnTop
+        case .phoneRemote: return can.phoneRemote
+        case .statistics: return can.statistics
+        case .volumeUp, .volumeDown: return can.volume
+        case .mute: return can.mute
+        case .castMenu: return can.cast
+        case .sleepMenu: return can.sleepTimer
+        case .introMenu: return can.intro
+        case .slideshow: return can.slideshow
+        case .motion: return can.motion
+        case .zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut: return can.zoom
+        case .imageInfo: return can.imageInfo
+        case .modelResetView, .modelAutoRotate, .modelWireframe: return can.model
+        case .playPause: return can.playPause
+        case .seekForward, .seekBack: return can.seek
+        case .speedUp, .speedDown, .speedMenu: return can.speed
+        case .speedReset: return can.speed && abs(speed - 1) > 0.001
+        case .repeatMenu, .cycleRepeat: return can.`repeat`
+        case .repeatAb: return can.repeatAb
+        case .shuffle: return can.shuffle
+        case .playlist: return can.playlist
+        case .loadSubtitles: return can.subtitles
+        case .screenshot: return can.screenshot
+        case .pictureInPicture: return can.pip
+        case .aspectMenu: return can.aspect
+        case .projectionMenu, .projectionMode: return can.view360
+        case .resetView: return can.resetView
+        case .fillScreen: return can.fillScreen
+        case .rotateMenu: return can.rotate
+        case .logColorsMenu: return can.logColors
+        case .nextFile: return can.nextFile
+        case .previousFile: return can.previousFile
+        case .chaptersMenu: return can.chapters
+        case .nextChapter, .previousChapter: return can.chapterJump
+        case .audioTracks: return can.audioTracks
         }
     }
 }

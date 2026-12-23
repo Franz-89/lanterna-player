@@ -3,6 +3,7 @@
 //! understood is an error, never an approximation.
 
 use super::colour::{ColorSpace, Transfer};
+use crate::common::binary::bytes::{be16, be32};
 use crate::error::CoreError;
 use crate::image::matrix::{D50, Matrix, SRGB, apply, d65_to_d50, invert, mul, rgb_to_xyz, xyz_of};
 
@@ -36,18 +37,6 @@ impl From<ProfileError> for CoreError {
     fn from(error: ProfileError) -> Self {
         CoreError::Unsupported(error.to_string())
     }
-}
-
-fn be32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(
-        b.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
-}
-
-fn be16(b: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_be_bytes(
-        b.get(at..at.checked_add(2)?)?.try_into().ok()?,
-    ))
 }
 
 /// A signed 15.16 fixed point number.

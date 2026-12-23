@@ -22,6 +22,7 @@ mod image_mode;
 mod input;
 mod media_session;
 mod menus;
+mod model_view;
 mod panels;
 mod phone_remote;
 mod pip;
@@ -269,7 +270,7 @@ fn run(
         #[cfg(not(debug_assertions))]
         let models_override = None;
         let speech_dirs =
-            speech::Dirs::resolve(&dirs.data_dir, args.profile_dir.is_some(), models_override);
+            speech::resolve_dirs(&dirs.data_dir, args.profile_dir.is_some(), models_override);
         let win = window::WindowState::new(settings.window.is_some());
         app::install(App::new(AppInit {
             hwnd,

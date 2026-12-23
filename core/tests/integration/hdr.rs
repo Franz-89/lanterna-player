@@ -128,6 +128,13 @@ fn a_screen_with_hdr_swaps_the_picture_in_place_and_none_swaps_it_back() {
         wait_for(20, "zoom applied", || {
             (number(&f, "video-zoom") - fitted - 1.0).abs() < 1e-6
         });
+        // The pan follows the zoom a moment later: compare views only once it stopped moving.
+        let mut last = view(&f);
+        wait_for(5, "the view to settle", || {
+            std::thread::sleep(Duration::from_millis(100));
+            let now = view(&f);
+            std::mem::replace(&mut last, now) == now
+        });
         let original_vid = prop(&f, "vid");
         let before = view(&f);
         let loaded = f.rec.loaded.lock().unwrap().len();

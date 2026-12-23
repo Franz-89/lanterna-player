@@ -1,7 +1,10 @@
 //! The header segments of a JPEG that the editor needs before it decodes the picture: the size,
 //! the number of colour components, the EXIF block and the ICC profile.
 
+use crate::common::binary::bytes::be16;
+use crate::common::binary::jpeg::{Marker, is_frame, marker};
 use crate::error::{CoreError, Result};
+use crate::image::hdr::join_profile;
 
 const EXIF_HEADER: &[u8] = b"Exif\0\0";
 const ICC_NAME: &[u8] = b"ICC_PROFILE\0";
@@ -9,8 +12,6 @@ const ICC_NAME: &[u8] = b"ICC_PROFILE\0";
 const MAX_SEGMENTS: usize = 4096;
 /// Most bytes of APP13 and comment segments kept.
 const MAX_EXTRA: usize = 1024 * 1024;
-/// Largest profile put together from its chunks.
-const MAX_PROFILE: usize = 8 * 1024 * 1024;
 
 /// What the segments before the scan say.
 #[derive(Debug, Default)]
@@ -40,31 +41,33 @@ pub(super) fn headers(data: &[u8]) -> Result<Headers> {
         return Err(damaged("no start of image"));
     }
     let mut out = Headers::default();
-    let mut chunks: Vec<(u8, u8, &[u8])> = Vec::new();
+    let mut icc_segments: Vec<&[u8]> = Vec::new();
     let mut pos = 2;
     let mut kept = 0;
     for _ in 0..MAX_SEGMENTS {
-        let Some(&[0xFF, mut code]) = data.get(pos..pos + 2) else {
-            return Err(damaged("a marker is missing"));
-        };
-        pos += 2;
+        let mut head = data.get(pos..).unwrap_or_default();
         // Fill bytes before the code.
-        while code == 0xFF {
-            code = *data.get(pos).ok_or_else(|| damaged("cut short"))?;
+        while marker(head) == Marker::Fill {
             pos += 1;
+            head = &data[pos..];
         }
-        match code {
-            0x00 => return Err(damaged("a stuffed byte before the scan")),
-            0x01 | 0xD0..=0xD8 => continue,
-            0xD9 => return Err(damaged("no scan")),
-            _ => {}
-        }
-        let length = data
-            .get(pos..pos + 2)
-            .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
-            .ok_or_else(|| damaged("cut short"))?;
-        let payload = data
-            .get(pos + 2..pos + length)
+        let (code, length) = match marker(head) {
+            Marker::Standalone(_) | Marker::Fill => {
+                pos += 2;
+                continue;
+            }
+            Marker::Terminal(0x00) => return Err(damaged("a stuffed byte before the scan")),
+            Marker::Terminal(0xD9) => return Err(damaged("no scan")),
+            // The scan header is a segment too: it ends the walk.
+            Marker::Terminal(code) => (code, be16(head, 2).map(usize::from).unwrap_or(0)),
+            Marker::Segment { code, payload } => (code, payload as usize + 2),
+            Marker::Invalid if head.first() != Some(&0xFF) => {
+                return Err(damaged("a marker is missing"));
+            }
+            Marker::Invalid => return Err(damaged("a segment is cut")),
+        };
+        let payload = head
+            .get(4..2 + length)
             .filter(|_| length >= 2)
             .ok_or_else(|| damaged("a segment is cut"))?;
         match code {
@@ -82,23 +85,22 @@ pub(super) fn headers(data: &[u8]) -> Result<Headers> {
                 }
             }
             0xE2 => {
-                if let Some(rest) = payload.strip_prefix(ICC_NAME)
-                    && let [number, count, data @ ..] = rest
-                {
-                    chunks.push((*number, *count, data));
+                // A segment that is too short to hold its chunk numbers is not a chunk.
+                if payload.starts_with(ICC_NAME) && payload.len() >= ICC_NAME.len() + 2 {
+                    icc_segments.push(payload);
                 }
             }
-            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF if out.components == 0 => {
+            code if is_frame(code) && out.components == 0 => {
                 if payload.len() < 6 {
                     return Err(damaged("a frame header is cut"));
                 }
-                out.height = u32::from(u16::from_be_bytes([payload[1], payload[2]]));
-                out.width = u32::from(u16::from_be_bytes([payload[3], payload[4]]));
+                out.height = u32::from(be16(payload, 1).unwrap_or(0));
+                out.width = u32::from(be16(payload, 3).unwrap_or(0));
                 out.components = payload[5];
             }
             _ => {}
         }
-        pos += length;
+        pos += 2 + length;
         if code == 0xDA {
             break;
         }
@@ -106,36 +108,19 @@ pub(super) fn headers(data: &[u8]) -> Result<Headers> {
     if out.components == 0 {
         return Err(damaged("no frame before the scan"));
     }
-    out.icc = join_profile(chunks)?;
+    out.icc = profile_of(&icc_segments)?;
     Ok(out)
 }
 
-/// The profile of its chunks (number from 1, count, data): an error when they do not make one.
-fn join_profile(mut chunks: Vec<(u8, u8, &[u8])>) -> Result<Option<Vec<u8>>> {
-    if chunks.is_empty() {
+/// The profile of the `ICC_PROFILE` segments: none when there are none, an error when they do not
+/// make one.
+fn profile_of(segments: &[&[u8]]) -> Result<Option<Vec<u8>>> {
+    if segments.is_empty() {
         return Ok(None);
     }
-    chunks.sort_by_key(|(number, _, _)| *number);
-    let count = usize::from(chunks[0].1);
-    let in_order = chunks.len() == count
-        && chunks.iter().enumerate().all(|(i, (number, total, _))| {
-            usize::from(*number) == i + 1 && usize::from(*total) == count
-        });
-    if !in_order {
-        return Err(CoreError::Unsupported(
-            "the colour profile of the picture is damaged".into(),
-        ));
-    }
-    let size: usize = chunks.iter().map(|(_, _, data)| data.len()).sum();
-    if size > MAX_PROFILE {
-        return Err(CoreError::Unsupported(
-            "the colour profile of the picture is too large".into(),
-        ));
-    }
-    Ok(Some(
-        chunks
-            .into_iter()
-            .flat_map(|(_, _, d)| d.iter().copied())
-            .collect(),
-    ))
+    join_profile(segments.iter().copied())
+        .map(Some)
+        .ok_or_else(|| {
+            CoreError::Unsupported("the colour profile of the picture is damaged".into())
+        })
 }

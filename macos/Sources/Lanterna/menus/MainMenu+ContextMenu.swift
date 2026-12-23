@@ -24,8 +24,9 @@ extension MainMenu {
         switch entry {
         case .separator:
             return .separator()
-        case .item(let action, let title, let checked, let enabled, let key):
-            let item = ActionItem(title: title, action: #selector(runMenuAction(_:)), keyEquivalent: key?.key ?? "")
+        case .item(let action, _, _, let chord, _, let checked, let enabled):
+            let key = chord.map { MenuKey($0) }
+            let item = ActionItem(title: entry.shownTitle, action: #selector(runMenuAction(_:)), keyEquivalent: key?.key ?? "")
             item.menuAction = action
             item.target = self
             item.state = checked ? .on : .off

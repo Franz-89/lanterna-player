@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 extension ControlsController {
     // MARK: Button tooltips
@@ -43,37 +44,16 @@ extension ControlsController {
         view.tooltip.hide()
     }
 
-    /// The facts the tooltips depend on, from the player (or the TV).
-    private var tooltipContext: BarTooltips.Context {
-        BarTooltips.Context(
-            paused: state.paused, ended: state.eofReached && !cast.isActive, muted: state.muted,
-            hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
-            fullscreen: window.styleMask.contains(.fullScreen), showRemaining: showRemaining,
-            zoomed: imageZoomed, slideshowOn: state.slideshow, motionOn: state.motion)
+    /// The tooltip of `view`; a time that a click does not switch has none.
+    private func tooltipText(of view: NSView) -> String? {
+        guard let control = bar.control(of: view), (view as? HoverControl)?.isClickable == true || !Self.isTime(control) else { return nil }
+        Strings.handOverTexts()
+        let facts = barModel.facts
+        tooltipFacts = facts
+        return barTooltip(control: control, facts: facts, scope: keyScope)
     }
 
-    private func tooltipKind(of control: NSView) -> BarTooltips.Kind? {
-        switch control {
-        case bar.previous: .previous
-        case bar.playPause: .playPause
-        case bar.next: .next
-        case bar.mute: .mute
-        case bar.subtitles: .subtitles
-        case bar.settings: .settings
-        case bar.pip: .pip
-        case bar.cast: .cast
-        case bar.fullscreen: .fullscreen
-        case bar.elapsed, bar.total: (control as? HoverControl)?.isClickable == true ? .time : nil
-        case bar.restore: .restore
-        case bar.close: .close
-        case bar.zoom: .zoom
-        case bar.rotate: .rotate
-        case bar.slideshow: .slideshow
-        case bar.motion: .motion
-        case bar.info: .info
-        default: nil
-        }
-    }
+    private static func isTime(_ control: BarControl) -> Bool { control == .elapsed || control == .total }
 
     private var tooltipAllowed: Bool {
         view.isShown && hasMedia && (window.isKeyWindow || window.isPip) && !menuOpen && !settingsOpen && !gearOpen
@@ -82,8 +62,7 @@ extension ControlsController {
 
     private func showBarTooltip() {
         tooltipTimer = nil
-        guard let control = tooltipTarget, tooltipAllowed, let kind = tooltipKind(of: control) else { return }
-        let text = BarTooltips.text(kind, tooltipContext)
+        guard let control = tooltipTarget, tooltipAllowed, let text = tooltipText(of: control) else { return }
         let center = view.convert(CGPoint(x: control.bounds.midX, y: 0), from: control).x
         view.tooltip.show(
             text: text, withThumb: false, aspect: 16.0 / 9.0, anchorX: center, barTop: view.barFrame().minY,
@@ -94,7 +73,9 @@ extension ControlsController {
     /// The state behind a shown tooltip changed (pause, volume, subtitles): it says the new thing.
     func refreshBarTooltip() {
         guard tooltipShown else { return }
-        guard tooltipAllowed, let control = tooltipTarget, tooltipKind(of: control) != nil else { return hideBarTooltip() }
+        guard tooltipAllowed, let control = tooltipTarget else { return hideBarTooltip() }
+        guard barModel.facts != tooltipFacts else { return }
+        guard tooltipText(of: control) != nil else { return hideBarTooltip() }
         showBarTooltip()
     }
 }

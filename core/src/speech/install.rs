@@ -194,15 +194,14 @@ pub fn install_components(
 
 /// Unpacks the archive `archive` into a fresh folder next to `target` and renames it to `target`
 /// once `marker` is there, so a folder with a marker is always complete. `extract(archive,
-/// staging)` runs the platform's archive tool. With `single_folder` an archive that keeps everything
-/// in one folder (llama.cpp's) has that folder taken for the engine. A `stamp` is written in the
+/// staging)` runs the platform's archive tool. An archive that keeps everything in one folder
+/// (llama.cpp's for the Mac) has that folder taken for the engine. A `stamp` is written in the
 /// staging folder as the record of the archive, so the record and the engine appear together.
 pub fn unpack_into(
     archive: &Path,
     target: &Path,
     marker: &str,
     stamp: Option<&str>,
-    single_folder: bool,
     extract: impl FnOnce(&Path, &Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut staging: OsString = target.as_os_str().to_owned();
@@ -212,11 +211,7 @@ pub fn unpack_into(
     std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
     let result = (|| {
         extract(archive, &staging)?;
-        let root = if single_folder {
-            unwrapped_root(&staging, marker)
-        } else {
-            staging.clone()
-        };
+        let root = unwrapped_root(&staging, marker);
         if !marker.is_empty() && !root.join(marker).is_file() {
             return Err(format!("{marker} is not in the archive"));
         }

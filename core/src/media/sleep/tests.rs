@@ -59,10 +59,64 @@ fn end_of_playlist_waits_for_the_last_file() {
 }
 
 #[test]
-fn only_suspend_and_shutdown_get_a_countdown() {
-    assert!(!SleepAction::Pause.needs_countdown());
-    assert!(!SleepAction::Close.needs_countdown());
-    assert!(SleepAction::Suspend.needs_countdown());
-    assert!(SleepAction::Shutdown.needs_countdown());
+fn the_default_sleep_action_pauses() {
     assert_eq!(SleepAction::default(), SleepAction::Pause);
+}
+
+#[test]
+fn the_sleep_key_goes_round_the_ladder() {
+    let mut s = SleepSetting::Off;
+    let mut seen = vec![s];
+    for _ in 0..LADDER.len() {
+        s = s.next();
+        seen.push(s);
+    }
+    assert_eq!(
+        seen,
+        vec![
+            SleepSetting::Off,
+            SleepSetting::Minutes(15),
+            SleepSetting::Minutes(30),
+            SleepSetting::Minutes(60),
+            SleepSetting::Minutes(90),
+            SleepSetting::EndOfFile,
+            SleepSetting::EndOfPlaylist,
+            SleepSetting::Off,
+        ]
+    );
+}
+
+#[test]
+fn a_setting_off_the_ladder_starts_over_from_off() {
+    assert_eq!(SleepSetting::Minutes(45).next(), SleepSetting::Minutes(15));
+}
+
+#[test]
+fn a_label_shows_the_minutes_left_or_else_the_chosen_ones() {
+    assert_eq!(SleepSetting::Minutes(30).label_minutes(Some(12)), Some(12));
+    assert_eq!(SleepSetting::Minutes(30).label_minutes(None), Some(30));
+    assert_eq!(SleepSetting::Off.label_minutes(Some(12)), None);
+    assert_eq!(SleepSetting::EndOfFile.label_minutes(None), None);
+    assert_eq!(SleepSetting::EndOfPlaylist.label_minutes(Some(3)), None);
+}
+
+#[test]
+fn only_do_it_now_or_an_unanswered_deadline_carries_the_power_action_out() {
+    use PowerChoice::*;
+    assert_eq!(read_power_answer(Now, false), PowerAnswer::Now);
+    assert_eq!(read_power_answer(Now, true), PowerAnswer::Now);
+    assert_eq!(read_power_answer(Cancel, false), PowerAnswer::Cancelled);
+    assert_eq!(read_power_answer(Cancel, true), PowerAnswer::Cancelled);
+    assert_eq!(read_power_answer(Closed, true), PowerAnswer::Expired);
+    assert_eq!(read_power_answer(Closed, false), PowerAnswer::Cancelled);
+}
+
+#[test]
+fn an_expired_answer_goes_ahead_only_after_the_deadline() {
+    assert!(power_goes_ahead(PowerAnswer::Now, false));
+    assert!(power_goes_ahead(PowerAnswer::Now, true));
+    assert!(!power_goes_ahead(PowerAnswer::Cancelled, true));
+    assert!(!power_goes_ahead(PowerAnswer::Cancelled, false));
+    assert!(power_goes_ahead(PowerAnswer::Expired, true));
+    assert!(!power_goes_ahead(PowerAnswer::Expired, false));
 }

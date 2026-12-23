@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use crate::common::binary::bytes::{be16, be32};
+use crate::common::binary::jpeg::{Marker, marker};
 use crate::image::convert::{MAX_SOURCE_BYTES, check_file_size};
 use crate::image::format::ImageFormat;
 
@@ -35,7 +37,8 @@ pub(super) fn jpeg_is_complete(data: &[u8]) -> bool {
     }
     let mut pos = 2;
     for _ in 0..MAX_STEPS {
-        // A marker: fill bytes, then its code.
+        // Entropy-coded data runs to the next `0xFF`; a stuffed byte, a restart marker and a fill
+        // byte in it are data.
         let Some(at) = data
             .get(pos..)
             .and_then(|d| d.iter().position(|&b| b == 0xFF))
@@ -43,32 +46,38 @@ pub(super) fn jpeg_is_complete(data: &[u8]) -> bool {
             return false;
         };
         pos += at;
-        while data.get(pos) == Some(&0xFF) {
-            pos += 1;
-        }
-        let Some(&code) = data.get(pos) else {
-            return false;
-        };
-        pos += 1;
-        match code {
-            // A stuffed byte or a restart marker inside the data of a scan.
-            0x00 | 0xD0..=0xD8 | 0x01 => {}
-            0xD9 => return true,
-            _ => {
-                let Some(length) = data
-                    .get(pos..pos + 2)
-                    .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
+        match marker(&data[pos..]) {
+            Marker::Fill => pos += 1,
+            Marker::Standalone(_) | Marker::Terminal(0x00) => pos += 2,
+            Marker::Terminal(0xD9) => return true,
+            // A scan header is a segment that `marker` does not measure.
+            Marker::Terminal(_) => {
+                let Some(next) = scan_header_end(data, pos) else {
+                    return false;
+                };
+                pos = next;
+            }
+            Marker::Segment { payload, .. } => {
+                let Some(next) = usize::try_from(payload)
+                    .ok()
+                    .and_then(|p| pos.checked_add(4 + p))
+                    .filter(|n| *n <= data.len())
                 else {
                     return false;
                 };
-                if length < 2 || pos + length > data.len() {
-                    return false;
-                }
-                pos += length;
+                pos = next;
             }
+            Marker::Invalid => return false,
         }
     }
     false
+}
+
+/// Where the scan header that starts at `pos` ends, when it lies in `data`.
+fn scan_header_end(data: &[u8], pos: usize) -> Option<usize> {
+    let length = usize::from(be16(data, pos + 2)?);
+    let end = pos.checked_add(2 + length)?;
+    (length >= 2 && end <= data.len()).then_some(end)
 }
 
 /// Whether `data` is a PNG whose chunks run in order, every one inside the file, to the `IEND`.
@@ -81,7 +90,7 @@ fn png_is_complete(data: &[u8]) -> bool {
         let Some(head) = data.get(pos..pos + 8) else {
             return false;
         };
-        let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let length = be32(head, 0).unwrap_or(0) as usize;
         let Some(next) = pos
             .checked_add(12)
             .and_then(|n| n.checked_add(length))

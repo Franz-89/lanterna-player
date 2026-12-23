@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use crate::cast::controller::run_pipe_cancellable;
+use crate::common::process::pcm::{PcmUse, pcm_args};
+use crate::common::process::run_pipe_cancellable;
 
 /// Sample rate of the decoded audio.
-pub(crate) const SAMPLE_RATE: usize = 16_000;
+pub(crate) use crate::common::process::pcm::SAMPLE_RATE;
 
 /// The ffmpeg stream selector of the audio stream `audio_index` (counted among audio streams), or
 /// of the ffmpeg stream `ff_index` when the player knows it.
@@ -59,34 +60,7 @@ fn read_pcm<T: Send + 'static>(
         duration,
         timeout,
     } = *request;
-    let mut args: Vec<OsString> = vec![
-        "-nostdin".into(),
-        "-v".into(),
-        "error".into(),
-        "-ss".into(),
-        format!("{start:.3}").into(),
-        "-i".into(),
-        media.as_os_str().to_owned(),
-        "-t".into(),
-        format!("{duration:.3}").into(),
-        "-map".into(),
-        stream.into(),
-    ];
-    args.extend(
-        [
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-af",
-            "aresample=async=1:first_pts=0",
-            "-c:a",
-            "pcm_s16le",
-            "-map_metadata",
-            "-1",
-        ]
-        .map(OsString::from),
-    );
+    let args = pcm_args(media.as_os_str(), start, duration, stream, PcmUse::Track);
     let consume = Arc::new(consume);
     let run = |wav: bool| {
         let mut args = args.clone();

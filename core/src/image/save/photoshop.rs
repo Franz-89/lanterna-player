@@ -2,6 +2,8 @@
 //! keywords, credits) is kept. The others describe the old file: thumbnails, the digest of the
 //! IPTC data, the profile (carried on its own), print settings.
 
+use crate::common::binary::bytes::{be16, be32};
+
 const NAME: &[u8] = b"Photoshop 3.0\0";
 const SIGNATURE: &[u8] = b"8BIM";
 const IPTC: u16 = 0x0404;
@@ -21,10 +23,6 @@ pub(super) struct Found {
     pub(super) left_out: bool,
 }
 
-fn be32(b: &[u8]) -> Option<usize> {
-    Some(u32::from_be_bytes(b.get(..4)?.try_into().ok()?) as usize)
-}
-
 /// The IPTC data of the payloads of the APP13 segments (each starts with the name).
 pub(super) fn find<'a>(payloads: impl IntoIterator<Item = &'a [u8]>) -> Found {
     let mut found = Found::default();
@@ -39,11 +37,11 @@ pub(super) fn find<'a>(payloads: impl IntoIterator<Item = &'a [u8]>) -> Found {
                 found.left_out = true;
                 break;
             }
-            let id = u16::from_be_bytes([after[0], after[1]]);
+            let id = be16(after, 0).unwrap_or_default();
             // A name as a length byte and text, padded to an even size.
             let name = 1 + usize::from(after.get(2).copied().unwrap_or(0));
             let name = name + name % 2;
-            let Some(size) = after.get(2 + name..).and_then(be32) else {
+            let Some(size) = be32(after, 2 + name).and_then(|n| usize::try_from(n).ok()) else {
                 found.left_out = true;
                 break;
             };

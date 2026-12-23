@@ -18,15 +18,19 @@ $started = New-Object System.Collections.Generic.List[int]
 $sandboxIds = New-Object System.Collections.Generic.List[string]
 
 # Extensions come from the same lists the installer registers.
-$formats = Get-Content (Join-Path $root 'core\src\media\formats.rs') -Raw
-function ExtList($name) {
-    $m = [regex]::Match($formats, "$name`: &\[&str\] = &\[(.*?)\];", 'Singleline')
-    if (-not $m.Success) { throw "Cannot read $name from core\src\media\formats.rs" }
+function ExtList($name, $file = 'core\src\media\formats.rs') {
+    $source = Get-Content (Join-Path $root $file) -Raw
+    $m = [regex]::Match($source, "$name`: &\[&str\] = &\[(.*?)\];", 'Singleline')
+    if (-not $m.Success) { throw "Cannot read $name from $file" }
     [regex]::Matches($m.Groups[1].Value, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value }
 }
 $videoExts = @(ExtList 'VIDEO_EXTENSIONS')
 $audioExts = @(ExtList 'AUDIO_EXTENSIONS')
-$exts = $videoExts + $audioExts
+$imageExts = @(ExtList 'IMAGE_EXTENSIONS')
+$modelExts = @(ExtList 'EXTENSIONS' 'core\src\model3d\format.rs')
+$exts = $videoExts + $audioExts + $imageExts + $modelExts
+# Pictures another program edits are offered in "Open with" only, not on the Default apps page.
+$openWithOnly = @('svg', 'svgz', 'psd')
 
 function Check($name, $ok) {
     $script:total++
@@ -154,17 +158,22 @@ try {
     Check 'Audio ProgID registered' (RegExists $sb 'Software\Classes\Lanterna.AudioFile\shell\open\command')
     $audioCmdLine = RegValue $sb 'Software\Classes\Lanterna.AudioFile\shell\open\command' '(default)'
     Check 'audio open command is "exe" "%1"' ($audioCmdLine -eq "`"$installDir\lanterna.exe`" `"%1`"")
+    Check 'Image ProgID registered' (RegExists $sb 'Software\Classes\Lanterna.ImageFile\shell\open\command')
+    Check 'image open command is "exe" "%1"' ((RegValue $sb 'Software\Classes\Lanterna.ImageFile\shell\open\command' '(default)') -eq "`"$installDir\lanterna.exe`" `"%1`"")
+    Check 'Model ProgID registered' (RegExists $sb 'Software\Classes\Lanterna.ModelFile\shell\open\command')
+    Check 'model open command is "exe" "%1"' ((RegValue $sb 'Software\Classes\Lanterna.ModelFile\shell\open\command' '(default)') -eq "`"$installDir\lanterna.exe`" `"%1`"")
     Check 'Applications\lanterna.exe registered' (RegExists $sb 'Software\Classes\Applications\lanterna.exe\shell\open\command')
     Check 'Capabilities registered' (RegExists $sb 'Software\Lanterna\Capabilities\FileAssociations')
     Check 'RegisteredApplications entry' ((RegValue $sb 'Software\RegisteredApplications' 'Lanterna') -eq 'Software\Lanterna\Capabilities')
     Check 'automatic updates on by default (AutoUpdate = 1)' ((RegValue $sb 'Software\Lanterna' 'AutoUpdate') -eq 1)
     Check 'Language value written' (-not [string]::IsNullOrEmpty((RegValue $sb 'Software\Lanterna' 'Language')))
-    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' })) {
+    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' }, @{ Exts = $imageExts; ProgID = 'Lanterna.ImageFile' }, @{ Exts = $modelExts; ProgID = 'Lanterna.ModelFile' })) {
         $missing = $group.Exts | Where-Object { (RegNames $sb "Software\Classes\.$_\OpenWithProgids") -notcontains $group.ProgID }
         Check "OpenWithProgids for $($group.ProgID) ($($group.Exts.Count) extensions)" (-not $missing)
         $supported = RegNames $sb 'Software\Classes\Applications\lanterna.exe\SupportedTypes'
         Check "SupportedTypes for $($group.ProgID)" (-not ($group.Exts | Where-Object { $supported -notcontains ".$_" }))
-        $missingAssociations = $group.Exts | Where-Object { (RegValue $sb 'Software\Lanterna\Capabilities\FileAssociations' ".$_") -ne $group.ProgID }
+        $offered = $group.Exts | Where-Object { $group.ProgID -ne 'Lanterna.ImageFile' -or $openWithOnly -notcontains $_ }
+        $missingAssociations = $offered | Where-Object { (RegValue $sb 'Software\Lanterna\Capabilities\FileAssociations' ".$_") -ne $group.ProgID }
         Check "FileAssociations for $($group.ProgID)" (-not $missingAssociations)
     }
     Check 'default handlers unchanged after install' ((UserChoices) -eq $choicesBefore)
@@ -220,10 +229,12 @@ try {
     Check 'Start menu shortcut gone' (-not (Test-Path $sb.StartLnk))
     Check 'ProgID key gone' (-not (RegExists $sb 'Software\Classes\Lanterna.VideoFile'))
     Check 'Audio ProgID key gone' (-not (RegExists $sb 'Software\Classes\Lanterna.AudioFile'))
+    Check 'Image ProgID key gone' (-not (RegExists $sb 'Software\Classes\Lanterna.ImageFile'))
+    Check 'Model ProgID key gone' (-not (RegExists $sb 'Software\Classes\Lanterna.ModelFile'))
     Check 'Applications key gone' (-not (RegExists $sb 'Software\Classes\Applications\lanterna.exe'))
     Check 'Capabilities key gone' (-not (RegExists $sb 'Software\Lanterna'))
     Check 'RegisteredApplications value gone' ((RegNames $sb 'Software\RegisteredApplications') -notcontains 'Lanterna')
-    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' })) {
+    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' }, @{ Exts = $imageExts; ProgID = 'Lanterna.ImageFile' }, @{ Exts = $modelExts; ProgID = 'Lanterna.ModelFile' })) {
         $left = $group.Exts | Where-Object { (RegNames $sb "Software\Classes\.$_\OpenWithProgids") -contains $group.ProgID }
         Check "OpenWithProgids values gone for $($group.ProgID)" (-not $left)
     }

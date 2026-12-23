@@ -1,7 +1,7 @@
 //! Transient playback messages retain their data so they can be rendered in any UI language.
 
+use lanterna_core::controls::notice::Severity;
 use lanterna_core::{Repeat, Track};
-use lanterna_kit::notice::Severity;
 
 use crate::menus::menu::Aspect;
 use crate::platform::util::fmt_time;
@@ -79,7 +79,9 @@ impl Osd {
                 *index,
                 lanterna_core::media::chapters::shown_title(title).unwrap_or(""),
             ),
-            Self::Aspect(aspect) => strings::aspect_ratio(aspect.label()),
+            Self::Aspect(aspect) => {
+                strings::aspect_ratio(crate::menus::menu::aspect_label(*aspect))
+            }
             Self::AudioTrack(track) => strings::audio_track(&track_label(track)),
             Self::SubtitleTrack(track) => strings::subtitle_track(&track_label(track)),
             Self::Delay { audio, ms } => {

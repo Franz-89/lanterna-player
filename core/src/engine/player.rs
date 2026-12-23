@@ -3,7 +3,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{JoinHandle, ThreadId};
@@ -28,6 +28,7 @@ use crate::media::formats::MediaKind;
 use crate::media::profile::{MediaProfile, ResumePolicy};
 pub use crate::media::tracks::{Track, TrackKind};
 use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
+use crate::media::volume_fade::VolumeFade;
 use crate::settings::Settings;
 use crate::video360::gopro::open as gopro_open;
 use crate::video360::horizon::UpTrack;
@@ -38,11 +39,15 @@ use crate::video360::projection::{
 };
 use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
+pub use model_view::{AUTO_ROTATE_DEG_PER_SEC, ModelView, ModelViewState};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
 pub use still::Still;
+pub use subtitle_style::subtitle_pos_for_inset;
 pub use subtitles::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
-pub use transport::VOLUME_MAX;
+pub use transport::{
+    VOLUME_MAX, VOLUME_NORMAL, check_open, check_open_files, step_volume, volume_limit,
+};
 
 const HOOK_PRELOADED: &str = "on_preloaded";
 const HOOK_ID: u64 = 1000;
@@ -65,6 +70,7 @@ mod level;
 mod load;
 mod log_colors;
 mod media_info;
+mod model_view;
 mod motion;
 mod options;
 mod refine;
@@ -329,8 +335,9 @@ impl Player {
             log::debug!("cannot request mpv log messages: {e}");
         }
 
+        let volume = config.settings.volume;
         let state = PlaybackState {
-            volume: f64::from(config.settings.volume),
+            volume: f64::from(volume),
             speed: 1.0,
             ..PlaybackState::default()
         };
@@ -345,9 +352,11 @@ impl Player {
             listener,
             settings: Mutex::new(config.settings),
             rules: config.resume_rules,
+            volume: Mutex::new(VolumeFade::new(f64::from(volume))),
             state: Mutex::new(state),
             subtitle_bottom: AtomicI64::new(-1),
             bitstream_declined: AtomicBool::new(false),
+            output_is_bitstream: AtomicBool::new(false),
             file: Mutex::new(FileCtx::default()),
             resume: Mutex::new(ResumeStore::load(&config.data_dir)),
             dialogue_filter: Mutex::new(dialogue_filter),
@@ -355,6 +364,9 @@ impl Player {
             wake: Arc::new(Mutex::new(false)),
             wake_cv: Arc::new(Condvar::new()),
             stop: AtomicBool::new(false),
+            model: Mutex::new(None),
+            model_epoch: AtomicU64::new(0),
+            waiting: AtomicBool::new(false),
             v360: Mutex::new(V360 {
                 override_: None,
                 detected: None,

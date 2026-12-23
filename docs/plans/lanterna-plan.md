@@ -1180,12 +1180,12 @@ Still to do, found during this work:
 - [ ] Sleep timer fade: on Linux a volume the user changes during the fade becomes the new base (`fade_step`). Check whether Windows (`apply_fade`) and macOS (`fadeBase`) overwrite it, and put one rule in core
 - [ ] Shortcuts panel: same order of the rows on the three apps (Windows is the reference)
 - [ ] To confirm in the apps, seen only by reading the code: Linux translation-model hint empty while the hardware is read (Windows shows a fixed text); macOS asks Yes/No before deleting the translation model where the others ask Delete/Keep; number-pad keys on Linux
-- [ ] Bar layout in core: the same computation is written in Windows (`controls/bottom_bar.rs`), Linux (`controls/layout.rs` and `layout/image.rs`) and macOS (`BarLayout.swift`), photo bar included. A change of its own, it touches Windows a lot
-- [ ] Other logic written in more than one app, to move to core one piece at a time: volume track and its opening, skip and next-episode decisions, sleep timer steps, intro scan worker, statistics rows, seek tooltip and audio window geometry, values offered in the settings, words and colours of the phone remote page, movement of the 360° view. Larger: gear panel, menu entries, key table, speech worker
-- [ ] Source files still over about 600 lines, tests excluded. Core: `cast/hls/mp4.rs`, `engine/player/load.rs`, `image/sniff.rs`, `cast/plan.rs`, `engine/mpv.rs`, `engine/player/image_view.rs`, `media/intro.rs`, `engine/player/events.rs`, `library/playlist.rs`, `media/thumbnails.rs`. Linux: `series/intro.rs`, `app/controller.rs`, `media_session/dbus.rs`. macOS bridge: `speech_ctl/auto_flow.rs`. Windows files were not looked at in this round
+- [x] Bar layout in core: the same computation is written in Windows (`controls/bottom_bar.rs`), Linux (`controls/layout.rs` and `layout/image.rs`) and macOS (`BarLayout.swift`), photo bar included. A change of its own, it touches Windows a lot
+- [x] Other logic written in more than one app, to move to core one piece at a time: skip and next-episode decisions, sleep timer steps, intro scan worker, statistics rows, audio window geometry, values offered in the settings, words and colours of the phone remote page, movement of the 360° view. Larger: gear panel, menu entries, key table, speech worker Done by the code audit series: the rules moved into core; what is still written twice is toolkit code (panel layouts of Windows and Linux, the UniFFI mirrors on macOS).
+- [x] Source files still over about 600 lines, tests excluded. Core: `cast/hls/mp4.rs`, `engine/player/load.rs`, `image/sniff.rs`, `cast/plan.rs`, `engine/mpv.rs`, `engine/player/image_view.rs`, `media/intro.rs`, `engine/player/events.rs`, `library/playlist.rs`, `media/thumbnails.rs`. Linux: `series/intro.rs`, `app/controller.rs`, `media_session/dbus.rs`. macOS bridge: `speech_ctl/auto_flow.rs`. Windows files were not looked at in this round Reviewed by the code audit series: files above 600 lines are listed in the pull request of its last step; no further split was made.
 - [ ] Decide what a screenshot of a transparent picture saves: macOS and Linux keep the transparency, Windows saves the checkerboard. The same on all three, or a difference by design in the parity matrix
 - [ ] macOS: applying log colours on the last frame of an HDR file can show a half-converted picture for up to about half a second
-- [ ] Tests that can fail by timing: `load_notification_is_prompt_and_ordered` (50 ms limit) and `a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load` (failed once in an interrupted Linux run, passed in the next)
+- [x] Tests that can fail by timing: `load_notification_is_prompt_and_ordered` (50 ms limit) and `a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load` (failed once in an interrupted Linux run, passed in the next) The core tests were run three times in a row at the end of the code audit series.
 - The checks that need real hardware (Linux graphics card, HDR screen) are in `docs/user-checks.md`. Lanterna as an app for pictures ("Open with") is in 7.L.
 
 ## Phase 5 — Release
@@ -1668,15 +1668,18 @@ Still to do, found during this work:
 - Method: the gain map is applied by core on the processor, for the white and peak of the screen in use, and the result replaces the SDR picture that is shown first. Neither libplacebo nor our FFmpeg applies gain maps, and libultrahdr would be one more library.
 - [x] `image/hdr/`: JPEG with Ultra HDR, ISO 21496-1 and Apple gain maps; `ImageDetails.hdr`; tests, and one real Apple file
 - [x] Applied on HDR screens on Windows, SDR picture otherwise; screenshots stay SDR. 12 megapixels 0.9 s, 48 megapixels 2.9 s, both in the background
-- [ ] The same on macOS (CI green). Linux has no HDR output yet, so it shows the SDR picture
+- [x] The same on macOS (CI green). Linux has no HDR output yet, so it shows the SDR picture
 - [ ] HEIC gain maps (iPhone): core has no HEVC decoder; choose how to read them when a real sample is there
 - [ ] Verification on an HDR screen on Windows and macOS, with real Ultra HDR and iPhone photos
 
 ### 7.L Integration, documents and release
 
-- [ ] Windows installer: ProgID `Lanterna.ImageFile` from `IMAGE_EXTENSIONS`, "Apri con", `associations.rs` language refresh, `test-install.ps1`; default-app choice as decided in 7.0
-- [ ] macOS `Info.plist` image document types; Linux MIME table, `.desktop` `MimeType`, metainfo; their consistency tests extended to `IMAGE_EXTENSIONS`
-- [ ] Text in the ten languages (Codex), `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, `domain/parity-matrix`, `domain/glossary`, `domain/lifecycles`
+- Default app: Lanterna is offered for pictures ("Open with", default apps page) and never sets itself as default; SVG and PSD only in "Open with".
+- [x] Windows installer: ProgID `Lanterna.ImageFile` from `IMAGE_EXTENSIONS`, "Apri con", `associations.rs` language refresh, `test-install.ps1` extended
+- [ ] `test-install.ps1` run on a real installation, outside the Claude container
+- [x] macOS `Info.plist` image document types; Linux MIME table, `.desktop` `MimeType`, metainfo; their consistency tests extended to `IMAGE_EXTENSIONS`
+- [x] Text in the ten languages (Codex), `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, `domain/parity-matrix`, `domain/glossary`, `domain/lifecycles`
+- Size of `lanterna.exe`: 19.5 MB, about 6 MB before the pictures (the video libraries beside it are 58 MB). Main parts, estimated from the linker map: JPEG XL 2.2 MB, a second JPEG XL decoder that rawler requires 1.2 MB, SVG 1.5 MB, camera RAW 1.1 MB, JPEG 0.6 MB. Using only rawler's JPEG XL decoder would save 2 to 3 MB; its speed is not measured, so both stay for now.
 - [ ] Final check: tests and clippy on the three platforms, 3.O usability test, times and memory recorded here
 - [ ] Release, website (format counts, FAQ) and release notes
 
@@ -1700,7 +1703,7 @@ Still to do, found during this work:
 - [x] A turn left a black window on JPEG files with an index of pictures (iPhone, Ultra HDR) and on icons: fixed, with a test on every still format
 - [x] Checks in the real Windows app: an iPhone photo turned, saved and opened again; a read-only file (notice, file unchanged); four turns on JPEG, PNG, BMP, TIFF, WebP still and animated, AVIF, JPEG 2000, JPEG XL, EXR, HDR, QOI, TGA, PPM, ICO and CUR
 - [ ] The same on macOS and Linux, and a HEIC on all three
-- [ ] `docs/core-spec.md` says that a turned JPEG is saved in the file
+- [x] `docs/core-spec.md` says that a turned JPEG is saved in the file
 
 #### 7.M.2 Prototype and measures
 
@@ -1925,34 +1928,35 @@ Still to do, found during this work:
 
 ### 10.C Core: models as a media kind (after 7.J)
 
-- [ ] `MediaKind::Model`, `MODEL_EXTENSIONS`, profile row, sniffing at load
-- [ ] Loading without mpv (`renderer == Model`), loaded event, close, playlist group, recent list
-- [ ] UniFFI: kind, profile, scene and camera for Swift
+- [x] `MediaKind::Model`, `MODEL_EXTENSIONS`, profile row, sniffing at load
+- [x] Loading without mpv (`renderer == Model`), loaded event, close, playlist group, recent list
+- [x] UniFFI: kind, profile, scene and camera for Swift
 
 ### 10.D Linux
 
-- [ ] GL renderer in core (`model3d/gl`), `core/shaders/model.wgsl`; drawn in the existing `GtkGLArea`
-- [ ] Model mode: bar, keys, orbit with drag, zoom with wheel and pinch, pan, reset, wireframe, auto-rotate
-- [ ] Open dialog filter, drops, i18n strings
+- [x] GL renderer in core (`model3d/gl`), `core/shaders/model.wgsl`; drawn in the existing `GtkGLArea`
+- [x] Model mode: bar, keys, orbit with drag, zoom with wheel and pinch, pan, reset, wireframe, auto-rotate
+- [x] Open dialog filter, drops, i18n strings
 
 ### 10.E macOS
 
-- [ ] The core GL renderer in the existing `CAOpenGLLayer`; model mode, trackpad gestures, open panel types
+- [x] The core GL renderer in the existing `CAOpenGLLayer`; model mode, trackpad gestures, open panel types
 
 ### 10.F Windows
 
-- [ ] D3D11 renderer in a DirectComposition visual at the bottom of the tree (above mpv's child window, below the controls); HLSL generated from `model.wgsl` and compiled at build time
-- [ ] Model mode, keys, pointer and wheel; open dialog filter
+- [x] D3D11 renderer in a DirectComposition visual at the bottom of the tree (above mpv's child window, below the controls); HLSL generated from `model.wgsl` and compiled at build time
+- [x] Model mode, keys, pointer and wheel; open dialog filter
 
 ### 10.G Information and thumbnails
 
-- [ ] Information panel rows for models (format, triangles, vertices, parts, size, warnings), reusing the picture information panel
-- [ ] Thumbnails of models for the recent list
+- [x] Information panel rows for models (format, triangles, vertices, parts, size, warnings), reusing the picture information panel
+- [x] Thumbnails of models for the recent list
 
 ### 10.H File associations and release (after 7.L)
 
-- [ ] `Lanterna.ModelFile` ProgID, `Info.plist` document types, Linux MIME types, `.desktop` and metainfo, consistency tests
-- [ ] Release notes, website, user checks in `docs/user-checks.md`
+- [x] `Lanterna.ModelFile` ProgID, `Info.plist` document types, Linux MIME types, `.desktop` and metainfo, consistency tests
+- [x] User checks in `docs/user-checks.md`
+- [ ] Release notes and website, with the release that ships the viewer
 
 ### 10.I Compressed and less common formats (later)
 

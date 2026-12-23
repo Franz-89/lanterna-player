@@ -26,8 +26,7 @@ final class PhoneRemoteController {
     private var generation = 0
     private var starting = false
     private var timer: Timer?
-    /// The file the phones are told about (`ControlsController.loadID`), and the revision they know it by.
-    private var shownLoad: Int?
+    /// The revision the phones know the open file by (the bridge numbers the files from `ControlsController.loadID`).
     private var revision: UInt64 = 0
     private var thumbnailRequested = false
     private var finished = false
@@ -82,14 +81,15 @@ final class PhoneRemoteController {
     private func begin(generation mine: Int) {
         starting = true
         let remote = ensureRemote()
-        let page = PhoneRemotePage.make()
+        Strings.handOverTexts()
+        let language = Strings.language.code
         #if DEBUG
         let loopback = thisMacOnly
         #else
         let loopback = false
         #endif
         sessions.async { [weak self] in
-            let result = Result { try remote.start(page: page, thisMacOnly: loopback) }
+            let result = Result { try remote.start(language: language, thisMacOnly: loopback) }
             DispatchQueue.main.async { self?.started(result, generation: mine) }
         }
     }
@@ -111,7 +111,6 @@ final class PhoneRemoteController {
         case .success(let new):
             session = new
             clients = []
-            shownLoad = nil
             refresh()
             showPanel()
         case .failure(let error):
@@ -131,7 +130,6 @@ final class PhoneRemoteController {
         session = nil
         clients = []
         stopPolling()
-        shownLoad = nil
         thumbnailRequested = false
         // Behind any start that is still running, so a stop is never overtaken.
         sessions.async { remote.stop() }
@@ -232,48 +230,39 @@ final class PhoneRemoteController {
     func refresh() {
         guard let remote, session != nil else { return }
         let media = controls.hasMedia && controls.info != nil
-        let load = media ? controls.loadID : nil
-        if load != shownLoad {
-            shownLoad = load
-            revision &+= 1
+        let next = remote.publish(input: input(), load: media ? controls.loadID.map(Int64.init) : nil)
+        if next != revision {
+            revision = next
             thumbnailRequested = false
         }
-        remote.publish(state: state(media: media), revision: revision)
         requestThumbnail(remote, media: media)
     }
 
-    func state(media: Bool) -> PhoneState {
-        let s = controls.state
+    /// What the core needs of the player to build the phones' state and to judge their commands. While casting,
+    /// `controls.state` already is the TV's.
+    func input() -> PhoneInput {
+        let media = controls.hasMedia && controls.info != nil
         let tracks = media ? controls.info?.tracks ?? [] : []
         func list(_ kind: TrackKind) -> [PhoneTrack] {
             tracks.filter { $0.kind == kind }.map {
                 PhoneTrack(id: $0.id, label: Strings.trackLabel(title: $0.title, lang: $0.lang, id: $0.id))
             }
         }
-        let casting = controls.cast.isActive
-        // A still picture has no time, no play or pause, no sound and no speed.
-        let profile = controls.profile
-        let timed = media && profile.timeline
-        return PhoneState(
+        return PhoneInput(
             title: media ? WindowTitle.make(mediaTitle: controls.info?.title, path: controls.info?.path) : "",
-            media: media, canSeek: timed && s.duration > 0, position: timed ? s.position : 0, duration: timed ? s.duration : 0,
-            paused: !profile.playPause || s.paused,
-            volume: s.volume, muted: s.muted, volumeEnabled: profile.volume && !controls.passthroughActive, volumeMax: controls.volumeRange,
-            speed: s.speed, speedEnabled: profile.speed && !casting, fullscreen: controls.window.styleMask.contains(.fullScreen),
-            canFullscreen: media && profile.fullScreen, previous: media && controls.canStep(forward: false),
-            next: media && controls.canStep(forward: true), audio: list(.audio), subtitles: list(.subtitle),
-            audioId: s.audioTrack, subtitleId: s.subtitleTrack, skip: media ? skipOffer() : nil)
+            hasMedia: media, loading: false, profile: controls.profile, playback: controls.state,
+            casting: controls.cast.isActive, passthrough: controls.passthroughActive,
+            fullscreen: controls.window.styleMask.contains(.fullScreen),
+            canPrevious: controls.canStep(forward: false), canNext: controls.canStep(forward: true),
+            audio: list(.audio), subtitles: list(.subtitle), skip: skipShown(),
+            dialogOpen: controls.window.attachedSheet != nil)
     }
 
-    /// The skip button the player shows now, as the phones show it.
-    private func skipOffer() -> PhoneSkip? {
+    private func skipShown() -> PhoneSkipShown {
         switch controls.series.skipShown {
-        case .hidden: nil
-        case .undo: .undo
-        case .offer(.intro): .intro
-        case .offer(.recap): .recap
-        case .offer(.credits): .credits
-        case .offer(.preview): .preview
+        case .hidden: .hidden
+        case .offer(let kind): .offer(kind: kind)
+        case .undo(let kind): .undo(kind: kind)
         }
     }
 

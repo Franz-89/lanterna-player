@@ -39,10 +39,10 @@ impl Inner {
             return self.playlist_key(key, shift, repeat);
         }
         let scroll = match key {
-            gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Some(about::Scroll::Page(-1)),
-            gdk::Key::Page_Down | gdk::Key::KP_Page_Down => Some(about::Scroll::Page(1)),
-            gdk::Key::Home | gdk::Key::KP_Home => Some(about::Scroll::Home),
-            gdk::Key::End | gdk::Key::KP_End => Some(about::Scroll::End),
+            gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Some(Scroll::Page(-1)),
+            gdk::Key::Page_Down | gdk::Key::KP_Page_Down => Some(Scroll::Page(1)),
+            gdk::Key::Home | gdk::Key::KP_Home => Some(Scroll::Home),
+            gdk::Key::End | gdk::Key::KP_End => Some(Scroll::End),
             _ => None,
         };
         if let Some(scroll) = scroll {
@@ -50,12 +50,7 @@ impl Inner {
                 Some(Panel::About(a)) => a.scroll_key(scroll),
                 Some(Panel::Shortcuts(s)) => s.scroll_key(scroll),
                 Some(Panel::Playlist(_) | Panel::Gear(_)) => {}
-                Some(Panel::Settings(s)) => s.scroll_by(match scroll {
-                    about::Scroll::Page(d) => d as f32 * 300.0,
-                    about::Scroll::Home => -1.0e6,
-                    about::Scroll::End => 1.0e6,
-                    about::Scroll::Line(d) => d as f32 * 48.0,
-                }),
+                Some(Panel::Settings(s)) => s.scroll_key(scroll),
                 None => {}
             });
             self.layer.queue_draw();

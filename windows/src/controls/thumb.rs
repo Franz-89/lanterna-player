@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use lanterna_core::cast::http::remote::RemoteThumbnail;
+use lanterna_core::common::latest::Latest;
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::media::formats::playback_kind_of_path;
 use lanterna_core::media::profile::Artwork;
@@ -55,8 +56,7 @@ pub enum ThumbResult {
 }
 
 struct Slot {
-    generation: u64,
-    request: Option<(u64, ThumbRequest)>,
+    request: Latest<ThumbRequest>,
     remote: Option<(PathBuf, Option<f64>, RemoteThumbnail)>,
     result: Option<ThumbResult>,
     stop: bool,
@@ -81,8 +81,7 @@ impl ThumbWorker {
     pub fn spawn(libmpv: PathBuf, cache_dir: PathBuf, hwnd: HWND, message: u32) -> ThumbWorker {
         let shared = Arc::new(Shared {
             slot: Mutex::new(Slot {
-                generation: 0,
-                request: None,
+                request: Latest::default(),
                 remote: None,
                 result: None,
                 stop: false,
@@ -111,7 +110,7 @@ impl ThumbWorker {
 
     pub fn request(&self, req: ThumbRequest) {
         let mut slot = lock(&self.shared.slot);
-        slot.request = Some((slot.generation, req));
+        slot.request.put(req);
         self.shared.cv.notify_one();
     }
 
@@ -123,8 +122,7 @@ impl ThumbWorker {
     /// Forgets pending work and the result of any request in flight.
     pub fn cancel(&self) {
         let mut s = lock(&self.shared.slot);
-        s.generation = s.generation.wrapping_add(1);
-        s.request = None;
+        s.request.cancel();
         s.result = None;
     }
 
@@ -145,6 +143,13 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
     let apartment = Apartment::enter_best_effort(COINIT_MULTITHREADED);
     let mut generator: Option<ThumbnailGenerator> = None;
     loop {
+        // The generator starts its mpv with the first job that needs it: a failure shows after a job.
+        if generator
+            .as_ref()
+            .is_some_and(ThumbnailGenerator::unavailable)
+        {
+            shared.failed.store(true, Ordering::SeqCst);
+        }
         let (gen_id, request, remote) = {
             let mut s = lock(&shared.slot);
             loop {
@@ -157,7 +162,7 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
                     break (r.0, Some(r.1), None);
                 }
                 if let Some(remote) = s.remote.take() {
-                    break (s.generation, None, Some(remote));
+                    break (s.request.generation(), None, Some(remote));
                 }
                 s = shared.cv.wait(s).unwrap_or_else(|e| e.into_inner());
             }
@@ -189,7 +194,7 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
         let Some(req) = request else { continue };
         let post = |result: ThumbResult| {
             let mut slot = lock(&shared.slot);
-            if slot.stop || gen_id != slot.generation {
+            if slot.stop || !slot.request.is_current(gen_id) {
                 return false;
             }
             match (&mut slot.result, result) {
@@ -214,7 +219,7 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
             for (path, position) in files {
                 {
                     let slot = lock(&shared.slot);
-                    if slot.stop || gen_id != slot.generation {
+                    if slot.stop || !slot.request.is_current(gen_id) {
                         break;
                     }
                 }

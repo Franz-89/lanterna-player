@@ -31,6 +31,7 @@ impl Inner {
     /// The file could not be played: back to the empty state, as when the app starts.
     pub(crate) fn reset_to_empty(self: &Rc<Self>) {
         self.cancel_subtitle_sync(false);
+        self.speech_closed();
         self.series_closed();
         // The playlist lists the files of the media that is gone: it does not stay over the empty screen.
         if self
@@ -43,6 +44,7 @@ impl Inner {
         }
         self.close_gear();
         self.s.borrow_mut().profile = MediaProfile::default();
+        self.shortcuts_file_changed();
         self.leave_audio();
         self.sync_bar_set();
         // The next picture opens a window of its own size, not the one that followed a picture.

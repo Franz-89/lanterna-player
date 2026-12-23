@@ -1,6 +1,8 @@
 //! What an iPhone writes in the MakerNote of a photo: the identifier that names the clip of its
 //! Live Photo, and the two numbers its HDR gain map is scaled by.
 
+use crate::common::binary::bytes::Endian;
+
 /// The tag of the content identifier in Apple's MakerNote.
 const TAG_CONTENT_IDENTIFIER: u16 = 0x0011;
 /// The two tags Apple's documented formula for the headroom of the gain map reads.
@@ -36,7 +38,7 @@ struct Entry {
 /// The IFD behind the header; offsets in it count from the start of the note.
 struct Note<'a> {
     bytes: &'a [u8],
-    big: bool,
+    order: Endian,
 }
 
 impl<'a> Note<'a> {
@@ -44,30 +46,16 @@ impl<'a> Note<'a> {
         if !is_apple(bytes) {
             return None;
         }
-        let big = match bytes.get(ORDER_AT..IFD_AT)? {
-            b"MM" => true,
-            b"II" => false,
-            _ => return None,
-        };
-        Some(Self { bytes, big })
+        let order = Endian::of_tiff(bytes.get(ORDER_AT..IFD_AT)?)?;
+        Some(Self { bytes, order })
     }
 
     fn u16_at(&self, at: usize) -> Option<u16> {
-        let b: [u8; 2] = self.bytes.get(at..at.checked_add(2)?)?.try_into().ok()?;
-        Some(if self.big {
-            u16::from_be_bytes(b)
-        } else {
-            u16::from_le_bytes(b)
-        })
+        self.order.u16(self.bytes, at)
     }
 
     fn u32_at(&self, at: usize) -> Option<u32> {
-        let b: [u8; 4] = self.bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
-        Some(if self.big {
-            u32::from_be_bytes(b)
-        } else {
-            u32::from_le_bytes(b)
-        })
+        self.order.u32(self.bytes, at)
     }
 
     fn entries(&self) -> impl Iterator<Item = Entry> + '_ {

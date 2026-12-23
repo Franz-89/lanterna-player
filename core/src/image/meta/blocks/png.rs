@@ -5,7 +5,8 @@ use std::io::{Read, Seek};
 use flate2::read::ZlibDecoder;
 
 use super::Blocks;
-use crate::image::meta::io::{Budget, MAX_BLOCK, be32};
+use crate::common::binary::bytes::be32;
+use crate::image::meta::io::{Budget, MAX_BLOCK};
 
 const XMP_KEYWORD: &[u8] = b"XML:com.adobe.xmp\0";
 /// Chunk header (length and type) and the CRC that ends a chunk.
@@ -25,7 +26,7 @@ pub(in crate::image::meta) fn read<R: Read + Seek>(
         let Some(head) = budget.read_at(r, pos, HEADER) else {
             break;
         };
-        let Some(len) = be32(&head).map(u64::from) else {
+        let Some(len) = be32(&head, 0).map(u64::from) else {
             break;
         };
         let data = pos + HEADER;
@@ -41,8 +42,8 @@ pub(in crate::image::meta) fn read<R: Read + Seek>(
             }
             b"IHDR" => {
                 if let Some(size) = budget.read_at(r, data, 8.min(len)) {
-                    out.size = be32(&size)
-                        .zip(size.get(4..).and_then(be32))
+                    out.size = be32(&size, 0)
+                        .zip(be32(&size, 4))
                         .filter(|&(w, h)| w > 0 && h > 0);
                 }
             }

@@ -160,4 +160,33 @@ final class NoticeWrapTests: XCTestCase {
         osd.show("Impossibile aprire", maxWidth: textWidth + NoticeLayout.cellInset + 2 * Theme.osdPadX)
         XCTAssertEqual(osd.lines, 1)
     }
+
+    /// Every notice of the catalog (OSD messages and errors), in the ten languages and with and without an icon,
+    /// is laid out off screen: the label has the room its text needs (one point of slack), and a notice that fits
+    /// in three lines is never cut or ended with an ellipsis.
+    func testNoNoticeIsCutInAnyLanguage() {
+        let placeholder = try! NSRegularExpression(pattern: "\\{[a-z_0-9]+\\}")
+        for lang in Lang.allCases {
+            Strings.setLanguage(lang)
+            let texts = Strings.allTexts.filter { $0.key.contains("osd") || $0.key.hasPrefix("error") || $0.key.hasPrefix("mac_error") }
+            XCTAssertGreaterThan(texts.count, 20, lang.code)
+            for (key, raw) in texts.sorted(by: { $0.key < $1.key }) {
+                let text = placeholder.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: "12")
+                for severity in [NoticeSeverity.info, .warning, .error] {
+                    let osd = OSDView()
+                    osd.show(text, severity: severity)
+                    let field = osd.field
+                    let cell = try! XCTUnwrap(field.cell)
+                    let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: field.frame.width, height: .greatestFiniteMagnitude))
+                    let label = "\(lang.code) \(key) \(severity)"
+                    XCTAssertLessThanOrEqual(osd.lines, NoticeLayout.maxLines, label)
+                    XCTAssertLessThanOrEqual(needed.height, field.frame.height + 1, "\(label): cut in height")
+                    if osd.lines == 1 {
+                        let wide = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 100_000, height: field.frame.height))
+                        XCTAssertLessThanOrEqual(wide.width, field.frame.width + 1, "\(label): the text needs more width than it has")
+                    }
+                }
+            }
+        }
+    }
 }

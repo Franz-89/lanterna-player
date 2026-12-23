@@ -10,6 +10,7 @@ use crate::controls::layout::Rect;
 use crate::draw::paint::{Align, Font, Painter, graphene_rect, line, rgba};
 use crate::i18n;
 use crate::theme::{self, Color};
+use lanterna_core::video360::orient as core_orient;
 
 /// Where the view points, as the sphere shows it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,24 +50,6 @@ pub struct Seen {
     pub z: f32,
 }
 
-/// World axes: X to the right of the video, Y up, Z its front (yaw 0, pitch 0).
-pub const AXIS_X: [f32; 3] = [1.0, 0.0, 0.0];
-pub const AXIS_Y: [f32; 3] = [0.0, 1.0, 0.0];
-pub const AXIS_Z: [f32; 3] = [0.0, 0.0, 1.0];
-
-/// Orthographic view of the world vector `v` from a camera turned by `view`. This is the inverse of
-/// the rotations the shader applies to a ray (roll about the line of sight, then pitch, then yaw).
-pub fn project(view: &OrientView, v: [f32; 3]) -> Seen {
-    let [mut x, mut y, mut z] = v;
-    let (sy, cy) = view.yaw.to_radians().sin_cos();
-    (x, z) = (cy * x - sy * z, sy * x + cy * z);
-    let (sp, cp) = view.pitch.to_radians().sin_cos();
-    (y, z) = (cp * y - sp * z, sp * y + cp * z);
-    let (sr, cr) = view.roll.to_radians().sin_cos();
-    (x, y) = (cr * x - sr * y, sr * x + cr * y);
-    Seen { x, y, z }
-}
-
 /// Screen point of a seen vector for a sphere of `radius` around `(cx, cy)`.
 fn at((cx, cy): (f32, f32), radius: f32, s: Seen) -> (f32, f32) {
     (cx + s.x * radius, cy - s.y * radius)
@@ -83,12 +66,56 @@ struct Arm {
     positive: bool,
 }
 
-/// Segments `(from, to)` of a closed curve in the seen frame, `n` steps round.
-fn circle(view: &OrientView, point: impl Fn(f32) -> [f32; 3], n: usize) -> Vec<(Seen, Seen)> {
-    let pts: Vec<Seen> = (0..=n)
-        .map(|i| project(view, point(i as f32 / n as f32 * std::f32::consts::TAU)))
-        .collect();
-    pts.windows(2).map(|w| (w[0], w[1])).collect()
+/// The seen end points of the six axis halves, the farthest first, from the core's orientation maths.
+fn arms(view: &OrientView) -> Vec<Arm> {
+    let (yaw, pitch, roll) = (
+        f64::from(view.yaw),
+        f64::from(view.pitch),
+        f64::from(view.roll),
+    );
+    core_orient::arms(yaw, pitch, roll)
+        .into_iter()
+        .map(|a| Arm {
+            end: seen(a.end),
+            colour: match a.axis {
+                core_orient::Axis::X => RED,
+                core_orient::Axis::Y => GREEN,
+                core_orient::Axis::Z => BLUE,
+            },
+            positive: a.positive,
+        })
+        .collect()
+}
+
+fn seen(s: core_orient::Seen) -> Seen {
+    Seen {
+        x: s.x as f32,
+        y: s.y as f32,
+        z: s.z as f32,
+    }
+}
+
+/// Segments `(from, to)` of a closed curve of seen points.
+fn segments(points: Vec<core_orient::Seen>) -> Vec<(Seen, Seen)> {
+    points
+        .windows(2)
+        .map(|w| (seen(w[0]), seen(w[1])))
+        .collect()
+}
+
+/// The curve of a ring as segments.
+type Ring = Vec<(Seen, Seen)>;
+
+fn rings(view: &OrientView) -> (Ring, Ring) {
+    let (yaw, pitch, roll) = (
+        f64::from(view.yaw),
+        f64::from(view.pitch),
+        f64::from(view.roll),
+    );
+    (
+        segments(core_orient::horizon(yaw, pitch, roll)),
+        segments(core_orient::meridian(yaw, pitch, roll)),
+    )
 }
 
 /// A radial glow around `(cx, cy)`, `inner` at the centre fading to transparent at `radius`, kept
@@ -142,8 +169,7 @@ pub fn draw(p: &Painter, r: Rect, view: OrientView, hot: bool) {
     }
 
     // great circles: the horizon (equator) and one meridian through the front and the top
-    let horizon = circle(&view, |t| [t.cos(), 0.0, t.sin()], 72);
-    let meridian = circle(&view, |t| [0.0, t.sin(), t.cos()], 72);
+    let (horizon, meridian) = rings(&view);
     let ring = |segs: &[(Seen, Seen)], front: bool, width: f32, alpha: f32| {
         for (i, (a, b)) in segs.iter().enumerate() {
             let ahead = (a.z + b.z) * 0.5 >= 0.0;
@@ -163,20 +189,7 @@ pub fn draw(p: &Painter, r: Rect, view: OrientView, hot: bool) {
             );
         }
     };
-    let mut arms: Vec<Arm> = Vec::new();
-    for (axis, colour) in [(AXIS_X, RED), (AXIS_Y, GREEN), (AXIS_Z, BLUE)] {
-        arms.push(Arm {
-            end: project(&view, axis),
-            colour,
-            positive: true,
-        });
-        arms.push(Arm {
-            end: project(&view, axis.map(|v| -v)),
-            colour,
-            positive: false,
-        });
-    }
-    arms.sort_by(|a, b| a.end.z.total_cmp(&b.end.z));
+    let arms = arms(&view);
     let mut z_tip = None;
     let mut arm = |a: &Arm| {
         // 0 far .. 1 near

@@ -44,12 +44,11 @@ final class Insta360FullResolutionTests: XCTestCase {
     // MARK: The rules
 
     func testOnlyNamesOfPreviewsMayBeOneAndNothingIsReadForOthers() {
-        XCTAssertTrue(Insta360FullResolution.mayBePreview("/a/LRV_20220625_140410_11_008.lrv"))
-        XCTAssertTrue(Insta360FullResolution.mayBePreview("/a/lrv_20220625_140410_11_008.INSV"))
-        XCTAssertFalse(Insta360FullResolution.mayBePreview("/a/VID_20220625_140410_00_008.insv"))
-        XCTAssertFalse(Insta360FullResolution.mayBePreview("/a/LRV_clip.mp4"))
-        XCTAssertFalse(Insta360FullResolution.mayBePreview("http://host/LRV_20220625_140410_11_008.lrv"), "an address never defers the preload")
-        XCTAssertFalse(Insta360FullResolution.mayOffer(for: .single("http://host/LRV_20220625_140410_11_008.lrv")))
+        XCTAssertTrue(Insta360FullResolution.mayOffer(for: .single("/a/LRV_20220625_140410_11_008.lrv")))
+        XCTAssertTrue(Insta360FullResolution.mayOffer(for: .single("/a/lrv_20220625_140410_11_008.INSV")))
+        XCTAssertFalse(Insta360FullResolution.mayOffer(for: .single("/a/VID_20220625_140410_00_008.insv")))
+        XCTAssertFalse(Insta360FullResolution.mayOffer(for: .single("/a/LRV_clip.mp4")))
+        XCTAssertFalse(Insta360FullResolution.mayOffer(for: .single("http://host/LRV_20220625_140410_11_008.lrv")), "an address never defers the preload")
     }
 
     func testThePreviewIsReplacedByItsCompleteOriginalOnly() throws {

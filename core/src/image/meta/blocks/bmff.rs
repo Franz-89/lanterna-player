@@ -4,8 +4,10 @@ use std::collections::HashMap;
 use std::io::{Read, Seek};
 
 use super::Blocks;
+use crate::common::binary::bmff::{self, children};
+use crate::common::binary::bytes::{be16, be32};
 use crate::image::meta::exif::Root;
-use crate::image::meta::io::{Budget, MAX_BLOCK, MAX_ITEMS, be16, be32, be64};
+use crate::image::meta::io::{Budget, MAX_BLOCK, MAX_ITEMS};
 
 /// The `uuid` box of a CR3 `moov` that holds the `CMT` boxes with the IFDs.
 const CANON_UUID: &[u8] = b"\x85\xc0\xb6\x87\x82\x0f\x11\xe0\x81\x11\xf4\xce\x46\x2b\x6a\x48";
@@ -21,37 +23,20 @@ struct BoxAt {
     end: u64,
 }
 
-/// The boxes that follow each other in the file from `pos` to `end`.
-fn file_boxes<R: Read + Seek>(
-    r: &mut R,
-    budget: &mut Budget,
-    mut pos: u64,
-    end: u64,
-) -> Vec<BoxAt> {
+/// The boxes that follow each other in the file from `pos` to `end`. Each one is an item of the
+/// budget.
+fn file_boxes<R: Read + Seek>(r: &mut R, budget: &mut Budget, pos: u64, end: u64) -> Vec<BoxAt> {
+    let mut steps = 0;
     let mut found = Vec::new();
-    while pos + 8 <= end && budget.item() {
-        let Some(head) = budget.read_at(r, pos, 8) else {
-            break;
-        };
-        let kind = [head[4], head[5], head[6], head[7]];
-        let (header, box_end) = match be32(&head).map(u64::from) {
-            Some(0) => (8, end),
-            Some(1) => match budget.read_at(r, pos + 8, 8).as_deref().and_then(be64) {
-                Some(size) => (16, pos.saturating_add(size)),
-                None => break,
-            },
-            Some(size) => (8, pos + size),
-            None => break,
-        };
-        if box_end < pos + header || box_end > end {
+    for h in children(r, pos, end, budget.len(), &mut steps, MAX_ITEMS) {
+        if !budget.item() {
             break;
         }
         found.push(BoxAt {
-            kind,
-            data: pos + header,
-            end: box_end,
+            kind: h.kind,
+            data: h.content(),
+            end: h.end(),
         });
-        pos = box_end;
     }
     found
 }
@@ -62,34 +47,12 @@ fn payload<R: Read + Seek>(r: &mut R, budget: &mut Budget, b: &BoxAt) -> Option<
 
 /// The boxes that follow each other in `data`.
 fn mem_boxes(data: &[u8]) -> Vec<([u8; 4], &[u8])> {
-    let mut found = Vec::new();
-    let mut rest = data;
-    while rest.len() >= 8 && found.len() < MAX_ITEMS {
-        let kind = [rest[4], rest[5], rest[6], rest[7]];
-        let (header, size) = match be32(rest) {
-            Some(0) => (8, rest.len() as u64),
-            Some(1) => match rest.get(8..).and_then(be64) {
-                Some(size) => (16, size),
-                None => break,
-            },
-            Some(size) => (8, u64::from(size)),
-            None => break,
-        };
-        let Ok(size) = usize::try_from(size) else {
-            break;
-        };
-        if size < header || size > rest.len() {
-            break;
-        }
-        found.push((kind, &rest[header..size]));
-        rest = &rest[size..];
-    }
-    found
+    bmff::mem_boxes(data, MAX_ITEMS)
 }
 
 /// The TIFF payload of an `Exif` item or box: a 4 byte offset (from its own end) and the data.
 fn exif_of_item(data: &[u8]) -> Option<&[u8]> {
-    let skip = usize::try_from(be32(data)?).ok()?;
+    let skip = usize::try_from(be32(data, 0)?).ok()?;
     data.get(4usize.checked_add(skip)?..)
 }
 
@@ -315,8 +278,8 @@ fn parse_iinf(data: &[u8]) -> Vec<Item> {
 
 fn parse_infe(data: &[u8]) -> Option<Item> {
     let (id, kind_at) = match data.first()? {
-        2 => (u32::from(be16(data.get(4..)?)?), 8),
-        3 => (be32(data.get(4..)?)?, 10),
+        2 => (u32::from(be16(data, 4)?), 8),
+        3 => (be32(data, 4)?, 10),
         _ => return None,
     };
     let kind: [u8; 4] = data.get(kind_at..kind_at + 4)?.try_into().ok()?;

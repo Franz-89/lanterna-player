@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek};
 
 use super::{MAX_ENTRIES, Root, TAG_EXIF_IFD, TAG_GPS_IFD, Tiff, open, type_size};
+use crate::common::binary::bytes::Endian;
 use crate::image::meta::blocks::{Data, ExifBlock};
 use crate::image::meta::io::Budget;
 
@@ -48,9 +49,9 @@ struct Value {
 
 type Ifd = BTreeMap<u16, Value>;
 
-/// `bytes` of a value of `kind`, which a file of the byte order `big` wrote, as little endian.
-fn little_endian(kind: u16, mut bytes: Vec<u8>, big: bool) -> Vec<u8> {
-    if big {
+/// `bytes` of a value of `kind`, which a file of the byte order `order` wrote, as little endian.
+fn little_endian(kind: u16, mut bytes: Vec<u8>, order: Endian) -> Vec<u8> {
+    if order == Endian::Big {
         let unit = match kind {
             3 | 8 => 2,
             4 | 9 | 11 | 13 | 5 | 10 | 12 => 4,
@@ -82,7 +83,7 @@ fn copy_ifd<R: Read + Seek>(
                 Value {
                     kind: e.kind,
                     count: e.count,
-                    bytes: little_endian(e.kind, bytes, tiff.big),
+                    bytes: little_endian(e.kind, bytes, tiff.order),
                 },
             );
         }

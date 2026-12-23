@@ -55,21 +55,11 @@ fn an_empty_prefix_touches_nothing() {
 }
 
 #[test]
-fn track_cycling_and_language_choices_reach_the_core_rules() {
+fn track_cycling_reaches_the_core_rules() {
     assert_eq!(next_track_id(vec![1, 2, 3], Some(3), true), None);
     assert_eq!(next_track_id(vec![1, 2, 3], Some(3), false), Some(1));
     assert_eq!(next_track_id(vec![4, 5], Some(99), false), Some(4));
     assert_eq!(preferred_languages().len(), 10);
-    let sv = preferred_language_options(Some("sv".into()));
-    assert_eq!(
-        (sv.selected, sv.codes[0].as_str(), sv.codes.len()),
-        (0, "sv", 11)
-    );
-    assert_eq!(preferred_language_options(None).selected, 10);
-    assert_eq!(
-        apply_preferred_language(vec!["it".into(), "en".into()], 1),
-        vec!["en", "it"]
-    );
 }
 
 #[test]
@@ -181,24 +171,42 @@ fn an_lrv_preview_offers_its_complete_original_only() {
     let preview = dir.join("LRV_20220625_140410_11_008.lrv");
     let primary = dir.join("VID_20220625_140410_00_008.insv");
     let twin = dir.join("VID_20220625_140410_10_008.insv");
-    let preview_text = preview.to_string_lossy().into_owned();
-    assert_eq!(full_resolution_for_lrv(preview_text.clone()), None);
+    let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    std::fs::write(&preview, []).unwrap();
+    // The name alone makes the preview a candidate; the disk decides whether there is an offer.
+    assert_eq!(insta360_preview_entry(vec![text(&preview)]), Some(0));
+    assert_eq!(insta360_full_resolution_offer(vec![text(&preview)]), None);
     std::fs::write(&primary, []).unwrap();
-    assert_eq!(full_resolution_for_lrv(preview_text.clone()), None);
+    assert_eq!(insta360_full_resolution_offer(vec![text(&preview)]), None);
     std::fs::write(&twin, []).unwrap();
     assert_eq!(
-        full_resolution_for_lrv(preview_text),
-        Some(primary.to_string_lossy().into_owned())
+        insta360_full_resolution_offer(vec![text(&preview)]),
+        Some(FullResolutionOffer {
+            index: 0,
+            path: text(&primary)
+        })
     );
-    assert_eq!(
-        full_resolution_for_lrv(primary.to_string_lossy().into_owned()),
-        None
-    );
+    assert_eq!(insta360_preview_entry(vec![text(&primary)]), None);
     std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
-fn media_profiles_and_command_capabilities_follow_core() {
+fn an_open_is_checked_by_the_core_rules() {
+    let dir = scratch("check-open");
+    let file = dir.join("a.mkv");
+    std::fs::write(&file, []).unwrap();
+    assert!(check_open(file.to_string_lossy().into_owned()).is_ok());
+    assert!(matches!(
+        check_open(dir.to_string_lossy().into_owned()),
+        Err(LanternaError::OpenRefused { .. })
+    ));
+    assert!(check_open_files(vec![file.to_string_lossy().into_owned()]).is_ok());
+    assert!(check_open_files(vec![]).is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn media_profiles_follow_core() {
     let video = media_profile(MediaKind::Video, 0.0, None);
     let audio = media_profile(MediaKind::Audio, 0.0, None);
     let still = media_profile(MediaKind::Image, 0.0, None);
@@ -236,42 +244,6 @@ fn media_profiles_and_command_capabilities_follow_core() {
     );
     assert!(!still.play_pause && !still.timeline && !still.volume && !still.speed);
     assert!(anim.play_pause && anim.click_to_pause && anim.frame_step && anim.timeline);
-
-    let ctx = CommandContext {
-        has_media: true,
-        profile: video,
-        is_360: false,
-        loading: false,
-        pip: false,
-        playlist_count: 3,
-    };
-    let caps = command_capabilities(ctx);
-    assert!(caps.subtitles && caps.aspect && caps.view360 && caps.pip && caps.screenshot);
-    assert!(caps.fill_screen && caps.rotate && caps.shuffle && caps.playlist);
-
-    let audio_caps = command_capabilities(CommandContext {
-        profile: audio,
-        ..ctx
-    });
-    assert!(!audio_caps.subtitles && !audio_caps.aspect && !audio_caps.view360);
-    assert!(
-        !audio_caps.pip && !audio_caps.screenshot && !audio_caps.fill_screen && !audio_caps.rotate
-    );
-    assert!(audio_caps.shuffle && audio_caps.playlist);
-
-    let sphere_caps = command_capabilities(CommandContext {
-        is_360: true,
-        ..ctx
-    });
-    assert!(
-        sphere_caps.view360
-            && sphere_caps.aspect
-            && !sphere_caps.fill_screen
-            && !sphere_caps.rotate
-    );
-
-    let pip_caps = command_capabilities(CommandContext { pip: true, ..ctx });
-    assert!(!pip_caps.playlist && pip_caps.shuffle);
 }
 
 #[test]
@@ -282,12 +254,6 @@ fn key_scope_and_keep_awake_follow_core() {
     assert_eq!(key_scope_for_state(true, still), KeyScope::Image);
     assert_eq!(key_scope_for_state(false, still), KeyScope::Timed);
     assert_eq!(key_scope_for_state(true, video), KeyScope::Timed);
-
-    assert!(key_scope_matches(KeyScope::Any, KeyScope::Image));
-    assert!(key_scope_matches(KeyScope::Image, KeyScope::Image));
-    assert!(!key_scope_matches(KeyScope::Image, KeyScope::Timed));
-    assert!(key_scope_overlaps(KeyScope::Any, KeyScope::Timed));
-    assert!(!key_scope_overlaps(KeyScope::Timed, KeyScope::Image));
 
     // A still lets the Mac sleep unless a slideshow runs; a video keeps the display on while it plays.
     assert_eq!(keep_awake(true, still, false, false, false), None);
@@ -362,17 +328,15 @@ fn media_profile_kind_fields_round_trip_through_the_mirror() {
 }
 
 #[test]
-fn bar_set_shown_follows_core() {
-    assert_eq!(bar_set_shown(BarSet::Compact, true), BarSet::Compact);
-    assert_eq!(bar_set_shown(BarSet::Compact, false), BarSet::Timeline);
-    assert_eq!(bar_set_shown(BarSet::Picture, false), BarSet::Picture);
-}
-
-#[test]
 fn open_dialog_formats_and_grouping_follow_core() {
     assert_eq!(
         media_kinds(),
-        [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
+        [
+            MediaKind::Video,
+            MediaKind::Audio,
+            MediaKind::Image,
+            MediaKind::Model
+        ]
     );
     let formats = openable_formats();
     assert_eq!(formats.len(), media_kinds().len());

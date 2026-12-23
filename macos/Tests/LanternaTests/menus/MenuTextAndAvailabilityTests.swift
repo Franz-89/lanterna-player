@@ -1,4 +1,5 @@
 import XCTest
+import LanternaCore
 @testable import Lanterna
 
 /// The speed label follows the interface language, and the menus grey while a file loads.
@@ -8,16 +9,16 @@ final class MenuTextAndAvailabilityTests: XCTestCase {
 
     func testSpeedLabelFollowsTheInterfaceLanguage() {
         Strings.setLanguage(.en)
-        XCTAssertEqual(MenuModel.speedLabel(0.75), "0.75×")
+        XCTAssertEqual(Strings.speedLabel(0.75), "0.75×")
         Strings.setLanguage(.it)
-        XCTAssertEqual(MenuModel.speedLabel(0.75), "0,75×")
+        XCTAssertEqual(Strings.speedLabel(0.75), "0,75×")
         Strings.setLanguage(.en)
-        XCTAssertEqual(MenuModel.speedLabel(1.5), "1.5×")
-        XCTAssertEqual(MenuModel.speedLabel(1), Strings.speedNormalLabel)
+        XCTAssertEqual(Strings.speedLabel(1.5), "1.5×")
+        XCTAssertEqual(Strings.speedLabel(1), Strings.speedNormalLabel)
     }
 
     func testMenusAreGreyWhileAFileLoads() {
-        var context = MenuContext(hasMedia: true, playlistCount: 3)
+        var context = MenuFacts(hasMedia: true, playlistCount: 3)
         XCTAssertTrue(MenuRules.isEnabled(.shuffle, context))
         XCTAssertTrue(MenuRules.isEnabled(.fillScreen, context))
         context.loading = true

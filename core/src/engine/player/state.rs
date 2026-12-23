@@ -19,6 +19,9 @@ pub(super) struct FileCtx {
     /// The load point published in `MediaInfo` for file-specific commands.
     pub(super) loaded_at: Option<Instant>,
     pub(super) kind: Option<MediaKind>,
+    /// What the listener is told when the open 3D model has loaded. Kept apart from `pending` so that no
+    /// mpv event can ever take it.
+    pub(super) model_pending: Option<MediaInfo>,
     /// Image facts sniffed before loading (`None` for video, audio and addresses).
     pub(super) image: Option<crate::image::Sniffed>,
     /// Where the clip of the loaded picture is, when it is a motion photo.
@@ -46,8 +49,11 @@ pub(super) struct FileCtx {
     pub(super) eof_notified: bool,
     /// The file is parked on its last frame: no position is saved until it plays again.
     pub(super) at_end: bool,
+    /// Where a TV has got to in this file while the player waits, paused: the position to save. `None` once the
+    /// playback goes on here.
+    pub(super) elsewhere: Option<f64>,
     /// Media info gathered inside the `on_preloaded` hook, consumed at FILE_LOADED.
-    pub(super) pending: Option<MediaInfo>,
+    pub(super) pending: Option<PendingLoad>,
     /// Tracks selected in the hook. mpv emits no `aid`/`sid` change when the value equals the
     /// previous file's, so the state is set from this at FILE_LOADED.
     pub(super) chosen: Option<TrackChoice>,
@@ -95,6 +101,13 @@ pub(super) struct FileCtx {
     /// A remembered colour table that could not be used at load (file name, reason), told to the
     /// listener once the file is loaded.
     pub(super) log_notice: Option<(String, String)>,
+}
+
+/// What the `on_preloaded` hook read for the listener, while mpv waits and answers at once.
+pub(super) struct PendingLoad {
+    pub(super) info: MediaInfo,
+    pub(super) address_seekable: bool,
+    pub(super) address_preview: bool,
 }
 
 impl FileCtx {
@@ -241,11 +254,16 @@ pub(super) struct Shared {
     pub(super) settings: Mutex<Settings>,
     pub(super) rules: ResumeRules,
     pub(super) state: Mutex<PlaybackState>,
+    /// The user's volume and the sleep timer's fade over it; the output volume is written to mpv.
+    pub(super) volume: Mutex<crate::media::volume_fade::VolumeFade>,
     /// Last applied primary inset position. Writes are serialized by the file lock.
     pub(super) subtitle_bottom: AtomicI64,
     /// No device took the audio bitstream of this load: its audio plays decoded (`bitstream.rs`).
     /// Atomic so the dialogue filter can read it while the file lock is held.
     pub(super) bitstream_declined: AtomicBool,
+    /// The open audio output takes a bitstream, as mpv last reported it. It outlives a file,
+    /// because mpv reports nothing when the next one plays through the same output.
+    pub(super) output_is_bitstream: AtomicBool,
     pub(super) file: Mutex<FileCtx>,
     pub(super) resume: Mutex<ResumeStore>,
     pub(super) dialogue_filter: Mutex<Option<&'static str>>,
@@ -255,6 +273,15 @@ pub(super) struct Shared {
     pub(super) wake: Arc<Mutex<bool>>,
     pub(super) wake_cv: Arc<Condvar>,
     pub(super) stop: AtomicBool,
+    /// The 3D model that is the open file (`model_view.rs`). Its own leaf lock, never held while taking
+    /// another, so a host that draws every frame never waits for a load that holds `file`. Set and cleared
+    /// only by `Shared::set_model`, under the `file` lock of the load. While it is set mpv holds no file and
+    /// its events are ignored.
+    pub(super) model: Mutex<Option<Arc<ModelView>>>,
+    /// Counts the changes of `model`: an mpv event that was being handled while it changed is repaired.
+    pub(super) model_epoch: AtomicU64,
+    /// A TV plays in place of this player: nothing starts here (see `Player::set_waiting`).
+    pub(super) waiting: AtomicBool,
     pub(super) v360: Mutex<V360>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
     pub(super) v360_apply: Mutex<()>,

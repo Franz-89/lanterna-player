@@ -1,6 +1,6 @@
 //! The EAC strip constants and layout of a GoPro MAX frame (the single source of truth for them),
 //! and the CPU model of where a direction lands in the frame and back. The cubemap rendering in
-//! `core/shaders/equirect.glsl` and the host sphere passes is the production copy of that maths;
+//! `core/shaders/sphere.glsl` (shared by the mpv shader and the host sphere passes) is the production copy of that maths;
 //! the model is what the tests of core and of the apps check it against.
 //!
 //! The frame is the two video tracks side by side. World frame as in the 360 view: x right, y up,

@@ -6,21 +6,20 @@ extension ControlsController {
 
     var bar: BottomBarView { view.bottomBar }
 
-    func syncBar() {
-        view.setCastStatus(CastModel.statusText(cast.session))
-        let imageView = imageViewState
-        bar.apply(BarModel(
-            hasMedia: hasMedia,
+    /// What the bar shows now: the player, or the TV while casting.
+    var barModel: BarModel {
+        BarModel(
+            hasMedia: hasMedia, loading: player?.loading ?? false, profile: profile, is360: look.is360,
             position: scrub ?? settling?.target ?? state.position,
             duration: state.duration,
             buffered: state.buffered,
             paused: state.paused,
-            ended: state.eofReached,
+            ended: state.eofReached && !cast.isActive,
             volume: state.volume,
             muted: state.muted,
-            hasPrevious: canStep(forward: false),
-            hasNext: canStep(forward: true),
-            hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
+            hasPrevious: canStepBack,
+            hasNext: canStepForward,
+            hasSubtitles: hasSubtitleTracks,
             subtitlesOn: state.subtitleTrack != nil,
             gearOpen: gearOpen,
             castAvailable: cast.isAvailable && !SourceName.isAddress(state.path ?? ""),
@@ -28,13 +27,14 @@ extension ControlsController {
             fullscreen: window.styleMask.contains(.fullScreen),
             showRemaining: showRemaining,
             volumeBlocked: passthroughActive,
-            chapters: info?.chapters.map(\.start) ?? [], abLoop: abLoop,
-            hasPlayPause: profile.playPause, hasTimeline: profile.timeline, canPip: profile.pip,
-            canZoom: imageView != nil, zoomed: imageView.map { !$0.fit } ?? false,
-            canRotate: canRotate, canSlideshow: canSlideshow, slideshowOn: state.slideshow,
-            canInfo: ImageInfoPanel.offered(hasMedia: hasMedia, profile: profile), infoOpen: settingsPanel?.imageInfoOpen ?? false,
-            canMotion: motionOffered, motionOn: state.motion))
-        view.refreshBarWidth()
+            chapters: chapterStarts, abLoop: abLoop,
+            zoomed: imageZoomed, canSlideshow: (folder?.count ?? 0) > 1, slideshowOn: state.slideshow,
+            infoOpen: settingsPanel?.imageInfoOpen ?? false, canMotion: motionOffered, motionOn: state.motion, modelView: modelState)
+    }
+
+    func syncBar() {
+        view.setCastStatus(CastModel.statusText(cast.session))
+        bar.apply(barModel)
         reconcileBarFocus()
         refreshBarTooltip()
         refreshGear()
@@ -68,6 +68,9 @@ extension ControlsController {
         bar.onSlideshow = { [weak self] in self?.toggleSlideshow() }
         bar.onMotion = { [weak self] in self?.toggleMotion() }
         bar.onInfo = { [weak self] in self?.toggleImageInfo() }
+        bar.onResetView = { [weak self] in self?.resetModelView() }
+        bar.onTurntable = { [weak self] in self?.toggleTurntable() }
+        bar.onWireframe = { [weak self] in self?.toggleWireframe() }
         bar.onRestore = { [weak self] in self?.window.leavePip() }
         bar.onClose = { [weak self] in self?.window.performClose(nil) }
 
@@ -107,7 +110,7 @@ extension ControlsController {
     }
 
     private func toggleMute() {
-        if passthroughBlocksMute() { return }
+        if passthroughBlocksMute() || !cast.commandsWork { return }
         let muted = !state.muted
         localState.muted = muted
         player?.setMuted(muted)
@@ -116,11 +119,13 @@ extension ControlsController {
     }
 
     /// What the full volume slider stands for in percent: 130 for the local player, 100 for a TV.
-    var volumeRange: Double { cast.isActive ? VolumeTrack.normalVolume : VolumeTrack.maxVolume }
+    var volumeRange: Double { volumeLimit(casting: cast.isActive) }
 
     /// `fraction` of the slider's whole range (0...1).
     func setVolume(_ fraction: Double) {
         if passthroughVolumeNotice() { return }
+        // The slider goes back to the volume of the TV.
+        guard cast.commandsWork else { return syncBar() }
         let volume = (fraction * volumeRange).rounded()
         localState.volume = volume
         player?.setVolume(volume)
@@ -136,8 +141,10 @@ extension ControlsController {
     /// VoiceOver's increment/decrement on the seek bar: the same step as the arrow keys.
     private func accessibilitySeek(_ direction: Int) {
         let step = Double(player?.settings?.seekStepSecs ?? 5) * Double(direction)
-        player?.seekRelative(step)
-        osd(Strings.seekOffset(step))
+        if cast.commandsWork {
+            player?.seekRelative(step)
+            osd(Strings.seekOffset(step))
+        }
         activity()
     }
 
@@ -174,7 +181,7 @@ extension ControlsController {
     /// Next or previous chapter, with the chapter's name on screen. Does nothing on a TV or without chapters.
     func jumpChapter(forward: Bool) {
         guard !cast.isActive, let chapters = info?.chapters,
-            let target = ChapterText.jumpTarget(starts: chapters.map(\.start), position: state.position, forward: forward)
+            let target = ChapterText.jumpTarget(starts: chapters.map(\.start), position: positionNow, forward: forward)
         else { return }
         if forward { player?.nextChapter() } else { player?.previousChapter() }
         osd(ChapterText.osdText(index: target, title: chapters[target].title))
@@ -188,10 +195,7 @@ extension ControlsController {
     }
 
     /// Whether there is a file to step to: the folder's edges count only without "repeat folder", which wraps.
-    func canStep(forward: Bool) -> Bool {
-        guard let folder else { return false }
-        return canStepInFolder(index: UInt32(folder.index), count: UInt32(folder.count), forward: forward, repeat: repeatMode)
-    }
+    func canStep(forward: Bool) -> Bool { forward ? canStepForward : canStepBack }
 
     /// `expecting` is the load the step was decided for: nothing at all happens if another file is open by now.
     func stepFile(forward: Bool, play: Bool = false, expecting load: Int? = nil) {

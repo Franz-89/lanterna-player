@@ -144,6 +144,28 @@ fn lists_sorted_videos_and_navigates_without_wrap() {
 }
 
 #[test]
+fn models_list_only_models_and_the_side_files_of_a_gltf_are_not_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let obj = touch(dir.path(), "a.obj");
+    let glb = touch(dir.path(), "b.glb");
+    let gltf = touch(dir.path(), "c.gltf");
+    let stl = touch(dir.path(), "d.STL");
+    let mkv = touch(dir.path(), "e.mkv");
+    let png = touch(dir.path(), "c.png");
+    touch(dir.path(), "c.bin");
+    touch(dir.path(), "f.mp3");
+
+    let all = [obj.clone(), glb, gltf, stl];
+    assert_eq!(FolderPlaylist::for_file(&obj).items(), &all);
+    assert_eq!(FolderPlaylist::for_file(&all[2]).items(), &all);
+    assert_eq!(
+        FolderPlaylist::for_file(&mkv).items(),
+        std::slice::from_ref(&mkv)
+    );
+    assert!(!FolderPlaylist::for_file(&png).items().contains(&obj));
+}
+
+#[test]
 fn lists_siblings_of_the_opened_files_kind() {
     let dir = tempfile::tempdir().unwrap();
     let mp3 = touch(dir.path(), "a.mp3");
@@ -619,4 +641,35 @@ fn album_cover_is_not_a_playlist_entry() {
         OpenSelection::Playlist(camera.clone())
     );
     assert_eq!(FolderPlaylist::from_files(&camera).items(), camera);
+}
+
+#[test]
+fn an_open_request_with_addresses_and_files_follows_one_rule() {
+    let a = PathBuf::from("https://example.com/a.mp4");
+    let b = PathBuf::from("https://example.com/b.mp4");
+    let f = PathBuf::from("/media/f.mkv");
+    let g = PathBuf::from("/media/g.mkv");
+    assert_eq!(split_addresses(vec![]), (OpenTarget::Nothing, None));
+    assert_eq!(
+        split_addresses(vec![a.clone()]),
+        (OpenTarget::Address(a.clone()), None)
+    );
+    assert_eq!(
+        split_addresses(vec![a.clone(), b.clone()]),
+        (
+            OpenTarget::Address(a.clone()),
+            Some(OpenNotice::SeveralAddresses)
+        )
+    );
+    assert_eq!(
+        split_addresses(vec![f.clone(), g.clone()]),
+        (OpenTarget::Files(vec![f.clone(), g.clone()]), None)
+    );
+    assert_eq!(
+        split_addresses(vec![f.clone(), a, g.clone(), b]),
+        (
+            OpenTarget::Files(vec![f, g]),
+            Some(OpenNotice::AddressWithFiles)
+        )
+    );
 }

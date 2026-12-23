@@ -18,6 +18,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let covers = CoverArtLoader()
     private let startup: Startup
     var pendingFile: MediaFiles.OpenRequest?
+    /// What was left out of the command-line request, said on screen once the window is up.
+    var startupNotice: String?
+    /// The width of the audio window the user chose last time, kept next to the settings.
+    let audioWidth = RememberedAudioWidth(directory: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
     /// The address sheet is on screen.
     var addressSheetOpen = false
     /// Counts the requests to open something: an answer or a lookup that belongs to an older one is dropped.
@@ -89,7 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 _ = cleanSavedKeys(dir: defaultDirs().configDir)
             }
         }
-        sessionEnd = SessionEnd { [weak self] in self?.shutdownPlayer() }
+        sessionEnd = SessionEnd { [weak self] in
+            self?.shutdownPlayer()
+            self?.flushFiles()
+        }
         sessionEnd?.install()
         #if DEBUG
         // `--debug-settings`: opens the settings panel once the window is up.
@@ -137,6 +144,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sleepInhibitor.release()
         nowPlaying?.shutdown()
         shutdownPlayer()
+        flushFiles()
+    }
+
+    /// The settings and the audio width are written in the background; the last change must be on disk before the app ends.
+    func flushFiles() {
+        AppSettingsFile.flush()
+        audioWidth.flush()
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { nowPlaying?.dockMenu() }
@@ -171,13 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls = ControlsController(window: window)
         controls.view.frame = root.bounds
         root.addSubview(controls.view)
-        window.onAudioWidthChosen = { width in
-            do {
-                try AudioWidthStore.save(width, to: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
-            } catch {
-                Log.error("cannot save the audio width: \(error)")
-            }
-        }
+        window.onAudioWidthChosen = { [audioWidth] width in audioWidth.save(width) }
         controls.onSettingsProgress = { [weak self] progress in self?.empty.alphaValue = SettingsLayout.emptyDim(progress: progress) }
         controls.onLanguageChanged = { [weak self] in self?.languageChanged() }
         controls.onSettingChanged = { [weak self] row in self?.settingChanged(row) }
@@ -203,9 +211,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 systemRecents.clear()
             }
         case .clearerDialogue: controls.clearerDialogueNotice()
-        case .translateAuto: controls.speech.translateAutoChanged(controller?.settings?.translateAuto == true)
-        case .subtitleMode: controls.speech.subtitleModeChanged()
-        case .translationModel: controls.speech.translationChoiceChanged()
         default: break
         }
     }
@@ -257,8 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if addressFailed { addressFailed = false } else { openFailed(Strings.cannotOpen) }
             case .eof:
                 // The next episode, or a sleep timer waiting for the end, may take the end of the file first.
-                let end = controls.hasMedia && !controls.cast.isActive ? controls.series.fileEnded() : .carryOn
-                if end != .carryOn { return }
+                let end = controls.hasMedia && !controls.cast.isActive ? controls.series.fileEnded() : .continue
+                if end != .continue { return }
                 // "Repeat folder": after the last file the first one starts again (the playlist wraps).
                 if controls.repeatMode == .folder, controls.hasMedia, controls.canStep(forward: true) {
                     controls.stepFile(forward: true, play: true)
@@ -279,6 +284,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         ready.controller.onUserSeek = { [weak self] in self?.recent.userSeeked() }
         ready.controller.onError = { [weak self] message in self?.report(message) }
+        ready.controller.onOpenRefused = { [weak self] message, notice in self?.openRefused(message, notice: notice) }
+        // A model that cannot be drawn says so in words, with the normal open error text; the window never stays black and mute.
+        ready.renderer.onModelFailure = { [weak self] message in
+            Log.error("3D model cannot be drawn: \(message)")
+            self?.controls.showError(Strings.cannotOpen)
+        }
         ready.controller.onAddressError = { [weak self] message in
             guard let self else { return }
             addressFailed = true
@@ -318,7 +329,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             empty.stopThumbnails()
             let profile = info.profile
             let previous = controls.hasMedia ? controls.profile : nil
+            let isModel = profile.renderer == .model
             renderer?.fileLoaded(hasVideo: profile.picture && info.videoWidth > 0, headroom: videoView.edrHeadroom)
+            // A model is drawn by the layer itself, as an SDR picture whatever HDR video came before it.
+            renderer?.modelShown(isModel)
+            window.modelOpen = isModel
             syncHdrScreen(for: info)
             // The low-resolution preview takes over from the original: only the picture changes.
             if controls.continuesSession(with: info) {
@@ -334,9 +349,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let compact = profile.layout == .compact
             window.setLayout(
                 profile.layout,
-                rememberedWidth: compact ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
+                rememberedWidth: compact ? audioWidth.width() : nil)
             // After leaving the compact window the previous video frame is back, so the size rule applies to it.
-            if !compact {
+            // A model keeps the window as it is (the full window the user has, or the full size after the compact audio
+            // window): no size is derived from it.
+            if !compact && !isModel {
                 let mode = controller?.settings?.windowSize ?? .original
                 let fromCompact = previous?.layout == .compact
                 // The labels are the core's: a picture replacing a picture keeps the window, and coming out of the compact
@@ -353,7 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             window.title = profile.session == .music ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
-            showEmptyState(false, pictureless: !profile.picture)
+            showEmptyState(false, pictureless: !profile.picture && !isModel)
             controls.fileLoaded(info)
             loadCover(info)
             if !measure { recent.fileLoaded(info) }
@@ -362,11 +379,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let error = ready.openError {
             if case LanternaError.UnsupportedRaw(let maker) = error {
                 openFailed("\(error)", notice: Strings.unsupportedRaw(maker))
+            } else if let refusal = PlayerController.modelRefusal(error) {
+                openFailed(refusal.log, notice: refusal.notice)
             } else {
                 openFailed("\(Strings.cannotOpen): \(error)")
             }
         }
         if let file = pendingFile { open(file) }
+        if let notice = startupNotice {
+            startupNotice = nil
+            controls.osd(notice, severity: .warning)
+        }
         if !measure { recent.refresh() }
     }
 
@@ -404,6 +427,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Keeps the window frame and the volume for the next launch (a `--measure` run leaves them alone).
     private func remember() {
         guard !measure, let settings = controller?.settings else { return }
-        WindowMemory.save(settings: settings, volume: controls?.series.rememberedVolume(controller?.currentState()?.volume) ?? controller?.currentState()?.volume, window: window.rememberedGeometry)
+        WindowMemory.save(settings: settings, volume: controller?.currentState()?.volume, window: window.rememberedGeometry)
     }
 }
