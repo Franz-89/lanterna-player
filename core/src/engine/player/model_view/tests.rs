@@ -462,6 +462,9 @@ fn the_budget_halves_on_slow_frames_and_grows_back_on_quick_ones() {
     assert_eq!(first, MOVING_BUDGET);
     let mut last = first;
     for _ in 0..3 {
+        // Moves queue up (two since the last frame) and the frame comes late.
+        v.orbit(1.0, 0.0, VIEWPORT, 0.0);
+        v.orbit(1.0, 0.0, VIEWPORT, 0.0);
         std::thread::sleep(std::time::Duration::from_millis(35));
         let now = budget(&v);
         assert!(now <= last / 2 + 1 && now >= MIN_BUDGET, "{last} -> {now}");
@@ -473,6 +476,38 @@ fn the_budget_halves_on_slow_frames_and_grows_back_on_quick_ones() {
         last = now;
     }
     assert!(last <= MOVING_BUDGET);
+}
+
+#[test]
+fn sparse_moves_never_lower_the_budget() {
+    let v = big_cloud_view();
+    v.begin_drag();
+    budget(&v);
+    for _ in 0..4 {
+        // One move per frame, 40 ms apart: the gap is the user's pace.
+        v.orbit(1.0, 0.0, VIEWPORT, 0.0);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        assert_eq!(budget(&v), MOVING_BUDGET);
+    }
+}
+
+#[test]
+fn a_new_movement_starts_from_the_full_budget() {
+    let v = big_cloud_view();
+    v.begin_drag();
+    budget(&v);
+    for _ in 0..3 {
+        v.orbit(1.0, 0.0, VIEWPORT, 0.0);
+        v.orbit(1.0, 0.0, VIEWPORT, 0.0);
+        std::thread::sleep(std::time::Duration::from_millis(35));
+        budget(&v);
+    }
+    assert!(budget(&v) < MOVING_BUDGET);
+    v.release(0.0);
+    std::thread::sleep(std::time::Duration::from_millis(220));
+    assert_eq!(budget(&v), usize::MAX, "at rest");
+    v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+    assert_eq!(budget(&v), MOVING_BUDGET);
 }
 
 #[test]

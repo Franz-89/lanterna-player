@@ -48,6 +48,8 @@ struct ViewCtl {
     budget: usize,
     /// When the last frame of the movement under way was asked for.
     last_frame: Option<Instant>,
+    /// Inputs that moved the camera since that frame: two or more mean the moves queued up.
+    moves: u32,
     /// Something changed that the host has not drawn yet.
     dirty: bool,
     /// When the animations were last advanced; `None` while none runs.
@@ -106,6 +108,7 @@ impl ModelView {
                 moved_at: None,
                 budget: MOVING_BUDGET,
                 last_frame: None,
+                moves: 0,
                 dirty: true,
                 last_tick: None,
                 fit_aspect: 1.0,
@@ -121,6 +124,7 @@ impl ModelView {
     /// An input moved the camera: it counts as moving for a moment.
     fn moved(c: &mut ViewCtl) {
         c.moved_at = Some(Instant::now());
+        c.moves += 1;
     }
 
     fn change(&self, f: impl FnOnce(&mut ViewCtl)) {
@@ -312,20 +316,31 @@ impl ModelView {
 impl ModelView {
     /// The points the next frame may draw. While the camera moves continuously (a drag, an
     /// animation, the turntable) the time since the last frame tells how fast the renderer is: a
-    /// frame that came later than `SLOW_FRAME` halves the budget, one sooner than `FAST_FRAME` gives
-    /// a quarter back, between `MIN_BUDGET` and `MOVING_BUDGET`. A single step (a wheel notch, a key)
-    /// says nothing about the speed, the time between steps is the user's. At rest: all points.
+    /// frame that came later than `SLOW_FRAME` halves the budget when the renderer was the
+    /// bottleneck (an animation, the turntable or inertia, where frames are asked for all the time,
+    /// or a drag with two or more moves queued since the last frame); with one move per frame the
+    /// gap is the user's pace and says nothing. One sooner than `FAST_FRAME` gives a quarter back,
+    /// between `MIN_BUDGET` and `MOVING_BUDGET`. A single step (a wheel notch, a key) says nothing
+    /// about the speed either. At rest: all points.
     fn next_budget(&self, c: &mut ViewCtl) -> usize {
         if !self.big_cloud || !self.moving(c) {
+            // Every movement starts from the most: a step has no frame time to learn from, and
+            // the slow frames of an earlier drag may have been the user's pace, not the renderer's.
             c.last_frame = None;
+            c.budget = MOVING_BUDGET;
             return usize::MAX;
         }
         let now = Instant::now();
-        let continuous = c.dragging || c.auto_rotate || c.camera.is_animating();
+        let animated = c.auto_rotate || c.camera.is_animating();
+        let continuous = c.dragging || animated;
+        let queued = std::mem::take(&mut c.moves) >= 2;
         if let (true, Some(before)) = (continuous, c.last_frame.replace(now)) {
             let dt = now.duration_since(before);
             if dt < SAME_MOVEMENT {
                 c.budget = if dt > SLOW_FRAME {
+                    if !(animated || queued) {
+                        return c.budget;
+                    }
                     (c.budget / 2).max(MIN_BUDGET)
                 } else if dt < FAST_FRAME {
                     (c.budget + c.budget / 4).min(MOVING_BUDGET)

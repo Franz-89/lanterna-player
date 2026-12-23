@@ -249,6 +249,80 @@ fn colour_off_gives_clay_to_a_lit_cloud_and_the_ramp_to_a_bare_one() {
     assert_eq!(low[0], low[1]);
 }
 
+/// A binary PLY of a flat sheet of `width` x `rows` points, in scan order, spacing 0.001.
+fn sheet_ply(width: usize, rows: usize) -> Vec<u8> {
+    let mut bytes = format!(
+        "ply\nformat binary_little_endian 1.0\nelement vertex {}\nproperty float x\nproperty float y\nproperty float z\nend_header\n",
+        width * rows
+    )
+    .into_bytes();
+    for i in 0..width * rows {
+        for c in [(i % width) as f32 * 1e-3, (i / width) as f32 * 1e-3, 0.0] {
+            bytes.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+#[test]
+fn a_surface_drawn_at_sixty_percent_has_no_holes_seen_from_an_oblique_angle() {
+    let context = context_or_skip!();
+    let gl = &context.gl;
+    let (w, h) = (512u32, 512u32);
+    let scene = model3d::load_bytes(&sheet_ply(1100, 1100), ModelFormat::Ply, None).unwrap();
+    let total = scene.points.len();
+    let canvas = Canvas::new(gl, w, h);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        renderer.set_scene(&scene).expect("upload");
+        // The sheet is 1.1 wide; the eye is low and to the side of its middle.
+        let eye = [0.55, -0.9, 0.7];
+        let frame = |budget| ModelFrame {
+            view: look_at(
+                Vec3::from_f32(eye),
+                Vec3::new(0.55, 0.55, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            ),
+            projection: perspective(1.0, 1.0, 0.1, 20.0, DepthRange::MinusOneToOne),
+            eye,
+            light: [0.0, 0.0, 1.0],
+            wireframe: false,
+            layers: ModelLayers::ALL,
+            point_budget: budget,
+        };
+        let mut read = |budget| {
+            renderer
+                .draw(&frame(budget), canvas.id(), w, h)
+                .expect("draw");
+            canvas.read(gl)
+        };
+        let all = read(usize::MAX);
+        let part = read(total * 6 / 10);
+        let covered = |pixels: &[u8], i: usize| {
+            !near(
+                pixels[i * 4..i * 4 + 4].try_into().unwrap(),
+                background(),
+                1,
+            )
+        };
+        let (mut outline, mut holes) = (0, 0);
+        for i in 0..(w * h) as usize {
+            if covered(&all, i) {
+                outline += 1;
+                holes += usize::from(!covered(&part, i));
+            }
+        }
+        assert!(outline > 20_000, "the sheet is in view: {outline} pixels");
+        assert!(
+            holes * 200 < outline,
+            "{holes} of {outline} pixels of the surface are holes at 60%"
+        );
+        renderer.delete();
+        canvas.delete(gl);
+    }
+}
+
 fn models_dir() -> PathBuf {
     std::env::var_os("LANTERNA_CLOUDS")
         .map(PathBuf::from)

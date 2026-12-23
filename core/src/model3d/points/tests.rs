@@ -38,21 +38,56 @@ fn grid(n: usize) -> Vec<Point> {
         .collect()
 }
 
-/// The largest gap between the blocks of 64 scan positions that the first `prefix` points of the
-/// spread order come from, in multiples of the ideal gap (the blocks are dealt whole).
-fn worst_gap(n: usize, prefix: usize) -> f64 {
-    // Scan order is the point's number: it is stored in x and y.
-    let scan = grid(n);
-    let spread = spread(scan);
-    let mut at: Vec<usize> = spread[..prefix]
-        .iter()
-        .map(|p| (p.position[1] as usize * 1000 + p.position[0] as usize) / 64)
-        .collect();
-    at.dedup();
-    at.sort_unstable();
-    at.dedup();
-    let gap = at.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(n);
-    gap as f64 / (n.div_ceil(64) as f64 / at.len() as f64)
+/// Scan lines of `width` points, in scan order.
+fn scan_grid(width: usize, n: usize) -> Vec<Point> {
+    (0..n)
+        .map(|i| point((i % width) as f32, (i / width) as f32, 0.0))
+        .collect()
+}
+
+/// The largest distance from a grid node to the nearest of the first `prefix` points of the spread
+/// order, in multiples of the ideal spacing `1 / sqrt(fraction drawn)`.
+fn largest_hole(width: usize, n: usize, prefix: usize) -> f64 {
+    let rows = n / width;
+    let spread = spread(scan_grid(width, n));
+    let mut drawn = vec![false; width * rows];
+    for p in &spread[..prefix] {
+        drawn[p.position[1] as usize * width + p.position[0] as usize] = true;
+    }
+    let ideal = (n as f64 / prefix as f64).sqrt();
+    let reach = (6.0 * ideal).ceil() as i64;
+    let worst = (0..rows)
+        .into_par_iter()
+        .map(|y| {
+            let mut worst = 0.0f64;
+            for x in 0..width {
+                let mut best = f64::INFINITY;
+                'rings: for r in 0..=reach {
+                    for dy in -r..=r {
+                        for dx in -r..=r {
+                            if dx.abs().max(dy.abs()) != r {
+                                continue;
+                            }
+                            let (px, py) = (x as i64 + dx, y as i64 + dy);
+                            if px < 0 || py < 0 || px >= width as i64 || py >= rows as i64 {
+                                continue;
+                            }
+                            if drawn[py as usize * width + px as usize] {
+                                best = best.min(((dx * dx + dy * dy) as f64).sqrt());
+                            }
+                        }
+                    }
+                    // Nothing nearer than `best` can lie in a ring further out than best.
+                    if best <= r as f64 + 1.0 {
+                        break 'rings;
+                    }
+                }
+                worst = worst.max(best.min(reach as f64));
+            }
+            worst
+        })
+        .reduce(|| 0.0, f64::max);
+    worst / ideal
 }
 
 #[test]
@@ -71,14 +106,16 @@ fn the_even_order_is_a_permutation() {
 }
 
 #[test]
-fn any_prefix_of_the_even_order_has_no_big_gap() {
-    for n in [1_048_576, 1_000_192, 1_300_000, 2_000_000, 3_000_017] {
-        for fraction in [0.02, 0.1, 0.3, 0.77] {
+fn any_prefix_of_the_even_order_leaves_no_hole_in_the_surface() {
+    // Scan lines of 1000, 1024 (a multiple of 64) and 2236 points, a bit over SPREAD_ABOVE.
+    for (width, rows) in [(1000, 1100), (1024, 1100), (2236, 500)] {
+        let n = width * rows;
+        for fraction in [0.1, 0.25, 0.5, 0.6, 0.8] {
             let prefix = (n as f64 * fraction) as usize;
-            let worst = worst_gap(n, prefix);
+            let hole = largest_hole(width, n, prefix);
             assert!(
-                worst < 3.0,
-                "n {n} prefix {prefix}: gap {worst:.1} times the ideal"
+                hole < 2.0,
+                "{width} wide, {fraction}: a hole {hole:.1} times the ideal spacing"
             );
         }
     }
