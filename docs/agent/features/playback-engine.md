@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T22:33:49+01:00
+timestamp: 2026-12-22T23:58:12+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/bitstream.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs, core/tests/integration/passthrough.rs, core/tests/integration/spatial.rs]
-src_hash: 4c3252f07402
+src_hash: 33aacdcabc1e
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -25,6 +25,7 @@ FLOW:
 DATA:
 - `PlaybackState` snapshot (Player::state): path, position, duration, paused, volume, muted, speed, active audio passthrough, address seek/preview eligibility, audio/subtitle track ids, eof_reached, buffering, buffered.
 - `MediaInfo`: duration, kind (`MediaKind`), tags, video display size (`video_width` scaled by `demux-par`), `video_rotation` (file metadata + user override via `combined_rotation`), tracks, chapters, resume_position, projection, insta360_* flags (missing twin/lens, preview), `image` (features/image-formats).
+- Track titles (`parse_tracks`): mpv calls an added file by its name minus the video's name; when only the extension is left (`clip.srt` beside `clip.mp4`) the title is the whole file name, for every app.
 - `FileCtx` (state.rs) per loaded file; `V360` for projection/view/level; `ResumeStore` in `data_dir` for positions and per-file prefs (sub_delay, audio_delay, rotation, track choice, speed).
 CONTRACT:
 - `PlayerListener` callbacks run on the event thread. on_state_changed, on_file_loaded, on_end_of_file and on_error are required. on_address_error defaults to on_error. on_playback_restarted, on_tracks_changed, on_projection_changed and on_slow_playback default to no-ops. Every call goes through `guarded`/`call_listener` to log listener panics and keep the player running.

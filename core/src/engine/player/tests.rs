@@ -403,6 +403,30 @@ fn parses_track_list_and_ignores_garbage() {
 }
 
 #[test]
+fn an_added_file_left_with_its_extension_as_title_shows_its_file_name() {
+    // mpv titles an added file with its name minus the name of the video.
+    let title = |external: bool, title: &str, file: &str| {
+        let list = MpvNode::Array(vec![map(vec![
+            ("type", MpvNode::String("sub".into())),
+            ("id", MpvNode::Int(1)),
+            ("external", MpvNode::Flag(external)),
+            ("title", MpvNode::String(title.into())),
+            ("external-filename", MpvNode::String(file.into())),
+        ])]);
+        parse_tracks(&list).remove(0).title.unwrap()
+    };
+    assert_eq!(title(true, "srt", "/films/clip.srt"), "clip.srt");
+    assert_eq!(title(true, "SRT", "/films/clip.SRT"), "clip.SRT");
+    // What still tells the file apart stays, and so does a title of its own.
+    assert_eq!(title(true, "en.srt", "/films/clip.en.srt"), "en.srt");
+    assert_eq!(
+        title(true, "Italiano (AI)", "/films/a.srt"),
+        "Italiano (AI)"
+    );
+    assert_eq!(title(false, "srt", ""), "srt");
+}
+
+#[test]
 fn only_a_real_video_track_makes_media_video() {
     let list = MpvNode::Array(vec![
         map(vec![

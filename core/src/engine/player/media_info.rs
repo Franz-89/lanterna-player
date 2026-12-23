@@ -279,6 +279,19 @@ pub(super) fn rotation_from_tracks(list: &MpvNode) -> u32 {
         .map_or(0, |degrees| degrees.rem_euclid(360) as u32)
 }
 
+/// The title of a track from a file added next to the video. mpv calls such a file by its name minus the
+/// name of the video, so `clip.srt` beside `clip.mp4` is left with "srt": the whole file name says more.
+fn added_title(title: String, file: &str) -> String {
+    let file = Path::new(file);
+    let only_extension = file
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(&title));
+    match file.file_name() {
+        Some(name) if only_extension => name.to_string_lossy().into_owned(),
+        _ => title,
+    }
+}
+
 /// Converts mpv's `track-list` into tracks, skipping unknown kinds and malformed entries.
 pub(crate) fn parse_tracks(list: &MpvNode) -> Vec<Track> {
     list.as_array()
@@ -298,10 +311,14 @@ pub(crate) fn parse_tracks(list: &MpvNode) -> Vec<Track> {
                     .map(str::to_string)
             };
             let flag = |k: &str| t.get(k).and_then(MpvNode::as_bool).unwrap_or(false);
+            let title = match text("external-filename") {
+                Some(file) if flag("external") => text("title").map(|t| added_title(t, &file)),
+                _ => text("title"),
+            };
             Some(Track {
                 id: t.get("id")?.as_i64()?,
                 kind,
-                title: text("title"),
+                title,
                 lang: text("lang"),
                 codec: text("codec"),
                 default: flag("default"),

@@ -5,9 +5,9 @@ description: Shared glass overlay for in-window panels, including opening, repla
 tags: [panels, overlay, scroll, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:01:43+01:00
+timestamp: 2026-12-22T23:58:12+01:00
 covers: [windows/src/panels.rs, windows/src/panels/overlay.rs, windows/src/panels/overlay_draw.rs, windows/src/panels/overlay_input.rs, windows/src/panels/scroll.rs, macos/Sources/Lanterna/panels/GlassPanelView.swift, macos/Sources/Lanterna/panels/PaintedPanelContentView.swift, macos/Sources/Lanterna/panels/PanelScroll.swift, macos/Tests/LanternaTests/panels/PanelTestSupport.swift, linux/src/panels.rs, linux/src/panels/panel.rs, linux/src/panels/ui.rs, linux/src/panels/ui/**]
-src_hash: a65a39833d91
+src_hash: 6f32b98741c2
 ---
 PURPOSE: one glass panel slot for settings, About, shortcuts, playlist, Windows statistics and phone remote. Shared fade, video inset, header, scrolling, pointer capture and keyboard routing. Each panel owns content and actions.
 ENTRY: Windows `App::show_overlay(OverlayKind, open)`, `Ui::replace_overlay` (windows/src/panels/overlay.rs). macOS `ControlsController.overlay()` builds the `SettingsController` (macos/Sources/Lanterna/panels/settings/SettingsController.swift) that hosts all four panels. Linux `Inner::show_panel` / `close_panel` / `toggle_panel` (linux/src/panels/ui.rs) with the `Panel` enum (panel.rs).
@@ -16,7 +16,7 @@ FLOW:
 2. Layout: side panels sit `settings_inset` (12) from the right, top and bottom edges; width `settings_w` 360, shortcuts up to 1000 (window − 24), playlist its own `width_for`. The floating `Gear` panel (Windows `OverlayKind::Gear`, Linux `Panel::Gear` with `Model::panel_rect`) anchors bottom-right `gear_gap` (12) above the bar top (`gear_w` 320, max 70% video height, radius `gear_radius` 18) without dimming the bar. The video area (bar, tooltip, centred feedback) shrinks by panel width + inset × fade progress, except for the wide shortcuts panel, the floating gear panel, and the compact audio window (Windows also PiP), where the panel covers the video instead (`content_width_px`, `reserve_t`, `reservesSpace`).
 - Every modal overlay holds active series countdowns and hides the on-video series buttons while open.
 3. Pointer (`overlay_input.rs`, linux `ui/pointer.rs`, mac `PaintedPanelContentView`): hover follows the pointer unless a press is held; press on a part captures the mouse, release over the same part activates it (`OverlayModel`/`PanelPointerModel` give hot/pressed/scroll); press on empty panel is swallowed; press outside closes the panel and does nothing else.
-4. Wheel: one notch scrolls `WHEEL_STEP` (48 dip; macOS ×12 for non-precise wheels), smaller reports scroll their share; clamp to 0..max. Keys: line, page = viewport − one line (at least one line), Home, End (`scroll_key_offset`, `PanelScroll.position`).
+4. Wheel: one notch scrolls `WHEEL_STEP` (48 dip; macOS ×12 for non-precise wheels), smaller reports scroll their share; clamp to 0..max; then the hover is read again, because another part may lie under the pointer that did not move. Keys: line, page = viewport − one line (at least one line), Home, End (`scroll_key_offset`, `PanelScroll.position`).
 5. Draw: header with title, round close button and divider; thin proportional scroll bar (`thumb` is absent when everything fits, minimum length honoured); content clipped to the viewport (`draw_clipped` always balances the clip).
 6. Close: reverse fade, `notify_overlay_closed` moves screen-reader focus to the bar control or the window; controls idle countdown restarts.
 DATA: no persistence here; panel state (scroll offset, hot, pressed, focus) lives in each panel model.
