@@ -1039,5 +1039,11 @@ pub fn gear_content(page: GearPage, state: MenuState) -> GearContent {
     }
 }
 
+/// Width of the gear panel in a window `client_w` wide.
+#[uniffi::export]
+pub fn gear_width(client_w: f32) -> f32 {
+    lanterna_core::panels::gear::gear_width(client_w)
+}
+
 #[cfg(test)]
 mod tests;

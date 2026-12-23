@@ -79,6 +79,8 @@ pub struct GearPanel<Load> {
     pub loaded_at: Option<Load>,
     offsets: Vec<f32>,
     pub max_height: f32,
+    /// `GEAR_W`, or less in a window too narrow for it (`gear_width`).
+    pub width: f32,
     pub scroll: f32,
     pub hot: Option<Part>,
     pub pressed: Option<Part>,
@@ -105,6 +107,7 @@ impl<Load: Copy + PartialEq> GearPanel<Load> {
             loaded_at,
             offsets: Vec::new(),
             max_height,
+            width: GEAR_W,
             scroll: 0.0,
             hot: None,
             pressed: None,
@@ -388,8 +391,14 @@ impl<Load: Copy + PartialEq> GearPanel<Load> {
     }
 
     pub fn back_rect(&self) -> Option<Rect> {
-        (self.view != GearPage::Root)
-            .then(|| Rect::new(GEAR_PAD, HEADER_TOP, GEAR_W - 2.0 * GEAR_PAD, GEAR_ROW_H))
+        (self.view != GearPage::Root).then(|| {
+            Rect::new(
+                GEAR_PAD,
+                HEADER_TOP,
+                self.width - 2.0 * GEAR_PAD,
+                GEAR_ROW_H,
+            )
+        })
     }
 
     pub fn item_rect(&self, index: usize) -> Rect {
@@ -398,7 +407,7 @@ impl<Load: Copy + PartialEq> GearPanel<Load> {
         Rect::new(
             GEAR_PAD,
             self.view_top() + y_off - self.scroll,
-            GEAR_W - 2.0 * GEAR_PAD,
+            self.width - 2.0 * GEAR_PAD,
             h,
         )
     }
@@ -507,10 +516,16 @@ pub fn gear_max_height(client_h: f32, bar_top: f32, top: f32) -> f32 {
     (client_h * GEAR_MAX_H_FRACTION).min(room)
 }
 
+/// Width of the gear panel in a window `client_w` wide: the usual one, less the room the insets
+/// take when the window is narrower.
+pub fn gear_width(client_w: f32) -> f32 {
+    GEAR_W.min((client_w - 2.0 * SETTINGS_INSET).max(0.0))
+}
+
 /// Where the gear panel sits: a gap above the bar and aligned to the bar's right edge, kept
 /// an inset from the window edges and below what is above the video (`top`).
 pub fn gear_rect(client_w: f32, bar: Rect, top: f32, height: f32) -> Rect {
-    let w = GEAR_W;
+    let w = gear_width(client_w);
     let inset = SETTINGS_INSET;
     let x = (bar.right() - w).clamp(inset, (client_w - inset - w).max(inset));
     let y = (bar.y - GEAR_GAP - height).max(top + inset);

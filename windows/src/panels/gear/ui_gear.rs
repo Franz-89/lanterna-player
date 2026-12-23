@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use lanterna_core::panels::gear::{gear_max_height, gear_rect};
+use lanterna_core::panels::gear::{gear_max_height, gear_rect, gear_width};
 
 use crate::draw::SettingsUi;
 use crate::draw::Ui;
@@ -20,7 +20,8 @@ impl Ui {
         focus_visible: bool,
     ) -> Result<()> {
         let max_h = self.gear_max_height_dip();
-        let panel = GearPanel::new(state, max_h, loaded_at, focus_visible);
+        let mut panel = GearPanel::new(state, max_h, loaded_at, focus_visible);
+        panel.width = gear_width(self.client_dip().0);
         self.replace_overlay(|_, t| SettingsUi {
             gear: Some(panel),
             ..SettingsUi::bare(rows_panel(PanelKind::Settings, Vec::new(), max_h), t)

@@ -381,7 +381,7 @@ impl Ui {
                 .as_ref()
                 .map(|p| p.width)
                 .or_else(|| s.playlist.as_ref().map(|p| p.width))
-                .or_else(|| s.gear.as_ref().map(|_| theme::GEAR_W))
+                .or_else(|| s.gear.as_ref().map(|g| g.width))
                 .unwrap_or(theme::SETTINGS_W)
         })
     }

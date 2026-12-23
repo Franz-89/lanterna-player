@@ -59,8 +59,9 @@ final class GearPanelView: GlassPanelView {
         return result
     }
 
-    func setMaxHeight(_ height: CGFloat) {
-        content.model.setMaxHeight(height)
+    func setSize(width: CGFloat, maxHeight: CGFloat) {
+        content.model.width = width
+        content.model.setMaxHeight(maxHeight)
         content.needsDisplay = true
     }
 }
@@ -140,15 +141,15 @@ final class GearContentView: PaintedPanelContentView<GearPanelModel> {
                     font: titleFont, color: Theme.text, alignment: .left)
             }
             if model.focusVisible, model.focus == .back { PanelPaint.focus(ctx, back, radius: radius) }
-            PanelPaint.fill(ctx, CGRect(x: 0, y: back.maxY, width: Theme.gearW, height: hairline), radius: 0, Theme.buttonBorder)
+            PanelPaint.fill(ctx, CGRect(x: 0, y: back.maxY, width: model.width, height: hairline), radius: 0, Theme.buttonBorder)
         }
         ctx.saveGState()
-        ctx.clip(to: CGRect(x: 0, y: model.viewTop, width: Theme.gearW, height: model.viewportHeight))
+        ctx.clip(to: CGRect(x: 0, y: model.viewTop, width: model.width, height: model.viewportHeight))
         drawItems(ctx, radius: radius, hairline: hairline)
         ctx.restoreGState()
         if model.maxScroll > 0, model.viewportHeight > 0 {
             PanelPaint.scrollThumb(
-                ctx, x: Theme.gearW - 6, top: model.viewTop, viewport: model.viewportHeight, offset: model.scroll,
+                ctx, x: model.width - 6, top: model.viewTop, viewport: model.viewportHeight, offset: model.scroll,
                 maximum: model.maxScroll, minimumHeight: min(12, model.viewportHeight))
         }
     }

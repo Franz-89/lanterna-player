@@ -1,5 +1,7 @@
 //! The settings panel of the compositor.
 
+use lanterna_core::panels::gear::gear_width;
+
 use crate::draw::SettingsUi;
 use crate::draw::Ui;
 use crate::draw::gfx::Result;
@@ -55,6 +57,7 @@ impl Ui {
         let before = self.content_width_px();
         let h = self.settings_rect_px().h / self.scale;
         let playlist_w = PlaylistPanel::width_for(self.client_dip().0);
+        let gear_w = gear_width(self.client_dip().0);
         let gear_max_h = self.gear_max_height_dip();
         if let Some(s) = self.settings.as_mut() {
             s.model.set_height(h);
@@ -68,6 +71,7 @@ impl Ui {
                 e.panel.set_height(h);
             }
             if let Some(g) = s.gear.as_mut() {
+                g.width = gear_w;
                 g.set_max_height(gear_max_h);
             }
         }

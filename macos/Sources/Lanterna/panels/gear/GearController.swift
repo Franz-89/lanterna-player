@@ -72,7 +72,8 @@ final class GearController: NSObject {
     func open(byKeyboard: Bool) {
         guard !isOpen, let host, let source = source(), loadID() != nil else { return }
         let state = source.state()
-        let model = GearPanelModel(state: state, maxHeight: maxHeight(in: host), focusVisible: byKeyboard)
+        var model = GearPanelModel(state: state, maxHeight: maxHeight(in: host), focusVisible: byKeyboard)
+        model.width = width(in: host)
         status = makeStatus(state)
         lastRead = CACurrentMediaTime()
         if let panel {
@@ -151,7 +152,7 @@ final class GearController: NSObject {
     /// The window changed size: the panel keeps its place above the bar and the room above it.
     func windowResized() {
         guard let panel, let host else { return }
-        panel.setMaxHeight(maxHeight(in: host))
+        panel.setSize(width: width(in: host), maxHeight: maxHeight(in: host))
         place(panel)
     }
 
@@ -177,7 +178,7 @@ final class GearController: NSObject {
         guard let view = view as? GearPanelView, let host else { return }
         let bar = barFrame()
         let inset = Theme.settingsInset
-        let width = Theme.gearW
+        let width = view.model.width
         let height = view.model.height
         let x = min(max(bar.maxX - width, inset), max(host.bounds.width - inset - width, inset)).rounded()
         var y = max(bar.minY - Theme.gearGap - height, inset).rounded()
@@ -185,6 +186,8 @@ final class GearController: NSObject {
         view.frame = CGRect(x: x, y: y, width: width, height: height.rounded())
         view.alphaValue = CGFloat(progress)
     }
+
+    private func width(in host: NSView) -> CGFloat { CGFloat(gearWidth(clientW: Float(host.bounds.width))) }
 
     /// The tallest the panel gets: 70 % of the window, and never above the top margin.
     private func maxHeight(in host: NSView?) -> CGFloat {

@@ -29,7 +29,7 @@ fn page_icon(page: GearPage) -> Option<Icon> {
 }
 
 pub fn draw(g: &GearPanel, p: &Painter) {
-    let w = theme::GEAR_W;
+    let w = g.width;
     if let Some(back) = g.back_rect() {
         if let Some(bg) = highlight(g.hot, g.pressed, Part::Back) {
             p.fill_rrect(back, ROW_RADIUS, bg);
