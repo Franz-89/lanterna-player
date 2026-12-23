@@ -117,6 +117,7 @@ extension MainMenu {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === audioTopMenu { return refreshAudioOptions(menu) }
+        if menu === modelLayersMenu { return fillModelLayers(menu) }
         let parts: [(NSMenu, MenuPart)] = [
             (audioMenu, .audioTracks), (subtitleMenu, .subtitles), (speedMenu, .speed), (repeatMenu, .`repeat`), (chaptersMenu, .chapters),
             (introMenu, .intro), (sleepMenu, .sleep), (aspectMenu, .aspect), (rotateMenu, .rotate), (logColorsMenu, .logColors),
@@ -141,6 +142,26 @@ extension MainMenu {
         for (offset, item) in items.enumerated() {
             item.tag = Self.dynamicTag
             menu.insertItem(item, at: 1 + offset)
+        }
+    }
+}
+
+extension MainMenu {
+    /// Video > 3D models > Layers: a check item for each layer the open file has, the core's rows of the gear panel of a model.
+    /// No key is shown: a bare digit would clash with a menu key equivalent.
+    fileprivate func fillModelLayers(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.autoenablesItems = false
+        guard controls.isModelScope else { return }
+        for row in GearPanelModel.build(.root, menuState()).rows where row.isSwitch {
+            guard case .action(let action, _, let checked) = row.kind else { continue }
+            let item = ActionItem(title: row.label, action: #selector(runMenuAction(_:)), keyEquivalent: "")
+            item.menuAction = action
+            item.target = self
+            item.state = checked ? .on : .off
+            item.isEnabled = row.enabled
+            item.entryEnabled = row.enabled
+            menu.addItem(item)
         }
     }
 }

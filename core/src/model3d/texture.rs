@@ -7,7 +7,9 @@ use rayon::prelude::*;
 
 use super::error::ModelError;
 use super::resource::{self, TEXTURE_LIMIT};
-use super::scene::{Texture, TextureSource};
+use super::scene::{Texture, TextureRole, TextureSource};
+
+mod bump;
 
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -40,6 +42,21 @@ pub fn decode_texture(source: &TextureSource) -> Result<DecodedTexture, ModelErr
     }
 }
 
+/// Decodes a texture of a scene as its role says: a bump map becomes a normal map (see [`bump`]), the
+/// rest is the decoded image as it is.
+pub fn decode_scene_texture(texture: &Texture) -> Result<DecodedTexture, ModelError> {
+    decode_texture(&texture.source).map(|decoded| for_role(decoded, texture))
+}
+
+fn for_role(decoded: DecodedTexture, texture: &Texture) -> DecodedTexture {
+    match texture.role {
+        TextureRole::Bump { strength } => {
+            bump::to_normal_map(decoded, strength, (texture.wrap_s, texture.wrap_t))
+        }
+        _ => decoded,
+    }
+}
+
 /// Decodes all textures on all cores; the results are in the order of `textures`.
 ///
 /// Big images wait for each other: no more than [`IN_FLIGHT_BYTES`] are being decoded at once, and
@@ -49,7 +66,7 @@ pub fn decode_all(textures: &[Texture]) -> Vec<Result<DecodedTexture, ModelError
     let kept = AtomicUsize::new(0);
     textures
         .par_iter()
-        .map(|t| decode_budgeted(&t.source, &budget, &kept))
+        .map(|t| decode_then(&t.source, &budget, &kept, |decoded| for_role(decoded, t)))
         .collect()
 }
 
@@ -112,15 +129,7 @@ impl Budget {
     }
 }
 
-fn decode_budgeted(
-    source: &TextureSource,
-    budget: &Budget,
-    kept: &AtomicUsize,
-) -> Result<DecodedTexture, ModelError> {
-    decode_then(source, budget, kept, |t| t)
-}
-
-/// Like [`decode_budgeted`], with `then` applied to the pixels while their room is still reserved.
+/// Decodes `source` with `then` applied to the pixels while their room is still reserved.
 fn decode_then<T>(
     source: &TextureSource,
     budget: &Budget,

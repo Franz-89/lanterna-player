@@ -7,13 +7,16 @@ use crate::model3d::color::srgb_to_linear;
 use crate::model3d::resource::{self, MTL_LIMIT};
 use crate::model3d::scan::{Cursor, parse_f32};
 use crate::model3d::scene::{
-    AlphaMode, Material, Texture, TextureRef, TextureSource, Warning, Wrap,
+    AlphaMode, Material, Relief, Texture, TextureRef, TextureRole, TextureSource, Warning, Wrap,
 };
 
 /// Libraries read per model; more are left out with a warning.
 const MAX_LIBRARIES: usize = 16;
-/// Textures per model, and materials over all libraries.
-const MAX_TEXTURES: usize = 1024;
+/// Colour textures per model, and the textures of the other roles (relief, glow): a model that
+/// fills the first still gets its relief and glow, and the other way round.
+const MAX_COLOR_TEXTURES: usize = 1024;
+const MAX_OTHER_TEXTURES: usize = 1024;
+/// Materials over all libraries.
 const MAX_MATERIALS: usize = 1 << 16;
 
 /// The materials of every library an OBJ names, in the order the libraries were listed.
@@ -24,10 +27,25 @@ pub(super) struct Libraries {
     /// Material name to index in `materials`; the first definition of a name wins.
     pub by_name: HashMap<String, u32>,
     pub warnings: Vec<Warning>,
-    texture_index: HashMap<(PathBuf, bool), u32>,
+    texture_index: HashMap<(PathBuf, bool, RoleKey), u32>,
     missing: HashSet<PathBuf>,
     /// What was left out because of a limit.
     left_out: LeftOut,
+    color_textures: usize,
+    other_textures: usize,
+}
+
+/// The role of a texture as a hashable key: the kind and the bits of a bump strength.
+type RoleKey = (u8, u32);
+
+fn role_key(role: TextureRole) -> RoleKey {
+    match role {
+        TextureRole::Color => (0, 0),
+        TextureRole::Glow => (1, 0),
+        TextureRole::Data => (2, 0),
+        TextureRole::Normal => (3, 0),
+        TextureRole::Bump { strength } => (4, strength.to_bits()),
+    }
 }
 
 #[derive(Default)]
@@ -113,15 +131,23 @@ impl Libraries {
         }
     }
 
-    fn texture(&mut self, text: &str, clamp: bool, base: &Path) -> Option<u32> {
+    fn texture(&mut self, text: &str, clamp: bool, role: TextureRole, base: &Path) -> Option<u32> {
         let path = resource::resolve(base, text)?;
-        if let Some(&i) = self.texture_index.get(&(path.clone(), clamp)) {
+        let key = (path.clone(), clamp, role_key(role));
+        if let Some(&i) = self.texture_index.get(&key) {
             return Some(i);
         }
-        if self.textures.len() >= MAX_TEXTURES {
+        let is_color = role == TextureRole::Color;
+        let (used, cap) = if is_color {
+            (&mut self.color_textures, MAX_COLOR_TEXTURES)
+        } else {
+            (&mut self.other_textures, MAX_OTHER_TEXTURES)
+        };
+        if *used >= cap {
             self.left_out.textures += 1;
             return None;
         }
+        *used += 1;
         if !resource::is_file(&path) {
             self.missing(path.clone());
         }
@@ -131,8 +157,9 @@ impl Libraries {
             source: TextureSource::File(path.clone()),
             wrap_s: wrap,
             wrap_t: wrap,
+            role,
         });
-        self.texture_index.insert((path, clamp), i);
+        self.texture_index.insert(key, i);
         Some(i)
     }
 
@@ -142,8 +169,10 @@ impl Libraries {
     /// - `d` is the alpha, `Tr` its inverse; below 1 the material blends.
     /// - `Ns` (shininess) becomes `roughness = sqrt(2 / (Ns + 2))`: 0 is fully rough, 1000 is 0.045.
     /// - `illum 0` (constant colour) makes the material unlit.
-    /// - `map_Kd`: options (`-s`, `-o`, `-bm`, ...) are skipped, `-clamp on` clamps the texture,
-    ///   the rest of the line is the file name (spaces allowed).
+    /// - `map_Kd`, `map_Ke` (glow; a missing `Ke` means white), `norm` (normal map), `map_bump` and
+    ///   `bump` (a height map or, as Blender writes them, a normal map; `-bm` is the strength): options
+    ///   (`-s`, `-o`, ...) are skipped, `-clamp on` clamps the texture, the rest of the line is the
+    ///   file name (spaces allowed).
     fn parse(&mut self, bytes: &[u8], base: &Path) {
         struct Current {
             material: Material,
@@ -158,6 +187,10 @@ impl Libraries {
                 }
                 if !c.has_color && c.material.base_color_texture.is_none() {
                     c.material.base_color[..3].copy_from_slice(&[0.8; 3]);
+                }
+                // `map_Ke` without a `Ke` (or with a black one) means the texture alone.
+                if c.material.glow_texture.is_some() && c.material.emissive == [0.0; 3] {
+                    c.material.emissive = [1.0; 3];
                 }
                 let index = this.materials.len() as u32;
                 this.by_name.entry(c.material.name.clone()).or_insert(index);
@@ -222,17 +255,39 @@ impl Libraries {
                     }
                 }
                 b"illum" => m.unlit = cur.int() == Some(0),
-                b"map_kd" => {
-                    let mut clamp = false;
-                    let rest = cur.rest();
-                    let name = skip_map_options(rest, &mut clamp);
-                    if !name.is_empty() {
-                        let text = String::from_utf8_lossy(name).into_owned();
-                        c.material.base_color_texture =
-                            self.texture(&text, clamp, base).map(|texture| TextureRef {
+                b"map_kd" | b"map_ke" | b"norm" | b"map_bump" | b"bump" => {
+                    let mut options = MapOptions::default();
+                    let name = skip_map_options(cur.rest(), &mut options);
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let text = String::from_utf8_lossy(name).into_owned();
+                    let role = match key.as_slice() {
+                        b"map_kd" => TextureRole::Color,
+                        b"map_ke" => TextureRole::Glow,
+                        b"norm" => TextureRole::Normal,
+                        _ => TextureRole::Bump {
+                            strength: options.bump_multiplier.unwrap_or(1.0),
+                        },
+                    };
+                    let reference = self
+                        .texture(&text, options.clamp, role, base)
+                        .map(|texture| TextureRef {
+                            texture,
+                            transform: None,
+                        });
+                    let m = &mut c.material;
+                    match role {
+                        TextureRole::Color => m.base_color_texture = reference,
+                        TextureRole::Glow => m.glow_texture = reference,
+                        // A bump map never replaces a normal map the material names.
+                        TextureRole::Bump { .. } if m.relief.is_some() => {}
+                        _ => {
+                            m.relief = reference.map(|texture| Relief {
                                 texture,
-                                transform: None,
+                                scale: 1.0,
                             });
+                        }
                     }
                 }
                 _ => {}
@@ -253,8 +308,17 @@ fn option_values(option: &[u8]) -> Option<(usize, bool)> {
     })
 }
 
-/// The file name of a `map_Kd` statement after its options; sets `clamp` for `-clamp on`.
-fn skip_map_options<'a>(rest: &'a [u8], clamp: &mut bool) -> &'a [u8] {
+/// What the options of a `map_*` statement say.
+#[derive(Default)]
+struct MapOptions {
+    /// `-clamp on`.
+    clamp: bool,
+    /// `-bm`, the strength of a bump map.
+    bump_multiplier: Option<f32>,
+}
+
+/// The file name of a `map_*` statement after its options; fills `options`.
+fn skip_map_options<'a>(rest: &'a [u8], options: &mut MapOptions) -> &'a [u8] {
     let mut cur = Cursor::new(rest);
     loop {
         let mut look = cur;
@@ -270,10 +334,13 @@ fn skip_map_options<'a>(rest: &'a [u8], clamp: &mut bool) -> &'a [u8] {
             let numeric = parse_f32(value).is_some();
             if !numbers {
                 if lower == b"-clamp" {
-                    *clamp = value.eq_ignore_ascii_case(b"on");
+                    options.clamp = value.eq_ignore_ascii_case(b"on");
                 }
                 cur = look;
             } else if numeric {
+                if lower == b"-bm" {
+                    options.bump_multiplier = parse_f32(value).filter(|v| v.is_finite());
+                }
                 cur = look;
             } else {
                 break;

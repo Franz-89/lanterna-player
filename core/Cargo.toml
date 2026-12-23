@@ -30,7 +30,7 @@ rawler = "0.8"
 image = { version = "0.25", default-features = false, features = ["jpeg", "ico"] }
 rayon = "1"
 # glTF JSON types and the `.glb` container only: buffers and images are resolved by core, so no `import` feature.
-gltf = { version = "1.4", default-features = false, features = ["names", "KHR_texture_transform", "KHR_materials_unlit"] }
+gltf = { version = "1.4", default-features = false, features = ["names", "extensions", "KHR_texture_transform", "KHR_materials_unlit"] }
 # OpenGL entry points of the 3D model renderer, loaded through the host's `get_proc_address`.
 glow = { version = "0.18", default-features = false }
 

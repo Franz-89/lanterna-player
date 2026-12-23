@@ -101,3 +101,53 @@ fn an_underscore_in_a_name_is_shown() {
     let inner = inner.item_link(0, "section").unwrap();
     assert_eq!(label(&inner).as_deref(), Some("my__track"));
 }
+
+/// The menu of a model that has layers: one check entry for each, and each runs its own GTK action.
+#[test]
+fn each_layer_of_a_model_has_its_own_check_action_and_key() {
+    use lanterna_core::ModelViewState;
+    use lanterna_core::model3d::{ModelLayer, ModelLayers};
+    let names: Vec<_> = ModelLayer::ALL
+        .map(|layer| route(&Action::ToggleModelLayer(layer)).0)
+        .into();
+    assert!(names.iter().all(|n| n.starts_with("player.model-layer-")));
+    let mut unique = names.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), ModelLayer::ALL.len());
+
+    let entries = menus::build(&MenuState {
+        facts: MenuFacts {
+            has_media: true,
+            profile: MediaProfile::for_kind(MediaKind::Model),
+            model: Some(ModelViewState {
+                wireframe: false,
+                auto_rotate: false,
+                layers: ModelLayers::only(ModelLayer::Color),
+                available: ModelLayers::only(ModelLayer::Color).with(ModelLayer::Glow),
+            }),
+            ..MenuFacts::default()
+        },
+        ..MenuState::default()
+    });
+    let mut boxes = Vec::new();
+    checks(&entries, &mut boxes);
+    let layers: Vec<_> = boxes
+        .iter()
+        .filter(|(name, ..)| name.starts_with("model-layer-"))
+        .map(|(name, checked, _)| (*name, *checked))
+        .collect();
+    assert_eq!(
+        layers,
+        [("model-layer-color", true), ("model-layer-glow", false)]
+    );
+    // The keys of the entries are shown as accelerators.
+    fn keys_ok(entries: &[Entry]) -> bool {
+        entries.iter().all(|entry| match entry {
+            Entry::Item { keys, .. } => keys.iter().all(|k| accel(k).is_some()),
+            Entry::Submenu { items, .. } => keys_ok(items),
+            Entry::Separator => true,
+        })
+    }
+    assert!(keys_ok(&entries));
+}

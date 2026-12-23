@@ -580,12 +580,17 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
             model: Some(lanterna_core::ModelViewState {
                 wireframe: false,
                 auto_rotate: true,
+                layers: lanterna_core::model3d::ModelLayers::NONE,
+                available: lanterna_core::model3d::ModelLayers::NONE,
             }),
             ..BarFacts::default()
         },
         ..BarView::default()
     };
     bar.apply_view(&v);
+    // A model with no layer has nothing for the gear to list.
+    let gear = bar.widget(WidgetId::Settings).unwrap();
+    assert!(gear.visible && !gear.enabled && !gear.active);
     for id in [
         WidgetId::ResetView,
         WidgetId::Turntable,
@@ -601,10 +606,27 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
     v.facts.model = Some(lanterna_core::ModelViewState {
         wireframe: true,
         auto_rotate: false,
+        layers: lanterna_core::model3d::ModelLayers::NONE,
+        available: lanterna_core::model3d::ModelLayers::NONE,
     });
     bar.apply_view(&v);
     assert!(!bar.widget(WidgetId::Turntable).unwrap().active);
     assert!(bar.widget(WidgetId::Wireframe).unwrap().active);
+    // With layers the gear opens, and it is lit while its panel is open.
+    v.facts.model = Some(lanterna_core::ModelViewState {
+        wireframe: true,
+        auto_rotate: false,
+        layers: lanterna_core::model3d::ModelLayers::ALL,
+        available: lanterna_core::model3d::ModelLayers::ALL,
+    });
+    bar.apply_view(&v);
+    let gear = bar.widget(WidgetId::Settings).unwrap();
+    assert!(gear.enabled && !gear.active);
+    assert!(bar.focus_order().contains(&WidgetId::Settings));
+    v.facts.gear_open = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Settings).unwrap().active);
+    v.facts.gear_open = false;
     // Without a model open the buttons are off.
     v.facts.model = None;
     bar.apply_view(&v);
@@ -616,6 +638,8 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
     v.facts.model = Some(lanterna_core::ModelViewState {
         wireframe: true,
         auto_rotate: false,
+        layers: lanterna_core::model3d::ModelLayers::NONE,
+        available: lanterna_core::model3d::ModelLayers::NONE,
     });
     v.facts.image_info_open = true;
     bar.apply_view(&v);

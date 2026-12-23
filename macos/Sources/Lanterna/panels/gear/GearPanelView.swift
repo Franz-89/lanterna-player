@@ -53,7 +53,8 @@ final class GearPanelView: GlassPanelView {
         setAccessibilityLabel(Strings.settingsTitle)
         if result != .unchanged {
             content.needsDisplay = true
-            if result == .structureChanged { content.refreshAccessibility() }
+            // A switch that flipped is an `.updated` refresh: its value is read again too.
+            content.refreshAccessibility()
         }
         return result
     }
@@ -102,10 +103,13 @@ final class GearContentView: PaintedPanelContentView<GearPanelModel> {
         for (i, item) in model.items.enumerated() where !item.isDivider {
             let visible = model.visibleItemRect(i)
             let label = item.valueText.map { Strings.format(.accTime, ["label": item.label, "time": $0]) } ?? item.label
+            // A switch says on or off, like the toggles of the bar; a choice among others says it is selected.
+            var value: Any? = item.valueText
+            if item.isSwitch { value = item.checkedState == true ? 1 : 0 }
             let row = panelElement(
-                role: .menuItem, label: label, rect: visible ?? model.itemRect(i), value: item.valueText, enabled: item.enabled,
-                press: item.isInteractive ? { [weak self] in self?.activate(.item(i)) } : nil)
-            if let checked = item.checkedState { row.setAccessibilitySelected(checked) }
+                role: item.isSwitch ? .checkBox : .menuItem, label: label, rect: visible ?? model.itemRect(i), value: value,
+                enabled: item.enabled, press: item.isInteractive ? { [weak self] in self?.activate(.item(i)) } : nil)
+            if !item.isSwitch, let checked = item.checkedState { row.setAccessibilitySelected(checked) }
             if item.target != nil { row.setAccessibilityExpanded(false) }
             if visible == nil { row.setAccessibilityFrame(.zero) }
             out.append(row)

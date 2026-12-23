@@ -20,7 +20,7 @@ use lanterna_core::model3d::gl::GlRenderer;
 use lanterna_core::model3d::math::{Vec3, look_at, perspective};
 use lanterna_core::model3d::{
     self, AlphaMode, BACKGROUND, Bounds, DecodedTexture, DepthRange, Material, ModelFormat,
-    ModelFrame, OrbitCamera, Part, Scene, UpAxis, Vertex, decode_texture,
+    ModelFrame, ModelLayers, OrbitCamera, Part, Scene, UpAxis, Vertex,
 };
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::Graphics::Gdi::{GetDC, HDC};
@@ -292,6 +292,7 @@ fn scene_of(vertices: Vec<Vertex>, indices: Vec<u32>, materials: Vec<Material>) 
         bounds,
         up: UpAxis::Y,
         warnings: vec![],
+        vertex_colors: false,
     }
 }
 
@@ -304,6 +305,7 @@ fn front_frame(aspect: f64, wireframe: bool) -> ModelFrame {
         eye,
         light: [0.0, 0.0, 1.0],
         wireframe,
+        layers: ModelLayers::ALL,
     }
 }
 
@@ -335,6 +337,7 @@ fn orbit_frame(scene: &Scene, aspect: f64, wireframe: bool) -> ModelFrame {
         eye: camera.eye_position(),
         light: light_of(&view),
         wireframe,
+        layers: ModelLayers::ALL,
     }
 }
 
@@ -800,6 +803,7 @@ fn a_texture_bigger_than_the_gpu_takes_is_shrunk_not_refused() {
             },
             wrap_s: model3d::Wrap::Repeat,
             wrap_t: model3d::Wrap::Repeat,
+            role: model3d::TextureRole::Color,
         });
         renderer.set_scene(&scene).unwrap();
         let limit = context.gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE) as u32;
@@ -836,6 +840,306 @@ fn a_scene_too_big_or_empty_is_an_error_not_a_crash() {
 
 // ---------------------------------------------------------------------------------------------
 // The models of `samples/models`, rendered for a human to look at.
+
+/// What a layer test draws: a square facing the camera whose texture coordinates run 0..1 left to
+/// right and top to bottom, with `textures` as the scene's textures (role and pixel).
+struct Quad {
+    material: Material,
+    textures: Vec<(model3d::TextureRole, [u8; 4])>,
+    /// Which of the textures have arrived (their pixels are set).
+    arrived: Vec<bool>,
+    /// The camera looks at the back of the square (its vertex normal points away from the eye).
+    behind: bool,
+}
+
+impl Quad {
+    fn new(material: Material) -> Self {
+        Self {
+            material,
+            textures: Vec::new(),
+            arrived: Vec::new(),
+            behind: false,
+        }
+    }
+
+    /// Adds a texture, arrived or not, and returns its index for the material to name.
+    fn texture(&mut self, role: model3d::TextureRole, texel: [u8; 4], arrived: bool) -> u32 {
+        self.textures.push((role, texel));
+        self.arrived.push(arrived);
+        (self.textures.len() - 1) as u32
+    }
+
+    /// The pixel at the middle of the square, lit from `light`, with `layers` on.
+    fn draw(&self, context: &Context, light: [f32; 3], layers: ModelLayers) -> [u8; 4] {
+        let gl = &context.gl;
+        let (w, h) = (48u32, 48u32);
+        let canvas = Canvas::new(gl, w, h);
+        let corner = |x: f32, y: f32, u: f32, v: f32| Vertex {
+            uv: [u, v],
+            ..vertex([x, y, 0.0], [255; 4])
+        };
+        let vertices = vec![
+            corner(-1.0, -1.0, 0.0, 1.0),
+            corner(1.0, -1.0, 1.0, 1.0),
+            corner(1.0, 1.0, 1.0, 0.0),
+            corner(-1.0, 1.0, 0.0, 0.0),
+        ];
+        let mut scene = scene_of(
+            vertices,
+            vec![0, 1, 2, 0, 2, 3],
+            vec![self.material.clone()],
+        );
+        for (role, _) in &self.textures {
+            scene.textures.push(model3d::Texture {
+                source: model3d::TextureSource::Embedded {
+                    bytes: Vec::new().into(),
+                    mime: None,
+                },
+                wrap_s: model3d::Wrap::Clamp,
+                wrap_t: model3d::Wrap::Clamp,
+                role: *role,
+            });
+        }
+        // SAFETY: the context is current on this thread for the whole test.
+        let p = unsafe {
+            let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+            renderer.set_scene(&scene).unwrap();
+            for (i, ((_, texel), arrived)) in self.textures.iter().zip(&self.arrived).enumerate() {
+                if *arrived {
+                    let one = DecodedTexture {
+                        width: 1,
+                        height: 1,
+                        rgba: texel.to_vec(),
+                    };
+                    renderer.set_texture(i, &one).unwrap();
+                }
+            }
+            let base = if self.behind {
+                let eye = [0.0, 0.0, -3.0];
+                ModelFrame {
+                    view: look_at(Vec3::from_f32(eye), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)),
+                    eye,
+                    ..front_frame(1.0, false)
+                }
+            } else {
+                front_frame(1.0, false)
+            };
+            let frame = ModelFrame {
+                light,
+                layers,
+                ..base
+            };
+            renderer.draw(&frame, canvas.id(), w, h).unwrap();
+            assert_eq!(gl.get_error(), glow::NO_ERROR);
+            let p = pixel(&canvas.read(gl), w, w / 2, h / 2);
+            renderer.delete();
+            p
+        };
+        canvas.delete(gl);
+        p
+    }
+
+    fn lit(&self, context: &Context, light: [f32; 3]) -> [u8; 4] {
+        self.draw(context, light, ModelLayers::ALL)
+    }
+}
+
+fn texture_ref(texture: u32) -> model3d::TextureRef {
+    model3d::TextureRef {
+        texture,
+        transform: None,
+    }
+}
+
+fn brightness(p: [u8; 4]) -> i32 {
+    i32::from(p[0]) + i32::from(p[1]) + i32::from(p[2])
+}
+
+const FROM_THE_RIGHT: [f32; 3] = [0.8, 0.0, 0.6];
+const FROM_ABOVE: [f32; 3] = [0.0, 0.8, 0.6];
+
+/// A material dark enough that the light does not saturate the picture.
+fn dim() -> Material {
+    Material {
+        base_color: [0.25, 0.25, 0.25, 1.0],
+        ..Material::default()
+    }
+}
+
+fn relief_quad(texel: [u8; 4], arrived: bool) -> Quad {
+    let mut quad = Quad::new(dim());
+    let t = quad.texture(model3d::TextureRole::Normal, texel, arrived);
+    quad.material.relief = Some(model3d::Relief {
+        texture: texture_ref(t),
+        scale: 1.0,
+    });
+    quad
+}
+
+#[test]
+fn a_normal_map_leaning_along_u_or_up_the_image_lights_the_side_it_leans_to() {
+    let context = context_or_skip!();
+    let plain = Quad::new(dim());
+    let flat_right = brightness(plain.lit(&context, FROM_THE_RIGHT));
+    let flat_above = brightness(plain.lit(&context, FROM_ABOVE));
+    // Red above 128 leans to +U: the right of the picture. With the light on the right it is brighter,
+    // and the opposite lean is darker.
+    let right = brightness(relief_quad([220, 128, 200, 255], true).lit(&context, FROM_THE_RIGHT));
+    let left = brightness(relief_quad([36, 128, 200, 255], true).lit(&context, FROM_THE_RIGHT));
+    assert!(right > flat_right + 20, "{right} against flat {flat_right}");
+    assert!(left < flat_right - 20, "{left} against flat {flat_right}");
+    // Green above 128 leans up the image (glTF green is up): lit from above it is brighter.
+    let up = brightness(relief_quad([128, 220, 200, 255], true).lit(&context, FROM_ABOVE));
+    let down = brightness(relief_quad([128, 36, 200, 255], true).lit(&context, FROM_ABOVE));
+    assert!(up > flat_above + 20, "{up} against flat {flat_above}");
+    assert!(down < flat_above - 20, "{down} against flat {flat_above}");
+}
+
+/// The back of a surface is the front mirrored (glTF turns the whole frame of a back face): seen from
+/// behind, a bump that leans to +U on the front leans to the opposite side of the world, and the light
+/// that shows it comes from there.
+#[test]
+fn the_relief_of_a_back_face_bends_the_way_the_surface_does() {
+    let context = context_or_skip!();
+    // Behind the square, the world's -X is on the right of the picture: light from there.
+    let from_minus_x = [-0.8, 0.0, -0.6];
+    let behind = |texel| {
+        let mut quad = relief_quad(texel, true);
+        quad.behind = true;
+        quad
+    };
+    let mut plain = Quad::new(dim());
+    plain.behind = true;
+    let flat = brightness(plain.lit(&context, from_minus_x));
+    let toward = brightness(behind([220, 128, 200, 255]).lit(&context, from_minus_x));
+    let away = brightness(behind([36, 128, 200, 255]).lit(&context, from_minus_x));
+    assert!(toward > flat + 20, "{toward} against flat {flat}");
+    assert!(away < flat - 20, "{away} against flat {flat}");
+}
+
+#[test]
+fn relief_off_or_not_arrived_is_the_surface_without_relief() {
+    let context = context_or_skip!();
+    let none = Quad::new(dim()).lit(&context, FROM_THE_RIGHT);
+    let leaning = relief_quad([220, 128, 200, 255], true);
+    let off = ModelLayers::ALL.without(model3d::ModelLayer::Relief);
+    assert_eq!(leaning.draw(&context, FROM_THE_RIGHT, off), none);
+    assert_ne!(leaning.lit(&context, FROM_THE_RIGHT), none);
+    let late = relief_quad([220, 128, 200, 255], false);
+    let waiting = late.lit(&context, FROM_THE_RIGHT);
+    // The flat texel is 128, a hair off the middle.
+    assert!(
+        near(waiting, [none[0], none[1], none[2]], 2),
+        "{waiting:?} against {none:?}"
+    );
+}
+
+#[test]
+fn the_metal_switch_gives_back_a_plain_rough_surface() {
+    let context = context_or_skip!();
+    let shiny = Material {
+        base_color: [0.9, 0.5, 0.2, 1.0],
+        metallic: 1.0,
+        roughness: 0.2,
+        ..Material::default()
+    };
+    let quad = Quad::new(shiny.clone());
+    let off = ModelLayers::ALL.without(model3d::ModelLayer::Metal);
+    let plain = Material {
+        metallic: 0.0,
+        roughness: 0.7,
+        ..shiny
+    };
+    let expected = Quad::new(plain).lit(&context, FROM_THE_RIGHT);
+    assert_eq!(quad.draw(&context, FROM_THE_RIGHT, off), expected);
+    assert_ne!(quad.lit(&context, FROM_THE_RIGHT), expected);
+}
+
+#[test]
+fn glow_lights_the_surface_only_once_its_texture_is_there_and_the_layer_is_on() {
+    let context = context_or_skip!();
+    let dark = Material {
+        base_color: [0.05, 0.05, 0.05, 1.0],
+        emissive: [1.0, 1.0, 1.0],
+        ..Material::default()
+    };
+    let glow = |arrived| {
+        let mut quad = Quad::new(dark.clone());
+        let t = quad.texture(model3d::TextureRole::Glow, [255, 0, 0, 255], arrived);
+        quad.material.glow_texture = Some(texture_ref(t));
+        quad
+    };
+    let unlit = Quad::new(Material {
+        emissive: [0.0; 3],
+        ..dark.clone()
+    })
+    .lit(&context, FROM_THE_RIGHT);
+    let arrived = glow(true);
+    let on = arrived.lit(&context, FROM_THE_RIGHT);
+    assert!(
+        on[0] > unlit[0] + 100 && on[1] <= unlit[1] + 2,
+        "{on:?} {unlit:?}"
+    );
+    let off = ModelLayers::ALL.without(model3d::ModelLayer::Glow);
+    assert_eq!(arrived.draw(&context, FROM_THE_RIGHT, off), unlit);
+    // Not arrived: black, so the surface is not lit by the factor alone.
+    assert_eq!(glow(false).lit(&context, FROM_THE_RIGHT), unlit);
+}
+
+#[test]
+fn the_shadow_switch_removes_the_baked_darkness() {
+    let context = context_or_skip!();
+    let baked = |arrived| {
+        let mut quad = Quad::new(Material::default());
+        // Occlusion is the red channel: 0 is fully shut in.
+        let t = quad.texture(model3d::TextureRole::Data, [0, 255, 0, 255], arrived);
+        quad.material.shadow = Some(model3d::Shadow {
+            texture: texture_ref(t),
+            strength: 1.0,
+        });
+        quad
+    };
+    let none = Quad::new(Material::default()).lit(&context, FROM_THE_RIGHT);
+    let on = baked(true).lit(&context, FROM_THE_RIGHT);
+    assert!(
+        brightness(on) < brightness(none) - 10,
+        "{on:?} against {none:?}"
+    );
+    let off = ModelLayers::ALL.without(model3d::ModelLayer::Shadows);
+    assert_eq!(baked(true).draw(&context, FROM_THE_RIGHT, off), none);
+    assert_eq!(
+        baked(false).lit(&context, FROM_THE_RIGHT),
+        none,
+        "open until it arrives"
+    );
+}
+
+#[test]
+fn colour_off_is_grey_clay_that_keeps_the_alpha_mask() {
+    let context = context_or_skip!();
+    let masked = |alpha| {
+        let mut quad = Quad::new(Material {
+            alpha: AlphaMode::Mask(0.5),
+            ..Material::default()
+        });
+        let t = quad.texture(model3d::TextureRole::Color, [230, 40, 40, alpha], true);
+        quad.material.base_color_texture = Some(texture_ref(t));
+        quad
+    };
+    let off = ModelLayers::ALL.without(model3d::ModelLayer::Color);
+    let coloured = masked(255).lit(&context, FROM_THE_RIGHT);
+    assert!(coloured[0] > coloured[1] + 40, "{coloured:?}");
+    let clay = masked(255).draw(&context, FROM_THE_RIGHT, off);
+    assert!(
+        (i32::from(clay[0]) - i32::from(clay[1])).abs() <= 2
+            && (i32::from(clay[1]) - i32::from(clay[2])).abs() <= 2,
+        "grey, got {clay:?}"
+    );
+    assert!(brightness(clay) > 150, "{clay:?}");
+    // A texel under the cutoff is still cut away with the colour off.
+    let hole = masked(10).draw(&context, FROM_THE_RIGHT, off);
+    assert!(near(hole, background_bytes(), 2), "{hole:?}");
+}
 
 fn models_dir() -> PathBuf {
     std::env::var_os("LANTERNA_MODELS")
@@ -973,6 +1277,7 @@ fn inside_frame(scene: &Scene, aspect: f64, at: ([f32; 3], [f32; 3])) -> ModelFr
         eye: eye.to_f32(),
         light: light_of(&view),
         wireframe: false,
+        layers: ModelLayers::ALL,
     }
 }
 
@@ -1045,7 +1350,7 @@ fn render_samples() {
             let t = Instant::now();
             let mut textures = 0;
             for (i, texture) in scene.textures.iter().enumerate() {
-                if let Ok(decoded) = decode_texture(&texture.source) {
+                if let Ok(decoded) = model3d::decode_scene_texture(texture) {
                     renderer.set_texture(i, &decoded).expect("texture");
                     textures += 1;
                 }
@@ -1066,6 +1371,20 @@ fn render_samples() {
                 w,
                 h,
             );
+            // The same picture with each layer of the file off, one at a time.
+            for layer in scene.layers().iter() {
+                let without = ModelFrame {
+                    layers: ModelLayers::ALL.without(layer),
+                    ..frame
+                };
+                renderer.draw(&without, canvas.id(), w, h).expect("draw");
+                write_png(
+                    &out.join(format!("{}_no_{layer:?}.png", shot.name).to_lowercase()),
+                    &canvas.read(gl),
+                    w,
+                    h,
+                );
+            }
             eprintln!(
                 "{:<18} {:>8} tris  load {:>7.1} ms  upload {:>6.1} ms  first frame {:>6.1} ms  \
                  {} textures decode+upload {:>7.1} ms  frame {:>6.2} ms  (error {:#x})",

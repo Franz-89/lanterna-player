@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::model3d::scene::Wrap;
+use crate::model3d::scene::{TextureRole, Wrap};
 
 fn png(color: png::ColorType, width: u32, height: u32, data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -99,6 +99,7 @@ fn decode_all_keeps_the_order() {
             source: embedded(png(png::ColorType::Rgb, 1, 1, &[i, i, i]), None),
             wrap_s: Wrap::Repeat,
             wrap_t: Wrap::Clamp,
+            role: TextureRole::Color,
         })
         .collect();
     let decoded = decode_all(&textures);
@@ -192,7 +193,7 @@ fn decode_all_refuses_textures_past_the_total_budget_and_waits_for_room() {
     let kept = AtomicUsize::new(TOTAL_BYTES - 8);
     let one = embedded(png(png::ColorType::Rgb, 2, 2, &[0; 12]), None);
     // 16 bytes of pixels do not fit in the 8 that are left.
-    assert!(decode_budgeted(&one, &budget, &kept).is_err());
+    assert!(decode_then(&one, &budget, &kept, |t| t).is_err());
     assert_eq!(
         kept.load(Relaxed),
         TOTAL_BYTES - 8,
@@ -204,6 +205,7 @@ fn decode_all_refuses_textures_past_the_total_budget_and_waits_for_room() {
             source: embedded(png(png::ColorType::Rgb, 4, 4, &[9; 48]), None),
             wrap_s: Wrap::Repeat,
             wrap_t: Wrap::Repeat,
+            role: TextureRole::Color,
         })
         .collect();
     assert!(decode_all(&textures).iter().all(Result::is_ok));

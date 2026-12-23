@@ -5,6 +5,7 @@ use super::keys::CAP_TEXTS;
 use super::{Chord, Command, Key, Mods, Platform, ROWS, Row, Situation, Texts, Topic};
 use crate::common::messages::shortcut_spoken;
 use crate::media::profile::{KeyScope, MediaProfile};
+use crate::model3d::ModelLayers;
 
 /// The modifiers a row must have for `held`, best first. Shift is optional: with it, the rows of Shift win
 /// (Shift+Left steps a frame) and the others follow (Shift+K is still K). On Windows and Linux Alt hides
@@ -145,6 +146,7 @@ fn topic_in_panel(row: &Row, model_open: bool) -> Option<Topic> {
     let model = Situation {
         has_media: true,
         profile: MediaProfile::MODEL,
+        model_layers: ModelLayers::ALL,
         ..Situation::default()
     };
     row.command.resolve(&model)?;

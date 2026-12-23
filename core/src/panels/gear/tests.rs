@@ -555,3 +555,64 @@ fn the_panel_sits_above_the_bar_and_keeps_to_the_window() {
         200.0 - GEAR_GAP - SETTINGS_INSET
     );
 }
+
+fn model_state() -> MenuState {
+    use crate::model3d::{ModelLayer, ModelLayers};
+    let mut s = picture_state();
+    s.facts.profile = crate::media::profile::MediaProfile::MODEL;
+    s.facts.model = Some(crate::ModelViewState {
+        wireframe: false,
+        auto_rotate: false,
+        layers: ModelLayers::only(ModelLayer::Color),
+        available: ModelLayers::only(ModelLayer::Color).with(ModelLayer::Glow),
+    });
+    s
+}
+
+#[test]
+fn a_model_gear_lists_its_layers_and_a_pick_switches_without_closing() {
+    use crate::model3d::{ModelLayer, ModelLayers};
+    let mut s = model_state();
+    let mut p = gear(&s, 500.0, Some(1), false);
+    assert_eq!(p.view, GearPage::Root);
+    let rows: Vec<_> = p
+        .items
+        .iter()
+        .map(|r| (r.label.as_str(), r.checked()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (t("model_layer_color"), Some(true)),
+            (t("model_layer_glow"), Some(false))
+        ]
+    );
+    // The second row: the click gives a switch, and the panel is still there with the focus kept.
+    let outcome = p.click(Part::Item(1), &s);
+    assert_eq!(
+        outcome,
+        Outcome::Switch(Action::ToggleModelLayer(ModelLayer::Glow))
+    );
+    assert_eq!(p.focus, Stop::Item(1));
+    s.facts.model = s.facts.model.map(|m| crate::ModelViewState {
+        layers: ModelLayers::ALL,
+        ..m
+    });
+    assert_eq!(p.refresh(&s), RefreshResult::Updated);
+    assert_eq!(p.items[1].checked(), Some(true));
+    assert_eq!(p.focus, Stop::Item(1), "the focus stays on the row");
+    // The keyboard does the same, and a radio of another page still picks and closes.
+    p.focus_stop(Stop::Item(0));
+    assert_eq!(
+        p.key(GearKey::Activate, &s),
+        Outcome::Switch(Action::ToggleModelLayer(ModelLayer::Color))
+    );
+    let mut video = gear(&sample_state(2, 0), 500.0, None, false);
+    video.open_subpanel(GearPage::Speed, &sample_state(2, 0));
+    assert!(matches!(
+        video.click(Part::Item(0), &sample_state(2, 0)),
+        Outcome::Pick(_)
+    ));
+    // A file with other layers is another panel: the old one is stale.
+    assert!(p.is_stale(Some(2)));
+}

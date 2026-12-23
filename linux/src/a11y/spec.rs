@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::input::text_of;
+use crate::panels::gear::GearRowKind;
 use lanterna_core::input::Platform;
+use lanterna_core::menu::ItemKind;
 
 // ---------------------------------------------------------------------------- what is exposed
 
@@ -539,8 +541,16 @@ pub(super) fn gear_specs(g: &GearPanel, at: Rect, out: &mut Vec<Spec>) {
         s.focusable = item.enabled;
         s.focused = item.enabled && g.focus_visible && g.focus == GearStop::Item(i);
         match item.checked() {
+            // A layer of a model is a switch; a choice among others is a radio button.
             Some(checked) => {
-                s.role = Role::Radio;
+                let switch = matches!(
+                    item.kind,
+                    GearRowKind::Action {
+                        kind: ItemKind::Check,
+                        ..
+                    }
+                );
+                s.role = if switch { Role::Switch } else { Role::Radio };
                 s.checked = Some(checked);
             }
             None => s.description = item.value().map(str::to_string),

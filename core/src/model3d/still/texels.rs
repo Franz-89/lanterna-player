@@ -131,8 +131,8 @@ impl Texels {
         let (tx, ty) = (x - fx, y - fy);
         let (x0, y0) = (fx as i64, fy as i64);
         let texel = |xi: i64, yi: i64| -> [f32; 4] {
-            let xi = wrap_index(xi, self.width, wrap.0);
-            let yi = wrap_index(yi, self.height, wrap.1);
+            let xi = wrap.0.index(xi, self.width);
+            let yi = wrap.1.index(yi, self.height);
             let at = (yi * self.width as usize + xi) * 4;
             let p = &self.rgba[at..at + 4];
             [
@@ -150,16 +150,4 @@ impl Texels {
             top + (bottom - top) * ty
         })
     }
-}
-
-fn wrap_index(i: i64, n: u32, wrap: Wrap) -> usize {
-    let n = i64::from(n);
-    (match wrap {
-        Wrap::Repeat => i.rem_euclid(n),
-        Wrap::Clamp => i.clamp(0, n - 1),
-        Wrap::Mirror => {
-            let m = i.rem_euclid(2 * n);
-            if m < n { m } else { 2 * n - 1 - m }
-        }
-    }) as usize
 }

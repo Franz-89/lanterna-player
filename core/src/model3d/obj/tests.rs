@@ -1,5 +1,5 @@
 use super::*;
-use crate::model3d::scene::{AlphaMode, TextureSource, Wrap};
+use crate::model3d::scene::{AlphaMode, TextureRole, TextureSource, Wrap};
 
 fn load_text(text: &str) -> Scene {
     load(text.as_bytes(), None).unwrap()
@@ -439,4 +439,110 @@ fn a_library_that_is_not_a_regular_file_is_a_warning() {
         scene.warnings,
         [Warning::MissingFile(dir.path().join("lib.mtl"))]
     );
+}
+
+#[test]
+fn norm_bump_and_glow_maps_become_relief_and_glow() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["n.png", "b.png", "b2.png", "e.png", "k.png"] {
+        std::fs::write(dir.path().join(name), b"x").unwrap();
+    }
+    std::fs::write(
+        dir.path().join("lib.mtl"),
+        "newmtl normal\nmap_Kd k.png\nnorm n.png\nmap_Ke e.png\n\
+         newmtl bump\nmap_Bump -bm 0.5 -clamp on b.png\n\
+         newmtl bump_short\nbump b.png\n\
+         newmtl both\nmap_bump b2.png\nnorm n.png\n\
+         newmtl glow_factor\nKe 0.2 0.2 0.2\nmap_Ke e.png\n\
+         newmtl same_file_as_colour\nmap_Kd b.png\nmap_Bump b.png\n",
+    )
+    .unwrap();
+    let scene = load_in(&format!("mtllib lib.mtl\n{QUAD}f 1 2 3\n"), dir.path());
+    let by_name = |name: &str| scene.materials.iter().find(|m| m.name == name).unwrap();
+    let role_of = |t: crate::model3d::scene::TextureRef| scene.textures[t.texture as usize].role;
+
+    let m = by_name("normal");
+    let relief = m.relief.unwrap();
+    assert_eq!(role_of(relief.texture), TextureRole::Normal);
+    assert_eq!(relief.scale, 1.0);
+    assert_eq!(role_of(m.glow_texture.unwrap()), TextureRole::Glow);
+    assert_eq!(role_of(m.base_color_texture.unwrap()), TextureRole::Color);
+    assert_eq!(
+        m.emissive, [1.0; 3],
+        "a glow map without Ke is the map alone"
+    );
+
+    // `-bm` is the strength of the bump map; the options still skip around the name.
+    let m = by_name("bump");
+    let t = m.relief.unwrap().texture;
+    assert_eq!(role_of(t), TextureRole::Bump { strength: 0.5 });
+    let texture = &scene.textures[t.texture as usize];
+    assert_eq!((texture.wrap_s, texture.wrap_t), (Wrap::Clamp, Wrap::Clamp));
+    assert_eq!(
+        texture.source,
+        TextureSource::File(dir.path().join("b.png"))
+    );
+    assert_eq!(
+        role_of(by_name("bump_short").relief.unwrap().texture),
+        TextureRole::Bump { strength: 1.0 }
+    );
+
+    // A normal map wins over a bump map, whichever comes first.
+    assert_eq!(
+        role_of(by_name("both").relief.unwrap().texture),
+        TextureRole::Normal
+    );
+    // A given Ke is kept.
+    assert_eq!(
+        by_name("glow_factor").emissive[0],
+        crate::model3d::color::srgb_to_linear(0.2)
+    );
+    // The same image as colour and as relief is two textures.
+    let m = by_name("same_file_as_colour");
+    assert_ne!(
+        m.base_color_texture.unwrap().texture,
+        m.relief.unwrap().texture.texture
+    );
+    assert!(scene.warnings.is_empty());
+}
+
+#[test]
+fn colour_textures_and_the_others_have_caps_of_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = String::new();
+    for i in 0..1100 {
+        lib.push_str(&format!("newmtl c{i}\nmap_Kd c{i}.png\n"));
+    }
+    for i in 0..30 {
+        lib.push_str(&format!("newmtl n{i}\nnorm n{i}.png\nmap_Ke e{i}.png\n"));
+    }
+    std::fs::write(dir.path().join("big.mtl"), lib).unwrap();
+    let scene = load_in(&format!("mtllib big.mtl\n{QUAD}f 1 2 3\n"), dir.path());
+    let count = |f: fn(&TextureRole) -> bool| scene.textures.iter().filter(|t| f(&t.role)).count();
+    assert_eq!(count(|r| *r == TextureRole::Color), 1024);
+    assert_eq!(
+        count(|r| *r != TextureRole::Color),
+        60,
+        "relief and glow are not crowded out"
+    );
+}
+
+#[test]
+fn an_unlit_material_keeps_its_glow() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("e.png"), b"x").unwrap();
+    std::fs::write(
+        dir.path().join("lamp.mtl"),
+        "newmtl lamp\nillum 0\nKd 0 0 0\nKe 1 1 1\nmap_Ke e.png\n",
+    )
+    .unwrap();
+    let scene = load_in(
+        &format!("mtllib lamp.mtl\nusemtl lamp\n{QUAD}f 1 2 3\n"),
+        dir.path(),
+    );
+    let m = &scene.materials[0];
+    assert!(m.unlit && m.glow_texture.is_some() && m.emissive == [1.0; 3]);
+    assert!(scene.layers().contains(crate::model3d::ModelLayer::Glow));
+    let needs = scene.texture_needs();
+    assert!(needs[0].layers.contains(crate::model3d::ModelLayer::Glow));
 }

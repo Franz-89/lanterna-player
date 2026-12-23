@@ -82,6 +82,11 @@ impl ModelPass {
         if width == 0 || height == 0 {
             return Drawn::Skipped;
         }
+        let frame = model.frame(
+            f64::from(width),
+            f64::from(height),
+            DepthRange::MinusOneToOne,
+        );
         if !Weak::ptr_eq(&self.scene, &Arc::downgrade(&model.scene)) {
             // Another model: its mesh replaces the old one, and the old textures are not wanted.
             self.stream = None;
@@ -115,10 +120,17 @@ impl ModelPass {
             }
             if !model.scene.textures.is_empty() {
                 let wake = self.wake.clone();
-                self.stream = Some(TextureStream::start(&model.scene.textures, move || wake()));
+                self.stream = Some(TextureStream::start(
+                    &model.scene,
+                    frame.layers,
+                    move || wake(),
+                ));
             }
         }
         if let Some(stream) = &self.stream {
+            // A layer switched on after the file opened loads its textures now (a no-op otherwise); the
+            // stream stays for as long as the model is open.
+            stream.set_layers(frame.layers);
             while let Some(item) = stream.poll() {
                 match item.result {
                     Ok(texture) => {
@@ -130,15 +142,7 @@ impl ModelPass {
                     Err(e) => eprintln!("lanterna: 3D model texture {}: {e}", item.index),
                 }
             }
-            if stream.is_done() {
-                self.stream = None;
-            }
         }
-        let frame = model.frame(
-            f64::from(width),
-            f64::from(height),
-            DepthRange::MinusOneToOne,
-        );
         // SAFETY: the context is current and `fbo` is a framebuffer of it, `width` x `height` big
         // (caller).
         let drawn = unsafe {
