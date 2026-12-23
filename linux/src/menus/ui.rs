@@ -444,6 +444,8 @@ impl Inner {
             ("shuffle", |i| i.toggle_shuffle()),
             ("fill-screen", |i| i.toggle_fill_screen()),
             ("slideshow", |i| i.toggle_slideshow()),
+            ("model-auto-rotate", |i| i.execute(Command::ToggleTurntable)),
+            ("model-wireframe", |i| i.execute(Command::ToggleWireframe)),
             ("phone-remote", |i| i.open_phone_remote()),
             ("load-lut", |i| i.load_lut_dialog()),
             ("pip", |i| i.toggle_pip()),
@@ -501,6 +503,9 @@ impl Inner {
         plain("statistics", true, |i| i.toggle_statistics());
         plain("image-info", true, |i| i.execute(Command::ShowImageInfo));
         plain("motion", true, |i| i.execute(Command::ToggleMotion));
+        plain("model-reset-view", true, |i| {
+            i.execute(Command::ModelResetView)
+        });
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());

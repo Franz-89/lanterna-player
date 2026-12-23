@@ -1,7 +1,7 @@
 //! How wide the bar is and where it sits in the window.
 
-use super::sizes::*;
 use super::{BarMode, Rect};
+use crate::theme::*;
 
 /// The room the window has for its bar.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,7 +31,7 @@ impl BarSpace {
                 (self.window_w - 3.0 * AUDIO_PAD - cover).max(0.0)
             }
             BarMode::Pip => within(self.window_w, PIP_BAR_MAX_W),
-            BarMode::Picture => within(self.free_w, BAR_MAX_W),
+            BarMode::Picture | BarMode::Model => within(self.free_w, BAR_MAX_W),
             // Beside a panel the bar keeps the controls that never leave, as far as the window holds them.
             BarMode::Timeline if self.free_w < self.window_w => within(self.free_w, BAR_MAX_W)
                 .max(BAR_FULL_MIN_W.min(within(self.window_w, BAR_MAX_W))),
@@ -46,7 +46,7 @@ impl BarSpace {
         let x = match mode {
             BarMode::Compact => self.window_w - AUDIO_PAD * scale - w,
             BarMode::Pip => (self.window_w - w) / 2.0,
-            BarMode::Timeline | BarMode::Picture => (self.free_w - w) / 2.0,
+            BarMode::Timeline | BarMode::Picture | BarMode::Model => (self.free_w - w) / 2.0,
         };
         Rect::new(
             x.round().max(0.0),

@@ -21,11 +21,6 @@ import Testing
         #expect(RepeatModes.message(.folder) == "Ripetizione: Cartella")
     }
 
-    @Test func subtitleSizesAreTheFourOfWindows() {
-        #expect(SubtitleSizes.all.map(\.size) == [.small, .normal, .large, .extraLarge])
-        #expect(SubtitleSizes.label(.large) == "Grande")
-    }
-
     // MARK: Keys
 
     @Test func delayAndDialogueKeys() {

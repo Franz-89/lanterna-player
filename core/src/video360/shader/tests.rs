@@ -49,8 +49,8 @@ fn mpv_as_fragment_shader() -> String {
 }
 
 /// Every target's text must compile; a slip in the text otherwise only shows at run time, as a 360
-/// video drawn flat. CI installs `glslang` so the check always runs there; locally it is skipped
-/// when the tool is absent.
+/// video drawn flat. The text is the same on every platform: the macOS and Linux jobs of CI install
+/// `glslang` and must run the check; on Windows and locally it is skipped when the tool is absent.
 #[test]
 fn every_target_is_valid_glsl() {
     let dir = tempfile::tempdir().unwrap();
@@ -63,7 +63,7 @@ fn every_target_is_valid_glsl() {
         match validate(name, &source, dir.path()) {
             Some(Ok(())) => {}
             Some(Err(e)) => panic!("{name} shader does not compile:\n{e}"),
-            None if std::env::var_os("CI").is_some() => {
+            None if std::env::var_os("CI").is_some() && !cfg!(windows) => {
                 panic!("glslangValidator is not installed (CI must have it)")
             }
             None => {

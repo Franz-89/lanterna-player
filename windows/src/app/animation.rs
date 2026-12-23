@@ -72,7 +72,10 @@ impl App {
     }
 
     pub(crate) fn arm_anim_timer(&mut self) {
-        if (self.anim.is_active() || self.inertia.is_some() || self.next_countdown_animating())
+        if (self.anim.is_active()
+            || self.inertia.is_some()
+            || self.next_countdown_animating()
+            || self.model_animating())
             && !self.anim_timer
         {
             self.anim_timer = true;
@@ -151,13 +154,18 @@ impl App {
             }
         }
         self.tick_inertia();
+        self.model_tick();
         if self.next_countdown_animating() {
             self.needs_commit = true;
         }
         if !self.controls_visible {
             self.sync_sub_inset();
         }
-        if !self.anim.is_active() && self.inertia.is_none() && !self.next_countdown_animating() {
+        if !self.anim.is_active()
+            && self.inertia.is_none()
+            && !self.next_countdown_animating()
+            && !self.model_animating()
+        {
             self.anim_timer = false;
             // SAFETY: plain timer call.
             unsafe {

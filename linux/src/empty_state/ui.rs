@@ -47,6 +47,7 @@ impl Inner {
         }
         self.close_gear();
         self.s.borrow_mut().profile = MediaProfile::default();
+        self.shortcuts_file_changed();
         self.leave_audio();
         self.sync_bar_set();
         // The next picture opens a window of its own size, not the one that followed a picture.

@@ -465,12 +465,6 @@ impl SpeechController {
         self.shared.space_used()
     }
 
-    /// The folder of the downloaded engines and models.
-    pub fn models_folder(&self) -> String {
-        let state = lock(&self.shared.state);
-        state.driver.dirs().models.to_string_lossy().into_owned()
-    }
-
     /// The Delete button of the settings: refused while a run uses the models, else the host asks.
     pub fn delete_models(&self) {
         self.shared.tell(Input::DeleteModels);

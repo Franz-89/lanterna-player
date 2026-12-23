@@ -25,14 +25,13 @@ final class SettingsModelTests: XCTestCase {
             $0.audioLanguages = ["fr", "en"]; $0.subtitleLanguages = []; $0.subtitleMode = .always
             $0.rememberPosition = false; $0.seekStepSecs = 10; $0.volumeStep = 2
         })
-        XCTAssertEqual(Set(rows.map(\.id)), Set(SettingsRowID.settingsRows))
         func row(_ id: SettingsRowID) -> SettingsRow { rows[index(id, in: rows)] }
-        XCTAssertEqual(row(.uiLanguage).selectedLabel, Strings.settingUiLanguageAuto)
+        XCTAssertEqual(row(.uiLanguage).selectedLabel, Strings.text(.settingUiLanguageAuto))
         XCTAssertEqual(row(.audioLanguage).selectedLabel, "Francese")
-        XCTAssertEqual(row(.subtitleLanguage).selectedLabel, Strings.noLanguage)
+        XCTAssertEqual(row(.subtitleLanguage).selectedLabel, Strings.text(.noLanguage))
         XCTAssertEqual(row(.subtitleMode).selected, 1)
         XCTAssertEqual(row(.rememberPosition).selected, 0)
-        XCTAssertEqual(row(.windowSize).selectedLabel, Strings.windowSizeOriginal)
+        XCTAssertEqual(row(.windowSize).selectedLabel, Strings.text(.windowSizeOriginal))
         XCTAssertEqual(row(.seekStep).selectedLabel, "10 s")
         XCTAssertEqual(row(.volumeStep).selectedLabel, "2 %")
     }
@@ -78,8 +77,7 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(s.translationChoice, .accurate)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .translationModel, index: 1), to: &s))
         XCTAssertEqual(s.translationChoice, .light)
-        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .translationModel, index: 9), to: &s), "out of range acts as Automatic")
-        XCTAssertEqual(s.translationChoice, .auto)
+        XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .translationModel, index: 9), to: &s), "no such choice")
         // The card is shown only and the button changes no setting.
         XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .graphicsCard, index: 1), to: &s))
         XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .speechSpace, index: 1), to: &s))
@@ -93,21 +91,21 @@ final class SettingsModelTests: XCTestCase {
             return rows[index(.translationModel, in: rows)]
         }
         let big = row(apple16)
-        XCTAssertEqual(big.hint, Strings.text(.translationModelHintGpu))
+        XCTAssertEqual(big.detail, Strings.text(.translationModelHintGpu))
         XCTAssertEqual(big.disabled, [false, false, false])
         let small = row(apple8)
         XCTAssertEqual(small.disabled, [false, false, true])
         let reason = Strings.format(.translationNeedsGpu, ["size": "16"])
         XCTAssertEqual(
-            small.hint,
+            small.detail,
             [Strings.text(.translationModelHintLightGpu),
              Strings.format(.translationModelHintDisabled, ["model": Strings.text(.translationModelAccurate), "reason": reason])].joined(separator: "\n"))
-        XCTAssertEqual(row(hardware(slow: true)).hint, Strings.text(.translationModelHint8gb))
+        XCTAssertEqual(row(hardware(slow: true)).detail, Strings.text(.translationModelHint8gb))
         let none = row(intel)
         XCTAssertEqual(none.disabled, [false, true, true])
         let apple = Strings.text(.macTranslationNeedsAppleChip)
         XCTAssertEqual(
-            none.hint,
+            none.detail,
             [Strings.format(.translationModelHintDisabled, ["model": Strings.text(.translationModelLight), "reason": apple]),
              Strings.format(.translationModelHintDisabled, ["model": Strings.text(.translationModelAccurate), "reason": apple])].joined(separator: "\n"))
         // A saved choice that cannot run here shows as Automatic, and the setting is left as it is.
@@ -128,7 +126,7 @@ final class SettingsModelTests: XCTestCase {
         let rows = SettingsRows.rows(for: s, hardware: intel)
         let row = rows[index(.speechModel, in: rows)]
         XCTAssertEqual(row.disabled, [false, true, false])
-        XCTAssertEqual(row.hint, Strings.text(.speechAccurateNeedsGpu))
+        XCTAssertEqual(row.detail, Strings.text(.speechAccurateNeedsGpu))
         XCTAssertEqual(row.selected, 0)
         XCTAssertEqual(s.speechModel, .accurate)
         let fits = SettingsRows.rows(for: s, hardware: apple16)
@@ -254,16 +252,33 @@ final class SettingsModelTests: XCTestCase {
     }
 
     func testUnknownLanguageIsKeptAndListedFirst() {
-        let (options, i) = SettingsRows.languageOptions(current: "sv")
-        XCTAssertEqual(i, 0)
+        var s = settings { $0.audioLanguages = ["sv", "en"] }
+        let rows = SettingsRows.rows(for: s)
+        guard case .stepper(let options, let selected) = rows[index(.audioLanguage, in: rows)].control else { return XCTFail("a stepper") }
+        XCTAssertEqual(selected, 0)
         XCTAssertEqual(options[0], "Svedese")
-        XCTAssertEqual(SettingsRows.languageChoice(list: ["sv", "en"], index: 0), ["sv", "en"])
-        XCTAssertEqual(SettingsRows.languageChoice(list: ["sv", "en"], index: 1), ["it", "sv", "en"])
+        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .audioLanguage, index: 1), to: &s))
+        XCTAssertEqual(s.audioLanguages, ["it", "sv", "en"])
+    }
+
+    /// A saved model this Mac cannot run shows as Automatic: choosing Automatic replaces it.
+    func testChoosingTheShownValueReplacesASavedOneThatCannotRun() {
+        var s = settings { $0.speechModel = .accurate }
+        let rows = SettingsRows.rows(for: s, hardware: intel)
+        let i = index(.speechModel, in: rows)
+        var panel = SettingsPanelModel(rows: rows, height: 900)
+        XCTAssertEqual(panel.click(.segment(i, 0)), .changed(SettingsChange(row: .speechModel, index: 0)))
+        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .speechModel, index: 0), to: &s))
+        XCTAssertEqual(s.speechModel, .auto)
+        XCTAssertEqual(panel.click(.segment(i, 0)), .none, "it is the saved one now")
     }
 
     func testLanguageChoiceGoesFirstAndNessunaClears() {
-        XCTAssertEqual(SettingsRows.languageChoice(list: ["it", "en"], index: 1), ["en", "it"])
-        XCTAssertEqual(SettingsRows.languageChoice(list: ["it", "en"], index: SettingsRows.languages.count), [])
+        var s = settings { $0.subtitleLanguages = ["it", "en"] }
+        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .subtitleLanguage, index: 1), to: &s))
+        XCTAssertEqual(s.subtitleLanguages, ["en", "it"])
+        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .subtitleLanguage, index: preferredLanguages().count), to: &s))
+        XCTAssertEqual(s.subtitleLanguages, [])
     }
 
     func testChangesAreWrittenToTheSettings() {
@@ -410,7 +425,7 @@ final class SettingsGeometryTests: XCTestCase {
         let close = try XCTUnwrap(children.first { $0.accessibilityLabel() == Strings.settingsClose })
         // The close button is drawn 18 below the top of the panel, which is 12 below the window's top.
         XCTAssertEqual(top - close.accessibilityFrame().maxY, 12 + 18, accuracy: 1)
-        let volume = try XCTUnwrap(children.first { ($0.accessibilityLabel() ?? "").hasPrefix(Strings.settingVolumeStep) })
+        let volume = try XCTUnwrap(children.first { ($0.accessibilityLabel() ?? "").hasPrefix(Strings.text(.settingVolumeStep)) })
         XCTAssertGreaterThan(close.accessibilityFrame().minY, volume.accessibilityFrame().maxY, "title row above the last row")
     }
 }
@@ -432,7 +447,7 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
     func testChevronsAreOwnEnabledButtonsAndTheValueIsText() throws {
         let (_, panel, _) = makePanel()
         let children = try XCTUnwrap(panel.content.accessibilityChildren() as? [NSAccessibilityElement])
-        let audio = children.filter { ($0.accessibilityLabel() ?? "").hasPrefix(Strings.settingAudioLanguage) }
+        let audio = children.filter { ($0.accessibilityLabel() ?? "").hasPrefix(Strings.text(.settingAudioLanguage)) }
         XCTAssertEqual(audio.count, 3)
         let previous = try XCTUnwrap(audio.first { $0.accessibilityLabel()!.hasSuffix(Strings.previousValue) })
         let next = try XCTUnwrap(audio.first { $0.accessibilityLabel()!.hasSuffix(Strings.nextValue) })

@@ -2,7 +2,7 @@
 //! name of a button.
 
 use super::Rect;
-use super::sizes::*;
+use crate::theme::*;
 
 /// From the tooltip to the edges of the window.
 const EDGE: f32 = 8.0;

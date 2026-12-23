@@ -8,14 +8,14 @@ use std::time::Instant;
 use adw::prelude::*;
 use gtk::gdk;
 
-use super::{GearKey, GearPanel, Outcome, Part, RefreshResult};
+use super::{GearKey, Outcome, Part, RefreshResult, gear_panel};
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
 use crate::i18n;
 use crate::menus::Action;
-use crate::panels::about::Scroll;
 use crate::panels::panel::Panel;
 use crate::theme;
+use lanterna_core::panels::Scroll;
 
 /// What the open panel was last built from: it is rebuilt only when this changes (or when the
 /// track list or the language does).
@@ -55,7 +55,7 @@ impl Inner {
             let room = self.layer.read(|m| {
                 crate::controls::layout::gear_max_height(h, m.bar_rect(w, h).y, self.panel_top())
             });
-            Panel::Gear(GearPanel::new(&state, room, Some(load), by_keyboard))
+            Panel::Gear(gear_panel(&state, room, load, by_keyboard))
         });
     }
 

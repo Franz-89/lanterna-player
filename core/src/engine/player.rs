@@ -3,7 +3,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{JoinHandle, ThreadId};
@@ -39,6 +39,7 @@ use crate::video360::projection::{
 };
 use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
+pub use model_view::{AUTO_ROTATE_DEG_PER_SEC, ModelView, ModelViewState};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
 pub use still::Still;
@@ -69,6 +70,7 @@ mod level;
 mod load;
 mod log_colors;
 mod media_info;
+mod model_view;
 mod motion;
 mod options;
 mod refine;
@@ -361,6 +363,8 @@ impl Player {
             wake: Arc::new(Mutex::new(false)),
             wake_cv: Arc::new(Condvar::new()),
             stop: AtomicBool::new(false),
+            model: Mutex::new(None),
+            model_epoch: AtomicU64::new(0),
             waiting: AtomicBool::new(false),
             v360: Mutex::new(V360 {
                 override_: None,

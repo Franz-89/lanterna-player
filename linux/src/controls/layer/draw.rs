@@ -154,10 +154,8 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
             }
             let color = if !w.enabled {
                 theme::ICON_DISABLED
-            } else if matches!(
-                w.id,
-                WidgetId::Cast | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
-            ) && w.active
+            } else if (w.id == WidgetId::Cast || (w.id.is_toggle() && w.id != WidgetId::Subtitles))
+                && w.active
             {
                 theme::WARM
             } else {
@@ -174,11 +172,7 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
             // A line under the CC while the subtitles are on, under the slideshow icon while it runs,
             // under the information icon while its panel is open and under the motion icon while
             // the clip plays.
-            if matches!(
-                w.id,
-                WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
-            ) && w.active
-            {
+            if w.id.is_toggle() && w.active {
                 p.fill_rrect(
                     Rect::new(
                         cx - theme::CC_UNDERLINE_W / 2.0,
@@ -443,7 +437,7 @@ pub(super) fn osd_top(m: &Model, w: f32, h: f32) -> f32 {
 /// line where that is taken (the compact windows).
 pub(super) fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
     let text_w = p.measure(&m.status, Font::OSD);
-    let width = layout::osd_width(text_w, w);
+    let width = notice::pill_width(text_w, Severity::Info, w);
     let hgt = theme::OSD_PILL_H;
     // A notice that wrapped onto several lines is taller: stay below it.
     let extra = if m.osd_alpha > 0.0 && !m.osd_text.is_empty() {
@@ -458,12 +452,8 @@ pub(super) fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
     } else {
         0.0
     };
-    let below_message = osd_top(m, w, h) + hgt + 8.0 + extra;
-    let top = if m.pip || m.audio.is_some() {
-        below_message
-    } else {
-        ((h - hgt) / 2.0).max(below_message)
-    };
+    let compact = m.pip || m.audio.is_some();
+    let top = notice::status_top(h, osd_top(m, w, h), extra, compact);
     let body = Rect::new((w - width) / 2.0, top, width, hgt);
     p.glass(body, hgt / 2.0, theme::FLOATING_GLASS);
     p.text(

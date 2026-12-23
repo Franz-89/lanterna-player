@@ -55,21 +55,11 @@ fn an_empty_prefix_touches_nothing() {
 }
 
 #[test]
-fn track_cycling_and_language_choices_reach_the_core_rules() {
+fn track_cycling_reaches_the_core_rules() {
     assert_eq!(next_track_id(vec![1, 2, 3], Some(3), true), None);
     assert_eq!(next_track_id(vec![1, 2, 3], Some(3), false), Some(1));
     assert_eq!(next_track_id(vec![4, 5], Some(99), false), Some(4));
     assert_eq!(preferred_languages().len(), 10);
-    let sv = preferred_language_options(Some("sv".into()));
-    assert_eq!(
-        (sv.selected, sv.codes[0].as_str(), sv.codes.len()),
-        (0, "sv", 11)
-    );
-    assert_eq!(preferred_language_options(None).selected, 10);
-    assert_eq!(
-        apply_preferred_language(vec!["it".into(), "en".into()], 1),
-        vec!["en", "it"]
-    );
 }
 
 #[test]
@@ -216,9 +206,6 @@ fn an_open_is_checked_by_the_core_rules() {
 }
 
 #[test]
-fn the_offered_choices_are_the_cores() {}
-
-#[test]
 fn media_profiles_follow_core() {
     let video = media_profile(MediaKind::Video, 0.0, None);
     let audio = media_profile(MediaKind::Audio, 0.0, None);
@@ -344,7 +331,12 @@ fn media_profile_kind_fields_round_trip_through_the_mirror() {
 fn open_dialog_formats_and_grouping_follow_core() {
     assert_eq!(
         media_kinds(),
-        [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
+        [
+            MediaKind::Video,
+            MediaKind::Audio,
+            MediaKind::Image,
+            MediaKind::Model
+        ]
     );
     let formats = openable_formats();
     assert_eq!(formats.len(), media_kinds().len());

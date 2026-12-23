@@ -13,6 +13,7 @@ fn extensions_are_unique_lowercase_and_dotless() {
         .iter()
         .chain(AUDIO_EXTENSIONS)
         .chain(IMAGE_EXTENSIONS)
+        .chain(MODEL_EXTENSIONS)
         .chain(SUBTITLE_EXTENSIONS)
     {
         assert!(!extension.is_empty() && !extension.contains('.'));
@@ -101,8 +102,6 @@ fn classifies_paths_by_case_insensitive_extension() {
         assert_eq!(kind_of_path(path), kind);
         assert_eq!(is_media_file(path), kind.is_some());
         assert_eq!(is_video_file(path), kind == Some(MediaKind::Video));
-        assert_eq!(is_audio_file(path), kind == Some(MediaKind::Audio));
-        assert_eq!(is_image_file(path), kind == Some(MediaKind::Image));
     }
 }
 
@@ -217,7 +216,7 @@ fn every_kind_has_extensions_and_no_extension_belongs_to_two_kinds() {
             );
         }
     }
-    assert_eq!(MediaKind::ALL.len(), 3);
+    assert_eq!(MediaKind::ALL.len(), 4);
 }
 
 #[test]
@@ -227,7 +226,12 @@ fn openable_lists_every_kind_once_in_dialog_order_with_a_catalog_label() {
     let kinds: Vec<MediaKind> = openable.iter().map(|f| f.kind).collect();
     assert_eq!(
         kinds,
-        [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
+        [
+            MediaKind::Video,
+            MediaKind::Audio,
+            MediaKind::Image,
+            MediaKind::Model
+        ]
     );
     assert_eq!(kinds, MediaKind::ALL);
     for formats in openable {
@@ -242,7 +246,7 @@ fn openable_lists_every_kind_once_in_dialog_order_with_a_catalog_label() {
 
 #[test]
 fn the_folder_playlist_groups_kinds_by_the_opened_one() {
-    use MediaKind::{Audio, Image, Video};
+    use MediaKind::{Audio, Image, Model, Video};
     // (opened, candidate, queued)
     let matrix = [
         (Video, Video, true),
@@ -254,6 +258,13 @@ fn the_folder_playlist_groups_kinds_by_the_opened_one() {
         (Image, Video, true),
         (Image, Audio, false),
         (Image, Image, true),
+        (Video, Model, false),
+        (Audio, Model, false),
+        (Image, Model, false),
+        (Model, Video, false),
+        (Model, Audio, false),
+        (Model, Image, false),
+        (Model, Model, true),
     ];
     assert_eq!(matrix.len(), MediaKind::ALL.len().pow(2));
     for (opened, candidate, queued) in matrix {
@@ -295,4 +306,51 @@ fn unknown_extensions_play_as_video_and_may_be_pictures() {
     assert!(extension_rules_out_picture(Path::new("a.mp3")));
     assert!(!extension_rules_out_picture(Path::new("a.png")));
     assert!(!extension_rules_out_picture(Path::new("a.xyz")));
+}
+
+#[test]
+fn model_extensions_are_the_loader_list_and_are_their_own_kind() {
+    assert!(std::ptr::eq(MODEL_EXTENSIONS, crate::model3d::EXTENSIONS));
+    assert_eq!(MediaKind::Model.extensions(), MODEL_EXTENSIONS);
+    for ext in ["obj", "ply", "stl", "gltf", "glb"] {
+        let path = PathBuf::from(format!("part.{}", ext.to_ascii_uppercase()));
+        assert_eq!(kind_of_path(&path), Some(MediaKind::Model), "{ext}");
+        assert!(is_model_file(&path) && is_media_file(&path) && !is_video_file(&path));
+        assert!(
+            extension_rules_out_picture(&path),
+            "{ext} is never sniffed for a picture"
+        );
+    }
+    assert_eq!(MediaKind::ALL.last(), Some(&MediaKind::Model));
+    let last = openable()[3];
+    assert_eq!(
+        (last.kind, last.label_key),
+        (MediaKind::Model, "model_files")
+    );
+}
+
+#[test]
+fn models_queue_only_with_models_and_no_one_queues_them() {
+    for kind in MediaKind::ALL {
+        assert_eq!(
+            MediaKind::Model.queues_with(kind),
+            kind == MediaKind::Model,
+            "a model queues with {kind:?}"
+        );
+        if kind != MediaKind::Model {
+            assert!(
+                !kind.queues_with(MediaKind::Model),
+                "{kind:?} queues a model"
+            );
+        }
+        assert!(!MediaKind::Model.is_cover_beside(kind));
+        assert!(!kind.is_cover_beside(MediaKind::Model));
+    }
+}
+
+#[test]
+fn the_side_files_of_a_gltf_are_not_models() {
+    // The buffer and the textures of a `.gltf` are not entries of a playlist of models.
+    assert_eq!(kind_of_path(Path::new("scene.bin")), None);
+    assert!(!MediaKind::Model.queues_with(MediaKind::Image));
 }

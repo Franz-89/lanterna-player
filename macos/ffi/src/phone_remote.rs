@@ -21,6 +21,7 @@ use lc::cast::http::remote::{
 use lc::media::skip::SkipShown;
 
 use crate::cast::devices::local_networks;
+use crate::strings::by_id;
 use crate::sync::lock_unpoisoned;
 use crate::*;
 
@@ -204,22 +205,6 @@ impl From<PhoneInput> for RemoteInput {
     }
 }
 
-/// One localized word of the browser page (`name` is the page's own key).
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct PhoneWord {
-    pub name: String,
-    pub text: String,
-}
-
-/// The words and colours the page is built with, from the app's own catalog and theme.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct PhonePage {
-    pub language: String,
-    pub words: Vec<PhoneWord>,
-    /// CSS custom properties (`--name:value;`) generated from the app's theme.
-    pub theme: String,
-}
-
 /// The QR code of the pairing link: `size` x `size` modules, row by row, true for a dark one. The quiet
 /// zone is the drawer's.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -259,10 +244,11 @@ impl PhoneRemote {
         })
     }
 
-    /// Opens the listener if nothing else has, and starts a session with a new random code. Fails when a
+    /// Opens the listener if nothing else has, and starts a session with a new random code; the
+    /// page is in the interface language, whose code is `language`. Fails when a
     /// session is already running. `this_mac_only` serves this Mac's own browser alone (127.0.0.1), as when no
     /// network card qualifies; tests use it so they never depend on the network they run on.
-    pub fn start(&self, page: PhonePage, this_mac_only: bool) -> Res<PhoneSession> {
+    pub fn start(&self, language: String, this_mac_only: bool) -> Res<PhoneSession> {
         if self.current().is_some() {
             return Err(LanternaError::InvalidArgument {
                 message: "the phone remote is already on".into(),
@@ -274,20 +260,11 @@ impl PhoneRemote {
             local_networks()
         });
         let this_mac_only = network.is_this_computer_only();
-        let words = page
-            .words
-            .into_iter()
-            .map(|w| (w.name, serde_json::Value::String(w.text)))
-            .collect();
         let observer = Arc::clone(&self.observer);
         let control = RemoteControl::start(
             Arc::clone(lan()),
             network,
-            RemotePage {
-                language: page.language,
-                strings: serde_json::Value::Object(words),
-                theme: page.theme,
-            },
+            RemotePage::new(&language, &by_id),
             move || observer.commands_ready(),
         )?;
         let observer = Arc::clone(&self.observer);

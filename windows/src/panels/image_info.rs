@@ -1,6 +1,5 @@
 //! The information panel of a picture in the shared glass overlay. The file is read on the engine worker.
 
-mod rows;
 #[cfg(test)]
 mod tests;
 
@@ -9,15 +8,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use lanterna_core::MediaProfile;
 use lanterna_core::image::InfoRow;
+use lanterna_core::panels::image_info::image_info_rows;
 
 use crate::app::App;
+use crate::input::text_of;
 use crate::panels::overlay::OverlayKind;
-use crate::strings::Key;
+use crate::panels::settings::settings_panel::PanelKind;
 use crate::video::engine::CoreEvent;
 
-/// The panel needs a picture of the engine's own pipeline (the file the information was read from).
+/// The panel needs a file whose profile offers information (a picture or a 3D model).
 fn offered(has_media: bool, profile: MediaProfile) -> bool {
-    has_media && profile.image_pipeline
+    has_media && profile.info
 }
 
 /// A read is shown only while the panel it was made for is open and the picture it read is still
@@ -38,7 +39,7 @@ impl App {
         } else if offered(self.has_media, self.profile) && !self.win.is_pip() && self.ui.is_some() {
             self.show_overlay(OverlayKind::ImageInfo, |app| {
                 app.image_info_poll = Some(Arc::new(AtomicBool::new(true)));
-                app.install_rows_panel(Vec::new(), Key::ImageInfo);
+                app.install_rows_panel(PanelKind::ImageInfo, Vec::new());
                 app.request_image_info();
             });
         }
@@ -98,9 +99,9 @@ impl App {
         let Some(rows) = rows else {
             return;
         };
-        let rows = rows::image_info_rows(&rows);
+        let rows = image_info_rows(&rows, &text_of);
         if let Some(model) = self.settings_model()
-            && model.rows != rows
+            && model.rows() != rows
         {
             model.set_rows(rows);
             self.dirty_settings = true;

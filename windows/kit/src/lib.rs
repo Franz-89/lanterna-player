@@ -17,4 +17,3 @@ pub use a11y::uia;
 pub use draw::{anim, controls, gfx, icons, widgets};
 pub use i18n::strings;
 pub use platform::util;
-pub use theme::notice;

@@ -227,9 +227,4 @@ import Testing
         #expect(interval.compactMap(\.checkedState).filter { $0 }.count == 1)
         #expect(interval.first { $0.checkedState == true }?.label == Strings.seekStep(10))
     }
-
-    @Test func theIntervalChoicesAreTheSevenPresetsWithAnUnlistedValueInItsPlace() {
-        #expect(offeredSlideshowIntervals(current: 5) == [2, 3, 5, 10, 20, 30, 60])
-        #expect(offeredSlideshowIntervals(current: 15) == [2, 3, 5, 10, 15, 20, 30, 60])
-    }
 }

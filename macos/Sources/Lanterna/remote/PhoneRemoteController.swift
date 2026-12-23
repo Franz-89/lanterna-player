@@ -81,14 +81,15 @@ final class PhoneRemoteController {
     private func begin(generation mine: Int) {
         starting = true
         let remote = ensureRemote()
-        let page = PhoneRemotePage.make()
+        Strings.handOverTexts()
+        let language = Strings.language.code
         #if DEBUG
         let loopback = thisMacOnly
         #else
         let loopback = false
         #endif
         sessions.async { [weak self] in
-            let result = Result { try remote.start(page: page, thisMacOnly: loopback) }
+            let result = Result { try remote.start(language: language, thisMacOnly: loopback) }
             DispatchQueue.main.async { self?.started(result, generation: mine) }
         }
     }

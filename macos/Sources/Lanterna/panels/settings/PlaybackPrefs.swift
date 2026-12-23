@@ -29,15 +29,6 @@ enum DelayFormat {
     }
 }
 
-/// The subtitle sizes of the menu and the settings, in order.
-enum SubtitleSizes {
-    static let all: [(size: SubtitleSize, key: Key)] = [
-        (.small, .subtitleSmall), (.normal, .subtitleNormal), (.large, .subtitleLarge), (.extraLarge, .subtitleExtraLarge),
-    ]
-
-    static func label(_ size: SubtitleSize) -> String { Strings.text(all.first { $0.size == size }?.key ?? .subtitleNormal) }
-}
-
 /// The repeat modes, in the order the key cycles through them.
 enum RepeatModes {
     static let all: [(mode: Repeat, key: Key)] = [(.off, .repeatOff), (.file, .repeatFile), (.folder, .repeatFolder)]

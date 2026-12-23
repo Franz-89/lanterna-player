@@ -1,7 +1,7 @@
 use super::*;
 use crate::i18n::Lang;
-use crate::speech::models::CpuReason;
 use lanterna_core::speech::catalog;
+use lanterna_core::speech::model_policy::CpuReason;
 
 #[test]
 fn the_confirmation_names_the_parts_the_size_and_the_folder() {

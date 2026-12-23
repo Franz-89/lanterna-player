@@ -1,7 +1,7 @@
 //! Transient playback messages retain their data so they can be rendered in any UI language.
 
+use lanterna_core::controls::notice::Severity;
 use lanterna_core::{Repeat, Track};
-use lanterna_kit::notice::Severity;
 
 use crate::menus::menu::Aspect;
 use crate::platform::util::fmt_time;

@@ -1,6 +1,6 @@
 # The interface values that are the same in the three apps (Windows, Linux, macOS): colours, sizes and
-# durations. Windows (windows/kit/build.rs) and Linux (linux/build.rs) generate Rust constants from this file
-# through shared/build/theme_values.rs; macOS generates Swift ones with macos/tools/gen-theme.py (run by
+# durations. Core (core/build.rs) generates Rust constants from this file through shared/build/theme_values.rs and
+# Windows and Linux take them from there; macOS generates Swift ones with macos/tools/gen-theme.py (run by
 # macos/build.sh). Each constant keeps the name it has always had: KEY in upper case in Rust, key in
 # lowerCamelCase in Swift (glass_light, rim and shadow_pad are called glassWash, rim/glassRim and
 # glassShadowReach/glassShadowDrop in Swift, see macos/tools/gen-theme.py).

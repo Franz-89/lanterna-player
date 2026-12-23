@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T22:18:06+01:00
+timestamp: 2026-12-23T00:59:57+01:00
 covers: [core/src/input.rs, core/src/input/**, macos/ffi/src/input.rs, macos/ffi/src/input/**, windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: 0091309b4774
+src_hash: 9a352aca3ff6
 ---
 PURPOSE: one player, one set of keys. Core holds what can be asked (`Command`), the rule that says what a command does now, and one keyboard table for the three platforms; the shortcuts panel, the menu key hints and the tooltips read the same rows, so they cannot name a key that does not work. An app only translates the key events of its toolkit and runs the commands.
 ENTRY:
@@ -41,6 +41,7 @@ RULES:
   - Linux: as Windows, plus Ctrl+Q and Ctrl+? (Ctrl+/), GNOME's keys. While passthrough is negotiated the volume keys and mute show the receiver notice and change nothing (unmuting works). No shortcut acts while a dialog is open, Super/Meta is held, or a popover or text field has focus (`key_target_is_own`). Wheel steps accumulate smooth touchpad scrolling (core `WheelSteps`, 40 px per step; Windows feeds it wheel units, 120 per notch; macOS has its own `ScrollTracker`, which also tells volume from seek gestures). `Inner::on_key` tracks held keys by hardware keycode to tell repeats from presses. Up/Down belong to the empty state rows when it has focus (`empty_state_owns_arrows`).
   - macOS: ⌥+arrows turn the view because ⌃+arrows are Mission Control's; ⇧⌘S, ⌃⌘F, ⌘W and ⌘Q are the menu bar's; ⇧, and ⇧. are unlisted twins of `<` and `>`. Trackpad horizontal scroll seeks proportionally to distance (`ScrollTracker`), vertical scroll is volume (zoom on 360 video); `PinchTracker` drives fullscreen by pinch. Tab, Shift+Tab, Space and Return over the bar are `MacOwner::Controls` rows read by the controls' key monitor (`ControlsController.handleBarKey`), because Space and Return keep meaning pause and full screen while nothing is focused.
   - macOS context menu from the keyboard (`Command.showMenu`, `showContextMenuFromKeyboard`): ⇧F10, the Menu key of a PC keyboard (keyCode 110) and ⌃↩ (bound here so it works whatever the system does with it). It works without media, opens at the bottom left of the control the keyboard is on (`keyboardFocusView`) else the middle of the window, with no entry chosen, and never in a text field, with a sheet up or while the cast menu is open (`menuOpen`); it closes the gear first. Windows and Linux use the Menu key and Shift+F10 (the middle of the window; Linux the pointer).
+- `KeyScope::Model` (a 3D model) matches only its own rows; what they do is in features/model3d-app.
 GOTCHAS:
 - The countdown of the next episode takes a fresh, unmodified Enter and Esc before the table (`next_prompt_key`, `SeriesRules.nextKey`). Tab reaches the visible series buttons after the bar. Disappearing focused prompts move focus to a surviving prompt or bar control, or raise UIA focus to `ElemId::Root`.
 - X skips the current chapter (or undoes an automatic skip), Shift+X marks the start of the intro, then its end, T cycles the sleep timer. T, D and the volume keys work with nothing open too.

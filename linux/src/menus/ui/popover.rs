@@ -88,6 +88,10 @@ impl Inner {
             has_next: self.can_step_file(true),
             slideshow: st.slideshow,
             can_motion: self.motion_offered(),
+            model: self
+                .controller
+                .player()
+                .and_then(|player| player.model_state()),
             can_repeat_ab: self.can_repeat_ab(),
             chapter_count: s.chapters.len(),
             audio_count,

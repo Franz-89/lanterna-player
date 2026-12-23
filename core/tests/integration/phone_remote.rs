@@ -17,11 +17,10 @@ fn remote(lan: Arc<LanHttp>) -> (RemoteControl, Receiver<()>) {
     let remote = RemoteControl::start(
         lan,
         RemoteNetwork::new(Ipv4Addr::LOCALHOST, 8).unwrap(),
-        RemotePage {
-            language: "it".into(),
-            strings: serde_json::json!({"title":"Telecomando"}),
-            theme: String::new(),
-        },
+        RemotePage::new("it", &|id| match id {
+            "remote_title" => "Telecomando",
+            other => other,
+        }),
         move || {
             let _ = wake.send(());
         },

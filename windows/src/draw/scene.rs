@@ -11,13 +11,19 @@ use super::{ThumbBitmap, Ui};
 use crate::controls::bottom_bar::{self, BarMode};
 use crate::controls::thumb::CoverArt;
 use crate::empty_state::empty;
+use crate::panels::about::about_panel;
+use crate::panels::gear::gear_panel;
+use crate::panels::playlist::playlist_panel;
+use crate::panels::settings::settings_panel;
+use crate::panels::shortcuts::shortcuts_panel;
 use crate::platform::util::Rect;
 use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
 use crate::view360::orient_sphere;
 use lanterna_core::controls::TooltipContent;
-use lanterna_kit::notice::{self, Severity};
+use lanterna_core::controls::notice::{self, Severity};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 
 /// The background owns the transform, the foreground owns the changing pixels.
 struct Glass {
@@ -195,6 +201,14 @@ pub(crate) struct Scene {
     next: Panel,
     next_paint: Option<PromptPaint>,
     audio: Option<AudioLayer>,
+    /// The 3D model: a visual under everything else that shows the swap chain of the renderer.
+    model: Option<ModelLayer>,
+}
+
+/// The visual of a 3D model and the number of the swap chain it shows.
+struct ModelLayer {
+    visual: IDCompositionVisual,
+    version: u64,
 }
 
 impl Scene {
@@ -233,11 +247,13 @@ impl Scene {
             next: Panel::new(&gfx, &gfx.root)?,
             next_paint: None,
             audio: None,
+            model: None,
             gfx,
         })
     }
 
     pub fn present(&mut self, ui: &Ui) -> Result<()> {
+        self.model(ui)?;
         self.empty_state(ui)?;
         if ui.audio.is_some() || self.audio.is_some() {
             self.audio(ui)?;
@@ -262,6 +278,39 @@ impl Scene {
         self.bar_widgets.painted.clear();
         self.skip_paint = None;
         self.next_paint = None;
+        Ok(())
+    }
+
+    /// Puts the swap chain of the open 3D model at the bottom of the tree, or takes it away.
+    fn model(&mut self, ui: &Ui) -> Result<()> {
+        match (&ui.model_chain, &self.model) {
+            (Some((_, version)), Some(layer)) if layer.version == *version => {}
+            (Some((chain, version)), _) => {
+                // SAFETY: the visual and the root share the composition device; with a null
+                // reference and TRUE the visual goes to the bottom, under every panel.
+                unsafe {
+                    if let Some(old) = self.model.take() {
+                        self.gfx.root.RemoveVisual(&old.visual)?;
+                    }
+                    let visual = self.gfx.dcomp.CreateVisual()?;
+                    visual.SetContent(chain)?;
+                    self.gfx
+                        .root
+                        .AddVisual(&visual, true, None::<&IDCompositionVisual>)?;
+                    self.model = Some(ModelLayer {
+                        visual,
+                        version: *version,
+                    });
+                }
+            }
+            (None, Some(_)) => {
+                if let Some(old) = self.model.take() {
+                    // SAFETY: this visual belongs to the root.
+                    unsafe { self.gfx.root.RemoveVisual(&old.visual)? };
+                }
+            }
+            (None, None) => {}
+        }
         Ok(())
     }
 
@@ -393,8 +442,10 @@ impl Scene {
     fn controls(&mut self, ui: &Ui) -> Result<()> {
         let s = ui.scale;
         let t = ui.controls_t;
-        let show_title = matches!(ui.bar.mode, BarMode::Timeline | BarMode::Picture)
-            && ui.audio.is_none()
+        let show_title = matches!(
+            ui.bar.mode,
+            BarMode::Timeline | BarMode::Picture | BarMode::Model
+        ) && ui.audio.is_none()
             && !ui.title.is_empty();
         self.top.set_opacity(if show_title { t } else { 0.0 })?;
         let dim = if ui.gear_ref().is_some() {
@@ -442,7 +493,7 @@ impl Scene {
         );
         let radius = match ui.bar.mode {
             BarMode::Compact => theme::AUDIO_BAR_RADIUS,
-            BarMode::Pip | BarMode::Timeline | BarMode::Picture => body.h / 2.0,
+            BarMode::Pip | BarMode::Timeline | BarMode::Picture | BarMode::Model => body.h / 2.0,
         };
         self.bar.place(&self.gfx, s, body, radius, theme::GLASS)?;
         if ui.bar_dirty.get() {
@@ -576,10 +627,7 @@ impl Scene {
                 self.status_width = self.gfx.fonts.measure(&ui.status, &self.gfx.fonts.osd);
             }
             let (pad, h) = (theme::OSD_PAD_X, theme::OSD_PILL_H);
-            let width = (self.status_width.ceil() + 2.0 * pad + 4.0)
-                .min(theme::OSD_W)
-                .min(cw - 16.0)
-                .max(1.0);
+            let width = notice::pill_width(self.status_width, Severity::Info, cw);
             // Centred over the video; below the message line where that is taken (audio window, small window).
             // A notice that wrapped onto several lines is taller: stay below it.
             let extra = if ui.osd_alpha > 0.0 && !ui.osd_text.is_empty() {
@@ -587,13 +635,9 @@ impl Scene {
             } else {
                 0.0
             };
-            let y = if ui.bar.mode == BarMode::Pip {
-                8.0 + h + 8.0 + extra
-            } else if ui.audio.is_some() {
-                theme::OSD_TOP + h + 8.0 + extra
-            } else {
-                ((ch - h) / 2.0).max(theme::OSD_TOP + h + 8.0 + extra)
-            };
+            let pip = ui.bar.mode == BarMode::Pip;
+            let notice_top = if pip { 8.0 } else { theme::OSD_TOP };
+            let y = notice::status_top(ch, notice_top, extra, pip || ui.audio.is_some());
             self.status.place(
                 &self.gfx,
                 s,
@@ -853,11 +897,11 @@ impl Scene {
                 &settings.playlist,
                 &settings.gear,
             ) {
-                (Some(about), _, _, _) => about.draw(c),
-                (_, Some(shortcuts), _, _) => shortcuts.draw(c),
-                (_, _, Some(playlist), _) => playlist.draw(c),
-                (_, _, _, Some(gear)) => gear.draw(c),
-                _ => settings.model.draw(c),
+                (Some(about), _, _, _) => about_panel::draw(about, c),
+                (_, Some(shortcuts), _, _) => shortcuts_panel::draw(shortcuts, c),
+                (_, _, Some(playlist), _) => playlist_panel::draw(playlist, c),
+                (_, _, _, Some(gear)) => gear_panel::draw(gear, c),
+                _ => settings_panel::draw(&settings.model, c),
             },
         )?;
         ui.settings_dirty.set(false);

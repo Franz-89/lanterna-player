@@ -29,13 +29,6 @@ fn many_fade_steps_give_few_subtitle_positions() {
 }
 
 #[test]
-fn osd_pill_hugs_the_text_within_limits() {
-    assert_eq!(osd_width(100.2, 1280.0), 101.0 + 44.0);
-    assert_eq!(osd_width(900.0, 1280.0), 760.0);
-    assert_eq!(osd_width(900.0, 300.0), 284.0);
-}
-
-#[test]
 fn settle_overshoots_a_little_and_ends_at_one() {
     assert_eq!(settle(0.0), 0.0);
     assert_eq!(settle(1.0), 1.0);

@@ -5,9 +5,9 @@ description: How the main window is sized for a video, placed, put in fullscreen
 tags: [window, geometry, fullscreen, settings]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T23:58:12+01:00
+timestamp: 2026-12-23T07:43:33+01:00
 covers: [core/src/common/window_fit.rs, core/src/common/window_fit/**, macos/ffi/src/window_fit.rs, core/src/common/window_geometry.rs, core/src/common/window_geometry/**, macos/ffi/src/window_rules.rs, windows/src/window/**, windows/src/window.rs, macos/Sources/Lanterna/window/**, macos/Tests/LanternaTests/window/**, linux/src/window/**, linux/src/window.rs, macos/ffi/src/window_frames.rs]
-src_hash: 3d646da90cd8
+src_hash: af261077747f
 ---
 PURPOSE: one window per app that opens at a sensible size for each video ("Window size" setting), comes back where it was last run, and switches to fullscreen / compact / audio forms without losing the normal geometry. Pure arithmetic is shared in core so the three apps decide alike; each app keeps its own units and native calls.
 ENTRY: core/src/common/window_geometry.rs (rules); Windows windows/src/window.rs (initial_placement, fit_to_video, capture_geometry, toggle_fullscreen), windows/src/window/geometry.rs (App::on_size, on_dpi_changed, set_window_title), windows/src/window/wndproc.rs (wndproc); macOS macos/Sources/Lanterna/window/PlayerWindow.swift (fit, rememberedGeometry); Linux linux/src/window.rs (build), linux/src/window/sizing.rs (Sizing), linux/src/window/geometry.rs (initial_size, capture_geometry).
@@ -25,6 +25,7 @@ RULES:
 - Policies: Windows min 200x150, no max, half-visible, shrink to the monitor work area; macOS min = window minimum, half-visible on `visibleFrame`s; Linux min MIN_CLIENT_*, max 16384, visibility Ignored.
 - Windows handles the audio client width minimum in `WM_GETMINMAXINFO` with `AUDIO_WINDOW_MIN_W` (432 DIP), including the compact cover and expanded volume slider.
 - Sizing never exceeds the work area and never goes below the minimum, aspect kept; the area wins when the minimum cannot fit.
+- A 3D model never sizes the window (features/model3d-app): macOS skips `fit` and `keepSize` and sets `PlayerWindow.modelOpen`, which drops the aspect lock of a video seen before.
 - A window larger than the work area sticks to its top left on every app (on macOS the top edge stays on screen, so the title bar is reachable). macOS rounds the origin to whole points (`WholePixels::Round`).
 - A user move/resize/maximize marks the window user-shaped (Windows `WindowState.user_shaped`, macOS `userResized`, Linux `Sizing.user_shaped`): Custom then leaves it alone. A restored geometry counts as user-shaped.
 - Windows `WM_GETMINMAXINFO` min track size depends on mode: compact (PIP_MIN_W), audio framed (fixed height), else `min_outer_size`.

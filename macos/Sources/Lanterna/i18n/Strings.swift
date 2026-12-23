@@ -73,25 +73,8 @@ enum Strings {
     }
     static var about: String { text(.menuAbout) }
     static var settings: String { text(.menuSettings) }
-    static var settingUiLanguage: String { text(.settingUiLanguage) }
-    static var settingUiLanguageAuto: String { text(.settingUiLanguageAuto) }
     static var settingsTitle: String { text(.settingsTitle) }
     static var settingsClose: String { text(.settingsClose) }
-    static var settingAudioLanguage: String { text(.settingAudioLanguage) }
-    static var settingSubtitleLanguage: String { text(.settingSubtitleLanguage) }
-    static var settingSubtitleMode: String { text(.settingSubtitleMode) }
-    static var settingRemember: String { text(.settingRemember) }
-    static var settingRememberHint: String { text(.settingRememberHint) }
-    static var settingHwdec: String { text(.settingHwdec) }
-    static var settingHwdecHint: String { text(.settingHwdecHint) }
-    static var settingWindowSize: String { text(.settingWindowSize) }
-    static var settingWindowSizeHint: String { text(.settingWindowSizeHint) }
-    static var windowSizeHalf: String { text(.windowSizeHalf) }
-    static var windowSizeOriginal: String { text(.windowSizeOriginal) }
-    static var windowSizeDouble: String { text(.windowSizeDouble) }
-    static var windowSizeCustom: String { text(.windowSizeCustom) }
-    static var settingSeekStep: String { text(.settingSeekStep) }
-    static var settingVolumeStep: String { text(.settingVolumeStep) }
     static var aboutClose: String { text(.aboutClose) }
     static var aboutVersion: String { text(.aboutVersion) }
     static var aboutTagline: String { text(.aboutTagline) }
@@ -100,10 +83,6 @@ enum Strings {
     static var aboutOpenLicences: String { text(.aboutOpenLicenses) }
     static var aboutOpenNotices: String { text(.aboutOpenNotices) }
     static var settingsFootnote: String { text(.settingsFootnote) }
-    static var noLanguage: String { text(.noLanguage) }
-    static var modeAuto: String { text(.modeAuto) }
-    static var modeAlways: String { text(.modeAlways) }
-    static var modeNever: String { text(.modeNever) }
     static var settingOn: String { text(.settingYes) }
     static var settingOff: String { text(.settingNo) }
     static var previousValue: String { text(.macPreviousValue) }
@@ -158,7 +137,6 @@ enum Strings {
     /// The normal-speed word, or the speed with the decimal separator of the interface language ("0.75×", "0,75×").
     static func speedLabel(_ value: Double) -> String { handOverTexts(); return speedLabelText(factor: value) }
     /// Why a translation model needs more memory: "needs N GB", the size in the language's decimal separator.
-    static func needsMemory(gib: Float) -> String { handOverTexts(); return needsMemoryText(gib: gib) }
     static func audioTrack(_ label: String) -> String { handOverTexts(); return audioTrackText(label: label) }
     static var quit: String { text(.macQuit) }
     static var fileMenu: String { text(.macFileMenu) }
@@ -173,6 +151,8 @@ enum Strings {
     static var mediaFiles: String { text(.mediaFiles) }
     static var allFiles: String { text(.allFiles) }
     static var cannotOpen: String { text(.errorOpen) }
+    /// A 3D model that uses `feature`, which the app cannot open yet.
+    static func modelUnsupported(_ feature: String) -> String { format(.modelUnsupported, ["feature": feature]) }
     static func unsupportedRaw(_ maker: String) -> String { format(.errorUnsupportedRaw, ["maker": maker]) }
     static var openFile: String { text(.openFile) }
     static var emptyHint: String { text(.emptyHint) }

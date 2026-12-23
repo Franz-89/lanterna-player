@@ -20,6 +20,9 @@ impl App {
         if self.cast_command(&cmd) {
             return;
         }
+        if self.model_command(cmd) {
+            return;
+        }
         match cmd {
             Command::TogglePause => self.engine.run("toggle pause", |p| p.toggle_pause()),
             Command::ToggleFullscreen => {
@@ -125,6 +128,11 @@ impl App {
             Command::ImageZoom(steps) => self.zoom_image_by_key(steps),
             Command::ImageResetView => self.reset_image_view(),
             Command::RotateStep(dir) => self.rotate_image_step(dir),
+            // Done by `model_command`.
+            Command::ModelZoom(_)
+            | Command::ModelResetView
+            | Command::ToggleTurntable
+            | Command::ToggleWireframe => {}
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 self.reconcile_focus();

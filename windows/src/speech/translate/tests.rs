@@ -1,7 +1,7 @@
 use super::*;
-use crate::speech::models::{CpuReason, Why};
 use crate::strings::{self, Lang};
 use lanterna_core::speech::catalog;
+use lanterna_core::speech::model_policy::{CpuReason, Why};
 
 #[test]
 fn the_confirmation_names_the_old_model_only_when_it_exists() {

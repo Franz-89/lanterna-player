@@ -2,9 +2,9 @@
 //! a menu or a tooltip.
 
 use super::keys::CAP_TEXTS;
-use super::{Chord, Command, Key, Mods, Platform, ROWS, Row, Texts, Topic};
+use super::{Chord, Command, Key, Mods, Platform, ROWS, Row, Situation, Texts, Topic};
 use crate::common::messages::shortcut_spoken;
-use crate::media::profile::KeyScope;
+use crate::media::profile::{KeyScope, MediaProfile};
 
 /// The modifiers a row must have for `held`, best first. Shift is optional: with it, the rows of Shift win
 /// (Shift+Left steps a frame) and the others follow (Shift+K is still K). On Windows and Linux Alt hides
@@ -75,8 +75,8 @@ pub fn tooltip_key(
         row.chord.mods == Mods::default()
             && matches!(row.chord.key, Key::Char(c) if c.is_ascii_alphabetic())
     };
-    let row = if scope == KeyScope::Image {
-        // The keys made for pictures come first, whatever they are.
+    let row = if matches!(scope, KeyScope::Image | KeyScope::Model) {
+        // The keys made for pictures and for models come first, whatever they are.
         row_of(platform, command, scope, |row| {
             row.scope == scope && plain_letter(row)
         })
@@ -121,22 +121,51 @@ pub struct ShortcutGroup {
 }
 
 /// The shortcuts panel of `platform`: the listed rows by topic, in display order. Rows of a topic that do the
-/// same thing (same text) share one line: "Space / K".
-pub fn shortcut_groups(platform: Platform, text: Texts) -> Vec<ShortcutGroup> {
+/// same thing (same text) share one line: "Space / K". While a 3D model is open (`model_open`) only the keys that do
+/// something to it are listed, and its own ones only then.
+pub fn shortcut_groups(platform: Platform, text: Texts, model_open: bool) -> Vec<ShortcutGroup> {
     Topic::ALL
         .iter()
         .map(|topic| ShortcutGroup {
             title: text(topic.title_id()).to_string(),
-            entries: entries_of(*topic, platform, text),
+            entries: entries_of(*topic, platform, text, model_open),
         })
+        .filter(|group| !group.entries.is_empty())
         .collect()
 }
 
-fn entries_of(topic: Topic, platform: Platform, text: Texts) -> Vec<ShortcutEntry> {
+/// The heading `row` is under in the panel; `None` when what is open has no use for it.
+fn topic_in_panel(row: &Row, model_open: bool) -> Option<Topic> {
+    if !row.scope.listed(model_open) {
+        return None;
+    }
+    if !model_open {
+        return Some(row.topic);
+    }
+    let model = Situation {
+        has_media: true,
+        profile: MediaProfile::MODEL,
+        ..Situation::default()
+    };
+    row.command.resolve(&model)?;
+    // The keys that turn the 360 view turn a model.
+    Some(match row.topic {
+        Topic::View360 => Topic::Models,
+        topic => topic,
+    })
+}
+
+fn entries_of(
+    topic: Topic,
+    platform: Platform,
+    text: Texts,
+    model_open: bool,
+) -> Vec<ShortcutEntry> {
     let mut lines: Vec<(&'static str, Vec<Chord>)> = Vec::new();
     let rows = ROWS
         .iter()
-        .filter(|row| row.topic == topic && row.listed && row.platforms.has(platform));
+        .filter(|row| row.listed && row.platforms.has(platform))
+        .filter(|row| topic_in_panel(row, model_open) == Some(topic));
     for row in rows {
         match lines.iter_mut().find(|(id, _)| *id == row.text) {
             Some((_, chords)) => chords.push(row.chord),

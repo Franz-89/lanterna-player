@@ -105,6 +105,18 @@ impl BottomBar {
             ),
             Widget::new(WidgetId::Info, icon(Icon::Info, theme::PANEL_ICON_SIZE)),
             Widget::new(
+                WidgetId::ResetView,
+                icon(Icon::CenterFocusStrong, theme::PANEL_ICON_SIZE),
+            ),
+            Widget::new(
+                WidgetId::Turntable,
+                icon(Icon::Rotation3d, theme::PANEL_ICON_SIZE),
+            ),
+            Widget::new(
+                WidgetId::Wireframe,
+                icon(Icon::DeployedCode, theme::PANEL_ICON_SIZE),
+            ),
+            Widget::new(
                 WidgetId::Settings,
                 icon(Icon::Settings, theme::PANEL_ICON_SIZE),
             ),
@@ -433,10 +445,8 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
             }
             let color = if !w.enabled {
                 theme::ICON_DISABLED
-            } else if matches!(
-                w.id,
-                WidgetId::Cast | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
-            ) && w.active
+            } else if (w.id == WidgetId::Cast || (w.id.is_toggle() && w.id != WidgetId::Subtitles))
+                && w.active
             {
                 theme::WARM
             } else {
@@ -448,11 +458,7 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
                 0.0
             };
             c.icon_rotated(*icon, r, *size, color, angle)?;
-            if matches!(
-                w.id,
-                WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
-            ) && w.active
-            {
+            if w.id.is_toggle() && w.active {
                 let (cx, cy) = r.center();
                 c.fill_rrect(
                     Rect::new(

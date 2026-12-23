@@ -2,15 +2,16 @@
 //!
 //! Left to right: previous, play / pause, next, the speaker with the slider that opens beside it, the elapsed
 //! time, the seek bar with the room that is left, the total time, and the buttons of the right end. A picture
-//! has no speaker, and its times and seek bar only while it is an animation with a length. When the bar gets
+//! has no speaker, and its times and seek bar only while it is an animation with a length; a 3D model has neither.
+//! When the bar gets
 //! narrow the optional controls go one group after the other ([`leaving_order`]).
 //!
 //! The rectangles are local to the bar, in device-independent pixels, and not rounded: each app rounds in its
 //! own pixels.
 
 use super::WidgetId::{self, *};
-use super::sizes::*;
 use super::{BarMode, Rect};
+use crate::theme::*;
 
 /// A bar that misses its width by a rounding error still fits.
 const ROUNDING: f32 = 0.01;
@@ -60,7 +61,8 @@ impl Default for LayoutParams {
 /// The controls a bar shows and where they are.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BarLayout {
-    /// The width of the bar: all of its room, but a picture without a timeline gets what its buttons need.
+    /// The width of the bar: all of its room, but a picture without a timeline and a 3D model get what their
+    /// buttons need.
     pub width: f32,
     /// Left to right. A slider has the rectangle of its track.
     pub controls: Vec<(WidgetId, Rect)>,
@@ -191,6 +193,15 @@ fn wanted(p: &LayoutParams) -> Vec<WidgetId> {
             (Settings, true),
             (Fullscreen, true),
         ],
+        BarMode::Model => &[
+            (Previous, true),
+            (Next, true),
+            (ResetView, true),
+            (Turntable, true),
+            (Wireframe, true),
+            (Info, true),
+            (Fullscreen, true),
+        ],
         BarMode::Pip => &[(Restore, true), (PlayPause, true), (Close, true)],
     };
     all.iter()
@@ -212,6 +223,13 @@ const fn leaving_order(mode: BarMode) -> &'static [&'static [WidgetId]] {
             &[Motion],
             &[Rotate],
             &[Zoom],
+            &[Previous, Next],
+        ],
+        BarMode::Model => &[
+            &[Info],
+            &[Wireframe],
+            &[Turntable],
+            &[ResetView],
             &[Previous, Next],
         ],
         BarMode::Pip => &[],

@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use lanterna_core::RecentEntry;
+use lanterna_core::controls::Working;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
@@ -22,7 +23,6 @@ use self::widgets::{Kind, Widget, WidgetId};
 use crate::audio_mode::ui_audio::AudioView;
 use crate::controls::bottom_bar::{BarMode, BarView, BottomBar};
 use crate::controls::thumb::Image;
-use crate::controls::ui_bar::Working;
 use crate::empty_state::empty;
 use crate::panels::about::about_panel::AboutPanel;
 use crate::panels::gear::gear_panel::GearPanel;
@@ -33,8 +33,8 @@ use crate::platform::util::Rect;
 use crate::series::prompts::{PromptButton, Prompts};
 use crate::theme;
 use crate::view360::orient_sphere::OrientView;
+use lanterna_core::controls::notice::Severity;
 use lanterna_core::controls::{BarSpace, time_width, widest_times};
-use lanterna_kit::notice::Severity;
 
 /// Content of the seek tooltip.
 #[derive(Debug, Clone, PartialEq)]
@@ -175,6 +175,9 @@ pub struct Ui {
     /// The 360 orient while the video is a sphere (and not in Picture-in-Picture).
     pub(crate) orient: Option<OrientView>,
     pub(crate) orient_hot: bool,
+    /// The swap chain of the 3D model on screen, with a number that changes with every chain: the
+    /// compositor shows it below every control.
+    pub(crate) model_chain: Option<(windows::Win32::Graphics::Dxgi::IDXGISwapChain1, u64)>,
     /// The skip and next-episode buttons over the video.
     pub(crate) prompts: Prompts,
     // App::flush holds a shared reference while it batches these invalidations.
@@ -216,6 +219,7 @@ impl Ui {
             settings: None,
             orient: None,
             orient_hot: false,
+            model_chain: None,
             prompts: Prompts::default(),
             orient_dirty: Cell::new(true),
             bar_dirty: Cell::new(true),
@@ -225,6 +229,15 @@ impl Ui {
         };
         ui.layout();
         Ok(ui)
+    }
+
+    /// Shows `chain` (a 3D model) below the controls, or nothing. The next commit attaches it.
+    pub fn set_model_chain(
+        &mut self,
+        chain: Option<windows::Win32::Graphics::Dxgi::IDXGISwapChain1>,
+    ) {
+        let version = self.model_chain.as_ref().map_or(0, |(_, v)| *v) + 1;
+        self.model_chain = chain.map(|c| (c, version));
     }
 
     pub fn client_dip(&self) -> (f32, f32) {

@@ -181,8 +181,12 @@ impl Inner {
         if repeat && !cmd.repeats() {
             return glib::Propagation::Stop;
         }
-        // The view keys belong to 360 video: on a flat one they are not ours.
-        if matches!(cmd, Command::LookStep { .. } | Command::ZoomView(_)) && !self.is_360() {
+        // The view keys belong to 360 video and to 3D models: on a flat video they are not ours.
+        let turns_model = matches!(cmd, Command::LookStep { .. }) && self.model_open();
+        if matches!(cmd, Command::LookStep { .. } | Command::ZoomView(_))
+            && !self.is_360()
+            && !turns_model
+        {
             return glib::Propagation::Proceed;
         }
         self.execute(cmd);
@@ -236,7 +240,18 @@ impl Inner {
         let over_volume = mouse.is_some_and(|(x, y)| {
             matches!(self.hit(x, y), Some(WidgetId::Mute | WidgetId::Volume))
         });
-        let target = wheel_target(self.is_360(), self.can_image_zoom_pan(), ctrl, over_volume);
+        let target = wheel_target(
+            self.model_open(),
+            self.is_360(),
+            self.can_image_zoom_pan(),
+            ctrl,
+            over_volume,
+        );
+        // A 3D model zooms in proportion to the scroll, in fractions of a notch too.
+        if target == WheelTarget::Model {
+            self.model_zoom_wheel(delta);
+            return;
+        }
         // A picture zooms in proportion to the scroll, in fractions of a notch too.
         if target == WheelTarget::ImageZoom {
             self.zoom_image_by_wheel(-delta);
@@ -248,7 +263,7 @@ impl Inner {
                 // Scrolling up (negative) zooms in.
                 WheelTarget::Zoom => self.zoom_steps(f64::from(-steps)),
                 WheelTarget::Volume => self.execute(Command::VolumeStep(-steps)),
-                WheelTarget::ImageZoom => {}
+                WheelTarget::ImageZoom | WheelTarget::Model => {}
             }
         }
     }
@@ -365,6 +380,9 @@ impl Inner {
             Command::OpenSettings => self.toggle_settings(),
             Command::ShowMenu => self.popup_context_menu_from_keyboard(),
             Command::ShowShortcuts => self.toggle_shortcuts(),
+            Command::LookStep { yaw, pitch } if self.model_open() => {
+                self.model_look_step(yaw, pitch)
+            }
             Command::LookStep { yaw, pitch } => self.look_step(yaw, pitch),
             Command::ZoomView(d) => self.zoom_steps(f64::from(d)),
             Command::ResetView => self.reset_view(),
@@ -375,6 +393,10 @@ impl Inner {
             Command::RotateStep(steps) => self.rotate_image_step(steps),
             Command::ShowImageInfo => self.toggle_image_info(),
             Command::ToggleMotion => self.toggle_motion(),
+            Command::ModelZoom(steps) => self.model_zoom_key(steps),
+            Command::ModelResetView => self.model_reset_view(),
+            Command::ToggleTurntable => self.model_toggle_auto_rotate(),
+            Command::ToggleWireframe => self.model_toggle_wireframe(),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 let focus = self.s.borrow().focus;

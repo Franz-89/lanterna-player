@@ -11,9 +11,7 @@ use windows::Win32::System::Threading::{
 use windows::core::w;
 
 use lanterna_core::speech::hardware::{self, Reading};
-#[cfg(test)]
-pub use lanterna_core::speech::model_policy::GpuInfo;
-pub use lanterna_core::speech::model_policy::{CpuInfo, GIB, Hardware};
+use lanterna_core::speech::model_policy::CpuInfo;
 
 /// The hardware of this PC and whether the answer is definitive, read once. Loads the graphics
 /// driver, so call it from a worker thread; a card that cannot be listed for now is not kept as "no

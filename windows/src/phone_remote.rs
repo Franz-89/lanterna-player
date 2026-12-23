@@ -1,6 +1,5 @@
 //! Windows consent, panel and playback integration for the shared phone remote.
 
-mod page;
 pub(crate) mod panel;
 
 use std::net::IpAddr;
@@ -11,17 +10,19 @@ use std::time::Instant;
 
 use lanterna_core::cast::http::LanHttp;
 use lanterna_core::cast::http::remote::{
-    FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemoteTrack, TvView, qr,
+    FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemotePage, RemoteTrack,
+    TvView, qr,
 };
+use lanterna_core::media::profile::Renderer;
 use lanterna_core::{MediaProfile, SeekPrecision, TrackKind};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::app::{App, TIMER_REMOTE};
 use crate::cast::{Failure, LanUse, adapters, firewall_access};
 use crate::controls::osd::Osd;
-use crate::input::Command;
+use crate::input::{Command, text_of};
 use crate::menus::menu::Action;
-use crate::strings::Key;
+use crate::strings::{self, Key};
 use crate::video::engine::CoreEvent;
 use lanterna_core::cast::machine::Phase;
 
@@ -106,7 +107,7 @@ impl App {
         match RemoteControl::start(
             Arc::clone(&self.remote.lan),
             network,
-            page::build(),
+            RemotePage::new(strings::language().code(), &text_of),
             move || {
                 events.push(CoreEvent::RemoteCommands);
             },
@@ -162,8 +163,9 @@ impl App {
             && self.media_preview_allowed()
             && let Some(info) = media
         {
-            let secs = MediaProfile::for_info(info)
-                .seek_preview
+            // A frame of a video, the one still of a 3D model (duration 0), or the cover (audio): pictures show none.
+            let profile = MediaProfile::for_info(info);
+            let secs = (profile.seek_preview || profile.renderer == Renderer::Model)
                 .then(|| (info.duration * 0.1).max(0.0));
             thumbnail = Some((
                 PathBuf::from(&info.path),

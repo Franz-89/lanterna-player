@@ -193,7 +193,9 @@ final class ControlsController: NSObject {
             center.addObserver(self, selector: #selector(windowGeometryChanged(_:)), name: name, object: window)
         }
         monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .scrollWheel, .keyDown]
+            matching: [
+                .mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .otherMouseDown, .otherMouseDragged, .scrollWheel, .keyDown,
+            ]
         ) { [weak self] event in MonitorRouting.result(owner: self, event: event) { $0.handle($1) } }
     }
 
@@ -266,8 +268,13 @@ final class ControlsController: NSObject {
         #endif
         // Another file than the one being cast: the TV stops and the new file plays here.
         cast.fileLoaded(path: loaded.path)
+        let wasModel = isModelScope
         hasMedia = true
         profile = loaded.profile
+        // The shortcuts panel lists the keys of what is open: it closes when a model gives way to another kind or back.
+        if wasModel != isModelScope, settingsPanel?.isOpen == true, settingsPanel?.content == .shortcuts {
+            settingsPanel?.close()
+        }
         abLoop = .off
         rotation = 0
         logColors = "off"
@@ -309,6 +316,7 @@ final class ControlsController: NSObject {
         updateTitleBar()
         if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
         if let notice = Insta360Notice.text(for: loaded) { osd(notice, severity: .warning) }
+        announceModelWarnings(loaded)
         syncBar()
         activity()
     }
@@ -329,6 +337,7 @@ final class ControlsController: NSObject {
 
     /// The file could not be played: back to a state without media (the empty state shows instead).
     func mediaFailed() {
+        if isModelScope, settingsPanel?.isOpen == true, settingsPanel?.content == .shortcuts { settingsPanel?.close() }
         speech.closed()
         hasMedia = false
         loadID = nil

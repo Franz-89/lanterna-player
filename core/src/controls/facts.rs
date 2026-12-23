@@ -3,6 +3,7 @@
 use super::BarMode;
 use super::WidgetId::{self, *};
 use super::layout::LayoutParams;
+use crate::ModelViewState;
 use crate::common::text::{TemplateMode, format_template};
 use crate::input::{Command, Platform, Texts, tooltip_key};
 use crate::media::profile::{KeyScope, MediaProfile};
@@ -39,6 +40,8 @@ pub struct BarFacts {
     pub can_motion: bool,
     pub motion: bool,
     pub image_info_open: bool,
+    /// The switches of the open 3D model.
+    pub model: Option<ModelViewState>,
     pub gear_open: bool,
     /// A TV is known.
     pub cast_available: bool,
@@ -62,6 +65,7 @@ impl BarFacts {
             slideshow: self.slideshow,
             playlist_count: if self.can_slideshow { 2 } else { 1 },
             can_motion: self.can_motion,
+            model: self.model,
             muted: self.muted,
             ..MenuFacts::default()
         }
@@ -85,6 +89,7 @@ impl BarFacts {
             Motion => can.motion,
             Slideshow => can.slideshow,
             Info => can.image_info,
+            ResetView | Turntable | Wireframe => can.model,
             Pip => can.pip,
             Mute | Volume | Cast | Fullscreen | Restore | Close | Skip | NextPlay | OpenFile
             | Recent(_) => true,
@@ -105,6 +110,8 @@ impl BarFacts {
             Motion => self.motion,
             Slideshow => self.slideshow,
             Info => self.image_info_open,
+            Turntable => self.model.is_some_and(|model| model.auto_rotate),
+            Wireframe => self.model.is_some_and(|model| model.wireframe),
             Settings => self.gear_open,
             Cast => self.casting,
             _ => false,
@@ -168,6 +175,9 @@ impl BarFacts {
                 Some(Command::ToggleSlideshow),
             ),
             Info => ("image_info", Some(Command::ShowImageInfo)),
+            ResetView => ("reset_view", Some(Command::ModelResetView)),
+            Turntable => ("model_auto_rotate", Some(Command::ToggleTurntable)),
+            Wireframe => ("model_wireframe", Some(Command::ToggleWireframe)),
             Settings => ("settings_title", None),
             Pip => ("picture_in_picture", Some(Command::TogglePip)),
             Cast => ("acc_cast", None),
@@ -248,12 +258,15 @@ pub fn text_ids() -> &'static [&'static str] {
         "acc_windowed",
         "bar_tooltip_with_key",
         "image_info",
+        "model_auto_rotate",
+        "model_wireframe",
         "motion_play",
         "motion_stop",
         "picture_in_picture",
         "pip_close",
         "pip_restore",
         "remaining_time",
+        "reset_view",
         "rotate_clockwise",
         "settings_title",
         "show_elapsed_time",

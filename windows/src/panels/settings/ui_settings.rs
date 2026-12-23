@@ -4,7 +4,7 @@ use crate::draw::SettingsUi;
 use crate::draw::Ui;
 use crate::draw::gfx::Result;
 use crate::panels::playlist::playlist_panel::PlaylistPanel;
-use crate::panels::settings::settings_panel::{Part, Row, SettingsPanel};
+use crate::panels::settings::settings_panel::{PanelKind, Part, Row, rows_panel};
 use crate::platform::util::Rect;
 use crate::theme;
 
@@ -15,7 +15,9 @@ impl Ui {
 
     pub fn open_settings(&mut self, rows: Vec<Row>) -> Result<()> {
         let height = self.settings_rect_px().h / self.scale;
-        self.replace_overlay(|_, t| SettingsUi::bare(SettingsPanel::new(rows, height), t))
+        self.replace_overlay(|_, t| {
+            SettingsUi::bare(rows_panel(PanelKind::Settings, rows, height), t)
+        })
     }
 
     pub fn close_settings(&mut self) -> Result<()> {

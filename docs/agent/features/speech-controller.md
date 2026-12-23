@@ -5,9 +5,9 @@ description: The pure state machine every app drives for the speech features - i
 tags: [speech, state-machine, translation, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T22:08:25+01:00
+timestamp: 2026-12-23T00:21:05+01:00
 covers: [core/src/speech/controller.rs, core/src/speech/controller/**, core/src/speech/driver.rs, core/src/speech/driver/**]
-src_hash: d886d89de797
+src_hash: 57f7f913a7b5
 ---
 PURPOSE: decide once, for Windows, Linux and macOS, what happens when a file loads, the audio changes, a thread answers or the user presses a button. `Controller::on(Input) -> Vec<Action>` has no lock, no thread and no callback, so a test replays any order of events; the apps translate their events into inputs, carry out the actions and own words, dialogs and drawing.
 ENTRY: core/src/speech/controller.rs (`Controller::on`, file loads, deletion of the models, read-only answers for menus and settings), controller/types.rs (`Input`, `Action`, `Work`, `PlayerWork`, `Notice`, `Change`, `Media`, `Playback`, `Surroundings`, `Abilities`)

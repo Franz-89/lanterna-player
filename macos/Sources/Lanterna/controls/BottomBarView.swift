@@ -22,6 +22,10 @@ final class BottomBarView: NSView {
     var onSlideshow: (() -> Void)?
     var onMotion: (() -> Void)?
     var onInfo: (() -> Void)?
+    /// The 3D model bar's own buttons.
+    var onResetView: (() -> Void)?
+    var onTurntable: (() -> Void)?
+    var onWireframe: (() -> Void)?
     /// The cast button, with itself as the anchor of the list that opens.
     var onCast: ((NSView) -> Void)?
     /// The compact bar's own buttons.
@@ -60,6 +64,10 @@ final class BottomBarView: NSView {
     let motion = IconButton(icon: .motionPhotosOn, size: Theme.panelIconSize, label: Strings.text(.motionPlay))
     let slideshow = IconButton(icon: .slideshow, size: Theme.panelIconSize, label: Strings.text(.slideshow))
     let info = IconButton(icon: .info, size: Theme.panelIconSize, label: Strings.text(.imageInfo))
+    /// The 3D model bar: back to the first view, the turntable, and the wireframe.
+    let resetView = IconButton(icon: .centerFocusStrong, size: Theme.panelIconSize, label: Strings.resetView)
+    let turntable = IconButton(icon: .rotation3d, size: Theme.panelIconSize, label: Strings.text(.modelAutoRotate))
+    let wireframe = IconButton(icon: .deployedCode, size: Theme.panelIconSize, label: Strings.text(.modelWireframe))
 
     /// Only built when Picture-in-Picture first opens.
     lazy var restore = IconButton(icon: .fullscreenExit, size: Theme.panelIconSize, label: Strings.pipRestore)
@@ -119,6 +127,11 @@ final class BottomBarView: NSView {
         motion.activeStyle = .tintAndUnderline
         info.activeStyle = .tintAndUnderline
         zoom.activeStyle = .tint
+        turntable.activeStyle = .tintAndUnderline
+        wireframe.activeStyle = .tintAndUnderline
+        // Two switches: the screen reader says whether each is on.
+        turntable.setAccessibilityRole(.checkBox)
+        wireframe.setAccessibilityRole(.checkBox)
         previous.onClick = { [weak self] in self?.onPrevious?() }
         playPause.onClick = { [weak self] in self?.onPlayPause?() }
         next.onClick = { [weak self] in self?.onNext?() }
@@ -138,6 +151,9 @@ final class BottomBarView: NSView {
         slideshow.onClick = { [weak self] in self?.onSlideshow?() }
         motion.onClick = { [weak self] in self?.onMotion?() }
         info.onClick = { [weak self] in self?.onInfo?() }
+        resetView.onClick = { [weak self] in self?.onResetView?() }
+        turntable.onClick = { [weak self] in self?.onTurntable?() }
+        wireframe.onClick = { [weak self] in self?.onWireframe?() }
         volume.onDraggingChanged = { [weak self] _ in self?.syncVolumeExpand() }
         hookAccessibilityFocus()
         apply(model, force: true)
@@ -235,6 +251,11 @@ final class BottomBarView: NSView {
         BarFrames(layoutParams(.picture, width: available)).width
     }
 
+    /// The width the 3D model bar takes in `available`: only what its controls need.
+    func modelBarWidth(available: CGFloat) -> CGFloat {
+        BarFrames(layoutParams(.model, width: available)).width
+    }
+
     private func relayout() {
         laidOutWidth = -1
         layoutControls()
@@ -269,7 +290,7 @@ final class BottomBarView: NSView {
     private func applyIconSizes() {
         let small = mode == .compact ? Theme.audioIconSize : Theme.panelIconSize
         let big = mode == .compact ? Theme.audioPlayIconSize : Theme.barIconSize
-        for button in [previous, next, mute, cast, subtitles, settings, pip, fullscreen, zoom, rotate, motion, slideshow, info] {
+        for button in [previous, next, mute, cast, subtitles, settings, pip, fullscreen, zoom, rotate, motion, slideshow, info, resetView, turntable, wireframe] {
             button.setIcon(button.icon, size: small)
         }
         playPause.setIcon(playPause.icon, size: big)
@@ -278,7 +299,8 @@ final class BottomBarView: NSView {
     private var controls: [(BarControl, NSView)] {
         [(.previous, previous), (.playPause, playPause), (.next, next), (.mute, mute), (.volume, volume), (.elapsed, elapsed),
          (.seek, seek), (.total, total), (.subtitles, subtitles), (.settings, settings), (.pip, pip), (.cast, cast),
-         (.fullscreen, fullscreen), (.zoom, zoom), (.rotate, rotate), (.motion, motion), (.slideshow, slideshow), (.info, info)]
+         (.fullscreen, fullscreen), (.zoom, zoom), (.rotate, rotate), (.motion, motion), (.slideshow, slideshow), (.info, info),
+         (.resetView, resetView), (.turntable, turntable), (.wireframe, wireframe)]
     }
 
     /// `controls`, with those of Picture-in-Picture once it has opened.
@@ -557,6 +579,8 @@ final class BottomBarView: NSView {
         cast.setIcon(new.casting ? .castConnected : .cast)
         fullscreen.setIcon(new.fullscreen ? .fullscreenExit : .fullscreen)
         zoom.setIcon(new.zoomed ? .zoomOut : .zoomIn)
+        turntable.setAccessibilityValue(new.modelView?.autoRotate == true ? 1 : 0)
+        wireframe.setAccessibilityValue(new.modelView?.wireframe == true ? 1 : 0)
         syncVolumeExpand()
     }
 }

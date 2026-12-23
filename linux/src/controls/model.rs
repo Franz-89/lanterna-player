@@ -183,6 +183,15 @@ impl Bar {
             ),
             Widget::new(WidgetId::Slideshow, icon(Icon::Slideshow, PANEL_ICON_SIZE)),
             Widget::new(WidgetId::Info, icon(Icon::Info, PANEL_ICON_SIZE)),
+            Widget::new(
+                WidgetId::ResetView,
+                icon(Icon::CenterFocusStrong, PANEL_ICON_SIZE),
+            ),
+            Widget::new(WidgetId::Turntable, icon(Icon::Rotation3d, PANEL_ICON_SIZE)),
+            Widget::new(
+                WidgetId::Wireframe,
+                icon(Icon::DeployedCode, PANEL_ICON_SIZE),
+            ),
             Widget::new(WidgetId::Settings, icon(Icon::Settings, PANEL_ICON_SIZE)),
             Widget::new(
                 WidgetId::Pip,

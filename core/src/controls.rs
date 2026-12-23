@@ -1,7 +1,7 @@
 //! Rules of the controls over the video that are the same on every platform: which controls the bar shows and
 //! where ([`bar_layout`], [`BarSpace`]), which can be used and what they are called ([`BarFacts`]), the volume
 //! slider ([`VolumeTrack`], [`VolumeOpening`]), the tooltip ([`TooltipContent`]), the buttons above the bar
-//! ([`place_prompts`]), and when all of them hide by themselves ([`ControlsState`]). Plain arithmetic: the apps
+//! ([`place_prompts`]), the messages ([`notice`]), and when all of them hide by themselves ([`ControlsState`]). Plain arithmetic: the apps
 //! measure the texts, draw, animate and take the input.
 
 use std::time::Duration;
@@ -11,14 +11,15 @@ use crate::media::profile::MediaProfile;
 mod facts;
 mod geometry;
 mod layout;
+pub mod notice;
 mod place;
 mod prompts;
-mod sizes;
 mod text;
 mod tooltip;
 mod track;
 mod volume;
 mod widget;
+mod working;
 
 pub use facts::{BarFacts, text_ids};
 pub use geometry::Rect;
@@ -30,6 +31,7 @@ pub use tooltip::{TooltipContent, TooltipLayout};
 pub use track::{fraction_at, track_segments};
 pub use volume::{VolumeOpening, VolumeStep, VolumeTrack};
 pub use widget::{BarMode, WidgetId};
+pub use working::Working;
 
 /// The shortest wait before asking again.
 const MINIMUM_WAIT: Duration = Duration::from_millis(30);

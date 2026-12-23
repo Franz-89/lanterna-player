@@ -23,6 +23,10 @@ impl Inner {
         let image_info_open = self.image_info_showing();
         let image_zoomed = self.image_view_state().is_some_and(|v| !v.fit);
         let can_motion = self.motion_offered();
+        let model = self
+            .controller
+            .player()
+            .and_then(|player| player.model_state());
         let s = self.s.borrow();
         BarFacts {
             has_media: s.wanted,
@@ -43,6 +47,7 @@ impl Inner {
             can_motion,
             motion: st.motion,
             image_info_open,
+            model,
             gear_open,
             cast_available,
             casting,

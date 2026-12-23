@@ -33,6 +33,8 @@ final class SettingsController: NSObject {
     var onOpenChanged: ((Bool) -> Void)?
     /// Called after the user picked another interface language (already saved in the settings).
     var onLanguageChanged: (() -> Void)?
+    /// Whether the open file is a 3D model: the shortcuts panel lists the keys of what is open.
+    var modelOpen: () -> Bool = { false }
     /// Called after a setting changed and was saved, with the row that changed.
     var onSettingChanged: ((SettingsRowID) -> Void)?
     /// The switch of the automatic translation was turned on or off. Told before the setting is saved.

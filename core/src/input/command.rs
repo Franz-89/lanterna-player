@@ -1,6 +1,6 @@
 //! The commands and the rules that decide whether one runs now.
 
-use crate::media::profile::{KeyScope, MediaProfile};
+use crate::media::profile::{KeyScope, MediaProfile, Renderer};
 
 /// Everything the user can ask for with the keyboard (and, for some, the mouse, the menus or the phone).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,7 +72,7 @@ pub enum Command {
     },
     /// Presses the focused control.
     ActivateFocused,
-    /// Turns the 360 view by steps of 15 degrees, `yaw` right (+) and `pitch` up (+).
+    /// Turns the 360 view, or a 3D model, by steps of 15 degrees, `yaw` right (+) and `pitch` up (+).
     LookStep {
         yaw: i32,
         pitch: i32,
@@ -91,10 +91,18 @@ pub enum Command {
     ImageResetView,
     /// Turns a picture a quarter clockwise (+1) or counterclockwise (-1).
     RotateStep(i32),
-    /// The information panel of the picture.
+    /// The information panel of the picture or the 3D model.
     ShowImageInfo,
     /// Plays the motion of a photo, or brings the picture back.
     ToggleMotion,
+    /// Zooms a 3D model in (+) or out (-) around the centre.
+    ModelZoom(i32),
+    /// Back to the first view of a 3D model.
+    ModelResetView,
+    /// A 3D model turns by itself, or stops.
+    ToggleTurntable,
+    /// A 3D model is drawn as edges, or filled again.
+    ToggleWireframe,
 }
 
 /// What the player is doing, as far as the commands care.
@@ -125,6 +133,7 @@ impl Command {
                 | Command::LookStep { .. }
                 | Command::ZoomView(_)
                 | Command::ImageZoom(_)
+                | Command::ModelZoom(_)
                 | Command::SubtitleDelay(_)
                 | Command::AudioDelay(_)
         )
@@ -188,6 +197,11 @@ impl Situation {
         self.is_360 && self.profile.keys == KeyScope::Image
     }
 
+    /// A 3D model is open: core draws it, and mpv holds no file.
+    fn model(&self) -> bool {
+        self.profile.renderer == Renderer::Model
+    }
+
     /// Whether the open file, and the TV it may play on, have what `command` works on.
     fn allows(&self, command: Command) -> bool {
         let p = &self.profile;
@@ -220,18 +234,24 @@ impl Situation {
                 p.zoom_pan
             }
             Command::RotateStep(_) => p.rotate,
-            Command::ShowImageInfo | Command::ToggleMotion => p.image_pipeline,
-            Command::LookStep { .. } | Command::ZoomView(_) | Command::ResetView => self.is_360,
+            Command::ShowImageInfo => p.info,
+            Command::ToggleMotion => p.image_pipeline,
+            Command::LookStep { .. } => self.is_360 || self.model(),
+            Command::ZoomView(_) | Command::ResetView => self.is_360,
+            Command::ModelZoom(_)
+            | Command::ModelResetView
+            | Command::ToggleTurntable
+            | Command::ToggleWireframe => self.model(),
+            // A model has no playback to repeat, and nothing mpv can tell about it.
+            Command::CycleRepeat | Command::ShowStatistics => !self.model(),
             Command::ToggleFullscreen
             | Command::LeaveFullscreen
             | Command::NextFile
             | Command::PreviousFile
-            | Command::CycleRepeat
             | Command::ShowPlaylist
             | Command::OpenFile
             | Command::OpenAddress
             | Command::PasteAddress
-            | Command::ShowStatistics
             | Command::Quit
             | Command::CloseWindow
             | Command::ShowMenu

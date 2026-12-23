@@ -13,7 +13,7 @@ use super::firewall_step::firewall_step;
 use crate::strings::Key;
 use lanterna_core::cast::machine::{Notice, Phase};
 use lanterna_core::cast::session::Message;
-use lanterna_kit::notice::Severity;
+use lanterna_core::controls::notice::Severity;
 use std::net::Ipv4Addr;
 fn adapter(
     name: &str,

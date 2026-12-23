@@ -281,7 +281,7 @@ pub(crate) fn render_png(dir: &str) {
     // The gear panel above the bar: the root with the audio and chapter rows, a long page that
     // scrolls, and a page with the keyboard ring.
     use crate::menus::{MenuFacts, MenuState, TrackItem};
-    use crate::panels::gear::{GearPage, GearPanel};
+    use crate::panels::gear::{GearPage, gear_panel};
     let track = |id: i64, label: &str| TrackItem {
         id,
         label: label.into(),
@@ -317,14 +317,14 @@ pub(crate) fn render_png(dir: &str) {
     };
     let mut m = model(AbLoop::Off);
     m.bar.apply_view(&full_view(&|v| v.facts.gear_open = true));
-    let mut panel = GearPanel::new(&state, 0.0, Some(1), false);
+    let mut panel = gear_panel(&state, 0.0, 1, false);
     panel.hot = Some(crate::panels::gear::Part::Item(3));
     m.panel = Some(Panel::Gear(panel));
     m.panel_open = true;
     m.panel_t = 1.0;
     m.sync_geometry(w, h);
     frame("gear-root", &m);
-    let mut panel = GearPanel::new(&state, 0.0, Some(1), true);
+    let mut panel = gear_panel(&state, 0.0, 1, true);
     panel.open_subpanel(GearPage::Subtitles, &state);
     m.panel = Some(Panel::Gear(panel));
     m.sync_geometry(w, h);
@@ -332,25 +332,6 @@ pub(crate) fn render_png(dir: &str) {
         g.scroll_by(120.0);
     }
     frame("gear-subtitles", &m);
-}
-
-#[test]
-fn the_working_indicator_fades_in_and_is_held_before_it_fades_out() {
-    let mut m = Model::default();
-    assert!(!m.set_working(None));
-    assert!(m.set_working(Some("Translating")));
-    assert!(
-        !m.set_working(Some("Translating")),
-        "same text, nothing to redraw"
-    );
-    // Cleared at once, it still stays for the minimum time.
-    assert!(m.set_working(None));
-    assert!(m.working.is_some());
-    let w = m.working.as_ref().unwrap();
-    assert!(w.fade_out_at.unwrap() >= w.fade_in_at + theme::WORKING_MIN_SHOW);
-    // Wanted again before it is gone: it stays.
-    assert!(m.set_working(Some("Translating")));
-    assert!(m.working.as_ref().unwrap().fade_out_at.is_none());
 }
 
 #[test]

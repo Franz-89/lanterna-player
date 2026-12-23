@@ -1,9 +1,12 @@
-//! Generates the sizes of the controls over the video from the values shared by the three apps
-//! (`../shared/theme/theme.toml`), for `controls::sizes`.
+//! Generates what core takes from files shared by the three apps: the interface values
+//! (`../shared/theme/theme.toml`, for the `theme` module), and the GLSL and HLSL text of `shaders/model.wgsl`
+//! (for `model3d::shader`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+#[path = "../shared/build/model_shader.rs"]
+mod model_shader;
 #[path = "../shared/build/theme_values.rs"]
 mod theme_values;
 
@@ -63,11 +66,50 @@ const REQUIRED_SIZES: [&str; 49] = [
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    write_theme(&out);
+    write_model_shaders(&out);
+}
+
+fn write_theme(out: &Path) {
     println!("cargo:rerun-if-changed=../shared/build/theme_values.rs");
     let theme = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .join("../shared/theme/theme.toml");
     theme_values::require(&theme, "sizes", &REQUIRED_SIZES);
-    let sizes = theme_values::generate(&theme, &["sizes"]);
-    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("sizes.rs");
-    fs::write(&out, sizes).unwrap_or_else(|e| panic!("cannot write {}: {e}", out.display()));
+    let values = theme_values::generate(&theme);
+    write_if_changed(&out.join("theme.rs"), &values);
+}
+
+fn write_model_shaders(out: &Path) {
+    println!("cargo:rerun-if-changed=shaders/model.wgsl");
+    println!("cargo:rerun-if-changed=../shared/build/model_shader.rs");
+    let source = fs::read_to_string("shaders/model.wgsl").expect("read shaders/model.wgsl");
+    let shaders = match model_shader::generate(&source) {
+        Ok(shaders) => shaders,
+        Err(message) => {
+            eprintln!("\nerror: the 3D model shader does not translate\n\n{message}\n");
+            std::process::exit(1);
+        }
+    };
+    let write = |name: &str, text: &str| write_if_changed(&out.join(name), text);
+    write("model.150.vert", &shaders.glsl150.vertex.source);
+    write("model.150.frag", &shaders.glsl150.fragment.source);
+    write("model.es300.vert", &shaders.gles300.vertex.source);
+    write("model.es300.frag", &shaders.gles300.fragment.source);
+    write("model.hlsl", &shaders.hlsl);
+    let reflection = format!(
+        "{}{}",
+        shaders.glsl150.rust_constants("GLSL150"),
+        shaders.gles300.rust_constants("GLSL_ES300")
+    );
+    write("model_shader_layout.rs", &reflection);
+}
+
+/// Leaves the file alone when it already holds `text`, so a rebuild with the same shader does not
+/// touch anything downstream.
+fn write_if_changed(path: &Path, text: &str) {
+    if fs::read_to_string(path).is_ok_and(|old| old == text) {
+        return;
+    }
+    fs::write(path, text).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
 }

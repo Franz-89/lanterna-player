@@ -1,7 +1,8 @@
 //! When an entry of a menu can be used.
 
+use crate::ModelViewState;
 use crate::input::Platform;
-use crate::media::profile::MediaProfile;
+use crate::media::profile::{MediaProfile, Renderer};
 
 /// What decides whether an entry can be used.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,6 +32,8 @@ pub struct MenuFacts {
     pub slideshow: bool,
     /// The picture has a clip to play.
     pub can_motion: bool,
+    /// The switches of the open 3D model.
+    pub model: Option<ModelViewState>,
     /// The file has a length, so a stretch of it can loop.
     pub can_repeat_ab: bool,
     pub chapter_count: usize,
@@ -75,6 +78,8 @@ pub struct Availability {
     pub phone_remote: bool,
     pub statistics: bool,
     pub image_info: bool,
+    /// The view of a 3D model can be turned back, turned by itself and drawn as edges.
+    pub model: bool,
     pub zoom: bool,
     pub aspect: bool,
     /// Flat and settled only: a sphere has its own view, and a file that is still loading has nothing to crop.
@@ -100,6 +105,7 @@ impl MenuFacts {
         let flat = settled && !self.is_360;
         let sound = !open || p.volume;
         let view360 = open && p.view360;
+        let model = p.renderer == Renderer::Model;
         Availability {
             sound_menus: sound,
             playback_menu: open || !self.pip,
@@ -113,7 +119,8 @@ impl MenuFacts {
             seek: open && p.timeline,
             // A TV has no speed, no stretch that loops and no chapters.
             speed: open && p.speed && !self.casting,
-            repeat: open,
+            // A 3D model does not play, and mpv knows nothing of it.
+            repeat: open && !model,
             repeat_ab: open && self.can_repeat_ab && !self.casting,
             shuffle: settled && self.playlist_count > 1,
             playlist: settled && self.playlist_count > 0 && !self.pip,
@@ -126,8 +133,9 @@ impl MenuFacts {
             intro: p.intro_menu,
             sleep_timer: p.sleep_timer,
             phone_remote: !self.pip,
-            statistics: open && !self.pip,
-            image_info: open && p.image_pipeline && !self.pip,
+            statistics: open && !self.pip && !model,
+            image_info: open && p.info && !self.pip,
+            model: open && self.model.is_some(),
             zoom: open && p.zoom_pan && !self.is_360,
             aspect: open && p.aspect,
             fill_screen: flat && p.fill_screen,
