@@ -33,7 +33,9 @@ impl App {
                 }
             }
             Command::LeaveFullscreen => {
-                if self.settings_open {
+                if self.editing() {
+                    self.toggle_photo_edit();
+                } else if self.settings_open {
                     self.close_settings();
                 } else if self.win.is_pip() {
                     self.leave_pip();
@@ -116,8 +118,7 @@ impl App {
             Command::PasteAddress => self.paste_address(),
             Command::ShowStatistics => self.toggle_statistics(),
             Command::ShowImageInfo => self.toggle_image_info(),
-            // The panel of the photo editor is not drawn here yet.
-            Command::EditPicture => {}
+            Command::EditPicture => self.toggle_photo_edit(),
             Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Media),
             Command::Screenshot => self.screenshot(),
             Command::Quit | Command::CloseWindow => self.request_close(),
@@ -171,7 +172,7 @@ impl App {
     fn situation(&self) -> Situation {
         Situation {
             has_media: self.has_media,
-            profile: self.profile,
+            profile: self.profile_now(),
             is_360: self.is_360(),
             paused: self.st.paused,
             casting: self.cast_active(),

@@ -101,6 +101,33 @@ pub fn draw_control_frame(c: &Canvas, r: Rect, focused: bool) {
     }
 }
 
+/// The raised face of the chosen one of several choices, or the highlight of another one.
+pub fn draw_choice_face(
+    c: &Canvas,
+    face: Rect,
+    radius: f32,
+    selected: bool,
+    highlight: Option<Color>,
+) -> Result<()> {
+    if selected {
+        c.fill_rrect(
+            Rect {
+                y: face.y + 1.5,
+                ..face
+            },
+            radius,
+            Color::black(0.30),
+        );
+        c.fill_rrect(face, radius, theme::SELECTED_BG);
+        c.wash(face, radius, theme::GLASS_LIGHT)?;
+        c.rim(face, radius)?;
+    }
+    if let Some(bg) = highlight {
+        c.fill_rrect(face, radius, bg);
+    }
+    Ok(())
+}
+
 pub fn draw_switch(c: &Canvas, pill: Rect, on: bool, focused: bool) -> Result<()> {
     let rad = pill.h / 2.0;
     if on {

@@ -37,6 +37,9 @@ impl App {
         if self.image_info_poll.is_some() {
             self.close_settings();
         } else if offered(self.has_media, self.profile) && !self.win.is_pip() && self.ui.is_some() {
+            if self.leave_editor_for(App::toggle_image_info) {
+                return;
+            }
             self.show_overlay(OverlayKind::ImageInfo, |app| {
                 app.image_info_poll = Some(Arc::new(AtomicBool::new(true)));
                 app.install_rows_panel(PanelKind::ImageInfo, Vec::new());

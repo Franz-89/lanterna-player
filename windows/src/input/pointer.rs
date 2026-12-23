@@ -33,6 +33,7 @@ impl App {
     pub fn on_mouse_leave(&mut self) {
         self.leave_tracked = false;
         self.mouse_inside = false;
+        self.edit_pointer_left();
         if self.drag == Drag::None {
             self.set_hover(None);
             self.sync_volume_expand();
@@ -84,8 +85,12 @@ impl App {
         self.mouse_inside = true;
         self.track_leave();
         self.activity();
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             self.settings_hover(x, y);
+            self.flush();
+            return;
+        }
+        if self.editing() && self.edit_pointer_move(x, y) {
             self.flush();
             return;
         }
@@ -144,7 +149,12 @@ impl App {
         self.focus_clear();
         self.activity();
         self.sync_bar_tooltip();
-        if self.settings_open && self.settings_button_down(x, y) {
+        let taken = if self.editing() {
+            self.edit_button_down(x, y, double_click)
+        } else {
+            self.settings_open && self.settings_button_down(x, y)
+        };
+        if taken {
             self.flush();
             return;
         }
@@ -211,7 +221,12 @@ impl App {
         unsafe {
             let _ = ReleaseCapture();
         }
-        if self.settings_button_up(x, y) {
+        let taken = if self.editing() {
+            self.edit_button_up(x, y)
+        } else {
+            self.settings_button_up(x, y)
+        };
+        if taken {
             self.flush();
             return;
         }
@@ -264,7 +279,11 @@ impl App {
     }
 
     pub fn on_capture_lost(&mut self) {
-        self.settings_capture_lost();
+        if self.editing() {
+            self.edit_capture_lost();
+        } else {
+            self.settings_capture_lost();
+        }
         self.drag = Drag::None;
         self.sync_volume_expand();
         self.press = None;
@@ -288,7 +307,12 @@ impl App {
     pub fn on_wheel(&mut self, delta: i32, at: (i32, i32)) {
         self.mouse = at;
         self.activity();
-        if self.settings_open && self.settings_wheel(delta) {
+        let taken = if self.editing() {
+            self.edit_wheel(delta)
+        } else {
+            self.settings_open && self.settings_wheel(delta)
+        };
+        if taken {
             self.flush();
             return;
         }

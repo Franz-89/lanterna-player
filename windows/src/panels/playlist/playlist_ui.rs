@@ -54,6 +54,9 @@ impl App {
         else {
             return;
         };
+        if self.leave_editor_for(App::open_playlist) {
+            return;
+        }
         let (items, index) = (list.items().to_vec(), list.index());
         self.show_overlay(OverlayKind::Playlist, |app| {
             app.with_ui(|ui| ui.open_playlist(items, index))

@@ -77,9 +77,15 @@ pub const TIMER_SERIES: usize = 16;
 pub const TIMER_REMOTE: usize = 17;
 pub const TIMER_VOLUME_COLLAPSE: usize = 18;
 pub const TIMER_BAR_TOOLTIP: usize = 19;
+/// Ends a run of key presses in the photo editor.
+pub const TIMER_EDIT_KEYS: usize = 20;
+/// The crop frame follows the picture of the player.
+pub const TIMER_EDIT_FOLLOW: usize = 21;
+/// Shows the name of an icon of the photo editor.
+pub const TIMER_EDIT_TIP: usize = 22;
 
 /// Every timer of the app, for the shutdown paths.
-pub const ALL_TIMERS: [usize; 19] = [
+pub const ALL_TIMERS: [usize; 22] = [
     TIMER_ANIM,
     TIMER_IDLE,
     TIMER_CLICK,
@@ -99,6 +105,9 @@ pub const ALL_TIMERS: [usize; 19] = [
     TIMER_REMOTE,
     TIMER_VOLUME_COLLAPSE,
     TIMER_BAR_TOOLTIP,
+    TIMER_EDIT_KEYS,
+    TIMER_EDIT_FOLLOW,
+    TIMER_EDIT_TIP,
 ];
 
 /// Frame interval while something animates.
@@ -216,6 +225,7 @@ pub struct App {
     pub(crate) statistics_poll: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The information panel of the picture is open: cleared when it closes, so a late read is dropped.
     pub(crate) image_info_poll: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) photo_edit: crate::panels::photo_edit::PhotoEdit,
     pub(crate) address_dialog_open: bool,
     pub(crate) dirty_settings: bool,
     /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).

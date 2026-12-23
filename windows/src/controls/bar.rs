@@ -54,7 +54,7 @@ impl App {
         BarFacts {
             has_media: self.has_media,
             loading: self.loading,
-            profile: self.profile,
+            profile: self.profile_now(),
             is_360: self.is_360(),
             has_duration: playback.duration > 0.0,
             paused: playback.paused,
@@ -74,7 +74,7 @@ impl App {
             can_motion: self.motion_offered(),
             motion: self.st.motion,
             image_info_open: self.image_info_poll.is_some(),
-            edit_open: false,
+            edit_open: self.editing(),
             model: self.model_state(),
             gear_open: self.gear_open,
             cast_available: self.cast_available(),

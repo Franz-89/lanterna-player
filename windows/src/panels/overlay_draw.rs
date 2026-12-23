@@ -39,23 +39,24 @@ pub fn draw_header(c: &Canvas, h: OverlayHeader<'_>) {
         &c.fonts.title,
         theme::TEXT,
     );
-    let close = close_rect(h.panel_w);
-    c.fill_rrect(
-        close,
-        close.h / 2.0,
-        h.close_fill.unwrap_or(theme::BUTTON_BG),
-    );
+    draw_close(c, close_rect(h.panel_w), h.close_fill, h.close_focused);
+    draw_divider(c, theme::SETTINGS_HEADER_H - 10.0, h.panel_w);
+}
+
+/// The round close button in the corner of a panel.
+pub fn draw_close(c: &Canvas, close: Rect, fill: Option<theme::Color>, focused: bool) {
+    c.fill_rrect(close, close.h / 2.0, fill.unwrap_or(theme::BUTTON_BG));
     c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
     let _ = c.icon(Icon::Close, close, theme::PANEL_ICON_SIZE, theme::ICON);
-    if h.close_focused {
+    if focused {
         c.focus(close, close.h / 2.0);
     }
-    let divider = Rect::new(
-        x,
-        theme::SETTINGS_HEADER_H - 10.0,
-        (h.panel_w - 2.0 * x).max(0.0),
-        c.hairline(),
-    );
+}
+
+/// The line across a panel `panel_w` wide at `y`, under its header or above its footer.
+pub fn draw_divider(c: &Canvas, y: f32, panel_w: f32) {
+    let x = theme::SETTINGS_PAD;
+    let divider = Rect::new(x, y, (panel_w - 2.0 * x).max(0.0), c.hairline());
     c.fill_rrect(divider, 0.0, theme::BUTTON_BORDER);
 }
 

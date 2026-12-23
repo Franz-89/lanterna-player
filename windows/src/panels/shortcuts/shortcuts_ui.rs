@@ -41,6 +41,9 @@ impl App {
         if (self.settings_open && self.shortcuts_open) || self.win.is_pip() || self.ui.is_none() {
             return;
         }
+        if self.leave_editor_for(App::open_shortcuts) {
+            return;
+        }
         let model_open = self.shortcuts_for_model();
         self.show_overlay(OverlayKind::Shortcuts, |app| {
             app.with_ui(|ui| ui.open_shortcuts(model_open))

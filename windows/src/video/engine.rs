@@ -14,6 +14,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use lanterna_core::image::save::{EditError, Saved};
 use lanterna_core::library::playlist::{
     OpenNotice, OpenSelection, OpenSelectionPolicy, OpenTarget, natural_cmp, prepare_open,
     split_addresses,
@@ -21,7 +22,7 @@ use lanterna_core::library::playlist::{
 use lanterna_core::media::profile::WindowLayout;
 use lanterna_core::video360::insta360::full_resolution_offer;
 use lanterna_core::{
-    CoreError, EndReason, MediaInfo, MediaProfile, PlaybackState, Player, PlayerConfig,
+    CoreError, EditEnd, EndReason, MediaInfo, MediaProfile, PlaybackState, Player, PlayerConfig,
     PlayerListener, Projection, Result as CoreResult, Settings, Track,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -29,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use lanterna_core::controls::notice::Severity;
 
+use crate::panels::photo_edit::EditNews;
 use crate::platform::timing;
 use crate::strings::Key;
 
@@ -154,6 +156,8 @@ pub enum CoreEvent {
     Intro(crate::series::intro::Event),
     /// Legacy online translation keys in Windows Credential Manager were removed.
     CredentialsCleaned,
+    /// The photo editor: what became of its requests, and what the player says by itself.
+    Edit(EditNews),
     /// The sleep timer's countdown dialog closed; how it ended.
     PowerAnswer(u64, lanterna_core::media::sleep::PowerAnswer),
 }
@@ -286,6 +290,15 @@ impl PlayerListener for UiListener {
             self.events
                 .push(CoreEvent::Notice(Key::RotationNotSaved, Severity::Warning));
         }
+    }
+    fn on_edit_ready(&self, result: Result<(), EditError>) {
+        self.events.push(CoreEvent::Edit(EditNews::Ready(result)));
+    }
+    fn on_edit_saved(&self, result: Result<Saved, EditError>) {
+        self.events.push(CoreEvent::Edit(EditNews::Saved(result)));
+    }
+    fn on_edit_ended(&self, reason: EditEnd) {
+        self.events.push(CoreEvent::Edit(EditNews::Ended(reason)));
     }
     fn on_playback_restarted(&self) {
         if !timing::first_frame_done() {

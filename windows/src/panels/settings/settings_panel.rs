@@ -14,10 +14,15 @@ use crate::panels::overlay_draw::{
 use crate::platform::util::Rect;
 use crate::strings;
 use crate::theme;
-use lanterna_kit::controls::{draw_control_frame, draw_stepper, draw_switch};
+use lanterna_kit::controls::{draw_choice_face, draw_control_frame, draw_stepper, draw_switch};
 
 pub fn rows_panel(kind: PanelKind, rows: Vec<Row>, height: f32) -> SettingsPanel {
-    let texts = PanelTexts {
+    SettingsPanel::new(kind, rows, height, panel_texts())
+}
+
+/// The texts of the interface and how DirectWrite measures them, for the models of the core.
+pub fn panel_texts() -> PanelTexts {
+    PanelTexts {
         text: text_of,
         note_height: std::rc::Rc::new(note_height),
         setting: std::rc::Rc::new(|| NoteSetting {
@@ -25,8 +30,7 @@ pub fn rows_panel(kind: PanelKind, rows: Vec<Row>, height: f32) -> SettingsPanel
             // DirectWrite measures in dip, whatever the scale of the screen.
             scale: 1.0,
         }),
-    };
-    SettingsPanel::new(kind, rows, height, texts)
+    }
 }
 
 /// The rows of an app whose hardware is `models`, with no speech models on the disk and no update check made.
@@ -203,22 +207,9 @@ fn draw_row(p: &SettingsPanel, c: &Canvas, i: usize, row: &Row) -> Result<()> {
                 let face = seg.inflate(-3.0, -3.0);
                 let disabled = row.is_disabled(j);
                 let is_selected = !disabled && j == *selected;
-                if is_selected {
-                    c.fill_rrect(
-                        Rect {
-                            y: face.y + 1.5,
-                            ..face
-                        },
-                        radius - 3.0,
-                        theme::Color::black(0.30),
-                    );
-                    c.fill_rrect(face, radius - 3.0, theme::SELECTED_BG);
-                    c.wash(face, radius - 3.0, theme::GLASS_LIGHT)?;
-                    c.rim(face, radius - 3.0)?;
-                }
-                if !disabled && let Some(bg) = highlight(p.hot, p.pressed, Part::Segment(i, j)) {
-                    c.fill_rrect(face, radius - 3.0, bg);
-                }
+                let hovered =
+                    highlight(p.hot, p.pressed, Part::Segment(i, j)).filter(|_| !disabled);
+                draw_choice_face(c, face, radius - 3.0, is_selected, hovered)?;
                 let color = if disabled {
                     theme::ICON_DISABLED
                 } else if is_selected {

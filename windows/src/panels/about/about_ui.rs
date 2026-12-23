@@ -76,6 +76,9 @@ impl App {
         if (self.settings_open && self.about_open) || self.win.is_pip() || self.ui.is_none() {
             return;
         }
+        if self.leave_editor_for(App::open_about) {
+            return;
+        }
         let dir = exe_dir().unwrap_or_default();
         let components = read_components(&dir);
         let has_licences = dir.join("licenses").is_dir();

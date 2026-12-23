@@ -13,6 +13,9 @@ use lanterna_core::panels::remote::{qr_shape, remote_rows};
 
 impl App {
     pub(super) fn show_phone_remote_panel(&mut self) {
+        if self.leave_editor_for(App::show_phone_remote_panel) {
+            return;
+        }
         let rows = self.phone_remote_rows();
         let qr = self.remote.image.clone();
         self.show_overlay(OverlayKind::PhoneRemote, |app| {

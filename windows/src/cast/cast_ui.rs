@@ -241,6 +241,9 @@ impl App {
         if self.cast_active() || !self.has_media || self.shutting_down {
             return;
         }
+        if self.leave_editor_for(move |app| app.start_cast(device_id)) {
+            return;
+        }
         let Some(outcome) = self
             .cast_request(device_id)
             .and_then(|request| self.cast.mode.start(request))

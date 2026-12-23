@@ -160,7 +160,7 @@ impl App {
         }
         let hovered = self.mouse_inside
             && self.controls_visible
-            && !self.settings_open
+            && !self.overlay_hides_bar()
             && !self.menu_open
             && (self.hover.is_some_and(WidgetId::is_volume)
                 || self.ui.as_ref().is_some_and(|u| {
@@ -266,7 +266,7 @@ impl App {
             && self.drag == Drag::None
             && self.pressed.is_none()
             && !self.menu_open
-            && !self.settings_open
+            && !self.overlay_hides_bar()
             && self.hover != Some(WidgetId::Seek)
         {
             self.hover
@@ -380,7 +380,7 @@ impl App {
             && self.drag == Drag::None
             && self.pressed.is_none()
             && !self.menu_open
-            && !self.settings_open
+            && !self.overlay_hides_bar()
             && let Some(id) = self.bar_tooltip_for
             && let Some(text) = self.bar_tooltip_text(id)
             && let Some(anchor_px) = self.bar_widget_center_x_px(id)

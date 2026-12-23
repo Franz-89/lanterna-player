@@ -20,7 +20,7 @@ use lanterna_core::video360::look::{self as look360, LookDrag};
 impl App {
     /// True when the current video is shown as a sphere.
     pub(crate) fn is_360(&self) -> bool {
-        self.has_media && self.profile.view360 && self.projection.is_360()
+        self.has_media && self.profile_now().view360 && self.projection.is_360()
     }
 
     /// The orient exists for 360 video outside Picture-in-Picture.

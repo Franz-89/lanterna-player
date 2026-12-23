@@ -158,7 +158,7 @@ impl App {
         MenuFacts {
             has_media: self.has_media,
             loading: self.loading,
-            profile: self.profile,
+            profile: self.profile_now(),
             is_360: self.is_360(),
             can_level: self.projection.can_level(),
             pip: self.win.is_pip(),

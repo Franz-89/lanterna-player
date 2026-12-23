@@ -64,6 +64,9 @@ impl App {
         let Some(load) = self.current_gear_load() else {
             return;
         };
+        if self.leave_editor_for(move |app| app.open_gear(by_keyboard)) {
+            return;
+        }
         let state = self.gear_menu_state();
         self.gear_status = Some(self.gear_status());
         self.show_overlay(OverlayKind::Gear, |app| {
