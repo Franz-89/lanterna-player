@@ -4,7 +4,6 @@
 use super::keys::CAP_TEXTS;
 use super::{Chord, Command, Key, Mods, Platform, ROWS, Row, Situation, Texts, Topic};
 use crate::common::messages::shortcut_spoken;
-use crate::media::formats::MediaKind;
 use crate::media::profile::{KeyScope, MediaProfile};
 
 /// The modifiers a row must have for `held`, best first. Shift is optional: with it, the rows of Shift win
@@ -145,7 +144,7 @@ fn topic_in_panel(row: &Row, model_open: bool) -> Option<Topic> {
     }
     let model = Situation {
         has_media: true,
-        profile: MediaProfile::for_kind(MediaKind::Model),
+        profile: MediaProfile::MODEL,
         ..Situation::default()
     };
     row.command.resolve(&model)?;
