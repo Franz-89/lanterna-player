@@ -465,10 +465,11 @@ fn a_picture_drawn_in_part_keeps_the_host_ticking_until_the_whole_one() {
     let v = big_cloud_view();
     v.tick(0.0);
     v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+    keep_unsettled(&v);
     assert!(v.tick(0.1));
     assert!(budget(&v) < usize::MAX);
     // The moment to settle runs out after the frame was asked for and before the host asks whether to go on.
-    std::thread::sleep(std::time::Duration::from_millis(220));
+    let_settle(&v);
     assert!(v.is_animating(), "the picture on screen is a partial one");
     assert!(v.tick(0.4));
     assert_eq!(budget(&v), usize::MAX);
@@ -481,7 +482,7 @@ fn a_drag_held_still_does_not_keep_the_host_ticking() {
     v.tick(0.0);
     v.begin_drag();
     v.pan(5.0, 0.0, VIEWPORT);
-    std::thread::sleep(std::time::Duration::from_millis(220));
+    let_settle(&v);
     assert!(v.tick(0.1));
     assert!(!v.is_animating());
     assert!(budget(&v) < usize::MAX);
