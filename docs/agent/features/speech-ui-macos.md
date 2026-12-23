@@ -5,9 +5,9 @@ description: The macOS side of generated and translated subtitles - the Rust Spe
 tags: [speech, macos, swift, uniffi, metal]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T20:01:51+01:00
+timestamp: 2026-12-22T23:26:02+01:00
 covers: [macos/Sources/Lanterna/speech/**, macos/Tests/LanternaTests/speech/**, macos/ffi/src/speech/**, macos/ffi/src/speech_ctl/**, macos/ffi/src/speech_ctl.rs]
-src_hash: 027d4a6c3f3f
+src_hash: 29befa8d782c
 ---
 PURPOSE: run the shared speech engine on a Mac. The window logic that Windows and Linux keep in UI code lives here in Rust (`SpeechController`, an exported UniFFI object); Swift only reports playback, draws questions with the native dialog and shows messages.
 ENTRY: `macos/ffi/src/speech_ctl.rs` (`SpeechController`, `SpeechHost` trait implemented by Swift), `macos/Sources/Lanterna/speech/SpeechUI.swift` (the host), `SettingsController+Speech.swift`
