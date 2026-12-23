@@ -1976,8 +1976,8 @@ Still to do, found during this work:
 - Gaussian splats need a renderer of their own: a separate evaluation, after the other formats.
 - [x] WebP textures
 - [x] Draco and meshopt
-- [ ] FBX
-- [ ] 3MF
+- [x] FBX
+- [x] 3MF
 - [ ] Point clouds
 - [x] KTX2 textures
 - [ ] USDZ: trial on real files, then the decision

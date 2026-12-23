@@ -96,6 +96,32 @@ impl<'a> Xml<'a> {
         }
     }
 
+    /// What follows the start tag just read, up to the end tag that closes it: the text between
+    /// and the offset just past that end tag. `None` when a comment, CDATA section or instruction
+    /// comes first, or nothing closes it: the caller then reads tag by tag. The reader does not
+    /// move.
+    pub fn block(&self) -> Option<(&'a [u8], usize)> {
+        let rest = &self.b[self.i..];
+        let mut at = 0;
+        while let Some(p) = rest[at..].iter().position(|&c| c == b'<') {
+            let open = at + p;
+            match rest.get(open + 1) {
+                Some(b'/') => {
+                    let close = rest[open..].iter().position(|&c| c == b'>')?;
+                    return Some((&rest[..open], self.i + open + close + 1));
+                }
+                Some(b'!' | b'?') | None => return None,
+                Some(_) => at = open + 1,
+            }
+        }
+        None
+    }
+
+    /// Continues after `to`, an offset [`block`](Self::block) gave.
+    pub fn advance(&mut self, to: usize) {
+        self.i = to;
+    }
+
     fn skip(&self, from: usize, end: &[u8]) -> Result<usize, ModelError> {
         find(self.b, from, end)
             .map(|at| at + end.len())

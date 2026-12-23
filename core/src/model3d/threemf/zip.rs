@@ -3,6 +3,7 @@
 //! an entry is unpacked into a buffer that grows only with the bytes the decoder really gives,
 //! never with the size the archive declares, and the entries together are limited too.
 
+use std::collections::HashMap;
 use std::io::Read;
 
 use flate2::read::DeflateDecoder;
@@ -10,8 +11,8 @@ use flate2::read::DeflateDecoder;
 use super::super::error::ModelError;
 
 /// Most bytes one entry may unpack to, and all entries read from one package together.
-pub(super) const ENTRY_LIMIT: u64 = 1 << 30;
-pub(super) const TOTAL_LIMIT: u64 = 2 << 30;
+pub(super) const ENTRY_LIMIT: u64 = 512 << 20;
+pub(super) const TOTAL_LIMIT: u64 = 1 << 30;
 /// Entries in the central directory that are read at all.
 const MAX_ENTRIES: usize = 1 << 16;
 
@@ -36,6 +37,8 @@ struct Entry {
 pub(super) struct Package<'a> {
     bytes: &'a [u8],
     entries: Vec<Entry>,
+    /// Index into `entries` by `key(name)`; the first entry of a name wins.
+    by_key: HashMap<String, usize>,
     taken: std::sync::atomic::AtomicU64,
 }
 
@@ -111,9 +114,14 @@ impl<'a> Package<'a> {
             });
             at += 46 + name_len + extra + comment;
         }
+        let mut by_key = HashMap::with_capacity(entries.len());
+        for (i, e) in entries.iter().enumerate() {
+            by_key.entry(key(&e.name)).or_insert(i);
+        }
         Ok(Self {
             bytes,
             entries,
+            by_key,
             taken: std::sync::atomic::AtomicU64::new(0),
         })
     }
@@ -127,8 +135,7 @@ impl<'a> Package<'a> {
     }
 
     fn find(&self, name: &str) -> Option<&Entry> {
-        let wanted = key(name);
-        self.entries.iter().find(|e| key(&e.name) == wanted)
+        self.by_key.get(&key(name)).map(|&i| &self.entries[i])
     }
 
     /// The bytes of a part, `None` when the package has no such part. `limit` caps this part.

@@ -1,9 +1,13 @@
 //! One 3MF mesh object as a [`Shape`]: positions, and the colours and texture coordinates its
 //! triangles name through their property indices. A mesh with no properties keeps its shared
-//! vertices; a mesh with properties gets one vertex per triangle corner (the scene welds equal
-//! ones again) and its triangles are grouped by texture.
+//! vertices; a mesh with properties gets one vertex per distinct (vertex, property) pair, welded
+//! here, and its triangles are grouped by texture.
 
 use super::super::error::ModelError;
+use rayon::prelude::*;
+
+use super::super::mesh::PARALLEL_MIN_TRIANGLES;
+use super::super::normals::weld_keys;
 use super::super::place::{Run, Shape};
 use super::super::scene::Vertex;
 use super::model::{Model, NONE, Object, Prop};
@@ -102,15 +106,19 @@ pub(super) fn build(
     }
 
     let triangles = mesh.indices.len() / 3;
+    let none = Prop {
+        pid: NONE,
+        p: [NONE; 3],
+    };
+    // Per triangle: the property group, the property index of each corner (a base material
+    // belongs to the whole triangle, so its first index counts for all three) and, when the group
+    // is a texture, the slot of that texture.
+    let textured =
+        !model.tex_groups.is_empty() || !model.composites.is_empty() || !model.multi.is_empty();
     let mut textures: Vec<u32> = Vec::new();
-    let mut slot_of = vec![0u32; triangles];
-    let mut corners = vec![Vertex::default(); triangles * 3];
-    let mut colors = fallback.is_some();
-    for t in 0..triangles {
-        let prop = mesh.props.get(t).copied().unwrap_or(Prop {
-            pid: NONE,
-            p: [NONE; 3],
-        });
+    let mut slot_of = vec![0u32; if textured { triangles } else { 0 }];
+    let look_of = |t: usize| -> (u32, [u32; 3]) {
+        let prop = mesh.props.get(t).copied().unwrap_or(none);
         let pid = if prop.pid != NONE {
             prop.pid
         } else {
@@ -118,29 +126,29 @@ pub(super) fn build(
         };
         let own = prop.p[0] != NONE;
         let at = |k: usize| if own { prop.p[k] } else { object.pindex };
-        for k in 0..3 {
-            let v = &mut corners[t * 3 + k];
-            v.position = mesh.vertices[mesh.indices[t * 3 + k] as usize];
-            v.color = tint;
-            // A base material belongs to the whole triangle: its first index counts.
-            let index = if is_base(model, pid) { at(0) } else { at(k) };
-            match look(model, pid, index, 0) {
-                Look::Color(c) => {
-                    v.color = c;
-                    colors = true;
-                }
-                Look::Texture { texture, uv } => {
-                    v.uv = [uv[0], 1.0 - uv[1]];
-                    let slot = match textures.iter().position(|&x| x == texture) {
-                        Some(i) => i + 1,
-                        None => {
-                            textures.push(texture);
-                            textures.len()
-                        }
-                    };
-                    slot_of[t] = slot as u32;
-                }
-                Look::Nothing => {}
+        let all = is_base(model, pid);
+        (
+            pid,
+            std::array::from_fn(|k| if all { at(0) } else { at(k) }),
+        )
+    };
+    let looks: Vec<(u32, [u32; 3])> = if triangles > PARALLEL_MIN_TRIANGLES {
+        (0..triangles).into_par_iter().map(look_of).collect()
+    } else {
+        (0..triangles).map(look_of).collect()
+    };
+    let corner_look = |t: usize| looks[t];
+    if textured {
+        for (t, slot) in slot_of.iter_mut().enumerate() {
+            let (pid, idx) = corner_look(t);
+            if let Look::Texture { texture, .. } = look(model, pid, idx[0], 0) {
+                *slot = match textures.iter().position(|&x| x == texture) {
+                    Some(i) => i as u32 + 1,
+                    None => {
+                        textures.push(texture);
+                        textures.len() as u32
+                    }
+                };
             }
         }
     }
@@ -150,24 +158,68 @@ pub(super) fn build(
     if !textures.is_empty() {
         order.sort_by_key(|&t| slot_of[t as usize]);
     }
-    let mut vertices = Vec::with_capacity(triangles * 3);
+    let slot = |t: u32| slot_of.get(t as usize).copied().unwrap_or(0);
     let mut runs: Vec<Run> = Vec::new();
-    for &t in &order {
-        let slot = slot_of[t as usize];
-        vertices.extend_from_slice(&corners[t as usize * 3..t as usize * 3 + 3]);
+    for (j, &t) in order.iter().enumerate() {
         match runs.last_mut() {
-            Some(r) if r.slot == slot => r.count += 3,
+            Some(r) if r.slot == slot(t) => r.count += 3,
             _ => runs.push(Run {
-                slot,
-                first: vertices.len() as u32 - 3,
+                slot: slot(t),
+                first: j as u32 * 3,
                 count: 3,
             }),
         }
     }
+
+    // Corners with the same vertex and the same property are one vertex.
+    let corners = order.len() * 3;
+    let key = |c: usize| {
+        let t = order[c / 3] as usize;
+        let (pid, idx) = corner_look(t);
+        [mesh.indices[t * 3 + c % 3], pid, idx[c % 3]]
+    };
+    let rep = weld_keys(corners, key);
+    let mut indices = vec![0u32; corners];
+    let mut firsts: Vec<u32> = Vec::new();
+    for c in 0..corners {
+        indices[c] = if rep[c] as usize == c {
+            firsts.push(c as u32);
+            firsts.len() as u32 - 1
+        } else {
+            indices[rep[c] as usize]
+        };
+    }
+    drop(rep);
+    let coloured = std::sync::atomic::AtomicBool::new(false);
+    let make = |&c: &u32| {
+        let c = c as usize;
+        let t = order[c / 3] as usize;
+        let (pid, idx) = corner_look(t);
+        let mut v = Vertex {
+            position: mesh.vertices[mesh.indices[t * 3 + c % 3] as usize],
+            color: tint,
+            ..Vertex::default()
+        };
+        match look(model, pid, idx[c % 3], 0) {
+            Look::Color(c) => {
+                v.color = c;
+                coloured.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            Look::Texture { uv, .. } => v.uv = [uv[0], 1.0 - uv[1]],
+            Look::Nothing => {}
+        }
+        v
+    };
+    let vertices: Vec<Vertex> = if firsts.len() > PARALLEL_MIN_TRIANGLES {
+        firsts.par_iter().map(make).collect()
+    } else {
+        firsts.iter().map(make).collect()
+    };
+    let colors = fallback.is_some() || coloured.load(std::sync::atomic::Ordering::Relaxed);
     Ok(Built {
         shape: Shape {
-            indices: (0..vertices.len() as u32).collect(),
             vertices,
+            indices,
             runs,
             normals: false,
             colors,

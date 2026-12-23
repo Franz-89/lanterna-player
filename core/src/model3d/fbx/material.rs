@@ -27,6 +27,8 @@ pub(super) struct Converter<'a> {
     by_material: HashMap<u32, u32>,
     by_texture: HashMap<(u32, u8, u32), Option<u32>>,
     missing: HashSet<PathBuf>,
+    /// The folders a bare texture name is looked for in, listed on first use.
+    folders: Option<Vec<PathBuf>>,
     separate_metal: usize,
     over_limit: usize,
 }
@@ -74,6 +76,7 @@ impl<'a> Converter<'a> {
             by_material: HashMap::new(),
             by_texture: HashMap::new(),
             missing: HashSet::new(),
+            folders: None,
             separate_metal: 0,
             over_limit: 0,
         }
@@ -120,11 +123,12 @@ impl<'a> Converter<'a> {
         // A texture on the colour replaces the constant colour; the factor still applies.
         let factor = real(&pbr.base_factor).unwrap_or(1.0);
         match (color_texture, rgb(&pbr.base_color)) {
+            // The factor multiplies the colour as stored (ufbx, Blender), then the result is decoded.
             (None, Some(c)) => {
                 out.base_color = [
-                    srgb_to_linear(c[0]) * factor,
-                    srgb_to_linear(c[1]) * factor,
-                    srgb_to_linear(c[2]) * factor,
+                    srgb_to_linear(c[0] * factor),
+                    srgb_to_linear(c[1] * factor),
+                    srgb_to_linear(c[2] * factor),
                     1.0,
                 ];
             }
@@ -133,15 +137,7 @@ impl<'a> Converter<'a> {
         }
         out.base_color_texture = color_texture;
 
-        // A transparency factor of 1 (fully clear) is what Maya and Max write on opaque surfaces,
-        // so only the partial values count.
-        let alpha = real(&pbr.opacity)
-            .or_else(|| {
-                real(&fbx.transparency_factor)
-                    .filter(|&t| t < 1.0)
-                    .map(|t| 1.0 - t)
-            })
-            .map_or(1.0, |a| a.clamp(0.0, 1.0));
+        let alpha = self.opacity(m);
         if alpha < 1.0 {
             out.base_color[3] = alpha;
             out.alpha = AlphaMode::Blend;
@@ -177,11 +173,10 @@ impl<'a> Converter<'a> {
         let glow = self.map_texture(&pbr.emission_color, TextureRole::Glow);
         let gain = real(&pbr.emission_factor).unwrap_or(1.0).max(0.0);
         out.emissive = match rgb(&pbr.emission_color) {
-            Some(c) => [
-                srgb_to_linear(c[0]) * gain,
-                srgb_to_linear(c[1]) * gain,
-                srgb_to_linear(c[2]) * gain,
-            ],
+            // Multiplied as stored like the base colour; a gain over 1 is an intensity and
+            // multiplies the decoded colour instead.
+            Some(c) if gain <= 1.0 => c.map(|v| srgb_to_linear(v * gain)),
+            Some(c) => c.map(|v| srgb_to_linear(v) * gain),
             None => [0.0; 3],
         };
         // A glow texture with no colour of its own shows as it is.
@@ -199,6 +194,35 @@ impl<'a> Converter<'a> {
         out.double_sided = m.features.double_sided.enabled;
         out.unlit = m.features.unlit.enabled;
         out
+    }
+
+    /// The opacity of a material: the PBR opacity when ufbx has one (Blender, glTF, Standard
+    /// Surface), else the classic `Opacity` property, else the transparency of Lambert and Phong.
+    /// That is the factor times the transparent colour, and the factor alone when there is no
+    /// colour; exporters write a factor of 1 with a black colour (or none) on opaque surfaces, so a
+    /// factor of 1 alone counts as opaque.
+    fn opacity(&self, m: &ufbx::Material) -> f32 {
+        let alpha = if let Some(a) = real(&m.pbr.opacity) {
+            a
+        } else if let Some(a) = m
+            .element
+            .props
+            .find_prop("Opacity")
+            .map(|p| p.value_vec4.x as f32)
+            .filter(|a| a.is_finite())
+        {
+            a
+        } else {
+            let factor = real(&m.fbx.transparency_factor);
+            let color = rgb(&m.fbx.transparency_color);
+            let transparency = match (factor, color) {
+                (f, Some(c)) => f.unwrap_or(1.0) * (c[0] + c[1] + c[2]) / 3.0,
+                (Some(f), None) if f < 1.0 => f,
+                _ => 0.0,
+            };
+            1.0 - transparency
+        };
+        alpha.clamp(0.0, 1.0)
     }
 
     /// Roughness in green and metalness in blue need one image; two images (or one alone) cannot
@@ -278,11 +302,14 @@ impl<'a> Converter<'a> {
                 return Some(TextureSource::File(path));
             }
         }
+        let folders = self.folders.get_or_insert_with(|| side_folders(base));
         for name in &names {
             let bare = file_name(name);
-            for folder in side_folders(base) {
-                let path = folder.join(bare);
-                if resource::is_file(&path) {
+            for folder in folders.iter() {
+                // The bare name goes through the same rules as any other, so a drive prefix or a
+                // stream suffix cannot leave the folder.
+                if let Some(path) = resource::resolve(folder, bare).filter(|p| resource::is_file(p))
+                {
                     return Some(TextureSource::File(path));
                 }
             }

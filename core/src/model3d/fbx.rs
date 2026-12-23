@@ -22,7 +22,7 @@ use ufbx::{Allocator, AllocatorOpts, CoordinateAxes, FileFormat, LoadOpts, Mirro
 
 use super::error::ModelError;
 use super::format::ModelFormat;
-use super::math::Mat4;
+use super::math::{IDENTITY, Mat4};
 use super::mesh::{MAX_INDICES, MeshBuild, PARALLEL_MIN_TRIANGLES};
 use super::place::{Instance, Placement, assemble};
 use super::scene::{Scene, UpAxis, Warning};
@@ -59,6 +59,7 @@ fn options() -> LoadOpts<'static> {
         no_format_from_extension: true,
         load_external_files: false,
         ignore_animation: true,
+        evaluate_skinning: true,
         ignore_embedded: false,
         node_depth_limit: NODE_DEPTH_LIMIT,
         target_axes: CoordinateAxes::right_handed_y_up(),
@@ -134,7 +135,11 @@ pub(super) fn load(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene, Model
                 };
             Instance {
                 shape: &built.shape,
-                placement: Placement::new(matrix(&p.node.geometry_to_world)),
+                placement: Placement::new(if built.local {
+                    matrix(&p.node.geometry_to_world)
+                } else {
+                    IDENTITY
+                }),
                 slots: list
                     .iter()
                     .enumerate()

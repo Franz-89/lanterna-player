@@ -48,6 +48,8 @@ const MAX_COMPONENT_DEPTH: usize = 32;
 /// Most placements of meshes, and most model parts of one package.
 const MAX_PLACEMENTS: usize = 1 << 18;
 const MAX_PARTS: usize = 4096;
+/// Most objects the placement walk enters.
+const MAX_VISITS: usize = 4 * MAX_PLACEMENTS;
 const DEFAULT_PART: &str = "3D/3dmodel.model";
 const CONTENT_TYPES: &str = "[Content_Types].xml";
 const RELATIONSHIPS: &str = "_rels/.rels";
@@ -250,6 +252,7 @@ struct Walk<'a> {
     cost: HashMap<(usize, u32), [usize; 2]>,
     out: Vec<Placed>,
     missing: usize,
+    visits: usize,
 }
 
 impl<'a> Walk<'a> {
@@ -260,6 +263,7 @@ impl<'a> Walk<'a> {
             cost: HashMap::new(),
             out: Vec::new(),
             missing: 0,
+            visits: 0,
         }
     }
 
@@ -291,6 +295,11 @@ impl<'a> Walk<'a> {
         let Some(o) = parts[part].1.objects.get(&object) else {
             return Ok([0, 0]);
         };
+        if o.kind == Kind::Hidden {
+            // Not drawn, and its components are not walked.
+            self.cost.insert((part, object), [0, 0]);
+            return Ok([0, 0]);
+        }
         let mut total = match (&o.mesh, o.kind) {
             (Some(m), Kind::Model | Kind::Surface) => [
                 m.vertices.len().max(m.indices.len() / 3 * 3),
@@ -332,6 +341,14 @@ impl<'a> Walk<'a> {
             self.missing += 1;
             return Ok(());
         };
+        // A subtree that draws nothing is not walked, however often it is repeated.
+        if self.cost.get(&(part, object)) == Some(&[0, 0]) {
+            return Ok(());
+        }
+        self.visits += 1;
+        if self.visits > MAX_VISITS {
+            return Err(bad("the model has too many parts"));
+        }
         if o.mesh.as_ref().is_some_and(|m| !m.indices.is_empty()) && o.kind != Kind::Hidden {
             if self.out.len() >= MAX_PLACEMENTS {
                 return Err(bad("the model has too many parts"));

@@ -3,29 +3,14 @@
 use ::gltf::json::{self, scene::Node};
 
 use super::super::error::ModelError;
+use super::super::math::{IDENTITY, Mat4, multiply as mul};
+use super::super::place::Placement;
 use super::accessor::bad;
-
-/// Column-major 4x4 matrix, `m[column * 4 + row]` as in glTF.
-type Mat4 = [f32; 16];
-
-const IDENTITY: Mat4 = [
-    1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
-];
 
 /// More visits than this mean the node graph loops or repeats a subtree exponentially.
 const MAX_NODE_VISITS: usize = 2_000_000;
 /// Most placements of meshes that have geometry; every one becomes a job of its own.
 const MAX_PLACEMENTS: usize = 1 << 18;
-
-fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
-    let mut out = [0.0; 16];
-    for c in 0..4 {
-        for r in 0..4 {
-            out[c * 4 + r] = (0..4).map(|k| a[k * 4 + r] * b[c * 4 + k]).sum();
-        }
-    }
-    out
-}
 
 fn local_matrix(node: &Node) -> Mat4 {
     if let Some(m) = node.matrix {
@@ -67,83 +52,16 @@ fn local_matrix(node: &Node) -> Mat4 {
     m
 }
 
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-/// A placement of a mesh: what happens to its positions and normals.
-pub(super) struct Placement {
+/// A placement of a mesh: which mesh, and what happens to its positions and normals.
+pub(super) struct Placed {
     pub mesh: usize,
-    m: Mat4,
-    /// Columns of the cofactor matrix of the upper 3x3, signed by the determinant: the normal matrix
-    /// up to a positive scale.
-    normal: [[f32; 3]; 3],
-    identity: bool,
-    /// A mirroring transform reverses the winding of every triangle.
-    pub flip: bool,
-}
-
-impl Placement {
-    fn new(mesh: usize, m: Mat4) -> Self {
-        let c0 = [m[0], m[1], m[2]];
-        let c1 = [m[4], m[5], m[6]];
-        let c2 = [m[8], m[9], m[10]];
-        let n0 = cross(c1, c2);
-        let det = c0[0] * n0[0] + c0[1] * n0[1] + c0[2] * n0[2];
-        let sign = if det < 0.0 { -1.0 } else { 1.0 };
-        let scaled = |v: [f32; 3]| v.map(|x| x * sign);
-        Self {
-            mesh,
-            m,
-            normal: [scaled(n0), scaled(cross(c2, c0)), scaled(cross(c0, c1))],
-            identity: m == IDENTITY,
-            flip: det < 0.0,
-        }
-    }
-
-    #[inline]
-    pub fn point(&self, p: [f32; 3]) -> [f32; 3] {
-        if self.identity {
-            return p;
-        }
-        let m = &self.m;
-        [
-            m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
-            m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
-            m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14],
-        ]
-    }
-
-    /// The transformed normal, unit length (a zero vector stays zero).
-    #[inline]
-    pub fn normal(&self, n: [f32; 3]) -> [f32; 3] {
-        let c = &self.normal;
-        let v = if self.identity {
-            n
-        } else {
-            [
-                c[0][0] * n[0] + c[1][0] * n[1] + c[2][0] * n[2],
-                c[0][1] * n[0] + c[1][1] * n[1] + c[2][1] * n[2],
-                c[0][2] * n[0] + c[1][2] * n[1] + c[2][2] * n[2],
-            ]
-        };
-        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        if len > 0.0 && len.is_finite() {
-            [v[0] / len, v[1] / len, v[2] / len]
-        } else {
-            [0.0; 3]
-        }
-    }
+    pub at: Placement,
 }
 
 /// Where the meshes of the default scene are placed.
 pub(super) struct Placements {
     /// Every placement of a mesh that has something to draw, in file order.
-    pub list: Vec<Placement>,
+    pub list: Vec<Placed>,
     /// How many times each mesh is placed, with or without geometry: the primitives that are
     /// skipped are counted from this, once per mesh.
     pub uses: Vec<usize>,
@@ -163,8 +81,8 @@ pub(super) fn placements(
 ) -> Result<Placements, ModelError> {
     let mut total = [0usize; 2];
     let mut uses = vec![0usize; root.meshes.len()];
-    let mut out: Vec<Placement> = Vec::new();
-    let mut place = |mesh: usize, m: Mat4, out: &mut Vec<Placement>| {
+    let mut out: Vec<Placed> = Vec::new();
+    let mut place = |mesh: usize, m: Mat4, out: &mut Vec<Placed>| {
         uses[mesh] += 1;
         let c = cost.get(mesh).copied().unwrap_or([0; 2]);
         if c[0] > 0 {
@@ -172,7 +90,10 @@ pub(super) fn placements(
             if total[0] > limit[0] || total[1] > limit[1] || out.len() >= MAX_PLACEMENTS {
                 return Err(bad("the model has too many vertices"));
             }
-            out.push(Placement::new(mesh, m));
+            out.push(Placed {
+                mesh,
+                at: Placement::new(m),
+            });
         }
         Ok(())
     };

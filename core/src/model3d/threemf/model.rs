@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use rayon::prelude::*;
+
 use super::super::error::ModelError;
 use super::super::mesh::{MAX_INDICES, MAX_VERTICES};
 use super::super::scan::{parse_f32, parse_i64};
@@ -263,6 +265,14 @@ struct Reader {
     group: u32,
     group_data: GroupData,
     vertex_total: usize,
+    /// Set when a `<vertices>` or `<triangles>` start tag was read: its body can be taken whole.
+    bulk: Option<Bulk>,
+}
+
+#[derive(Clone, Copy)]
+enum Bulk {
+    Vertices,
+    Triangles,
 }
 
 #[derive(Default)]
@@ -288,15 +298,139 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Model, ModelError> {
         group: NONE,
         group_data: GroupData::default(),
         vertex_total: 0,
+        bulk: None,
     };
     while let Some(event) = xml.next()? {
         match event {
-            Event::Start(tag) => r.start(&tag, false)?,
+            Event::Start(tag) => {
+                r.start(&tag, false)?;
+                if let Some(kind) = r.bulk.take()
+                    && let Some((body, end)) = xml.block()
+                    && r.read_block(kind, body)?
+                {
+                    xml.advance(end);
+                    r.end()?;
+                }
+            }
             Event::Empty(tag) => r.start(&tag, true)?,
             Event::End => r.end()?,
         }
     }
     Ok(r.model)
+}
+
+fn read_vertex(tag: &Tag) -> Result<[f32; 3], ModelError> {
+    let mut v = [0f32; 3];
+    for (name, value) in tag.attributes() {
+        let slot = match name {
+            b"x" => 0,
+            b"y" => 1,
+            b"z" => 2,
+            _ => continue,
+        };
+        v[slot] = parse_f32(value)
+            .filter(|f| f.is_finite())
+            .ok_or_else(|| bad("a vertex coordinate is not a number"))?;
+    }
+    Ok(v)
+}
+
+/// The vertex indices, the property indices and the property group of a `<triangle>`.
+fn read_triangle(tag: &Tag) -> Result<([u32; 3], [u32; 3], u32), ModelError> {
+    let (mut v, mut p, mut pid) = ([NONE; 3], [NONE; 3], NONE);
+    for (name, value) in tag.attributes() {
+        let (slot, target): (usize, &mut [u32; 3]) = match name {
+            b"v1" => (0, &mut v),
+            b"v2" => (1, &mut v),
+            b"v3" => (2, &mut v),
+            b"p1" => (0, &mut p),
+            b"p2" => (1, &mut p),
+            b"p3" => (2, &mut p),
+            b"pid" => {
+                pid = index(value).unwrap_or(NONE);
+                continue;
+            }
+            _ => continue,
+        };
+        target[slot] = index(value).ok_or_else(|| bad("a triangle index is not a number"))?;
+    }
+    if v.contains(&NONE) {
+        return Err(bad("a triangle misses a vertex"));
+    }
+    Ok((v, p, pid))
+}
+
+/// Adds a triangle to a mesh whose properties are kept lazily: the list exists once some triangle
+/// names a property, and the triangles before that one have none.
+fn push_triangle(mesh: &mut Mesh, v: [u32; 3], mut p: [u32; 3], pid: u32) {
+    if pid != NONE || p[0] != NONE {
+        mesh.props.resize(mesh.indices.len() / 3, Prop::NONE);
+        if p[0] != NONE {
+            p[1] = if p[1] == NONE { p[0] } else { p[1] };
+            p[2] = if p[2] == NONE { p[0] } else { p[2] };
+        }
+        mesh.props.push(Prop { pid, p });
+    } else if !mesh.props.is_empty() {
+        mesh.props.push(Prop::NONE);
+    }
+    mesh.indices.extend_from_slice(&v);
+}
+
+enum Chunk {
+    /// The text holds something other than plain element tags: read it tag by tag instead.
+    Other,
+    Bad(ModelError),
+}
+
+/// A body as pieces that start at a tag, about equal in size, for as many threads as there are.
+fn split_block(body: &[u8]) -> Vec<&[u8]> {
+    const SMALL: usize = 1 << 18;
+    let wanted = if body.len() < SMALL {
+        1
+    } else {
+        rayon::current_num_threads() * 4
+    };
+    let mut pieces = Vec::with_capacity(wanted);
+    let mut from = 0;
+    for k in 1..wanted {
+        let target = (body.len() / wanted * k).max(from);
+        let Some(p) = body[target..].iter().position(|&c| c == b'<') else {
+            break;
+        };
+        if target + p > from {
+            pieces.push(&body[from..target + p]);
+            from = target + p;
+        }
+    }
+    pieces.push(&body[from..]);
+    pieces
+}
+
+fn vertex_chunk(text: &[u8]) -> Result<Vec<[f32; 3]>, Chunk> {
+    let mut out = Vec::with_capacity(text.len() / 28 + 1);
+    let mut xml = Xml::new(text);
+    while let Some(event) = xml.next().map_err(Chunk::Bad)? {
+        let Event::Empty(tag) = event else {
+            return Err(Chunk::Other);
+        };
+        out.push(read_vertex(&tag).map_err(Chunk::Bad)?);
+    }
+    Ok(out)
+}
+
+fn triangle_chunk(text: &[u8]) -> Result<(Vec<u32>, Option<Vec<Prop>>), Chunk> {
+    let mut mesh = Mesh::default();
+    mesh.indices.reserve(text.len() / 16 + 3);
+    let mut xml = Xml::new(text);
+    while let Some(event) = xml.next().map_err(Chunk::Bad)? {
+        let Event::Empty(tag) = event else {
+            return Err(Chunk::Other);
+        };
+        let (v, p, pid) = read_triangle(&tag).map_err(Chunk::Bad)?;
+        push_triangle(&mut mesh, v, p, pid);
+    }
+    let props = (!mesh.props.is_empty()).then_some(mesh.props);
+    Ok((mesh.indices, props))
 }
 
 impl Reader {
@@ -431,12 +565,18 @@ impl Reader {
                 }
                 In::Mesh
             }
-            b"vertices" => In::Vertices,
+            b"vertices" => {
+                self.bulk = (!empty).then_some(Bulk::Vertices);
+                In::Vertices
+            }
             b"vertex" if self.stack.last() == Some(&In::Vertices) => {
                 self.vertex(tag)?;
                 In::Other
             }
-            b"triangles" => In::Triangles,
+            b"triangles" => {
+                self.bulk = (!empty).then_some(Bulk::Triangles);
+                In::Triangles
+            }
             b"triangle" if self.stack.last() == Some(&In::Triangles) => {
                 self.triangle(tag)?;
                 In::Other
@@ -478,10 +618,24 @@ impl Reader {
                 self.model.items.push(item);
                 In::Other
             }
-            _ => {
-                let _ = empty;
+            // Base materials belong to the core namespace.
+            b"basematerials" => {
+                self.group = tag
+                    .get(b"id")
+                    .and_then(index)
+                    .ok_or_else(|| bad("a resource has no id"))?;
+                self.group_data = GroupData::default();
+                In::Base
+            }
+            b"base" if self.stack.last() == Some(&In::Base) => {
+                let color = tag
+                    .get(b"displaycolor")
+                    .and_then(parse_color)
+                    .unwrap_or([255; 4]);
+                self.group_data.colors.push(color);
                 In::Other
             }
+            _ => In::Other,
         })
     }
 
@@ -495,18 +649,7 @@ impl Reader {
     }
 
     fn vertex(&mut self, tag: &Tag) -> Result<(), ModelError> {
-        let mut v = [0f32; 3];
-        for (name, value) in tag.attributes() {
-            let slot = match name {
-                b"x" => 0,
-                b"y" => 1,
-                b"z" => 2,
-                _ => continue,
-            };
-            v[slot] = parse_f32(value)
-                .filter(|f| f.is_finite())
-                .ok_or_else(|| bad("a vertex coordinate is not a number"))?;
-        }
+        let v = read_vertex(tag)?;
         self.vertex_total += 1;
         if self.vertex_total > MAX_VERTICES {
             return Err(bad("the model has too many vertices"));
@@ -518,46 +661,81 @@ impl Reader {
     }
 
     fn triangle(&mut self, tag: &Tag) -> Result<(), ModelError> {
-        let (mut v, mut p, mut pid) = ([NONE; 3], [NONE; 3], NONE);
-        for (name, value) in tag.attributes() {
-            let (slot, target): (usize, &mut [u32; 3]) = match name {
-                b"v1" => (0, &mut v),
-                b"v2" => (1, &mut v),
-                b"v3" => (2, &mut v),
-                b"p1" => (0, &mut p),
-                b"p2" => (1, &mut p),
-                b"p3" => (2, &mut p),
-                b"pid" => {
-                    pid = index(value).unwrap_or(NONE);
-                    continue;
-                }
-                _ => continue,
-            };
-            target[slot] = index(value).ok_or_else(|| bad("a triangle index is not a number"))?;
-        }
-        if v.contains(&NONE) {
-            return Err(bad("a triangle misses a vertex"));
-        }
+        let (v, p, pid) = read_triangle(tag)?;
         let Some(mesh) = self.in_object().and_then(|o| o.mesh.as_mut()) else {
             return Ok(());
         };
         if mesh.indices.len() + 3 > MAX_INDICES {
             return Err(bad("the model has too many triangles"));
         }
-        let has_prop = pid != NONE || p[0] != NONE;
-        if has_prop {
-            // Triangles before this one have no property of their own.
-            mesh.props.resize(mesh.indices.len() / 3, Prop::NONE);
-            if p[0] != NONE {
-                p[1] = if p[1] == NONE { p[0] } else { p[1] };
-                p[2] = if p[2] == NONE { p[0] } else { p[2] };
-            }
-            mesh.props.push(Prop { pid, p });
-        } else if !mesh.props.is_empty() {
-            mesh.props.push(Prop::NONE);
-        }
-        mesh.indices.extend_from_slice(&v);
+        push_triangle(mesh, v, p, pid);
         Ok(())
+    }
+
+    /// Reads the whole body of a `<vertices>` or `<triangles>` element, in chunks on all cores.
+    /// `false` when the body holds anything but plain element tags; nothing was changed then and
+    /// the caller reads it tag by tag.
+    fn read_block(&mut self, kind: Bulk, body: &[u8]) -> Result<bool, ModelError> {
+        let pieces = split_block(body);
+        match kind {
+            Bulk::Vertices => {
+                let parts: Vec<_> = pieces.par_iter().map(|c| vertex_chunk(c)).collect();
+                let mut all = Vec::with_capacity(parts.iter().flatten().map(Vec::len).sum());
+                for part in parts {
+                    match part {
+                        Ok(v) => all.extend(v),
+                        Err(Chunk::Other) => return Ok(false),
+                        Err(Chunk::Bad(e)) => return Err(e),
+                    }
+                }
+                if self.vertex_total + all.len() > MAX_VERTICES {
+                    return Err(bad("the model has too many vertices"));
+                }
+                self.vertex_total += all.len();
+                if let Some(mesh) = self.in_object().and_then(|o| o.mesh.as_mut()) {
+                    mesh.vertices.extend(all);
+                }
+            }
+            Bulk::Triangles => {
+                let parts: Vec<_> = pieces.par_iter().map(|c| triangle_chunk(c)).collect();
+                let mut indices = Vec::new();
+                let mut props: Vec<Option<Vec<Prop>>> = Vec::new();
+                for part in parts {
+                    match part {
+                        Ok((i, p)) => {
+                            indices.push(i);
+                            props.push(p);
+                        }
+                        Err(Chunk::Other) => return Ok(false),
+                        Err(Chunk::Bad(e)) => return Err(e),
+                    }
+                }
+                let Some(mesh) = self.in_object().and_then(|o| o.mesh.as_mut()) else {
+                    return Ok(true);
+                };
+                let added: usize = indices.iter().map(Vec::len).sum();
+                if mesh.indices.len() + added > MAX_INDICES {
+                    return Err(bad("the model has too many triangles"));
+                }
+                let any = props.iter().any(Option::is_some) || !mesh.props.is_empty();
+                if any {
+                    mesh.props.resize(mesh.indices.len() / 3, Prop::NONE);
+                }
+                mesh.indices.reserve(added);
+                for (i, p) in indices.into_iter().zip(props) {
+                    if any {
+                        match p {
+                            Some(p) => mesh.props.extend(p),
+                            None => mesh
+                                .props
+                                .extend(std::iter::repeat_n(Prop::NONE, i.len() / 3)),
+                        }
+                    }
+                    mesh.indices.extend(i);
+                }
+            }
+        }
+        Ok(true)
     }
 
     fn material(&mut self, local: &[u8], tag: &Tag) -> Result<In, ModelError> {
@@ -567,19 +745,6 @@ impl Reader {
                 .ok_or_else(|| bad("a resource has no id"))
         };
         Ok(match local {
-            b"basematerials" => {
-                self.group = id()?;
-                self.group_data = GroupData::default();
-                In::Base
-            }
-            b"base" if self.stack.last() == Some(&In::Base) => {
-                let color = tag
-                    .get(b"displaycolor")
-                    .and_then(parse_color)
-                    .unwrap_or([255; 4]);
-                self.group_data.colors.push(color);
-                In::Other
-            }
             b"colorgroup" => {
                 self.group = id()?;
                 self.group_data = GroupData::default();

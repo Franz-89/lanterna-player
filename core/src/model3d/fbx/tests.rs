@@ -536,6 +536,60 @@ fn phong_shininess_and_transparency_become_roughness_and_alpha() {
     }
 }
 
+fn one_material(props: Vec<N>) -> crate::model3d::Material {
+    let mat = material(300, "m", "phong", props);
+    let nodes = one_triangle(&Y_UP, vec![], vec![mat], vec![connect(300, 200)]);
+    load_fbx(&binary(&nodes)).unwrap().materials.remove(0)
+}
+
+#[test]
+fn opaque_exporter_defaults_stay_opaque_and_classic_opacity_counts() {
+    // Maya: a transparency factor of 1 with a black transparent colour is an opaque surface.
+    let m = one_material(vec![
+        prop("TransparencyFactor", "Number", &[1.0]),
+        prop("TransparentColor", "Color", &[0.0, 0.0, 0.0]),
+    ]);
+    assert_eq!(m.alpha, AlphaMode::Opaque);
+    // A factor of 0.5 with a mid-grey transparent colour is a quarter transparent.
+    let m = one_material(vec![
+        prop("TransparencyFactor", "Number", &[0.5]),
+        prop("TransparentColor", "Color", &[0.5, 0.5, 0.5]),
+    ]);
+    assert!((m.base_color[3] - 0.75).abs() < 1e-5, "{:?}", m.base_color);
+    // The classic Opacity property.
+    let m = one_material(vec![prop("Opacity", "Number", &[0.4])]);
+    assert_eq!(m.alpha, AlphaMode::Blend);
+    assert!((m.base_color[3] - 0.4).abs() < 1e-5);
+}
+
+#[test]
+fn the_diffuse_factor_multiplies_the_colour_as_stored() {
+    let m = one_material(vec![
+        prop("DiffuseColor", "Color", &[0.5, 0.5, 0.5]),
+        prop("DiffuseFactor", "Number", &[0.5]),
+    ]);
+    let want = crate::model3d::color::srgb_to_linear(0.25);
+    assert!((m.base_color[0] - want).abs() < 1e-4, "{:?}", m.base_color);
+}
+
+#[test]
+fn a_texture_name_with_a_drive_or_stream_cannot_leave_the_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.png"), b"png").unwrap();
+    for name in ["C:secret.png", "x.png:stream", "/etc/../secret.png"] {
+        let name: &'static str = name;
+        let (objects, links) = texture_objects(name);
+        let nodes = one_triangle(&Y_UP, vec![], objects, links);
+        let scene = load_bytes(&binary(&nodes), ModelFormat::Fbx, Some(dir.path())).unwrap();
+        for t in &scene.textures {
+            if let TextureSource::File(p) = &t.source {
+                assert!(p.starts_with(dir.path()), "{name}: {p:?}");
+            }
+        }
+    }
+}
+
 fn texture_objects(file: &'static str) -> (Vec<N>, Vec<N>) {
     let video = n(
         "Video",
@@ -613,4 +667,68 @@ fn load_finds_an_fbx_by_its_extension_and_content() {
     let path = dir.path().join("Part.FBX");
     std::fs::write(&path, binary(&sample())).unwrap();
     assert_eq!(load(&path).unwrap().format, ModelFormat::Fbx);
+}
+
+#[test]
+fn a_skinned_mesh_shows_the_saved_pose() {
+    let identity: Vec<f64> = (0..16)
+        .map(|i| if i % 5 == 0 { 1.0 } else { 0.0 })
+        .collect();
+    let bone = n(
+        "Model",
+        vec![P::L(500), P::Object("bone", "Model"), P::S("LimbNode")],
+        vec![
+            n("Version", vec![P::I(232)], vec![]),
+            n(
+                "Properties70",
+                vec![],
+                vec![prop("Lcl Translation", "Lcl Translation", &[0.0, 5.0, 0.0])],
+            ),
+        ],
+    );
+    let skin = n(
+        "Deformer",
+        vec![P::L(600), P::Object("skin", "Deformer"), P::S("Skin")],
+        vec![n("Version", vec![P::I(101)], vec![])],
+    );
+    let cluster = n(
+        "Deformer",
+        vec![
+            P::L(601),
+            P::Object("cluster", "SubDeformer"),
+            P::S("Cluster"),
+        ],
+        vec![
+            n("Version", vec![P::I(100)], vec![]),
+            n("Indexes", vec![P::Ints(vec![0, 1, 2])], vec![]),
+            n("Weights", vec![P::Doubles(vec![1.0; 3])], vec![]),
+            n("Transform", vec![P::Doubles(identity.clone())], vec![]),
+            n("TransformLink", vec![P::Doubles(identity)], vec![]),
+        ],
+    );
+    let nodes = one_triangle(
+        &Y_UP,
+        vec![],
+        vec![bone, skin, cluster],
+        vec![
+            connect(500, 0),
+            connect(600, 100),
+            connect(601, 600),
+            connect(500, 601),
+        ],
+    );
+    for bytes in both(&nodes) {
+        let scene = load_fbx(&bytes).unwrap();
+        // The triangle lies in y 0..1 and the bone sits five units up.
+        assert!(
+            (scene.bounds.min[1] - 5.0).abs() < 1e-4,
+            "{:?}",
+            scene.bounds
+        );
+        assert!(
+            (scene.bounds.max[1] - 6.0).abs() < 1e-4,
+            "{:?}",
+            scene.bounds
+        );
+    }
 }

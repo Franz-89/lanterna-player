@@ -37,10 +37,10 @@ use super::color::{alpha_u8, linear_to_srgb_u8};
 use super::error::ModelError;
 use super::format::ModelFormat;
 use super::mesh::{MeshBuild, PARALLEL_MIN_TRIANGLES};
+use super::place::Placement;
 use super::resource::{self, BUFFER_LIMIT};
 use super::scene::{Part, Scene, UpAxis, Vertex, Warning};
 use accessor::{Acc, Ctx, bad, fill, fill_indices, read_indices};
-use node::Placement;
 use uri::Uri;
 
 /// Extensions the loader understands; any other one in `extensionsUsed` is ignored with a warning,
@@ -388,7 +388,10 @@ fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
             if vtotal > MAX_VERTICES || itotal > MAX_INDICES {
                 return Err(bad("the model has too many vertices"));
             }
-            jobs.push(Job { place, prim });
+            jobs.push(Job {
+                place: &place.at,
+                prim,
+            });
         }
     }
     for (count, what) in [

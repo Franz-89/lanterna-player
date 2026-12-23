@@ -261,7 +261,7 @@ fn other_and_support_objects_are_not_drawn_and_unprintable_items_are() {
 #[test]
 fn base_materials_and_colour_groups_become_vertex_colours() {
     let resources = format!(
-        r##"<m:basematerials id="10"><m:base name="red" displaycolor="#FF0000"/><m:base name="blue" displaycolor="#0000FF80"/></m:basematerials><m:colorgroup id="11"><m:color color="#00FF00"/><m:color color="#FFFF00"/><m:color color="#FF00FF"/></m:colorgroup>{}"##,
+        r##"<basematerials id="10"><base name="red" displaycolor="#FF0000"/><base name="blue" displaycolor="#0000FF80"/></basematerials><m:colorgroup id="11"><m:color color="#00FF00"/><m:color color="#FFFF00"/><m:color color="#FF00FF"/></m:colorgroup>{}"##,
         object(
             1,
             "",
@@ -427,4 +427,72 @@ fn a_zip_bomb_is_stopped_by_what_it_really_unpacks() {
             .unwrap()
             .is_some()
     );
+}
+
+#[test]
+fn a_tree_that_repeats_an_empty_object_is_not_walked() {
+    // Depth 31 of two components each ends in an object with no triangles: 2^31 visits if walked.
+    let mut r = object(0, "", "<mesh><vertices/><triangles/></mesh>");
+    for i in 1..=31u32 {
+        let c = format!(r#"<component objectid="{}"/>"#, i - 1);
+        r.push_str(&object(i, "", &format!("<components>{c}{c}</components>")));
+    }
+    r.push_str(&object(40, "", QUAD));
+    let started = std::time::Instant::now();
+    let scene = from_model(&r, r#"<item objectid="31"/><item objectid="40"/>"#).unwrap();
+    assert_eq!(scene.triangle_count(), 2);
+    assert!(started.elapsed().as_secs() < 5);
+}
+
+#[test]
+fn corners_that_share_a_vertex_and_a_property_are_one_vertex() {
+    let m = model(
+        &format!(
+            r##"<colorgroup xmlns="{MATERIAL}" id="5"><color color="#FF0000"/><color color="#00FF00"/></colorgroup>{}"##,
+            object(
+                1,
+                "",
+                r#"<mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="1" y="1" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2" pid="5" p1="0" p2="1" p3="0"/><triangle v1="0" v2="2" v3="3" pid="5" p1="0" p2="0" p3="1"/></triangles></mesh>"#
+            )
+        ),
+        r#"<item objectid="1"/>"#,
+    );
+    let parsed = super::model::parse(m.as_bytes()).unwrap();
+    let built = super::shape::build(&parsed, &parsed.objects[&1], None).unwrap();
+    // Six corners, two of them repeats of (vertex 0, red) and (vertex 2, red): four vertices.
+    assert_eq!(built.shape.indices.len(), 6);
+    assert_eq!(built.shape.vertices.len(), 4);
+}
+
+#[test]
+fn a_big_mesh_is_read_in_chunks_and_comments_fall_back_to_reading_tags() {
+    let n = 12_000;
+    let mut vertices = String::new();
+    for i in 0..n {
+        vertices.push_str(&format!(r#"<vertex x="{i}" y="{}" z="0.5"/>"#, i % 7));
+    }
+    let mut triangles = String::new();
+    for i in 0..n - 2 {
+        triangles.push_str(&format!(
+            r#"<triangle v1="{i}" v2="{}" v3="{}"/>"#,
+            i + 1,
+            i + 2
+        ));
+    }
+    let body = |v: &str, t: &str| {
+        object(
+            1,
+            "",
+            &format!("<mesh><vertices>{v}</vertices><triangles>{t}</triangles></mesh>"),
+        )
+    };
+    let plain = from_model(&body(&vertices, &triangles), r#"<item objectid="1"/>"#).unwrap();
+    assert_eq!(plain.triangle_count(), n - 2);
+    assert_eq!(plain.bounds.max, [(n - 1) as f32, 6.0, 0.5]);
+    // The same mesh with comments, one holding an end tag, reads the same.
+    let v = format!("<!-- </vertices> -->{vertices}");
+    let t = format!("{triangles}<!-- c -->");
+    let commented = from_model(&body(&v, &t), r#"<item objectid="1"/>"#).unwrap();
+    assert_eq!(commented.triangle_count(), plain.triangle_count());
+    assert_eq!(commented.bounds.max, plain.bounds.max);
 }
