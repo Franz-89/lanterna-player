@@ -271,6 +271,10 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         facts.model?.available = []
         #expect(!MenuRules.isEnabled(.modelLayersMenu, facts))
         facts.model?.available = [.color, .glow]
+        // Edges mean nothing for a cloud of points.
+        facts.model?.triangles = false
+        #expect(!MenuRules.isEnabled(.modelWireframe, facts) && MenuRules.isEnabled(.modelAutoRotate, facts))
+        facts.model?.triangles = true
         for command in [MenuCommand.statistics, .repeatMenu, .volumeUp, .castMenu, .screenshot, .playPause] {
             #expect(!MenuRules.isEnabled(command, facts), "\(command)")
         }

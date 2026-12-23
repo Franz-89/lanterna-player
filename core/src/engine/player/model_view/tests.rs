@@ -444,6 +444,36 @@ fn a_zoom_step_counts_as_moving_until_the_view_has_been_still_a_moment() {
 }
 
 #[test]
+fn a_picture_drawn_in_part_keeps_the_host_ticking_until_the_whole_one() {
+    let v = big_cloud_view();
+    v.tick(0.0);
+    v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+    assert!(v.tick(0.1));
+    assert!(budget(&v) < usize::MAX);
+    // The moment to settle runs out after the frame was asked for and before the host asks whether to go on.
+    std::thread::sleep(std::time::Duration::from_millis(220));
+    assert!(v.is_animating(), "the picture on screen is a partial one");
+    assert!(v.tick(0.4));
+    assert_eq!(budget(&v), usize::MAX);
+    assert!(!v.is_animating());
+}
+
+#[test]
+fn a_drag_held_still_does_not_keep_the_host_ticking() {
+    let v = big_cloud_view();
+    v.tick(0.0);
+    v.begin_drag();
+    v.pan(5.0, 0.0, VIEWPORT);
+    std::thread::sleep(std::time::Duration::from_millis(220));
+    assert!(v.tick(0.1));
+    assert!(!v.is_animating());
+    assert!(budget(&v) < usize::MAX);
+    v.release(0.2);
+    assert!(v.tick(0.3), "a pan ends with the whole picture too");
+    assert_eq!(budget(&v), usize::MAX);
+}
+
+#[test]
 fn a_mesh_or_a_small_cloud_never_settles() {
     for v in [view(), cloud_view()] {
         v.tick(0.0);
