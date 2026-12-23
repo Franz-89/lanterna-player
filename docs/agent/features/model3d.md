@@ -5,9 +5,9 @@ description: Core module that loads STL, PLY, OBJ, glTF, FBX and 3MF files into 
 tags: [model3d, stl, ply, fbx, 3mf, normals, textures, bench, resource, robustness]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T22:30:03+01:00
+timestamp: 2026-12-23T23:07:10+01:00
 covers: [core/src/model3d.rs, core/src/model3d/blend.rs, core/src/model3d/blend/**, core/src/model3d/blender.rs, core/src/model3d/blender/**, core/src/model3d/color.rs, core/src/model3d/error.rs, core/src/model3d/format.rs, core/src/model3d/fbx.rs, core/src/model3d/fbx/**, core/src/model3d/format/**, core/src/model3d/gltf.rs, core/src/model3d/gltf/**, core/src/model3d/layers.rs, core/src/model3d/mesh.rs, core/src/model3d/normals.rs, core/src/model3d/normals/**, core/src/model3d/obj.rs, core/src/model3d/obj/**, core/src/model3d/ply.rs, core/src/model3d/place.rs, core/src/model3d/ply/**, core/src/model3d/points.rs, core/src/model3d/points/**, core/src/model3d/resource.rs, core/src/model3d/resource/**, core/src/model3d/robustness.rs, core/src/model3d/scan.rs, core/src/model3d/scan/**, core/src/model3d/scene.rs, core/src/model3d/slots.rs, core/src/model3d/stl.rs, core/src/model3d/stl/**, core/src/model3d/testing.rs, core/src/model3d/tests.rs, core/src/model3d/texture.rs, core/src/model3d/texture/**, core/src/model3d/threemf.rs, core/src/model3d/threemf/**, core/tests/model3d_bench.rs, core/tests/model3d_formats.rs, core/tests/common/formats.rs, core/tests/fixtures/model3d/**]
-src_hash: 935838254da9
+src_hash: 04a924033a91
 ---
 PURPOSE: Open a 3D model as fast as a picture: read the file once, parse on all cores, hand the renderer one interleaved vertex buffer and one u32 index buffer it can upload as is. View only, no mpv.
 ENTRY: `model3d::load(path)` and `model3d::load_bytes(bytes, format, base_dir)` → `core/src/model3d.rs`; `model3d::decode_texture` / `decode_all` → `core/src/model3d/texture.rs`; `lanterna_core::model3d` is not re-exported at the crate root.
