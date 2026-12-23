@@ -1,6 +1,6 @@
 //! The XMP packet of a saved picture.
 
-use crate::image::save::xmp::{Unsafe, for_new_picture};
+use crate::image::save::xmp::{Unsafe, for_new_picture, for_same_geometry, has_places};
 
 const SIZE: (u32, u32) = (300, 200);
 
@@ -245,4 +245,60 @@ fn no_cut_or_changed_packet_panics_and_every_result_is_well_formed() {
             }
         }
     }
+}
+
+const REGIONS: &str = "<mwg-rs:Regions rdf:parseType=\"Resource\"><mwg-rs:RegionList><rdf:Bag><rdf:li>\
+     <rdf:Description mwg-rs:Name=\"Ada\"/></rdf:li></rdf:Bag></mwg-rs:RegionList></mwg-rs:Regions>\
+     <MP:RegionInfo><MPRI:Regions>x</MPRI:Regions></MP:RegionInfo>\
+     <Iptc4xmpExt:ImageRegion><rdf:Bag><rdf:li>y</rdf:li></rdf:Bag></Iptc4xmpExt:ImageRegion>";
+
+const PLACES: &str = "xmlns:mwg-rs=\"http://www.metadataworkinggroup.com/schemas/regions/\" \
+     xmlns:MP=\"http://ns.microsoft.com/photo/1.2/\" \
+     xmlns:Iptc4xmpExt=\"http://iptc.org/std/Iptc4xmpExt/2008-02-29/\" \
+     xmlns:GPano=\"http://ns.google.com/photos/1.0/panorama/\" \
+     GPano:ProjectionType=\"equirectangular\" GPano:FullPanoWidthPixels=\"8000\"";
+
+#[test]
+fn regions_and_the_panorama_go_when_the_geometry_changes_and_stay_when_it_does_not() {
+    let packet = described(PLACES, &format!("{REGIONS}{KEYWORDS}"));
+    assert!(has_places(&packet));
+    let out = for_new_picture(&packet, SIZE).unwrap();
+    for gone in [
+        "mwg-rs:Regions",
+        "RegionInfo",
+        "ImageRegion",
+        "GPano:",
+        "Ada",
+    ] {
+        assert!(!out.contains(gone), "{gone} in {out}");
+    }
+    assert!(out.contains("sunset &amp; sea") && out.contains("xmp:Rating"));
+    let same = for_same_geometry(&packet, SIZE).unwrap();
+    for stays in [
+        "mwg-rs:Regions",
+        "RegionInfo",
+        "ImageRegion",
+        "GPano:FullPanoWidthPixels",
+        "Ada",
+    ] {
+        assert!(same.contains(stays), "{stays} in {same}");
+    }
+    assert!(!has_places(&described("", KEYWORDS)));
+}
+
+#[test]
+fn a_prefix_of_the_places_bound_to_another_namespace_is_not_trusted() {
+    let packet = described(
+        "xmlns:GPano=\"http://example.com/other/\" GPano:ProjectionType=\"x\"",
+        "",
+    );
+    assert_eq!(for_new_picture(&packet, SIZE), Err(Unsafe));
+}
+
+#[test]
+fn a_tag_with_a_thousand_attributes_is_not_trusted() {
+    let many: String = (0..1000).map(|i| format!(" a{i}=\"x\"")).collect();
+    assert_eq!(for_new_picture(&described(&many, ""), SIZE), Err(Unsafe));
+    let some: String = (0..100).map(|i| format!(" a{i}=\"x\"")).collect();
+    assert!(for_new_picture(&described(&some, ""), SIZE).is_ok());
 }

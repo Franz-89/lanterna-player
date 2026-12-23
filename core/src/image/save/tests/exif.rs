@@ -151,3 +151,40 @@ fn hostile_counts_do_not_allocate_or_loop() {
     bytes.resize(40, 0);
     assert_eq!(for_new_picture(&bytes, (1, 1)), Err(Problem::Damaged));
 }
+
+/// A little endian TIFF whose EXIF IFD holds, in this order, SubjectArea (two shorts), the pixel
+/// width and the pixel height.
+fn with_a_subject() -> Vec<u8> {
+    let mut t = b"II*\0\x08\0\0\0".to_vec();
+    // IFD0: the pointer to the EXIF IFD, at 8 + 2 + 12 + 4 = 26.
+    t.extend_from_slice(&1u16.to_le_bytes());
+    t.extend_from_slice(&[0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
+    t.extend_from_slice(&3u16.to_le_bytes());
+    t.extend_from_slice(&[0x14, 0x92, 3, 0, 2, 0, 0, 0, 100, 0, 200, 0]);
+    t.extend_from_slice(&[0x02, 0xA0, 4, 0, 1, 0, 0, 0, 0xA0, 0x0F, 0, 0]);
+    t.extend_from_slice(&[0x03, 0xA0, 4, 0, 1, 0, 0, 0, 0xB8, 0x0B, 0, 0]);
+    t.extend_from_slice(&[0; 4]);
+    t
+}
+
+fn tags_of_the_exif_ifd(block: &[u8]) -> Vec<u16> {
+    let count = u16::from_le_bytes([block[26], block[27]]) as usize;
+    (0..count)
+        .map(|i| u16::from_le_bytes([block[28 + i * 12], block[29 + i * 12]]))
+        .collect()
+}
+
+#[test]
+fn where_the_subject_is_goes_with_a_new_geometry_and_stays_with_the_same_one() {
+    use crate::image::save::exif::for_same_geometry;
+    let original = with_a_subject();
+    assert_eq!(tags_of_the_exif_ifd(&original), [0x9214, 0xA002, 0xA003]);
+    let new = for_new_picture(&original, (30, 20)).unwrap();
+    assert_eq!(tags_of_the_exif_ifd(&new), [0xA002, 0xA003]);
+    assert_eq!(&new[26..28], &[2, 0]);
+    // The entries that stay hold the new size.
+    assert_eq!(&new[36..40], &30u32.to_le_bytes());
+    assert_eq!(&new[48..52], &20u32.to_le_bytes());
+    let same = for_same_geometry(&original, (30, 20)).unwrap();
+    assert_eq!(tags_of_the_exif_ifd(&same), [0x9214, 0xA002, 0xA003]);
+}

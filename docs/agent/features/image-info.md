@@ -5,9 +5,9 @@ description: What a picture file or a 3D model says about itself (EXIF, XMP; for
 tags: [image, exif, xmp, metadata, panel, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T08:18:24+01:00
+timestamp: 2026-12-23T10:30:48+01:00
 covers: [core/src/image/info.rs, core/src/image/meta.rs, core/src/image/meta/**, core/src/engine/player/image_info.rs, windows/src/panels/image_info.rs, windows/src/panels/image_info/**, macos/Sources/Lanterna/panels/image_info/**, macos/Tests/LanternaTests/panels/image_info/**, linux/src/panels/image_info.rs, linux/src/panels/image_info/**]
-src_hash: 4bb7f21fb0e7
+src_hash: b710280f392b
 ---
 PURPOSE: read the metadata of a picture without decoding it (or the facts of an open 3D model), say it in rows an app only has to label, and show them in a panel.
 ENTRY: `Player::image_info` (core/src/engine/player/image_info.rs) → `Option<Vec<InfoRow>>`; it answers for an open 3D model too (the name stays: the panel, the FFI and the apps are the picture ones, reused). `image::meta::read(path)` → `ImageMeta { exif, xmp, size, content_id }` (size from JPEG and PNG headers only, `content_id` from an iPhone's MakerNote, features/motion-photos), for any code that needs the XMP packets.
@@ -21,7 +21,7 @@ FLOW:
 6. With a model open the rows come from `ModelDetails::of(&view.scene, file size)` (`model_info_rows`): FileName, Format (`Wavefront OBJ`, `STL`, `PLY`, `glTF 2.0`, `glTF 2.0 binary (glb)`), Triangles, Vertices, Parts, Textures (parts and textures hidden at 0), FileSize (hidden at 0), MissingFiles (names of the `Warning::MissingFile`s, each once, three at most then ` (+n)`). Numbers are plain digits like every other row; no box size (the units are unknown) and no material count. Other warnings have no row. Labels: i18n `info_model_triangles/vertices/parts/textures/missing`, the rest reuse the picture keys; the panel title is `image_info` ("Information").
 CONTRACT: `InfoValue::Text` holds names, numbers and units only, nothing to translate. `InfoValue::Present` is a yes the app writes in its language. UniFFI mirrors: macos/ffi/src/address.rs.
 RULES:
-- The panel never gets coordinates: only whether the picture has a place (latitude and longitude, not both zero). `read_exif_tiff` and `read_shooting_tiff` hand the raw block, place included, only to the saving of an edited copy (features/photo-save).
+- The panel never gets coordinates: only whether the picture has a place (latitude and longitude, not both zero). `read_exif_tiff` and `read_shooting` hand the raw block, place included, only to the saving of an edited copy (features/photo-save).
 - Every read goes through `Budget` (core/src/image/meta/io.rs, over the box and marker readers of features/binary-readers): 16 MiB a block, 64 MiB and 4096 items a call (the picture data chunks of a PNG are not counted, up to 100000 of them, so a metadata chunk after the data is reached). `read` never fails; a damaged file gives what came before the damage.
 - An SVG has no size row: the pixels are those of our rendering.
 - Call it on a worker: it reads the disk.

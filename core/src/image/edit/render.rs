@@ -5,13 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rayon::prelude::*;
 
 use super::chain::Chain;
-use super::pixels::{PixelBuf, Sample, Samples};
+use super::pixels::{PixelBuf, Sample, Samples, picture_samples};
 use super::sample::bicubic;
 use crate::error::{CoreError, Result};
 use crate::image::convert::check_dimensions;
-
-/// Largest output, in bytes.
-const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
 impl Chain {
     /// The edited picture: same depth and channels as `source`, alpha untouched (empty corners of
@@ -30,11 +27,7 @@ impl Chain {
             Samples::Eight(_) => 1,
             Samples::Sixteen(_) => 2,
         };
-        let count = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|p| p.checked_mul(channels))
-            .filter(|n| n.saturating_mul(sample_bytes) <= MAX_OUTPUT_BYTES)
-            .ok_or_else(|| CoreError::Io("edited picture is too large".into()))?;
+        let count = picture_samples(width, height, channels, sample_bytes)?;
         let samples = match source.samples() {
             Samples::Eight(data) => Samples::Eight(self.render_as(data, source, count, cancel)?),
             Samples::Sixteen(data) => {

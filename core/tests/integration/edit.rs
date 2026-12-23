@@ -496,7 +496,12 @@ fn edit_shows_an_hdr_photo_as_the_sdr_picture_it_is() {
         assert_eq!(prop(&f, "keepaspect"), shape);
         std::thread::sleep(Duration::from_millis(500));
         assert_eq!(changes(), [true, false], "it stays while editing");
+        f.player.edit_set(exposed(0.5)).unwrap();
+        let lost = f.player.edit_will_lack().unwrap();
+        assert!(!lost.is_empty(), "the gain map is told before the save");
+        assert_eq!(save(&f, EditSave::Copy).dropped, lost);
         f.player.edit_end().unwrap();
+        assert_eq!(f.player.edit_will_lack().unwrap(), []);
         wait_for(20, "HDR again", || changes() == [true, false, true]);
         f.player.shutdown();
     });

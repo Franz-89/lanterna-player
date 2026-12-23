@@ -5,7 +5,7 @@ description: Folder or explicit-selection playlist model (order, repeat, shuffle
 tags: [playlist, library, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T01:08:00+01:00
+timestamp: 2026-12-23T07:43:33+01:00
 covers: [core/src/library/playlist.rs, core/src/library/playlist/**, core/tests/integration/playlist.rs, windows/src/panels/playlist/**, windows/src/panels/playlist.rs, macos/Sources/Lanterna/panels/playlist/**, linux/src/panels/playlist/**, linux/src/panels/playlist.rs]
 src_hash: 7b4438bb615c
 ---
@@ -24,6 +24,7 @@ FLOW:
 DATA: in memory only. `PlaylistInfo` (FFI) = items + index.
 CONTRACT: macOS FFI exposes `can_step`, `prepare_open` → `OpenSelection` (`macos/ffi/src/functions.rs`), `Player::playlist`, `play_playlist_item`, `set_shuffle`, `set_repeat`. Windows `step_file` (`windows/src/panels/playlist/step.rs`) and the Mac/Linux controllers use `can_step` and show "first/last file" when it is false.
 RULES:
+- A file that ends stays on its last frame (replay button), however the playlist was made (command line, file manager, Open dialog, folder). The next file starts by itself only with Repeat folder, the next-episode rule of a series, the sleep timer's "end of the playlist" or a slideshow (features/series-playback, `decide_file_end`).
 - `MediaKind::queues_with(candidate)` (formats.rs): photo opened → photos and videos of the folder; video → videos only; audio → audio only. A selection or drop with audio files leaves its images out (album cover, `album_cover_filter`). A path with an unknown extension opens as `playback_kind_of_path` (video).
 - Pure panel models: row geometry, keyboard selection (Up/Down, Page, Home/End, Tab between the close button and the list), hit testing; drawing separated. Windows `PlaylistPanel` is the model; macOS `PlaylistPanelModel` and Linux `playlist.rs` are ports with the same behaviour.
 - Moving the selection with keys plays nothing; Enter or Space on a row does.

@@ -10,7 +10,7 @@ use crate::image::edit::preview::uniforms;
 use crate::image::edit::{
     Adjustments, EditPass, Histogram, History, auto_enhance, auto_white, white_from_point,
 };
-use crate::image::save::{EditError, Refusal};
+use crate::image::save::{self, Dropped, EditError, Refusal};
 
 /// Where [`Player::edit_save`] writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,6 +211,17 @@ impl Player {
             }
         };
         self.shared.spawn_edit_save(job)
+    }
+
+    /// What the saved picture would lack of the original (HDR, face regions, texts...), so that the
+    /// app can warn before an overwrite. Reads the file on the calling thread. Empty without a session.
+    pub fn edit_will_lack(&self) -> EditResult<Vec<Dropped>> {
+        self.alive()?;
+        let (original, adjustments) = match lock(&self.shared.edit).session.as_ref() {
+            Some(s) => (s.original().to_path_buf(), s.adjustments().clone()),
+            None => return Ok(Vec::new()),
+        };
+        save::will_lack(&original, &adjustments)
     }
 
     /// Stops a save that runs: nothing is written and `on_edit_saved` says it was cancelled.

@@ -8,7 +8,7 @@ use super::extras::Extras;
 use crate::error::{CoreError, Result};
 use crate::image::convert::check_dimensions;
 use crate::image::convert::png_out::Ancillary;
-use crate::image::edit::{PixelBuf, Samples};
+use crate::image::edit::{PixelBuf, Samples, picture_samples};
 
 /// Largest buffer the decoder may allocate: 400 million pixels of 8 bytes.
 const MAX_DECODE_BYTES: usize = 3_200_000_000;
@@ -44,17 +44,18 @@ pub(super) fn read(path: &Path) -> Result<Decoded> {
         (info.width, info.height)
     };
     check_dimensions(width, height)?;
-    let info = reader.info();
-    let icc = info.icc_profile.as_ref().map(|p| p.to_vec());
-    let cicp = info.coding_independent_code_points.map(|c| {
-        [
-            c.color_primaries,
-            c.transfer_function,
-            c.matrix_coefficients,
-            u8::from(c.is_video_full_range_image),
-        ]
-    });
-    let exif = info.exif_metadata.as_ref().map(|e| e.to_vec());
+    let (color, depth) = reader.output_color_type();
+    let channels = match color {
+        png::ColorType::Grayscale | png::ColorType::Rgb | png::ColorType::Indexed => 3,
+        png::ColorType::GrayscaleAlpha | png::ColorType::Rgba => 4,
+    };
+    let sample_bytes = if depth == png::BitDepth::Sixteen {
+        2
+    } else {
+        1
+    };
+    // What `to_pixels` makes of the decoded rows: checked before the rows are read.
+    picture_samples(width, height, channels, sample_bytes)?;
     let size = reader
         .output_buffer_size()
         .ok_or_else(|| io("the picture is too large"))?;
@@ -68,7 +69,18 @@ pub(super) fn read(path: &Path) -> Result<Decoded> {
     let pixels = to_pixels(width, height, frame.color_type, frame.bit_depth, buffer)?;
     // The chunks after the picture data are read only now; a file that ends early has no more.
     let _ = reader.finish();
-    let (ancillary, text_lost) = ancillary(reader.info());
+    let info = reader.info();
+    let icc = info.icc_profile.as_ref().map(|p| p.to_vec());
+    let cicp = info.coding_independent_code_points.map(|c| {
+        [
+            c.color_primaries,
+            c.transfer_function,
+            c.matrix_coefficients,
+            u8::from(c.is_video_full_range_image),
+        ]
+    });
+    let exif = info.exif_metadata.as_ref().map(|e| e.to_vec());
+    let (ancillary, text_lost) = ancillary(info);
     Ok(Decoded {
         pixels,
         icc,
@@ -115,6 +127,10 @@ fn ancillary(info: &png::Info) -> (Ancillary, bool) {
         .iter()
         .filter(|t| t.keyword != XMP_KEYWORD)
     {
+        if !Extras::has_room(used) {
+            lost = true;
+            continue;
+        }
         let mut t = t.clone();
         let text = t
             .decompress_text_with_limit(INFLATED)
@@ -131,6 +147,10 @@ fn ancillary(info: &png::Info) -> (Ancillary, bool) {
         }
     }
     for t in info.utf8_text.iter().filter(|t| t.keyword != XMP_KEYWORD) {
+        if !Extras::has_room(used) {
+            lost = true;
+            continue;
+        }
         let mut t = t.clone();
         let text = t
             .decompress_text_with_limit(INFLATED)

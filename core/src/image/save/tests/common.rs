@@ -238,3 +238,23 @@ pub fn encode_png(
         path,
     )
 }
+
+/// The PNG `bytes` with every chunk called `name` moved to just before `IEND`.
+pub(super) fn chunk_after_the_data(bytes: &[u8], name: &[u8; 4]) -> Vec<u8> {
+    let mut head = bytes[..8].to_vec();
+    let (mut moved, mut tail) = (Vec::new(), Vec::new());
+    let mut at = 8;
+    while at < bytes.len() {
+        let len = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let chunk = &bytes[at..at + 12 + len];
+        match &chunk[4..8] {
+            n if n == name => moved.extend_from_slice(chunk),
+            b"IEND" => tail.extend_from_slice(chunk),
+            _ => head.extend_from_slice(chunk),
+        }
+        at += 12 + len;
+    }
+    head.extend(moved);
+    head.extend(tail);
+    head
+}

@@ -5,12 +5,12 @@ description: The editing session on the picture on screen - its calls and events
 tags: [core, player, image, editor, preview, glsl, hooks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T10:02:53+01:00
+timestamp: 2026-12-23T10:55:04+01:00
 covers: [core/src/engine/player/edit.rs, core/src/engine/player/edit/**, core/src/engine/player/shader_lists.rs, core/shaders/edit-host-main.glsl, core/shaders/edit-sample.glsl, core/shaders/edit-screen.glsl, core/tests/edit_preview.rs, core/tests/integration/edit.rs, core/tests/common/icc.rs, core/tests/common/wgl.rs, core/tests/common/window.rs]
-src_hash: 6008f742357c
+src_hash: 0217fa6722dd
 ---
 PURPOSE: edit the photo on screen with every change visible at once. Nothing of it exists before `edit_begin`, and normal viewing pays nothing for it.
-ENTRY: engine/player/edit/api.rs, on `Player`: `edit_begin` → `EditStart`; `edit_state`; `edit_set`, `edit_begin_gesture`, `edit_commit`, `edit_undo`, `edit_redo`, `edit_reset`; `edit_compare`, `edit_crop_tool`, `edit_picture_rect`; `edit_histogram`, `edit_auto_white`, `edit_white_at`, `edit_enhance`; `edit_save`, `edit_cancel_save`; `edit_end`; `edit_pass` for hosts. Listener: `on_edit_ready`, `on_edit_saved`, `on_edit_ended`.
+ENTRY: engine/player/edit/api.rs, on `Player`: `edit_begin` → `EditStart`; `edit_state`; `edit_set`, `edit_begin_gesture`, `edit_commit`, `edit_undo`, `edit_redo`, `edit_reset`; `edit_compare`, `edit_crop_tool`, `edit_picture_rect`; `edit_histogram`, `edit_auto_white`, `edit_white_at`, `edit_enhance`; `edit_will_lack` (for the warning before an overwrite), `edit_save`, `edit_cancel_save`; `edit_end`; `edit_pass` for hosts. Listener: `on_edit_ready`, `on_edit_saved`, `on_edit_ended`.
 FLOW:
 1. `edit_begin` writes a waiting turn, asks `save::verdict`, puts the HDR rendering away, opens the session and returns. A worker reads the picture and keeps about one megapixel for the histogram and the automatic values → `on_edit_ready`.
 2. A change is stored and wakes the view thread, which pushes the latest one (`push_edit_locked`): many changes become one.

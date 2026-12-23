@@ -28,6 +28,10 @@ const EXIF_TAGS: [u16; 53] = [
     0xA406, 0xA407, 0xA408, 0xA409, 0xA40A, 0xA40C, 0xA430, 0xA431, 0xA432, 0xA433, 0xA434, 0xA435,
     0x9214, 0xA20B, 0xA20E, 0xA20F, 0xA210,
 ];
+/// The texts of IFD0 the user wrote: description, artist, copyright.
+const IFD0_TEXTS: [u16; 3] = [0x010E, 0x013B, 0x8298];
+/// The texts of the EXIF IFD the user wrote: the comment.
+const EXIF_TEXTS: [u16; 1] = [0x9286];
 /// The GPS tags are all copied: 0 (version) to 0x1F.
 const GPS_LAST: u16 = 0x001F;
 /// Longest value copied.
@@ -90,13 +94,24 @@ fn copy_ifd<R: Read + Seek>(
     }
 }
 
-/// Reads the allowed tags of one TIFF payload into the three IFDs.
+/// Whether the IFD at `at` has one of `texts` that is not in `copied`.
+fn text_missing<R: Read + Seek>(tiff: &mut Tiff<R>, at: u64, texts: &[u16], copied: &Ifd) -> bool {
+    tiff.ifd(at).is_some_and(|entries| {
+        entries
+            .iter()
+            .any(|e| texts.contains(&e.tag) && !copied.contains_key(&e.tag))
+    })
+}
+
+/// Reads the allowed tags of one TIFF payload into the three IFDs. `text_left_out` is set when a
+/// text of the user was not copied.
 fn collect<R: Read + Seek>(
     r: &mut R,
     budget: &mut Budget,
     (start, len): (u64, u64),
     root: Root,
     ifds: &mut [Ifd; 3],
+    text_left_out: &mut bool,
 ) {
     let Some((mut tiff, first)) = open(r, budget, start, len) else {
         return;
@@ -115,17 +130,22 @@ fn collect<R: Read + Seek>(
                 }
             }
             copy_ifd(&mut tiff, first, |t| IFD0_TAGS.contains(&t), ifd0);
+            *text_left_out |= text_missing(&mut tiff, first, &IFD0_TEXTS, ifd0);
             if root == Root::Tiff {
                 // The pointers are followed once, and never back to IFD0.
                 if let Some(at) = exif_at.filter(|a| *a != first) {
                     copy_ifd(&mut tiff, at, |t| EXIF_TAGS.contains(&t), exif);
+                    *text_left_out |= text_missing(&mut tiff, at, &EXIF_TEXTS, exif);
                 }
                 if let Some(at) = gps_at.filter(|a| *a != first && Some(*a) != exif_at) {
                     copy_ifd(&mut tiff, at, |t| t <= GPS_LAST, gps);
                 }
             }
         }
-        Root::Exif => copy_ifd(&mut tiff, first, |t| EXIF_TAGS.contains(&t), exif),
+        Root::Exif => {
+            copy_ifd(&mut tiff, first, |t| EXIF_TAGS.contains(&t), exif);
+            *text_left_out |= text_missing(&mut tiff, first, &EXIF_TEXTS, exif);
+        }
         Root::Gps => copy_ifd(&mut tiff, first, |t| t <= GPS_LAST, gps),
     }
 }
@@ -196,18 +216,26 @@ fn serialize(mut ifd0: Ifd, exif: Ifd, gps: Ifd) -> Vec<u8> {
 }
 
 /// The shooting data of the EXIF `blocks` of a file read through `file`, as one TIFF block that says
-/// orientation 1 and sizes of 0 (the saver puts the real ones in). `None` when there is nothing to
-/// carry.
+/// orientation 1 and sizes of 0 (the saver puts the real ones in), and whether a text of the user
+/// (comment, description, artist, copyright) was left out. `None` when there is nothing to carry.
 pub(in crate::image::meta) fn build<R: Read + Seek>(
     file: &mut R,
     budget: &mut Budget,
     blocks: &[ExifBlock],
-) -> Option<Vec<u8>> {
+) -> Option<(Vec<u8>, bool)> {
     let mut ifds: [Ifd; 3] = Default::default();
+    let mut text_left_out = false;
     for block in blocks {
         match &block.data {
             Data::File { start, len } => {
-                collect(file, budget, (*start, *len), block.root, &mut ifds);
+                collect(
+                    file,
+                    budget,
+                    (*start, *len),
+                    block.root,
+                    &mut ifds,
+                    &mut text_left_out,
+                );
             }
             Data::Bytes(bytes) => {
                 let len = bytes.len() as u64;
@@ -217,6 +245,7 @@ pub(in crate::image::meta) fn build<R: Read + Seek>(
                     (0, len),
                     block.root,
                     &mut ifds,
+                    &mut text_left_out,
                 );
             }
         }
@@ -232,5 +261,5 @@ pub(in crate::image::meta) fn build<R: Read + Seek>(
         exif.insert(TAG_PIXEL_X, number(TYPE_LONG, 0));
         exif.insert(TAG_PIXEL_Y, number(TYPE_LONG, 0));
     }
-    Some(serialize(ifd0, exif, gps))
+    Some((serialize(ifd0, exif, gps), text_left_out))
 }

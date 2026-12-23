@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::common::*;
-use super::save::jpeg;
+use super::save::{jpeg, run};
 use crate::image::convert::png_out::{Animation, ColorProfile, PngSpec, PngWriter};
 use crate::image::edit::Adjustments;
 use crate::image::format::ImageFormat;
@@ -349,4 +349,140 @@ fn a_png_without_its_end_is_never_overwritten() {
         );
         assert_eq!(can_overwrite(&short), Err(Refusal::Damaged), "{cut}");
     }
+}
+
+/// A photo with an index of two pictures whose second is no gain map (its numbers are renamed),
+/// the second picture's type being `kind`.
+fn photo_with_a_second_picture(dir: &Path, kind: u32) -> PathBuf {
+    use ultra_hdr::{Announce, Numbers, Photo, build};
+    let mut photo = Photo::flat(
+        188,
+        255,
+        Numbers::Xmp {
+            min: 0.0,
+            max: 2.0,
+            capacity_min: 0.0,
+            capacity_max: 2.0,
+        },
+    );
+    photo.announce = Announce::Mpf;
+    let mut bytes = build(&photo);
+    while let Some(at) = bytes.windows(5).position(|w| w == b"hdrgm") {
+        bytes[at..at + 5].copy_from_slice(b"xxxxx");
+    }
+    // The type of the second entry: the index starts after its name, the entries 50 bytes in.
+    let mpf = bytes.windows(4).position(|w| w == b"MPF\0").unwrap();
+    let at = mpf + 4 + 50 + 16;
+    bytes[at..at + 4].copy_from_slice(&kind.to_be_bytes());
+    file(dir, "second.jpg", &bytes)
+}
+
+#[test]
+fn a_photo_with_another_picture_in_its_index_is_never_overwritten_and_says_so_in_a_copy() {
+    let dir = folder();
+    let path = photo_with_a_second_picture(dir.path(), 0);
+    assert_eq!(can_overwrite(&path), Err(Refusal::OtherPictures));
+    assert_eq!(can_edit(&path), Ok(()));
+    let saved = super::save::copy(&path, &Adjustments::default());
+    assert!(
+        saved
+            .dropped
+            .contains(&crate::image::save::Dropped::OtherPictures)
+    );
+    assert!(
+        !saved
+            .dropped
+            .contains(&crate::image::save::Dropped::GainMap)
+    );
+}
+
+#[test]
+fn a_small_copy_of_the_picture_in_the_index_is_no_other_picture() {
+    let dir = folder();
+    let path = photo_with_a_second_picture(dir.path(), 0x01_0001);
+    assert_eq!(can_overwrite(&path), Ok(()));
+    let saved = super::save::copy(&path, &Adjustments::default());
+    assert!(
+        !saved
+            .dropped
+            .contains(&crate::image::save::Dropped::OtherPictures)
+    );
+}
+
+fn bmff_box(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+    let mut out = ((content.len() + 8) as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(content);
+    out
+}
+
+fn heif_with_auxiliary(dir: &Path, urn: &str) -> PathBuf {
+    let aux = bmff_box(
+        b"auxC",
+        &[b"\0\0\0\0".as_slice(), urn.as_bytes(), b"\0"].concat(),
+    );
+    let ipco = bmff_box(b"ipco", &aux);
+    let iprp = bmff_box(b"iprp", &ipco);
+    let meta = bmff_box(b"meta", &[b"\0\0\0\0".as_slice(), &iprp].concat());
+    let ftyp = bmff_box(b"ftyp", b"heic\0\0\0\0mif1heic");
+    file(dir, "depth.bin", &[ftyp, meta].concat())
+}
+
+#[test]
+fn an_auxiliary_picture_of_a_heif_file_is_found_but_an_alpha_plane_is_not() {
+    use crate::image::save::source::containers::has_auxiliary_picture;
+    let dir = folder();
+    let depth = heif_with_auxiliary(dir.path(), "urn:com:apple:photo:2020:aux:hdrgainmap");
+    assert!(has_auxiliary_picture(&depth, ImageFormat::Heif));
+    assert!(!has_auxiliary_picture(&depth, ImageFormat::Jpeg));
+    let alpha = heif_with_auxiliary(dir.path(), "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha");
+    assert!(!has_auxiliary_picture(&alpha, ImageFormat::Heif));
+}
+
+#[test]
+fn jpeg_xr_is_refused_where_the_system_cannot_decode_it() {
+    use crate::image::save::policy::decodable_here;
+    assert!(decodable_here(ImageFormat::JpegXr, true));
+    assert!(!decodable_here(ImageFormat::JpegXr, false));
+    assert!(decodable_here(ImageFormat::Jpeg, false));
+    assert!(decodable_here(ImageFormat::JpegXl, false));
+}
+
+#[test]
+fn a_permission_error_or_a_file_in_use_while_replacing_says_the_file_cannot_be_written() {
+    use crate::image::rotate_file::SaveError;
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        EditError::from(SaveError::Io(denied)),
+        EditError::NotWritable
+    );
+    #[cfg(windows)]
+    {
+        let in_use = std::io::Error::from_raw_os_error(32);
+        assert_eq!(
+            EditError::from(SaveError::Io(in_use)),
+            EditError::NotWritable
+        );
+    }
+}
+
+#[test]
+fn what_a_save_will_lack_is_what_it_reports_afterwards() {
+    use crate::image::save::will_lack;
+    let dir = folder();
+    for kind in [0, 0x01_0001] {
+        let path = photo_with_a_second_picture(dir.path(), kind);
+        let adjustments = Adjustments {
+            turns: 1,
+            ..Adjustments::default()
+        };
+        let mut before = will_lack(&path, &adjustments).unwrap();
+        let saved = run(&path, &adjustments, Mode::Copy, &running()).unwrap();
+        let mut after = saved.dropped;
+        before.sort_by_key(|d| format!("{d:?}"));
+        after.sort_by_key(|d| format!("{d:?}"));
+        assert_eq!(before, after);
+    }
+    let missing = dir.path().join("nothing.jpg");
+    assert!(will_lack(&missing, &Adjustments::default()).is_err());
 }

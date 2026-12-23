@@ -22,6 +22,39 @@ pub fn find_gain_map(path: &Path, meta: &ImageMeta) -> Option<GainMapSource> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| find(path, meta))).unwrap_or(None)
 }
 
+/// Whether the JPEG at `path` holds, in its index of pictures, pictures that are neither its gain
+/// map nor a small copy of itself (a depth map, the second view of a 3D photo, a burst frame).
+/// Every read is bounded. Never panics.
+pub fn has_other_pictures(path: &Path, meta: &ImageMeta) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| others(path, meta))).unwrap_or(false)
+}
+
+fn others(path: &Path, meta: &ImageMeta) -> bool {
+    if format_of_path(path) != Some(ImageFormat::Jpeg) {
+        return false;
+    }
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let Ok(len) = file.metadata().map(|m| m.len()) else {
+        return false;
+    };
+    let mut budget = Budget::new(len);
+    let primary = read_jpeg_parts(&mut file, &mut budget, 0);
+    let gain_map = find(path, meta).map(|g| g.offset);
+    primary
+        .app2
+        .iter()
+        .filter(|(_, data)| data.starts_with(b"MPF\0"))
+        .flat_map(|(at, data)| mpf::typed(data, *at))
+        .any(|(start, size, kind)| {
+            start > 0
+                && start.checked_add(size).is_some_and(|e| e <= len)
+                && !mpf::is_preview(kind)
+                && Some(start) != gain_map
+        })
+}
+
 fn find(path: &Path, meta: &ImageMeta) -> Option<GainMapSource> {
     if format_of_path(path)? != ImageFormat::Jpeg {
         return None;

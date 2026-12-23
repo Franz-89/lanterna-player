@@ -32,10 +32,23 @@ impl Tiff<'_> {
 /// Offsets in the index count from the TIFF header, which is where the name ends. Pictures that
 /// start before it or have no size are left out.
 pub(super) fn pictures(payload: &[u8], payload_at: u64) -> Vec<(u64, u64)> {
+    typed(payload, payload_at)
+        .into_iter()
+        .map(|(start, len, _)| (start, len))
+        .collect()
+}
+
+/// The two kinds of "large thumbnail" of an index: a smaller copy of the first picture.
+pub(super) fn is_preview(kind: u32) -> bool {
+    matches!(kind, 0x01_0001 | 0x01_0002)
+}
+
+/// Like [`pictures`], with the type code of each picture as `(start, len, type)`.
+pub(super) fn typed(payload: &[u8], payload_at: u64) -> Vec<(u64, u64, u32)> {
     read(payload, payload_at).unwrap_or_default()
 }
 
-fn read(payload: &[u8], payload_at: u64) -> Option<Vec<(u64, u64)>> {
+fn read(payload: &[u8], payload_at: u64) -> Option<Vec<(u64, u64, u32)>> {
     let tiff_bytes = payload.strip_prefix(NAME)?;
     let tiff = Tiff {
         bytes: tiff_bytes,
@@ -57,9 +70,10 @@ fn read(payload: &[u8], payload_at: u64) -> Option<Vec<(u64, u64)>> {
         return (1..count.min(MAX_IMAGES))
             .map(|n| {
                 let one = at + n * ENTRY_LEN;
+                let kind = tiff.u32_at(one)? & 0x00FF_FFFF;
                 let len = u64::from(tiff.u32_at(one + 4)?);
                 let offset = u64::from(tiff.u32_at(one + 8)?);
-                Some((offset != 0 && len != 0).then(|| (tiff_at + offset, len)))
+                Some((offset != 0 && len != 0).then(|| (tiff_at + offset, len, kind)))
             })
             .collect::<Option<Vec<_>>>()
             .map(|all| all.into_iter().flatten().collect());

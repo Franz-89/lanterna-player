@@ -30,7 +30,7 @@ use crate::image::meta;
 use crate::image::orientation::find_tiff_orientation;
 use crate::image::prepare;
 
-mod containers;
+pub(super) mod containers;
 pub(super) mod mpv;
 
 /// The picture and what travels with it.
@@ -42,6 +42,8 @@ pub(super) struct Source {
     pub(super) exif: Option<Vec<u8>>,
     /// The captions, comments and texts of the file.
     pub(super) extras: Extras,
+    /// A text of the user is in the file but not in `exif`.
+    pub(super) text_lost: Option<Dropped>,
 }
 
 /// Where the work needs to go for the formats that are converted or decoded by libmpv.
@@ -62,18 +64,59 @@ pub(super) fn read(path: &Path, facts: &Facts, env: &Env) -> Result<Source> {
     }?;
     // The EXIF of these is the file itself or lies in a box, and what a converter or libmpv made
     // from them does not carry it.
-    if matches!(
+    if is_shooting_only(format)
+        && let Some(shooting) = meta::read_shooting(path)
+    {
+        source.exif = Some(shooting.block);
+        source.text_lost = shooting.text_left_out.then_some(Dropped::Exif);
+    }
+    Ok(source)
+}
+
+/// The EXIF block `read` would find for the picture of `path` without decoding it, and what the
+/// readers of the file already know is left out.
+pub(super) fn light_exif(path: &Path, facts: &Facts) -> (Option<Vec<u8>>, Vec<Dropped>) {
+    let format = facts.sniffed.format;
+    if is_shooting_only(format) {
+        return match meta::read_shooting(path) {
+            Some(s) => (
+                Some(s.block),
+                s.text_left_out
+                    .then_some(Dropped::Exif)
+                    .into_iter()
+                    .collect(),
+            ),
+            None => (None, Vec::new()),
+        };
+    }
+    if format.needs_conversion() {
+        return (None, Vec::new());
+    }
+    (meta::read_exif_tiff(path), Vec::new())
+}
+
+/// What the header segments of the JPEG at `path` say is left out.
+pub(super) fn light_extras(path: &Path) -> Vec<Dropped> {
+    let Ok(data) = check_file_size(path, MAX_SOURCE_BYTES).and_then(|_| Ok(std::fs::read(path)?))
+    else {
+        return Vec::new();
+    };
+    match jpeg_in::headers(&data) {
+        Ok(mut headers) => Extras::of_jpeg(&mut headers).lost,
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The formats whose EXIF is the file itself or lies in a box, so that a block of its own is built.
+fn is_shooting_only(format: ImageFormat) -> bool {
+    matches!(
         format,
         ImageFormat::Raw
             | ImageFormat::Tiff
             | ImageFormat::JpegXl
             | ImageFormat::JpegXr
             | ImageFormat::Jpeg2000
-    ) && let Some(shooting) = meta::read_shooting_tiff(path)
-    {
-        source.exif = Some(shooting);
-    }
-    Ok(source)
+    )
 }
 
 fn read_png(path: &Path) -> Result<Source> {
@@ -104,6 +147,7 @@ fn read_png(path: &Path) -> Result<Source> {
         profile,
         exif: decoded.exif,
         extras,
+        text_lost: None,
     })
 }
 
@@ -142,6 +186,7 @@ fn read_jpeg(path: &Path) -> Result<Source> {
         profile,
         exif: headers.exif,
         extras,
+        text_lost: None,
     })
 }
 
@@ -183,5 +228,6 @@ fn read_with_mpv(path: &Path, format: ImageFormat, env: &Env) -> Result<Source> 
         profile,
         exif: meta::read_exif_tiff(path),
         extras: Extras::default(),
+        text_lost: None,
     })
 }

@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::engine::mpv::MpvLib;
 use crate::image::edit::{Adjustments, Chain, ColorSpace, PixelBuf};
-use crate::image::hdr::find_gain_map;
+use crate::image::format::ImageFormat;
+use crate::image::hdr::{find_gain_map, has_other_pictures};
 use crate::image::meta::Exif;
 use crate::image::motion::{MotionSource, find_motion};
 use png::text_metadata::ITXtChunk;
@@ -91,8 +92,16 @@ pub enum Dropped {
     /// or it speaks of parts the new file does not have.
     Xmp,
     /// The shooting data (camera, date, exposure, GPS) of a camera file or other format whose
-    /// EXIF could not be copied.
+    /// EXIF could not be copied, or a text of the user (comment, description, artist, copyright)
+    /// that the small block built for these formats does not hold. Maker notes and technical
+    /// fields that block leaves out by design are not reported.
     Exif,
+    /// The places of faces, regions and the panorama description in the XMP, which say where
+    /// things were in pixels the new picture no longer has.
+    Regions,
+    /// Other pictures inside the file: a depth map, another view, an auxiliary picture of a HEIF
+    /// or AVIF file.
+    OtherPictures,
     /// IPTC data (captions, keywords) or other Photoshop resources of a JPEG.
     Iptc,
     /// Comments of a JPEG or text chunks of a PNG.
@@ -207,6 +216,11 @@ fn lost(path: &Path, facts: &Facts) -> Vec<Dropped> {
         Some(MotionSource::Sidecar(_)) => lost.push(Dropped::LivePhoto),
         None => {}
     }
+    if has_other_pictures(path, &facts.meta)
+        || source::containers::has_auxiliary_picture(path, facts.sniffed.format)
+    {
+        lost.push(Dropped::OtherPictures);
+    }
     lost
 }
 
@@ -253,6 +267,7 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
         profile,
         exif,
         extras,
+        text_lost,
     } = source::read(original, &facts, &env)?;
     running()?;
     let chain = Chain::new(
@@ -265,36 +280,21 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
     running()?;
     let format = OutputFormat::of(facts.sniffed.format);
     let size = (edited.width(), edited.height());
-    let mut dropped = lost(original, &facts);
-    extras.lost.iter().for_each(|d| note(&mut dropped, *d));
-    let exif = exif.and_then(|block| match exif::for_new_picture(&block, size) {
-        Ok(block) => Some(block),
-        Err(_) => {
-            note(&mut dropped, Dropped::ExifDamaged);
-            None
-        }
-    });
-    if exif.is_none()
-        && !dropped.contains(&Dropped::ExifDamaged)
-        && facts.meta.exif != Exif::default()
-    {
-        note(&mut dropped, Dropped::Exif);
-    }
-    let xmp = match facts.meta.xmp.as_slice() {
-        [] => None,
-        [packet] => xmp::for_new_picture(packet, size).ok(),
-        _ => None,
+    let same_geometry = keeps_geometry(request.adjustments, &facts);
+    let mut found = Found {
+        exif,
+        lost: extras.lost.clone(),
     };
-    if xmp.is_none() && !facts.meta.xmp.is_empty() {
-        note(&mut dropped, Dropped::Xmp);
-    }
+    found.lost.extend(text_lost);
+    let Carried { dropped, exif, xmp } =
+        carry(original, &facts, format, (size, same_geometry), found);
     let parts = Parts {
         profile: &profile,
         exif,
         xmp,
         extras,
     };
-    write(&edited, format, parts, temporary.path(), &mut dropped)?;
+    write(&edited, format, parts, temporary.path())?;
     running()?;
     let (path, identity) = match real {
         None => {
@@ -315,6 +315,114 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
         dropped,
         identity,
     })
+}
+
+/// Whether the new picture has the geometry of the old one: nothing turned, mirrored, straightened
+/// or cropped, and the file did not hold the picture turned by its orientation.
+fn keeps_geometry(adjustments: &Adjustments, facts: &Facts) -> bool {
+    !adjustments.clamped().moves_pixels() && facts.sniffed.orientation == 1
+}
+
+/// What the file holds besides the picture that goes into the new one.
+struct Found {
+    /// The TIFF payload of the EXIF block.
+    exif: Option<Vec<u8>>,
+    /// What the readers of the file already know is left out.
+    lost: Vec<Dropped>,
+}
+
+/// What goes into the new file besides the picture, and what does not.
+struct Carried {
+    dropped: Vec<Dropped>,
+    exif: Option<Vec<u8>>,
+    xmp: Option<String>,
+}
+
+/// The one place that decides what of the original the new file lacks, for a save and for the
+/// question before it. `(size, same_geometry)` are the size of the new picture and whether it
+/// has the geometry of the old one.
+fn carry(
+    path: &Path,
+    facts: &Facts,
+    format: OutputFormat,
+    (size, same_geometry): ((u32, u32), bool),
+    found: Found,
+) -> Carried {
+    let mut dropped = lost(path, facts);
+    found.lost.iter().for_each(|d| note(&mut dropped, *d));
+    let exif = found.exif.and_then(|block| {
+        let made = if same_geometry {
+            exif::for_same_geometry(&block, size)
+        } else {
+            exif::for_new_picture(&block, size)
+        };
+        match made {
+            Ok(block) => Some(block),
+            Err(_) => {
+                note(&mut dropped, Dropped::ExifDamaged);
+                None
+            }
+        }
+    });
+    let exif = exif.filter(|block| {
+        let fits = format != OutputFormat::Jpeg || block.len() <= exif::MAX_JPEG_EXIF;
+        if !fits {
+            note(&mut dropped, Dropped::ExifTooLarge);
+        }
+        fits
+    });
+    if exif.is_none()
+        && !dropped.contains(&Dropped::ExifDamaged)
+        && !dropped.contains(&Dropped::ExifTooLarge)
+        && facts.meta.exif != Exif::default()
+    {
+        note(&mut dropped, Dropped::Exif);
+    }
+    let xmp = match facts.meta.xmp.as_slice() {
+        [] => None,
+        [packet] => {
+            let made = if same_geometry {
+                xmp::for_same_geometry(packet, size)
+            } else {
+                xmp::for_new_picture(packet, size)
+            };
+            if made.is_ok() && !same_geometry && xmp::has_places(packet) {
+                note(&mut dropped, Dropped::Regions);
+            }
+            made.ok()
+        }
+        _ => None,
+    };
+    let xmp = xmp.filter(|packet| {
+        let fits = format != OutputFormat::Jpeg || packet.len() <= MAX_XMP;
+        if !fits {
+            note(&mut dropped, Dropped::Xmp);
+        }
+        fits
+    });
+    if xmp.is_none() && !facts.meta.xmp.is_empty() {
+        note(&mut dropped, Dropped::Xmp);
+    }
+    Carried { dropped, exif, xmp }
+}
+
+/// What the picture at `path` will lack when it is saved with `adjustments`, from what the file
+/// says before the picture is decoded: the same decisions as [`Saved::dropped`], so that an app can
+/// warn before it replaces a file. Texts of a PNG that do not fit the budget, and what only a
+/// converter's output shows (a camera file's preview), are known only after the save.
+pub fn will_lack(path: &Path, adjustments: &Adjustments) -> Result<Vec<Dropped>, EditError> {
+    let facts = Facts::read(path).ok_or(EditError::NotEditable(Refusal::NotAPicture))?;
+    facts.editable(path).map_err(EditError::NotEditable)?;
+    let format = OutputFormat::of(facts.sniffed.format);
+    let source = facts.meta.size.unwrap_or((1, 1));
+    let size = crate::image::edit::output_size(adjustments, source.0, source.1);
+    let (exif, mut lost) = source::light_exif(path, &facts);
+    if facts.sniffed.format == ImageFormat::Jpeg {
+        lost.extend(source::light_extras(path));
+    }
+    let found = Found { exif, lost };
+    let same_geometry = keeps_geometry(adjustments, &facts);
+    Ok(carry(path, &facts, format, (size, same_geometry), found).dropped)
 }
 
 /// Notes that `what` is not in the new file, once.
@@ -338,12 +446,11 @@ fn write(
     format: OutputFormat,
     parts: Parts,
     to: &Path,
-    dropped: &mut Vec<Dropped>,
 ) -> Result<(), EditError> {
     let Parts {
         profile,
         exif,
-        mut xmp,
+        xmp,
         extras,
     } = parts;
     match format {
@@ -362,17 +469,6 @@ fn write(
                 .sync_all()?)
         }
         OutputFormat::Jpeg => {
-            let exif = exif.filter(|block| {
-                let fits = block.len() <= exif::MAX_JPEG_EXIF;
-                if !fits {
-                    note(dropped, Dropped::ExifTooLarge);
-                }
-                fits
-            });
-            if xmp.as_ref().is_some_and(|p| p.len() > MAX_XMP) {
-                xmp = None;
-                note(dropped, Dropped::Xmp);
-            }
             let icc = profile::for_jpeg(profile);
             let bytes = encode_jpeg(
                 pixels,

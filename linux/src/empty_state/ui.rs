@@ -16,6 +16,9 @@ impl Inner {
     pub(crate) fn set_empty(self: &Rc<Self>, shown: bool) {
         self.empty.set_shown(shown);
         self.layer.with(|m| m.empty = shown);
+        // The start screen draws the name itself: in a short window the header's would run into it
+        // (`window::build` does the same for the first one).
+        self.header.set_show_title(!shown);
         if shown {
             self.window.set_title(Some(window::APP_TITLE));
             self.controller.refresh_recent();
