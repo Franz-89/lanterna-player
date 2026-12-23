@@ -83,9 +83,10 @@ extension ControlsController {
         }
     }
 
-    /// The button went up: the model keeps turning when the pointer was moving.
-    func endModelDrag(_ kind: ModelRules.Drag) {
-        guard isModelScope, kind == .orbit else { return }
+    /// The button went up, after a turn or a move: the core has to know in both cases, or it takes the camera as still
+    /// held and draws a big cloud in part. A turned model keeps turning when the pointer was moving. Said also when the
+    /// file changed during the drag: the hold is over for the next one too.
+    func endModelDrag() {
         player?.modelRelease()
     }
 

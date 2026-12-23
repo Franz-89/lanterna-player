@@ -505,6 +505,8 @@ availability!(
     statistics,
     image_info,
     model,
+    model_wireframe,
+    model_layers,
     zoom,
     aspect,
     fill_screen,

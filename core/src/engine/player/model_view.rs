@@ -247,10 +247,13 @@ impl ModelView {
         self.change(|c| c.auto_rotate = on);
     }
 
-    /// Whether [`ModelView::tick`] has to be called again soon: a reset or coasting runs, or the turntable.
+    /// Whether [`ModelView::tick`] has to be called again soon: a reset or coasting runs, or the turntable, or the
+    /// last picture of a big cloud was drawn in part. The host asks after it has drawn, when the moment to settle may
+    /// just be over: the last tick still found the camera moving, so the whole picture is yet to come.
     pub fn is_animating(&self) -> bool {
         let c = lock(&self.ctl);
-        c.auto_rotate || c.camera.is_animating() || self.settling(&c)
+        let partial = self.big_cloud && c.was_moving && !c.dragging;
+        c.auto_rotate || c.camera.is_animating() || self.settling(&c) || partial
     }
 
     /// A big cloud is still drawn in part: a step moved the camera less than `SETTLE` ago.

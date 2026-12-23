@@ -83,9 +83,7 @@ impl BarFacts {
             PlayPause => can.play_pause,
             Elapsed | Total => self.has_media,
             // A model's gear lists its layers: nothing to open when the file has none.
-            Settings if self.profile.renderer == Renderer::Model => {
-                self.has_media && self.model.is_some_and(|m| !m.available.is_empty())
-            }
+            Settings if self.profile.renderer == Renderer::Model => can.model_layers,
             Settings => self.has_media,
             Seek => can.seek && self.has_duration,
             Subtitles => can.subtitles && self.has_subtitles,
@@ -95,8 +93,7 @@ impl BarFacts {
             Slideshow => can.slideshow,
             Info => can.image_info,
             ResetView | Turntable => can.model,
-            // Edges mean nothing for a cloud of points.
-            Wireframe => can.model && self.model.is_some_and(|m| m.triangles),
+            Wireframe => can.model_wireframe,
             Pip => can.pip,
             Mute | Volume | Cast | Fullscreen | Restore | Close | Skip | NextPlay | OpenFile
             | Recent(_) => true,
