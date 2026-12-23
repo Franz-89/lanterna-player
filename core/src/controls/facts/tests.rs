@@ -217,6 +217,7 @@ fn the_buttons_of_a_model_follow_its_switches() {
         auto_rotate: true,
         layers: crate::model3d::ModelLayers::NONE,
         available: crate::model3d::ModelLayers::NONE,
+        triangles: true,
     });
     assert!(own.iter().all(|id| model.usable(*id)) && model.usable(Info));
     assert!(model.active(Turntable) && !model.active(Wireframe));
@@ -225,9 +226,19 @@ fn the_buttons_of_a_model_follow_its_switches() {
         auto_rotate: false,
         layers: crate::model3d::ModelLayers::NONE,
         available: crate::model3d::ModelLayers::NONE,
+        triangles: true,
     });
     assert!(!model.active(Turntable) && model.active(Wireframe) && !model.active(ResetView));
     assert!(own[1..].iter().all(|id| id.is_toggle()) && !ResetView.is_toggle());
+    // A cloud has no triangles to show as edges.
+    model.model = Some(ModelViewState {
+        wireframe: false,
+        auto_rotate: false,
+        layers: crate::model3d::ModelLayers::NONE,
+        available: crate::model3d::ModelLayers::NONE,
+        triangles: false,
+    });
+    assert!(!model.usable(Wireframe) && model.usable(Turntable) && model.usable(ResetView));
     let tip = |id| model.tooltip(id, Platform::Linux, KeyScope::Model, &names);
     assert_eq!(tip(Wireframe).as_deref(), Some("model_wireframe (w)"));
     assert_eq!(tip(Info).as_deref(), Some("image_info (i)"));
@@ -249,6 +260,7 @@ fn the_gear_of_a_model_is_on_only_when_the_file_has_a_layer() {
         auto_rotate: false,
         layers: available,
         available,
+        triangles: true,
     };
     model.model = Some(view(ModelLayers::NONE));
     assert!(!model.enabled(Settings) && !model.usable(Settings));

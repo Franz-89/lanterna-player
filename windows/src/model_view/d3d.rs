@@ -12,6 +12,7 @@
 //! model needs only the device (`upload_scene`) and can run elsewhere.
 
 mod chain;
+mod cloud;
 mod device;
 mod gpu_scene;
 mod pipeline;
@@ -93,6 +94,8 @@ pub struct D3dRenderer {
     software: bool,
     pipeline: Pipeline,
     frame_buffer: ID3D11Buffer,
+    /// The block of the points (`b2`).
+    cloud_block: ID3D11Buffer,
     scene: Option<GpuScene>,
     targets: Option<Targets>,
 }
@@ -116,12 +119,14 @@ impl D3dRenderer {
             unsafe { device.CreateBuffer(&desc, None, Some(&mut buffer)) }
                 .map(|()| buffer.expect("a created buffer"))
         })?;
+        let cloud_block = cloud::create_block(&device)?;
         Ok(Self {
             device,
             context,
             software,
             pipeline,
             frame_buffer,
+            cloud_block,
             scene: None,
             targets: None,
         })
@@ -232,26 +237,25 @@ impl D3dRenderer {
         }
         if let Some(scene) = self.scene.as_mut() {
             let p = &self.pipeline;
-            // SAFETY: as above; the scene's buffers belong to this device.
+            // The frame block is `b0` for both stages, whatever is drawn.
+            // SAFETY: the buffer belongs to this device.
             unsafe {
-                context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                context.IASetInputLayout(&p.layout);
-                let stride = VERTEX_BYTES as u32;
-                let offset = 0u32;
-                context.IASetVertexBuffers(
-                    0,
-                    1,
-                    Some(&Some(scene.vertex_buffer.clone())),
-                    Some(&stride),
-                    Some(&offset),
-                );
-                context.IASetIndexBuffer(&scene.index_buffer, DXGI_FORMAT_R32_UINT, 0);
-                context.VSSetShader(&p.vertex_shader, None);
-                context.PSSetShader(&p.pixel_shader, None);
                 context.VSSetConstantBuffers(0, Some(&[Some(self.frame_buffer.clone())]));
                 context.PSSetConstantBuffers(0, Some(&[Some(self.frame_buffer.clone())]));
             }
-            scene.draw(context, p, frame)?;
+            bind_triangles(context, p, scene);
+            scene.draw_opaque(context, p, frame)?;
+            if let Some(cloud) = &scene.cloud {
+                cloud.draw(
+                    context,
+                    p,
+                    &self.cloud_block,
+                    frame,
+                    (targets.width, targets.height),
+                )?;
+                bind_triangles(context, p, scene);
+            }
+            scene.draw_blended(context, p, frame)?;
         }
         targets.resolve(context, destination);
         // SAFETY: plain state reset so the views are not kept bound.
@@ -278,5 +282,30 @@ impl D3dRenderer {
     #[cfg(test)]
     pub(crate) fn context(&self) -> &ID3D11DeviceContext {
         &self.context
+    }
+}
+
+/// Sets the input assembler and the shaders to draw the triangles of `scene` (nothing for a scene
+/// that is only points).
+fn bind_triangles(context: &ID3D11DeviceContext, p: &Pipeline, scene: &GpuScene) {
+    let (Some(vertices), Some(indices)) = (&scene.vertex_buffer, &scene.index_buffer) else {
+        return;
+    };
+    // SAFETY: the scene's buffers and the pipeline belong to the device of `context`.
+    unsafe {
+        context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context.IASetInputLayout(&p.layout);
+        let stride = VERTEX_BYTES as u32;
+        let offset = 0u32;
+        context.IASetVertexBuffers(
+            0,
+            1,
+            Some(&Some(vertices.clone())),
+            Some(&stride),
+            Some(&offset),
+        );
+        context.IASetIndexBuffer(indices, DXGI_FORMAT_R32_UINT, 0);
+        context.VSSetShader(&p.vertex_shader, None);
+        context.PSSetShader(&p.pixel_shader, None);
     }
 }

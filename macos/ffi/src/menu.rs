@@ -508,6 +508,8 @@ availability!(
     image_info,
     edit,
     model,
+    model_wireframe,
+    model_layers,
     zoom,
     aspect,
     fill_screen,

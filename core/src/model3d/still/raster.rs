@@ -379,13 +379,13 @@ fn scan(rec: &Rec, y0: i32, y1: i32, budget: &mut i64, mut hit: impl FnMut(i32, 
 
 /// A strip of sample rows with its own buffers.
 pub(super) struct Band {
-    y0: i32,
-    rows: i32,
-    width: usize,
-    depth: Vec<f32>,
+    pub(super) y0: i32,
+    pub(super) rows: i32,
+    pub(super) width: usize,
+    pub(super) depth: Vec<f32>,
     id: Vec<u32>,
     /// Encoded colour, 0..255 per channel, kept as floats so blending does not round.
-    color: Vec<[f32; 3]>,
+    pub(super) color: Vec<[f32; 3]>,
     budget: i64,
 }
 

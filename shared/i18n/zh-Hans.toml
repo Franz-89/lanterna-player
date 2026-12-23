@@ -668,6 +668,7 @@ model_missing_files = "此模型缺少部分文件，颜色或纹理可能显示
 info_model_triangles = "三角形数"
 info_model_vertices = "顶点数"
 info_model_parts = "部件数"
+info_model_points = "点数"
 info_model_textures = "纹理"
 info_model_missing = "缺失的文件"
 

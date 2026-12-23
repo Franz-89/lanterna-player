@@ -420,7 +420,7 @@ fn strips_and_fans_become_triangles() {
 }
 
 #[test]
-fn points_and_lines_are_skipped_with_a_warning() {
+fn points_are_kept_and_lines_are_skipped_with_a_warning() {
     let mut d = Doc::default();
     let p = d.floats(&TRI, "VEC3");
     let rest = json!({
@@ -433,14 +433,22 @@ fn points_and_lines_are_skipped_with_a_warning() {
     });
     let s = parse(&d.gltf(rest)).unwrap();
     assert_eq!(s.triangle_count(), 1);
+    assert_eq!(s.points.len(), 3);
+    assert_eq!(s.points[1].position, [TRI[3], TRI[4], TRI[5]]);
     assert!(s.warnings.contains(&Warning::Skipped {
-        what: "point and line primitives".into(),
-        count: 2
+        what: "line primitives".into(),
+        count: 1
     }));
 
     let mut d = Doc::default();
     let p = d.floats(&TRI, "VEC3");
     let rest = json!({"meshes": [{"primitives": [{"attributes": {"POSITION": p}, "mode": 0}]}], "nodes": [{"mesh": 0}]});
+    let s = parse(&d.gltf(rest)).unwrap();
+    assert!((s.triangle_count(), s.points.len()) == (0, 3));
+
+    let mut d = Doc::default();
+    let p = d.floats(&TRI, "VEC3");
+    let rest = json!({"meshes": [{"primitives": [{"attributes": {"POSITION": p}, "mode": 1}]}], "nodes": [{"mesh": 0}]});
     assert!(matches!(
         parse(&d.gltf(rest)),
         Err(ModelError::Unsupported(_))
@@ -1170,4 +1178,30 @@ fn buffers_that_name_the_same_data_are_read_once_and_the_total_is_bounded() {
         {"byteLength": 100, "uri": "b.bin"},
     ]));
     assert!(super::load_buffers(&root, None, Some(dir.path()), 150).is_err());
+}
+
+#[test]
+fn indexed_points_are_the_vertices_the_indices_name_in_that_order() {
+    let mut d = Doc::default();
+    let p = d.floats(&[0., 0., 0., 1., 0., 0., 0., 1., 0.], "VEC3");
+    let i = d.indices16(&[2, 2, 0]);
+    let rest = json!({
+        "meshes": [{"primitives": [{"attributes": {"POSITION": p}, "indices": i, "mode": 0}]}],
+        "nodes": [{"mesh": 0}],
+    });
+    let s = parse(&d.gltf(rest)).unwrap();
+    let at: Vec<[f32; 3]> = s.points.iter().map(|p| p.position).collect();
+    assert_eq!(at, [[0., 1., 0.], [0., 1., 0.], [0., 0., 0.]]);
+
+    let mut d = Doc::default();
+    let p = d.floats(&TRI, "VEC3");
+    let i = d.indices16(&[0, 3]);
+    let rest = json!({
+        "meshes": [{"primitives": [{"attributes": {"POSITION": p}, "indices": i, "mode": 0}]}],
+        "nodes": [{"mesh": 0}],
+    });
+    assert!(
+        parse(&d.gltf(rest)).is_err(),
+        "an index past the last vertex"
+    );
 }

@@ -155,6 +155,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "image_info_taken",
         "info_model_missing",
         "info_model_parts",
+        "info_model_points",
         "info_model_textures",
         "info_model_triangles",
         "info_model_vertices",

@@ -82,6 +82,10 @@ pub struct Availability {
     pub edit: bool,
     /// The view of a 3D model can be turned back, turned by itself and drawn as edges.
     pub model: bool,
+    /// The model has triangles: edges mean nothing for a cloud of points.
+    pub model_wireframe: bool,
+    /// The model has layers of its look to switch.
+    pub model_layers: bool,
     pub zoom: bool,
     pub aspect: bool,
     /// Flat and settled only: a sphere has its own view, and a file that is still loading has nothing to crop.
@@ -139,6 +143,8 @@ impl MenuFacts {
             image_info: open && p.info && !self.pip,
             edit: flat && p.edit && !self.address && !self.pip,
             model: open && self.model.is_some(),
+            model_wireframe: open && self.model.is_some_and(|m| m.triangles),
+            model_layers: open && self.model.is_some_and(|m| !m.available.is_empty()),
             zoom: open && p.zoom_pan && !self.is_360,
             aspect: open && p.aspect,
             fill_screen: flat && p.fill_screen,

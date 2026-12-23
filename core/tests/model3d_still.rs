@@ -29,6 +29,10 @@ const SHOTS: &[(&str, &str)] = &[
     ("bunny", "obj/stanford-bunny.obj"),
     ("suzanne", "obj/suzanne.obj"),
     ("dragon", "stanford/dragon_recon/dragon_vrip.ply"),
+    ("cloud_eagle", "points/open3d/EaglePointCloud.ply"),
+    ("cloud_canyon", "points/open3d/canyon.ply"),
+    ("cloud_flowers", "points/splat-flowers/flowers_1.ply"),
+    ("cloud_5m", "points/synthetic/surface-5m.ply"),
 ];
 
 fn write_png(path: &Path, rgb: &[u8], width: u32, height: u32) {

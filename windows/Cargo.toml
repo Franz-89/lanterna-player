@@ -76,6 +76,7 @@ features = [
 [dev-dependencies]
 lanterna-kit = { path = "kit", features = ["test-support"] }
 tempfile = "3.27.0"
+png = "0.18"
 
 [build-dependencies]
 embed-resource = "3"

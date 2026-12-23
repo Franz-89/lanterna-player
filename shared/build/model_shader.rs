@@ -14,6 +14,29 @@ use naga::{Module, ResourceBinding, ShaderStage};
 
 pub const VERTEX_ENTRY: &str = "vs_main";
 pub const FRAGMENT_ENTRY: &str = "fs_main";
+pub const POINT_VERTEX_ENTRY: &str = "point_vs";
+pub const POINT_FRAGMENT_ENTRY: &str = "point_fs";
+
+/// The entry points of one GLSL program and what it must have: vertex attributes and samplers.
+struct Entries {
+    vertex: &'static str,
+    fragment: &'static str,
+    attributes: usize,
+    samplers: usize,
+}
+
+const MODEL: Entries = Entries {
+    vertex: VERTEX_ENTRY,
+    fragment: FRAGMENT_ENTRY,
+    attributes: 4,
+    samplers: TEXTURE_SLOTS as usize,
+};
+const POINTS: Entries = Entries {
+    vertex: POINT_VERTEX_ENTRY,
+    fragment: POINT_FRAGMENT_ENTRY,
+    attributes: 3,
+    samplers: 0,
+};
 
 /// One shader stage translated to GLSL.
 pub struct GlslStage {
@@ -38,15 +61,22 @@ pub struct GlslProgram {
 pub struct ModelShaders {
     pub glsl150: GlslProgram,
     pub gles300: GlslProgram,
-    /// Shader model 5.0 text with both entry points ([`VERTEX_ENTRY`], [`FRAGMENT_ENTRY`]). Registers:
-    /// `b0` frame, `b1` material, `t0` to `t4` the textures of the slots, `s0` to `s4` their samplers. The vertex inputs are the
-    /// semantic `LOC` with index 0 to 3.
+    /// The same two flavours for the points of a cloud.
+    pub points150: GlslProgram,
+    pub points_es300: GlslProgram,
+    /// Shader model 5.0 text with the entry points of the meshes ([`VERTEX_ENTRY`], [`FRAGMENT_ENTRY`])
+    /// and of the points ([`POINT_VERTEX_ENTRY`], [`POINT_FRAGMENT_ENTRY`]). Registers: `b0` frame,
+    /// `b1` material, `b2` cloud, `t0` to `t4` the textures of the slots, `s0` to `s4` their samplers.
+    /// The vertex inputs are the semantic `LOC` with index 0 to 3 (0 to 2 for a point).
     pub hlsl: String,
 }
 
 /// The WGSL constant buffer bindings and the Direct3D registers they become.
-const HLSL_BINDINGS: [(u32, u32, hlsl::BindTarget); 2] =
-    [(0, 0, hlsl_target(0)), (1, 0, hlsl_target(1))];
+const HLSL_BINDINGS: [(u32, u32, hlsl::BindTarget); 3] = [
+    (0, 0, hlsl_target(0)),
+    (1, 0, hlsl_target(1)),
+    (2, 0, hlsl_target(2)),
+];
 /// The texture slots: the textures are WGSL group 1 bindings 1 to 5 (registers `t0` to `t4`), their
 /// samplers bindings 6 to 10 (`s0` to `s4`).
 const TEXTURE_SLOTS: u32 = 5;
@@ -126,11 +156,16 @@ fn glsl_program(
     module: &Module,
     info: &ModuleInfo,
     version: glsl::Version,
+    entries: &Entries,
 ) -> Result<GlslProgram, String> {
-    let (vertex, vertex_reflection) =
-        glsl_stage(module, info, version, ShaderStage::Vertex, VERTEX_ENTRY)?;
-    let (fragment, _) = glsl_stage(module, info, version, ShaderStage::Fragment, FRAGMENT_ENTRY)?;
-    let _ = vertex_reflection;
+    let (vertex, _) = glsl_stage(module, info, version, ShaderStage::Vertex, entries.vertex)?;
+    let (fragment, _) = glsl_stage(
+        module,
+        info,
+        version,
+        ShaderStage::Fragment,
+        entries.fragment,
+    )?;
     // `in vec3 _p2vs_location0;` (and `layout(location = 0) in ...` when the version has locations).
     let mut attributes: Vec<(String, u32)> = vertex
         .lines()
@@ -170,20 +205,22 @@ fn glsl_program(
             }
         }
     }
-    if attributes.len() != 4 {
+    if attributes.len() != entries.attributes {
         return Err(format!(
-            "GLSL: expected 4 vertex attributes, naga reported {attributes:?}"
+            "GLSL: expected {} vertex attributes for `{}`, naga reported {attributes:?}",
+            entries.attributes, entries.vertex
         ));
     }
     if blocks.len() < 2 {
         return Err(format!(
-            "GLSL: expected the frame and material blocks, found {blocks:?}"
+            "GLSL: expected the frame block and one more, found {blocks:?}"
         ));
     }
     samplers.sort_by_key(|(_, _, binding)| *binding);
-    if samplers.len() != TEXTURE_SLOTS as usize {
+    if samplers.len() != entries.samplers {
         return Err(format!(
-            "GLSL: expected {TEXTURE_SLOTS} sampler2D in the fragment stage, found {samplers:?}"
+            "GLSL: expected {} sampler2D for `{}`, found {samplers:?}",
+            entries.samplers, entries.fragment
         ));
     }
     Ok(GlslProgram {
@@ -226,8 +263,12 @@ fn plain_sampler(text: &str) -> Result<String, String> {
 /// Translates the shader. `Err` carries a message fit to print as it is.
 pub fn generate(wgsl_source: &str) -> Result<ModelShaders, String> {
     let (module, info) = parse(wgsl_source)?;
-    let glsl150 = glsl_program(&module, &info, glsl::Version::Desktop(150))?;
-    let gles300 = glsl_program(&module, &info, glsl::Version::new_gles(300))?;
+    let desktop = glsl::Version::Desktop(150);
+    let embedded = glsl::Version::new_gles(300);
+    let glsl150 = glsl_program(&module, &info, desktop, &MODEL)?;
+    let gles300 = glsl_program(&module, &info, embedded, &MODEL)?;
+    let points150 = glsl_program(&module, &info, desktop, &POINTS)?;
+    let points_es300 = glsl_program(&module, &info, embedded, &POINTS)?;
 
     let mut options = hlsl::Options {
         shader_model: hlsl::ShaderModel::V5_0,
@@ -266,6 +307,8 @@ pub fn generate(wgsl_source: &str) -> Result<ModelShaders, String> {
     Ok(ModelShaders {
         glsl150,
         gles300,
+        points150,
+        points_es300,
         hlsl: plain_sampler(&text)?,
     })
 }

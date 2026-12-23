@@ -19,6 +19,7 @@ fn label(field: InfoField) -> (RowId, &'static str) {
         InfoField::Location => (RowId::ImageInfoLocation, "image_info_location"),
         InfoField::Triangles => (RowId::ImageInfoTriangles, "info_model_triangles"),
         InfoField::Vertices => (RowId::ImageInfoVertices, "info_model_vertices"),
+        InfoField::Points => (RowId::ImageInfoPoints, "info_model_points"),
         InfoField::Parts => (RowId::ImageInfoParts, "info_model_parts"),
         InfoField::Textures => (RowId::ImageInfoTextures, "info_model_textures"),
         InfoField::MissingFiles => (RowId::ImageInfoMissingFiles, "info_model_missing"),

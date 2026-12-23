@@ -25,6 +25,9 @@ pub struct ModelFrame {
     /// The layers of the look that are drawn. A renderer draws what the frame says and the engine
     /// fills it: a layer the file does not have is on here, so the picture is the plain one.
     pub layers: ModelLayers,
+    /// The most points of a cloud this picture draws: a prefix of its even order while the camera
+    /// moves (a drag, coasting, a zoom step, an animation), `usize::MAX` (all of them) at rest.
+    pub point_budget: usize,
 }
 
 /// The light stands over the viewer's shoulder: along the way back to the eye, a little up and to the left.

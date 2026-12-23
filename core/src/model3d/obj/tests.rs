@@ -81,10 +81,27 @@ fn bad_indices_are_errors() {
             "{text}"
         );
     }
-    assert!(matches!(
-        load(b"v 0 0 0\nv 1 0 0\n", None),
-        Err(ModelError::Empty)
-    ));
+    assert!(matches!(load(b"# nothing\n", None), Err(ModelError::Empty)));
+}
+
+#[test]
+fn vertices_without_faces_are_a_cloud() {
+    let scene = load_text("v 0 0 0 1 0 0\nv 1 0 0 0 1 0\nv 0 1 0\n");
+    assert!(!scene.has_triangles());
+    assert_eq!(scene.points.len(), 3);
+    assert!(scene.cloud.colors);
+    assert_eq!(scene.points[0].color, [255, 0, 0, 255]);
+    assert_eq!(scene.bounds.max, [1.0, 1.0, 0.0]);
+}
+
+#[test]
+fn point_elements_name_the_points_of_a_mesh() {
+    // With faces, only the vertices a `p` names are points; the others are just corners.
+    let scene = load_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 5 5 5\nf 1 2 3\np 4\n");
+    assert_eq!(scene.triangle_count(), 1);
+    assert_eq!(scene.points.len(), 1);
+    assert_eq!(scene.points[0].position, [5.0, 5.0, 5.0]);
+    assert_eq!(scene.bounds.max, [5.0, 5.0, 5.0]);
 }
 
 #[test]
@@ -132,8 +149,8 @@ fn comments_crlf_continuations_and_ignored_statements() {
     // The continued `v 1 0 0 \` line joins the empty line after it: still a valid vertex.
     assert_eq!(scene.bounds.max, [1.0, 1.0, 0.0]);
     assert!(scene.warnings.contains(&Warning::Skipped {
-        what: "lines and points".into(),
-        count: 2
+        what: "lines".into(),
+        count: 1
     }));
     assert!(scene.warnings.iter().any(
         |w| matches!(w, Warning::Skipped { what, count: 1 } if what.contains("fewer than three"))
@@ -545,4 +562,22 @@ fn an_unlit_material_keeps_its_glow() {
     assert!(scene.layers().contains(crate::model3d::ModelLayer::Glow));
     let needs = scene.texture_needs();
     assert!(needs[0].layers.contains(crate::model3d::ModelLayer::Glow));
+}
+
+#[test]
+fn normals_of_the_corners_are_not_the_normals_of_the_points() {
+    // Four `vn`, four `v` (a coincidence of counts), faces, and one point: the point has no normal.
+    let scene = load_text(
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 5 5 5\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nvn 1 0 0\n\
+         f 1//1 2//2 3//3\np 4\n",
+    );
+    assert_eq!(scene.points.len(), 1);
+    assert!(!scene.points[0].has_normal());
+}
+
+#[test]
+fn a_point_list_longer_than_the_most_points_is_refused() {
+    let refs = " 1".repeat(crate::model3d::MAX_POINTS + 1);
+    let text = format!("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\np{refs}\n");
+    assert!(load(text.as_bytes(), None).is_err());
 }
