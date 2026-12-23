@@ -19,6 +19,7 @@ final class BottomBarView: NSView {
     /// The picture bar's own buttons.
     var onZoom: (() -> Void)?
     var onRotate: (() -> Void)?
+    var onEdit: (() -> Void)?
     var onSlideshow: (() -> Void)?
     var onMotion: (() -> Void)?
     var onInfo: (() -> Void)?
@@ -57,10 +58,11 @@ final class BottomBarView: NSView {
     let settings = IconButton(icon: .settings, size: Theme.panelIconSize, label: Strings.settingsTitle)
     let pip = IconButton(icon: .pictureInPictureAlt, size: Theme.panelIconSize, label: Strings.pictureInPicture)
     let fullscreen = IconButton(icon: .fullscreen, size: Theme.panelIconSize, label: Strings.fullscreen)
-    /// The picture bar: fit or actual size, a quarter turn, the motion of a photo, the slideshow, and the information of the
-    /// picture.
+    /// The picture bar: fit or actual size, a quarter turn, the photo editor, the motion of a photo, the slideshow, and the
+    /// information of the picture.
     let zoom = IconButton(icon: .zoomIn, size: Theme.panelIconSize, label: Strings.text(.zoomActual))
     let rotate = IconButton(icon: .rotateRight, size: Theme.panelIconSize, label: Strings.text(.rotateClockwise))
+    let edit = IconButton(icon: .graphicEq, size: Theme.panelIconSize, label: Strings.text(.editPicture))
     let motion = IconButton(icon: .motionPhotosOn, size: Theme.panelIconSize, label: Strings.text(.motionPlay))
     let slideshow = IconButton(icon: .slideshow, size: Theme.panelIconSize, label: Strings.text(.slideshow))
     let info = IconButton(icon: .info, size: Theme.panelIconSize, label: Strings.text(.imageInfo))
@@ -125,6 +127,7 @@ final class BottomBarView: NSView {
         settings.activeStyle = .turned
         slideshow.activeStyle = .tintAndUnderline
         motion.activeStyle = .tintAndUnderline
+        edit.activeStyle = .tintAndUnderline
         info.activeStyle = .tintAndUnderline
         zoom.activeStyle = .tint
         turntable.activeStyle = .tintAndUnderline
@@ -148,6 +151,7 @@ final class BottomBarView: NSView {
         fullscreen.onClick = { [weak self] in self?.onFullscreen?() }
         zoom.onClick = { [weak self] in self?.onZoom?() }
         rotate.onClick = { [weak self] in self?.onRotate?() }
+        edit.onClick = { [weak self] in self?.onEdit?() }
         slideshow.onClick = { [weak self] in self?.onSlideshow?() }
         motion.onClick = { [weak self] in self?.onMotion?() }
         info.onClick = { [weak self] in self?.onInfo?() }
@@ -290,7 +294,7 @@ final class BottomBarView: NSView {
     private func applyIconSizes() {
         let small = mode == .compact ? Theme.audioIconSize : Theme.panelIconSize
         let big = mode == .compact ? Theme.audioPlayIconSize : Theme.barIconSize
-        for button in [previous, next, mute, cast, subtitles, settings, pip, fullscreen, zoom, rotate, motion, slideshow, info, resetView, turntable, wireframe] {
+        for button in [previous, next, mute, cast, subtitles, settings, pip, fullscreen, zoom, rotate, edit, motion, slideshow, info, resetView, turntable, wireframe] {
             button.setIcon(button.icon, size: small)
         }
         playPause.setIcon(playPause.icon, size: big)
@@ -299,8 +303,8 @@ final class BottomBarView: NSView {
     private var controls: [(BarControl, NSView)] {
         [(.previous, previous), (.playPause, playPause), (.next, next), (.mute, mute), (.volume, volume), (.elapsed, elapsed),
          (.seek, seek), (.total, total), (.subtitles, subtitles), (.settings, settings), (.pip, pip), (.cast, cast),
-         (.fullscreen, fullscreen), (.zoom, zoom), (.rotate, rotate), (.motion, motion), (.slideshow, slideshow), (.info, info),
-         (.resetView, resetView), (.turntable, turntable), (.wireframe, wireframe)]
+         (.fullscreen, fullscreen), (.zoom, zoom), (.rotate, rotate), (.edit, edit), (.motion, motion), (.slideshow, slideshow),
+         (.info, info), (.resetView, resetView), (.turntable, turntable), (.wireframe, wireframe)]
     }
 
     /// `controls`, with those of Picture-in-Picture once it has opened.

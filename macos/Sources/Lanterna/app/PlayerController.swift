@@ -33,6 +33,12 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onHdrPicture: ((Bool) -> Void)?
     /// The turn of a JPEG photo was written to its file (true) or could not be (false): the view stays turned.
     var onRotationSaved: ((Bool) -> Void)?
+    /// The photo editor has the picture (nil) or could not read it: the live preview is ready or not coming.
+    var onPhotoEditReady: ((EditFailure?) -> Void)?
+    /// The photo editor wrote a picture, or could not.
+    var onPhotoEditSaved: ((EditSaveEnd) -> Void)?
+    /// The photo editor has nothing to edit any more: another file is open, or this one changed on the disk.
+    var onPhotoEditEnded: ((EditEnd) -> Void)?
     /// The track list of the loaded file changed (a subtitle track was added or removed).
     var onTracks: (([Track]) -> Void)?
     /// A step to another file was refused because it is a 3D model the app cannot open: (line for the log, text for the
@@ -117,6 +123,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// Called when a file starts by a way other than `open(_:refused:failed:)`: a step in the folder, a playlist item,
     /// the next episode. A question about another file stops waiting then.
     var onStartingFile: (() -> Void)?
+
+    /// Asked before a step to another file, whoever asks for it (the bar, the menus, a media key): the photo editor can
+    /// have changes to save. When it returns true the step waits, and the closure takes it once nothing would be lost.
+    var leaveFirst: ((@escaping () -> Void) -> Bool)?
 
     /// Opens a file before the window exists (start-up, on its own thread): nothing plays yet, so nothing
     /// has to be kept when it fails.
@@ -271,6 +281,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// `play` also starts playback: mpv pauses at the end of a file, and a step made by the player itself (repeat
     /// folder) must carry on.
     func stepFile(forward: Bool, play: Bool = false) {
+        if let leaveFirst, leaveFirst({ [weak self] in self?.stepFile(forward: forward, play: play) }) { return }
         onStartingFile?()
         speech?.opening()
         subtitleSync?.tracksChanged()
@@ -394,6 +405,18 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     func onPictureRotationSaved(written: Bool) {
         DispatchQueue.main.async { [self] in onRotationSaved?(written) }
+    }
+
+    func onEditReady(failure: EditFailure?) {
+        DispatchQueue.main.async { [self] in onPhotoEditReady?(failure) }
+    }
+
+    func onEditSaved(end: EditSaveEnd) {
+        DispatchQueue.main.async { [self] in onPhotoEditSaved?(end) }
+    }
+
+    func onEditEnded(reason: EditEnd) {
+        DispatchQueue.main.async { [self] in onPhotoEditEnded?(reason) }
     }
 
     func onTracksChanged(tracks: [Track]) {

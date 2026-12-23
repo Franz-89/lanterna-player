@@ -29,7 +29,7 @@ extension ControlsController {
             volumeBlocked: passthroughActive,
             chapters: chapterStarts, abLoop: abLoop,
             zoomed: imageZoomed, canSlideshow: (folder?.count ?? 0) > 1, slideshowOn: state.slideshow,
-            infoOpen: settingsPanel?.imageInfoOpen ?? false, canMotion: motionOffered, motionOn: state.motion, modelView: modelState)
+            infoOpen: settingsPanel?.imageInfoOpen ?? false, editOpen: isEditing, canMotion: motionOffered, motionOn: state.motion, modelView: modelState)
     }
 
     func syncBar() {
@@ -65,6 +65,7 @@ extension ControlsController {
         bar.onFullscreen = { [weak self] in self?.window.toggleFullScreen(nil) }
         bar.onZoom = { [weak self] in self?.toggleImageActualSize() }
         bar.onRotate = { [weak self] in self?.rotateImage(by: 1) }
+        bar.onEdit = { [weak self] in self?.toggleEditPicture() }
         bar.onSlideshow = { [weak self] in self?.toggleSlideshow() }
         bar.onMotion = { [weak self] in self?.toggleMotion() }
         bar.onInfo = { [weak self] in self?.toggleImageInfo() }

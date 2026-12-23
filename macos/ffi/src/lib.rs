@@ -20,7 +20,10 @@
 //! - 3D models: `ModelDetails`, `ModelFormat`, `ModelWarning`, `ModelViewState`, `ModelFrame`, `DepthRange`, and the object
 //!   `ModelRenderer`: `ModelRenderer(host:)` (context current), `draw(player:fbo:width:height:now:)` draws the open 3D
 //!   model into a framebuffer, `clearScene()`, `release()`.
-//! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
+//! - The photo editor: `Player.beginPhotoEdit()` gives a `BegunEdit`, from which the object `PhotoEditor` makes its panel
+//!   (`view()`, the pointer, the keys, `runRequests()`, `takeNews()`); `EditPassSource` and `editPassShader()` for the
+//!   preview.
+//! - Callback interfaces implemented in Swift: `PlayerListener`, `RenderHost` and `PhotoEditorHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `imageExtensions()`, `mediaKindOfPath(path:)`,
 //!   `mediaKinds()`, `openableFormats()`, `barMode(bar:framed:)`, `barLayout(params:volumeOpen:)`, `barControls(facts:)`,
@@ -53,6 +56,7 @@ mod model;
 mod model_render;
 mod panel_rows;
 mod phone_remote;
+mod photo_edit;
 mod playback;
 mod player;
 mod recent;
@@ -93,6 +97,7 @@ pub use messages::*;
 pub use model::*;
 pub use model_render::*;
 pub use phone_remote::*;
+pub use photo_edit::*;
 pub use playback::*;
 pub use player::*;
 pub use recent::*;

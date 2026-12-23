@@ -10,6 +10,7 @@ extension ControlsController {
     /// A panel that is open (settings, statistics, information) gives its place to it.
     func toggleGear(byKeyboard: Bool = false) {
         guard hasMedia, profile.gear, !window.isPip else { return }
+        if leaveEditor(for: { [weak self] in self?.toggleGear(byKeyboard: byKeyboard) }) { return }
         settingsPanel?.close()
         if gear == nil { gear = makeGear() }
         gear?.toggle(byKeyboard: byKeyboard)

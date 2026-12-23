@@ -24,6 +24,7 @@ pub enum BarControl {
     Subtitles,
     Zoom,
     Rotate,
+    Edit,
     Motion,
     Slideshow,
     Info,
@@ -56,9 +57,9 @@ macro_rules! bar_controls {
 }
 
 bar_controls!(
-    Previous, PlayPause, Next, Mute, Volume, Elapsed, Seek, Total, Subtitles, Zoom, Rotate, Motion,
-    Slideshow, Info, ResetView, Turntable, Wireframe, Settings, Pip, Cast, Fullscreen, Restore,
-    Close,
+    Previous, PlayPause, Next, Mute, Volume, Elapsed, Seek, Total, Subtitles, Zoom, Rotate, Edit,
+    Motion, Slideshow, Info, ResetView, Turntable, Wireframe, Settings, Pip, Cast, Fullscreen,
+    Restore, Close,
 );
 
 /// Which bar the window shows.
@@ -228,6 +229,8 @@ pub struct BarFacts {
     pub can_motion: bool,
     pub motion: bool,
     pub image_info_open: bool,
+    /// The photo editor is open.
+    pub edit_open: bool,
     /// The switches of the open 3D model.
     pub model: Option<ModelViewState>,
     pub gear_open: bool,
@@ -258,6 +261,7 @@ impl From<BarFacts> for core::BarFacts {
             can_motion: f.can_motion,
             motion: f.motion,
             image_info_open: f.image_info_open,
+            edit_open: f.edit_open,
             model: f.model.map(Into::into),
             gear_open: f.gear_open,
             cast_available: f.cast_available,

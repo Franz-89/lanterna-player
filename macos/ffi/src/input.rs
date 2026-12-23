@@ -65,6 +65,7 @@ pub enum Command {
     ImageResetView,
     RotateStep(i32),
     ShowImageInfo,
+    EditPicture,
     ToggleMotion,
     ModelZoom(i32),
     ModelResetView,
@@ -104,7 +105,7 @@ macro_rules! plain_keys {
     ($($name:ident),+ $(,)?) => {
         impl ShortcutKey {
             /// The key of the core, `None` when a character key does not give exactly one character.
-            fn to_core(&self) -> Option<core::Key> {
+            pub(crate) fn to_core(&self) -> Option<core::Key> {
                 Some(match self {
                     $(ShortcutKey::$name => core::Key::$name,)+
                     ShortcutKey::Function { number } => core::Key::F(*number),

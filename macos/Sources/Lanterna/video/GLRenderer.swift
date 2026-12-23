@@ -25,6 +25,8 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     var renderAfterCheck = false
     /// The pass that projects 360 video; created on first use, on the GL thread.
     let sphere = SpherePass()
+    /// The pass that shows a picture with the changes of the photo editor (GL thread).
+    let edit = EditPassDrawer()
     /// Whether the open file is a 3D model, so that the layer draws it instead of mpv's frame (main thread only).
     private(set) var showsModel = false
     /// Draws the open model into the layer's framebuffer. Made by the first model's draw, never at start-up, and kept
@@ -272,6 +274,7 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
         colourQueue.sync {}
         CGLSetCurrentContext(context)
         sphere.free()
+        edit.free()
         modelRenderer?.release()
         modelRenderer = nil
         player.detachRenderer()

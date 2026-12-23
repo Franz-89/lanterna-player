@@ -164,6 +164,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 add(zoom, Strings.text(.shortcutZoomOut), #selector(imageZoomOut(_:)), command: .zoomOut)
             })
             add(menu, Strings.text(.imageInfo), #selector(showImageInfo(_:)), command: .imageInfo)
+            add(menu, Strings.text(.editPicture), #selector(editPicture(_:)), command: .editPicture)
             menu.addItem(submenu(Strings.text(.modelFiles)) { model in
                 add(model, Strings.resetView, #selector(modelResetView(_:)), command: .modelResetView)
                 add(model, Strings.text(.modelAutoRotate), #selector(modelAutoRotate(_:)), command: .modelAutoRotate)

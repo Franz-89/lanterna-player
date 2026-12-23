@@ -15,12 +15,13 @@ final class SettingsController: NSObject {
     var aboutPanel: AboutPanelView?
     var shortcutsPanel: ShortcutsPanelView?
     var playlistPanel: PlaylistPanelView?
+    var photoEditPanel: PhotoEditPanelView?
     /// The app's resources folder, where `Licenses` lives.
     let resources: URL?
     private var link: CADisplayLink?
     private var animation: (from: Double, to: Double, start: CFTimeInterval)?
 
-    enum Content { case settings, about, shortcuts, playlist, statistics, remote, imageInfo }
+    enum Content { case settings, about, shortcuts, playlist, statistics, remote, imageInfo, photoEdit }
 
     var isOpen = false
     /// What the open (or closing) panel shows.
@@ -51,6 +52,8 @@ final class SettingsController: NSObject {
     var onImageInfoLeft: (() -> Void)?
     /// The interface language changed while the picture information is shown: its rows are worded again.
     var onImageInfoLanguageChanged: (() -> Void)?
+    /// The photo editor stopped being shown without having closed itself (another panel took its place).
+    var onPhotoEditLeft: (() -> Void)?
     /// The interface language changed while the phone remote panel is shown: its rows are worded again.
     var onRemoteLanguageChanged: (() -> Void)?
     /// A row of the playlist panel was chosen: its index and the file it held when it was shown.
@@ -77,11 +80,15 @@ final class SettingsController: NSObject {
         case .about: aboutPanel
         case .shortcuts: shortcutsPanel
         case .playlist: playlistPanel
+        case .photoEdit: photoEditPanel
         }
     }
 
     /// Whether the shown panel takes its width from the video area. The wide shortcuts panel covers the video instead.
     var reservesSpace: Bool { content != .shortcuts }
+
+    /// Whether the bar gives way to the shown panel. It stays in use beside the photo editor.
+    var dimsBar: Bool { content != .photoEdit }
 
     /// Whether the statistics are what the open panel shows.
     var statisticsOpen: Bool { isOpen && content == .statistics }
@@ -110,11 +117,13 @@ final class SettingsController: NSObject {
         let existing = self[keyPath: slot]
         let leavesStatistics = isOpen && content == .statistics && kind != .statistics
         let leavesImageInfo = isOpen && content == .imageInfo && kind != .imageInfo
+        let leavesPhotoEdit = isOpen && content == .photoEdit && kind != .photoEdit
         defer {
             if leavesStatistics { onStatisticsLeft?() }
             if leavesImageInfo { onImageInfoLeft?() }
+            if leavesPhotoEdit { onPhotoEditLeft?() }
         }
-        for other in [panel, aboutPanel, shortcutsPanel, playlistPanel] as [NSView?] where other !== existing { other?.isHidden = true }
+        for other in [panel, aboutPanel, shortcutsPanel, playlistPanel, photoEditPanel] as [NSView?] where other !== existing { other?.isHidden = true }
         let wasOpen = isOpen
         content = kind
         isOpen = true
@@ -157,9 +166,11 @@ final class SettingsController: NSObject {
         guard isOpen else { return }
         let wasStatistics = content == .statistics
         let wasImageInfo = content == .imageInfo
+        let wasPhotoEdit = content == .photoEdit
         isOpen = false
         if wasStatistics { onStatisticsLeft?() }
         if wasImageInfo { onImageInfoLeft?() }
+        if wasPhotoEdit { onPhotoEditLeft?() }
         onOpenChanged?(false)
         animate(to: 0)
     }
@@ -200,6 +211,8 @@ final class SettingsController: NSObject {
             playlistPanel.setSize(width: PlaylistPanelModel.width(forClient: host?.bounds.width ?? 0), height: height)
             place(playlistPanel)
         }
+        // The core lays its parts out again for the new height (`PhotoEditController.windowResized`).
+        if let photoEditPanel { place(photoEditPanel) }
     }
 
     // MARK: Events
@@ -207,7 +220,8 @@ final class SettingsController: NSObject {
     /// A key while the panel is open. Returns whether the panel took it: Tab, the arrows, Space and Return move
     /// and change values, Esc closes; everything else keeps its normal meaning.
     func handleKey(_ event: NSEvent) -> Bool {
-        guard isOpen else { return false }
+        // The photo editor has its own keys (`PhotoEditController.handleKey`).
+        guard isOpen, content != .photoEdit else { return false }
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         if content == .about { return handleAboutKey(event) }
         if content == .shortcuts { return handleShortcutsKey(event) }
@@ -230,7 +244,8 @@ final class SettingsController: NSObject {
 
     /// A click on the video outside the panel closes it and does nothing else (the traffic lights keep working).
     func handleOutsideClick(_ event: NSEvent) -> Bool {
-        guard isOpen, let panel = activeView else { return false }
+        // The picture beside the photo editor is part of it.
+        guard isOpen, content != .photoEdit, let panel = activeView else { return false }
         if panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { return false }
         // The traffic lights belong to the window frame: close, minimise and fullscreen keep working.
         if Self.isOnWindowButton(event.locationInWindow, in: window) { return false }
@@ -309,6 +324,7 @@ final class SettingsController: NSObject {
             aboutPanel?.isHidden = true
             shortcutsPanel?.isHidden = true
             playlistPanel?.isHidden = true
+            photoEditPanel?.isHidden = true
         }
     }
 

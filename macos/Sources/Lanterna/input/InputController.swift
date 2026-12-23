@@ -139,6 +139,7 @@ final class InputController {
         case .imageResetView: controls.resetImageView()
         case .rotateStep(let quarters): controls.rotateImage(by: Int(quarters))
         case .showImageInfo: controls.toggleImageInfo()
+        case .editPicture: controls.toggleEditPicture()
         case .toggleMotion:
             // Not a picture with a clip: the key is not ours.
             guard controls.motionOffered else { return false }
@@ -230,6 +231,12 @@ final class InputController {
         pressEvent = event
         dragged = false
         controls.look.cancelMotion()
+        // The photo editor takes hold of the crop frame, or picks a colour of the picture.
+        if let point = imagePoint(event.locationInWindow), controls.editorTakesPress(at: point) {
+            pressEvent = nil
+            cancelPendingPause()
+            return
+        }
         if event.clickCount == 2 {
             cancelPendingPause()
             window.toggleFullScreen(nil)
@@ -268,6 +275,10 @@ final class InputController {
     }
 
     func mouseDragged(_ event: NSEvent) {
+        if controls.editorHoldsPicture {
+            if let point = imagePoint(event.locationInWindow) { controls.photoEdit.pictureDragged(to: point) }
+            return
+        }
         // On a 3D model the drag turns or moves the model (also in fullscreen), and never the window.
         if modelDrag != nil {
             stepModelDrag(to: event.locationInWindow)
@@ -408,6 +419,7 @@ final class InputController {
 
     func mouseUp(_ event: NSEvent) {
         defer { pressEvent = nil }
+        if controls.editorHoldsPicture { return controls.photoEdit.pictureReleased() }
         if let drag = modelDrag {
             modelDrag = nil
             controls.endModelDrag(drag.kind)

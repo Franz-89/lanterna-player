@@ -28,6 +28,9 @@ final class StillTests: XCTestCase {
         func onLogColorsUnavailable(file: String, reason: String) {}
         func onHdrPictureChanged(shown: Bool) {}
         func onPictureRotationSaved(written: Bool) {}
+        func onEditReady(failure: EditFailure?) {}
+        func onEditSaved(end: EditSaveEnd) {}
+        func onEditEnded(reason: EditEnd) {}
     }
 
     private static let size = (width: 640, height: 400)

@@ -13,6 +13,7 @@ extension ControlsController {
 
     func toggleSettings() {
         guard !window.isPip else { return }
+        if leaveEditor(for: { [weak self] in self?.toggleSettings() }) { return }
         closeGear()
         overlay().toggle()
     }
@@ -20,6 +21,7 @@ extension ControlsController {
     /// F1 and the Help item: opens the keyboard shortcuts panel, or closes it when it is open.
     func toggleShortcuts() {
         guard !window.isPip else { return }
+        if leaveEditor(for: { [weak self] in self?.toggleShortcuts() }) { return }
         closeGear()
         overlay().toggleShortcuts()
     }
@@ -37,6 +39,7 @@ extension ControlsController {
     /// "Informazioni su Lanterna": opens the About panel in the settings' place.
     func showAbout() {
         guard !window.isPip else { return }
+        if leaveEditor(for: { [weak self] in self?.showAbout() }) { return }
         closeGear()
         overlay().openAbout()
     }
@@ -46,7 +49,7 @@ extension ControlsController {
         if let settingsPanel { return settingsPanel }
         let created = SettingsController(window: window, player: { [weak self] in self?.player })
         created.onProgress = { [weak self] progress in
-            self?.view.setSettingsProgress(progress, reservesSpace: created.reservesSpace)
+            self?.view.setSettingsProgress(progress, reservesSpace: created.reservesSpace, dims: created.dimsBar)
             self?.gearFollowsBar()
             self?.onSettingsProgress?(progress)
         }
@@ -66,6 +69,7 @@ extension ControlsController {
         created.onPlayPlaylistItem = { [weak self] index, path in self?.playPlaylistItem(index: index, path: path) }
         created.modelOpen = { [weak self] in self?.isModelScope ?? false }
         created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
+        created.onPhotoEditLeft = { [weak self] in self?.createdPhotoEdit?.abandon() }
         created.onRemoteLanguageChanged = { [weak self] in self?.createdPhoneRemote?.languageChanged() }
         created.onSettingChanged = { [weak self] row in
             self?.series.settingsChanged()
@@ -90,6 +94,7 @@ extension ControlsController {
         view.refreshLanguage()
         speech.languageChanged()
         settingsPanel?.languageChanged()
+        createdPhotoEdit?.languageChanged()
         gear?.languageChanged()
         if profile.layout == .compact, let info { view.audio.details = Strings.audioDetails(artist: info.artist, album: info.album) }
     }

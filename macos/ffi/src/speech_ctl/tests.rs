@@ -9,7 +9,8 @@ use lanterna_core::speech::{Cue, SubtitleCache, cache_key_for_file};
 
 use super::*;
 use crate::{
-    EndReason, MediaInfo, MpvOption, PlaybackState, PlayerListener, Projection, SubtitleMode,
+    EditEnd, EditFailure, EditSaveEnd, EndReason, MediaInfo, MpvOption, PlaybackState,
+    PlayerListener, Projection, SubtitleMode,
 };
 
 /// Passes on what the player reports, as Swift does.
@@ -50,6 +51,9 @@ impl PlayerListener for Window {
     fn on_log_colors_unavailable(&self, _: String, _: String) {}
     fn on_hdr_picture_changed(&self, _: bool) {}
     fn on_picture_rotation_saved(&self, _: bool) {}
+    fn on_edit_ready(&self, _: Option<Arc<EditFailure>>) {}
+    fn on_edit_saved(&self, _: EditSaveEnd) {}
+    fn on_edit_ended(&self, _: EditEnd) {}
 }
 
 struct Host {
