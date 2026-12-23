@@ -98,6 +98,11 @@ pub enum RowId {
     ImageInfoExposure,
     ImageInfoFocal,
     ImageInfoLocation,
+    ImageInfoTriangles,
+    ImageInfoVertices,
+    ImageInfoParts,
+    ImageInfoTextures,
+    ImageInfoMissingFiles,
     /// The QR code of the phone remote's pairing link.
     RemoteQr,
     /// The pairing link, with the button that copies it.
@@ -397,6 +402,11 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         | RowId::ImageInfoExposure
         | RowId::ImageInfoFocal
         | RowId::ImageInfoLocation
+        | RowId::ImageInfoTriangles
+        | RowId::ImageInfoVertices
+        | RowId::ImageInfoParts
+        | RowId::ImageInfoTextures
+        | RowId::ImageInfoMissingFiles
         | RowId::RemoteQr
         | RowId::RemoteAddress
         | RowId::RemoteCode

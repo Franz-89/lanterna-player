@@ -21,6 +21,7 @@ use gtk::prelude::*;
 use lanterna_core::{Player, RenderHost, Still};
 
 use super::dmabuf::{FOURCC_XRGB8888, Memory, Targets};
+use super::model::{Drawn, ModelPass, Wake, keep_ticking};
 use super::still::{self, Picture, Stills};
 use super::{Hooks, VideoFrame};
 use crate::video::gl::GlLoader;
@@ -52,6 +53,10 @@ struct Inner {
     loader: RefCell<Option<Arc<GlLoader>>>,
     /// The second pass of 360 video, in our context.
     sphere: RefCell<Option<SpherePass>>,
+    /// The renderer of 3D models, in our context, made when the first one is drawn.
+    model: RefCell<ModelPass>,
+    /// An animation of the model drives the redraws (see `keep_ticking`).
+    ticking: Rc<Cell<bool>>,
     targets: RefCell<Option<Targets>>,
     player: RefCell<Option<Arc<Player>>>,
     attached: Cell<bool>,
@@ -101,6 +106,8 @@ impl OffloadView {
             Ok("frame") => FailTest::Frame,
             _ => FailTest::None,
         };
+        let redraw_pending = Arc::new(AtomicBool::new(false));
+        let wake = wake_redraw(frame.downgrade().into(), redraw_pending.clone());
         let inner = Rc::new(Inner {
             frame: frame.downgrade(),
             picture,
@@ -108,11 +115,13 @@ impl OffloadView {
             context: RefCell::new(None),
             loader: RefCell::new(None),
             sphere: RefCell::new(None),
+            model: RefCell::new(ModelPass::new(wake)),
+            ticking: Rc::new(Cell::new(false)),
             targets: RefCell::new(None),
             player: RefCell::new(None),
             attached: Cell::new(false),
             closed: RefCell::default(),
-            redraw_pending: Arc::new(AtomicBool::new(false)),
+            redraw_pending,
             starved: Arc::new(AtomicBool::new(false)),
             rendering: Cell::new(false),
             failed: Cell::new(false),
@@ -344,8 +353,18 @@ impl Inner {
         match result {
             Ok(Some((texture, new_frame))) => {
                 self.picture.set_paintable(Some(&texture));
-                if new_frame && let Some(player) = self.player.borrow().as_ref() {
-                    player.report_swap();
+                let player = self.player.borrow().clone();
+                if let Some(player) = &player {
+                    if player.model().is_some() {
+                        // The model is redrawn only as it changes or animates.
+                        if let Some(frame) = self.frame.upgrade() {
+                            keep_ticking(&frame, &self.ticking, player, |frame: &VideoFrame| {
+                                frame.request_redraw();
+                            });
+                        }
+                    } else if new_frame {
+                        player.report_swap();
+                    }
                 }
                 if new_frame {
                     (self.hooks.new_frame)();
@@ -392,32 +411,12 @@ impl Inner {
         // Not flipped, unlike the GLArea path: GTK shows the area's GL texture bottom row first,
         // but reads a dmabuf top row first, which is how mpv draws into a framebuffer of its own.
         let size = (width as i32, height as i32);
-        let mut sphere = self.sphere.borrow_mut();
-        let active = sphere::active(&player);
-        if let Some(pass) = sphere.as_mut() {
-            pass.sync_generation(self.hooks.generation.get());
-            // A flat video has no use for the offscreen picture.
-            if pass.has_target() && active.is_none() {
-                pass.release_target();
+        let new_frame = match player.model() {
+            Some(model) => self.draw_model(&model, targets, index, size),
+            None => {
+                self.model.borrow_mut().clear_scene();
+                self.draw_video(&player, fbo, size)?
             }
-        }
-        // A 360 video goes through the second pass, whose target (a dmabuf) has the top row first.
-        let projected = match (active, sphere.as_mut()) {
-            (Some(view), Some(pass)) if !pass.is_broken() => {
-                let video = self.hooks.video_size.get();
-                pass.render(view, video, fbo, size, true, |fbo, w, h| {
-                    player.render_frame(fbo, w, h, false)
-                })
-                .map_err(|e| eprintln!("lanterna: 360 view: {e}"))
-                .ok()
-            }
-            _ => None,
-        };
-        let new_frame = match projected {
-            Some(new_frame) => new_frame,
-            None => player
-                .render_frame(fbo, size.0, size.1, false)
-                .map_err(|e| format!("cannot draw the video: {e}"))?,
         };
         targets.finish(index);
 
@@ -449,6 +448,72 @@ impl Inner {
             ));
         }
         Ok(Some((texture, new_frame)))
+    }
+
+    /// Draws mpv's current frame, or the 360 view of it, into the buffer `fbo`.
+    fn draw_video(&self, player: &Player, fbo: i32, size: (i32, i32)) -> Result<bool, String> {
+        let mut sphere = self.sphere.borrow_mut();
+        let active = sphere::active(player);
+        if let Some(pass) = sphere.as_mut() {
+            pass.sync_generation(self.hooks.generation.get());
+            // A flat video has no use for the offscreen picture.
+            if pass.has_target() && active.is_none() {
+                pass.release_target();
+            }
+        }
+        // A 360 video goes through the second pass, whose target (a dmabuf) has the top row first.
+        let projected = match (active, sphere.as_mut()) {
+            (Some(view), Some(pass)) if !pass.is_broken() => {
+                let video = self.hooks.video_size.get();
+                pass.render(view, video, fbo, size, true, |fbo, w, h| {
+                    player.render_frame(fbo, w, h, false)
+                })
+                .map_err(|e| eprintln!("lanterna: 360 view: {e}"))
+                .ok()
+            }
+            _ => None,
+        };
+        let new_frame = match projected {
+            Some(new_frame) => new_frame,
+            None => player
+                .render_frame(fbo, size.0, size.1, false)
+                .map_err(|e| format!("cannot draw the video: {e}"))?,
+        };
+        Ok(new_frame)
+    }
+
+    /// Draws the open 3D model into the buffer `index` (its first row is the top); a model that
+    /// cannot be drawn leaves the buffer black and is reported once. True for the first draw.
+    fn draw_model(
+        &self,
+        model: &lanterna_core::ModelView,
+        targets: &Targets,
+        index: usize,
+        size: (i32, i32),
+    ) -> bool {
+        let buffer = targets.buffer(index);
+        let loader = self.loader.borrow();
+        let drawn = match loader.as_ref() {
+            Some(loader) => self
+                .model
+                .borrow_mut()
+                .draw(loader, model, buffer.fbo, size, true),
+            None => Drawn::Skipped,
+        };
+        match drawn {
+            Drawn::Drew { first } => first,
+            Drawn::Skipped => {
+                targets.clear(buffer);
+                false
+            }
+            Drawn::Failed(message) => {
+                targets.clear(buffer);
+                if let Some(message) = message {
+                    (self.hooks.model_error)(message);
+                }
+                false
+            }
+        }
     }
 
     fn fail(&self, reason: String) {
@@ -485,6 +550,8 @@ impl Inner {
         if let Some(mut pass) = self.sphere.borrow_mut().take() {
             pass.free();
         }
+        self.ticking.set(false);
+        self.model.borrow_mut().free();
         if let Some(targets) = self.targets.borrow_mut().take() {
             targets.release();
         }
@@ -554,6 +621,16 @@ fn redraw_later(frame: SendWeakRef<VideoFrame>) {
         }
         glib::ControlFlow::Break
     });
+}
+
+/// A redraw request that any thread may make: a texture of a model was decoded.
+fn wake_redraw(frame: SendWeakRef<VideoFrame>, redraw_pending: Arc<AtomicBool>) -> Wake {
+    Arc::new(move || {
+        if redraw_pending.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        redraw_later(frame.clone());
+    })
 }
 
 /// What mpv needs from GTK: GL function addresses, and a way to ask for a redraw.

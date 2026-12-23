@@ -2,7 +2,9 @@
 use std::io;
 use std::path::Path;
 
-use lanterna_core::media::formats::{AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::media::formats::{
+    AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, MODEL_EXTENSIONS, VIDEO_EXTENSIONS,
+};
 use windows::Win32::Foundation::{ERROR_MORE_DATA, WIN32_ERROR};
 use windows::Win32::System::Registry::*;
 use windows::core::PCWSTR;
@@ -20,6 +22,7 @@ const REGISTERED: &str = r"Software\RegisteredApplications";
 const VIDEO: &str = "Lanterna.VideoFile";
 const AUDIO: &str = "Lanterna.AudioFile";
 const IMAGE: &str = "Lanterna.ImageFile";
+const MODEL: &str = "Lanterna.ModelFile";
 
 /// Picture formats that another program normally edits. Lanterna is listed in their "Open with"
 /// menu only; it is not offered on the Default apps page for them.
@@ -50,6 +53,7 @@ fn extensions() -> impl Iterator<Item = (String, &'static str)> {
         (VIDEO, VIDEO_EXTENSIONS),
         (AUDIO, AUDIO_EXTENSIONS),
         (IMAGE, IMAGE_EXTENSIONS),
+        (MODEL, MODEL_EXTENSIONS),
     ]
     .into_iter()
     .flat_map(|(id, list)| list.iter().map(move |ext| (format!(".{ext}"), id)))
@@ -83,6 +87,7 @@ pub fn install_plan(
         (VIDEO, &options.file_type_video),
         (AUDIO, &options.file_type_audio),
         (IMAGE, &options.file_type_image),
+        (MODEL, &options.file_type_model),
     ] {
         let key = format!(r"{CLASSES}\{id}");
         string(&key, "", description);
@@ -150,6 +155,7 @@ pub fn uninstall_plan() -> Vec<Removal> {
         Removal::Tree(format!(r"{CLASSES}\{VIDEO}")),
         Removal::Tree(format!(r"{CLASSES}\{AUDIO}")),
         Removal::Tree(format!(r"{CLASSES}\{IMAGE}")),
+        Removal::Tree(format!(r"{CLASSES}\{MODEL}")),
         Removal::Tree(APPLICATION.into()),
         Removal::Tree(CAPABILITIES.into()),
         Removal::Value(PRODUCT_KEY.into(), "AutoUpdate".into()),

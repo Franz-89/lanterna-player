@@ -110,6 +110,36 @@ pub struct ImageDetails {
     pub hdr: bool,
 }
 
+/// Facts about a loaded 3D model (`None` in [`MediaInfo::model`] for everything else).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelDetails {
+    pub format: crate::model3d::ModelFormat,
+    pub triangles: u64,
+    pub vertices: u64,
+    /// Ranges of the index buffer drawn with one material.
+    pub parts: u32,
+    /// Texture images the model names (not decoded yet when the file opens).
+    pub textures: u32,
+    /// Size of the file in bytes (0 when it could not be read).
+    pub file_size: u64,
+    /// What did not stop the file from opening: a missing texture, an ignored extension, skipped parts.
+    pub warnings: Vec<crate::model3d::Warning>,
+}
+
+impl ModelDetails {
+    pub(crate) fn of(scene: &crate::model3d::Scene, file_size: u64) -> Self {
+        Self {
+            format: scene.format,
+            triangles: scene.triangle_count() as u64,
+            vertices: scene.vertex_count() as u64,
+            parts: u32::try_from(scene.parts.len()).unwrap_or(u32::MAX),
+            textures: u32::try_from(scene.textures.len()).unwrap_or(u32::MAX),
+            file_size,
+            warnings: scene.warnings.clone(),
+        }
+    }
+}
+
 /// Facts about the file that was just loaded.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaInfo {
@@ -146,6 +176,8 @@ pub struct MediaInfo {
     pub insta360_preview: bool,
     /// Image-specific facts when `kind` is [`MediaKind::Image`], `None` for video and audio.
     pub image: Option<ImageDetails>,
+    /// Model-specific facts when `kind` is [`MediaKind::Model`], `None` for everything else.
+    pub model: Option<ModelDetails>,
     /// When the core received mpv's FILE_LOADED event, before any listener work. Use this (not
     /// the time the callback runs on a UI thread) as the real load point.
     pub loaded_at: Instant,

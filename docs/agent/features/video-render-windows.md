@@ -5,9 +5,9 @@ description: How the Windows app shows video: mpv draws into a child window, and
 tags: [windows, video, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:51:35+01:00
+timestamp: 2026-12-23T07:45:10+01:00
 covers: [windows/src/video.rs, windows/src/video/engine.rs, windows/src/video/core_events.rs, windows/src/video/engine/**, windows/src/video/core_events/**]
-src_hash: 7610515d8a7f
+src_hash: 8626ec9ce921
 ---
 PURPOSE: Windows shows video through mpv's own window (`wid`), and keeps the UI thread free of libmpv: all player calls run on one worker thread, all core callbacks come back as queued events handled on the UI thread.
 ENTRY: windows/src/video/engine.rs `start` (worker spawn), `Engine::run`, `Engine::run_keyed`, `Engine::run_notify`, `Engine::open`; `Events::push`/`drain`; windows/src/video/core_events.rs `App::on_core_events`; window setup in windows/src/window.rs `create_windows`; boot in windows/src/main.rs `run`.
@@ -44,5 +44,6 @@ GOTCHAS:
 - Dropping `Player` must happen on the worker (`shutdown` sets the queue closed; the UI waits for `ShutdownDone`).
 - Core callbacks run on the core event thread: never touch UI from `UiListener`, only push events.
 - `CoreEvent::LogColors`, `LogColorsFailed` and `LogColorsGone` (`video/engine.rs`, handled in `video/core_events.rs`) carry the log colour state and its notices from the worker (features/log-video).
+- A 3D model opens without mpv drawing anything: the host hides the video container and draws `Player::model_frame` with its own Direct3D 11 renderer into a swap chain at the bottom of the DirectComposition tree (`windows/src/model_view/`, features/model3d-app).
 CHANGE: new player action → closure through `Engine::run*` from the App method; new core callback → `CoreEvent` variant in engine.rs, `UiListener` method, arm in `on_core_events`. Verify: `cargo test -p lanterna` (windows/src/video/engine/tests.rs covers burst/selection planning).
 SEE: features/playback-engine, features/network-playback, features/playback-statistics, features/video-render-macos, features/video-render-linux, features/video-360, features/screenshots, features/audio-mode, system/threading

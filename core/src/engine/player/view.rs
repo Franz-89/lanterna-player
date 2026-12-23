@@ -21,7 +21,10 @@ impl Player {
     /// view restarts from the straight-ahead direction, and the listener's `on_projection_changed`
     /// is called (on the event thread) when the result differs.
     pub fn set_projection(&self, choice: Option<ProjectionOverride>) -> Result<()> {
-        let s = self.alive()?;
+        // A 3D model is no sphere, and a choice kept now would apply to the next file.
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         // A clip of a motion photo on screen is not a picture to turn into a sphere.
         s.stop_motion_locked(&mut lock(&s.file));
         let before = lock(&s.v360).projection;

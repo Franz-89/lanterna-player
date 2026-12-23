@@ -35,6 +35,15 @@ pub enum CoreError {
     /// shows a maker-specific export notice.
     #[error("unsupported RAW format ({maker})")]
     UnsupportedRaw { maker: String },
+    /// A 3D model needs something the loaders do not have yet (`feature` names it in English, for
+    /// example "Draco" or "point clouds"); the file that was open stays open, and the shell
+    /// shows a notice that names the feature.
+    #[error("unsupported 3D model feature: {feature}")]
+    UnsupportedModel { feature: String },
+    /// A 3D model file is damaged, not what its format says, or holds no triangles; the file that was
+    /// open stays open. The text says where, in English.
+    #[error("invalid 3D model: {0}")]
+    InvalidModel(String),
     /// The request was superseded by a newer one.
     #[error("request cancelled")]
     Cancelled,
@@ -48,7 +57,10 @@ impl CoreError {
     pub fn is_open_refused(&self) -> bool {
         matches!(
             self,
-            CoreError::OpenRefused(_) | CoreError::UnsupportedRaw { .. }
+            CoreError::OpenRefused(_)
+                | CoreError::UnsupportedRaw { .. }
+                | CoreError::UnsupportedModel { .. }
+                | CoreError::InvalidModel(_)
         )
     }
 
@@ -57,6 +69,27 @@ impl CoreError {
         match self {
             CoreError::UnsupportedRaw { maker } => Some(maker),
             _ => None,
+        }
+    }
+
+    /// The feature a 3D model needs that is not supported (for example "Draco"), when the open
+    /// failed for that reason.
+    pub fn unsupported_model_feature(&self) -> Option<&str> {
+        match self {
+            CoreError::UnsupportedModel { feature } => Some(feature),
+            _ => None,
+        }
+    }
+}
+
+impl From<crate::model3d::ModelError> for CoreError {
+    fn from(e: crate::model3d::ModelError) -> Self {
+        use crate::model3d::ModelError;
+        match e {
+            ModelError::Io(e) => CoreError::OpenRefused(format!("cannot read the model: {e}")),
+            ModelError::Unsupported(feature) => CoreError::UnsupportedModel { feature },
+            ModelError::Malformed(message) => CoreError::InvalidModel(message),
+            ModelError::Empty => CoreError::InvalidModel("the model has no geometry".into()),
         }
     }
 }

@@ -77,6 +77,8 @@ impl App {
             motion: self.st.motion,
             can_slideshow: self.folder.is_some_and(|(_, count)| count > 1),
             gear_open: self.gear_open,
+            model_wireframe: self.model_state().is_some_and(|m| m.wireframe),
+            model_turntable: self.model_state().is_some_and(|m| m.auto_rotate),
             image_info_open: self.image_info_poll.is_some(),
             cast_available: self.cast_available(),
             casting: tv.is_some(),

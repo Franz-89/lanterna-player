@@ -136,6 +136,32 @@ pub(super) fn read_media_info(
         insta360_missing_lens: false,
         insta360_preview: false,
         image,
+        model: None,
+        loaded_at: Instant::now(),
+    }
+}
+
+/// What the listener is told when a 3D model opens: no duration, size or tracks, only the model's facts.
+pub(super) fn model_media_info(path: String, details: ModelDetails) -> MediaInfo {
+    MediaInfo {
+        path,
+        duration: 0.0,
+        title: None,
+        kind: MediaKind::Model,
+        artist: None,
+        album: None,
+        video_width: 0,
+        video_height: 0,
+        video_rotation: 0,
+        tracks: Vec::new(),
+        chapters: Vec::new(),
+        resume_position: None,
+        projection: Projection::flat(),
+        insta360_missing_twin: false,
+        insta360_missing_lens: false,
+        insta360_preview: false,
+        image: None,
+        model: Some(details),
         loaded_at: Instant::now(),
     }
 }

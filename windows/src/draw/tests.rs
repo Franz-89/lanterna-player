@@ -220,7 +220,7 @@ fn any_modal_overlay_hides_series_prompts_until_closed() {
     ui.close_settings().unwrap();
     assert_eq!(ui.prompts.visible().count(), 2);
 
-    ui.open_shortcuts().unwrap();
+    ui.open_shortcuts(false).unwrap();
     assert_eq!(ui.prompts.visible().count(), 0);
     ui.close_settings().unwrap();
     assert_eq!(ui.prompts.visible().count(), 2);

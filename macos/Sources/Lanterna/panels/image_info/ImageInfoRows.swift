@@ -32,6 +32,11 @@ enum ImageInfoRows {
         case .exposure: (.imageInfoExposure, .imageInfoExposure)
         case .focal: (.imageInfoFocal, .imageInfoFocal)
         case .location: (.imageInfoLocation, .imageInfoLocation)
+        case .triangles: (.imageInfoTriangles, .infoModelTriangles)
+        case .vertices: (.imageInfoVertices, .infoModelVertices)
+        case .parts: (.imageInfoParts, .infoModelParts)
+        case .textures: (.imageInfoTextures, .infoModelTextures)
+        case .missingFiles: (.imageInfoMissing, .infoModelMissing)
         }
     }
 }

@@ -28,7 +28,7 @@ import XCTest
             guard case .keyMap(let action) = b.handler else { continue }
             let chars: String? = if case .char(let c) = b.chord.key { c } else { nil }
             // The row holds in every mode its scope covers.
-            for active in [KeyScope.timed, .image] where keyScopeMatches(binding: b.scope, active: active) {
+            for active in [KeyScope.timed, .image, .model] where keyScopeMatches(binding: b.scope, active: active) {
                 let found = KeyMap.action(
                     keyCode: b.chord.key.keyCode ?? 255, characters: chars, modifiers: b.chord.modifiers, scope: active)
                 #expect(found == action, "\(b.chord.caps(spoken: false)) should be \(action) in \(active)")
@@ -72,7 +72,9 @@ import XCTest
 
     @Test func theTableBecomesGroupsAndLines() {
         let groups = ShortcutGroups.from(KeyBindings.all)
-        #expect(groups.count == KeyTopic.allCases.count)
+        // Every topic but the models one: its rows are listed only while a model is open (10 of the 11 topics).
+        #expect(groups.count == KeyTopic.allCases.count - 1)
+        #expect(groups.allSatisfy { $0.title != KeyTopic.models.title })
         #expect(groups.first?.title == Strings.text(.menuPlayback))
         let play = entry(groups, Strings.text(.shortcutPlayPause))
         #expect(play?.alternatives == [[Strings.text(.keySpace)], ["K"]])
@@ -87,9 +89,56 @@ import XCTest
     }
 
     @Test func everyBindingShowsUpInsideOneLine() {
-        let groups = ShortcutGroups.from(KeyBindings.all)
-        let chords = groups.flatMap(\.entries).flatMap(\.alternatives)
-        for b in KeyBindings.all { #expect(chords.contains(b.chord.caps(spoken: false)), "\(b.chord.caps(spoken: false))") }
+        for modelOpen in [false, true] {
+            let groups = ShortcutGroups.from(KeyBindings.all, modelOpen: modelOpen)
+            let chords = groups.flatMap(\.entries).flatMap(\.alternatives)
+            for b in KeyBindings.all where ShortcutGroups.isListed(b, modelOpen: modelOpen) {
+                #expect(chords.contains(b.chord.caps(spoken: false)), "\(b.chord.caps(spoken: false)) (model open: \(modelOpen))")
+            }
+        }
+    }
+
+    // MARK: What is listed
+
+    @Test func aShortcutIsListedWhenItCanActOnWhatIsOpen() {
+        for scope in [KeyScope.any, .timed, .image, .model] {
+            // No model: everything but the model keys. A model: only the keys of any mode and the model's own.
+            #expect(scope.listed(modelOpen: false) == (scope != .model), "\(scope)")
+            #expect(scope.listed(modelOpen: true) == (scope == .any || scope == .model), "\(scope)")
+        }
+    }
+
+    @Test func aModelListsItsOwnKeysAndNoneOfVideoOrPictures() {
+        let groups = ShortcutGroups.from(KeyBindings.all, modelOpen: true)
+        // Playback (previous, next, playlist), Window (full screen), Models, General, Focus.
+        #expect(groups.map(\.title) == [KeyTopic.playback, .window, .models, .general, .focus].map(\.title))
+        let models = groups.first { $0.title == KeyTopic.models.title }
+        // Previous, next, turntable, wireframe, information, zoom in, zoom out, reset view and the look keys.
+        #expect(models?.entries.count == 9)
+        #expect(models?.entries.contains { $0.description == Strings.text(.imageInfo) && $0.alternatives == [["I"]] } == true)
+        // The ⌥ + arrow keys that turn the view, under the model heading while a model is open: 4 chords.
+        #expect(models?.entries.first { $0.description == Strings.text(.shortcutLook) }?.alternatives.count == 4)
+        #expect(groups.allSatisfy { $0.title != KeyTopic.view360.title && $0.title != KeyTopic.images.title })
+        let gone: [Key] = [
+            .shortcutPlayPause, .shortcutSlideshow, .shortcutSeekBack, .shortcutFrameStepBack, .shortcutSpeedUp, .shortcutMute,
+            .shortcutRepeat, .shortcutRepeatAb, .shortcutFillScreen, .shortcutToggleSubtitles, .pictureInPicture,
+            .menuScreenshot, .statisticsTitle, .shortcutImageInfo, .shortcutMotion,
+        ]
+        for text in gone { #expect(entry(groups, Strings.text(text)) == nil, "\(text)") }
+        for text in [Key.openFile, .accFullscreen, .shortcutsTitle, .modelWireframe] {
+            #expect(entry(groups, Strings.text(text)) != nil, "\(text)")
+        }
+    }
+
+    @Test func aVideoListsNoModelKeysAndKeepsWhatItListedBeforeModels() {
+        let groups = ShortcutGroups.from(KeyBindings.all, modelOpen: false)
+        #expect(groups.allSatisfy { $0.title != KeyTopic.models.title })
+        for text in [Key.modelWireframe, .modelAutoRotate] { #expect(entry(groups, Strings.text(text)) == nil, "\(text)") }
+        // The picture keys and the 360 keys are still there: 10 topics, as before the models.
+        #expect(groups.map(\.title) == KeyTopic.allCases.filter { $0 != .models }.map(\.title))
+        #expect(entry(groups, Strings.text(.shortcutPlayPause)) != nil)
+        #expect(entry(groups, Strings.text(.shortcutSlideshow)) != nil)
+        #expect(entry(groups, Strings.text(.shortcutImageInfo)) != nil)
     }
 
     @Test func spokenNamesUseWordsForArrows() {
@@ -223,9 +272,10 @@ final class ShortcutsPanelLayoutTests: XCTestCase {
         CGFloat(text.count) * (face == .cap ? 7.4 : 6.6)
     }
 
-    private func panel(client: CGSize) -> ShortcutsPanelModel {
+    private func panel(client: CGSize, modelOpen: Bool = false) -> ShortcutsPanelModel {
         ShortcutsPanelModel(
-            groups: ShortcutGroups.from(KeyBindings.all), width: ShortcutsPanelModel.width(forClient: client.width),
+            groups: ShortcutGroups.from(KeyBindings.all, modelOpen: modelOpen),
+            width: ShortcutsPanelModel.width(forClient: client.width),
             height: client.height - 2 * Theme.settingsInset, measure: fake)
     }
 
@@ -240,5 +290,28 @@ final class ShortcutsPanelLayoutTests: XCTestCase {
         XCTAssertEqual(small.width, 683 - 2 * Theme.settingsInset)
         XCTAssertEqual(large.maxScroll, 0)
         XCTAssertGreaterThan(small.maxScroll, 0)
+    }
+
+    /// Hand-computed with the fake measure (7.4 per cap character, 6.6 per description character), in English:
+    /// width = min(1920 - 2 * 12, 1000) = 1000, inner = 1000 - 2 * 24 = 952, longest description 6.6 * 33 or so, so the
+    /// column minimum is 290 and floor((952 + 24) / (290 + 24)) = 3 columns of (952 - 48) / 3 = 301.3. The ten groups of
+    /// a video are 466, 370, 226, 136, 136, 76, 192, 376, 346 and 106 high (title 30 + entries + gap 16), split as
+    /// (0..<2) = 836, (2..<7) = 766, (7..<10) = 828: the tallest column is 836, the content 76 + 4 + 836 + 16 = 932,
+    /// the window gives 1080 - 24 = 1056. Ample, but the arithmetic is mine, not a run.
+    func testAVideosShortcutsFitA1080pWindowWithoutScrolling() {
+        let m = panel(client: CGSize(width: 1920, height: 1080))
+        XCTAssertEqual(m.columns, 3)
+        XCTAssertEqual(m.maxScroll, 0)
+        XCTAssertLessThanOrEqual(m.contentHeight, 1080 - 2 * Theme.settingsInset)
+    }
+
+    /// A model lists 5 groups (Playback 3 entries = 136, Window 2 = 106, Models 9 = 342, General 8 = 286, Focus 2 = 106),
+    /// in 3 columns of 242, 342 and 392: the content is 76 + 4 + 392 + 16 = 488 against 1056.
+    func testAModelsShortcutsFitA1080pWindowWithoutScrolling() {
+        let m = panel(client: CGSize(width: 1920, height: 1080), modelOpen: true)
+        XCTAssertEqual(m.groups.count, 5)
+        XCTAssertEqual(m.maxScroll, 0)
+        XCTAssertLessThanOrEqual(m.contentHeight, 1080 - 2 * Theme.settingsInset)
+        XCTAssertEqual(m.groups[2].entries.count, 9)
     }
 }

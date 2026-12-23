@@ -64,18 +64,28 @@ enum KeyAction: Equatable {
     case imageResetView
     /// R / ⇧R (images): a quarter turn clockwise (+1) or counterclockwise (−1).
     case rotateStep(Int)
-    /// I (images): opens or closes the information panel of the picture.
+    /// I (images and 3D models): opens or closes the information panel of the picture or the model.
     case showImageInfo
     /// L (images with a clip): plays the motion of a photo once, or brings the picture back.
     case toggleMotion
+    /// + / − and ⌘+ / ⌘− (3D models): zoom in (+1) or out (−1) by one step around the middle.
+    case modelZoom(steps: Int)
+    /// ⌘0 (3D models): back to the first view.
+    case modelResetView
+    /// Space (3D models): the turntable starts or stops.
+    case toggleTurntable
+    /// W (3D models): the wireframe is on or off.
+    case toggleWireframe
 
-    /// The mode the key acts in: images have their own keys, video and the empty window the timed ones; the look keys
-    /// work on any picture shown as 360.
+    /// The mode the key acts in: images and models have their own keys, video and the empty window the timed ones; the
+    /// look keys work on any picture shown as 360 and turn a model. `showImageInfo` is `.any` because it is the key of
+    /// both an image and a model; only `imageAction` and `modelAction` produce it, and video's I stays Picture-in-Picture.
     var scope: KeyScope {
         switch self {
-        case .toggleSlideshow, .imageToggleActualSize, .imageZoom, .imageResetView, .rotateStep, .showImageInfo, .toggleMotion: .image
+        case .toggleSlideshow, .imageToggleActualSize, .imageZoom, .imageResetView, .rotateStep, .toggleMotion: .image
+        case .modelZoom, .modelResetView, .toggleTurntable, .toggleWireframe: .model
         case .togglePause, .toggleFullscreen, .leaveFullscreen, .frameOrMinute, .frameStep, .nextFile, .previousFile,
-             .pasteAddress, .showContextMenu, .look: .any
+             .pasteAddress, .showContextMenu, .look, .showImageInfo: .any
         default: .timed
         }
     }
@@ -100,7 +110,7 @@ enum KeyAction: Equatable {
     /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
     var repeats: Bool {
         switch self {
-        case .seekStep, .seekSeconds, .frameOrMinute, .frameStep, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay, .imageZoom: true
+        case .seekStep, .seekSeconds, .frameOrMinute, .frameStep, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay, .imageZoom, .modelZoom: true
         default: false
         }
     }
@@ -128,6 +138,7 @@ enum KeyMap {
     ) -> KeyAction? {
         let mods = modifiers.intersection([.command, .control, .option, .shift])
         let found = (scope == .image ? imageAction(keyCode: keyCode, characters: characters, modifiers: mods) : nil)
+            ?? (scope == .model ? modelAction(keyCode: keyCode, characters: characters, modifiers: mods) : nil)
             ?? commonAction(keyCode: keyCode, characters: characters, modifiers: mods)
         guard let found, keyScopeMatches(binding: found.scope, active: scope) else { return nil }
         return found
@@ -159,6 +170,34 @@ enum KeyMap {
         case "r": return .rotateStep(plain ? 1 : -1)
         case "i": return plain ? .showImageInfo : nil
         case "l": return plain ? .toggleMotion : nil
+        default: return nil
+        }
+    }
+
+    /// The keys of 3D models: previous and next model, the turntable, zoom, the first view, the wireframe and the
+    /// information. They shadow the keys of the same name in video (arrows, Space, + and −). The look keys (⌥ + arrows)
+    /// are the common ones.
+    private static func modelAction(keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags) -> KeyAction? {
+        let plain = mods.isEmpty
+        if plain {
+            switch keyCode {
+            case left: return .previousFile
+            case right: return .nextFile
+            case space: return .toggleTurntable
+            default: break
+            }
+        }
+        guard let key = characters?.lowercased(), key.count == 1 else { return nil }
+        if mods == [.command] && key == "0" { return .modelResetView }
+        guard plain || mods == [.shift] || mods == [.command] || mods == [.command, .shift] else { return nil }
+        switch key {
+        case "+", "=": return .modelZoom(steps: 1)
+        case "-", "_": return .modelZoom(steps: -1)
+        default: break
+        }
+        switch key {
+        case "w": return plain ? .toggleWireframe : nil
+        case "i": return plain ? .showImageInfo : nil
         default: return nil
         }
     }
@@ -366,10 +405,13 @@ enum WheelTarget: Equatable {
     case zoom, volume
     /// A flat picture (not shown as a 360 view): the wheel zooms around the pointer.
     case imageZoom
+    /// A 3D model: the wheel zooms around the pointer, and with Shift it moves the model.
+    case modelZoom
 
     /// Flat video, and the speaker button or volume slider, change the volume; elsewhere on a 360
     /// video the scroll zooms, and ⌘+scroll zooms even over those controls.
-    static func of(is360: Bool, command: Bool, overVolumeControl: Bool, isImage: Bool = false) -> WheelTarget {
+    static func of(is360: Bool, command: Bool, overVolumeControl: Bool, isImage: Bool = false, isModel: Bool = false) -> WheelTarget {
+        if isModel { return .modelZoom }
         if isImage, !is360 { return .imageZoom }
         return is360 && (command || !overVolumeControl) ? .zoom : .volume
     }

@@ -143,9 +143,60 @@ pub enum Command {
     ShowImageInfo,
     /// L (pictures with a clip): plays the motion of a photo, or brings the picture back.
     ToggleMotion,
+    /// Ctrl+0 (3D models): the camera goes back to the fitted view.
+    ModelResetView,
+    /// Space (3D models): the turntable on or off.
+    ModelToggleAutoRotate,
+    /// W (3D models): wireframe on or off.
+    ModelToggleWireframe,
+    /// Plus and Minus (3D models): zoom in (+1) or out (-1) around the centre of the window.
+    ModelZoom(i32),
 }
 
 impl Command {
+    /// True for the commands that do nothing for a 3D model and show nothing: they belong to a
+    /// video, a picture or the sound.
+    pub const fn is_inert_for_model(self) -> bool {
+        matches!(
+            self,
+            Command::TogglePause
+                | Command::SeekSecs(_)
+                | Command::SeekStep(_)
+                | Command::SeekPercent(_)
+                | Command::FrameOrMinute(_)
+                | Command::FrameStep(_)
+                | Command::VolumeStep(_)
+                | Command::ToggleMute
+                | Command::SpeedStep(_)
+                | Command::SpeedReset
+                | Command::NextChapter
+                | Command::PreviousChapter
+                | Command::SkipIntro
+                | Command::MarkIntro
+                | Command::CycleSleepTimer
+                | Command::ToggleSubtitles
+                | Command::CycleSubtitles
+                | Command::CycleAudio
+                | Command::SubtitleDelay(_)
+                | Command::AudioDelay(_)
+                | Command::ToggleClearerDialogue
+                | Command::CycleRepeat
+                | Command::RepeatAb
+                | Command::ToggleFillScreen
+                | Command::Screenshot
+                | Command::ShowStatistics
+                | Command::TogglePip
+                | Command::ZoomView(_)
+                | Command::ResetView
+                | Command::ToggleSlideshow
+                | Command::ImageToggleActualSize
+                | Command::ImageZoom(_)
+                | Command::ImageResetView
+                | Command::ToggleMotion
+                | Command::RotateStep(_)
+        )
+    }
+
     /// The scope a binding of this command has unless its row says another.
     pub const fn default_scope(self) -> KeyScope {
         match self {
@@ -180,6 +231,10 @@ impl Command {
             | Command::RotateStep(_)
             | Command::ShowImageInfo
             | Command::ToggleMotion => KeyScope::Image,
+            Command::ModelResetView
+            | Command::ModelToggleAutoRotate
+            | Command::ModelToggleWireframe
+            | Command::ModelZoom(_) => KeyScope::Model,
             _ => KeyScope::Any,
         }
     }
@@ -224,13 +279,14 @@ pub enum Topic {
     Video,
     View360,
     Images,
+    Model,
     General,
     Focus,
 }
 
 impl Topic {
     /// Display order of the panel.
-    pub const ALL: [Topic; 10] = [
+    pub const ALL: [Topic; 11] = [
         Topic::Playback,
         Topic::Seeking,
         Topic::Volume,
@@ -239,6 +295,7 @@ impl Topic {
         Topic::Video,
         Topic::View360,
         Topic::Images,
+        Topic::Model,
         Topic::General,
         Topic::Focus,
     ];
@@ -253,6 +310,7 @@ impl Topic {
             Topic::Video => Text::MenuVideo,
             Topic::View360 => Text::Menu360,
             Topic::Images => Text::ImageFiles,
+            Topic::Model => Text::ModelFiles,
             Topic::General => Text::ShortcutsGeneral,
             Topic::Focus => Text::ShortcutsFocus,
         })
@@ -395,7 +453,7 @@ pub fn binding_for(cmd: Command, scope: KeyScope) -> Option<&'static Binding> {
             .find(|b| b.command == cmd && fits(b) && plain_letter(b))
             .or_else(|| BINDINGS.iter().find(|b| b.command == cmd && fits(b)))
     };
-    find(&|b| scope == KeyScope::Image && b.scope == scope)
+    find(&|b| matches!(scope, KeyScope::Image | KeyScope::Model) && b.scope == scope)
         .or_else(|| find(&|b| b.scope.matches(scope)))
 }
 
@@ -472,6 +530,7 @@ pub fn repeats(cmd: Command) -> bool {
             | Command::LookStep { .. }
             | Command::ZoomView(_)
             | Command::ImageZoom(_)
+            | Command::ModelZoom(_)
             | Command::SubtitleDelay(_)
             | Command::AudioDelay(_)
     )

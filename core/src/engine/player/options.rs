@@ -17,7 +17,9 @@ pub(super) fn bitstream_output(format: Option<&str>) -> bool {
 impl Player {
     /// Forces a display aspect ratio (width / height); `None` restores the file's own.
     pub fn set_aspect_override(&self, ratio: Option<f64>) -> Result<()> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         match ratio {
             Some(r) if r.is_finite() && r > 0.0 => s
                 .mpv
@@ -50,7 +52,9 @@ impl Player {
 
     /// Hides the original subtitles while their translation is on its way, or shows them again.
     pub fn set_subtitle_visibility(&self, visible: bool) -> Result<()> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         let _options = s.lock_to_set("sub-visibility");
         s.mpv
             .set_property_string("sub-visibility", if visible { "yes" } else { "no" })
@@ -107,7 +111,9 @@ impl Player {
 
     /// Sets the session crop. Spherical playback always has panscan off.
     pub fn set_fill_screen(&self, enabled: bool) -> Result<()> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         let _apply = lock(&s.v360_apply);
         let fill = enabled && !lock(&s.v360).projection.is_360();
         let _options = lock(&s.still_options);
@@ -180,7 +186,9 @@ impl Player {
     /// Loads an external subtitle file and selects it.
     pub fn add_subtitle_file(&self, path: &Path) -> Result<()> {
         let p = path_str(path)?;
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         let file = lock(&s.file);
         s.mpv.command(&["sub-add", p, "select"])?;
         if file.loaded
@@ -231,7 +239,9 @@ impl Player {
         title: &str,
         select_new: bool,
     ) -> Result<Option<i64>> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(None);
+        };
         let file = lock(&s.file);
         let before = self.mpv_property("sid").ok().map(|s| s.trim().to_string());
         let secondary = s.mpv.get_property_i64("secondary-sid").ok();

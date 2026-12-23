@@ -296,6 +296,10 @@ impl Drop for ThumbWorker {
 fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
     let mut generator: Option<Arc<ThumbnailGenerator>> = None;
     loop {
+        // The generator starts its mpv with the first job that needs it: a failure shows after a job.
+        if generator.as_ref().is_some_and(|g| g.unavailable()) {
+            shared.failed.store(true, Ordering::SeqCst);
+        }
         let job = {
             let mut s = lock(&shared.slot);
             loop {
@@ -370,9 +374,9 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                     if !live {
                         break;
                     }
-                    let cover = MediaProfile::for_kind(formats::playback_kind_of_path(&path))
-                        .artwork
-                        == Artwork::Cover;
+                    let artwork =
+                        MediaProfile::for_kind(formats::playback_kind_of_path(&path)).artwork;
+                    let cover = artwork == Artwork::Cover;
                     let produced = if cover {
                         g.cover_art(&path)
                             .map_err(|e| e.to_string())

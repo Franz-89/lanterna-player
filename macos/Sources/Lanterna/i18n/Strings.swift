@@ -176,6 +176,8 @@ enum Strings {
     static var mediaFiles: String { text(.mediaFiles) }
     static var allFiles: String { text(.allFiles) }
     static var cannotOpen: String { text(.errorOpen) }
+    /// A 3D model that uses `feature`, which the app cannot open yet.
+    static func modelUnsupported(_ feature: String) -> String { format(.modelUnsupported, ["feature": feature]) }
     static func unsupportedRaw(_ maker: String) -> String { format(.errorUnsupportedRaw, ["maker": maker]) }
     static var openFile: String { text(.openFile) }
     static var emptyHint: String { text(.emptyHint) }

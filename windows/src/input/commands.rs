@@ -54,6 +54,9 @@ impl App {
         if !works_without_media && !self.has_media {
             return;
         }
+        if self.model_command(cmd) {
+            return;
+        }
         if self.on_view_instead(cmd) {
             return;
         }
@@ -258,6 +261,11 @@ impl App {
             Command::ImageZoom(steps) => self.zoom_image_by_key(steps),
             Command::ImageResetView => self.reset_image_view(),
             Command::RotateStep(dir) => self.rotate_image_step(dir),
+            // Handled by `model_command` while a model is open; nothing otherwise.
+            Command::ModelZoom(_)
+            | Command::ModelResetView
+            | Command::ToggleTurntable
+            | Command::ToggleWireframe => {}
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 self.reconcile_focus();

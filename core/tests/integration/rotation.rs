@@ -277,6 +277,26 @@ fn rotation_is_saved_at_once_when_the_file_is_left_and_the_next_picture_is_not_d
 }
 
 #[test]
+fn rotation_is_saved_at_once_when_a_3d_model_takes_the_place_of_the_photo() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = write(dir.path(), "a.jpg", &plain_jpeg(None));
+        let model = write(dir.path(), "b.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+        let f = start(&dll, |_| {});
+        f.player.simulate_viewport(1000.0, 800.0);
+        open_wait(&f, &photo);
+        f.player.set_rotation(270).unwrap();
+        let left = Instant::now();
+        assert_eq!(open_wait(&f, &model).kind, MediaKind::Model);
+        wait_for(20, "the turn written", || on_disk(&photo) == 8);
+        let written = left.elapsed();
+        assert!(written < Duration::from_millis(600), "{written:?}: at once");
+        wait_for(20, "told", || notices(&f) == [true]);
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn rotation_is_saved_when_the_player_ends() {
     run_mpv(60, |dll| {
         let dir = tempfile::tempdir().unwrap();

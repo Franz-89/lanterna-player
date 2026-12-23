@@ -15,9 +15,9 @@ use crate::panels::overlay::OverlayKind;
 use crate::strings::Key;
 use crate::video::engine::CoreEvent;
 
-/// The panel needs a picture of the engine's own pipeline (the file the information was read from).
+/// The panel needs a file whose profile offers information (a picture or a 3D model).
 fn offered(has_media: bool, profile: MediaProfile) -> bool {
-    has_media && profile.image_pipeline
+    has_media && profile.info
 }
 
 /// A read is shown only while the panel it was made for is open and the picture it read is still

@@ -18,6 +18,11 @@ fn label(field: InfoField) -> (RowId, Key) {
         InfoField::Exposure => (RowId::ImageInfoExposure, Key::ImageInfoExposure),
         InfoField::Focal => (RowId::ImageInfoFocal, Key::ImageInfoFocal),
         InfoField::Location => (RowId::ImageInfoLocation, Key::ImageInfoLocation),
+        InfoField::Triangles => (RowId::ImageInfoTriangles, Key::InfoModelTriangles),
+        InfoField::Vertices => (RowId::ImageInfoVertices, Key::InfoModelVertices),
+        InfoField::Parts => (RowId::ImageInfoParts, Key::InfoModelParts),
+        InfoField::Textures => (RowId::ImageInfoTextures, Key::InfoModelTextures),
+        InfoField::MissingFiles => (RowId::ImageInfoMissing, Key::InfoModelMissing),
     }
 }
 

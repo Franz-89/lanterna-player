@@ -10,7 +10,7 @@ use crate::platform::util::fmt_bar_time;
 use crate::series::prompts::Prompt;
 use crate::{i18n, theme};
 use lanterna_core::media::profile::BarSet;
-use lanterna_core::{MediaProfile, VOLUME_MAX};
+use lanterna_core::{MediaProfile, ModelViewState, VOLUME_MAX};
 
 pub use lanterna_core::library::playlist::AbLoop;
 
@@ -62,6 +62,8 @@ pub struct BarView {
     pub gear_open: bool,
     /// The information panel of the picture is open: its button shows it.
     pub image_info_open: bool,
+    /// The switches of the open 3D model, `None` for any other file.
+    pub model: Option<ModelViewState>,
     /// A TV is known and a file is open: the cast button is shown.
     pub cast_available: bool,
     /// The window is a remote control for a TV.
@@ -245,6 +247,15 @@ impl Bar {
             ),
             Widget::new(WidgetId::Slideshow, icon(Icon::Slideshow, PANEL_ICON_SIZE)),
             Widget::new(WidgetId::Info, icon(Icon::Info, PANEL_ICON_SIZE)),
+            Widget::new(
+                WidgetId::ResetView,
+                icon(Icon::CenterFocusStrong, PANEL_ICON_SIZE),
+            ),
+            Widget::new(WidgetId::Turntable, icon(Icon::Rotation3d, PANEL_ICON_SIZE)),
+            Widget::new(
+                WidgetId::Wireframe,
+                icon(Icon::DeployedCode, PANEL_ICON_SIZE),
+            ),
             Widget::new(WidgetId::Settings, icon(Icon::Settings, PANEL_ICON_SIZE)),
             Widget::new(
                 WidgetId::Pip,

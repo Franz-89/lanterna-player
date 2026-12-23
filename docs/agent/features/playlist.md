@@ -5,9 +5,9 @@ description: Folder or explicit-selection playlist model (order, repeat, shuffle
 tags: [playlist, library, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:38:58+01:00
+timestamp: 2026-12-22T21:16:59+01:00
 covers: [core/src/library/playlist.rs, core/src/library/playlist/**, core/tests/integration/playlist.rs, windows/src/panels/playlist/**, windows/src/panels/playlist.rs, macos/Sources/Lanterna/panels/playlist/**, linux/src/panels/playlist/**, linux/src/panels/playlist.rs]
-src_hash: 7813b94daf68
+src_hash: 45da3ee07fa5
 ---
 PURPOSE: opening one file plays its folder as a playlist (previous/next, repeat, shuffle); several files opened together play in the order received. A side panel (Ctrl+P, ⌘P) lists the files in playing order with the current one marked and lets the user jump.
 ENTRY: core `FolderPlaylist::{for_file, from_files, from_selection}` (`core/src/library/playlist.rs`), owned by `Player` (`core/src/engine/player/transport.rs`: `open`, `open_files`, `next_in_folder`, `previous_in_folder`, `play_playlist_item`, `folder_position`); panels `windows/src/panels/playlist/playlist_ui.rs`, `linux/src/panels/playlist/ui.rs`, `macos/Sources/Lanterna/panels/playlist/SettingsController+Playlist.swift`.
@@ -20,6 +20,7 @@ FLOW:
 5. `set_shuffle(true)`: random order seeded from the clock, current file first, no repeats; `false` restores natural order at the current file.
 6. Panel: app opens it from `Player::playlist()` (items in playing order + index); `sync_playlist` replaces rows when the playlist or current file changes; a row click or Enter → `play_playlist_item(index, path)`, ignored when the row path differs from the one given. Windows rows show `series::playlist_label` ("S01E04 · Title") when the file is an episode, else the file name.
 7. `AbLoop::advance(position)`: press 1 sets A, 2 sets B (either order), 3 clears; an empty range (< 1 ms) or non-time position is ignored.
+- A model groups only with models; a folder of models steps like a folder of pictures. A model that fails to load (`UnsupportedModel`, `InvalidModel`, missing) is reported as an error and the index stays on the failing entry like an unplayable picture (the next step goes past it); the open model keeps showing. A selection whose first entry is an unreadable model opens the next entry that works (`Player::open_files`).
 DATA: in memory only. `PlaylistInfo` (FFI) = items + index.
 CONTRACT: macOS FFI exposes `can_step`, `prepare_open` → `OpenSelection` (`macos/ffi/src/functions.rs`), `Player::playlist`, `play_playlist_item`, `set_shuffle`, `set_repeat`. Windows `step_file` (`windows/src/panels/playlist/step.rs`) and the Mac/Linux controllers use `can_step` and show "first/last file" when it is false.
 RULES:

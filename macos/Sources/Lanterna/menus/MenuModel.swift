@@ -219,6 +219,48 @@ enum MenuModel {
         return entries + [.separator]
     }
 
+    /// Previous, next and the playlist: the Playback menu of a 3D model.
+    static func modelPlayback(_ s: MenuState) -> [MenuEntry] {
+        [
+            choice(.previousFile, Strings.previousFile, checked: false, enabled: s.hasPrevious),
+            choice(.nextFile, Strings.nextFile, checked: false, enabled: s.hasNext),
+            choice(.openPlaylist, Strings.text(.playlistTitle), checked: false,
+                   enabled: s.capabilities.playlist, key: MenuKey.of(.playlist)),
+        ]
+    }
+
+    /// Reset view, the turntable and the wireframe of a 3D model, the last two checked while they are on, then the
+    /// information panel (never checked, off in Picture-in-Picture). Like the slideshow they show no key: a bare letter
+    /// or Space would clash with a menu key equivalent.
+    static func modelView(_ s: MenuState) -> [MenuEntry] {
+        let enabled = s.hasMedia && s.modelView != nil
+        return [
+            choice(.modelResetView, Strings.resetView, checked: false, enabled: enabled),
+            choice(.modelAutoRotate, Strings.text(.modelAutoRotate), checked: s.modelView?.autoRotate ?? false, enabled: enabled),
+            choice(.modelWireframe, Strings.text(.modelWireframe), checked: s.modelView?.wireframe ?? false, enabled: enabled),
+            choice(.showImageInfo, Strings.text(.imageInfo), checked: false,
+                   enabled: ImageInfoPanel.offered(hasMedia: s.hasMedia, profile: s.profile) && !s.pip),
+        ]
+    }
+
+    /// The right-click menu of a 3D model: no audio, subtitles, speed, aspect, screenshot or cast, only what a model has.
+    static func modelContextMenu(_ s: MenuState) -> [MenuEntry] {
+        [
+            .submenu(title: Strings.playbackMenu, enabled: s.hasMedia, items: modelPlayback(s)),
+            .submenu(title: Strings.text(.modelFiles), enabled: s.hasMedia, items: modelView(s)),
+            .separator,
+            choice(.toggleTopmost, Strings.alwaysOnTop, checked: s.topmost || s.pip, enabled: !s.pip),
+            .separator,
+            .submenu(title: Strings.text(.menuOpen), enabled: true, items: [
+                choice(.openFile, Strings.text(.menuOpenFile), checked: false, key: MenuKey.of(.open)),
+                choice(.openAddress, Strings.text(.menuAddress), checked: false, key: MenuKey.of(.openAddress)),
+            ]),
+            .submenu(title: Strings.openRecent, enabled: s.rememberRecent && !s.recents.isEmpty, items: recents(s)),
+            choice(.openSettings, Strings.settings, checked: false, enabled: s.settingsEnabled, key: MenuKey.of(.settings)),
+            choice(.openAbout, Strings.about, checked: false, enabled: s.aboutEnabled),
+        ]
+    }
+
     /// The zoom of a flat picture: fit, actual size, and a step in and out.
     static func zoom(_ s: MenuState) -> MenuEntry {
         let enabled = s.hasMedia && s.profile.zoomPan && !s.is360
@@ -375,15 +417,17 @@ enum MenuModel {
     /// The right-click menu, in the order of the Windows one: Playback holds the
     /// speed, Video the aspect ratio, the 360 view and the screenshot.
     static func contextMenu(_ s: MenuState) -> [MenuEntry] {
+        if s.hasMedia && s.profile.renderer == .model { return modelContextMenu(s) }
         let caps = s.capabilities
         let videoMenuEnabled = caps.aspect || caps.fillScreen || caps.rotate || caps.view360 || caps.logColors || caps.screenshot
         // A picture has no audio, subtitles, speed, sleep timer or series; the menus that hold preferences stay for
         // the empty window and for music.
         let hasSound = !s.hasMedia || s.profile.volume
-        // The playback menu of a picture is its own; the bar tells which one the file has.
+        // The playback menu of a picture is its own; the bar tells which one the file has (a model's menu is
+        // `modelContextMenu`, taken above).
         var playback: [MenuEntry] = switch s.profile.bar {
         case .picture: imagePlayback(s)
-        case .timeline, .compact: []
+        case .timeline, .compact, .model: []
         }
         playback += [
             .submenu(title: Strings.speedMenu, enabled: s.hasMedia && s.profile.speed, items: speed(s)),
@@ -396,7 +440,7 @@ enum MenuModel {
             choice(.showStatistics, Strings.text(.statisticsTitle), checked: false, enabled: s.hasMedia && !s.pip, key: MenuKey.of(.statistics)),
         ]
         if s.profile.zoomPan { video.append(zoom(s)) }
-        if s.profile.imagePipeline {
+        if s.profile.info {
             video.append(choice(.showImageInfo, Strings.text(.imageInfo), checked: false,
                                 enabled: ImageInfoPanel.offered(hasMedia: s.hasMedia, profile: s.profile) && !s.pip))
         }

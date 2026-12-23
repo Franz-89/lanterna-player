@@ -139,6 +139,7 @@ impl App {
             || self.focus.is_some()
             || self.look.is_some()
             || self.image_pan.is_some()
+            || self.model_drag.is_some()
             || self.orient_pressed;
         if busy || self.last_activity.elapsed() < theme::HIDE_AFTER {
             // Check again later; a pointer resting on the controls keeps them.

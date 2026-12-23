@@ -29,6 +29,8 @@ final class ThumbnailService: @unchecked Sendable {
         let lock = NSLock()
         var generator: ThumbnailGenerator?
         var failed = false
+        /// The generator is up but its mpv cannot make frames (no image output): pictures of models still work.
+        var framesDown = false
         var lastUse = Date.distantPast
     }
 
@@ -58,9 +60,17 @@ final class ThumbnailService: @unchecked Sendable {
         slot.lastUse = Date()
         defer {
             slot.lastUse = Date()
+            if generator.unavailable() { slot.framesDown = true }
             if lane == .background { scheduleRelease(slot) }
         }
         return try body(generator)
+    }
+
+    /// Whether frames of videos cannot be made on `lane` (libmpv without the image output): a caller that asks for a
+    /// frame can stop offering it. Model stills and covers still go through `with`.
+    func framesUnavailable(_ lane: Lane) -> Bool {
+        let slot = slots[lane]!
+        return slot.lock.withLock { slot.framesDown }
     }
 
     private func scheduleRelease(_ slot: Slot) {

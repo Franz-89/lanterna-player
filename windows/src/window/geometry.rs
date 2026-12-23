@@ -39,6 +39,7 @@ impl App {
         }
         self.after_geometry_change();
         self.redraw_all();
+        self.model_resized();
     }
 
     pub(crate) fn can_fit_video(&self) -> bool {

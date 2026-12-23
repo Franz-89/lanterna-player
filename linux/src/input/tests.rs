@@ -35,6 +35,11 @@ fn map_image_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
     super::map_key(key, m, focus_active, KeyScope::Image)
 }
 
+/// The key table of 3D models.
+fn map_model_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
+    super::map_key(key, m, focus_active, KeyScope::Model)
+}
+
 #[test]
 fn follows_the_specification_table() {
     assert_eq!(map_key(Key::Space, NONE, false), Some(Command::TogglePause));
@@ -264,7 +269,7 @@ fn the_shortcuts_list_the_picture_information_under_images() {
     i18n::set_language(i18n::Lang::En);
     let row = BINDINGS
         .iter()
-        .find(|b| b.command == Command::ShowImageInfo)
+        .find(|b| b.command == Command::ShowImageInfo && b.scope == KeyScope::Image)
         .expect("a binding");
     assert_eq!(row.topic, Topic::Images);
     assert_eq!(i18n::text(row.text), "Image information");
@@ -389,10 +394,10 @@ fn mods_of(m: Modifier) -> Mods {
 #[test]
 fn every_table_row_maps_back_to_its_command() {
     for b in BINDINGS {
-        let map = if b.scope == KeyScope::Image {
-            map_image_key
-        } else {
-            map_key
+        let map = match b.scope {
+            KeyScope::Image => map_image_key,
+            KeyScope::Model => map_model_key,
+            _ => map_key,
         };
         assert_eq!(
             map(b.key, mods_of(b.modifier), b.when == When::Focused),
@@ -479,17 +484,32 @@ fn empty_state_keeps_plain_up_and_down() {
 
 #[test]
 fn the_wheel_zooms_a_360_video_except_over_the_volume_controls() {
-    assert_eq!(wheel_target(true, false, false, false), WheelTarget::Zoom);
-    assert_eq!(wheel_target(true, false, true, false), WheelTarget::Zoom);
-    assert_eq!(wheel_target(true, false, false, true), WheelTarget::Volume);
-    assert_eq!(wheel_target(true, false, true, true), WheelTarget::Zoom);
+    assert_eq!(
+        wheel_target(false, true, false, false, false),
+        WheelTarget::Zoom
+    );
+    assert_eq!(
+        wheel_target(false, true, false, true, false),
+        WheelTarget::Zoom
+    );
+    assert_eq!(
+        wheel_target(false, true, false, false, true),
+        WheelTarget::Volume
+    );
+    assert_eq!(
+        wheel_target(false, true, false, true, true),
+        WheelTarget::Zoom
+    );
 }
 
 #[test]
 fn the_wheel_is_the_volume_on_flat_video() {
     for ctrl in [false, true] {
         for over in [false, true] {
-            assert_eq!(wheel_target(false, false, ctrl, over), WheelTarget::Volume);
+            assert_eq!(
+                wheel_target(false, false, false, ctrl, over),
+                WheelTarget::Volume
+            );
         }
     }
 }
@@ -556,13 +576,16 @@ fn the_wheel_zooms_a_flat_picture_with_or_without_ctrl_even_over_the_volume() {
     for ctrl in [false, true] {
         for over in [false, true] {
             assert_eq!(
-                wheel_target(false, true, ctrl, over),
+                wheel_target(false, false, true, ctrl, over),
                 WheelTarget::ImageZoom
             );
         }
     }
     // A 360 view comes first.
-    assert_eq!(wheel_target(true, true, false, false), WheelTarget::Zoom);
+    assert_eq!(
+        wheel_target(false, true, true, false, false),
+        WheelTarget::Zoom
+    );
 }
 
 #[test]
@@ -686,6 +709,8 @@ fn the_scope_follows_the_open_file() {
     let image = MediaProfile::for_kind(MediaKind::Image);
     let video = MediaProfile::for_kind(MediaKind::Video);
     assert_eq!(KeyScope::for_state(true, image), KeyScope::Image);
+    let model = MediaProfile::for_kind(MediaKind::Model);
+    assert_eq!(KeyScope::for_state(true, model), KeyScope::Model);
     assert_eq!(KeyScope::for_state(true, video), KeyScope::Timed);
     assert_eq!(KeyScope::for_state(false, image), KeyScope::Timed);
 }
@@ -772,4 +797,177 @@ fn tooltips_name_the_key_of_the_scope() {
     // A picture-only command has no key in the video scope.
     assert_eq!(tooltip_key(Command::ToggleSlideshow, KeyScope::Timed), None);
     assert_eq!(tooltip_key(Command::ToggleMotion, KeyScope::Timed), None);
+}
+
+#[test]
+fn model_keys_map_in_the_model_scope() {
+    assert_eq!(
+        map_model_key(Key::Left, NONE, false),
+        Some(Command::PreviousFile)
+    );
+    assert_eq!(
+        map_model_key(Key::Right, NONE, false),
+        Some(Command::NextFile)
+    );
+    assert_eq!(
+        map_model_key(Key::Space, NONE, false),
+        Some(Command::ModelToggleAutoRotate)
+    );
+    // With the focus ring on a control, Space presses it.
+    assert_eq!(
+        map_model_key(Key::Space, NONE, true),
+        Some(Command::ActivateFocused)
+    );
+    assert_eq!(
+        map_model_key(c('w'), NONE, false),
+        Some(Command::ModelToggleWireframe)
+    );
+    assert_eq!(
+        map_model_key(c('i'), NONE, false),
+        Some(Command::ShowImageInfo)
+    );
+    for ch in ['+', '='] {
+        for m in [NONE, CTRL] {
+            assert_eq!(map_model_key(c(ch), m, false), Some(Command::ModelZoom(1)));
+        }
+    }
+    for ch in ['-', '_'] {
+        for m in [NONE, CTRL] {
+            assert_eq!(map_model_key(c(ch), m, false), Some(Command::ModelZoom(-1)));
+        }
+    }
+    assert_eq!(
+        map_model_key(c('0'), CTRL, false),
+        Some(Command::ModelResetView)
+    );
+    // The keys of every scope stay: full screen and turning the model with Ctrl and the arrows.
+    assert_eq!(
+        map_model_key(c('f'), NONE, false),
+        Some(Command::ToggleFullscreen)
+    );
+    assert_eq!(
+        map_model_key(Key::Left, CTRL, false),
+        Some(Command::LookStep { yaw: -1, pitch: 0 })
+    );
+    assert_eq!(
+        map_model_key(Key::Up, CTRL, false),
+        Some(Command::LookStep { yaw: 0, pitch: 1 })
+    );
+}
+
+#[test]
+fn keys_that_mean_nothing_for_a_model_map_to_nothing() {
+    for key in [
+        c('j'),
+        c('m'),
+        c('a'),
+        c('c'),
+        c('s'),
+        c('b'),
+        c('x'),
+        c('t'),
+        c('l'),
+        c('r'),
+        c('z'),
+        c('['),
+        c('1'),
+        Key::Up,
+        Key::Down,
+        Key::PageUp,
+        Key::Backspace,
+    ] {
+        assert_eq!(map_model_key(key, NONE, false), None, "{key:?}");
+    }
+}
+
+#[test]
+fn the_model_keys_do_nothing_in_the_other_scopes() {
+    assert_eq!(map_key(c('w'), NONE, false), None);
+    assert_eq!(map_image_key(c('w'), NONE, false), None);
+    assert_eq!(map_key(c('0'), CTRL, false), None);
+    assert_eq!(
+        map_image_key(c('+'), NONE, false),
+        Some(Command::ImageZoom(1))
+    );
+    assert_eq!(map_key(Key::Space, NONE, false), Some(Command::TogglePause));
+}
+
+#[test]
+fn i_opens_the_information_in_the_model_scope_under_its_own_topic() {
+    i18n::set_language(i18n::Lang::En);
+    assert_eq!(
+        map_model_key(c('i'), NONE, false),
+        Some(Command::ShowImageInfo)
+    );
+    let row = BINDINGS
+        .iter()
+        .find(|b| b.command == Command::ShowImageInfo && b.scope == KeyScope::Model)
+        .expect("a binding");
+    assert_eq!(row.topic, Topic::Model);
+    assert_eq!(i18n::text(row.text), "Information");
+    assert_eq!(
+        tooltip_key(Command::ShowImageInfo, KeyScope::Model).as_deref(),
+        Some("i")
+    );
+    // The video scope keeps I for picture-in-picture.
+    assert_eq!(map_key(c('i'), NONE, false), Some(Command::TogglePip));
+}
+
+#[test]
+fn the_model_keys_are_listed_under_their_own_topic() {
+    for b in BINDINGS.iter().filter(|b| b.scope == KeyScope::Model) {
+        assert_eq!(b.topic, Topic::Model, "{b:?}");
+    }
+    assert!(
+        BINDINGS
+            .iter()
+            .any(|b| b.topic == Topic::Model && b.command == Command::ModelResetView)
+    );
+}
+
+#[test]
+fn the_tooltips_of_the_model_buttons_name_the_key_of_the_scope() {
+    i18n::set_language(i18n::Lang::En);
+    let key = |cmd| tooltip_key(cmd, KeyScope::Model);
+    assert_eq!(key(Command::PreviousFile).as_deref(), Some("\u{2190}"));
+    assert_eq!(
+        key(Command::ModelToggleAutoRotate).as_deref(),
+        Some("Space")
+    );
+    assert_eq!(key(Command::ModelToggleWireframe).as_deref(), Some("w"));
+    assert_eq!(key(Command::ModelResetView).as_deref(), Some("Ctrl+0"));
+    // A model command has no key in the other scopes.
+    assert_eq!(
+        tooltip_key(Command::ModelToggleWireframe, KeyScope::Timed),
+        None
+    );
+}
+
+#[test]
+fn the_wheel_zooms_a_model_even_over_the_volume_controls() {
+    for ctrl in [false, true] {
+        for over in [false, true] {
+            assert_eq!(
+                wheel_target(true, false, false, ctrl, over),
+                WheelTarget::Model
+            );
+        }
+    }
+    // The model comes before a 360 view or a picture, which a model never is.
+    assert_eq!(
+        wheel_target(true, true, true, false, false),
+        WheelTarget::Model
+    );
+    assert_eq!(
+        wheel_target(false, true, true, false, false),
+        WheelTarget::Zoom
+    );
+}
+
+#[test]
+fn only_the_model_zoom_repeats_of_the_model_commands() {
+    assert!(repeats(Command::ModelZoom(1)));
+    assert!(!repeats(Command::ModelToggleAutoRotate));
+    assert!(!repeats(Command::ModelToggleWireframe));
+    assert!(!repeats(Command::ModelResetView));
 }

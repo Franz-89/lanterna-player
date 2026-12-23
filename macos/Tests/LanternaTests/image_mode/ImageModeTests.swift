@@ -80,19 +80,24 @@ import Testing
         #expect(action(255, "0", .command, .timed) == nil)
     }
 
-    @Test func iOpensThePictureInformationOnlyInTheImageScope() {
+    @Test func iOpensTheInformationOnlyInTheImageAndModelScopes() {
         #expect(action(255, "i", [], .image) == .showImageInfo)
+        #expect(action(255, "i", [], .model) == .showImageInfo)
         // In video the same key is Picture-in-Picture; ⌘I is the statistics, a menu key that the key map leaves alone.
         #expect(action(255, "i", [], .timed) == .togglePip)
-        for scope in [KeyScope.image, .timed] {
+        for scope in [KeyScope.image, .model, .timed] {
             #expect(action(255, "i", .command, scope) == nil)
             #expect(action(255, "i", .shift, scope) == nil)
         }
-        #expect(KeyAction.showImageInfo.scope == .image)
+        // One action for both modes: only the image and model key maps produce it, so the scope is Any.
+        #expect(KeyAction.showImageInfo.scope == .any)
         #expect(!KeyAction.showImageInfo.repeats)
         let row = KeyBindings.all.first { $0.text == .shortcutImageInfo }
         #expect(row?.topic == .images && row?.scope == .image)
         #expect(row?.chord == KeyChord.char("i"))
+        let modelRow = KeyBindings.all.first { $0.topic == .models && $0.text == .imageInfo }
+        #expect(modelRow?.topic == .models && modelRow?.scope == .model)
+        #expect(modelRow?.chord == KeyChord.char("i"))
     }
 
     @Test func lPlaysTheMotionOfAPictureAndKeepsItsSeekInVideo() {

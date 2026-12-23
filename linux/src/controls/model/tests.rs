@@ -644,4 +644,64 @@ fn the_bar_takes_the_set_of_the_file_and_picture_in_picture_goes_over_it() {
     bar.set_pip(false);
     assert!(bar.set_bar(BarSet::Picture));
     assert_eq!(bar.mode(), BarMode::Picture);
+    assert!(bar.set_bar(BarSet::Model));
+    assert_eq!(bar.mode(), BarMode::Model);
+}
+
+#[test]
+fn the_model_buttons_show_the_switches_of_the_open_model() {
+    let mut bar = Bar::new();
+    bar.set_bar(BarSet::Model);
+    bar.set_width(900.0);
+    let mut v = BarView {
+        has_media: true,
+        profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Model),
+        model: Some(lanterna_core::ModelViewState {
+            wireframe: false,
+            auto_rotate: true,
+        }),
+        ..BarView::default()
+    };
+    bar.apply_view(&v);
+    for id in [
+        WidgetId::ResetView,
+        WidgetId::Turntable,
+        WidgetId::Wireframe,
+    ] {
+        let w = bar.widget(id).unwrap();
+        assert!(w.visible && w.enabled, "{id:?}");
+        assert!(bar.focus_order().contains(&id), "{id:?}");
+    }
+    assert!(bar.widget(WidgetId::Turntable).unwrap().active);
+    assert!(!bar.widget(WidgetId::Wireframe).unwrap().active);
+    // The switches are the model's: the buttons follow them.
+    v.model = Some(lanterna_core::ModelViewState {
+        wireframe: true,
+        auto_rotate: false,
+    });
+    bar.apply_view(&v);
+    assert!(!bar.widget(WidgetId::Turntable).unwrap().active);
+    assert!(bar.widget(WidgetId::Wireframe).unwrap().active);
+    // Without a model open the buttons are off.
+    v.model = None;
+    bar.apply_view(&v);
+    assert!(!bar.widget(WidgetId::Wireframe).unwrap().enabled);
+    // The information button is the model's too: lit while its panel is open.
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(info.visible && info.enabled && !info.active);
+    assert!(bar.focus_order().contains(&WidgetId::Info));
+    v.model = Some(lanterna_core::ModelViewState {
+        wireframe: true,
+        auto_rotate: false,
+    });
+    v.image_info_open = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Info).unwrap().active);
+    v.image_info_open = false;
+    // No other bar has them.
+    v.model = None;
+    bar.apply_view(&v);
+    bar.set_bar(BarSet::Picture);
+    bar.apply_view(&v);
+    assert!(!bar.widget(WidgetId::Wireframe).unwrap().visible);
 }

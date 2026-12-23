@@ -175,6 +175,18 @@ impl Inner {
         self.toggle_panel(|p| matches!(p, Panel::Shortcuts(_)), Self::open_shortcuts);
     }
 
+    /// Another file loaded: an open shortcuts list that is not the one of its kind goes (the keys
+    /// of a model and of the other files differ).
+    pub(crate) fn shortcuts_file_changed(self: &Rc<Self>) {
+        let model_open = self.model_open();
+        let stale = self
+            .layer
+            .read(|m| matches!(&m.panel, Some(Panel::Shortcuts(p)) if p.model_open != model_open));
+        if stale {
+            self.close_panel();
+        }
+    }
+
     pub(super) fn open_shortcuts(self: &Rc<Self>) {
         if crate::pip::is_pip() {
             return;
@@ -186,7 +198,10 @@ impl Inner {
             shortcuts::Face::Desc => paint::text_width(&widget, text, Font::NOTE),
         };
         let width = ShortcutsPanel::width_for(self.layer.width() as f32);
-        self.show_panel(|height| Panel::Shortcuts(ShortcutsPanel::new(width, height, &measure)));
+        let model_open = self.model_open();
+        self.show_panel(|height| {
+            Panel::Shortcuts(ShortcutsPanel::new(width, height, &measure, model_open))
+        });
     }
 
     pub(crate) fn open_about(self: &Rc<Self>) {

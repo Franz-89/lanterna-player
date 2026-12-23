@@ -214,7 +214,7 @@ impl Inner {
             }
             Update::Error(_) | Update::Failed(_) => self.opening.set(false),
             // The refused file never replaced the playing one: its track comes back.
-            Update::UnsupportedRaw(_) => {
+            Update::UnsupportedRaw(_) | Update::UnsupportedModel(_) | Update::InvalidModel => {
                 self.opening.set(false);
                 if let Some(info) = self.controller.media() {
                     self.on_loaded(&info);
@@ -523,7 +523,8 @@ impl Inner {
     fn request_art(self: &Rc<Self>, info: &MediaInfo) {
         let generation = self.next_art_generation();
         let is_address = address::from_path(Path::new(&info.path)).is_some();
-        if MediaProfile::for_info(info).artwork == Artwork::Cover {
+        let artwork = MediaProfile::for_info(info).artwork;
+        if artwork == Artwork::Cover {
             if !is_address {
                 self.request_cover(generation, info);
             }
@@ -533,7 +534,13 @@ impl Inner {
         if is_address {
             return;
         }
-        let Some(secs) = art_seconds(info.duration).filter(|_| info.video_width > 0) else {
+        // A 3D model has no timeline: its one still is made at 0.
+        let secs = if MediaProfile::for_info(info).renderer == Renderer::Model {
+            Some(0.0)
+        } else {
+            art_seconds(info.duration).filter(|_| info.video_width > 0)
+        };
+        let Some(secs) = secs else {
             return;
         };
         let (libmpv, dir, file) = (

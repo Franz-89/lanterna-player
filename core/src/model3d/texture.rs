@@ -53,18 +53,54 @@ pub fn decode_all(textures: &[Texture]) -> Vec<Result<DecodedTexture, ModelError
         .collect()
 }
 
+/// Bytes of decoding work in flight for [`decode_reduced`]: a thumbnail must not take much memory.
+const REDUCED_IN_FLIGHT_BYTES: usize = 256 << 20;
+
+/// Decodes the textures that a still picture needs and hands each over already reduced by `reduce`
+/// (which sees the full-size pixels and returns a small copy), so only the small ones are kept.
+/// At most [`REDUCED_IN_FLIGHT_BYTES`] of full-size pixels are being decoded at once (one bigger image
+/// runs alone); the results are in the order of `sources`.
+pub(super) fn decode_reduced<T: Send>(
+    sources: &[&TextureSource],
+    reduce: impl Fn(DecodedTexture) -> T + Sync,
+) -> Vec<Result<T, ModelError>> {
+    let budget = Budget::new(REDUCED_IN_FLIGHT_BYTES);
+    sources
+        .par_iter()
+        .map(|source| {
+            // Each image counts alone against the total: only its reduced copy outlives the call.
+            let kept = AtomicUsize::new(0);
+            decode_then(source, &budget, &kept, &reduce)
+        })
+        .collect()
+}
+
 /// Bytes of decoding work in flight, with the threads that wait for room.
-#[derive(Default)]
 struct Budget {
+    limit: usize,
     used: Mutex<usize>,
     freed: Condvar,
 }
 
+impl Default for Budget {
+    fn default() -> Self {
+        Self::new(IN_FLIGHT_BYTES)
+    }
+}
+
 impl Budget {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            used: Mutex::new(0),
+            freed: Condvar::new(),
+        }
+    }
+
     fn acquire(&self, bytes: usize) {
         let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
         // An image bigger than the whole budget still runs, alone.
-        while *used > 0 && *used + bytes > IN_FLIGHT_BYTES {
+        while *used > 0 && *used + bytes > self.limit {
             used = self.freed.wait(used).unwrap_or_else(|e| e.into_inner());
         }
         *used += bytes;
@@ -81,6 +117,16 @@ fn decode_budgeted(
     budget: &Budget,
     kept: &AtomicUsize,
 ) -> Result<DecodedTexture, ModelError> {
+    decode_then(source, budget, kept, |t| t)
+}
+
+/// Like [`decode_budgeted`], with `then` applied to the pixels while their room is still reserved.
+fn decode_then<T>(
+    source: &TextureSource,
+    budget: &Budget,
+    kept: &AtomicUsize,
+    then: impl FnOnce(DecodedTexture) -> T,
+) -> Result<T, ModelError> {
     let file;
     let bytes: &[u8] = match source {
         TextureSource::File(path) => {
@@ -97,7 +143,7 @@ fn decode_budgeted(
         return Err(bad_texture("the textures together are too large"));
     }
     budget.acquire(output);
-    let decoded = decode_bytes(bytes);
+    let decoded = decode_bytes(bytes).map(then);
     budget.release(output);
     if decoded.is_err() {
         kept.fetch_sub(output, Relaxed);

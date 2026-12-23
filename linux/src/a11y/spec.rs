@@ -270,6 +270,9 @@ pub(super) fn bar_name(m: &Model, w: &Widget) -> String {
         .to_string(),
         WidgetId::Slideshow => i18n::text(i18n::Key::Slideshow).to_string(),
         WidgetId::Info => i18n::text(i18n::Key::ImageInfo).to_string(),
+        WidgetId::ResetView => i18n::text(i18n::Key::ResetView).to_string(),
+        WidgetId::Turntable => i18n::text(i18n::Key::ModelAutoRotate).to_string(),
+        WidgetId::Wireframe => i18n::text(i18n::Key::ModelWireframe).to_string(),
         WidgetId::Skip | WidgetId::NextPlay => match &w.kind {
             Kind::Prompt(Some(prompt)) => prompt.label.clone(),
             _ => String::new(),
@@ -290,7 +293,11 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
     // its panel is open, and the motion one while the clip plays.
     let toggle = matches!(
         w.id,
-        WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+        WidgetId::Slideshow
+            | WidgetId::Info
+            | WidgetId::Motion
+            | WidgetId::Turntable
+            | WidgetId::Wireframe
     );
     let role = if toggle { Role::Switch } else { role };
     let mut s = Spec::new(Key::Bar(w.id), None, role, bar_name(m, w), at);

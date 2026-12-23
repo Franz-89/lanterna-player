@@ -18,6 +18,29 @@ pub(super) struct LoadPlan {
     software: bool,
     /// The file of a JPEG picture as it was before it was read: what a save of its turn checks.
     rotation_identity: Option<FileIdentity>,
+    /// The file is a 3D model, already parsed: mpv never loads it.
+    pub(super) model: Option<LoadedModel>,
+}
+
+/// A 3D model read from its file, ready to become the open file.
+pub(super) struct LoadedModel {
+    pub(super) view: Arc<ModelView>,
+    pub(super) details: ModelDetails,
+}
+
+/// The 3D model `path` is, parsed, when its extension says it is one; `None` for every other file
+/// (which is not read). A model that cannot be loaded is an error that names why.
+pub(super) fn read_model(path: &Path) -> Result<Option<LoadedModel>> {
+    if !crate::media::formats::is_model_file(path) || address::from_path(path).is_some() {
+        return Ok(None);
+    }
+    let file_size = std::fs::metadata(path).map_or(0, |m| m.len());
+    let scene = crate::model3d::load(path)?;
+    let details = ModelDetails::of(&scene, file_size);
+    Ok(Some(LoadedModel {
+        view: Arc::new(ModelView::new(scene)),
+        details,
+    }))
 }
 
 /// What `path` is when it opens as a picture: not an address, not named as a video or audio file,
@@ -47,6 +70,7 @@ impl LoadPlan {
             sensor: None,
             software: false,
             rotation_identity: None,
+            model: None,
         }
     }
 
@@ -65,6 +89,9 @@ impl Shared {
     pub(super) fn cast_media(&self) -> Result<crate::cast::CastMedia> {
         let (cached, loaded) = {
             let f = lock(&self.file);
+            if self.model_open() {
+                return Err(CoreError::Unsupported("casting a 3D model".into()));
+            }
             if f.is_image() {
                 return Err(CoreError::Unsupported("casting an image".into()));
             }
@@ -128,8 +155,19 @@ impl Shared {
     }
 
     pub(super) fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
-        let plan = self.load_plan(path, split::for_file(path));
+        let plan = self.load_plan(path, split::for_file(path))?;
         self.load_planned(path, playlist, plan)
+    }
+
+    /// A file that opens after the end of another (`keep-open` paused mpv there) or after a 3D model plays
+    /// from the start, not paused. A player that waits for a TV opens every file paused.
+    fn unpause_for_new_file(&self, needed: bool) {
+        if needed
+            && !self.waiting.load(Ordering::SeqCst)
+            && let Err(e) = self.mpv.set_property_bool("pause", false)
+        {
+            log::warn!("cannot play the file opened after the end of another: {e}");
+        }
     }
 
     pub(super) fn load_planned(
@@ -155,12 +193,23 @@ impl Shared {
             .or_else(|| gopro_open::plan(path, hardware))
     }
 
-    /// Reads the files before the playback state is locked.
+    /// Reads the files before the playback state is locked. A 3D model is parsed here, on the caller's
+    /// thread; one that cannot be loaded is an error and nothing changes.
     pub(super) fn load_plan(
         &self,
         path: &Path,
         split: Option<(split::Recording, f64)>,
-    ) -> LoadPlan {
+    ) -> Result<LoadPlan> {
+        if let Some(model) = read_model(path)? {
+            return Ok(LoadPlan {
+                model: Some(model),
+                ..LoadPlan::default()
+            });
+        }
+        Ok(self.load_plan_for_mpv(path, split))
+    }
+
+    fn load_plan_for_mpv(&self, path: &Path, split: Option<(split::Recording, f64)>) -> LoadPlan {
         // A turn of this file that is not written yet is, so that what is read is what the user sees.
         self.rotation_settle(path);
         let rotation_identity = (crate::image::format_of_path(path)
@@ -188,6 +237,7 @@ impl Shared {
                 sensor,
                 software: false,
                 rotation_identity,
+                model: None,
             };
         }
         let hardware = lock(&self.settings).hardware_decoding;
@@ -213,6 +263,7 @@ impl Shared {
                     sensor: None,
                     software: false,
                     rotation_identity: None,
+                    model: None,
                 };
             }
         }
@@ -230,6 +281,7 @@ impl Shared {
             sensor: None,
             software,
             rotation_identity: None,
+            model: None,
         }
     }
 
@@ -240,7 +292,7 @@ impl Shared {
         f: &mut FileCtx,
         path: &Path,
         playlist: Option<FolderPlaylist>,
-        plan: LoadPlan,
+        mut plan: LoadPlan,
         same_recording: bool,
     ) -> Result<()> {
         if self.stop.load(Ordering::SeqCst) {
@@ -249,6 +301,9 @@ impl Shared {
         // A clip on screen goes before the file does, and the picture is back if the load is refused.
         f.rendering_waiting = None;
         self.stop_motion_locked(f);
+        if let Some(model) = plan.model.take() {
+            return self.load_model(f, path, playlist, model);
+        }
         // Insta360 loads can combine two lenses. Address loads restrict FFmpeg's I/O.
         // Converted images hand the cached file to mpv while keeping `target` as the source path.
         let target = plan.identity(path);
@@ -271,8 +326,10 @@ impl Shared {
         let plan = &plan.insta;
         self.record_resume(f);
         // `keep-open` pauses mpv at the end of a file and the pause would outlive it.
-        let paused_by_end =
-            !same_recording && self.mpv.get_property_bool("eof-reached").unwrap_or(false);
+        // The same goes for the pause a 3D model left behind: with a model open mpv is idle, and a pause
+        // set (or kept from the end of the video before it) would hold the next file.
+        let paused_by_end = !same_recording
+            && (self.model_open() || self.mpv.get_property_bool("eof-reached").unwrap_or(false));
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
@@ -303,13 +360,9 @@ impl Shared {
             (iv.loaded, iv.is_image, iv.dirty) = prev_iv;
             return Err(CoreError::OpenRefused(e.to_string()));
         }
-        // A player that waits for a TV opens every file paused.
-        if paused_by_end
-            && !self.waiting.load(Ordering::SeqCst)
-            && let Err(e) = self.mpv.set_property_bool("pause", false)
-        {
-            log::warn!("cannot play the file opened after the end of another: {e}");
-        }
+        // mpv has the new file: a model that was open is closed (a refused load leaves it open).
+        self.set_model(f, None);
+        self.unpause_for_new_file(paused_by_end);
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();
         f.generation += 1;
@@ -588,10 +641,26 @@ impl Shared {
         Ok(())
     }
 
+    /// The speed and the kind of audio output the file starts with. Read in the hook, where mpv waits for us
+    /// and answers at once; later changes arrive as events.
+    fn publish_output_state(&self) {
+        let speed = self.mpv.get_property_f64("speed").unwrap_or(1.0);
+        let output = self.mpv.get_property_string("audio-out-params/format").ok();
+        let passthrough =
+            super::options::bitstream_output(output.as_deref()) && !self.output_is_null();
+        let mut st = lock(&self.state);
+        st.speed = speed;
+        st.audio_passthrough = passthrough;
+    }
+
     /// `on_preloaded` hook: pick the tracks and collect what the listener will be told.
     pub(super) fn on_preloaded(&self) {
         let (generation, detect) = {
             let mut f = lock(&self.file);
+            // A 3D model is open: this hook belongs to the file it replaced.
+            if self.model_open() {
+                return;
+            }
             // A replace can remove the playing entry before its queued hook arrives.
             if self
                 .mpv
@@ -795,6 +864,7 @@ impl Shared {
             .or(resume)
             .and_then(|start| self.set_start(start));
         info.resume_position = resume.and(start);
+        self.publish_output_state();
         f.key = key;
         f.guard = start.map(|s| (s, Instant::now()));
         f.pending = Some(info);

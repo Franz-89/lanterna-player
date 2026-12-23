@@ -22,6 +22,10 @@ impl Inner {
         let image_info_open = self.image_info_showing();
         let image_zoomed = self.image_view_state().is_some_and(|v| !v.fit);
         let can_motion = self.motion_offered();
+        let model = self
+            .controller
+            .player()
+            .and_then(|player| player.model_state());
         let s = self.s.borrow();
         BarView {
             has_media: s.wanted,
@@ -46,6 +50,7 @@ impl Inner {
             motion: st.motion,
             gear_open,
             image_info_open,
+            model,
             cast_available,
             casting,
             passthrough: super::passthrough::volume_locked(st.audio_passthrough, casting),

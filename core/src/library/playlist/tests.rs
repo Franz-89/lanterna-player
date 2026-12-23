@@ -144,6 +144,28 @@ fn lists_sorted_videos_and_navigates_without_wrap() {
 }
 
 #[test]
+fn models_list_only_models_and_the_side_files_of_a_gltf_are_not_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let obj = touch(dir.path(), "a.obj");
+    let glb = touch(dir.path(), "b.glb");
+    let gltf = touch(dir.path(), "c.gltf");
+    let stl = touch(dir.path(), "d.STL");
+    let mkv = touch(dir.path(), "e.mkv");
+    let png = touch(dir.path(), "c.png");
+    touch(dir.path(), "c.bin");
+    touch(dir.path(), "f.mp3");
+
+    let all = [obj.clone(), glb, gltf, stl];
+    assert_eq!(FolderPlaylist::for_file(&obj).items(), &all);
+    assert_eq!(FolderPlaylist::for_file(&all[2]).items(), &all);
+    assert_eq!(
+        FolderPlaylist::for_file(&mkv).items(),
+        std::slice::from_ref(&mkv)
+    );
+    assert!(!FolderPlaylist::for_file(&png).items().contains(&obj));
+}
+
+#[test]
 fn lists_siblings_of_the_opened_files_kind() {
     let dir = tempfile::tempdir().unwrap();
     let mp3 = touch(dir.path(), "a.mp3");

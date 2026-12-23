@@ -64,6 +64,9 @@ pub enum CoreEvent {
     /// An unsupported camera RAW file was opened; playback stays untouched and the shell shows a
     /// maker-specific notice.
     UnsupportedRaw(String),
+    /// A 3D model file was refused: the feature it needs that is not supported, or `None` when the
+    /// file is damaged. The file that was open stays open.
+    ModelRefused(Option<String>),
     /// The first frame after loading was displayed.
     FirstFrame,
     /// The 360 mode of the current file changed (a manual choice).
@@ -653,6 +656,10 @@ impl Engine {
 fn open_failure(e: &lanterna_core::CoreError) -> CoreEvent {
     if let Some(maker) = e.unsupported_raw_maker() {
         CoreEvent::UnsupportedRaw(maker.to_string())
+    } else if let Some(feature) = e.unsupported_model_feature() {
+        CoreEvent::ModelRefused(Some(feature.to_string()))
+    } else if matches!(e, lanterna_core::CoreError::InvalidModel(_)) {
+        CoreEvent::ModelRefused(None)
     } else if e.is_open_refused() {
         CoreEvent::OpenRefused(e.to_string())
     } else {

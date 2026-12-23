@@ -166,8 +166,12 @@ impl Inner {
         if repeat && !input::repeats(cmd) {
             return glib::Propagation::Stop;
         }
-        // The view keys belong to 360 video: on a flat one they are not ours.
-        if matches!(cmd, Command::LookStep { .. } | Command::ZoomView(_)) && !self.is_360() {
+        // The view keys belong to 360 video and to 3D models: on a flat video they are not ours.
+        let turns_model = matches!(cmd, Command::LookStep { .. }) && self.model_open();
+        if matches!(cmd, Command::LookStep { .. } | Command::ZoomView(_))
+            && !self.is_360()
+            && !turns_model
+        {
             return glib::Propagation::Proceed;
         }
         self.execute(cmd);
@@ -221,8 +225,18 @@ impl Inner {
         let over_volume = mouse.is_some_and(|(x, y)| {
             matches!(self.hit(x, y), Some(WidgetId::Mute | WidgetId::Volume))
         });
-        let target =
-            input::wheel_target(self.is_360(), self.can_image_zoom_pan(), ctrl, over_volume);
+        let target = input::wheel_target(
+            self.model_open(),
+            self.is_360(),
+            self.can_image_zoom_pan(),
+            ctrl,
+            over_volume,
+        );
+        // A 3D model zooms in proportion to the scroll, in fractions of a notch too.
+        if target == input::WheelTarget::Model {
+            self.model_zoom_wheel(delta);
+            return;
+        }
         // A picture zooms in proportion to the scroll, in fractions of a notch too.
         if target == input::WheelTarget::ImageZoom {
             self.zoom_image_by_wheel(-delta);
@@ -234,7 +248,7 @@ impl Inner {
                 // Scrolling up (negative) zooms in.
                 input::WheelTarget::Zoom => self.zoom_steps(f64::from(-steps)),
                 input::WheelTarget::Volume => self.execute(Command::VolumeStep(-steps)),
-                input::WheelTarget::ImageZoom => {}
+                input::WheelTarget::ImageZoom | input::WheelTarget::Model => {}
             }
         }
     }
@@ -378,7 +392,9 @@ impl Inner {
             Command::ShowMenu => self.popup_context_menu_from_keyboard(),
             Command::ShowShortcuts => self.toggle_shortcuts(),
             Command::LookStep { yaw, pitch } => {
-                if self.is_360() {
+                if self.model_open() {
+                    self.model_look_step(yaw, pitch);
+                } else if self.is_360() {
                     self.look_step(yaw, pitch);
                 }
             }
@@ -395,6 +411,10 @@ impl Inner {
             Command::RotateStep(steps) => self.rotate_image_step(steps),
             Command::ShowImageInfo => self.toggle_image_info(),
             Command::ToggleMotion => self.toggle_motion(),
+            Command::ModelResetView => self.model_reset_view(),
+            Command::ModelToggleAutoRotate => self.model_toggle_auto_rotate(),
+            Command::ModelToggleWireframe => self.model_toggle_wireframe(),
+            Command::ModelZoom(steps) => self.model_zoom_key(steps),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 let focus = self.s.borrow().focus;
@@ -482,9 +502,11 @@ impl Inner {
                 p.zoom_pan
             }
             Command::RotateStep(_) => p.rotate,
-            Command::ShowImageInfo => p.image_pipeline,
+            Command::ShowImageInfo => p.info,
             // Whether this picture has a clip is checked where the clip is started.
             Command::ToggleMotion => p.image_pipeline,
+            // Repeating a file and the statistics of the playback mean nothing for a 3D model.
+            Command::CycleRepeat | Command::ShowStatistics => p.keys != KeyScope::Model,
             _ => true,
         }
     }
