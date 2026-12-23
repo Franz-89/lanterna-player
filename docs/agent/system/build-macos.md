@@ -5,9 +5,9 @@ description: How Lanterna.app is built on macOS: Rust FFI crate, generated Swift
 tags: [macos, build, swiftpm, uniffi, libmpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T14:24:01+01:00
+timestamp: 2026-12-23T18:30:06+01:00
 covers: [macos/Package.swift, macos/Info.plist, macos/build.sh, macos/THIRD-PARTY-NOTICES.template.txt, macos/Assets/**, macos/tools/build-deps.sh, macos/tools/build-speech-runtime.sh, macos/tools/bundle-libmpv.py, macos/tools/make-icon.swift, macos/tools/patches/**, macos/ffi/Cargo.toml, macos/ffi/Cargo.lock, macos/ffi/generate-swift.sh, macos/ffi/bindgen/**, macos/.gitignore]
-src_hash: 1d5d15f72f37
+src_hash: 744a4b9826d9
 ---
 PURPOSE: Produce `macos/build/Lanterna.app` (universal in release) from the Swift sources and the Rust FFI crate, with an LGPL libmpv bundled so the app runs without Homebrew.
 ENTRY: `bash macos/build.sh [debug|release] [--bundle|--no-bundle]` (default release); `bash macos/build.sh --check` (tests of the generators, then stops); `macos/ffi/generate-swift.sh [--debug|--release] [--universal]`
@@ -18,7 +18,7 @@ FLOW:
 4. `swift build -c <profile>` (release: `--arch arm64 --arch x86_64`) → binary `Lanterna`.
 5. App bundle: `Contents/MacOS/Lanterna`, `Info.plist`, `Resources/Lanterna.icns`; with bundling: libmpv + ffmpeg + licences copied, `tools/bundle-libmpv.py` copies every non-system dylib to `Contents/Frameworks`, rewrites install names to `@rpath`, adds rpath `@executable_path/../Frameworks`, re-signs every dylib and the app ad hoc. Without bundling: `codesign --force --sign -` only.
 DATA:
-- `Package.swift`: tools 6.4, `.macOS(.v14)`; targets `LanternaFFI` (system library = generated header + modulemap), `LanternaCore` (generated bindings, links the one static library copy and CoreFoundation, Security, SystemConfiguration), executable `Lanterna`, test target `LanternaTests`; Swift language mode 5.
+- `Package.swift`: tools 6.4, `.macOS(.v14)`; targets `LanternaFFI` (system library = generated header + modulemap), `LanternaCore` (generated bindings, links the one static library copy, CoreFoundation, Security, SystemConfiguration and `libc++` for the C++ of `meshopt`), executable `Lanterna`, test target `LanternaTests`; Swift language mode 5.
 - `Info.plist`: bundle id `io.github.franz-89.lanterna`, `LSMinimumSystemVersion` 14.0 (same value as `MIN_MACOS` in `build-deps.sh`), document types for every supported media extension (Video, Audio, and Image with `public.image`, `public.camera-raw-image`, the system UTIs of the common pictures and imported types for the other picture extensions; 3D model with `public.3d-content`, the two glTF types, `com.autodesk.fbx` and `org.3mf.model`), all with role Viewer and rank `Alternate`, so Lanterna is offered and never takes a default from another app. The rank is not enough: Launch Services prefers an exact type over a general one, so a system RAW type (`com.adobe.raw-image`…) must not be listed, or Lanterna replaces Preview; the same holds for the exact OBJ, STL and PLY types, which Preview names only from macOS 26 on. The price is that Open With also lists Lanterna for 3D files it cannot read (USDZ, Alembic); plus an imported movie type for GoPro MAX `.360`.
 - `build-deps.sh` set: mpv 0.42.0 (`-Dgpl=false`, patch `tools/patches/mpv-0.42.0-view-without-vulkan.patch`), FFmpeg (no gpl/nonfree; network input is only the http, https, httpproxy, tcp, tls and crypto protocols, TLS through macOS Secure Transport so no TLS library is bundled, DASH through the SDK's system libxml2 `/usr/lib/libxml2.2.dylib` with a `.pc` written by the script, and the `spdif` muxer for audio passthrough), libplacebo (OpenGL only), libass, FreeType, HarfBuzz, FriBidi, dav1d and the build tools (pkgconf, nasm, ninja, meson) built from source: nothing comes from Homebrew.
 - `tools/build-speech-runtime.sh <out-dir>`: whisper.cpp with Metal for Apple Silicon → `whisper-runtime-macos-arm64.tar.gz` (+ `.sha256`), run by the whisper-runtime workflow; llama.cpp is taken from its upstream release (see integrations/external-services).
