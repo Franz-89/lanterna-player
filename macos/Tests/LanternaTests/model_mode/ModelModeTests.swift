@@ -39,9 +39,9 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
 
     @Test func theWheelAlwaysZoomsAModel() {
         for (is360, command, overVolume) in [(false, false, false), (false, true, true), (true, false, false), (true, true, true)] {
-            #expect(WheelTarget.of(is360: is360, command: command, overVolumeControl: overVolume, isImage: true, isModel: true) == .modelZoom)
+            #expect(wheelTarget(model: true, is360: is360, imageZoom: true, command: command, overVolumeControl: overVolume) == .model)
         }
-        #expect(WheelTarget.of(is360: false, command: false, overVolumeControl: false) == .volume)
+        #expect(wheelTarget(model: false, is360: false, imageZoom: false, command: false, overVolumeControl: false) == .volume)
     }
 
     @Test func theClockNeverGoesBackwards() {
@@ -50,169 +50,119 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
     }
 }
 
+/// The keys, the bar and the menus of a model are the core's; here is what the Mac makes of them.
 @Suite struct ModelKeysTests {
-    private func action(_ code: UInt16, _ chars: String?, _ mods: NSEvent.ModifierFlags = [], _ scope: KeyScope = .model) -> KeyAction? {
-        KeyMap.action(keyCode: code, characters: chars, modifiers: mods, scope: scope)
+    private func command(_ code: UInt16, _ chars: String?, _ mods: NSEvent.ModifierFlags = [], _ scope: KeyScope = .model) -> Command? {
+        KeyMap.command(keyCode: code, characters: chars, modifiers: mods, scope: scope)
+    }
+
+    private func applies(_ command: Command) -> Bool {
+        resolveCommand(
+            command: command,
+            situation: CommandSituation(hasMedia: true, profile: modelProfile, is360: false, paused: false, casting: false)) != nil
     }
 
     @Test func theArrowsStepThroughTheModelsSpaceTurnsAndWDrawsTheEdges() {
-        #expect(action(KeyMap.left, nil) == .previousFile)
-        #expect(action(KeyMap.right, nil) == .nextFile)
-        #expect(action(KeyMap.space, " ") == .toggleTurntable)
-        #expect(action(255, "w") == .toggleWireframe)
-        #expect(action(255, "i") == .showImageInfo)
-        #expect(action(255, "i", .shift) == nil)
-        #expect(action(255, "i", .command) == nil)
-        // In video the same keys seek, and Space and W are not ours.
-        #expect(action(KeyMap.left, nil, [], .timed) == .seekStep(direction: -1))
+        #expect(command(KeyMap.left, nil) == .previousFile)
+        #expect(command(KeyMap.right, nil) == .nextFile)
+        #expect(command(49, " ") == .toggleTurntable)
+        #expect(command(255, "w") == .toggleWireframe)
+        #expect(command(255, "i") == .showImageInfo)
+        #expect(command(255, "i", .command) == nil)
+        #expect(command(255, "w", .command) == nil, "the menu bar closes the window")
     }
 
     @Test func zoomAndTheFirstViewHaveTheirKeys() {
-        #expect(action(255, "+") == .modelZoom(steps: 1))
-        #expect(action(255, "=") == .modelZoom(steps: 1))
-        #expect(action(255, "-") == .modelZoom(steps: -1))
-        #expect(action(255, "+", .command) == .modelZoom(steps: 1))
-        #expect(action(255, "-", .command) == .modelZoom(steps: -1))
-        #expect(action(255, "0", .command) == .modelResetView)
+        for mods in [NSEvent.ModifierFlags(), .command] {
+            #expect(command(255, "+", mods) == .modelZoom(1))
+            #expect(command(255, "=", mods) == .modelZoom(1))
+            #expect(command(255, "-", mods) == .modelZoom(-1))
+        }
+        #expect(command(255, "0", .command) == .modelResetView)
         // Pictures and 360 video keep theirs.
-        #expect(action(255, "+", .command, .image) == .imageZoom(steps: 1))
-        #expect(action(255, "+", .command, .timed) == .zoomView(steps: 1))
+        #expect(command(255, "+", .command, .image) == .imageZoom(1))
+        #expect(command(255, "+", .command, .timed) == .zoomView(1))
     }
 
     @Test func theLookKeysTurnTheModel() {
-        #expect(action(KeyMap.left, nil, .option) == .look(yaw: -1, pitch: 0))
-        #expect(action(KeyMap.right, nil, .option) == .look(yaw: 1, pitch: 0))
-        #expect(action(KeyMap.up, nil, .option) == .look(yaw: 0, pitch: 1))
-        #expect(action(KeyMap.down, nil, .option) == .look(yaw: 0, pitch: -1))
+        #expect(command(KeyMap.left, nil, .option) == .lookStep(yaw: -1, pitch: 0))
+        #expect(command(KeyMap.up, nil, .option) == .lookStep(yaw: 0, pitch: 1))
+        #expect(applies(.lookStep(yaw: 1, pitch: 0)))
     }
 
     @Test func keysThatMeanNothingOnAModelDoNothing() {
-        #expect(action(KeyMap.down, nil) == nil)
-        #expect(action(KeyMap.up, nil) == nil)
+        #expect(command(KeyMap.down, nil) == nil)
+        #expect(command(KeyMap.up, nil) == nil)
         for chars in ["m", "j", "l", "s", "a", "b", "5", ">", "z", "r", "t", "x", "c"] {
-            #expect(action(255, chars) == nil, "\(chars)")
+            #expect(command(255, chars) == nil, "\(chars)")
         }
+        for command in [Command.togglePause, .frameStep(1), .frameOrMinute(1), .volumeStep(1), .cycleRepeat, .screenshot, .showStatistics] {
+            #expect(!applies(command), "\(command)")
+        }
+        for command in [Command.toggleTurntable, .nextFile, .toggleFullscreen, .showPlaylist] { #expect(applies(command), "\(command)") }
     }
 
-    @Test func theKeysOfEveryModeAreGatedByTheProfile() {
-        #expect(action(255, "k") == .togglePause)
-        #expect(!InputController.profileAllows(.togglePause, modelProfile))
-        #expect(!InputController.profileAllows(.frameStep(forward: true), modelProfile))
-        #expect(!InputController.profileAllows(.frameOrMinute(forward: true), modelProfile))
-        #expect(!InputController.profileAllows(.volumeStep(direction: 1), modelProfile))
-        #expect(InputController.profileAllows(.toggleTurntable, modelProfile))
-        #expect(InputController.profileAllows(.nextFile, modelProfile))
-        #expect(InputController.profileAllows(.toggleFullscreen, modelProfile))
-    }
-
-    @Test func aModelIsInTheModelScopeAndItsActionsBelongThere() {
+    @Test func aModelIsInTheModelScope() {
         #expect(keyScopeForState(hasMedia: true, profile: modelProfile) == .model)
         #expect(keyScopeForState(hasMedia: false, profile: modelProfile) == .timed)
-        for key in [KeyAction.modelZoom(steps: 1), .modelResetView, .toggleTurntable, .toggleWireframe] {
-            #expect(key.scope == .model, "\(key)")
-            #expect(key.viewInstead == nil && !key.needs360, "\(key)")
+    }
+
+    @Test func thePanelListsTheKeysOfAModelOnlyWhileOneIsOpen() {
+        let title = Strings.text(.modelFiles)
+        #expect(!ShortcutGroups.current().contains { $0.title == title })
+        let groups = ShortcutGroups.current(modelOpen: true)
+        let lines = groups.first { $0.title == title }?.entries ?? []
+        // The look keys, Left, Right, Space, I, W, + and ⌘+, - and ⌘-, ⌘0.
+        #expect(lines.count == 9)
+        #expect(lines.first { $0.description == Strings.text(.modelWireframe) }?.alternatives == [["W"]])
+        #expect(lines.first { $0.description == Strings.resetView }?.alternatives == [["⌘", "0"]])
+        // The line says "Information", not the picture's "Image information".
+        #expect(lines.contains { $0.description == Strings.text(.imageInfo) })
+        let all = groups.flatMap(\.entries).map(\.description)
+        for gone in [Strings.text(.statisticsTitle), Strings.text(.shortcutRepeat), Strings.text(.shortcutPlayPause)] {
+            #expect(!all.contains(gone), "\(gone)")
         }
-        #expect(KeyAction.modelZoom(steps: 1).repeats)
-        #expect(!KeyAction.toggleTurntable.repeats && !KeyAction.toggleWireframe.repeats && !KeyAction.modelResetView.repeats)
-        #expect(KeyAction.look(yaw: 1, pitch: 0).scope == .any)
-    }
-
-    @Test func theTableListsTheModelKeysUnderTheirOwnHeading() {
-        let rows = KeyBindings.all.filter { $0.topic == .models }
-        // Left, Right, Space, W, I, +, ⌘+, -, ⌘-, ⌘0.
-        #expect(rows.count == 10)
-        #expect(rows.allSatisfy { $0.scope == .model })
-        #expect(KeyTopic.models.title == Strings.text(.modelFiles))
-        #expect(rows.contains { $0.text == .modelAutoRotate && $0.chord == .plain(.space) })
-        #expect(rows.contains { $0.text == .modelWireframe && $0.chord == .char("w") })
-        #expect(rows.contains { $0.text == .resetView && $0.chord == .char("0", .command) })
-        // The row says "Information", not the picture's "Image information".
-        #expect(rows.contains { $0.text == .imageInfo && $0.chord == .char("i") })
-        #expect(!rows.contains { $0.text == .shortcutImageInfo })
-    }
-
-    @Test func theTooltipsNameTheKeysOfTheModelButtons() {
-        #expect(BarTooltips.keyHint(for: .modelResetView) == "⌘0")
-        #expect(BarTooltips.keyHint(for: .toggleWireframe) == "w")
-        #expect(BarTooltips.keyHint(for: .showImageInfo) == "i")
-        let context = BarTooltips.Context()
-        #expect(BarTooltips.text(.wireframe, context).contains(Strings.text(.modelWireframe)))
-        #expect(BarTooltips.text(.turntable, context).contains(Strings.text(.modelAutoRotate)))
-        #expect(BarTooltips.text(.resetView, context).contains(Strings.resetView))
-        #expect(BarTooltips.text(.info, context) == "\(Strings.text(.imageInfo)) (i)")
     }
 }
 
 @Suite struct ModelBarTests {
-    private func params(_ width: CGFloat) -> BarLayoutParams {
-        BarLayoutParams(width: width, mode: .model, pipAllowed: false, cast: false)
+    private func bar(_ edit: (inout BarModel) -> Void = { _ in }) -> BarModel {
+        var bar = BarModel()
+        bar.hasMedia = true
+        bar.profile = modelProfile
+        bar.modelView = ModelViewState(wireframe: true, autoRotate: false)
+        edit(&bar)
+        return bar
     }
 
-    private var contentWidth: CGFloat {
-        // Reset view, turntable, wireframe, information and fullscreen: 5 buttons and 4 gaps.
-        let right = 5 * Theme.buttonSize + 4 * Theme.barButtonGap
-        return Theme.barPad + 2 * Theme.buttonSize + Theme.barButtonGap + Theme.barGroupGap + right + Theme.barPad
+    private func layout(_ width: CGFloat) -> BarFrames {
+        BarFrames(
+            BarLayoutParams(
+                width: width, mode: .model, pipAllowed: false, cast: false, motion: false, playPause: false, timeline: false,
+                elapsedWidth: 0, totalWidth: 0))
     }
 
-    @Test func theBarIsAsWideAsItsControlsAndHasNoTimeline() {
-        let layout = BarLayout.modelLayout(params(960))
-        #expect(abs(layout.width - contentWidth) < 0.01)
-        for item in [BarItem.seek, .elapsed, .total, .playPause, .mute, .volume, .subtitles, .settings, .pip, .cast, .zoom, .rotate, .slideshow, .motion] {
-            #expect(layout.frames[item] == nil, "\(item)")
-        }
-        for rect in layout.frames.values { #expect(rect.minX >= 0 && rect.maxX <= layout.width + 0.01) }
+    @Test func theBarIsAsWideAsItsControls() {
+        #expect(BarMode.make(bar: modelProfile.bar, pip: false, fullScreen: false) == .model)
+        let wide = layout(960)
+        let order = wide.at(volumeOpen: 0).sorted { $0.value.minX < $1.value.minX }
+        #expect(order.map(\.key) == [.previous, .next, .resetView, .turntable, .wireframe, .info, .fullscreen])
+        #expect(abs(wide.width - ((order.last?.value.maxX ?? 0) + Theme.barPad)) < 0.01)
+        #expect(layout(wide.width - 1).at(volumeOpen: 0)[.info] == nil)
     }
 
-    @Test func theOrderIsPreviousNextResetTurntableWireframeInfoFullscreen() {
-        let order = BarLayout.modelLayout(params(960)).frames.sorted { $0.value.minX < $1.value.minX }.map(\.key)
-        #expect(order == [.previous, .next, .resetView, .turntable, .wireframe, .info, .fullscreen])
-    }
-
-    @Test func aNarrowBarHidesInfoWireframeTurntableResetViewThenPreviousAndNext() {
-        let watched: [BarItem] = [.info, .wireframe, .turntable, .resetView, .previous]
-        var dropped: [BarItem] = []
-        for w in stride(from: Int(contentWidth), through: 40, by: -1) {
-            let layout = BarLayout.modelLayout(params(CGFloat(w)))
-            #expect((layout.frames[.previous] != nil) == (layout.frames[.next] != nil))
-            #expect(layout.frames[.fullscreen] != nil, "fullscreen at \(w)")
-            for item in watched where layout.frames[item] == nil && !dropped.contains(item) { dropped.append(item) }
-        }
-        #expect(dropped == watched)
-    }
-
-    /// One point narrower than all five right controls drops only the information button (as the picture bar drops
-    /// its information first); a whole button and gap narrower (`step`) keeps the wireframe still, one more drops it.
-    @Test func oneStepNarrowerLosesTheInfoFirstThenTheWireframe() {
-        let narrower = BarLayout.modelLayout(params(contentWidth - 1))
-        #expect(narrower.frames[.info] == nil)
-        for item in [BarItem.previous, .next, .resetView, .turntable, .wireframe, .fullscreen] { #expect(narrower.frames[item] != nil, "\(item)") }
-        // Without info the content is contentWidth - (button + gap).
-        let step = Theme.buttonSize + Theme.barButtonGap
-        let withoutInfo = BarLayout.modelLayout(params(contentWidth - step))
-        #expect(withoutInfo.frames[.info] == nil && withoutInfo.frames[.wireframe] != nil)
-        #expect(abs(withoutInfo.width - (contentWidth - step)) < 0.01)
-        let withoutWireframe = BarLayout.modelLayout(params(contentWidth - step - 1))
-        #expect(withoutWireframe.frames[.wireframe] == nil && withoutWireframe.frames[.turntable] != nil)
-    }
-
-    @Test func theInfoButtonSitsBetweenTheWireframeAndFullscreen() {
-        let frames = BarLayout.modelLayout(params(960)).frames
-        guard let wireframe = frames[.wireframe], let info = frames[.info], let fullscreen = frames[.fullscreen] else {
-            Issue.record("a control is missing")
-            return
-        }
-        #expect(abs(info.minX - (wireframe.maxX + Theme.barButtonGap)) < 0.01)
-        #expect(abs(fullscreen.minX - (info.maxX + Theme.barButtonGap)) < 0.01)
-        // The picture bar keeps its own button.
-        #expect(BarLayout.frames(BarLayoutParams(width: 960, mode: .picture))[.info] != nil)
-    }
-
-    @Test func theModelBarKeepsTheFullBarsHeightAndOnlyItsOwnModeUsesIt() {
-        #expect(BarMode.model.height == BarMode.full.height)
-        #expect(BarMode.model.margin == BarMode.full.margin)
-        #expect(BarLayout.frames(params(960))[.resetView] != nil)
-        #expect(BarLayout.frames(BarLayoutParams(width: 960, mode: .full))[.resetView] == nil)
-        #expect(BarLayout.frames(BarLayoutParams(width: 960, mode: .picture))[.wireframe] == nil)
+    @Test func theButtonsFollowTheSwitchesAndNameTheirKeys() {
+        Strings.handOverTexts()
+        let states = Dictionary(uniqueKeysWithValues: barControls(facts: bar().facts).map { ($0.control, $0) })
+        for control in [BarControl.resetView, .turntable, .wireframe, .info] { #expect(states[control]?.usable == true, "\(control)") }
+        #expect(states[.wireframe]?.active == true && states[.turntable]?.active == false)
+        #expect(states[.turntable]?.name == Strings.text(.modelAutoRotate))
+        #expect(barControls(facts: bar { $0.modelView = nil }.facts).first { $0.control == .wireframe }?.enabled == false)
+        func tip(_ control: BarControl) -> String? { barTooltip(control: control, facts: bar().facts, scope: .model) }
+        #expect(tip(.wireframe) == "\(Strings.text(.modelWireframe)) (w)")
+        #expect(tip(.resetView) == "\(Strings.resetView) (⌘0)")
+        #expect(tip(.info) == "\(Strings.text(.imageInfo)) (i)")
+        #expect(tip(.turntable)?.hasPrefix(Strings.text(.modelAutoRotate)) == true)
     }
 }
 
@@ -221,122 +171,50 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         var s = MenuState()
         s.hasMedia = true
         s.profile = modelProfile
-        s.hasPrevious = true
         s.hasNext = true
         s.playlistCount = 3
-        s.modelView = ModelViewState(wireframe: false, autoRotate: false)
+        s.model = ModelViewState(wireframe: true, autoRotate: false)
         edit(&s)
         return s
     }
 
-    private func submenu(_ entries: [MenuEntry], _ title: String) -> (enabled: Bool, items: [MenuEntry])? {
-        for case .submenu(let t, let enabled, let items) in entries where t == title { return (enabled, items) }
-        return nil
-    }
-
-    private func actions(_ entries: [MenuEntry]) -> [MenuAction] {
-        var found: [MenuAction] = []
-        for case .item(let action, _, _, _, _) in entries { found.append(action) }
-        return found
-    }
-
-    @Test func aModelMenuHasPlaybackAndTheModelGroupAndNothingOfVideo() {
+    @Test func aModelHasItsOwnMenuWithoutKeys() {
         let menu = MenuModel.contextMenu(model())
-        #expect(actions(submenu(menu, Strings.playbackMenu)?.items ?? []) == [.previousFile, .nextFile, .openPlaylist])
-        #expect(actions(submenu(menu, Strings.text(.modelFiles))?.items ?? []) == [.modelResetView, .modelAutoRotate, .modelWireframe, .showImageInfo])
-        for title in [Strings.audioTracks, Strings.subtitlesMenu, Strings.videoMenu] {
-            #expect(submenu(menu, title) == nil, "\(title)")
+        #expect(menu.map { $0.title ?? "-" } == [
+            Strings.playbackMenu, Strings.text(.modelFiles), "-", Strings.alwaysOnTop, "-", Strings.text(.menuOpen), Strings.openRecent,
+            Strings.settings, Strings.about,
+        ])
+        guard case .submenu(_, true, let view) = menu[1] else {
+            Issue.record("no model menu")
+            return
         }
-        let top = actions(menu)
-        #expect(top.contains(.openSettings) && top.contains(.openAbout) && top.contains(.toggleTopmost))
-        #expect(!top.contains(.togglePip) && !top.contains(.screenshot))
-        #expect(submenu(submenu(menu, Strings.playbackMenu)?.items ?? [], Strings.speedMenu) == nil)
-    }
-
-    @Test func theTurntableAndTheWireframeAreCheckedWhileTheyAreOn() {
-        func checks(_ s: MenuState) -> [Bool] {
-            var found: [Bool] = []
-            for case .item(_, _, let checked, _, _) in submenu(MenuModel.contextMenu(s), Strings.text(.modelFiles))?.items ?? [] {
-                found.append(checked)
-            }
-            return found
+        let titles = [Strings.resetView, Strings.text(.modelAutoRotate), Strings.text(.modelWireframe), Strings.text(.imageInfo)]
+        #expect(view.map { $0.title ?? "-" } == titles)
+        for case .item(let action, _, _, let key, _, let checked, let enabled) in view {
+            // A bare key would clash with a menu key equivalent.
+            #expect(key == nil && enabled, "\(action)")
+            #expect(checked == (action == .toggleWireframe), "\(action)")
         }
-        // The information entry is last and never checked.
-        #expect(checks(model()) == [false, false, false, false])
-        #expect(checks(model { $0.modelView = ModelViewState(wireframe: true, autoRotate: false) }) == [false, false, true, false])
-        #expect(checks(model { $0.modelView = ModelViewState(wireframe: false, autoRotate: true) }) == [false, true, false, false])
-    }
-
-    @Test func previousAndNextFollowTheFolderAndTheModelEntriesNeedAModel() {
-        let menu = MenuModel.contextMenu(model { $0.hasPrevious = false })
-        for case .item(.previousFile, _, _, let enabled, _) in submenu(menu, Strings.playbackMenu)?.items ?? [] { #expect(!enabled) }
-        for case .item(.nextFile, _, _, let enabled, _) in submenu(menu, Strings.playbackMenu)?.items ?? [] { #expect(enabled) }
-        let none = MenuModel.modelView(model { $0.modelView = nil })
-        for case .item(let action, _, _, let enabled, _) in none where action != .showImageInfo { #expect(!enabled) }
-    }
-
-    @Test func theInformationEntryNeedsAModelOutsidePictureInPictureAndShowsNoKey() {
-        func entry(_ s: MenuState) -> (title: String, checked: Bool, enabled: Bool, key: MenuKey?)? {
-            for case .item(.showImageInfo, let title, let checked, let enabled, let key) in
-                submenu(MenuModel.contextMenu(s), Strings.text(.modelFiles))?.items ?? [] {
-                return (title, checked, enabled, key)
-            }
-            return nil
+        // Without a file, or with a video, there is no model menu.
+        for other in [model { $0.hasMedia = false }, model { $0.profile = defaultMediaProfile() }] {
+            #expect(!MenuModel.contextMenu(other).contains { $0.title == Strings.text(.modelFiles) })
         }
-        let shown = entry(model())
-        #expect(shown?.title == Strings.text(.imageInfo))
-        #expect(shown?.checked == false && shown?.enabled == true)
-        // A bare key would clash with a menu key equivalent.
-        #expect(shown?.key == nil)
-        #expect(entry(model { $0.pip = true })?.enabled == false)
-        // Without a file there is no model menu at all.
-        #expect(entry(model { $0.hasMedia = false }) == nil)
-    }
-
-    @Test func theMenuBarInformationCommandIsOfferedForAModel() {
-        var c = MenuContext()
-        c.profile = modelProfile
-        #expect(!MenuRules.isEnabled(.imageInfo, c), "without a file")
-        c.hasMedia = true
-        #expect(MenuRules.isEnabled(.imageInfo, c))
-        c.pip = true
-        #expect(!MenuRules.isEnabled(.imageInfo, c))
-    }
-
-    @Test func aVideoOrAPictureGetsNoModelMenu() {
-        var video = MenuState()
-        video.hasMedia = true
-        #expect(submenu(MenuModel.contextMenu(video), Strings.text(.modelFiles)) == nil)
-        #expect(submenu(MenuModel.contextMenu(video), Strings.audioTracks) != nil)
-        var picture = MenuState()
-        picture.hasMedia = true
-        picture.profile = mediaProfile(kind: .image, duration: 0, image: nil)
-        #expect(submenu(MenuModel.contextMenu(picture), Strings.text(.modelFiles)) == nil)
     }
 
     @Test func theMenuBarCommandsOfAModelNeedAModelAndHaveNoKey() {
-        var c = MenuContext()
-        c.profile = modelProfile
-        for command in [MenuCommand.modelResetView, .modelAutoRotate, .modelWireframe] {
-            #expect(!MenuRules.isEnabled(command, c), "\(command) without a file")
-            #expect(MenuKey.of(command) == nil)
-            #expect(!command.usesBareKey)
+        var facts = MenuFacts(profile: modelProfile)
+        let own = [MenuCommand.modelResetView, .modelAutoRotate, .modelWireframe]
+        for command in own {
+            #expect(!MenuRules.isEnabled(command, facts), "\(command) without a file")
+            #expect(MenuKey.of(command) == nil && !command.usesBareKey)
         }
-        c.hasMedia = true
-        for command in [MenuCommand.modelResetView, .modelAutoRotate, .modelWireframe] {
-            #expect(MenuRules.isEnabled(command, c), "\(command)")
-            c.profile = mediaProfile(kind: .video, duration: 100, image: nil)
-            #expect(!MenuRules.isEnabled(command, c), "\(command) on a video")
-            c.profile = modelProfile
+        facts.hasMedia = true
+        facts.model = ModelViewState(wireframe: false, autoRotate: false)
+        for command in own + [.imageInfo, .fullscreen] { #expect(MenuRules.isEnabled(command, facts), "\(command)") }
+        for command in [MenuCommand.statistics, .repeatMenu, .volumeUp, .castMenu, .screenshot, .playPause] {
+            #expect(!MenuRules.isEnabled(command, facts), "\(command)")
         }
-    }
-
-    @Test func aModelHasNoStatisticsAndNoGearPanel() {
-        var c = MenuContext()
-        c.hasMedia = true
-        #expect(MenuRules.isEnabled(.statistics, c))
-        c.profile = modelProfile
-        #expect(!MenuRules.isEnabled(.statistics, c))
-        #expect(GearPanelModel.build(.root, model()).items.isEmpty)
+        facts.pip = true
+        #expect(!MenuRules.isEnabled(.imageInfo, facts))
     }
 }

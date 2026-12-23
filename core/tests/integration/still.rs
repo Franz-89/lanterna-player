@@ -4,7 +4,6 @@
 //! The test thread is the GL thread: it draws the frames mpv has and the stills it is asked for, while
 //! another thread takes the screenshot, as in the app.
 
-use std::cell::Cell;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -142,25 +141,25 @@ struct Stage {
     f: Fixture,
     host: Arc<Host>,
     requests: Receiver<Request>,
-    /// The longest a still kept the GL thread.
-    slowest: Cell<Duration>,
 }
 
 impl Stage {
     fn new(dll: &Path) -> Stage {
+        Stage::with_options(dll, Vec::new())
+    }
+
+    fn with_options(dll: &Path, options: Vec<(String, String)>) -> Stage {
         let (tx, requests) = channel();
         let host = Arc::new(Host {
             ready: AtomicBool::new(false),
             requests: Mutex::new(tx),
         });
-        let f = start(dll, |c| c.render_api = true);
+        let f = start(dll, |c| {
+            c.render_api = true;
+            c.mpv_options = options;
+        });
         f.player.attach_gl_renderer(host.clone()).expect("attach");
-        Stage {
-            f,
-            host,
-            requests,
-            slowest: Cell::default(),
-        }
+        Stage { f, host, requests }
     }
 
     fn player(&self) -> &Arc<Player> {
@@ -216,11 +215,9 @@ impl Stage {
                     Still::View => WINDOW,
                     Still::Frame { width, height } => (width as i32, height as i32),
                 };
-                let began = Instant::now();
                 let px = pixels_of(w, h, |fbo| {
                     self.player().render_still(still, fbo, w, h).unwrap();
                 });
-                self.slowest.set(self.slowest.get().max(began.elapsed()));
                 asked = Some(still);
                 let _ = reply.send(px);
             }
@@ -479,11 +476,27 @@ fn an_hdr_output_does_not_reach_the_still() {
     });
 }
 
+/// How often mpv's video thread gave up waiting for the GL thread, from mpv's log: each time it and
+/// whoever sets an option stood still for 200 ms.
+fn waits_given_up(log: &Path) -> usize {
+    std::fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .filter(|line| {
+            line.contains("mpv_render_context_render() not being called")
+                || line.contains("mpv_render_report_swap() not being called")
+        })
+        .count()
+}
+
 #[test]
 fn a_still_of_a_playing_video_does_not_hold_the_gl_thread_up() {
     run_mpv(120, |dll| {
         let Some(_gl) = Context::new() else { return };
-        let stage = Stage::new(&dll);
+        let logs = tempfile::tempdir().unwrap();
+        let log = logs.path().join("mpv.log");
+        let options = vec![("log-file".into(), log.to_str().unwrap().into())];
+        let stage = Stage::with_options(&dll, options);
         open_and_wait(&stage.f, "h264-1080p.mp4");
         let table = invert_table(stage.f.data.path());
         stage.player().set_log_colors(table).unwrap();
@@ -493,15 +506,15 @@ fn a_still_of_a_playing_video_does_not_hold_the_gl_thread_up() {
         stage.run(Duration::from_millis(500));
         // The first one also builds the shaders.
         stage.screenshot();
-        stage.slowest.set(Duration::ZERO);
+        let before = waits_given_up(&log);
+        // The options above were set on this thread, which took no frame meanwhile.
+        assert!(before > 0, "mpv's log no longer tells of these waits");
         for _ in 0..8 {
             stage.screenshot();
             stage.run(Duration::from_millis(45));
         }
-        let slowest = stage.slowest.get();
-        eprintln!("slowest still: {slowest:?}");
-        // Each option mpv has to wait for the GL thread for costs up to 200 ms.
-        assert!(slowest < Duration::from_millis(300), "{slowest:?}");
+        // Not the time: a still waits for some frames of the video, longer on a busy machine.
+        assert_eq!(waits_given_up(&log), before, "mpv waited in vain");
         stage.close();
     });
 }

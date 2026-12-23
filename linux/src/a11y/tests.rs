@@ -1,8 +1,10 @@
 use super::*;
 use crate::controls::model::BarView;
+use crate::input::text_of;
 use crate::panels::about::{AboutPanel, Component};
 use crate::panels::settings::{Row, RowId, SettingsPanel};
 use crate::view360::orient_sphere::OrientView;
+use lanterna_core::controls::BarFacts;
 
 fn playing() -> Model {
     let mut m = Model {
@@ -10,12 +12,16 @@ fn playing() -> Model {
         empty: false,
         ..Model::default()
     };
-    m.bar.set_width(layout::bar_width(1280.0, false));
+    m.bar.set_width(960.0);
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            paused: false,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         position: 83.0,
         duration: 600.0,
-        paused: false,
         volume: 40.0,
         ..BarView::default()
     });
@@ -43,23 +49,27 @@ fn bar_controls_have_the_windows_names_roles_and_values() {
     let mut m = playing();
     let specs = describe(&m, 1280.0, 720.0);
     let table: Vec<(WidgetId, Role, &str)> = vec![
-        (WidgetId::Previous, Role::Button, i18n::acc_previous()),
-        (WidgetId::PlayPause, Role::Button, i18n::acc_pause()),
-        (WidgetId::Next, Role::Button, i18n::acc_next()),
-        (WidgetId::Mute, Role::Button, i18n::acc_mute()),
+        (WidgetId::Previous, Role::Button, text_of("acc_previous")),
+        (WidgetId::PlayPause, Role::Button, text_of("acc_pause")),
+        (WidgetId::Next, Role::Button, text_of("acc_next")),
+        (WidgetId::Mute, Role::Button, text_of("acc_mute")),
         // Closed, but still there for a screen reader.
-        (WidgetId::Volume, Role::Slider, i18n::acc_volume()),
+        (WidgetId::Volume, Role::Slider, text_of("acc_volume")),
         (WidgetId::Elapsed, Role::Button, "Tempo trascorso: 1:23"),
-        (WidgetId::Seek, Role::Slider, i18n::acc_seek()),
+        (WidgetId::Seek, Role::Slider, text_of("acc_seek")),
         (WidgetId::Total, Role::Button, "Durata: 10:00"),
         (
             WidgetId::Subtitles,
             Role::Button,
-            i18n::subtitles_unavailable(),
+            text_of("subtitles_unavailable"),
         ),
         (WidgetId::Settings, Role::Button, i18n::settings_title()),
-        (WidgetId::Pip, Role::Button, i18n::picture_in_picture()),
-        (WidgetId::Fullscreen, Role::Button, i18n::acc_fullscreen()),
+        (WidgetId::Pip, Role::Button, text_of("picture_in_picture")),
+        (
+            WidgetId::Fullscreen,
+            Role::Button,
+            text_of("acc_fullscreen"),
+        ),
     ];
     assert_eq!(
         specs.len(),
@@ -97,26 +107,30 @@ fn bar_controls_have_the_windows_names_roles_and_values() {
 
     // Paused, muted, full screen: the names say what a press does.
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            paused: true,
+            muted: true,
+            fullscreen: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 600.0,
-        paused: true,
-        muted: true,
         volume: 40.0,
-        fullscreen: true,
         ..BarView::default()
     });
     let specs = describe(&m, 1280.0, 720.0);
     assert_eq!(
         find(&specs, Key::Bar(WidgetId::PlayPause)).name,
-        i18n::acc_play()
+        text_of("acc_play")
     );
     assert_eq!(
         find(&specs, Key::Bar(WidgetId::Mute)).name,
-        i18n::acc_unmute()
+        text_of("acc_unmute")
     );
     assert_eq!(
         find(&specs, Key::Bar(WidgetId::Fullscreen)).name,
-        i18n::acc_windowed()
+        text_of("acc_windowed")
     );
     assert_eq!(
         find(&specs, Key::Bar(WidgetId::Volume))
@@ -137,10 +151,14 @@ fn a_playing_seek_bar_holds_its_value_between_seeks() {
     let seek = |specs: &[Spec]| find(specs, Key::Bar(WidgetId::Seek)).clone();
     let at = |m: &mut Model, position: f64, paused: bool| {
         m.bar.apply_view(&BarView {
-            has_media: true,
+            facts: BarFacts {
+                has_media: true,
+                paused,
+                has_duration: true,
+                ..BarFacts::default()
+            },
             position,
             duration: 600.0,
-            paused,
             volume: 40.0,
             ..BarView::default()
         });
@@ -183,7 +201,7 @@ fn a_playing_seek_bar_holds_its_value_between_seeks() {
 fn bounds_follow_the_drawn_bar() {
     let m = playing();
     let specs = describe(&m, 1280.0, 720.0);
-    let bar = layout::bar_rect(1280.0, 720.0, 0.0, false);
+    let bar = m.bar_rect(1280.0, 720.0);
     let play = m.bar.widget(WidgetId::PlayPause).unwrap().rect;
     let b = find(&specs, Key::Bar(WidgetId::PlayPause)).bounds;
     assert_eq!(
@@ -218,7 +236,11 @@ fn pip_bar_has_restore_play_and_close() {
     // In the order of the bar's widgets, as on Windows (and as Tab goes).
     assert_eq!(
         names,
-        vec![i18n::pip_restore(), i18n::acc_pause(), i18n::pip_close()]
+        vec![
+            text_of("pip_restore"),
+            text_of("acc_pause"),
+            text_of("pip_close")
+        ]
     );
     assert!(specs.iter().all(|s| s.role == Role::Button));
 }
@@ -235,7 +257,7 @@ fn the_audio_window_names_its_title_details_and_player_controls() {
     });
     m.bar
         .set_bar(lanterna_core::media::profile::BarSet::Compact);
-    m.bar.set_width(layout::audio_bar_width(440.0, 160.0));
+    m.bar.set_width(264.0);
     let specs = describe(&m, 440.0, 207.0);
     let title = find(&specs, Key::AudioTitle);
     assert_eq!((title.role, title.name.as_str()), (Role::Label, "Song"));
@@ -570,27 +592,27 @@ fn playlist_panel_lists_the_close_button_the_list_and_its_rows() {
 
 #[test]
 fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
-    use crate::menus::{MenuState, TrackItem};
-    use crate::panels::gear::{GearPanel, GearState, GearView};
+    use crate::menus::{MenuFacts, MenuState, TrackItem};
+    use crate::panels::gear::{GearPage, GearPanel};
     i18n::set_language(i18n::Lang::En);
-    let state = GearState {
-        menu: MenuState {
+    let state = MenuState {
+        facts: MenuFacts {
             has_media: true,
-            audio: vec![
-                TrackItem {
-                    id: 1,
-                    label: "English".into(),
-                },
-                TrackItem {
-                    id: 2,
-                    label: "Italian".into(),
-                },
-            ],
-            audio_current: Some(2),
-            speed: 1.5,
-            ..MenuState::default()
+            ..MenuFacts::default()
         },
-        ..GearState::default()
+        audio: vec![
+            TrackItem {
+                id: 1,
+                label: "English".into(),
+            },
+            TrackItem {
+                id: 2,
+                label: "Italian".into(),
+            },
+        ],
+        audio_current: Some(2),
+        speed: 1.5,
+        ..MenuState::default()
     };
     let mut m = playing();
     m.panel_open = true;
@@ -615,7 +637,7 @@ fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
 
     // A sub-page has a Back button that names the page, and its choices are radio buttons.
     let mut panel = GearPanel::new(&state, 500.0, Some(1), true);
-    panel.open_subpanel(GearView::Audio, &state);
+    panel.open_subpanel(GearPage::Audio, &state);
     m.panel = Some(Panel::Gear(panel));
     let specs = describe(&m, 1280.0, 720.0);
     let back = find(&specs, Key::GearBack);
@@ -636,7 +658,11 @@ fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
 fn volume_slider_reaches_130_locally_and_100_while_casting() {
     let mut m = playing();
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 600.0,
         volume: 125.0,
         ..BarView::default()
@@ -648,10 +674,14 @@ fn volume_slider_reaches_130_locally_and_100_while_casting() {
         .unwrap();
     assert_eq!((r.max, r.now), (130.0, 125.0));
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            casting: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 600.0,
         volume: 80.0,
-        casting: true,
         ..BarView::default()
     });
     let specs = describe(&m, 1280.0, 720.0);
@@ -701,7 +731,11 @@ fn the_speaker_and_the_slider_are_off_and_say_why_while_the_receiver_sets_the_vo
         assert_eq!(s.description, None);
     }
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 600.0,
         volume: 40.0,
         passthrough: true,
@@ -720,10 +754,14 @@ fn the_speaker_and_the_slider_are_off_and_say_why_while_the_receiver_sets_the_vo
     assert!(find(&specs, Key::Bar(WidgetId::PlayPause)).enabled);
     // A mute that was set before still comes off: the speaker stays usable, the slider does not.
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            muted: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 600.0,
         volume: 40.0,
-        muted: true,
         passthrough: true,
         ..BarView::default()
     });
@@ -788,8 +826,12 @@ fn the_information_button_is_a_switch_named_after_its_panel_and_on_while_it_is_o
     m.bar
         .set_bar(lanterna_core::media::profile::BarSet::Picture);
     let mut view = BarView {
-        has_media: true,
-        profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
+        facts: BarFacts {
+            has_media: true,
+            profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
+            ..BarFacts::default()
+        },
+
         ..BarView::default()
     };
     m.bar.apply_view(&view);
@@ -799,7 +841,7 @@ fn the_information_button_is_a_switch_named_after_its_panel_and_on_while_it_is_o
     assert_eq!(info.name, i18n::text(i18n::Key::ImageInfo));
     assert_eq!(info.checked, Some(false));
     assert!(info.enabled && info.focusable);
-    view.image_info_open = true;
+    view.facts.image_info_open = true;
     m.bar.apply_view(&view);
     let specs = describe(&m, 1280.0, 720.0);
     assert_eq!(find(&specs, Key::Bar(WidgetId::Info)).checked, Some(true));
@@ -812,8 +854,12 @@ fn the_motion_button_is_a_switch_named_after_what_it_does_and_on_while_the_clip_
     m.bar
         .set_bar(lanterna_core::media::profile::BarSet::Picture);
     let mut view = BarView {
-        has_media: true,
-        profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
+        facts: BarFacts {
+            has_media: true,
+            profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
+            ..BarFacts::default()
+        },
+
         ..BarView::default()
     };
     m.bar.apply_view(&view);
@@ -822,7 +868,7 @@ fn the_motion_button_is_a_switch_named_after_what_it_does_and_on_while_the_clip_
         specs.iter().all(|s| s.key != Key::Bar(WidgetId::Motion)),
         "a picture without a clip has no motion button"
     );
-    view.can_motion = true;
+    view.facts.can_motion = true;
     m.bar.apply_view(&view);
     let specs = describe(&m, 1280.0, 720.0);
     let motion = find(&specs, Key::Bar(WidgetId::Motion));
@@ -830,7 +876,7 @@ fn the_motion_button_is_a_switch_named_after_what_it_does_and_on_while_the_clip_
     assert_eq!(motion.name, i18n::text(i18n::Key::MotionPlay));
     assert_eq!(motion.checked, Some(false));
     assert!(motion.enabled && motion.focusable);
-    view.motion = true;
+    view.facts.motion = true;
     m.bar.apply_view(&view);
     let specs = describe(&m, 1280.0, 720.0);
     let motion = find(&specs, Key::Bar(WidgetId::Motion));

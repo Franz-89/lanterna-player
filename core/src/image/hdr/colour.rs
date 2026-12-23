@@ -2,6 +2,8 @@
 //! them to BT.2020, the primaries the HDR picture is written in. The transfer curve is always the
 //! sRGB one: every profile a phone embeds (sRGB, Display P3) uses it.
 
+use crate::common::binary::bytes::be32;
+
 type Matrix = [[f64; 3]; 3];
 
 /// Chromaticities `(x, y)` of the primaries and the white point.
@@ -100,12 +102,6 @@ pub(super) fn matrix_to_bt2020(icc: Option<&[u8]>) -> [[f32; 3]; 3] {
     });
     // The standards' own numbers can always be inverted: the fallback is the sRGB matrix.
     narrow(&matrix.unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]))
-}
-
-fn be32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(
-        b.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
 }
 
 /// The tag `name` of the profile: its data.

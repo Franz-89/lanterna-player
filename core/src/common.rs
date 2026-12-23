@@ -2,6 +2,7 @@
 
 /// The compact audio window's remembered width.
 pub mod audio_window;
+pub(crate) mod binary;
 pub mod components;
 pub(crate) mod file_cache;
 /// The one address parser and plain-HTTP client of core.
@@ -10,8 +11,14 @@ pub mod http;
 pub mod latest;
 /// Interface texts assembled from values (times, speeds, sizes, labels).
 pub mod messages;
+/// The curves of the interface's animations.
+pub mod motion;
+/// Running ffmpeg with a timeout or a cancel flag, and the hook that ties its children to the app.
+pub mod process;
 /// The rule of a resumed download, shared by every downloader.
 pub mod resume;
+/// Subtitle files as bytes: the size limit, the charset fix and the ffmpeg arguments that extract a text track.
+pub(crate) mod srt_file;
 /// The layout of the start screen with the recent files.
 pub mod start_screen;
 pub mod text;

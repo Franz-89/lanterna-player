@@ -17,6 +17,7 @@ use super::catalog::{
 };
 use super::coord::Feed;
 use super::generation::StartFailure;
+use super::hardware::read_patiently;
 use super::model_policy::{
     CalibrationOutcome, CpuState, DebugOverrides, Hardware, Placement, Plan, Why, availability,
     calibration_limit, capacity, choose_translation, to_save,
@@ -25,13 +26,13 @@ use super::platform::{Ask, EnginePlan, Platform, Sentence, download, verify_comp
 use super::process::{
     ManagedChild, ServerSlot, generate_api_key, llama_args_with_key, server_env, thread_count,
 };
+pub use super::run::Source;
 use super::run::{
     AskKind, Dirs, Fail, Handle, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent, guarded,
 };
 use super::runtime::RuntimeKind;
 use super::server::{self, ServerStart};
 use super::sidecar;
-use super::source::TrackSource;
 use super::translate::{ChatClient, LocalHttp, describe_failure, translate_failure};
 use super::translation::{
     CalibrationRun, TranslationConfig, TranslationEvent, TranslationPhase, TranslationRuntime,
@@ -43,15 +44,6 @@ const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(240);
 /// How long the server may take to translate one batch.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// Where the lines to translate come from.
-#[derive(Debug, Clone)]
-pub enum Source {
-    /// The generated subtitles of this cache entry: they grow while the translation follows them.
-    Generated { key: String },
-    /// A subtitle track, read once.
-    Track(TrackSource),
-}
-
 /// What a translation needs; all of it is decided on the window's thread.
 pub struct Config<P: Platform> {
     pub session: u64,
@@ -60,9 +52,8 @@ pub struct Config<P: Platform> {
     /// Only gets the engine and the model ready (the question, the download, the processor check) and
     /// ends: the opt-in of the automatic translation, before there is anything to translate.
     pub setup_only: bool,
-    /// The translation model the user chose (or automatic) and the hardware it is chosen from.
+    /// The translation model the user chose (or automatic).
     pub choice: TranslationChoice,
-    pub hardware: Arc<Hardware>,
     /// The saved verdict of the processor check, if there is one.
     pub cpu_check: Option<CpuCheck>,
     /// Run the processor check again even when a verdict was saved.
@@ -85,13 +76,6 @@ pub struct Config<P: Platform> {
     pub feed: Arc<Feed>,
     /// Copy the finished subtitles next to the video (the setting when the run started).
     pub save_next_to_video: bool,
-}
-
-/// Whether a translation with `model` has something to download first (or no engine at all): the
-/// answer a run that must not ask needs before it starts. Reads the disk.
-pub fn parts_missing(models: &Path, model: TranslationModel) -> bool {
-    EnginePlan::find(RuntimeKind::Llama, models)
-        .is_none_or(|e| !missing_components(models, e.download, model.component()).is_empty())
 }
 
 /// Starts the thread of a translation. It always ends with [`TranslateEvent::Finished`], with its
@@ -288,8 +272,13 @@ impl<P: Platform> Run<'_, P> {
             self.ask(AskKind::Ok, Sentence::NoTranslationEngine);
             return TOutcome::Declined;
         };
+        // Read here, not by the window: it may load the graphics driver.
+        let hardware = read_patiently(|| self.stopped(), || self.platform.hardware()).hardware;
+        if self.stopped() {
+            return TOutcome::Cancelled;
+        }
         let saved_check = cfg.cpu_check.as_ref().filter(|_| !cfg.force_calibration);
-        let capacity = capacity(&cfg.hardware, self.platform.available_ram(), saved_check);
+        let capacity = capacity(&hardware, self.platform.available_ram(), saved_check);
         let Some(plan) = choose_translation(cfg.choice, &capacity, P::TRANSLATION_POLICY) else {
             let why = availability(TranslationModel::Light, &capacity, P::TRANSLATION_POLICY)
                 .err()
@@ -308,6 +297,7 @@ impl<P: Platform> Run<'_, P> {
         let mut server = Server {
             run: self,
             exe: &engine.exe,
+            hardware: &hardware,
             plan,
             running: None,
         };
@@ -409,7 +399,7 @@ impl<P: Platform> Run<'_, P> {
             CalibrationRun::Measured(outcome) => outcome,
         };
         // A verdict under a faked limit still counts for this session, but is not saved.
-        let cpu = &cfg.hardware.cpu.name;
+        let cpu = &server.hardware.cpu.name;
         self.send(TranslateEvent::Calibrated {
             session: cfg.session,
             check: to_save(outcome, cpu, model.id(), limit.secs, false),
@@ -491,6 +481,7 @@ struct Limit {
 struct Server<'a, P: Platform> {
     run: &'a Run<'a, P>,
     exe: &'a Path,
+    hardware: &'a Hardware,
     plan: Plan,
     /// The port of the running server and the key it asks for. One key per server: a restart gets a
     /// new one, and nothing else on the machine can use the port.
@@ -502,12 +493,12 @@ impl<P: Platform> Server<'_, P> {
         let cfg = self.run.cfg;
         self.run.phase(TPhase::Starting);
         let model = self.plan.model.component().main_file(&cfg.dirs.models);
-        let threads = thread_count(cfg.hardware.cpu.logical as usize);
+        let threads = thread_count(self.hardware.cpu.logical as usize);
         let key = generate_api_key();
         let start = ServerStart {
             name: "llama-server",
             exe: self.exe,
-            envs: &server_env(&cfg.hardware.gpu, self.plan.placement),
+            envs: &server_env(&self.hardware.gpu, self.plan.placement),
             data: &cfg.dirs.data,
             timeout: SERVER_READY_TIMEOUT,
         };

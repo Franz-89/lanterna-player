@@ -211,7 +211,7 @@ impl App {
     }
 
     pub(crate) fn playlist_key(&mut self, vk: u16, mods: Mods, repeat: bool) -> bool {
-        if mods.ctrl || mods.alt {
+        if mods.primary || mods.alt {
             return false;
         }
         let key = match vk {

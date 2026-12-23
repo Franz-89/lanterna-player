@@ -10,7 +10,6 @@ mod values;
 pub use model::*;
 pub use models_view::*;
 pub use rows::*;
-pub use values::*;
 
 use crate::draw::gfx::{Align, Canvas, Result};
 use crate::panels::overlay_draw::{

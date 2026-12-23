@@ -288,7 +288,7 @@ impl MediaProfile {
 
     /// A 3D model: no mpv file, no timeline, no sound. Only navigation, information, full screen and
     /// the menu apply; the model controls come from the host (`Player::model`).
-    const MODEL: Self = Self {
+    pub(crate) const MODEL: Self = Self {
         subtitles: false,
         seek_preview: false,
         screenshot: false,

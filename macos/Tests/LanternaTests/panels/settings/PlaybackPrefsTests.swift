@@ -29,28 +29,26 @@ import Testing
     // MARK: Keys
 
     @Test func delayAndDialogueKeys() {
-        func action(_ key: String, _ mods: NSEvent.ModifierFlags = []) -> KeyAction? {
-            KeyMap.action(keyCode: 255, characters: key, modifiers: mods)
+        func action(_ key: String, _ mods: NSEvent.ModifierFlags = []) -> Command? {
+            KeyMap.command(keyCode: 255, characters: key, modifiers: mods)
         }
-        #expect(action("g") == .subtitleDelay(step: -100))
-        #expect(action("h") == .subtitleDelay(step: 100))
-        #expect(action("g", .shift) == .audioDelay(step: -50))
-        #expect(action("H", .shift) == .audioDelay(step: 50))
+        #expect(action("g") == .subtitleDelay(-100))
+        #expect(action("h") == .subtitleDelay(100))
+        #expect(action("g", .shift) == .audioDelay(-50))
+        #expect(action("H", .shift) == .audioDelay(50))
         #expect(action("d") == .toggleClearerDialogue)
-        // Other shifted letters and command chords stay untouched.
-        #expect(action("d", .shift) == nil)
         #expect(action("g", .command) == nil)
-        #expect(action("g")?.repeats == true, "Windows repeats the delay keys on hold")
+        #expect(action("g").map { commandRepeats(command: $0) } == true, "a held delay key repeats")
     }
 
     @Test func theShortcutsPanelListsTheNewKeys() {
-        let groups = ShortcutGroups.from(KeyBindings.all)
+        let groups = ShortcutGroups.current()
         func entry(_ key: Key) -> ShortcutEntry? { groups.flatMap(\.entries).first { $0.description == Strings.text(key) } }
         #expect(entry(.shortcutSubDelay)?.alternatives == [["G"], ["H"]])
         #expect(entry(.shortcutAudioDelay)?.alternatives == [["⇧", "G"], ["⇧", "H"]])
         #expect(entry(.clearerDialogue)?.alternatives == [["D"]])
         #expect(entry(.shortcutRepeat)?.alternatives == [["⌘", "R"]])
-        #expect(MenuKey.of(.cycleRepeat) == MenuKey(KeyChord.char("r", .command)))
+        #expect(MenuKey.of(.cycleRepeat) == MenuKey(key: "r", modifiers: .command))
     }
 
     // MARK: Opening files

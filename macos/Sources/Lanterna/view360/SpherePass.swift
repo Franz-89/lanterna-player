@@ -3,9 +3,9 @@ import LanternaCore
 import OpenGL.GL3
 
 /// The second pass of 360 video on the Mac. The libmpv OpenGL render API uses mpv's old renderer, which
-/// cannot run the core's equirect user shader, so the host projects: mpv renders the flat picture into
-/// an offscreen texture at the video's size, and this pass draws it into the layer through the GLSL port
-/// of `core/shaders/equirect.glsl` (same maths and parameters). Only used while the projection is 360;
+/// cannot run the core's mpv user shader, so the host projects: mpv renders the flat picture into
+/// an offscreen texture at the video's size, and this pass draws it into the layer through the projection
+/// shader of core (the same maths as the Windows user shader). Only used while the projection is 360;
 /// flat video keeps its single pass. All methods need the renderer's OpenGL context current.
 @available(macOS, deprecated: 10.14, message: "OpenGL is deprecated; mpv's render API on macOS still uses it")
 final class SpherePass {
@@ -101,9 +101,12 @@ final class SpherePass {
         glUniform1f(at.covV, GLfloat(p.coverageV))
         glUniform1f(at.offH, GLfloat(p.centerH))
         glUniform1f(at.offV, GLfloat(p.centerV))
-        // Row-major rows, so the shader's `uLevel * d` is the core's `level * d`. Always set: the
+        // The rows of the rotation, so the shader's `dot(uLvI, d)` is the core's `level * d`. Always set: the
         // equirectangular path turns its rays by it too (the identity without a pose).
-        glUniformMatrix3fv(at.level, 1, GLboolean(GL_TRUE), Self.levelRotation(p).map { GLfloat($0) })
+        let rotation = Self.levelRotation(p).map { GLfloat($0) }
+        for row in 0..<3 {
+            glUniform3f(at.level[row], rotation[row * 3], rotation[row * 3 + 1], rotation[row * 3 + 2])
+        }
         let stereo: GLint = p.stereo == .topBottom ? 1 : p.stereo == .leftRight ? 2 : 0
         glUniform1i(at.stereo, stereo)
         let mode: GLint = p.eac != nil ? 2 : p.lenses != nil ? 1 : 0
@@ -113,8 +116,8 @@ final class SpherePass {
         }
         if let lenses = p.lenses {
             for (lens, place) in zip([lenses.first, lenses.second], at.lenses) {
-                glUniform4f(place.lens, GLfloat(lens.u), GLfloat(lens.v), GLfloat(lens.radius), GLfloat(lens.halfFov))
-                glUniform3f(place.turn, GLfloat(lens.yaw), GLfloat(lens.pitch), GLfloat(lens.roll))
+                glUniform4f(place.geo, GLfloat(lens.u), GLfloat(lens.v), GLfloat(lens.radius), GLfloat(lens.halfFov))
+                glUniform3f(place.rot, GLfloat(lens.yaw), GLfloat(lens.pitch), GLfloat(lens.roll))
                 let k = Self.distortion(lens)
                 glUniform4f(place.k, GLfloat(k[0]), GLfloat(k[1]), GLfloat(k[2]), GLfloat(k[3]))
                 glUniform1f(place.k5, GLfloat(k[4]))

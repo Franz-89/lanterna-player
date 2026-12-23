@@ -1,8 +1,8 @@
 //! The native popup menu: dark menus, filling the HMENU and showing it.
 
-use super::build::Entry;
-use super::model::Action;
+use super::{Action, Entry, entry_text};
 use crate::platform::util::wide;
+use lanterna_core::menu::ItemKind;
 use std::sync::Once;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
@@ -64,12 +64,14 @@ fn fill(menu: HMENU, entries: &[Entry], actions: &mut Vec<Action>) {
             Entry::Item {
                 action,
                 label,
+                detail,
+                keys,
+                kind,
                 checked,
-                radio,
                 enabled,
             } => {
                 actions.push(action.clone());
-                let mut text = wide(&menu_text(label));
+                let mut text = wide(&menu_text(&entry_text(label, detail.as_deref(), keys)));
                 let mut state = windows::Win32::UI::WindowsAndMessaging::MENU_ITEM_STATE(0);
                 if *checked {
                     state |= MFS_CHECKED;
@@ -80,7 +82,7 @@ fn fill(menu: HMENU, entries: &[Entry], actions: &mut Vec<Action>) {
                 let info = MENUITEMINFOW {
                     cbSize: size,
                     fMask: MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_STRING,
-                    fType: if *radio {
+                    fType: if *kind == ItemKind::Radio {
                         MFT_STRING | MFT_RADIOCHECK
                     } else {
                         MFT_STRING
@@ -94,6 +96,7 @@ fn fill(menu: HMENU, entries: &[Entry], actions: &mut Vec<Action>) {
             }
             Entry::Submenu {
                 label,
+                keys,
                 enabled,
                 items,
             } => {
@@ -102,7 +105,7 @@ fn fill(menu: HMENU, entries: &[Entry], actions: &mut Vec<Action>) {
                     continue;
                 };
                 fill(sub, items, actions);
-                let mut text = wide(&menu_text(label));
+                let mut text = wide(&menu_text(&entry_text(label, None, keys)));
                 let info = MENUITEMINFOW {
                     cbSize: size,
                     fMask: MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU,

@@ -41,11 +41,11 @@ final class GearController: NSObject {
         var subtitle: Int64?
         var secondary: Int64?
         var original: Int64?
-        var chapter: Int?
+        var chapter: UInt32?
         var casting: Bool
         /// The ids of the audio and subtitle tracks: a track replaced by another keeps the count.
         var tracks: [Int64]
-        var rotation: Int
+        var rotation: UInt32
         var projection: ProjectionOverride?
         var slideshowInterval: UInt32
         var loading: Bool

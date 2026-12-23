@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// Draws a slider: the track (rest, buffered, played; split at chapter ticks), and the knob.
 /// `grow` (0...1) is the hover/press growth and is animated by Core Animation, so the track is only
@@ -7,7 +8,8 @@ final class SliderLayer: CALayer {
     @NSManaged var grow: CGFloat
     var value: Double = 0
     var buffered: Double = 0
-    var ticks: [Double] = []
+    /// The pieces of the track between the chapters.
+    var segments = [TrackSegment(start: 0, end: 1)]
     /// The A marker and the B end of the A-B repeat, as fractions of the track (seek bar only).
     var loopPoints: (a: Double, b: Double?)?
     var isEnabled = true
@@ -19,7 +21,7 @@ final class SliderLayer: CALayer {
     var knobColor = Theme.sliderPlayed
     /// The local volume slider: 0...130 % in two segments with a gap at 100 % and amber above it. `value` is
     /// then the fraction of the whole 130 % range.
-    var hasBoost = false
+    var marks: VolumeMarks?
 
     override init() { super.init() }
 
@@ -29,7 +31,7 @@ final class SliderLayer: CALayer {
         guard let other = layer as? SliderLayer else { return }
         value = other.value
         buffered = other.buffered
-        ticks = other.ticks
+        segments = other.segments
         loopPoints = other.loopPoints
         isEnabled = other.isEnabled
         trackHeight = other.trackHeight
@@ -37,7 +39,7 @@ final class SliderLayer: CALayer {
         knobRestRadius = other.knobRestRadius
         knobHoverRadius = other.knobHoverRadius
         knobColor = other.knobColor
-        hasBoost = other.hasBoost
+        marks = other.marks
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -49,11 +51,10 @@ final class SliderLayer: CALayer {
     override func draw(in ctx: CGContext) {
         let h = trackHeight + (trackHoverHeight - trackHeight) * grow
         let cy = bounds.midY
-        let edge = BarLayout.sliderEdge
+        let edge = SliderGeometry.edge
         let track = CGRect(x: edge, y: cy - h / 2, width: bounds.width - 2 * edge, height: h)
         let dim: CGFloat = isEnabled ? 1 : 0.5
-        let boost = hasBoost ? VolumeTrack(width: track.width) : nil
-        let playedX = track.minX + track.width * CGFloat(boost?.knob(value: value) ?? value)
+        let playedX = track.minX + track.width * CGFloat(marks?.knob ?? value)
         let bufferedX = track.minX + track.width * CGFloat(buffered)
 
         func fill(_ rect: CGRect, _ color: NSColor) {
@@ -62,13 +63,13 @@ final class SliderLayer: CALayer {
             ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
             ctx.fillPath()
         }
-        var spans = SliderMath.segmentSpans(ticks: ticks, width: track.width)
-        if let boost {
-            spans = [(0, track.width * CGFloat(boost.normalEnd)), (track.width * CGFloat(boost.boostStart), track.width)]
+        var spans = SliderGeometry.spans(segments, width: track.width)
+        if let marks {
+            spans = [(0, track.width * CGFloat(marks.normalEnd)), (track.width * CGFloat(marks.boostStart), track.width)]
         }
         for (index, span) in spans.enumerated() {
             let x0 = track.minX + span.x0, x1 = track.minX + span.x1
-            let playedColor = boost != nil && index > 0 ? Theme.warm : Theme.sliderPlayed
+            let playedColor = marks != nil && index > 0 ? Theme.warm : Theme.sliderPlayed
             ctx.saveGState()
             ctx.clip(to: CGRect(x: x0, y: track.minY, width: x1 - x0, height: h))
             fill(track, Theme.sliderRest)
@@ -94,7 +95,9 @@ final class SliderLayer: CALayer {
             ctx.fillEllipse(in: CGRect(x: playedX - knob - 1, y: sy - knob - 1, width: 2 * knob + 2, height: 2 * knob + 2))
             ctx.setFillColor(knobColor.cgColor)
             ctx.fillEllipse(in: CGRect(x: playedX - knob, y: cy - knob, width: 2 * knob, height: 2 * knob))
-            if let notch = boost?.splitNotch(track: track, playedX: playedX, cy: cy, knobR: knob) {
+            if let marks, marks.notch {
+                let from = track.minX + track.width * CGFloat(marks.normalEnd), to = track.minX + track.width * CGFloat(marks.boostStart)
+                let notch = CGRect(x: from, y: cy - knob, width: to - from, height: knob * 2)
                 // Keeps the 100 % boundary visible while the knob sits over it.
                 ctx.setFillColor(Theme.glass.cgColor)
                 ctx.addPath(CGPath(roundedRect: notch, cornerWidth: 0.5, cornerHeight: 0.5, transform: nil))
@@ -104,8 +107,8 @@ final class SliderLayer: CALayer {
     }
 }
 
-/// A horizontal slider over `SliderLayer`. Its frame is the hit area (`BarLayout.sliderHitFrame`); the
-/// track sits inside it with `BarLayout.sliderEdge` of room on each side for the knob.
+/// A horizontal slider over `SliderLayer`. Its frame is the hit area (`SliderGeometry.frame`); the
+/// track sits inside it with `SliderGeometry.edge` of room on each side for the knob.
 final class SliderView: NSView {
     /// A press or a drag: the position under the pointer as a fraction of the track (0...1).
     var onBegin: ((Double) -> Void)?
@@ -136,19 +139,27 @@ final class SliderView: NSView {
     private let sliderLayer = SliderLayer()
 
     /// Width of the track inside the hit frame.
-    var trackWidth: CGFloat { max(bounds.width - 2 * BarLayout.sliderEdge, 0) }
+    var trackWidth: CGFloat { max(bounds.width - 2 * SliderGeometry.edge, 0) }
 
     /// Seek bar: amber knob growing on hover. Volume: `boost` adds the 100 %-130 % segment.
     func configureKnob(rest: CGFloat, hover: CGFloat, color: NSColor, boost: Bool = false) {
         sliderLayer.knobRestRadius = rest
         sliderLayer.knobHoverRadius = hover
         sliderLayer.knobColor = color
-        sliderLayer.hasBoost = boost
+        hasBoost = boost
+        refreshMarks()
         sliderLayer.setNeedsDisplay()
     }
 
     /// Whether this is the volume slider with the boost segment.
-    var hasBoost: Bool { sliderLayer.hasBoost }
+    private(set) var hasBoost = false
+
+    /// Where the knob and the gap at 100 % are: they follow the volume and the width of the track.
+    private func refreshMarks() {
+        let marks = hasBoost
+            ? volumeMarks(width: trackWidth, volume: value * volumeLimit(casting: false), radius: sliderLayer.knobRestRadius) : nil
+        update(\.marks, marks)
+    }
     private(set) var isDragging = false
     private var hovered = false
 
@@ -162,9 +173,19 @@ final class SliderView: NSView {
         }
     }
 
-    var value: Double { get { sliderLayer.value } set { update(\.value, newValue) } }
+    var value: Double {
+        get { sliderLayer.value }
+        set {
+            guard newValue != sliderLayer.value else { return }
+            update(\.value, newValue)
+            if hasBoost { refreshMarks() }
+        }
+    }
     var buffered: Double { get { sliderLayer.buffered } set { update(\.buffered, newValue) } }
-    var ticks: [Double] { get { sliderLayer.ticks } set { update(\.ticks, newValue) } }
+    /// Chapter boundaries as fractions of the track.
+    var ticks: [Double] = [] {
+        didSet { if oldValue != ticks { update(\.segments, trackSegments(ticks: ticks)) } }
+    }
     var loopPoints: (a: Double, b: Double?)? {
         get { sliderLayer.loopPoints }
         set {
@@ -230,6 +251,7 @@ final class SliderView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         withoutActions { sliderLayer.frame = bounds }
+        if hasBoost { refreshMarks() }
     }
 
     override func viewDidChangeBackingProperties() {
@@ -249,7 +271,7 @@ final class SliderView: NSView {
 
     private func fraction(_ event: NSEvent) -> Double {
         let x = convert(event.locationInWindow, from: nil).x
-        return SliderMath.fraction(x: x, trackX: BarLayout.sliderEdge, trackWidth: trackWidth)
+        return SliderGeometry.fraction(x: x, trackX: SliderGeometry.edge, trackWidth: trackWidth)
     }
 
     override func mouseEntered(with event: NSEvent) {

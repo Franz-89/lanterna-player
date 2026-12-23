@@ -1,4 +1,5 @@
 use super::*;
+use lanterna_core::input::Topic;
 
 /// A stand-in for DirectWrite: proportional to the number of characters.
 fn fake(t: &str, f: Face) -> f32 {
@@ -37,8 +38,8 @@ fn entry<'a>(groups: &'a [Group], description: &str) -> &'a Entry {
 #[test]
 fn the_table_becomes_groups_and_lines() {
     i18n::set_language(i18n::Lang::En);
-    let groups = groups_from(input::BINDINGS, false);
-    // A video lists no 3D models topic.
+    let groups = groups(false);
+    // The keys of a 3D model are listed only while one is open.
     assert_eq!(groups.len(), Topic::ALL.len() - 1);
     assert_eq!(groups[0].title, "Playback");
     let play = entry(&groups, "Play / pause");
@@ -70,79 +71,6 @@ fn the_table_becomes_groups_and_lines() {
             vec!["Ctrl".to_string(), "?".to_string()]
         ]
     );
-}
-
-#[test]
-fn every_binding_shows_up_exactly_once() {
-    i18n::set_language(i18n::Lang::En);
-    let groups = groups_from(input::BINDINGS, false);
-    let chords: usize = groups
-        .iter()
-        .flat_map(|g| &g.entries)
-        .map(|e| e.alternatives.len())
-        .sum();
-    // Only keys on the same physical key are folded (+ and =, - and _, ? and /): a chord is one
-    // distinct set of caps for a description in a topic. The rows of the 3D model topic are not
-    // listed for a video.
-    let listed: Vec<&Binding> = input::BINDINGS
-        .iter()
-        .filter(|b| b.scope.listed(false))
-        .collect();
-    let mut distinct = Vec::new();
-    for b in &listed {
-        let chord = (b.topic, b.text, input::caps(b, false));
-        if !distinct.contains(&chord) {
-            distinct.push(chord);
-        }
-    }
-    assert_eq!(chords, distinct.len());
-    assert!(
-        groups
-            .iter()
-            .all(|g| !g.title.is_empty() && g.entries.iter().all(|e| !e.description.is_empty()))
-    );
-}
-
-#[test]
-fn a_video_lists_no_model_topic_and_a_model_lists_its_own_keys() {
-    i18n::set_language(i18n::Lang::En);
-    let video = groups_from(input::BINDINGS, false);
-    assert!(video.iter().all(|g| g.title != Topic::Model.title()));
-    assert!(video.iter().any(|g| g.title == Topic::View360.title()));
-    let has = |groups: &[Group], d: &str| {
-        groups
-            .iter()
-            .flat_map(|g| &g.entries)
-            .any(|e| e.description == d)
-    };
-    assert!(has(&video, "Play / pause"));
-    let model = groups_from(input::BINDINGS, true);
-    assert!(has(&model, "Information"));
-    assert!(!has(&model, "Play / pause"));
-    assert!(!has(&model, "Image information"));
-    assert!(model.iter().all(|g| g.title != Topic::View360.title()));
-    let own = model
-        .iter()
-        .find(|g| g.title == Topic::Model.title())
-        .expect("the 3D models topic");
-    assert!(own.entries.iter().any(|e| e.description == "Turn the view"));
-    assert!(own.entries.iter().any(|e| e.description == "Information"));
-}
-
-#[test]
-fn the_panel_fits_a_1080p_window_for_a_video_and_for_a_model() {
-    i18n::set_language(i18n::Lang::En);
-    for model_open in [false, true] {
-        let p = ShortcutsPanel::new(
-            ShortcutsPanel::width_for(1920.0),
-            1080.0 - 2.0 * theme::SETTINGS_INSET,
-            &fake,
-            model_open,
-        );
-        assert!(p.columns() >= 3, "{model_open}: {}", p.columns());
-        assert_eq!(p.max_scroll(), 0.0, "{model_open}: {}", p.content_height());
-        assert_eq!(p.model_open, model_open);
-    }
 }
 
 #[test]
@@ -285,7 +213,7 @@ fn items_follow_the_scroll_and_read_in_order() {
 #[test]
 fn keys_sit_right_of_the_description_and_long_lists_drop_below() {
     i18n::set_language(i18n::Lang::En);
-    let groups = groups_from(input::BINDINGS, false);
+    let groups = groups(false);
     let col = 293.0;
     let play = layout_entry(entry(&groups, "Play / pause"), col, &fake);
     assert_eq!(play.height, ENTRY_H);
@@ -358,33 +286,10 @@ fn partitioning_balances_columns() {
 }
 
 #[test]
-fn every_key_of_the_table_appears_in_the_panel() {
+fn the_panel_draws_every_line_of_the_groups() {
     i18n::set_language(i18n::Lang::En);
     let panel = small();
-    // The rows of the model scope are listed while a model is open, all the others for a video.
-    let model_groups = groups_from(input::BINDINGS, true);
-    for b in input::BINDINGS {
-        let groups = if b.scope == input::KeyScope::Model {
-            &model_groups
-        } else {
-            &panel.groups
-        };
-        let group = groups
-            .iter()
-            .find(|g| g.title == b.topic.title())
-            .unwrap_or_else(|| panic!("no group for {b:?}"));
-        let entry = group
-            .entries
-            .iter()
-            .find(|e| e.description == i18n::text(b.text))
-            .unwrap_or_else(|| panic!("no entry for {b:?}"));
-        assert!(
-            entry.alternatives.contains(&input::caps(b, false)),
-            "{b:?} is missing from {entry:?}"
-        );
-        assert!(entry.spoken.contains(&input::caps(b, true).join("+")));
-    }
-    // And the panel draws exactly what the groups hold: one placed line per title and entry.
+    // One placed line per title and entry.
     let lines: usize = panel.groups.iter().map(|g| 1 + g.entries.len()).sum();
     assert_eq!(panel.items().len(), lines);
 }
@@ -418,4 +323,15 @@ pub(crate) fn render_png(dir: &str) {
             &format!("{dir}/shortcuts-{}x{}.png", w as i32, h as i32),
         );
     }
+}
+
+#[test]
+fn a_model_has_a_shorter_list_with_its_own_keys() {
+    i18n::set_language(i18n::Lang::En);
+    let groups = groups(true);
+    let titles: Vec<&str> = groups.iter().map(|g| g.title.as_str()).collect();
+    assert!(titles.contains(&i18n::text(i18n::Key::ModelFiles)));
+    assert!(!titles.contains(&"Seeking"));
+    let panel = ShortcutsPanel::new(1000.0, 800.0, &fake, true);
+    assert!(panel.model_open);
 }

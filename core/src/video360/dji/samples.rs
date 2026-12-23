@@ -17,19 +17,11 @@ fn djmd_table<R: Read + Seek>(
     len: u64,
     steps: &mut usize,
 ) -> Option<SampleTable> {
-    let kids = children(r, trak.content(), trak.end(), len, steps, 32);
-    let mdia = kids.iter().find(|k| &k.kind == b"mdia")?;
-    let kids = children(r, mdia.content(), mdia.end(), len, steps, 16);
-    let minf = kids.iter().find(|k| &k.kind == b"minf")?;
-    let kids = children(r, minf.content(), minf.end(), len, steps, 16);
-    let stbl = kids.iter().find(|k| &k.kind == b"stbl")?;
-    let kids = children(r, stbl.content(), stbl.end(), len, steps, 32);
-    let stsd = kids.iter().find(|k| &k.kind == b"stsd")?;
-    // full box (4) + entry count (4), then the first sample entry.
-    let entry = box_header(r, stsd.content() + 8, stsd.end(), len)?;
-    if &entry.kind != b"djmd" {
+    let track = track_entry(r, trak, len, steps, Walk::Lenient)?;
+    if &track.entry?.kind != b"djmd" {
         return None;
     }
+    let kids = track.stbl;
     let find = |kind: &[u8; 4]| kids.iter().find(|k| &k.kind == kind).copied();
     let (stco, wide) = match find(b"stco") {
         Some(b) => (b, false),

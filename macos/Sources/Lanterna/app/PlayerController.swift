@@ -63,13 +63,16 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var loading: Bool { lock.withLock { gate.isLoading } }
 
     private func beginOpening() { changeGate { $0.began() } }
-    private func endOpening() { changeGate { $0.settled() } }
-    private func changeGate(_ change: (inout OpenGate) -> Void) {
+    private func endOpening() { speech?.openRefused(loading: changeGate { $0.settled() }) }
+    /// Whether a file is still being opened after the change.
+    @discardableResult
+    private func changeGate(_ change: (inout OpenGate) -> Void) -> Bool {
         let loading = lock.withLock {
             change(&gate)
             return gate.isLoading
         }
         cast?.openingChanged(loading)
+        return loading
     }
 
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
@@ -268,8 +271,18 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         speech?.opening()
         subtitleSync?.tracksChanged()
         run("change file") { [weak self] player in
+            var changed = false
+            // Without another file the one that plays goes on, also when the step fails.
+            defer {
+                if !changed {
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.speech?.openRefused(loading: self.loading)
+                    }
+                }
+            }
             do {
-                let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
+                changed = forward ? try player.nextInFolder() : try player.previousInFolder()
                 if changed, play { try player.setPaused(paused: false) }
             } catch {
                 // A 3D model the app cannot open says why, as any file that is refused does.

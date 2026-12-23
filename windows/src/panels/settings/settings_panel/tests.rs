@@ -1,5 +1,6 @@
 use super::values::WINDOW_SIZES;
 use super::values::ui_language_index;
+use super::values::{language_choice, language_options};
 use super::*;
 use crate::speech::gpu::GIB;
 use crate::speech::gpu::Hardware;
@@ -329,7 +330,10 @@ fn language_choice_goes_first_and_keeps_fallbacks() {
     assert_eq!(language_choice(&list, 1), vec!["en", "it"]);
     assert_eq!(language_choice(&list, 0), vec!["it", "en"]);
     assert_eq!(
-        language_choice(&list, LANGUAGES.len()),
+        language_choice(
+            &list,
+            lanterna_core::media::tracks::PREFERRED_LANGUAGES.len()
+        ),
         Vec::<String>::new(),
         "Nessuna clears the list"
     );
@@ -1055,7 +1059,12 @@ fn processor_check_row_survives_a_failed_calibration_and_needs_no_film() {
         vram: 0,
         cpu: models.cpu,
     };
-    assert_eq!(models::choose(s.translation_choice, &cap), None);
+    let plan = lanterna_core::speech::model_policy::choose_translation(
+        s.translation_choice,
+        &cap,
+        models::POLICY,
+    );
+    assert_eq!(plan, None);
 
     let rows = rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &models);
     let idx = row_index(&rows, RowId::ProcessorCheck);

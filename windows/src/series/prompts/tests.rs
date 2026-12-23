@@ -13,31 +13,6 @@ fn prompts(kind: ChapterKind) -> Prompts {
 }
 
 #[test]
-fn prompts_align_with_the_bar_and_follow_its_slide() {
-    for (kind, end) in [
-        (ChapterKind::Intro, false),
-        (ChapterKind::Recap, false),
-        (ChapterKind::Credits, true),
-        (ChapterKind::Preview, true),
-    ] {
-        let mut p = prompts(kind);
-        p.next = None;
-        for y in [600.0, 611.0] {
-            let bar = Rect::new(145.0, y, 960.0, 60.0);
-            p.layout(bar, true);
-            let skip = p.widget_rect(WidgetId::Skip).unwrap();
-            assert_eq!(skip.bottom(), y - GAP_ABOVE_BAR);
-            assert_eq!(skip.h, 40.0);
-            if end {
-                assert_eq!(skip.right(), bar.right());
-            } else {
-                assert_eq!(skip.x, bar.x);
-            }
-        }
-    }
-}
-
-#[test]
 fn next_and_start_prompts_share_a_row_at_opposite_edges() {
     let mut p = prompts(ChapterKind::Intro);
     let bar = Rect::new(28.0, 260.0, 424.0, 60.0);

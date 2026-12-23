@@ -1,5 +1,6 @@
 use super::*;
 use crate::panels::settings::settings_panel::PanelKey;
+use lanterna_core::input::Topic;
 
 /// A stand-in for DirectWrite: proportional to the number of characters.
 fn fake(t: &str, f: Face) -> f32 {
@@ -18,17 +19,12 @@ fn small() -> ShortcutsPanel {
 }
 
 fn large() -> ShortcutsPanel {
-    large_for(false)
-}
-
-/// A 1920 x 1080 window at 100 %.
-fn large_for(model_open: bool) -> ShortcutsPanel {
     strings::set_language(strings::Lang::En);
     ShortcutsPanel::new(
         ShortcutsPanel::width_for(1920.0),
         1080.0 - 2.0 * theme::SETTINGS_INSET,
         &fake,
-        model_open,
+        false,
     )
 }
 
@@ -43,8 +39,8 @@ fn entry<'a>(groups: &'a [Group], description: &str) -> &'a Entry {
 #[test]
 fn the_table_becomes_groups_and_lines() {
     strings::set_language(strings::Lang::En);
-    let groups = groups_from(input::BINDINGS, false);
-    // A video lists no 3D models topic.
+    let groups = groups(false);
+    // The keys of a 3D model are listed only while one is open.
     assert_eq!(groups.len(), Topic::ALL.len() - 1);
     assert_eq!(groups[0].title, "Playback");
     let play = entry(&groups, "Play / pause");
@@ -75,21 +71,9 @@ fn the_table_becomes_groups_and_lines() {
 }
 
 #[test]
-fn every_binding_shows_up_exactly_once() {
+fn the_picture_keys_have_their_own_group() {
     strings::set_language(strings::Lang::En);
-    let groups = groups_from(input::BINDINGS, false);
-    let chords: usize = groups
-        .iter()
-        .flat_map(|g| &g.entries)
-        .map(|e| e.alternatives.len())
-        .sum();
-    // The Model rows are not listed. The numpad zoom twins (2 in 360, 4 in Images), Ctrl+Numpad0 (1 in
-    // Images), and the ten numpad digits fold into their twins.
-    let model_rows = input::BINDINGS
-        .iter()
-        .filter(|b| b.scope == lanterna_core::media::profile::KeyScope::Model)
-        .count();
-    assert_eq!(chords, input::BINDINGS.len() - model_rows - 17);
+    let groups = groups(false);
     let images = groups
         .iter()
         .find(|g| g.title == "Images")
@@ -136,56 +120,10 @@ fn a_small_window_scrolls_in_two_columns() {
 
 #[test]
 fn a_large_window_fits_without_scrolling() {
-    for model_open in [false, true] {
-        let p = large_for(model_open);
-        assert!(p.columns() >= 3, "{}", p.columns());
-        assert_eq!(
-            p.max_scroll(),
-            0.0,
-            "model open: {model_open}, {}",
-            p.content_height()
-        );
-        assert!(p.width <= MAX_W);
-    }
-}
-
-#[test]
-fn a_model_lists_its_own_keys_and_a_video_none_of_them() {
-    strings::set_language(strings::Lang::En);
-    let titles = |model_open| -> Vec<String> {
-        groups_from(input::BINDINGS, model_open)
-            .into_iter()
-            .map(|g| g.title)
-            .collect()
-    };
-    let (video, model) = (titles(false), titles(true));
-    assert!(!video.contains(&"3D models".to_string()));
-    assert!(model.contains(&"3D models".to_string()));
-    let in_models = groups_from(input::BINDINGS, true)
-        .into_iter()
-        .find(|g| g.title == "3D models")
-        .unwrap();
-    assert!(
-        in_models
-            .entries
-            .iter()
-            .any(|e| e.description == "Turn the view"),
-        "the look keys orbit a model"
-    );
-    assert!(!model.contains(&"Images".to_string()));
-    let groups = groups_from(input::BINDINGS, true);
-    assert!(
-        groups
-            .iter()
-            .flat_map(|g| &g.entries)
-            .all(|e| e.description != "Play / pause" && e.description != "Start / stop slideshow")
-    );
-    assert!(
-        groups
-            .iter()
-            .flat_map(|g| &g.entries)
-            .any(|e| e.description == "Information")
-    );
+    let p = large();
+    assert!(p.columns() >= 3, "{}", p.columns());
+    assert_eq!(p.max_scroll(), 0.0, "{}", p.content_height());
+    assert!(p.width <= MAX_W);
 }
 
 #[test]
@@ -305,7 +243,7 @@ fn items_follow_the_scroll_and_read_in_order() {
 #[test]
 fn keys_sit_right_of_the_description_and_long_lists_drop_below() {
     strings::set_language(strings::Lang::En);
-    let groups = groups_from(input::BINDINGS, false);
+    let groups = groups(false);
     let col = 293.0;
     let play = layout_entry(entry(&groups, "Play / pause"), col, &fake);
     assert_eq!(play.height, ENTRY_H);
@@ -375,4 +313,15 @@ fn partitioning_balances_columns() {
     assert_eq!(partition(&[30.0, 10.0, 10.0], 2), vec![0..1, 1..3]);
     assert_eq!(partition(&[10.0], 3), vec![0..1]);
     assert_eq!(partition(&[10.0, 10.0, 10.0], 1), vec![0..3]);
+}
+
+#[test]
+fn a_model_has_a_shorter_list_with_its_own_keys() {
+    strings::set_language(strings::Lang::En);
+    let groups = groups(true);
+    let titles: Vec<&str> = groups.iter().map(|g| g.title.as_str()).collect();
+    assert!(titles.contains(&strings::text(strings::Key::ModelFiles)));
+    assert!(!titles.contains(&"Seeking"));
+    let edges = strings::text(strings::Key::ModelWireframe);
+    assert_eq!(entry(&groups, edges).alternatives, [["W"]]);
 }

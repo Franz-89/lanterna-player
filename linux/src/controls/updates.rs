@@ -33,9 +33,6 @@ impl Inner {
                 self.on_loaded(info);
                 self.series_loaded(info);
                 self.speech_loaded(info);
-                self.translate_loaded(info);
-                self.auto_loaded();
-                self.auto_check();
                 self.menus_file_changed();
                 self.statistics_file_changed();
                 self.image_info_file_changed();
@@ -110,7 +107,6 @@ impl Inner {
                 // Whoever opens a file is awake: no suspend or shut down after it.
                 self.end_countdown_cancelled("another file was requested");
                 self.cancel_subtitle_sync(false);
-                self.speech_opening();
                 // A TV playing the old file keeps playing until the new file has loaded
                 // (`cast_file_loaded`), so a refused open does not drop the cast.
                 // mpv would keep a forced ratio for the next file; the menu starts from "Automatico"
@@ -181,7 +177,10 @@ impl Inner {
                 self.osd_error(|| i18n::subtitles_failed().to_owned())
             }
             // The menu is built when it opens, so it needs no refresh here.
-            Update::Tracks => self.refresh_gear(),
+            Update::Tracks => {
+                self.refresh_gear();
+                self.speech_tracks_changed();
+            }
             Update::Delay { audio, ms } => self.delay_notice(*audio, *ms),
             Update::Repeat(mode) => {
                 // Repeating the folder makes the previous and next buttons usable at its ends.
@@ -412,7 +411,6 @@ impl Inner {
         }
         self.speech_state();
         self.intro_state_changed();
-        self.translate_state();
         self.sync_bar();
         self.sync_working();
     }

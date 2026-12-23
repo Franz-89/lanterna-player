@@ -39,7 +39,7 @@ pub(super) fn lookup_due(file: Option<&Path>, looked_up: Option<&Path>) -> bool 
 
 impl App {
     fn intro_dir(&self) -> PathBuf {
-        self.speech.dirs.data.join("intro")
+        self.speech.dirs().data.join("intro")
     }
 
     /// The session of this window, made on first use.
@@ -210,11 +210,12 @@ impl App {
 
     /// Shift+X: the first press marks where the intro starts, the second where it ends.
     pub(crate) fn mark_intro(&mut self) {
+        let position = self.watched_position();
         let waiting = self
             .intro_file()
             .zip(self.series.intro.session.as_ref())
             .and_then(|(file, session)| session.pending_start(file))
-            .is_some_and(|start| self.st.position > start);
+            .is_some_and(|start| position > start);
         if waiting {
             self.mark_intro_end();
         } else {
@@ -227,7 +228,7 @@ impl App {
             self.osd(crate::controls::osd::Osd::warning(Key::IntroUnavailable));
             return;
         };
-        let start = self.st.position.max(0.0);
+        let start = self.watched_position().max(0.0);
         log::info!("intro: start marked at {start:.1} s");
         self.intro_session().set_start(&path, start);
         let text = strings::text_with(
@@ -254,7 +255,7 @@ impl App {
             episode_seconds: info.duration,
         };
         let path = path.to_path_buf();
-        let end = self.st.position;
+        let end = self.watched_position();
         match self.intro_session().finish_mark(&path, end, mark_info) {
             Ok(_) => {
                 log::info!("intro: marking up to {end:.1} s of {}", path.display());

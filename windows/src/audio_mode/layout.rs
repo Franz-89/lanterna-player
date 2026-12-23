@@ -6,12 +6,8 @@ use crate::empty_state::empty;
 use crate::platform::util::Rect;
 use crate::theme;
 
-pub(crate) fn cover_side(client_h: f32) -> f32 {
+fn cover_side(client_h: f32) -> f32 {
     (client_h - 2.0 * theme::AUDIO_PAD).max(0.0)
-}
-
-pub(crate) fn bar_width(client_w: f32, client_h: f32) -> f32 {
-    (client_w - 3.0 * theme::AUDIO_PAD - cover_side(client_h)).max(0.0)
 }
 
 pub(crate) struct Layout {

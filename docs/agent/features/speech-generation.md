@@ -5,14 +5,14 @@ description: The shared engine of the Generate subtitles feature - whisper-serve
 tags: [speech, whisper, subtitles, cache]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T20:01:51+01:00
+timestamp: 2026-12-22T22:33:49+01:00
 covers: [core/src/speech/whisper.rs, core/src/speech/whisper/**, core/src/speech/process.rs, core/src/speech/process/**, core/src/speech/runtime.rs, core/src/speech/runtime/**, core/src/speech/generation.rs, core/src/speech/generation/**, core/src/speech/planner.rs, core/src/speech/planner/**, core/src/speech/srt.rs, core/src/speech/srt/**, core/src/speech/cache.rs, core/src/speech/cache/**, core/src/speech/sidecar.rs, core/src/speech/sidecar/**, core/src/speech/coord.rs, core/src/speech/coord/**, core/src/speech/events.rs, core/src/speech/events/**, core/src/speech/source.rs, core/src/speech/source/**, core/src/speech/lang.rs, core/src/speech/lang/**, core/src/speech/mod.rs, core/src/speech/run.rs, core/src/speech/run/**, core/src/speech/platform.rs, core/src/speech/platform/**, core/src/speech/server.rs, core/src/speech/worker.rs, core/src/speech/worker/**]
-src_hash: 70a2f19f780f
+src_hash: 9127e97290a7
 ---
 PURPOSE: turn the audio of a local video into subtitles on the user's PC (whisper.cpp), ahead of the playback position, so a film with no subtitles can be watched. Core holds the whole run, thread included; each app gives it a `Platform` (start a tied process, hardware facts, words, a question, a download), draws what the events say and adds the track to mpv.
 ENTRY: core/src/speech/mod.rs (module list, `SpeechError`, re-exports `SubtitleCache`, `cache_key`, `Cue`, `Transcript`); the types every run and window share are in `run.rs`
 - run: `worker::spawn(Arc<P>, worker::Config<P>)` (thread `lanterna-speech`) → events → `SpeechEvent::Finished`; stop it with `run::Handle::cancel`
-- app side: `platform::Platform`, implemented by `WindowsPlatform`, `LinuxPlatform`, `MacPlatform` (`speech/platform.rs` of each app); only `send`, `text`, `start_server`, `start_tool`, `hardware`, `available_ram`, `fetch` and `TRANSLATION_POLICY` have no default. The modules need the `pinned-download` feature
+- app side: `platform::Platform`, implemented by `WindowsPlatform`, `LinuxPlatform`, `MacPlatform` (`speech/platform.rs` of each app); only `send`, `text`, `start_server`, `start_tool`, `hardware`, `ffmpeg`, `available_ram`, `fetch` and `TRANSLATION_POLICY` have no default. The modules need the `pinned-download` feature
 - vocabulary (`run.rs`): `Phase`, `TPhase`, `Fail`, `TFail`, `Outcome`, `TOutcome`, `SpeechEvent` (with `Translate(TranslateEvent)` inside), `Question`, `AskKind`, `Handle`, `Dirs`, `models_busy`
 - loop: `generation::run_generation(config, runtime, emit)`, driven by `worker.rs` through `GenerationRuntime`
 - cache lookup on file open: `worker::look_up(subtitles, Lookup)` always answers, with `SpeechEvent::Cached`
@@ -46,4 +46,4 @@ GOTCHAS:
 - `selected_audio_stream` resolves the selected internal audio track and its audio-stream index for intro marking. `audio_stream_index` exposes the index alone for speech.
 - Picture subtitles (PGS, VobSub, DVB, xsub) have no text (`is_image_codec`); they cannot feed a translation.
 CHANGE: order of a run, its questions and endings → `worker.rs` (+ `worker/tests.rs`); new event → `run.rs` and the three windows; what an app must give → `platform.rs` and the three `speech/platform.rs`; loop behaviour → `generation.rs` (+ `generation/tests.rs`); chunk policy → `planner.rs`; cache format → `cache.rs` (bump `SIDECAR_VERSION`); engine search → `runtime/search.rs`; process/port rules → `process.rs`, `server.rs`. Verify: `cargo test -p lanterna-core speech`.
-SEE: features/speech-translation, features/speech-ui-windows, features/speech-ui-macos, features/speech-ui-linux, integrations/external-services (catalog, pins, downloads), features/tracks-subtitles, features/cast-ui-windows (cancels speech)
+SEE: features/speech-controller, features/speech-translation, features/speech-ui-windows, features/speech-ui-macos, features/speech-ui-linux, integrations/external-services (catalog, pins, downloads), features/tracks-subtitles, features/cast-ui-windows (cancels speech)

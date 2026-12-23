@@ -5,9 +5,9 @@ description: What the window does while a photo or an animation is open - image 
 tags: [windows, macos, linux, image, ui, input]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:03:58+01:00
+timestamp: 2026-12-23T00:52:51+01:00
 covers: [macos/ffi/src/image_rules.rs, macos/ffi/src/image_rules/**, windows/src/image_mode.rs, windows/src/image_mode/**, macos/Sources/Lanterna/image_mode/**, macos/Tests/LanternaTests/image_mode/**, linux/src/image_mode.rs, linux/src/image_mode/**]
-src_hash: b1939f1b42e6
+src_hash: 0a69056ab695
 ---
 PURPOSE: give photos their own controls in the same window, with the code beside the video code and every zoom, timing and stepping rule left in core (features/image-formats).
 ENTRY: Windows `App::sync_bar_set` (windows/src/image_mode/mode.rs), called on load and close; gestures and commands in image_mode/view.rs; the bar switch is `Ui::set_layout` (audio_mode/ui_audio.rs), which takes `BarMode::of(profile.bar, framed)`.
@@ -17,7 +17,7 @@ FLOW:
 1. `on_loaded` → `set_layout(profile.layout)` → `sync_bar_set`: a profile without PiP leaves PiP, the bar becomes `BarMode::Picture` for the Picture set (`Timeline` or `Compact` otherwise). Windows asks `image_pipeline` for the motion command, the information panel and the rotation refit, `keys == Image` for the 360 view keys, `zoom_pan` only for zoom and pan.
 2. Wheel, drag, key, bar button or menu → `App::zoom_image*`, `image_pan_move`, `toggle_image_actual_size`, `rotate_image_step`, `toggle_slideshow` → `Player` → OSD from `image_view()` → `sync_bar`.
 3. `PlaybackState::slideshow` changes → OSD started/stopped, button state, sleep guard.
-CONTRACT: bar (`compute_image_layout` in windows/src/controls/bottom_bar.rs, `BarLayout.imageLayout` on macOS, `compute_image_layout` in linux/src/controls/layout/image.rs): Previous, Next, PlayPause (animations), Elapsed + Seek + Total (timeline only), Zoom, Rotate, Motion (only with a clip, features/motion-photos), Slideshow, Info, Settings, Fullscreen. Without timeline bar is as wide as its content. Hiding order when narrow: Total, Elapsed, Info, Motion, Rotate, Zoom, Previous with Next.
+CONTRACT: bar (`BarMode::Picture` of core `controls::bar_layout`): Previous, Next, PlayPause (animations), Elapsed + Seek + Total (timeline only), Zoom, Rotate, Motion (only with a clip, features/motion-photos), Slideshow, Info, Settings, Fullscreen. Without timeline bar is as wide as its content. Hiding order when narrow: Total, Elapsed, Info, Motion, Rotate, Zoom, Previous with Next.
 - Keys (`KeyScope::Image`; Ctrl is Command on macOS): Left/Right previous/next, Space slideshow, Z fit/actual size, +/- (also with Ctrl) zoom 1.25, Ctrl+0 fit, R / Shift+R rotate, I information panel (features/image-info), L motion clip. K, comma, period and Shift+arrows act on animations.
 - Wheel 1.2 per notch at pointer (`core/src/image/steps.rs`, covered by features/image-formats: `key_zoom_factor`, `wheel_zoom_factor`, `zoom_percent`, `rotation_after`, `actual_size_step` with the 0.005 tolerance; Swift gets them as `imageKeyZoomFactor` etc.). The menu's Actual size goes to 1:1 and stays there (`ActualSizeStep`) on all three apps. Drag moves an enlarged picture, else the window. Double click = fullscreen.
 RULES:
@@ -31,5 +31,5 @@ GOTCHAS:
 - Cursor and pan units are physical pixels of the video container from its top left, not DIP or points. macOS window coordinates have y upwards: flip points and moves.
 - Core keeps no preferences for a picture, so `file_preferences().rotation` is always empty there: apps compare a new rotation with the one they hold, else turning back to 0 is refused.
 - High-resolution wheels and touchpads send parts of a notch: factor is `1.2^notches` (Windows `delta/120`, macOS 24 points), not a step count. Pinch zooms at the pointer on macOS and Linux.
-CHANGE: new image command → `Command`, row in `BINDINGS` with scope, `execute`, menu, shortcuts panel; keep rule in core. Do it in all three apps. Verify `cargo test -p lanterna`; CI builds and tests macOS and Linux.
+CHANGE: new image command → core `Command` and a row of `ROWS` with scope `Image` (features/input-shortcuts), `execute`, menu; keep rule in core. Do it in all three apps. Verify `cargo test -p lanterna`; CI builds and tests macOS and Linux.
 SEE: features/image-formats, features/controls-bottom-bar, features/input-shortcuts, features/window-management, features/audio-mode, features/hdr-photos

@@ -22,10 +22,9 @@ fn the_processor_name_comes_from_the_best_field_there_is() {
 
 #[test]
 fn the_hardware_is_read_once_and_has_processor_facts() {
-    let hw = hardware();
-    assert_eq!(hw, hardware());
+    let hw = read().hardware;
+    assert_eq!(hw, read().hardware);
     assert!(hw.cpu.logical >= 1);
     assert!(hw.cpu.ram_total > 0);
-    assert_eq!(known(), Some(hw));
     assert!(available_ram() > 0);
 }

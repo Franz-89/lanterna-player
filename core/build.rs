@@ -1,13 +1,86 @@
-//! Translates `shaders/model.wgsl` into the GLSL and HLSL text of `model3d::shader`.
+//! Generates what core takes from files shared by the three apps: the sizes of the controls over the video
+//! (`../shared/theme/theme.toml`, for `controls::sizes`), and the GLSL and HLSL text of `shaders/model.wgsl`
+//! (for `model3d::shader`).
 
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 #[path = "../shared/build/model_shader.rs"]
 mod model_shader;
+#[path = "../shared/build/theme_values.rs"]
+mod theme_values;
+
+/// The sizes the controls of core read from `[sizes]`: a missing one stops the build naming the file and the key,
+/// not as an unknown name deep in the generated code.
+const REQUIRED_SIZES: [&str; 49] = [
+    "audio_pad",
+    "audio_bar_h",
+    "audio_bar_pad",
+    "audio_button_size",
+    "audio_play_size",
+    "audio_icon_size",
+    "audio_play_icon_size",
+    "audio_group_gap",
+    "audio_volume_w",
+    "bar_max_w",
+    "seek_min_w",
+    "bar_full_min_w",
+    "bar_h",
+    "bar_margin",
+    "bar_pad",
+    "button_size",
+    "play_size",
+    "slider_hit_h",
+    "seek_track_h",
+    "volume_track_h",
+    "chapter_gap",
+    "bar_button_gap",
+    "bar_group_gap",
+    "bar_volume_gap",
+    "bar_volume_min_w",
+    "bar_icon_size",
+    "bar_volume_w",
+    "bar_knob_hover_r",
+    "bar_time_pad",
+    "time_box_h",
+    "bar_elapsed_min_w",
+    "bar_total_min_w",
+    "panel_icon_size",
+    "prompt_pad_x",
+    "tooltip_max_w",
+    "tooltip_caption_max_w",
+    "tooltip_radius",
+    "tooltip_caption_h",
+    "tooltip_thumb_w",
+    "tooltip_thumb_max_h",
+    "tooltip_pad",
+    "tooltip_gap",
+    "pip_bar_h",
+    "pip_bar_margin",
+    "pip_bar_max_w",
+    "pip_bar_pad",
+    "settings_control_h",
+    "font_body",
+    "font_small",
+];
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    write_sizes(&out);
+    write_model_shaders(&out);
+}
+
+fn write_sizes(out: &Path) {
+    println!("cargo:rerun-if-changed=../shared/build/theme_values.rs");
+    let theme = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
+        .join("../shared/theme/theme.toml");
+    theme_values::require(&theme, "sizes", &REQUIRED_SIZES);
+    let sizes = theme_values::generate(&theme, &["sizes"]);
+    write_if_changed(&out.join("sizes.rs"), &sizes);
+}
+
+fn write_model_shaders(out: &Path) {
     println!("cargo:rerun-if-changed=shaders/model.wgsl");
     println!("cargo:rerun-if-changed=../shared/build/model_shader.rs");
     let source = fs::read_to_string("shaders/model.wgsl").expect("read shaders/model.wgsl");
@@ -18,7 +91,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let write = |name: &str, text: &str| write_if_changed(&out.join(name), text);
     write("model.150.vert", &shaders.glsl150.vertex.source);
     write("model.150.frag", &shaders.glsl150.fragment.source);

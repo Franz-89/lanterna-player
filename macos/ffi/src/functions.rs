@@ -115,6 +115,14 @@ pub fn initial_view(projection: Projection) -> ViewState {
     lc::ViewState::initial(&projection.into()).into()
 }
 
+/// The fragment shader of the 360 projection for a desktop OpenGL 3.2 core context (GLSL 150), with
+/// its `#version` line: the one text of the maths all three apps share. The uniforms it declares
+/// (`uTex`, `uSize`, `uTarget`, `uYaw` ... `uEac`) are the app's to upload.
+#[uniffi::export]
+pub fn sphere_fragment_shader() -> String {
+    lc::video360::shader::GL.to_owned()
+}
+
 /// The other lens file of an Insta360 pair (`_00_` <-> `_10_`), whether or not it exists; `None` for any other file.
 #[uniffi::export]
 pub fn insta360_twin_of(path: String) -> Option<String> {
@@ -204,24 +212,6 @@ pub fn key_scope_for_state(has_media: bool, profile: MediaProfile) -> KeyScope {
     lc::media::profile::KeyScope::for_state(has_media, profile.into()).into()
 }
 
-/// Whether a shortcut bound in `binding` acts while `active` is the current scope.
-#[uniffi::export]
-pub fn key_scope_matches(binding: KeyScope, active: KeyScope) -> bool {
-    lc::media::profile::KeyScope::from(binding).matches(active.into())
-}
-
-/// Whether shortcuts bound in `a` and `b` can both act at the same time.
-#[uniffi::export]
-pub fn key_scope_overlaps(a: KeyScope, b: KeyScope) -> bool {
-    lc::media::profile::KeyScope::from(a).overlaps(b.into())
-}
-
-/// The bar set the window shows: the compact bar only in a framed compact window, the timeline bar otherwise.
-#[uniffi::export]
-pub fn bar_set_shown(bar: BarSet, framed: bool) -> BarSet {
-    lc::media::profile::BarSet::from(bar).shown(framed).into()
-}
-
 /// What power hold the current playback needs; `None` lets the Mac and the display sleep.
 #[uniffi::export]
 pub fn keep_awake(
@@ -233,33 +223,6 @@ pub fn keep_awake(
 ) -> Option<KeepAwake> {
     lc::media::profile::keep_awake(has_media, profile.into(), paused, eof_reached, slideshow)
         .map(Into::into)
-}
-
-/// Which playback commands a menu offers for `context`.
-#[uniffi::export]
-pub fn command_capabilities(context: CommandContext) -> CommandCapabilities {
-    lc::media::commands::capabilities(&context.into()).into()
-}
-
-/// A log recording format the player converts, for the Log colors menu.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct LogColorFormat {
-    /// The text `Player::set_log_colors` takes.
-    pub id: String,
-    /// The name in the menu, the same in every language.
-    pub label: String,
-}
-
-/// The log recording formats, in menu order.
-#[uniffi::export]
-pub fn log_color_formats() -> Vec<LogColorFormat> {
-    lc::media::log_video::LogProfile::ALL
-        .into_iter()
-        .map(|p| LogColorFormat {
-            id: p.id().into(),
-            label: p.label().into(),
-        })
-        .collect()
 }
 
 /// Whether the path has a video or audio extension.
@@ -400,18 +363,6 @@ pub fn offered_translation_models() -> Vec<TranslationChoice> {
     lc::settings::choices::TRANSLATION_MODELS
         .map(Into::into)
         .to_vec()
-}
-
-/// The playback speeds the menus offer, in order.
-#[uniffi::export]
-pub fn offered_speeds() -> Vec<f64> {
-    lc::media::commands::SPEEDS.to_vec()
-}
-
-/// The rotations the Rotate menu offers, in degrees clockwise.
-#[uniffi::export]
-pub fn offered_rotations() -> Vec<u32> {
-    lc::media::commands::ROTATIONS.to_vec()
 }
 
 /// ISO 639-1 codes of the languages offered for the preferred audio and subtitle languages, in list order.

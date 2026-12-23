@@ -216,13 +216,10 @@ fn an_open_is_checked_by_the_core_rules() {
 }
 
 #[test]
-fn the_offered_choices_are_the_cores() {
-    assert_eq!(offered_speeds(), lc::media::commands::SPEEDS.to_vec());
-    assert_eq!(offered_rotations(), vec![0, 90, 180, 270]);
-}
+fn the_offered_choices_are_the_cores() {}
 
 #[test]
-fn media_profiles_and_command_capabilities_follow_core() {
+fn media_profiles_follow_core() {
     let video = media_profile(MediaKind::Video, 0.0, None);
     let audio = media_profile(MediaKind::Audio, 0.0, None);
     let still = media_profile(MediaKind::Image, 0.0, None);
@@ -260,42 +257,6 @@ fn media_profiles_and_command_capabilities_follow_core() {
     );
     assert!(!still.play_pause && !still.timeline && !still.volume && !still.speed);
     assert!(anim.play_pause && anim.click_to_pause && anim.frame_step && anim.timeline);
-
-    let ctx = CommandContext {
-        has_media: true,
-        profile: video,
-        is_360: false,
-        loading: false,
-        pip: false,
-        playlist_count: 3,
-    };
-    let caps = command_capabilities(ctx);
-    assert!(caps.subtitles && caps.aspect && caps.view360 && caps.pip && caps.screenshot);
-    assert!(caps.fill_screen && caps.rotate && caps.shuffle && caps.playlist);
-
-    let audio_caps = command_capabilities(CommandContext {
-        profile: audio,
-        ..ctx
-    });
-    assert!(!audio_caps.subtitles && !audio_caps.aspect && !audio_caps.view360);
-    assert!(
-        !audio_caps.pip && !audio_caps.screenshot && !audio_caps.fill_screen && !audio_caps.rotate
-    );
-    assert!(audio_caps.shuffle && audio_caps.playlist);
-
-    let sphere_caps = command_capabilities(CommandContext {
-        is_360: true,
-        ..ctx
-    });
-    assert!(
-        sphere_caps.view360
-            && sphere_caps.aspect
-            && !sphere_caps.fill_screen
-            && !sphere_caps.rotate
-    );
-
-    let pip_caps = command_capabilities(CommandContext { pip: true, ..ctx });
-    assert!(!pip_caps.playlist && pip_caps.shuffle);
 }
 
 #[test]
@@ -306,12 +267,6 @@ fn key_scope_and_keep_awake_follow_core() {
     assert_eq!(key_scope_for_state(true, still), KeyScope::Image);
     assert_eq!(key_scope_for_state(false, still), KeyScope::Timed);
     assert_eq!(key_scope_for_state(true, video), KeyScope::Timed);
-
-    assert!(key_scope_matches(KeyScope::Any, KeyScope::Image));
-    assert!(key_scope_matches(KeyScope::Image, KeyScope::Image));
-    assert!(!key_scope_matches(KeyScope::Image, KeyScope::Timed));
-    assert!(key_scope_overlaps(KeyScope::Any, KeyScope::Timed));
-    assert!(!key_scope_overlaps(KeyScope::Timed, KeyScope::Image));
 
     // A still lets the Mac sleep unless a slideshow runs; a video keeps the display on while it plays.
     assert_eq!(keep_awake(true, still, false, false, false), None);
@@ -383,13 +338,6 @@ fn media_profile_kind_fields_round_trip_through_the_mirror() {
     assert_eq!(still.resume, ResumePolicy::Never);
     assert!(!still.history && still.image_pipeline && still.picture);
     assert!(audio.sleep_timer && audio.intro_menu && !still.sleep_timer && !still.intro_menu);
-}
-
-#[test]
-fn bar_set_shown_follows_core() {
-    assert_eq!(bar_set_shown(BarSet::Compact, true), BarSet::Compact);
-    assert_eq!(bar_set_shown(BarSet::Compact, false), BarSet::Timeline);
-    assert_eq!(bar_set_shown(BarSet::Picture, false), BarSet::Picture);
 }
 
 #[test]

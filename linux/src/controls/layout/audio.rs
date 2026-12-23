@@ -5,26 +5,8 @@ use super::*;
 // ---------------------------------------------------------------------------------- audio window
 
 /// Side of the square cover in the compact audio window, whose content area is `h` tall.
-pub fn audio_cover_side(h: f32) -> f32 {
+fn audio_cover_side(h: f32) -> f32 {
     (h - 2.0 * theme::AUDIO_PAD).max(0.0)
-}
-
-/// Width of the bar in the compact audio window (content area `w` x `h`): what the cover and the
-/// three paddings leave.
-pub fn audio_bar_width(w: f32, h: f32) -> f32 {
-    (w - 3.0 * theme::AUDIO_PAD - audio_cover_side(h)).max(0.0)
-}
-
-/// The bar of the compact audio window in content coordinates: bottom right, one padding from
-/// the edges.
-pub fn audio_bar_rect(w: f32, h: f32) -> Rect {
-    let bar_w = audio_bar_width(w, h);
-    Rect::new(
-        (w - theme::AUDIO_PAD - bar_w).round().max(0.0),
-        (h - theme::AUDIO_PAD - theme::AUDIO_BAR_H).round(),
-        bar_w,
-        theme::AUDIO_BAR_H,
-    )
 }
 
 /// Where the cover and the texts of an audio file sit, in content coordinates.

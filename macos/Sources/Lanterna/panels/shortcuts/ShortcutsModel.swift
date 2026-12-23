@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// Which font a width is asked for: the key caps or the descriptions.
 enum ShortcutFace: Hashable {

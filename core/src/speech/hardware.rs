@@ -6,7 +6,7 @@
 //! see. The processor facts are read apart, so a missing loader still leaves the processor path.
 
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::model_policy::{CpuInfo, DebugOverrides, GpuInfo, Hardware, apply};
 use vulkan::{LOADER, VulkanProbe, probe_vulkan};
@@ -42,24 +42,10 @@ static CACHE: Cache = Cache {
     cpu: OnceLock::new(),
 };
 
-/// The hardware if it has been read already. Never waits and never loads a driver, so the window's
-/// thread may ask.
-pub fn known() -> Option<Arc<Hardware>> {
-    CACHE.known()
-}
-
 /// The hardware of this computer, read once; `cpu` reads the processor. Loads the graphics driver, so
 /// call it from a worker thread. A reading that is not definitive is made again by the next call.
 pub fn read(cpu: impl FnOnce() -> CpuInfo) -> Reading {
-    CACHE.read(cpu, || probe_vulkan(LOADER), PROBE_PAUSE, false)
-}
-
-/// [`read`], where a card that could not be listed after the usual tries counts as none for the rest
-/// of the session: for an application that has no way to show "not known yet".
-pub fn read_settled(cpu: impl FnOnce() -> CpuInfo) -> Arc<Hardware> {
-    CACHE
-        .read(cpu, || probe_vulkan(LOADER), PROBE_PAUSE, true)
-        .hardware
+    CACHE.read(cpu, || probe_vulkan(LOADER), PROBE_PAUSE)
 }
 
 impl Cache {
@@ -71,14 +57,13 @@ impl Cache {
         Some(effective(&hardware))
     }
 
-    /// With `settle` the last answer is kept whatever it is. It is kept before the next reader gets its
-    /// turn, so every reader of a session sees the same card.
+    /// A definitive answer is kept before the next reader gets its turn, so every reader of a session
+    /// sees the same card.
     fn read(
         &self,
         cpu: impl FnOnce() -> CpuInfo,
         mut probe: impl FnMut() -> VulkanProbe,
         pause: Duration,
-        settle: bool,
     ) -> Reading {
         let _probing = self.probing.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(hardware) = self.known() {
@@ -96,7 +81,7 @@ impl Cache {
             std::thread::sleep(pause);
             answer = probe();
         }
-        let definitive = settle || answer != VulkanProbe::Retryable;
+        let definitive = answer != VulkanProbe::Retryable;
         if answer == VulkanProbe::Retryable {
             log::warn!("speech: the graphics cards cannot be listed now, using the processor");
         }
@@ -121,20 +106,41 @@ fn effective(read: &Hardware) -> Arc<Hardware> {
     Arc::new(apply(&DebugOverrides::from_env(), read))
 }
 
+/// How often a card that cannot be listed for now is asked for again in the background, and how long
+/// after each time.
+const READ_ATTEMPTS: usize = 6;
+const READ_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 1500 });
+
+/// The answer of `read`, waited for while the graphics card cannot be listed: before anything is
+/// decided from the hardware. For a thread that may take its time; one whose work is `stopped` gets
+/// the answer there is.
+pub fn read_patiently(stopped: impl Fn() -> bool, read: impl FnMut() -> Reading) -> Reading {
+    read_until_definitive(READ_ATTEMPTS, READ_PAUSE, stopped, read)
+}
+
 /// Calls `read` until its answer is definitive, at most `attempts` times with `pause` between them,
 /// and returns the last answer: a failure that may pass is settled in the background before anyone
 /// decides that this computer has no graphics card.
-pub fn read_until_definitive(
+fn read_until_definitive(
     attempts: usize,
     pause: Duration,
+    stopped: impl Fn() -> bool,
     mut read: impl FnMut() -> Reading,
 ) -> Reading {
+    /// How soon a stop is noticed.
+    const STEP: Duration = Duration::from_millis(100);
     let mut answer = read();
     for _ in 1..attempts {
         if answer.definitive {
             break;
         }
-        std::thread::sleep(pause);
+        let until = Instant::now() + pause;
+        while !stopped() && Instant::now() < until {
+            std::thread::sleep(STEP.min(until.saturating_duration_since(Instant::now())));
+        }
+        if stopped() {
+            break;
+        }
         answer = read();
     }
     answer

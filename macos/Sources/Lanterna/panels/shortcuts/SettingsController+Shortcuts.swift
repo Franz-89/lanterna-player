@@ -8,7 +8,7 @@ extension SettingsController {
         if isOpen, content == .shortcuts { return }
         let client = host.bounds.size
         let model = ShortcutsPanelModel(
-            groups: ShortcutGroups.from(KeyBindings.all, modelOpen: modelOpen()), width: ShortcutsPanelModel.width(forClient: client.width),
+            groups: ShortcutGroups.current(modelOpen: modelOpen()), width: ShortcutsPanelModel.width(forClient: client.width),
             height: SettingsLayout.panelFrame(client: client).height, measure: ShortcutsPanelView.measure)
         presentPanel(
             .shortcuts, in: host, slot: \.shortcutsPanel,
@@ -25,7 +25,7 @@ extension SettingsController {
         guard let host, let view = shortcutsPanel else { return }
         let client = host.bounds.size
         view.reset(model: ShortcutsPanelModel(
-            groups: ShortcutGroups.from(KeyBindings.all, modelOpen: modelOpen()), width: ShortcutsPanelModel.width(forClient: client.width),
+            groups: ShortcutGroups.current(modelOpen: modelOpen()), width: ShortcutsPanelModel.width(forClient: client.width),
             height: SettingsLayout.panelFrame(client: client).height, measure: ShortcutsPanelView.measure))
         place(view)
     }

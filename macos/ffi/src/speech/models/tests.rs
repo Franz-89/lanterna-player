@@ -1,7 +1,13 @@
 use super::*;
+use lanterna_core::speech::TranslationChoice;
 use lanterna_core::speech::model_policy::{ACCURATE_MIN_VRAM, GIB};
 
 /// What a saved choice acts as on `cap`: an explicit choice that does not fit falls back to `Auto`.
+/// The model to translate with for `choice`, or `None` when this Mac cannot translate locally.
+fn choose(choice: TranslationChoice, cap: &Capacity) -> Option<TranslationModel> {
+    model_policy::choose_translation(choice, &cap.shared(), POLICY).map(|plan| plan.model)
+}
+
 fn effective_choice(saved: TranslationChoice, cap: &Capacity) -> TranslationChoice {
     model_policy::effective_choice(saved, &cap.shared(), POLICY)
 }

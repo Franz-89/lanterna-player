@@ -269,7 +269,7 @@ pub fn rows_with(s: &Settings, speech_bytes: u64, models_view: &ModelsView) -> V
             control: Control::Stepper {
                 options: SUBTITLE_SIZES
                     .iter()
-                    .map(|(_, key)| i18n::text(*key).to_string())
+                    .map(|(_, id)| crate::input::text_of(id).to_string())
                     .collect(),
                 selected: SUBTITLE_SIZES
                     .iter()

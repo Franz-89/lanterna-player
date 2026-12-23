@@ -23,7 +23,6 @@ fn copied_audio_bps(codec: &AudioCodec) -> u64 {
         AudioCodec::Aac | AudioCodec::Mp3 | AudioCodec::Opus | AudioCodec::Vorbis => 320_000,
         AudioCodec::Ac3 => 640_000,
         AudioCodec::Eac3 => 1_024_000,
-        AudioCodec::Dts | AudioCodec::DtsHd => 1_536_000,
         _ => 1_536_000,
     }
 }

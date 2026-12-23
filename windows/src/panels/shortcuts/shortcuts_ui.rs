@@ -117,11 +117,11 @@ impl App {
                 // Only the focused Close button may be activated; without the ring the key does nothing.
                 return true;
             }
-            v if v == VK_ESCAPE.0 || (v == VK_F1.0 && !mods.ctrl && !mods.alt) => {
+            v if v == VK_ESCAPE.0 || (v == VK_F1.0 && !mods.primary && !mods.alt) => {
                 self.close_settings();
                 return true;
             }
-            v if v == VK_OEM_COMMA.0 && mods.ctrl => {
+            v if v == VK_OEM_COMMA.0 && mods.primary => {
                 // The settings take the overlay over.
                 self.open_settings();
                 return true;
@@ -140,7 +140,7 @@ impl App {
                 }
             }
         };
-        if mods.ctrl || mods.alt {
+        if mods.primary || mods.alt {
             return false;
         }
         if let Some(outcome) = self.shortcuts_model().map(|m| m.key(key)) {

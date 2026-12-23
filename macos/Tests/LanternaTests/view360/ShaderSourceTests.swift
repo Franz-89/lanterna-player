@@ -43,7 +43,7 @@ final class ShaderSourceTests: XCTestCase {
     }
 
     func testABrokenShaderIsReported() throws {
-        let broken = SpherePass.fragmentSource.replacingOccurrences(of: "fragColor = vec4(sum.rgb / cnt, 1.0);", with: "fragColor = vec4(sum.rgb / cnt, 1.0)")
+        let broken = SpherePass.fragmentSource.replacingOccurrences(of: "return vec4(sum.rgb / cnt, 1.0);", with: "return vec4(sum.rgb / cnt, 1.0)")
         XCTAssertNotEqual(broken, SpherePass.fragmentSource)
         XCTAssertNotNil(try Self.validate(stage: "frag", source: broken))
     }

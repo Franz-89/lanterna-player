@@ -105,20 +105,7 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
     "m4r", "ec3", "dtshd", "bwf", "gsm", "voc", "vqf", "snd", "mpga",
 ];
 
-/// Extensions treated as images (still and animated), lowercase without the dot.
-#[rustfmt::skip]
-pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jpe", "jfif", "mpo", "jps", "insp", "png", "apng", "gif", "webp", "avif", "heic",
-    "heif", "hif", "bmp", "dib", "tif", "tiff", "ico", "tga", "qoi", "pbm", "pgm", "ppm", "pnm",
-    "pam", "pfm", "exr", "hdr", "dds", "psd", "jp2", "j2k", "pcx", "sgi", "rgb", "ras", "xbm",
-    "jls", "dpx", "xwd", "jxl", "svg", "svgz", "cur", "cr2", "cr3", "crw", "nef", "nrw", "arw",
-    "srf", "sr2", "raf", "rw2", "rwl", "orf", "dng", "pef", "srw", "erf", "kdc", "dcr", "dcs",
-    "mrw", "mef", "mos", "iiq", "3fr", "fff", "x3f",
-    // JPEG XR: only Windows has a decoder for it.
-    #[cfg(windows)] "jxr",
-    #[cfg(windows)] "hdp",
-    #[cfg(windows)] "wdp",
-];
+pub use crate::image::format::IMAGE_EXTENSIONS;
 
 /// Extensions treated as 3D models, lowercase without the dot: the formats core can load (`model3d`).
 pub const MODEL_EXTENSIONS: &[&str] = crate::model3d::EXTENSIONS;

@@ -56,46 +56,6 @@ pub(crate) fn pinch_factor(before: u64, now: u64) -> Option<f64> {
     (before > 0 && now > 0).then(|| now as f64 / before as f64)
 }
 
-/// True for the commands that do nothing for a model and show nothing: they belong to a video, a
-/// picture or the sound.
-pub(crate) fn is_inert(cmd: Command) -> bool {
-    matches!(
-        cmd,
-        Command::TogglePause
-            | Command::SeekSecs(_)
-            | Command::SeekStep(_)
-            | Command::SeekPercent(_)
-            | Command::FrameOrMinute(_)
-            | Command::FrameStep(_)
-            | Command::SpeedStep(_)
-            | Command::SpeedReset
-            | Command::NextChapter
-            | Command::PreviousChapter
-            | Command::SkipIntro
-            | Command::MarkIntro
-            | Command::ToggleSubtitles
-            | Command::CycleSubtitles
-            | Command::CycleAudio
-            | Command::SubtitleDelay(_)
-            | Command::AudioDelay(_)
-            | Command::ToggleClearerDialogue
-            | Command::CycleRepeat
-            | Command::RepeatAb
-            | Command::ToggleFillScreen
-            | Command::Screenshot
-            | Command::ShowStatistics
-            | Command::TogglePip
-            | Command::ZoomView(_)
-            | Command::ResetView
-            | Command::ToggleSlideshow
-            | Command::ImageToggleActualSize
-            | Command::ImageZoom(_)
-            | Command::ImageResetView
-            | Command::ToggleMotion
-            | Command::RotateStep(_)
-    )
-}
-
 impl App {
     fn model_viewport(&self) -> (f64, f64) {
         let (w, h) = self.client();
@@ -241,13 +201,11 @@ impl App {
         true
     }
 
-    /// The commands of a model. True when `cmd` was handled (or has nothing to do for a model).
+    /// The commands of a model. True when `cmd` was handled; what means nothing for a model never gets here
+    /// (`Command::resolve`).
     pub(crate) fn model_command(&mut self, cmd: Command) -> bool {
         if !self.model_is_open() {
             return false;
-        }
-        if is_inert(cmd) {
-            return true;
         }
         let centre = {
             let (w, h) = self.model_viewport();

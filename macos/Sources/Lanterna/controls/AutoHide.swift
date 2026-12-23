@@ -1,4 +1,5 @@
 import Foundation
+import LanternaCore
 
 /// When the controls hide. The decision is a pure function of the situation, called when something
 /// changes and when the one-shot timer fires; nothing polls.
@@ -15,8 +16,8 @@ enum AutoHide {
         /// pointer to wake them with, and they cannot be hidden from it while it looks at them).
         var assistiveTechnology = false
         var dragging = false
-        /// Whether the open file lets the controls hide by themselves during playback.
-        var autoHide = true
+        /// What the kind of the open file allows.
+        var profile = defaultMediaProfile()
         /// Seconds since the last mouse move, key press or click.
         var idle: TimeInterval = 0
     }
@@ -29,14 +30,17 @@ enum AutoHide {
         case hide
     }
 
-    /// The shortest wait before asking again.
-    static let minimumWait: TimeInterval = 0.03
-
+    /// The rule is the core's (`controlsAutoHide`), the same on the three platforms.
     static func decide(_ s: Situation) -> Decision {
-        guard s.controlsVisible, s.hasMedia, !s.paused, !s.endOfFile, !s.settingsOpen, !s.menuOpen, !s.assistiveTechnology, s.autoHide else { return .stay }
-        // Busy: the pointer is on the controls or one is being dragged. The caller asks again when that ends.
-        if s.pointerOnControls || s.dragging { return .stay }
-        if s.idle < Theme.hideAfter { return .check(after: max(Theme.hideAfter - s.idle, minimumWait)) }
-        return .hide
+        let state = ControlsState(
+            visible: s.controlsVisible, hasMedia: s.hasMedia, profile: s.profile, paused: s.paused, ended: s.endOfFile,
+            somethingOpen: s.settingsOpen || s.menuOpen, screenReader: s.assistiveTechnology, inUse: s.pointerOnControls || s.dragging,
+            idle: s.idle)
+        switch controlsAutoHide(state: state, hideAfter: Theme.hideAfter) {
+        // In use, or VoiceOver runs: the caller asks again at the next activity.
+        case .stay, .inUse: return .stay
+        case .after(let seconds): return .check(after: seconds)
+        case .hide: return .hide
+        }
     }
 }

@@ -8,6 +8,7 @@ use crate::panels::settings::preferences::AbLoop;
 use crate::strings::{self, Key};
 use lanterna_core::TrackKind;
 use lanterna_core::cast::machine::Phase;
+use lanterna_core::controls::BarFacts;
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, KillTimer, SetTimer};
 
 /// What the bar shows of the playback: the local player, or the TV while casting. The bar and
@@ -47,48 +48,55 @@ impl App {
         lanterna_core::media::chapters::playing_at(&starts, pos)
     }
 
-    fn bar_view(&self) -> BarView {
-        let tv = self.cast.mode.view();
-        let playback = self.playback_view();
-        let has_subtitles = self
-            .info
-            .as_ref()
-            .is_some_and(|i| i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle));
-        BarView {
+    /// What the controls of the bar, their names and their tooltips depend on.
+    pub(crate) fn bar_facts(&self, playback: &Playback) -> BarFacts {
+        let casting = self.cast_active();
+        BarFacts {
             has_media: self.has_media,
+            loading: self.loading,
             profile: self.profile,
-            position: playback.position,
-            duration: playback.duration,
-            buffered: if tv.is_some() { 0.0 } else { self.st.buffered },
+            is_360: self.is_360(),
+            has_duration: playback.duration > 0.0,
             paused: playback.paused,
-            ended: self.st.eof_reached && tv.is_none(),
-            volume: playback.volume,
+            ended: self.st.eof_reached && !casting,
             muted: playback.muted,
             has_previous: self.can_step_file(false),
             has_next: self.can_step_file(true),
-            has_subtitles,
+            has_subtitles: self
+                .info
+                .as_ref()
+                .is_some_and(|i| i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle)),
             subtitles_on: self.st.subtitle_track.is_some()
                 || self.st.secondary_subtitle_track.is_some(),
-            is_360: self.is_360(),
-            loading: self.loading,
             image_zoomed: self.image_view_state().is_some_and(|s| !s.fit),
+            can_slideshow: self.folder.is_some_and(|(_, count)| count > 1),
             slideshow: self.st.slideshow,
             can_motion: self.motion_offered(),
             motion: self.st.motion,
-            can_slideshow: self.folder.is_some_and(|(_, count)| count > 1),
-            gear_open: self.gear_open,
-            model_wireframe: self.model_state().is_some_and(|m| m.wireframe),
-            model_turntable: self.model_state().is_some_and(|m| m.auto_rotate),
             image_info_open: self.image_info_poll.is_some(),
+            model: self.model_state(),
+            gear_open: self.gear_open,
             cast_available: self.cast_available(),
-            casting: tv.is_some(),
+            casting,
             fullscreen: self.win.fullscreen,
             show_remaining: self.show_remaining,
+        }
+    }
+
+    fn bar_view(&self) -> BarView {
+        let playback = self.playback_view();
+        let facts = self.bar_facts(&playback);
+        BarView {
+            facts,
+            position: playback.position,
+            duration: playback.duration,
+            buffered: if facts.casting { 0.0 } else { self.st.buffered },
+            volume: playback.volume,
             chapters: self
                 .info
                 .as_ref()
                 .map_or_else(Vec::new, |i| i.chapters.iter().map(|c| c.start).collect()),
-            ab_loop: if tv.is_some() {
+            ab_loop: if facts.casting {
                 AbLoop::Off
             } else {
                 self.ab_loop
@@ -123,7 +131,8 @@ impl App {
         let text =
             if self.has_media && !self.loading && self.profile.subtitles && !self.win.is_pip() {
                 syncing.as_deref().or_else(|| {
-                    self.auto_working()
+                    self.speech
+                        .working()
                         .then(|| strings::text(Key::TranslateWorking))
                 })
             } else {

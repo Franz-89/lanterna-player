@@ -831,34 +831,40 @@ fn buffered_position_is_reported_while_playing() {
 #[test]
 fn load_notification_is_prompt_and_ordered() {
     run_mpv(90, |dll| {
-        // Several players: a property read that waits for the decoders loses the race only now and then.
-        for _ in 0..6 {
-            let f = start(&dll, |_| {});
-            let info = open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
-            wait_for(20, "first restart", || {
-                f.rec.restarts.load(Ordering::SeqCst) > 0
-            });
-            let log = f.rec.log.lock().unwrap().clone();
-            let loaded_at = log.iter().find(|(_, e)| *e == Ev::Loaded).unwrap().0;
-            let restart_at = log.iter().find(|(_, e)| *e == Ev::Restarted).unwrap().0;
-            assert!(
-                loaded_at <= restart_at,
-                "loaded must come before the first restart: {log:?}"
-            );
-            // The listener is called right after the core received FILE_LOADED: no mpv call in between.
-            let lag = loaded_at.saturating_duration_since(info.loaded_at);
-            assert!(
-                lag < Duration::from_millis(50),
-                "listener called {lag:?} after FILE_LOADED"
-            );
-            assert!(info.duration > 14.0 && info.video_width == 3840 && !info.tracks.is_empty());
-            // Track changes are never reported before the file is loaded.
-            assert!(
-                log.first().map(|(_, e)| *e) != Some(Ev::TracksChanged),
-                "{log:?}"
-            );
-            f.player.shutdown();
-        }
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
+        wait_for(20, "first restart", || {
+            f.rec.restarts.load(Ordering::SeqCst) > 0
+        });
+        let log = f.rec.log.lock().unwrap().clone();
+        let loaded_at = log.iter().find(|(_, e)| *e == Ev::Loaded).unwrap().0;
+        let restart_at = log.iter().find(|(_, e)| *e == Ev::Restarted).unwrap().0;
+        assert!(
+            loaded_at <= restart_at,
+            "loaded must come before the first restart: {log:?}"
+        );
+        // The listener is called right after the core received FILE_LOADED: mpv's playback thread is
+        // then opening the decoders and the audio output, and any call to it waits for them. The
+        // time shows it only when that thread is slower than the core, the calls always do.
+        let lag = loaded_at.saturating_duration_since(info.loaded_at);
+        assert!(
+            lag < Duration::from_millis(50),
+            "listener called {lag:?} after FILE_LOADED"
+        );
+        assert!(info.duration > 14.0 && info.video_width == 3840 && !info.tracks.is_empty());
+        // Track changes are never reported before the file is loaded.
+        assert!(
+            log.first().map(|(_, e)| *e) != Some(Ev::TracksChanged),
+            "{log:?}"
+        );
+        // A file with a subtitle selected in the hook, opened after another.
+        open_and_wait(&f, "multi-audio-subs.mkv");
+        assert_eq!(
+            *f.rec.loaded_after_calls.lock().unwrap(),
+            [0, 0],
+            "calls to mpv between FILE_LOADED and the listener"
+        );
+        f.player.shutdown();
     });
 }
 

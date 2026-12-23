@@ -89,10 +89,10 @@ impl GearPanel {
             };
             let mid = r.y + r.h / 2.0;
             match &item.kind {
-                ItemKind::Subpanel { icon, value, .. } => {
-                    let label_x = if let Some(icon) = icon {
+                GearRowKind::Page { target, value } => {
+                    let label_x = if let Some(icon) = page_icon(*target) {
                         p.icon(
-                            *icon,
+                            icon,
                             r.x + 10.0 + theme::BAR_ICON_SIZE / 2.0,
                             mid,
                             theme::BAR_ICON_SIZE,
@@ -141,7 +141,7 @@ impl GearPanel {
                         text_color,
                     );
                 }
-                ItemKind::Action {
+                GearRowKind::Action {
                     action, checked, ..
                 } => {
                     let slot_x = r.x + 10.0 + theme::BAR_ICON_SIZE / 2.0;
@@ -153,7 +153,7 @@ impl GearPanel {
                             theme::PANEL_ICON_SIZE,
                             theme::WARM,
                         );
-                    } else if *action == GearAction::LoadSubtitles {
+                    } else if *action == Action::LoadSubtitles {
                         p.icon(
                             Icon::Folder,
                             slot_x,
@@ -170,7 +170,7 @@ impl GearPanel {
                         text_color,
                     );
                 }
-                ItemKind::Divider => {}
+                GearRowKind::Divider => {}
             }
             if self.focus_visible && self.focus == Stop::Item(i) {
                 p.focus(r, ROW_RADIUS);

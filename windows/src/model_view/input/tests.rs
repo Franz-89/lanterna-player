@@ -22,32 +22,3 @@ fn a_pinch_zooms_by_the_ratio_of_the_distances() {
     assert_eq!(pinch_factor(0, 100), None);
     assert_eq!(pinch_factor(100, 0), None);
 }
-
-#[test]
-fn what_means_nothing_for_a_model_is_inert() {
-    for cmd in [
-        Command::TogglePause,
-        Command::FrameStep(1),
-        Command::FrameOrMinute(1),
-        Command::Screenshot,
-        Command::ShowStatistics,
-        Command::CycleRepeat,
-        Command::SeekStep(1),
-        Command::ToggleSubtitles,
-    ] {
-        assert!(is_inert(cmd), "{cmd:?}");
-    }
-    for cmd in [
-        Command::ModelZoom(1),
-        Command::ModelResetView,
-        Command::ToggleTurntable,
-        Command::ToggleWireframe,
-        Command::LookStep { yaw: 1, pitch: 0 },
-        Command::NextFile,
-        Command::PreviousFile,
-        Command::ToggleFullscreen,
-        Command::ShowPlaylist,
-    ] {
-        assert!(!is_inert(cmd), "{cmd:?}");
-    }
-}

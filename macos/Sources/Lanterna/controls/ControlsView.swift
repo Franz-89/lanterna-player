@@ -15,8 +15,8 @@ final class ControlsView: NSView {
     /// next-episode button (bottom right), above the bar.
     let skipPrompt = PromptButtonView(role: .skip)
     let nextPrompt = PromptButtonView(role: .next)
-    private var skipContent: PromptLayout.Content?
-    private var nextContent: PromptLayout.Content?
+    private var skipContent: PromptText?
+    private var nextContent: PromptText?
     /// False while a panel covers the video: the buttons are laid out but not shown.
     private(set) var promptsAvailable = true
     let osd = OSDView()
@@ -74,6 +74,7 @@ final class ControlsView: NSView {
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
         compass.alphaValue = 0
+        bottomBar.onRowChanged = { [weak self] in self?.refreshBarWidth() }
         osd.onExtraHeightChange = { [weak self] in self?.placeCastStatus() }
     }
 
@@ -132,7 +133,7 @@ final class ControlsView: NSView {
 
     /// The picture bar or the model bar changed what it holds (a timeline came or went): it takes the width its controls
     /// need.
-    func refreshBarWidth() {
+    private func refreshBarWidth() {
         if barMode == .picture || barMode == .model, bottomBar.frame != barFrame() { layoutChildren() }
     }
 
@@ -155,24 +156,16 @@ final class ControlsView: NSView {
     /// Where the bar sits. It stays here while hidden: the slide is an animation of the layer, and a hidden bar
     /// takes no pointer.
     func barFrame() -> CGRect {
-        if isPip {
-            let width = BarLayout.pipBarWidth(clientWidth: bounds.width)
-            return CGRect(
-                x: ((bounds.width - width) / 2).rounded(), y: bounds.height - Theme.pipBarMargin - Theme.pipBarH,
-                width: width, height: Theme.pipBarH)
-        }
-        if barMode == .compact {
-            return AudioGeometry.barFrame(client: CGSize(width: bounds.width, height: bounds.height - coverInset))
-                .offsetBy(dx: 0, dy: coverInset)
-        }
-        var width = SettingsLayout.barWidth(client: bounds.width, progress: layoutProgress)
-        // A picture without a timeline gets a bar as wide as its controls, in the middle.
-        if bottomBar.mode == .picture { width = bottomBar.imageBarWidth(available: width).rounded(.up) }
+        let mode = barMode
+        // The compact bar sits in the area below the title bar.
+        let top = mode == .compact ? coverInset : 0
+        let space = BarSpace(windowWidth: bounds.width, windowHeight: bounds.height - top, freeWidth: contentWidth)
+        var width = barRoom(space: space, mode: mode)
+        // A picture without a timeline gets a bar as wide as its controls.
+        if mode == .picture { width = bottomBar.imageBarWidth(available: width).rounded(.up) }
         // A model's bar is always as wide as its controls.
-        if bottomBar.mode == .model { width = bottomBar.modelBarWidth(available: width).rounded(.up) }
-        return CGRect(
-            x: max(((contentWidth - width) / 2).rounded(), 0), y: bounds.height - Theme.barMargin - Theme.barH,
-            width: width, height: Theme.barH)
+        if mode == .model { width = bottomBar.modelBarWidth(available: width).rounded(.up) }
+        return CGRect(barPlace(space: space, width: width, mode: mode)).offsetBy(dx: 0, dy: top)
     }
 
     /// Shows a message in the OSD capsule, placed clear of the title.
@@ -290,7 +283,7 @@ final class ControlsView: NSView {
     /// and the top of the (shown) bar, in this view's coordinates.
     func seekAnchor(fraction: Double) -> (x: CGFloat, barTop: CGFloat) {
         let seek = bottomBar.seek
-        let local = CGPoint(x: seek.frame.minX + BarLayout.sliderEdge + CGFloat(min(max(fraction, 0), 1)) * seek.trackWidth, y: 0)
+        let local = CGPoint(x: seek.frame.minX + SliderGeometry.edge + CGFloat(min(max(fraction, 0), 1)) * seek.trackWidth, y: 0)
         let x = convert(local, from: bottomBar).x
         return (x, barFrame().minY)
     }
@@ -299,7 +292,7 @@ final class ControlsView: NSView {
 
     /// Shows the skip button; a second line (`message`) rides under the label.
     func setSkipPrompt(label: String, message: String?, end: Bool, help: String? = nil) {
-        skipContent = PromptLayout.Content(label: label, message: message, end: end)
+        skipContent = PromptText(label: label, message: message, atEnd: end)
         skipPrompt.show(label: label, message: message, help: help)
         layoutPrompts()
     }
@@ -313,7 +306,7 @@ final class ControlsView: NSView {
     }
 
     func setNextPrompt(label: String, help: String, countdown: CountdownClock) {
-        nextContent = PromptLayout.Content(label: label, message: nil, end: true)
+        nextContent = PromptText(label: label, message: nil, atEnd: true)
         nextPrompt.show(label: label, help: help, countdown: countdown)
         layoutPrompts()
     }
@@ -342,15 +335,15 @@ final class ControlsView: NSView {
         guard skipContent != nil || nextContent != nil || !skipPrompt.isHidden || !nextPrompt.isHidden else { return }
         let bar = barFrame()
         let anchor = isShown ? bar : bar.offsetBy(dx: 0, dy: Theme.barSlide)
-        let placed = PromptLayout.layout(skip: skipContent, next: nextContent, bar: anchor, available: promptsAvailable)
+        let placed = promptPlaces(skip: skipContent, next: nextContent, bar: LayoutRect(anchor))
         for (view, spot) in [(skipPrompt, placed.skip), (nextPrompt, placed.next)] {
             guard let spot else {
                 view.isHidden = true
                 continue
             }
-            view.isHidden = !spot.visible
-            let reach = PromptLayout.ringReach
-            view.frame = spot.rect.insetBy(dx: -reach, dy: -reach)
+            view.isHidden = !(spot.shown && promptsAvailable)
+            let reach = FocusRingView.reach
+            view.frame = CGRect(spot.frame).insetBy(dx: -reach, dy: -reach)
         }
     }
 

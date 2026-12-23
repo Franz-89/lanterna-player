@@ -8,10 +8,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::srt::{self, Cue};
-use crate::cast::controller::{
-    decode_srt, extract_srt_args, run_capture_cancellable, run_pipe_cancellable,
-};
 use crate::cast::media::{SubCodec, SubtitleStream};
+use crate::common::process::{run_capture_cancellable, run_pipe_cancellable};
+use crate::common::srt_file::{decode_srt, extract_srt_args};
 use crate::{Player, Track, TrackKind};
 
 /// Where the lines of a subtitle track come from.
@@ -59,7 +58,7 @@ pub fn load_cues(
 }
 
 /// What [`load_cues_cancellable`] says when `stop` ended it.
-pub const CANCELLED: &str = crate::cast::controller::CANCELLED;
+pub const CANCELLED: &str = crate::common::process::CANCELLED;
 
 /// Like [`load_cues`]; ffmpeg is killed as soon as `stop` is set and the error is [`CANCELLED`].
 pub fn load_cues_cancellable(

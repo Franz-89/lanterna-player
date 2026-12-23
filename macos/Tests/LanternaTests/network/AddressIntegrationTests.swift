@@ -45,7 +45,7 @@ final class AddressIntegrationTests: XCTestCase {
         app.delegate.pasteAddress()
         XCTAssertTrue(waitForFile(address), "logged: \(app.logged)")
         // The key map sends ⌘V to the address paste; a text field gets the key first and keeps it.
-        XCTAssertEqual(KeyMap.action(keyCode: 9, characters: "v", modifiers: .command), .pasteAddress)
+        XCTAssertEqual(KeyMap.command(keyCode: 9, characters: "v", modifiers: .command), .pasteAddress)
     }
 
     func testOtherSchemesAreRefusedAndWhatPlaysKeepsPlaying() throws {

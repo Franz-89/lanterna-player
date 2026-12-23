@@ -18,7 +18,7 @@
 //! a panic. [`detect`] is the entry point; files with other extensions are skipped without opening.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek};
 use std::path::Path;
 
 use crate::video360::{dji, gopro, horizon, insta360};

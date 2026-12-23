@@ -74,25 +74,26 @@
 
 ### Step 16. Speech controller
 
-- [ ] Automatic flow, audio switch and cached subtitles as one controller in core, without locks of its own (M2-2, X1 auto flow and session candidates)
+- [x] Automatic flow, audio switch and cached subtitles as one controller in core, without locks of its own (M2-2, X1 auto flow and session candidates)
 
 ### Step 17. Commands, keys and menus
 
-- [ ] Command list, key table, menu state and enabled rules in core (X2-2, X2-3, W1-1, W2-3, L1-3)
+- [x] Command list with its gates and the key table in core, live position for the actions that record a time (X2-2, W1-1, L1-3, volume keys of M1-4)
+- [x] Menu state, entries, enabled rules and gear summaries in core (X2-3, W2-3), auto-hide with a screen reader (X2-10), small Windows findings (W1-12, W1-13)
 
 ### Step 18. Bottom bar
 
-- [ ] Bar layout and volume track in core (X2-1, W1-2)
+- [x] Bar layout and volume track in core (X2-1, W1-2)
 
 ## Phase C — Order inside core
 
 ### Step 19. One set of binary readers and process helpers
 
-- [ ] Box walker, endian and TIFF readers, JPEG segments, MP4 tracks, process runner, temporary names (C1-4, C1-11, C3-1, C3-2, C3-8, C3-9, C4-5, C4-6)
+- [x] Box walker, endian and TIFF readers, JPEG segments, MP4 tracks, process runner, temporary names (C1-4, C1-11, C3-1, C3-2, C3-8, C3-9, C4-5, C4-6)
 
 ### Step 20. One projection shader
 
-- [ ] One source for the 360 shader (C4-3)
+- [x] One source for the 360 shader (C4-3)
 
 ### Step 21. Wrap-up
 

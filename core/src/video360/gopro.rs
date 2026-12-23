@@ -26,7 +26,8 @@ use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::Path;
 
-use crate::video360::projection::{BoxHdr, MAX_STEPS, box_header, find_moov, read_at};
+use crate::common::binary::bmff::{BoxHdr, Walk, all_children, find_moov, track_entry};
+use crate::common::binary::read_at;
 
 pub use geometry::{EacLayout, MARGIN, OVERLAP, TRACK_SIZE};
 
@@ -111,34 +112,6 @@ pub fn inspect_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<MaxInfo> {
     Some(MaxInfo { layout, audio })
 }
 
-/// Every child box of `parent`, or `None` when the list is cut short: more boxes than `max`, the
-/// step budget spent, or a damaged box before the end. Detection accepts only a complete picture of
-/// the file's tracks.
-fn all_children<R: Read + Seek>(
-    r: &mut R,
-    parent: &BoxHdr,
-    len: u64,
-    steps: &mut usize,
-    max: usize,
-) -> Option<Vec<BoxHdr>> {
-    let (end, mut pos) = (parent.end(), parent.content());
-    let mut out = Vec::new();
-    // A box list may end with a few spare bytes, never with a box header's worth.
-    while pos.checked_add(8)? <= end {
-        if out.len() >= max || *steps >= MAX_STEPS {
-            return None;
-        }
-        *steps += 1;
-        let h = box_header(r, pos, end, len)?;
-        if h.end() > end {
-            return None;
-        }
-        pos = h.end();
-        out.push(h);
-    }
-    Some(out)
-}
-
 fn read_tracks<R: Read + Seek>(r: &mut R, len: u64) -> Option<Vec<Track>> {
     let mut steps = 0usize;
     let moov = find_moov(r, len, &mut steps)?;
@@ -157,11 +130,8 @@ fn read_trak<R: Read + Seek>(
     len: u64,
     steps: &mut usize,
 ) -> Option<Track> {
-    let find = |kids: &[BoxHdr], kind: &[u8; 4]| kids.iter().find(|k| &k.kind == kind).copied();
-    let kids = all_children(r, trak, len, steps, 32)?;
-    let mdia = find(&kids, b"mdia")?;
-    let kids = all_children(r, &mdia, len, steps, 16)?;
-    let hdlr = find(&kids, b"hdlr")?;
+    let found = track_entry(r, trak, len, steps, Walk::Complete)?;
+    let hdlr = found.hdlr?;
     // full box (4) + pre_defined (4) + handler type (4) + reserved (12), then the name.
     let take = hdlr.end().saturating_sub(hdlr.content()).min(64);
     let h = read_at(r, hdlr.content(), take, len)?;
@@ -174,20 +144,8 @@ fn read_trak<R: Read + Seek>(
         size: (0, 0),
         channels: 0,
     };
-    let minf = find(&kids, b"minf")?;
-    let kids = all_children(r, &minf, len, steps, 16)?;
-    let stbl = find(&kids, b"stbl")?;
-    let kids = all_children(r, &stbl, len, steps, 32)?;
-    let stsd = find(&kids, b"stsd")?;
-    // full box (4) + entry count (4), then the sample entries; the first one is read.
-    let count = read_at(r, stsd.content() + 4, 4, len)?;
-    if u32::from_be_bytes(count.as_slice().try_into().ok()?) == 0 {
-        return None;
-    }
-    let entry = box_header(r, stsd.content() + 8, stsd.end(), len)?;
-    if entry.end() > stsd.end() {
-        return None;
-    }
+    // The first sample entry, which lies inside `stsd`.
+    let entry = found.entry?;
     track.entry = entry.kind;
     // Fields read from the entry must lie inside it.
     let field = |r: &mut R, offset: u64, n: u64| {

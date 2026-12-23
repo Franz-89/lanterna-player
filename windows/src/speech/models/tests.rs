@@ -1,5 +1,5 @@
 use super::*;
-use lanterna_core::speech::model_policy::{GIB, Gpu};
+use lanterna_core::speech::model_policy::{GIB, Gpu, Plan, choose_translation};
 
 fn cap(gpu: Gpu, vram: u64, cpu: CpuState) -> Capacity {
     Capacity { gpu, vram, cpu }
@@ -17,7 +17,7 @@ fn windows_lets_the_light_model_fall_back_to_the_processor_and_never_the_7b() {
         Err(Why::NeedsGpu { gib_needed: 7.5 })
     );
     assert_eq!(
-        choose(TranslationChoice::Auto, &small),
+        choose_translation(TranslationChoice::Auto, &small, POLICY),
         Some(Plan {
             model: TranslationModel::Light,
             placement: Placement::Cpu
@@ -25,7 +25,7 @@ fn windows_lets_the_light_model_fall_back_to_the_processor_and_never_the_7b() {
     );
     let big = cap(Gpu::Discrete, 10 * GIB, CpuState::Untested);
     assert_eq!(
-        choose(TranslationChoice::Auto, &big),
+        choose_translation(TranslationChoice::Auto, &big, POLICY),
         Some(Plan {
             model: TranslationModel::Accurate,
             placement: Placement::Gpu

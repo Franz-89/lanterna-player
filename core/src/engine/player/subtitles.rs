@@ -145,19 +145,13 @@ impl Shared {
         store.set_preferences_for_key(key, prefs);
     }
 
-    /// Puts back the subtitles remembered for the file and returns the two selected tracks. `None`
-    /// when nothing is remembered and no track was `carried` over: mpv is not asked anything then.
     pub(super) fn restore_subtitles(
         &self,
         key: &str,
         file: &FileCtx,
-        carried: bool,
-    ) -> Option<(Option<i64>, Option<i64>)> {
+    ) -> (Option<i64>, Option<i64>) {
         // Look up added tracks only after FILE_LOADED, when mpv accepts sub-add.
         let prefs = lock(&self.resume).subtitle_preferences(key);
-        if !carried && !prefs.has_tracks() {
-            return None;
-        }
         let restore = || -> Result<()> {
             let mut primary = track_property(&self.mpv, "sid");
             if let Some(path) = &prefs.primary_external {
@@ -197,10 +191,10 @@ impl Shared {
         if let Err(e) = restore() {
             log::warn!("cannot restore subtitle preferences: {e}");
         }
-        Some((
+        (
             track_property(&self.mpv, "sid"),
             track_property(&self.mpv, "secondary-sid"),
-        ))
+        )
     }
 
     pub(super) fn remember_secondary_replacement(&self, file: &FileCtx, path: Option<&str>) {

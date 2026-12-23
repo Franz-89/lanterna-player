@@ -4,10 +4,10 @@ use crate::app::App;
 use crate::controls::osd::Osd;
 use crate::strings::{self, Key};
 use lanterna_core::media::formats::screenshot_path;
+use lanterna_kit::util::known_folder;
 use std::path::PathBuf;
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT};
 
 impl App {
     pub(crate) fn screenshot(&mut self) {
@@ -43,11 +43,6 @@ fn local_timestamp() -> String {
 
 /// `Pictures\Lanterna`, where screenshots go.
 pub fn screenshots_dir() -> Option<PathBuf> {
-    // SAFETY: the returned string is copied and freed with CoTaskMemFree.
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const _));
-        s.map(|s| PathBuf::from(s).join(strings::app_name()))
-    }
+    let pictures = known_folder(&FOLDERID_Pictures, KF_FLAG_DEFAULT).ok()?;
+    Some(pictures.join(strings::app_name()))
 }

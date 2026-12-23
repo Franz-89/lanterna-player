@@ -3,6 +3,8 @@
 
 use std::time::{Duration, Instant};
 
+use lanterna_core::common::motion::ease_out_cubic;
+
 use crate::controls::layout::WidgetId;
 
 /// What an animation drives.
@@ -22,12 +24,6 @@ pub enum Target {
     Hover(WidgetId),
     /// How far the volume slider has opened beside the speaker, 0..1.
     VolumeExpand,
-}
-
-/// Cubic ease-out: fast start, gentle stop.
-pub fn ease_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
 }
 
 #[derive(Debug, Clone, Copy)]

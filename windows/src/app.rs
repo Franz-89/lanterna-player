@@ -31,7 +31,7 @@ use crate::controls::osd::Osd;
 use crate::empty_state::recent_ui;
 use crate::i18n::language;
 use crate::panels::settings::preferences::{self, AbLoop};
-use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
+use crate::speech::speech_ui;
 
 pub(crate) fn video_dimensions(info: &MediaInfo) -> (u32, u32) {
     if matches!(info.video_rotation, 90 | 270) {
@@ -192,8 +192,6 @@ pub struct App {
     pub(crate) remote: crate::phone_remote::PhoneRemote,
     /// Generated subtitles: the run in progress and the track it feeds.
     pub(crate) speech: speech_ui::SpeechUi,
-    pub(crate) auto: auto_translate_ui::AutoUi,
-    pub(crate) translate: translate_ui::TranslateUi,
     pub(crate) subtitle_sync: crate::tracks::sync::SubtitleUi,
 
     // context menu, overlays and window modes
@@ -258,7 +256,7 @@ pub struct App {
     pub(crate) model: crate::model_view::host::ModelHost,
     pub(crate) ignore_next_up: bool,
     /// Wheel movement not yet worth a volume step.
-    pub(crate) wheel_rest: crate::platform::util::WheelRest,
+    pub(crate) wheel_rest: lanterna_core::input::WheelSteps,
     pub(crate) focus: Option<WidgetId>,
     pub(crate) focus_visible: bool,
     pub(crate) scrub: Option<f64>,
@@ -275,8 +273,7 @@ pub struct App {
     pub(crate) last_tooltip: Option<TooltipView>,
     pub(crate) bar_tooltip_candidate: Option<WidgetId>,
     pub(crate) bar_tooltip_for: Option<WidgetId>,
-    pub(crate) volume_expand_wanted: bool,
-    pub(crate) volume_collapse_armed: bool,
+    pub(crate) volume_opening: lanterna_core::controls::VolumeOpening,
 
     // 360 video
     pub(crate) projection: Projection,

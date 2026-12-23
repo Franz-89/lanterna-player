@@ -107,6 +107,7 @@ impl App {
         self.cancel_recent_resume();
         self.stop_recent_thumbs();
         self.loading = true;
+        self.speech_opening();
         if self.gear_open {
             self.close_settings();
         }
@@ -116,10 +117,7 @@ impl App {
         if self.profile.artwork == Artwork::Cover {
             self.clear_cover();
         }
-        self.translate_loading();
         self.cancel_subtitle_sync(false);
-        self.auto_show_subtitles();
-        crate::speech::file_changed();
         self.clear_ab_loop();
         self.dirty_empty = true;
         self.with_ui(|ui| ui.set_empty_visible(false));

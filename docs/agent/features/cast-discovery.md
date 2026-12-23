@@ -5,9 +5,9 @@ description: Finds DLNA TVs on the LAN, keeps the list of known ones and the rem
 tags: [cast, dlna, discovery]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-22T20:55:41+01:00
 covers: [core/src/cast/discovery.rs, core/src/cast/discovery/**, core/src/cast/device.rs, core/src/cast/device/**]
-src_hash: 20aa74e7a987
+src_hash: abfac12dd680
 ---
 PURPOSE: let the user pick a TV to cast to. Core owns the search, the merge of results and the TV capability table; each app only supplies its own network interfaces and draws the list.
 ENTRY: core/src/cast/mod.rs (re-exports `DeviceProfile`, `VideoCap`; the `discovery` module is used as `lanterna_core::cast::discovery`)

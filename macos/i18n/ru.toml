@@ -50,7 +50,6 @@ mac_load_subtitles_message = "Выберите файл субтитров"
 # Accessibility
 mac_previous_value = "Предыдущее значение"
 mac_next_value = "Следующее значение"
-mac_remaining = "Оставшееся время"
 mac_subtitles_active = "включены"
 mac_subtitles_inactive = "выключены"
 mac_seek_value = "{position} из {duration}"

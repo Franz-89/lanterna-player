@@ -34,13 +34,15 @@ impl Inner {
             WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),
             WidgetId::Info => self.execute(Command::ShowImageInfo),
             WidgetId::ResetView => self.execute(Command::ModelResetView),
-            WidgetId::Turntable => self.execute(Command::ModelToggleAutoRotate),
-            WidgetId::Wireframe => self.execute(Command::ModelToggleWireframe),
+            WidgetId::Turntable => self.execute(Command::ToggleTurntable),
+            WidgetId::Wireframe => self.execute(Command::ToggleWireframe),
             WidgetId::Skip => self.skip_now(),
             WidgetId::NextPlay => self.next_play_now(),
             WidgetId::Restore => self.leave_pip(),
             WidgetId::Close => self.window.close(),
             WidgetId::Seek | WidgetId::Volume => {}
+            // The empty window has widgets of its own.
+            WidgetId::OpenFile | WidgetId::Recent(_) => {}
         }
     }
 }

@@ -103,7 +103,8 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
 /// The text of the key called `name` in the catalogs (`video_files`), in the active language: for a
 /// name that comes from the core, which does not know this app's `Key`.
 pub fn text_named(name: &str) -> Option<&'static str> {
-    let index = KEY_NAMES.iter().position(|key| *key == name)?;
+    // The generator writes the names in alphabetical order.
+    let index = KEY_NAMES.binary_search(&name).ok()?;
     Some(TEXT[language() as usize][index])
 }
 
@@ -133,24 +134,8 @@ text_functions! {
     about_open_notices => AboutOpenNotices,
     about_tagline => AboutTagline,
     about_version => AboutVersion,
-    acc_elapsed => AccElapsed,
-    acc_fullscreen => AccFullscreen,
-    acc_mute => AccMute,
-    acc_next => AccNext,
-    acc_pause => AccPause,
-    acc_play => AccPlay,
-    acc_previous => AccPrevious,
-    acc_replay => AccReplay,
-    acc_seek => AccSeek,
-    acc_subtitles => AccSubtitles,
-    acc_cast => AccCast,
-    acc_total => AccTotal,
-    acc_unmute => AccUnmute,
-    acc_volume => AccVolume,
-    acc_windowed => AccWindowed,
     all_files => AllFiles,
     app_name => AppName,
-    aspect_auto => AspectAuto,
     compass_north => CompassNorth,
     empty_hint => EmptyHint,
     error_engine => ErrorEngine,
@@ -159,32 +144,15 @@ text_functions! {
     frame_back => FrameBack,
     frame_forward => FrameForward,
     last_file => LastFile,
-    load_subtitles => LoadSubtitles,
     load_subtitles_title => LoadSubtitlesTitle,
     media_files => MediaFiles,
-    menu_360 => Menu360,
     menu_about => MenuAbout,
-    menu_aspect => MenuAspect,
-    menu_audio => MenuAudio,
     menu_button => MenuButton,
-    menu_no_tracks => MenuNoTracks,
-    menu_playback => MenuPlayback,
-    menu_open_file => MenuOpenFile,
-    menu_settings => MenuSettings,
-    menu_speed => MenuSpeed,
-    menu_subtitles => MenuSubtitles,
-    menu_video => MenuVideo,
-    clear_recent => ClearRecent,
     clearer_dialogue => ClearerDialogue,
     continue_watching => ContinueWatching,
-    menu_open_recent => MenuOpenRecent,
-    menu_output_device => MenuOutputDevice,
-    menu_repeat => MenuRepeat,
-    output_device_default => OutputDeviceDefault,
     output_device_missing => OutputDeviceMissing,
     remember_recent => RememberRecent,
     remember_recent_hint => RememberRecentHint,
-    reset_delay => ResetDelay,
     subtitle_background => SubtitleBackground,
     subtitle_size => SubtitleSize,
     mode_always => ModeAlways,
@@ -199,14 +167,7 @@ text_functions! {
     osd_360_off => Osd360Off,
     osd_360_on => Osd360On,
     osd_360_unsupported => Osd360Unsupported,
-    picture_in_picture => PictureInPicture,
-    pip_close => PipClose,
     pip_keep_on_top_hint => PipKeepOnTopHint,
-    pip_restore => PipRestore,
-    projection_auto => ProjectionAuto,
-    projection_off => ProjectionOff,
-    projection_on => ProjectionOn,
-    projection_on_180 => ProjectionOn180,
     reset_view => ResetView,
     screenshot_failed => ScreenshotFailed,
     screenshot_saved => ScreenshotSaved,
@@ -228,9 +189,7 @@ text_functions! {
     settings_close => SettingsClose,
     settings_footnote => SettingsFootnote,
     settings_title => SettingsTitle,
-    subtitles_unavailable => SubtitlesUnavailable,
     shortcuts_close => ShortcutsClose,
-    shortcuts_spoken_or => ShortcutsSpokenOr,
     shortcuts_title => ShortcutsTitle,
     subtitle_files => SubtitleFiles,
     subtitles_failed => SubtitlesFailed,
@@ -239,14 +198,8 @@ text_functions! {
     window_size_double => WindowSizeDouble,
     window_size_half => WindowSizeHalf,
     window_size_original => WindowSizeOriginal,
-    subtitles_none => SubtitlesNone,
     subtitles_off => SubtitlesOff,
     unmuted => Unmuted,
-}
-
-/// Spoken name of a shortcut line: the keys, then what they do.
-pub fn shortcut_spoken(keys: &str, description: &str) -> String {
-    messages::shortcut_spoken(&word, keys, description)
 }
 
 /// OSD text for the zoom of a picture: the percentage, or "Fit" while it fills the window.
@@ -300,11 +253,6 @@ pub fn remaining_time(secs: f64) -> String {
     messages::remaining_time(&word, secs)
 }
 
-/// The remaining-time text of an already formatted `time`.
-pub fn remaining_time_text(time: &str) -> String {
-    format_text(Key::RemainingTime, &[("time", time)])
-}
-
 /// A signed delay with the language's millisecond unit: "+100 ms", "\u{2212}50 ms", "0 ms".
 pub fn delay_ms(ms: i64) -> String {
     messages::delay_ms(&word, ms)
@@ -336,11 +284,6 @@ pub fn seek_offset(secs: f64) -> String {
 
 pub fn speed(factor: f64) -> String {
     messages::speed(&word, factor)
-}
-
-/// Label of a speed in the menu: "Normal" at 1, otherwise "0,75×" with the language's separator.
-pub fn speed_label(factor: f64) -> String {
-    messages::speed_label(&word, factor)
 }
 
 /// Accessible name of a time label: "Elapsed time: 01:23".

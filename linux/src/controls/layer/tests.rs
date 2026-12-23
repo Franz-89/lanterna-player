@@ -6,6 +6,7 @@ use super::*;
 use crate::controls::model::{AbLoop, BarView};
 use crate::i18n::{Key, Lang};
 use crate::panels::playlist::PlaylistPanel;
+use lanterna_core::controls::BarFacts;
 
 /// Draws a frame of the layer (the bar with the A-B repeat, the playlist panel) over a stand-in
 /// for a video into PNG files in `dir`, to look at them. Called by `app::tests::render_png`, which has
@@ -15,13 +16,17 @@ pub(crate) fn render_png(dir: &str) {
     let (w, h) = (1280.0_f32, 720.0_f32);
     let widget: gtk::Widget = gtk::DrawingArea::new().upcast();
     let view = |ab_loop| BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_previous: true,
+            has_next: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         position: 150.0,
         duration: 600.0,
         buffered: 330.0,
         volume: 80.0,
-        has_previous: true,
-        has_next: true,
         ab_loop,
         ..BarView::default()
     };
@@ -55,7 +60,7 @@ pub(crate) fn render_png(dir: &str) {
     // a TV, the seek preview with a chapter name, a narrow window and the compact audio window.
     let full_view = |tweak: &dyn Fn(&mut BarView)| {
         let mut v = view(AbLoop::Off);
-        v.has_subtitles = true;
+        v.facts.has_subtitles = true;
         v.chapters = vec![0.0, 200.0, 400.0];
         tweak(&mut v);
         v
@@ -63,20 +68,20 @@ pub(crate) fn render_png(dir: &str) {
     let mut m = model(AbLoop::Off);
     m.bar.apply_view(&full_view(&|v| {
         v.volume = 115.0;
-        v.subtitles_on = true;
-        v.gear_open = true;
-        v.cast_available = true;
+        v.facts.subtitles_on = true;
+        v.facts.gear_open = true;
+        v.facts.cast_available = true;
     }));
     m.bar.set_volume_expand(1.0);
     frame("bar-volume-open", &m);
     m.bar.set_volume_expand(0.0);
     m.bar.apply_view(&full_view(&|v| {
         v.volume = 40.0;
-        v.paused = true;
-        v.show_remaining = true;
-        v.cast_available = true;
-        v.casting = true;
-        v.has_previous = false;
+        v.facts.paused = true;
+        v.facts.show_remaining = true;
+        v.facts.cast_available = true;
+        v.facts.casting = true;
+        v.facts.has_previous = false;
     }));
     if let Some(w) = m.bar.widget_mut(WidgetId::Seek) {
         w.hover_t = 1.0;
@@ -139,10 +144,9 @@ pub(crate) fn render_png(dir: &str) {
         m.bar
             .set_bar(lanterna_core::media::profile::BarSet::Compact);
         m.sync_geometry(aw, ah);
-        m.bar.apply_view(&BarView {
-            profile: MediaProfile::for_kind(MediaKind::Audio),
-            ..full_view(&|_| {})
-        });
+        let mut view = full_view(&|_| {});
+        view.facts.profile = MediaProfile::for_kind(MediaKind::Audio);
+        m.bar.apply_view(&view);
         m.bar.set_volume_expand(1.0);
         let snap = gtk::Snapshot::new();
         snap.append_color(
@@ -276,35 +280,43 @@ pub(crate) fn render_png(dir: &str) {
 
     // The gear panel above the bar: the root with the audio and chapter rows, a long page that
     // scrolls, and a page with the keyboard ring.
-    use crate::menus::{MenuState, TrackItem};
-    use crate::panels::gear::{GearPanel, GearState, GearView};
+    use crate::menus::{MenuFacts, MenuState, TrackItem};
+    use crate::panels::gear::{GearPage, GearPanel};
     let track = |id: i64, label: &str| TrackItem {
         id,
         label: label.into(),
     };
-    let state = GearState {
-        menu: MenuState {
+    let state = MenuState {
+        facts: MenuFacts {
             has_media: true,
-            audio: vec![track(1, "English"), track(2, "Italiano (Dolby Digital)")],
-            audio_current: Some(2),
-            subtitles: (1..=14)
-                .map(|i| track(10 + i, &format!("Subtitle {i}")))
-                .collect(),
-            subtitle_current: Some(12),
-            speed: 1.25,
-            ..crate::menus::MenuState::default()
+            ..MenuFacts::default()
         },
+        audio: vec![track(1, "English"), track(2, "Italiano (Dolby Digital)")],
+        audio_current: Some(2),
+        subtitles: (1..=14)
+            .map(|i| track(10 + i, &format!("Subtitle {i}")))
+            .collect(),
+        subtitle_current: Some(12),
+        speed: 1.25,
         chapters: vec![
-            (0, "Chapter 01".into(), 0.0),
-            (1, "Opening titles".into(), 200.0),
-            (2, "Finale".into(), 400.0),
+            crate::menus::ChapterItem {
+                title: "Chapter 01".into(),
+                start: 0.0,
+            },
+            crate::menus::ChapterItem {
+                title: "Opening titles".into(),
+                start: 200.0,
+            },
+            crate::menus::ChapterItem {
+                title: "Finale".into(),
+                start: 400.0,
+            },
         ],
         chapter_current: Some(1),
-        load: Some(1),
-        casting: false,
+        ..MenuState::default()
     };
     let mut m = model(AbLoop::Off);
-    m.bar.apply_view(&full_view(&|v| v.gear_open = true));
+    m.bar.apply_view(&full_view(&|v| v.facts.gear_open = true));
     let mut panel = GearPanel::new(&state, 0.0, Some(1), false);
     panel.hot = Some(crate::panels::gear::Part::Item(3));
     m.panel = Some(Panel::Gear(panel));
@@ -313,7 +325,7 @@ pub(crate) fn render_png(dir: &str) {
     m.sync_geometry(w, h);
     frame("gear-root", &m);
     let mut panel = GearPanel::new(&state, 0.0, Some(1), true);
-    panel.open_subpanel(GearView::Subtitles, &state);
+    panel.open_subpanel(GearPage::Subtitles, &state);
     m.panel = Some(Panel::Gear(panel));
     m.sync_geometry(w, h);
     if let Some(Panel::Gear(g)) = m.panel.as_mut() {

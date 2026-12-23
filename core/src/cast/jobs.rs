@@ -8,6 +8,7 @@ use super::{
     dlna::{CommandKind, DlnaError},
     machine::Tv,
 };
+use crate::common::util::lock;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -16,12 +17,12 @@ pub type ControllerSlot<C = CastController> = Arc<Mutex<Option<Arc<C>>>>;
 
 /// Removes the controller from the slot (the session is ending).
 pub fn take_controller<C>(slot: &ControllerSlot<C>) -> Option<Arc<C>> {
-    slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+    lock(slot).take()
 }
 
 /// The controller in the slot, if the worker has connected.
 pub fn controller_of<C>(slot: &ControllerSlot<C>) -> Option<Arc<C>> {
-    slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    lock(slot).clone()
 }
 
 /// What the jobs need from a controller. [`CastController`] is the real one; the tests use a fake.
@@ -200,7 +201,7 @@ impl<J: RecastJob> Recasts<J> {
     }
 
     fn lock(&self) -> MutexGuard<'_, RecastsInner<J>> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.inner)
     }
 
     /// Casts the file again with the choices of `job` (another audio or subtitle track). False when the
@@ -233,7 +234,7 @@ impl<J: RecastJob> Recasts<J> {
     /// cannot see a controller with nothing running and start a second worker beside the start.
     fn publish(&self, job: &J, controller: &Arc<J::Controller>) {
         let mut inner = self.lock();
-        *job.slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(controller));
+        *lock(job.slot()) = Some(Arc::clone(controller));
         inner.running = true;
     }
 

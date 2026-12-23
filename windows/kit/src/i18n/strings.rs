@@ -115,7 +115,8 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
 /// The text of the catalog entry called `id` (the `snake_case` name in `shared/i18n`), for the labels core
 /// names by id, such as the file types of the open dialog.
 pub fn text_by_id(id: &str) -> Option<&'static str> {
-    let index = KEY_IDS.iter().position(|known| *known == id)?;
+    // The generator writes the names in alphabetical order.
+    let index = KEY_IDS.binary_search(&id).ok()?;
     Some(TEXT[language() as usize][index])
 }
 
@@ -154,28 +155,13 @@ text_functions! {
     open_dialog_title => OpenDialogTitle,
     media_files => MediaFiles,
     all_files => AllFiles,
-    menu_screenshot => MenuScreenshot,
     menu_audio => MenuAudio,
     menu_subtitles => MenuSubtitles,
     menu_speed => MenuSpeed,
-    menu_aspect => MenuAspect,
-    menu_360 => Menu360,
-    menu_playback => MenuPlayback,
-    menu_video => MenuVideo,
-    projection_auto => ProjectionAuto,
-    projection_on => ProjectionOn,
-    projection_on_180 => ProjectionOn180,
-    projection_off => ProjectionOff,
     reset_view => ResetView,
-    menu_no_tracks => MenuNoTracks,
-    subtitles_none => SubtitlesNone,
     load_subtitles => LoadSubtitles,
-    speed_normal => SpeedNormal,
-    aspect_auto => AspectAuto,
-    always_on_top => AlwaysOnTop,
     picture_in_picture => PictureInPicture,
     menu_open_file => MenuOpenFile,
-    menu_settings => MenuSettings,
     menu_about => MenuAbout,
     subtitle_files => SubtitleFiles,
     load_subtitles_title => LoadSubtitlesTitle,
@@ -232,7 +218,6 @@ text_functions! {
     acc_windowed => AccWindowed,
     shortcuts_title => ShortcutsTitle,
     shortcuts_close => ShortcutsClose,
-    shortcuts_spoken_or => ShortcutsSpokenOr,
 }
 
 /// The title and application name, or just the application name without a title.
@@ -362,11 +347,6 @@ pub fn about_component_spoken(name: &str, version: &str, licence: &str) -> Strin
             ],
         )
     }
-}
-
-/// Spoken name of a shortcut line: the keys, then what they do.
-pub fn shortcut_spoken(keys: &str, description: &str) -> String {
-    messages::shortcut_spoken(&word, keys, description)
 }
 
 pub fn subtitle_track(label: &str) -> String {
