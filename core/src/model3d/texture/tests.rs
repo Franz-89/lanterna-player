@@ -79,7 +79,7 @@ fn files_and_unknown_formats() {
     ));
     assert!(matches!(
         decode_texture(&embedded(b"RIFF\0\0\0\0WEBPVP8 ".to_vec(), None)),
-        Err(ModelError::Unsupported(m)) if m.contains("WebP")
+        Err(ModelError::Malformed(_))
     ));
     assert!(matches!(
         decode_texture(&embedded(b"BM garbage".to_vec(), None)),
@@ -193,7 +193,7 @@ fn decode_all_refuses_textures_past_the_total_budget_and_waits_for_room() {
     let kept = AtomicUsize::new(TOTAL_BYTES - 8);
     let one = embedded(png(png::ColorType::Rgb, 2, 2, &[0; 12]), None);
     // 16 bytes of pixels do not fit in the 8 that are left.
-    assert!(decode_then(&one, &budget, &kept, |t| t).is_err());
+    assert!(decode_then(&one, &budget, &kept, &|t| t).is_err());
     assert_eq!(
         kept.load(Relaxed),
         TOTAL_BYTES - 8,
@@ -209,4 +209,62 @@ fn decode_all_refuses_textures_past_the_total_budget_and_waits_for_room() {
         })
         .collect();
     assert!(decode_all(&textures).iter().all(Result::is_ok));
+}
+
+/// A choice of a WebP header that promises pixels it does not have, then a real PNG.
+fn choice_with_a_broken_first() -> TextureSource {
+    let mut broken = b"RIFF\x20\0\0\0WEBPVP8 ".to_vec();
+    broken.extend_from_slice(&[0; 40]);
+    let good = png(png::ColorType::Rgb, 2, 1, &[10, 20, 30, 40, 50, 60]);
+    TextureSource::Choice(Arc::from(vec![
+        embedded(broken, Some("image/webp")),
+        embedded(b"\xABKTX 20\xBB\r\n\x1A\ngarbage".to_vec(), None),
+        embedded(good, Some("image/png")),
+    ]))
+}
+
+#[test]
+fn a_choice_uses_the_first_image_that_decodes() {
+    let source = choice_with_a_broken_first();
+    let expected = [10, 20, 30, 255, 40, 50, 60, 255];
+    assert_eq!(decode_texture(&source).unwrap().rgba, expected);
+    let texture = Texture {
+        source: source.clone(),
+        wrap_s: Wrap::Repeat,
+        wrap_t: Wrap::Repeat,
+        role: TextureRole::Color,
+    };
+    assert_eq!(decode_scene_texture(&texture).unwrap().rgba, expected);
+    assert_eq!(decode_all(&[texture]).remove(0).unwrap().rgba, expected);
+    let sources = [&source];
+    let reduced = decode_reduced(&sources, |t| t.rgba.len());
+    assert_eq!(reduced.into_iter().next().unwrap().unwrap(), 8);
+}
+
+#[test]
+fn a_choice_where_none_decodes_reports_the_first_error() {
+    let source = TextureSource::Choice(Arc::from(vec![
+        embedded(b"RIFF\x20\0\0\0WEBPVP8 ".to_vec(), None),
+        embedded(b"not an image".to_vec(), None),
+    ]));
+    assert!(matches!(
+        decode_texture(&source),
+        Err(ModelError::Malformed(_))
+    ));
+    let sources = [&source];
+    assert!(decode_reduced(&sources, |t| t).remove(0).is_err());
+}
+
+#[test]
+fn a_panic_in_a_decoder_that_is_not_ours_is_an_error_of_that_texture() {
+    let result = guarded(|| panic!("a decoder bug"));
+    assert!(matches!(result, Err(ModelError::Malformed(m)) if m.contains("decoder failed")));
+    let fine = guarded(|| {
+        Ok(DecodedTexture {
+            width: 1,
+            height: 1,
+            rgba: vec![0; 4],
+        })
+    });
+    assert!(fine.is_ok());
 }

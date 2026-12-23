@@ -8,6 +8,7 @@ use crate::model3d::resource::{self, MTL_LIMIT};
 use crate::model3d::scan::{Cursor, parse_f32};
 use crate::model3d::scene::{
     AlphaMode, Material, Relief, Texture, TextureRef, TextureRole, TextureSource, Warning, Wrap,
+    roughness_from_shininess,
 };
 
 /// Libraries read per model; more are left out with a warning.
@@ -251,7 +252,7 @@ impl Libraries {
                 }
                 b"ns" => {
                     if let Some(ns) = cur.float().filter(|v| v.is_finite()) {
-                        m.roughness = (2.0 / (ns.max(0.0) + 2.0)).sqrt().clamp(0.0, 1.0);
+                        m.roughness = roughness_from_shininess(ns);
                     }
                 }
                 b"illum" => m.unlit = cur.int() == Some(0),

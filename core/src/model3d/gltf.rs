@@ -9,10 +9,13 @@
 //! - Normals come from the file only when every primitive has them; otherwise they are generated for
 //!   the whole scene, so smoothing is consistent.
 //! - UV set 0 and `COLOR_0` are read; images are handed over undecoded.
-//! - Compressed files (Draco, meshopt) are refused with a named [`ModelError::Unsupported`].
+//! - Compressed files are expanded before the accessors are read: Draco primitives (`draco.rs`) and
+//!   meshopt buffer views (`meshopt.rs`) end up as the same accessors a plain file has.
 
 mod accessor;
+mod draco;
 mod material;
+mod meshopt;
 mod node;
 mod uri;
 
@@ -20,7 +23,7 @@ mod uri;
 mod tests;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -34,16 +37,21 @@ use super::color::{alpha_u8, linear_to_srgb_u8};
 use super::error::ModelError;
 use super::format::ModelFormat;
 use super::mesh::{MeshBuild, PARALLEL_MIN_TRIANGLES};
+use super::place::Placement;
 use super::resource::{self, BUFFER_LIMIT};
 use super::scene::{Part, Scene, UpAxis, Vertex, Warning};
 use accessor::{Acc, Ctx, bad, fill, fill_indices, read_indices};
-use node::Placement;
 use uri::Uri;
 
 /// Extensions the loader understands; any other one in `extensionsUsed` is ignored with a warning,
 /// in `extensionsRequired` it is an error.
-const SUPPORTED_EXTENSIONS: [&str; 3] = [
+const SUPPORTED_EXTENSIONS: [&str; 8] = [
     "KHR_mesh_quantization",
+    "KHR_draco_mesh_compression",
+    "EXT_meshopt_compression",
+    "KHR_meshopt_compression",
+    "EXT_texture_webp",
+    "KHR_texture_basisu",
     "KHR_texture_transform",
     "KHR_materials_unlit",
 ];
@@ -79,11 +87,9 @@ pub(super) fn load(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene, Model
     let mut build = MeshBuild::new(format, UpAxis::Y);
     check_extensions(&root, &mut build.warnings)?;
 
-    let ctx = Ctx {
-        buffers: load_buffers(&root, bin, base_dir, BUFFERS_TOTAL)?,
-        root: &root,
-    };
-    geometry(&ctx, &mut build)?;
+    let mut ctx = Ctx::new(&root, load_buffers(&root, bin, base_dir, BUFFERS_TOTAL)?);
+    ctx.decoded.views = meshopt::expand(&root, &ctx.buffers)?;
+    geometry(&mut ctx, &mut build)?;
     material::convert(&ctx, base_dir, &mut build);
     // The buffers are copied into the scene; generating normals needs the memory.
     drop(ctx);
@@ -109,15 +115,8 @@ fn split_glb(bytes: &[u8]) -> Result<Chunks<'_>, ModelError> {
 
 fn check_extensions(root: &json::Root, warnings: &mut Vec<Warning>) -> Result<(), ModelError> {
     for name in &root.extensions_required {
-        match name.as_str() {
-            "KHR_draco_mesh_compression" => {
-                return Err(ModelError::Unsupported("Draco".into()));
-            }
-            "EXT_meshopt_compression" | "KHR_meshopt_compression" => {
-                return Err(ModelError::Unsupported("meshopt".into()));
-            }
-            n if SUPPORTED_EXTENSIONS.contains(&n) => {}
-            n => return Err(ModelError::Unsupported(n.to_string())),
+        if !SUPPORTED_EXTENSIONS.contains(&name.as_str()) {
+            return Err(ModelError::Unsupported(name.clone()));
         }
     }
     for name in &root.extensions_used {
@@ -143,6 +142,11 @@ fn load_buffers<'a>(
     let mut by_data: HashMap<&str, Arc<Cow<[u8]>>> = HashMap::new();
     let mut taken = 0u64;
     for (i, b) in root.buffers.iter().enumerate() {
+        // The uncompressed fallback of meshopt views is never read: its views are decoded instead.
+        if meshopt::is_fallback(b) {
+            buffers.push(Arc::new(Cow::Borrowed(&[][..])));
+            continue;
+        }
         let want = usize::try_from(b.byte_length.0).unwrap_or(usize::MAX);
         let over = || bad(format!("the buffers together are more than {total} bytes"));
         let data: Arc<Cow<[u8]>> = match &b.uri {
@@ -243,13 +247,15 @@ fn backed(acc: &Acc) -> bool {
 
 /// Vertices and indices one placement of each mesh adds, from the counts the file declares, so that
 /// the limits can be checked while the node tree is walked and before anything is allocated.
-fn mesh_costs(root: &json::Root) -> Vec<[usize; 2]> {
+fn mesh_costs(root: &json::Root, served: &HashSet<usize>) -> Vec<[usize; 2]> {
     // Elements of an accessor that is backed by data (see `backed`); 0 for the others, which the
-    // geometry pass skips.
+    // geometry pass skips. A Draco stream backs the accessors it serves.
     let count = |i: Index<json::Accessor>| {
         root.accessors.get(i.value()).map_or(0, |a| {
             let n = usize::try_from(a.count.0).unwrap_or(usize::MAX);
-            let backed = a.buffer_view.is_some() || (a.sparse.is_some() && n <= MAX_UNBACKED_COUNT);
+            let backed = a.buffer_view.is_some()
+                || served.contains(&i.value())
+                || (a.sparse.is_some() && n <= MAX_UNBACKED_COUNT);
             if backed { n } else { 0 }
         })
     };
@@ -283,9 +289,21 @@ fn mesh_costs(root: &json::Root) -> Vec<[usize; 2]> {
         .collect()
 }
 
-fn geometry(ctx: &Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
+fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
     let root = ctx.root;
-    let placements = node::placements(root, &mesh_costs(root), [MAX_VERTICES, MAX_INDICES])?;
+    let served = draco::served_accessors(root);
+    let placements = node::placements(
+        root,
+        &mesh_costs(root, &served),
+        [MAX_VERTICES, MAX_INDICES],
+    )?;
+    let placed: Vec<usize> = (0..root.meshes.len())
+        .filter(|&mesh| placements.uses[mesh] > 0)
+        .collect();
+    let draco = draco::decode(ctx, &placed)?;
+    ctx.decoded.accessors = draco.accessors;
+    ctx.decoded.lists = draco.lists;
+    let ctx = &*ctx;
     let key = |s| Checked::Valid(s);
     let attribute = |p: &json::mesh::Primitive, s: Semantic| -> Result<Option<Acc>, ModelError> {
         p.attributes
@@ -305,6 +323,15 @@ fn geometry(ctx: &Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
             let mode = match prim.mode {
                 Checked::Valid(m) => m,
                 Checked::Invalid => return Err(bad("a primitive has an unknown mode")),
+            };
+            // The faces of a Draco strip are served as a triangle list.
+            let mode = if prim
+                .indices
+                .is_some_and(|i| ctx.decoded.lists.contains(&i.value()))
+            {
+                Mode::Triangles
+            } else {
+                mode
             };
             if matches!(
                 mode,
@@ -361,7 +388,10 @@ fn geometry(ctx: &Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
             if vtotal > MAX_VERTICES || itotal > MAX_INDICES {
                 return Err(bad("the model has too many vertices"));
             }
-            jobs.push(Job { place, prim });
+            jobs.push(Job {
+                place: &place.at,
+                prim,
+            });
         }
     }
     for (count, what) in [

@@ -253,7 +253,7 @@ jobs:
       - name: Install build dependencies
         id: deps
         run: |
-          dnf install -y --setopt=install_weak_deps=False gcc git rustup \
+          dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ git rustup \
             gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel pkgconf-pkg-config glslang
           rustup-init -y --profile minimal --component clippy,rustfmt
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
