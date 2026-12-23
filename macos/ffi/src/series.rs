@@ -379,6 +379,11 @@ impl SleepTimer {
         lock_unpoisoned(&self.inner).end_gain(remaining_secs, is_last_file)
     }
 
+    /// Whether the timer waits for the end of this file, or of the playlist that ends with it.
+    pub fn waits_for_end(&self, is_last_file: bool) -> bool {
+        lock_unpoisoned(&self.inner).waits_for_end(is_last_file)
+    }
+
     /// A file ended: whether the timer ran out with it.
     pub fn file_ended(&self, is_last_file: bool) -> bool {
         lock_unpoisoned(&self.inner).file_ended(is_last_file)
@@ -464,10 +469,11 @@ pub fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bool {
 pub enum FileEnd {
     Advanced,
     Stop,
+    Wait,
     Continue,
 }
 
-mirror_enum!(file_end::FileEnd, FileEnd; Advanced, Stop, Continue);
+mirror_enum!(file_end::FileEnd, FileEnd; Advanced, Stop, Wait, Continue);
 
 /// What the app knows at the end of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -481,23 +487,88 @@ pub struct FileEndFacts {
     pub in_pip: bool,
     pub autoplay_eligible: bool,
     pub next_started: bool,
+    pub selection: bool,
+    pub repeat: Repeat,
+    pub can_step: bool,
+    pub question_open: bool,
+    pub held: bool,
+}
+
+impl From<FileEndFacts> for file_end::FileEndFacts {
+    fn from(facts: FileEndFacts) -> Self {
+        Self {
+            sleep_stopped: facts.sleep_stopped,
+            overlay_held: facts.overlay_held,
+            next_finished_at_end: facts.next_finished_at_end,
+            next_cancelled: facts.next_cancelled,
+            sleep_plays_through: facts.sleep_plays_through,
+            is_last: facts.is_last,
+            in_pip: facts.in_pip,
+            autoplay_eligible: facts.autoplay_eligible,
+            next_started: facts.next_started,
+            selection: facts.selection,
+            repeat: facts.repeat.into(),
+            can_step: facts.can_step,
+            question_open: facts.question_open,
+            held: facts.held,
+        }
+    }
 }
 
 /// What the end of a file means for the playlist, given the facts.
 #[uniffi::export]
 pub fn decide_file_end(facts: FileEndFacts) -> FileEnd {
-    file_end::decide_file_end(file_end::FileEndFacts {
-        sleep_stopped: facts.sleep_stopped,
-        overlay_held: facts.overlay_held,
-        next_finished_at_end: facts.next_finished_at_end,
-        next_cancelled: facts.next_cancelled,
-        sleep_plays_through: facts.sleep_plays_through,
-        is_last: facts.is_last,
-        in_pip: facts.in_pip,
-        autoplay_eligible: facts.autoplay_eligible,
-        next_started: facts.next_started,
-    })
-    .into()
+    file_end::decide_file_end(facts.into()).into()
+}
+
+/// The same when the file ended on a TV: only the next file of a selection follows there.
+#[uniffi::export]
+pub fn decide_tv_end(facts: FileEndFacts) -> FileEnd {
+    file_end::decide_tv_end(facts.into()).into()
+}
+
+/// Whether an open panel keeps the next episode, which is due, from starting at the end of a file.
+#[uniffi::export]
+pub fn overlay_holds_next(overlay_open: bool, next_due: bool, selection: bool) -> bool {
+    file_end::overlay_holds_next(overlay_open, next_due, selection)
+}
+
+/// An end of file that waits for the answer to a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum HeldEnd {
+    Here,
+    OnTv,
+}
+
+impl From<HeldEnd> for file_end::HeldEnd {
+    fn from(held: HeldEnd) -> Self {
+        match held {
+            HeldEnd::Here => Self::Here,
+            HeldEnd::OnTv => Self::OnTv,
+        }
+    }
+}
+
+/// What a beat of the clock does with a held end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum HeldEndPlan {
+    Keep,
+    Forget,
+    Decide,
+}
+
+mirror_enum!(file_end::HeldEndPlan, HeldEndPlan; Keep, Forget, Decide);
+
+/// Whether an end that waits for an answer is decided now.
+#[uniffi::export]
+pub fn held_end_plan(
+    held: HeldEnd,
+    question_open: bool,
+    at_end: bool,
+    paused: bool,
+    casting: bool,
+) -> HeldEndPlan {
+    file_end::held_end_plan(held.into(), question_open, at_end, paused, casting).into()
 }
 
 /// What the app knows when it asks whether the buttons over the video may show.
@@ -510,6 +581,7 @@ pub struct PromptFacts {
     pub casting: bool,
     pub eof_reached: bool,
     pub overlay_open: bool,
+    pub question_open: bool,
 }
 
 /// Whether the prompts over the video may show now.
@@ -523,6 +595,7 @@ pub fn prompts_allowed(facts: PromptFacts) -> bool {
         casting: facts.casting,
         eof_reached: facts.eof_reached,
         overlay_open: facts.overlay_open,
+        question_open: facts.question_open,
     })
 }
 
@@ -700,8 +773,44 @@ mod tests {
             in_pip: true,
             autoplay_eligible: true,
             next_started: false,
+            selection: false,
+            repeat: Repeat::Off,
+            can_step: false,
+            question_open: false,
+            held: false,
         };
         assert_eq!(decide_file_end(facts), FileEnd::Advanced);
+        assert_eq!(decide_tv_end(facts), FileEnd::Continue);
+        let chosen = FileEndFacts {
+            autoplay_eligible: false,
+            selection: true,
+            ..facts
+        };
+        assert_eq!(decide_file_end(chosen), FileEnd::Advanced);
+        assert_eq!(decide_tv_end(chosen), FileEnd::Advanced);
+        let repeats = Repeat::File;
+        assert_eq!(
+            decide_file_end(FileEndFacts {
+                repeat: repeats,
+                ..chosen
+            }),
+            FileEnd::Continue
+        );
+        let asked = FileEndFacts {
+            question_open: true,
+            ..chosen
+        };
+        assert_eq!(decide_file_end(asked), FileEnd::Wait);
+        assert_eq!(
+            held_end_plan(HeldEnd::Here, false, true, true, false),
+            HeldEndPlan::Decide
+        );
+        assert_eq!(
+            held_end_plan(HeldEnd::OnTv, true, false, true, false),
+            HeldEndPlan::Keep
+        );
+        assert!(overlay_holds_next(true, true, false));
+        assert!(!overlay_holds_next(true, true, true));
         assert_eq!(gain_to_ask(0.5, false), 1.0);
         assert!(fade_allowed(false, false, true));
     }

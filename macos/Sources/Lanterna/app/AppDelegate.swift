@@ -261,13 +261,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 // An address that failed already said so, with its own message.
                 if addressFailed { addressFailed = false } else { openFailed(Strings.cannotOpen) }
             case .eof:
-                // The next episode, or a sleep timer waiting for the end, may take the end of the file first.
-                let end = controls.hasMedia && !controls.cast.isActive ? controls.series.fileEnded() : .continue
-                if end != .continue { return }
-                // "Repeat folder": after the last file the first one starts again (the playlist wraps).
-                if controls.repeatMode == .folder, controls.hasMedia, controls.canStep(forward: true) {
-                    controls.stepFile(forward: true, play: true)
-                }
+                // The core decides whether the next file starts (or the first, when the folder repeats).
+                if controls.hasMedia, !controls.cast.isActive { controls.series.fileEnded() }
             case .quit: break
             }
         }

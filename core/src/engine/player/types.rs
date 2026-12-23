@@ -235,6 +235,11 @@ pub trait PlayerListener: Send + Sync {
     fn on_address_error(&self, message: String) {
         self.on_error(message);
     }
+    /// A file of a selection could not be opened and the next one is on its way in its place, so
+    /// [`on_error`](Self::on_error) and [`on_end_of_file`](Self::on_end_of_file) are not called for it:
+    /// playback goes on. The app says that a file could not be opened. Told on the thread that asked for
+    /// the step when the file was refused before it started. Optional.
+    fn on_file_skipped(&self, _message: String) {}
     /// Playback (re)started after loading or seeking; the first call after `on_file_loaded`
     /// means the first frame is on screen. Optional.
     fn on_playback_restarted(&self) {}

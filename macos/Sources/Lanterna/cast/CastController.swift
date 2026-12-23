@@ -133,6 +133,10 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         let paused = left.paused
         // The file is at the position of the TV already.
         controls.castPlayer?.run("resume after casting") { try $0.setPaused(paused: paused) }
+        if left.notice == .ended, goesOn() {
+            onChange?()
+            return
+        }
         if let notice = left.notice {
             let shown = CastModel.notice(notice)
             controls.osd(shown.text, severity: shown.severity, hold: max(shown.hold ?? shown.severity.hold, Theme.osdHoldLong))
@@ -140,11 +144,27 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         onChange?()
     }
 
+    /// The file ended on the TV and another one of its selection follows there: it is on its way, and `nextLoaded`
+    /// casts it.
+    func goesOn() -> Bool {
+        guard controls.hasMedia, let coordinator, controls.series.tvEnded(), coordinator.nextFileFollows() else { return false }
+        controls.series.startNextFile()
+        return true
+    }
+
+    /// The file that has just loaded goes to the TV when it follows the one that ended there.
+    func nextLoaded() {
+        guard let tv = coordinator?.tvForNext() else { return }
+        start(deviceId: tv)
+        coordinator?.nextFileDone()
+    }
+
     // MARK: Starting and stopping
 
     func start(deviceId: UInt64) {
         guard !isActive, controls.hasMedia, let coordinator, let info = controls.info, let player = controls.castPlayer?.player else { return }
-        let local = controls.localState
+        // A file that has just loaded for the TV is told before its own state, so that one is read from the player.
+        let local = coordinator.tvForNext() == nil ? controls.localState : player.state()
         let title = controls.castTitle
         let request = CastRequest(
             deviceId: deviceId, path: info.path, title: title, position: local.position, duration: local.duration,

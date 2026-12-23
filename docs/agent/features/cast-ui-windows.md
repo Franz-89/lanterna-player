@@ -5,14 +5,15 @@ description: The Windows side of casting to a TV - adapter filter, firewall rule
 tags: [cast, windows, firewall]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:21:05+01:00
+timestamp: 2026-12-23T09:52:03+01:00
 covers: [windows/src/cast/**, windows/src/cast.rs]
-src_hash: 5c2486fa49fe
+src_hash: 72ad1601b5a7
 ---
 PURPOSE: connect the shared cast core to the Win32 app: which adapters to search from, getting the TV through Windows Defender Firewall, running start/stop on workers, and turning the window into a remote while a TV plays.
 ENTRY: windows/src/cast.rs (module root); `windows/src/cast/cast_ui.rs` (`impl App`: the UI side) around core's `cast::session::Cast` (`CastState::mode`)
 - search: `App::schedule_cast_search` / `on_cast_search_timer` → `Cast::search`
 - start/stop: `App::start_cast(device_id)` → `cast_request` → `Cast::start`; `stop_cast`, `cast_left`, `cast_shutdown`; `carry_out(Outcome)` does what the core asks of the player and the screen
+- next file of a selection: `cast_goes_on` (from `cast_left` on `Message::Ended`, when `series_tv_ended` says so) opens it, `cast_next_loaded` (end of the file load) casts it to the same TV; the player forgets it by itself when it does not open (features/cast-session)
 - events: `CoreEvent::Cast(CastEvent)` through the app event queue → `App::on_cast_event`; timers `TIMER_CAST_SEARCH`, `TIMER_CAST_TICK` (1 s), `TIMER_CAST_RECAST` (400 ms debounce) in `windows/src/app.rs`
 - transport while casting: `cast_command`, `cast_media_key`, `cast_seek_to`, `cast_set_volume`, `cast_tracks_changed`
 FLOW:

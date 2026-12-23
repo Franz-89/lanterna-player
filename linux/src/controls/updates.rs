@@ -62,6 +62,8 @@ impl Inner {
                 self.osd_warning(|| i18n::text(Key::OsdInsta360Slow).to_owned())
             }
             Update::SlowPlayback => {}
+            // One file of a selection: the next one is on its way, so nothing here goes.
+            Update::FileSkipped => self.osd_error(|| i18n::error_open().to_owned()),
             Update::RotationNotSaved => {
                 self.osd_warning(|| i18n::text(Key::RotationNotSaved).to_owned())
             }
@@ -70,7 +72,7 @@ impl Inner {
             Update::State => self.on_state(),
             Update::Ended(reason) => {
                 let eof = *reason == lanterna_core::EndReason::Eof;
-                // The next episode, the sleep timer or a cancelled countdown decide first.
+                // The core decides whether the next file starts (or the first, when the folder repeats).
                 let end = if eof
                     && self.s.borrow().wanted
                     && self.s.borrow().loading == 0
@@ -81,19 +83,6 @@ impl Inner {
                     crate::series::FileEnd::Continue
                 };
                 if end == crate::series::FileEnd::Advanced {
-                    return;
-                }
-                // Repeating the folder: the last file is followed by the first.
-                if end == crate::series::FileEnd::Continue
-                    && eof
-                    && self.controller.repeat() == lanterna_core::Repeat::Folder
-                    && self.s.borrow().wanted
-                    && self.can_step_file(true)
-                {
-                    // The loop belongs to the file that ended; the next one is on its way.
-                    self.clear_ab_loop();
-                    self.begin_loading();
-                    self.play_following_episode();
                     return;
                 }
                 self.show_cursor();
@@ -310,6 +299,7 @@ impl Inner {
                 None => i18n::text(key).to_owned(),
             });
         }
+        self.cast_next_loaded();
     }
 
     /// The open Insta360 file now plays as its low-resolution LRV preview, from the same place.

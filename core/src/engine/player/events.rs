@@ -378,7 +378,7 @@ impl Shared {
             return false;
         }
         if name == "pause" && matches!(value, MpvNode::Flag(false)) {
-            lock(&self.file).elsewhere = None;
+            lock(&self.file).goes_on_here();
         }
         let mut notify_eof = false;
         let mut save_now = false;
@@ -497,10 +497,13 @@ impl Shared {
             EndFileReason::Eof => self.on_eof(),
             EndFileReason::Error => {
                 self.clear_log_colors();
-                let recovered = {
+                let (was_loaded, recovered) = {
                     let mut f = lock(&self.file);
                     let was_loaded = std::mem::replace(&mut f.loaded, false);
-                    self.recover_from_failed_preview(&mut f, was_loaded)
+                    (
+                        was_loaded,
+                        self.recover_from_failed_preview(&mut f, was_loaded),
+                    )
                 };
                 if recovered {
                     *dirty = true;
@@ -508,6 +511,16 @@ impl Shared {
                 }
                 lock(&self.image_view).loaded = false;
                 let msg = error.unwrap_or_else(|| "unknown error".to_string());
+                // A file that stops in the middle (a disk or a share that went away) stays with its
+                // error: the next one would fail too. A running slideshow goes on in its own way.
+                let slideshow = lock(&self.slideshow).is_running();
+                if !was_loaded && !slideshow && self.open_after_failed() {
+                    let message = format!("cannot play file: {msg}");
+                    self.call_listener("on_file_skipped", |l| l.on_file_skipped(message));
+                    *dirty = true;
+                    return;
+                }
+                self.hand_over_ends();
                 let network = lock(&self.file).address.is_some();
                 self.call_listener("on_error", |l| {
                     if network {
@@ -553,6 +566,7 @@ impl Shared {
                 return;
             };
             info.loaded_at = loaded_at;
+            f.skipped = 0;
             // Tracks added between the hook and now (sub-auto) are already in the observed list.
             if let Some(t) = &f.observed_tracks
                 && !t.is_empty()

@@ -8,7 +8,10 @@ use crate::panels::settings::preferences::AbLoop;
 use crate::series::prompts::{CountdownClock, PromptButton};
 use crate::strings::{self, Key};
 use lanterna_core::Repeat;
-use lanterna_core::media::file_end::{FileEnd, FileEndFacts, decide_file_end};
+use lanterna_core::media::file_end::{
+    FileEnd, FileEndFacts, HeldEnd, HeldEndPlan, decide_file_end, decide_tv_end, held_end_plan,
+    overlay_holds_next,
+};
 use lanterna_core::media::next_episode::NextView;
 use lanterna_core::media::prompts::{
     NextKey, PromptKeyAction, autoplay_eligible, autoplay_settings_enabled, next_prompt_key,
@@ -161,6 +164,7 @@ impl App {
 
     /// A file reached its end: what the playlist should do.
     pub(crate) fn series_file_ended(&mut self) -> FileEnd {
+        let held = self.series.held_end.take();
         let is_last = self.is_last_file();
         if self.series.sleep.file_ended(is_last) {
             self.sleep_fire();
@@ -172,8 +176,9 @@ impl App {
         self.series
             .next
             .set_enabled(self.next_autoplay_settings_enabled());
-        let overlay_held =
-            self.overlay_open() && (self.series.next_counting || self.next_autoplay_eligible());
+        let selection = self.plays_selection();
+        let next_due = self.series.next_counting || self.next_autoplay_eligible();
+        let overlay_held = overlay_holds_next(self.overlay_open(), next_due, selection);
         if overlay_held {
             log::info!("next episode: file ended while overlay open, stopping");
             self.series.next.cancel();
@@ -192,6 +197,11 @@ impl App {
             in_pip: self.win.is_pip(),
             autoplay_eligible: self.next_autoplay_eligible(),
             next_started: false,
+            selection,
+            repeat: self.repeat,
+            can_step: self.can_step_file(true),
+            question_open: self.speech_asks(),
+            held: held.is_some(),
         });
         if next_finished_at_eof {
             self.series.next_counting = false;
@@ -199,9 +209,62 @@ impl App {
         }
         // A countdown that finished with the file starts nothing when the sleep timer says stop.
         if decision == FileEnd::Advanced {
-            log::info!("next episode: file ended, playing next");
+            log::info!("file ended, playing the next one (selection: {selection})");
             self.step_file(true, true);
+        } else if decision == FileEnd::Wait {
+            self.hold_end(HeldEnd::Here);
         }
         decision
+    }
+
+    /// The next file waits for the answer to an open question; the clock looks for it.
+    fn hold_end(&mut self, end: HeldEnd) {
+        log::info!("file ended under a question: the next one waits");
+        self.series.held_end = Some(end);
+        self.series_ensure_timer();
+    }
+
+    /// One beat for an end that waits for an answer.
+    pub(super) fn decide_held_end(&mut self) {
+        let Some(held) = self.series.held_end else {
+            return;
+        };
+        let at_end = self.st.eof_reached && self.has_media && !self.loading;
+        let casting = self.cast_active();
+        match held_end_plan(held, self.speech_asks(), at_end, self.st.paused, casting) {
+            HeldEndPlan::Keep => {}
+            HeldEndPlan::Forget => self.series.held_end = None,
+            HeldEndPlan::Decide if held == HeldEnd::Here => {
+                self.series_file_ended();
+            }
+            HeldEndPlan::Decide => {
+                self.cast_goes_on();
+            }
+        }
+    }
+
+    fn plays_selection(&self) -> bool {
+        self.engine.player().is_some_and(|p| p.plays_selection())
+    }
+
+    /// The file being cast reached its end on the TV: whether the next one goes there now.
+    pub(crate) fn series_tv_ended(&mut self) -> bool {
+        let held = self.series.held_end.take();
+        let is_last = self.is_last_file();
+        let decision = decide_tv_end(FileEndFacts {
+            sleep_stopped: self.series.sleep_stopped || self.series.sleep.waits_for_end(is_last),
+            next_cancelled: self.series.next.is_cancelled(),
+            is_last,
+            selection: self.plays_selection(),
+            repeat: self.repeat,
+            can_step: self.can_step_file(true),
+            question_open: self.speech_asks(),
+            held: held.is_some(),
+            ..FileEndFacts::default()
+        });
+        if decision == FileEnd::Wait {
+            self.hold_end(HeldEnd::OnTv);
+        }
+        decision == FileEnd::Advanced
     }
 }

@@ -93,6 +93,8 @@ pub(crate) enum Raw {
     },
     /// An Insta360 file plays slowly and has no LRV preview to fall back to.
     SlowPlayback,
+    /// See [`super::Update::FileSkipped`].
+    FileSkipped,
     /// The turn of a JPEG photo could not be written to its file: it stays on the view only.
     RotationNotSaved,
     /// The player has the new horizon levelling setting.
@@ -211,6 +213,11 @@ impl PlayerListener for BridgeListener {
 
     fn on_log_colors_unavailable(&self, file: String, reason: String) {
         self.0.push(Raw::LogColorsGone { file, reason });
+    }
+
+    fn on_file_skipped(&self, message: String) {
+        log::warn!("skipped a file of the selection: {message}");
+        self.0.push(Raw::FileSkipped);
     }
 
     fn on_slow_playback(&self) {
