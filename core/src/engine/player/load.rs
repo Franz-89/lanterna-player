@@ -367,8 +367,14 @@ impl Shared {
             f.insta = InstaFile::after_load(previous, new, false);
             let mut iv = lock(&self.image_view);
             (iv.loaded, iv.is_image, iv.dirty) = prev_iv;
+            drop(iv);
+            // A change of the photo editor made meanwhile is still to be shown.
+            if self.editing() {
+                self.wake_view();
+            }
             return Err(CoreError::OpenRefused(e.to_string()));
         }
+        self.edit_replaced();
         // mpv has the new file: a model that was open is closed (a refused load leaves it open).
         self.set_model(f, None);
         self.hand_over_loads(f.generation + 1, same_recording);
@@ -768,6 +774,7 @@ impl Shared {
             }
             (key, prefs, choice)
         };
+        self.clear_finished_edit();
         f.log_notice = self.restore_log_colors(MediaProfile::for_kind(kind), key.as_deref());
         // The preview (or the original loaded again after its preview failed) looks the way the
         // file before it does now, from its first frame: the view and the projection choice are the

@@ -5,9 +5,9 @@ description: Feature-folder layout shared by core and the three apps, where test
 tags: [conventions, tests, samples, layout]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T09:52:03+01:00
+timestamp: 2026-12-23T12:59:48+01:00
 covers: [core/tests/common/http.rs, core/tests/common/mod.rs, core/tests/common/paths.rs, core/tests/common/poll.rs, core/tests/integration/main.rs, core/tests/integration/support.rs, core/examples/support/**, tools/make-samples.sh, tools/make-subtitle-sync-sample.py, core/.gitignore, tools/agent_docs.py]
-src_hash: 3d737cbe0d5a
+src_hash: 9dc2655267f1
 ---
 PURPOSE: One layout everywhere so a feature is found by the same name in core and in each app, tests sit next to the code they check, and every developer can regenerate the same synthetic media.
 ENTRY: `tools/make-samples.sh` (writes `samples/`); `core/tests/common/mod.rs` (helpers included by every test target); `core/tests/integration/main.rs` (single `integration` test target)

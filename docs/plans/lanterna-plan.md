@@ -1719,7 +1719,8 @@ Still to do, found during this work:
 #### 7.M.3 Core
 
 - [x] `core/src/image/edit/`: the list of adjustments, undo and redo, reset; tests
-- [ ] Comparison with the original
+- [x] Comparison with the original
+- [x] Editing session in the player with a live preview: mpv hooks on Windows, one pass of the host on macOS and Linux (12 megapixels on Windows: opens in 67 ms, 266 ms the very first time; a change is on screen in 17 to 34 ms)
 - [x] Geometry: quarter turns, mirror, straighten, crop free or with fixed shapes (original, 1:1, 4:3, 3:2, 16:9)
 - [x] White: automatic, picker on a gray point, temperature, tint
 - [x] Light and colour: exposure, contrast, highlights, shadows, saturation, automatic "Enhance"

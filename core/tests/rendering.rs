@@ -13,33 +13,19 @@ use lanterna_core::{
     EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ProjectionKind,
     SeekPrecision, Settings,
 };
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GW_CHILD, GetWindow, IsWindow, MSG,
-    PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
-};
-use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 mod common;
+#[allow(dead_code)]
+#[path = "common/window.rs"]
+mod window;
 use common::mpv::run_mpv;
 use common::paths::{sample, sample_or_skip};
 use common::poll::poll_until;
+use window::{TestWindow, pump};
 
 const WIN_W: i32 = 640;
 const WIN_H: i32 = 360;
-
-/// Drains the calling thread's message queue.
-fn pump() {
-    // SAFETY: plain message loop on the thread that owns the window.
-    unsafe {
-        let mut msg = MSG::default();
-        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-}
 
 /// Polls `cond` while pumping the window's messages.
 fn wait_for(secs: u64, what: &str, mut cond: impl FnMut() -> bool) {
@@ -57,59 +43,6 @@ fn settle(ms: u64) {
     while Instant::now() < end {
         pump();
         std::thread::sleep(Duration::from_millis(15));
-    }
-}
-
-/// A small visible top-left window (not minimised, not activated) mpv renders into.
-struct TestWindow(HWND);
-
-impl TestWindow {
-    fn new() -> TestWindow {
-        // SAFETY: creating a window of the built-in STATIC class on the calling thread.
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                w!("STATIC"),
-                w!("lanterna rendering test"),
-                WS_POPUP | WS_VISIBLE,
-                0,
-                0,
-                WIN_W,
-                WIN_H,
-                None,
-                None,
-                None,
-                None,
-            )
-        }
-        .expect("create window");
-        // SAFETY: valid window handle.
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        }
-        pump();
-        TestWindow(hwnd)
-    }
-
-    fn wid(&self) -> i64 {
-        self.0.0 as i64
-    }
-
-    /// True while mpv still has a child window inside ours.
-    fn has_child(&self) -> bool {
-        // SAFETY: valid handle.
-        unsafe { GetWindow(self.0, GW_CHILD).is_ok() }
-    }
-}
-
-impl Drop for TestWindow {
-    fn drop(&mut self) {
-        // SAFETY: the window belongs to this thread.
-        unsafe {
-            if IsWindow(Some(self.0)).as_bool() {
-                let _ = DestroyWindow(self.0);
-            }
-        }
     }
 }
 
@@ -165,7 +98,7 @@ fn start_with(
     data: tempfile::TempDir,
     configure: impl FnOnce(&mut PlayerConfig),
 ) -> Rig {
-    let win = TestWindow::new();
+    let win = TestWindow::new(WIN_W, WIN_H);
     let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
     cfg.wid = Some(win.wid());
     cfg.mpv_options = vec![

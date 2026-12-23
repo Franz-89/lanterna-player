@@ -139,6 +139,10 @@ impl Shared {
         if screen.is_none() && target.is_none() {
             return;
         }
+        // The photo editor shows the picture as it is; the rendering is made again after it.
+        if self.editing() {
+            return;
+        }
         let mut f = lock(&self.file);
         if !f.loaded || !f.is_image() {
             return;
@@ -204,9 +208,27 @@ impl Shared {
         self.spawn_rendering(
             generation,
             "render the picture in HDR".into(),
-            move |s| lock(&s.hdr).screen == Some(screen),
+            move |s| lock(&s.hdr).screen == Some(screen) && !s.editing(),
             move |cache| prepare_hdr(&gain_map, sniffed, cache, screen),
         );
+    }
+
+    /// The photo editor opens: the picture's own track is on screen again, and no rendering counts as
+    /// made.
+    pub(super) fn drop_hdr_rendering(&self, f: &mut FileCtx) {
+        let generation = f.generation;
+        if lock(&self.hdr).target.is_none_or(|(g, _)| g != generation) {
+            return;
+        }
+        let put_back = self
+            .swap_out_hdr(f, generation)
+            .inspect_err(|e| log::warn!("cannot put the picture back to edit it: {e}"))
+            .unwrap_or(false);
+        let mut hdr = lock(&self.hdr);
+        hdr.target = None;
+        if put_back {
+            hdr.notice = Some((generation, false));
+        }
     }
 
     /// Puts the picture's own track back and drops the rendering; whether there was one. Lock
