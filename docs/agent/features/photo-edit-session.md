@@ -17,7 +17,7 @@ FLOW:
 3. `edit_save` runs on its own worker (features/photo-save). Before the first overwrite the original is copied to the folder of the session, and later saves start from it.
 4. `edit_end`, another file, or the file changed on disk: mpv's options and the view from before come back; an overwritten file is loaded again.
 DATA: preview where mpv draws (Windows): two user hooks, written to a folder of the session in the cache. MAIN places the pixels (mirror, straighten, crop, zoom and pan at the resolution of the window, with `keepaspect=no`), OUTPUT colours them with `Chain::glsl`. Numbers are dynamic parameters; the colour hook is written again only when a curve changes. Quarter turns alone use `video-rotate`.
-- Preview where the host draws (macOS, Linux; `render_api`): `edit_pass(width, height)` gives the size of the texture mpv draws into (`flip_y` false), uniforms and the curve table; the shader is `image::edit::edit_pass_glsl(es)`. Upload the table when `curves_revision` changes.
+- Preview where the host draws (macOS, Linux; `render_api`): `edit_pass(width, height)` gives the size of the texture mpv draws into (`flip_y` false), uniforms and the curve table; the shader is `image::edit::edit_pass_glsl(es)`. Upload the table when its `Arc` is another one (`Arc::ptr_eq`): a count would start again with every session.
 RULES:
 - Locks: `file`, then `v360_apply`, then one leaf of `image_view`, `edit`, `shader_list`. `edit_installed` only with `v360_apply`. `edit` is never held across another lock or an mpv call.
 - shader_lists.rs is the only owner of `glsl-shaders` and `glsl-shader-opts`: each user changes its own entries (prefix `edit_`, `eq_`).

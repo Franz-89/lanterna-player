@@ -4,6 +4,8 @@
 //! Without a session nothing here exists: no program, no framebuffer, no texture. Both video paths
 //! (GtkGLArea and offload) use it; every method needs the GL context of the target current.
 
+use std::sync::Arc;
+
 use lanterna_core::Player;
 use lanterna_core::image::edit::{CURVE_TABLE_SIZE, EditPass, edit_pass_glsl};
 
@@ -138,8 +140,8 @@ struct Objects {
     picture: u32,
     fbo: u32,
     curves: u32,
-    /// The `curves_revision` the curve texture shows.
-    curves_for: Option<u64>,
+    /// The table the curve texture shows. Kept, so that the table of another session is never taken for this one.
+    curves_for: Option<Arc<Vec<u16>>>,
     size: (i32, i32),
 }
 
@@ -229,7 +231,8 @@ impl EditPassGl {
         if (wanted != self.o.size || self.o.picture == 0) && !self.resize(wanted) {
             return None;
         }
-        if self.o.curves_for != Some(pass.curves_revision) && !self.upload_curves(pass) {
+        let shown = self.o.curves_for.as_ref();
+        if !shown.is_some_and(|old| Arc::ptr_eq(old, &pass.curves)) && !self.upload_curves(pass) {
             return None;
         }
         let drawn = flat(self.o.fbo as i32, self.o.size.0, self.o.size.1)
@@ -416,7 +419,7 @@ impl EditPassGl {
             );
             self.set_sampling();
         }
-        self.o.curves_for = Some(pass.curves_revision);
+        self.o.curves_for = Some(Arc::clone(&pass.curves));
         true
     }
 

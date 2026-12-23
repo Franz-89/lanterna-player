@@ -485,7 +485,7 @@ fn open_forwarded(controller: &Rc<Controller>, files: &[gio::File]) {
             },
         }
     }
-    controller.open_paths(local);
+    panels::photo_edit::open_from_desktop(controller, local);
 }
 
 /// How often and how long to wait for mpv to know the displayed size of a new file.
