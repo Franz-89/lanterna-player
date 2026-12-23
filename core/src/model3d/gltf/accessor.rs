@@ -2,7 +2,7 @@
 //! normalised integers, `byteStride` and sparse substitution.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ::gltf::json::accessor::{ComponentType, Type};
@@ -36,6 +36,8 @@ pub(super) struct Decoded {
     pub views: HashMap<usize, DecodedView>,
     /// Accessors (Draco) by index: every element, tightly packed, in the accessor's own type.
     pub accessors: HashMap<usize, Vec<u8>>,
+    /// Index accessors of Draco strips, which hold the triangle list of the faces instead.
+    pub lists: HashSet<usize>,
 }
 
 /// The bytes of a meshopt buffer view after decoding: `len` bytes from `offset` in `data` (the
@@ -141,6 +143,12 @@ impl<'a> Ctx<'a> {
         let count = to_usize(a.count.0, "an accessor count")?;
         let elem = ncomp * comp_size(ctype);
         if let Some(bytes) = self.decoded.accessors.get(&index.value()) {
+            // A strip's indices are served as a triangle list of another length.
+            let count = if self.decoded.lists.contains(&index.value()) {
+                bytes.len() / elem
+            } else {
+                count
+            };
             if count.checked_mul(elem) != Some(bytes.len()) {
                 return Err(bad("a decoded accessor does not have the size it declares"));
             }

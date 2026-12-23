@@ -64,8 +64,9 @@ impl Textures<'_, '_> {
         source
     }
 
-    /// The first image of a texture that can be read: the ones its extensions name (the formats
-    /// the core decodes), then the plain `source`, which is the fallback for readers that know none.
+    /// The images of a texture that can be read, best first: the ones its extensions name (the
+    /// formats the core decodes), then the plain `source`, which is the fallback for readers that
+    /// know none. When one cannot be decoded later, the next is tried.
     fn texture_image(&mut self, t: &json::Texture, out: &mut MeshBuild) -> Option<TextureSource> {
         let extension = |name: &str| {
             let source = t.extensions.as_ref()?.others.get(name)?.get("source")?;
@@ -76,15 +77,25 @@ impl Textures<'_, '_> {
             extension("EXT_texture_webp"),
             Some(t.source.value()),
         ];
-        let found = candidates
+        let mut found: Vec<TextureSource> = Vec::new();
+        for source in candidates
             .into_iter()
             .flatten()
-            .find_map(|i| self.image(i, out));
-        if found.is_none() {
-            let first = candidates.into_iter().flatten().next().unwrap_or(0);
-            self.skips.bad_images.insert(first);
+            .filter_map(|i| self.image(i, out))
+        {
+            if !found.contains(&source) {
+                found.push(source);
+            }
         }
-        found
+        match found.len() {
+            0 => {
+                let first = candidates.into_iter().flatten().next().unwrap_or(0);
+                self.skips.bad_images.insert(first);
+                None
+            }
+            1 => found.pop(),
+            _ => Some(TextureSource::Choice(found.into())),
+        }
     }
 
     fn load_image(&self, index: usize, out: &mut MeshBuild) -> Option<TextureSource> {

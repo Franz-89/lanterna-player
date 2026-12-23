@@ -109,6 +109,12 @@ impl Default for Material {
     }
 }
 
+/// The roughness a Phong shininess exponent stands for (MTL `Ns`, FBX `Shininess`): 0 is fully
+/// rough, 1000 gives 0.045.
+pub(crate) fn roughness_from_shininess(shininess: f32) -> f32 {
+    (2.0 / (shininess.max(0.0) + 2.0)).sqrt().clamp(0.0, 1.0)
+}
+
 /// A place of the material where a texture goes, in the order of the shader's bindings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
@@ -185,6 +191,9 @@ pub enum TextureSource {
         bytes: Arc<[u8]>,
         mime: Option<String>,
     },
+    /// Several images of one texture, best first: the first that can be decoded is used (a glTF
+    /// texture in a format this build cannot read still has its plain PNG or JPEG).
+    Choice(Arc<[TextureSource]>),
 }
 
 impl Wrap {

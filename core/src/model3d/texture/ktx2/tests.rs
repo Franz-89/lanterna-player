@@ -216,3 +216,61 @@ fn damaged_basis_files_are_errors_and_never_panic() {
         }
     }
 }
+
+/// Sets the 64-bit field at `at` of a copy of `bytes`.
+fn with_u64(bytes: &[u8], at: usize, value: u64) -> Vec<u8> {
+    let mut b = bytes.to_vec();
+    b[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    b
+}
+
+fn with_u32(bytes: &[u8], at: usize, value: u32) -> Vec<u8> {
+    let mut b = bytes.to_vec();
+    b[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    b
+}
+
+#[test]
+fn a_level_that_unpacks_to_more_than_its_texels_can_need_is_refused_before_decoding() {
+    // The first level index entry: offset, length, uncompressed length.
+    let at = HEADER_LEN + 16;
+    // 2047 MiB of zstd output for a 1024 x 1024 texture whose blocks need 16 MiB.
+    let huge = with_u64(UASTC, at, 2047 << 20);
+    let result = decode_any(&huge);
+    assert!(
+        matches!(&result, Err(ModelError::Malformed(m)) if m.contains("more data than its texels")),
+        "{result:?}"
+    );
+    assert_eq!(
+        extra_bytes(&huge),
+        0,
+        "nothing is reserved for a header that is refused"
+    );
+    // What the file really states is counted for the room the decode takes.
+    let real = u64::from_le_bytes(UASTC[at..at + 8].try_into().unwrap());
+    assert_eq!(extra_bytes(UASTC) as u64, real);
+    assert!(real <= block_bytes(1024, 1024) + LEVEL_MARGIN);
+}
+
+#[test]
+fn the_sizes_of_the_header_are_checked_against_the_file() {
+    // Level count, a level that reaches past the end, global data and descriptors out of the file.
+    let cases = [
+        with_u32(UASTC, 40, 15),
+        with_u32(UASTC, 40, 500),
+        with_u64(UASTC, HEADER_LEN, u64::MAX - 4),
+        with_u64(UASTC, HEADER_LEN + 8, 1 << 40),
+        with_u64(UASTC, 72, 1 << 40),
+        with_u64(UASTC, 64, u64::MAX),
+        with_u32(UASTC, 52, u32::MAX),
+        with_u32(UASTC, 60, u32::MAX),
+    ];
+    for (i, bytes) in cases.iter().enumerate() {
+        assert!(
+            matches!(decode_any(bytes), Err(ModelError::Malformed(_))),
+            "case {i}"
+        );
+    }
+    // The ETC1S file keeps its global data (the codebooks) inside the allowed size.
+    assert!(decode_any(ETC1S).is_ok());
+}

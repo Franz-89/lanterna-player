@@ -42,7 +42,26 @@ pub fn decode_texture(source: &TextureSource) -> Result<DecodedTexture, ModelErr
     match source {
         TextureSource::File(path) => decode_bytes(&resource::read(path, TEXTURE_LIMIT)?),
         TextureSource::Embedded { bytes, .. } => decode_bytes(bytes),
+        TextureSource::Choice(choices) => first_that_decodes(choices, decode_texture),
     }
+}
+
+/// The result of `decode` for the first of `choices` that gives one; when none does, the error of
+/// the first (the one the file preferred).
+fn first_that_decodes<T>(
+    choices: &[TextureSource],
+    mut decode: impl FnMut(&TextureSource) -> Result<T, ModelError>,
+) -> Result<T, ModelError> {
+    let mut first_error = None;
+    for choice in choices {
+        match decode(choice) {
+            Ok(done) => return Ok(done),
+            Err(e) => {
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    Err(first_error.unwrap_or_else(|| bad_texture("the texture has no image")))
 }
 
 /// Decodes a texture of a scene as its role says: a bump map becomes a normal map (see [`bump`]), the
@@ -69,7 +88,7 @@ pub fn decode_all(textures: &[Texture]) -> Vec<Result<DecodedTexture, ModelError
     let kept = AtomicUsize::new(0);
     textures
         .par_iter()
-        .map(|t| decode_then(&t.source, &budget, &kept, |decoded| for_role(decoded, t)))
+        .map(|t| decode_then(&t.source, &budget, &kept, &|decoded| for_role(decoded, t)))
         .collect()
 }
 
@@ -137,6 +156,20 @@ fn decode_then<T>(
     source: &TextureSource,
     budget: &Budget,
     kept: &AtomicUsize,
+    then: &dyn Fn(DecodedTexture) -> T,
+) -> Result<T, ModelError> {
+    match source {
+        TextureSource::Choice(choices) => {
+            first_that_decodes(choices, |choice| decode_then(choice, budget, kept, then))
+        }
+        _ => decode_one(source, budget, kept, then),
+    }
+}
+
+fn decode_one<T>(
+    source: &TextureSource,
+    budget: &Budget,
+    kept: &AtomicUsize,
     then: impl FnOnce(DecodedTexture) -> T,
 ) -> Result<T, ModelError> {
     let file;
@@ -146,17 +179,24 @@ fn decode_then<T>(
             &file
         }
         TextureSource::Embedded { bytes, .. } => bytes,
+        TextureSource::Choice(_) => unreachable!("a choice is resolved by decode_then"),
     };
     // The header says what the pixels will take; a header that cannot be read is the decoder's error.
     let pixels = header_pixels(bytes).unwrap_or(0);
     let output = pixels.saturating_mul(4);
+    // What a decoder holds besides the pixels counts in the room it reserves, not in what is kept.
+    let working = output.saturating_add(if ktx2::is_ktx2(bytes) {
+        ktx2::extra_bytes(bytes)
+    } else {
+        0
+    });
     if kept.fetch_add(output, Relaxed).saturating_add(output) > TOTAL_BYTES {
         kept.fetch_sub(output, Relaxed);
         return Err(bad_texture("the textures together are too large"));
     }
-    budget.acquire(output);
+    budget.acquire(working);
     let decoded = decode_bytes(bytes).map(then);
-    budget.release(output);
+    budget.release(working);
     if decoded.is_err() {
         kept.fetch_sub(output, Relaxed);
     }

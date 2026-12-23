@@ -2,9 +2,8 @@
 
 use serde_json::json;
 
-use super::super::super::scene::TextureSource;
 use super::super::super::texture::decode_texture;
-use super::{Doc, TRI, base64, parse};
+use super::{Doc, TRI, base64, embedded, parse};
 
 const WEBP: &[u8] = include_bytes!("../../../../tests/fixtures/model3d/lossless-alpha.webp");
 
@@ -33,10 +32,8 @@ fn the_webp_image_wins_over_the_fallback_and_decodes() {
     );
     let scene = parse(&bytes).unwrap();
     assert!(scene.warnings.is_empty(), "{:?}", scene.warnings);
-    assert!(matches!(
-        &scene.textures[0].source,
-        TextureSource::Embedded { bytes, .. } if bytes[..] == *WEBP
-    ));
+    let images = embedded(&scene.textures[0].source);
+    assert_eq!(images, [WEBP.to_vec(), b"fallback".to_vec()]);
     let decoded = decode_texture(&scene.textures[0].source).unwrap();
     assert_eq!((decoded.width, decoded.height), (16, 16));
     assert_eq!(decoded.rgba[..4], [220, 30, 30, 255]);
@@ -66,10 +63,7 @@ fn an_unreadable_extension_image_falls_back_to_the_plain_one() {
         Some(dir.path()),
     )
     .unwrap();
-    assert!(matches!(
-        &scene.textures[0].source,
-        TextureSource::Embedded { bytes, .. } if bytes[..] == *b"plain"
-    ));
+    assert_eq!(embedded(&scene.textures[0].source), [b"plain".to_vec()]);
 }
 
 #[test]

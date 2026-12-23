@@ -100,6 +100,19 @@ def notice_texts(pkg):
         # Each line, including blank lines, is a Rust line comment in this header.
         header = [line[2:].removeprefix(" ") for line in header if line.startswith("//")]
         yield "\n".join(header) + "\n\nThe full GNU GPL text is included in the accompanying LICENSE."
+    if pkg["name"] == "meshopt":
+        # The crate ships no licence file: the MIT notice of the bundled meshoptimizer is the tail
+        # of its header, and the bindings have their own copyright.
+        source = read_text(os.path.join(folder, "vendor", "src", "meshoptimizer.h"))
+        start = source.rfind("/**\n * Copyright")
+        if start < 0:
+            sys.exit("gen-rust-notices: missing meshoptimizer copyright notice")
+        notice = [line.removeprefix(" *").removeprefix(" ") for line in source[start:].splitlines()[1:-1]]
+        authors = ", ".join(pkg.get("authors") or ["the authors of the meshopt crate"])
+        yield (
+            f"meshopt (Rust bindings): Copyright (c) {authors}. Licensed under the MIT license or the Apache "
+            "License 2.0, at your option.\n\nmeshoptimizer (bundled in the crate):\n\n" + "\n".join(notice).strip("\n")
+        )
     if pkg["name"] == "webrtc-vad":
         for name in ("LICENSE", "PATENTS", "AUTHORS"):
             yield read_text(os.path.join(folder, "resources", "libfvad", name))

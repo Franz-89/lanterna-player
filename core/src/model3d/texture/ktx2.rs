@@ -12,6 +12,12 @@ const MAGIC: &[u8] = b"\xABKTX 20\xBB\r\n\x1A\n";
 /// The fixed header, up to and including the byte-range of the supercompression global data.
 const HEADER_LEN: usize = 80;
 const LEVEL_INDEX_ENTRY: usize = 24;
+/// More levels than a texture of 8192 pixels has (a file may state 0: the reader makes them).
+const MAX_LEVELS: u32 = 14;
+/// Room a block-compressed level may take beyond its blocks (headers of the zstd frame, padding).
+const LEVEL_MARGIN: u64 = 1024;
+/// The codebooks of a BasisLZ file are a few hundred kilobytes; this is far above any real one.
+const MAX_GLOBAL_DATA: u64 = 16 << 20;
 
 const VK_UNDEFINED: u32 = 0;
 const VK_R8G8B8_UNORM: u32 = 23;
@@ -30,6 +36,7 @@ struct Header {
     depth: u32,
     layers: u32,
     faces: u32,
+    levels: u32,
     supercompression: u32,
     /// Key/value data: offset and length.
     kvd: (usize, usize),
@@ -46,6 +53,7 @@ fn header(bytes: &[u8]) -> Option<Header> {
         depth: u32_at(28),
         layers: u32_at(32),
         faces: u32_at(36),
+        levels: u32_at(40),
         supercompression: u32_at(44),
         kvd: (u32_at(56) as usize, u32_at(60) as usize),
     })
@@ -85,12 +93,86 @@ fn orientation(bytes: &[u8], (offset, len): (usize, usize)) -> (bool, bool) {
     (false, false)
 }
 
+/// What the decoder takes besides the pixels: the base level once its zstd frame is unpacked. The
+/// file's own sizes are checked first, so this is bounded by what the pixels can need; 0 when the
+/// header cannot be trusted (the decoder then reports the error).
+pub(super) fn extra_bytes(bytes: &[u8]) -> usize {
+    header(bytes)
+        .and_then(|h| check_layout(bytes, &h).ok())
+        .unwrap_or(0)
+}
+
+/// The most a level of `width` x `height` texels can hold when it is made of 4 x 4 blocks of 16
+/// bytes (UASTC; an ETC1S level is smaller).
+fn block_bytes(width: u32, height: u32) -> u64 {
+    u64::from(width.div_ceil(4)) * u64::from(height.div_ceil(4)) * 16
+}
+
+/// Checks every size the header and the level index state against the file and against what the
+/// pixels can need, before any decoder allocates for them. Returns the uncompressed size of the
+/// base level.
+fn check_layout(bytes: &[u8], h: &Header) -> Result<usize, ModelError> {
+    let size = bytes.len() as u64;
+    let range_ok = |offset: u64, len: u64| offset.checked_add(len).is_some_and(|end| end <= size);
+    let u64_at = |at: usize| {
+        bytes
+            .get(at..at + 8)
+            .map_or(0, |b| u64::from_le_bytes(b.try_into().expect("8 bytes")))
+    };
+    let u32_at =
+        |at: usize| u64::from(u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4")));
+    if !range_ok(u32_at(48), u32_at(52)) || !range_ok(h.kvd.0 as u64, h.kvd.1 as u64) {
+        return Err(bad_texture(
+            "the KTX2 data descriptor reaches past the end of the file",
+        ));
+    }
+    let (global_at, global_len) = (u64_at(64), u64_at(72));
+    if !range_ok(global_at, global_len) || global_len > MAX_GLOBAL_DATA {
+        return Err(bad_texture(
+            "the KTX2 global data is too large or reaches past the end",
+        ));
+    }
+    let levels = h.levels.max(1);
+    if levels > MAX_LEVELS {
+        return Err(bad_texture("the KTX2 file states too many levels"));
+    }
+    let index = HEADER_LEN + levels as usize * LEVEL_INDEX_ENTRY;
+    if bytes.len() < index {
+        return Err(bad_texture("the KTX2 level index is truncated"));
+    }
+    let mut base = 0;
+    for level in 0..levels {
+        let at = HEADER_LEN + level as usize * LEVEL_INDEX_ENTRY;
+        let (offset, packed, unpacked) = (u64_at(at), u64_at(at + 8), u64_at(at + 16));
+        if !range_ok(offset, packed) {
+            return Err(bad_texture("a KTX2 level reaches past the end of the file"));
+        }
+        let (w, h2) = ((h.width >> level).max(1), (h.height >> level).max(1));
+        let fits = if h.vk_format == VK_UNDEFINED {
+            // Blocks: UASTC has 16 bytes for every 4 x 4 texels, ETC1S less.
+            block_bytes(w, h2) + LEVEL_MARGIN
+        } else {
+            u64::from(w) * u64::from(h2) * 4
+        };
+        if unpacked > fits {
+            return Err(bad_texture(
+                "a KTX2 level states more data than its texels can need",
+            ));
+        }
+        if level == 0 {
+            base = unpacked;
+        }
+    }
+    Ok(base as usize)
+}
+
 pub(super) fn decode(bytes: &[u8]) -> Result<DecodedTexture, ModelError> {
     let h = header(bytes).ok_or_else(|| bad_texture("the KTX2 header is truncated"))?;
     let pixels = check_size(h.width, h.height)?;
     if h.depth > 1 || h.layers > 1 || h.faces != 1 {
         return Err(ModelError::Unsupported("KTX2 cube maps and arrays".into()));
     }
+    check_layout(bytes, &h)?;
     let mut rgba = vec![0u8; pixels * 4];
     if h.vk_format == VK_UNDEFINED {
         transcode(bytes, &h, &mut rgba)?;

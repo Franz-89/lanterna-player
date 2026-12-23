@@ -164,6 +164,10 @@ pub(super) fn expand(
     root: &json::Root,
     buffers: &[std::sync::Arc<std::borrow::Cow<'_, [u8]>>],
 ) -> Result<HashMap<usize, DecodedView>, ModelError> {
+    // Most files have no compressed view: no set to build, nothing to start.
+    if root.buffer_views.iter().all(|v| v.extensions.is_none()) {
+        return Ok(HashMap::new());
+    }
     let mut tasks = Vec::new();
     let mut total = 0usize;
     for index in referenced(root) {
@@ -180,6 +184,9 @@ pub(super) fn expand(
             }
             tasks.push(t);
         }
+    }
+    if tasks.is_empty() {
+        return Ok(HashMap::new());
     }
     tasks
         .par_iter()

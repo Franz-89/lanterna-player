@@ -300,7 +300,9 @@ fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
     let placed: Vec<usize> = (0..root.meshes.len())
         .filter(|&mesh| placements.uses[mesh] > 0)
         .collect();
-    ctx.decoded.accessors = draco::decode(ctx, &placed)?;
+    let draco = draco::decode(ctx, &placed)?;
+    ctx.decoded.accessors = draco.accessors;
+    ctx.decoded.lists = draco.lists;
     let ctx = &*ctx;
     let key = |s| Checked::Valid(s);
     let attribute = |p: &json::mesh::Primitive, s: Semantic| -> Result<Option<Acc>, ModelError> {
@@ -321,6 +323,15 @@ fn geometry(ctx: &mut Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
             let mode = match prim.mode {
                 Checked::Valid(m) => m,
                 Checked::Invalid => return Err(bad("a primitive has an unknown mode")),
+            };
+            // The faces of a Draco strip are served as a triangle list.
+            let mode = if prim
+                .indices
+                .is_some_and(|i| ctx.decoded.lists.contains(&i.value()))
+            {
+                Mode::Triangles
+            } else {
+                mode
             };
             if matches!(
                 mode,

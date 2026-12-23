@@ -15,6 +15,16 @@ const U16: u32 = 5123;
 const I16: u32 = 5122;
 const U32: u32 = 5125;
 
+/// The embedded images of a texture source, best first (a choice lists several).
+fn embedded(source: &crate::model3d::TextureSource) -> Vec<Vec<u8>> {
+    use crate::model3d::TextureSource;
+    match source {
+        TextureSource::Embedded { bytes, .. } => vec![bytes.to_vec()],
+        TextureSource::Choice(all) => all.iter().flat_map(embedded).collect(),
+        TextureSource::File(_) => Vec::new(),
+    }
+}
+
 fn base64(data: &[u8]) -> String {
     const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

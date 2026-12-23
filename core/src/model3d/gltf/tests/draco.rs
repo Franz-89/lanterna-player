@@ -330,6 +330,118 @@ fn draco_works_with_quantized_attributes() {
 }
 
 #[test]
+fn a_strip_primitive_gets_the_triangles_of_the_decoded_faces() {
+    let g = grid();
+    let n = g.positions.len();
+    // A strip of F + 2 indices makes F triangles; the stream holds the faces of the mesh.
+    let plain = gltf(&stream(&g, 14), n, g.faces.len() + 2, U16, json!({}));
+    let text = String::from_utf8(plain).unwrap();
+    let strip = text.replacen("\"indices\":", "\"mode\":5,\"indices\":", 1);
+    assert_ne!(strip, text);
+    let s = parse(strip.as_bytes()).unwrap();
+    assert_eq!(s.triangle_count(), g.faces.len());
+    let corners: Vec<_> = triangles(&s);
+    for f in &g.faces {
+        let t = f.map(|i| g.positions[i as usize]);
+        assert!(has(&corners, &t, 2e-3), "{f:?}");
+    }
+    // More faces than a strip of that length can have is damage.
+    let short = gltf(&stream(&g, 14), n, g.faces.len() / 2, U16, json!({}));
+    let short =
+        String::from_utf8(short)
+            .unwrap()
+            .replacen("\"indices\":", "\"mode\":5,\"indices\":", 1);
+    assert!(matches!(
+        parse(short.as_bytes()),
+        Err(ModelError::Malformed(m)) if m.contains("Draco")
+    ));
+}
+
+/// The grid with uvs as 16-bit normalised integers in the stream but a float uv accessor, or the
+/// other way round.
+#[test]
+fn an_attribute_of_another_type_than_its_accessor_is_damage() {
+    let g = grid();
+    let n = g.positions.len();
+    let corners = g.faces.len() * 3;
+    for (u16_stream, uv_type, normalized) in
+        [(true, F32, false), (false, U16, true), (true, U16, false)]
+    {
+        let bytes = stream_with(&g, 14, u16_stream);
+        let mut d = Doc::default();
+        let view = d.view(&bytes, None);
+        let position = d.accessor(None, F32, n, "VEC3", false);
+        let normal = d.accessor(None, F32, n, "VEC3", false);
+        let uv = d.accessor(None, uv_type, n, "VEC2", normalized);
+        let indices = d.accessor(None, U16, corners, "SCALAR", false);
+        let doc = json!({
+            "extensionsRequired": ["KHR_draco_mesh_compression", "KHR_mesh_quantization"],
+            "meshes": [{"primitives": [{
+                "attributes": {"POSITION": position, "NORMAL": normal, "TEXCOORD_0": uv},
+                "indices": indices,
+                "extensions": {"KHR_draco_mesh_compression": {
+                    "bufferView": view, "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}
+                }}
+            }]}],
+            "nodes": [{"mesh": 0}],
+        });
+        let result = parse(&d.gltf(doc));
+        assert!(
+            matches!(&result, Err(ModelError::Malformed(m)) if m.contains("Draco")),
+            "{u16_stream} {uv_type} {normalized}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn attribute_ids_that_are_not_in_the_stream_are_damage() {
+    let g = grid();
+    let (n, corners) = (g.positions.len(), g.faces.len() * 3);
+    let bytes = stream(&g, 14);
+    // Absent from the stream, and not a 32-bit number (it would wrap onto attribute 0).
+    for id in [9u64, (1 << 32) + 1, 1 << 40] {
+        let text = String::from_utf8(gltf(&bytes, n, corners, U16, json!({}))).unwrap();
+        // The extension's attribute map is the second one that says NORMAL: 1.
+        let at = text.rfind("\"NORMAL\":1").unwrap();
+        let wrong = format!("{}\"NORMAL\":{id}{}", &text[..at], &text[at + 10..]);
+        assert_ne!(wrong, text);
+        let result = parse(wrong.as_bytes());
+        assert!(
+            matches!(&result, Err(ModelError::Malformed(m)) if m.contains("Draco") || m.contains("id")),
+            "{id}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn the_declared_sizes_of_all_attributes_are_capped_together() {
+    let g = grid();
+    let (n, corners) = (g.positions.len(), g.faces.len() * 3);
+    let text = String::from_utf8(gltf(&stream(&g, 14), n, corners, U16, json!({}))).unwrap();
+    // Twenty more texture coordinate sets of 64 MiB each, which the stream could carry.
+    let mut doc: Value = serde_json::from_str(&text).unwrap();
+    let mut accessors = doc["accessors"].as_array().unwrap().clone();
+    for k in 0..20 {
+        accessors.push(json!({"componentType": F32, "count": 1 << 22, "type": "VEC4"}));
+        let at = accessors.len() - 1;
+        doc["meshes"][0]["primitives"][0]["attributes"][format!("TEXCOORD_{}", k + 1)] = json!(at);
+    }
+    doc["accessors"] = Value::Array(accessors);
+    let result = parse(doc.to_string().as_bytes());
+    assert!(
+        matches!(&result, Err(ModelError::Malformed(m)) if m.contains("1 GiB")),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_panic_in_the_decoder_is_an_error_of_that_stream() {
+    let result: Result<(), String> = super::super::draco::contained(|| panic!("a decoder bug"));
+    assert_eq!(result, Err("the decoder failed".to_string()));
+    assert_eq!(super::super::draco::contained(|| Ok::<_, String>(3)), Ok(3));
+}
+
+#[test]
 fn a_draco_file_survives_damage() {
     let g = grid_of(5);
     let (n, corners) = (g.positions.len(), g.faces.len() * 3);
