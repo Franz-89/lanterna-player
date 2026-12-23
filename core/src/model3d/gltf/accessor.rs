@@ -2,6 +2,7 @@
 //! normalised integers, `byteStride` and sparse substitution.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use ::gltf::json::accessor::{ComponentType, Type};
@@ -24,6 +25,32 @@ pub(super) struct Ctx<'a> {
     pub root: &'a json::Root,
     /// One entry per buffer of the file; buffers that name the same data share it.
     pub buffers: Vec<Arc<Cow<'a, [u8]>>>,
+    /// What the compressed parts of the file expanded to; read instead of the buffers.
+    pub decoded: Decoded,
+}
+
+/// Data a compressed file keeps in its own coding, expanded once before the accessors are read.
+#[derive(Default)]
+pub(super) struct Decoded {
+    /// Buffer views (meshopt) by index: the bytes and the `byteStride` they have.
+    pub views: HashMap<usize, DecodedView>,
+    /// Accessors (Draco) by index: every element, tightly packed, in the accessor's own type.
+    pub accessors: HashMap<usize, Vec<u8>>,
+}
+
+/// The bytes of a meshopt buffer view after decoding: `len` bytes from `offset` in `data` (the
+/// decoders write integers, so the start is aligned to 4 bytes).
+pub(super) struct DecodedView {
+    pub data: Vec<u8>,
+    pub offset: usize,
+    pub len: usize,
+    pub stride: Option<usize>,
+}
+
+impl DecodedView {
+    pub fn bytes(&self) -> &[u8] {
+        &self.data[self.offset..self.offset + self.len]
+    }
 }
 
 /// A validated accessor: `data` starts at the first element and ends at the end of the last one.
@@ -46,7 +73,7 @@ pub(super) struct Sparse<'a> {
     pub values: &'a [u8],
 }
 
-fn comp_size(t: ComponentType) -> usize {
+pub(super) fn comp_size(t: ComponentType) -> usize {
     match t {
         ComponentType::I8 | ComponentType::U8 => 1,
         ComponentType::I16 | ComponentType::U16 => 2,
@@ -59,10 +86,21 @@ fn to_usize(v: u64, what: &str) -> Result<usize, ModelError> {
 }
 
 impl<'a> Ctx<'a> {
+    pub fn new(root: &'a json::Root, buffers: Vec<Arc<Cow<'a, [u8]>>>) -> Self {
+        Self {
+            root,
+            buffers,
+            decoded: Decoded::default(),
+        }
+    }
+
     pub fn view_bytes(
         &self,
         index: Index<json::buffer::View>,
     ) -> Result<(&[u8], Option<usize>), ModelError> {
+        if let Some(view) = self.decoded.views.get(&index.value()) {
+            return Ok((view.bytes(), view.stride));
+        }
         let view = self
             .root
             .buffer_views
@@ -102,6 +140,21 @@ impl<'a> Ctx<'a> {
         };
         let count = to_usize(a.count.0, "an accessor count")?;
         let elem = ncomp * comp_size(ctype);
+        if let Some(bytes) = self.decoded.accessors.get(&index.value()) {
+            if count.checked_mul(elem) != Some(bytes.len()) {
+                return Err(bad("a decoded accessor does not have the size it declares"));
+            }
+            return Ok(Acc {
+                data: bytes,
+                stride: elem,
+                count,
+                ctype,
+                normalized: a.normalized,
+                ncomp,
+                zero: false,
+                sparse: None,
+            });
+        }
         let (data, stride, zero) = match a.buffer_view {
             Some(view) => {
                 let (bytes, view_stride) = self.view_bytes(view)?;

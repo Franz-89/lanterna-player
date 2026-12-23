@@ -29,8 +29,16 @@ rawler = "0.8"
 # Decodes the embedded picture of a camera file, to match the tones of the developed one to it.
 image = { version = "0.25", default-features = false, features = ["jpeg", "ico"] }
 rayon = "1"
+# WebP textures of 3D models (pure Rust; the build has it already through resvg).
+image-webp = "0.2"
 # glTF JSON types and the `.glb` container only: buffers and images are resolved by core, so no `import` feature.
 gltf = { version = "1.4", default-features = false, features = ["names", "extensions", "KHR_texture_transform", "KHR_materials_unlit"] }
+# Draco meshes of glTF files (pure Rust, decoder only; the sizes it may produce are set from our own limits).
+draco-core = { version = "=2.5.1", default-features = false, features = ["decoder", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
+# The meshopt decoders of glTF files (C++, written for untrusted input); only the decoding functions are linked.
+meshopt = { version = "0.7", default-features = false }
+# KTX2 textures (Basis Universal ETC1S and UASTC, zstd) transcoded to RGBA8; pure Rust.
+basisu = "=0.1.1"
 # OpenGL entry points of the 3D model renderer, loaded through the host's `get_proc_address`.
 glow = { version = "0.18", default-features = false }
 
@@ -59,6 +67,8 @@ subtitle-sync = ["dep:alass-core", "dep:webrtc-vad"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# Test files of the compressed glTF formats are made by encoding small meshes of our own.
+draco-core = { version = "=2.5.1", default-features = false, features = ["encoder", "decoder", "edgebreaker_valence_encode", "edgebreaker_valence_decode"] }
 
 # The tests of the optional download run with the plain `cargo test -p lanterna-core`: the `ureq` ones on
 # Linux and macOS, the ones with a fake transport everywhere.

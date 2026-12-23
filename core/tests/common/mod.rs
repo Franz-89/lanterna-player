@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod formats;
 pub mod http;
 pub mod mpv;
 pub mod paths;

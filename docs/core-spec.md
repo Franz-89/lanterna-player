@@ -47,5 +47,5 @@ The format list is `MODEL_EXTENSIONS` in `core/src/media/formats.rs`; what only 
 - With colour off the model is neutral grey clay, but transparent parts keep their shape. Switching a layer redraws at once; its textures load after the mesh shows, and only when the layer is on (a layer that is off at open costs nothing).
 - The gear lists the layers as switches and stays open while you choose. Every layer is on when the first model opens; the next model opens with the choice made last, until the app closes (nothing is saved).
 - Information shows format, triangles, vertices, parts, textures, file size and the files that are missing. A model that misses its materials or textures still opens.
-- Point clouds, and glTF files that require Draco, meshopt or another extension Lanterna does not know, are refused with a notice that names the reason; what was playing goes on. Animations are ignored: the model shows still. KTX2 and WebP textures are not read.
+- Point clouds, and glTF files that require an extension Lanterna does not know, are refused with a notice that names the reason; what was playing goes on. Draco and meshopt compressed glTF files, and WebP and KTX2 (Basis Universal) textures, are read. Animations are ignored: the model shows still.
 - **Associations.** Every system offers Lanterna for the 3D formats and never makes it the default.

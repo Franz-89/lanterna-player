@@ -73,7 +73,7 @@ fn attempt(name: &str, case: &str, bytes: &[u8], format: ModelFormat, dir: Optio
 }
 
 /// Every truncation and `MUTATIONS` mutations of `valid`; `valid` itself must load.
-fn shake(name: &str, valid: &[u8], format: ModelFormat, dir: Option<&Path>) {
+pub(super) fn shake(name: &str, valid: &[u8], format: ModelFormat, dir: Option<&Path>) {
     load_bytes(valid, format, dir).unwrap_or_else(|e| panic!("{name}: the fixture fails: {e}"));
     for cut in 0..valid.len() {
         attempt(name, &format!("cut at {cut}"), &valid[..cut], format, dir);

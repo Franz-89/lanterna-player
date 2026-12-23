@@ -1,5 +1,6 @@
 //! Decoding of texture images, kept out of `load` so the mesh can be shown first.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex};
 
@@ -10,6 +11,8 @@ use super::resource::{self, TEXTURE_LIMIT};
 use super::scene::{Texture, TextureRole, TextureSource};
 
 mod bump;
+mod ktx2;
+mod webp;
 
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -33,8 +36,8 @@ pub struct DecodedTexture {
     pub rgba: Vec<u8>,
 }
 
-/// Decodes a PNG or JPEG texture. The format comes from the bytes, not from the extension or the
-/// mime type, which files get wrong. Images above 8192 x 8192 pixels are refused.
+/// Decodes a PNG, JPEG, WebP or KTX2 texture. The format comes from the bytes, not from the
+/// extension or the mime type, which files get wrong. Images above 8192 x 8192 pixels are refused.
 pub fn decode_texture(source: &TextureSource) -> Result<DecodedTexture, ModelError> {
     match source {
         TextureSource::File(path) => decode_bytes(&resource::read(path, TEXTURE_LIMIT)?),
@@ -160,7 +163,7 @@ fn decode_then<T>(
     decoded
 }
 
-/// The pixel count a PNG or JPEG header states.
+/// The pixel count a PNG, JPEG, WebP or KTX2 header states.
 fn header_pixels(bytes: &[u8]) -> Option<usize> {
     let (w, h) = if bytes.starts_with(PNG_MAGIC) {
         let ihdr = bytes.get(12..24)?;
@@ -174,6 +177,10 @@ fn header_pixels(bytes: &[u8]) -> Option<usize> {
         ::image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes))
             .ok()?
             .dimensions()
+    } else if webp::is_webp(bytes) {
+        webp::dimensions(bytes)?
+    } else if ktx2::is_ktx2(bytes) {
+        ktx2::dimensions(bytes)?
     } else {
         return None;
     };
@@ -186,13 +193,22 @@ fn decode_bytes(bytes: &[u8]) -> Result<DecodedTexture, ModelError> {
         decode_png(bytes)
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         decode_jpeg(bytes)
-    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Err(ModelError::Unsupported("WebP textures".into()))
-    } else if bytes.starts_with(b"\xABKTX 20\xBB\r\n\x1A\n") {
-        Err(ModelError::Unsupported("KTX2 textures".into()))
+    } else if webp::is_webp(bytes) {
+        guarded(|| webp::decode(bytes))
+    } else if ktx2::is_ktx2(bytes) {
+        guarded(|| ktx2::decode(bytes))
     } else {
         Err(ModelError::Unsupported("this texture image format".into()))
     }
+}
+
+/// Runs a decoder that is not ours: a panic inside it (a bug a damaged file reached) becomes an
+/// error of this one texture instead of taking the thread, and with it the app, down.
+fn guarded(
+    decode: impl FnOnce() -> Result<DecodedTexture, ModelError>,
+) -> Result<DecodedTexture, ModelError> {
+    catch_unwind(AssertUnwindSafe(decode))
+        .unwrap_or_else(|_| Err(bad_texture("the decoder failed on this image")))
 }
 
 fn bad_texture(e: impl std::fmt::Display) -> ModelError {

@@ -11,6 +11,8 @@
 #![cfg(windows)]
 #![allow(unsafe_code)]
 
+mod common;
+
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -1398,6 +1400,91 @@ fn render_samples() {
                 frame_ms,
                 gl.get_error()
             );
+        }
+        renderer.delete();
+    }
+    canvas.delete(gl);
+}
+
+/// Draws `scene` with every texture that decodes and returns the first-row-at-the-bottom pixels.
+///
+/// # Safety
+/// The context of `renderer` is current on this thread.
+unsafe fn picture(
+    renderer: &mut GlRenderer,
+    gl: &glow::Context,
+    canvas: &Canvas,
+    scene: &Scene,
+    frame: &ModelFrame,
+    (w, h): (u32, u32),
+) -> Vec<u8> {
+    // SAFETY: the caller keeps the context current.
+    unsafe {
+        renderer.set_scene(scene).expect("upload");
+        for (i, texture) in scene.textures.iter().enumerate() {
+            let decoded = model3d::decode_scene_texture(texture).expect("texture");
+            renderer.set_texture(i, &decoded).expect("texture");
+        }
+        renderer.draw(frame, canvas.id(), w, h).expect("draw");
+        gl.finish();
+    }
+    canvas.read(gl)
+}
+
+/// Renders every compressed sample and its plain variant from the same view, writes both pictures to
+/// `$LANTERNA_FORMATS_OUT` and checks that they look alike (mean difference per channel).
+#[test]
+#[ignore = "writes pictures; needs samples/models/gltf and LANTERNA_FORMATS_OUT"]
+fn compressed_samples_look_like_their_plain_variants() {
+    let Some(out) = std::env::var_os("LANTERNA_FORMATS_OUT").map(PathBuf::from) else {
+        eprintln!("SKIPPED: set LANTERNA_FORMATS_OUT to a folder");
+        return;
+    };
+    let dir = models_dir();
+    let context = context_or_skip!();
+    let gl = &context.gl;
+    std::fs::create_dir_all(&out).unwrap();
+    let size = (960u32, 540u32);
+    let canvas = Canvas::new(gl, size.0, size.1);
+    let aspect = f64::from(size.0) / f64::from(size.1);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        for &(model, variant, plain) in common::formats::PAIRS {
+            let (Some(a), Some(b)) = (
+                common::formats::file_of(&dir, model, variant),
+                common::formats::file_of(&dir, model, plain),
+            ) else {
+                eprintln!("{model} / {variant}: SKIPPED (files missing)");
+                continue;
+            };
+            let compressed = model3d::load(&a).unwrap_or_else(|e| panic!("{model}/{variant}: {e}"));
+            let reference = model3d::load(&b).unwrap_or_else(|e| panic!("{model}/{plain}: {e}"));
+            let frame = orbit_frame(&reference, aspect, false);
+            let first = picture(&mut renderer, gl, &canvas, &compressed, &frame, size);
+            let second = picture(&mut renderer, gl, &canvas, &reference, &frame, size);
+            write_png(
+                &out.join(format!("{model}_{variant}.png")),
+                &first,
+                size.0,
+                size.1,
+            );
+            write_png(
+                &out.join(format!("{model}_{plain}.png")),
+                &second,
+                size.0,
+                size.1,
+            );
+            let diff: u64 = first
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(second.as_chunks::<4>().0)
+                .flat_map(|(p, q)| (0..3).map(move |c| u64::from(p[c].abs_diff(q[c]))))
+                .sum();
+            let mean = diff as f64 / (first.len() / 4 * 3) as f64;
+            eprintln!("{model:<18} {variant:<24} mean difference {mean:.3} of 255");
+            assert!(mean < 1.0, "{model} / {variant} looks different: {mean}");
         }
         renderer.delete();
     }

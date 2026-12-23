@@ -3,6 +3,11 @@ use serde_json::{Value, json};
 use super::super::scene::{AlphaMode, Slot, TextureRole, TextureSource, Warning, Wrap};
 use super::super::{ModelError, ModelFormat, Scene, load, load_bytes};
 
+mod draco;
+mod ktx2;
+mod meshopt;
+mod webp;
+
 const F32: u32 = 5126;
 const U8: u32 = 5121;
 const I8: u32 = 5120;
@@ -846,33 +851,29 @@ fn with_extensions(required: &[&str], used: &[&str]) -> Vec<u8> {
 }
 
 #[test]
-fn compressed_and_unknown_required_extensions_are_refused_by_name() {
+fn unknown_required_extensions_are_refused_by_name() {
     let name = |bytes: Vec<u8>| match parse(&bytes) {
         Err(ModelError::Unsupported(n)) => n,
         other => panic!("{other:?}"),
     };
     assert_eq!(
-        name(with_extensions(
-            &["KHR_draco_mesh_compression"],
-            &["KHR_draco_mesh_compression"]
-        )),
-        "Draco"
-    );
-    assert_eq!(
-        name(with_extensions(&["EXT_meshopt_compression"], &[])),
-        "meshopt"
-    );
-    assert_eq!(
         name(with_extensions(&["VENDOR_magic"], &[])),
         "VENDOR_magic"
     );
-    assert!(
-        parse(&with_extensions(
-            &["KHR_mesh_quantization"],
-            &["KHR_mesh_quantization"]
-        ))
-        .is_ok()
-    );
+    // The ones that are handled are accepted, also in a file that has nothing compressed.
+    for known in [
+        "KHR_mesh_quantization",
+        "KHR_draco_mesh_compression",
+        "EXT_meshopt_compression",
+        "KHR_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_texture_basisu",
+    ] {
+        assert!(
+            parse(&with_extensions(&[known], &[known])).is_ok(),
+            "{known}"
+        );
+    }
 }
 
 #[test]

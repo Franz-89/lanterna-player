@@ -1,6 +1,6 @@
 //! Materials, textures and the images they name. Images are not decoded here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -21,7 +21,8 @@ use super::uri::{self, Uri};
 #[derive(Default)]
 struct Skips {
     other_uv_set: usize,
-    bad_images: usize,
+    /// First-choice image of every texture that has no image that can be read.
+    bad_images: HashSet<usize>,
 }
 
 /// The texture of one material slot as the file names it.
@@ -59,11 +60,31 @@ impl Textures<'_, '_> {
             return cached.clone();
         }
         let source = self.load_image(index, out);
-        if source.is_none() {
-            self.skips.bad_images += 1;
-        }
         self.images.insert(index, source.clone());
         source
+    }
+
+    /// The first image of a texture that can be read: the ones its extensions name (the formats
+    /// the core decodes), then the plain `source`, which is the fallback for readers that know none.
+    fn texture_image(&mut self, t: &json::Texture, out: &mut MeshBuild) -> Option<TextureSource> {
+        let extension = |name: &str| {
+            let source = t.extensions.as_ref()?.others.get(name)?.get("source")?;
+            usize::try_from(source.as_u64()?).ok()
+        };
+        let candidates = [
+            extension("KHR_texture_basisu"),
+            extension("EXT_texture_webp"),
+            Some(t.source.value()),
+        ];
+        let found = candidates
+            .into_iter()
+            .flatten()
+            .find_map(|i| self.image(i, out));
+        if found.is_none() {
+            let first = candidates.into_iter().flatten().next().unwrap_or(0);
+            self.skips.bad_images.insert(first);
+        }
+        found
     }
 
     fn load_image(&self, index: usize, out: &mut MeshBuild) -> Option<TextureSource> {
@@ -114,7 +135,7 @@ impl Textures<'_, '_> {
     ) -> Option<u32> {
         let root = self.ctx.root;
         let t = root.textures.get(index)?;
-        let source = self.image(t.source.value(), out)?;
+        let source = self.texture_image(t, out)?;
         let sampler = t.sampler.and_then(|s| root.samplers.get(s.value()));
         let wrap = |w: Option<&Checked<WrappingMode>>| match w {
             Some(Checked::Valid(WrappingMode::ClampToEdge)) => Wrap::Clamp,
@@ -269,7 +290,7 @@ pub(super) fn convert(ctx: &Ctx, base_dir: Option<&Path>, out: &mut MeshBuild) {
     } = textures.skips;
     for (count, what) in [
         (other_uv_set, "textures on a UV set other than 0"),
-        (bad_images, "images that cannot be read"),
+        (bad_images.len(), "images that cannot be read"),
     ] {
         if count > 0 {
             out.warnings.push(Warning::Skipped {

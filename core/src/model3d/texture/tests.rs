@@ -79,7 +79,7 @@ fn files_and_unknown_formats() {
     ));
     assert!(matches!(
         decode_texture(&embedded(b"RIFF\0\0\0\0WEBPVP8 ".to_vec(), None)),
-        Err(ModelError::Unsupported(m)) if m.contains("WebP")
+        Err(ModelError::Malformed(_))
     ));
     assert!(matches!(
         decode_texture(&embedded(b"BM garbage".to_vec(), None)),
