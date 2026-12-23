@@ -5,7 +5,10 @@ use crate::model3d::testing::{binary_stl, cube};
 
 #[test]
 fn extensions_are_lowercase_and_match_the_formats() {
-    assert_eq!(EXTENSIONS, ["obj", "stl", "ply", "gltf", "glb"]);
+    assert_eq!(
+        EXTENSIONS,
+        ["obj", "stl", "ply", "gltf", "glb", "fbx", "3mf"]
+    );
     for ext in EXTENSIONS {
         assert!(
             format_of_path(Path::new(&format!("a.{ext}"))).is_some(),
@@ -48,6 +51,25 @@ fn sniff_finds_binary_markers_before_the_extension() {
         sniff(b"\xEF\xBB\xBF{\"asset\":{}}", Some(ModelFormat::Glb)),
         Some(ModelFormat::Gltf)
     );
+}
+
+#[test]
+fn sniff_finds_fbx_by_its_header_and_3mf_by_its_package() {
+    assert_eq!(
+        sniff(b"Kaydara FBX Binary  \0\x1a\0", Some(ModelFormat::Obj)),
+        Some(ModelFormat::Fbx)
+    );
+    assert_eq!(
+        sniff(b"\n; FBX 7.4.0 project file\n", None),
+        Some(ModelFormat::Fbx)
+    );
+    assert_eq!(sniff(b"; just a comment\n", None), None);
+    assert_eq!(sniff(b"PK\x03\x04 not a package", None), None);
+    assert_eq!(
+        format_of_path(Path::new("a.3MF")),
+        Some(ModelFormat::ThreeMf)
+    );
+    assert_eq!(format_of_path(Path::new("a.fbx")), Some(ModelFormat::Fbx));
 }
 
 #[test]

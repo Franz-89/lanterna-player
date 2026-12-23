@@ -1,5 +1,6 @@
 //! Decoding of texture images, kept out of `load` so the mesh can be shown first.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex};
 
@@ -10,6 +11,8 @@ use super::resource::{self, TEXTURE_LIMIT};
 use super::scene::{Texture, TextureRole, TextureSource};
 
 mod bump;
+mod ktx2;
+mod webp;
 
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -33,13 +36,32 @@ pub struct DecodedTexture {
     pub rgba: Vec<u8>,
 }
 
-/// Decodes a PNG or JPEG texture. The format comes from the bytes, not from the extension or the
-/// mime type, which files get wrong. Images above 8192 x 8192 pixels are refused.
+/// Decodes a PNG, JPEG, WebP or KTX2 texture. The format comes from the bytes, not from the
+/// extension or the mime type, which files get wrong. Images above 8192 x 8192 pixels are refused.
 pub fn decode_texture(source: &TextureSource) -> Result<DecodedTexture, ModelError> {
     match source {
         TextureSource::File(path) => decode_bytes(&resource::read(path, TEXTURE_LIMIT)?),
         TextureSource::Embedded { bytes, .. } => decode_bytes(bytes),
+        TextureSource::Choice(choices) => first_that_decodes(choices, decode_texture),
     }
+}
+
+/// The result of `decode` for the first of `choices` that gives one; when none does, the error of
+/// the first (the one the file preferred).
+fn first_that_decodes<T>(
+    choices: &[TextureSource],
+    mut decode: impl FnMut(&TextureSource) -> Result<T, ModelError>,
+) -> Result<T, ModelError> {
+    let mut first_error = None;
+    for choice in choices {
+        match decode(choice) {
+            Ok(done) => return Ok(done),
+            Err(e) => {
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    Err(first_error.unwrap_or_else(|| bad_texture("the texture has no image")))
 }
 
 /// Decodes a texture of a scene as its role says: a bump map becomes a normal map (see [`bump`]), the
@@ -66,7 +88,7 @@ pub fn decode_all(textures: &[Texture]) -> Vec<Result<DecodedTexture, ModelError
     let kept = AtomicUsize::new(0);
     textures
         .par_iter()
-        .map(|t| decode_then(&t.source, &budget, &kept, |decoded| for_role(decoded, t)))
+        .map(|t| decode_then(&t.source, &budget, &kept, &|decoded| for_role(decoded, t)))
         .collect()
 }
 
@@ -134,6 +156,20 @@ fn decode_then<T>(
     source: &TextureSource,
     budget: &Budget,
     kept: &AtomicUsize,
+    then: &dyn Fn(DecodedTexture) -> T,
+) -> Result<T, ModelError> {
+    match source {
+        TextureSource::Choice(choices) => {
+            first_that_decodes(choices, |choice| decode_then(choice, budget, kept, then))
+        }
+        _ => decode_one(source, budget, kept, then),
+    }
+}
+
+fn decode_one<T>(
+    source: &TextureSource,
+    budget: &Budget,
+    kept: &AtomicUsize,
     then: impl FnOnce(DecodedTexture) -> T,
 ) -> Result<T, ModelError> {
     let file;
@@ -143,24 +179,31 @@ fn decode_then<T>(
             &file
         }
         TextureSource::Embedded { bytes, .. } => bytes,
+        TextureSource::Choice(_) => unreachable!("a choice is resolved by decode_then"),
     };
     // The header says what the pixels will take; a header that cannot be read is the decoder's error.
     let pixels = header_pixels(bytes).unwrap_or(0);
     let output = pixels.saturating_mul(4);
+    // What a decoder holds besides the pixels counts in the room it reserves, not in what is kept.
+    let working = output.saturating_add(if ktx2::is_ktx2(bytes) {
+        ktx2::extra_bytes(bytes)
+    } else {
+        0
+    });
     if kept.fetch_add(output, Relaxed).saturating_add(output) > TOTAL_BYTES {
         kept.fetch_sub(output, Relaxed);
         return Err(bad_texture("the textures together are too large"));
     }
-    budget.acquire(output);
+    budget.acquire(working);
     let decoded = decode_bytes(bytes).map(then);
-    budget.release(output);
+    budget.release(working);
     if decoded.is_err() {
         kept.fetch_sub(output, Relaxed);
     }
     decoded
 }
 
-/// The pixel count a PNG or JPEG header states.
+/// The pixel count a PNG, JPEG, WebP or KTX2 header states.
 fn header_pixels(bytes: &[u8]) -> Option<usize> {
     let (w, h) = if bytes.starts_with(PNG_MAGIC) {
         let ihdr = bytes.get(12..24)?;
@@ -174,6 +217,10 @@ fn header_pixels(bytes: &[u8]) -> Option<usize> {
         ::image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes))
             .ok()?
             .dimensions()
+    } else if webp::is_webp(bytes) {
+        webp::dimensions(bytes)?
+    } else if ktx2::is_ktx2(bytes) {
+        ktx2::dimensions(bytes)?
     } else {
         return None;
     };
@@ -186,13 +233,22 @@ fn decode_bytes(bytes: &[u8]) -> Result<DecodedTexture, ModelError> {
         decode_png(bytes)
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         decode_jpeg(bytes)
-    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Err(ModelError::Unsupported("WebP textures".into()))
-    } else if bytes.starts_with(b"\xABKTX 20\xBB\r\n\x1A\n") {
-        Err(ModelError::Unsupported("KTX2 textures".into()))
+    } else if webp::is_webp(bytes) {
+        guarded(|| webp::decode(bytes))
+    } else if ktx2::is_ktx2(bytes) {
+        guarded(|| ktx2::decode(bytes))
     } else {
         Err(ModelError::Unsupported("this texture image format".into()))
     }
+}
+
+/// Runs a decoder that is not ours: a panic inside it (a bug a damaged file reached) becomes an
+/// error of this one texture instead of taking the thread, and with it the app, down.
+fn guarded(
+    decode: impl FnOnce() -> Result<DecodedTexture, ModelError>,
+) -> Result<DecodedTexture, ModelError> {
+    catch_unwind(AssertUnwindSafe(decode))
+        .unwrap_or_else(|_| Err(bad_texture("the decoder failed on this image")))
 }
 
 fn bad_texture(e: impl std::fmt::Display) -> ModelError {

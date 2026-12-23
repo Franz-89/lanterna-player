@@ -18,5 +18,5 @@ swiftc -o "$work/smoke" \
   "$swiftgen/lanterna_ffi.swift" "$here/swift-smoke/main.swift" \
   -Xcc -fmodule-map-file="$gen/module.modulemap" -I "$gen" \
   -L "$lib" -llanterna_ffi \
-  -framework CoreFoundation -framework Security -framework SystemConfiguration
+  -framework CoreFoundation -framework Security -framework SystemConfiguration -lc++
 "$work/smoke" "$mpv" "$sample" "$work"

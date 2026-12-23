@@ -516,6 +516,8 @@ fn picture_and_model_registration_only_offers_lanterna() {
     assert!(associations(".heic"));
     assert!(associations(".obj"));
     assert!(associations(".glb"));
+    assert!(associations(".fbx"));
+    assert!(associations(".3mf"));
     assert!(!associations(".svg"));
     assert!(!associations(".psd"));
     assert!(plan.iter().any(|entry| entry.name == ".svg"));

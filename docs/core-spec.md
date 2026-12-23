@@ -40,12 +40,12 @@ Every app registers Lanterna for the video, audio and picture extensions of the 
 
 The format list is `MODEL_EXTENSIONS` in `core/src/media/formats.rs`; what only one app does is in its own spec.
 
-- Opens OBJ, STL, PLY, glTF and GLB, to look at only: nothing in the file is ever changed.
+- Opens OBJ, STL, PLY, glTF, GLB, FBX and 3MF, to look at only: nothing in the file is ever changed.
 - A model never goes through mpv: it is read in core and drawn on the graphics card, and it opens in a few milliseconds when it is small. Nothing is drawn while nothing moves.
 - Mouse, keys and buttons are the same on the three apps: turn, move, zoom at the pointer, first view, turntable, wireframe, full screen, previous and next file.
 - **Layers.** Besides colour the viewer draws relief (normal and bump maps), metal and roughness, glow (emissive) and baked shadows (occlusion). Colour, relief, metal, glow and shadows are layers that can be switched on and off one by one (keys 1 to 5, the Layers submenu of the menu, the gear). Only the layers the file really has are offered; a file with none has the gear off.
 - With colour off the model is neutral grey clay, but transparent parts keep their shape. Switching a layer redraws at once; its textures load after the mesh shows, and only when the layer is on (a layer that is off at open costs nothing).
 - The gear lists the layers as switches and stays open while you choose. Every layer is on when the first model opens; the next model opens with the choice made last, until the app closes (nothing is saved).
 - Information shows format, triangles, vertices, parts, textures, file size and the files that are missing. A model that misses its materials or textures still opens.
-- Point clouds, and glTF files that require Draco, meshopt or another extension Lanterna does not know, are refused with a notice that names the reason; what was playing goes on. Animations are ignored: the model shows still. KTX2 and WebP textures are not read.
+- Point clouds, and glTF files that require an extension Lanterna does not know, are refused with a notice that names the reason; what was playing goes on. Draco and meshopt compressed glTF files, and WebP and KTX2 (Basis Universal) textures, are read. Animations are ignored: the model shows still. FBX models show in their stored pose, with hidden nodes left out. A 3MF shows every object of its build plate, with the colours and textures it names (a slicer project gets its filament colours); encrypted 3MF packages are refused, and beam lattices and slices alone are refused with their name.
 - **Associations.** Every system offers Lanterna for the 3D formats and never makes it the default.

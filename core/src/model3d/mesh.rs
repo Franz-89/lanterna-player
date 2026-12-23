@@ -12,6 +12,11 @@ use super::scene::{Bounds, Material, Part, Scene, Texture, UpAxis, Vertex, Warni
 /// costs more than it saves.
 pub(crate) const PARALLEL_MIN_TRIANGLES: usize = 32_768;
 
+/// A scene (every placement of every mesh counted) bigger than this many vertices or indices is
+/// refused before anything is allocated; the index buffer is 32 bit.
+pub(crate) const MAX_VERTICES: usize = 1 << 24;
+pub(crate) const MAX_INDICES: usize = 1 << 25;
+
 /// `(0..n).map(f).collect()`, on all cores when `parallel`. The order of the result is the order of
 /// `0..n` either way.
 pub(crate) fn par_map<T, F>(n: usize, parallel: bool, f: F) -> Vec<T>
