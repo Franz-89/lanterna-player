@@ -107,6 +107,7 @@ pub fn build(
     // The empty state (no file yet) is under the controls layer, which draws its error messages.
     let empty = Empty::new();
     empty.set_shown(!has_file);
+    header.set_show_title(has_file);
     overlay.add_overlay(&empty);
     let layer = Layer::new();
     overlay.add_overlay(&layer);

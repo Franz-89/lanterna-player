@@ -225,6 +225,8 @@ impl Inner {
             None => {}
         });
         self.layer.queue_draw();
+        // Another part may now lie under the pointer, which did not move.
+        self.panel_hover(x, y);
         true
     }
 }
