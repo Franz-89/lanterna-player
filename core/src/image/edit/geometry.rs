@@ -4,12 +4,12 @@
 use super::adjustments::Adjustments;
 
 /// `x' = a x + b y + c`, `y' = d x + e y + f`.
-type Affine = [f64; 6];
+pub(crate) type Affine = [f64; 6];
 
-const IDENTITY: Affine = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+pub(crate) const IDENTITY: Affine = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 
 /// `outer` after `inner`.
-fn compose(outer: &Affine, inner: &Affine) -> Affine {
+pub(crate) fn compose(outer: &Affine, inner: &Affine) -> Affine {
     let [a, b, c, d, e, f] = *outer;
     let [p, q, r, s, t, u] = *inner;
     [
@@ -109,6 +109,21 @@ impl Geometry {
         let [a, b, c, d, e, f] = self.map;
         let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
         (a * px + b * py + c, d * px + e * py + f)
+    }
+
+    /// The map with both pictures measured from 0 to 1 across and down, for the previews.
+    pub(crate) fn normalised(&self) -> Affine {
+        let [a, b, c, d, e, f] = self.map;
+        let (w, h) = (f64::from(self.size.0), f64::from(self.size.1));
+        let (sw, sh) = (f64::from(self.source.0), f64::from(self.source.1));
+        [
+            a * w / sw,
+            b * h / sw,
+            c / sw,
+            d * w / sh,
+            e * h / sh,
+            f / sh,
+        ]
     }
 
     /// The position is on the source picture (a straightened picture has empty corners).

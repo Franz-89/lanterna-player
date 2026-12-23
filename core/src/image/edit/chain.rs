@@ -151,6 +151,11 @@ impl Chain {
         self.geometry.size()
     }
 
+    /// Whether any colour stage does something.
+    pub(crate) fn changes_colours(&self) -> bool {
+        self.stages.any()
+    }
+
     /// The exact result for one pixel: `rgb` encoded in the file's colour space (0 to 1) and
     /// `position` in the edited picture (0 to 1 across and down). Returns encoded values, 0 to 1.
     pub fn apply(&self, rgb: [f32; 3], position: [f32; 2]) -> [f32; 3] {

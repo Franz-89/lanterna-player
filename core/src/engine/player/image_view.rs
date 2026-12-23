@@ -1,6 +1,7 @@
 //! Image zoom, pan and slideshow control on [`Player`].
 
 use super::*;
+use crate::image::edit::preview::View;
 use crate::image::{ImageView, ImageViewState, MpvImageProps};
 
 fn valid_positive((w, h): (f64, f64)) -> bool {
@@ -40,6 +41,15 @@ pub(super) fn size_from_video_params(node: &MpvNode) -> Option<((f64, f64), u32)
     Some(((dw, dh), rotate))
 }
 
+/// The decoded pixels, `(w, h)`, of mpv's `video-params` node.
+pub(super) fn decoded_size(node: &MpvNode) -> Option<(u32, u32)> {
+    let side = |name: &str| {
+        let v = node.get(name).and_then(MpvNode::as_i64)?;
+        u32::try_from(v).ok().filter(|v| *v > 0)
+    };
+    Some((side("w")?, side("h")?))
+}
+
 /// Per-player image zoom/pan state. Protected by [`Shared::image_view`]; never held across mpv calls.
 #[derive(Debug, Default)]
 pub(super) struct ImageViewCtrl {
@@ -67,12 +77,92 @@ pub(super) struct ImageViewCtrl {
     /// must not become those of the picture.
     pub(super) motion_active: bool,
     pub(super) view: ImageView,
+    /// The photo editor is open: the logical size is the one of the edited picture, not what mpv
+    /// reports.
+    pub(super) edit: Option<BeforeEdit>,
+    /// The pixels of the picture an editing session was about, after it ended: what mpv still says
+    /// about them may be of the session and changes nothing.
+    pub(super) known_pixels: Option<(u32, u32)>,
     /// Values currently applied to mpv's `file-local-options/video-zoom`, `video-pan-x`, `video-pan-y`.
     pub(super) applied: MpvImageProps,
     pub(super) dirty: bool,
 }
 
+/// The view as it was before the photo editor opened.
+#[derive(Debug)]
+pub(super) struct BeforeEdit {
+    view: ImageView,
+    image_size: Option<(f64, f64)>,
+    unrotated_size: Option<(f64, f64)>,
+    rendering_ratio: Option<f64>,
+    pinned: bool,
+    /// The host places the picture itself: mpv draws it whole.
+    host: bool,
+}
+
 impl ImageViewCtrl {
+    /// The photo editor opens on a picture of `size` pixels.
+    pub(super) fn begin_edit(&mut self, size: (u32, u32), host: bool) {
+        self.edit = Some(BeforeEdit {
+            view: self.view,
+            image_size: self.image_size,
+            unrotated_size: self.unrotated_size,
+            rendering_ratio: self.rendering_ratio,
+            pinned: self.pinned,
+            host,
+        });
+        self.set_edit_size(size, false);
+    }
+
+    /// The edited picture has `size` pixels now. `fit`: another picture to look at, shown whole.
+    pub(super) fn set_edit_size(&mut self, size: (u32, u32), fit: bool) {
+        if self.edit.is_none() {
+            return;
+        }
+        let size = (f64::from(size.0), f64::from(size.1));
+        self.image_size = Some(size);
+        self.dirty = true;
+        if fit {
+            self.view.reset();
+        } else if let Some(vp) = self.viewport {
+            self.view.reclamp(size, vp);
+        }
+    }
+
+    /// The photo editor closed: the view is what it was. `pixels`: those of the picture mpv shows,
+    /// when they are the same as before.
+    pub(super) fn end_edit(&mut self, pixels: Option<(u32, u32)>) {
+        let Some(before) = self.edit.take() else {
+            return;
+        };
+        self.view = before.view;
+        self.image_size = before.image_size;
+        self.unrotated_size = before.unrotated_size;
+        self.rendering_ratio = before.rendering_ratio;
+        self.pinned = before.pinned;
+        self.known_pixels = pixels.filter(|_| self.image_size.is_some());
+        if let (Some(img), Some(vp)) = (self.image_size, self.viewport) {
+            self.view.reclamp(img, vp);
+        }
+        self.dirty = true;
+    }
+
+    /// Where the picture lies in the viewport, on whole pixels as mpv places it.
+    pub(super) fn on_surface(&self) -> Option<View> {
+        let (image, surface) = (self.image_size?, self.viewport?);
+        let [x, y, w, h] = self.view.rect(image, surface);
+        let (left, top) = (x.round(), y.round());
+        Some(View {
+            picture: [
+                left,
+                top,
+                ((x + w).round() - left).max(1.0),
+                ((y + h).round() - top).max(1.0),
+            ],
+            surface,
+        })
+    }
+
     /// True when the loaded file is an image not shown as a 360 view.
     pub(super) fn usable(&self) -> bool {
         self.loaded && self.is_image && !self.is_360
@@ -99,6 +189,8 @@ impl ImageViewCtrl {
         self.pinned = false;
         self.source_rotation = source_rotation % 360;
         self.motion_active = false;
+        self.edit = None;
+        self.known_pixels = None;
         if valid_positive(raw_size) {
             self.unrotated_size = Some(raw_size);
             self.image_size = Some(oriented_size(raw_size, self.source_rotation));
@@ -123,6 +215,8 @@ impl ImageViewCtrl {
         self.rendering_ratio = None;
         self.pinned = false;
         self.motion_active = false;
+        self.edit = None;
+        self.known_pixels = None;
         self.view.reset();
         self.applied = MpvImageProps::ZERO;
         self.dirty = false;
@@ -180,6 +274,9 @@ impl ImageViewCtrl {
         }
         let img = self.image_size?;
         let vp = self.viewport?;
+        if self.edit.as_ref().is_some_and(|e| e.host) {
+            return Some(MpvImageProps::ZERO);
+        }
         Some(self.view.mpv_props(img, vp))
     }
 
@@ -356,9 +453,14 @@ impl Shared {
             if !iv.is_image || iv.motion_active {
                 return;
             }
-            if from_restart {
-                iv.first_frame = true;
-            } else if !iv.first_frame {
+            iv.first_frame |= from_restart;
+            let pixels = decoded_size(value);
+            if iv.edit.is_some() {
+                drop(iv);
+                self.edit_rendering_shown(pixels);
+                return;
+            }
+            if !iv.first_frame || (pixels.is_some() && iv.known_pixels == pixels) {
                 return;
             }
             if !iv.set_oriented_size((dw, dh), rotate) {
@@ -566,6 +668,7 @@ impl Player {
             if on {
                 if !was {
                     let can_start = f.loaded
+                        && !s.editing()
                         && f.is_image()
                         && f.playlist.as_ref().is_some_and(|p| p.items().len() > 1);
                     if can_start {

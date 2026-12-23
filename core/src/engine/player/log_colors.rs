@@ -88,16 +88,6 @@ fn is_hardware_format(name: &str) -> bool {
 }
 
 impl Shared {
-    /// Changes mpv's `glsl-shaders` as one list, under one lock: the log hook and the 360 shader both
-    /// edit it, and each must keep the other's entry. The list is set as an array, so a path keeps
-    /// every character it has.
-    pub(super) fn edit_shader_list(&self, edit: impl FnOnce(&mut Vec<String>)) -> Result<()> {
-        let _guard = lock(&self.shader_list);
-        let mut list = self.mpv.get_property_string_list("glsl-shaders")?;
-        edit(&mut list);
-        self.mpv.set_property_string_list("glsl-shaders", &list)
-    }
-
     /// What the picture of the loaded file declares: the range when it says one, the sample depth when
     /// the decoder reports it. `None` for what is not known yet.
     fn source_range(&self, known: SourceRange) -> SourceRange {

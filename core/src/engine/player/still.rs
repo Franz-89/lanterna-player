@@ -243,6 +243,17 @@ impl Shared {
     }
 
     fn save_picture(&self, path: &str) -> Result<()> {
+        if let Some((original, adjustments)) = self.edited_still() {
+            // Drawn at full size as a save would, whoever draws the screen: mpv's captures scale the
+            // edited picture and place the vignette for the part on screen.
+            return Ok(crate::image::save::write_png(
+                &original,
+                &adjustments,
+                &self.cache_dir.join("images"),
+                Some(self.mpv.lib()),
+                Path::new(path),
+            )?);
+        }
         let generation = lock(&self.file).generation;
         // A photo shown in HDR is captured as the SDR picture it is.
         let _original = self.show_original_for_capture();
@@ -278,6 +289,7 @@ impl Shared {
 impl Player {
     /// Saves the current picture (without subtitles) to `path`: the view on screen while a 360 video is
     /// shown as a sphere, else the whole frame at its own size, with the log colours if they are on.
+    /// While the photo editor is open it is the edited picture as shown, at full size.
     /// Either a complete picture is in the file when this returns `Ok`, or an error comes back and no
     /// file is left (never an empty one). Not on the GL thread of a `render_api` host: it waits for it.
     pub fn screenshot(&self, path: &Path) -> Result<()> {

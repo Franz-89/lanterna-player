@@ -32,6 +32,7 @@ pub(super) fn run(
     save(
         &SaveRequest {
             source: path,
+            original: None,
             adjustments,
             mode,
             cache_dir: &cache,

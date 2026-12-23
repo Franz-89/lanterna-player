@@ -175,7 +175,7 @@ impl GearPanel {
 }
 
 pub fn draw(p: &GearPanel, c: &Canvas) -> Result<()> {
-    let w = theme::GEAR_W;
+    let w = p.width;
     if let Some(back) = p.back_rect() {
         if let Some(bg) = highlight(p.hot, p.pressed, Part::Back) {
             c.fill_rrect(back, ROW_RADIUS, bg);

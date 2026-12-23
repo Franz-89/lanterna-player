@@ -41,7 +41,8 @@ impl Player {
     /// call; swap buffers and call [`Player::report_swap`] only then.
     pub fn render_frame(&self, fbo: i32, width: i32, height: i32, flip_y: bool) -> Result<bool> {
         // Before the draw: mpv reports the size during it, and the event thread then reads this one.
-        if width > 0 && height > 0 {
+        // The photo editor's pass has the picture drawn into a texture of its own instead.
+        if width > 0 && height > 0 && !self.shared.editing() {
             *lock(&self.shared.surface) = Some((width, height));
         }
         self.draw_frame(fbo, width, height, flip_y)

@@ -297,6 +297,8 @@ impl Shared {
             return Err(CoreError::OpenRefused(e.to_string()));
         }
         self.cancel_level_track();
+        self.edit_replaced();
+        self.clear_finished_edit();
         let identity = path.to_string_lossy().into_owned();
         f.generation += 1;
         f.opens += 1;

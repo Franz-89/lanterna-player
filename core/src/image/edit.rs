@@ -1,7 +1,7 @@
 //! The maths of the photo editor, without player, files or windows: the values the user sets
 //! ([`Adjustments`]) and their history, the colour space of a file, the one definition of the
-//! colour chain ([`Chain`]) with its CPU renderer and the GLSL the previews run, the geometry of
-//! turn, mirror, straighten and crop, and the analysis behind the automatic buttons.
+//! colour chain ([`Chain`]) with its CPU renderer and the GLSL the previews run (`preview`), the
+//! geometry of turn, mirror, straighten and crop, and the analysis behind the automatic buttons.
 
 mod adjustments;
 mod analysis;
@@ -16,6 +16,7 @@ mod history;
 mod icc;
 mod pixels;
 mod power;
+pub(crate) mod preview;
 mod render;
 mod sample;
 mod white;
@@ -36,3 +37,4 @@ pub use history::{History, MAX_STEPS};
 pub use icc::ProfileError;
 pub(crate) use pixels::picture_samples;
 pub use pixels::{PixelBuf, Samples};
+pub use preview::{EditPass, edit_pass_glsl};

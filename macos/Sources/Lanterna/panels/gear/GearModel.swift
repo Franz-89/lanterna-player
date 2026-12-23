@@ -112,6 +112,8 @@ struct GearPanelModel: PanelPointerModel {
     let loadID: Int64?
     private var offsets: [CGFloat] = [0]
     private(set) var maxHeight: CGFloat
+    /// `Theme.gearW`, or less in a window too narrow for it (the core's `gearWidth`).
+    var width = Theme.gearW
     private(set) var scroll: CGFloat = 0
     var hot: GearPart?
     var pressed: GearPart?
@@ -163,12 +165,12 @@ struct GearPanelModel: PanelPointerModel {
     static let wheelStep: CGFloat = 48
 
     var backRect: CGRect? {
-        view == .root ? nil : CGRect(x: Theme.gearPad, y: Self.headerTop, width: Theme.gearW - 2 * Theme.gearPad, height: Theme.gearRowH)
+        view == .root ? nil : CGRect(x: Theme.gearPad, y: Self.headerTop, width: width - 2 * Theme.gearPad, height: Theme.gearRowH)
     }
 
     func itemRect(_ index: Int) -> CGRect {
         CGRect(
-            x: Theme.gearPad, y: viewTop + offsets[index] - scroll, width: Theme.gearW - 2 * Theme.gearPad,
+            x: Theme.gearPad, y: viewTop + offsets[index] - scroll, width: width - 2 * Theme.gearPad,
             height: items.indices.contains(index) ? items[index].height : 0)
     }
 

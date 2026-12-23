@@ -5,9 +5,9 @@ description: JPEG photos with a gain map (Ultra HDR, ISO 21496-1, Apple) - how t
 tags: [core, windows, macos, image, hdr, rendering]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T10:30:48+01:00
+timestamp: 2026-12-23T10:40:36+01:00
 covers: [core/src/image/hdr.rs, core/src/image/hdr/**, core/src/image/pq.rs, core/src/engine/player/hdr.rs, core/tests/integration/hdr.rs, core/tests/common/ultra_hdr.rs, windows/src/platform/hdr_screen.rs, windows/src/platform/hdr_screen/**]
-src_hash: 7c3247e708aa
+src_hash: a3b33929a6d2
 ---
 PURPOSE: show on an HDR screen the light a phone recorded beside its SDR photo; neither mpv nor our FFmpeg applies a gain map. On an SDR screen nothing happens.
 ENTRY: `find_gain_map(path, &ImageMeta)` (core/src/image/hdr/find.rs), `render` (hdr/apply.rs), `Player::set_hdr_screen` (engine/player/hdr.rs); Windows `App::sync_hdr_screen` (windows/src/image_mode/hdr.rs); macOS `AppDelegate.syncHdrScreen`, `HDRPolicy.hdrScreen`, `GLRenderer.hdrPictureChanged`.
@@ -19,6 +19,7 @@ FLOW:
 DATA: where the map is: MPF index (APP2) or XMP `Container:Directory`. Its numbers (`GainMapParams`), first found wins: ISO 21496-1 block (APP2 of the map), `hdrgm:` XMP, Apple headroom (XMP of the map, else MakerNote tags 0x21 and 0x30).
 - Output: 16-bit PNG, BT.2020 PQ (cICP), SDR white at `white_nits`, clipped at `peak_nits`, light levels in cLLI. Base colours from its ICC primaries, sRGB without one. Cache name holds white and peak.
 RULES:
+- The photo editor shows the SDR picture: opening it puts the rendering away (`drop_hdr_rendering`), none is made meanwhile, and it is made again after it (features/photo-edit-session).
 - The gain is scaled to the headroom of the screen, and cLLI says the real peak: mpv has nothing left to tone map. Never render for the full range and let mpv map it.
 - White is the SDR white of the system, so the parts without gain look as in the SDR picture. Windows: SDR white level setting and DXGI `MaxLuminance`; macOS: 100 nits and 100 times the headroom, the scale of its EDR output (features/video-render-macos).
 - Apps ask the system only while a photo with `hdr` is open: at load, display change, end of a window move.

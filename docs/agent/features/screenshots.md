@@ -5,9 +5,9 @@ description: Saving the current picture as a PNG in Pictures/Lanterna: who draws
 tags: [screenshot, core, platform]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:52:51+01:00
+timestamp: 2026-12-23T10:03:27+01:00
 covers: [windows/src/video/screenshot.rs, core/src/engine/player/still.rs, core/tests/integration/still.rs, macos/ffi/src/still.rs]
-src_hash: d15c793c9000
+src_hash: c0dcdbcdf239
 ---
 PURPOSE: let the user keep a still of the video (key, menu). One naming rule and one save command for all apps; each app only chooses the folder, the title and how it tells the result.
 ENTRY: core `Player::screenshot(path)` (engine/player/still.rs) → mpv `screenshot-to-file`, or `RenderHost::save_still` where the host draws; `Player::render_still` for that host; core `media::formats::screenshot_path`, `screenshot_name`, `screenshot_base` (features/media-formats). Windows: windows/src/video/screenshot.rs `App::screenshot`. macOS: macos/Sources/Lanterna/menus/MainMenu+Actions.swift `takeScreenshot`, `ScreenshotName` (platform/MediaFiles.swift), `PlayerController.screenshot(to:done:)` (app/PlayerController+Commands.swift). Linux: linux/src/input/commands/screenshot.rs `screenshot`, `screenshots_dir`; `Controller::screenshot` (app/controller/commands.rs). Stills drawn by the host: macos/Sources/Lanterna/video/GLRenderer+Still.swift, StillPicture.swift; linux/src/video/still.rs.
@@ -25,6 +25,7 @@ FLOW:
 DATA: title part cleaned by `screenshot_base`: characters `<>:"/\|?*` and control characters → `_`; leading/trailing dots and spaces removed; cut to 60 characters and 100 UTF-8 bytes; empty → app name.
 CONTRACT: UniFFI `screenshot_file_name`, `screenshot_file_path` (macos/ffi/src/functions.rs) wrap the core helpers for Swift. PNG by extension; mpv's `video` flag saves the frame without subtitles or on-screen display. UniFFI `Still`, `Player::render_still`, `RenderHost::save_still`, `texture_size` (macos/ffi/src/still.rs, listener.rs) mirror the core.
 RULES:
+- While the photo editor is open the picture is drawn by core at full size with the adjustments shown, not captured from mpv (`Shared::edited_still`, features/photo-edit-session).
 - Same name rule on every platform (Windows' forbidden set covers the other two); file names stay far below the 255-byte limit of APFS/ext4.
 - mpv overwrites silently, so the core makes names unique; never build the name in the app.
 - A 360 view is saved as seen, at the window size: `video` would render it at the merged source size (GoPro MAX 8192x1344: seconds to encode, a strip of the sphere). Flat videos and 360 set to Off are saved at source size.

@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use crate::common::paths::sample;
 use crate::common::poll::poll_until;
 use lanterna_core::engine::mpv::blocking_calls_since_event;
+use lanterna_core::image::save::{EditError, Saved};
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection,
+    EditEnd, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection,
     ResumeRules, Settings, Track,
 };
 
@@ -33,6 +34,10 @@ pub struct Recorder {
     pub hdr_changes: Mutex<Vec<bool>>,
     /// What the listener heard of the turn of a photo written to its file, in order.
     pub rotation_saved: Mutex<Vec<bool>>,
+    /// What the photo editor told, in order: the picture was read, a save ended, it closed by itself.
+    pub edit_ready: Mutex<Vec<bool>>,
+    pub edit_saved: Mutex<Vec<Result<Saved, EditError>>>,
+    pub edit_ended: Mutex<Vec<EditEnd>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +93,15 @@ impl PlayerListener for Recorder {
     }
     fn on_picture_rotation_saved(&self, written: bool) {
         self.rotation_saved.lock().unwrap().push(written);
+    }
+    fn on_edit_ready(&self, result: Result<(), EditError>) {
+        self.edit_ready.lock().unwrap().push(result.is_ok());
+    }
+    fn on_edit_saved(&self, result: Result<Saved, EditError>) {
+        self.edit_saved.lock().unwrap().push(result);
+    }
+    fn on_edit_ended(&self, reason: EditEnd) {
+        self.edit_ended.lock().unwrap().push(reason);
     }
 }
 

@@ -150,6 +150,7 @@ fn the_pictures_of_a_folder() {
         let result = save(
             &SaveRequest {
                 source: &to,
+                original: None,
                 adjustments: &exposure(),
                 mode: Mode::Copy,
                 cache_dir: &dir.path().join("cache"),

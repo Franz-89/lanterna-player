@@ -73,6 +73,12 @@ pub enum Refusal {
     /// The file is no picture.
     #[error("the file is not a picture")]
     NotAPicture,
+    /// The picture is shown as a 360 view, which has no frame to edit.
+    #[error("a picture shown as a 360 view cannot be edited")]
+    SphereView,
+    /// The clip of the motion photo plays in place of the picture.
+    #[error("the picture cannot be edited while its clip plays")]
+    ClipPlaying,
 }
 
 /// The extensions of a JPEG file that is saved over as a JPEG.
