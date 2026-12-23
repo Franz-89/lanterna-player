@@ -663,6 +663,55 @@ fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
 }
 
 #[test]
+fn the_layers_of_a_model_gear_are_switches_that_follow_their_state() {
+    use crate::menus::{MenuFacts, MenuState};
+    use crate::panels::gear::gear_panel;
+    use lanterna_core::ModelViewState;
+    use lanterna_core::model3d::{ModelLayer, ModelLayers};
+    i18n::set_language(i18n::Lang::En);
+    let state = |layers| MenuState {
+        facts: MenuFacts {
+            has_media: true,
+            profile: lanterna_core::MediaProfile::for_kind(
+                lanterna_core::media::formats::MediaKind::Model,
+            ),
+            model: Some(ModelViewState {
+                wireframe: false,
+                auto_rotate: false,
+                layers,
+                available: ModelLayers::only(ModelLayer::Color).with(ModelLayer::Glow),
+            }),
+            ..MenuFacts::default()
+        },
+        ..MenuState::default()
+    };
+    let mut m = playing();
+    m.panel_open = true;
+    let panel = gear_panel(&state(ModelLayers::only(ModelLayer::Color)), 500.0, 1, true);
+    m.panel = Some(Panel::Gear(panel));
+    let specs = describe(&m, 1280.0, 720.0);
+    let rows: Vec<_> = specs
+        .iter()
+        .filter(|s| matches!(s.key, Key::GearItem(_)))
+        .map(|s| (s.role, s.checked, s.focusable))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Role::Switch, Some(true), true),
+            (Role::Switch, Some(false), true)
+        ]
+    );
+    // The panel is rebuilt in place when a key or the menu switches a layer; the row keeps its place.
+    if let Some(Panel::Gear(g)) = m.panel.as_mut() {
+        g.refresh(&state(ModelLayers::ALL));
+    }
+    let specs = describe(&m, 1280.0, 720.0);
+    assert_eq!(find(&specs, Key::GearItem(1)).checked, Some(true));
+    assert!(find(&specs, Key::GearItem(0)).focused);
+}
+
+#[test]
 fn volume_slider_reaches_130_locally_and_100_while_casting() {
     let mut m = playing();
     m.bar.apply_view(&BarView {

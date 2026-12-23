@@ -115,7 +115,7 @@ import Testing
         }
         func runs(_ command: Command, _ kind: MediaKind) -> Bool {
             let profile = mediaProfile(kind: kind, duration: kind == .image ? 0 : 100, image: nil)
-            let situation = CommandSituation(hasMedia: true, profile: profile, is360: false, paused: true, casting: false)
+            let situation = CommandSituation(hasMedia: true, profile: profile, is360: false, paused: true, casting: false, modelLayers: [])
             return resolveCommand(command: command, situation: situation) != nil
         }
         for command in [Command.togglePause, .frameStep(1), .volumeStep(1), .speedStep(1), .seekSecs(10)] {
@@ -140,7 +140,7 @@ import Testing
         }
         // The keys of a picture are the same; the zoom and fit ones act on the view while it is a sphere.
         let picture = mediaProfile(kind: .image, duration: 0, image: nil)
-        let sphere = CommandSituation(hasMedia: true, profile: picture, is360: true, paused: false, casting: false)
+        let sphere = CommandSituation(hasMedia: true, profile: picture, is360: true, paused: false, casting: false, modelLayers: [])
         func done(_ chars: String, _ mods: NSEvent.ModifierFlags = []) -> Command? {
             action(255, chars, mods, .image).flatMap { resolveCommand(command: $0, situation: sphere) }
         }

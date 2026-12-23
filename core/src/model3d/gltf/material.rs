@@ -11,7 +11,8 @@ use ::gltf::json::{self, material::AlphaMode as JsonAlpha};
 use super::super::mesh::MeshBuild;
 use super::super::resource;
 use super::super::scene::{
-    AlphaMode, Material, Texture, TextureRef, TextureSource, TextureTransform, Warning, Wrap,
+    AlphaMode, Material, Relief, Shadow, Texture, TextureRef, TextureRole, TextureSource,
+    TextureTransform, Warning, Wrap,
 };
 use super::accessor::Ctx;
 use super::uri::{self, Uri};
@@ -23,13 +24,33 @@ struct Skips {
     bad_images: usize,
 }
 
+/// The texture of one material slot as the file names it.
+struct Named {
+    index: usize,
+    tex_coord: u32,
+    transform: Option<TextureTransform>,
+    role: TextureRole,
+}
+
 struct Textures<'c, 'a> {
     ctx: &'c Ctx<'a>,
     base_dir: Option<&'c Path>,
-    /// glTF texture index → index in the scene, `None` when the texture cannot be used.
-    textures: HashMap<usize, Option<u32>>,
+    /// glTF texture index and what it is used as → index in the scene, `None` when the texture
+    /// cannot be used. One glTF texture used as colour and as data is two scene textures; a data
+    /// texture two slots share (occlusion and roughness in one image) is one.
+    textures: HashMap<(usize, u8), Option<u32>>,
     images: HashMap<usize, Option<TextureSource>>,
     skips: Skips,
+}
+
+/// A key for the role of a texture (only the glTF ones: colour, glow, data, normal).
+fn role_key(role: TextureRole) -> u8 {
+    match role {
+        TextureRole::Color => 0,
+        TextureRole::Glow => 1,
+        TextureRole::Data => 2,
+        TextureRole::Normal | TextureRole::Bump { .. } => 3,
+    }
 }
 
 impl Textures<'_, '_> {
@@ -75,16 +96,22 @@ impl Textures<'_, '_> {
         }
     }
 
-    fn texture(&mut self, index: usize, out: &mut MeshBuild) -> Option<u32> {
-        if let Some(cached) = self.textures.get(&index) {
+    fn texture(&mut self, index: usize, role: TextureRole, out: &mut MeshBuild) -> Option<u32> {
+        let key = (index, role_key(role));
+        if let Some(cached) = self.textures.get(&key) {
             return *cached;
         }
-        let made = self.make_texture(index, out);
-        self.textures.insert(index, made);
+        let made = self.make_texture(index, role, out);
+        self.textures.insert(key, made);
         made
     }
 
-    fn make_texture(&mut self, index: usize, out: &mut MeshBuild) -> Option<u32> {
+    fn make_texture(
+        &mut self,
+        index: usize,
+        role: TextureRole,
+        out: &mut MeshBuild,
+    ) -> Option<u32> {
         let root = self.ctx.root;
         let t = root.textures.get(index)?;
         let source = self.image(t.source.value(), out)?;
@@ -98,32 +125,65 @@ impl Textures<'_, '_> {
             source,
             wrap_s: wrap(sampler.map(|s| &s.wrap_s)),
             wrap_t: wrap(sampler.map(|s| &s.wrap_t)),
+            role,
         });
         Some(out.textures.len() as u32 - 1)
     }
 
-    fn reference(&mut self, info: &json::texture::Info, out: &mut MeshBuild) -> Option<TextureRef> {
-        let transform = info
-            .extensions
-            .as_ref()
-            .and_then(|e| e.texture_transform.as_ref());
-        if transform
-            .and_then(|t| t.tex_coord)
-            .unwrap_or(info.tex_coord)
-            != 0
-        {
+    fn reference(&mut self, named: Named, out: &mut MeshBuild) -> Option<TextureRef> {
+        if named.tex_coord != 0 {
             self.skips.other_uv_set += 1;
             return None;
         }
-        let texture = self.texture(info.index.value(), out)?;
+        let texture = self.texture(named.index, named.role, out)?;
         Some(TextureRef {
             texture,
-            transform: transform.map(|t| TextureTransform {
-                offset: t.offset.0,
-                rotation: t.rotation.0,
-                scale: t.scale.0,
-            }),
+            transform: named.transform,
         })
+    }
+}
+
+/// The `KHR_texture_transform` in the raw extensions of a normal or occlusion texture info (the
+/// crate only types them for the other infos) and the UV set it may override.
+fn raw_transform(
+    extensions: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> (Option<TextureTransform>, Option<u32>) {
+    let Some(t) = extensions.and_then(|e| e.get("KHR_texture_transform")) else {
+        return (None, None);
+    };
+    let pair = |key: &str, default: [f32; 2]| {
+        t.get(key)
+            .and_then(|v| v.as_array())
+            .filter(|a| a.len() == 2)
+            .and_then(|a| Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32]))
+            .unwrap_or(default)
+    };
+    let transform = TextureTransform {
+        offset: pair("offset", [0.0, 0.0]),
+        rotation: t.get("rotation").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+        scale: pair("scale", [1.0, 1.0]),
+    };
+    let tex_coord = t.get("texCoord").and_then(|v| v.as_u64()).map(|n| n as u32);
+    (Some(transform), tex_coord)
+}
+
+/// A texture info with its `KHR_texture_transform` and the UV set that extension may override.
+fn named(info: &json::texture::Info, role: TextureRole) -> Named {
+    let transform = info
+        .extensions
+        .as_ref()
+        .and_then(|e| e.texture_transform.as_ref());
+    Named {
+        index: info.index.value(),
+        tex_coord: transform
+            .and_then(|t| t.tex_coord)
+            .unwrap_or(info.tex_coord),
+        transform: transform.map(|t| TextureTransform {
+            offset: t.offset.0,
+            rotation: t.rotation.0,
+            scale: t.scale.0,
+        }),
+        role,
     }
 }
 
@@ -149,22 +209,58 @@ pub(super) fn convert(ctx: &Ctx, base_dir: Option<&Path>, out: &mut MeshBuild) {
         let base_color_texture = pbr
             .base_color_texture
             .as_ref()
-            .and_then(|info| textures.reference(info, out));
+            .and_then(|info| textures.reference(named(info, TextureRole::Color), out));
+        let metal_texture = pbr
+            .metallic_roughness_texture
+            .as_ref()
+            .and_then(|info| textures.reference(named(info, TextureRole::Data), out));
+        // `KHR_materials_unlit` uses the base colour only: no emission.
+        let unlit = m.extensions.as_ref().is_some_and(|e| e.unlit.is_some());
+        let glow_texture = m
+            .emissive_texture
+            .as_ref()
+            .filter(|_| !unlit)
+            .and_then(|info| textures.reference(named(info, TextureRole::Glow), out));
+        let relief = m.normal_texture.as_ref().and_then(|n| {
+            let (transform, tex_coord) = raw_transform(n.extensions.as_ref().map(|e| &e.others));
+            let named = Named {
+                index: n.index.value(),
+                tex_coord: tex_coord.unwrap_or(n.tex_coord),
+                transform,
+                role: TextureRole::Normal,
+            };
+            textures.reference(named, out).map(|texture| Relief {
+                texture,
+                scale: if n.scale.is_finite() { n.scale } else { 1.0 },
+            })
+        });
+        let shadow = m.occlusion_texture.as_ref().and_then(|o| {
+            let (transform, tex_coord) = raw_transform(o.extensions.as_ref().map(|e| &e.others));
+            let named = Named {
+                index: o.index.value(),
+                tex_coord: tex_coord.unwrap_or(o.tex_coord),
+                transform,
+                role: TextureRole::Data,
+            };
+            textures.reference(named, out).map(|texture| Shadow {
+                texture,
+                strength: o.strength.0.clamp(0.0, 1.0),
+            })
+        });
         out.materials.push(Material {
             name: m.name.clone().unwrap_or_default(),
             base_color: pbr.base_color_factor.0,
             base_color_texture,
             alpha,
             double_sided: m.double_sided,
-            unlit: m.extensions.as_ref().is_some_and(|e| e.unlit.is_some()),
+            unlit,
             metallic: pbr.metallic_factor.0,
             roughness: pbr.roughness_factor.0,
-            // The factor scales the emissive texture, which is not read: alone it would light the
-            // whole surface instead of the parts the texture picks.
-            emissive: match m.emissive_texture {
-                Some(_) => [0.0; 3],
-                None => m.emissive_factor.0,
-            },
+            emissive: if unlit { [0.0; 3] } else { m.emissive_factor.0 },
+            relief,
+            metal_texture,
+            glow_texture,
+            shadow,
         });
     }
     let Skips {
@@ -172,10 +268,7 @@ pub(super) fn convert(ctx: &Ctx, base_dir: Option<&Path>, out: &mut MeshBuild) {
         bad_images,
     } = textures.skips;
     for (count, what) in [
-        (
-            other_uv_set,
-            "base colour textures on a UV set other than 0",
-        ),
+        (other_uv_set, "textures on a UV set other than 0"),
         (bad_images, "images that cannot be read"),
     ] {
         if count > 0 {

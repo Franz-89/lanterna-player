@@ -8,12 +8,14 @@ pub mod camera;
 pub mod gl;
 pub mod math;
 pub mod shader;
+pub mod slots;
 
 mod color;
 mod error;
 mod format;
 mod frame;
 mod gltf;
+mod layers;
 mod mesh;
 mod normals;
 mod obj;
@@ -33,14 +35,16 @@ pub use camera::OrbitCamera;
 pub use error::ModelError;
 pub use format::{EXTENSIONS, ModelFormat, format_of_path, sniff};
 pub use frame::{BACKGROUND, ModelFrame, light_for_view};
+pub use layers::{ModelLayer, ModelLayers};
 pub use math::{DepthRange, Mat3, Mat4};
 pub use plan::{Blended, DrawPlan, Run};
 pub use scene::{
-    AlphaMode, Bounds, Material, Part, Scene, Texture, TextureRef, TextureSource, TextureTransform,
-    UpAxis, Vertex, Warning, Wrap,
+    AlphaMode, Bounds, Material, Part, Relief, Scene, Shadow, Slot, Texture, TextureNeed,
+    TextureRef, TextureRole, TextureSource, TextureTransform, UpAxis, Vertex, Warning, Wrap,
 };
+pub use slots::{Placeholder, SlotBinding};
 pub use still::{MAX_SIDE as STILL_MAX_SIDE, StillImage, home_frame, render_frame, render_still};
-pub use texture::{DecodedTexture, decode_all, decode_texture};
+pub use texture::{DecodedTexture, decode_all, decode_scene_texture, decode_texture};
 pub use texture_stream::{StreamedTexture, TextureStream, fit_to_limit};
 
 /// Reads and parses a model file. The format comes from the content, with the extension as the

@@ -56,10 +56,11 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         KeyMap.command(keyCode: code, characters: chars, modifiers: mods, scope: scope)
     }
 
-    private func applies(_ command: Command) -> Bool {
+    private func applies(_ command: Command, layers: [ModelLayer] = []) -> Bool {
         resolveCommand(
             command: command,
-            situation: CommandSituation(hasMedia: true, profile: modelProfile, is360: false, paused: false, casting: false)) != nil
+            situation: CommandSituation(
+                hasMedia: true, profile: modelProfile, is360: false, paused: false, casting: false, modelLayers: layers)) != nil
     }
 
     @Test func theArrowsStepThroughTheModelsSpaceTurnsAndWDrawsTheEdges() {
@@ -93,13 +94,30 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
     @Test func keysThatMeanNothingOnAModelDoNothing() {
         #expect(command(KeyMap.down, nil) == nil)
         #expect(command(KeyMap.up, nil) == nil)
-        for chars in ["m", "j", "l", "s", "a", "b", "5", ">", "z", "r", "t", "x", "c"] {
+        for chars in ["m", "j", "l", "s", "a", "b", ">", "z", "r", "t", "x", "c"] {
             #expect(command(255, chars) == nil, "\(chars)")
         }
         for command in [Command.togglePause, .frameStep(1), .frameOrMinute(1), .volumeStep(1), .cycleRepeat, .screenshot, .showStatistics] {
             #expect(!applies(command), "\(command)")
         }
         for command in [Command.toggleTurntable, .nextFile, .toggleFullscreen, .showPlaylist] { #expect(applies(command), "\(command)") }
+    }
+
+    @Test func theDigitsSwitchTheLayersTheFileHas() {
+        let layers: [ModelLayer] = [.color, .relief, .metal, .glow, .shadows]
+        for (index, layer) in layers.enumerated() {
+            let digit = String(index + 1)
+            #expect(command(255, digit) == .toggleModelLayer(layer), "\(digit)")
+            #expect(applies(.toggleModelLayer(layer), layers: [layer]), "\(digit)")
+            #expect(!applies(.toggleModelLayer(layer), layers: []), "\(digit): the file lacks the layer")
+            #expect(!applies(.toggleModelLayer(layer), layers: layers.filter { $0 != layer }), "\(digit): another layer")
+        }
+        // A video keeps the digits for the seek, and has no layers whatever the situation says.
+        let video = CommandSituation(
+            hasMedia: true, profile: mediaProfile(kind: .video, duration: 100, image: nil), is360: false, paused: false, casting: false,
+            modelLayers: layers)
+        #expect(resolveCommand(command: .toggleModelLayer(.color), situation: video) == nil)
+        #expect(command(255, "5", [], .timed) != Command.toggleModelLayer(.shadows))
     }
 
     @Test func aModelIsInTheModelScope() {
@@ -112,8 +130,8 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         #expect(!ShortcutGroups.current().contains { $0.title == title })
         let groups = ShortcutGroups.current(modelOpen: true)
         let lines = groups.first { $0.title == title }?.entries ?? []
-        // The look keys, Left, Right, Space, I, W, + and ⌘+, - and ⌘-, ⌘0.
-        #expect(lines.count == 9)
+        // The look keys, Left, Right, Space, I, W, the five layers (1 to 5), + and ⌘+, - and ⌘-, ⌘0.
+        #expect(lines.count == 14)
         #expect(lines.first { $0.description == Strings.text(.modelWireframe) }?.alternatives == [["W"]])
         #expect(lines.first { $0.description == Strings.resetView }?.alternatives == [["⌘", "0"]])
         // The line says "Information", not the picture's "Image information".
@@ -130,7 +148,7 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         var bar = BarModel()
         bar.hasMedia = true
         bar.profile = modelProfile
-        bar.modelView = ModelViewState(wireframe: true, autoRotate: false)
+        bar.modelView = ModelViewState(wireframe: true, autoRotate: false, layers: [.color], available: [.color, .glow])
         edit(&bar)
         return bar
     }
@@ -146,7 +164,7 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         #expect(BarMode.make(bar: modelProfile.bar, pip: false, fullScreen: false) == .model)
         let wide = layout(960)
         let order = wide.at(volumeOpen: 0).sorted { $0.value.minX < $1.value.minX }
-        #expect(order.map(\.key) == [.previous, .next, .resetView, .turntable, .wireframe, .info, .fullscreen])
+        #expect(order.map(\.key) == [.previous, .next, .resetView, .turntable, .wireframe, .info, .settings, .fullscreen])
         #expect(abs(wide.width - ((order.last?.value.maxX ?? 0) + Theme.barPad)) < 0.01)
         #expect(layout(wide.width - 1).at(volumeOpen: 0)[.info] == nil)
     }
@@ -164,6 +182,16 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         #expect(tip(.info) == "\(Strings.text(.imageInfo)) (i)")
         #expect(tip(.turntable)?.hasPrefix(Strings.text(.modelAutoRotate)) == true)
     }
+
+    @Test func theGearOfAModelCanBeUsedOnlyWhenTheFileHasALayer() {
+        func settings(_ edit: (inout BarModel) -> Void = { _ in }) -> BarControlState? {
+            barControls(facts: bar(edit).facts).first { $0.control == .settings }
+        }
+        #expect(settings()?.enabled == true)
+        #expect(settings { $0.modelView?.available = [] }?.enabled == false)
+        #expect(settings { $0.modelView = nil }?.enabled == false)
+        #expect(settings { $0.hasMedia = false }?.enabled == false)
+    }
 }
 
 @Suite struct ModelMenuTests {
@@ -173,7 +201,7 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         s.profile = modelProfile
         s.hasNext = true
         s.playlistCount = 3
-        s.model = ModelViewState(wireframe: true, autoRotate: false)
+        s.model = ModelViewState(wireframe: true, autoRotate: false, layers: [.color], available: [.color, .glow])
         edit(&s)
         return s
     }
@@ -188,7 +216,9 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
             Issue.record("no model menu")
             return
         }
-        let titles = [Strings.resetView, Strings.text(.modelAutoRotate), Strings.text(.modelWireframe), Strings.text(.imageInfo)]
+        let titles = [
+            Strings.resetView, Strings.text(.modelAutoRotate), Strings.text(.modelWireframe), Strings.text(.modelLayers), Strings.text(.imageInfo),
+        ]
         #expect(view.map { $0.title ?? "-" } == titles)
         for case .item(let action, _, _, let key, _, let checked, let enabled) in view {
             // A bare key would clash with a menu key equivalent.
@@ -201,6 +231,30 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         }
     }
 
+    /// The submenu lists the layers the file has, checks the ones that are on, and shows no key: the digits are the window's.
+    @Test func theLayersAreASubmenuOfTheLayersTheFileHas() {
+        func layers(_ state: MenuState) -> [MenuEntry]? {
+            for case .submenu(Strings.text(.modelFiles), _, let group) in MenuModel.contextMenu(state) {
+                for case .submenu(Strings.text(.modelLayers), _, let items) in group { return items }
+            }
+            return nil
+        }
+        let items = layers(model()) ?? []
+        #expect(items.map { $0.title ?? "-" } == [Strings.text(.modelLayerColor), Strings.text(.modelLayerGlow)])
+        guard items.count == 2, case .item(let first, _, _, let firstKey, let firstKind, let firstChecked, true) = items[0],
+            case .item(let second, _, _, let secondKey, _, let secondChecked, true) = items[1]
+        else {
+            Issue.record("two layer entries expected")
+            return
+        }
+        #expect(first == .toggleModelLayer(.color) && second == .toggleModelLayer(.glow))
+        #expect(firstKind == .check && firstChecked && !secondChecked)
+        #expect(firstKey == nil && secondKey == nil)
+        // A file with no layer has no submenu.
+        let none = model { $0.model = ModelViewState(wireframe: false, autoRotate: false, layers: [], available: []) }
+        #expect(layers(none) == nil)
+    }
+
     @Test func theMenuBarCommandsOfAModelNeedAModelAndHaveNoKey() {
         var facts = MenuFacts(profile: modelProfile)
         let own = [MenuCommand.modelResetView, .modelAutoRotate, .modelWireframe]
@@ -208,13 +262,81 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
             #expect(!MenuRules.isEnabled(command, facts), "\(command) without a file")
             #expect(MenuKey.of(command) == nil && !command.usesBareKey)
         }
+        #expect(!MenuRules.isEnabled(.modelLayersMenu, facts), "layers without a file")
         facts.hasMedia = true
-        facts.model = ModelViewState(wireframe: false, autoRotate: false)
+        facts.model = ModelViewState(wireframe: false, autoRotate: false, layers: [.color], available: [.color, .glow])
         for command in own + [.imageInfo, .fullscreen] { #expect(MenuRules.isEnabled(command, facts), "\(command)") }
+        // The Layers submenu needs a layer to list, and shows no key either.
+        #expect(MenuRules.isEnabled(.modelLayersMenu, facts) && MenuKey.of(.modelLayersMenu) == nil)
+        facts.model?.available = []
+        #expect(!MenuRules.isEnabled(.modelLayersMenu, facts))
+        facts.model?.available = [.color, .glow]
         for command in [MenuCommand.statistics, .repeatMenu, .volumeUp, .castMenu, .screenshot, .playPause] {
             #expect(!MenuRules.isEnabled(command, facts), "\(command)")
         }
         facts.pip = true
         #expect(!MenuRules.isEnabled(.imageInfo, facts))
+    }
+}
+
+/// The gear of a model lists its layers as switches: a choice keeps the panel open and the rows follow the state.
+@Suite struct ModelGearTests {
+    private func state(layers: [ModelLayer] = [.color], available: [ModelLayer] = [.color, .glow, .shadows]) -> MenuState {
+        var s = MenuState()
+        s.hasMedia = true
+        s.profile = modelProfile
+        s.loadId = 1
+        s.model = ModelViewState(wireframe: false, autoRotate: false, layers: layers, available: available)
+        return s
+    }
+
+    @Test func theRootIsTheLayersTheFileHasAsSwitches() {
+        let rows = GearPanelModel.build(.root, state()).rows
+        #expect(rows.map(\.label) == [Strings.text(.modelLayerColor), Strings.text(.modelLayerGlow), Strings.text(.modelLayerShadows)])
+        #expect(rows.allSatisfy { $0.isSwitch && $0.isInteractive })
+        #expect(rows.map(\.checkedState) == [true, false, false])
+        let keys: [GearRowKey] = [.action(.toggleModelLayer(.color)), .action(.toggleModelLayer(.glow)), .action(.toggleModelLayer(.shadows))]
+        #expect(rows.compactMap(\.key) == keys)
+        // A file with no layer has nothing to list.
+        #expect(GearPanelModel.build(.root, state(layers: [], available: [])).rows.isEmpty)
+        // The rows of other pages keep closing the panel: only the layers are switches.
+        var video = state()
+        video.profile = mediaProfile(kind: .video, duration: 100, image: nil)
+        #expect(!GearPanelModel.build(.root, video).rows.contains { $0.isSwitch })
+    }
+
+    @Test func aSwitchAsksToBeRunAndKeepsThePanelOnTheSameRowWhenTheStateChanges() {
+        var s = state()
+        var panel = GearPanelModel(state: s, maxHeight: 500, focusVisible: true)
+        #expect(panel.focus == .item(0))
+        let moved = panel.key(.down, s)
+        #expect(moved == .none && panel.focus == .item(1))
+        let pressed = panel.key(.activate, s)
+        #expect(pressed == .switch(.toggleModelLayer(.glow)))
+        #expect(panel.view == .root && panel.items.count == 3, "the panel stays")
+        // The app runs the action, then lists the new state: the same rows, one checked more, the keyboard where it was.
+        s.model?.layers = [.color, .glow]
+        let refreshed = panel.refresh(s)
+        #expect(refreshed == .updated)
+        #expect(panel.items.map(\.checkedState) == [true, true, false])
+        #expect(panel.focus == .item(1) && panel.focusVisible)
+        // A click does the same as the key.
+        let clicked = panel.click(.item(2), s)
+        #expect(clicked == .switch(.toggleModelLayer(.shadows)))
+        #expect(panel.focus == .item(2))
+    }
+
+    @Test func aLayerSwitchedByAKeyWhileThePanelIsOpenIsListedAtOnce() {
+        var s = state()
+        var panel = GearPanelModel(state: s, maxHeight: 500, focusVisible: false)
+        s.model?.layers = [.color, .shadows]
+        let listed = panel.refresh(s)
+        #expect(listed == .updated)
+        #expect(panel.items.map(\.checkedState) == [true, false, true])
+        // The file lost the layer (another model is open): the row goes and the panel is stale anyway.
+        s.model?.available = [.color]
+        let shrunk = panel.refresh(s)
+        #expect(shrunk == .structureChanged)
+        #expect(panel.items.count == 1)
     }
 }

@@ -166,7 +166,10 @@ impl App {
         );
         if !view.scene.textures.is_empty() {
             let hwnd = self.hwnd.0 as isize;
-            self.model.stream = Some(TextureStream::start(&view.scene.textures, move || {
+            let layers = view
+                .frame(f64::from(w), f64::from(h), DepthRange::ZeroToOne)
+                .layers;
+            self.model.stream = Some(TextureStream::start(&view.scene, layers, move || {
                 // SAFETY: posting to a window handle is allowed from any thread; a window that is gone
                 // ignores it.
                 unsafe {
@@ -250,6 +253,11 @@ impl App {
         }
         let (w, h) = (w as u32, h as u32);
         let frame = view.frame(f64::from(w), f64::from(h), DepthRange::ZeroToOne);
+        // A layer switched on after the file opened loads its textures now (a no-op otherwise); the
+        // stream stays for as long as the model is open.
+        if let Some(stream) = &self.model.stream {
+            stream.set_layers(frame.layers);
+        }
         let result = (|| -> Result<(), D3dError> {
             let (Some(renderer), Some(chain)) =
                 (self.model.renderer.as_mut(), self.model.chain.as_mut())

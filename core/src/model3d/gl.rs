@@ -27,25 +27,23 @@ use std::ffi::c_void;
 
 use glow::HasContext;
 
-use super::scene::Wrap;
+use super::scene::{TextureRole, Wrap};
 use super::shader::{self, FrameUniforms, MaterialUniforms, glsl_layout};
+use super::slots::{self, SlotBinding};
 use super::{BACKGROUND, DecodedTexture, Material, ModelFrame, Scene};
 
 mod state;
 mod target;
+mod textures;
 
 use super::plan::{DrawPlan, Run};
-use state::{SavedState, set_clean};
+use state::{SavedState, TEXTURE_UNITS, set_clean};
 use target::{Target, drain_errors};
+use textures::{ANISOTROPY, MAX_TEXTURE_MAX_ANISOTROPY, Placeholders};
 
 /// Bytes of a vertex of the scene, and of an index.
 const VERTEX_BYTES: usize = 36;
 const INDEX_BYTES: usize = 4;
-/// `GL_TEXTURE_MAX_ANISOTROPY_EXT` and `GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT`.
-const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
-const MAX_TEXTURE_MAX_ANISOTROPY: u32 = 0x84FF;
-/// Anisotropic filtering asked for when the GPU has it.
-const ANISOTROPY: f32 = 8.0;
 /// The frame and material blocks sit on these uniform buffer binding points (the WGSL groups).
 const FRAME_POINT: u32 = 0;
 const MATERIAL_POINT: u32 = 1;
@@ -59,9 +57,11 @@ struct Uploaded {
     material_buffer: glow::Buffer,
     material_stride: i32,
     plan: DrawPlan,
-    /// Texture index of the base colour of each material slot.
-    slot_texture: Vec<Option<usize>>,
+    /// The scene texture each slot of each material names (the last material is the default one).
+    slot_textures: Vec<[Option<usize>; 5]>,
+    /// Wrap modes and role of each scene texture.
     wraps: Vec<(Wrap, Wrap)>,
+    roles: Vec<TextureRole>,
     /// GL textures by scene texture index; `None` until `set_texture`.
     textures: Vec<Option<glow::Texture>>,
     /// Edges of the triangles as line indices, built the first time wireframe is drawn on ES.
@@ -80,10 +80,10 @@ pub struct GlRenderer {
     gl: glow::Context,
     es: bool,
     program: glow::Program,
-    sampler: Option<glow::UniformLocation>,
+    samplers: Vec<Option<glow::UniformLocation>>,
     vao: glow::VertexArray,
     frame_buffer: glow::Buffer,
-    white: glow::Texture,
+    placeholders: Placeholders,
     max_texture_size: i32,
     anisotropy: Option<f32>,
     uniform_alignment: i32,
@@ -147,10 +147,10 @@ impl GlRenderer {
             gl,
             es,
             program: parts.program,
-            sampler: parts.sampler,
+            samplers: parts.samplers,
             vao: parts.vao,
             frame_buffer: parts.frame_buffer,
-            white: parts.white,
+            placeholders: parts.placeholders,
             max_texture_size: parts.max_texture_size,
             anisotropy: parts.anisotropy,
             uniform_alignment: parts.uniform_alignment,
@@ -262,14 +262,12 @@ impl GlRenderer {
             gl.buffer_data_u8_slice(glow::UNIFORM_BUFFER, &blocks, glow::STATIC_DRAW);
             check_memory(gl, "the materials")?;
 
-            let slot_texture = (0..slots)
+            let slot_textures = (0..slots)
                 .map(|slot| {
-                    scene
-                        .materials
-                        .get(slot)
-                        .and_then(|m| m.base_color_texture)
-                        .map(|t| t.texture as usize)
-                        .filter(|&t| t < scene.textures.len())
+                    slots::named(
+                        scene.materials.get(slot).unwrap_or(&default),
+                        scene.textures.len(),
+                    )
                 })
                 .collect();
             Ok(Uploaded {
@@ -279,12 +277,13 @@ impl GlRenderer {
                 material_buffer,
                 material_stride: stride_bytes as i32,
                 plan: DrawPlan::build(scene),
-                slot_texture,
+                slot_textures,
                 wraps: scene
                     .textures
                     .iter()
                     .map(|t| (t.wrap_s, t.wrap_t))
                     .collect(),
+                roles: scene.textures.iter().map(|t| t.role).collect(),
                 textures: vec![None; scene.textures.len()],
                 edges: Edges::Unbuilt,
             })
@@ -300,9 +299,10 @@ impl GlRenderer {
         result
     }
 
-    /// Uploads one decoded texture (`SRGB8_ALPHA8`, mipmaps, anisotropic filtering when the GPU has
-    /// it). Call it later, one texture at a time, as they are decoded: the mesh shows with white in
-    /// place of a texture that has not arrived. A texture that was set before is replaced.
+    /// Uploads one decoded texture (`SRGB8_ALPHA8` for colour and glow, `RGBA8` for the others;
+    /// mipmaps, anisotropic filtering when the GPU has it). Call it later, one texture at a time, as they are decoded: the mesh shows with white in
+    /// place of a texture that has not arrived (see [`slots`](super::slots)). A texture that was set
+    /// before is replaced.
     ///
     /// # Safety
     /// The context given to [`new`](Self::new) must be current.
@@ -323,11 +323,11 @@ impl GlRenderer {
         // A texture the GPU cannot take is shrunk, not left out.
         let shrunk = super::fit_to_limit(texture, self.max_texture_size as u32);
         let texture = shrunk.as_ref().unwrap_or(texture);
-        let (w, h) = (texture.width as usize, texture.height as usize);
         let Some(up) = self.scene.as_mut() else {
             return Err("set_texture needs a scene".into());
         };
-        let Some(wrap) = up.wraps.get(index).copied() else {
+        let (Some(wrap), Some(role)) = (up.wraps.get(index).copied(), up.roles.get(index).copied())
+        else {
             return Err(format!(
                 "texture {index}: the scene has {} textures",
                 up.wraps.len()
@@ -338,56 +338,9 @@ impl GlRenderer {
         unsafe {
             let saved = SavedState::save(gl, self.es);
             drain_errors(gl);
-            let result = (|| {
-                let t = gl.create_texture()?;
-                gl.active_texture(glow::TEXTURE0);
-                gl.bind_texture(glow::TEXTURE_2D, Some(t));
-                gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
-                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-                gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
-                gl.pixel_store_i32(glow::UNPACK_SKIP_PIXELS, 0);
-                gl.pixel_store_i32(glow::UNPACK_SKIP_ROWS, 0);
-                // Rows are top to bottom, the origin of the uv of the scene: no flip.
-                gl.tex_image_2d(
-                    glow::TEXTURE_2D,
-                    0,
-                    glow::SRGB8_ALPHA8 as i32,
-                    w as i32,
-                    h as i32,
-                    0,
-                    glow::RGBA,
-                    glow::UNSIGNED_BYTE,
-                    glow::PixelUnpackData::Slice(Some(&texture.rgba)),
-                );
-                let wrap_mode = |w: Wrap| match w {
-                    Wrap::Repeat => glow::REPEAT,
-                    Wrap::Clamp => glow::CLAMP_TO_EDGE,
-                    Wrap::Mirror => glow::MIRRORED_REPEAT,
-                } as i32;
-                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, wrap_mode(wrap.0));
-                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, wrap_mode(wrap.1));
-                gl.tex_parameter_i32(
-                    glow::TEXTURE_2D,
-                    glow::TEXTURE_MAG_FILTER,
-                    glow::LINEAR as i32,
-                );
-                gl.tex_parameter_i32(
-                    glow::TEXTURE_2D,
-                    glow::TEXTURE_MIN_FILTER,
-                    glow::LINEAR_MIPMAP_LINEAR as i32,
-                );
-                if let Some(a) = self.anisotropy {
-                    gl.tex_parameter_f32(glow::TEXTURE_2D, TEXTURE_MAX_ANISOTROPY, a);
-                }
-                gl.generate_mipmap(glow::TEXTURE_2D);
-                if let Err(e) = check_memory(gl, "a texture") {
-                    gl.delete_texture(t);
-                    return Err(e);
-                }
-                Ok(t)
-            })();
+            let result = textures::upload(gl, texture, role, wrap, self.anisotropy);
             saved.restore(gl);
-            let t = result.map_err(|e: String| format!("texture {index}: {e}"))?;
+            let t = result.map_err(|e| format!("texture {index}: {e}"))?;
             if let Some(old) = up.textures[index].replace(t) {
                 gl.delete_texture(old);
             }
@@ -551,9 +504,9 @@ impl GlRenderer {
         unsafe {
             gl.use_program(Some(self.program));
             gl.bind_vertex_array(Some(self.vao));
-            gl.active_texture(glow::TEXTURE0);
-            if let Some(location) = self.sampler.as_ref() {
-                gl.uniform_1_i32(Some(location), 0);
+            // Sampler k reads texture unit k.
+            for (unit, location) in self.samplers.iter().enumerate() {
+                gl.uniform_1_i32(location.as_ref(), unit as i32);
             }
             gl.bind_buffer(glow::UNIFORM_BUFFER, Some(self.frame_buffer));
             gl.buffer_sub_data_u8_slice(glow::UNIFORM_BUFFER, 0, uniforms.as_bytes());
@@ -566,7 +519,7 @@ impl GlRenderer {
                 gl.color_mask(false, false, false, false);
                 gl.enable(glow::POLYGON_OFFSET_FILL);
                 gl.polygon_offset(1.0, 1.0);
-                bind_material(gl, up, self.white, 0, &mut bound);
+                bind_material(gl, up, &self.placeholders, 0, &mut bound);
                 gl.draw_elements(glow::TRIANGLES, up.index_count, glow::UNSIGNED_INT, 0);
                 gl.disable(glow::POLYGON_OFFSET_FILL);
                 gl.color_mask(true, true, true, true);
@@ -595,7 +548,7 @@ impl GlRenderer {
             }
 
             for run in &up.plan.opaque {
-                draw_run(gl, up, self.white, run, &mut bound);
+                draw_run(gl, up, &self.placeholders, run, &mut bound);
             }
             if !up.plan.blended.is_empty() {
                 gl.enable(glow::BLEND);
@@ -609,7 +562,7 @@ impl GlRenderer {
                 up.plan.sort_blended(frame.eye);
                 let up: &Uploaded = up;
                 for run in up.plan.sorted_blended() {
-                    draw_run(gl, up, self.white, run, &mut bound);
+                    draw_run(gl, up, &self.placeholders, run, &mut bound);
                 }
                 gl.depth_mask(true);
                 gl.disable(glow::BLEND);
@@ -654,7 +607,7 @@ impl GlRenderer {
             self.gl.delete_vertex_array(self.copy_vao);
             self.gl.delete_vertex_array(self.vao);
             self.gl.delete_buffer(self.frame_buffer);
-            self.gl.delete_texture(self.white);
+            self.placeholders.delete(&self.gl);
             saved.restore(&self.gl);
         }
         self.deleted = true;
@@ -692,17 +645,17 @@ impl Drop for GlRenderer {
     }
 }
 
-/// Which material block and texture the draw has bound, so a run of the same material binds nothing.
+/// Which material block and textures the draw has bound, so a run of the same material binds nothing.
 struct Bound {
     slot: u32,
-    texture: Option<glow::Texture>,
+    textures: [Option<glow::Texture>; TEXTURE_UNITS],
 }
 
 impl Default for Bound {
     fn default() -> Self {
         Self {
             slot: u32::MAX,
-            texture: None,
+            textures: [None; TEXTURE_UNITS],
         }
     }
 }
@@ -710,13 +663,13 @@ impl Default for Bound {
 unsafe fn draw_run(
     gl: &glow::Context,
     up: &Uploaded,
-    white: glow::Texture,
+    placeholders: &Placeholders,
     run: &Run,
     bound: &mut Bound,
 ) {
     // SAFETY: the context is current; the objects are ours.
     unsafe {
-        bind_material(gl, up, white, run.slot, bound);
+        bind_material(gl, up, placeholders, run.slot, bound);
         gl.draw_elements(
             glow::TRIANGLES,
             run.index_count as i32,
@@ -729,7 +682,7 @@ unsafe fn draw_run(
 unsafe fn bind_material(
     gl: &glow::Context,
     up: &Uploaded,
-    white: glow::Texture,
+    placeholders: &Placeholders,
     slot: u32,
     bound: &mut Bound,
 ) {
@@ -745,16 +698,23 @@ unsafe fn bind_material(
             );
             bound.slot = slot;
         }
-        let texture = up
-            .slot_texture
+        // The texture of each slot, or what stands in for it until it arrives.
+        let named = up
+            .slot_textures
             .get(slot as usize)
             .copied()
-            .flatten()
-            .and_then(|i| up.textures[i])
-            .unwrap_or(white);
-        if bound.texture != Some(texture) {
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            bound.texture = Some(texture);
+            .unwrap_or([None; 5]);
+        let views = slots::resolve(named, |i| up.textures.get(i).is_some_and(Option::is_some));
+        for (unit, view) in views.into_iter().enumerate() {
+            let texture = match view {
+                SlotBinding::Texture(i) => up.textures[i],
+                SlotBinding::Placeholder(p) => Some(placeholders.get(p)),
+            };
+            if bound.textures[unit] != texture {
+                gl.active_texture(glow::TEXTURE0 + unit as u32);
+                gl.bind_texture(glow::TEXTURE_2D, texture);
+                bound.textures[unit] = texture;
+            }
         }
     }
 }
@@ -835,10 +795,10 @@ unsafe fn check_memory(gl: &glow::Context, what: &str) -> Result<(), String> {
 /// What does not depend on a model.
 struct Parts {
     program: glow::Program,
-    sampler: Option<glow::UniformLocation>,
+    samplers: Vec<Option<glow::UniformLocation>>,
     vao: glow::VertexArray,
     frame_buffer: glow::Buffer,
-    white: glow::Texture,
+    placeholders: Placeholders,
     max_texture_size: i32,
     anisotropy: Option<f32>,
     uniform_alignment: i32,
@@ -885,9 +845,11 @@ impl Parts {
     unsafe fn create_into(gl: &glow::Context, es: bool, made: &mut Made) -> Result<Self, String> {
         // SAFETY: the context is current (caller).
         unsafe {
-            let (program, sampler) = build_program(gl, es)?;
+            let (program, samplers) = build_program(gl, es)?;
             made.programs.push(program);
-            let sampler = sampler.ok_or("the model shader has no texture sampler")?;
+            if samplers.iter().any(Option::is_none) {
+                return Err("the model shader has no texture sampler".into());
+            }
             let (copy_program, copy_sampler) = build_copy_program(gl, es)?;
             made.programs.push(copy_program);
             let copy_sampler = copy_sampler.ok_or("the copy shader has no texture sampler")?;
@@ -904,33 +866,7 @@ impl Parts {
                 FrameUniforms::SIZE as i32,
                 glow::DYNAMIC_DRAW,
             );
-            let white = gl.create_texture()?;
-            made.textures.push(white);
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(white));
-            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-            gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::SRGB8_ALPHA8 as i32,
-                1,
-                1,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(&[255; 4])),
-            );
-            gl.tex_parameter_i32(
-                glow::TEXTURE_2D,
-                glow::TEXTURE_MIN_FILTER,
-                glow::NEAREST as i32,
-            );
-            gl.tex_parameter_i32(
-                glow::TEXTURE_2D,
-                glow::TEXTURE_MAG_FILTER,
-                glow::NEAREST as i32,
-            );
+            let placeholders = Placeholders::create(gl, &mut made.textures)?;
             check_memory(gl, "the renderer")?;
             let extensions = gl.supported_extensions();
             let anisotropy = (extensions.contains("GL_EXT_texture_filter_anisotropic")
@@ -943,10 +879,10 @@ impl Parts {
             drain_errors(gl);
             Ok(Self {
                 program,
-                sampler: Some(sampler),
+                samplers,
                 vao,
                 frame_buffer,
-                white,
+                placeholders,
                 max_texture_size: gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE),
                 anisotropy,
                 uniform_alignment: gl
@@ -1010,14 +946,14 @@ unsafe fn build_copy_program(
 unsafe fn build_program(
     gl: &glow::Context,
     es: bool,
-) -> Result<(glow::Program, Option<glow::UniformLocation>), String> {
-    let (vertex, fragment, attributes, blocks, sampler) = if es {
+) -> Result<(glow::Program, Vec<Option<glow::UniformLocation>>), String> {
+    let (vertex, fragment, attributes, blocks, samplers) = if es {
         (
             shader::GLSL_ES300_VERTEX,
             shader::GLSL_ES300_FRAGMENT,
             glsl_layout::GLSL_ES300_ATTRIBUTES,
             glsl_layout::GLSL_ES300_BLOCKS,
-            glsl_layout::GLSL_ES300_SAMPLER,
+            glsl_layout::GLSL_ES300_SAMPLERS,
         )
     } else {
         (
@@ -1025,14 +961,17 @@ unsafe fn build_program(
             shader::GLSL150_FRAGMENT,
             glsl_layout::GLSL150_ATTRIBUTES,
             glsl_layout::GLSL150_BLOCKS,
-            glsl_layout::GLSL150_SAMPLER,
+            glsl_layout::GLSL150_SAMPLERS,
         )
     };
     // SAFETY: the context is current (caller); the program is created and owned here.
     unsafe {
         let program = compile_program(gl, vertex, fragment, attributes, blocks)?;
-        let sampler = gl.get_uniform_location(program, sampler);
-        Ok((program, sampler))
+        let samplers = samplers
+            .iter()
+            .map(|name| gl.get_uniform_location(program, name))
+            .collect();
+        Ok((program, samplers))
     }
 }
 

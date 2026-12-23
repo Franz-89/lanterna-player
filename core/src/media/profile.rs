@@ -325,7 +325,7 @@ impl MediaProfile {
         resume: ResumePolicy::Never,
         history: true,
         full_screen: true,
-        gear: false,
+        gear: true,
         display_awake: false,
     };
 
@@ -767,7 +767,7 @@ mod tests {
         assert_eq!(model.session, SessionKind::Picture);
         assert_eq!(model.resume, ResumePolicy::Never);
         assert!(model.history && model.full_screen && model.auto_hide);
-        assert!(!model.gear && !model.display_awake && !model.picture && !model.image_pipeline);
+        assert!(model.gear && !model.display_awake && !model.picture && !model.image_pipeline);
         assert!(model.info);
         assert!(
             !model.subtitles

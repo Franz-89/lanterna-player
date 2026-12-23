@@ -57,6 +57,8 @@ pub enum Outcome {
     /// The page changed: the screen reader is told.
     Navigated,
     Pick(Action),
+    /// A switch of a model's layers: do it and keep the panel open (the app refreshes the rows).
+    Switch(Action),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,6 +289,10 @@ impl<Load: Copy + PartialEq> GearPanel<Load> {
                         self.open_subpanel(target, state);
                         Outcome::Navigated
                     }
+                    GearRowKind::Action {
+                        action: action @ Action::ToggleModelLayer(_),
+                        ..
+                    } => Outcome::Switch(action),
                     GearRowKind::Action { action, .. } => Outcome::Pick(action),
                     GearRowKind::Divider => Outcome::None,
                 }

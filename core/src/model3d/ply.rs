@@ -263,6 +263,7 @@ enum Slot {
 struct VertexPlan {
     slots: Vec<Slot>,
     has_normals: bool,
+    has_colors: bool,
     /// The vertex has a `t` / `v` coordinate. PLY puts the texture origin at the bottom left, the
     /// scene at the top left, so it is flipped (as OBJ's is).
     has_v: bool,
@@ -304,9 +305,11 @@ fn vertex_plan(element: &Element) -> Result<VertexPlan, ModelError> {
         return Err(malformed("the vertex element has no x, y and z"));
     }
     let has_v = slots.iter().any(|s| matches!(s, Slot::Uv(1)));
+    let has_colors = slots.iter().any(|s| matches!(s, Slot::Color(_)));
     Ok(VertexPlan {
         slots,
         has_normals: seen[3..].iter().all(|&s| s),
+        has_colors,
         has_v,
     })
 }
@@ -474,7 +477,7 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
     };
     let mut ascii_pos = header.body;
 
-    let mut vertices: Option<(Vec<Vertex>, bool)> = None;
+    let mut vertices: Option<(Vec<Vertex>, bool, bool)> = None;
     let mut faces = Faces::default();
     let mut has_faces = false;
 
@@ -570,7 +573,7 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
             for chunk in parsed {
                 all.extend(chunk);
             }
-            vertices = Some((all, plan.has_normals));
+            vertices = Some((all, plan.has_normals, plan.has_colors));
         } else if let Some(list) = face_list {
             has_faces = has_faces || element.count > 0;
             // Real faces take a byte or more per index: never reserve past the bytes that remain.
@@ -611,7 +614,7 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
         }
     }
 
-    let (vertices, has_normals) =
+    let (vertices, has_normals, has_colors) =
         vertices.ok_or_else(|| malformed("the file has no vertex element"))?;
     if !has_faces {
         return Err(ModelError::Unsupported("point clouds".into()));
@@ -620,6 +623,7 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
     build.vertices = vertices;
     build.indices = faces.indices;
     build.has_normals = has_normals;
+    build.vertex_colors = has_colors;
     if faces.skipped > 0 {
         build.warnings.push(Warning::Skipped {
             what: "faces with fewer than three vertices".into(),

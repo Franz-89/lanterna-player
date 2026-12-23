@@ -228,6 +228,10 @@ Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one an
 - [ ] On a Mac: the same with the trackpad (two-finger pinch zooms, ⌥ + arrows turn), on a Retina screen the edges are smooth, and the model stays in place while the window is resized and in full screen.
 - [ ] On a real Linux PC (Wayland and X11): the same, also with `LANTERNA_VIDEO=offload`, and on a PC with two graphics cards.
 - [ ] With a touch screen: one finger turns, two fingers zoom.
+- [ ] Layers, with `samples/models/gltf/DamagedHelmet` (colour, relief, metal, glow and shadows): the model first shows plain, then the textures arrive. Keys 1 to 5 switch colour, relief, metal, glow and shadows; with 1 off the helmet is grey clay, with 4 off the visor lights stop glowing. The menu (right click ▸ 3D models ▸ Layers) shows five checked entries with their keys, and they follow the keys.
+- [ ] Click the gear (Settings) of the bar with the helmet open: five switches; click several in a row: each one changes the picture and the panel stays open. Esc or a click outside closes it.
+- [ ] Open a bare model (`samples/models/stl/3DBenchy.stl`): the gear is off, keys 1 to 5 do nothing and there is no Layers submenu. With `samples/models/casual-effects/crytek_sponza/sponza.obj` (bump maps), relief shows bricks with depth.
+- [ ] Switch glow off on the helmet, then open another model with Next: it opens with glow off if it has that layer, and the gear shows it unchecked. Closing and starting the app gives all layers on again.
 - [ ] Leave the turntable running, then minimise the window: the processor and the graphics card go quiet; the turntable goes on when the window is back.
 - [ ] Open a model, then a video, a photo, a song and the model again with Previous and Next: each has its own bar, nothing of the previous file stays on screen, and the video starts as fast as usual.
 - [ ] Move the window between two screens with different scaling while a model is open: the model stays sharp.

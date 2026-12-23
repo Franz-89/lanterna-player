@@ -655,6 +655,12 @@ gear_back = "Назад"
 
 # 3D models
 model_wireframe = "Каркас"
+model_layers = "Слои"
+model_layer_color = "Цвет и текстуры"
+model_layer_relief = "Рельеф"
+model_layer_metal = "Металличность и шероховатость"
+model_layer_glow = "Свечение"
+model_layer_shadows = "Запечённые тени"
 model_auto_rotate = "Вращать автоматически"
 model_unsupported = "Эта 3D-модель использует {feature}, который Lanterna пока не может открыть."
 model_damaged = "Эта 3D-модель повреждена, и её невозможно открыть."

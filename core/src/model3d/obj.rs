@@ -187,6 +187,7 @@ fn build(chunks: Vec<Chunk>, base_dir: Option<&Path>) -> Result<Scene, ModelErro
     }
 
     let mut mesh = MeshBuild::new(ModelFormat::Obj, UpAxis::Y);
+    mesh.vertex_colors = any_color;
     let parallel = total_corners / 3 >= PARALLEL_MIN_TRIANGLES;
 
     // Resolve every corner to global indices.

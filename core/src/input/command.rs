@@ -1,6 +1,7 @@
 //! The commands and the rules that decide whether one runs now.
 
 use crate::media::profile::{KeyScope, MediaProfile, Renderer};
+use crate::model3d::{ModelLayer, ModelLayers};
 
 /// Everything the user can ask for with the keyboard (and, for some, the mouse, the menus or the phone).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -103,6 +104,8 @@ pub enum Command {
     ToggleTurntable,
     /// A 3D model is drawn as edges, or filled again.
     ToggleWireframe,
+    /// A layer of the look of a 3D model (colour, relief, metal, glow, shadows) is switched.
+    ToggleModelLayer(ModelLayer),
 }
 
 /// What the player is doing, as far as the commands care.
@@ -117,6 +120,8 @@ pub struct Situation {
     pub paused: bool,
     /// The file plays on a TV.
     pub casting: bool,
+    /// The layers the open 3D model has (`ModelViewState::available`).
+    pub model_layers: ModelLayers,
 }
 
 impl Command {
@@ -242,6 +247,7 @@ impl Situation {
             | Command::ModelResetView
             | Command::ToggleTurntable
             | Command::ToggleWireframe => self.model(),
+            Command::ToggleModelLayer(layer) => self.model() && self.model_layers.contains(layer),
             // A model has no playback to repeat, and nothing mpv can tell about it.
             Command::CycleRepeat | Command::ShowStatistics => !self.model(),
             Command::ToggleFullscreen

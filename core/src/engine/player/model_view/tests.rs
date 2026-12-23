@@ -1,6 +1,7 @@
 use super::*;
 use crate::model3d::testing::{binary_stl, cube};
 use crate::model3d::{ModelFormat, load_bytes};
+use crate::model3d::{ModelLayer, ModelLayers};
 
 const VIEWPORT: (f64, f64) = (800.0, 600.0);
 
@@ -295,4 +296,79 @@ fn the_details_count_what_the_scene_holds() {
     assert_eq!(d.parts, 1);
     assert_eq!((d.textures, d.file_size), (0, 1234));
     assert!(d.vertices >= 8 && d.warnings.is_empty());
+}
+
+fn scene_with_layers() -> Scene {
+    use crate::model3d::{Material, Part, UpAxis};
+    let mut scene = load_bytes(&binary_stl(&[0; 80], &cube()), ModelFormat::Stl, None).unwrap();
+    scene.up = UpAxis::Z;
+    scene.parts = vec![Part {
+        first_index: 0,
+        index_count: scene.indices.len() as u32,
+        material: Some(0),
+    }];
+    // A tinted colour and a glow: these two layers exist, the others do not.
+    scene.materials = vec![Material {
+        base_color: [0.8, 0.4, 0.2, 1.0],
+        emissive: [0.5, 0.5, 0.5],
+        ..Material::default()
+    }];
+    scene
+}
+
+fn view_with_layers() -> ModelView {
+    ModelView::new(scene_with_layers())
+}
+
+#[test]
+fn a_new_view_has_every_layer_the_file_has_on_and_none_it_lacks() {
+    let v = view_with_layers();
+    let state = v.state();
+    assert_eq!(
+        state.available,
+        ModelLayers::only(ModelLayer::Color).with(ModelLayer::Glow)
+    );
+    assert_eq!(state.layers, state.available);
+    // A bare mesh has none to show.
+    let bare = view().state();
+    assert!(bare.available.is_empty() && bare.layers.is_empty());
+}
+
+#[test]
+fn a_layer_the_file_has_can_be_switched_and_asks_for_a_draw() {
+    let v = view_with_layers();
+    v.tick(0.0);
+    assert_eq!(
+        v.toggle_layer(ModelLayer::Glow),
+        Some(ModelLayers::ALL.without(ModelLayer::Glow))
+    );
+    assert!(v.tick(0.1), "the picture changes");
+    assert!(!v.state().layers.contains(ModelLayer::Glow));
+    let frame = v.frame(800.0, 600.0, DepthRange::MinusOneToOne);
+    assert!(!frame.layers.contains(ModelLayer::Glow));
+    assert!(frame.layers.contains(ModelLayer::Color));
+    v.toggle_layer(ModelLayer::Glow);
+    assert!(v.state().layers.contains(ModelLayer::Glow));
+}
+
+#[test]
+fn a_layer_the_file_lacks_cannot_be_switched_and_the_frame_has_it_on() {
+    let v = view_with_layers();
+    v.tick(0.0);
+    assert_eq!(v.toggle_layer(ModelLayer::Relief), None);
+    assert!(!v.tick(0.1), "nothing changed");
+    assert!(!v.state().layers.contains(ModelLayer::Relief));
+    // The frame leaves the layers the file lacks on: the picture of a plain file is the plain one.
+    let frame = v.frame(800.0, 600.0, DepthRange::MinusOneToOne);
+    assert!(frame.layers.contains(ModelLayer::Relief) && frame.layers.contains(ModelLayer::Metal));
+}
+
+#[test]
+fn the_layers_a_view_starts_with_are_the_ones_it_is_given() {
+    let v = ModelView::with_layers(scene_with_layers(), ModelLayers::only(ModelLayer::Color));
+    let state = v.state();
+    assert_eq!(state.layers, ModelLayers::only(ModelLayer::Color));
+    assert!(state.available.contains(ModelLayer::Glow));
+    let frame = v.frame(1.0, 1.0, DepthRange::MinusOneToOne);
+    assert!(!frame.layers.contains(ModelLayer::Glow) && frame.layers.contains(ModelLayer::Color));
 }

@@ -10,7 +10,7 @@ use crate::cast::CastDeviceItem;
 use crate::input::KeyChord;
 use crate::media::{Chapter, ImageViewState, MediaProfile};
 use crate::mirror::mirror_enum;
-use crate::model::ModelViewState;
+use crate::model::{ModelLayer, ModelViewState};
 use crate::playback::AudioDevice;
 use crate::series::{SleepAction, SleepSetting};
 use crate::settings::{Repeat, SubtitleSize};
@@ -142,6 +142,8 @@ pub enum MenuAction {
     ModelResetView,
     ToggleTurntable,
     ToggleWireframe,
+    /// 3D models: a layer of the look (colour, relief, metal, glow, shadows) on or off.
+    ToggleModelLayer(ModelLayer),
     Aspect(AspectChoice),
     ToggleFillScreen,
     Rotate(u32),
@@ -221,6 +223,7 @@ impl From<core::Action> for MenuAction {
             A::ModelResetView => MenuAction::ModelResetView,
             A::ToggleTurntable => MenuAction::ToggleTurntable,
             A::ToggleWireframe => MenuAction::ToggleWireframe,
+            A::ToggleModelLayer(v) => MenuAction::ToggleModelLayer(v),
             A::Aspect(v) => MenuAction::Aspect(v.into()),
             A::ToggleFillScreen => MenuAction::ToggleFillScreen,
             A::Rotate(v) => MenuAction::Rotate(v),
@@ -965,7 +968,7 @@ pub enum GearRowKind {
         target: GearPage,
         value: String,
     },
-    /// Does something and closes the panel.
+    /// Does something and closes the panel; the check rows of a 3D model's layers (`ToggleModelLayer`) keep it open.
     Action {
         action: MenuAction,
         kind: MenuItemKind,

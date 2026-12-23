@@ -3,7 +3,7 @@ import LanternaCore
 
 /// The 360 orientation sphere: a round glass widget at the top right of the video showing the three world
 /// axes as the viewer sees them (X right in red, Y up in green, Z the front of the video in blue). The world
-/// is turned by the current view, so the centre of the disc is where the video looks. Clicking it resets
+/// is turned by the current view and seen from outside along the line of sight. Clicking it resets
 /// the view. The drawing follows `windows/src/view360/orient_sphere.rs`; the numbers are the core's (`orientScene`).
 ///
 /// The glass is a retained layer painted once; only the content is redrawn, and only when the view
@@ -212,8 +212,8 @@ private final class OrientContent: NSView {
         let meridian = segments(scene.meridian)
         func ring(_ segments: [(SeenVector, SeenVector)], front: Bool, width: CGFloat, alpha: CGFloat) {
             for (i, (a, b)) in segments.enumerated() {
-                let ahead = (a.z + b.z) * 0.5 >= 0
-                if ahead != front { continue }
+                let near = (a.z + b.z) * 0.5 >= 0
+                if near != front { continue }
                 // the far half is dashed
                 if !front && i % 2 == 1 { continue }
                 line(at(a), at(b), width, edge.withAlphaComponent(alpha))
@@ -272,7 +272,7 @@ private final class OrientContent: NSView {
             let size = letter.size()
             letter.draw(at: CGPoint(x: lx - size.width / 2, y: ly - size.height / 2))
         }
-        // where the view points
+        // the centre of the sphere
         context.setFillColor(Theme.text.cgColor)
         context.fillEllipse(in: CGRect(x: mid - 1.5, y: mid - 1.5, width: 3, height: 3))
     }

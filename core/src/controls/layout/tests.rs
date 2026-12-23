@@ -262,7 +262,7 @@ fn a_model_has_its_files_its_view_and_full_screen_in_a_bar_of_their_width() {
         ..LayoutParams::default()
     };
     let wide = at(model, 900.0);
-    assert_eq!(wide.width, 294.0);
+    assert_eq!(wide.width, 332.0);
     let lefts: Vec<_> = wide.controls.iter().map(|(id, r)| (*id, r.x)).collect();
     assert_eq!(
         lefts,
@@ -273,16 +273,18 @@ fn a_model_has_its_files_its_view_and_full_screen_in_a_bar_of_their_width() {
             (Turntable, 132.0),
             (Wireframe, 170.0),
             (Info, 208.0),
-            (Fullscreen, 246.0),
+            (Settings, 246.0),
+            (Fullscreen, 284.0),
         ]
     );
     assert_eq!(
         leaving(model, 900),
         [
-            (294, vec![Info]),
-            (256, vec![Wireframe]),
-            (218, vec![Turntable]),
-            (180, vec![ResetView]),
+            (332, vec![Info]),
+            (294, vec![Wireframe]),
+            (256, vec![Turntable]),
+            (218, vec![ResetView]),
+            (180, vec![Settings]),
             (142, vec![Previous, Next]),
         ]
     );

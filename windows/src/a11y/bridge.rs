@@ -519,6 +519,8 @@ impl App {
                 }
                 usable
             }
+            // A layer of a model in the gear: the same as pressing its row.
+            ElemId::GearRow(_) if self.gear_open => self.uia_invoke_gear(id),
             ElemId::SettingRow(row_id) => {
                 let Some(i) = self.settings_row_index(row_id) else {
                     return false;

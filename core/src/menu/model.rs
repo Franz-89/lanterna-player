@@ -6,6 +6,7 @@ use super::MenuFacts;
 use crate::input::Chord;
 use crate::media::log_video::LogColors;
 use crate::media::sleep::{SleepAction, SleepSetting};
+use crate::model3d::ModelLayer;
 use crate::speech::source::TranslateAvail;
 use crate::{AbLoop, ImageViewState, ProjectionOverride, Repeat, StereoLayout, SubtitleSize};
 
@@ -154,6 +155,8 @@ pub enum Action {
     ToggleTurntable,
     /// 3D models: the edges instead of the faces.
     ToggleWireframe,
+    /// 3D models: a layer of the look (colour, relief, metal, glow, shadows) on or off.
+    ToggleModelLayer(ModelLayer),
     Aspect(Aspect),
     ToggleFillScreen,
     Rotate(u32),

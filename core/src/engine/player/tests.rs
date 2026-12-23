@@ -839,3 +839,30 @@ fn an_open_is_checked_without_opening_anything() {
     );
     assert!(check_open_files(Vec::<PathBuf>::new()).is_err());
 }
+
+#[test]
+fn the_choice_of_layers_is_read_after_the_model_is_parsed_and_only_for_a_model() {
+    use crate::model3d::{ModelLayer, ModelLayers};
+    let dir = tempfile::tempdir().unwrap();
+    let obj = dir.path().join("t.obj");
+    std::fs::write(&obj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+    let asked = std::cell::Cell::new(0);
+    let ask = || {
+        asked.set(asked.get() + 1);
+        ModelLayers::only(ModelLayer::Glow)
+    };
+    let model = load::read_model(&obj, ask).unwrap().unwrap();
+    assert_eq!(asked.get(), 1);
+    assert!(
+        model.view.state().layers.is_empty(),
+        "a bare mesh has no layer to show"
+    );
+    // A file that is not a model, and one that does not parse, never ask.
+    let text = dir.path().join("a.txt");
+    std::fs::write(&text, "x").unwrap();
+    assert!(load::read_model(&text, ask).unwrap().is_none());
+    let broken = dir.path().join("b.obj");
+    std::fs::write(&broken, "f 1 2 3\n").unwrap();
+    assert!(load::read_model(&broken, ask).is_err());
+    assert_eq!(asked.get(), 1);
+}

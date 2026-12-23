@@ -86,6 +86,7 @@ extension MainMenu {
         case .modelResetView: controls.resetModelView()
         case .toggleTurntable: controls.toggleTurntable()
         case .toggleWireframe: controls.toggleWireframe()
+        case .toggleModelLayer(let layer): controls.toggleModelLayer(layer)
         }
     }
 
