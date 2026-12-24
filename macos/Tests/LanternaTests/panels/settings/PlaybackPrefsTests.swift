@@ -107,7 +107,9 @@ import Testing
         // The small lantern has priority: more height shows more rows, up to the five of the list.
         #expect(RecentRules.visibleRows(client: CGSize(width: 683, height: 900), entries: 5) == 5)
         #expect(RecentRules.visibleRows(client: CGSize(width: 683, height: 200), entries: 5) == 0)
-        #expect(RecentRules.size(client: client, rows: 2).height == RecentRules.lanternSlot + RecentRules.rowsY + 2 * RecentRules.rowPitch + 6)
+        // The core adds up in 32-bit floats, so the sum here differs in the last digits.
+        let block = RecentRules.lanternSlot + RecentRules.rowsY + 2 * RecentRules.rowPitch + 6
+        #expect(abs(size.height - block) < 0.001)
     }
 
     @Test func menuListIsLimitedToTen() {
