@@ -20,6 +20,9 @@ use crate::speech::run::{Fail, Phase, TFail, TPhase};
 use crate::theme::{AUDIO_BUTTON_SIZE, AUDIO_PAD};
 use crate::transcript::controller::{Status, Translation, Unavailable};
 
+/// The words of a Stop with nothing beside it to be told from.
+const STOP: &str = "transcript_stop";
+
 const BUTTON_H: f32 = AUDIO_BUTTON_SIZE;
 /// Between buttons, between the rows of the footer and around them.
 const GAP: f32 = BOTTOM_GAP;
@@ -55,8 +58,6 @@ pub enum Message {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Label {
     pub id: &'static str,
-    /// What goes in the `{percent}` of the words, for the ids that have one.
-    pub percent: Option<u8>,
 }
 
 /// What Copy and Save came to.
@@ -125,7 +126,7 @@ fn button(part: Part, enabled: bool, id: &'static str) -> Button {
     Button {
         part,
         enabled,
-        label: Label { id, percent: None },
+        label: Label { id },
         rect: Rect::new(0.0, 0.0, 0.0, 0.0),
     }
 }
@@ -216,14 +217,14 @@ impl Footer {
         let start = |label| Some(button(Part::Start, true, label));
         buttons.extend(match view.status {
             Status::Empty => start("transcript_start"),
-            Status::Working { .. } => Some(button(Part::Stop, true, "transcript_stop")),
+            Status::Working { .. } => Some(button(Part::Stop, true, STOP)),
             Status::Stopped { .. } => start("transcript_continue"),
             Status::Failed(_) => start("transcript_retry"),
             Status::Unavailable(_) | Status::Reading | Status::Ready | Status::NoSpeech => None,
         });
         match view.translation {
             Translation::Working { .. } => {
-                let mut stop = button(Part::StopTranslation, true, "transcript_stop");
+                let mut stop = button(Part::StopTranslation, true, STOP);
                 // Beside the Stop of the transcription it has to say which one it is.
                 if matches!(view.status, Status::Working { .. }) {
                     stop.label.id = "transcript_stop_translation";
@@ -302,8 +303,8 @@ impl Footer {
         match button.part {
             Part::Start | Part::Stop => ACTION_W,
             Part::Translate => SHORT_W,
-            // With its percent it says more than a Stop.
-            Part::StopTranslation if button.label.percent.is_none() => ACTION_W,
+            // Beside the Stop of the transcription its words are longer.
+            Part::StopTranslation if button.label.id == STOP => ACTION_W,
             Part::Copy | Part::Save => SHORT_TOOL_W,
             _ => WIDE_W,
         }

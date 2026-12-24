@@ -12,29 +12,31 @@ fn words() -> Words {
     }
 }
 
-fn label(id: &'static str, percent: Option<u8>) -> Label {
-    Label { id, percent }
-}
-
 #[test]
-fn the_words_on_the_buttons_are_filled() {
+fn the_buttons_have_their_words() {
     strings::set_language(Lang::En);
     let (text, name) = button_texts(
         Part::Translate,
-        label("transcript_translate", None),
+        Label {
+            id: "transcript_translate",
+        },
         &words(),
     );
     assert_eq!(text, "Translate…");
     assert_eq!(name, text);
     let (text, _) = button_texts(
         Part::StopTranslation,
-        label("transcript_stop_translation", None),
+        Label {
+            id: "transcript_stop_translation",
+        },
         &words(),
     );
     assert_eq!(text, "Stop translation");
     let (text, name) = button_texts(
         Part::Language,
-        label("menu_speech_language", None),
+        Label {
+            id: "menu_speech_language",
+        },
         &words(),
     );
     assert_eq!(text, "Automatic");

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::*;
-use crate::speech::request::OnComplete;
+use crate::speech::request::{OnComplete, Phrases};
 use crate::speech::srt::Cue;
 use crate::subtitles::caller;
 
@@ -100,6 +100,7 @@ impl GenerationRuntime for Fake<'_> {
         wav: &[u8],
         language: Option<&str>,
         max_line: Option<u32>,
+        phrases: Option<(Phrases, f64)>,
         timeout: Duration,
     ) -> Result<Transcript, SpeechError> {
         assert_eq!(
@@ -107,6 +108,7 @@ impl GenerationRuntime for Fake<'_> {
             (4000, &b"wav"[..], TRANSCRIBE_TIMEOUT)
         );
         assert_eq!(max_line, None);
+        assert_eq!(phrases, None);
         self.languages.push(language.map(str::to_string));
         self.elapsed += self.recognition;
         let index = self.calls;
@@ -171,6 +173,7 @@ impl Setup {
             audio_index: 0,
             language,
             max_line: None,
+            phrases: None,
             model,
             position: &self.position,
             stop: &self.stop,

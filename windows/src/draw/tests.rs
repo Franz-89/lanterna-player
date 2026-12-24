@@ -273,7 +273,7 @@ fn panel_view<'a>(status: Status, lines: &'a [Line], current: Option<usize>) -> 
         translations: true,
         can_save: !lines.is_empty(),
         can_translate: !lines.is_empty(),
-        can_recognise: !lines.is_empty(),
+        can_recognise: true,
     }
 }
 

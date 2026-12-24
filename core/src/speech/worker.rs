@@ -170,6 +170,7 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
         audio_index: cfg.audio_index,
         language: cfg.language.as_deref(),
         max_line: cfg.max_line,
+        phrases: cfg.caller.phrases,
         model,
         position: &cfg.position,
         stop: &cfg.handle.stop,

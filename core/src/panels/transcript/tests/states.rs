@@ -163,12 +163,10 @@ fn check(
         let label = if matches!(status, Status::Working { .. }) {
             Label {
                 id: "transcript_stop_translation",
-                percent: None,
             }
         } else {
             Label {
                 id: "transcript_stop",
-                percent: None,
             }
         };
         assert_eq!(panel.label(StopTranslation), Some(label), "{case}");

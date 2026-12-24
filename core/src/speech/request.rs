@@ -76,6 +76,16 @@ pub struct Completed<'a> {
 /// too.
 pub type OnComplete = Arc<dyn Fn(Completed<'_>) + Send + Sync>;
 
+/// The lines of a text read on its own, such as a transcript, in place of those of a subtitle: whole
+/// phrases where they fit, and nothing whisper invented where nobody speaks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Phrases {
+    /// The widest line, in characters; one of a script written without spaces counts two.
+    pub max_width: u32,
+    /// The longest a line lasts, in seconds, where it has a place to be cut.
+    pub max_secs: f64,
+}
+
 /// What differs between the features that ask for a run.
 #[derive(Clone)]
 pub struct Caller {
@@ -85,5 +95,7 @@ pub struct Caller {
     pub confirm_translation: Word,
     /// What the lines are called in the translation prompt ("subtitle lines").
     pub prompt_lines: &'static str,
+    /// How the recognized lines are shaped; `None` keeps those of a subtitle.
+    pub phrases: Option<Phrases>,
     pub on_complete: Option<OnComplete>,
 }

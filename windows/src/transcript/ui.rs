@@ -162,10 +162,7 @@ fn button_texts(part: Part, label: Label, words: &Words) -> (String, String) {
         let name = format!("{}: {chosen}", by_id(label.id));
         return (chosen, name);
     }
-    let mut text = by_id(label.id).to_string();
-    if let Some(percent) = label.percent {
-        text = text.replace("{percent}", &percent.to_string());
-    }
+    let text = by_id(label.id).to_string();
     (text.clone(), text)
 }
 
