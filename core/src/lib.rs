@@ -19,6 +19,7 @@ pub mod model3d;
 pub mod panels;
 pub mod settings;
 pub mod speech;
+pub mod subtitles;
 pub mod theme;
 pub mod video360;
 

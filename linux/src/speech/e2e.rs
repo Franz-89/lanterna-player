@@ -104,7 +104,7 @@ impl Harness {
             language: language.map(str::to_string),
             position: Arc::new(AtomicU64::new(0f64.to_bits())),
             handle: handle.clone(),
-            save_next_to_video: true,
+            caller: lanterna_core::subtitles::caller(true),
             feed_run: feed.started(),
             feed,
         };

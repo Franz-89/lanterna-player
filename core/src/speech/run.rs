@@ -7,13 +7,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::auto_translate::Local;
 use super::catalog::CpuCheck;
 use super::events::{EventQueue, ReplySender};
 use super::generation::{GenerationFailure, GenerationOutcome};
 use super::install::{InstallError, Part};
 use super::model_policy::Hardware;
 use super::process::{ManagedChild, ServerSlot};
+use super::runner::Local;
 use super::source::TrackSource;
 use super::translate::TranslateFail;
 use super::translation::{TranslationFailure, TranslationOutcome};
@@ -177,7 +177,7 @@ pub struct Question {
     pub kind: AskKind,
     /// Asked by a translation (its session numbers are its own), not by the generation.
     pub translation: bool,
-    pub(super) reply: ReplySender,
+    pub(crate) reply: ReplySender,
 }
 
 impl Question {
@@ -392,7 +392,7 @@ impl Dirs {
         Dirs {
             models,
             subtitles: super::default_subtitles_dir(),
-            data: crate::default_dirs().data_dir,
+            data: crate::common::util::data_dir(),
         }
     }
 }

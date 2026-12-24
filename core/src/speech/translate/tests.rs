@@ -25,12 +25,40 @@ fn prompt_has_rules_context_and_numbered_lines() {
         &s(&["Before one", "Before\ntwo"]),
         &s(&["Hello", "Two\nlines"]),
         "Italian",
+        "subtitle lines",
     );
     assert!(p.starts_with("Translate these numbered subtitle lines into Italian."));
     assert!(p.contains("exactly 2 lines"));
     assert!(p.contains("Context (do not translate):\n> Before one\n> Before / two\n"));
     assert!(p.ends_with("Lines to translate:\n1. Hello\n2. Two / lines\n"));
-    assert!(!build_prompt(&[], &s(&["x"]), "French").contains("Context (do not translate)"));
+    assert!(
+        !build_prompt(&[], &s(&["x"]), "French", "subtitle lines")
+            .contains("Context (do not translate)")
+    );
+}
+
+#[test]
+fn the_subtitle_prompt_is_unchanged() {
+    let p = build_prompt(
+        &s(&["Before"]),
+        &s(&["Hello", "Bye"]),
+        "Italian",
+        "subtitle lines",
+    );
+    assert_eq!(
+        p,
+        "Translate these numbered subtitle lines into Italian.\n\
+         Rules:\n\
+         - Reply with exactly 2 lines, numbered like the input (\"1. text\"), same numbers, same order.\n\
+         - Translate only. No explanations, no notes, no quotation marks added.\n\
+         - Keep the \" / \" separators inside a line where they are.\n\
+         - Lines under \"Context\" are earlier lines, only to help you understand. Do not translate or repeat them.\n\
+         \nContext (do not translate):\n\
+         > Before\n\
+         \nLines to translate:\n\
+         1. Hello\n\
+         2. Bye\n"
+    );
 }
 
 #[test]
@@ -124,7 +152,12 @@ fn a_truncated_answer_is_a_bad_batch_even_with_the_right_count() {
             .truncated
     );
     for (finish, ok) in [("length", false), ("stop", true)] {
-        let client = ChatClient::new(Arc::new(Fixed(reply(finish))), "http://x", "m");
+        let client = ChatClient::new(
+            Arc::new(Fixed(reply(finish))),
+            "http://x",
+            "m",
+            "subtitle lines",
+        );
         let got = client.translate_batch(&[], &lines, "Italian");
         assert_eq!(got.is_ok(), ok, "{finish}: {got:?}");
         if !ok {
@@ -201,6 +234,7 @@ fn chat_client_over_a_real_local_socket() {
         Arc::new(LocalHttp),
         &format!("http://127.0.0.1:{port}"),
         "gemma",
+        "subtitle lines",
     );
     let got = client
         .translate_batch(&s(&["ctx"]), &s(&["Hello", "Bye"]), "Italian")
@@ -219,6 +253,7 @@ fn a_chat_client_with_a_key_sends_it_as_a_bearer_token() {
         Arc::new(LocalHttp),
         &format!("http://127.0.0.1:{port}"),
         "gemma",
+        "subtitle lines",
     )
     .with_api_key("k3y");
     client
@@ -259,7 +294,10 @@ impl HttpTransport for Scripted {
 
 fn scripted(answers: Vec<Result<String, SpeechError>>) -> (ChatClient, Arc<Scripted>) {
     let t = Arc::new(Scripted(Mutex::new(answers), Mutex::new(Vec::new())));
-    (ChatClient::new(t.clone(), "http://x", "m"), t)
+    (
+        ChatClient::new(t.clone(), "http://x", "m", "subtitle lines"),
+        t,
+    )
 }
 
 fn cues(n: usize) -> Vec<Cue> {

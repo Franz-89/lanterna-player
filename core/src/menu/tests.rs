@@ -5,7 +5,7 @@ use crate::media::log_video::{LogColors, LogProfile};
 use crate::media::profile::MediaProfile;
 use crate::media::sleep::{SleepAction, SleepSetting};
 use crate::media::tracks::PREFERRED_LANGUAGES;
-use crate::speech::source::TranslateAvail;
+use crate::subtitles::source::TranslateAvail;
 use crate::{AbLoop, ImageViewState, ModelViewState};
 
 /// The names of the texts are the texts, with the placeholders where a test needs to see the value.

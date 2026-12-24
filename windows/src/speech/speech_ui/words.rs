@@ -1,6 +1,6 @@
 //! The words of the generated and translated subtitles.
 
-use lanterna_core::speech::controller::{Notice, Severity, TrackTitle};
+use lanterna_core::subtitles::controller::{Notice, Severity, TrackTitle};
 
 use crate::controls::osd::Osd;
 use crate::speech::logic::TranslateFail;

@@ -183,7 +183,7 @@ impl World {
 
     fn work(&mut self, work: Work) {
         match work {
-            Work::Generate(r) => {
+            Work::Generate { request: r, .. } => {
                 self.begins(r.session, Kind::Generated);
                 let film = r.media.file_stem().unwrap().to_string_lossy().into_owned();
                 self.workers.push(Worker {
@@ -197,7 +197,7 @@ impl World {
                     follows: false,
                 });
             }
-            Work::Translate(r) => {
+            Work::Translate { request: r, .. } => {
                 self.begins(r.session, Kind::Translated);
                 let follows = matches!(r.source, Source::Generated { .. });
                 self.workers.push(Worker {

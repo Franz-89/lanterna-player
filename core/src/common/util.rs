@@ -42,6 +42,12 @@ pub(crate) fn folder(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+/// The folder of the application's own data: `%APPDATA%\Lanterna`, `~/Library/Application
+/// Support/Lanterna` or the XDG data directory.
+pub fn data_dir() -> PathBuf {
+    dirs::data_dir().map_or_else(|| PathBuf::from(".lanterna"), |d| d.join("Lanterna"))
+}
+
 /// Whether this process may write `path`: change the file, or make files in the folder. `access` also
 /// says no on a read-only mount, which is how the Flatpak shows the user's folders. On Windows the
 /// answer is always yes: a save that cannot be written says so when it fails.

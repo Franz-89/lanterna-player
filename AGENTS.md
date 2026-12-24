@@ -1,7 +1,7 @@
 # Lanterna: rules for agents
 
 Lanterna is a video and audio player built on libmpv, with one native app per platform: Windows (Rust, `windows/`), macOS (Swift + a UniFFI Rust crate, `macos/`) and Linux (Rust + GTK4, `linux/`).
-The shared Rust core (`core/`) owns the rules of playback, tracks, resume, playlists, settings, input and shortcuts, menus, the control bar, series and the sleep timer, thumbnails, cast, the phone remote and subtitle generation and translation; the apps own drawing and OS integration.
+The shared Rust core (`core/`) owns the rules of playback, tracks, resume, playlists, settings, input and shortcuts, menus, the control bar, series and the sleep timer, thumbnails, cast, the phone remote, speech recognition and translation (`core/src/speech`) and the film subtitles built on them (`core/src/subtitles`); the apps own drawing and OS integration.
 `shared/` holds translations, theme tokens and build helpers; `libmpv/` the libmpv build; `site/` the website.
 
 ## Read the card first

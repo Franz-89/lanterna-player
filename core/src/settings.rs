@@ -494,11 +494,9 @@ pub struct Dirs {
 /// `%APPDATA%\Lanterna`, `~/Library/Application Support/Lanterna` or the XDG directories.
 pub fn default_dirs() -> Dirs {
     let fallback = PathBuf::from(".lanterna");
-    let config_dir = dirs::config_dir().map_or_else(|| fallback.clone(), |d| d.join("Lanterna"));
-    let data_dir = dirs::data_dir().map_or(fallback, |d| d.join("Lanterna"));
     Dirs {
-        config_dir,
-        data_dir,
+        config_dir: dirs::config_dir().map_or(fallback, |d| d.join("Lanterna")),
+        data_dir: crate::common::util::data_dir(),
     }
 }
 

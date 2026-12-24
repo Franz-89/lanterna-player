@@ -1,5 +1,5 @@
 //! Generated and translated subtitles on the window side. What to do is decided by
-//! [`lanterna_core::speech::controller`]: this file tells it what happens, carries out what it asks
+//! [`lanterna_core::subtitles::controller`]: this file tells it what happens, carries out what it asks
 //! for, and owns the words (`words.rs`), the dialogs and the indicator (`indicator.rs`). Everything here is
 //! quick; the work runs on the threads of the core and only sends events.
 
@@ -12,12 +12,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gtk::glib;
 use lanterna_core::media::address;
 use lanterna_core::speech::catalog;
-use lanterna_core::speech::controller::{
+use lanterna_core::speech::model_policy;
+use lanterna_core::subtitles::controller::{
     Abilities, Action, Change, Controller, Input, Media, Notice, Playback, PlayerWork, Severity,
     Surroundings, Work,
 };
-use lanterna_core::speech::driver::Driver;
-use lanterna_core::speech::model_policy;
+use lanterna_core::subtitles::driver::Driver;
 use lanterna_core::{MediaInfo, MediaProfile, Settings};
 
 use crate::app::state::{Inner, alive};
@@ -312,8 +312,14 @@ impl Inner {
     /// appear and nothing else would tell.
     fn speech_with_folder(self: &Rc<Self>, mut work: Work) -> Work {
         let (media, save, tell) = match &mut work {
-            Work::Generate(r) => (&r.media, &mut r.save_next_to_video, true),
-            Work::Translate(r) => (&r.media, &mut r.save_next_to_video, !r.silent),
+            Work::Generate {
+                request,
+                save_next_to_video,
+            } => (&request.media, save_next_to_video, true),
+            Work::Translate {
+                request,
+                save_next_to_video,
+            } => (&request.media, save_next_to_video, !request.silent),
             _ => return work,
         };
         if *save && !can_save_next_to(media) {

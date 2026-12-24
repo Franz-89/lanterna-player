@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::speech::http::HttpResponse;
+use crate::speech::request::OnComplete;
 use crate::speech::translate::HttpTransport;
 
 /// What the fake service answers to one request: the translated lines, nothing usable, or an error.
@@ -40,7 +41,12 @@ impl FakeService {
     }
 
     fn client(&self) -> ChatClient {
-        ChatClient::new(Arc::new(self.clone()), "http://127.0.0.1:1", "model")
+        ChatClient::new(
+            Arc::new(self.clone()),
+            "http://127.0.0.1:1",
+            "model",
+            "subtitle lines",
+        )
     }
 
     fn requests(&self) -> usize {
@@ -185,6 +191,8 @@ struct Setup {
     position: AtomicU64,
     stop: Arc<AtomicBool>,
     feed: Feed,
+    /// Saves the finished text next to the video, as the film subtitles do.
+    save: OnComplete,
 }
 
 impl Setup {
@@ -202,6 +210,7 @@ impl Setup {
             position: AtomicU64::new(0f64.to_bits()),
             stop: Arc::new(AtomicBool::new(false)),
             feed: Feed::default(),
+            save: crate::subtitles::caller(true).on_complete.unwrap(),
         }
     }
 
@@ -236,7 +245,7 @@ impl Setup {
             feed: &self.feed,
             stamp_model: Some("llama-model"),
             covered_after_progress: false,
-            save_next_to_video: true,
+            on_complete: Some(&self.save),
         }
     }
 

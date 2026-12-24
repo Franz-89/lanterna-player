@@ -26,13 +26,13 @@ use super::platform::{Ask, EnginePlan, Platform, Sentence, ask_user, download, v
 use super::process::{
     ManagedChild, ServerSlot, generate_api_key, llama_args_with_key, server_env, thread_count,
 };
+use super::request::{Caller, Completed};
 pub use super::run::Source;
 use super::run::{
     AskKind, Dirs, Fail, Handle, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent, guarded,
 };
 use super::runtime::RuntimeKind;
 use super::server::{self, ServerStart};
-use super::sidecar;
 use super::translate::{ChatClient, LocalHttp, describe_failure, translate_failure};
 use super::translation::{
     CalibrationRun, TranslationConfig, TranslationEvent, TranslationPhase, TranslationRuntime,
@@ -74,8 +74,8 @@ pub struct Config<P: Platform> {
     pub handle: Handle<P::Server>,
     /// Says when the generated text grows and whether it still can.
     pub feed: Arc<Feed>,
-    /// Copy the finished subtitles next to the video (the setting when the run started).
-    pub save_next_to_video: bool,
+    /// The words of the feature that asked and what it does when the run completes.
+    pub caller: Caller,
 }
 
 /// Starts the thread of a translation. It always ends with [`TranslateEvent::Finished`], with its
@@ -252,10 +252,15 @@ impl<P: Platform> Run<'_, P> {
                 cfg.duration,
             )
         {
-            // The copy next to the video may be missing: the setting was off when the translation was made,
-            // or the file was moved. One that is there with the same text is left alone.
-            let (media, target) = (&cfg.media, Some(cfg.target.as_str()));
-            sidecar::save_complete(cfg.save_next_to_video, &srt, media, target);
+            // The caller is told of a saved translation too: what it does then may not have been done when
+            // the translation was made.
+            if let Some(told) = &cfg.caller.on_complete {
+                told(Completed {
+                    srt: &srt,
+                    media: &cfg.media,
+                    language: Some(&cfg.target),
+                });
+            }
             self.progress(100);
             self.send(TranslateEvent::Covered {
                 session: cfg.session,
@@ -320,6 +325,7 @@ impl<P: Platform> Run<'_, P> {
             let agreed = self.ask(
                 AskKind::Download,
                 Sentence::ConfirmTranslation {
+                    question: self.cfg.caller.confirm_translation,
                     components: &missing,
                     folder: models,
                 },
@@ -459,7 +465,7 @@ impl<P: Platform> Run<'_, P> {
             position: &cfg.position,
             stop: &cfg.handle.stop,
             feed: &cfg.feed,
-            save_next_to_video: cfg.save_next_to_video,
+            on_complete: cfg.caller.on_complete.as_ref(),
             stamp_model: Some(server.plan.model.id()),
             covered_after_progress: true,
         };
@@ -520,8 +526,10 @@ impl<P: Platform> TranslationRuntime for Server<'_, P> {
             None => self.start()?,
         };
         let address = format!("http://127.0.0.1:{port}");
+        let prompt_lines = self.run.cfg.caller.prompt_lines;
+        let model = self.plan.model.id();
         let mut client =
-            ChatClient::new(Arc::new(LocalHttp), &address, self.plan.model.id()).with_api_key(&key);
+            ChatClient::new(Arc::new(LocalHttp), &address, model, prompt_lines).with_api_key(&key);
         client.timeout = REQUEST_TIMEOUT;
         self.running = Some((port, key));
         Ok((client, started))

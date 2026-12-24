@@ -7,12 +7,13 @@ use std::collections::HashSet;
 
 use super::translation::Start;
 use super::*;
-use crate::speech::auto_translate::{
-    AutoAction, CacheLookup, EnableResult, FileState, Inputs, Local, Need, decide, enable_result,
+use crate::speech::run::TOutcome;
+use crate::speech::runner::Local;
+use crate::subtitles::auto_translate::{
+    AutoAction, CacheLookup, EnableResult, FileState, Inputs, Need, decide, enable_result,
     feedback_active, may_setup, need_with_cache, needs_translation, position_covered,
     retry_cache_hit, select_cached, select_produced, takes_over, too_slow_turns_option_off,
 };
-use crate::speech::run::TOutcome;
 
 /// What is known about the engine and the models on this computer.
 #[derive(Debug, Default)]

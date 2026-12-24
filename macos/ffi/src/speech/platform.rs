@@ -39,12 +39,16 @@ fn text(sentence: Sentence) -> String {
         models::availability(light, capacity).err()
     };
     match sentence {
-        Sentence::ConfirmRecognition { components, folder } => {
-            texts::confirm_recognition(&strings::word, components, folder)
-        }
-        Sentence::ConfirmTranslation { components, folder } => {
-            translate::confirm_text(components, folder)
-        }
+        Sentence::ConfirmRecognition {
+            question,
+            components,
+            folder,
+        } => texts::confirm_recognition(&strings::word, question, components, folder),
+        Sentence::ConfirmTranslation {
+            question,
+            components,
+            folder,
+        } => translate::confirm_text(question, components, folder),
         // An Intel Mac has no engine at all, and that is the reason to give.
         Sentence::NoTranslationEngine => match unavailable(&models::capacity()) {
             Some(why) => translate::unavailable_reason_text(why),

@@ -17,7 +17,7 @@ use super::catalog::WhisperModel;
 use super::coord::{Claim, Feed};
 use super::planner::{self, PlanRequest};
 use super::process::{ExtractError, IDLE_STOP_SECS};
-use super::sidecar;
+use super::request::{Completed, OnComplete};
 use super::source::spoken_tag;
 use super::whisper::{self, Transcript};
 
@@ -50,9 +50,8 @@ pub struct GenerationConfig<'a> {
     /// Tells the translations that follow the text when it grows; `feed_run` is this run's number in it.
     pub feed: &'a Feed,
     pub feed_run: u64,
-    /// Copy the finished subtitles next to the video (`Settings::save_subtitles_next_to_video`; a change
-    /// applies to the next run).
-    pub save_next_to_video: bool,
+    /// Told when the run completes with lines.
+    pub on_complete: Option<&'a OnComplete>,
 }
 
 /// The two phases the loop itself reports (the app reports the ones before it).
@@ -269,13 +268,14 @@ pub fn run_generation(
                     Some(Ok(())) => config.feed.grew(),
                 }
                 emit(GenerationEvent::Progress(100));
-                if !cache.cues().is_empty() {
-                    sidecar::save_complete(
-                        config.save_next_to_video,
-                        cache.srt_path(),
-                        config.media,
-                        cache.language().or(config.language),
-                    );
+                if !cache.cues().is_empty()
+                    && let Some(told) = config.on_complete
+                {
+                    told(Completed {
+                        srt: cache.srt_path(),
+                        media: config.media,
+                        language: cache.language().or(config.language),
+                    });
                 }
                 return GenerationOutcome::Complete;
             }

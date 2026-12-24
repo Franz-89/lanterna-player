@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use lanterna_core as lc;
 use lanterna_core::media::tracks::sync::{Refusal, SyncError, spawn_worker, stepped_progress};
-use lanterna_core::speech::source::{audio_stream_index, is_image_codec};
+use lanterna_core::speech::source::is_image_codec;
+use lanterna_core::subtitles::source::audio_stream_index;
 
 use crate::speech_ctl::lc_track;
 use crate::sync::lock_unpoisoned;

@@ -14,7 +14,7 @@ use lanterna_core::media::intro::session::{
     ClearOutcome, DiskScanner, IntroReport, IntroSession, LookupStart, MarkRefusal,
 };
 use lanterna_core::media::intro::{Found, IntroError, MarkInfo};
-use lanterna_core::speech::source::{has_audio, selected_audio_stream};
+use lanterna_core::subtitles::source::{has_audio, selected_audio_stream};
 
 use crate::app::controller::Raw;
 use crate::app::state::Inner;

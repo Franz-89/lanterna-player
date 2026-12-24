@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::Track;
 use crate::settings::Settings;
-use crate::speech::catalog::{CpuCheck, ModelChoice, TranslationChoice};
+use crate::speech::catalog::{CpuCheck, TranslationChoice};
 use crate::speech::install::Part;
-use crate::speech::run::{Fail, Lookup, Question, Source, SpeechEvent, TFail};
+use crate::speech::request::{RecognitionRequest, TranslationLookup, TranslationRequest, Verdicts};
+use crate::speech::run::{Fail, Lookup, Question, SpeechEvent, TFail};
 
 /// The loaded file.
 #[derive(Debug, Clone, PartialEq)]
@@ -128,8 +129,16 @@ pub enum Action {
 /// Work without a window or a player.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Work {
-    Generate(GenerationRequest),
-    Translate(TranslationRequest),
+    Generate {
+        request: RecognitionRequest,
+        /// Copy the finished subtitles next to the video (the setting when the run started).
+        save_next_to_video: bool,
+    },
+    Translate {
+        request: TranslationRequest,
+        /// Copy the finished translation next to the video (the setting when the run started).
+        save_next_to_video: bool,
+    },
     StopGeneration,
     StopTranslation,
     /// Stops what still runs, waits for the servers and deletes the models.
@@ -146,55 +155,6 @@ pub enum Work {
         choice: TranslationChoice,
         verdicts: Verdicts,
     },
-}
-
-/// The processor checks known: the one in the settings, and the one of this session when a debug
-/// override keeps the saved one out of play.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Verdicts {
-    pub saved: Option<CpuCheck>,
-    pub session: Option<CpuCheck>,
-}
-
-/// A generation to start.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GenerationRequest {
-    pub session: u64,
-    pub media: PathBuf,
-    pub duration: f64,
-    pub audio_index: u32,
-    pub choice: ModelChoice,
-    pub turbo_rtf: Option<f64>,
-    pub language: Option<String>,
-    pub save_next_to_video: bool,
-}
-
-/// A translation to start.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TranslationRequest {
-    pub session: u64,
-    pub silent: bool,
-    pub setup_only: bool,
-    pub force_calibration: bool,
-    pub choice: TranslationChoice,
-    pub verdicts: Verdicts,
-    pub media: PathBuf,
-    pub duration: f64,
-    pub source: Source,
-    pub source_tag: String,
-    pub target: String,
-    pub target_name: String,
-    pub save_next_to_video: bool,
-}
-
-/// A saved translation to look for.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TranslationLookup {
-    pub request: u64,
-    pub path: String,
-    pub duration: f64,
-    pub target: String,
-    pub source_tag: String,
 }
 
 /// A command for the player. It does nothing once another file is asked for than the load `file`.

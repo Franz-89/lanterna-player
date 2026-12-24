@@ -7,6 +7,7 @@ use lanterna_core::speech::model_policy::CpuReason;
 fn the_confirmation_names_the_parts_the_size_and_the_folder() {
     i18n::set_language(Lang::En);
     let text = confirm_text(
+        Word::TranslationConfirmDownload,
         &[&catalog::LLAMA_SERVER, &catalog::HY_MT3_LIGHT],
         Path::new("/models"),
     );
@@ -22,7 +23,7 @@ fn the_confirmation_names_the_old_model_only_when_it_exists() {
     let dir = tempfile::tempdir().unwrap();
     i18n::set_language(i18n::Lang::En);
     let parts: Vec<&Component> = vec![&catalog::LLAMA_SERVER, &catalog::HY_MT3_ACCURATE];
-    let text = confirm_text(&parts, dir.path());
+    let text = confirm_text(Word::TranslationConfirmDownload, &parts, dir.path());
     assert!(
         text.contains("Translation model, accurate (Hy-MT3 7B)"),
         "{text}"
@@ -34,7 +35,7 @@ fn the_confirmation_names_the_old_model_only_when_it_exists() {
         .join(catalog::LEGACY_TRANSLATION_FILES[0]);
     std::fs::create_dir_all(old.parent().unwrap()).unwrap();
     std::fs::write(&old, vec![0u8; 3 * 1024 * 1024]).unwrap();
-    let text = confirm_text(&parts, dir.path());
+    let text = confirm_text(Word::TranslationConfirmDownload, &parts, dir.path());
     assert!(
         text.contains("The old translation model (3 MB) will be deleted"),
         "{text}"

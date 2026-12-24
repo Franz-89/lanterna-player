@@ -18,6 +18,7 @@ use super::generation::{
 use super::model_policy::{Gpu, Hardware, Placement, effective_speech_choice, pick_model};
 use super::platform::{Ask, EnginePlan, Platform, Sentence, ask_user, download};
 use super::process::{ChunkRequest, ExtractError, server_args, server_env, thread_count};
+use super::request::Caller;
 pub use super::run::Lookup;
 use super::run::{AskKind, Dirs, Fail, Handle, Outcome, Phase, SpeechEvent, guarded};
 use super::runtime::RuntimeKind;
@@ -45,8 +46,8 @@ pub struct Config<P: Platform> {
     /// it.
     pub feed: Arc<Feed>,
     pub feed_run: u64,
-    /// Copy the finished subtitles next to the video (the setting when the run started).
-    pub save_next_to_video: bool,
+    /// The words of the feature that asked and what it does when the run completes.
+    pub caller: Caller,
 }
 
 /// Starts the thread of a run. It always ends with [`SpeechEvent::Finished`], with its server
@@ -129,6 +130,7 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
                 translation: false,
                 kind: AskKind::Download,
                 text: platform.text(Sentence::ConfirmRecognition {
+                    question: cfg.caller.confirm_recognition,
                     components: &missing,
                     folder: models,
                 }),
@@ -170,7 +172,7 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
         stop: &cfg.handle.stop,
         feed: &cfg.feed,
         feed_run: cfg.feed_run,
-        save_next_to_video: cfg.save_next_to_video,
+        on_complete: cfg.caller.on_complete.as_ref(),
     };
     let mut runtime = Runtime {
         platform,

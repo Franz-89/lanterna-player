@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use lanterna_core::common::messages::Word;
 use lanterna_core::speech::catalog::Component;
 
 use crate::i18n;

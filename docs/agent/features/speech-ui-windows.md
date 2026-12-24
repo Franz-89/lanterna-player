@@ -5,15 +5,15 @@ description: The Win32 side of generated and translated subtitles - the platform
 tags: [speech, windows, whisper, llama, translation]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T09:52:03+01:00
+timestamp: 2026-12-24T17:33:28+01:00
 covers: [windows/src/speech/**]
-src_hash: f9d0aa29b8cc
+src_hash: 588a74010b76
 ---
 PURPOSE: give the shared speech runs (features/speech-generation, features/speech-translation) what they need from Windows and show them: the track in mpv and the menu, settings and OSD states. On Windows (and Linux) translation may run on the processor after a calibration; macOS has no processor path.
-ENTRY: `windows/src/speech/mod.rs` (module root, `resolve_dirs`); `platform.rs` (`WindowsPlatform`: the core trait `Platform`); `speech_ui.rs` (`SpeechUi`: core `Controller` + `Driver`; `impl App`, quick UI-thread code), `speech_ui/words.rs` (notices as `Osd`, track titles)
+ENTRY: `windows/src/speech/mod.rs` (module root, `resolve_dirs`); `platform.rs` (`WindowsPlatform`: the core trait `Platform`); `speech_ui.rs` (`SpeechUi`: `Controller` + `Driver` of core `subtitles`; `impl App`, quick UI-thread code), `speech_ui/words.rs` (notices as `Osd`, track titles)
 - in: `App::speech_tell(Input)`; helpers `speech_opening` (`open_paths_from`), `speech_open_refused` (`refuse_open`, a merged playlist, a failed engine), `speech_loaded`, `speech_closed` (`on_error`), `speech_tracks_changed`, `speech_state`, `speech_automatic_option` (before the setting is committed), `speech_surroundings_changed` (`commit_settings`, a closed panel, the end of a cast), `on_speech_event`, `speech_shutdown`
 - out: `speech_do(Vec<Action>)`; read: `speech_menu_state`, `translate_menu_state`, `translation_original`, `models_view`, `speech_space`, `SpeechUi::working`
-- texts: `platform.rs` and `translate/text.rs` call core `speech::texts` with `strings::word`
+- texts: `platform.rs` and `translate/text.rs` call core `speech::texts` with `strings::word` (the download question is the `Word` that the `Sentence` carries)
 - hardware: `gpu::read()`; processes: `procs::start_in_job`; the events of the threads arrive as `CoreEvent::Speech`
 FLOW:
 1. What to do is decided by features/speech-controller; the window reports and carries out. `speech_state` runs for every playback report, and before "Generate" and "Translate" (`speech_toggle`), so that they work on a track picked a moment ago, and looks at the settings only when more than the position changed.
@@ -31,5 +31,5 @@ GOTCHAS:
 - `credential.rs` only deletes legacy Credential Manager entries under `Lanterna/translation*` once (called from `windows/src/main.rs` and `video/core_events.rs`); a debug build cleans nothing unless `LANTERNA_DEBUG_CREDENTIAL_PREFIX` names a prefix under `Lanterna/test`.
 - Dialogs in workers are owned by the main window: a worker that was cancelled while a dialog was open must return without acting on the answer.
 - `llama-cpp-LICENSE.txt` is embedded and written next to the engine; keep it in step with `windows/installer/THIRD-PARTY-NOTICES.txt`.
-CHANGE: processor facts → `gpu.rs`; processes, downloads, dialogs → `platform.rs`, `procs.rs`; the runs → core; what happens when → core `controller/`; words, dialogs → `speech_ui*`; policy rules belong to core. Verify: `cargo test -p lanterna speech` on Windows.
+CHANGE: processor facts → `gpu.rs`; processes, downloads, dialogs → `platform.rs`, `procs.rs`; the runs → core; what happens when → core `subtitles/controller/`; words, dialogs → `speech_ui*`; policy rules belong to core. Verify: `cargo test -p lanterna speech` on Windows.
 SEE: features/speech-controller, features/speech-generation, features/speech-translation, features/speech-ui-macos, features/speech-ui-linux, integrations/external-services (credential store cleanup, pins), features/settings-panel-windows, features/menus, features/cast-ui-windows, features/windows-installer

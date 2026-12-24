@@ -36,25 +36,6 @@ pub(super) struct Start {
     pub measure: bool,
 }
 
-/// A translation that caught up with generated text that is not being generated now: it starts again
-/// by itself when that entry grows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Follow {
-    path: String,
-    key: String,
-    target: String,
-    /// The run was an automatic one: it goes on only while that is still wanted.
-    automatic: bool,
-}
-
-impl Follow {
-    /// A load of the same file keeps what the user asked for by hand; the automatic translation
-    /// decides anew.
-    pub fn goes_on_with(&self, path: Option<&str>) -> bool {
-        !self.automatic && path == Some(self.path.as_str())
-    }
-}
-
 impl Translation {
     pub fn setup_only(&self) -> bool {
         self.how.source.is_none()
@@ -187,23 +168,25 @@ impl Controller {
             Some(media) => (media.path.as_str(), media.duration),
             None => ("", 0.0),
         };
-        a.push(Action::Work(Work::Translate(TranslationRequest {
-            session: run.session,
-            silent: run.how.silent,
-            setup_only: run.setup_only(),
-            force_calibration: run.how.measure,
-            choice: self.settings.translation_choice,
-            verdicts,
-            media: PathBuf::from(path),
-            duration,
-            source,
-            source_tag,
-            target: run.target.clone(),
-            target_name: lang::english_name(&run.target)
-                .unwrap_or_default()
-                .to_string(),
+        a.push(Action::Work(Work::Translate {
+            request: TranslationRequest {
+                session: run.session,
+                silent: run.how.silent,
+                setup_only: run.setup_only(),
+                force_calibration: run.how.measure,
+                choice: self.settings.translation_choice,
+                verdicts,
+                media: PathBuf::from(path),
+                duration,
+                source,
+                source_tag,
+                target: run.target.clone(),
+                target_name: lang::english_name(&run.target)
+                    .unwrap_or_default()
+                    .to_string(),
+            },
             save_next_to_video: self.settings.save_subtitles_next_to_video && !run.setup_only(),
-        })));
+        }));
     }
 
     /// Ends the translation in progress. `told`: the user stopped it, which is a choice about the
