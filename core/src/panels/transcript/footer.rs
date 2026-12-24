@@ -27,6 +27,9 @@ const ACTION_W: f32 = 112.0;
 const WIDE_W: f32 = 152.0;
 /// The narrowest the message gets beside the lines.
 const MESSAGE_MIN_W: f32 = 112.0;
+/// The widest the language button gets: its name and its value, "Spoken language: Automatic", in the longer
+/// languages of the interface.
+const LANGUAGE_W: f32 = 225.0;
 /// The widest the button of the translation, and Copy and Save, get.
 const TRANSLATE_W: f32 = 240.0;
 const TOOL_W: f32 = 120.0;
@@ -296,9 +299,12 @@ impl Footer {
         };
         let room = inner - kept - GAP * first.len().saturating_sub(1) as f32;
         let scale = (room.max(0.0) / sum.max(1.0)).min(1.0);
+        // What the row has left over goes to the language, which has the most to say.
+        let spare = (room - sum).clamp(0.0, LANGUAGE_W - WIDE_W);
         let mut right = AUDIO_PAD + inner;
         for b in first.iter_mut().rev() {
-            let w = wanted(b.part) * scale;
+            let extra = if b.part == Part::Language { spare } else { 0.0 };
+            let w = wanted(b.part) * scale + extra;
             b.rect = Rect::new(right - w, first_y, w, BUTTON_H);
             right -= w + GAP;
         }
