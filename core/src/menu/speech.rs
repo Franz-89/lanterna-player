@@ -35,7 +35,12 @@ fn running(c: &Ctx, action: Action, id: &'static str, percent: u8) -> Entry {
 }
 
 fn spoken_languages(c: &Ctx) -> Entry {
-    let chosen = c.s.speech.language.as_deref();
+    let items = language_choices(c, c.s.speech.language.as_deref());
+    Entry::submenu(c.text("menu_speech_language"), true, items)
+}
+
+/// Found out by listening, or one of the languages; `chosen` is checked.
+pub(super) fn language_choices(c: &Ctx, chosen: Option<&str>) -> Vec<Entry> {
     let mut items = vec![Entry::radio(
         Action::SpokenLanguage(None),
         c.text("speech_language_auto"),
@@ -49,7 +54,7 @@ fn spoken_languages(c: &Ctx) -> Entry {
             chosen == Some(*code),
         )
     }));
-    Entry::submenu(c.text("menu_speech_language"), true, items)
+    items
 }
 
 /// When the subtitles cannot be translated the entry stays, greyed, and says why.

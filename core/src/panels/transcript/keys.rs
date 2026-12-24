@@ -153,6 +153,18 @@ impl TranscriptPanel {
             .collect()
     }
 
+    /// Tab would go round: the focus, with its ring, is on the last stop, or on the first one going
+    /// `backwards`. An application whose window has stops of its own takes the focus there instead.
+    pub fn tab_leaves(&self, backwards: bool) -> bool {
+        let stops = self.stops();
+        let edge = if backwards {
+            stops.first()
+        } else {
+            stops.last()
+        };
+        self.focus_visible && edge == Some(&self.focus)
+    }
+
     fn tab(&mut self, backwards: bool) {
         let stops = self.stops();
         let delta = if backwards { -1 } else { 1 };

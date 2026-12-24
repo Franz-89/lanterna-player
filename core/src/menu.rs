@@ -14,7 +14,7 @@ mod speech;
 mod text;
 mod tracks;
 
-pub use build::{MenuPart, cast_menu, context_menu, menu_part};
+pub use build::{MenuPart, cast_menu, context_menu, menu_part, spoken_language_menu};
 pub use gear::{GearPage, GearRow, GearRowKey, GearRowKind, gear_page, gear_page_applies};
 pub use model::*;
 pub use rules::{Availability, MenuFacts};
