@@ -72,8 +72,9 @@ pub struct Completed<'a> {
     pub language: Option<&'a str>,
 }
 
-/// Called on the thread of a run that completed, once; never for one that was stopped or failed. A
-/// translation served whole from the cache completes too.
+/// Called on the thread of a run that completed with lines, once; never for one that was stopped or
+/// failed, nor for one that found no speech. A translation served whole from the cache completes
+/// too.
 pub type OnComplete = Arc<dyn Fn(Completed<'_>) + Send + Sync>;
 
 /// What differs between the features that ask for a run.

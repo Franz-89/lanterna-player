@@ -28,12 +28,56 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// The code without its line comments.
+/// The code without its comments; what is inside a string or a character stays.
 fn code(text: &str) -> String {
-    text.lines()
-        .map(|line| line.split("//").next().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let (mut kept, mut rest) = (String::new(), text);
+    while let Some(c) = rest.chars().next() {
+        let taken = if rest.starts_with("//") {
+            rest = &rest[rest.find('\n').unwrap_or(rest.len())..];
+            continue;
+        } else if rest.starts_with("/*") {
+            rest = rest.find("*/").map_or("", |end| &rest[end + 2..]);
+            continue;
+        } else if c == '"' {
+            string_length(&kept, rest)
+        } else if c == '\'' {
+            char_length(rest)
+        } else {
+            c.len_utf8()
+        };
+        kept.push_str(&rest[..taken]);
+        rest = &rest[taken..];
+    }
+    kept
+}
+
+/// The length of the string that opens `rest`; `before` says whether it is a raw one.
+fn string_length(before: &str, rest: &str) -> usize {
+    let opening = before.trim_end_matches('#');
+    if opening.ends_with('r') {
+        let end = format!("\"{}", &before[opening.len()..]);
+        return rest[1..]
+            .find(&end)
+            .map_or(rest.len(), |at| 1 + at + end.len());
+    }
+    let mut escaped = false;
+    for (at, c) in rest.char_indices().skip(1) {
+        if c == '"' && !escaped {
+            return at + 1;
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    rest.len()
+}
+
+/// The length of the character literal that opens `rest`, or of the quote of a lifetime.
+fn char_length(rest: &str) -> usize {
+    let mut chars = rest.char_indices().skip(1);
+    match (chars.next(), chars.next()) {
+        (Some((_, '\\')), Some(_)) => chars.find(|&(_, c)| c == '\'').map_or(1, |(at, _)| at + 1),
+        (Some(_), Some((at, '\''))) => at + 1,
+        _ => 1,
+    }
 }
 
 fn is_name(c: char) -> bool {
@@ -45,37 +89,69 @@ fn first_name(text: &str) -> &str {
     &text[..text.find(|c| !is_name(c)).unwrap_or(text.len())]
 }
 
-/// The first segment of every path in a group that follows `{`.
-fn group_names(group: &str) -> Vec<&str> {
-    let mut names = Vec::new();
-    let (mut depth, mut from) = (0, 0);
-    for (at, c) in group.char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' if depth > 0 => depth -= 1,
-            '}' => {
-                names.push(first_name(&group[from..at]));
-                break;
+/// Every path of the `use` tree (or plain path) that opens `text`, and what follows it.
+fn tree(text: &str) -> (Vec<Vec<&str>>, &str) {
+    let text = text.trim_start();
+    if let Some(mut rest) = text.strip_prefix('{') {
+        let mut paths = Vec::new();
+        loop {
+            rest = rest.trim_start();
+            if let Some(after) = rest.strip_prefix('}') {
+                return (paths, after);
             }
-            ',' if depth == 0 => {
-                names.push(first_name(&group[from..at]));
-                from = at + 1;
+            let (found, after) = tree(rest);
+            paths.extend(found);
+            let after = after.trim_start();
+            match after.strip_prefix(',') {
+                Some(next) => rest = next,
+                None => return (paths, after.strip_prefix('}').unwrap_or(after)),
             }
-            _ => {}
         }
     }
-    names
+    if let Some(rest) = text.strip_prefix('*') {
+        return (vec![vec!["*"]], rest);
+    }
+    let name = first_name(text);
+    let rest = &text[name.len()..];
+    if let Some(deeper) = rest.trim_start().strip_prefix("::") {
+        let (mut paths, rest) = tree(deeper);
+        for path in &mut paths {
+            path.insert(0, name);
+        }
+        return (paths, rest);
+    }
+    let renamed = rest.trim_start().strip_prefix("as ").map(|alias| {
+        let alias = alias.trim_start();
+        &alias[first_name(alias).len()..]
+    });
+    (vec![vec![name]], renamed.unwrap_or(rest))
 }
 
-/// What `code` takes from the root of the crate: the first segment after `crate::`.
-fn from_the_root(code: &str) -> Vec<&str> {
-    code.match_indices("crate::")
-        .flat_map(|(at, found)| {
-            let rest = code[at + found.len()..].trim_start();
-            match rest.strip_prefix('{') {
-                Some(group) => group_names(group),
-                None => vec![first_name(rest)],
-            }
+/// What follows each `word` of `code` that is a whole word.
+fn after_word<'a>(code: &'a str, word: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    code.match_indices(word)
+        .map(move |(at, _)| (&code[..at], &code[at + word.len()..]))
+        .filter(|(before, after)| !before.ends_with(is_name) && !after.starts_with(is_name))
+}
+
+/// The paths `code` takes from the root of the crate.
+fn from_the_root(code: &str) -> Vec<Vec<&str>> {
+    after_word(code, "crate")
+        .filter_map(|(_, after)| after.trim_start().strip_prefix("::"))
+        .flat_map(|rest| tree(rest).0)
+        .collect()
+}
+
+/// The paths `code` takes through a chain of `super::`, without the chain.
+fn through_super(code: &str) -> Vec<Vec<&str>> {
+    after_word(code, "super")
+        .filter(|(before, _)| !before.ends_with("super::"))
+        .filter_map(|(_, after)| after.strip_prefix("::"))
+        .flat_map(|rest| tree(rest).0)
+        .map(|path| {
+            path.into_iter()
+                .skip_while(|name| *name == "super")
+                .collect()
         })
         .collect()
 }
@@ -102,10 +178,112 @@ fn feature_names(root: &str) -> BTreeSet<String> {
     names
 }
 
+/// What `code` takes that the module must not: one entry per offending path.
+fn breaches(code: &str, forbidden: &BTreeSet<String>) -> Vec<String> {
+    let root = from_the_root(code).into_iter().map(|path| ("crate", path));
+    let above = through_super(code).into_iter().map(|path| ("super", path));
+    let mut found = Vec::new();
+    for (anchor, path) in root.chain(above) {
+        let breach = match path[..] {
+            // The root itself, whole or under another name, brings every feature with it.
+            [first @ ("*" | "self"), ..] if anchor == "crate" => first.to_string(),
+            [first, ..] if forbidden.contains(first) => first.to_string(),
+            ["media", "tracks", item @ ("Track" | "TrackKind" | "*"), ..] => {
+                format!("media::tracks::{item}")
+            }
+            _ => continue,
+        };
+        let breach = format!("{anchor}::{breach}");
+        if !found.contains(&breach) {
+            found.push(breach);
+        }
+    }
+    for (_, after) in after_word(code, "crate") {
+        if let Some(alias) = after.trim_start().strip_prefix("as ") {
+            found.push(format!("crate as {}", first_name(alias)));
+        }
+    }
+    found
+}
+
+/// What the check says of `text`, against a short list of forbidden names.
+fn said(text: &str) -> Vec<String> {
+    let forbidden = ["menu", "settings"].map(String::from).into();
+    breaches(&code(text), &forbidden)
+}
+
+#[test]
+fn a_glob_of_the_root_is_a_breach() {
+    assert_eq!(said("use crate::*;"), ["crate::*"]);
+    assert_eq!(said("use crate::{common, *};"), ["crate::*"]);
+}
+
+#[test]
+fn another_name_for_the_root_is_a_breach() {
+    assert_eq!(said("use crate as root;"), ["crate as root"]);
+    assert_eq!(said("use crate::{self as root};"), ["crate::self"]);
+}
+
+#[test]
+fn a_feature_reached_through_super_is_a_breach() {
+    assert_eq!(said("use super::super::menu::Item;"), ["super::menu"]);
+    assert_eq!(
+        said("super::super::super::settings::load();"),
+        ["super::settings"]
+    );
+    assert_eq!(said("use super::super::{catalog, menu};"), ["super::menu"]);
+    assert_eq!(said("use super::{super::menu};"), ["super::menu"]);
+    assert!(said("use super::super::catalog::Component;\nuse super::*;").is_empty());
+}
+
+#[test]
+fn the_track_types_are_a_breach_under_their_own_path() {
+    assert_eq!(
+        said("use crate::media::tracks::Track;"),
+        ["crate::media::tracks::Track"]
+    );
+    assert_eq!(
+        said("fn f(k: crate::media::tracks::TrackKind) {}"),
+        ["crate::media::tracks::TrackKind"]
+    );
+    assert_eq!(
+        said("use crate::{common, media::{tracks::{self, Track, TrackKind as K}}};"),
+        [
+            "crate::media::tracks::Track",
+            "crate::media::tracks::TrackKind"
+        ]
+    );
+    assert_eq!(
+        said("use crate::media::tracks::*;"),
+        ["crate::media::tracks::*"]
+    );
+    assert!(said("crate::media::tracks::canonical_language(l)").is_empty());
+}
+
+#[test]
+fn a_comment_sign_inside_a_string_does_not_hide_the_rest_of_the_line() {
+    let after = ["crate::menu"];
+    assert_eq!(said(r#"let u = "http://a"; crate::menu::open();"#), after);
+    assert_eq!(
+        said(r##"let u = r#"a "//" b"#; crate::menu::open();"##),
+        after
+    );
+    assert_eq!(
+        said(r#"let q = ('"', "\"//"); crate::menu::open();"#),
+        after
+    );
+    assert!(said("let a = 1; // crate::menu\n/* crate::settings \" */").is_empty());
+}
+
 #[test]
 fn paths_from_the_root_are_read_also_inside_groups() {
     let text = "use crate::{a, b::{c, d}, e::f as g};\nlet x = crate::h::i(); // crate::j\n";
-    assert_eq!(from_the_root(&code(text)), ["a", "b", "e", "h"]);
+    let text = code(text);
+    let paths: Vec<String> = from_the_root(&text)
+        .iter()
+        .map(|path| path.join("::"))
+        .collect();
+    assert_eq!(paths, ["a", "b::c", "b::d", "e::f", "h::i"]);
 }
 
 #[test]
@@ -119,10 +297,8 @@ fn speech_knows_no_feature() {
     let mut found = Vec::new();
     for file in files {
         let text = code(&std::fs::read_to_string(&file).unwrap());
-        for name in from_the_root(&text) {
-            if forbidden.contains(name) {
-                found.push(format!("{}: crate::{name}", file.display()));
-            }
+        for breach in breaches(&text, &forbidden) {
+            found.push(format!("{}: {breach}", file.display()));
         }
     }
     assert!(found.is_empty(), "{found:#?}");
