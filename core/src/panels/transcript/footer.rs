@@ -116,7 +116,7 @@ fn button(part: Part, enabled: bool, id: &'static str) -> Button {
     }
 }
 
-fn message(status: Status, translation: Translation) -> Option<Message> {
+fn message(status: Status, translation: Translation, has_lines: bool) -> Option<Message> {
     let translating = match translation {
         Translation::Working { phase, percent } => Some(match phase {
             TPhase::Preparing | TPhase::Starting => Message::Text("transcript_preparing"),
@@ -141,6 +141,8 @@ fn message(status: Status, translation: Translation) -> Option<Message> {
         return translating;
     }
     match status {
+        // Translation needs no recognition engine: what it does is said over the lack of one.
+        Status::Unavailable(Unavailable::NoEngine) if translating.is_some() => translating,
         Status::Unavailable(why) => Some(Message::Text(match why {
             Unavailable::NotLocal => "transcript_not_local",
             Unavailable::Casting => "transcript_casting",
@@ -157,7 +159,10 @@ fn message(status: Status, translation: Translation) -> Option<Message> {
         Status::Stopped { percent } => {
             translating.or(Some(Message::Percent("transcript_stopped", percent)))
         }
-        Status::Ready => translating,
+        // Without lines the saved text is still being read: the panel must not be blank.
+        Status::Ready => {
+            translating.or((!has_lines).then_some(Message::Text("transcript_preparing")))
+        }
         Status::NoSpeech => Some(Message::Text("transcript_no_speech")),
         Status::Failed(fail) => Some(Message::Failed(fail)),
     }
@@ -222,7 +227,7 @@ impl Footer {
         Footer {
             buttons,
             first_row,
-            message: message(view.status, view.translation),
+            message: message(view.status, view.translation, has_lines),
             notice: None,
             has_lines,
             message_rect: None,

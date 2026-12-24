@@ -20,6 +20,15 @@ struct App {
 impl App {
     /// An audio file in English is open, to be translated into Italian; `saved` of it was found.
     fn new(saved: Option<(u8, bool)>) -> App {
+        let (mut app, actions) = App::found(saved);
+        if saved.is_some() {
+            app.read(&actions, &["one", "two"]);
+        }
+        app
+    }
+
+    /// The same, before the lines of the saved text are read: what is to be done then comes too.
+    fn found(saved: Option<(u8, bool)>) -> (App, Vec<Action>) {
         let settings = Settings {
             speech_language: None,
             subtitle_languages: vec!["it".into()],
@@ -50,10 +59,7 @@ impl App {
             percent: saved.map_or(0, |(percent, _)| percent),
             complete: saved.is_some_and(|(_, complete)| complete),
         });
-        if saved.is_some() {
-            app.read(&actions, &["one", "two"]);
-        }
-        app
+        (app, actions)
     }
 
     fn does(&mut self, input: Input<'_>) -> Vec<Action> {
@@ -114,6 +120,20 @@ impl App {
 }
 
 use Part::{Copy, Language, Save, ShowTranslations, Start, Stop, Translate};
+
+#[test]
+fn a_whole_text_not_yet_read_says_it_is_preparing() {
+    let (mut app, actions) = App::found(Some((100, true)));
+    assert_eq!(app.controller.status(), Status::Ready);
+    assert_eq!(app.draw(), []);
+    assert_eq!(
+        app.panel.message(),
+        Some((Message::Text("transcript_preparing"), app.panel.list_rect()))
+    );
+    app.read(&actions, &["one", "two"]);
+    app.draw();
+    assert_eq!(app.message(), None);
+}
 
 #[test]
 fn nothing_saved_then_working_then_stopped() {

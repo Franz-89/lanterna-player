@@ -175,13 +175,20 @@ fn check(
     };
     let urgent = matches!(translation, Translation::Failed(_))
         || translating == Some(Message::Percent("transcript_downloading", 7));
+    let preparing = (!has_lines).then_some(Message::Text("transcript_preparing"));
     let words = match status {
-        Status::Ready => translating,
+        Status::Ready => translating.or(preparing),
+        // Translation needs no recognition engine: what it does is said over the lack of one.
+        Status::Unavailable(Unavailable::NoEngine) => translating.or(message),
         Status::Stopped { .. } => translating.or(message),
         Status::Working { .. } if urgent => translating,
         _ => message,
     };
     assert_eq!(panel.message().map(|m| m.0), words, "{case}");
+    assert!(
+        words.is_some() || !expected.is_empty(),
+        "{case}: nothing shows"
+    );
     if let Some((_, rect)) = panel.message() {
         assert!(rect.w > 0.0 && rect.h > 0.0, "{case} {rect:?}");
     }
