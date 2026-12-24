@@ -14,6 +14,8 @@ use crate::speech::source::{self, TrackSource};
 
 pub const SECONDARY_SUBTITLE_POSITION: u8 = 82;
 pub const SECONDARY_SUBTITLE_MAX_POSITION: u8 = 87;
+/// The size of the second track beside the primary one.
+pub(super) const SECONDARY_SCALE: f64 = 0.75;
 /// libmpv's `MPV_ERROR_PROPERTY_NOT_FOUND`.
 const MPV_PROPERTY_NOT_FOUND: i32 = -8;
 /// The missing second-subtitle scale was already mentioned in the log.
@@ -210,7 +212,7 @@ impl Shared {
         // size, and the rest of the setup goes on.
         match self
             .mpv
-            .set_property_f64("file-local-options/secondary-sub-scale", 0.75)
+            .set_property_f64("file-local-options/secondary-sub-scale", SECONDARY_SCALE)
         {
             Err(CoreError::Mpv {
                 code: MPV_PROPERTY_NOT_FOUND,
@@ -224,11 +226,7 @@ impl Shared {
             }
             other => other?,
         }
-        {
-            let _options = self.lock_to_set("secondary-sub-visibility");
-            self.mpv
-                .set_property_bool("file-local-options/secondary-sub-visibility", true)?;
-        }
+        self.show_subtitles_as(Shows::Secondary, |_| ())?;
         self.update_secondary_position(prefs, self.subtitle_bottom_position())
     }
 

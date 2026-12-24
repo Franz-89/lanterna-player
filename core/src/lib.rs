@@ -31,10 +31,10 @@ pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_toward
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use engine::player::{
     Chapter, DeviceStep, DeviceWatch, EditEnd, EditSave, EditStart, EditState, EndReason,
-    ImageDetails, MediaInfo, ModelDetails, ModelView, ModelViewState, PlaybackState, Player,
-    PlayerConfig, PlayerListener, RenderHost, SeekPrecision, Still, VOLUME_MAX, VOLUME_NORMAL,
-    VolumeChange, mute_locked, step_volume, subtitle_pos_for_inset, volume_change, volume_limit,
-    volume_locked, volume_unmutes,
+    HostSubtitleLine, HostSubtitles, ImageDetails, MediaInfo, ModelDetails, ModelView,
+    ModelViewState, PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost, SeekPrecision,
+    Still, VOLUME_MAX, VOLUME_NORMAL, VolumeChange, mute_locked, step_volume,
+    subtitle_pos_for_inset, volume_change, volume_limit, volume_locked, volume_unmutes,
 };
 pub use error::{CoreError, Result};
 pub use image::{HdrScreen, ImageFormat, ImageViewState, InfoField, InfoRow, InfoValue};

@@ -21,9 +21,7 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
     }
     // The bar, the tooltip and the centred feedback keep to the room left of the side panel.
     let cw = m.content_width(w);
-    if !m.subtitle.is_empty() {
-        draw_subtitle(p, m, cw, h);
-    }
+    draw_subtitle(p, m, cw, h);
     if let Some(audio) = m.audio.as_ref().filter(|_| m.wanted) {
         // The open settings dim the cover like the rest of the window; the gear panel does not.
         let dim = if matches!(m.panel, Some(Panel::Gear(_))) {
@@ -409,29 +407,23 @@ pub(super) fn draw_glyph(p: &Painter, m: &Model, w: f32, h: f32) {
 /// The subtitle of a 360 video, above the bar like mpv's own: the bottom margin of the normal
 /// subtitles when the controls are hidden, the bar's strip when they are shown.
 pub(super) fn draw_subtitle(p: &Painter, m: &Model, w: f32, h: f32) {
-    let size = (h / 22.0).clamp(16.0, 42.0);
-    let font = Font {
-        size,
-        weight: gtk::pango::Weight::Normal,
-    };
-    let rest = h * 0.05;
-    let strip = layout::bar_strip(m.pip);
-    let bottom = h - (rest + (strip - rest).max(0.0) * m.controls_t);
-    let line_h = (size * 1.3).round();
-    let lines: Vec<&str> = m
-        .subtitle
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .collect();
+    let strip = f64::from(layout::bar_strip(m.pip));
     let width = w * 0.9;
     let shadow = Color::rgba(0.0, 0.0, 0.0, 0.9);
-    for (i, line) in lines.iter().rev().enumerate() {
-        let y = bottom - line_h * (i as f32 + 1.0);
-        let at = |dx: f32, dy: f32| Rect::new((w - width) / 2.0 + dx, y + dy, width, line_h);
+    for line in m
+        .subtitle
+        .lines(f64::from(h), strip, f64::from(m.controls_t))
+    {
+        let font = Font {
+            size: line.size as f32,
+            weight: gtk::pango::Weight::Normal,
+        };
+        let (top, height) = (line.top as f32, line.height as f32);
+        let at = |dx: f32, dy: f32| Rect::new((w - width) / 2.0 + dx, top + dy, width, height);
         for (dx, dy) in [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5)] {
-            p.text(line, at(dx, dy), Align::Center, font, shadow);
+            p.text(&line.text, at(dx, dy), Align::Center, font, shadow);
         }
-        p.text(line, at(0.0, 0.0), Align::Center, font, theme::TEXT);
+        p.text(&line.text, at(0.0, 0.0), Align::Center, font, theme::TEXT);
     }
 }
 

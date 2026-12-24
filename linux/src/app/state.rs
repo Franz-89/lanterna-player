@@ -197,7 +197,7 @@ pub(crate) struct State {
     pub(crate) video_size: (u32, u32),
     /// mpv's own subtitles are hidden and the layer draws them (a 360 video).
     pub(crate) sub_hidden: bool,
-    /// The timer that reads the subtitle text of a 360 video, while one runs.
+    /// The timer that reads the subtitles of a 360 video, while one runs.
     pub(crate) sub_poll: Option<glib::SourceId>,
     /// A read of that text is on its way.
     pub(crate) sub_read: bool,

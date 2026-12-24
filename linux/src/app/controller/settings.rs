@@ -1,6 +1,7 @@
 //! The user's settings as the controller applies them: delays, repeat, the output device.
 
 use super::*;
+use lanterna_core::HostSubtitles;
 
 impl Controller {
     // ---- settings
@@ -143,6 +144,29 @@ impl Controller {
         });
     }
 
+    /// Reads the subtitles the window draws itself ([`Player::set_subtitles_on_host`]) on the player
+    /// queue and calls `done` on the main loop (with none when nothing plays).
+    pub fn read_host_subtitles(&self, done: impl FnOnce(HostSubtitles) + 'static) {
+        if self.worker.borrow().is_none() {
+            return done(HostSubtitles::default());
+        }
+        let token = self.next_property_read.get();
+        self.next_property_read.set(token + 1);
+        self.property_reads
+            .borrow_mut()
+            .insert(token, Box::new(|values| done(host_subtitles_from(values))));
+        let bridge = self.bridge.clone();
+        self.on_player("read subtitles", move |p| {
+            let text = p.host_subtitles().unwrap_or_default();
+            let values = vec![
+                Some(text.primary),
+                Some(text.secondary),
+                Some(text.secondary_position.to_string()),
+            ];
+            bridge.push(Raw::Properties { token, values });
+        });
+    }
+
     /// Answers every read still waiting with no values (the queue that held it is gone), so what
     /// waits for an answer is not stuck for good.
     pub(crate) fn end_property_reads(&self) {
@@ -221,5 +245,16 @@ impl Controller {
             }
             None => {}
         }
+    }
+}
+
+/// The answer of [`Controller::read_host_subtitles`] back from the values it travels as.
+fn host_subtitles_from(values: Vec<Option<String>>) -> HostSubtitles {
+    let mut values = values.into_iter().map(Option::unwrap_or_default);
+    let mut next = || values.next().unwrap_or_default();
+    HostSubtitles {
+        primary: next(),
+        secondary: next(),
+        secondary_position: next().parse().unwrap_or_default(),
     }
 }
