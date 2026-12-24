@@ -258,7 +258,7 @@ fn ready_with_a_translation_and_then_casting() {
     // The whole text is there: the controller does not call it unavailable.
     app.surroundings(true);
     let casting = [
-        (Language, true),
+        (Language, false),
         (Translate, false),
         (ShowTranslations, true),
         (Copy, true),
@@ -275,7 +275,7 @@ fn casting_turns_translate_off_on_a_whole_text() {
     assert_eq!(
         app.draw(),
         [
-            (Language, true),
+            (Language, false),
             (Translate, false),
             (Copy, true),
             (Save, true),

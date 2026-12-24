@@ -199,6 +199,7 @@ fn a_finished_text_takes_two_rows_and_one_when_it_fits() {
 
 #[test]
 fn a_failure_that_does_not_fit_beside_the_buttons_gets_a_row_of_its_own() {
+    // Narrower than the narrowest window: the language giving way would not be enough.
     for (status, translation) in [
         (
             Status::Stopped { percent: 40 },
@@ -206,9 +207,17 @@ fn a_failure_that_does_not_fit_beside_the_buttons_gets_a_row_of_its_own() {
         ),
         (Status::Failed(Fail::Disk), Translation::Partial),
     ] {
-        let panel = footer(status, translation, &translated());
+        let mut panel = TranscriptPanel::new(360.0, 160.0);
+        let shown = translated();
+        let v = View {
+            status,
+            translation,
+            ..view(&shown, None)
+        };
+        panel.update(v, Instant::now(), &mut wrapped);
+        assert!(panel.enabled(Part::Language), "it stays: {status:?}");
         let (_, message) = panel.message().unwrap();
-        assert_eq!((message.x, message.w), (16.0, 400.0), "{status:?}");
+        assert_eq!((message.x, message.w), (16.0, 328.0), "{status:?}");
         assert_eq!(button_rows(&panel).len(), 2, "{status:?}");
         for part in panel.buttons() {
             let r = panel.part_rect(part).unwrap();
@@ -261,7 +270,12 @@ fn the_language_button_is_there_when_nothing_runs() {
     let failed = Failed(Fail::Engine);
     let stopped = Stopped { percent: 40 };
     for status in [Empty, Ready, NoSpeech, failed, stopped] {
-        let panel = footer(status, Translation::Ready, &plain());
+        // (A failure with a text takes its place: see below.)
+        let shown = match status {
+            Failed(_) => Vec::new(),
+            _ => plain(),
+        };
+        let panel = footer(status, Translation::Ready, &shown);
         assert!(panel.enabled(Part::Language), "{status:?}");
         let panel = footer(status, translating(), &plain());
         assert_eq!(panel.part_rect(Part::Language), None, "{status:?}");
@@ -350,5 +364,121 @@ fn the_language_button_has_room_for_its_name_and_value() {
         );
         assert_eq!(chosen.y, start.y);
         assert!(chosen.x >= 16.0 && chosen.right() + 8.0 <= start.x);
+    }
+}
+
+#[test]
+fn the_language_gives_way_to_a_failure_that_would_need_a_row_of_its_own() {
+    for (status, translation) in [
+        (Status::Failed(Fail::Disk), Translation::None),
+        (
+            Status::Stopped { percent: 40 },
+            Translation::Failed(TFail::Engine),
+        ),
+    ] {
+        let panel = footer(status, translation, &translated());
+        assert_eq!(panel.part_rect(Part::Language), None, "{status:?}");
+        let (_, message) = panel.message().unwrap();
+        let start = panel.part_rect(Part::Start).unwrap();
+        assert_eq!(message.y, start.y, "{status:?}");
+        assert!(message.right() <= start.x && message.w >= 240.0);
+    }
+    // With no text the message has the list to itself and the button stays.
+    let panel = footer(Status::Failed(Fail::Disk), Translation::None, &[]);
+    assert!(panel.enabled(Part::Language));
+}
+
+#[test]
+fn the_language_comes_back_when_the_failure_notice_ends() {
+    let now = Instant::now();
+    let shown = translated();
+    let mut panel = TranscriptPanel::new(432.0, 160.0);
+    let v = View {
+        status: Status::Stopped { percent: 40 },
+        ..view(&shown, None)
+    };
+    panel.update(v, now, &mut wrapped);
+    assert!(panel.focus_part(Part::Language, &mut wrapped));
+    panel.show_notice(Notice::CopyFailed, now, &mut wrapped);
+    assert_eq!(panel.part_rect(Part::Language), None);
+    assert!(panel.enabled(panel.focus), "{:?}", panel.focus);
+    assert!(!matches!(panel.focus, Part::Line(_)), "{:?}", panel.focus);
+    assert!(panel.tick(now + std::time::Duration::from_secs(60), &mut wrapped));
+    assert!(panel.enabled(Part::Language));
+}
+
+#[test]
+fn no_state_takes_three_rows_at_432() {
+    use Status::*;
+    let now = Instant::now();
+    let statuses = [
+        Unavailable(super::Unavailable::Casting),
+        Unavailable(super::Unavailable::NoEngine),
+        Unavailable(super::Unavailable::NotLocal),
+        Empty,
+        working(),
+        Stopped { percent: 40 },
+        Reading,
+        Ready,
+        NoSpeech,
+        Failed(Fail::Disk),
+    ];
+    let translations = [
+        Translation::None,
+        translating(),
+        Translation::Partial,
+        Translation::Ready,
+        Translation::Failed(TFail::Engine),
+    ];
+    let notices = [
+        None,
+        Some(Notice::Copied),
+        Some(Notice::CopyFailed),
+        Some(Notice::Saved),
+        Some(Notice::SaveFailed),
+    ];
+    for status in statuses {
+        for translation in translations {
+            for shown in [Vec::new(), plain(), translated()] {
+                for notice in notices {
+                    for can in [false, true] {
+                        let mut panel = TranscriptPanel::new(432.0, 160.0);
+                        let v = View {
+                            status,
+                            translation,
+                            can_translate: can,
+                            can_recognise: can,
+                            ..view(&shown, None)
+                        };
+                        panel.update(v, now, &mut wrapped);
+                        if let Some(notice) = notice {
+                            panel.show_notice(notice, now, &mut wrapped);
+                        }
+                        let case = format!(
+                            "{status:?} {translation:?} {} lines {notice:?}",
+                            shown.len()
+                        );
+                        // Two rows of buttons or message, and the gaps.
+                        assert!(panel.list_rect().h >= 160.0 - 88.0, "{case}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_language_is_off_where_recognition_cannot_start() {
+    let shown = plain();
+    for status in [Status::Ready, Status::NoSpeech] {
+        let mut panel = TranscriptPanel::new(432.0, 160.0);
+        let v = View {
+            status,
+            can_recognise: false,
+            ..view(&shown, None)
+        };
+        panel.update(v, Instant::now(), &mut wrapped);
+        assert!(panel.part_rect(Part::Language).is_some(), "{status:?}");
+        assert!(!panel.enabled(Part::Language), "{status:?}");
     }
 }

@@ -9,7 +9,7 @@ pub const UI_LANGUAGES: [&str; 10] = [
 
 /// The languages a transcript can be translated into, in the order of the spoken-language menu:
 /// those of [`crate::media::tracks::PREFERRED_LANGUAGES`] that the translation model supports. Its
-/// model cards (huggingface.co/tencent/Hy-MT3-1.8B and -7B, read on 2026-12-24) list all of them.
+/// model cards (huggingface.co/tencent/Hy-MT3-1.8B and -7B) list all of them.
 /// Portuguese and Chinese are the variants of the interface.
 pub const TRANSCRIPT_TARGETS: [&str; 10] = [
     "it", "en", "fr", "de", "es", "pt-BR", "ja", "ko", "zh-Hans", "ru",

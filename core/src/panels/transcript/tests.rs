@@ -40,6 +40,7 @@ fn view(lines: &[Line], current: Option<usize>) -> View<'_> {
         translations: true,
         can_save: true,
         can_translate: true,
+        can_recognise: true,
     }
 }
 
