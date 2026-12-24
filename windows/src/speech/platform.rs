@@ -57,23 +57,6 @@ fn ensure_licence(dir: &Path, text: &str) {
     }
 }
 
-/// The bytes a normal user can still write on the volume that holds `root` (or its nearest existing
-/// parent); `None` when Windows does not say, which refuses nothing.
-fn free_space(root: &Path) -> Option<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-    use windows::core::PCWSTR;
-
-    let existing = root.ancestors().find(|p| p.exists())?;
-    let wide: Vec<u16> = existing.as_os_str().encode_wide().chain([0]).collect();
-    let mut free = 0u64;
-    // SAFETY: `wide` is a NUL-terminated path that outlives the call; `free` is a valid out pointer
-    // and the other two out parameters are optional.
-    unsafe { GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&raw mut free), None, None) }
-        .ok()
-        .map(|()| free)
-}
-
 /// The `tar.exe` that ships with Windows 10 (1809) and later, without a console window.
 fn tar() -> Command {
     let system = std::env::var_os("SystemRoot")
@@ -149,10 +132,6 @@ impl Platform for WindowsPlatform {
     ) -> Result<(), FetchError> {
         let version = env!("CARGO_PKG_VERSION");
         fetch_verified(c.url, version, dest, c.size, c.sha256, progress)
-    }
-
-    fn free_space(&self, root: &Path) -> Option<u64> {
-        free_space(root)
     }
 
     fn unpack(&self, archive: &Path, staging: &Path) -> Result<(), String> {

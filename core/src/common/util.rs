@@ -286,11 +286,20 @@ fn free_space_of(dir: &Path) -> Option<u64> {
     Some(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
-/// No portable way without `unsafe`: an application that can ask the system overrides the install
-/// backend's `free_space`.
-#[cfg(not(unix))]
-fn free_space_of(_: &Path) -> Option<u64> {
-    None
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn free_space_of(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::core::PCWSTR;
+
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0u64;
+    // SAFETY: `wide` is a NUL-terminated path that outlives the call; `free` is a valid out pointer
+    // and the other two out parameters are optional.
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&raw mut free), None, None) }
+        .ok()
+        .map(|()| free)
 }
 
 #[cfg(test)]
