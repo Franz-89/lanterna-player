@@ -1,4 +1,20 @@
 //! The transcript of an audio file: its phrases and their translation, over what
-//! [`crate::speech`] recognizes and translates.
+//! [`crate::speech`] recognizes and translates. [`controller`] is the state machine every application
+//! drives, [`lines`] the phrases.
 
+pub mod controller;
 pub mod lines;
+
+use crate::common::messages::Word;
+use crate::speech::request::Caller;
+
+/// What a run for the transcript of an audio file is asked with: nothing is saved anywhere when it
+/// completes.
+pub fn caller() -> Caller {
+    Caller {
+        confirm_recognition: Word::TranscriptConfirmDownload,
+        confirm_translation: Word::TranscriptConfirmTranslation,
+        prompt_lines: "lines of a transcript",
+        on_complete: None,
+    }
+}

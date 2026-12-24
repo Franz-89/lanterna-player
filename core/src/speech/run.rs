@@ -497,6 +497,19 @@ impl<S: ManagedChild> Handle<S> {
     }
 }
 
+/// The percent kept for a generation means nothing once it goes from `was` to `now`: a download
+/// counts its own, and the one of a download is not the one of the text.
+pub fn restarts_percent(was: Phase, now: Phase, percent: u8) -> bool {
+    let generating = |phase| matches!(phase, Phase::Generating | Phase::Waiting);
+    let begins = now == Phase::Generating && !generating(was);
+    matches!(now, Phase::Preparing | Phase::Downloading(_)) || (begins && percent == 100)
+}
+
+/// The measured speed of the turbo model as it is kept in the settings: one decimal.
+pub fn rounded_speed(rtf: f64) -> f64 {
+    (rtf * 10.0).round() / 10.0
+}
+
 /// The models cannot be deleted while work is using them: a download, a recognizer that is starting
 /// or recognizing, a translation that is starting or translating. A run that only waits for the
 /// playback to move, or for the text to translate, is stopped for the deletion instead.

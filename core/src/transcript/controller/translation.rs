@@ -1,0 +1,254 @@
+//! The translation of the text of the entry: the saved one that is looked for, the run the user asks
+//! for, and the one that goes on by itself when the text it had caught up with grows.
+
+use super::*;
+use crate::speech::lang;
+use crate::speech::request::{TranslationLookup, TranslationRequest, Verdicts};
+use crate::speech::run::{Source, TFail, TOutcome, TPhase, TranslateEvent};
+
+/// A translation in progress.
+#[derive(Debug)]
+pub(super) struct Run {
+    pub session: u64,
+    pub phase: TPhase,
+    pub percent: u8,
+    target: String,
+}
+
+/// What is known of the translation of the entry into the target.
+#[derive(Debug, Default)]
+pub(super) struct Translated {
+    pub text: Text,
+    /// How the last run ended, when none runs.
+    end: Option<End>,
+    /// The saved translation was looked for, or a run has made the lookup moot.
+    looked: bool,
+    /// The number of the lookup under way.
+    looking_up: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum End {
+    Complete,
+    Failed(TFail),
+}
+
+impl Controller {
+    pub fn translation(&self) -> Translation {
+        if self.media.is_none() {
+            return Translation::None;
+        }
+        if let Some(run) = &self.translating {
+            return Translation::Working {
+                phase: run.phase,
+                percent: run.percent,
+            };
+        }
+        if self.same_language(&self.target()) {
+            return Translation::SameLanguage;
+        }
+        match self.translated.end {
+            Some(End::Complete) => Translation::Ready,
+            Some(End::Failed(fail)) => Translation::Failed(fail),
+            None if self.translated.text.srt.is_some() => Translation::Partial,
+            None => Translation::None,
+        }
+    }
+
+    /// The audio is in `target` already, by what the user fixed or what was heard.
+    fn same_language(&self, target: &str) -> bool {
+        let spoken = self.settings.speech_language.as_deref();
+        spoken
+            .or(self.entry.language.as_deref())
+            .is_some_and(|spoken| lang::is_same_language(spoken, target))
+    }
+
+    pub(super) fn translate(&mut self, a: &mut Actions) {
+        let done = matches!(self.translated.end, Some(End::Complete));
+        if self.translating.is_some() || done {
+            return;
+        }
+        if let Some(key) = self.entry.text.key() {
+            self.start_translation(key, a);
+        }
+    }
+
+    fn start_translation(&mut self, key: String, a: &mut Actions) {
+        let target = self.target();
+        let (Some(media), Some(target_name)) = (&self.media, lang::english_name(&target)) else {
+            return;
+        };
+        if self.loading || self.casting || self.same_language(&target) {
+            return;
+        }
+        let session = self.next_session;
+        self.next_session += 1;
+        a.push(Action::Translate(TranslationRequest {
+            session,
+            silent: false,
+            setup_only: false,
+            force_calibration: false,
+            choice: self.settings.translation_choice,
+            verdicts: Verdicts {
+                saved: self.settings.translation_cpu_check.clone(),
+                session: self.session_check.clone(),
+            },
+            media: PathBuf::from(&media.path),
+            duration: media.duration,
+            source: Source::Generated { key: key.clone() },
+            source_tag: key,
+            target: target.clone(),
+            target_name: target_name.to_string(),
+        }));
+        self.translating = Some(Run {
+            session,
+            phase: TPhase::Preparing,
+            percent: 0,
+            target,
+        });
+        self.translated.end = None;
+        self.translated.looked = true;
+        self.translated.looking_up = None;
+        self.follow = None;
+        self.show_translations = true;
+    }
+
+    pub(super) fn stop_translation(&mut self, a: &mut Actions) {
+        if self.translating.take().is_some() {
+            a.push(Action::StopTranslation);
+        }
+    }
+
+    /// The text or the target is another one: what was translated does not go with it.
+    pub(super) fn drop_translation(&mut self, a: &mut Actions) {
+        self.stop_translation(a);
+        self.follow = None;
+        self.translated = Translated::default();
+        self.join_lines();
+    }
+
+    /// Looks for a translation saved before, once there is a text.
+    pub(super) fn look_up_translation(&mut self, a: &mut Actions) {
+        if self.translated.looked || self.loading {
+            return;
+        }
+        let target = self.target();
+        let (Some(media), Some(key)) = (&self.media, self.entry.text.key()) else {
+            return;
+        };
+        if self.same_language(&target) {
+            return;
+        }
+        let (path, duration) = (media.path.clone(), media.duration);
+        let request = self.request();
+        a.push(Action::LookUpTranslation(TranslationLookup {
+            request,
+            path,
+            duration,
+            target,
+            source_tag: key,
+        }));
+        self.translated.looked = true;
+        self.translated.looking_up = Some(request);
+    }
+
+    /// The recognition added text: a translation that had caught up with it goes on.
+    pub(super) fn text_grew(&mut self, a: &mut Actions) {
+        if self.translating.is_some() || self.casting || self.loading {
+            return;
+        }
+        let key = self.entry.text.key();
+        if let Some(follow) = self.follow.take_if(|f| Some(&f.key) == key.as_ref()) {
+            self.start_translation(follow.key, a);
+        }
+    }
+
+    pub(super) fn translate_event(&mut self, event: TranslateEvent, a: &mut Actions) {
+        let current = self.translating.as_ref().map(|t| t.session);
+        match event {
+            TranslateEvent::Phase { session, .. }
+            | TranslateEvent::Progress { session, .. }
+            | TranslateEvent::Track { session, .. }
+            | TranslateEvent::Calibrated { session, .. }
+            | TranslateEvent::Finished { session, .. }
+                if current != Some(session) => {}
+            TranslateEvent::Phase { phase, .. } => {
+                if let Some(run) = self.translating.as_mut() {
+                    if matches!(phase, TPhase::Preparing | TPhase::Downloading) {
+                        run.percent = 0;
+                    }
+                    run.phase = phase;
+                }
+            }
+            TranslateEvent::Progress { percent, .. } => {
+                if let Some(run) = self.translating.as_mut() {
+                    run.percent = percent;
+                }
+            }
+            TranslateEvent::Track { srt, .. } => {
+                self.read(srt.clone(), a);
+                self.translated.text.srt = Some(srt);
+            }
+            // A verdict measured under a debug override counts for this session only.
+            TranslateEvent::Calibrated { check, persist, .. } => match check {
+                Some(check) if persist => a.push(Action::KeepCpuCheck(check)),
+                Some(check) => self.session_check = Some(check),
+                None => {}
+            },
+            TranslateEvent::Finished { outcome, .. } => self.translation_finished(outcome),
+            TranslateEvent::Cached {
+                request,
+                target,
+                srt,
+                complete,
+            } => {
+                if self.translated.looking_up != Some(request) || target != self.target() {
+                    return;
+                }
+                self.translated.looking_up = None;
+                if let Some(srt) = srt {
+                    self.read(srt.clone(), a);
+                    self.translated.text.srt = Some(srt);
+                    self.translated.end = complete.then_some(End::Complete);
+                }
+            }
+            TranslateEvent::LookupAbandoned { request } => {
+                self.translated
+                    .looking_up
+                    .take_if(|asked| *asked == request);
+            }
+            // Of the settings, of the subtitles and of the application.
+            TranslateEvent::Calibrating { .. }
+            | TranslateEvent::ModelsChanged
+            | TranslateEvent::Covered { .. }
+            | TranslateEvent::TrackAdded { .. }
+            | TranslateEvent::Source { .. }
+            | TranslateEvent::Hardware { .. }
+            | TranslateEvent::Local { .. }
+            | TranslateEvent::Answered { .. }
+            | TranslateEvent::CredentialsCleaned => {}
+        }
+    }
+
+    fn translation_finished(&mut self, outcome: TOutcome) {
+        let Some(run) = self.translating.take() else {
+            return;
+        };
+        match outcome {
+            TOutcome::Complete => self.translated.end = Some(End::Complete),
+            // Caught up with a text that is not growing: starts again when it does.
+            TOutcome::UpTo => {
+                if let (Some(media), Some(key)) = (&self.media, self.entry.text.key()) {
+                    self.follow = Some(Follow {
+                        path: media.path.clone(),
+                        key,
+                        target: run.target,
+                        automatic: false,
+                    });
+                }
+            }
+            TOutcome::Failed(fail) => self.translated.end = Some(End::Failed(fail)),
+            TOutcome::Cancelled | TOutcome::Declined | TOutcome::NotReady | TOutcome::TooSlow => {}
+        }
+    }
+}

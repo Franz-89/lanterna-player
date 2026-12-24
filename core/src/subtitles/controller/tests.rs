@@ -22,6 +22,7 @@ struct Bench {
     settings: Settings,
     casting: bool,
     panel_open: bool,
+    models_in_use: bool,
     file: u64,
     path: Option<String>,
     audio: Option<i64>,
@@ -140,6 +141,7 @@ impl Bench {
             settings,
             casting: false,
             panel_open: false,
+            models_in_use: false,
             file: 0,
             path: None,
             audio: None,
@@ -155,6 +157,7 @@ impl Bench {
             interface: "it",
             casting: self.casting,
             panel_open: self.panel_open,
+            models_in_use: self.models_in_use,
         }));
         actions.extend(self.c.on(input));
         for action in &actions {
@@ -334,6 +337,7 @@ fn a_report_of_another_position_does_nothing_and_needs_no_surroundings() {
         interface: "it",
         casting: false,
         panel_open: false,
+        models_in_use: false,
     };
     assert!(!b.c.take_in(&around));
 }
@@ -748,6 +752,18 @@ fn an_application_that_measures_itself_looks_nothing_up() {
 }
 
 // ----- the models
+
+#[test]
+fn models_used_by_a_transcript_are_not_deleted() {
+    let mut b = Bench::playing();
+    b.models_in_use = true;
+    assert_eq!(b.does(Input::DeleteModels), ["ModelsBusy"]);
+    b.models_in_use = false;
+    assert_eq!(b.does(Input::DeleteModels), ["confirm delete"]);
+    // The transcript began to work while the question was open.
+    b.models_in_use = true;
+    assert_eq!(b.event(SpeechEvent::DeleteAnswer(true)), ["ModelsBusy"]);
+}
 
 #[test]
 fn the_models_are_deleted_only_after_a_yes_and_never_under_a_run_at_work() {

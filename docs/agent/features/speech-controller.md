@@ -5,9 +5,9 @@ description: The pure state machine every app drives for the speech features - i
 tags: [speech, state-machine, translation, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:11:28+01:00
+timestamp: 2026-12-24T19:51:30+01:00
 covers: [core/src/subtitles/mod.rs, core/src/subtitles/controller.rs, core/src/subtitles/controller/**, core/src/subtitles/driver.rs, core/src/subtitles/driver/**]
-src_hash: ad80a06e4c57
+src_hash: 2dddf3f63ecb
 ---
 PURPOSE: the film subtitles (`core/src/subtitles`) over the recognition and translation of `core/src/speech`: decide once, for Windows, Linux and macOS, what happens when a file loads, the audio changes, a thread answers or the user presses a button. `Controller::on(Input) -> Vec<Action>` has no lock, no thread and no callback, so a test replays any order of events; the apps translate their events into inputs, carry out the actions and own words, dialogs and drawing.
 ENTRY: core/src/subtitles/controller.rs (`Controller::on`, file loads, deletion of the models, read-only answers for menus and settings), controller/types.rs (`Input`, `Action`, `Work`, `PlayerWork`, `Notice`, `Change`, `Media`, `Playback`, `Surroundings`, `Abilities`)
@@ -21,7 +21,7 @@ ENTRY: core/src/subtitles/controller.rs (`Controller::on`, file loads, deletion 
 - what the tracks of the player say: `subtitles/source.rs` (features/speech-generation)
 - apps: `speech/speech_ui.rs` (Windows `App::speech_tell`/`speech_do`, Linux `Inner::speech_tell`/`speech_do`), `macos/ffi/src/speech_ctl.rs` (`Shared::tell`/`act`)
 FLOW:
-1. The app reports `Input::Surroundings` (settings, interface language, casting, a panel open) before every other input; nothing is copied while they are the ones known. `Input::Playback` comes up to ten times a second: `Controller::notices` says whether more than the position changed, and only then the app needs its settings.
+1. The app reports `Input::Surroundings` (settings, interface language, casting, a panel open, the models in use elsewhere) before every other input; nothing is copied while they are the ones known. `Input::Playback` comes up to ten times a second: `Controller::notices` says whether more than the position changed, and only then the app needs its settings.
 2. `on` updates the state, then lets `follow_audio`, `look_up_generated`, `check` and `sync_working` look at it, whatever the input was: each does nothing until all it waits for is there.
 3. Actions are carried out in order, after the app let go of its own state. `Action::Work` goes to `Driver::work`, `Action::Player` to the player's queue as a `PlayerJob`, the rest is the app's (`Notice` kinds are worded and coloured there, `Save(Change)` keeps a setting, `AskAutomatic`, `WithdrawQuestion`, `ConfirmDelete` are dialogs).
 4. Answers come back as `Input::Event(SpeechEvent)`. A run is in the state before its start action is returned, so no event can come too early; the driver reports a run that could not start as `Finished`.
@@ -34,7 +34,7 @@ RULES:
 - Translation: the latest start wins. A run that ends `UpTo` waits in `Follow` for its generated entry to grow; a run by hand keeps it over a reload of the file, an automatic one does not.
 - Automatic: `check` asks for the saved translation first, then the engine (`Work::ProbeEngine`, once until something changes), then decides. No probe when only an offer is left and none may be made. With the option off it offers once per file; with it on it starts when the engine is ready. An opt-in (`opt_in` number) is decided only by a run started under it: refusal, failed download or too slow turn the option off; `NotReady` looks again once; a card not known for sure is read again and never turns the option off. A run with a processor to measure is not silent. When only little free memory stands in the way (`Local::passing`, or a silent start that ends `NotReady`), the engine is looked at again after every 5 s of playback.
 - `Input::AutomaticOption` is reported before the surroundings with the changed setting; a run that starts first is not one of the opt-in, and stopping it would leave the option on.
-- A cast ends both runs when it begins and nothing comes back by itself. Nothing starts while the models may be deleted; a deletion is refused while a run uses the models, also when it began under the open question.
+- A cast ends both runs when it begins and nothing comes back by itself. Nothing starts while the models may be deleted; a deletion is refused while a run uses the models or another feature does (`Surroundings::models_in_use`, the transcript's `busy`), also when that began under the open question.
 - `Input::Shutdown` ends everything; later inputs give no action.
 - A command made for another file load than the current one does nothing, nor does a question about a track when the player went to another file by itself (`Player::plays`); one the player drops is still answered (`Drop for PlayerJob`).
 GOTCHAS:
@@ -42,5 +42,5 @@ GOTCHAS:
 - `controller/tests/random.rs` plays random orders of everything against a small world and checks what must always hold (one run of a kind, one swap at a time, no work for a dropped run, every text shown, everything ends). A failure names its seed: `LANTERNA_SPEECH_SEED=<n>` prints that one, `LANTERNA_SPEECH_SEEDS=<n>` plays more. A new input or action belongs in it.
 - `Verdicts` holds the saved and the session-only processor check; the debug overrides are applied by the runner.
 - Inputs that change more than one thing are fine, but an app must not call `on` for its own effect inside an action list and expect the order to hold: the Mac queues actions, the others run them on one thread.
-CHANGE: a new rule → the matching file in `controller/` with a test that replays the order of events (`controller/tests*`, words of `tests.rs::word`); a new effect → `Action` or `Work` and all three apps; a new thing the threads say → `run.rs` and `event`/`translate_event`. Verify: `cargo test -p lanterna-core subtitles`, `cargo test -p lanterna-ffi speech_ctl` (real player).
+CHANGE: a new rule → the matching file in `controller/` with a test that replays the order of events (`controller/tests*`, words of `tests.rs::word`); a new effect → `Action` or `Work` and all three apps; a new thing the threads say → `run.rs` and `event`/`translate_event`, also of the transcript (features/transcript). A rule both machines need goes in `speech` (`follow`, `restarts_percent`, `rounded_speed`, `models_busy`). Verify: `cargo test -p lanterna-core subtitles`, `cargo test -p lanterna-ffi speech_ctl` (real player).
 SEE: features/speech-generation, features/speech-translation, features/speech-ui-windows, features/speech-ui-linux, features/speech-ui-macos, domain/lifecycles

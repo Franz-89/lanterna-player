@@ -175,6 +175,7 @@ impl Shared {
             interface: &interface,
             casting: self.host.cast_active(),
             panel_open: state.panel_open,
+            models_in_use: false,
         };
         let actions = state.controller.on(Input::Surroundings(around));
         // Into the queue at once: what follows is decided on top of it.

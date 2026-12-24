@@ -825,7 +825,7 @@ fn waiting_for_a_server_that_quit_says_so_and_a_stop_wins_over_it() {
 }
 
 #[test]
-fn the_cache_lookup_finds_only_a_filled_entry_of_the_same_track_and_language() {
+fn the_cache_lookup_finds_a_saved_entry_of_the_same_track_and_language() {
     let setup = Setup::new();
     assert_eq!(
         lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0),

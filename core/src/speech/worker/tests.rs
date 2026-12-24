@@ -459,7 +459,7 @@ fn what_is_installed_is_used_without_a_question() {
 }
 
 #[test]
-fn every_lookup_answers_and_only_a_filled_entry_is_found() {
+fn every_lookup_answers_and_only_a_saved_entry_is_found() {
     let dir = tempfile::tempdir().unwrap();
     let (media, subtitles) = (dir.path().join("film.mkv"), dir.path().join("subtitles"));
     std::fs::write(&media, b"x").unwrap();
