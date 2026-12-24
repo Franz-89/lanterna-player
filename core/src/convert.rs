@@ -15,6 +15,10 @@ mod format;
 #[cfg_attr(not(test), expect(dead_code))]
 mod output;
 
+// Nothing outside the tests reads a file yet.
+#[cfg_attr(not(test), expect(dead_code))]
+mod read;
+
 pub use failure::*;
 pub use format::*;
 
