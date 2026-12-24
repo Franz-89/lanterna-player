@@ -3,15 +3,10 @@ import LanternaCore
 
 /// The picture beside the panel: the room it has in the window, and where it lies for the crop frame.
 extension PhotoEditController {
-    /// How long after a change the place of the picture is read again, and how often: the player reports the size of
-    /// its surface, the zoom and the crop tool a few frames later.
-    private static let follow: TimeInterval = 0.6
-    private static let followEvery: TimeInterval = 0.03
-
     /// Gives the picture what the panel leaves of the window: the crop frame would lie under the panel otherwise.
     func placePicture() {
         guard let picture = controls.pictureView, let room = picture.superview?.bounds else { return }
-        let width = isOpen ? PhotoEditGeometry.pictureWidth(windowWidth: room.width) : room.width
+        let width = isOpen ? CGFloat(editPictureWidth(windowWidth: Double(room.width))) : room.width
         let frame = CGRect(x: room.minX, y: room.minY, width: width, height: room.height)
         if picture.frame != frame { picture.frame = frame }
         crop?.frame = frame
@@ -34,9 +29,9 @@ extension PhotoEditController {
     }
 
     func startFollowing() {
-        followUntil = Date().addingTimeInterval(Self.follow)
+        followUntil = Date().addingTimeInterval(editPictureFollow())
         guard following == nil else { return }
-        let timer = Timer(timeInterval: Self.followEvery, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: editPictureFollowEvery(), repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.followTick() }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -69,7 +64,10 @@ extension PhotoEditController {
         }
         if let crop { return crop.show(frame, focusVisible: now.focusVisible) }
         guard let picture = controls.pictureView, let host = picture.superview else { return }
-        let view = CropFrameView(frame: picture.frame, crop: frame, focusVisible: now.focusVisible)
+        let view = CropFrameView(frame: picture.frame, crop: frame, focusVisible: now.focusVisible) { [weak self] size, scale, thick in
+            self?.editor?.cropShape(
+                width: Double(size.width), height: Double(size.height), scale: Double(scale), thick: Double(thick))
+        }
         view.onFocus = { [weak self] in
             guard let self, let id = shown?.crop?.id else { return }
             _ = focus(part: id)

@@ -2,10 +2,10 @@
 
 use lanterna_core as lc;
 use lc::panels::photo_edit::{
-    self as core, Channel, EditIcon, PartId, PartKind, PartView, PictureCursor,
+    self as core, Channel, EditHold, EditIcon, PartId, PartKind, PartView, PictureCursor,
 };
 
-use super::editing::{Editing, Hold};
+use super::Editing;
 use crate::bar::LayoutRect;
 use crate::mirror::mirror_enum;
 
@@ -241,16 +241,9 @@ pub struct EditorPart {
     pub pressed: bool,
     /// Read aloud when it comes or changes: the user is not on it.
     pub spoken: bool,
+    /// Its name may not show whole: then it gets a tip.
+    pub may_need_tip: bool,
 }
-
-/// The texts that are read aloud when they come or change.
-const SPOKEN: [PartId; 5] = [
-    PartId::PageText,
-    PartId::Losses,
-    PartId::Message,
-    PartId::Saving,
-    PartId::PickGrayHint,
-];
 
 fn tone(part: &PartView) -> EditorTone {
     match (&part.kind, part.id) {
@@ -269,7 +262,8 @@ fn part(part: PartView, viewport: lc::controls::Rect) -> EditorPart {
         visible: part.visible().map(Into::into),
         scrolls: part.clip == viewport,
         tone: tone(&part),
-        spoken: SPOKEN.contains(&part.id),
+        spoken: part.id.is_spoken(),
+        may_need_tip: part.may_need_tip(),
         kind: part.kind.into(),
         name: part.name,
         value: part.value,
@@ -280,7 +274,7 @@ fn part(part: PartView, viewport: lc::controls::Rect) -> EditorPart {
     }
 }
 
-/// A line in pixels of the surface.
+/// A line in points of the surface.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct EditorLine {
     pub x1: f64,
@@ -289,14 +283,61 @@ pub struct EditorLine {
     pub y2: f64,
 }
 
-/// The crop frame over the picture, in pixels from the top left corner of the surface.
+impl From<core::Line> for EditorLine {
+    fn from(((x1, y1), (x2, y2)): core::Line) -> Self {
+        Self {
+            x1: x1.into(),
+            y1: y1.into(),
+            x2: x2.into(),
+            y2: y2.into(),
+        }
+    }
+}
+
+/// Lines of one width.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct EditorStrokes {
+    pub width: f64,
+    pub lines: Vec<EditorLine>,
+}
+
+/// What is painted of the crop frame, in points from the top left corner of the surface, in this order.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct EditorCropShape {
+    /// What is cut away: it goes dark.
+    pub outside: Vec<LayoutRect>,
+    /// The lines at the thirds, for while the frame is dragged or has the keyboard.
+    pub thirds: Vec<EditorLine>,
+    /// The frame, with the line of its edge around it.
+    pub frame: LayoutRect,
+    /// The handles: first the lines of the edge, then the ones on top.
+    pub arms: Vec<EditorStrokes>,
+}
+
+impl From<core::CropShape> for EditorCropShape {
+    fn from(shape: core::CropShape) -> Self {
+        Self {
+            outside: shape.outside.map(Into::into).into(),
+            thirds: shape.thirds.map(Into::into).into(),
+            frame: shape.frame.into(),
+            arms: shape
+                .arms
+                .map(|(width, lines)| EditorStrokes {
+                    width: width.into(),
+                    lines: lines.into_iter().map(Into::into).collect(),
+                })
+                .into(),
+        }
+    }
+}
+
+/// The crop frame over the picture.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct EditorCropFrame {
     /// Its number for `PhotoEditor::focus_part`.
     pub id: i32,
+    /// In pixels from the top left corner of the surface.
     pub rect: LayoutRect,
-    /// The lines at the thirds.
-    pub thirds: Vec<EditorLine>,
     pub name: String,
     pub value: String,
     /// The keyboard is on it.
@@ -337,7 +378,6 @@ pub(super) fn of(editing: &Editing) -> EditorView {
     let crop = panel.crop_frame().map(|frame| {
         let (name, value) = panel.crop_frame_text();
         let [x, y, width, height] = frame.rect();
-        let line = |[x1, y1, x2, y2]: [f64; 4]| EditorLine { x1, y1, x2, y2 };
         EditorCropFrame {
             id: PartId::CropFrame.code(),
             rect: LayoutRect {
@@ -346,11 +386,10 @@ pub(super) fn of(editing: &Editing) -> EditorView {
                 width,
                 height,
             },
-            thirds: frame.thirds().map(line).into(),
             name,
             value,
             focused: panel.focus() == PartId::CropFrame,
-            dragged: editing.hold == Some(Hold::Picture),
+            dragged: editing.flow.hold() == Some(EditHold::Picture),
         }
     });
     EditorView {
@@ -366,9 +405,9 @@ pub(super) fn of(editing: &Editing) -> EditorView {
         focus_visible: panel.focus_visible,
         focus: panel.focus().code(),
         crop,
-        needs_picture: editing.needs_picture(),
+        needs_picture: !editing.flow.closed() && panel.needs_picture(),
         settles: panel.settles(),
-        leaving: editing.leaving(),
-        closed: editing.closed,
+        leaving: editing.flow.leaving(panel),
+        closed: editing.flow.closed(),
     }
 }

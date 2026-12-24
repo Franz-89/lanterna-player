@@ -147,8 +147,6 @@ final class PhotoEditController: NSObject {
         guard let editor else { return }
         editor.takeNews()
         refresh()
-        // The crop tool, a turn or the end of a comparison moves the picture on screen.
-        followPicture()
     }
 
     /// The player read the picture, or could not.
@@ -199,7 +197,8 @@ final class PhotoEditController: NSObject {
         var now = editor.view()
         if now.closed { return finish() }
         if !now.leaving { next = nil }
-        if now.needsPicture, shown?.needsPicture != true {
+        // The crop tool, a turn or the end of a comparison moves the picture on screen.
+        if editor.takeFollow() {
             startFollowing()
             editor.followPicture(scale: Double(controls.window.backingScaleFactor))
             now = editor.view()

@@ -2,14 +2,6 @@ import AppKit
 import LanternaCore
 
 extension EditorPart {
-    /// The name of the part may need a tip: the other parts always show theirs whole, or are not named by it.
-    var mayNeedTip: Bool {
-        switch kind {
-        case .tab, .segment, .button, .toggle: true
-        case .title, .label, .note, .close, .slider, .graph: false
-        }
-    }
-
     /// The part shows its name whole, given the `width` of a text in the small font.
     func showsItsName(width: (String) -> CGFloat) -> Bool {
         switch kind {
@@ -234,9 +226,9 @@ extension PhotoEditContentView {
             !part.showsItsName(width: { PhotoEditText.width($0, PhotoEditText.small) })
         else { return }
         let most = Theme.settingsW - 2 * Theme.settingsInset
-        let pad = PhotoEditGeometry.tipPad
+        let pad = CGFloat(editTipPad())
         let width = min(PhotoEditText.width(part.name, PhotoEditText.small).rounded(.up) + 2 * pad, most)
-        let r = PhotoEditGeometry.tipRect(part: CGRect(visible), width: width)
+        let r = CGRect(editTipRect(part: visible, width: Double(width)))
         let radius = r.height / 2
         PanelPaint.fill(ctx, r.insetBy(dx: -1, dy: -1), radius: radius + 1, NSColor.black.withAlphaComponent(0.5))
         PanelPaint.fill(ctx, r, radius: radius, Theme.settingsBg.withAlphaComponent(1))
