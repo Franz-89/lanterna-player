@@ -79,7 +79,7 @@ final class PlayerWindow: NSWindow {
             growForStart()
         }
         knownSize = self.frame.size
-        knownScreens = NSScreen.screens.map(\.visibleFrame)
+        knownScreens = NSScreen.screens.map(\.frame)
     }
 
     /// The start screen is in the window, not a file. The window then has room for its button.
@@ -123,7 +123,7 @@ final class PlayerWindow: NSWindow {
     /// The frame changed. A new size the app did not ask for comes from a window manager or the system's tiling: the
     /// user shaped the window. A change of the screens resizes windows by itself and says nothing about the user.
     func noteSizeChange() {
-        let screens = NSScreen.screens.map(\.visibleFrame)
+        let screens = NSScreen.screens.map(\.frame)
         if !appIsSizing, frame.size != knownSize, screens == knownScreens, !isPip, !leavingFullScreen,
             !styleMask.contains(.fullScreen), !isZoomed {
             noteUserShape()
@@ -285,8 +285,12 @@ final class PlayerWindow: NSWindow {
         }
     }
 
-    /// Called by the delegate when the user starts dragging a window edge.
-    func noteUserResize() { noteUserShape() }
+    /// Called by the delegate when the user starts dragging a window edge. A "Custom" fit that waited for the window
+    /// to be normal would jump in the middle of the drag: the shape being given takes its place.
+    func noteUserResize() {
+        if let deferredFit, deferredFit.mode == .custom, !deferredFit.forced { self.deferredFit = nil }
+        noteUserShape()
+    }
 
     /// Going to fullscreen and coming back count as the user's doing, as on Windows.
     func noteWillExitFullScreen() {

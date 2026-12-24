@@ -81,7 +81,7 @@ extension PlayerWindow {
         applyAspect()
         sizeByApp { setFrame(saved.frame, display: true, animate: animated && deferredFit == nil) }
         // Leaving counts as the user's doing, as on Windows; a fit that was already waiting still runs.
-        noteUserResize()
+        noteUserMove()
         // A video that arrived meanwhile sizes the normal window now (fullscreen comes back after it).
         runDeferredFit()
         NotificationCenter.default.post(name: Self.pipDidChange, object: self)

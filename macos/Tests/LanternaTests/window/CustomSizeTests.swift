@@ -87,6 +87,16 @@ final class CustomSizeTests: XCTestCase {
         XCTAssertEqual(shape, tall.width / tall.height, accuracy: 0.02)
     }
 
+    func testAnEdgeDraggedByTheUserTakesThePlaceOfAWaitingFit() {
+        window.fit(toVideo: wide, mode: .custom)
+        window.deferredFit = DeferredFit(size: tall, mode: .custom)
+        window.noteUserResize()
+        XCTAssertNil(window.deferredFit)
+        window.deferredFit = DeferredFit(size: tall, mode: .original)
+        window.noteUserResize()
+        XCTAssertNotNil(window.deferredFit, "a fixed size is applied anyway")
+    }
+
     func testTheCompactWindowSaysNothingAboutTheVideoOne() {
         window.setLayout(.compact)
         window.noteUserMove()
