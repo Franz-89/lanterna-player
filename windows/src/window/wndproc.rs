@@ -23,9 +23,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_ENTERSIZEMOVE,
     WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GESTURE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN,
     WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MENUCHAR, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSCHAR,
-    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
+    WM_MENUCHAR, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SIZING,
+    WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
 };
 use windows::core::PCWSTR;
 
@@ -255,9 +255,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     )
                 } else if crate::audio_mode::frame::audio_framed() && window::normal(hwnd) {
                     // Not while maximized: the max track size would also clamp the maximized height.
-                    let mut r = RECT::default();
-                    let _ = GetWindowRect(hwnd, &mut r);
-                    let work = window::work_area(&r);
+                    let work = window::window_work_area(hwnd);
                     let (min, max_h) = crate::audio_mode::frame::track_sizes(
                         window::dpi_of(hwnd),
                         work.bottom - work.top,
@@ -296,11 +294,21 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 }
                 LRESULT(0)
             }
+            WM_NCLBUTTONDBLCLK
+                if crate::audio_mode::frame::audio_framed()
+                    && crate::audio_mode::frame::swallows_double_click(
+                        wp.0 as u32,
+                        crate::audio_mode::frame::audio_panel_open(),
+                    ) =>
+            {
+                LRESULT(0)
+            }
             WM_ENTERSIZEMOVE => {
                 call(app::App::on_enter_size_move);
                 LRESULT(0)
             }
             WM_EXITSIZEMOVE => {
+                call(app::App::on_move_loop_end);
                 if crate::audio_mode::frame::audio_framed() {
                     call(app::App::on_exit_size_move);
                 }

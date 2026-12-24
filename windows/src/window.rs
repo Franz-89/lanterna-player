@@ -148,6 +148,14 @@ pub(crate) fn work_area(rect: &RECT) -> RECT {
     monitor_info(mon).unwrap_or_default().rcWork
 }
 
+/// Work area of the monitor `hwnd` is on. A minimised window has its rectangle off every screen;
+/// its monitor is still the one it comes back to.
+pub(crate) fn window_work_area(hwnd: HWND) -> RECT {
+    // SAFETY: plain monitor lookup.
+    let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    monitor_info(mon).unwrap_or_default().rcWork
+}
+
 /// Work areas of all connected monitors.
 fn monitor_work_areas() -> Vec<Rect> {
     unsafe extern "system" fn collect(

@@ -115,6 +115,11 @@ impl App {
     /// Full screen and a window that is not normal take the new size when they end.
     fn apply_audio_panel(&mut self, panel: Option<u32>) {
         frame::set_panel(&mut self.win, panel);
+        // Also when a picture closes the panel and the window is no longer compact.
+        self.with_ui(|ui| {
+            ui.set_audio_panel(panel.is_some());
+            Ok(())
+        });
         if !self.win.is_compact() {
             return;
         }

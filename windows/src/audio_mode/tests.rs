@@ -1,5 +1,6 @@
 use super::frame::{
-    PanelDrag, audio_hit, audio_outer_size, compact_rect, dragged_panel, panel_room, track_sizes,
+    PanelDrag, audio_hit, audio_outer_size, compact_rect, dpi_rect, dragged_panel, panel_room,
+    swallows_double_click, track_sizes,
 };
 use crate::theme;
 use crate::window::MAIN_STYLE;
@@ -143,4 +144,30 @@ fn only_a_drag_of_the_lower_edge_gives_the_panel_a_new_height() {
     // A monitor with less room, or a restored window, changes the height without a drag.
     assert_eq!(dragged_panel(drag(&[]), 300), None);
     assert_eq!(dragged_panel(drag(&[WMSZ_LEFT, WMSZ_RIGHT]), 300), None);
+}
+
+#[test]
+fn a_double_click_on_the_lower_edge_of_the_open_window_is_swallowed() {
+    for edge in [HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT] {
+        assert!(swallows_double_click(edge, true));
+        assert!(!swallows_double_click(edge, false));
+    }
+    for other in [HTCAPTION, HTLEFT, HTRIGHT, HTCLIENT] {
+        assert!(!swallows_double_click(other, true));
+    }
+}
+
+#[test]
+fn a_dpi_change_puts_the_open_window_back_inside_the_work_area() {
+    let work = Rect::new(0.0, 0.0, 1920.0, 1040.0);
+    // Suggested by Windows with its lower part under the taskbar.
+    let suggested = Rect::new(100.0, 800.0, 700.0, 250.0);
+    let kept = Rect::new(100.0, 800.0, 700.0, 500.0);
+    assert_eq!(
+        dpi_rect(suggested, 500, work, true, false),
+        Rect::new(100.0, 540.0, 700.0, 500.0)
+    );
+    // Not against a drag, and the closed window stays where Windows puts it.
+    assert_eq!(dpi_rect(suggested, 500, work, true, true), kept);
+    assert_eq!(dpi_rect(suggested, 500, work, false, false), kept);
 }

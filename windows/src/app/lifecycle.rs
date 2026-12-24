@@ -76,6 +76,7 @@ impl App {
             win,
             audio_resize_start: None,
             panel_drag: None,
+            in_move_loop: false,
             center_first_video,
             video_fit_pending: None,
             integrations: integrations::Integrations::default(),

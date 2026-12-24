@@ -115,6 +115,24 @@ pub fn audio_hit(code: u32, panel_open: bool) -> u32 {
     }
 }
 
+/// A double click on the lower edge would stretch the window to the height of the screen without a
+/// size loop, so the panel height it leaves would be lost: the open window ignores it.
+pub fn swallows_double_click(hit: u32, panel_open: bool) -> bool {
+    panel_open && matches!(hit, HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT)
+}
+
+/// Where the compact window goes on a DPI change: the position and width Windows suggests and a
+/// content `height` tall. The open window is put back inside the work area, unless the user is
+/// moving it.
+pub fn dpi_rect(suggested: Rect, height: i32, work: Rect, panel_open: bool, moving: bool) -> Rect {
+    let size = (suggested.w, height as f32);
+    if panel_open && !moving {
+        place(suggested, size, work)
+    } else {
+        Rect::new(suggested.x, suggested.y, size.0, size.1)
+    }
+}
+
 /// A move or resize of the window with the panel open.
 #[derive(Debug, Clone, Copy)]
 pub struct PanelDrag {
@@ -209,7 +227,7 @@ fn set_maximize_box(hwnd: HWND, enabled: bool) {
 }
 
 /// Screen pixels as core places the window with: whole numbers, exact in `f32`.
-fn rect(r: RECT) -> Rect {
+pub(crate) fn rect(r: RECT) -> Rect {
     Rect::new(
         r.left as f32,
         r.top as f32,

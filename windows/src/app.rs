@@ -193,6 +193,8 @@ pub struct App {
     pub(crate) win: WindowState,
     pub(crate) audio_resize_start: Option<u32>,
     pub(crate) panel_drag: Option<PanelDrag>,
+    /// Windows is running its move or size loop for the window.
+    pub(crate) in_move_loop: bool,
     pub(crate) center_first_video: bool,
     /// A fit inherited from an audio-to-video transition that waits for the window to restore.
     pub(crate) video_fit_pending: Option<VideoFit>,

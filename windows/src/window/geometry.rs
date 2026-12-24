@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::app::{VideoFit, video_dimensions};
-use crate::audio_mode::frame::{PanelDrag, dragged_panel};
+use crate::audio_mode::frame::{self, PanelDrag, dragged_panel};
 use crate::platform::util::wide;
 use crate::strings;
 use crate::window;
@@ -23,7 +23,7 @@ impl App {
         }
         if self.win.is_compact() {
             if self.win.audio_size_pending {
-                crate::audio_mode::frame::fit_to_audio(self.hwnd, &mut self.win);
+                frame::fit_to_audio(self.hwnd, &mut self.win);
             }
         } else {
             if self.video_fit_pending.is_some()
@@ -123,25 +123,30 @@ impl App {
 
     pub fn on_dpi_changed(&mut self, dpi: u32, suggested: RECT) {
         self.scale = self.opts.dpi_override.unwrap_or(dpi) as f32 / 96.0;
-        let height = if self.win.is_compact() && !self.win.fullscreen && window::normal(self.hwnd) {
+        let to = if self.win.is_compact() && !self.win.fullscreen && window::normal(self.hwnd) {
+            // The suggested rectangle is the one on the new monitor.
             let work = window::work_area(&suggested);
-            crate::audio_mode::frame::compact_height(
-                dpi,
-                work.bottom - work.top,
-                self.win.panel_height,
+            let panel = self.win.panel_height;
+            let height = frame::compact_height(dpi, work.bottom - work.top, panel);
+            frame::dpi_rect(
+                frame::rect(suggested),
+                height,
+                frame::rect(work),
+                panel.is_some(),
+                self.in_move_loop,
             )
         } else {
-            suggested.bottom - suggested.top
+            frame::rect(suggested)
         };
         // SAFETY: repositioning our own window to the rectangle Windows suggested.
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
                 None,
-                suggested.left,
-                suggested.top,
-                suggested.right - suggested.left,
-                height,
+                to.x as i32,
+                to.y as i32,
+                to.w as i32,
+                to.h as i32,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
@@ -150,7 +155,12 @@ impl App {
         self.on_size();
     }
 
+    pub fn on_move_loop_end(&mut self) {
+        self.in_move_loop = false;
+    }
+
     pub fn on_enter_size_move(&mut self) {
+        self.in_move_loop = true;
         if self.win.is_compact() {
             // A maximized window dragged out to restore it is not a width the user chose.
             self.audio_resize_start = window::normal(self.hwnd).then(|| self.audio_width_dip());
@@ -176,7 +186,7 @@ impl App {
             .take()
             .and_then(|drag| dragged_panel(drag, height))
         {
-            crate::audio_mode::frame::set_panel(&mut self.win, Some(panel));
+            frame::set_panel(&mut self.win, Some(panel));
             self.win.panel_remembered = Some(panel);
         }
     }
