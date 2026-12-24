@@ -270,6 +270,10 @@ impl App {
 
     /// Puts the keyboard on a part, for a screen reader.
     pub(crate) fn transcript_focus(&mut self, part: Part) {
+        // A screen reader may still hold a line or button that an overlay now covers.
+        if self.overlay_hides_bar() {
+            return;
+        }
         self.focus_clear();
         if self
             .transcript_model()
