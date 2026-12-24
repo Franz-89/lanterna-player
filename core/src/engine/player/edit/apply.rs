@@ -13,7 +13,6 @@ use crate::image::edit::preview::{Place, View, colour_hook, geometry_hook, hook_
 
 /// How the names of the parameters of the editor's hooks start.
 const OPTIONS: &str = "edit_";
-const ROTATE: &str = "file-local-options/video-rotate";
 /// `no`: the picture fills the window whatever its shape, and zoom and pan do nothing.
 const KEEP_ASPECT: &str = "file-local-options/keepaspect";
 const GAMUT: &str = "gamut-mapping-mode";
@@ -23,7 +22,8 @@ const SLOPE: &str = "sigmoid-slope";
 #[derive(Debug)]
 pub(in super::super) struct Installed {
     generation: u64,
-    rotate: String,
+    /// Degrees added to the turn of the file.
+    turn: u32,
     keep_aspect: String,
     place: Place,
     /// `None` where the host draws.
@@ -131,7 +131,7 @@ impl Shared {
         let read = |name: &str| self.mpv.get_property_string(name);
         let mut installed = Installed {
             generation: wanted.generation,
-            rotate: read("video-rotate")?,
+            turn: self.added_turn(),
             keep_aspect: read("keepaspect")?,
             place: Place {
                 turns: u32::MAX,
@@ -173,8 +173,7 @@ impl Shared {
     }
 
     fn set_turns(&self, turns: u32) -> Result<()> {
-        self.mpv
-            .set_property_string(ROTATE, &(turns * 90).to_string())
+        self.set_turn(turns * 90)
     }
 
     fn update_edit(&self, installed: &mut Installed, wanted: Wanted) -> Result<bool> {
@@ -257,10 +256,7 @@ impl Shared {
                 self.mpv
                     .set_property_string(KEEP_ASPECT, &installed.keep_aspect),
             );
-            note(
-                "the turn",
-                self.mpv.set_property_string(ROTATE, &installed.rotate),
-            );
+            note("the turn", self.set_turn(installed.turn));
         }
         if let Some(hooks) = &installed.hooks {
             self.redraw_still_with(&hooks.slope);

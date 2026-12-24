@@ -4,6 +4,7 @@ pub(crate) mod convert;
 pub mod edit;
 pub mod format;
 pub mod hdr;
+mod heif;
 pub mod info;
 pub(crate) mod matrix;
 pub mod meta;
