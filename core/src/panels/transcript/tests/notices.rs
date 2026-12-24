@@ -47,6 +47,76 @@ fn a_notice_takes_the_place_of_the_state_for_its_time() {
 }
 
 #[test]
+fn a_new_failure_takes_the_place_of_a_notice() {
+    let now = Instant::now();
+    let all = lines(3);
+    let state = |status, translation| View {
+        status,
+        translation,
+        ..view(&all, None)
+    };
+    let stopped = Status::Stopped { percent: 40 };
+    let working = Status::Working {
+        phase: Phase::Generating,
+        percent: 40,
+    };
+    let translation_failed = Translation::Failed(TFail::Engine);
+    let disk = Status::Failed(Fail::Disk);
+    let cases = [
+        (
+            (stopped, Translation::None),
+            (stopped, translation_failed),
+            Message::TranslationFailed(TFail::Engine),
+        ),
+        (
+            (working, Translation::None),
+            (disk, Translation::None),
+            Message::Failed(Fail::Disk),
+        ),
+    ];
+    for (before, after, failure) in cases {
+        let mut panel = TranscriptPanel::new(432.0, 160.0);
+        panel.update(state(before.0, before.1), now, &mut wrapped);
+        panel.show_notice(Notice::Copied, now);
+        panel.update(state(after.0, after.1), now, &mut wrapped);
+        assert_eq!(words(&panel), Some(failure));
+        assert_eq!(panel.next_tick(), None, "the notice is gone");
+
+        // The same failure said again is not a new one.
+        panel.show_notice(Notice::Saved, now);
+        panel.update(state(after.0, after.1), now, &mut wrapped);
+        assert_eq!(words(&panel), Some(Message::Text("transcript_saved")));
+
+        // Tried again and failed again while the notice shows: new again.
+        panel.update(state(before.0, before.1), now, &mut wrapped);
+        assert_eq!(words(&panel), Some(Message::Text("transcript_saved")));
+        panel.update(state(after.0, after.1), now, &mut wrapped);
+        assert_eq!(words(&panel), Some(failure));
+    }
+}
+
+#[test]
+fn the_list_stays_inside_when_a_pause_and_a_notice_end_together() {
+    let now = Instant::now();
+    let all = lines(100);
+    // Nothing on the first row of the footer: the notice adds it.
+    let v = View {
+        translation: Translation::Ready,
+        ..view(&all, Some(99))
+    };
+    let mut panel = TranscriptPanel::new(432.0, 160.0);
+    panel.update(v, now, &mut wrapped);
+    let height = panel.list_rect().h;
+    panel.show_notice(Notice::SaveFailed, now);
+    assert!(panel.list_rect().h < height);
+    panel.scroll_by(panel.max_scroll(), now);
+    // The playing line shows, so resuming moves nothing by itself.
+    assert!(panel.tick(now + secs(60)));
+    assert_eq!(panel.list_rect().h, height);
+    assert!(panel.scroll() <= panel.max_scroll(), "{}", panel.scroll());
+}
+
+#[test]
 fn a_newer_notice_replaces_the_older_one() {
     let now = Instant::now();
     let mut panel = panel(&lines(3), None, now);

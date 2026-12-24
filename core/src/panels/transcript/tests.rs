@@ -5,6 +5,7 @@ use crate::speech::install::Part as Download;
 use crate::speech::run::{Fail, Phase, TFail, TPhase};
 use crate::transcript::controller::Unavailable;
 
+mod controller;
 mod notices;
 mod rows;
 mod states;
@@ -36,6 +37,7 @@ fn view(lines: &[Line], current: Option<usize>) -> View<'_> {
         current,
         translations: true,
         can_save: true,
+        can_translate: true,
     }
 }
 

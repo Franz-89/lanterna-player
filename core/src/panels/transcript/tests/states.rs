@@ -67,10 +67,16 @@ fn translations() -> [Translation; 7] {
     ]
 }
 
-fn check(state: &State, translation: Translation, shown: &[Line], can_save: bool) {
+fn check(
+    state: &State,
+    translation: Translation,
+    shown: &[Line],
+    can_save: bool,
+    can_translate: bool,
+) {
     let (status, action, message, start_label) = *state;
     let case = format!(
-        "{status:?} {translation:?} {} lines, save {can_save}",
+        "{status:?} {translation:?} {} lines, save {can_save}, translate {can_translate}",
         shown.len()
     );
     let mut panel = TranscriptPanel::new(432.0, 160.0);
@@ -78,17 +84,17 @@ fn check(state: &State, translation: Translation, shown: &[Line], can_save: bool
         status,
         translation,
         can_save,
+        can_translate,
         ..view(shown, None)
     };
     panel.update(v, Instant::now(), &mut wrapped);
 
     let has_lines = !shown.is_empty();
     let translated = shown.iter().any(|line| line.translation.is_some());
-    let available = !matches!(status, Status::Unavailable(_));
     let translate = match translation {
         Translation::Working { .. } => Some(StopTranslation),
         Translation::Ready => None,
-        _ => (has_lines && available).then_some(Translate),
+        _ => has_lines.then_some(Translate),
     };
     let show = translated.then_some(ShowTranslations);
     let (first, slot) = match translate {
@@ -114,8 +120,8 @@ fn check(state: &State, translation: Translation, shown: &[Line], can_save: bool
         Save,
     ] {
         let there = expected.contains(&part);
-        let off = (part == Translate && translation == Translation::SameLanguage)
-            || (part == Save && !can_save);
+        let same = translation == Translation::SameLanguage;
+        let off = (part == Translate && (same || !can_translate)) || (part == Save && !can_save);
         assert_eq!(panel.part_rect(part).is_some(), there, "{case} {part:?}");
         assert_eq!(panel.label(part).is_some(), there, "{case} {part:?}");
         assert_eq!(panel.enabled(part), there && !off, "{case} {part:?}");
@@ -189,8 +195,10 @@ fn every_state_has_its_parts() {
     for state in statuses() {
         for translation in translations() {
             for shown in &texts {
-                check(&state, translation, shown, false);
-                check(&state, translation, shown, true);
+                for can in [false, true] {
+                    check(&state, translation, shown, can, true);
+                    check(&state, translation, shown, can, false);
+                }
             }
         }
     }

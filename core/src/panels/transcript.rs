@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use super::{clamp_scroll, scroll_thumb};
 use crate::controls::Rect;
 use crate::theme::AUDIO_PAD;
-use crate::transcript::controller::{Status, Translation};
+use crate::transcript::controller::{Controller, Status, Translation};
 use crate::transcript::lines::Line;
 
 mod footer;
@@ -66,6 +66,23 @@ pub struct View<'a> {
     /// The translations are to be shown.
     pub translations: bool,
     pub can_save: bool,
+    /// Translate would do something now (`Controller::can_translate`).
+    pub can_translate: bool,
+}
+
+impl<'a> View<'a> {
+    /// All that the panel shows, as `controller` has it: the one way for the apps to make a view.
+    pub fn of(controller: &'a Controller) -> View<'a> {
+        View {
+            status: controller.status(),
+            translation: controller.translation(),
+            lines: controller.lines(),
+            current: controller.current(),
+            translations: controller.shows_translations(),
+            can_save: controller.can_save(),
+            can_translate: controller.can_translate(),
+        }
+    }
 }
 
 /// Whether the list goes after the playing line.
@@ -144,7 +161,12 @@ impl TranscriptPanel {
                 .replace(view.lines, view.translations, from, measure);
         }
         self.current = current;
-        self.footer = Footer::new(&view);
+        let footer = Footer::new(&view);
+        // A failure that has just happened must be said: no notice stays over it.
+        if footer.new_failure_since(&self.footer) {
+            self.notice = None;
+        }
+        self.footer = footer;
         self.footer
             .set_notice(self.notice.map(|(notice, _)| notice));
         self.footer.lay_out(self.width, self.height);
@@ -415,6 +437,8 @@ impl TranscriptPanel {
         } else if expired {
             self.follow(before);
         }
+        // A list that grew back has less to scroll.
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
         resumed || expired
     }
 

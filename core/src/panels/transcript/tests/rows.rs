@@ -126,7 +126,13 @@ fn every_part_sits_in_its_row() {
             vec![vec![ShowTranslations], vec![Translate, Copy, Save]],
         ),
         (NoSpeech, T::None, vec![], vec![]),
-        (casting, T::None, plain(), vec![vec![Copy, Save]]),
+        (casting, T::None, plain(), vec![vec![Translate, Copy, Save]]),
+        (
+            casting,
+            T::Partial,
+            translated(),
+            vec![vec![ShowTranslations], vec![Translate, Copy, Save]],
+        ),
         (
             casting,
             T::Ready,

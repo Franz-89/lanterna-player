@@ -1,6 +1,6 @@
 //! The footer of the panel: which buttons and which message exist in each state, and where they sit. A button
-//! that cannot be used is absent; only Translate, for audio already in the language, and Save, while the text
-//! is being made, stay and are off.
+//! that cannot be used is absent; only Translate, when it would do nothing now (audio already in the language,
+//! a TV playing, a file being opened), and Save, while the text is being made, stay and are off.
 //!
 //! The first row has the message, then the second button of the translation when there are two, then what starts
 //! or stops the transcription. The second row has the button of the translation, Copy and Save. A failure that
@@ -79,6 +79,13 @@ impl Notice {
     fn failed(self) -> bool {
         matches!(self, Notice::CopyFailed | Notice::SaveFailed)
     }
+}
+
+fn is_failure(message: Option<Message>) -> bool {
+    matches!(
+        message,
+        Some(Message::Failed(_) | Message::TranslationFailed(_))
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -175,13 +182,15 @@ impl Footer {
                 Some(stop)
             }
             Translation::Ready => None,
-            _ if !has_lines || matches!(view.status, Status::Unavailable(_)) => None,
+            _ if !has_lines => None,
             Translation::SameLanguage => {
                 Some(button(Part::Translate, false, "transcript_same_language"))
             }
-            Translation::None | Translation::Partial | Translation::Failed(_) => {
-                Some(button(Part::Translate, true, "transcript_translate"))
-            }
+            Translation::None | Translation::Partial | Translation::Failed(_) => Some(button(
+                Part::Translate,
+                view.can_translate,
+                "transcript_translate",
+            )),
         };
         let show =
             translated.then(|| button(Part::ShowTranslations, true, "transcript_translation_show"));
@@ -220,6 +229,11 @@ impl Footer {
         }
     }
 
+    /// True when the state says a failure that `before` did not.
+    pub(super) fn new_failure_since(&self, before: &Footer) -> bool {
+        is_failure(self.message) && self.message != before.message
+    }
+
     /// Takes effect at the next [`Self::lay_out`].
     pub(super) fn set_notice(&mut self, notice: Option<Notice>) {
         self.notice = notice;
@@ -229,10 +243,7 @@ impl Footer {
     fn message_above(&self) -> bool {
         let failed = match self.notice {
             Some(notice) => notice.failed(),
-            None => matches!(
-                self.message,
-                Some(Message::Failed(_) | Message::TranslationFailed(_))
-            ),
+            None => is_failure(self.message),
         };
         failed && self.has_lines && self.first_row >= 2
     }
