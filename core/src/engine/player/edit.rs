@@ -20,7 +20,6 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::image::ImageFormat;
 use crate::image::edit::preview::{Decoded, orientation_of_turn};
 use crate::image::edit::{Adjustments, History};
 use crate::image::rotate_file::FileIdentity;
@@ -50,8 +49,6 @@ type EditResult<T> = std::result::Result<T, EditError>;
 struct Subject {
     generation: u64,
     path: PathBuf,
-    sniffed: crate::image::Sniffed,
-    converted: bool,
 }
 
 /// What was read of its file before the session.
@@ -93,8 +90,6 @@ impl Shared {
         Ok(Subject {
             generation: f.generation,
             path: PathBuf::from(path),
-            sniffed,
-            converted: f.converted_from.is_some(),
         })
     }
 
@@ -176,14 +171,9 @@ impl Shared {
             )
         });
         let base_turns = written.map_or(0, |w| w.turns);
-        let own = !subject.converted
-            && matches!(subject.sniffed.format, ImageFormat::Jpeg | ImageFormat::Png);
-        let orientation = match written {
-            Some(w) => w.orientation,
-            None if own => subject.sniffed.orientation,
-            // What libmpv or a converter made is upright after the turn mpv makes.
-            None => orientation_of_turn(turned),
-        };
+        // A mirror in the file is out of the pixels already (`mirror.rs`): the turn mpv makes and the
+        // one saved since are all they need to be upright.
+        let orientation = orientation_of_turn(turned + base_turns);
         let pixels = self
             .mpv
             .get_property_node("video-params")

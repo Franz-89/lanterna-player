@@ -832,6 +832,7 @@ impl Shared {
         };
         self.clear_finished_edit();
         f.log_notice = self.restore_log_colors(MediaProfile::for_kind(kind), key.as_deref());
+        self.flip_rows(is_image && f.is_mirrored());
         // The preview (or the original loaded again after its preview failed) looks the way the
         // file before it does now, from its first frame: the view and the projection choice are the
         // live ones, with any turn or choice made while it loaded.

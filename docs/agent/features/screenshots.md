@@ -5,9 +5,9 @@ description: Saving the current picture as a PNG in Pictures/Lanterna: who draws
 tags: [screenshot, core, platform]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T10:03:27+01:00
+timestamp: 2026-12-24T10:18:06+01:00
 covers: [windows/src/video/screenshot.rs, core/src/engine/player/still.rs, core/tests/integration/still.rs, macos/ffi/src/still.rs]
-src_hash: c0dcdbcdf239
+src_hash: 38abc0fd99f5
 ---
 PURPOSE: let the user keep a still of the video (key, menu). One naming rule and one save command for all apps; each app only chooses the folder, the title and how it tells the result.
 ENTRY: core `Player::screenshot(path)` (engine/player/still.rs) → mpv `screenshot-to-file`, or `RenderHost::save_still` where the host draws; `Player::render_still` for that host; core `media::formats::screenshot_path`, `screenshot_name`, `screenshot_base` (features/media-formats). Windows: windows/src/video/screenshot.rs `App::screenshot`. macOS: macos/Sources/Lanterna/menus/MainMenu+Actions.swift `takeScreenshot`, `ScreenshotName` (platform/MediaFiles.swift), `PlayerController.screenshot(to:done:)` (app/PlayerController+Commands.swift). Linux: linux/src/input/commands/screenshot.rs `screenshot`, `screenshots_dir`; `Controller::screenshot` (app/controller/commands.rs). Stills drawn by the host: macos/Sources/Lanterna/video/GLRenderer+Still.swift, StillPicture.swift; linux/src/video/still.rs.

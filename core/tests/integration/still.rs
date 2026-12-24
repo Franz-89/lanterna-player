@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::common::mpv::run_mpv;
 use crate::common::paths::sample_or_skip;
+use crate::orientation;
 use crate::support::*;
 use lanterna_core::media::log_video::LogColors;
 use lanterna_core::{Player, ProjectionOverride, RenderHost, StereoLayout, Still};
@@ -649,6 +650,75 @@ fn a_turned_picture_is_saved_upright_and_keeps_its_zoom() {
         assert_eq!(stage.player().image_view(), view);
         let off = difference(&stage.window(), &window);
         assert!(off < 0.01, "the window changed: {off:.3}");
+        stage.close();
+    });
+}
+
+/// The pass of the photo editor reads the picture mpv drew for it: every orientation must come out as
+/// the same scene, mirrored files included.
+#[test]
+fn the_pass_of_the_photo_editor_shows_every_orientation_upright() {
+    run_mpv(120, |dll| {
+        let Some(_gl) = Context::new() else { return };
+        let stage = Stage::new(&dll);
+        let player = stage.player();
+        for orientation in 1..=8u8 {
+            let path = stage.f.data.path().join(format!("{orientation}.jpg"));
+            std::fs::write(&path, orientation::jpeg(orientation)).unwrap();
+            player.open(&path).unwrap();
+            stage.run(Duration::from_millis(600));
+            let ready = stage.f.rec.edit_ready.lock().unwrap().len();
+            player.edit_begin().unwrap();
+            for _ in 0..200 {
+                stage.run(Duration::from_millis(50));
+                if stage.f.rec.edit_ready.lock().unwrap().len() > ready {
+                    break;
+                }
+            }
+            assert_eq!(stage.f.rec.edit_ready.lock().unwrap().last(), Some(&true));
+            for (mirror, expected) in [(false, [0, 1, 2, 3]), (true, [1, 0, 3, 2])] {
+                let adjustments = lanterna_core::image::edit::Adjustments {
+                    mirror,
+                    ..Default::default()
+                };
+                player.edit_set(adjustments).unwrap();
+                let (sw, sh) = WINDOW;
+                let pass = player.edit_pass(sw as u32, sh as u32).unwrap();
+                let (w, h) = (pass.picture.0 as i32, pass.picture.1 as i32);
+                let px = pixels_of(w, h, |fbo| {
+                    player.render_frame(fbo, w, h, false).unwrap();
+                });
+                let [a, b, c, d, e, f] = ["a", "b", "c", "d", "e", "f"].map(|letter| {
+                    let name = format!("edit_map_{letter}");
+                    let found = pass.uniforms.iter().find(|(n, _)| *n == name);
+                    f64::from(found.unwrap().1)
+                });
+                // The middle of each quarter: a small picture is not enlarged and lies in the centre.
+                let (qw, qh) = (
+                    orientation::WIDTH as f64 / 4.0,
+                    orientation::HEIGHT as f64 / 4.0,
+                );
+                let corners = [(-qw, -qh), (qw, -qh), (-qw, qh), (qw, qh)].map(|(x, y)| {
+                    let (u, v) = (0.5 + x / f64::from(sw), 0.5 + y / f64::from(sh));
+                    let (u, v) = (a * u + b * v + c, d * u + e * v + f);
+                    let (x, y) = ((u * f64::from(w)) as usize, (v * f64::from(h)) as usize);
+                    let got = &px[(y * w as usize + x) * 4..][..3];
+                    let off = |i: &usize| -> u32 {
+                        let colour = orientation::QUARTERS[*i];
+                        got.iter()
+                            .zip(colour)
+                            .map(|(a, b)| u32::from(a.abs_diff(b)))
+                            .sum()
+                    };
+                    (0..4usize).min_by_key(off).unwrap()
+                });
+                assert_eq!(
+                    corners, expected,
+                    "orientation {orientation}, mirror {mirror}"
+                );
+            }
+            player.edit_end().unwrap();
+        }
         stage.close();
     });
 }

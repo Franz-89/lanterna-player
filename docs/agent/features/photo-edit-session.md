@@ -5,9 +5,9 @@ description: The editing session on the picture on screen - its calls and events
 tags: [core, player, image, editor, preview, glsl, hooks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T02:13:40+01:00
+timestamp: 2026-12-24T10:18:06+01:00
 covers: [core/src/engine/player/edit.rs, core/src/engine/player/edit/**, core/src/engine/player/shader_lists.rs, core/shaders/edit-host-main.glsl, core/shaders/edit-sample.glsl, core/shaders/edit-screen.glsl, core/tests/edit_preview.rs, core/tests/integration/edit.rs, core/tests/common/icc.rs, core/tests/common/wgl.rs, core/tests/common/window.rs]
-src_hash: aed3169df0ff
+src_hash: 5ea8a447f300
 ---
 PURPOSE: edit the photo on screen with every change visible at once. Nothing of it exists before `edit_begin`, and normal viewing pays nothing for it.
 ENTRY: engine/player/edit/api.rs, on `Player`: `edit_begin` → `EditStart`; `edit_state`; `edit_set`, `edit_begin_gesture`, `edit_commit`, `edit_undo`, `edit_redo`, `edit_reset`; `edit_compare`, `edit_crop_tool`, `edit_picture_rect`; `edit_histogram`, `edit_auto_white`, `edit_white_at`, `edit_enhance`; `edit_will_lack` (for the warning before an overwrite), `edit_save`, `edit_cancel_save`; `edit_end`; `edit_pass` for hosts. Listener: `on_edit_ready`, `on_edit_saved`, `on_edit_ended`.
@@ -25,8 +25,9 @@ RULES:
 - Opening the editor stops the preparation of a Blender file: its model would replace the picture later, without a question.
 - An unsaved session never stops another file from loading. A save goes on when the file is left, and the end of the player waits for it for a bounded time.
 - Screenshots and copies are drawn by core at full size: mpv's own capture has another size with the hooks.
+- The pixels mpv holds are never mirrored (features/image-formats): `Decoded.orientation` is only the turn mpv makes plus the one saved since the load.
 GOTCHAS:
-- mpv keeps the drawn frame of a still and ignores a changed shader parameter: `redraw_still` moves `sigmoid-slope` by a millionth.
+- mpv keeps the drawn frame of a still and ignores a changed shader parameter: `redraw_still` moves `sigmoid-slope` by millionths, to a value of its own for each request: several requests before one draw would else end on the value drawn last, and the old view would stay on screen.
 - mpv keeps a hook by its path ∴ new curves need a new file name.
 - `video-crop`, zoom and pan of mpv cut the picture before the hooks ∴ they are not used for the crop.
 - Colours outside sRGB are clipped before the edit in the preview and after it in the file: very vivid wide-gamut areas differ.

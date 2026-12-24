@@ -5,9 +5,9 @@ description: Turning a JPEG in the viewer writes its EXIF orientation in the fil
 tags: [core, image, rotation, exif, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T10:02:53+01:00
+timestamp: 2026-12-24T10:18:06+01:00
 covers: [core/src/image/rotate_file.rs, core/src/image/rotate_file/**, core/src/engine/player/rotation_save.rs, core/src/engine/player/rotation_save/**, core/tests/integration/rotation.rs, core/tests/integration/rotation_seek.rs]
-src_hash: 80c96aaa88fd
+src_hash: de761d7df8d5
 ---
 PURPOSE: a turn made in the viewer stays in the photo, at once and without loss. The file is the user's own: every doubt ends in "not saved", with the file as it was and the view turned.
 ENTRY: `save_orientation(path, FileIdentity, new)`, `compose(orientation, quarter_turns)` (core/src/image/rotate_file.rs); `Shared::rotation_turned`, `check_rotation_save`, `rotation_settle`, `rotation_drain` (core/src/engine/player/rotation_save.rs); `PlayerListener::on_picture_rotation_saved(written)`.

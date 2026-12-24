@@ -5,9 +5,16 @@
 
 use super::*;
 
-/// Two values of `sigmoid-slope` nobody can tell apart (the first is mpv's default); see
-/// [`Shared::redraw_still`].
-const REDRAW_SLOPES: [&str; 2] = ["6.5", "6.500001"];
+/// The value of `sigmoid-slope` for a request of [`Shared::redraw_still`]: nobody can tell it from
+/// mpv's default, 6.5, which is never one of them.
+///
+/// Requests can come faster than mpv draws, and it only sees the last. A value comes back only after
+/// [`REDRAWS`] of them: with the one it drew last mpv would keep that frame.
+fn redraw_slope(request: u32) -> String {
+    format!("{:.6}", 6.5 + f64::from(1 + request % REDRAWS) * 1e-6)
+}
+
+const REDRAWS: u32 = 255;
 
 /// `list` (the value of `glsl-shader-opts`) with the options that start with `prefix` replaced by
 /// `own`, which come last.
@@ -49,10 +56,10 @@ impl Shared {
     pub(super) fn redraw_still(&self) {
         let slope = {
             let mut v = lock(&self.v360);
-            v.redraw_slope = 1 - v.redraw_slope;
-            REDRAW_SLOPES[v.redraw_slope]
+            v.redraws = v.redraws.wrapping_add(1);
+            redraw_slope(v.redraws)
         };
-        if let Err(e) = self.mpv.set_property_string("sigmoid-slope", slope) {
+        if let Err(e) = self.mpv.set_property_string("sigmoid-slope", &slope) {
             log::warn!("cannot draw the picture again: {e}");
         }
     }
@@ -60,7 +67,6 @@ impl Shared {
     /// Puts `sigmoid-slope` back to `before`, drawing the picture again in any case.
     pub(super) fn redraw_still_with(&self, before: &str) {
         self.redraw_still();
-        lock(&self.v360).redraw_slope = 0;
         if let Err(e) = self.mpv.set_property_string("sigmoid-slope", before) {
             log::warn!("cannot put sigmoid-slope back: {e}");
         }
@@ -69,7 +75,22 @@ impl Shared {
 
 #[cfg(test)]
 mod tests {
-    use super::with_own;
+    use super::{REDRAWS, redraw_slope, with_own};
+
+    #[test]
+    fn requests_that_come_together_never_end_on_the_value_that_was_drawn() {
+        // mpv keeps the option as a 32-bit number.
+        let value = |request: u32| redraw_slope(request).parse::<f32>().unwrap();
+        let mut values: Vec<f32> = (0..REDRAWS).map(value).collect();
+        assert!(!values.contains(&6.5), "the value outside a session");
+        values.sort_by(f32::total_cmp);
+        values.dedup();
+        assert_eq!(values.len(), REDRAWS as usize);
+        assert!(
+            values.last().unwrap() - 6.5 < 0.001,
+            "nothing is seen of it"
+        );
+    }
 
     #[test]
     fn each_owner_replaces_only_its_own_options() {

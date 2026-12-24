@@ -38,7 +38,7 @@ fn adler32(data: &[u8]) -> u32 {
     (s2 << 16) | s1
 }
 
-fn png_chunk(ctype: &[u8; 4], data: &[u8]) -> Vec<u8> {
+pub(crate) fn png_chunk(ctype: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(12 + data.len());
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(ctype);
