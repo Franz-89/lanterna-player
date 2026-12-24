@@ -5,9 +5,9 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T18:57:01+01:00
+timestamp: 2026-12-24T19:57:46+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/media/profile.rs, core/src/common.rs, core/src/common/text.rs, core/src/common/motion.rs, macos/Sources/Lanterna/platform/MediaFiles.swift, tools/check_media_kinds.py, tools/test_check_media_kinds.py]
-src_hash: 7a31290988f1
+src_hash: 18085c18f6a2
 ---
 PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
 ENTRY: core/src/media/formats.rs `MediaKind` (`ALL`, `extensions`, `queues_with`, `is_cover_beside`), `openable`, `KindFormats`, `playback_kind_of_path`, `kind_of_path`, `is_media_file`, `is_video_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/profile.rs `MediaProfile`, `BarSet::shown`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles` and `MediaInfo.profile`; tools/check_media_kinds.py (the guard).
@@ -29,7 +29,7 @@ DATA:
 CONTRACT:
 - Consumers of the lists: windows/src/dialogs/picker.rs (open dialog: "all media files" plus one filter per `openable()` entry, labelled through `strings::text_by_id(label_key)`), windows/setup/src/registry.rs (file associations written at install; windows/installer/test-install.ps1 reads the same constants), linux/src/dialogs/open.rs and linux/src/menus/ui.rs (filters), macOS through UniFFI `openable_formats`, `media_kinds`, `subtitle_extensions`, `media_kind_of_path`, `bar_set_shown` (macos/ffi/src/functions.rs) → `MediaFiles.filters()` loops over `openableFormats()` for the open panel's `UTType` filters (title from the `label_key`, base type from `MediaFiles.baseType(of:)`) and `MediaFiles.request` (single file = folder playlist, several = explicit playlist via `prepareOpenFiles`).
 - What a menu offers for a file is `menu::Availability` (features/menus), built on the profile.
-- Screenshot naming helpers `screenshot_base`, `screenshot_name`, `screenshot_path` live in formats.rs; features/screenshots uses them.
+- Screenshot naming helpers `screenshot_base`, `screenshot_name`, `screenshot_path` live in formats.rs; features/screenshots uses them. `screenshot_base` is `file_name_base` (the cleaning of a file name, with the caller's limits) with the screenshot limits; features/transcript uses it too.
 - `common::text::format_template(template, values, TemplateMode)` fills `{name}` placeholders of interface texts: `SinglePass` (Windows kit, Linux) copies values verbatim and never rescans them; `Sequential` (macOS FFI `strings.rs` `text_with`) replaces per value in order. The sentences built from values (`common::messages`, `speech::texts`) always use `SinglePass`.
 RULES:
 - Local file filtering is by extension. Direct HTTP(S) addresses are demuxed by mpv without an extension gate. Adding a format = adding the lowercase extension to the right list; every app and the installer pick it up from there.

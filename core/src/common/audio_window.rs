@@ -1,8 +1,8 @@
-//! The audio window: the width of the compact one, kept between launches in a file of its own next
-//! to the settings and fitted to the screen (the minimum and the default are the caller's, from the
-//! theme), where the cover and the texts sit, the height of the content and where the window goes.
-//! Every app asks here and does its own drawing and window calls. Sizes are device-independent
-//! pixels or points, `y` growing downwards.
+//! The audio window: the width of the compact one and the height of the panel under it, each kept
+//! between launches in a file of its own next to the settings and fitted to the screen (the minimum
+//! and the default are the caller's, from the theme), where the cover and the texts sit, the height
+//! of the content and where the window goes. Every app asks here and does its own drawing and window
+//! calls. Sizes are device-independent pixels or points, `y` growing downwards.
 
 use std::path::Path;
 
@@ -12,6 +12,7 @@ use crate::error::Result;
 use crate::theme;
 
 const FILE: &str = "audio-width";
+const PANEL_FILE: &str = "audio-panel-height";
 
 const TITLE_H: f32 = 26.0;
 const DETAILS_H: f32 = 20.0;
@@ -22,20 +23,29 @@ const COVER_GAP: f32 = 12.0;
 /// Widest the block under a big cover grows, so the text stays readable on a huge screen.
 const BLOCK_MAX_W: f32 = 560.0;
 
+/// The whole number in `file`; `None` when the file cannot be read or holds something else.
+fn load_number(dir: &Path, file: &str) -> Option<u32> {
+    std::fs::read_to_string(dir.join(file))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+/// Written atomically: two quick saves never leave a half-written number.
+fn save_number(dir: &Path, file: &str, number: u32) -> Result<()> {
+    write_atomic(&dir.join(file), number.to_string().as_bytes())
+}
+
 /// The remembered width, raised to `min` when it is smaller; `None` when the file is missing or
 /// not a number.
 pub fn load_width(dir: &Path, min: u32) -> Option<u32> {
-    std::fs::read_to_string(dir.join(FILE))
-        .ok()?
-        .trim()
-        .parse::<u32>()
-        .ok()
-        .map(|w| w.max(min))
+    load_number(dir, FILE).map(|w| w.max(min))
 }
 
-/// Remembers the width. Written atomically: two quick saves never leave a half-written number.
+/// Remembers the width.
 pub fn save_width(dir: &Path, width: u32) -> Result<()> {
-    write_atomic(&dir.join(FILE), width.to_string().as_bytes())
+    save_number(dir, FILE, width)
 }
 
 /// The width the compact window opens with: the remembered one, or `default`, never wider than
@@ -45,6 +55,26 @@ pub fn fit_width(remembered: Option<u32>, default: u32, min: u32, max: Option<u3
         .unwrap_or(default)
         .min(max.unwrap_or(u32::MAX))
         .max(min)
+}
+
+/// The remembered height of the panel; `None` when the file is missing, cannot be read, is not a
+/// number or holds less than `min`.
+pub fn load_panel_height(dir: &Path, min: u32) -> Option<u32> {
+    load_number(dir, PANEL_FILE).filter(|&h| h >= min)
+}
+
+/// Remembers the height of the panel.
+pub fn save_panel_height(dir: &Path, height: u32) -> Result<()> {
+    save_number(dir, PANEL_FILE, height)
+}
+
+/// The height the panel opens with: the remembered one, or `default`, never under `min` and never
+/// over `max` (the room left on the screen, when known), which wins when it is under `min`.
+pub fn fit_panel_height(remembered: Option<u32>, default: u32, min: u32, max: Option<u32>) -> u32 {
+    remembered
+        .unwrap_or(default)
+        .max(min)
+        .min(max.unwrap_or(u32::MAX))
 }
 
 /// Where the cover and the texts of an audio file sit.

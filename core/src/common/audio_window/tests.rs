@@ -40,6 +40,48 @@ fn saving_creates_nothing_but_the_file() {
     assert_eq!(names, ["audio-width"]);
 }
 
+#[test]
+fn the_panel_height_is_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(load_panel_height(dir.path(), 160), None);
+    save_panel_height(dir.path(), 420).unwrap();
+    assert_eq!(load_panel_height(dir.path(), 160), Some(420));
+    save_panel_height(dir.path(), 160).unwrap();
+    assert_eq!(load_panel_height(dir.path(), 160), Some(160));
+    // Too small, not a number or not a readable file: nothing is remembered.
+    let file = dir.path().join("audio-panel-height");
+    for bad in ["159", "0", "-200", "abc", ""] {
+        std::fs::write(&file, bad).unwrap();
+        assert_eq!(load_panel_height(dir.path(), 160), None, "{bad:?}");
+    }
+    std::fs::write(&file, " 300\n").unwrap();
+    assert_eq!(load_panel_height(dir.path(), 160), Some(300));
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(load_panel_height(dir.path(), 160), None);
+}
+
+#[test]
+fn the_panel_height_and_the_width_are_two_files() {
+    let dir = tempfile::tempdir().unwrap();
+    save_width(dir.path(), 700).unwrap();
+    save_panel_height(dir.path(), 400).unwrap();
+    assert_eq!(load_width(dir.path(), 432), Some(700));
+    assert_eq!(load_panel_height(dir.path(), 160), Some(400));
+}
+
+#[test]
+fn the_panel_never_exceeds_the_screen() {
+    assert_eq!(fit_panel_height(None, 320, 160, None), 320);
+    assert_eq!(fit_panel_height(Some(500), 320, 160, None), 500);
+    assert_eq!(fit_panel_height(Some(100), 320, 160, None), 160);
+    assert_eq!(fit_panel_height(Some(900), 320, 160, Some(600)), 600);
+    assert_eq!(fit_panel_height(None, 320, 160, Some(200)), 200);
+    // A screen with less room than the minimum: the screen wins.
+    assert_eq!(fit_panel_height(Some(500), 320, 160, Some(100)), 100);
+    assert_eq!(fit_panel_height(None, 320, 160, Some(0)), 0);
+}
+
 fn close(a: Rect, b: Rect) {
     let near = |x: f32, y: f32| (x - y).abs() < 0.001;
     assert!(
