@@ -14,7 +14,11 @@ enum Theme {
     static let initialWindowFraction: CGFloat = 0.7
     /// Largest share of the screen the empty window takes (it is 960 × 540, smaller on small screens).
     static let emptyWindowFraction: CGFloat = 0.9
+    /// Smallest window with a video in it. Below the start screen's, which is the one of the other platforms: a window
+    /// keeps the shape of its video here, and an upright one could not be narrower than most of the screen's height.
     static let minimumContentSize = NSSize(width: 320, height: 180)
+    /// Smallest window without a video: the start screen needs the room for its button.
+    static let minimumStartSize = NSSize(width: minClientW, height: minClientH)
     /// Size of the window before any video is known.
     static let emptyContentSize = NSSize(width: 960, height: 540)
     static let background = NSColor.black

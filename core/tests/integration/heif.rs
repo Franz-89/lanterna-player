@@ -1,6 +1,7 @@
 //! HEIC and AVIF pictures that their file turns and mirrors (`irot`, `imir`), against the real libmpv.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::common::mpv::run_mpv;
@@ -32,9 +33,14 @@ fn off(path: &Path, expected: &image::RgbImage) -> Option<f64> {
 
 fn open(f: &Fixture, path: &Path) {
     let before = f.rec.loaded.lock().unwrap().len();
+    let restarts = f.rec.restarts.load(Ordering::SeqCst);
     f.player.open(path).unwrap();
     wait_for(20, "file loaded", || {
         f.rec.loaded.lock().unwrap().len() > before
+    });
+    // Until then mpv shows the picture before, and says its turn.
+    wait_for(20, "a frame of this file", || {
+        f.rec.restarts.load(Ordering::SeqCst) > restarts
     });
     wait_for(20, "the first frame", || {
         !prop(f, "video-out-params/rotate").is_empty()
@@ -145,6 +151,10 @@ fn a_picture_in_tiles_is_turned_by_the_user_and_leaves_nothing_behind() {
         let bytes = [&heif(Codec::Hevc, true, turned), &size[..], b"mpvd", CLIP].concat();
         let path = dir.path().join("tiles.heic");
         std::fs::write(&path, bytes).unwrap();
+        // The turn of a file that cannot be written stays one of the view.
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
         open(&f, &path);
         assert_eq!(f.player.source_rotation().unwrap(), 90);
 

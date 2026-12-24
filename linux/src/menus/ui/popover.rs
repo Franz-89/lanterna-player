@@ -4,6 +4,36 @@ use super::*;
 use crate::empty_state::recent::recent_name;
 
 impl Inner {
+    /// Clears a focus that GTK puts into a closed popover at any later moment (a dialog gives the
+    /// focus back to where it was when it opened, which may be a row of the menu).
+    pub(crate) fn guard_focus(&self) {
+        self.window.connect_focus_widget_notify(|window| {
+            let window = window.clone();
+            // Not from the notification: GTK is still moving the focus.
+            glib::idle_add_local_once(move || drop_hidden_focus(&window));
+        });
+    }
+
+    /// The title-bar button itself has the focus, not its menu.
+    fn menu_button_focused(&self) -> bool {
+        let Some(menus) = self.menus.get() else {
+            return false;
+        };
+        gtk::prelude::RootExt::focus(&self.window).is_some_and(|w| {
+            w.is_ancestor(&menus.button) && w.ancestor(gtk::Popover::static_type()).is_none()
+        })
+    }
+
+    /// GTK moves the focus to the first control of the window, the title-bar menu button, after the
+    /// first paint that follows a closed context menu: Space and Enter would press it, and Esc
+    /// leaves a ring on it. It is taken off again, unless the button had it before the menu.
+    fn leave_menu_button(&self) {
+        if self.menu_button_focused() && self.menus.get().is_some_and(|m| !m.button_had_focus.get())
+        {
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+        }
+    }
+
     /// The controls stay and the keys belong to the menu while a popover is open.
     pub(crate) fn watch_popover(self: &Rc<Self>, popover: &gtk::Popover) {
         let weak = Rc::downgrade(self);
@@ -19,26 +49,21 @@ impl Inner {
         // Unmapped without being closed (fullscreen, the window going away): the flag must not stick.
         popover.connect_unmap({
             let weak = weak.clone();
-            move |_| {
+            move |popover| {
                 alive(&weak, |i| {
                     i.s.borrow_mut().popover_open = false;
                     i.schedule_idle();
-                })
+                });
+                give_keys_back(popover, weak.clone());
             }
         });
         popover.connect_closed(move |popover| {
             alive(&weak, |i| {
                 i.s.borrow_mut().popover_open = false;
-                // The focus must not stay on an item of the closed menu: the key handler would
-                // take that for a menu that still wants the keys.
-                if gtk::prelude::RootExt::focus(&i.window).is_some_and(|w| {
-                    w.is_ancestor(popover) || w == *popover.upcast_ref::<gtk::Widget>()
-                }) {
-                    gtk::prelude::GtkWindowExt::set_focus(&i.window, None::<&gtk::Widget>);
-                }
                 // The idle countdown starts again from here.
                 i.activity();
-            })
+            });
+            give_keys_back(popover, weak.clone());
         });
     }
 
@@ -276,6 +301,7 @@ impl Inner {
         self.search_before_menu(true);
         self.refresh_cast_menu();
         menus.cast.set_pointing_to(Some(&at));
+        menus.button_had_focus.set(self.menu_button_focused());
         menus.cast.popup();
     }
 
@@ -289,6 +315,7 @@ impl Inner {
         menus
             .context
             .set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        menus.button_had_focus.set(self.menu_button_focused());
         menus.context.popup();
     }
 
@@ -303,5 +330,50 @@ impl Inner {
             |(x, y)| (f64::from(x), f64::from(y)),
         );
         self.popup_context_menu(x, y);
+    }
+}
+
+/// Gives the keys back after a popover closed. Once a submenu was entered, GTK leaves the window's
+/// focus on a hidden row of the closed popover, and drops every key press from then on: no handler
+/// of the window sees them. Clearing it on the spot is not enough, as GTK moves it there again
+/// while the popover finishes closing, so it is done from an idle, and `guard_focus` catches the
+/// later moves. A dialog that the picked entry opened had its focus taken the same way, so it gets
+/// it back; focus anywhere else is left alone.
+fn give_keys_back(popover: &gtk::Popover, weak: std::rc::Weak<Inner>) {
+    let popover = popover.clone();
+    glib::idle_add_local_once(move || {
+        alive(&weak, |i| {
+            drop_hidden_focus(&i.window);
+            if !popover.is_visible()
+                && let Some(dialog) = i.window.visible_dialog()
+                && !gtk::prelude::RootExt::focus(&i.window).is_some_and(|w| w.is_ancestor(&dialog))
+            {
+                dialog.grab_focus();
+            }
+            // A tick comes before its frame is painted: the second one follows the first paint.
+            let (weak, ticks) = (weak.clone(), std::cell::Cell::new(0));
+            i.window.add_tick_callback(move |_, _| {
+                ticks.set(ticks.get() + 1);
+                if ticks.get() < 3 {
+                    return glib::ControlFlow::Continue;
+                }
+                alive(&weak, |i| i.leave_menu_button());
+                glib::ControlFlow::Break
+            });
+        });
+    });
+}
+
+/// Clears the window's focus when it sits in a popover that is closed. Nothing else is moved: the
+/// popover stays where it is, since taking it out makes GTK hand the focus to the first control of
+/// the window, where Space and Enter would press it.
+fn drop_hidden_focus(window: &adw::ApplicationWindow) {
+    let hidden = gtk::prelude::RootExt::focus(window).is_some_and(|w| {
+        w.ancestor(gtk::Popover::static_type())
+            .or_else(|| w.is::<gtk::Popover>().then(|| w.clone()))
+            .is_some_and(|popover| !popover.is_visible())
+    });
+    if hidden {
+        gtk::prelude::GtkWindowExt::set_focus(window, None::<&gtk::Widget>);
     }
 }

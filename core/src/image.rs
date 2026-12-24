@@ -1,6 +1,7 @@
 //! Image format classification, content sniffing, EXIF orientation, metadata, info rows, conversion and mpv load options.
 
 pub(crate) mod convert;
+mod decoder;
 pub mod edit;
 pub mod format;
 pub mod hdr;
@@ -22,7 +23,7 @@ pub mod steps;
 pub mod view;
 
 pub use format::{ImageFormat, format_of_path};
-pub use hdr::{GainMapSource, HdrScreen, find_gain_map};
+pub use hdr::{GainMapSource, HdrScreen, MapPlace, find_gain_map};
 pub use heif::TileColours;
 pub(crate) use info::file_size_text;
 pub use info::{InfoFacts, InfoField, InfoRow, InfoValue, info_rows};
