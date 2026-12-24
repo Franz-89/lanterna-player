@@ -1107,7 +1107,7 @@ fn upgrading_an_older_install_moves_the_360_extensions_to_their_progid() {
 }
 
 #[test]
-fn upgrading_an_older_install_gives_pictures_and_models_their_own_icons() {
+fn upgrading_an_older_install_gives_pictures_models_and_360_pictures_their_own_icons() {
     let (sandbox, paths, engine) = shared_sandbox();
     let exe = paths.install_dir.join("lanterna.exe").display().to_string();
     let old = Value::String(format!(r#""{exe}",0"#));
@@ -1118,13 +1118,24 @@ fn upgrading_an_older_install_gives_pictures_and_models_their_own_icons() {
             old.clone(),
         );
     }
+    let insp = r"Software\Classes\.insp\OpenWithProgids";
+    sandbox.set(insp, "Lanterna.ImageFile", Value::String(String::new()));
+    sandbox.set(insp, "Foreign.Insp", Value::String(String::new()));
     engine.install_silent(FIXTURE, None).unwrap();
+    let names = |name| sandbox.registry.get(insp, name).unwrap();
+    assert!(names("Lanterna.ImageFile").is_none());
+    assert!(names("Lanterna.Image360File").is_some());
+    assert!(names("Foreign.Insp").is_some());
     let icon = |class: &str| {
         sandbox
             .registry
             .get(&format!(r"Software\Classes\{class}\DefaultIcon"), "")
             .unwrap()
     };
+    assert_eq!(
+        icon("Lanterna.Image360File"),
+        Some(Value::String(format!(r#""{exe}",-7"#)))
+    );
     assert_eq!(
         icon("Lanterna.ImageFile"),
         Some(Value::String(format!(r#""{exe}",-5"#)))

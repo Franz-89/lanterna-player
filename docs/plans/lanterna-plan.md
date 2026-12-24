@@ -1216,7 +1216,7 @@ Still to do, found during this work:
 ### 5.B Brand icons and file icons
 
 - Request: the app icon and the file icons must use the lantern drawn inside the app (`draw_lantern`), not the old placeholder; the lantern on the start screen must always show, also with "Continua a guardare" rows; file icons tell the type apart by shape, in Lanterna colours only: film strip (video), photo print (image), record in its sleeve (audio), solid cube (3D model); 360 files get a "360" badge in the bottom-right corner.
-- Decision: SVG sources in `shared/brand/`, one generator for every platform output (`.ico`, `.icns`, hicolor PNGs). Image and 3D model icons are wired on Windows and macOS; the 360 picture icon is drawn but wired nowhere (no extension of its own).
+- Decision: SVG sources in `shared/brand/`, one generator for every platform output (`.ico`, `.icns`, hicolor PNGs). Image and 3D model icons are wired on Windows and macOS; the 360 picture icon is wired to `.insp` (Windows `Lanterna.Image360File`, macOS own document type).
 - Decision: a different icon per file content (a 360 `.mp4` or `.jpg`) needs a thumbnail provider per platform: later, separate step. Now only the extensions that are 360 by themselves get the badge (`.insv`, `.osv`; `.insp` with the image viewer).
 - [x] SVG sources in `shared/brand/` (app, video, video 360, audio, image, image 360, 3D) and generator for all platform icons (`tools/make-icons.py`)
 - [x] Windows: new app icon, video/audio/360 file icons in the exe, ProgID `Lanterna.Video360File` for `.insv`/`.osv` in the installer and in the language refresh

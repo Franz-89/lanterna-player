@@ -19,6 +19,8 @@ const AUDIO_CLASS: &str = "Software\\Classes\\Lanterna.AudioFile";
 const VIDEO_360_CLASS: &str = "Software\\Classes\\Lanterna.Video360File";
 const IMAGE_CLASS: &str = "Software\\Classes\\Lanterna.ImageFile";
 
+const IMAGE_360_CLASS: &str = "Software\\Classes\\Lanterna.Image360File";
+
 const MODEL_CLASS: &str = "Software\\Classes\\Lanterna.ModelFile";
 
 const CAPABILITIES_KEY: &str = "Software\\Lanterna\\Capabilities";
@@ -85,12 +87,17 @@ fn association_values(lang: Lang) -> Vec<(&'static str, Vec<(&'static str, &'sta
     let audio = strings::text_in(lang, Key::FileTypeAudio);
     let video_360 = strings::text_in(lang, Key::FileTypeVideo360);
     let image = strings::text_in(lang, Key::FileTypeImage);
+    let image_360 = strings::text_in(lang, Key::FileTypeImage360);
     let model = strings::text_in(lang, Key::FileTypeModel);
     let description = strings::text_in(lang, Key::AppDescription);
     vec![
         (VIDEO_CLASS, vec![("", video), ("FriendlyTypeName", video)]),
         (AUDIO_CLASS, vec![("", audio), ("FriendlyTypeName", audio)]),
         (IMAGE_CLASS, vec![("", image), ("FriendlyTypeName", image)]),
+        (
+            IMAGE_360_CLASS,
+            vec![("", image_360), ("FriendlyTypeName", image_360)],
+        ),
         (MODEL_CLASS, vec![("", model), ("FriendlyTypeName", model)]),
         (
             VIDEO_360_CLASS,

@@ -5,15 +5,15 @@ description: How the Windows app builds and is checked: workspace crates, build.
 tags: [windows, build, cargo, tools]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T11:52:58+01:00
+timestamp: 2026-12-24T12:19:29+01:00
 covers: [windows/Cargo.toml, windows/build.rs, windows/lanterna.manifest, windows/lanterna.rc, windows/assets/**, windows/tools/**, windows/kit/Cargo.toml, windows/kit/build.rs, windows/kit/src/lib.rs, windows/kit/src/window.rs, windows/src/tests.rs, windows/.gitignore]
-src_hash: 265614e3a829
+src_hash: b6a1ae4c12f7
 ---
 PURPOSE: Build the Windows player (`lanterna.exe`) from the root cargo workspace and run it against a local libmpv; check the UI with real-input scripts that a headless CI runner cannot run.
 ENTRY: `cargo build --release -p lanterna` → `target/release/lanterna.exe`; `windows/build.rs` (resources + staging); `windows/kit/build.rs` (generated tables); `windows/tools/*.ps1` (checks)
 FLOW:
 1. Prerequisites: Rust stable, Visual Studio Build Tools (C++), Windows SDK; libmpv in `vendor/libmpv/` (local staging): `libmpv-2.dll`, FFmpeg DLLs (`avcodec-N.dll`, ...), `ffmpeg.exe`, `licenses/`. Build it with `libmpv/build-libmpv.sh` (see system/release-ci) or download the pinned CI asset.
-2. `windows/build.rs`: writes a generated `.rc` = `lanterna.rc` (manifest + app icon `assets/lanterna.ico` as id 1 + file-type icons `assets/file-{video,audio,video-360,image,model}.ico` as ids 2-6, used by the installer as `"<exe>",-N`) + a VERSIONINFO from `CARGO_PKG_VERSION`, compiles it with `embed-resource`; copies `vendor/libmpv/*` (libmpv, FFmpeg DLLs, `ffmpeg.exe`), `vendor/libmpv/licenses/`, `shared/icons/material/LICENSE` (as `licenses/Material-Symbols-Apache-2.0.txt`) and `windows/installer/THIRD-PARTY-NOTICES.txt` next to the exe in `target/<profile>/`. A missing `libmpv-2.dll` is only a cargo warning; the player then fails at start.
+2. `windows/build.rs`: writes a generated `.rc` = `lanterna.rc` (manifest + app icon `assets/lanterna.ico` as id 1 + file-type icons `assets/file-{video,audio,video-360,image,model,image-360}.ico` as ids 2-7, used by the installer as `"<exe>",-N`; build.rs makes every `assets/*.ico` path of the script absolute, no list) + a VERSIONINFO from `CARGO_PKG_VERSION`, compiles it with `embed-resource`; copies `vendor/libmpv/*` (libmpv, FFmpeg DLLs, `ffmpeg.exe`), `vendor/libmpv/licenses/`, `shared/icons/material/LICENSE` (as `licenses/Material-Symbols-Apache-2.0.txt`) and `windows/installer/THIRD-PARTY-NOTICES.txt` next to the exe in `target/<profile>/`. A missing `libmpv-2.dll` is only a cargo warning; the player then fails at start.
 - `windows/build.rs` also compiles the model shader: `shared/build/model_shader.rs` `generate` (naga, build dependency) turns `core/shaders/model.wgsl` into HLSL SM 5.0, `D3DCompile` (d3dcompiler_47 through raw-dylib, warnings as errors, a failure prints the compiler's text and stops the build) writes `model_vs.dxbc` and `model_ps.dxbc` into `OUT_DIR`, which `windows/src/model_view/d3d/pipeline.rs` includes; nothing compiles at run time.
 3. `windows/kit/build.rs`: includes `shared/build/{i18n_catalog,icons}.rs` with `#[path]`, validates `shared/i18n/*.toml`, validates the Material SVGs in `shared/icons/material/` inside `0..=24`, and writes `i18n.rs` and `icons.rs` into `OUT_DIR` (see system/shared-generators, no Python needed).
 4. Run: `target/release/lanterna.exe [file ...]`; developer switches `--measure`, `--profile-dir <dir>`, `--verbose`, `--mpv-opt k=v`, `--dpi <n>` (parsed in `windows/src/main.rs`, unit-tested in `windows/src/tests.rs`).

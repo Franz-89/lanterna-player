@@ -112,6 +112,20 @@
         </dict>
         <dict>
             <key>CFBundleTypeName</key>
+            <string>360 picture</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>FileImage360</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>io.github.franz-89.lanterna.insp</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
             <string>Audio</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
@@ -501,6 +515,25 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>insv</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.insp</string>
+            <key>UTTypeIconFile</key>
+            <string>FileImage360</string>
+            <key>UTTypeDescription</key>
+            <string>Insta360 picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.jpeg</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>insp</string>
                 </array>
             </dict>
         </dict>
@@ -1116,7 +1149,6 @@
                 <array>
                     <string>jps</string>
                     <string>mpo</string>
-                    <string>insp</string>
                     <string>jfif</string>
                 </array>
             </dict>

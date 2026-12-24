@@ -28,9 +28,10 @@ $videoExts = @(ExtList 'VIDEO_EXTENSIONS')
 $audioExts = @(ExtList 'AUDIO_EXTENSIONS')
 $video360Exts = @('insv', 'osv')
 $videoExts = @($videoExts | Where-Object { $video360Exts -notcontains $_ })
-$imageExts = @(ExtList 'IMAGE_EXTENSIONS')
+$image360Exts = @('insp')
+$imageExts = @(ExtList 'IMAGE_EXTENSIONS' | Where-Object { $image360Exts -notcontains $_ })
 $modelExts = @(ExtList 'EXTENSIONS' 'core\src\model3d\format.rs')
-$exts = $videoExts + $video360Exts + $audioExts + $imageExts + $modelExts
+$exts = $videoExts + $video360Exts + $audioExts + $imageExts + $image360Exts + $modelExts
 # Pictures another program edits are offered in "Open with" only, not on the Default apps page.
 $openWithOnly = @('svg', 'svgz', 'psd')
 
@@ -169,7 +170,7 @@ try {
     Check 'RegisteredApplications entry' ((RegValue $sb 'Software\RegisteredApplications' 'Lanterna') -eq 'Software\Lanterna\Capabilities')
     Check 'automatic updates on by default (AutoUpdate = 1)' ((RegValue $sb 'Software\Lanterna' 'AutoUpdate') -eq 1)
     Check 'Language value written' (-not [string]::IsNullOrEmpty((RegValue $sb 'Software\Lanterna' 'Language')))
-    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $video360Exts; ProgID = 'Lanterna.Video360File' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' }, @{ Exts = $imageExts; ProgID = 'Lanterna.ImageFile' }, @{ Exts = $modelExts; ProgID = 'Lanterna.ModelFile' })) {
+    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $video360Exts; ProgID = 'Lanterna.Video360File' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' }, @{ Exts = $imageExts; ProgID = 'Lanterna.ImageFile' }, @{ Exts = $image360Exts; ProgID = 'Lanterna.Image360File' }, @{ Exts = $modelExts; ProgID = 'Lanterna.ModelFile' })) {
         $missing = $group.Exts | Where-Object { (RegNames $sb "Software\Classes\.$_\OpenWithProgids") -notcontains $group.ProgID }
         Check "OpenWithProgids for $($group.ProgID) ($($group.Exts.Count) extensions)" (-not $missing)
         $supported = RegNames $sb 'Software\Classes\Applications\lanterna.exe\SupportedTypes'
@@ -236,7 +237,7 @@ try {
     Check 'Applications key gone' (-not (RegExists $sb 'Software\Classes\Applications\lanterna.exe'))
     Check 'Capabilities key gone' (-not (RegExists $sb 'Software\Lanterna'))
     Check 'RegisteredApplications value gone' ((RegNames $sb 'Software\RegisteredApplications') -notcontains 'Lanterna')
-    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $video360Exts; ProgID = 'Lanterna.Video360File' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' }, @{ Exts = $imageExts; ProgID = 'Lanterna.ImageFile' }, @{ Exts = $modelExts; ProgID = 'Lanterna.ModelFile' })) {
+    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $video360Exts; ProgID = 'Lanterna.Video360File' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' }, @{ Exts = $imageExts; ProgID = 'Lanterna.ImageFile' }, @{ Exts = $image360Exts; ProgID = 'Lanterna.Image360File' }, @{ Exts = $modelExts; ProgID = 'Lanterna.ModelFile' })) {
         $left = $group.Exts | Where-Object { (RegNames $sb "Software\Classes\.$_\OpenWithProgids") -contains $group.ProgID }
         Check "OpenWithProgids values gone for $($group.ProgID)" (-not $left)
     }

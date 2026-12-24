@@ -50,6 +50,7 @@ def outputs():
         ("windows", ROOT / "windows/assets/file-video-360.ico", "ico", "video-360"),
         ("windows", ROOT / "windows/assets/file-image.ico", "ico", "image"),
         ("windows", ROOT / "windows/assets/file-model.ico", "ico", "model-3d"),
+        ("windows", ROOT / "windows/assets/file-image-360.ico", "ico", "image-360"),
         ("site", ROOT / "site/lanterna.ico", "ico", "app"),
         ("macos", ROOT / "macos/Assets/Lanterna.icns", "icns", "app-macos"),
         ("macos", ROOT / "macos/Assets/FileVideo.icns", "icns", "video"),
@@ -57,6 +58,7 @@ def outputs():
         ("macos", ROOT / "macos/Assets/FileVideo360.icns", "icns", "video-360"),
         ("macos", ROOT / "macos/Assets/FileImage.icns", "icns", "image"),
         ("macos", ROOT / "macos/Assets/FileModel.icns", "icns", "model-3d"),
+        ("macos", ROOT / "macos/Assets/FileImage360.icns", "icns", "image-360"),
     ]
     for d in sorted(LINUX_ICONS.glob("*x*")):
         size = int(d.name.split("x")[0])

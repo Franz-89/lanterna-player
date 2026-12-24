@@ -5,9 +5,9 @@ description: SVG icon sources in shared/brand and the generator that rasterises 
 tags: [icons, brand, build, tools]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T11:52:58+01:00
+timestamp: 2026-12-24T12:19:29+01:00
 covers: [shared/brand/**, tools/make-icons.py]
-src_hash: fb065db71d2d
+src_hash: 0ce2fd53f92d
 ---
 PURPOSE: One set of SVG artwork is the single source of every app and file-type icon; platforms never get hand-drawn copies.
 ENTRY: tools/make-icons.py (`main`, `outputs`)
@@ -17,9 +17,9 @@ FLOW:
 3. `build_ico` / `build_icns` / PNG writers emit each file; a file is rewritten only when its bytes change; each output is reopened with Pillow to verify.
 DATA:
 - Sources (256 viewBox, transparent): `app` (Windows, Linux, site), `app-macos` (macOS app tile), `video`, `audio`, `video-360` (+ `-small`), `image`, `image-360` (+ `-small`), `model-3d`.
-- Windows: `windows/assets/lanterna.ico`, `file-video.ico`, `file-audio.ico`, `file-video-360.ico`, `file-image.ico`, `file-model.ico`, sizes 16 20 24 32 40 48 64 96 128 256, PNG-encoded entries.
+- Windows: `windows/assets/lanterna.ico`, `file-video.ico`, `file-audio.ico`, `file-video-360.ico`, `file-image.ico`, `file-model.ico`, `file-image-360.ico`, sizes 16 20 24 32 40 48 64 96 128 256, PNG-encoded entries.
 - Site: `site/lanterna.ico` from `app`.
-- macOS: `macos/Assets/Lanterna.icns`, `FileVideo.icns`, `FileAudio.icns`, `FileVideo360.icns`, `FileImage.icns`, `FileModel.icns`, 16 to 1024 with @2x entries.
+- macOS: `macos/Assets/Lanterna.icns`, `FileVideo.icns`, `FileAudio.icns`, `FileVideo360.icns`, `FileImage.icns`, `FileModel.icns`, `FileImage360.icns`, 16 to 1024 with @2x entries.
 - Linux: `linux/data/icons/hicolor/<N>x<N>/apps/io.github.franz_89.lanterna-player.png` and `.../mimetypes/io.github.franz_89.lanterna-player.video-360.png` for every `<N>x<N>` folder present.
 - `image` and `model-3d` feed the picture and 3D model icons of Windows and macOS. `image-360` (+ `-small`) has no output row: no file extension is 360 picture by itself, so no platform can show it per type.
 CONTRACT: `python tools/make-icons.py [--chrome PATH] [--only NAME...]`; NAME = output file name or group (`windows`, `site`, `macos`, `linux-app`, `linux-mime`). Needs Python 3, Pillow, Chrome or Chromium.

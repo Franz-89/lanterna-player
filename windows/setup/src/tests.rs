@@ -310,6 +310,7 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
         file_type_video: "Video".into(),
         file_type_audio: "Audio".into(),
         file_type_image: "Image".into(),
+        file_type_image_360: "Image 360".into(),
         file_type_model: "Model".into(),
         app_description: "Player".into(),
         ..InstallOptions::default()
@@ -397,8 +398,14 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
         value: Value::String(data.into()),
     };
     let command = format!(r#""{}\lanterna.exe" "%1""#, dir.display());
+    let pictures: Vec<&str> = IMAGE_EXTENSIONS
+        .iter()
+        .copied()
+        .filter(|ext| *ext != "insp")
+        .collect();
     let newer = [
-        ("Lanterna.ImageFile", "Image", IMAGE_EXTENSIONS, 5),
+        ("Lanterna.ImageFile", "Image", &pictures[..], 5),
+        ("Lanterna.Image360File", "Image 360", &["insp"][..], 7),
         ("Lanterna.ModelFile", "Model", MODEL_EXTENSIONS, 6),
     ];
     for (id, label, extensions, icon_id) in newer {
@@ -512,6 +519,21 @@ fn the_360_containers_move_from_the_video_progid_to_their_own() {
         icon("Lanterna.ModelFile"),
         Some(Value::String(format!(r#""{exe}",-6"#)))
     );
+    assert_eq!(
+        icon("Lanterna.Image360File"),
+        Some(Value::String(format!(r#""{exe}",-7"#)))
+    );
+    let insp = r"Software\Classes\.insp\OpenWithProgids";
+    let names: Vec<_> = plan
+        .iter()
+        .filter(|e| e.key == insp)
+        .map(|e| &*e.name)
+        .collect();
+    assert_eq!(names, ["Lanterna.Image360File"]);
+    assert!(
+        registry::stale_values()
+            .contains(&Removal::Value(insp.into(), "Lanterna.ImageFile".into()))
+    );
 }
 
 #[test]
@@ -543,8 +565,14 @@ fn uninstall_plan_matches_inno_ownership_flags() {
     ));
     expected.insert(Removal::Value(PRODUCT_KEY.into(), "Language".into()));
     expected.insert(Removal::Tree(UNINSTALL_KEY.into()));
+    let pictures: Vec<&str> = IMAGE_EXTENSIONS
+        .iter()
+        .copied()
+        .filter(|ext| *ext != "insp")
+        .collect();
     for (id, extensions) in [
-        ("Lanterna.ImageFile", IMAGE_EXTENSIONS),
+        ("Lanterna.ImageFile", &pictures[..]),
+        ("Lanterna.Image360File", &["insp"][..]),
         ("Lanterna.ModelFile", MODEL_EXTENSIONS),
     ] {
         expected.insert(Removal::Tree(format!(r"Software\Classes\{id}")));
