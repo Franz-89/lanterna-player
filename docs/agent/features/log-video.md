@@ -5,7 +5,7 @@ description: Conversion of log-recorded camera video (S-Log3, V-Log, D-Log, Appl
 tags: [video, color, log, lut]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T13:46:33+01:00
+timestamp: 2026-12-24T14:06:42+01:00
 covers: [core/src/media/log_video.rs, core/src/media/log_video/**, core/src/engine/player/log_colors.rs]
 src_hash: 3405ae10164f
 ---
@@ -32,7 +32,7 @@ RULES:
 GOTCHAS:
 - Windows screenshots (`screenshot-to-file ... video`) include the hook and show Rec.709 signal values (no display transfer). On macOS and Linux the host draws the frame for the file, with the hook (features/screenshots). Seek-preview thumbnails (headless mpv) and cast (ffmpeg) are unconverted.
 - Until mpv reports the range and pixel format of a load, the hook is the limited 10-bit variant; the first frame can show it.
-- The hook works at once, the retag filter only with the next frame it passes; paused at the end of a file mpv decodes the last frame again, which takes some tenths of a second with the picture half converted. `Player::wait_for_log_colors` ends when the filter's output is there.
+- The hook works at once, the retag filter only with the next frame it passes; paused at the end of a file mpv decodes the last frame again, which takes some tenths of a second with the picture half converted. `Player::wait_for_log_colors` ends when mpv's output has both the curve and the primaries the filter gives (or, with the conversion off, the file's own): a wide-gamut recording with the ordinary curve differs only in its primaries. 2 s at most.
 - `FILTER` falls back to `max-luma=203` for an mpv without `sig-peak`.
 - macOS: `PlayerController.setLogColors` calls `waitForLogColors` before it reports, else the output is chosen from the old curve and stays wrong on a still frame. On a paused video it also keeps the old picture on screen until both halves are in (features/video-render-macos). `GLRenderer` reads `video-out-params/gamma` (after the retag) and re-decides the output when the conversion changes, so an HLG/PQ clip converted to SDR leaves EDR.
 - Texture format name is `rgba16` (unorm); `rgba16f` is not recognised.
