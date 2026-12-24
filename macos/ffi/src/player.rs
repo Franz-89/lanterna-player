@@ -262,6 +262,21 @@ impl Player {
         }
     }
 
+    /// The window draws the subtitles (a 360 video), or mpv does; it holds for the files opened later too.
+    pub fn set_subtitles_on_host(&self, on: bool) -> Res<()> {
+        Ok(self.inner.set_subtitles_on_host(on)?)
+    }
+
+    /// What the window has to draw now. A round trip to mpv: call it off the main thread.
+    pub fn host_subtitles(&self) -> Res<HostSubtitles> {
+        let text = self.inner.host_subtitles()?;
+        Ok(HostSubtitles {
+            primary: text.primary,
+            secondary: text.secondary,
+            secondary_position: text.secondary_position,
+        })
+    }
+
     /// Subtitle delay of the current file in seconds (saved with the file's preferences).
     pub fn set_subtitle_delay(&self, seconds: f64) -> Res<()> {
         Ok(self.inner.set_subtitle_delay(seconds)?)

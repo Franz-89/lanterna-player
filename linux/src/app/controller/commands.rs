@@ -310,6 +310,13 @@ impl Controller {
         });
     }
 
+    /// The window draws the subtitles (a 360 video), or mpv does.
+    pub fn set_subtitles_on_host(&self, on: bool) {
+        self.run("subtitles on the window", None, move |p| {
+            p.set_subtitles_on_host(on)
+        });
+    }
+
     /// Adds an external subtitle file and selects it; the result comes back as
     /// [`Update::SubtitlesLoaded`].
     pub fn add_subtitle_file(&self, path: PathBuf) {

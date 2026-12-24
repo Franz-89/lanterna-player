@@ -109,6 +109,11 @@ impl App {
     /// The skip key, or a click on the button: skip the chapter being played, or undo an automatic
     /// skip.
     pub(crate) fn skip_now(&mut self) {
+        // The local player is paused while a TV plays: a skip would only move it.
+        if self.cast_active() {
+            self.osd(Osd::Text(Key::SkipNothing));
+            return;
+        }
         if matches!(self.series.skip_shown, SkipShown::Undo(_)) {
             if let Some(target) = self.series.skip.undo() {
                 self.seek_for_skip(target);
