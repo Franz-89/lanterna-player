@@ -273,6 +273,7 @@ fn panel_view<'a>(status: Status, lines: &'a [Line], current: Option<usize>) -> 
         translations: true,
         can_save: !lines.is_empty(),
         can_translate: !lines.is_empty(),
+        can_recognise: !lines.is_empty(),
     }
 }
 
@@ -472,6 +473,7 @@ fn the_transcript_looks_right() {
                         shown.can_save = false;
                     }
                     shown.can_translate &= !casting;
+                    shown.can_recognise &= !casting;
                     let words = crate::transcript::Words {
                         casting,
                         ..italian()

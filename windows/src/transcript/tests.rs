@@ -82,7 +82,13 @@ fn another_file_is_told_apart_from_the_same_one() {
         media: media(60.0, Some(0)),
     }));
     assert!(!loads.told(&Input::Start));
-    assert!(loads.told(&Input::Closed { file: 2 }));
+    let next = |duration| Input::Loaded {
+        file: 2,
+        media: media(duration, Some(0)),
+    };
+    assert!(loads.told(&next(0.0)), "the next file of a list");
+    assert!(!loads.told(&next(60.0)), "its length came later");
+    assert!(loads.told(&Input::Closed { file: 3 }));
 }
 
 #[test]

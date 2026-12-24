@@ -108,8 +108,14 @@ struct Loads {
 }
 
 impl Loads {
-    /// True when another file is on its way, or the open one is gone.
+    /// True when the panel shows, or is about to show, another file than before.
     fn told(&mut self, input: &Input<'_>) -> bool {
+        // The next file of a list comes without having been announced.
+        let another = match *input {
+            Input::Opening { .. } | Input::Closed { .. } => true,
+            Input::Loaded { file, .. } => file != self.number,
+            _ => false,
+        };
         match *input {
             Input::Opening { file } => (self.number, self.opening) = (file, true),
             Input::OpenRefused { loading } => self.opening &= loading,
@@ -118,7 +124,7 @@ impl Loads {
             }
             _ => {}
         }
-        matches!(input, Input::Opening { .. } | Input::Closed { .. })
+        another
     }
 
     /// The number to tell the loaded file again with, for the controller to take it as the same

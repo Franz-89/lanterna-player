@@ -70,6 +70,7 @@ fn the_language_button_says_what_it_is_when_it_has_the_room() {
         translations: false,
         can_save: false,
         can_translate: false,
+        can_recognise: false,
     };
     view.update(empty, words(), Instant::now());
     assert_eq!(
@@ -124,6 +125,7 @@ fn only_a_message_that_is_cut_has_a_tooltip() {
             translations: false,
             can_save: true,
             can_translate: true,
+            can_recognise: true,
         };
         view.update(shown, words(), Instant::now());
         assert!(view.message().is_some(), "{width}");
