@@ -7,7 +7,7 @@
 //! before them; else two, Copy and Save always on the second. A failure that does not fit before the buttons
 //! of its row has a row of its own above them.
 //!
-//! A [`Notice`] takes the place of the message of the state for a while.
+//! The language gives way to a failure that would otherwise need that row. A [`Notice`] takes the place of the message of the state for a while.
 
 use std::time::Duration;
 
@@ -112,6 +112,8 @@ pub(super) struct Footer {
     first_row: usize,
     /// The message has a row of its own above the buttons.
     above: bool,
+    /// The Language button, while a failure has its place.
+    gave_way: Option<Button>,
     message: Option<Message>,
     notice: Option<Notice>,
     has_lines: bool,
@@ -207,7 +209,8 @@ impl Footer {
                     | Status::Failed(_)
             )
         {
-            buttons.push(button(Part::Language, true, "menu_speech_language"));
+            let can = view.can_recognise;
+            buttons.push(button(Part::Language, can, "menu_speech_language"));
         }
         let start = |label| Some(button(Part::Start, true, label));
         buttons.extend(match view.status {
@@ -252,6 +255,7 @@ impl Footer {
             buttons,
             first_row: 0,
             above: false,
+            gave_way: None,
             message: message(view.status, view.translation, has_lines),
             notice: None,
             has_lines,
@@ -330,22 +334,43 @@ impl Footer {
             .unwrap_or(least)
     }
 
+    /// Whether the failure needs a row of its own, and how many buttons go on the first row.
+    fn failure_split(&self, inner: f32) -> (bool, usize) {
+        let kept = FAILURE_W + GAP;
+        let first = self.split(inner, kept);
+        let fits = Self::width_of(&self.buttons[..first]) + kept <= inner;
+        let without = self.split(inner, 0.0);
+        match fits || without == 0 {
+            true => (false, first),
+            false => (true, without),
+        }
+    }
+
     pub(super) fn lay_out(&mut self, width: f32, height: f32) {
+        if let Some(language) = self.gave_way.take() {
+            self.buttons.insert(0, language);
+        }
         let inner = (width - 2.0 * AUDIO_PAD).max(0.0);
         let has_message = self.message().is_some();
         let beside = has_message && self.has_lines;
         let kept = |w: f32| if beside { w + GAP } else { 0.0 };
         (self.above, self.first_row) = if beside && self.failure() {
-            let first = self.split(inner, kept(FAILURE_W));
-            let fits = Self::width_of(&self.buttons[..first]) + kept(FAILURE_W) <= inner;
-            let without = self.split(inner, 0.0);
-            match fits || without == 0 {
-                true => (false, first),
-                false => (true, without),
-            }
+            self.failure_split(inner)
         } else {
             (false, self.split(inner, kept(MESSAGE_MIN_W)))
         };
+        // The language gives way when that spares the failure a row.
+        let language = self.buttons.first().map(|b| b.part) == Some(Part::Language);
+        if self.above && language {
+            let language = self.buttons.remove(0);
+            match self.failure_split(inner) {
+                (false, first) => {
+                    (self.above, self.first_row) = (false, first);
+                    self.gave_way = Some(language);
+                }
+                (true, _) => self.buttons.insert(0, language),
+            }
+        }
         let message_y = self.top(height) + GAP;
         let above = self.above;
         let first_y = message_y + if above { BUTTON_H + GAP } else { 0.0 };

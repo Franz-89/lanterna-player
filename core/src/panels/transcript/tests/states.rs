@@ -100,6 +100,15 @@ fn check(
             | Status::Stopped { .. }
             | Status::Failed(_)
     ) && !translating_now;
+    // It gives way to a failure that would not fit before the buttons.
+    let failure = match status {
+        Status::Failed(_) => true,
+        Status::Stopped { .. } => {
+            matches!(translation, Translation::Failed(_))
+        }
+        _ => false,
+    };
+    let language = language && !(has_lines && failure);
     let mut expected: Vec<Part> = language.then_some(Language).into_iter().collect();
     expected.extend(action);
     expected.extend(match translation {

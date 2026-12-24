@@ -111,6 +111,7 @@ struct Drawn {
     shows: bool,
     can_save: bool,
     can_translate: bool,
+    can_recognise: bool,
     target: String,
     spoken: Option<String>,
 }
@@ -251,6 +252,7 @@ impl Controller {
         self.forget_lost_translation();
         self.look_up_text(a);
         self.look_up_translation(a);
+        self.start_wanted(a);
         if self.drawn() != before {
             a.push(Action::Changed);
         }
@@ -325,9 +327,17 @@ impl Controller {
         lang::transcript_target(&default).map_or(default, str::to_string)
     }
 
+    /// A transcription could start: there is an engine, no TV plays and no file is being opened.
+    pub fn can_recognise(&self) -> bool {
+        self.recognition && !self.casting && !self.loading
+    }
+
     /// There is some text and nothing is running.
     pub fn can_save(&self) -> bool {
-        !self.lines.is_empty() && self.run.is_none() && self.translating.is_none()
+        !self.lines.is_empty()
+            && self.run.is_none()
+            && self.translating.is_none()
+            && !self.translated.wanted
     }
 
     /// The models are in use: they cannot be deleted, and no other feature may start a run by
@@ -351,6 +361,7 @@ impl Controller {
             shows: self.show_translations,
             can_save: self.can_save(),
             can_translate: self.can_translate(),
+            can_recognise: self.can_recognise(),
             target: self.target(),
             spoken: self.settings.speech_language.clone(),
         }

@@ -27,7 +27,7 @@ pub(super) struct Translated {
     /// How far the run that caught up with the text had got.
     percent: u8,
     /// A language was chosen and waits for the lookup of what is saved for it.
-    wanted: bool,
+    pub(super) wanted: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -137,17 +137,36 @@ impl Controller {
     }
 
     /// The run the user asked for, unless it is complete already. For audio that seems to be in the
-    /// target by now it waits for the language to change.
+    /// target by now it waits for the language to change. While a file is being opened it stays asked
+    /// for; while the models are being deleted it is refused, as the button does.
     fn start_asked(&mut self, a: &mut Actions) {
-        self.translated.wanted = false;
         let target = self.target();
         if self.same_language(&target) {
+            self.translated.wanted = false;
             self.follow = self.followed(target);
-        } else if let Some(key) = self.entry.text.key()
+            return;
+        }
+        if self.loading && !matches!(self.translated.end, Some(End::Complete)) {
+            self.translated.wanted = true;
+            return;
+        }
+        self.translated.wanted = false;
+        if let Some(key) = self.entry.text.key()
             && self.could_translate()
-            && !self.models_deleting
         {
-            self.start_translation(key, a);
+            if self.models_deleting {
+                a.push(Action::ModelsBusy);
+            } else {
+                self.start_translation(key, a);
+            }
+        }
+    }
+
+    /// What was asked for and could not start when its saved copy was answered.
+    pub(super) fn start_wanted(&mut self, a: &mut Actions) {
+        if self.translated.wanted && self.translated.looked && self.translated.looking_up.is_none()
+        {
+            self.start_asked(a);
         }
     }
 

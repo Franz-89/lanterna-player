@@ -1813,3 +1813,54 @@ fn another_spoken_language_is_another_text_and_the_first_comes_back() {
     assert_eq!(b.c.status(), Status::Ready);
     assert_eq!(b.texts(), ["one", "two"]);
 }
+
+// ----- what can be done while a file is opened, a TV plays or the models are deleted
+
+#[test]
+fn recognition_can_start_only_with_an_engine_here_and_no_file_being_opened() {
+    let mut b = Bench::ready();
+    assert!(b.c.can_recognise());
+    b.does(Input::Opening { file: 2 });
+    assert!(!b.c.can_recognise(), "opening");
+    b.does(Input::OpenRefused { loading: false });
+    assert!(b.c.can_recognise());
+    b.casting = true;
+    b.around();
+    assert!(!b.c.can_recognise(), "casting");
+    assert!(!Controller::new(false).can_recognise(), "no engine");
+}
+
+/// A language chosen while its saved copy is still looked up.
+fn chosen_and_looked_up() -> Bench {
+    let mut b = Bench::ready();
+    assert!(!translates(&b.does(Input::Translate("it".into()))));
+    b
+}
+
+#[test]
+fn a_choice_waits_for_the_file_that_was_being_opened() {
+    let mut b = chosen_and_looked_up();
+    b.does(Input::Opening { file: 2 });
+    assert!(!translates(&b.answer_lookup(None, false)));
+    assert!(matches!(b.c.translation(), Translation::Working { .. }));
+    assert!(translates(&b.does(Input::OpenRefused { loading: false })));
+}
+
+#[test]
+fn a_choice_that_finds_the_models_being_deleted_says_so_and_ends() {
+    let mut b = chosen_and_looked_up();
+    b.deleting = true;
+    b.around();
+    let answered = b.answer_lookup(None, false);
+    assert!(answered.contains(&Action::ModelsBusy), "{answered:?}");
+    assert!(!translates(&answered));
+    assert_eq!(b.c.translation(), Translation::None);
+    b.deleting = false;
+    assert!(!translates(&b.around()));
+}
+
+#[test]
+fn nothing_is_saved_while_a_choice_is_looked_up() {
+    let b = chosen_and_looked_up();
+    assert!(!b.c.can_save());
+}

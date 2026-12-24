@@ -69,6 +69,8 @@ pub struct View<'a> {
     pub can_save: bool,
     /// Translate would do something now (`Controller::can_translate`).
     pub can_translate: bool,
+    /// A transcription could start (`Controller::can_recognise`): the Language button is off when not.
+    pub can_recognise: bool,
 }
 
 impl<'a> View<'a> {
@@ -82,6 +84,7 @@ impl<'a> View<'a> {
             translations: controller.shows_translations(),
             can_save: controller.can_save(),
             can_translate: controller.can_translate(),
+            can_recognise: controller.can_recognise(),
         }
     }
 }
@@ -393,9 +396,11 @@ impl TranscriptPanel {
     }
 
     fn set_notice(&mut self, notice: Option<(Notice, Instant)>) {
+        let was = self.footer.rect(self.focus);
         self.notice = notice;
         self.footer.set_notice(notice.map(|(notice, _)| notice));
         self.footer.lay_out(self.width, self.height);
+        self.mend_focus(was);
     }
 
     /// True when a notice was over and is gone.

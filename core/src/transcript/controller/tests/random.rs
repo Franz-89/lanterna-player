@@ -32,6 +32,8 @@ impl Random {
 /// What kind of input the actions answer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
+    /// The file being opened was refused, and no other is on its way.
+    Refused,
     Start,
     Translate,
     /// New text of the recognition at work.
@@ -159,7 +161,9 @@ impl World {
                     assert!(open && !self.casting && !self.shut, "seed {seed}");
                     let waited = self.caught_up || self.dropped || self.asked;
                     let followed = matches!(kind, Kind::Text | Kind::Done) && waited;
-                    let answered = kind == Kind::Looked && self.asked;
+                    // A choice starts when its saved copy is answered, or once a file that was
+                    // being opened is refused.
+                    let answered = matches!(kind, Kind::Looked | Kind::Refused) && self.asked;
                     self.forget();
                     // Before the first news of its surroundings it has no interface language.
                     let interface = if self.told { "en" } else { "" };
@@ -198,7 +202,11 @@ impl World {
                 }
                 Action::ModelsBusy => {
                     assert!(self.deleting, "seed {seed}");
-                    assert!(matches!(kind, Kind::Start | Kind::Translate), "seed {seed}");
+                    let chosen = matches!(kind, Kind::Looked | Kind::Refused) && self.asked;
+                    assert!(
+                        matches!(kind, Kind::Start | Kind::Translate) || chosen,
+                        "seed {seed}"
+                    );
                 }
                 // The app writes it down; another target drops what was asked for.
                 Action::KeepTranscriptLanguage(code) => {
@@ -428,9 +436,13 @@ fn any_order_of_inputs_keeps_the_rules() {
                     world.file += 1;
                     Input::Opening { file: world.file }
                 }
-                3 => Input::OpenRefused {
-                    loading: random.below(4) == 0,
-                },
+                3 => {
+                    let loading = random.below(4) == 0;
+                    if !loading {
+                        kind = Kind::Refused;
+                    }
+                    Input::OpenRefused { loading }
+                }
                 4 => {
                     let spoken = random
                         .pick(&[None, None, None, Some("en".into())])
