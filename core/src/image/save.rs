@@ -36,9 +36,9 @@ mod extras;
 mod integrity;
 mod jpeg_in;
 mod jpeg_out;
-mod orient;
+pub(super) mod orient;
 mod photoshop;
-mod png_in;
+pub(super) mod png_in;
 mod png_out;
 mod policy;
 mod profile;
@@ -214,7 +214,8 @@ fn policy_facts(path: &Path) -> policy::Facts {
 /// What of the original does not come along, from what the file holds.
 fn lost(path: &Path, facts: &Facts) -> Vec<Dropped> {
     let mut lost = Vec::new();
-    if find_gain_map(path, &facts.meta).is_some() {
+    let gain_map = find_gain_map(path, &facts.meta).is_some();
+    if gain_map {
         lost.push(Dropped::GainMap);
     }
     match find_motion(path, &facts.meta) {
@@ -223,7 +224,7 @@ fn lost(path: &Path, facts: &Facts) -> Vec<Dropped> {
         None => {}
     }
     if has_other_pictures(path, &facts.meta)
-        || source::containers::has_auxiliary_picture(path, facts.sniffed.format)
+        || source::containers::has_auxiliary_picture(path, facts.sniffed.format, gain_map)
     {
         lost.push(Dropped::OtherPictures);
     }

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use lanterna_core::image::HdrScreen;
 use lanterna_core::media::log_video::{self, LogColors, LogProfile};
 use lanterna_core::{
     EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ProjectionKind,
@@ -16,6 +17,9 @@ use lanterna_core::{
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 mod common;
+#[path = "common/heif.rs"]
+#[allow(dead_code)]
+mod heif_files;
 #[allow(dead_code)]
 #[path = "common/window.rs"]
 mod window;
@@ -1475,5 +1479,62 @@ fn spatial_video_shows_the_same_picture_as_software_decoding() {
         }
         reference.finish();
         app.finish();
+    });
+}
+
+/// The picture's own track, its turn and its colours have to be back on the real output before the
+/// capture, and the rendering after it.
+#[test]
+fn a_screenshot_of_a_heic_shown_in_hdr_is_the_picture_without() {
+    use heif_files::{GainMap, Turned, gain_map_heif};
+    run_mpv(120, |dll| {
+        let turned = Turned {
+            left_turns: 3,
+            mirror: None,
+        };
+        for tiles in [true, false] {
+            let rig = start(&dll);
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a.heic");
+            std::fs::write(&path, gain_map_heif(tiles, turned, GainMap::default())).unwrap();
+            rig.open_path(&path);
+            let gamma = || rig.prop("video-out-params/gamma");
+            wait_for(20, "the picture on screen", || {
+                !gamma().is_empty() && gamma() != "pq"
+            });
+            settle(300);
+            let shot = |name: &str| {
+                let file = dir.path().join(name);
+                let began = Instant::now();
+                rig.player.screenshot(&file).unwrap();
+                (image::open(&file).unwrap().into_rgb8(), began.elapsed())
+            };
+            let (plain, _) = shot("plain.png");
+            assert_eq!(plain.dimensions(), turned.seen().dimensions());
+
+            let screen = HdrScreen::new(100.0, 400.0);
+            rig.player.set_hdr_screen(screen).unwrap();
+            wait_for(30, "the HDR rendering on screen", || gamma() == "pq");
+            for name in ["first.png", "second.png"] {
+                let (seen, took) = shot(name);
+                assert_eq!(
+                    seen.dimensions(),
+                    plain.dimensions(),
+                    "tiles {tiles}: {name}"
+                );
+                let mut pairs = seen.iter().zip(plain.iter());
+                let same = pairs.all(|(a, b)| a.abs_diff(*b) <= 1);
+                assert!(same, "tiles {tiles}: {name} is another picture");
+                eprintln!("tiles {tiles}: {name} in {took:?}");
+                // Longer means that the wait for the picture ran out of patience.
+                assert!(took < Duration::from_millis(1800), "{name} took {took:?}");
+                wait_for(10, "the rendering again", || gamma() == "pq");
+            }
+            rig.player.set_hdr_screen(None).unwrap();
+            wait_for(10, "the picture back", || {
+                gamma() != "pq" && !gamma().is_empty()
+            });
+            rig.finish();
+        }
     });
 }
