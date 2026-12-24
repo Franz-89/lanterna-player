@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T23:39:43+01:00
+timestamp: 2026-12-24T23:50:40+01:00
 covers: [core/src/menu.rs, core/src/menu/**, macos/ffi/src/menu.rs, macos/ffi/src/menu/**, windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 753cbaa61bf4
+src_hash: abb9862f27b7
 ---
 PURPOSE: every player action reachable from a menu: tracks, subtitles, speed and repeat, picture, 360, cast, speech, recent files, settings. Core decides what the menus list, in which order, what is on, checked or greyed and which keys stand beside an entry, and it builds the pages of the gear panel from the same lists; the apps draw them with native menus and run the action that is picked.
 ENTRY:
@@ -29,7 +29,7 @@ RULES:
 - A file offers what its `MediaProfile` allows. A picture has its own start of the Playback menu and no Audio or Subtitles menu, sleep timer or intro; music keeps Video for the statistics. Without a file the Audio, Subtitles and Playback menus stay on: they hold preferences, the sleep timer and the phone remote.
 - A 3D model has a short menu of its own (`model_menu`, features/model3d-app); its gear root is the list of layer check rows (`model_root`, built from `model_layer_entries` like the Layers submenu, `GearRowKey::ModelLayer`). It plays nothing, so repeat and the statistics are off too.
 - While a TV plays, speed, chapters and the A-B repeat are off, as entries and as keys: they act on the player here, which waits. Volume and mute also work with nothing open. Pictures cannot be cast. An address cannot be cast on macOS and Linux (domain/parity-matrix).
-- The compact window turns off the settings, About (not the keyboard shortcuts of the Mac menu bar), the playlist, the statistics, the picture information and the phone remote: they have no room or do nothing there.
+- The compact window turns off Convert…, the settings, About (not the keyboard shortcuts of the Mac menu bar), the playlist, the statistics, the picture information and the phone remote: they have no room or do nothing there.
 - A label that says what the entry does now (stop generating at 40 %, pause the motion) carries no check. `Action::DelayValue` and `VolumePassthrough` are lines that only show something.
 - Every context menu ends with Open, Convert…, Open recent, Settings, About (`app_entries`). Convert… needs `MenuFacts::convert`, which each app sets from `convert::available()` (the Mac bridge sets it itself, Swift's `MenuFacts` has no such field); a 3D model never has it. No app has its panel yet: Windows and macOS ignore the action, Linux routes it to `player.disabled`. The Mac menu bar has no entry for it.
 - Playback order: (picture: previous, next, slideshow, motion), Speed, Repeat, A-B, Shuffle, Playlist, Series intro, Sleep timer, Phone remote, Chapters. Video order: Statistics, (picture: Zoom, Information, Edit), Aspect, Fill screen, Rotate, 360, Log colors, Screenshot. Subtitles order: tracks, Load, Delay (±100 ms), Appearance, Second subtitle (Delay ±50 ms, Position), Sync, Generate, Spoken language, Translate.

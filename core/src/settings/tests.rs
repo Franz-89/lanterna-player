@@ -789,9 +789,19 @@ fn an_unreadable_choice_gives_the_default_and_is_kept() {
     assert_eq!(s.convert_picture, "jxl:high");
     assert_eq!(s.convert_video, "mp4:small");
 
-    let (s, _) =
-        Settings::parse_lenient("convert_audio = \"wav\"\nconvert_folder = 3\n", None).unwrap();
-    assert_eq!(s.convert_saved(), Saved::default());
+    // A value of the wrong type costs only itself, and is written back.
+    let text = "convert_picture = \"png:small\"\nconvert_folder = 3\n";
+    let (s, _) = Settings::parse_lenient(text, None).unwrap();
+    assert_eq!(s.convert_saved().folder, None);
+    assert_eq!(s.convert_saved().choices.picture.quality, Quality::Small);
+    let dir = tempfile::tempdir().unwrap();
+    s.save(dir.path()).unwrap();
+    let written = std::fs::read_to_string(dir.path().join("settings.toml")).unwrap();
+    assert!(written.contains("convert_folder = 3"), "{written}");
+    assert!(
+        written.contains("convert_picture = \"png:small\""),
+        "{written}"
+    );
 }
 
 #[cfg(any(windows, unix))]

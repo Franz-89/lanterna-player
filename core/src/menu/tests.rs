@@ -1221,6 +1221,14 @@ fn convert_stands_after_open() {
 }
 
 #[test]
+fn the_compact_window_greys_convert() {
+    let mut s = with_convert(MediaKind::Video);
+    s.facts.pip = true;
+    let greyed = Some((false, false, String::new()));
+    assert_eq!(item(&menu(&s), &Action::Convert), greyed);
+}
+
+#[test]
 fn a_model_has_no_convert() {
     let s = with_convert(MediaKind::Model);
     assert_eq!(item(&menu(&s), &Action::Convert), None);
