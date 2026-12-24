@@ -100,7 +100,7 @@ impl GenerationRuntime for Fake<'_> {
         wav: &[u8],
         language: Option<&str>,
         max_line: Option<u32>,
-        phrases: Option<Phrases>,
+        phrases: Option<(Phrases, f64)>,
         timeout: Duration,
     ) -> Result<Transcript, SpeechError> {
         assert_eq!(

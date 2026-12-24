@@ -72,7 +72,10 @@ fn may_cut(before: char, after: char) -> bool {
 }
 
 /// The tokens of `segment` with their start times, when the answer gives words that make up `text`.
-fn timed_tokens<'a>(segment: &'a Value, text: &str) -> Option<Vec<(&'a str, Option<f64>)>> {
+pub(super) fn timed_tokens<'a>(
+    segment: &'a Value,
+    text: &str,
+) -> Option<Vec<(&'a str, Option<f64>)>> {
     let tokens: Vec<(&str, Option<f64>)> = segment
         .get("words")?
         .as_array()?

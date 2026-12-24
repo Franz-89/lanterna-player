@@ -136,7 +136,7 @@ pub trait GenerationRuntime {
         wav: &[u8],
         language: Option<&str>,
         max_line: Option<u32>,
-        phrases: Option<Phrases>,
+        phrases: Option<(Phrases, f64)>,
         timeout: Duration,
     ) -> Result<Transcript, SpeechError> {
         whisper::transcribe(port, wav, language, max_line, phrases, timeout)
@@ -365,7 +365,7 @@ pub fn run_generation(
             &wav,
             language.as_deref(),
             config.max_line,
-            config.phrases,
+            config.phrases.map(|limits| (limits, end - start)),
             TRANSCRIBE_TIMEOUT,
         ) {
             Ok(t) => t,

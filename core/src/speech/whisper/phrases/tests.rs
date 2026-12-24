@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use super::super::parse_transcript;
+use crate::speech::planner::clip_to_chunk;
 use crate::speech::request::Phrases;
 use crate::speech::srt::Cue;
 
@@ -29,10 +30,28 @@ fn timed(start: f64, end: f64, words: &[(&str, f64)]) -> Value {
     json!({ "start": start, "end": end, "text": text, "words": words })
 }
 
-fn heard(language: &str, segments: &[Value]) -> Vec<Cue> {
-    parse_transcript(&answer(language, segments), Some(400), Some(LIMITS))
+/// The lines of a chunk `length` seconds long.
+fn heard_in(length: f64, language: &str, segments: &[Value]) -> Vec<Cue> {
+    let limits = Some((LIMITS, length));
+    parse_transcript(&answer(language, segments), Some(400), limits)
         .unwrap()
         .segments
+}
+
+fn heard(language: &str, segments: &[Value]) -> Vec<Cue> {
+    heard_in(30.0, language, segments)
+}
+
+/// The lines as the run keeps them: those of the chunk, clipped to it.
+fn kept(length: f64, segments: &[Value]) -> Vec<Cue> {
+    clip_to_chunk(heard_in(length, "en", segments), 60.0, 60.0 + length)
+}
+
+fn letters(cues: &[Cue]) -> String {
+    cues.iter()
+        .flat_map(|c| c.text.chars())
+        .filter(|c| c.is_alphanumeric())
+        .collect()
 }
 
 fn texts(cues: &[Cue]) -> Vec<&str> {
@@ -213,7 +232,7 @@ fn a_long_run_of_identical_lines_of_one_length_is_a_loop() {
     assert_eq!(
         cues,
         vec![
-            Cue::new(0.0, 10.0, "Italiani"),
+            Cue::new(0.0, 2.0, "Italiani"),
             Cue::new(10.0, 12.0, "Con la valigia."),
         ]
     );
@@ -223,7 +242,7 @@ fn a_long_run_of_identical_lines_of_one_length_is_a_loop() {
         cues,
         vec![
             Cue::new(0.0, 3.0, "Italiani"),
-            Cue::new(3.0, 13.0, "Italiani")
+            Cue::new(3.0, 5.0, "Italiani")
         ]
     );
 }
@@ -282,4 +301,146 @@ fn without_limits_the_lines_are_the_servers() {
     );
     let cues = parse_transcript(&body, None, None).unwrap().segments;
     assert_eq!(texts(&cues), [".", long.trim(), "Bye."]);
+}
+
+#[test]
+fn a_segment_past_the_end_of_the_chunk_keeps_its_words() {
+    let text = "we are walking down to the river this morning and then we will come back home \
+                for lunch with everyone";
+    let cues = kept(10.0, &[segment(0.0, 30.0, text)]);
+    assert_eq!(letters(&cues), letters(&[Cue::new(0.0, 1.0, text)]));
+    assert_eq!(cues.last().unwrap().end, 70.0);
+}
+
+#[test]
+fn a_word_time_next_to_an_end_leaves_no_line_too_short_to_show() {
+    for at in [0.01, 12.98] {
+        let cues = kept(
+            30.0,
+            &[timed(
+                0.0,
+                13.0,
+                &[
+                    (" This is the first sentence of the whole thing.", 0.0),
+                    (" And here comes the second one, which is long", at),
+                ],
+            )],
+        );
+        assert_eq!(cues.len(), 2, "word time {at}");
+        assert!(cues.iter().all(|c| c.end - c.start >= 0.3), "{cues:?}");
+    }
+}
+
+#[test]
+fn a_period_that_ends_no_sentence_is_no_place_to_cut() {
+    for (text, first) in [
+        (
+            "We all went to see it, then went on to meet Dr. Smith about the results of it all",
+            "We all went to see it,",
+        ),
+        (
+            "Almost all the economy, as it is said of the U.S. Government and of its many friends",
+            "Almost all the economy,",
+        ),
+        (
+            "Then he wrote to them all, signed J. Robert Smith and sent it away that day",
+            "Then he wrote to them all,",
+        ),
+        (
+            "It is the newest one, the one they all call version 2. 5 of the whole program",
+            "It is the newest one,",
+        ),
+        (
+            "He said it two times, and then he said it. and nobody at all was there to hear",
+            "He said it two times,",
+        ),
+    ] {
+        let cues = heard("en", &[segment(0.0, 8.0, text)]);
+        assert_eq!(cues[0].text, first, "{text}");
+    }
+    // Neither does it keep a fragment from the line it goes on.
+    let cues = heard(
+        "en",
+        &[segment(0.0, 0.8, "Ask Dr."), segment(0.8, 3.0, "Smith.")],
+    );
+    assert_eq!(texts(&cues), ["Ask Dr. Smith."]);
+}
+
+#[test]
+fn arabic_and_devanagari_marks_end_sentences_and_clauses() {
+    for mark in ["؟", "۔", "।", "،"] {
+        let first = format!("alpha bravo charlie delta{mark}");
+        let text = format!("{first} echo foxtrot golf hotel india juliett kilo lima mike");
+        let cues = heard("en", &[segment(0.0, 8.0, &text)]);
+        assert_eq!(cues[0].text, first);
+    }
+}
+
+#[test]
+fn text_without_spaces_is_cut_at_punctuation_and_between_the_servers_words() {
+    // Punctuation near an end still beats a place between two words.
+    let text = "一二三四五六。一二三四五六七八九十一二三四五六七八九十一二三四五六七八";
+    let cues = heard("zh", &[segment(0.0, 8.0, text)]);
+    assert_eq!(cues[0].text, "一二三四五六。");
+    // Words that do not make up the whole text still say where they begin.
+    let head = "一二三四五六七八九十一二三四五六七八九";
+    let tail = "天地玄黄宇宙洪荒日月盈昃辰宿列张寒来";
+    let segment = json!({
+        "start": 0.0, "end": 8.0, "text": format!("{head}{tail}"),
+        "words": [{ "word": head, "start": 0.0 }, { "word": "\u{FFFD}" },
+                  { "word": tail, "start": 4.0 }],
+    });
+    let cues = heard("zh", &[segment]);
+    assert_eq!(texts(&cues), [head, tail]);
+    assert_eq!(cues[1].start, 4.0);
+}
+
+/// Pseudo-random numbers below `n`, the same at every run.
+fn random() -> impl FnMut(u64) -> u64 {
+    let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+    move |n| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x % n
+    }
+}
+
+#[test]
+fn no_letter_of_the_engines_text_is_lost_on_the_way_to_the_cache() {
+    let atoms = [
+        "a", "word", "Dr.", "3", ".5", ",", "!", "。", "世界", "é", "\u{301}", " ", "-", "שלום",
+    ];
+    let mut any = random();
+    for round in 0..3_000 {
+        let length = 0.3 + any(300) as f64 / 10.0;
+        let mut segments = Vec::new();
+        let mut expected = String::new();
+        let mut at = 0.0;
+        for index in 0..1 + any(4) {
+            let start = at + any(20) as f64 / 10.0;
+            let end = start + 0.1 + any(200) as f64 / 10.0;
+            at = end;
+            // The index keeps two segments from being the same line said over.
+            let mut words = vec![(format!(" {index}"), start)];
+            for _ in 0..any(60) {
+                let space = if any(3) > 0 { " " } else { "" };
+                let word = format!("{space}{}", atoms[any(atoms.len() as u64) as usize]);
+                words.push((word, start + any(1001) as f64 / 1000.0 * (end - start)));
+            }
+            let text: String = words.iter().map(|w| w.0.as_str()).collect();
+            // A segment the chunk has no audio for is the engine's invention.
+            if length.min(end) - start >= 0.05 {
+                expected.extend(text.chars().filter(|c| c.is_alphanumeric()));
+            }
+            let words: Vec<(&str, f64)> = words.iter().map(|w| (w.0.as_str(), w.1)).collect();
+            segments.push(if any(2) == 0 {
+                timed(start, end, &words)
+            } else {
+                json!({ "start": start, "end": end, "text": text })
+            });
+        }
+        let cues = kept(length, &segments);
+        assert_eq!(letters(&cues), expected, "round {round}: {segments:?}");
+    }
 }

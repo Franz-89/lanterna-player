@@ -99,11 +99,12 @@ fn segment_cue(seg: &Value) -> Option<Cue> {
 /// Parses a `verbose_json` answer: `segments[]` with seconds, or the older `transcription[]` with
 /// `offsets` in milliseconds. Empty and hallucinated segments are dropped. With `limits` the lines are
 /// those of a text read on its own (see [`phrases`]); without, the server's, where the ones longer
-/// than `max_line` that it could not cut are wrapped (see [`wrap`]).
+/// than `max_line` that it could not cut are wrapped (see [`wrap`]). `limits` comes with the length of
+/// the chunk in seconds: no line is shaped past its end.
 pub fn parse_transcript(
     body: &[u8],
     max_line: Option<u32>,
-    limits: Option<Phrases>,
+    limits: Option<(Phrases, f64)>,
 ) -> Result<Transcript, SpeechError> {
     let json: Value =
         serde_json::from_slice(body).map_err(|e| SpeechError::Parse(e.to_string()))?;
@@ -127,8 +128,8 @@ pub fn parse_transcript(
         .filter_map(|seg| Some((segment_cue(seg)?, seg)))
         .collect();
     let english = language.as_deref().is_some_and(|l| l == "en");
-    let segments = if let Some(limits) = limits {
-        phrases(heard, english, limits)
+    let segments = if let Some((limits, length)) = limits {
+        phrases(heard, english, limits, length)
     } else {
         // Other speech: a segment that is not itself one of the invented lines.
         let other_speech = heard.iter().any(|(c, _)| !is_hallucination(&c.text));
@@ -156,7 +157,7 @@ pub fn transcribe(
     wav: &[u8],
     language: Option<&str>,
     max_line: Option<u32>,
-    limits: Option<Phrases>,
+    limits: Option<(Phrases, f64)>,
     timeout: Duration,
 ) -> Result<Transcript, SpeechError> {
     let limit = max_line.map(|n| n.to_string());
