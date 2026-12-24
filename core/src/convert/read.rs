@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{Failure, Refusal};
-use crate::cast::media::CastMedia;
+use crate::cast::media::{CastMedia, Container};
 use crate::engine::mpv::{Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::error::CoreError;
 
@@ -240,7 +240,12 @@ impl Load<'_> {
                 .find(|t| text(t, "type") == Some("video") && !flag(t, "albumart"))
                 .and_then(|t| text(t, "format-name"))
         });
-        let media = CastMedia::from_mpv(&format, duration, &list, pixel_format, gamma.as_deref());
+        let mut media =
+            CastMedia::from_mpv(&format, duration, &list, pixel_format, gamma.as_deref());
+        // Casting takes Sony Wave64 for WAV; converting it to WAV is real work.
+        if format == "w64" {
+            media.container = Container::Other(format);
+        }
         let cover = match tracks.iter().find(|t| flag(t, "albumart")) {
             Some(track) => Some(Cover {
                 ff_index: ff_index(track)?,

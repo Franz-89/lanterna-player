@@ -22,7 +22,7 @@ fn add_track(facts: &mut MediaFacts, ff_index: i64, channels: u8, rate: u32, def
     facts.media.audio.push(AudioStream {
         id: facts.media.audio.len() as i64 + 1,
         ff_index: Some(ff_index),
-        codec: AudioCodec::Mp3,
+        codec: AudioCodec::Flac,
         channels,
         default,
     });
@@ -35,11 +35,11 @@ fn add_track(facts: &mut MediaFacts, ff_index: i64, channels: u8, rate: u32, def
     });
 }
 
-/// Ten seconds of stereo MP3 at 44.1 kHz.
+/// Ten seconds of stereo FLAC at 44.1 kHz.
 fn song() -> MediaFacts {
     let mut facts = MediaFacts {
         media: CastMedia {
-            container: Container::Mp3,
+            container: Container::Flac,
             duration: Some(10.0),
             video: None,
             audio: Vec::new(),
@@ -111,7 +111,7 @@ fn a_song_becomes_wav() {
             lane: Lane::Light,
             lost: Vec::new(),
             seconds: Some(10.0),
-            bytes: 10 * 44_100 * 2 * 2 + ROOM,
+            bytes: Some(10 * 44_100 * 2 * 2 + ROOM),
             task: wav_args("0:0"),
         }
     );
@@ -123,7 +123,7 @@ fn the_default_track_is_taken_by_its_stream_number() {
     add_track(&mut facts, 3, 6, 48_000, true);
     let work = work(&facts);
     assert_eq!(work.task, wav_args("0:3"));
-    assert_eq!(work.bytes, 10 * 48_000 * 6 * 2 + ROOM);
+    assert_eq!(work.bytes, Some(10 * 48_000 * 6 * 2 + ROOM));
 }
 
 #[test]
@@ -209,24 +209,42 @@ fn a_format_that_cannot_be_written_is_refused() {
 }
 
 #[test]
-fn the_estimate_is_never_below_the_result() {
+fn the_estimate_counts_a_part_of_a_sample_frame_as_whole() {
     let mut facts = song();
-    // A part of a sample frame is counted whole.
     facts.media.duration = Some(10.000_001);
-    assert_eq!(work(&facts).bytes, 1_764_001 + ROOM);
+    assert_eq!(work(&facts).bytes, Some(1_764_001 + ROOM));
 }
 
 #[test]
-fn an_unknown_duration_is_estimated_from_the_size() {
+fn there_is_no_estimate_without_a_duration() {
     let mut facts = song();
     facts.media.duration = None;
-    let unknown = work(&facts);
-    assert_eq!(unknown.seconds, None);
-    assert_eq!(unknown.bytes, 160_000 * 48 + ROOM);
+    let work = work(&facts);
+    assert_eq!((work.seconds, work.bytes), (None, None));
+}
 
+#[test]
+fn there_is_no_estimate_without_a_sample_rate() {
     let mut facts = song();
     facts.audio[0].sample_rate = 0;
-    assert_eq!(work(&facts).bytes, 160_000 * 48 + ROOM);
+    assert_eq!(work(&facts).bytes, None);
+}
+
+#[test]
+fn there_is_no_estimate_where_the_duration_may_be_a_guess() {
+    for container in [Container::Mp3, Container::Aac] {
+        let mut facts = song();
+        facts.media.container = container;
+        let work = work(&facts);
+        assert_eq!((work.seconds, work.bytes), (Some(10.0), None));
+    }
+}
+
+#[test]
+fn a_w64_is_not_taken_for_a_wav() {
+    let mut facts = song();
+    facts.media.container = Container::Other("w64".into());
+    assert_eq!(work(&facts).task, wav_args("0:0"));
 }
 
 #[test]
@@ -235,9 +253,5 @@ fn an_absurd_estimate_does_not_overflow() {
     facts.media.duration = Some(f64::MAX);
     facts.media.audio[0].channels = u8::MAX;
     facts.audio[0].sample_rate = u32::MAX;
-    assert_eq!(work(&facts).bytes, u64::MAX);
-
-    facts.media.duration = None;
-    facts.bytes = u64::MAX;
-    assert_eq!(work(&facts).bytes, u64::MAX);
+    assert_eq!(work(&facts).bytes, Some(u64::MAX));
 }

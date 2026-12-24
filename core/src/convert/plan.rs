@@ -33,10 +33,12 @@ pub struct Work {
     pub lane: Lane,
     /// What the original has and the new file will not.
     pub lost: Vec<Loss>,
-    /// How long it plays, when that is known.
+    /// How long it plays, when that is known. It is a guess where `bytes` is `None` for that reason,
+    /// and may be wrong elsewhere too: progress must not rely on it.
     pub seconds: Option<f64>,
-    /// Estimate of the size of the new file.
-    pub bytes: u64,
+    /// Best guess of the size of the new file, to refuse early when there is surely no room: a disk
+    /// that fills up is still handled during the run. `None` when there is nothing to guess from.
+    pub bytes: Option<u64>,
     pub task: Task,
 }
 

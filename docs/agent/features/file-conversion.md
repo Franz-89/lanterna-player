@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T21:17:59+01:00
+timestamp: 2026-12-24T21:23:33+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/tests/fixtures/convert/**]
-src_hash: 91ab1f45136c
+src_hash: 32cdfbdb498d
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -16,7 +16,7 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/format.rs`: `Kind`, `Format`, `Quality`, `Choice`, `Choices`
 - `convert/failure.rs`: `Failure`, `Refusal` (why a file was not converted)
 - `convert/read.rs` (crate only, no caller outside its tests): `Reader::new(lib)`, `Reader::media(path, cancel)` → `MediaFacts` (`CastMedia`, `AudioFacts` per audio track, `Cover`, chapters, bytes)
-- `convert/plan.rs` (crate only, no caller outside its tests): `plan_media` → `Plan::{Work, Skip, Refuse}`; `Work` has `Lane`, `lost: Vec<Loss>`, `seconds`, `bytes` (estimate), `Task::Ffmpeg` (the arguments between input and output)
+- `convert/plan.rs` (crate only, no caller outside its tests): `plan_media` → `Plan::{Work, Skip, Refuse}`; `Work` has `Lane`, `lost: Vec<Loss>`, `seconds`, `bytes` (estimate, optional), `Task::Ffmpeg` (the arguments between input and output)
 - `convert/audio.rs`: the plans of sound outputs (`wav`)
 - `convert/output.rs` (crate only, no caller outside its tests): `Names`, `Reservation`, `Unfinished`, `Journal`
 FLOW:
@@ -27,7 +27,8 @@ FLOW:
 5. `plan_media(facts, choice, caps)` (pure) → `Plan`: a format `Capabilities::writes` refuses, or the converter cannot plan, is `Refuse(NotOffered)`; else `convert/audio.rs` gives `Refuse(NoSound)` with no audio track, `Skip(SameFormat)` for a source already in that format, else `Work`.
 DATA: `Format::id` is the name saved in the settings; `Format::extension` is the output's (ALAC and M4A share `m4a`); `Format::label` is not translated; `Destination::{Beside, Folder}`.
 - WAV: 16-bit PCM of the default audio track, else the first (`-map 0:<ff_index>`), RF64 past 4 GiB; a video gives its sound and its picture is no loss; a cover and chapters are `Loss`. A source whose container is WAV is skipped, whatever its samples. Lane `Light`.
-- WAV estimate: seconds × rate × channels × 2 + 64 KiB; with no duration or rate, 48 × the source size + 64 KiB.
+- `Work::bytes` is a best guess, only to refuse early when there is surely no room; a full disk is still handled during the run. WAV: seconds × rate × channels × 2 + 64 KiB, `None` with no duration or rate and for MP3 and ADTS AAC, whose duration may be made up from the bit rate (`seconds` too: progress must not rely on it). A WebM with a wrong short duration keeps its low figure.
+- A W64 source has `Container::Other("w64")` (the reader overrides what casting calls WAV), so it is converted.
 - Output names `<name>.<ext>`, then `<name> (2).<ext>`; a name is taken when a file or folder has it or the batch handed it out (case ignored on Windows and macOS). A reserved name found taken at `publish` → next number of the same stem, skipping those of the batch; a number that is part of the source name is kept.
 - Temporary file `.<name>.<pid>-<n>.converting.tmp` in the destination folder; stem cut to 207 bytes, so every name fits 255.
 - Journal: `<cache>/convert/<pid>-<random>.journal`, locked while the batch or one of its `Unfinished` lives; JSON lines, each starting with its line break (never joined to a cut one): `Unfinished` (temporary file), `Claimed` (final name, before it is taken), `Released` (claim over); absolute paths as `OsStr` (need not be text).

@@ -9,10 +9,6 @@ use crate::cast::media::Container;
 
 /// Room in an estimate for headers, tags and the padding of an encoder.
 const OVERHEAD: u64 = 64 * 1024;
-/// How many times its source a WAV is taken to be when the length of the sound is not known:
-/// 48 kHz stereo in 16 bits against sound of 32 kbit/s.
-const UNKNOWN_GROWTH: u64 = 48;
-
 /// The plan for a WAV of the sound of `facts`: 16-bit PCM from the default track, or the first one.
 pub(super) fn wav(facts: &MediaFacts) -> Plan {
     let tracks = &facts.media.audio;
@@ -39,24 +35,21 @@ pub(super) fn wav(facts: &MediaFacts) -> Plan {
         lane: Lane::Light,
         lost: lost.iter().filter(|l| l.0).map(|l| l.1).collect(),
         seconds: facts.media.duration,
-        bytes: pcm_bytes(
-            facts.media.duration,
-            sound.sample_rate,
-            track.channels,
-            facts.bytes,
-        ),
+        bytes: pcm_bytes(facts, sound.sample_rate, track.channels),
         task: Task::Ffmpeg(args.map(OsString::from).to_vec()),
     })
 }
 
-/// The estimate for 16-bit PCM: from the length of the sound, or else from the size of the source.
-fn pcm_bytes(seconds: Option<f64>, rate: u32, channels: u8, source: u64) -> u64 {
-    let samples = match seconds {
-        // A cast from `f64` stops at the largest number instead of wrapping.
-        Some(seconds) if rate > 0 => {
-            (seconds * f64::from(rate) * f64::from(channels) * 2.0).ceil() as u64
-        }
-        _ => source.saturating_mul(UNKNOWN_GROWTH),
-    };
-    samples.saturating_add(OVERHEAD)
+/// The estimate for 16-bit PCM of the sound of `facts`, from its duration; `None` without one worth
+/// trusting.
+fn pcm_bytes(facts: &MediaFacts, rate: u32, channels: u8) -> Option<u64> {
+    // MP3 and ADTS AAC may not say how long they are, and the figure then made up from the bit rate
+    // can be many times too short or too long. A WebM without a duration can also give one far too
+    // short, which nothing here tells apart: its estimate stays low.
+    if matches!(facts.media.container, Container::Mp3 | Container::Aac) || rate == 0 {
+        return None;
+    }
+    let samples = facts.media.duration? * f64::from(rate) * f64::from(channels) * 2.0;
+    // A cast from `f64` stops at the largest number instead of wrapping.
+    Some((samples.ceil() as u64).saturating_add(OVERHEAD))
 }

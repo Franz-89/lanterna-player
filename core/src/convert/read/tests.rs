@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use super::*;
-use crate::cast::media::{AudioCodec, Container, Hdr, VideoCodec};
+use crate::cast::media::{AudioCodec, Hdr, VideoCodec};
 
 #[path = "../../../tests/common/mpv.rs"]
 mod libmpv;
@@ -172,6 +172,51 @@ fn a_file_read_late_is_still_there() {
             assert!(load.unload(), "{file:?}");
             assert!(facts.is_ok(), "{file:?}: {facts:?}");
         }
+    });
+}
+
+/// A Sony Wave64 file with a tenth of a second of silence, stereo 48 kHz, 16 bits.
+fn w64(path: &Path) {
+    const CHUNK: [u8; 12] = [
+        0xf3, 0xac, 0xd3, 0x11, 0x8c, 0xd1, 0x00, 0xc0, 0x4f, 0x8e, 0xdb, 0x8a,
+    ];
+    const RIFF: [u8; 12] = [
+        0x2e, 0x91, 0xcf, 0x11, 0xa5, 0xd6, 0x28, 0xdb, 0x04, 0xc1, 0x00, 0x00,
+    ];
+    let data = 4800 * 4u64;
+    let mut w64 = Vec::new();
+    w64.extend(b"riff");
+    w64.extend(RIFF);
+    // Sizes count their own header of 24 bytes.
+    w64.extend((40 + 40 + 24 + data).to_le_bytes());
+    w64.extend(b"wave");
+    w64.extend(CHUNK);
+    w64.extend(b"fmt ");
+    w64.extend(CHUNK);
+    w64.extend(40u64.to_le_bytes());
+    w64.extend(1u16.to_le_bytes());
+    w64.extend(2u16.to_le_bytes());
+    w64.extend(48_000u32.to_le_bytes());
+    w64.extend(192_000u32.to_le_bytes());
+    w64.extend(4u16.to_le_bytes());
+    w64.extend(16u16.to_le_bytes());
+    w64.extend(b"data");
+    w64.extend(CHUNK);
+    w64.extend((24 + data).to_le_bytes());
+    w64.resize(w64.len() + data as usize, 0);
+    fs::write(path, w64).unwrap();
+}
+
+#[test]
+fn a_w64_is_told_from_a_wav() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sound.w64");
+    w64(&path);
+    with_reader(move |reader| {
+        let _dir = dir;
+        let facts = read(reader, &path).unwrap();
+        assert_eq!(facts.media.container, Container::Other("w64".into()));
+        assert_eq!(facts.audio[0].sample_rate, 48_000);
     });
 }
 
