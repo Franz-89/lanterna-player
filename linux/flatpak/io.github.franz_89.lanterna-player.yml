@@ -327,7 +327,8 @@ modules:
       - install -Dm755 linux/target/release/lanterna /app/bin/lanterna
       - install -Dm644 linux/data/io.github.franz_89.lanterna-player.desktop -t /app/share/applications
       - install -Dm644 linux/data/io.github.franz_89.lanterna-player.metainfo.xml -t /app/share/metainfo
-      # The MIME types of the Insta360 and DJI 360 files, with the icon they point to (exports must carry the app id).
+      # The MIME types the app declares (the 360 recordings, with the icon they point to, and the 3D and picture files
+      # the system has no type for); exports must carry the app id.
       - install -Dm644 linux/data/io.github.franz_89.lanterna-player.xml -t /app/share/mime/packages
       - |
         for d in linux/data/icons/hicolor/*/apps; do
