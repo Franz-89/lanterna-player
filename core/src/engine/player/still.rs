@@ -190,6 +190,11 @@ impl Shared {
     /// filter that retags the picture only with the next frame it passes; between the two the colours are
     /// neither the old nor the new ones. Never on the GL thread, nor with the file lock held.
     pub(super) fn wait_for_log_colors(&self) {
+        // A picture has no log colours, and one in tiles is always tagged by a filter: what the decoder
+        // says and what is shown never agree.
+        if self.is_in_tiles() {
+            return;
+        }
         let began = Instant::now();
         let read = |name: String| self.mpv.get_property_string(&name).ok();
         while began.elapsed() < LOG_COLORS_PATIENCE && !self.stop.load(Ordering::SeqCst) {

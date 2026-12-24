@@ -5,7 +5,7 @@ description: Conversion of log-recorded camera video (S-Log3, V-Log, D-Log, Appl
 tags: [video, color, log, lut]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T14:06:42+01:00
+timestamp: 2026-12-24T14:51:16+01:00
 covers: [core/src/media/log_video.rs, core/src/media/log_video/**, core/src/engine/player/log_colors.rs]
 src_hash: 3405ae10164f
 ---

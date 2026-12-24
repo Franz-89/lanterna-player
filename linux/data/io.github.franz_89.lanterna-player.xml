@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="video/x-insta360-insv">
+    <comment>Insta360 video</comment>
+    <sub-class-of type="video/mp4"/>
+    <icon name="io.github.franz_89.lanterna-player.video-360"/>
+    <glob pattern="*.insv"/>
+  </mime-type>
+  <mime-type type="video/x-dji-osv">
+    <comment>DJI Osmo 360 video</comment>
+    <sub-class-of type="video/mp4"/>
+    <icon name="io.github.franz_89.lanterna-player.video-360"/>
+    <glob pattern="*.osv"/>
+  </mime-type>
+</mime-info>

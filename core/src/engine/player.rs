@@ -141,20 +141,9 @@ fn path_str(p: &Path) -> Result<&str> {
     })
 }
 
-fn apply_rotation(mpv: &Mpv, degrees: u32) -> Result<()> {
-    // Numeric video-rotate is already additive in mpv. Zero uses the file's metadata as is.
-    mpv.set_property_string("file-local-options/video-rotate", &degrees.to_string())
-}
-
 /// Effective clockwise rotation: the file's own metadata plus the user's override.
 pub(crate) fn combined_rotation(source: u32, user: u32) -> u32 {
     (source + user) % 360
-}
-
-fn source_rotation(mpv: &Mpv) -> u32 {
-    mpv.get_property_i64("video-dec-params/rotate")
-        .unwrap_or(0)
-        .rem_euclid(360) as u32
 }
 
 /// mpv's `hwdec` for the user's hardware decoding setting.
@@ -412,6 +401,7 @@ impl Player {
             cache_dir: config.cache_dir.clone(),
             log: Mutex::new(LogApplied::default()),
             rows_flipped: Mutex::default(),
+            turn: Mutex::default(),
             edit: Mutex::default(),
             edit_installed: Mutex::default(),
             shader_list: Mutex::new(()),
