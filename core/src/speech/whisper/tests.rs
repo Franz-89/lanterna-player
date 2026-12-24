@@ -421,3 +421,100 @@ fn korean_and_typographic_marks_do_not_make_a_line_one_to_wrap() {
     assert!(english.concat().chars().count() > 60);
     assert_eq!(lines(&english, true, Some(20)).len(), 1);
 }
+
+fn texts(tokens: &[&str], timed: bool, max_line: u32) -> Vec<String> {
+    lines(tokens, timed, Some(max_line))
+        .into_iter()
+        .map(|c| c.text)
+        .collect()
+}
+
+#[test]
+fn a_thai_line_keeps_marks_and_leading_vowels_with_their_consonant() {
+    // Tokens that start with a mark or end with a vowel written before its consonant.
+    let tokens = ["ที", "่นี", "่เ", "ก้าอี", "้ไ", "ม้ดี", "ม", "าก"].repeat(6);
+    let mark =
+        |c: char| matches!(c, '\u{0E31}' | '\u{0E33}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}');
+    let leads = |c: char| matches!(c, '\u{0E40}'..='\u{0E44}');
+    for timed in [true, false] {
+        for limit in 3..20 {
+            let got = texts(&tokens, timed, limit);
+            assert!(got.len() > 1);
+            assert_eq!(got.concat(), tokens.concat());
+            for line in &got {
+                assert!(!line.starts_with(mark), "{limit} {timed}: {got:?}");
+                assert!(!line.ends_with(leads), "{limit} {timed}: {got:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_character_is_never_parted_from_what_is_written_on_it() {
+    // A variation selector, a voicing mark in both widths, a joined pair, a stacked Khmer consonant.
+    for cluster in [
+        "葛\u{E0100}",
+        "辻\u{FE00}",
+        "か\u{3099}",
+        "ｶ\u{FF9E}",
+        "漢\u{200D}字",
+        "ក\u{17D2}ក",
+    ] {
+        let whole = cluster.repeat(12);
+        let singly: Vec<String> = whole.chars().map(String::from).collect();
+        let tokens: Vec<&str> = singly.iter().map(String::as_str).collect();
+        for timed in [true, false] {
+            let got = texts(&tokens, timed, 5);
+            assert_eq!(got.concat(), whole);
+            assert!(got.len() > 1);
+            for line in &got {
+                assert_eq!(
+                    line.replace(cluster, ""),
+                    "",
+                    "{cluster:?} {timed}: {got:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn closing_punctuation_does_not_start_a_line() {
+    // Exactly the limit, then a full stop: one line, one character over.
+    let mut tokens = vec!["こんにちは世界"; 8];
+    tokens.extend(["世界", "世界", "。"]);
+    assert_eq!(tokens.concat().chars().count(), 61);
+    for timed in [true, false] {
+        assert_eq!(texts(&tokens, timed, 60), [tokens.concat()]);
+    }
+    for closer in [
+        "、", "」", "』", "）", "】", "》", "…", "ー", "！", "？", "っ", "ャ", ".",
+    ] {
+        let got = texts(&["世界", "世界", closer, "世界"], true, 4);
+        assert_eq!(
+            got,
+            [format!("世界世界{closer}"), "世界".to_string()],
+            "{closer}"
+        );
+    }
+}
+
+#[test]
+fn an_opening_bracket_does_not_end_a_line() {
+    for opener in ["「", "『", "（", "【", "《"] {
+        for timed in [true, false] {
+            let got = texts(&["世", "界", "世", opener, "界", "世"], timed, 4);
+            assert_eq!(
+                got,
+                ["世界世".to_string(), format!("{opener}界世")],
+                "{opener}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_line_with_nowhere_to_cut_stays_whole() {
+    assert_eq!(texts(&["。"; 20], true, 4), ["。".repeat(20)]);
+    assert_eq!(texts(&["「"; 20], false, 4), ["「".repeat(20)]);
+}

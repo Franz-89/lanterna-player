@@ -1,6 +1,7 @@
 //! Wraps the lines the server could not. With `split_on_word` whisper.cpp ends a line only before a
 //! token that starts with a space, so a script written without spaces is never cut: its lines are cut
-//! here, as the server does without that field, before the token that would pass the limit.
+//! here, as the server does without that field, before the token that would pass the limit. Unlike
+//! the server, it keeps marks with their character and punctuation with its words.
 
 use serde_json::Value;
 
@@ -25,8 +26,48 @@ fn unspaced(c: char) -> bool {
             | '\u{20000}'..='\u{3FFFF}')
 }
 
+/// A combining mark of one of the scripts above, a variation selector or a joiner: it is part of the
+/// character before it.
+fn mark(c: char) -> bool {
+    matches!(c,
+        '\u{0300}'..='\u{036F}' | '\u{200C}' | '\u{200D}' | '\u{FE00}'..='\u{FE0F}'
+            | '\u{E0100}'..='\u{E01EF}'
+            // Thai and Lao.
+            | '\u{0E31}' | '\u{0E33}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}'
+            | '\u{0EB1}' | '\u{0EB3}'..='\u{0EBC}' | '\u{0EC8}'..='\u{0ECE}'
+            // Tibetan.
+            | '\u{0F18}' | '\u{0F19}' | '\u{0F35}' | '\u{0F37}' | '\u{0F39}' | '\u{0F3E}' | '\u{0F3F}'
+            | '\u{0F71}'..='\u{0F84}' | '\u{0F86}' | '\u{0F87}' | '\u{0F8D}'..='\u{0FBC}' | '\u{0FC6}'
+            // Myanmar and Khmer.
+            | '\u{102B}'..='\u{103E}' | '\u{1056}'..='\u{1059}' | '\u{105E}'..='\u{1060}'
+            | '\u{1062}'..='\u{1064}' | '\u{1067}'..='\u{106D}' | '\u{1071}'..='\u{1074}'
+            | '\u{1082}'..='\u{108D}' | '\u{108F}' | '\u{109A}'..='\u{109D}'
+            | '\u{17B4}'..='\u{17D3}' | '\u{17DD}'
+            // Kana and ideographs.
+            | '\u{302A}'..='\u{302F}' | '\u{3099}' | '\u{309A}' | '\u{FF9E}' | '\u{FF9F}')
+}
+
+/// What does not start a line: closing punctuation and brackets, the small kana and the marks that
+/// lengthen or repeat what precedes them.
+fn closes(c: char) -> bool {
+    ".,!?:;)]}’”、。，．！？：；・…‥ー）］｝」』】》〉〕｡｣､･ｰ々ゝゞヽヾฯๆ".contains(c)
+        || "ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ".contains(c)
+        || matches!(c, '\u{FF67}'..='\u{FF6F}')
+}
+
+/// What does not end a line: an opening bracket, a Thai or Lao vowel written before its consonant,
+/// and what joins the next character to itself (the joiner, the Myanmar and Khmer stacking signs).
+fn holds_next(c: char) -> bool {
+    "([{‘“「『（【《〈〔［｛｢".contains(c)
+        || matches!(c,
+            '\u{0E40}'..='\u{0E44}' | '\u{0EC0}'..='\u{0EC4}' | '\u{200D}' | '\u{1039}' | '\u{17D2}')
+}
+
 /// A line may end between these two characters.
 fn may_cut(before: char, after: char) -> bool {
+    if mark(after) || closes(after) || holds_next(before) {
+        return false;
+    }
     before == ' ' || after == ' ' || unspaced(before) || unspaced(after)
 }
 
@@ -85,8 +126,10 @@ pub(super) fn wrap(cue: Cue, segment: &Value, max_line: Option<u32>) -> Vec<Cue>
     let (mut from, mut length) = (0, 0);
     for (&(at, time), end) in points.iter().zip(ends) {
         let next = text[at..end].chars().count();
+        // Closing punctuation may pass the limit: it has nowhere else to go.
+        let needed = text[at..end].trim_end_matches(closes).chars().count();
         let blank = text[from..at].trim().is_empty() || text[at..].trim().is_empty();
-        if length + next > limit && !blank {
+        if length + needed > limit && !blank {
             cuts.push((at, time));
             (from, length) = (at, 0);
         }
