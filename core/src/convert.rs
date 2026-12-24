@@ -9,11 +9,16 @@ use std::time::Duration;
 use crate::cast::transcode::parse_encoder_list;
 use crate::common::process::run_capture;
 
+mod audio;
 mod failure;
 mod format;
 // Nothing outside the tests runs a batch yet.
 #[cfg_attr(not(test), expect(dead_code))]
 mod output;
+
+// Nothing outside the tests plans a file yet.
+#[expect(dead_code)]
+mod plan;
 
 // Nothing outside the tests reads a file yet.
 #[cfg_attr(not(test), expect(dead_code))]
