@@ -234,6 +234,38 @@ cmake_pkg() {
     cmake --install "$1"' _ "$W/$name-build" "$(cygpath -m "$src")" "$P" "$jobs" "$@"
 }
 
+# SVT-AV1 compiles in code of others that its own licence files do not name. Their notices, taken from its sources:
+# svtav1_notices SVT_SRC_DIR DEST_FILE
+svtav1_notices() (
+  set -euo pipefail
+  cd "$1"
+  # The distinct copyright lines of the files, without the comment marks.
+  holders() { grep -ah 'Copyright' "$@" | sed 's/^[ *;#\/]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u; }
+  dav1d=(Source/Lib/ASM_AVX2/{itx_avx2.asm,itx16_avx2.asm,mc_avx2.asm,mc16_avx2.asm,itx_hbd.h,itx_lbd.h}
+    Source/Lib/ASM_NEON/{dav1d_asm.S,dav1d_util.S,itx.S,itx_lbd_neon.h})
+  x86inc=(Source/Lib/ASM_AVX2/dav1d_x86inc.asm Source/Lib/ASM_SSE2/x86inc.asm)
+  {
+    printf 'Code of other authors compiled into SVT-AV1.\n\n== Taken from dav1d (BSD-2-Clause)\n\n'
+    holders "${dav1d[@]}"
+    awk '!/^;/{exit} /All rights reserved/{text=1} text{sub(/^; ?/, ""); print}' "${dav1d[0]}"
+    printf '\n== x86inc.asm, from x264 (ISC)\n\n'
+    holders "${x86inc[@]}"
+    awk '!/^;/{exit} {sub(/^;\*? ?/, ""); print}' "${x86inc[0]}"
+    printf '\n== vector.c and vector.h (MIT)\n\n'
+    sed -n '2,/^\*\//{/^\*\//!p;}' Source/Lib/Codec/vector.c
+    printf '\n== safestringlib (MIT)\n\n'
+    holders third_party/safestringlib/*.[ch]
+    echo
+    cat third_party/safestringlib/LICENSE
+    printf '\n== Other holders named by files under the licences of SVT-AV1 (SVT-AV1-LICENSE*.md, PATENTS)\n\n'
+    grep -rl 'Patent License' Source/API Source/Lib | LC_ALL=C sort | while IFS= read -r f; do grep -ah 'Copyright' "$f"; done \
+      | sed 's/^[ *;#\/]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u
+  } > "$2"
+  # A source that moved its headers must not leave a notice without its text.
+  grep -q 'Redistributions in binary form must reproduce' "$2" && grep -q 'Permission to use, copy, modify' "$2" \
+    && grep -q 'Peter Goldsborough' "$2" && grep -q 'VideoLAN and dav1d authors' "$2"
+)
+
 # --- Options -------------------------------------------------------------------------------------------------------
 # Part of each package's stamp key: changing them rebuilds that package and the ones after it.
 FRIBIDI_OPTS=(-Ddocs=false -Dbin=false -Dtests=false)
@@ -550,6 +582,8 @@ if [ "$rebuilt" = yes ] || [ ! -f "$out/libmpv-2.dll" ]; then
   lic "$work/svt-av1/LICENSE-BSD2.md" SVT-AV1-LICENSE-BSD2.md
   lic "$work/svt-av1/PATENTS.md" SVT-AV1-PATENTS.md
   lic "$work/svt-av1/third_party/fastfeat/LICENSE" SVT-AV1-fastfeat-LICENSE
+  svtav1_notices "$work/svt-av1" "$out/licenses/SVT-AV1-NOTICES.txt" \
+    || fail "the notices of SVT-AV1's third-party code are incomplete"
   lic "$work/libplacebo/LICENSE" libplacebo-LICENSE
   lic "$work/libass/COPYING" libass-COPYING
   lic "$work/freetype/LICENSE.TXT" freetype-LICENSE.TXT

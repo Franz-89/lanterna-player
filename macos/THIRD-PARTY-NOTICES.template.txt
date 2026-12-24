@@ -28,7 +28,8 @@ Apache-2.0 / BSL-1.0, header-only), Vulkan-Headers (Apache-2.0 / MIT, headers on
 are in this folder.
 
 SVT-AV1 is distributed under the BSD-3-Clause-Clear licence, which grants no patent rights, together with the
-Alliance for Open Media Patent License 1.0 (SVT-AV1-PATENTS.md in this folder). The LAME project is at
+Alliance for Open Media Patent License 1.0 (SVT-AV1-PATENTS.md in this folder). It contains code of other
+authors (from dav1d, x264 and more): their notices are in SVT-AV1-NOTICES.txt. The LAME project is at
 https://lame.sourceforge.io/.
 
 Portions of this software are copyright (C) The FreeType Project (www.freetype.org). All rights reserved.

@@ -106,8 +106,8 @@ PY
       --target aarch64-apple-darwin --target x86_64-apple-darwin --out "$licenses/THIRD-PARTY-RUST.txt"
     # A release must not lose a notice silently.
     for f in README.txt THIRD-PARTY-NOTICES.txt THIRD-PARTY-RUST.txt LICENSE mpv-Copyright mpv-LICENSE.LGPL \
-        ffmpeg-COPYING.LGPLv2.1 lame-COPYING SVT-AV1-PATENTS.md libplacebo-LICENSE fast_float-LICENSE-MIT Vulkan-Headers-LICENSE.md \
-        Material-Symbols-Apache-2.0.txt; do
+        ffmpeg-COPYING.LGPLv2.1 lame-COPYING SVT-AV1-PATENTS.md SVT-AV1-NOTICES.txt libplacebo-LICENSE fast_float-LICENSE-MIT \
+        Vulkan-Headers-LICENSE.md Material-Symbols-Apache-2.0.txt; do
       [ -s "$licenses/$f" ] || { echo "build.sh: $licenses/$f is missing or empty" >&2; exit 1; }
     done
     for word in "GPL-3.0-or-later" "Hy-MT3" "llama.cpp" "FreeType Project" "Written offer" "Material Symbols"; do

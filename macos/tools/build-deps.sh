@@ -478,6 +478,38 @@ PC
   return 0
 }
 
+# SVT-AV1 compiles in code of others that its own licence files do not name. Their notices, taken from its sources:
+# svtav1_notices SVT_SRC_DIR DEST_FILE
+svtav1_notices() (
+  set -euo pipefail
+  cd "$1"
+  # The distinct copyright lines of the files, without the comment marks.
+  holders() { grep -ah 'Copyright' "$@" | sed 's/^[ *;#\/]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u; }
+  dav1d=(Source/Lib/ASM_AVX2/{itx_avx2.asm,itx16_avx2.asm,mc_avx2.asm,mc16_avx2.asm,itx_hbd.h,itx_lbd.h}
+    Source/Lib/ASM_NEON/{dav1d_asm.S,dav1d_util.S,itx.S,itx_lbd_neon.h})
+  x86inc=(Source/Lib/ASM_AVX2/dav1d_x86inc.asm Source/Lib/ASM_SSE2/x86inc.asm)
+  {
+    printf 'Code of other authors compiled into SVT-AV1.\n\n== Taken from dav1d (BSD-2-Clause)\n\n'
+    holders "${dav1d[@]}"
+    awk '!/^;/{exit} /All rights reserved/{text=1} text{sub(/^; ?/, ""); print}' "${dav1d[0]}"
+    printf '\n== x86inc.asm, from x264 (ISC)\n\n'
+    holders "${x86inc[@]}"
+    awk '!/^;/{exit} {sub(/^;\*? ?/, ""); print}' "${x86inc[0]}"
+    printf '\n== vector.c and vector.h (MIT)\n\n'
+    sed -n '2,/^\*\//{/^\*\//!p;}' Source/Lib/Codec/vector.c
+    printf '\n== safestringlib (MIT)\n\n'
+    holders third_party/safestringlib/*.[ch]
+    echo
+    cat third_party/safestringlib/LICENSE
+    printf '\n== Other holders named by files under the licences of SVT-AV1 (SVT-AV1-LICENSE*.md, PATENTS)\n\n'
+    grep -rl 'Patent License' Source/API Source/Lib | LC_ALL=C sort | while IFS= read -r f; do grep -ah 'Copyright' "$f"; done \
+      | sed 's/^[ *;#\/]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u
+  } > "$2"
+  # A source that moved its headers must not leave a notice without its text.
+  grep -q 'Redistributions in binary form must reproduce' "$2" && grep -q 'Permission to use, copy, modify' "$2" \
+    && grep -q 'Peter Goldsborough' "$2" && grep -q 'VideoLAN and dav1d authors' "$2"
+)
+
 # --- Universal merge -----------------------------------------------------------------------------------------------
 # Each real dylib of the arm64 prefix is merged with its x86_64 twin; the version symlinks are recreated. Install
 # names and references between the libraries become @rpath/<name>, with @loader_path as rpath, so the folder works
@@ -559,6 +591,8 @@ merge() {
   cp "$w/svt-av1/LICENSE-BSD2.md" "$out/licenses/SVT-AV1-LICENSE-BSD2.md"
   cp "$w/svt-av1/PATENTS.md" "$out/licenses/SVT-AV1-PATENTS.md"
   cp "$w/svt-av1/third_party/fastfeat/LICENSE" "$out/licenses/SVT-AV1-fastfeat-LICENSE"
+  svtav1_notices "$w/svt-av1" "$out/licenses/SVT-AV1-NOTICES.txt" \
+    || { echo "build-deps: the notices of SVT-AV1's third-party code are incomplete" >&2; exit 1; }
   # What libplacebo's 3rdparty folder adds (a missing file stops the build: cp fails under set -e).
   local pl="$w/libplacebo/3rdparty"
   cp "$pl/fast_float/LICENSE-MIT" "$out/licenses/fast_float-LICENSE-MIT"
@@ -576,7 +610,8 @@ CAMetalLayer cast in video/out/mac/view.swift: macos/tools/patches/mpv-0.42.0-vi
 other libraries are unmodified. Network playback uses macOS's own TLS (Secure Transport) and XML library
 (libxml2) from the system, which are not bundled. libmpv, FFmpeg, libplacebo, FriBidi and LAME are under the GNU Lesser General Public
 License 2.1 or later (LAME: 2.0 or later); you may replace them with your own builds. SVT-AV1 also comes with the
-Alliance for Open Media Patent License 1.0 (SVT-AV1-PATENTS.md).
+Alliance for Open Media Patent License 1.0 (SVT-AV1-PATENTS.md); the notices of the code of others inside it (from
+dav1d, x264 and more) are in SVT-AV1-NOTICES.txt.
 
 mpv ${MPV[1]} (LGPL-2.1-or-later, built with -Dgpl=false)          ${MPV[2]}
 FFmpeg ${FFMPEG[1]} (LGPL-2.1-or-later, no GPL or nonfree parts)    ${FFMPEG[2]}
@@ -597,10 +632,10 @@ EOF
 }
 
 # The result, checked at every run (a cached one too): for every architecture, every encoder and muxer of the lists,
-# the assembly and the LGPL. What the FFmpeg build configured is read for both slices; the slices this Mac can run
+# the assembly of FFmpeg and SVT-AV1, and the LGPL. What the FFmpeg build configured is read for both slices; the slices this Mac can run
 # are also asked.
 verify_ffmpeg() {
-  local arch name kind build simd version encoders muxers ffmpeg="$out/bin/ffmpeg"
+  local arch name kind build simd svt_object version encoders muxers ffmpeg="$out/bin/ffmpeg"
   fail() { echo "build-deps: ffmpeg ($arch) $*" >&2; exit 1; }
   for arch in "${ARCHS[@]}"; do
     build="$work/$arch/ffmpeg-build"
@@ -612,8 +647,11 @@ verify_ffmpeg() {
           || fail "was configured without the $name $kind"
       done
     done
-    if [ "$arch" = x86_64 ]; then simd=HAVE_X86ASM; else simd=HAVE_NEON; fi
+    # (SVT-AV1 has no such switch to read: one of its assembly files must have been compiled.)
+    if [ "$arch" = x86_64 ]; then simd=HAVE_X86ASM svt_object=itx_avx2.asm.o; else simd=HAVE_NEON svt_object=itx.S.o; fi
     grep -q "^#define $simd 1\$" "$build/config.h" || fail "was configured without assembly ($simd)"
+    [ -n "$(find "$work/$arch/svt-av1-build" -name "$svt_object")" ] \
+      || fail "links an SVT-AV1 built without its assembly (no $svt_object)"
 
     if ! arch "-$arch" /usr/bin/true 2>/dev/null; then
       log "[$arch] this Mac cannot run the slice: checked its configure results only"

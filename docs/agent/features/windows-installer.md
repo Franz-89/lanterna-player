@@ -5,9 +5,9 @@ description: Per-user Rust installer and uninstaller of the Windows player: payl
 tags: [windows, installer, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:27:14+01:00
+timestamp: 2026-12-24T19:42:10+01:00
 covers: [windows/setup/**, windows/installer/**, windows/src/platform/associations.rs, windows/src/platform/associations/**]
-src_hash: f731ccc261c4
+src_hash: 806ecd99a551
 ---
 PURPOSE: ship the Windows player as one self-contained per-user setup (no administrator rights, no third-party installer tool) that installs, upgrades, migrates from the old Inno Setup 0.2.0 layout and uninstalls cleanly, and registers Lanterna for the video, audio and picture file types. Windows only.
 ENTRY: crate windows/setup (`lanterna-setup`) with three binaries
@@ -29,7 +29,7 @@ CONTRACT:
 - Hidden `--test-root <dir>`: everything (install folder, Start menu, desktop, user data, registry `HKCU\Software\LanternaSetupTest\<id>`) happens inside the sandbox; `/LOG` outside it is ignored. Only for tests.
 - The installed `lanterna.exe` is the "registered install" the updater trusts: it reads `InstallLocation` of the uninstall key.
 RULES:
-- The media bundle carries the generated component licences and source offer. The network-enabled FFmpeg build also includes the libxml2 licence. The encoder libraries inside `avcodec` (LAME, libogg, libvorbis, Opus, SVT-AV1) have their licence texts there too.
+- The media bundle carries the generated component licences and source offer. The network-enabled FFmpeg build also includes the libxml2 licence. The encoder libraries inside `avcodec` (LAME, libogg, libvorbis, Opus, SVT-AV1) have their licence texts there too. `THIRD-PARTY-NOTICES.txt` also names the authors of the code SVT-AV1 takes from others (dav1d, x264 and more).
 - Downgrade: `is_downgrade(offered, installed)` is true only when both versions parse and offered < installed. The wizard asks for confirmation (`Page::Welcome` → `downgrade_from`, then `allow_downgrade`); silent mode exits 3 unless `/ALLOW-DOWNGRADE`. Same or newer versions install without asking.
 - Upgrade from an install that listed `.insv`/`.osv` under `Lanterna.VideoFile` or `.insp` under `Lanterna.ImageFile`: after publishing, `registry::stale_values` removes those values (best effort, logged); foreign values stay. An older install's `DefaultIcon` of the picture and 3D model ProgIDs (the app icon) is replaced by the plain install writes. Uninstall removes all six ProgIDs and their extension values.
 - Setup never changes the user's default apps (`UserChoice`): it registers Lanterna so it appears in "Open with" and Default apps (pictures too; the wizard has no step or checkbox that proposes Lanterna as the default for any type); the finish page can open Windows Settings (`default_player`).
