@@ -1,0 +1,176 @@
+//! Which parts and words exist in every state.
+
+use super::*;
+use Part::{Copy, Language, Save, ShowTranslations, Start, Stop, StopTranslation, Translate};
+
+/// A state of the text, what starts or stops it, what it says and the words on its button.
+type State = (
+    Status,
+    &'static [Part],
+    Option<Message>,
+    Option<&'static str>,
+);
+
+fn statuses() -> Vec<State> {
+    let working = |phase| Status::Working { phase, percent: 34 };
+    let text = |id| Some(Message::Text(id));
+    let percent = |id| Some(Message::Percent(id, 34));
+    let unavailable = |why, id| -> State { (Status::Unavailable(why), &[], text(id), None) };
+    let stop =
+        |phase, message| -> State { (working(phase), &[Stop], message, Some("transcript_stop")) };
+    vec![
+        unavailable(Unavailable::NotLocal, "transcript_not_local"),
+        unavailable(Unavailable::NoAudio, "transcript_unavailable"),
+        unavailable(Unavailable::UnknownLength, "transcript_unavailable"),
+        unavailable(Unavailable::Casting, "transcript_casting"),
+        unavailable(Unavailable::NoEngine, "transcript_unavailable"),
+        (
+            Status::Empty,
+            &[Language, Start],
+            text("transcript_empty"),
+            Some("transcript_start"),
+        ),
+        stop(Phase::Preparing, text("transcript_preparing")),
+        stop(
+            Phase::Downloading(Download::Engine),
+            percent("transcript_downloading"),
+        ),
+        stop(Phase::Generating, percent("transcript_working")),
+        stop(Phase::Waiting, percent("transcript_working")),
+        (
+            Status::Stopped { percent: 34 },
+            &[Start],
+            percent("transcript_stopped"),
+            Some("transcript_continue"),
+        ),
+        (Status::Ready, &[], None, None),
+        (Status::NoSpeech, &[], text("transcript_no_speech"), None),
+        (
+            Status::Failed(Fail::Disk),
+            &[Start],
+            Some(Message::Failed(Fail::Disk)),
+            Some("transcript_retry"),
+        ),
+    ]
+}
+
+fn translations() -> [Translation; 7] {
+    let working = |phase| Translation::Working { phase, percent: 7 };
+    [
+        Translation::None,
+        Translation::SameLanguage,
+        working(TPhase::Translating),
+        working(TPhase::Downloading),
+        Translation::Partial,
+        Translation::Ready,
+        Translation::Failed(TFail::Engine),
+    ]
+}
+
+fn check(state: &State, translation: Translation, shown: &[Line], can_save: bool) {
+    let (status, action, message, start_label) = *state;
+    let case = format!(
+        "{status:?} {translation:?} {} lines, save {can_save}",
+        shown.len()
+    );
+    let mut panel = TranscriptPanel::new(432.0, 160.0);
+    let v = View {
+        status,
+        translation,
+        can_save,
+        ..view(shown, None)
+    };
+    panel.update(v, Instant::now(), &mut wrapped);
+
+    let has_lines = !shown.is_empty();
+    let translated = shown.iter().any(|line| line.translation.is_some());
+    let available = !matches!(status, Status::Unavailable(_));
+    let translate = match translation {
+        Translation::Working { .. } => Some(StopTranslation),
+        Translation::Ready => None,
+        _ => (has_lines && available).then_some(Translate),
+    };
+    let show = translated.then_some(ShowTranslations);
+    let (first, slot) = match translate {
+        Some(part) => (show, Some(part)),
+        None => (None, show),
+    };
+    let mut expected: Vec<Part> = first.into_iter().collect();
+    expected.extend(action);
+    expected.extend(slot);
+    if has_lines {
+        expected.extend([Copy, Save]);
+    }
+    assert_eq!(panel.buttons().collect::<Vec<_>>(), expected, "{case}");
+
+    for part in [
+        Language,
+        Start,
+        Stop,
+        Translate,
+        StopTranslation,
+        ShowTranslations,
+        Copy,
+        Save,
+    ] {
+        let there = expected.contains(&part);
+        let off = (part == Translate && translation == Translation::SameLanguage)
+            || (part == Save && !can_save);
+        assert_eq!(panel.part_rect(part).is_some(), there, "{case} {part:?}");
+        assert_eq!(panel.label(part).is_some(), there, "{case} {part:?}");
+        assert_eq!(panel.enabled(part), there && !off, "{case} {part:?}");
+        let outcome = if there && !off {
+            Outcome::Do(part)
+        } else {
+            Outcome::None
+        };
+        assert_eq!(panel.click(part), outcome, "{case} {part:?}");
+    }
+    let start = start_label.filter(|_| expected.contains(&Start));
+    assert_eq!(panel.label(Start), start, "{case}");
+    if expected.contains(&Translate) {
+        let label = if translation == Translation::SameLanguage {
+            "transcript_same_language"
+        } else {
+            "transcript_translate"
+        };
+        assert_eq!(panel.label(Translate), Some(label), "{case}");
+    }
+
+    let translating = match translation {
+        Translation::Working {
+            phase: TPhase::Downloading,
+            ..
+        } => Some(Message::Percent("transcript_downloading", 7)),
+        Translation::Working { .. } => Some(Message::Percent("transcript_translating", 7)),
+        Translation::Failed(fail) => Some(Message::TranslationFailed(fail)),
+        _ => None,
+    };
+    let urgent = matches!(translation, Translation::Failed(_))
+        || translating == Some(Message::Percent("transcript_downloading", 7));
+    let words = match status {
+        Status::Ready => translating,
+        Status::Stopped { .. } => translating.or(message),
+        Status::Working { .. } if urgent => translating,
+        _ => message,
+    };
+    assert_eq!(panel.message().map(|m| m.0), words, "{case}");
+    if let Some((_, rect)) = panel.message() {
+        assert!(rect.w > 0.0 && rect.h > 0.0, "{case} {rect:?}");
+    }
+}
+
+#[test]
+fn every_state_has_its_parts() {
+    let mut translated = lines(2);
+    translated[0].translation = Some("Frase".into());
+    let texts = [Vec::new(), lines(2), translated];
+    for state in statuses() {
+        for translation in translations() {
+            for shown in &texts {
+                check(&state, translation, shown, false);
+                check(&state, translation, shown, true);
+            }
+        }
+    }
+}
