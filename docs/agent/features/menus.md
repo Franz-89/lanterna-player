@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T17:36:26+01:00
+timestamp: 2026-12-24T22:12:27+01:00
 covers: [core/src/menu.rs, core/src/menu/**, macos/ffi/src/menu.rs, macos/ffi/src/menu/**, windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 99b8705967c8
+src_hash: 76c9f3007604
 ---
 PURPOSE: every player action reachable from a menu: tracks, subtitles, speed and repeat, picture, 360, cast, speech, recent files, settings. Core decides what the menus list, in which order, what is on, checked or greyed and which keys stand beside an entry, and it builds the pages of the gear panel from the same lists; the apps draw them with native menus and run the action that is picked.
 ENTRY:
@@ -42,6 +42,7 @@ RULES:
 GOTCHAS:
 - `text_ids` must list every text the builders use: `the_list_of_texts_is_complete` checks it, and the apps' tests check that each is in the catalog.
 - `text_by_id` (Windows) and `text_named` (Linux) search by bisection: the generated names are in alphabetical order.
+- Linux: the context and cast popovers are parented to the overlay by hand. After a submenu page was entered, GTK leaves the window's focus on a hidden row of the closed popover and then drops every key press; after a close from the first page it moves the focus to the title-bar menu button. ui/popover.rs handles both, for any popover parented that way: `give_keys_back` clears a hidden focus from an idle (`guard_focus` catches later moves), gives a dialog on screen its focus back, and after the first paint takes the focus off the menu button unless it had it before. Never unparent a popover that holds the focus: GTK then focuses the first control of the window. The Address entry opens its dialog `MENU_SETTLED` after the click (GTK may still move the focus for a few frames).
 - `Action` is repeated in macos/ffi/src/menu.rs as `MenuAction`: a new variant does not compile until it has its line there and in the match of each app.
 - macos/Tests/LanternaTests/menus/EmptyOpenMenuTests.swift also holds `FileAssociationTests`: `Info.plist` document types must reach every video, audio and picture extension, be viewers with rank `Alternate`, name no system RAW type (it would take the default from Preview), and the Mac lists must equal the core's (system/build-macos).
 CHANGE: new entry → a variant of `Action`, the entry in core/src/menu (its text in `shared/i18n` and in `text_ids`), its rule in `Availability` if it has one, its line in macos/ffi/src/menu.rs, and the action in the three apps (Windows `on_menu_action`, Linux `route` plus the GTK action, macOS `MainMenu.perform`). For the macOS menu bar also `MainMenu.install` and `MenuCommand`. Tests: core `menu::tests`; the apps test only their drawing.

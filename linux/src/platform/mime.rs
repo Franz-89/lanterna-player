@@ -164,12 +164,26 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     ("3fr", &["image/tiff"]),
     ("fff", &["image/tiff"]),
     ("x3f", &["image/x-sigma-x3f"]),
+    // The database has no pattern for `*.rwl` of its own: it lists it under the Panasonic type.
+    ("rwl", &["image/x-panasonic-rw2"]),
+    // Pictures the database has no type for: the app declares them (`data/<app id>.xml`).
+    ("pam", &["image/x-portable-arbitrarymap"]),
+    ("jls", &["image/jls"]),
+    ("dpx", &["image/dpx"]),
+    ("dcs", &["image/x-kodak-dcs"]),
     // 3D models. The older types that share `*.obj` (object code, TGIF drawings) are not claimed.
     ("obj", &["model/obj"]),
     ("stl", &["model/stl"]),
     ("gltf", &["model/gltf+json"]),
     ("glb", &["model/gltf-binary"]),
     ("3mf", &["model/3mf"]),
+    // Declared by the app too, as above.
+    ("ply", &["model/x-ply"]),
+    ("fbx", &["model/x-fbx"]),
+    ("usd", &["model/x-usd"]),
+    ("usda", &["model/vnd.usda"]),
+    ("usdc", &["model/x-usdc"]),
+    ("usdz", &["model/vnd.usdz+zip"]),
 ];
 
 /// Extensions the core opens for which shared-mime-info has no type (raw or rare containers): the
@@ -177,12 +191,11 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
 pub const NO_MIME_TYPE: &[&str] = &[
     "m2v", "m1v", "m2p", "tod", "tp", "trp", "evo", "wtv", "dvr-ms", "ivf", "nut", "y4m", "amv",
     "dav", "nuv", "gxf", "vro", "w64", "caf", "eac3", "ec3", "thd", "mlp", "mpa", "mp1", "bwf",
-    "vqf", // Pictures without a shared-mime-info type.
-    "pam", "jls", "dpx", "dcs",
-    "rwl", // 3D models. A Blender file has a type (`application/x-blender`), but a
-    // desktop file cannot say that Lanterna comes after Blender for it, and with both installed and no choice
-    // of the user it must not come first: it is opened from "Open with" by name only.
-    "ply", "fbx", "blend", "usd", "usda", "usdc", "usdz",
+    "vqf",
+    // A Blender file has a type (`application/x-blender`), but a desktop file cannot say that Lanterna comes after
+    // Blender for it, and with both installed and no choice of the user it must not come first: it is opened from
+    // "Open with" by name only.
+    "blend",
 ];
 
 #[cfg(test)]

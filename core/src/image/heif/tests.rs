@@ -125,6 +125,35 @@ fn the_colours_of_tiles_come_from_the_profile_and_else_from_the_code_points() {
 }
 
 #[test]
+fn colours_written_on_the_tiles_only_are_the_ones_of_the_picture() {
+    let nclx = |primaries: u8| {
+        let points = [0, primaries, 0, 13, 0, 9, 0];
+        bx(b"colr", &[&b"nclx"[..], &points].concat())
+    };
+    // Item 4 has the first property; the picture is item 3.
+    let of = |numbers: &[u8], references: &[u8], version: u8| {
+        let boxes = [nclx(12), nclx(9)];
+        let bytes = file(3, b"grid", &boxes, numbers, false);
+        let iref = bx(b"iref", &[&[version, 0, 0, 0], references].concat());
+        // At the end of `meta`, which is the last box.
+        let start = 16;
+        let mut bytes = [bytes, iref.clone()].concat();
+        let size = u32::from_be_bytes(bytes[start..start + 4].try_into().unwrap());
+        let size = size + iref.len() as u32;
+        bytes[start..start + 4].copy_from_slice(&size.to_be_bytes());
+        read(&bytes).unwrap().tiles.unwrap().primaries
+    };
+    let short = bx(b"dimg", &[0, 3, 0, 2, 0, 4, 0, 5]);
+    let long = bx(b"dimg", &[0, 0, 0, 3, 0, 1, 0, 0, 0, 4]);
+    let thumbnail = bx(b"thmb", &[0, 3, 0, 1, 0, 4]);
+    let other = bx(b"dimg", &[0, 9, 0, 1, 0, 4]);
+    assert_eq!(of(&[], &short, 0), 12);
+    assert_eq!(of(&[], &long, 1), 12);
+    assert_eq!(of(&[2], &short, 0), 9, "its own colours count first");
+    assert_eq!(of(&[], &[thumbnail, other].concat(), 0), 2);
+}
+
+#[test]
 fn the_filter_names_only_what_the_file_says() {
     let filter = |primaries, transfer, degrees| {
         TileColours {

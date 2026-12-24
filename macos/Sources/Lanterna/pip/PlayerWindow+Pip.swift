@@ -10,7 +10,6 @@ extension PlayerWindow {
         var styleMask: NSWindow.StyleMask
         var level: NSWindow.Level
         var collectionBehavior: NSWindow.CollectionBehavior
-        var minSize: NSSize
         var wasFullScreen: Bool
     }
 
@@ -47,7 +46,7 @@ extension PlayerWindow {
         pipReturnsToFullScreen = false
         pipSaved = PipSaved(
             frame: frame, styleMask: styleMask, level: level, collectionBehavior: collectionBehavior,
-            minSize: contentMinSize, wasFullScreen: wasFullScreen)
+            wasFullScreen: wasFullScreen)
         // No close, minimise or fullscreen: Restore and Close are on the bar. Without them the title bar
         // strip does nothing on a double click.
         styleMask = [.titled, .resizable, .fullSizeContentView]
@@ -78,7 +77,7 @@ extension PlayerWindow {
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             standardWindowButton(kind)?.isHidden = false
         }
-        contentMinSize = saved.minSize
+        contentMinSize = minimumSize
         applyAspect()
         setFrame(saved.frame, display: true, animate: animated && deferredFit == nil)
         // A video that arrived meanwhile sizes the normal window now (fullscreen comes back after it).
