@@ -1,0 +1,218 @@
+//! A long ffmpeg run followed through `-progress`: no total limit, only a watch on its advance.
+
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::{CANCELLED, STALLED, STDERR_LIMIT, pdeathsig, spawn_adopted};
+use crate::common::priority;
+
+/// What every run starts with: never read the keyboard, say only errors on stderr, report progress
+/// on stdout, write over the output.
+const LEADING: [&str; 8] = [
+    "-nostdin",
+    "-hide_banner",
+    "-v",
+    "error",
+    "-progress",
+    "pipe:1",
+    "-nostats",
+    "-y",
+];
+/// How late a cancel or a stall may be noticed; a report or the end of the output wakes at once.
+const POLL: Duration = Duration::from_millis(20);
+
+/// The values of `-progress` that show whether the work advances. `out_time_ms` is left out: despite
+/// its name it holds microseconds too.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Progress {
+    out_time_us: Option<i64>,
+    frame: Option<u64>,
+    total_size: Option<u64>,
+}
+
+impl Progress {
+    /// Takes one `key=value` line. A line without its line break was cut and says nothing, as does
+    /// a value that is not a number (`N/A`).
+    fn read(&mut self, line: &[u8]) {
+        let Some(line) = line
+            .strip_suffix(b"\n")
+            .and_then(|line| std::str::from_utf8(line).ok())
+        else {
+            return;
+        };
+        let Some((key, value)) = line.trim_end().split_once('=') else {
+            return;
+        };
+        match key {
+            "out_time_us" => self.out_time_us = value.parse().ok().or(self.out_time_us),
+            "frame" => self.frame = value.parse().ok().or(self.frame),
+            "total_size" => self.total_size = value.parse().ok().or(self.total_size),
+            _ => {}
+        }
+    }
+
+    /// The seconds written so far.
+    fn seconds(&self) -> Option<f64> {
+        self.out_time_us.map(|us| us.max(0) as f64 / 1e6)
+    }
+}
+
+/// Sends the values at the end of each report, until the output ends.
+fn read_progress(out: ChildStdout, reports: &Sender<Progress>) {
+    let mut out = BufReader::new(out);
+    let mut line = Vec::new();
+    let mut progress = Progress::default();
+    while out.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+        if line.starts_with(b"progress=") {
+            if reports.send(progress).is_err() {
+                return;
+            }
+        } else {
+            progress.read(&line);
+        }
+        line.clear();
+    }
+}
+
+/// The last `limit` bytes of `err`, read to its end: the reason of a failure comes last.
+fn read_tail(mut err: impl Read, limit: u64) -> Vec<u8> {
+    let limit = limit as usize;
+    let mut tail = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        match err.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => tail.extend_from_slice(&chunk[..read]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+        if tail.len() > 2 * limit {
+            tail.drain(..tail.len() - limit);
+        }
+    }
+    tail.drain(..tail.len().saturating_sub(limit));
+    tail
+}
+
+/// The last line with something on it, unchanged: it may name a path.
+fn last_line(text: &[u8]) -> String {
+    String::from_utf8_lossy(text)
+        .split(['\r', '\n'])
+        .rfind(|line| !line.trim().is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// `file:<absolute path>`, so that ffmpeg takes no name for an option or a protocol. An absolute
+/// path is kept as it is: making it absolute again would drop a trailing dot on Windows.
+pub(crate) fn file_arg(path: &Path) -> OsString {
+    let mut arg = OsString::from("file:");
+    match std::path::absolute(path) {
+        Ok(absolute) if !path.is_absolute() => arg.push(absolute),
+        _ => arg.push(path),
+    }
+    arg
+}
+
+/// Runs ffmpeg to the end. No total limit: it is stopped when `out_time_us`, `frame` and
+/// `total_size` all stand still for `stall` ([`STALLED`]), or when `cancel` is set ([`CANCELLED`]).
+/// `on_time` gets the seconds written so far, each time they grow, on the calling thread.
+///
+/// `args` are the inputs, the streams and the outputs, paths as [`file_arg`]. The error of a failed
+/// run is the last line of stderr.
+pub(crate) fn run_progress(
+    program: &Path,
+    args: &[OsString],
+    stall: Duration,
+    cancel: &AtomicBool,
+    on_time: &(dyn Fn(f64) + Sync),
+) -> Result<(), String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(CANCELLED.into());
+    }
+    let mut cmd = Command::new(program);
+    cmd.args(LEADING)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    pdeathsig::die_with_parent(&mut cmd);
+    priority::lower_child(&mut cmd);
+    let mut child =
+        spawn_adopted(&mut cmd).map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+    let out = child.stdout.take().ok_or("no stdout")?;
+    let err = child.stderr.take().ok_or("no stderr")?;
+    let (send, reports) = mpsc::channel();
+    let out_thread = thread::spawn(move || read_progress(out, &send));
+    let err_thread = thread::spawn(move || read_tail(err, STDERR_LIMIT));
+    let status = watch(&mut child, &reports, stall, cancel, on_time);
+    if status.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let _ = out_thread.join();
+    let stderr = err_thread.join().unwrap_or_default();
+    let status = status?;
+    if status.success() {
+        return Ok(());
+    }
+    let line = last_line(&stderr);
+    Err(if line.is_empty() {
+        format!("ffmpeg failed ({status})")
+    } else {
+        line
+    })
+}
+
+/// Follows the reports until the child ends; an error leaves it running.
+fn watch(
+    child: &mut Child,
+    reports: &Receiver<Progress>,
+    stall: Duration,
+    cancel: &AtomicBool,
+    on_time: &(dyn Fn(f64) + Sync),
+) -> Result<ExitStatus, String> {
+    let mut seen = Progress::default();
+    let mut moved = Instant::now();
+    let mut told = None;
+    let mut reporting = true;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(CANCELLED.into());
+        }
+        if moved.elapsed() >= stall {
+            return Err(STALLED.into());
+        }
+        if reporting {
+            match reports.recv_timeout(POLL) {
+                Ok(progress) if progress != seen => {
+                    seen = progress;
+                    moved = Instant::now();
+                    if let Some(time) = progress.seconds()
+                        && told.is_none_or(|told| time > told)
+                    {
+                        told = Some(time);
+                        on_time(time);
+                    }
+                }
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => reporting = false,
+            }
+        } else {
+            // The output has ended, so the exit is a moment away.
+            match child.try_wait().map_err(|e| e.to_string())? {
+                Some(status) => return Ok(status),
+                None => thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

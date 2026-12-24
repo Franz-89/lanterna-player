@@ -13,6 +13,10 @@ pub mod latest;
 pub mod messages;
 /// The curves of the interface's animations.
 pub mod motion;
+/// Priority a little below normal for background work.
+// Nothing outside the tests starts such work yet.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod priority;
 /// Running ffmpeg with a timeout or a cancel flag, and the hook that ties its children to the app.
 pub mod process;
 /// The rule of a resumed download, shared by every downloader.
