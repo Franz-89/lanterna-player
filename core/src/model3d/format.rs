@@ -12,10 +12,11 @@ pub enum ModelFormat {
     Glb,
     Fbx,
     ThreeMf,
+    Blend,
 }
 
 /// File extensions of the supported formats, lowercase and without the dot.
-pub const EXTENSIONS: &[&str] = &["obj", "stl", "ply", "gltf", "glb", "fbx", "3mf"];
+pub const EXTENSIONS: &[&str] = &["obj", "stl", "ply", "gltf", "glb", "fbx", "3mf", "blend"];
 
 impl ModelFormat {
     fn from_extension(ext: &str) -> Option<Self> {
@@ -27,6 +28,7 @@ impl ModelFormat {
             "glb" => Some(Self::Glb),
             "fbx" => Some(Self::Fbx),
             "3mf" => Some(Self::ThreeMf),
+            "blend" => Some(Self::Blend),
             _ => None,
         }
     }
@@ -41,6 +43,9 @@ pub fn format_of_path(path: &Path) -> Option<ModelFormat> {
 /// holds a glb loads as a glb); a text format without a marker (OBJ, STL) is what the extension says.
 /// Without an extension, a `solid` start or the exact binary STL size means STL.
 pub fn sniff(bytes: &[u8], by_extension: Option<ModelFormat>) -> Option<ModelFormat> {
+    if bytes.starts_with(b"BLENDER") {
+        return Some(ModelFormat::Blend);
+    }
     if bytes.starts_with(b"glTF") {
         return Some(ModelFormat::Glb);
     }

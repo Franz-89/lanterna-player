@@ -96,6 +96,8 @@ impl PlayerListener for Quiet {
     fn on_edit_ready(&self, _: Option<Arc<EditFailure>>) {}
     fn on_edit_saved(&self, _: EditSaveEnd) {}
     fn on_edit_ended(&self, _: EditEnd) {}
+    fn on_file_preparing(&self, _: bool) {}
+    fn on_model_refused(&self, _: Option<String>) {}
     fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
     fn on_projection_changed(&self, _: Projection) {}
 }

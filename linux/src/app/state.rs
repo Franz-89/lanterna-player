@@ -132,6 +132,8 @@ pub(crate) struct State {
     pub(crate) osd_timer: Option<glib::SourceId>,
     /// Builds the text of the last playback message in the active language.
     pub(crate) osd_render: Option<Rc<dyn Fn() -> String>>,
+    /// The message on screen is "Blender is preparing this file": it goes when the preparation ends.
+    pub(crate) osd_preparing: bool,
     pub(crate) click_timer: Option<glib::SourceId>,
     /// The open dialog is on screen.
     pub(crate) dialog_open: bool,
@@ -350,6 +352,7 @@ impl Controls {
                 idle_timer: None,
                 osd_timer: None,
                 osd_render: None,
+                osd_preparing: false,
                 click_timer: None,
                 projection: Projection::flat(),
                 proj_choice: None,

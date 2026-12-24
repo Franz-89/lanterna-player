@@ -177,8 +177,11 @@ pub const NO_MIME_TYPE: &[&str] = &[
     "m2v", "m1v", "m2p", "tod", "tp", "trp", "evo", "wtv", "dvr-ms", "ivf", "nut", "y4m", "amv",
     "dav", "nuv", "gxf", "vro", "w64", "caf", "eac3", "ec3", "thd", "mlp", "mpa", "mp1", "bwf",
     "vqf", // Pictures without a shared-mime-info type.
-    "pam", "jls", "dpx", "dcs", "rwl", // 3D models.
-    "ply", "fbx",
+    "pam", "jls", "dpx", "dcs",
+    "rwl", // 3D models. A Blender file has a type (`application/x-blender`), but a
+    // desktop file cannot say that Lanterna comes after Blender for it, and with both installed and no choice
+    // of the user it must not come first: it is opened from "Open with" by name only.
+    "ply", "fbx", "blend",
 ];
 
 #[cfg(test)]

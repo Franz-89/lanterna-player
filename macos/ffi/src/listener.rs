@@ -45,6 +45,12 @@ pub trait PlayerListener: Send + Sync {
     fn on_edit_saved(&self, end: EditSaveEnd);
     /// The session of the photo editor ended by itself.
     fn on_edit_ended(&self, reason: EditEnd);
+    /// A Blender file is being made ready in the background (`true`), or no longer is (it opened, failed, or another file
+    /// was opened first). The file that was open stays open and plays meanwhile.
+    fn on_file_preparing(&self, preparing: bool);
+    /// A 3D model that was being made ready in the background cannot be opened; the file that was open stays. `feature` names
+    /// what the model needs that is not supported, and is `nil` for a damaged file.
+    fn on_model_refused(&self, feature: Option<String>);
 }
 
 /// What the app provides to the OpenGL render API. Implemented in Swift.
@@ -111,6 +117,12 @@ impl lc::PlayerListener for ListenerAdapter {
     }
     fn on_edit_ended(&self, reason: lc::EditEnd) {
         self.0.on_edit_ended(reason.into());
+    }
+    fn on_file_preparing(&self, preparing: bool) {
+        self.0.on_file_preparing(preparing);
+    }
+    fn on_model_refused(&self, feature: Option<String>) {
+        self.0.on_model_refused(feature);
     }
 }
 

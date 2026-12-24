@@ -44,6 +44,9 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// A step to another file was refused because it is a 3D model the app cannot open: (line for the log, text for the
     /// screen). The file that was open stays.
     var onOpenRefused: ((String, String) -> Void)?
+    /// A Blender file is being made ready in the background (true), or no longer is (it opened, failed, or another file was
+    /// opened first). The file that was open stays open and plays meanwhile.
+    var onPreparing: ((Bool) -> Void)?
 
     /// Written on the main thread at shutdown and read on the command queue: always under `lock`.
     private(set) var player: Player? {
@@ -417,6 +420,27 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     func onEditEnded(reason: EditEnd) {
         DispatchQueue.main.async { [self] in onPhotoEditEnded?(reason) }
+    }
+
+    func onFilePreparing(preparing: Bool) {
+        DispatchQueue.main.async { [self] in onPreparing?(preparing) }
+    }
+
+    /// A 3D model that was being made ready cannot be opened: the file that was open stays, and the notice says why.
+    func onModelRefused(feature: String?) {
+        let log: String
+        let notice: String
+        if let feature {
+            log = "unsupported 3D model feature (\(feature))"
+            notice = Strings.modelUnsupported(feature)
+        } else {
+            log = "damaged 3D model"
+            notice = Strings.text(.modelDamaged)
+        }
+        DispatchQueue.main.async { [self] in
+            endOpening()
+            onOpenRefused?(log, notice)
+        }
     }
 
     func onTracksChanged(tracks: [Track]) {

@@ -54,6 +54,8 @@ impl PlayerListener for Window {
     fn on_edit_ready(&self, _: Option<Arc<EditFailure>>) {}
     fn on_edit_saved(&self, _: EditSaveEnd) {}
     fn on_edit_ended(&self, _: EditEnd) {}
+    fn on_file_preparing(&self, _: bool) {}
+    fn on_model_refused(&self, _: Option<String>) {}
 }
 
 struct Host {

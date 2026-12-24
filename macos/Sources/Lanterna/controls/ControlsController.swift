@@ -170,6 +170,8 @@ final class ControlsController: NSObject {
     /// Where a finished scrub landed, shown until the player gets there or `Theme.seekSettle` passes.
     var settling: (target: Double, until: Date)?
     var volumeDragging = false
+    /// The message on screen is "Blender is preparing this file" (see `preparing(_:)`).
+    private var preparingShown = false
     var lastActivity = Date()
     var idleTimer: Timer?
     private var monitor: Any?
@@ -226,6 +228,7 @@ final class ControlsController: NSObject {
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
         player.onSkipped = { [weak self] in self?.showError(Strings.cannotOpen) }
+        player.onPreparing = { [weak self] on in self?.preparing(on) }
         player.onRotationSaved = { [weak self] written in
             if !written { self?.osd(Strings.rotationNotSaved, severity: .warning) }
         }
@@ -414,8 +417,21 @@ final class ControlsController: NSObject {
 
     /// A message for the pill (`hold` is how long it stays before fading).
     func osd(_ text: String, severity: NoticeSeverity = .info, hold: TimeInterval? = nil, announce: Bool = true) {
+        preparingShown = false
         view.showOSD(text, severity: severity, hold: hold)
         if announce { Announcer.say(text, from: view) }
+    }
+
+    /// A Blender file is being made ready: the message stays however long Blender takes (a little more than its time limit),
+    /// and goes when the preparation ends unless another message took its place.
+    func preparing(_ on: Bool) {
+        if on {
+            osd(Strings.text(.modelBlenderPreparing), hold: 330)
+            preparingShown = true
+        } else if preparingShown {
+            preparingShown = false
+            view.dismissOSD()
+        }
     }
 
     /// An action failed: the message carries the error icon and stays long enough to be read.

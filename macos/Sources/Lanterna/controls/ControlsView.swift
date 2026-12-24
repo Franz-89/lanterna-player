@@ -178,6 +178,9 @@ final class ControlsView: NSView {
         placeOSD()
     }
 
+    /// Takes the message on screen away.
+    func dismissOSD() { osd.dismiss() }
+
     /// The capsule sits 20 pt from the top, or 54 when the title (visible with the controls) would run
     /// into it.
     private func placeOSD() {

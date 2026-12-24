@@ -31,6 +31,8 @@ final class StillTests: XCTestCase {
         func onEditReady(failure: EditFailure?) {}
         func onEditSaved(end: EditSaveEnd) {}
         func onEditEnded(reason: EditEnd) {}
+        func onFilePreparing(preparing: Bool) {}
+        func onModelRefused(feature: String?) {}
     }
 
     private static let size = (width: 640, height: 400)

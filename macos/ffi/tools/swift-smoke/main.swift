@@ -19,6 +19,8 @@ final class Listener: PlayerListener, @unchecked Sendable {
     func onEditReady(failure: EditFailure?) {}
     func onEditSaved(end: EditSaveEnd) {}
     func onEditEnded(reason: EditEnd) {}
+    func onFilePreparing(preparing: Bool) {}
+    func onModelRefused(feature: String?) {}
 }
 
 let args = CommandLine.arguments

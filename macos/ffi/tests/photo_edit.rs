@@ -87,6 +87,8 @@ impl PlayerListener for Listener {
     fn on_log_colors_unavailable(&self, _: String, _: String) {}
     fn on_hdr_picture_changed(&self, _: bool) {}
     fn on_picture_rotation_saved(&self, _: bool) {}
+    fn on_file_preparing(&self, _: bool) {}
+    fn on_model_refused(&self, _: Option<String>) {}
     fn on_edit_ready(&self, failure: Option<Arc<EditFailure>>) {
         assert!(failure.is_none(), "{failure:?}");
         self.0.note(|h| h.ready = true);

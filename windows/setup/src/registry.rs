@@ -24,9 +24,9 @@ const AUDIO: &str = "Lanterna.AudioFile";
 const IMAGE: &str = "Lanterna.ImageFile";
 const MODEL: &str = "Lanterna.ModelFile";
 
-/// Picture formats that another program normally edits. Lanterna is listed in their "Open with"
-/// menu only; it is not offered on the Default apps page for them.
-pub const OPEN_WITH_ONLY_EXTENSIONS: &[&str] = &["svg", "svgz", "psd"];
+/// Formats that another program normally edits (drawings, Photoshop files, Blender files). Lanterna is
+/// listed in their "Open with" menu only; it is not offered on the Default apps page for them.
+pub const OPEN_WITH_ONLY_EXTENSIONS: &[&str] = &["svg", "svgz", "psd", "blend"];
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Value {
@@ -102,7 +102,7 @@ pub fn install_plan(
     for (ext, id) in extensions() {
         string(&open_with(&ext), id, "");
         string(&format!(r"{APPLICATION}\SupportedTypes"), &ext, "");
-        if id != IMAGE || !OPEN_WITH_ONLY_EXTENSIONS.contains(&&ext[1..]) {
+        if !OPEN_WITH_ONLY_EXTENSIONS.contains(&&ext[1..]) {
             string(&format!(r"{CAPABILITIES}\FileAssociations"), &ext, id);
         }
     }

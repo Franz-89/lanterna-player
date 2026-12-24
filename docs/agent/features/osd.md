@@ -5,9 +5,9 @@ description: The pill that names what just changed or went wrong, with its sever
 tags: [osd, notice, ui, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:22:03+01:00
+timestamp: 2026-12-23T21:13:34+01:00
 covers: [windows/src/controls/osd.rs, windows/src/controls/osd/**, windows/src/controls/osd_ui.rs, macos/Sources/Lanterna/controls/OSDView.swift, macos/Sources/Lanterna/controls/NoticeSeverity.swift, macos/Sources/Lanterna/controls/GlyphView.swift, linux/src/controls/osd.rs, linux/src/controls/notice.rs]
-src_hash: 94c4c8ea0520
+src_hash: fb15a5096ed1
 ---
 PURPOSE: feedback without dialogs. A glass pill centred at the top shows one short message ("Volume 80 %", "+5 s", speed, track and delay changes, resume position, failures); the large centre glyph pops on play/pause. Errors and degraded states carry an icon and stay longer so they are read, never as modal dialogs.
 ENTRY: Windows `App::osd(impl Into<Osd>)` / `osd_for` (windows/src/controls/osd_ui.rs); macOS `ControlsController.osd(_:severity:hold:announce:)` → `ControlsView.showOSD` → `OSDView.show`; Linux `Inner::osd` / `osd_warning` / `osd_error` / `osd_as` (linux/src/controls/osd.rs).

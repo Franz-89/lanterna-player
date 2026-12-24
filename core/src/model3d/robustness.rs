@@ -278,6 +278,94 @@ fn gltf_survives_damage() {
 }
 
 #[test]
+fn blend_survives_damage() {
+    use super::blend::tests::files::{Extras, Layout, scene};
+    let extras = Extras {
+        material: true,
+        modifiers: vec![("SubsurfModifierData", 1)],
+        preview: Some((1, 1, vec![9, 9, 9, 255])),
+        ..Extras::default()
+    };
+    for layout in [
+        Layout::Pointers,
+        Layout::Layers,
+        Layout::Attributes,
+        Layout::Storage,
+    ] {
+        let bytes = scene(layout, true, &extras);
+        shake(
+            &format!("blend {layout:?}"),
+            &bytes,
+            ModelFormat::Blend,
+            None,
+        );
+    }
+    // Damage inside a compressed file is mostly found by the decompressor.
+    let bytes = scene(Layout::Storage, true, &extras);
+    let zipped = super::blend::tests::gzip(&bytes);
+    shake("gzip blend", &zipped, ModelFormat::Blend, None);
+    let zst = super::blend::tests::zstd(&bytes, 700);
+    shake("zstd blend", &zst, ModelFormat::Blend, None);
+}
+
+/// A file damaged one member at a time (pointers into other blocks, counts, sizes), through every
+/// entry point of the reader; `every` takes every nth damage only.
+fn blend_member_damage(every: usize) -> usize {
+    use super::blend::tests::files::{Colors, Extras, Layout, instancing, scene};
+    use super::blend::tests::for_each_field_mutation;
+    use super::blend::tests::limits::paths_file;
+    let extras = Extras {
+        material: true,
+        modifiers: vec![("SubsurfModifierData", 1)],
+        preview: Some((1, 1, vec![9, 9, 9, 255])),
+        dag: 3,
+        colors: Some(Colors {
+            corner: true,
+            byte: false,
+        }),
+        ..Extras::default()
+    };
+    let mut files = vec![
+        ("instances", instancing(3)),
+        (
+            "paths",
+            paths_file(&["//a.png", "\\\\host\\a"], &["//lib.blend"], &[b"//x\0"]),
+        ),
+    ];
+    for layout in [
+        Layout::Pointers,
+        Layout::Layers,
+        Layout::Attributes,
+        Layout::Storage,
+    ] {
+        files.push(("scene", scene(layout, true, &extras)));
+    }
+    let mut total = 0;
+    for (name, bytes) in files {
+        total += for_each_field_mutation(&bytes, every, |damaged| {
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                let _ = load_bytes(damaged, ModelFormat::Blend, None);
+                let _ = super::blend::names_network_paths(damaged);
+                let _ = super::blend::preview(damaged);
+            }));
+            assert!(result.is_ok(), "{name}: a damaged member panicked");
+        });
+    }
+    total
+}
+
+#[test]
+fn blend_survives_damage_to_sampled_members() {
+    assert!(blend_member_damage(9) > 300);
+}
+
+#[test]
+#[ignore = "the full sweep of members takes a minute in a debug build"]
+fn blend_survives_damage_to_every_member() {
+    assert!(blend_member_damage(1) > 3000);
+}
+
+#[test]
 fn fbx_survives_damage() {
     let [ascii, binary] = super::fbx::tests::both(&super::fbx::tests::sample());
     shake("ascii fbx", &ascii, ModelFormat::Fbx, None);

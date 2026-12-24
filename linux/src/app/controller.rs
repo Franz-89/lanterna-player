@@ -79,6 +79,9 @@ pub enum Update {
     UnsupportedModel(String),
     /// A 3D model is damaged or holds no triangles; the playing file stays untouched.
     InvalidModel,
+    /// A Blender file is being made ready in the background (`true`), or no longer is: the playing file
+    /// stays open and plays meanwhile.
+    Preparing(bool),
     /// A screenshot was asked for: it was saved (true) or not.
     Screenshot(bool),
     /// A subtitle file was added: it was (true) or not.
@@ -457,6 +460,8 @@ impl Controller {
                 Raw::UnsupportedModel(_) | Raw::InvalidModel if self.closing.get() => {}
                 Raw::UnsupportedModel(feature) => self.notify(&Update::UnsupportedModel(feature)),
                 Raw::InvalidModel => self.notify(&Update::InvalidModel),
+                Raw::Preparing(_) if self.closing.get() => {}
+                Raw::Preparing(preparing) => self.notify(&Update::Preparing(preparing)),
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
                 Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
                 Raw::Projection(p) => self.notify(&Update::Projection(*p)),
