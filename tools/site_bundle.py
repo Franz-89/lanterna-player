@@ -2,14 +2,14 @@
 """Builds and checks the folder the website is deployed from.
 
 site/ holds a whole design kit (demo pages, unused fragments and effects, tool state) of which
-the three pages load a small part. `build` copies only the files the pages reach; `check`
+the pages load a small part. `build` copies only the files the pages reach; `check`
 proves that every file those pages reference is in the deployed folder.
 
-    python3 tools/site_bundle.py build site _site     copy the files the three pages reach
+    python3 tools/site_bundle.py build site _site     copy the files the pages reach
     python3 tools/site_bundle.py check site _site     fail when a referenced file is missing
     python3 tools/site_bundle.py list site            print the files `build` would copy
 
-A file is reached when it is one of the three pages, or when a reached file names it: an
+A file is reached when it is one of the pages, or when a reached file names it: an
 attribute of a page (src, href, poster, srcset, content), `url(...)` and `@import` in CSS, or a
 quoted path (or `new URL('x', base)`) in a script, taken relative to the file and to the site
 root. The kit also loads parts by name (`data-ui="files"` loads assets/ui/files/*, `data-fx`,
@@ -24,7 +24,7 @@ import shutil
 import sys
 from pathlib import Path
 
-PAGES = ["index.html", "compare.html", "formats.html"]
+PAGES = ["index.html", "compare.html", "formats.html", "news.html"]
 ORIGIN = "https://lanternaplayer.com/"
 # Folders taken whole: (attribute on a page, folder holding one sub-folder per value).
 DYNAMIC = [("data-ui", "assets/ui"), ("data-fx", "assets/effects"), ("data-moment", "assets/moments")]

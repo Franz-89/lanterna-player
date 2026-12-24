@@ -2,8 +2,11 @@ name: Deploy site to GitHub Pages
 
 # Deploys site/ and, under /flatpak, the GPG-signed Flatpak repository of the
 # latest published release (built from its .flatpak bundles by
-# linux/flatpak/build-repo.sh, which also checks the signatures). It runs when
-# the site changes and when a release is published (sign-release.ps1 publishes
+# linux/flatpak/build-repo.sh, which also checks the signatures). The "What's new"
+# page, the home line and news.xml are built by tools/site_news.py from
+# docs/release-notes and the list of published releases (a failed list fails the
+# deploy rather than publish an empty page). It runs when the site or the notes
+# change and when a release is published (sign-release.ps1 publishes
 # the draft with the owner's token, which fires the release event). A latest
 # release without Linux bundles deploys the site without the repository.
 #
@@ -16,6 +19,8 @@ on:
     paths:
       - "site/**"
       - "tools/site_bundle.py"
+      - "tools/site_news.py"
+      - "docs/release-notes/**"
       - ".github/workflows/pages.yml"
       - "linux/flatpak/build-repo.sh"
       - "linux/flatpak/lanterna-repo.gpg"
@@ -75,6 +80,14 @@ jobs:
           fi
           ls -l bundles
 
+      - name: Get the list of published releases
+        shell: bash
+        run: |
+          # Drafts and pre-releases are left out: only a published version reaches the news page.
+          gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
+            --json tagName,publishedAt > "$RUNNER_TEMP/releases.json"
+          cat "$RUNNER_TEMP/releases.json"
+
       - name: Import the Flatpak signing key
         shell: bash
         env:
@@ -92,9 +105,10 @@ jobs:
       - name: Build the site with the signed Flatpak repository
         shell: bash
         run: |
-          # Only the files the three pages load: site/ also holds the design kit's demo pages,
+          # Only the files the pages load: site/ also holds the design kit's demo pages,
           # unused modules and tool state, which are not published.
           python3 tools/site_bundle.py build site _site
+          python3 tools/site_news.py build docs/release-notes "$RUNNER_TEMP/releases.json" site _site
           python3 tools/site_bundle.py check site _site
           status=0
           bash linux/flatpak/build-repo.sh --bundles bundles --out _site/flatpak \
