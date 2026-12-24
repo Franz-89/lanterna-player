@@ -104,9 +104,12 @@ if (root) {
 
   // Compare: the original shows while the button is held (pointer or Space and Enter)
   const hold = (on) => { if (comparing !== on) { comparing = on; paint(); } };
-  compare.addEventListener('pointerdown', (e) => { if (e.button === 0) hold(true); });
+  // A click with no press before it (assistive technology) toggles instead.
+  let pressed = false;
+  compare.addEventListener('pointerdown', (e) => { if (e.button === 0) { pressed = true; hold(true); } });
+  compare.addEventListener('click', (e) => { if (e.detail === 0 && !pressed) hold(!comparing); pressed = false; });
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) compare.addEventListener(ev, () => hold(false));
-  compare.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); hold(true); } });
+  compare.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); pressed = true; hold(true); } });
   compare.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') hold(false); });
   compare.addEventListener('contextmenu', (e) => e.preventDefault());
 

@@ -234,7 +234,8 @@ function start(root) {
       const response = await fetch(root.dataset.src);
       if (!response.ok) throw new ModelError(`download failed (${response.status})`);
       model = parseGlb(await response.arrayBuffer());
-      bitmaps = await Promise.all(model.images.map((blob) => createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })));
+      const decode = (blob) => createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).catch(() => createImageBitmap(blob));
+      bitmaps = await Promise.all(model.images.map(decode));
       const box = model.boxes[root.dataset.lamp];
       lamp = box && { centre: scale(add(box.min, box.max), 0.5), radius: length(sub(box.max, box.min)) / 2 };
       center = scale(add(model.bounds.min, model.bounds.max), 0.5);
@@ -355,6 +356,7 @@ function start(root) {
 
   function startReset() {
     velocity = null;
+    if (reduceMotion.matches) { cam = { ...home }; wake(); return; }
     reset = { from: { ...cam }, dyaw: ((((home.yaw - cam.yaw) % 360) + 540) % 360) - 180, t: 0 };
     wake();
   }
@@ -393,7 +395,7 @@ function start(root) {
     const [x, y, z, zoom] = (root.dataset.frame || '0 0 0 1').split(' ').map(Number);
     home = { target: add(center, scale([x, y, z], radius)), yaw: HOME_YAW, pitch: HOME_PITCH, dist: fit(cssWidth / cssHeight) * zoom };
     if (atHome) cam = { ...home };
-    if (visible && !gl.isContextLost()) draw();  // setting the canvas size cleared it: draw before the browser paints
+    if (visible && root.dataset.state === 'ready' && !gl.isContextLost()) draw();  // setting the canvas size cleared it: draw before the browser paints
   }
 
   function draw() {
@@ -459,7 +461,7 @@ function start(root) {
   function setLayer(name, on) {
     layers[name] = on;
     for (const button of layerButtons) if (button.dataset.mvLayer === name) button.setAttribute('aria-pressed', String(on));
-    root.dataset.glow = layers.glow && !layers.wire ? 'on' : 'off';
+    root.dataset.halo = layers.glow && !layers.wire ? 'on' : 'off';
     wake();
   }
 
@@ -514,7 +516,7 @@ function start(root) {
     if (!recent.length) return;
     let v = [recent.reduce((a, s) => a + s.dyaw, 0), recent.reduce((a, s) => a + s.dpitch, 0)].map((c) => c / VELOCITY_WINDOW);
     const speed = Math.hypot(...v);
-    if (speed >= INERTIA_STOP) { velocity = speed > INERTIA_MAX ? v.map((c) => (c * INERTIA_MAX) / speed) : v; wake(); }
+    if (speed >= INERTIA_STOP && !reduceMotion.matches) { velocity = speed > INERTIA_MAX ? v.map((c) => (c * INERTIA_MAX) / speed) : v; wake(); }
   };
   stage.addEventListener('pointerup', release);
   stage.addEventListener('pointercancel', release);
@@ -562,6 +564,12 @@ function start(root) {
   // ---- lifecycle: load near the screen, draw only on screen, survive a lost context
 
   new ResizeObserver(resize).observe(stage);
+  // A new pixel ratio (browser zoom, another screen) keeps the CSS size, so only this tells.
+  const watchRatio = () => {
+    const query = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+    query.addEventListener('change', () => { resize(); watchRatio(); }, { once: true });
+  };
+  watchRatio();
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     last = 0;
@@ -576,6 +584,7 @@ function start(root) {
     lostTimer = setTimeout(() => fail('The 3D model stopped drawing, so it is a picture again.'), LOST_GRACE_MS);
   });
   canvas.addEventListener('webglcontextrestored', () => {
+    if (root.dataset.state !== 'lost') return;
     clearTimeout(lostTimer);
     try { createResources(); setState('ready'); wake(); } catch { fail('The 3D model stopped drawing, so it is a picture again.'); }
   });

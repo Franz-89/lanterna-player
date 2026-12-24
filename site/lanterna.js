@@ -334,34 +334,44 @@ function stepSpeed(dir) {
 function toggleGear(force) {
   state.gearOpen = typeof force === 'boolean' ? force : !state.gearOpen;
   if (state.gearOpen) state.gearPage = 'root';
+  const hadFocus = gearPanelEl?.contains(document.activeElement);
   if (gearPanelEl) gearPanelEl.hidden = !state.gearOpen;
-  if (state.gearOpen) renderGearPanel();
+  if (state.gearOpen) { gearHtml = ''; renderGearPanel(); }
+  else if (hadFocus) gearBtn?.focus();
   renderPlayer();
 }
 
-function renderGearPanel() {
+let gearHtml = '';
+
+// Rebuilds the panel only when its content changed, so a focused row keeps focus while the video plays.
+function renderGearPanel(focusFirst = false) {
   if (!gearPanelEl || !state.gearOpen) return;
+  let html = '';
   const curChIdx = chapterIndexAt(getCurrentTime());
   const curCh = CHAPTERS[curChIdx];
   if (state.gearPage === 'root') {
-    gearPanelEl.innerHTML =
+    html =
       `<button class="lp-gear__row" type="button" data-gear-nav="speed">${ICON_SPEED}<span class="lp-gear__label">Speed</span><span class="lp-gear__val">${state.speed}×</span>${ICON_CHEVRON_RIGHT}</button>` +
       `<button class="lp-gear__row" type="button" data-gear-nav="subtitles">${ICON_SUBS}<span class="lp-gear__label">Subtitles</span><span class="lp-gear__val">${state.subsOn ? 'English' : 'Off'}</span>${ICON_CHEVRON_RIGHT}</button>` +
       `<button class="lp-gear__row" type="button" data-gear-nav="chapters">${ICON_LIST}<span class="lp-gear__label">Chapters</span><span class="lp-gear__val">${curCh.name}</span>${ICON_CHEVRON_RIGHT}</button>`;
   } else if (state.gearPage === 'speed') {
-    gearPanelEl.innerHTML =
+    html =
       `<div class="lp-gear__head"><button class="lp-gear__back" type="button" data-gear-nav="root">${ICON_CHEVRON_LEFT}<span>Speed</span></button></div>` +
       GEAR_SPEEDS.map(v => `<button class="lp-gear__row${v === state.speed ? ' is-checked' : ''}" type="button" data-gear-speed="${v}">${v === state.speed ? ICON_CHECK : '<span style="width:18px;flex:none"></span>'}<span class="lp-gear__label">${v === 1 ? 'Normal' : `${v}×`}</span></button>`).join('');
   } else if (state.gearPage === 'subtitles') {
-    gearPanelEl.innerHTML =
+    html =
       `<div class="lp-gear__head"><button class="lp-gear__back" type="button" data-gear-nav="root">${ICON_CHEVRON_LEFT}<span>Subtitles</span></button></div>` +
       `<button class="lp-gear__row${!state.subsOn ? ' is-checked' : ''}" type="button" data-gear-sub="off">${!state.subsOn ? ICON_CHECK : '<span style="width:18px;flex:none"></span>'}<span class="lp-gear__label">Off</span></button>` +
       `<button class="lp-gear__row${state.subsOn ? ' is-checked' : ''}" type="button" data-gear-sub="en">${state.subsOn ? ICON_CHECK : '<span style="width:18px;flex:none"></span>'}<span class="lp-gear__label">English</span></button>`;
   } else if (state.gearPage === 'chapters') {
-    gearPanelEl.innerHTML =
+    html =
       `<div class="lp-gear__head"><button class="lp-gear__back" type="button" data-gear-nav="root">${ICON_CHEVRON_LEFT}<span>Chapters</span></button></div>` +
       CHAPTERS.map((ch, idx) => `<button class="lp-gear__row${idx === curChIdx ? ' is-checked' : ''}" type="button" data-gear-ch="${idx}">${idx === curChIdx ? ICON_CHECK : '<span style="width:18px;flex:none"></span>'}<span class="lp-gear__label">${ch.name}</span><span class="lp-gear__val">${fmtTime(ch.time)}</span></button>`).join('');
   }
+  const rows = () => [...gearPanelEl.querySelectorAll('button')];
+  const focused = rows().indexOf(document.activeElement);
+  if (html !== gearHtml) { gearHtml = html; gearPanelEl.innerHTML = html; if (focused >= 0) rows()[focused]?.focus(); }
+  if (focusFirst) rows()[0]?.focus();
 }
 
 function toggleSubtitles() {
@@ -485,7 +495,7 @@ if (totalBtn) {
 }
 if (muteBtn) muteBtn.addEventListener('click', toggleMute);
 if (subBtn) subBtn.addEventListener('click', toggleSubtitles);
-if (gearBtn) gearBtn.addEventListener('click', e => { e.stopPropagation(); toggleGear(); });
+if (gearBtn) gearBtn.addEventListener('click', e => { e.stopPropagation(); toggleGear(); if (state.gearOpen && e.detail === 0) gearPanelEl?.querySelector('button')?.focus(); });
 if (pipBtn) pipBtn.addEventListener('click', togglePip);
 if (fsBtn) fsBtn.addEventListener('click', toggleFullscreen);
 
@@ -493,7 +503,7 @@ if (gearPanelEl) {
   gearPanelEl.addEventListener('click', e => {
     e.stopPropagation();
     const navBtn = e.target.closest('[data-gear-nav]');
-    if (navBtn) { state.gearPage = navBtn.dataset.gearNav; renderGearPanel(); return; }
+    if (navBtn) { state.gearPage = navBtn.dataset.gearNav; renderGearPanel(true); return; }
     const spBtn = e.target.closest('[data-gear-speed]');
     if (spBtn) { setSpeed(parseFloat(spBtn.dataset.gearSpeed) || 1); toggleGear(false); return; }
     const sbBtn = e.target.closest('[data-gear-sub]');
@@ -511,6 +521,10 @@ if (gearPanelEl) {
     }
   });
 }
+
+document.addEventListener('focusin', e => {
+  if (state.gearOpen && !e.target.closest('#lp-gear-panel, #lp-gear')) toggleGear(false);
+});
 
 document.addEventListener('click', e => {
   if (state.gearOpen && !e.target.closest('#lp-gear-panel, #lp-gear')) toggleGear(false);
