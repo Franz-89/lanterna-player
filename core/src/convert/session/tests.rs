@@ -1,18 +1,21 @@
 use std::fs;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Condvar, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use super::*;
 use crate::convert::plan::Task;
-use crate::convert::{Format, libmpv};
+use crate::convert::{Format, Reader, libmpv};
+use crate::engine::mpv::MpvLib;
 
 /// A second of sound with two chapters, so that a WAV of it has a loss to report.
 const SONG: &[u8] = include_bytes!("../../../tests/fixtures/convert/chapters.m4a");
 const LONGEST: Duration = Duration::from_secs(30);
 
-/// A writer that makes every file, except: sources named `wait` last until a cancel, and nothing
-/// can be written into a folder named `locked`.
+/// A writer that makes every file, except: sources named `wait` last until a cancel, one named
+/// `full` fills the disk, one named `unplug` takes the folder written into away, and nothing can be
+/// written into a folder named `locked`.
 #[derive(Default)]
 struct Fake {
     /// Asking what can be written lasts until this is opened.
@@ -48,6 +51,13 @@ impl Writer for Fake {
             return Err(Failure::CannotWrite);
         }
         fs::write(output, b"part").unwrap();
+        if source.file_stem().is_some_and(|stem| stem == "full") {
+            return Err(Failure::DiskFull);
+        }
+        if source.file_stem().is_some_and(|stem| stem == "unplug") {
+            fs::remove_dir_all(output.parent().unwrap()).unwrap();
+            return Err(Failure::Tool("cannot write".into()));
+        }
         if source.file_stem().is_some_and(|stem| stem == "wait") {
             let deadline = Instant::now() + LONGEST;
             while !cancel.load(Ordering::SeqCst) && Instant::now() < deadline {
@@ -189,7 +199,7 @@ fn addresses_models_and_subtitles_are_refused() {
         PathBuf::from("model.glb"),
         PathBuf::from("film.srt"),
         PathBuf::from("notes"),
-        PathBuf::from(r"\\server\share\a.mp3"),
+        PathBuf::from(r"\\127.0.0.1\share\a.mp3"),
     ]);
     assert_eq!(added, Added { new: 1, refused: 4 });
 }
@@ -247,7 +257,11 @@ fn a_cleared_list_takes_nothing_from_a_folder_still_being_read() {
     bench
         .session
         .add_folder(&bench.dir.path().join("nothing here"));
-    thread::sleep(Duration::from_millis(100));
+    let deadline = Instant::now() + LONGEST;
+    while lock(&bench.session.shared.inbox).scans.len() < 2 {
+        assert!(Instant::now() < deadline, "a folder is not listed");
+        thread::yield_now();
+    }
     bench.session.poll();
     assert!(bench.session.view().groups.is_empty());
 }
@@ -345,6 +359,277 @@ fn a_read_only_folder_asks_for_another() {
         assert_eq!(made_in(&out), ["three.wav", "two.wav"]);
         assert_eq!(made_in(&bench.dir.path().join("free")), ["one.wav"]);
     });
+}
+
+/// Starts and waits for the end.
+fn run(bench: &mut Bench) -> Summary {
+    assert_eq!(bench.session.start(), Start::Started);
+    bench.done()
+}
+
+/// A new folder `name`, chosen as the destination.
+fn choose_folder(bench: &mut Bench, name: &str) -> PathBuf {
+    let folder = bench.dir.path().join(name);
+    fs::create_dir_all(&folder).unwrap();
+    bench
+        .session
+        .set_destination(Destination::Folder(folder.clone()));
+    folder
+}
+
+#[test]
+fn a_chosen_folder_gone_before_the_start_is_asked_for() {
+    with_mpv(|lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("gone");
+        // As the settings of an earlier run may say.
+        let saved = Saved {
+            folder: Some(gone),
+            ..Saved::default()
+        };
+        let mut bench = Bench::new(Fake::default(), saved, Some(lib));
+        bench.until(|view| view.ready);
+        bench.session.add(&bench.files(&["one.m4a"]));
+        assert!(!bench.session.view().needs_folder);
+        for _ in 0..2 {
+            assert_eq!(bench.session.start(), Start::NeedsFolder);
+            let view = bench.session.view();
+            assert!(view.needs_folder);
+            assert_eq!(view.phase, Phase::Choosing);
+        }
+        // A file is no folder.
+        let file = bench.files(&["file.txt"]).remove(0);
+        bench.session.set_destination(Destination::Folder(file));
+        assert!(!bench.session.view().needs_folder);
+        assert_eq!(bench.session.start(), Start::NeedsFolder);
+        let out = choose_folder(&mut bench, "out");
+        assert_eq!(run(&mut bench).made.len(), 1);
+        assert_eq!(made_in(&out), ["one.wav"]);
+    });
+}
+
+#[test]
+fn a_chosen_folder_gone_during_the_batch_keeps_the_files() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        bench.session.add(&bench.files(&["unplug.m4a", "two.m4a"]));
+        choose_folder(&mut bench, "disk");
+        let summary = run(&mut bench);
+        assert_eq!((summary.made.len(), summary.failed.len()), (0, 2));
+        assert!(bench.session.view().needs_folder);
+        assert_eq!(bench.session.start(), Start::NeedsFolder);
+        // Beside is another destination too.
+        bench.session.set_destination(Destination::Beside);
+        let view = bench.session.view();
+        assert_eq!(view.phase, Phase::Choosing);
+        assert_eq!(counts(&view), [(Kind::Audio, 2)]);
+    });
+}
+
+#[test]
+fn a_chosen_folder_that_takes_no_file_keeps_the_files() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        bench.session.add(&bench.files(&["one.m4a", "two.m4a"]));
+        // The same bad folder a second time, then a good one.
+        for _ in 0..2 {
+            let locked = choose_folder(&mut bench, "locked");
+            assert_eq!(bench.session.view().phase, Phase::Choosing);
+            let summary = run(&mut bench);
+            assert_eq!((summary.made.len(), summary.failed.len()), (0, 2));
+            assert!(bench.session.view().needs_folder);
+            assert_eq!(bench.session.start(), Start::NeedsFolder);
+            assert!(made_in(&locked).is_empty());
+        }
+        let out = choose_folder(&mut bench, "out");
+        assert_eq!(counts(&bench.session.view()), [(Kind::Audio, 2)]);
+        assert_eq!(run(&mut bench).made.len(), 2);
+        assert!(!bench.session.view().needs_folder);
+        assert_eq!(made_in(&out), ["one.wav", "two.wav"]);
+    });
+}
+
+/// Where the system says it before the start.
+#[cfg(unix)]
+#[test]
+fn a_chosen_folder_without_write_permission_is_known_before_the_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut bench = Bench::ready(None);
+    bench.session.add(&bench.files(&["one.m4a"]));
+    let closed = choose_folder(&mut bench, "closed");
+    let set = |mode| fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).unwrap();
+    set(0o500);
+    let start = bench.session.start();
+    let writable = crate::common::util::is_writable(&closed);
+    set(0o700);
+    // Root may write anywhere.
+    if !writable {
+        assert_eq!(start, Start::NeedsFolder);
+        assert!(bench.session.view().needs_folder);
+    }
+}
+
+#[test]
+fn a_cancelled_or_stopped_batch_offers_no_retry() {
+    with_mpv(|lib| {
+        for last in ["wait.m4a", "full.m4a"] {
+            let (started, writing) = channel();
+            let fake = Fake {
+                started: Mutex::new(Some(started)),
+                ..Fake::default()
+            };
+            let mut bench = Bench::new(fake, Saved::default(), Some(Arc::clone(&lib)));
+            bench.until(|view| view.ready);
+            let last = format!("free/{last}");
+            let files = bench.files(&["locked/one.m4a", &last, "free/never.m4a"]);
+            bench.session.add(&files);
+            assert_eq!(bench.session.start(), Start::Started);
+            if last.ends_with("wait.m4a") {
+                while !writing.recv_timeout(LONGEST).unwrap().ends_with("wait.m4a") {}
+                bench.session.cancel();
+            }
+            let summary = bench.done();
+            assert_eq!(summary.failed[0].1, Failure::CannotWrite);
+            assert!(summary.left > 0, "{summary:?}");
+            assert!(!bench.session.view().needs_folder);
+            choose_folder(&mut bench, "out");
+            let view = bench.session.view();
+            assert!(matches!(view.phase, Phase::Done(_)));
+            assert_eq!(counts(&view), [(Kind::Audio, 3)]);
+        }
+    });
+}
+
+#[test]
+fn what_was_read_is_not_read_again() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        let files = bench.files(&["locked/one.m4a", "locked/plain.m4a"]);
+        // A WAV source is skipped, so nothing of it is lost.
+        let plain = bench.dir.path().join("locked/skipped.wav");
+        fs::write(&plain, wav()).unwrap();
+        bench.session.add(&files);
+        bench.session.add(&[plain]);
+        let deadline = Instant::now() + LONGEST;
+        while bench.session.files.iter().any(|file| file.read.is_none()) {
+            assert!(Instant::now() < deadline, "not all files are read");
+            thread::yield_now();
+            bench.session.poll();
+            // Results that lose nothing wake nobody.
+            bench.session.set_quality(Kind::Audio, Quality::High);
+        }
+        run(&mut bench);
+        choose_folder(&mut bench, "out");
+        let inbox = lock(&bench.session.shared.inbox);
+        assert!(inbox.unread.is_empty() && inbox.looking.is_none());
+        drop(inbox);
+        assert_eq!(
+            bench.session.view().warnings,
+            [Warning {
+                loss: Loss::Chapters,
+                files: 2
+            }]
+        );
+    });
+}
+
+#[test]
+fn ten_thousand_warnings_follow_a_choice_quickly() {
+    with_mpv(|lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("song.m4a");
+        fs::write(&song, SONG).unwrap();
+        let facts = Reader::new(&lib)
+            .unwrap()
+            .media(&song, &AtomicBool::new(false))
+            .unwrap();
+        // Without libmpv, so that nothing reads the made-up paths.
+        let mut bench = Bench::ready(None);
+        let files: Vec<PathBuf> = (0..10_000)
+            .map(|n| bench.dir.path().join(format!("{n}.mp3")))
+            .collect();
+        bench.session.add(&files);
+        let ids: Vec<u64> = bench.session.files.iter().map(|file| file.id).collect();
+        lock(&bench.session.shared.inbox)
+            .read
+            .extend(ids.into_iter().map(|id| (id, Some(facts.clone()))));
+        bench.session.poll();
+        let all = [Warning {
+            loss: Loss::Chapters,
+            files: 10_000,
+        }];
+        assert_eq!(bench.session.view().warnings, all);
+        let timed = |name: &str, body: &mut dyn FnMut()| {
+            let started = Instant::now();
+            body();
+            let took = started.elapsed();
+            eprintln!("{name}: {took:?}");
+            assert!(took < Duration::from_millis(200), "{name}: {took:?}");
+        };
+        timed("choose", &mut || {
+            bench.session.choose(Kind::Audio, Format::Wav)
+        });
+        timed("set_quality", &mut || {
+            bench.session.set_quality(Kind::Audio, Quality::Small)
+        });
+        timed("view", &mut || {
+            assert_eq!(bench.session.view().warnings, all);
+        });
+    });
+}
+
+#[test]
+fn adding_nothing_keeps_the_end_and_the_files_that_wait() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        bench.session.add(&bench.files(&["locked/one.m4a"]));
+        run(&mut bench);
+        assert_eq!(bench.session.add(&[]), Added::default());
+        let refused = [
+            PathBuf::from("notes"),
+            PathBuf::from("https://a.test/a.mp3"),
+        ];
+        assert_eq!(bench.session.add(&refused), Added { new: 0, refused: 2 });
+        let view = bench.session.view();
+        assert!(matches!(view.phase, Phase::Done(_)) && view.needs_folder);
+        choose_folder(&mut bench, "out");
+        assert_eq!(counts(&bench.session.view()), [(Kind::Audio, 1)]);
+    });
+}
+
+#[test]
+fn a_thread_that_does_not_start_leaves_nothing_stuck() {
+    with_mpv(|lib| {
+        NO_THREADS.set(true);
+        let mut bench = Bench::new(Fake::default(), Saved::default(), Some(lib));
+        // No thread asks what can be written: nothing is offered.
+        assert!(bench.session.view().ready);
+        bench.session.add_folder(bench.dir.path());
+        assert_eq!(bench.session.scanning, 0);
+        NO_THREADS.set(false);
+
+        let mut bench = Bench::ready(bench.session.shared.tools.mpv.clone());
+        NO_THREADS.set(true);
+        bench.session.add(&bench.files(&["one.m4a"]));
+        assert!(lock(&bench.session.shared.inbox).looking.is_none());
+        NO_THREADS.set(false);
+        assert!(bench.session.view().can_start);
+    });
+}
+
+/// A WAV file of a moment of silence.
+fn wav() -> Vec<u8> {
+    let mut wav = Vec::new();
+    wav.extend(b"RIFF");
+    wav.extend((36 + 960_u32).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    for field in [16, 0x0001_0001, 48_000, 96_000, 0x0010_0002_u32] {
+        wav.extend(field.to_le_bytes());
+    }
+    wav.extend(b"data");
+    wav.extend(960_u32.to_le_bytes());
+    wav.resize(wav.len() + 960, 0);
+    wav
 }
 
 /// Where the system says it before the start.
