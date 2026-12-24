@@ -166,12 +166,7 @@ fn is_atomic_tmp_name(name: &str) -> bool {
             && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-pub(crate) fn rename_with_retries(
-    from: &Path,
-    to: &Path,
-    tries: u32,
-    pause: Duration,
-) -> std::io::Result<()> {
+fn rename_with_retries(from: &Path, to: &Path, tries: u32, pause: Duration) -> std::io::Result<()> {
     let mut attempt = 1;
     loop {
         match std::fs::rename(from, to) {

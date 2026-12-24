@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use super::*;
@@ -29,14 +30,36 @@ fn journals(cache: &Path) -> usize {
 fn dead_journal(cache: &Path, files: &[&Path]) {
     let dir = cache.join("convert");
     fs::create_dir_all(&dir).unwrap();
-    let lines: String = files.iter().map(|f| journal_line(f).unwrap()).collect();
-    fs::write(dir.join("1-0.journal"), lines).unwrap();
+    let lines: Vec<Line> = files.iter().map(|f| Line::Unfinished(f.into())).collect();
+    fs::write(dir.join("1-0.journal"), text_of(&lines)).unwrap();
 }
 
-fn written(target: &Path, journal: &Journal, bytes: &[u8]) -> PathBuf {
-    let file = Unfinished::create(target, journal).unwrap();
+fn text_of(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .map(|line| journal_line(line).unwrap())
+        .collect()
+}
+
+/// The reservation of `<stem>.wav` in `dir`, in a batch of its own.
+fn reserved(dir: &Path, stem: &str) -> Reservation {
+    reserve(&mut Names::default(), dir, &format!("{stem}.flac"))
+}
+
+fn reserve(names: &mut Names, dir: &Path, source: &str) -> Reservation {
+    let dest = Destination::Folder(dir.to_path_buf());
+    names.reserve(Path::new(source), &dest, Format::Wav)
+}
+
+/// An unfinished file with `bytes` in it.
+fn filled(reservation: &Reservation, journal: &Journal, bytes: &[u8]) -> Unfinished {
+    let file = Unfinished::create(reservation, journal).unwrap();
     fs::write(file.path(), bytes).unwrap();
-    file.publish().unwrap()
+    file
+}
+
+fn written(reservation: &Reservation, journal: &Journal, bytes: &[u8]) -> PathBuf {
+    filled(reservation, journal, bytes).publish().unwrap()
 }
 
 #[test]
@@ -44,7 +67,9 @@ fn the_second_file_with_a_name_gets_a_2() {
     let dir = folder_of(&["song.wav"]);
     let source = dir.path().join("song.flac");
     let mut names = Names::default();
-    let target = names.reserve(&source, &Destination::Beside, Format::Wav);
+    let target = names
+        .reserve(&source, &Destination::Beside, Format::Wav)
+        .target();
     assert_eq!(target, dir.path().join("song (2).wav"));
     let again = folder_of(&["song.wav", "song (2).wav"]);
     let target = names.reserve(
@@ -52,15 +77,14 @@ fn the_second_file_with_a_name_gets_a_2() {
         &Destination::Folder(again.path().to_path_buf()),
         Format::Wav,
     );
-    assert_eq!(target, again.path().join("song (3).wav"));
+    assert_eq!(target.target(), again.path().join("song (3).wav"));
 }
 
 #[test]
 fn two_sources_with_one_stem_get_two_names_in_list_order() {
     let dir = tempfile::tempdir().unwrap();
-    let dest = Destination::Folder(dir.path().to_path_buf());
     let mut names = Names::default();
-    let mut reserve = |source: &str| names.reserve(Path::new(source), &dest, Format::Wav);
+    let mut reserve = |source: &str| reserve(&mut names, dir.path(), source).target();
     assert_eq!(reserve("one/A.flac"), dir.path().join("A.wav"));
     assert_eq!(reserve("two/A.mp3"), dir.path().join("A (2).wav"));
     let lower = reserve("three/a.ogg");
@@ -76,7 +100,7 @@ fn a_published_file_takes_its_name() {
     let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
     let journal = Journal::open(cache.path()).unwrap();
     let target = dir.path().join("song.wav");
-    let file = Unfinished::create(&target, &journal).unwrap();
+    let file = Unfinished::create(&reserved(dir.path(), "song"), &journal).unwrap();
     let name = file.path().file_name().unwrap().to_str().unwrap();
     let pid = std::process::id();
     assert!(name.starts_with(&format!(".song.{pid}-")), "{name}");
@@ -93,8 +117,7 @@ fn a_name_taken_during_the_work_is_not_replaced() {
     let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
     let journal = Journal::open(cache.path()).unwrap();
     let target = dir.path().join("song.wav");
-    let file = Unfinished::create(&target, &journal).unwrap();
-    fs::write(file.path(), b"mine").unwrap();
+    let file = filled(&reserved(dir.path(), "song"), &journal, b"mine");
     fs::write(&target, b"theirs").unwrap();
     fs::create_dir(dir.path().join("song (2).wav")).unwrap();
     let published = file.publish().unwrap();
@@ -107,7 +130,7 @@ fn a_name_taken_during_the_work_is_not_replaced() {
 fn a_rename_that_fails_leaves_no_file() {
     let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
     let journal = Journal::open(cache.path()).unwrap();
-    let file = Unfinished::create(&dir.path().join("song.wav"), &journal).unwrap();
+    let file = Unfinished::create(&reserved(dir.path(), "song"), &journal).unwrap();
     fs::remove_file(file.path()).unwrap();
     assert_eq!(file.publish(), Err(Failure::Missing));
     assert_eq!(listing(dir.path()), [] as [&str; 0]);
@@ -117,8 +140,8 @@ fn a_rename_that_fails_leaves_no_file() {
 fn a_folder_that_is_not_there_is_an_answer() {
     let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
     let journal = Journal::open(cache.path()).unwrap();
-    let target = dir.path().join("gone").join("song.wav");
-    let failed = Unfinished::create(&target, &journal).err();
+    let gone = dir.path().join("gone");
+    let failed = Unfinished::create(&reserved(&gone, "song"), &journal).err();
     assert_eq!(failed, Some(Failure::Missing));
 }
 
@@ -126,7 +149,7 @@ fn a_folder_that_is_not_there_is_an_answer() {
 fn dropping_removes_the_file() {
     let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
     let journal = Journal::open(cache.path()).unwrap();
-    let file = Unfinished::create(&dir.path().join("song.wav"), &journal).unwrap();
+    let file = Unfinished::create(&reserved(dir.path(), "song"), &journal).unwrap();
     fs::write(file.path(), b"half").unwrap();
     drop(file);
     assert_eq!(listing(dir.path()), [] as [&str; 0]);
@@ -139,7 +162,7 @@ fn dropping_removes_the_file() {
 fn a_dead_batch_is_cleared_and_a_live_one_is_not() {
     let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
     let live = Journal::open(cache.path()).unwrap();
-    let running = Unfinished::create(&dir.path().join("live.wav"), &live).unwrap();
+    let running = Unfinished::create(&reserved(dir.path(), "live"), &live).unwrap();
     // The file keeps the journal of its batch locked.
     drop(live);
     let left = dir.path().join(".dead.77-0.converting.tmp");
@@ -184,7 +207,7 @@ fn a_cut_line_of_a_journal_is_ignored() {
     dead_journal(cache.path(), &[&left]);
     let path = cache.path().join("convert").join("1-0.journal");
     let mut text = fs::read(&path).unwrap();
-    text.extend_from_slice(b"{\"Unix\":[46,");
+    text.extend_from_slice(b"\n{\"Unfinished\":{\"Unix\":[46,");
     fs::write(&path, text).unwrap();
     let journal = Journal::open(cache.path()).unwrap();
     assert!(!left.exists());
@@ -204,8 +227,9 @@ fn long_and_odd_names_are_written() {
     for stem in [long.as_str(), &emoji, "-i", "end.", "space "] {
         for _ in 0..2 {
             let source = PathBuf::from(format!("{stem}.flac"));
-            let target = names.reserve(&source, &dest, Format::Wav);
-            let published = written(&target, &journal, stem.as_bytes());
+            let reservation = names.reserve(&source, &dest, Format::Wav);
+            let target = reservation.target();
+            let published = written(&reservation, &journal, stem.as_bytes());
             assert_eq!(published, target);
             assert_eq!(fs::read(&target).unwrap(), stem.as_bytes());
         }
@@ -215,7 +239,9 @@ fn long_and_odd_names_are_written() {
 
 #[test]
 fn a_bare_name_that_starts_with_a_dash_is_not_left_bare() {
-    let target = Names::default().reserve(Path::new("-i.wav"), &Destination::Beside, Format::Wav);
+    let target = Names::default()
+        .reserve(Path::new("-i.wav"), &Destination::Beside, Format::Wav)
+        .target();
     assert!(!target.as_os_str().to_string_lossy().starts_with('-'));
     assert_eq!(target.parent(), Some(Path::new(".")));
 }
@@ -230,4 +256,175 @@ fn system_errors_are_told_apart() {
     assert_eq!(of(ErrorKind::StorageFull), Failure::DiskFull);
     assert_eq!(of(ErrorKind::QuotaExceeded), Failure::DiskFull);
     assert!(matches!(of(ErrorKind::Unsupported), Failure::Tool(_)));
+}
+
+#[test]
+fn a_taken_numbered_name_gets_the_next_number() {
+    let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&["song.wav"]));
+    let journal = Journal::open(cache.path()).unwrap();
+    let reservation = reserved(dir.path(), "song");
+    assert_eq!(reservation.target(), dir.path().join("song (2).wav"));
+    let file = filled(&reservation, &journal, b"mine");
+    fs::write(reservation.target(), b"theirs").unwrap();
+    assert_eq!(file.publish().unwrap(), dir.path().join("song (3).wav"));
+}
+
+#[test]
+fn a_taken_name_skips_those_of_the_batch_whatever_the_order() {
+    for second_first in [false, true] {
+        let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
+        let journal = Journal::open(cache.path()).unwrap();
+        let mut names = Names::default();
+        let one = filled(&reserve(&mut names, dir.path(), "A.flac"), &journal, b"1");
+        let two = filled(&reserve(&mut names, dir.path(), "A.mp3"), &journal, b"2");
+        fs::write(dir.path().join("A.wav"), b"theirs").unwrap();
+        let (one, two) = if second_first {
+            let two = two.publish().unwrap();
+            (one.publish().unwrap(), two)
+        } else {
+            (one.publish().unwrap(), two.publish().unwrap())
+        };
+        assert_eq!(one, dir.path().join("A (3).wav"));
+        assert_eq!(two, dir.path().join("A (2).wav"));
+        let later = reserve(&mut names, dir.path(), "A.ogg").target();
+        assert_eq!(later, dir.path().join("A (4).wav"));
+    }
+}
+
+#[test]
+fn a_number_that_belongs_to_the_source_stays() {
+    let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
+    let journal = Journal::open(cache.path()).unwrap();
+    let file = filled(&reserved(dir.path(), "song (2)"), &journal, b"mine");
+    fs::write(dir.path().join("song (2).wav"), b"theirs").unwrap();
+    assert_eq!(file.publish().unwrap(), dir.path().join("song (2) (2).wav"));
+}
+
+#[test]
+fn a_dead_batch_loses_only_the_empty_files_it_claimed() {
+    let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&["full.wav"]));
+    let path = |name: &str| dir.path().join(name);
+    for name in ["empty.wav", "released.wav"] {
+        fs::write(path(name), b"").unwrap();
+    }
+    fs::create_dir(path("folder.wav")).unwrap();
+    let claimed = |name: &str| Line::Claimed(path(name).into());
+    let mut lines: Vec<Line> = ["empty.wav", "full.wav", "released.wav", "folder.wav"]
+        .map(claimed)
+        .into();
+    lines.push(Line::Released(path("released.wav").into()));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(path("released.wav"), path("link.wav")).unwrap();
+        lines.push(claimed("link.wav"));
+    }
+    let convert = cache.path().join("convert");
+    fs::create_dir_all(&convert).unwrap();
+    fs::write(convert.join("1-0.journal"), text_of(&lines)).unwrap();
+
+    let journal = Journal::open(cache.path()).unwrap();
+    let mut left = vec!["folder.wav", "full.wav", "released.wav"];
+    if cfg!(unix) {
+        left.insert(2, "link.wav");
+    }
+    assert_eq!(listing(dir.path()), left);
+    assert_eq!(journals(cache.path()), 1);
+    drop(journal);
+}
+
+#[test]
+fn a_name_is_listed_before_it_is_claimed() {
+    let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
+    let journal = Journal::open(cache.path()).unwrap();
+    let file = filled(&reserved(dir.path(), "song"), &journal, b"mine");
+    let target = dir.path().join("song.wav");
+    let mut listed = Vec::new();
+    let published = file.publish_with(|from, to| {
+        listed = lines_of(&journal);
+        fs::rename(from, to)
+    });
+    assert_eq!(published.unwrap(), target);
+    assert!(listed.contains(&Line::Claimed(target.clone().into())));
+    assert_eq!(
+        lines_of(&journal).last(),
+        Some(&Line::Released(target.into()))
+    );
+}
+
+/// What the journal of a running batch lists, read through the handle that holds its lock.
+fn lines_of(journal: &Journal) -> Vec<Line> {
+    parse(&read_all(&mut lock(&journal.0.file)).unwrap()).collect()
+}
+
+#[test]
+fn a_claimed_name_that_is_taken_during_the_retries_is_left_alone() {
+    let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
+    let journal = Journal::open(cache.path()).unwrap();
+    let file = filled(&reserved(dir.path(), "song"), &journal, b"mine");
+    let mut calls = 0;
+    let published = file.publish_with(|from, to| {
+        calls += 1;
+        if calls == 1 {
+            fs::write(to, b"theirs").unwrap();
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        fs::rename(from, to)
+    });
+    assert_eq!(published.unwrap(), dir.path().join("song (2).wav"));
+    assert_eq!(fs::read(dir.path().join("song.wav")).unwrap(), b"theirs");
+    assert_eq!(listing(dir.path()), ["song (2).wav", "song.wav"]);
+}
+
+#[test]
+fn a_rename_that_keeps_failing_leaves_no_file() {
+    let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
+    let journal = Journal::open(cache.path()).unwrap();
+    let file = filled(&reserved(dir.path(), "song"), &journal, b"mine");
+    let mut calls = 0;
+    let published = file.publish_with(|_, _| {
+        calls += 1;
+        Err(io::ErrorKind::PermissionDenied.into())
+    });
+    assert_eq!(published, Err(Failure::CannotWrite));
+    assert_eq!(calls, RENAME_TRIES);
+    assert_eq!(listing(dir.path()), [] as [&str; 0]);
+}
+
+#[test]
+fn a_journal_is_never_made_over_another() {
+    let dir = folder_of(&["a.journal", "b.new"]);
+    let mut stems = ["a", "b", "c"].into_iter().map(String::from);
+    let (path, _file) = new_journal(dir.path(), || stems.next().unwrap()).unwrap();
+    assert_eq!(path, dir.path().join("c.journal"));
+    assert_eq!(listing(dir.path()), ["a.journal", "b.new", "c.journal"]);
+    assert_eq!(
+        fs::read(dir.path().join("a.journal")).unwrap(),
+        b"a.journal"
+    );
+}
+
+#[test]
+fn a_new_journal_left_by_a_dead_batch_is_removed() {
+    let cache = tempfile::tempdir().unwrap();
+    let convert = cache.path().join("convert");
+    fs::create_dir_all(&convert).unwrap();
+    fs::write(convert.join("dead.new"), b"").unwrap();
+    let live = File::create(convert.join("live.new")).unwrap();
+    live.try_lock().unwrap();
+    let journal = Journal::open(cache.path()).unwrap();
+    assert!(!convert.join("dead.new").exists());
+    assert!(convert.join("live.new").exists());
+    drop(journal);
+}
+
+#[test]
+fn a_line_after_a_cut_one_is_still_read() {
+    let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
+    let journal = Journal::open(cache.path()).unwrap();
+    lock(&journal.0.file)
+        .write_all(b"\n{\"Claimed\":{")
+        .unwrap();
+    let file = filled(&reserved(dir.path(), "song"), &journal, b"half");
+    let listed = Line::Unfinished(file.path().into());
+    assert_eq!(lines_of(&journal), [listed]);
 }
