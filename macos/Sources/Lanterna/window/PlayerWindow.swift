@@ -50,15 +50,41 @@ final class PlayerWindow: NSWindow {
         backgroundColor = Theme.background
         isReleasedWhenClosed = false
         collectionBehavior.insert(.fullScreenPrimary)
-        contentMinSize = Theme.minimumContentSize
+        contentMinSize = minimumSize
         title = Strings.appName
         center()
         let minimum = frameRect(forContentRect: NSRect(origin: .zero, size: Theme.minimumContentSize)).size
         if let saved = WindowMemory.loadSavedFrame(),
             let frame = WindowMemory.restoredFrame(saved: saved, screens: NSScreen.screens.map(\.visibleFrame), minimum: minimum) {
             setFrame(frame, display: false)
+            // The place of the next video, also when the start screen needs a larger window until then.
             restoredFrame = frame
+            growForStart()
         }
+    }
+
+    /// The start screen is in the window, not a file. The window then has room for its button.
+    var showsStart = true {
+        didSet {
+            guard oldValue != showsStart, pipSaved == nil, windowLayout != .compact else { return }
+            contentMinSize = minimumSize
+            growForStart()
+        }
+    }
+
+    /// The smallest content for what the window shows, outside the compact audio window and Picture-in-Picture.
+    var minimumSize: NSSize { showsStart ? Theme.minimumStartSize : Theme.minimumContentSize }
+
+    /// Enlarges a window too small for the start screen, around its centre.
+    private func growForStart() {
+        guard showsStart, !styleMask.contains(.fullScreen), !isZoomed else { return }
+        let content = contentRect(forFrameRect: frame).size
+        let wanted = NSSize(width: max(content.width, minimumSize.width), height: max(content.height, minimumSize.height))
+        guard wanted != content, let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
+        // The shape of the last video no longer counts.
+        contentResizeIncrements = NSSize(width: 1, height: 1)
+        let outer = frameRect(forContentRect: NSRect(origin: .zero, size: wanted)).size
+        setFrame(WindowSizing.frame(around: NSPoint(x: frame.midX, y: frame.midY), outer: outer, in: area), display: true)
     }
 
     override var canBecomeKey: Bool { true }
