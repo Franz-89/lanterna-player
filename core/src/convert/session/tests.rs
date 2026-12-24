@@ -533,6 +533,66 @@ fn what_was_read_is_not_read_again() {
     });
 }
 
+/// What the reader finds in the fixture.
+fn song_facts(lib: &Arc<MpvLib>) -> MediaFacts {
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("song.m4a");
+    fs::write(&song, SONG).unwrap();
+    Reader::new(lib)
+        .unwrap()
+        .media(&song, &AtomicBool::new(false))
+        .unwrap()
+}
+
+/// The header of the only file of the list, as the thread that reads it leaves it.
+fn read_arrives(bench: &Bench, facts: &MediaFacts) {
+    let id = bench.session.files[0].id;
+    lock(&bench.session.shared.inbox)
+        .read
+        .push((id, Some(facts.clone())));
+}
+
+const ONE_LOSS: [Warning; 1] = [Warning {
+    loss: Loss::Chapters,
+    files: 1,
+}];
+
+#[test]
+fn a_header_read_twice_is_counted_once() {
+    with_mpv(|lib| {
+        let facts = song_facts(&lib);
+        // Without libmpv, so that nothing reads by itself.
+        let mut bench = Bench::ready(None);
+        bench.session.add(&bench.files(&["song.m4a"]));
+        for _ in 0..2 {
+            read_arrives(&bench, &facts);
+            bench.session.poll();
+            assert_eq!(bench.session.view().warnings, ONE_LOSS);
+        }
+    });
+}
+
+#[test]
+fn a_header_read_before_the_capabilities_arrived_is_counted() {
+    with_mpv(|lib| {
+        let facts = song_facts(&lib);
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let fake = Fake {
+            gate: Some(Arc::clone(&gate)),
+            ..Fake::default()
+        };
+        let mut bench = Bench::new(fake, Saved::default(), None);
+        bench.session.add(&bench.files(&["song.m4a"]));
+        read_arrives(&bench, &facts);
+        bench.session.poll();
+        assert!(bench.session.view().warnings.is_empty());
+        *lock(&gate.0) = true;
+        gate.1.notify_all();
+        let view = bench.until(|view| view.ready);
+        assert_eq!(view.warnings, ONE_LOSS);
+    });
+}
+
 #[test]
 fn ten_thousand_warnings_follow_a_choice_quickly() {
     with_mpv(|lib| {

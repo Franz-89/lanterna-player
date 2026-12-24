@@ -353,13 +353,18 @@ impl Session {
     /// Takes in what the other threads have done.
     pub fn poll(&mut self) -> Vec<Notice> {
         let events = self.shared.events.take();
-        let scans = {
+        let (arrived, scans) = {
             let mut inbox = lock(&self.shared.inbox);
-            if self.capabilities.is_none() {
+            let arrived = self.capabilities.is_none() && inbox.capabilities.is_some();
+            if arrived {
                 self.capabilities.clone_from(&inbox.capabilities);
             }
-            std::mem::take(&mut inbox.scans)
+            (arrived, std::mem::take(&mut inbox.scans))
         };
+        // A header may have been taken in before it was known what the formats lose.
+        if arrived {
+            self.recount();
+        }
         for scan in scans {
             if scan.list != self.list {
                 continue;
@@ -510,8 +515,11 @@ impl Session {
         let read = std::mem::take(&mut lock(&self.shared.inbox).read);
         let choices = self.choices();
         for (id, facts) in read {
-            // A file that is no longer listed has none.
-            if let Ok(at) = self.files.binary_search_by_key(&id, |file| file.id) {
+            // A file that is no longer listed has none. One that was being read when the looking
+            // stopped and started again is read twice, and counted once.
+            if let Ok(at) = self.files.binary_search_by_key(&id, |file| file.id)
+                && self.files[at].read.is_none()
+            {
                 self.files[at].read = Some(facts);
                 count_losses(
                     &mut self.warnings,
