@@ -179,7 +179,7 @@ pub fn draw_recent(
         if let Some(image) = images.get(&thumb_key(entry)) {
             let bitmap =
                 gfx.bitmap_from_bgra(image.width, image.height, &image.bgra, image.width * 4)?;
-            c.draw_bitmap_rounded(&bitmap, image.width as f32, image.height as f32, thumb, 4.0)?;
+            c.draw_bitmap_cover(&bitmap, image.width as f32, image.height as f32, thumb, 4.0)?;
         }
         let x = thumb.right() + 10.0;
         let width = (r.right() - x - 10.0).max(1.0);

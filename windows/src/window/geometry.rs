@@ -1,7 +1,7 @@
 //! Window geometry: resizing, fitting the video, DPI changes, full screen and the title.
 
 use crate::app::App;
-use crate::app::{VideoFit, video_dimensions};
+use crate::app::{VideoFit, forced_fit, video_dimensions};
 use crate::platform::util::wide;
 use crate::strings;
 use crate::theme;
@@ -66,6 +66,7 @@ impl App {
         let fit = VideoFit {
             size: video_dimensions(info),
             center_on_monitor: false,
+            forced: forced_fit(self.video_fit_pending, false),
         };
         if self.can_fit_video() {
             self.video_fit_pending = None;

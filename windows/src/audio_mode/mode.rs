@@ -25,7 +25,7 @@ impl App {
         let compact = layout == WindowLayout::Compact;
         if compact {
             self.leave_pip();
-            if self.video_fit_pending.is_none()
+            if crate::app::geometry_is_the_users(self.video_fit_pending)
                 && let Some(geometry) = window::capture_geometry(self.hwnd, &self.win)
             {
                 self.settings.window = Some(geometry);

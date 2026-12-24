@@ -28,6 +28,14 @@ pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Ran
     }
 }
 
+/// The seek bar's value as text, in whole seconds.
+pub(crate) fn seek_value(position: f64, duration: f64) -> String {
+    let clock = |secs: f64| lanterna_core::common::time_format::format_clock(secs.floor());
+    let duration = duration.max(0.0);
+    let position = position.clamp(0.0, duration);
+    strings::seek_position_value(&clock(position), &clock(duration))
+}
+
 impl App {
     /// The visible prompts, in reading order.
     pub(crate) fn prompt_ids(&self) -> Vec<WidgetId> {
@@ -147,9 +155,11 @@ impl App {
             )),
             _ => None,
         };
-        if id == WidgetId::Volume {
-            info.value = info.range.as_ref().map(|r| format!("{:.0} %", r.value));
-        }
+        info.value = match id {
+            WidgetId::Volume => info.range.as_ref().map(|r| format!("{:.0} %", r.value)),
+            WidgetId::Seek => info.range.as_ref().map(|r| seek_value(r.value, r.max)),
+            _ => None,
+        };
         Some(info)
     }
 
@@ -200,6 +210,7 @@ impl App {
             name: Self::bar_name(w, &ctx.facts),
             value,
             toggle,
+            // The seek bar's text is read on demand: its range value already tells that it moves.
             text_value: if id == WidgetId::Volume {
                 value.map(|v| format!("{v:.0} %"))
             } else {
