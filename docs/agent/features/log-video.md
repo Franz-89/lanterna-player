@@ -5,7 +5,7 @@ description: Conversion of log-recorded camera video (S-Log3, V-Log, D-Log, Appl
 tags: [video, color, log, lut]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T10:02:53+01:00
+timestamp: 2026-12-24T13:46:33+01:00
 covers: [core/src/media/log_video.rs, core/src/media/log_video/**, core/src/engine/player/log_colors.rs]
 src_hash: 3405ae10164f
 ---
@@ -34,7 +34,7 @@ GOTCHAS:
 - Until mpv reports the range and pixel format of a load, the hook is the limited 10-bit variant; the first frame can show it.
 - The hook works at once, the retag filter only with the next frame it passes; paused at the end of a file mpv decodes the last frame again, which takes some tenths of a second with the picture half converted. `Player::wait_for_log_colors` ends when the filter's output is there.
 - `FILTER` falls back to `max-luma=203` for an mpv without `sig-peak`.
-- macOS: `PlayerController.setLogColors` calls `waitForLogColors` before it reports, else the output is chosen from the old curve and stays wrong on a still frame. `GLRenderer` reads `video-out-params/gamma` (after the retag) and re-decides the output when the conversion changes, so an HLG/PQ clip converted to SDR leaves EDR.
+- macOS: `PlayerController.setLogColors` calls `waitForLogColors` before it reports, else the output is chosen from the old curve and stays wrong on a still frame. On a paused video it also keeps the old picture on screen until both halves are in (features/video-render-macos). `GLRenderer` reads `video-out-params/gamma` (after the retag) and re-decides the output when the conversion changes, so an HLG/PQ clip converted to SDR leaves EDR.
 - Texture format name is `rgba16` (unorm); `rgba16f` is not recognised.
 CHANGE: new camera format → `LogProfile` variant (`curves.rs` constants with source, `gamut.rs` primaries if new, `shader.rs` decode), `ALL`, ids, i18n none (label is a name), reference test in `core/src/media/log_video/tests.rs`; verify `cargo test -p lanterna-core --lib log_video` and `cargo test -p lanterna-core --test rendering log` (Windows, real window; checks grey-card values, range variants, per-file memory, bad .cube, hw decoding kept).
 SEE: features/menus, features/resume-recent, features/video-360, integrations/libmpv-render, features/thumbnails, features/playback-engine, features/i18n, domain/parity-matrix

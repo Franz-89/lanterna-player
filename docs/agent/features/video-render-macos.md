@@ -5,9 +5,9 @@ description: macOS video output: libmpv render API into a CAOpenGLLayer, EDR/HDR
 tags: [macos, video, hdr, opengl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T02:00:46+01:00
+timestamp: 2026-12-24T13:46:33+01:00
 covers: [macos/Sources/Lanterna/video/**, macos/Tests/LanternaTests/video/**]
-src_hash: e10be88ddd36
+src_hash: 51fa32ed7cb0
 ---
 PURPOSE: draw mpv frames on macOS with the render API (no mpv window), keep HDR videos in extended dynamic range (EDR) on capable screens, and supply cover art for audio files and artwork for Now Playing.
 ENTRY: macos/Sources/Lanterna/video/VideoRenderer.swift `makeVideoRenderer` (called in app/Startup.swift off the main thread); GLRenderer (`LanternaGLRenderer`), GLVideoLayer, VideoView (created in app/AppDelegate.swift), CoverArtLoader (AppDelegate `covers`), ArtworkGenerator.shared, LibMpv.path.
@@ -26,6 +26,7 @@ CONTRACT: core Player render API (`attachGlRenderer`, `renderFrame`, `detachRend
 RULES:
 - Never call mpv from `onFrameReady` (libmpv forbids it): the colour query runs on `colourQueue`.
 - While colours are pending or the output switches (`colourPending`), frames are rendered but not shown, so an HDR video never flashes SDR; `waitForColour(timeout: 0.03)` bounds the wait on the main thread.
+- A paused video keeps its old picture while a log colour conversion is put in place, since mpv applies the hook at once and the retag only with the frame it decodes again: `holdPicture` (`ControlsController.setLogColors`) makes `GLVideoLayer.canDraw` refuse for the layer on screen, which keeps its contents (stretched on a resize). `releasePicture` runs after the command, whatever its result, behind the colour check, so a layer swapped for EDR or SDR draws first; the hold also ends on a new file, a model, playback resuming and after `holdLimit` (2.5 s). While held, `drawUnseen` renders each announced frame off screen and reports the swap, or mpv's video thread would make the change late. A playing video is never held.
 - No EDR screen (headroom ≤ 1) → no colour check at all; mpv tone-maps HDR down.
 - Layer is opaque; `needsDisplayOnBoundsChange = true` because every draw gets a fresh buffer.
 - `VideoView` and `VideoAreaView` take no pointer events (`hitTest` nil). `VideoAreaView` only gives VoiceOver one group element named after the file.
@@ -37,6 +38,6 @@ GOTCHAS:
 - Apple marks OpenGL as obsolete, but mpv's render API on macOS uses it.
 - Context is made from the 8-bit pixel format; the EDR layer asks for the float format, so one context serves both.
 - mpv's video thread waits for each frame to be rendered; property reads on it can stall up to mpv's 200 ms timeout if frames are held back.
-- Tests: macos/Tests/LanternaTests/video (HDRTests for `HDRPolicy`, ArtworkGeneratorTests for `MissCache`).
+- Tests: macos/Tests/LanternaTests/video (HDRTests for `HDRPolicy`, ArtworkGeneratorTests for `MissCache`, PictureHoldTests for the hold).
 CHANGE: HDR policy → HDR.swift + HDRTests; new render behaviour → GLVideoLayer.draw/GLRenderer; cover sources → core thumbnails `coverArt`. Verify: `swift test` in macos/ (needs the Rust FFI build).
 SEE: features/playback-engine, features/video-render-windows, features/video-render-linux, features/video-360, features/audio-mode, features/thumbnails, features/media-session, integrations/libmpv-render, integrations/uniffi-bridge, features/hdr-photos

@@ -83,7 +83,12 @@ extension ControlsController {
         guard canLogColors, let generation = generation ?? player?.fileGeneration else { return }
         let name = id.hasPrefix("lut:") ? URL(fileURLWithPath: String(id.dropFirst(4))).lastPathComponent : ""
         let load = loadID
-        player?.setLogColors(id, generation: generation) { [weak self] reason, now in
+        // On a paused picture mpv applies a conversion in two steps: the old look stays until both are in.
+        let hold = localState.paused ? onHoldPicture?() : nil
+        let release = { [weak self] in
+            if let hold { self?.onReleasePicture?(hold) }
+        }
+        player?.setLogColors(id, generation: generation, finished: release) { [weak self] reason, now in
             guard let self, self.loadID == load else { return }
             if let reason {
                 self.osd(Strings.format(.logColorsLutError, ["file": name, "reason": reason.isEmpty ? Strings.text(.logColorsLutNotFound) : reason]), severity: .error)
