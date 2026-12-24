@@ -83,6 +83,13 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         speech?.openRefused(loading: changeGate { $0.settled() })
         announceLoading()
     }
+    /// The player refused a request (see `OpenGate.refusedByPlayer`). The gate changes at once, on the thread that
+    /// opened, so that a later request cannot have reached the player yet; `openRefused` tells the rest.
+    private func gateRefusedByPlayer() { lock.withLock { gate.refusedByPlayer() } }
+    private func openRefused() {
+        speech?.openRefused(loading: changeGate { _ in })
+        announceLoading()
+    }
     /// Start-up opens its file off the main thread, before there are controls to tell.
     private func announceLoading() {
         if Thread.isMainThread { onLoadingChanged?() }
@@ -152,8 +159,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// has to be kept when it fails.
     func open(_ request: MediaFiles.OpenRequest) throws {
         beginOpening()
+        lock.withLock { gate.sent() }
         do { try openNow(request) } catch {
-            endOpening()
+            gateRefusedByPlayer()
+            openRefused()
             throw error
         }
     }
@@ -179,6 +188,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         beginOpening()
         commands.async { [self] in
             if let error = MediaFiles.refusal(for: request) {
+                lock.withLock { gate.sent() }
                 DispatchQueue.main.async { [self] in
                     endOpening()
                     report(error, refused: refused, unsupportedRaw: unsupportedRaw, modelRefused: modelRefused, failed: failed)
@@ -191,6 +201,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                 speech?.opening()
                 subtitleSync?.tracksChanged()
                 commands.async { [self] in
+                    lock.withLock { gate.sent() }
                     guard let player else { return DispatchQueue.main.async { [self] in endOpening() } }
                     do {
                         switch request {
@@ -198,8 +209,9 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                         case .playlist(let paths): try player.openFiles(paths: paths)
                         }
                     } catch {
+                        gateRefusedByPlayer()
                         DispatchQueue.main.async { [self] in
-                            endOpening()
+                            openRefused()
                             report(error, refused: refused, unsupportedRaw: unsupportedRaw, modelRefused: modelRefused, failed: failed)
                         }
                     }

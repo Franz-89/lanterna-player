@@ -118,6 +118,45 @@ final class LoadingAndParityTests: XCTestCase {
         XCTAssertTrue(controls.situation().dragging)
     }
 
+    private func press(_ type: NSEvent.EventType, at point: NSPoint, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+
+    func testAPressTakesTheKeyboardOffTheBar() {
+        for type in [NSEvent.EventType.leftMouseDown, .rightMouseDown] {
+            controls.setBarFocus(controls.bar.mute)
+            XCTAssertNotNil(controls.handle(press(type, at: NSPoint(x: 500, y: 400))))
+            XCTAssertFalse(controls.hasKeyboardFocus)
+        }
+    }
+
+    func testClosingTheGearWithTheMouseLeavesNoFocusOnTheBar() {
+        var state = MenuState()
+        state.hasMedia = true
+        state.loadId = controls.loadID.map(Int64.init)
+        state.audio = [TrackItem(id: 1, label: "A1"), TrackItem(id: 2, label: "A2")]
+        controls.gearSource = GearSource(state: { state }, run: { _ in })
+        controls.setBarFocus(controls.bar.settings)
+        controls.activateBarFocus()
+        XCTAssertTrue(controls.gearOpen)
+        _ = controls.handle(press(.leftMouseDown, at: NSPoint(x: 100, y: 500)))
+        XCTAssertFalse(controls.gearOpen)
+        XCTAssertFalse(controls.hasKeyboardFocus)
+    }
+
+    func testAControlClickClosingAPanelIsSpentOnlyOverAControl() {
+        let button = controls.bar.mute
+        let onBar = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        for (point, passes) in [(onBar, false), (NSPoint(x: 100, y: 500), true)] {
+            controls.toggleSettings()
+            XCTAssertTrue(controls.settingsOpen)
+            XCTAssertEqual(controls.handle(press(.leftMouseDown, at: point, .control)) != nil, passes)
+            XCTAssertFalse(controls.settingsOpen)
+        }
+    }
+
     func testTurningTheVolumeDownKeepsTheMute() {
         controls.localState.muted = true
         controls.localState.volume = 50

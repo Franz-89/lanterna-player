@@ -45,6 +45,55 @@ final class CustomSizeTests: XCTestCase {
         XCTAssertEqual(window.frame, frame)
     }
 
+    /// What the delegate does when the frame changed.
+    private func changedOutside(_ change: () -> Void) {
+        change()
+        window.noteFrameChanged()
+    }
+
+    private func assertLeftAlone(file: StaticString = #filePath, line: UInt = #line) {
+        let frame = window.frame
+        window.fit(toVideo: tall, mode: .custom)
+        XCTAssertEqual(window.frame, frame, file: file, line: line)
+    }
+
+    func testAWindowMovedByHandIsLeftAlone() {
+        window.fit(toVideo: wide, mode: .custom)
+        window.noteUserMove()
+        assertLeftAlone()
+    }
+
+    func testASizeTheAppDidNotAskForIsTheUsers() {
+        window.fit(toVideo: wide, mode: .custom)
+        window.noteFrameChanged()
+        XCTAssertFalse(window.userResized, "the app's own sizing does not count")
+        changedOutside { window.setContentSize(NSSize(width: 700, height: 500)) }
+        assertLeftAlone()
+    }
+
+    func testAWindowThatHasBeenInFullScreenIsLeftAlone() {
+        window.fit(toVideo: wide, mode: .custom)
+        window.noteWillEnterFullScreen()
+        window.noteWillExitFullScreen()
+        window.leavingFullScreen = false
+        assertLeftAlone()
+    }
+
+    func testAFitAlreadyWaitingStillRuns() {
+        window.fit(toVideo: wide, mode: .custom)
+        window.deferredFit = DeferredFit(size: tall, mode: .custom)
+        window.noteUserMove()
+        window.runDeferredFit()
+        XCTAssertEqual(shape, tall.width / tall.height, accuracy: 0.02)
+    }
+
+    func testTheCompactWindowSaysNothingAboutTheVideoOne() {
+        window.setLayout(.compact)
+        window.noteUserMove()
+        window.noteWillEnterFullScreen()
+        XCTAssertFalse(window.userResized)
+    }
+
     func testAFrameFromTheLastRunTakesTheFirstVideoOnly() {
         window.restoredFrame = window.frame
         window.restoredFromLastRun = true

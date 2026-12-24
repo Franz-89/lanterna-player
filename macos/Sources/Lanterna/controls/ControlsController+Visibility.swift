@@ -19,22 +19,43 @@ extension ControlsController {
         if let gear, gear.isOpen {
             switch event.type {
             case .keyDown where gear.handleKey(event): return nil
-            case .leftMouseDown, .rightMouseDown: if gear.handleOutsideClick(event) { return nil }
+            case .leftMouseDown, .rightMouseDown: if closingSpends(event, gear.handleOutsideClick, open: { gear.isOpen }) { return nil }
             default: break
             }
         }
         if let panel = settingsPanel, panel.isOpen {
             switch event.type {
             case .keyDown where panel.handleKey(event): return nil
-            case .leftMouseDown, .rightMouseDown: if panel.handleOutsideClick(event) { return nil }
+            case .leftMouseDown, .rightMouseDown: if closingSpends(event, panel.handleOutsideClick, open: { panel.isOpen }) { return nil }
             default: break
             }
         }
+        // A press takes the keyboard off the bar, which would otherwise stay up for as long as it has the focus.
+        if event.type == .leftMouseDown || event.type == .rightMouseDown { clearBarFocus() }
         if event.type == .leftMouseDown { barPressed() }
         if event.type == .keyDown, hasMedia, series.handleKey(event) { return nil }
         if event.type == .keyDown, handleBarKey(event) { return nil }
         activity()
         return event
+    }
+
+    /// A press while a panel is open: whether closing the panel is all it does.
+    private func closingSpends(_ event: NSEvent, _ close: (NSEvent) -> Bool, open: () -> Bool) -> Bool {
+        let spent = close(event)
+        guard !open() else { return spent }
+        // A Control-click goes on to open the menu, except over a control, which it would press instead.
+        let pressesAControl = event.type == .leftMouseDown && event.modifierFlags.contains(.control) && isOnControl(event)
+        guard spent || pressesAControl else { return false }
+        // The gear gives the keyboard back to its button: the mouse closed it, so the focus goes.
+        clearBarFocus()
+        reschedule()
+        return true
+    }
+
+    private func isOnControl(_ event: NSEvent) -> Bool {
+        let point = view.convert(event.locationInWindow, from: nil)
+        return view.isShown && (view.isOverBar(point) || view.isOverCompass(point))
+            || view.visiblePrompts.contains { $0.frame.contains(point) }
     }
 
     /// Keys that move or use the keyboard focus over the bar: Tab and Shift+Tab move, Space and Return press the

@@ -385,7 +385,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // window): no size is derived from it.
             if !compact && !isModel {
                 let mode = controller?.settings?.windowSize ?? .original
-                let fromCompact = previous?.layout == .compact
+                // A fit still waiting after the compact window (fullscreen, zoomed) is owed to the next file too.
+                let fromCompact = previous?.layout == .compact || window.deferredFit?.forced == true
                 // The labels are the core's: a picture replacing a picture keeps the window, and coming out of the compact
                 // window always sizes it.
                 if shouldFitWindow(

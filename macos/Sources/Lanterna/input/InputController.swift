@@ -316,6 +316,7 @@ final class InputController {
         guard !isFullScreen else { return }
         dragged = true
         cancelPendingPause()
+        window.noteUserMove()
         window.performDrag(with: press)
     }
 

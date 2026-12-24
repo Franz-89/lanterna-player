@@ -49,7 +49,7 @@ extension PlayerWindow {
             wasFullScreen: wasFullScreen)
         // No close, minimise or fullscreen: Restore and Close are on the bar. Without them the title bar
         // strip does nothing on a double click.
-        styleMask = [.titled, .resizable, .fullSizeContentView]
+        sizeByApp { styleMask = [.titled, .resizable, .fullSizeContentView] }
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .fullScreenDisallowsTiling]
         level = .floating
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
@@ -62,7 +62,7 @@ extension PlayerWindow {
         let area = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
         let target = PipGeometry.reopenFrame(
             last: lastPipFrame, aspect: aspect, screens: NSScreen.screens.map(\.visibleFrame), fallback: area)
-        setFrame(frameRect(forContentRect: target), display: true, animate: true)
+        sizeByApp { setFrame(frameRect(forContentRect: target), display: true, animate: true) }
         NotificationCenter.default.post(name: Self.pipDidChange, object: self)
     }
 
@@ -71,7 +71,7 @@ extension PlayerWindow {
         guard let saved = pipSaved else { return }
         pipSaved = nil
         lastPipFrame = frame
-        styleMask = saved.styleMask
+        sizeByApp { styleMask = saved.styleMask }
         collectionBehavior = saved.collectionBehavior
         level = saved.level
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
@@ -79,7 +79,9 @@ extension PlayerWindow {
         }
         contentMinSize = minimumSize
         applyAspect()
-        setFrame(saved.frame, display: true, animate: animated && deferredFit == nil)
+        sizeByApp { setFrame(saved.frame, display: true, animate: animated && deferredFit == nil) }
+        // Leaving counts as the user's doing, as on Windows; a fit that was already waiting still runs.
+        noteUserResize()
         // A video that arrived meanwhile sizes the normal window now (fullscreen comes back after it).
         runDeferredFit()
         NotificationCenter.default.post(name: Self.pipDidChange, object: self)
@@ -109,7 +111,8 @@ extension PlayerWindow {
         contentMinSize = PipGeometry.minimumSize(aspect: aspect)
         if aspectLocked { contentAspectRatio = NSSize(width: aspect, height: 1) }
         let area = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-        setFrame(frameRect(forContentRect: PipGeometry.refit(contentRect(forFrameRect: frame), aspect: aspect, in: area)), display: true, animate: true)
+        let target = PipGeometry.refit(contentRect(forFrameRect: frame), aspect: aspect, in: area)
+        sizeByApp { setFrame(frameRect(forContentRect: target), display: true, animate: true) }
     }
 
     /// Fullscreen is not a thing while compact: the key, the button and the menu bring the window back.

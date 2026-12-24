@@ -58,13 +58,16 @@ extension PlayerWindow {
             let size = frameRect(forContentRect: NSRect(origin: .zero, size: Theme.emptyContentSize)).size
             target = NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height, width: size.width, height: size.height)
         }
-        if let target, target != frame { setFrame(target, display: true) }
-        if let deferred = deferredFit { fit(toVideo: deferred.size, mode: deferred.mode) }
+        if let target, target != frame { sizeByApp { setFrame(target, display: true) } }
+        if let deferred = deferredFit {
+            fit(toVideo: deferred.size, mode: deferred.mode, afterCompact: deferred.forced, approved: true)
+        }
     }
 
     /// The window moved or changed size: remembers the video window's own frame, and finishes what waited
     /// for zoom to end.
     func noteFrameChanged() {
+        noteSizeChange()
         if windowLayout != .compact, !isPip, !styleMask.contains(.fullScreen), !isZoomed { unzoomedFrame = frame }
         fitToAudioIfPending()
         restoreVideoWindow()
@@ -85,7 +88,7 @@ extension PlayerWindow {
         contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: height)
         guard let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
         let target = AudioGeometry.frame(current: frame, titleBar: titleBar, requestedWidth: audioWidth, area: area)
-        if target != frame { setFrame(target, display: true) }
+        if target != frame { sizeByApp { setFrame(target, display: true) } }
     }
 
     /// Applies a compact size that had to wait for fullscreen or zoom to end.

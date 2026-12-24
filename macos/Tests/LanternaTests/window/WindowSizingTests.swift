@@ -102,10 +102,10 @@ final class WindowSizingTests: XCTestCase {
     @MainActor
     func testACustomSettingDropsAWaitingFitAndAnotherFileReplacesIt() {
         let window = PlayerWindow()
-        window.deferredFit = (NSSize(width: 640, height: 360), .original)
+        window.deferredFit = DeferredFit(size: NSSize(width: 640, height: 360), mode: .original)
         window.refit(toVideo: NSSize(width: 640, height: 360), mode: .custom)
         XCTAssertNil(window.deferredFit)
-        window.deferredFit = (NSSize(width: 640, height: 360), .original)
+        window.deferredFit = DeferredFit(size: NSSize(width: 640, height: 360), mode: .original)
         window.keepSize(forVideo: NSSize(width: 100, height: 200))
         XCTAssertNil(window.deferredFit)
     }

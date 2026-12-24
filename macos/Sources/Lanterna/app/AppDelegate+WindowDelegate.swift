@@ -30,6 +30,10 @@ extension AppDelegate {
         window.noteDidEndLiveResize()
     }
 
+    func windowWillMove(_ notification: Notification) {
+        window.noteUserMove()
+    }
+
     func windowDidResize(_ notification: Notification) {
         window.noteFrameChanged()
     }
