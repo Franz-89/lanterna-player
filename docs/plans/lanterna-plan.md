@@ -643,7 +643,7 @@
 - [x] Continuous leveling for videos in motion (motorcycle, bicycle, handheld): frame-by-frame orientation from gyroscope and accelerometer; the fixed correction from the first 10 s is insufficient and is not enabled on these videos. Done for X3, X4 and ONE RS 1 inch (gyroscope verified on real videos); ONE X2 added later (2026-12-18): gyroscope in rad/s on the accelerometer axes, tested on five of the user's handheld recordings (the native axes beat all 48 permutations, with a margin of 1.58–2.25 on four and 1.24 on one; best scale exactly rad/s on all; 1.7 to 3.6 times better than without gyroscope) and verified in the app against leveling turned off. X5 keeps fixed leveling: no original handheld or tilted X5 footage found online (searched Gyroflow, telemetry-parser, 360rumors, Bennetts, mirame360, Zenodo, archive.org)
 - [x] Instead of the compass, a small sphere with three axes in 360° videos (red right, green up, blue forward with the N) showing the viewing direction
 - [x] Low-resolution preview opened by the user (double click, Open, drop, recents) while both full-resolution lens files are next to it: Windows asks whether to play at full resolution; with one file missing the preview plays without asking. macOS and Linux recorded as a gap in the parity matrix
-- [ ] Release and website updated
+- [ ] Release and website updated (website and release-notes draft updated; split-recording and full-resolution prompt await the next published release)
 
 ### 3.T Other camera formats
 
@@ -861,7 +861,7 @@
 - [x] Text in the ten languages, documentation, user verification
   - Done on 2026-12-20 (Segna l'intro): Shift+X or Playback ▸ Series intro marks the start and the end; own landmark fingerprint in the core, shared ffmpeg PCM pipe with subtitle sync, results cached per file and mark, Forget clears mark and results. Live on the NAS: The Punisher marked on E01 (262.0–332.1 s), found in 12 of 12 other episodes in about 75 s; the pill appears after N/P, on a cold open and while the folder scan is still running; quick N then skip never seeks the wrong episode; quitting during a scan leaves no ffmpeg. Two code reviews applied. Usability test at 1366×768 and 200% and the startup measurement still to do with the verification step.
 - [ ] Verification: tests and clippy; real-world test with one series with chapters and one without; timer with pause and close (suspend and shutdown only up to the countdown, then Cancel); 3.O usability test; startup unchanged
-- [ ] Website and release notes updated
+- [x] Website and release notes updated
 
 ### 3.W Subtitles: from the internet, two at once, automatic synchronization
 
@@ -884,7 +884,7 @@
 - [x] Windows: Sync with audio, with cache, per-file memory and undo (only if the study succeeds)
 - [ ] Text in the ten languages, documentation, user verification (OpenSubtitles login with the user's account)
 - [ ] Verification: tests and clippy; real-world search and download test, two subtitles with a translated file, synchronization on the study samples; 3.O usability test
-- [ ] Website and release notes updated
+- [ ] Website and release notes updated (second subtitle and audio sync added to website and release-notes draft; OpenSubtitles still open)
   - Done on 2026-12-20 (submenu, second subtitle, sync): sync tested on real films from the NAS ("300" median error 0.12 s, "21" 0.008 s, for original, +4 s, −7 s and both PAL speed changes; also with Italian audio; about 30 s per film in the release build). Known limit: on a short clip with dense speech a random subtitle can still be accepted (the plausibility check needs enough contrast between speech and silence). OpenSubtitles waits for the user's API key and account.
 
 ### 3.X Addresses, passthrough, statistics and speed
@@ -906,7 +906,7 @@
 - [ ] User verification: passthrough with the user's amplifier
 - [x] Publish `libmpv-bin-2` (network, S/PDIF) with its sources and pin it in CI and release (needs the user's OK)
 - [x] Verification: tests and clippy; real-world test with an MP4 and an HLS playlist from an address, statistics on a 4K HDR file and a file with software decoding; 3.O usability test; startup unchanged
-- [ ] Website and release notes updated
+- [x] Website and release notes updated
   - Done on 2026-12-20: live check with a network-enabled dev libmpv: typed and pasted http/HLS addresses play, `file:`/`ftp:` rejected, refused port gives the message at once; statistics on the 4K HDR sample; copied report without credentials or query; speed rules as decided; startup median about 200 ms (machine busy).
 
 ### 3.Y Phone remote control
@@ -922,7 +922,7 @@
 - [x] Text in the ten languages, documentation
   - Done on 2026-12-21: routes on the cast server under `/r/<code>/` with their own connection budget (6), LAN and Host checks, constant-time code check, per-peer wrong-code limit; SSE state, POST commands; own QR encoder with mask selection (+5 KB, decoded with OpenCV). Live from this PC (loopback and Chrome): no port before opening or after turning off, QR equals the link, wrong/missing code 404 then 429, GET on a command 405, foreign Origin/Host 403, every command 14–159 ms, page in Italian follows the PC live, new code after turning on again. The consent dialog leads to the cast firewall rule (UAC). Still open: the page on a real Android phone and iPhone, subtitle switching on a file with subtitles, 3.O usability test.
 - [ ] Verification: tests and clippy; real-world test from the user's phone; incorrect code rejected; no port open while the remote control is off; 3.O usability test
-- [ ] Website and release notes updated
+- [x] Website and release notes updated
 
 ### 3.Z Sharper image
 
@@ -972,7 +972,7 @@
 - [ ] Verification: tests and clippy; startup unchanged; screenshots before and after, next to YouTube, at 1920×1080, 1366×768 and 200%, narrow window, fullscreen, audio window; 3.O usability test plus: from a playing video, find subtitles, speed, volume, Picture-in-Picture and fullscreen at the first try, where they are on YouTube
 - [x] macOS: same layout and icons (Mac-native frame and menus, same values inside the window, as in 4.D)
 - [x] Linux: same layout and icons
-- [ ] Website (screenshots, demo window) and release notes
+- [ ] Website (screenshots, demo window) and release notes (demo window, site copy and release-notes draft updated; screenshots and tour video still to be retaken)
 
 ### 3.AC AI subtitles saved next to the video
 
@@ -1202,15 +1202,15 @@ Still to do, found during this work:
 - [ ] First public Windows release
 - [ ] First public macOS release
 
-### 5.A Release 0.9.0
+### 5.A Release 1.0.0
 
 - The website is published at every merge into `initial-development` or `main`, so it already describes features that the downloadable 0.8.1 does not have (split recordings, AVCHD, GoPro MAX, log colors, wheel zoom).
-- [ ] Decide (user): publish 0.9.0 soon, or bring the website back to the 0.8.1 features until then
-- [ ] Decide which open pull requests go in, then complete `docs/release-notes/v0.9.0.md`
+- [x] Decide (user): the next release is 1.0.0; the website stays as it is until then
+- [ ] Decide which open pull requests go in, then complete `docs/release-notes/v1.0.0.md`
 - [ ] Try the release build on Windows with the user's own videos (user)
 - [ ] Retake the website tour video and stills with the new control bar (`tour-1080.mp4`, `tour-720.mp4`, `tour-poster.jpg`, `tour-thumbs.jpg`, `frame-seek.jpg`)
 - [ ] Merge the website update (#262, draft) together with the release, not before
-- [ ] Publish 0.9.0 (user's decision)
+- [ ] Set the release date in the Linux metainfo, then publish 1.0.0 (user's decision)
 - [ ] Delete the test screenshots of 2026-12-22 in `Pictures\Lanterna` on the Windows PC, after the user's OK
 
 ### 5.B Brand icons and file icons
@@ -2003,4 +2003,4 @@ Still to do, found during this work:
 - [x] USD files (`usdz`, `usdc`, `usda`, `usd`) open in the apps, two reviews
 - [x] `.blend`: trial of the conversion through Blender
 - [x] `.blend`: conversion through the installed Blender with a waiting notice and a cache; the starting mesh with a notice without it
-- [x] Gaussian splats: evaluation (a cheap version is not worth it; real ones need sorting by depth and about 4,000 lines, after a prototype that measures the speed; waiting for a choice)
+- [x] Gaussian splats: evaluation (a cheap version is not worth it; real ones need sorting by depth and about 4,000 lines, a prototype drew 0.56 to 5.8 M splats at 1080p at 100 to 200 fps on the desktop GPU, integrated ones not measured; the user leaves splats as a point cloud)
