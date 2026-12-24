@@ -450,3 +450,33 @@ fn the_transcript_button_is_first_to_leave_the_compact_bar() {
         }
     }
 }
+
+#[test]
+fn the_compact_bar_button_does_not_move_the_focus_of_a_video_bar() {
+    let video = [
+        Previous, PlayPause, Next, Mute, Volume, Elapsed, Seek, Total, Subtitles, Settings, Pip,
+        Cast, Fullscreen,
+    ];
+    let heir = |gone: WidgetId| {
+        nearest_usable(&WidgetId::BAR, gone, |id| id != gone && video.contains(&id))
+    };
+    // On a tie, and on the way out, the one before it.
+    let before = [
+        (Previous, PlayPause),
+        (PlayPause, Previous),
+        (Next, PlayPause),
+        (Mute, Next),
+        (Volume, Mute),
+        (Elapsed, Volume),
+        (Seek, Elapsed),
+        (Total, Seek),
+        (Subtitles, Total),
+        (Settings, Pip),
+        (Pip, Settings),
+        (Cast, Pip),
+        (Fullscreen, Cast),
+    ];
+    for (gone, to) in before {
+        assert_eq!(heir(gone), Some(to), "{gone:?}");
+    }
+}
