@@ -19,9 +19,9 @@ use super::lanes::{self, Limits, Need};
 use super::output::{Journal, Names, Reservation, Unfinished};
 use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
 use super::read::Reader;
-use super::{Capabilities, Choice, Choices, Destination, Failure, Kind, Quality};
+use super::{Capabilities, Choice, Choices, Destination, Failure, Kind, Quality, Refusal};
 use crate::common::priority;
-use crate::common::process::{CANCELLED, DISK_FULL, STALLED, file_arg, run_progress};
+use crate::common::process::{CANCELLED, DISK_FULL, STALLED, UNREADABLE, file_arg, run_progress};
 use crate::common::util::{folder, free_space, lock};
 use crate::engine::mpv::MpvLib;
 use crate::speech::events::EventQueue;
@@ -72,6 +72,9 @@ pub struct Summary {
     pub cancelled: bool,
     /// Files made to be smaller that are not.
     pub not_smaller: usize,
+    /// Files that a cancel or a full disk left as they were: with `made`, `failed` and `skipped`
+    /// they are the whole list.
+    pub left: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -141,7 +144,10 @@ impl Writer for Ffmpeg {
                 CANCELLED => Failure::Cancelled,
                 STALLED => Failure::Stalled,
                 DISK_FULL => Failure::DiskFull,
-                _ => Failure::Tool(error),
+                _ => match error.strip_prefix(UNREADABLE) {
+                    Some(reason) => Failure::Refused(Refusal::Unreadable(reason.into())),
+                    None => Failure::Tool(error),
+                },
             }
         })
     }
@@ -185,6 +191,27 @@ impl Batch {
         tools: Arc<Tools>,
         events: Arc<EventQueue<Event>>,
     ) -> Batch {
+        let (batch, end) = Batch::prepare(writer, limits, files, choices, dest, tools, events);
+        if let Err(e) = thread::Builder::new()
+            .name("convert".into())
+            .spawn(move || end.run())
+        {
+            log::error!("convert: cannot start a thread: {e}");
+        }
+        batch
+    }
+
+    /// The batch, and what its thread does. The summary is sent when the [`End`] is dropped, so
+    /// also when that thread cannot start.
+    fn prepare(
+        writer: Arc<dyn Writer>,
+        limits: Limits,
+        files: Vec<(PathBuf, Kind)>,
+        choices: Choices,
+        dest: Destination,
+        tools: Arc<Tools>,
+        events: Arc<EventQueue<Event>>,
+    ) -> (Batch, End) {
         let board = Board {
             outcomes: files.iter().map(|_| None).collect(),
             ..Board::default()
@@ -203,18 +230,11 @@ impl Batch {
             board: Mutex::new(board),
             news: Condvar::new(),
         });
-        // Sends the summary when dropped, so that it is sent even if the thread cannot start.
         let end = End {
             shared: Arc::clone(&shared),
             events,
         };
-        if let Err(e) = thread::Builder::new()
-            .name("convert".into())
-            .spawn(move || end.run())
-        {
-            log::error!("convert: cannot start a thread: {e}");
-        }
-        Batch { shared }
+        (Batch { shared }, end)
     }
 
     /// Stops the batch and returns at once: files already made stay, those under way leave
@@ -442,6 +462,7 @@ impl Drop for End {
     fn drop(&mut self) {
         let shared = &self.shared;
         let cancelled = shared.cancelled();
+        let stopped = lock(&shared.queue).stopped;
         let mut board = lock(&shared.board);
         board.finished = true;
         board.running.clear();
@@ -463,11 +484,22 @@ impl Drop for End {
                 Some(Outcome::Failed(failure)) => {
                     summary.failed.push((source.clone(), failure.clone()));
                 }
-                None => summary.cancelled = cancelled,
+                None if cancelled || stopped => {
+                    summary.left += 1;
+                    summary.cancelled = cancelled;
+                }
+                // Nothing stopped the batch, so it could not do its work.
+                None => summary.failed.push((
+                    source.clone(),
+                    Failure::Tool("internal error: the batch did not run".into()),
+                )),
             }
         }
         drop(board);
-        self.events.push(Event::Finished(summary));
+        // The waker is the application's.
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            self.events.push(Event::Finished(summary));
+        }));
     }
 }
 
@@ -671,9 +703,15 @@ impl Shared {
             .write(&job.work.task, source, file.path(), &self.cancel, &on_time)
             .map_err(|failure| match failure {
                 // Removed, or on a disk that was taken out: the program says it in its own way.
-                Failure::Tool(_) if is_gone(source) => Failure::Missing,
+                Failure::Tool(_) | Failure::Refused(Refusal::Unreadable(_)) if is_gone(source) => {
+                    Failure::Missing
+                }
                 failure => failure,
             })?;
+        // A program that ended well may have read only a part of it.
+        if is_gone(source) {
+            return Err(Failure::Missing);
+        }
         if self.cancelled() {
             return Err(Failure::Cancelled);
         }

@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Barrier, Mutex};
 use std::time::Instant;
@@ -26,7 +27,7 @@ const UNSURE: [(&str, &[u8]); 3] = [
 const LONGEST: Duration = Duration::from_secs(30);
 
 /// What the fake writer does is told by the name of the source: `fail`, `full`, `vanish` (the
-/// source is removed under it), `panic`, `wait`
+/// source is removed under it), `removed` (the same, and it says it has made the file), `panic`, `wait`
 /// (writes a part, then waits for a cancel), `late` (waits for a cancel, then says it has made the
 /// file), `stuck` (does not heed a cancel), `step` (reports the times it is sent); any other is made.
 #[derive(Default)]
@@ -39,6 +40,8 @@ struct Fake {
     steps: Mutex<Option<(Receiver<f64>, Sender<()>)>>,
     /// Both writes of a batch of two wait for each other.
     together: Option<Barrier>,
+    /// How many writes are running, and the most there have been.
+    busy: Option<Arc<(AtomicUsize, AtomicUsize)>>,
 }
 
 impl Writer for Fake {
@@ -64,6 +67,12 @@ impl Writer for Fake {
         if let Some(together) = &self.together {
             together.wait();
         }
+        if let Some(busy) = &self.busy {
+            let now = busy.0.fetch_add(1, Ordering::SeqCst) + 1;
+            busy.1.fetch_max(now, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(30));
+            busy.0.fetch_sub(1, Ordering::SeqCst);
+        }
         let wait_for_cancel = || {
             let deadline = Instant::now() + LONGEST;
             while !cancel.load(Ordering::SeqCst) && Instant::now() < deadline {
@@ -84,6 +93,7 @@ impl Writer for Fake {
                 wait_for_cancel();
                 return Err(Failure::Cancelled);
             }
+            "removed" => fs::remove_file(source).unwrap(),
             "late" => wait_for_cancel(),
             "stuck" => thread::sleep(Duration::from_secs(5)),
             "step" => {
@@ -235,6 +245,12 @@ fn wav() -> Choices {
     }
 }
 
+/// Every file of the list is in one field of the summary.
+fn assert_all_counted(summary: &Summary, total: usize) {
+    let counted = summary.made.len() + summary.failed.len() + summary.skipped + summary.left;
+    assert_eq!(counted, total, "{summary:?}");
+}
+
 /// Runs `body` with the real libmpv, which reads the sources.
 fn with_mpv(body: impl FnOnce(Bench) + Send + 'static) {
     libmpv::run_mpv(120, |dll| {
@@ -271,7 +287,11 @@ fn a_failure_does_not_stop_the_others() {
             ]
         );
         assert!(!summary.cancelled);
-        assert_eq!((summary.skipped, summary.not_smaller), (0, 0));
+        assert_eq!(
+            (summary.skipped, summary.not_smaller, summary.left),
+            (0, 0, 0)
+        );
+        assert_all_counted(&summary, 3);
         assert_eq!(
             bench.listing(),
             ["a.m4a", "a.wav", "b.m4a", "b.wav", "fail.m4a"]
@@ -313,6 +333,21 @@ fn a_source_removed_during_the_work_is_missing() {
 }
 
 #[test]
+fn a_source_gone_when_the_writer_ends_well_is_missing() {
+    with_mpv(|mut bench| {
+        let files = bench.songs(&["removed", "a"]);
+        let _batch = bench.start(files, Fake::default(), 1);
+        let summary = bench.summary();
+        assert_eq!(summary.made, [bench.path("a.wav")]);
+        assert_eq!(
+            summary.failed,
+            [(bench.path("removed.m4a"), Failure::Missing)]
+        );
+        assert_eq!(bench.listing(), ["a.m4a", "a.wav"]);
+    });
+}
+
+#[test]
 fn a_file_of_the_format_is_skipped_and_one_that_is_no_media_is_refused() {
     with_mpv(|mut bench| {
         let done = bench.path("done.wav");
@@ -347,6 +382,8 @@ fn a_full_disk_stops_the_batch() {
             [(bench.path("full.m4a"), Failure::DiskFull)]
         );
         assert!(!summary.cancelled);
+        assert_eq!(summary.left, 1);
+        assert_all_counted(&summary, 3);
         assert_eq!(bench.listing(), ["a.m4a", "a.wav", "b.m4a", "full.m4a"]);
         let progress = batch.progress();
         assert_eq!((progress.done, progress.total, progress.share), (2, 3, 1.0));
@@ -394,6 +431,8 @@ fn cancel_leaves_no_file() {
         batch.cancel();
         let summary = bench.summary();
         assert!(summary.cancelled);
+        assert_eq!(summary.left, 3);
+        assert_all_counted(&summary, 3);
         assert_eq!(summary.made, [] as [PathBuf; 0]);
         assert_eq!(summary.failed, []);
         assert_eq!(summary.lost, []);
@@ -693,4 +732,135 @@ fn only_a_smaller_file_asked_for_can_fail_to_be_smaller() {
     assert!(!not_smaller(choice(Format::Mp3, Quality::Small), 10, 9));
     assert!(!not_smaller(choice(Format::Mp3, Quality::High), 10, 11));
     assert!(!not_smaller(choice(Format::Wav, Quality::Small), 10, 11));
+}
+
+/// A batch whose thread has not run, and the end it owes.
+fn unstarted(bench: &Bench, files: Vec<(PathBuf, Kind)>) -> (Batch, End) {
+    Batch::prepare(
+        Arc::new(Fake::default()),
+        Limits::for_processors(4),
+        files,
+        wav(),
+        Destination::Beside,
+        bench.tools(),
+        Arc::clone(&bench.events),
+    )
+}
+
+#[test]
+fn a_batch_that_never_runs_fails_every_file() {
+    let mut bench = Bench::new(None);
+    let files = bench.songs(&["a", "b"]);
+    let (_batch, end) = unstarted(&bench, files);
+    // As when its thread cannot be started.
+    drop(end);
+    let summary = bench.summary();
+    assert_eq!(summary.failed.len(), 2);
+    assert!(matches!(summary.failed[0].1, Failure::Tool(_)));
+    assert_eq!((summary.left, summary.cancelled), (0, false));
+}
+
+#[test]
+fn a_waker_that_panics_does_not_break_the_end() {
+    let bench = Bench::new(None);
+    bench.events.set_waker(|| panic!("the waker panics"));
+    let (_batch, end) = unstarted(&bench, Vec::new());
+    drop(end);
+    assert_eq!(bench.events.take(), [Event::Finished(Summary::default())]);
+}
+
+/// Calls `body` with the batch from a thread of the batch, when it next tells of an advance.
+fn from_the_waker(body: impl Fn(&mut Option<Batch>) + Send + Sync + 'static) {
+    with_mpv(move |mut bench| {
+        let files = bench.songs(&["step"]);
+        let (fake, started, times, answered) = stepping();
+        let batch = Arc::new(Mutex::new(Some(bench.start(files, fake, 1))));
+        started.recv_timeout(LONGEST).unwrap();
+        // Past the news of the start, so that the step is what wakes.
+        thread::sleep(CHANGED_EVERY * 2);
+        bench.events.take();
+        let (called, calls) = channel();
+        let (wake, woken) = channel();
+        bench.woken = woken;
+        let slot = Arc::clone(&batch);
+        bench.events.set_waker(move || {
+            if thread::current().name() == Some("convert") {
+                body(&mut lock(&slot));
+                let _ = called.send(());
+            }
+            let _ = wake.send(());
+        });
+        times.send(0.5).unwrap();
+        answered.recv_timeout(LONGEST).unwrap();
+        calls.recv_timeout(LONGEST).unwrap();
+        drop(times);
+        bench.seen.clear();
+        let summary = bench.summary();
+        assert!(summary.cancelled);
+        assert_eq!(summary.left, 1);
+        assert_eq!(bench.listing(), ["step.m4a"]);
+    });
+}
+
+#[test]
+fn a_callback_may_read_the_progress_and_cancel() {
+    from_the_waker(|batch| {
+        if let Some(batch) = batch {
+            assert_eq!(batch.progress().total, 1);
+            batch.cancel();
+        }
+    });
+}
+
+#[test]
+fn a_callback_may_drop_the_batch() {
+    from_the_waker(|batch| drop(batch.take()));
+}
+
+#[test]
+fn many_files_stay_within_the_light_limit() {
+    with_mpv(|mut bench| {
+        let names: Vec<String> = (0..24).map(|n| format!("s{n}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        // One worker of the two of a small computer, and several of a larger one.
+        for workers in [1, 3] {
+            let files = bench.songs(&names);
+            let busy = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
+            let fake = Fake {
+                busy: Some(Arc::clone(&busy)),
+                ..Fake::default()
+            };
+            bench.seen.clear();
+            let _batch = bench.start(files, fake, workers);
+            let summary = bench.summary();
+            assert_eq!(summary.made.len(), 24);
+            assert_eq!(busy.1.load(Ordering::SeqCst), workers);
+        }
+    });
+}
+
+#[test]
+fn a_full_disk_lets_the_file_under_way_end() {
+    with_mpv(|mut bench| {
+        let files = bench.songs(&["step", "full", "a", "b"]);
+        let (mut fake, _started, times, _answered) = stepping();
+        // The full disk is met while the first file is being written.
+        fake.together = Some(Barrier::new(2));
+        let batch = bench.start(files, fake, 2);
+        let deadline = Instant::now() + LONGEST;
+        while batch.progress().done < 1 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(bench.events.take().last(), Some(&Event::Changed));
+        drop(times);
+        let summary = bench.summary();
+        assert_eq!(summary.made, [bench.path("step.wav")]);
+        assert_eq!(
+            summary.failed,
+            [(bench.path("full.m4a"), Failure::DiskFull)]
+        );
+        assert_eq!((summary.left, summary.cancelled), (2, false));
+        assert_all_counted(&summary, 4);
+    });
 }

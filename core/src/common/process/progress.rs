@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{CANCELLED, DISK_FULL, STALLED, STDERR_LIMIT, pdeathsig, spawn_adopted};
+use super::{CANCELLED, DISK_FULL, STALLED, STDERR_LIMIT, UNREADABLE, pdeathsig, spawn_adopted};
 use crate::common::priority;
 
 /// What every run starts with: never read the keyboard, say only errors on stderr, report progress
@@ -142,12 +142,31 @@ fn says_disk_full(stderr: &[u8]) -> bool {
         })
 }
 
+/// What ffmpeg says of an input whose content is damaged, not of one that cannot be read.
+const DAMAGED: [&str; 2] = [
+    "Invalid data found when processing input",
+    "Cannot allocate memory",
+];
+
+/// Why an input could not be read, from the line ffmpeg says it with. It takes such an error for the
+/// end of the input and may end well.
+fn read_error(stderr: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(stderr)
+        .split(['\r', '\n'])
+        .filter(|line| line.starts_with("[in#"))
+        .filter_map(|line| line.split_once("] Error during demuxing: "))
+        .map(|(_, reason)| reason.trim_end())
+        .find(|reason| !DAMAGED.contains(reason))
+        .map(str::to_string)
+}
+
 /// Runs ffmpeg to the end. No total limit: it is stopped when `out_time_us`, `frame` and
 /// `total_size` all stand still for `stall` ([`STALLED`]), or when `cancel` is set ([`CANCELLED`]).
 /// `on_time` gets the seconds written so far, each time they grow, on the calling thread.
 ///
 /// `args` are the inputs, the streams and the outputs, paths as [`file_arg`]. The error of a failed
-/// run is [`DISK_FULL`] when the volume of an output filled up, else the last line of stderr.
+/// run is [`DISK_FULL`] when the volume of an output filled up, else the last line of stderr. A run
+/// whose input could not be read is a failed one however it ends: [`UNREADABLE`] and the reason.
 pub(crate) fn run_progress(
     program: &Path,
     args: &[OsString],
@@ -180,11 +199,14 @@ pub(crate) fn run_progress(
     let _ = out_thread.join();
     let stderr = err_thread.join().unwrap_or_default();
     let status = status?;
-    if status.success() {
-        return Ok(());
-    }
     if says_disk_full(&stderr) {
         return Err(DISK_FULL.into());
+    }
+    if let Some(reason) = read_error(&stderr) {
+        return Err(format!("{UNREADABLE}{reason}"));
+    }
+    if status.success() {
+        return Ok(());
     }
     let line = last_line(&stderr);
     Err(if line.is_empty() {

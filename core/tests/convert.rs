@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::cast::Container;
 use lanterna_core::convert::{
-    Batch, Capabilities, Choice, Choices, Destination, Event, Format, Kind, Limits, Quality,
-    Reader, Summary, Tools,
+    Batch, Capabilities, Choice, Choices, Destination, Event, Failure, Format, Kind, Limits,
+    Quality, Reader, Refusal, Summary, Tools,
 };
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::speech::events::EventQueue;
@@ -226,6 +226,86 @@ fn sounds_with_a_guessed_duration_are_converted_whole() {
             let mut reader = Reader::new(&lib).unwrap();
             let got = seconds(&mut reader, &summary.made[0]);
             assert!((got - length).abs() < 0.2, "{name}: {got}");
+        }
+    });
+}
+
+/// An AAC song of noise as `output`, long enough for half of it to be a long way in.
+fn long_song(ffmpeg: &Path, dir: &Path, name: &str) -> PathBuf {
+    let sound = dir.join("noise.wav");
+    noise(&sound, 30);
+    let path = dir.join(name);
+    encode(ffmpeg, &sound, "aac", "Long", &path);
+    path
+}
+
+/// Keeps `length` bytes of `path` from `start` on from being read while the result lives.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn unreadable(path: &Path, start: u32, length: u32) -> fs::File {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::LockFile;
+
+    let file = fs::File::open(path).unwrap();
+    // SAFETY: the handle is that of `file`, open here; the lock ends when it is closed.
+    unsafe { LockFile(HANDLE(file.as_raw_handle()), start, 0, length, 0) }.unwrap();
+    file
+}
+
+// Elsewhere a file cannot be locked against being read.
+#[cfg(windows)]
+#[test]
+fn a_source_that_cannot_be_read_to_the_end_makes_no_file() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        // The end of one, and a few pages in the middle of the other.
+        for (name, length) in [("tail.aac", u32::MAX / 2), ("hole.mp4", 8192)] {
+            let out = tempfile::tempdir().unwrap();
+            let song = long_song(&ffmpeg, dir.path(), name);
+            let half = u32::try_from(fs::metadata(&song).unwrap().len() / 2).unwrap();
+            let held = unreadable(&song, half, length);
+            let dest = Destination::Folder(out.path().to_path_buf());
+            let files = [song.clone()];
+            let (summary, _) = convert(&ffmpeg, &lib, cache.path(), &files, dest);
+            drop(held);
+            assert_eq!(summary.made, [] as [PathBuf; 0], "{name}");
+            assert!(
+                matches!(
+                    &summary.failed[..],
+                    [(file, Failure::Refused(Refusal::Unreadable(_)))] if *file == song
+                ),
+                "{name}: {:?}",
+                summary.failed
+            );
+            assert_eq!(files_in(out.path()), 0, "{name}");
+        }
+    });
+}
+
+#[test]
+fn a_source_cut_in_half_is_converted_as_far_as_it_goes() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let aac = long_song(&ffmpeg, dir.path(), "cut.aac");
+        let flac = dir.path().join("cut.flac");
+        let fixtures = common::paths::repo_root().join("core/tests/fixtures/convert");
+        fs::copy(fixtures.join("nototal.flac"), &flac).unwrap();
+        let files = [aac, flac];
+        for file in &files {
+            let bytes = fs::read(file).unwrap();
+            fs::write(file, &bytes[..bytes.len() / 2]).unwrap();
+        }
+        let dest = Destination::Folder(out.path().to_path_buf());
+        let (summary, _) = convert(&ffmpeg, &lib, cache.path(), &files, dest);
+        assert_eq!(summary.failed, []);
+        let mut reader = Reader::new(&lib).unwrap();
+        for (made, whole) in summary.made.iter().zip([30.0, 10.0]) {
+            let got = seconds(&mut reader, made);
+            assert!((whole * 0.3..whole * 0.7).contains(&got), "{made:?}: {got}");
         }
     });
 }

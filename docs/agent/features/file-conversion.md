@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T22:27:00+01:00
+timestamp: 2026-12-24T22:38:30+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**]
-src_hash: 3bd00d05b3bd
+src_hash: 17b9f04f26fd
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -28,8 +28,8 @@ FLOW:
 4. A worker keeps one `Reader` (a silent libmpv) for file after file. `media` refuses an address, loads the file paused with `keep-open=yes` (a short sound reaches its end even paused, and would be gone before it is read; 15 s at most, `Stalled` after that), maps `track-list` through `CastMedia::from_mpv`, then sends an asynchronous `stop` and returns only after the file's end event (which is after mpv closed it) and the reply to `stop`, with every event drained. A decoder is waited for (2 s at most) only for a real video (gamma, pixel format) and for a lossless track whose demuxer does not give the sample format (ALAC), which is selected in turn. A wait also ends when the video or audio track is deselected (it cannot be decoded). An instance that does not stop in 2 s is closed on its own thread and the next file gets a new one; until then nothing that waits for an answer is asked of it, so a file that blocks while loading holds a worker 17 s at most; one that blocks after it has loaded has no such bound, as the reads that follow wait for mpv.
 5. `plan_media(facts, choice, caps)` (pure) → `Plan`: a format `Capabilities::writes` refuses, or the converter cannot plan, is `Refuse(NotOffered)`; else `convert/audio.rs` gives `Refuse(NoSound)` with no audio track, `Skip(SameFormat)` for a source already in that format, else `Work`.
 6. `Batch::start` returns at once. Its thread opens one `Journal` (when that fails every file is `CannotWrite`), reserves every name in list order, starts `max(light, hardware, processor)` workers at below-normal priority, asks the writer once for its `Capabilities` and then only sends `Event::Changed`, at most 10 a second.
-7. A worker takes the next planned file that `lanes::next` lets start, else reads and plans the next file of the list (never more than `light` reading or converting sound and pictures). So a light file is converted by the worker that read it, as soon as it is planned; the other lanes start when every file is planned. Lanes never overlap, in the order light, copy (one at a time), graphics card (2), processor (2, one above 1080p). Light work stays within `Limits::memory` (1 GiB); a file of unknown need runs alone. Workers wait on a condition variable.
-8. One file: free space of the destination ≥ `Work::bytes` (0 when `None`) + 64 MiB → `Unfinished::create` → `Writer::write` (ffmpeg: `-i file:<source> <Task> file:<temporary>` through `run_progress`, stall limit 60 s + source size at 10 MB/s) → `publish`, unless cancelled meanwhile.
+7. A worker takes the next planned file that `lanes::next` lets start, else reads and plans the next file of the list (never more than `light` reading or converting sound and pictures). So a light file starts as soon as it is planned, on the first free worker to take it, as a rule the one that read it but not always (2 or 3 processors give 2 workers for 1 light file at a time); the other lanes start when every file is planned. Lanes never overlap, in the order light, copy (one at a time), graphics card (2), processor (2, one above 1080p). Light work stays within `Limits::memory` (1 GiB); a file of unknown need runs alone. Workers wait on a condition variable.
+8. One file: free space of the destination ≥ `Work::bytes` (0 when `None`) + 64 MiB → `Unfinished::create` → `Writer::write` (ffmpeg: `-i file:<source> <Task> file:<temporary>` through `run_progress`, stall limit 60 s + source size at 10 MB/s) → `publish`, unless cancelled meanwhile or the source is gone (`Missing`, whatever the writer said).
 9. `Event::Finished(Summary)` is sent once, last, however the batch ends. `Batch::cancel` returns at once; dropping a `Batch` cancels it and waits at most 1 s for the files being written to be removed, never for a worker that is only reading.
 DATA: `Format::id` is the name saved in the settings; `Format::extension` is the output's (ALAC and M4A share `m4a`); `Format::label` is not translated; `Destination::{Beside, Folder}`.
 - WAV: 16-bit PCM of the default audio track, else the first (`-map 0:<ff_index>`), RF64 past 4 GiB; a video gives its sound and its picture is no loss; a cover and chapters are `Loss`. A source whose container is WAV is skipped, whatever its samples. Lane `Light`.
@@ -38,6 +38,7 @@ DATA: `Format::id` is the name saved in the settings; `Format::extension` is the
 - Output names `<name>.<ext>`, then `<name> (2).<ext>`; a name is taken when a file or folder has it or the batch handed it out (case ignored on Windows and macOS). A reserved name found taken at `publish` → next number of the same stem, skipping those of the batch; a number that is part of the source name is kept.
 - Temporary file `.<name>.<pid>-<n>.converting.tmp` in the destination folder; stem cut to 207 bytes, so every name fits 255.
 - Journal: `<cache>/convert/<pid>-<random>.journal`, locked while the batch or one of its `Unfinished` lives; JSON lines, each starting with its line break (never joined to a cut one): `Unfinished` (temporary file), `Claimed` (final name, before it is taken), `Released` (claim over); absolute paths as `OsStr` (need not be text).
+- `Summary`: `made` + `failed` + `skipped` + `left` is the whole list; `left` counts the files a cancel or a full disk left untouched (under way at the cancel included). A file with no outcome without either is a `Tool` failure (the batch thread did not run).
 - `Summary` lists in the order of the list; `lost` and `not_smaller` count only files made (`not_smaller`: Medium or Small, a format with loss, and not smaller than the original); `cancelled` is true only when a cancel left files without an outcome.
 - `Progress::share` counts files equally plus the part done of those under way (at most 0.99 each; 0 with no duration); it never goes back, stays below 1 until the batch has ended and is 1 after. `current` is one of the originals under way.
 CONTRACT: `Format::all_for(Kind::Video)` ends with every audio format (they give only the sound); `Format::Gif` is one format for pictures and videos; `Format::lossless` hides the quality; `Choices::default` is MP3, JPG, MP4, all `Quality::High`.
@@ -46,6 +47,7 @@ CONTRACT: `Format::all_for(Kind::Video)` ends with every audio format (they give
 - `Reader::media` errors: missing → `Missing`; no audio or video (text, subtitles, playlist, folder, empty or unreadable header) → `NotMedia`; `scheme://` → `Network`.
 - `Format::id` values never change: the settings keep them.
 RULES:
+- A source that cannot be read to its end makes no file (`Refused(Unreadable(reason))`, `Missing` when it is gone), though ffmpeg ends well; a damaged one that can be read is converted as far as it goes.
 - A full disk (`DiskFull` from the space check, a system error or ffmpeg) stops the batch: nothing more starts, what runs ends by itself. Every other failure, a panic included, is of its file alone.
 - A cancelled batch keeps the files already made; those under way leave nothing.
 - No lock of a batch is held during work: `progress()` is read at each frame.

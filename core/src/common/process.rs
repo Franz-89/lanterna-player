@@ -37,6 +37,10 @@ pub(crate) const STALLED: &str = "stalled";
 /// What [`run_progress`] says when a volume it was writing to has no room left.
 pub(crate) const DISK_FULL: &str = "disk full";
 
+/// What the error of [`run_progress`] starts with when an input could not be read to its end; the
+/// reason follows.
+pub(crate) const UNREADABLE: &str = "unreadable: ";
+
 /// Like [`run_capture`], and the process is killed as soon as `cancel` is set: the error is then [`CANCELLED`].
 pub(crate) fn run_capture_cancellable(
     program: &Path,

@@ -121,6 +121,34 @@ fn a_full_disk_is_told_by_any_of_its_lines() {
 }
 
 #[test]
+fn an_input_that_could_not_be_read_is_told_from_a_damaged_one() {
+    let demuxing = |reason: &str| {
+        format!(
+            "[in#0/flac @ 01] Error during demuxing: {reason}\r\n\
+             [flac @ 02] invalid residual\r\n"
+        )
+    };
+    for reason in [
+        "Permission denied",
+        "Input/output error",
+        "Invalid argument",
+    ] {
+        let said = read_error(demuxing(reason).as_bytes());
+        assert_eq!(said.as_deref(), Some(reason));
+    }
+    // What damaged content gives, which is converted as far as it goes.
+    for reason in [
+        "Invalid data found when processing input",
+        "Cannot allocate memory",
+    ] {
+        assert_eq!(read_error(demuxing(reason).as_bytes()), None);
+    }
+    let named = b"[out#0/wav @ 01] Error during demuxing: Permission denied\n\
+        file:a] Error during demuxing: x.flac: Invalid data found\n";
+    assert_eq!(read_error(named), None);
+}
+
+#[test]
 fn n_a_and_cut_lines_are_ignored() {
     let mut progress = Progress::default();
     progress.read(b"out_time_us=2000000\n");
