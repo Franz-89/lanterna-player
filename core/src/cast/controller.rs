@@ -9,10 +9,8 @@
 //! call it from a worker thread. Everything else returns at once.
 
 use std::ffi::OsString;
-use std::io::Read;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -24,8 +22,8 @@ use super::dlna::{
     CastSession, CommandKind, DidlItem, DlnaError, Renderer, SessionListener, TransportState, didl,
 };
 use super::http::{
-    CastServer, FEATURES_FILE, FEATURES_LIVE, FEATURES_LIVE_AUDIO, ServerConfig, SidecarSub,
-    local_ip_towards,
+    CastLease, CastServer, FEATURES_FILE, FEATURES_LIVE, FEATURES_LIVE_AUDIO, LanHttp,
+    ServerConfig, SidecarSub, local_ip_towards,
 };
 use super::media::{AudioCodec, CastMedia, Container, SubCodec};
 use super::plan::{CastError, CastMode, CastPlan, CastPrefs, EncoderCaps, SubAction, decide};
@@ -52,8 +50,11 @@ impl std::fmt::Debug for FfmpegObserver {
 /// Settings of a controller.
 #[derive(Debug, Clone)]
 pub struct ControllerConfig {
-    /// Path of `ffmpeg.exe` (subtitle conversion and extraction, later the live streams).
+    /// Path of `ffmpeg` (subtitle conversion and extraction, later the live streams).
     pub ffmpeg: PathBuf,
+    /// There is an `ffmpeg`. Without one only a file the TV plays as it is can be cast: any other fails with
+    /// [`CastError::NoFfmpeg`] before the TV is told anything. Default true.
+    pub has_ffmpeg: bool,
     /// Encoders available on this PC, from [`EncoderCaps::probe`] (probe once; the UI caches it).
     pub encoders: EncoderCaps,
     /// Called every time `ffmpeg` is started for a live stream, with the command line (for logs and tools).
@@ -63,16 +64,21 @@ pub struct ControllerConfig {
     pub connect_timeout: Duration,
     /// How long `ffmpeg` may run to convert or extract a subtitle. Default 60 s.
     pub subtitle_timeout: Duration,
+    /// Set by the host when this cast is no longer wanted: a connect that is waiting for the shared
+    /// listener to be free gives up instead of waiting out its time.
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl ControllerConfig {
     pub fn new(ffmpeg: impl Into<PathBuf>) -> ControllerConfig {
         ControllerConfig {
             ffmpeg: ffmpeg.into(),
+            has_ffmpeg: true,
             encoders: EncoderCaps::default(),
             on_ffmpeg: None,
             connect_timeout: Duration::from_secs(8),
             subtitle_timeout: Duration::from_secs(60),
+            cancel: None,
         }
     }
 }
@@ -107,17 +113,19 @@ pub trait CastListener: Send + Sync {
     fn no_connection(&self) {}
 }
 
+use crate::common::process::run_capture;
+use crate::common::srt_file::{decode_srt, extract_srt_args, read_srt_file};
 use crate::common::util::lock;
 
 mod mime;
-mod process;
 mod relay;
 mod subtitles;
+mod watch;
 
 pub(crate) use mime::*;
-pub(crate) use process::*;
 use relay::*;
 pub(crate) use subtitles::*;
+pub(crate) use watch::*;
 
 /// What the server exposes for the item being cast.
 struct Served {
@@ -127,9 +135,29 @@ struct Served {
     size: Option<u64>,
 }
 
+/// How a TV was left by [`CastController::disconnect`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Closed {
+    /// The last known position.
+    pub position: Option<f64>,
+    /// False when the TV refused the stop or did not answer: it may still play.
+    pub silent: bool,
+}
+
+impl Default for Closed {
+    /// Nothing was playing.
+    fn default() -> Closed {
+        Closed {
+            position: None,
+            silent: true,
+        }
+    }
+}
+
 /// Drives one TV: connects, casts files, forwards the controls.
 pub struct CastController {
     server: Arc<CastServer>,
+    lan_lease: Mutex<Option<CastLease>>,
     session: CastSession,
     profile: DeviceProfile,
     config: ControllerConfig,
@@ -158,6 +186,16 @@ impl CastController {
         config: ControllerConfig,
         listener: Arc<dyn CastListener>,
     ) -> Result<CastController> {
+        Self::connect_on(renderer, config, listener, None)
+    }
+
+    /// Shares the phone remote listener for IPv4 TVs.
+    pub fn connect_on(
+        renderer: Renderer,
+        config: ControllerConfig,
+        listener: Arc<dyn CastListener>,
+        lan: Option<&Arc<LanHttp>>,
+    ) -> Result<CastController> {
         let sink = match renderer.protocol_info() {
             Ok(s) => s,
             // No ConnectionManager: fall back to the cautious profile.
@@ -167,18 +205,35 @@ impl CastController {
         let profile = renderer.info().profile(&sink);
         let tv_ip = tv_address(&renderer.info().location)?;
         let bind_ip = local_ip_towards(tv_ip).map_err(|e| CastError::Server(e.to_string()))?;
-        let server = CastServer::start(ServerConfig {
-            bind_ip,
-            allowed_peers: vec![tv_ip],
-        })
-        .map_err(|e| CastError::Server(e.to_string()))?;
+        let (server, lan_lease) = match (lan, bind_ip, tv_ip) {
+            (Some(lan), IpAddr::V4(local), IpAddr::V4(tv)) => {
+                let lease = lan
+                    .attach_cast(local, tv, config.cancel.as_deref())
+                    .map_err(|e| CastError::Server(e.to_string()))?;
+                (lease.server.clone(), Some(lease))
+            }
+            (Some(_), _, _) => {
+                return Err(CastError::Server(
+                    "shared LAN listener requires an IPv4 TV".into(),
+                ));
+            }
+            (None, _, _) => {
+                let server = CastServer::start(ServerConfig {
+                    bind_ip,
+                    allowed_peers: vec![tv_ip],
+                })
+                .map_err(|e| CastError::Server(e.to_string()))?;
+                (Arc::new(server), None)
+            }
+        };
         let relay = Arc::new(Relay {
             listener: listener.clone(),
             pos: Mutex::new(PosState::default()),
         });
         let session = CastSession::new(renderer, relay.clone());
         Ok(CastController {
-            server: Arc::new(server),
+            server,
+            lan_lease: Mutex::new(lan_lease),
             session,
             profile,
             config,
@@ -218,28 +273,36 @@ impl CastController {
             return Err(CastError::Disconnected);
         }
         let epoch = self.epoch.load(Ordering::SeqCst);
-        let plan = decide(media, &self.profile, prefs, &self.config.encoders)?;
+        let plan = decide(media, &self.profile, prefs, &self.config.encoders);
+        let plan = match plan {
+            Err(CastError::NoEncoder) if !self.config.has_ffmpeg => Err(CastError::NoFfmpeg),
+            Ok(plan) if plan.mode != CastMode::Direct && !self.config.has_ffmpeg => {
+                Err(CastError::NoFfmpeg)
+            }
+            plan => plan,
+        }?;
         let mut source = source;
+        let file_size = std::fs::metadata(&source.path)
+            .map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?
+            .len();
+        let sub = self.prepare_subtitle(&plan, media, &source);
+        let _gate = lock(&self.gate);
+        if self.epoch.load(Ordering::SeqCst) != epoch || self.down.load(Ordering::SeqCst) {
+            // A stopped controller may no longer own the shared media routes.
+            return Err(CastError::Disconnected);
+        }
         let served = match plan.mode {
             CastMode::Direct => {
-                let size = std::fs::metadata(&source.path)
-                    .map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?
-                    .len();
-                let sub = self.prepare_subtitle(&plan, media, &source);
                 let mime = mime_for(media, &source.path);
                 let url = self.server.set_file(&source.path, mime, sub);
                 Served {
                     url,
                     mime: mime.to_string(),
                     features: FEATURES_FILE,
-                    size: Some(size),
+                    size: Some(file_size),
                 }
             }
             CastMode::Remux | CastMode::Convert => {
-                let file_size = std::fs::metadata(&source.path)
-                    .map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?
-                    .len();
-                let sub = self.prepare_subtitle(&plan, media, &source);
                 let mut live = FfmpegSource::new(
                     self.config.ffmpeg.clone(),
                     &source.path,
@@ -289,12 +352,6 @@ impl CastController {
             .map(|(bytes, mime)| self.server.set_cover(bytes, &mime));
 
         let start_at = (source.start_at > MIN_START_AT).then_some(source.start_at);
-        let _gate = lock(&self.gate);
-        if self.epoch.load(Ordering::SeqCst) != epoch || self.down.load(Ordering::SeqCst) {
-            // Stopped while this was being prepared: do not load it.
-            self.server.clear();
-            return Err(CastError::Disconnected);
-        }
         self.relay.begin(source.start_at);
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let baseline = self.server.requests_served();
@@ -315,6 +372,10 @@ impl CastController {
 
     /// Jumps to `secs`. The server is told first so a live stream restarts at exactly that time.
     pub fn seek(&self, secs: f64) {
+        let _gate = lock(&self.gate);
+        if self.down.load(Ordering::SeqCst) {
+            return;
+        }
         self.server.seek_hint(secs);
         self.relay.set(secs);
         self.session.seek(secs);
@@ -324,15 +385,15 @@ impl CastController {
     /// resume locally from there.
     pub fn stop(&self) -> Option<f64> {
         let position = self.relay.finish();
-        {
-            let _gate = lock(&self.gate);
+        let _gate = lock(&self.gate);
+        if !self.down.load(Ordering::SeqCst) {
             self.epoch.fetch_add(1, Ordering::SeqCst);
             self.generation.fetch_add(1, Ordering::SeqCst);
             if self.casting.swap(false, Ordering::SeqCst) {
                 self.session.stop();
             }
+            self.server.clear();
         }
-        self.server.clear();
         position
     }
 
@@ -341,26 +402,61 @@ impl CastController {
         self.session.set_volume(volume);
     }
 
-    /// Stops the TV, then closes the session and the server. Also done on drop.
-    pub fn disconnect(&self) {
-        if self.down.swap(true, Ordering::SeqCst) {
-            return;
+    /// Sends the stop to the TV past the command queue and waits for the answer, at most 3 s. False when the
+    /// TV may still play.
+    fn stop_tv_now(&self) -> bool {
+        let mut renderer = self.session.renderer().clone();
+        renderer.request_timeout = Duration::from_secs(3);
+        match renderer.stop() {
+            // 701: nothing to stop.
+            Ok(()) | Err(DlnaError::Upnp { code: 701, .. }) => true,
+            Err(e) => {
+                log::warn!("cast: the TV did not confirm the stop: {e}");
+                false
+            }
         }
-        self.relay.finish();
+    }
+
+    /// Stops the TV and lets the listener go. Returns as soon as the TV has answered the stop, or has not
+    /// within 3 s. A TV that was being started may still answer that later: [`CastController::settle`] sees it
+    /// through.
+    pub fn close(&self) -> Closed {
+        if self.down.swap(true, Ordering::SeqCst) {
+            return Closed::default();
+        }
+        let position = self.relay.finish();
         let was_casting = {
             let _gate = lock(&self.gate);
             self.epoch.fetch_add(1, Ordering::SeqCst);
             self.generation.fetch_add(1, Ordering::SeqCst);
             self.casting.swap(false, Ordering::SeqCst)
         };
-        if was_casting {
-            // Shutting the session down drops queued commands, so the stop goes out directly.
-            let mut renderer = self.session.renderer().clone();
-            renderer.request_timeout = Duration::from_secs(3);
-            let _ = renderer.stop();
+        // Nothing else goes out from here on: a load under way does not go on to play.
+        self.session.send(super::dlna::Command::Shutdown);
+        // The stop goes out past the queue, which may be held up by a command the TV is slow to answer.
+        let dropped = self.session.take_dropped_stop();
+        let silent = !(was_casting || dropped) || self.stop_tv_now();
+        if lock(&self.lan_lease).take().is_none() {
+            self.server.stop();
         }
-        self.session.shutdown();
-        self.server.stop();
+        Closed { position, silent }
+    }
+
+    /// After [`CastController::close`]: waits for the threads and, when the TV was being started, until it has
+    /// answered that and has been stopped again. Until then a new cast to the same TV would be stopped with it.
+    /// As long as two requests can take (16 s).
+    pub fn settle(&self) {
+        if self.session.shutdown() {
+            self.stop_tv_now();
+            self.session.wait_for_start();
+        }
+    }
+
+    /// [`CastController::close`] and [`CastController::settle`]. Also done on drop.
+    pub fn disconnect(&self) -> Closed {
+        let closed = self.close();
+        self.settle();
+        closed
     }
 
     fn prepare_subtitle(

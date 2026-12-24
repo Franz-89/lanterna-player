@@ -1,166 +1,106 @@
 import AppKit
 import LanternaCore
 
-/// Display aspect ratios the menus offer (the same five as Windows).
-enum AspectChoice: CaseIterable, Equatable {
-    case auto, wide16x9, standard4x3, cinema21x9, square
+/// The menus of the core (`lanterna_core::menu`) in the interface language: what they list, in which order, and what is on,
+/// checked or greyed. The right-click menu and the menus of the menu bar show the same lists.
+enum MenuModel {
+    static func contextMenu(_ state: MenuState) -> [MenuEntry] {
+        Strings.handOverTexts()
+        return contextMenuEntries(state: state)
+    }
 
-    /// Width / height to force, `nil` for the file's own.
-    var ratio: Double? {
+    static func part(_ part: MenuPart, _ state: MenuState) -> [MenuEntry] {
+        Strings.handOverTexts()
+        return menuPartEntries(part: part, state: state)
+    }
+
+    static func cast(_ state: CastMenuState) -> [MenuEntry] {
+        Strings.handOverTexts()
+        return castMenuEntries(state: state)
+    }
+}
+
+extension MenuEntry {
+    /// The title as the menu shows it, with what is said after it: "Opening  (01:05)".
+    var shownTitle: String {
         switch self {
-        case .auto: nil
-        case .wide16x9: 16.0 / 9.0
-        case .standard4x3: 4.0 / 3.0
-        case .cinema21x9: 21.0 / 9.0
-        case .square: 1
+        case .item(_, let title, let detail?, _, _, _, _): "\(title)  (\(detail))"
+        case .item(_, let title, _, _, _, _, _), .submenu(let title, _, _): title
+        case .separator: ""
         }
     }
+}
+
+extension MenuState {
+    /// Nothing open.
+    init() { self = emptyMenuState() }
+}
+
+extension SleepMenuState {
+    init() { self.init(setting: .off, minutesLeft: nil, action: .pause) }
+}
+
+extension AspectChoice {
+    /// Width / height to force, `nil` for the file's own.
+    var ratio: Double? { aspectChoiceRatio(choice: self) }
 
     var label: String {
-        switch self {
-        case .auto: Strings.aspectAuto
-        case .wide16x9: "16:9"
-        case .standard4x3: "4:3"
-        case .cinema21x9: "21:9"
-        case .square: "1:1"
-        }
+        Strings.handOverTexts()
+        return aspectChoiceLabel(choice: self)
     }
 }
 
-/// What choosing a menu entry does.
-enum MenuAction: Equatable {
-    case audio(Int64)
-    /// `nil` turns subtitles off.
-    case subtitle(Int64?)
-    case loadSubtitles
-    /// The "Ritardo: +300 ms" line: it only shows the value and is never run.
-    case delayValue
-    case resetSubtitleDelay
-    case resetAudioDelay
-    case subtitleSize(SubtitleSize)
-    case toggleSubtitleBackground
-    case repeatMode(Repeat)
-    case repeatAb
-    case toggleShuffle
-    case openPlaylist
-    case toggleFillScreen
-    /// Adds this many degrees to the file's own rotation.
-    case rotate(Int)
-    /// `nil` follows the system's default output.
-    case outputDevice(String?)
-    case toggleClearerDialogue
-    case speed(Double)
-    case aspect(AspectChoice)
-    /// The 360 mode of the current file; `nil` follows the file's metadata.
-    case projection(ProjectionOverride?)
-    case resetView
-    /// Level the horizon of Insta360 videos with the camera's motion data.
-    case toggleLevelHorizon
-    case screenshot
-    case toggleTopmost
-    case togglePip
-    case openFile
-    case openSettings
-    case openAbout
-    case openRecent(URL)
-    case clearRecents
-    /// Start casting to the TV with this id.
-    case castTo(UInt64)
-    case castStop
-    case castSearch
-    /// Keep the look of ASS subtitles while casting (they are printed into the video).
-    case toggleKeepSubStyle
-    /// Generate subtitles from the audio, or stop the run that does.
-    case speechToggle
-    /// The language of the speech to recognize; `nil` detects it.
-    case spokenLanguage(String?)
-    /// Translate the selected subtitles, or stop the translation that runs.
-    case translateToggle
-}
-
-struct TrackItem: Equatable {
-    var id: Int64
-    var label: String
-}
-
-/// Everything the dynamic menus need to know about the player and the window.
-struct MenuState {
-    var hasMedia = false
-    /// An audio file is open: no aspect ratio, 360 view or Picture-in-Picture.
-    var isAudioFile = false
-    var audio: [TrackItem] = []
-    var audioCurrent: Int64?
-    var subtitles: [TrackItem] = []
-    var subtitleCurrent: Int64?
-    var speed = 1.0
-    /// Delays of the current file in seconds.
-    var subtitleDelay = 0.0
-    var audioDelay = 0.0
-    var subtitleSize = SubtitleSize.normal
-    var subtitleBackground = false
-    var repeatMode = Repeat.off
-    var abLoop = AbLoop.off
-    /// The video has a length, so a stretch of it can loop.
-    var canRepeatAb = false
-    var playlistCount = 0
-    var shuffled = false
-    var fillScreen = false
-    /// The rotation the user added to the current file.
-    var rotation = 0
-    var audioDevices: [AudioDevice] = []
-    /// The saved output device; `nil` is the system default.
-    var audioDevice: String?
-    var clearerDialogue = false
-    /// The recent files are kept (the setting).
-    var rememberRecent = true
-    var aspect = AspectChoice.auto
-    /// The manual 360 choice for the current file (`nil`: automatic).
-    var projection: ProjectionOverride?
-    var is360 = false
-    /// The setting that levels the horizon of Insta360 videos.
-    var levelHorizon = true
-    /// The current video carries the motion data that levels it.
-    var canLevel = false
-    var topmost = false
-    var pip = false
-    var settingsEnabled = false
-    var aboutEnabled = false
-    var recents: [RecentFile] = []
-    /// The TVs found, and whether a cast or a search is running.
-    var cast = CastMenuState()
-    /// Generated and translated subtitles: the runs, the spoken language and what can be started.
-    var speech = SpeechMenuState(
-        run: .idle, language: nil, canGenerate: false, translateRun: .idle, translateTarget: "", translate: .noSubtitle)
-    /// The "keep the subtitle style" entry of the Subtitles menu.
-    var subStyle = SubStyleMenuState()
-}
-
-/// A key shown on a menu item, taken from the keyboard table (`KeyBindings`) so that the menu and the
-/// shortcuts panel say the same thing. A bare key has no modifier (AppKit would default to ⌘).
+/// A key shown on a menu item, taken from the core's keyboard table so that the menu and the shortcuts panel say
+/// the same thing. A bare key has no modifier (AppKit would default to ⌘).
 struct MenuKey: Equatable {
     var key: String
     var modifiers: NSEvent.ModifierFlags
 
-    init(_ chord: KeyChord) {
-        key = chord.key.menuKey
-        modifiers = chord.modifiers
+    init(key: String, modifiers: NSEvent.ModifierFlags = []) {
+        self.key = key
+        self.modifiers = modifiers
     }
 
-    /// The key of a menu command, `nil` when the table has none.
-    static func of(_ command: MenuCommand) -> MenuKey? { KeyBindings.chord(of: command).map(MenuKey.init) }
+    init(_ chord: KeyChord) { self.init(key: chord.menuKey, modifiers: chord.modifiers) }
+
+    /// The hint of "Mark intro start here": the shortcut marks the start, then the end.
+    static var markIntro: MenuKey? { commandChord(command: .markIntro, scope: .timed).map(MenuKey.init) }
+
+    /// The key of a menu command, `nil` when the table gives it none.
+    static func of(_ command: MenuCommand) -> MenuKey? {
+        command.keyCommand.flatMap { menuBarChord(command: $0) }.map(MenuKey.init)
+    }
 }
 
-/// One line of a menu, as plain data: both the menu bar and the right-click menu are built from it, so
-/// the two cannot drift apart, and the structure can be tested without AppKit.
-indirect enum MenuEntry: Equatable {
-    case item(action: MenuAction, title: String, checked: Bool, enabled: Bool, key: MenuKey?)
-    case submenu(title: String, enabled: Bool, items: [MenuEntry])
-    case separator
-
-    var title: String? {
+extension MenuCommand {
+    /// The command of the keyboard table that does what the item does, for the items that have a key.
+    var keyCommand: Command? {
         switch self {
-        case .item(_, let title, _, _, _), .submenu(let title, _, _): title
-        case .separator: nil
+        case .playPause: .togglePause
+        case .seekForward: .seekStep(1)
+        case .seekBack: .seekStep(-1)
+        case .nextChapter: .nextChapter
+        case .previousChapter: .previousChapter
+        case .speedUp: .speedStep(1)
+        case .speedDown: .speedStep(-1)
+        case .speedReset: .speedReset
+        case .volumeUp: .volumeStep(1)
+        case .volumeDown: .volumeStep(-1)
+        case .cycleRepeat: .cycleRepeat
+        case .repeatAb: .repeatAb
+        case .playlist: .showPlaylist
+        case .fillScreen: .toggleFillScreen
+        case .resetView: .resetView
+        case .pictureInPicture: .togglePip
+        case .fullscreen: .toggleFullscreen
+        case .screenshot: .screenshot
+        case .statistics: .showStatistics
+        case .open: .openFile
+        case .openAddress: .openAddress
+        case .settings: .openSettings
+        case .shortcuts: .showShortcuts
+        case .close: .closeWindow
+        default: nil
         }
     }
 }

@@ -6,12 +6,14 @@ use crate::controls::thumb;
 use crate::dialogs::open;
 use crate::empty_state::recent;
 use crate::i18n;
-use crate::input::SMOOTH_PIXELS_PER_STEP;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use std::rc::Rc;
 
 /// Runs `f` on the controls if they are still alive.
+/// Pixels of a smooth (touchpad) scroll that make one wheel step.
+const SMOOTH_PIXELS_PER_STEP: f64 = 40.0;
+
 /// A scroll in notches: a wheel notch is 1, smooth scrolling adds up in steps of
 /// `SMOOTH_PIXELS_PER_STEP` pixels.
 fn wheel_notches(controller: &gtk::EventControllerScroll, dy: f64) -> f64 {
@@ -43,7 +45,12 @@ impl Inner {
         };
         self.window.connect_fullscreened_notify({
             let changed = window_state_changed.clone();
-            move |_| changed()
+            let weak = weak.clone();
+            move |_| {
+                // The gear panel does not follow the window into or out of full screen.
+                alive(&weak, |i| i.close_gear());
+                changed()
+            }
         });
         self.window
             .connect_maximized_notify(move |_| window_state_changed());
@@ -63,6 +70,11 @@ impl Inner {
             let weak = weak.clone();
             move || {
                 alive(&weak, |i| {
+                    // The photo editor presses the part its keyboard is on.
+                    if i.editing() {
+                        i.edit_activate_focused();
+                        return;
+                    }
                     // An open panel has the keyboard; the bar behind it is not pressed.
                     if i.layer.read(|m| m.panel_open) {
                         return;
@@ -80,6 +92,7 @@ impl Inner {
                 alive(&weak, |i| {
                     i.audio_resized();
                     i.sync_panel_geometry();
+                    i.edit_geometry_changed();
                     i.sync_subtitle_inset();
                 })
             }
@@ -143,6 +156,42 @@ impl Inner {
         });
         self.overlay.add_controller(drag);
 
+        // The middle button moves a 3D model (Shift and the left button do too).
+        let middle = gtk::GestureDrag::new();
+        middle.set_button(gdk::BUTTON_MIDDLE);
+        middle.set_propagation_phase(gtk::PropagationPhase::Capture);
+        middle.connect_drag_begin({
+            let weak = weak.clone();
+            move |_, x, y| alive(&weak, |i| i.on_model_middle_press(x as f32, y as f32))
+        });
+        middle.connect_drag_update({
+            let weak = weak.clone();
+            move |gesture, dx, dy| {
+                alive(&weak, |i| {
+                    if let Some((sx, sy)) = gesture.start_point() {
+                        i.model_drag_move(sx as f32 + dx as f32, sy as f32 + dy as f32)
+                    }
+                })
+            }
+        });
+        middle.connect_drag_end({
+            let weak = weak.clone();
+            move |_, _, _| {
+                alive(&weak, |i| {
+                    i.end_model_drag();
+                })
+            }
+        });
+        middle.connect_cancel({
+            let weak = weak.clone();
+            move |_, _| {
+                alive(&weak, |i| {
+                    i.end_model_drag();
+                })
+            }
+        });
+        self.overlay.add_controller(middle);
+
         // A single click on the video toggles pause once the double-click time has passed.
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
@@ -187,38 +236,17 @@ impl Inner {
             move |_| alive(&weak, |i| i.forget_held_keys())
         });
 
-        // The wheel is the volume; a touchpad's smooth scrolling adds up to steps.
+        // The wheel zooms a 360 video or is the volume; a touchpad's smooth scrolling adds up to steps.
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
         scroll.connect_scroll({
             let weak = weak.clone();
             move |controller, _, dy| {
-                // Ctrl+wheel zooms a 360 video; the plain wheel stays the volume.
-                if controller
+                let ctrl = controller
                     .current_event_state()
-                    .contains(gdk::ModifierType::CONTROL_MASK)
-                {
-                    let mut used = false;
-                    alive(&weak, |i| {
-                        if i.is_360() {
-                            used = true;
-                            // Scrolling up (negative) zooms in.
-                            i.activity();
-                            i.zoom_steps(-wheel_notches(controller, dy));
-                        }
-                    });
-                    return if used {
-                        glib::Propagation::Stop
-                    } else {
-                        glib::Propagation::Proceed
-                    };
-                }
-                let delta = if controller.unit() == gdk::ScrollUnit::Wheel {
-                    dy
-                } else {
-                    dy / SMOOTH_PIXELS_PER_STEP
-                };
-                alive(&weak, |i| i.on_wheel(delta));
+                    .contains(gdk::ModifierType::CONTROL_MASK);
+                // One accumulator for both uses: a 360 video zooms, otherwise it is the volume.
+                alive(&weak, |i| i.on_wheel(wheel_notches(controller, dy), ctrl));
                 glib::Propagation::Stop
             }
         });
@@ -264,9 +292,9 @@ impl Inner {
                 let accepted = !picked.is_empty();
                 alive(&weak, |i| {
                     if accepted {
-                        i.controller.open_paths(picked);
+                        i.after_editor(move |i| i.controller.open_paths(picked));
                     } else if count > 0 {
-                        // Something was dropped but it cannot be opened: a remote file, or only folders.
+                        // Something was dropped but it cannot be opened: a remote file.
                         i.osd_error(|| i18n::error_open().to_owned())
                     }
                 });

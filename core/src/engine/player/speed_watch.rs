@@ -1,5 +1,6 @@
 //! The Insta360 slow-playback watch and the switch to the low-resolution preview.
 
+use super::load::LoadPlan;
 use super::*;
 
 /// Readings of the playback clock of a merged Insta360 file.
@@ -174,6 +175,8 @@ impl Shared {
             merged_size: None,
             merged: false,
             preview: None,
+            default_audio: None,
+            eac: None,
         };
         // Read before the file lock: no lock is held while mpv is asked.
         let cast = self.read_cast_media().ok();
@@ -209,7 +212,8 @@ impl Shared {
         let playlist = None;
         // The manual projection choice belongs to the recording, not to the file mpv plays: it
         // stays, and so does a choice made while the preview loads.
-        if let Err(e) = self.load_file(&mut f, &lrv, playlist, Some(preview_plan), true) {
+        if let Err(e) = self.load_file(&mut f, &lrv, playlist, LoadPlan::single(preview_plan), true)
+        {
             log::warn!("cannot switch to the preview {}: {e}", lrv.display());
             return false;
         }
@@ -262,7 +266,7 @@ impl Shared {
             main.display()
         );
         // As for the preview: the projection choice made on the recording stays with it.
-        if let Err(e) = self.load_file(f, &main, None, Some(plan), true) {
+        if let Err(e) = self.load_file(f, &main, None, LoadPlan::single(plan), true) {
             log::warn!("cannot load the original again: {e}");
             return false;
         }

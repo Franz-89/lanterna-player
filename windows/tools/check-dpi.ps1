@@ -1,31 +1,33 @@
 # Check 2: UI at several DPI scales (--dpi flag) with PrintWindow captures of the player's own window only.
-param([string]$Exe = "$PSScriptRoot\..\..\target\release\lanterna.exe", [int[]]$Dpis = @(96, 120, 144, 192))
+param(
+  [string]$Exe = "$PSScriptRoot\..\..\target\release\lanterna.exe",
+  [int[]]$Dpis = @(96, 120, 144, 192),
+  [string]$Sample = "$PSScriptRoot\..\..\samples\series\Some Show - S01E01 - Pilot.mkv"
+)
 . "$PSScriptRoot\Input.ps1"
 $out = "$PSScriptRoot\screenshots\checks"; New-Item -ItemType Directory -Force $out | Out-Null
-$sample = "C:\WebDev\lanterna\samples\multi-audio-subs.mkv"
-function Geom($h, $s) {
-  $c = Get-Client $h; $wd = $c.W / $s; $hd = $c.H / $s
-  $bw = [Math]::Min(960.0, $wd - 32); $bx = ($wd - $bw) / 2; $by = $hd - 72; $cy = $by + 28
-  [pscustomobject]@{ Cy = [int]($cy * $s); SeekX0 = [int](($bx + 196) * $s); SeekX1 = [int](($bx + $bw - 286) * $s); VolX0 = [int](($bx + $bw - 174) * $s) }
-}
+$chaptered = (Resolve-Path -LiteralPath $Sample -ErrorAction Stop).Path
 foreach ($dpi in $Dpis) {
-  $profile = "$env:TEMP\lanterna-dpi-profile-$dpi"; Remove-Item $profile -Recurse -Force -ErrorAction SilentlyContinue
-  $app = Start-Lanterna $Exe @("--profile-dir", $profile, "--dpi", "$dpi", "`"$sample`"") 6000
+  $profile = Join-Path $env:TEMP ("lanterna-dpi-$dpi-" + [guid]::NewGuid().ToString("N"))
+  $app = Start-Lanterna $Exe @("--profile-dir", $profile, "--dpi", "$dpi", "`"$chaptered`"") 6000
   $h = $app.Hwnd
   try {
-    if ($h -eq [IntPtr]::Zero) { "dpi $dpi : no window"; continue }
+    if ($h -eq [IntPtr]::Zero) { throw "No player window at DPI $dpi" }
     [void](Focus-Win $h); Start-Sleep 3
-    $c = Get-Client $h; $g = Geom $h ($dpi / 96.0)
+    $c = Get-Client $h
+    Wiggle $h ([int]($c.W / 2)) ([int]($c.H / 2))
+    Press 0x20; Start-Sleep -Milliseconds 400   # Pause on the chaptered fixture.
+    $g = Bar-Geom $h ($dpi / 96.0)
     "dpi $dpi : client $($c.W)x$($c.H) winDpi $([NI]::GetDpiForWindow($h)) title '$([NI]::Title($h))'"
-    Wiggle $h 400 300; Start-Sleep 0.5
     Print-Window $h "$out\dpi$dpi-1-controls.png"
     Press 0x26; Start-Sleep -Milliseconds 150; Print-Window $h "$out\dpi$dpi-2-osd-volume.png"   # Up
-    Start-Sleep 1.5; Wiggle $h 420 310
-    Move-Client $h $g.SeekX0 $g.Cy; Start-Sleep -Milliseconds 100
-    Move-Client $h ($g.SeekX0 + ($g.SeekX1 - $g.SeekX0) * 0.6) $g.Cy; Start-Sleep 1.8
+    Start-Sleep 1.5
+    Move-Client $h $g.SeekX0 $g.SeekCy; Start-Sleep -Milliseconds 100
+    Move-Client $h ($g.SeekX0 + ($g.SeekX1 - $g.SeekX0) * 0.6) $g.SeekCy; Start-Sleep 1.8
     Print-Window $h "$out\dpi$dpi-3-seek-hover.png"
-    Press-With 0x11 0xBC; Start-Sleep 1.0   # Ctrl+,
-    Print-Window $h "$out\dpi$dpi-4-settings.png"
+    Click-Client $h $g.Settings $g.Cy; Start-Sleep -Milliseconds 450
+    if (-not (Get-BarUiaRect $h "GearPanel")) { throw "Gear panel did not open at DPI $dpi" }
+    Print-Window $h "$out\dpi$dpi-4-gear.png"
     Press 0x1B; Start-Sleep 0.5
   } finally { Stop-Lanterna $app }
 }

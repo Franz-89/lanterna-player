@@ -11,6 +11,9 @@ use super::firewall_step::allow_outcome;
 use super::firewall_step::allowed_after_prompt;
 use super::firewall_step::firewall_step;
 use crate::strings::Key;
+use lanterna_core::cast::machine::{Notice, Phase};
+use lanterna_core::cast::session::Message;
+use lanterna_core::controls::notice::Severity;
 use std::net::Ipv4Addr;
 fn adapter(
     name: &str,
@@ -24,7 +27,7 @@ fn adapter(
         description: description.into(),
         if_type,
         up,
-        addresses: addresses.iter().map(|a| a.parse().unwrap()).collect(),
+        addresses: addresses.iter().map(|a| (a.parse().unwrap(), 24)).collect(),
     }
 }
 
@@ -231,11 +234,38 @@ fn phases_and_notices_have_their_texts() {
     assert_eq!(phase_key(Phase::Playing), Key::CastStatePlaying);
     assert_eq!(phase_key(Phase::Paused), Key::CastStatePaused);
     assert_eq!(phase_key(Phase::Error), Key::CastStateError);
-    assert_eq!(notice_key(Notice::AcceptHint), Key::CastHintAccept);
-    assert_eq!(notice_key(Notice::NoConnection), Key::CastHintNoConnection);
-    assert_eq!(
-        notice_key(Notice::SubtitleUnavailable),
-        Key::CastSubtitleUnavailable
+    let says = |message, severity, key| {
+        let osd = message_osd(message);
+        assert_eq!(
+            (osd.severity(), osd.text().as_str()),
+            (severity, crate::strings::text(key)),
+            "{message:?}"
+        );
+    };
+    use Severity::{Error, Info, Warning};
+    let notice = Message::Notice;
+    says(notice(Notice::AcceptHint), Info, Key::CastHintAccept);
+    says(
+        notice(Notice::NoConnection),
+        Warning,
+        Key::CastHintNoConnection,
     );
-    assert_eq!(notice_key(Notice::ColorsDiffer), Key::CastColorsDiffer);
+    says(
+        notice(Notice::SubtitleUnavailable),
+        Warning,
+        Key::CastSubtitleUnavailable,
+    );
+    says(notice(Notice::ColorsDiffer), Warning, Key::CastColorsDiffer);
+    let failed = Message::Failed;
+    says(
+        failed(Failure::FirewallDeclined),
+        Error,
+        Key::CastFirewallDeclined,
+    );
+    says(
+        failed(Failure::FirewallError),
+        Error,
+        Key::CastFirewallFailed,
+    );
+    says(failed(Failure::NoFfmpeg), Error, Key::CastNoEncoder);
 }

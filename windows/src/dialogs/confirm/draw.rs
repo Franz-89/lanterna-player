@@ -43,12 +43,22 @@ pub(crate) fn draw(
     format: &IDWriteTextFormat,
     labels: &[String; 2],
     looks: [Look; 2],
+    edit: Option<Rect>,
 ) -> windows::core::Result<()> {
-    c.fill_rrect(
-        Rect::new(0.0, 0.0, d.size.0 + 1.0, d.size.1 + 1.0),
-        0.0,
-        BACKGROUND,
-    );
+    let (w, h) = (d.size.0 + 1.0, d.size.1 + 1.0);
+    // Leave the native edit's pixels visible, including its caret, selection and IME.
+    if let Some(r) = edit {
+        for area in [
+            Rect::new(0.0, 0.0, w, r.y),
+            Rect::new(0.0, r.bottom(), w, h - r.bottom()),
+            Rect::new(0.0, r.y, r.x, r.h),
+            Rect::new(r.right(), r.y, w - r.right(), r.h),
+        ] {
+            c.fill_rrect(area, 0.0, BACKGROUND);
+        }
+    } else {
+        c.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, BACKGROUND);
+    }
     c.text(text, d.text, format, theme::TEXT);
     for (i, (r, look)) in d.buttons.iter().zip(looks).enumerate() {
         if i == PRIMARY {

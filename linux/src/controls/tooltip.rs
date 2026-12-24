@@ -6,19 +6,35 @@ use crate::app::state::alive;
 use crate::controls::layer::Tooltip;
 use crate::controls::layout;
 use crate::controls::layout::WidgetId;
-use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
+use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker};
 use crate::platform::util;
 use crate::{i18n, theme};
 use adw::prelude::*;
 use gtk::glib;
+use lanterna_core::media::address;
+use lanterna_core::media::thumbnails::bucket_of;
+use std::path::Path;
 use std::rc::Rc;
 
 impl Inner {
+    /// Whether pictures of the open file may be made (seek previews): a local file always, a
+    /// network address only when it is finite and not adaptive (`address_preview`) for this load.
+    pub(crate) fn media_preview_allowed(&self) -> bool {
+        let path = self.s.borrow().media_path.clone();
+        let Some(path) = path else { return true };
+        if address::from_path(&path).is_none() {
+            return true;
+        }
+        let st = self.controller.state();
+        st.address_preview && st.path.as_deref().map(Path::new) == Some(path.as_path())
+    }
+
     // ------------------------------------------------------------------ seek tooltip
 
     /// Shows, moves or hides the tooltip of the seek bar: time and chapter under the pointer, and
     /// the preview of that moment once the second mpv has made it.
     pub(crate) fn update_tooltip(self: &Rc<Self>) {
+        self.sync_bar_tooltip();
         let (over, mouse_x) = {
             let s = self.s.borrow();
             let over = s.controls_visible
@@ -37,28 +53,28 @@ impl Inner {
                 .map(|w| w.rect)
         });
         let Some(seek) = seek.filter(|_| over && duration > 0.0) else {
-            self.hide_tooltip();
+            // Not over the seek bar: a button the pointer has rested on explains itself.
+            if !self.show_button_tooltip() {
+                self.hide_tooltip();
+            }
             return;
         };
         let (bx, _) = self.to_bar(mouse_x, 0.0);
         let secs = f64::from(layout::fraction_at(seek, bx)) * duration;
         let bucket = bucket_of(secs);
-        let (text, with_thumb, aspect, cached) = {
+        let preview_allowed = self.media_preview_allowed();
+        let (text, chapter, with_thumb, aspect, cached) = {
             let mut s = self.s.borrow_mut();
-            let mut text = util::fmt_time(secs);
-            if let Some((i, _)) = s
-                .chapters
-                .iter()
-                .enumerate()
-                .rev()
-                .find(|(_, start)| **start <= secs + 0.001)
-                && let Some(title) = s.chapter_titles.get(i)
-                && !title.is_empty()
-            {
-                text = format!("{text}  \u{b7}  {}", i18n::chapter(i, title));
-            }
+            let text = util::fmt_bar_time(secs);
+            // A meaningful title as it is; a generic one ("Chapter 3", a timestamp) as "Chapter N".
+            let chapter = lanterna_core::media::chapters::index_at(&s.chapters, secs).map(|i| {
+                let title = s.chapter_titles.get(i).map_or("", String::as_str);
+                lanterna_core::media::chapters::shown_title(title)
+                    .map_or_else(|| i18n::chapter(i, ""), str::to_owned)
+            });
             let with_thumb = s.has_video
                 && s.media_path.is_some()
+                && preview_allowed
                 && !s.thumb_failed.contains(&bucket)
                 && !s.thumbs.as_ref().is_some_and(ThumbWorker::unavailable);
             let cached = if with_thumb {
@@ -67,7 +83,7 @@ impl Inner {
                 None
             };
             s.tooltip_visible = true;
-            (text, with_thumb, s.thumb_aspect, cached)
+            (text, chapter, with_thumb, s.thumb_aspect, cached)
         };
         let has_cached = cached.is_some();
         self.layer.with(|m| {
@@ -77,6 +93,7 @@ impl Inner {
                 .filter(|_| with_thumb);
             m.tooltip = Some(Tooltip {
                 text,
+                chapter,
                 anchor_x: mouse_x,
                 with_thumb,
                 thumb,
@@ -103,6 +120,8 @@ impl Inner {
         if !was {
             return;
         }
+        // A tooltip taken away starts its delay again the next time the pointer rests.
+        self.reset_bar_tooltip();
         if let Some(worker) = &self.s.borrow().thumbs {
             worker.cancel();
         }

@@ -22,6 +22,21 @@ import re
 import subprocess
 import sys
 
+MIT_TEXT = (
+    "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and "
+    "associated documentation files (the \"Software\"), to deal in the Software without restriction, including "
+    "without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell "
+    "copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the "
+    "following conditions:\n\n"
+    "The above copyright notice and this permission notice shall be included in all copies or substantial "
+    "portions of the Software.\n\n"
+    "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT "
+    "LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO "
+    "EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN "
+    "AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE "
+    "OR OTHER DEALINGS IN THE SOFTWARE."
+)
+
 LICENCE_FILE = re.compile(r"^(licen[cs]e|copying|notice|unlicense)([-_. ].*)?$", re.IGNORECASE)
 
 
@@ -86,6 +101,46 @@ def read_text(path):
         return handle.read().decode("utf-8", errors="replace").replace("\r\n", "\n").strip("\n")
 
 
+def notice_texts(pkg):
+    """Include source notices and third-party code shipped below the crate root."""
+    for _, path in licence_files(pkg):
+        yield read_text(path)
+    folder = os.path.dirname(pkg["manifest_path"])
+    if pkg["name"] == "alass-core":
+        # The crate publishes its copyright and GPL grant in the source header.
+        source = read_text(os.path.join(folder, "src", "lib.rs"))
+        header = source.split("\n\n", 1)[0].splitlines()
+        if not any("Copyright" in line for line in header):
+            sys.exit("gen-rust-notices: missing alass-core copyright header")
+        # Each line, including blank lines, is a Rust line comment in this header.
+        header = [line[2:].removeprefix(" ") for line in header if line.startswith("//")]
+        yield "\n".join(header) + "\n\nThe full GNU GPL text is included in the accompanying LICENSE."
+    if pkg["name"] == "meshopt":
+        # The crate ships no licence file: the MIT notice of the bundled meshoptimizer is the tail
+        # of its header, and the bindings have their own copyright.
+        source = read_text(os.path.join(folder, "vendor", "src", "meshoptimizer.h"))
+        start = source.rfind("/**\n * Copyright")
+        if start < 0:
+            sys.exit("gen-rust-notices: missing meshoptimizer copyright notice")
+        notice = [line.removeprefix(" *").removeprefix(" ") for line in source[start:].splitlines()[1:-1]]
+        authors = ", ".join(pkg.get("authors") or ["the authors of the meshopt crate"])
+        yield (
+            f"meshopt (Rust bindings): Copyright (c) {authors}. Licensed under the MIT license or the Apache "
+            "License 2.0, at your option.\n\nmeshoptimizer (bundled in the crate):\n\n" + "\n".join(notice).strip("\n")
+        )
+    if pkg["name"] == "ufbx":
+        # The crate (bindings and the bundled ufbx C library) ships no licence file; it is offered
+        # under MIT or the Unlicense and Lanterna takes the MIT terms.
+        authors = ", ".join(pkg.get("authors") or ["the authors of the ufbx crate"])
+        yield (
+            f"ufbx (Rust bindings and the bundled ufbx C library): Copyright (c) {authors}. Licensed under the MIT "
+            "license or the Unlicense, at your option.\n\n" + MIT_TEXT
+        )
+    if pkg["name"] == "webrtc-vad":
+        for name in ("LICENSE", "PATENTS", "AUTHORS"):
+            yield read_text(os.path.join(folder, "resources", "libfvad", name))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest-path", action="append", required=True)
@@ -111,16 +166,13 @@ def main():
     by_expression = {}  # licence expression -> digests of the texts of crates that have files
     without_files = []
     for (name, version), pkg in sorted(packages.items()):
-        files = licence_files(pkg)
-        if not files:
+        notices = [notice for notice in notice_texts(pkg) if notice]
+        if not notices:
             without_files.append(pkg)
             continue
         label = f"{name} {version}"
         seen_here = set()
-        for _, path in files:
-            text = read_text(path)
-            if not text:
-                continue
+        for text in notices:
             digest = hashlib.sha256(text.encode()).hexdigest()
             if digest in seen_here:
                 continue
@@ -161,6 +213,10 @@ def main():
     ]
     for (name, version), pkg in sorted(packages.items()):
         licence = pkg.get("license") or pkg.get("license_file") or "see the licence text"
+        if name == "alass-core" and version == "2.0.0":
+            licence = "GPL-3.0-or-later per source notice"
+        if name == "webrtc-vad" and version == "0.4.0":
+            licence = "MIT, with BSD-3-Clause libfvad"
         lines.append(f"{name} {version}  ({licence})  https://crates.io/crates/{name}/{version}")
     lines.append("")
     for index, (digest, (text, crates)) in enumerate(

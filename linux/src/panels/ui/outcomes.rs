@@ -12,21 +12,27 @@ impl Inner {
             settings::Outcome::Close => self.close_panel(),
             // A button, not a setting: it asks, and deletes the speech models.
             settings::Outcome::Changed(change) if change.row == settings::RowId::SpeechSpace => {
-                self.speech_delete_models()
+                self.speech_tell(crate::speech::Input::DeleteModels)
+            }
+            // The button of the statistics panel.
+            settings::Outcome::Changed(change) if change.row == settings::RowId::StatisticsCopy => {
+                self.copy_statistics()
+            }
+            // The buttons of the phone remote panel.
+            settings::Outcome::Changed(change) if change.row == settings::RowId::RemoteStop => {
+                self.turn_off_phone_remote()
+            }
+            settings::Outcome::Changed(change) if change.row == settings::RowId::RemoteAddress => {
+                self.copy_phone_remote()
             }
             // The button of the processor check: measure it again.
             settings::Outcome::Changed(change) if change.row == settings::RowId::ProcessorCheck => {
-                self.auto_run_processor_check()
+                self.speech_tell(crate::speech::Input::CheckProcessor)
             }
             // The option of the automatic translation: turning it on opts in (the engine is set up
             // and what is shown may be translated), turning it off ends the opt-in.
             settings::Outcome::Changed(change) if change.row == settings::RowId::TranslateAuto => {
-                if change.index == 1 {
-                    self.auto_enable_from_settings();
-                } else {
-                    self.auto_option_turned_off();
-                    self.set_translate_auto(false);
-                }
+                self.speech_tell(crate::speech::Input::AutomaticOption(change.index == 1))
             }
             settings::Outcome::Changed(change) => {
                 let mut current = self.controller.settings();
@@ -38,14 +44,7 @@ impl Inner {
                     }
                     self.refresh_settings_rows_for(&current);
                     self.controller.update_settings(current);
-                    if change.row == settings::RowId::TranslationModel {
-                        // Another model: what is installed and what is ready must be judged again.
-                        self.auto_refresh_engine();
-                        self.auto_check();
-                    }
-                    if change.row == settings::RowId::SubtitleMode {
-                        self.auto_recheck_source();
-                    }
+                    self.speech_surroundings_changed();
                     if change.row == settings::RowId::ClearerDialogue {
                         self.clearer_dialogue_notice();
                     }
@@ -64,7 +63,7 @@ impl Inner {
         // The visible playback message and the seek tooltip keep text built before the switch.
         self.refresh_osd();
         self.update_tooltip();
-        self.measure_footnote();
+        self.refresh_gear();
         self.layer.queue_draw();
     }
 

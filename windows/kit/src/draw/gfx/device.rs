@@ -3,6 +3,7 @@
 use super::Result;
 use super::d2d_color;
 use super::fonts::Fonts;
+use crate::draw::icons::Icon;
 use crate::theme::{self, Color};
 use std::cell::RefCell;
 use windows::Win32::Foundation::{HMODULE, HWND};
@@ -11,7 +12,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
-    D2D1CreateDevice, ID2D1Bitmap, ID2D1DeviceContext, ID2D1LinearGradientBrush,
+    D2D1CreateDevice, ID2D1Bitmap, ID2D1DeviceContext, ID2D1LinearGradientBrush, ID2D1PathGeometry,
     ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
@@ -36,6 +37,7 @@ pub struct Gfx {
     _target: IDCompositionTarget,
     pub(crate) brush: ID2D1SolidColorBrush,
     pub(crate) gradients: Gradients,
+    pub(crate) icons: RefCell<[Option<ID2D1PathGeometry>; Icon::COUNT]>,
     pub fonts: Fonts,
 }
 
@@ -81,6 +83,7 @@ impl Gfx {
                 _target: target,
                 brush,
                 gradients: Gradients::default(),
+                icons: RefCell::new([const { None }; Icon::COUNT]),
                 fonts,
             })
         }

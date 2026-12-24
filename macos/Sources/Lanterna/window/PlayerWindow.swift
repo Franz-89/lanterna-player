@@ -17,8 +17,11 @@ final class PlayerWindow: NSWindow {
     var lastPipFrame: NSRect?
     /// Handles keys, scrolling, gestures and clicks on the video.
     var input: InputController?
-    /// An audio file is open: the window is the compact music player (see `setAudio`).
-    var isAudio = false
+    /// The layout the open file asks for (its profile's `layout`): `.compact` is the small music window (see
+    /// `setLayout`).
+    var windowLayout = WindowLayout.full
+    /// The open file offers Picture-in-Picture (its profile's `pip`); set when a file loads.
+    var pipAllowed = true
     /// The layout-area width the user chose for the audio window; `nil` until one is remembered or chosen.
     var audioWidth: CGFloat?
     /// Told when the user resizes the audio window, so the width can be kept for the next launch.
@@ -36,7 +39,7 @@ final class PlayerWindow: NSWindow {
 
     init() {
         let screen = NSScreen.main ?? NSScreen.screens[0]
-        let size = Geometry.emptyContentSize(Theme.emptyContentSize, in: screen.visibleFrame.size, fraction: Theme.emptyWindowFraction)
+        let size = WindowSizing.fitted(video: Theme.emptyContentSize, in: screen.visibleFrame.size, fraction: Theme.emptyWindowFraction, enlarge: false)
         super.init(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -47,15 +50,41 @@ final class PlayerWindow: NSWindow {
         backgroundColor = Theme.background
         isReleasedWhenClosed = false
         collectionBehavior.insert(.fullScreenPrimary)
-        contentMinSize = Theme.minimumContentSize
+        contentMinSize = minimumSize
         title = Strings.appName
         center()
         let minimum = frameRect(forContentRect: NSRect(origin: .zero, size: Theme.minimumContentSize)).size
         if let saved = WindowMemory.loadSavedFrame(),
             let frame = WindowMemory.restoredFrame(saved: saved, screens: NSScreen.screens.map(\.visibleFrame), minimum: minimum) {
             setFrame(frame, display: false)
+            // The place of the next video, also when the start screen needs a larger window until then.
             restoredFrame = frame
+            growForStart()
         }
+    }
+
+    /// The start screen is in the window, not a file. The window then has room for its button.
+    var showsStart = true {
+        didSet {
+            guard oldValue != showsStart, pipSaved == nil, windowLayout != .compact else { return }
+            contentMinSize = minimumSize
+            growForStart()
+        }
+    }
+
+    /// The smallest content for what the window shows, outside the compact audio window and Picture-in-Picture.
+    var minimumSize: NSSize { showsStart ? Theme.minimumStartSize : Theme.minimumContentSize }
+
+    /// Enlarges a window too small for the start screen, around its centre.
+    private func growForStart() {
+        guard showsStart, !styleMask.contains(.fullScreen), !isZoomed else { return }
+        let content = contentRect(forFrameRect: frame).size
+        let wanted = NSSize(width: max(content.width, minimumSize.width), height: max(content.height, minimumSize.height))
+        guard wanted != content, let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
+        // The shape of the last video no longer counts.
+        contentResizeIncrements = NSSize(width: 1, height: 1)
+        let outer = frameRect(forContentRect: NSRect(origin: .zero, size: wanted)).size
+        setFrame(WindowSizing.frame(around: NSPoint(x: frame.midX, y: frame.midY), outer: outer, in: area), display: true)
     }
 
     override var canBecomeKey: Bool { true }
@@ -63,9 +92,10 @@ final class PlayerWindow: NSWindow {
     /// Fixes the window's aspect ratio to the video's and sizes the window for it. With a fixed size
     /// setting (Metà, Originale, Doppia) every video is sized and the window keeps its centre (or is centred
     /// on the screen before any position is known); with Personalizzata only the first video fits ~70 % of the
-    /// screen's visible frame, and only if the user has not resized the window. Audio files, zoomed,
-    /// fullscreen and compact windows are never resized by this.
-    func fit(toVideo size: NSSize, mode: WindowSize, isAudio: Bool) {
+    /// screen's visible frame, and only if the user has not resized the window (a file that follows the compact window is
+    /// always sized, as that window was not the user's shape). Zoomed and fullscreen windows are not resized by this:
+    /// the fit waits for them. The caller does not ask while the layout is compact.
+    func fit(toVideo size: NSSize, mode: WindowSize, afterCompact: Bool = false) {
         guard size.width > 0, size.height > 0 else { return }
         videoSize = size
         applyAspect()
@@ -74,8 +104,8 @@ final class PlayerWindow: NSWindow {
             refitPip()
             return
         }
-        if !isAudio, isZoomed || styleMask.contains(.fullScreen) { deferredFit = (size, mode) }
-        guard !isAudio, !isZoomed, !styleMask.contains(.fullScreen), let screen = screen ?? NSScreen.main else { return }
+        if isZoomed || styleMask.contains(.fullScreen) { deferredFit = (size, mode) }
+        guard !isZoomed, !styleMask.contains(.fullScreen), let screen = screen ?? NSScreen.main else { return }
         deferredFit = nil
         let area = screen.visibleFrame
         var frame: NSRect
@@ -91,18 +121,18 @@ final class PlayerWindow: NSWindow {
             frame = WindowSizing.frame(around: center, outer: outer, in: area)
             sizedForVideo = true
         } else {
-            guard !sizedForVideo else { return }
+            guard afterCompact || !sizedForVideo else { return }
             sizedForVideo = true
-            guard !userResized else { return }
+            guard afterCompact || !userResized else { return }
             var center = NSPoint(x: area.midX, y: area.midY)
             if let restored = restoredFrame {
                 // Same place and size as last time; a video of another shape is fitted inside that size.
                 let box = contentRect(forFrameRect: restored).size
-                let content = Geometry.fittedContentSize(video: size, in: box, fraction: 1)
+                let content = WindowSizing.fitted(video: size, in: box, fraction: 1)
                 frame = frameRect(forContentRect: NSRect(origin: .zero, size: content))
                 center = NSPoint(x: restored.midX, y: restored.midY)
             } else {
-                let content = Geometry.fittedContentSize(video: size, in: area.size, fraction: Theme.initialWindowFraction)
+                let content = WindowSizing.fitted(video: size, in: area.size, fraction: Theme.initialWindowFraction)
                 frame = frameRect(forContentRect: NSRect(origin: .zero, size: content))
             }
             frame.origin = NSPoint(x: center.x - frame.width / 2, y: center.y - frame.height / 2)
@@ -111,15 +141,24 @@ final class PlayerWindow: NSWindow {
         setFrame(frame, display: true)
     }
 
+    /// A picture replaces a picture, or is turned: the window keeps its size and only learns the new shape.
+    func keepSize(forVideo size: NSSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        videoSize = size
+        applyAspect()
+        if pipSaved != nil { refitPip() }
+    }
+
     /// The picture was turned a quarter: the window takes the new shape as when a file opens. With the custom size
     /// setting (which leaves the window alone for a new file) the window keeps its size as far as it can: its content
     /// box is refitted to the new shape around the same centre.
     func fitRotated(toVideo size: NSSize, mode: WindowSize) {
-        fit(toVideo: size, mode: mode, isAudio: false)
-        guard mode == .custom, !isPip, !isZoomed, !styleMask.contains(.fullScreen), !isAudio,
+        guard size.width > 0, size.height > 0 else { return }
+        fit(toVideo: size, mode: mode)
+        guard mode == .custom, !isPip, !isZoomed, !styleMask.contains(.fullScreen), windowLayout != .compact,
             let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
         let box = contentRect(forFrameRect: frame).size
-        let content = Geometry.fittedContentSize(video: size, in: box, fraction: 1)
+        let content = WindowSizing.fitted(video: size, in: box, fraction: 1)
         let outer = frameRect(forContentRect: NSRect(origin: .zero, size: content)).size
         let target = WindowSizing.frame(around: NSPoint(x: frame.midX, y: frame.midY), outer: outer, in: area)
         if target != frame { setFrame(target, display: true) }
@@ -130,6 +169,11 @@ final class PlayerWindow: NSWindow {
 
     var videoSize: NSSize?
     var aspectLocked = true
+    /// A 3D model is open: it has no shape of its own, so the window keeps the shape the user gave it instead of the
+    /// aspect ratio of a video seen before.
+    var modelOpen = false {
+        didSet { if oldValue != modelOpen { applyAspect() } }
+    }
 
     /// Whether the window keeps the video's aspect ratio. A 360 video does not: its picture is shown
     /// through a perspective view that fills any window shape (Windows only fits the first size).
@@ -139,7 +183,7 @@ final class PlayerWindow: NSWindow {
     }
 
     func applyAspect() {
-        if aspectLocked, !isAudio, let videoSize {
+        if aspectLocked, !modelOpen, windowLayout != .compact, let videoSize {
             contentAspectRatio = videoSize
         } else {
             // Setting the resize increments replaces any aspect ratio.
@@ -148,11 +192,11 @@ final class PlayerWindow: NSWindow {
     }
 
     /// Called by the delegate when the user starts dragging a window edge.
-    func noteUserResize() { if !isAudio { userResized = true } }
+    func noteUserResize() { if windowLayout != .compact { userResized = true } }
 
     func noteWillEnterFullScreen() {
         frameBeforeFullScreen = frame
-        if isAudio {
+        if windowLayout == .compact {
             // A maximum height would stop fullscreen: the limits come back when it ends.
             liftAudioSizeLimits()
             audioFitPending = true
@@ -161,10 +205,10 @@ final class PlayerWindow: NSWindow {
 
     /// What to remember for the next launch: the windowed frame, even when quitting from fullscreen or
     /// Picture-in-Picture (the core's order: audio window, Picture-in-Picture, fullscreen).
-    /// `nil` when the audio window is open and no video window came before it: the saved frame stays.
+    /// `nil` when the compact window is open and no video window came before it: the saved frame stays.
     var rememberedGeometry: WindowGeometry? {
         var active: [WindowModeMemory] = []
-        if isAudio {
+        if windowLayout == .compact {
             active.append(WindowModeMemory(
                 mode: .audio, before: videoFrameBeforeAudio.map { WindowMemory.geometry(for: $0, maximized: false) }))
         }
@@ -209,6 +253,18 @@ final class PlayerWindow: NSWindow {
 
     override func mouseUp(with event: NSEvent) {
         if let input { input.mouseUp(event) } else { super.mouseUp(with: event) }
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if let input { input.otherMouseDown(event) } else { super.otherMouseDown(with: event) }
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        if let input { input.otherMouseDragged(event) } else { super.otherMouseDragged(with: event) }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if let input { input.otherMouseUp(event) } else { super.otherMouseUp(with: event) }
     }
 
     override func scrollWheel(with event: NSEvent) {

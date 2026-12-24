@@ -86,6 +86,23 @@ fn missing_files_are_hidden_but_kept_and_clear_persists_atomically() {
 }
 
 #[test]
+fn clear_also_forgets_files_saved_by_the_same_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut list = RecentList::load(dir.path());
+    list.touch(Path::new("/videos/a.mkv"), 1.0, 10.0);
+    list.save().unwrap();
+    // Another running instance adds a file of its own.
+    let mut other = RecentList::load(dir.path());
+    other.touch(Path::new("/videos/b.mkv"), 2.0, 10.0);
+    other.save().unwrap();
+    list.clear();
+    list.save().unwrap();
+    let left = RecentList::load(dir.path());
+    assert_eq!(left.entries().len(), 1);
+    assert_eq!(left.entries()[0].path, Path::new("/videos/b.mkv"));
+}
+
+#[test]
 fn corrupt_file_gives_empty_list() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(RECENT_FILE), "broken!").unwrap();
@@ -266,5 +283,72 @@ fn two_instances_keep_each_others_files() {
     let mut c = RecentList::load(dir.path());
     c.clear();
     c.save().unwrap();
+    assert!(RecentList::load(dir.path()).entries().is_empty());
+}
+
+#[test]
+fn remote_recents_are_kept_without_filesystem_checks_and_compare_verbatim() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut list = RecentList::load(dir.path());
+    let upper = Path::new("https://example.test/Movie.mp4?v=Hi");
+    let lower = Path::new("https://example.test/movie.mp4?v=Hi");
+    list.touch(upper, 20.0, 100.0);
+    list.touch(lower, 0.0, 0.0);
+    list.touch(upper, 24.0, 100.0);
+    list.save().unwrap();
+
+    let entries = RecentList::load(dir.path()).existing_entries();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].path, upper);
+    assert_eq!(entries[0].position, 24.0);
+    assert_eq!(entries[1].path, lower);
+    assert!(!same_recent_file(upper, lower));
+    assert_eq!(
+        continue_position(&entries[1], ContinuePolicy::default()),
+        None
+    );
+}
+
+#[test]
+fn an_address_stored_as_a_windows_path_is_put_back_on_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut list = RecentList::load(dir.path());
+    list.entries = vec![
+        entry(
+            r"C:\Users\ann\Videos\https:\example.com\v\a.mp4",
+            30.0,
+            90.0,
+        ),
+        entry(r"D:\work\http:\user:pw@host\clip.mp4?t=1", 5.0, 60.0),
+        entry(r"C:\Users\ann\Videos\movie.mkv", 1.0, 10.0),
+        // The list is newest first: the first spelling of an address keeps its place and position.
+        entry("https://example.com/v/a.mp4", 70.0, 90.0),
+    ];
+    list.save().unwrap();
+    let list = RecentList::load(dir.path());
+    let seen: Vec<_> = list
+        .entries()
+        .iter()
+        .map(|e| (e.path.to_str().unwrap().to_string(), e.position))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("https://example.com/v/a.mp4".to_string(), 30.0),
+            ("http://user:pw@host/clip.mp4?t=1".to_string(), 5.0),
+            (r"C:\Users\ann\Videos\movie.mkv".to_string(), 1.0),
+        ]
+    );
+}
+
+#[test]
+fn a_mangled_address_that_is_not_an_address_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut list = RecentList::load(dir.path());
+    list.entries = vec![
+        entry(r"C:\work\https:\", 1.0, 2.0),
+        entry(r"C:\work\https:\ \x", 1.0, 2.0),
+    ];
+    list.save().unwrap();
     assert!(RecentList::load(dir.path()).entries().is_empty());
 }

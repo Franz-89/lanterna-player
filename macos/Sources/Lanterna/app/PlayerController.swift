@@ -17,14 +17,36 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onState: ((PlaybackState) -> Void)?
     var onEndOfFile: ((EndReason) -> Void)?
     var onError: ((String) -> Void)?
+    /// A network address could not be played (the connection, the server or the stream failed).
+    var onAddressError: ((String) -> Void)?
     /// The 360 mode of the current file changed after loading (see `setProjection`).
     var onProjection: ((Projection) -> Void)?
     /// The user asked to seek (the bar, the keys, the menu, a chapter): from here on the position is real progress.
     var onUserSeek: (() -> Void)?
     /// An Insta360 file plays slowly and has no LRV preview to fall back to.
     var onSlow: (() -> Void)?
+    /// A file of a selection could not be opened; the next one is on its way.
+    var onSkipped: (() -> Void)?
+    /// The log colour conversion remembered for the file could not be applied: (file name, reason).
+    var onLogColorsGone: ((String, String) -> Void)?
+    /// The player swapped the picture for its HDR rendering (true) or back to the photo's own (false).
+    var onHdrPicture: ((Bool) -> Void)?
+    /// The turn of a JPEG photo was written to its file (true) or could not be (false): the view stays turned.
+    var onRotationSaved: ((Bool) -> Void)?
+    /// The photo editor has the picture (nil) or could not read it: the live preview is ready or not coming.
+    var onPhotoEditReady: ((EditFailure?) -> Void)?
+    /// The photo editor wrote a picture, or could not.
+    var onPhotoEditSaved: ((EditSaveEnd) -> Void)?
+    /// The photo editor has nothing to edit any more: another file is open, or this one changed on the disk.
+    var onPhotoEditEnded: ((EditEnd) -> Void)?
     /// The track list of the loaded file changed (a subtitle track was added or removed).
     var onTracks: (([Track]) -> Void)?
+    /// A step to another file was refused because it is a 3D model the app cannot open: (line for the log, text for the
+    /// screen). The file that was open stays.
+    var onOpenRefused: ((String, String) -> Void)?
+    /// A Blender file is being made ready in the background (true), or no longer is (it opened, failed, or another file was
+    /// opened first). The file that was open stays open and plays meanwhile.
+    var onPreparing: ((Bool) -> Void)?
 
     /// Written on the main thread at shutdown and read on the command queue: always under `lock`.
     private(set) var player: Player? {
@@ -39,21 +61,54 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     weak var cast: CastController?
     /// Generated and translated subtitles: told about every file and track list (from the player's event thread).
     var speech: SpeechUI?
+    /// The synchronization of a subtitle with the audio, once it was used: told when the file or the tracks change.
+    weak var subtitleSync: SubtitleSyncUI?
     var casting: CastController? { cast.flatMap { $0.isActive ? $0 : nil } }
     let lock = NSLock()
     private var pendingState: PlaybackState?
     private var deliveryScheduled = false
     private var missedFileInfo: MediaInfo?
+    /// The files asked for that have not loaded or failed yet (see `OpenGate`). Guarded by `lock`.
+    private var gate = OpenGate()
+
+    /// A file the user asked for is being opened and has not loaded or failed yet. While it is true the menus grey the
+    /// entries that need a settled file, like the other apps do.
+    var loading: Bool { lock.withLock { gate.isLoading } }
+
+    private func beginOpening() { changeGate { $0.began() } }
+    private func endOpening() { speech?.openRefused(loading: changeGate { $0.settled() }) }
+    /// Whether a file is still being opened after the change.
+    @discardableResult
+    private func changeGate(_ change: (inout OpenGate) -> Void) -> Bool {
+        let loading = lock.withLock {
+            change(&gate)
+            return gate.isLoading
+        }
+        cast?.openingChanged(loading)
+        return loading
+    }
 
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
     init() throws {
         let dirs = defaultDirs()
         let loaded = try AppSettingsFile.load(dirs: dirs)
         settings = loaded
+        let cacheBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let cacheDir = cacheBase.appendingPathComponent("Lanterna", isDirectory: true)
         player = try Player(
             libmpvPath: LibMpv.path, dataDir: dirs.dataDir, renderApi: true,
-            mpvOptions: [], settings: loaded, listener: self)
+            mpvOptions: [], settings: loaded, listener: self, cacheDir: cacheDir.path)
     }
+
+    #if DEBUG
+    /// For tests: a controller around a player the test makes itself (it is given the controller to use as the
+    /// player's listener), so a test can run the real commands without a window's renderer.
+    init(settings: Settings, makePlayer: (PlayerController) throws -> Player) rethrows {
+        self.settings = settings
+        player = try makePlayer(self)
+    }
+    #endif
 
     /// Applies and keeps changed settings: the core re-applies what it can to the current file and the next
     /// ones (the language preferences only from the next video), and the file is written so a restart keeps them.
@@ -68,10 +123,29 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         AppSettingsFile.save(new)
     }
 
+    /// Called when a file starts by a way other than `open(_:refused:failed:)`: a step in the folder, a playlist item,
+    /// the next episode. A question about another file stops waiting then.
+    var onStartingFile: (() -> Void)?
+
+    /// Asked before a step to another file, whoever asks for it (the bar, the menus, a media key): the photo editor can
+    /// have changes to save. When it returns true the step waits, and the closure takes it once nothing would be lost.
+    var leaveFirst: ((@escaping () -> Void) -> Bool)?
+
     /// Opens a file before the window exists (start-up, on its own thread): nothing plays yet, so nothing
     /// has to be kept when it fails.
-    func open(_ path: String) throws {
-        try player?.open(path: path)
+    func open(_ request: MediaFiles.OpenRequest) throws {
+        beginOpening()
+        do { try openNow(request) } catch {
+            endOpening()
+            throw error
+        }
+    }
+
+    private func openNow(_ request: MediaFiles.OpenRequest) throws {
+        switch request {
+        case .single(let path): try player?.open(path: path)
+        case .playlist(let paths): try player?.openFiles(paths: paths)
+        }
     }
 
     /// Opens a request from the window. The checks that can refuse it (a folder, a vanished path) and the
@@ -81,31 +155,58 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     func open(
         _ request: MediaFiles.OpenRequest,
         refused: @escaping @Sendable (String) -> Void,
+        unsupportedRaw: (@Sendable (String) -> Void)? = nil,
+        modelRefused: (@Sendable (String, String) -> Void)? = nil,
         failed: @escaping @Sendable (String) -> Void
     ) {
+        beginOpening()
         commands.async { [self] in
-            if let reason = MediaFiles.refusal(for: request) {
-                DispatchQueue.main.async { refused(reason) }
+            if let error = MediaFiles.refusal(for: request) {
+                DispatchQueue.main.async { [self] in
+                    endOpening()
+                    report(error, refused: refused, unsupportedRaw: unsupportedRaw, modelRefused: modelRefused, failed: failed)
+                }
                 return
             }
             DispatchQueue.main.async { [self] in
-                // Another file: the TV stops and the new file plays here.
-                cast?.leaveForNewFile()
+                // A TV keeps playing until the new file has loaded (`ControlsController.fileLoaded`), so a refused
+                // open does not end the cast.
                 speech?.opening()
+                subtitleSync?.tracksChanged()
                 commands.async { [self] in
-                    guard let player else { return }
+                    guard let player else { return DispatchQueue.main.async { [self] in endOpening() } }
                     do {
                         switch request {
                         case .single(let path): try player.open(path: path)
                         case .playlist(let paths): try player.openFiles(paths: paths)
                         }
-                    } catch LanternaError.OpenRefused(let message) {
-                        DispatchQueue.main.async { refused(message) }
                     } catch {
-                        DispatchQueue.main.async { failed("\(error)") }
+                        DispatchQueue.main.async { [self] in
+                            endOpening()
+                            report(error, refused: refused, unsupportedRaw: unsupportedRaw, modelRefused: modelRefused, failed: failed)
+                        }
                     }
                 }
             }
+        }
+    }
+
+    /// Tells the caller why an open did not start: a refusal (nothing changed), an unsupported camera RAW file,
+    /// a 3D model it cannot read, or a failure. Main thread.
+    private func report(
+        _ error: Error, refused: (String) -> Void, unsupportedRaw: ((String) -> Void)?,
+        modelRefused: ((String, String) -> Void)?, failed: (String) -> Void
+    ) {
+        // A 3D model the app cannot open: the file that plays keeps playing, and the notice says why.
+        if let refusal = Self.modelRefusal(error) {
+            if let modelRefused { modelRefused(refusal.log, refusal.notice) } else { refused(refusal.notice) }
+            return
+        }
+        switch error {
+        case LanternaError.UnsupportedRaw(let maker):
+            if let unsupportedRaw { unsupportedRaw(maker) } else { refused(Strings.unsupportedRaw(maker)) }
+        case LanternaError.OpenRefused(let message): refused(message)
+        default: failed("\(error)")
         }
     }
 
@@ -135,6 +236,12 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
             guard let latest = lock.withLock({ keyed.removeValue(forKey: key) }) else { return }
             try latest(player)
         }
+    }
+
+    /// Tells the player the screen a photo with a gain map is shown on (`nil`: it shows no HDR). The newest
+    /// one wins while the command queue is busy.
+    func setHdrScreen(_ screen: HdrScreen?) {
+        runKeyed("hdr screen") { try $0.setHdrScreen(screen: screen) }
     }
 
     func togglePause() {
@@ -169,6 +276,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     func selectSubtitle(_ id: Int64?) {
         // A choice of the user: automatic translation leaves the subtitles of this file alone from now on.
         speech?.userChoseSubtitle()
+        subtitleSync?.tracksChanged()
         run("subtitle track") { try $0.selectSubtitle(id: id) }
         cast?.tracksChanged()
     }
@@ -176,11 +284,43 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// `play` also starts playback: mpv pauses at the end of a file, and a step made by the player itself (repeat
     /// folder) must carry on.
     func stepFile(forward: Bool, play: Bool = false) {
-        cast?.leaveForNewFile()
+        if let leaveFirst, leaveFirst({ [weak self] in self?.stepFile(forward: forward, play: play) }) { return }
+        onStartingFile?()
         speech?.opening()
-        run("change file") { player in
-            let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
-            if changed, play { try player.setPaused(paused: false) }
+        subtitleSync?.tracksChanged()
+        run("change file") { [weak self] player in
+            var changed = false
+            // Without another file the one that plays goes on, also when the step fails.
+            defer {
+                if !changed {
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.speech?.openRefused(loading: self.loading)
+                    }
+                }
+            }
+            do {
+                changed = forward ? try player.nextInFolder() : try player.previousInFolder()
+                if changed, play { try player.setPaused(paused: false) }
+            } catch {
+                // A 3D model the app cannot open says why, as any file that is refused does.
+                if let refusal = Self.modelRefusal(error) {
+                    DispatchQueue.main.async { self?.onOpenRefused?(refusal.log, refusal.notice) }
+                }
+                throw error
+            }
+        }
+    }
+
+    /// What a refused 3D model says: the line for the log and the text for the screen. `nil` for any other error.
+    static func modelRefusal(_ error: Error) -> (log: String, notice: String)? {
+        switch error {
+        case LanternaError.UnsupportedModel(let feature):
+            return ("unsupported 3D model feature (\(feature))", Strings.modelUnsupported(feature))
+        case LanternaError.InvalidModel(let message):
+            return ("damaged 3D model: \(message)", Strings.text(.modelDamaged))
+        default:
+            return nil
         }
     }
     /// `(index, count)` of the current file in its folder (index from 0), if known.
@@ -220,6 +360,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         Timing.markLoaded()
         Timing.mark("fileLoaded")
         DispatchQueue.main.async { [self] in
+            changeGate { $0.loaded() }
             if let handler = onFileLoaded {
                 handler(info)
             } else {
@@ -233,13 +374,73 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     }
 
     func onError(message: String) {
-        DispatchQueue.main.async { [self] in onError?(message) }
+        DispatchQueue.main.async { [self] in
+            endOpening()
+            onError?(message)
+        }
+    }
+
+    func onAddressError(message: String) {
+        DispatchQueue.main.async { [self] in
+            endOpening()
+            onAddressError?(message)
+        }
     }
 
     func onPlaybackRestarted() {}
 
+    func onFileSkipped(message: String) {
+        Log.error("skipped a file of the selection: \(message)")
+        DispatchQueue.main.async { [self] in onSkipped?() }
+    }
+
     func onSlowPlayback() {
         DispatchQueue.main.async { [self] in onSlow?() }
+    }
+
+    func onLogColorsUnavailable(file: String, reason: String) {
+        DispatchQueue.main.async { [self] in onLogColorsGone?(file, reason) }
+    }
+
+    func onHdrPictureChanged(shown: Bool) {
+        DispatchQueue.main.async { [self] in onHdrPicture?(shown) }
+    }
+
+    func onPictureRotationSaved(written: Bool) {
+        DispatchQueue.main.async { [self] in onRotationSaved?(written) }
+    }
+
+    func onEditReady(failure: EditFailure?) {
+        DispatchQueue.main.async { [self] in onPhotoEditReady?(failure) }
+    }
+
+    func onEditSaved(end: EditSaveEnd) {
+        DispatchQueue.main.async { [self] in onPhotoEditSaved?(end) }
+    }
+
+    func onEditEnded(reason: EditEnd) {
+        DispatchQueue.main.async { [self] in onPhotoEditEnded?(reason) }
+    }
+
+    func onFilePreparing(preparing: Bool) {
+        DispatchQueue.main.async { [self] in onPreparing?(preparing) }
+    }
+
+    /// A 3D model that was being made ready cannot be opened: the file that was open stays, and the notice says why.
+    func onModelRefused(feature: String?) {
+        let log: String
+        let notice: String
+        if let feature {
+            log = "unsupported 3D model feature (\(feature))"
+            notice = Strings.modelUnsupported(feature)
+        } else {
+            log = "damaged 3D model"
+            notice = Strings.text(.modelDamaged)
+        }
+        DispatchQueue.main.async { [self] in
+            endOpening()
+            onOpenRefused?(log, notice)
+        }
     }
 
     func onTracksChanged(tracks: [Track]) {

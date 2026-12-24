@@ -1,6 +1,6 @@
 # Real-input test helpers for lanterna.exe: SendInput mouse/keyboard, window lookup and DPI-aware captures.
 # Dot-source this file:  . "$PSScriptRoot\Input.ps1"
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 Add-Type @"
 using System;
 using System.Collections.Generic;
@@ -221,21 +221,68 @@ function White-Count($h, $x, $y, $w, $ht) {
 # True when the control bar is drawn: white glyph/slider pixels inside the bar's own rect (DPI-aware, see Bar-Geom).
 function Bar-Visible($h) {
   $g = Bar-Geom $h
-  (White-Count $h $g.BarX $g.BarY $g.BarW ([int](56 * $g.S))) -gt 40
+  (White-Count $h $g.BarX $g.BarY $g.BarW $g.BarH) -gt 40
 }
 
-# Geometry of the bottom bar in client pixels, mirroring theme.rs / bottom_bar.rs (dip x scale).
-function Bar-Geom($h) {
-  $c = Get-Client $h; $s = [NI]::GetDpiForWindow([IntPtr]$h) / 96.0
+# Reads live client-pixel bounds for a UIA element on the bar, or $null when absent.
+function Get-BarUiaRect($h, [string]$AutomationId) {
+  try {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$h)
+    if (-not $root) { return $null }
+    $cond = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::AutomationIdProperty), $AutomationId
+    $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    if (-not $el) { return $null }
+    $r = $el.Current.BoundingRectangle
+    if ([double]::IsInfinity($r.Width) -or $r.Width -le 0 -or $r.Height -le 0) { return $null }
+    $c = Get-Client $h
+    $x0 = [int][Math]::Round($r.Left - $c.L)
+    $y0 = [int][Math]::Round($r.Top - $c.T)
+    $x1 = [int][Math]::Round($r.Right - $c.L)
+    $y1 = [int][Math]::Round($r.Bottom - $c.T)
+    [pscustomobject]@{
+      X0 = $x0; Y0 = $y0; X1 = $x1; Y1 = $y1
+      Cx = [int](($x0 + $x1) / 2); Cy = [int](($y0 + $y1) / 2)
+      Offscreen = [bool]$el.Current.IsOffscreen
+    }
+  } catch { $null }
+}
+
+# Single-row bottom bar geometry in client pixels, mirroring shared/theme/theme.toml and bottom_bar.rs (dip x scale).
+function Bar-Geom($h, [double]$Scale = 0) {
+  $c = Get-Client $h
+  $s = if ($Scale -gt 0) { $Scale } else { [NI]::GetDpiForWindow([IntPtr]$h) / 96.0 }
   $wd = $c.W / $s; $hd = $c.H / $s
-  $bw = [Math]::Min(960.0, $wd - 32); $bx = ($wd - $bw) / 2; $by = $hd - 72; $cy = $by + 28
+  $bw = [Math]::Min(960.0, [Math]::Max(0.0, $wd - 32.0))
+  $bx = ($wd - $bw) / 2.0; $by = $hd - 76.0
+  $cy = $by + 30.0
+  $uiaX = { param($id, $fallback) $u = Get-BarUiaRect $h $id; if ($u) { $u.Cx } else { [int]($fallback * $s) } }
+  $seekUia = Get-BarUiaRect $h "Seek"
+  if (-not $seekUia -or $seekUia.X1 -le $seekUia.X0) {
+    throw "Seek bounds unavailable from UI Automation at client width $($c.W) px"
+  }
+  $muteUia = Get-BarUiaRect $h "Mute"
+  $muteX = if ($muteUia) { $muteUia.Cx } else { [int](($bx + 154.0) * $s) }
+  $volUia = Get-BarUiaRect $h "Volume"
+  if ($volUia -and -not $volUia.Offscreen -and ($volUia.X1 - $volUia.X0) -ge 8) {
+    $volX0 = $volUia.X0; $volX1 = $volUia.X1
+  } else {
+    $muteRight = if ($muteUia) { $muteUia.X1 } else { $muteX + [int](18.0 * $s) }
+    $volX0 = $muteRight + [int](4.0 * $s); $volX1 = $volX0 + [int](64.0 * $s)
+  }
   [pscustomobject]@{
-    S = $s; Cy = [int]($cy * $s); BarX = [int]($bx * $s); BarW = [int]($bw * $s); BarY = [int]($by * $s)
-    Play = [int](($bx + 70) * $s); Next = [int](($bx + 112) * $s); Prev = [int](($bx + 28) * $s)
-    SeekX0 = [int](($bx + 196) * $s); SeekX1 = [int](($bx + $bw - 286) * $s)
-    VolX0 = [int](($bx + $bw - 174) * $s); VolX1 = [int](($bx + $bw - 90) * $s)
-    Mute = [int](($bx + $bw - 196) * $s); Subs = [int](($bx + $bw - 68) * $s); Full = [int](($bx + $bw - 28) * $s)
-    Total = [int](($bx + $bw - 316) * $s)
+    S = $s
+    BarX = [int]($bx * $s); BarY = [int]($by * $s); BarW = [int]($bw * $s); BarH = [int](60.0 * $s)
+    SeekCy = $seekUia.Cy; Cy = [int]($cy * $s)
+    SeekX0 = $seekUia.X0; SeekX1 = $seekUia.X1
+    Previous = (& $uiaX "Previous" ($bx + 30.0))
+    Play = (& $uiaX "PlayPause" ($bx + 70.0))
+    Next = (& $uiaX "Next" ($bx + 110.0))
+    Mute = $muteX
+    VolX0 = $volX0; VolX1 = $volX1
+    Subs = (& $uiaX "Subtitles" ($bx + $bw - 144.0))
+    Settings = (& $uiaX "Settings" ($bx + $bw - 106.0))
+    Pip = (& $uiaX "Pip" ($bx + $bw - 68.0))
+    Full = (& $uiaX "Fullscreen" ($bx + $bw - 30.0))
   }
 }
 # Saves a crop (client coordinates, physical px) of the window.

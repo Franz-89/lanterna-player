@@ -1,7 +1,7 @@
 //! The empty state: the amber lantern, the app name, a hint and the "open file" button, shown
 //! while no video is open (the same picture and proportions as windows/src/empty_state/empty.rs). With
-//! files to continue the lantern gives way to "Continue watching": up to five rows with a
-//! thumbnail, the name and the progress, as many as fit in the window.
+//! files to continue, a small lantern stays above "Continue watching": up to five rows with a
+//! thumbnail, the name and the progress, as many as fit under it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -17,7 +17,7 @@ use gtk::{gdk, glib};
 
 use crate::controls::layer;
 use crate::controls::layout::Rect;
-use crate::controls::model::Icon;
+use crate::draw::icons::Icon;
 use crate::draw::paint::{Align, Cache, Font, Painter};
 use crate::empty_state::recent;
 use crate::empty_state::recent::{progress, recent_name};
@@ -110,17 +110,12 @@ mod imp {
             p.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, Color::black(1.0));
             let rows = self.shown_rows();
             if let Some(recent) = recent_layout(w, h, rows.len()) {
+                self.draw_lantern(&p, recent.lantern, recent.lantern_scale);
                 self.draw_recent(&p, &recent, &rows);
                 return;
             }
             let l = layout(w, h);
-            let g = theme::LANTERN_SIZE;
-            snapshot.save();
-            p.translate(l.lantern.0 + g / 2.0, l.lantern.1 + g / 2.0);
-            snapshot.scale(l.lantern_scale, l.lantern_scale);
-            p.translate(-g / 2.0, -g / 2.0);
-            p.lantern(Rect::new(0.0, 0.0, g, g));
-            snapshot.restore();
+            self.draw_lantern(&p, l.lantern, l.lantern_scale);
             p.text(
                 i18n::app_name(),
                 l.name,
@@ -151,6 +146,18 @@ mod imp {
             let entries = self.entries.borrow();
             let n = visible_rows((obj.width() as f32, obj.height() as f32), entries.len());
             entries[..n].to_vec()
+        }
+
+        /// The lantern picture at `at` (top left), scaled by `k` about its centre.
+        fn draw_lantern(&self, p: &Painter, at: (f32, f32), k: f32) {
+            let g = theme::LANTERN_SIZE;
+            let snapshot = p.snap;
+            snapshot.save();
+            p.translate(at.0 + g / 2.0, at.1 + g / 2.0);
+            snapshot.scale(k, k);
+            p.translate(-g / 2.0, -g / 2.0);
+            p.lantern(Rect::new(0.0, 0.0, g, g));
+            snapshot.restore();
         }
 
         fn draw_recent(&self, p: &Painter, l: &RecentLayout, rows: &[RecentEntry]) {
@@ -229,7 +236,7 @@ mod imp {
                 Icon::Folder,
                 x + 9.0,
                 r.center().1,
-                theme::ICON_SIZE,
+                theme::PANEL_ICON_SIZE,
                 theme::INK,
             );
             p.text(
@@ -399,6 +406,8 @@ impl Empty {
         imp.entries
             .borrow()
             .iter()
+            // A network address has no preview picture.
+            .filter(|e| lanterna_core::media::address::from_path(&e.path).is_none())
             .filter(|e| !images.contains_key(&recent::thumb_key(e)))
             .map(|e| (e.path.clone(), recent::resume_position(e).unwrap_or(0.0)))
             .collect()
@@ -415,11 +424,6 @@ impl Empty {
                 .filter(|(key, _)| wanted.contains(key)),
         );
         self.queue_draw();
-    }
-
-    /// The rows of Continue watching that fit, and how many.
-    pub fn visible_row_count(&self) -> usize {
-        self.imp().shown_rows().len()
     }
 
     /// Tab and Shift+Tab: the focus ring goes from the button to the rows and round again.

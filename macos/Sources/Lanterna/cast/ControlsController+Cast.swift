@@ -7,7 +7,7 @@ extension ControlsController {
     /// The player the cast commands and the resume go through.
     var castPlayer: PlayerController? { player }
     /// The title the TV shows: the file's title, and for audio the artist too.
-    var castTitle: String { view.videoArea.title.isEmpty ? URL(fileURLWithPath: info?.path ?? "").lastPathComponent : view.videoArea.title }
+    var castTitle: String { view.videoArea.title.isEmpty ? SourceName.display(info?.path ?? "") : view.videoArea.title }
     var castQuality: CastQuality { player?.settings?.castQuality ?? .auto }
     var rememberedTvs: [KnownTv] { player?.settings?.castKnownTvs ?? [] }
 
@@ -26,6 +26,7 @@ extension ControlsController {
             abLoop = .off
             player?.setAbLoop(path: path, range: nil) {}
         }
+        series.overlayChanged()
         syncBar()
         reschedule()
     }
@@ -33,6 +34,7 @@ extension ControlsController {
     func showControlsForCast() { showControls() }
 
     func showCastMenu(from anchor: NSView) {
+        dismissTransient()
         menuOpen = true
         reschedule()
         cast.showMenu(from: anchor)

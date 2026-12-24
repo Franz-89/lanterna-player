@@ -12,21 +12,6 @@ pub(super) struct Mp4Tracks {
     pub(super) audio: bool,
 }
 
-/// The `moov` box of an MP4, found without touching `mdat`: top-level boxes are skipped by size.
-/// `None` when there is none or it does not fit in the file.
-pub(crate) fn find_moov<R: Read + Seek>(r: &mut R, len: u64, steps: &mut usize) -> Option<BoxHdr> {
-    let mut pos = 0u64;
-    while *steps < MAX_STEPS {
-        *steps += 1;
-        let h = box_header(r, pos, len, len)?;
-        if &h.kind == b"moov" {
-            return (h.end() <= len).then_some(h);
-        }
-        pos = h.end();
-    }
-    None
-}
-
 /// Reads the track list of an MP4 without touching `mdat`.
 pub(super) fn read_tracks<R: Read + Seek>(r: &mut R, len: u64) -> Option<Mp4Tracks> {
     let mut steps = 0usize;
@@ -47,21 +32,12 @@ fn read_trak<R: Read + Seek>(
     steps: &mut usize,
     out: &mut Mp4Tracks,
 ) {
-    let kids = children(r, trak.content(), trak.end(), len, steps, 32);
-    let Some(mdia) = kids.iter().find(|k| &k.kind == b"mdia") else {
+    let Some(track) = track_entry(r, trak, len, steps, Walk::Lenient) else {
         return;
     };
-    let kids = children(r, mdia.content(), mdia.end(), len, steps, 16);
-    let Some(hdlr) = kids.iter().find(|k| &k.kind == b"hdlr") else {
-        return;
-    };
-    // full box (4) + pre_defined (4) + handler_type (4)
-    let Some(h) = read_at(r, hdlr.content(), 12, len) else {
-        return;
-    };
-    match &h[8..12] {
-        b"soun" => out.audio = true,
-        b"vide" => match read_video_entry(r, &kids, len, steps) {
+    match track.handler.as_ref() {
+        Some(b"soun") => out.audio = true,
+        Some(b"vide") => match read_video_entry(r, track.entry, len) {
             VideoEntry::Cover => {}
             VideoEntry::Picture(t) => {
                 out.declared_video += 1;
@@ -82,21 +58,7 @@ enum VideoEntry {
     Unreadable,
 }
 
-fn read_video_entry<R: Read + Seek>(
-    r: &mut R,
-    mdia_kids: &[BoxHdr],
-    len: u64,
-    steps: &mut usize,
-) -> VideoEntry {
-    let entry = (|| {
-        let minf = mdia_kids.iter().find(|k| &k.kind == b"minf")?;
-        let kids = children(r, minf.content(), minf.end(), len, steps, 16);
-        let stbl = kids.iter().find(|k| &k.kind == b"stbl")?;
-        let kids = children(r, stbl.content(), stbl.end(), len, steps, 32);
-        let stsd = kids.iter().find(|k| &k.kind == b"stsd")?;
-        // full box (4) + entry count (4), then the first sample entry.
-        box_header(r, stsd.content() + 8, stsd.end(), len)
-    })();
+fn read_video_entry<R: Read + Seek>(r: &mut R, entry: Option<BoxHdr>, len: u64) -> VideoEntry {
     let Some(entry) = entry else {
         return VideoEntry::Unreadable;
     };
@@ -150,14 +112,10 @@ pub fn inspect(path: &Path) -> Option<InsvInfo> {
 
     let (layout, trailer, has_audio) = match pair {
         Some((is_primary, _)) => {
-            let other = twin_of(path)?;
-            let other_exists = other.is_file();
-            let (primary, twin) = if is_primary {
-                (path.to_path_buf(), other_exists.then_some(other))
-            } else if other_exists {
-                (other, Some(path.to_path_buf()))
-            } else {
-                (path.to_path_buf(), None)
+            let other = super::naming::existing_file(twin_of(path)?);
+            let (primary, twin) = match (is_primary, other) {
+                (false, Some(other)) => (other, Some(path.to_path_buf())),
+                (_, other) => (path.to_path_buf(), other),
             };
             let trailer = if primary == path {
                 read_trailer_reader(&mut f, len)

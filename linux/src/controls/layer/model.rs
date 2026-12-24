@@ -5,7 +5,10 @@ use super::*;
 /// The seek tooltip: the time (and chapter) under the pointer, with a picture of that moment.
 #[derive(Clone)]
 pub struct Tooltip {
+    /// The hovered time.
     pub text: String,
+    /// The chapter at that time: its title, or "Chapter N" when the file names it generically.
+    pub chapter: Option<String>,
     /// Pointer x in layer coordinates.
     pub anchor_x: f32,
     /// Room for a picture is reserved.
@@ -95,75 +98,11 @@ pub struct Model {
     pub working: Option<Working>,
 }
 
-/// The indicator of the automatic translation: its text and where it is in its fade and turn.
-pub struct Working {
-    pub(crate) text: String,
-    pub(crate) shown_at: Instant,
-    pub(crate) frame_at: Instant,
-    pub(crate) fade_in_at: Instant,
-    pub(crate) fade_out_at: Option<Instant>,
-}
-
-impl Working {
-    pub fn opacity(&self) -> f32 {
-        let progress = |start: Instant| {
-            (self.frame_at.saturating_duration_since(start).as_secs_f32()
-                / theme::WORKING_FADE.as_secs_f32())
-            .min(1.0)
-        };
-        self.fade_out_at
-            .map_or(1.0, |at| 1.0 - progress(at))
-            .min(progress(self.fade_in_at))
-    }
-
-    fn expired(&self, now: Instant) -> bool {
-        self.fade_out_at
-            .is_some_and(|at| now >= at + theme::WORKING_FADE)
-    }
-}
-
 impl Model {
     /// Sets the translation indicator, allowing a brief hold and fade when cleared. True when
     /// something changed that needs a redraw.
     pub fn set_working(&mut self, text: Option<&str>) -> bool {
-        let now = Instant::now();
-        if self.working.as_ref().is_some_and(|w| w.expired(now)) {
-            self.working = None;
-            if text.is_none() {
-                return true;
-            }
-        }
-        match (&mut self.working, text) {
-            (None, None) => false,
-            (None, Some(text)) => {
-                self.working = Some(Working {
-                    text: text.into(),
-                    shown_at: now,
-                    frame_at: now,
-                    fade_in_at: now,
-                    fade_out_at: None,
-                });
-                true
-            }
-            (Some(w), Some(text)) => {
-                let changed = w.text != text || w.fade_out_at.is_some();
-                if w.fade_out_at.is_some_and(|at| w.frame_at >= at) {
-                    w.fade_in_at = w.frame_at - theme::WORKING_FADE.mul_f32(w.opacity());
-                }
-                w.fade_out_at = None;
-                if w.text != text {
-                    text.clone_into(&mut w.text);
-                }
-                changed
-            }
-            (Some(w), None) => {
-                if w.fade_out_at.is_some() {
-                    return false;
-                }
-                w.fade_out_at = Some(now.max(w.fade_in_at + theme::WORKING_MIN_SHOW));
-                true
-            }
-        }
+        Working::set(&mut self.working, text, Instant::now())
     }
 
     /// The next frame of the indicator.
@@ -186,7 +125,7 @@ impl Model {
         }
         let width = w - 2.0 * theme::SUBTITLE_BAR_GAP;
         let inset = if self.controls_t > 0.0 {
-            layout::bar_height(false) + layout::bar_margin(false) + theme::SUBTITLE_BAR_GAP
+            layout::bar_strip(false)
         } else {
             theme::SUBTITLE_BAR_GAP
         };
@@ -201,14 +140,38 @@ impl Model {
         self.audio.as_ref().is_some_and(|a| a.compact)
     }
 
+    /// The bar the window has room for, and that room: below the header in the compact audio window.
+    fn bar_room(&self, w: f32, h: f32) -> (BarMode, BarSpace) {
+        let compact = self.audio.as_ref().filter(|a| a.compact);
+        let mode = match self.bar.mode() {
+            _ if compact.is_some() => BarMode::Compact,
+            _ if self.pip => BarMode::Pip,
+            // The big layout of an audio file has the normal bar.
+            BarMode::Compact => BarMode::Timeline,
+            mode => mode,
+        };
+        let space = BarSpace {
+            window_w: w,
+            window_h: (h - compact.map_or(0.0, |a| a.top)).max(0.0),
+            free_w: self.content_width(w),
+        };
+        (mode, space)
+    }
+
     /// The bar in layer coordinates, without the slide of its fade.
     pub fn bar_rect(&self, w: f32, h: f32) -> Rect {
-        match self.audio.as_ref().filter(|a| a.compact) {
-            Some(a) => {
-                let r = layout::audio_bar_rect(w, (h - a.top).max(0.0));
-                Rect::new(r.x, r.y + a.top, r.w, r.h)
-            }
-            None => layout::bar_rect(w, h, self.reserve_t(), self.pip),
+        let (mode, space) = self.bar_room(w, h);
+        let room = space.bar_width(mode);
+        // The picture bar without a timeline and the model bar are only as wide as their controls.
+        let width = if matches!(mode, BarMode::Picture | BarMode::Model) {
+            self.bar.width().min(room)
+        } else {
+            room
+        };
+        let bar = space.place(width, mode, 1.0);
+        Rect {
+            y: bar.y + (h - space.window_h),
+            ..bar
         }
     }
 
@@ -222,10 +185,10 @@ impl Model {
         }
     }
 
-    /// How far the side panel has pushed the video area aside: the wide shortcuts panel covers
-    /// the picture instead of squeezing it.
+    /// How far the side panel has pushed the video area aside: the wide shortcuts panel and the
+    /// floating gear panel cover the picture instead of squeezing it.
     pub fn reserve_t(&self) -> f32 {
-        if matches!(self.panel, Some(Panel::Shortcuts(_))) {
+        if matches!(self.panel, Some(Panel::Shortcuts(_) | Panel::Gear(_))) {
             0.0
         } else {
             self.panel_t
@@ -239,17 +202,36 @@ impl Model {
             .map_or(theme::SETTINGS_W, |p| p.width_for(w))
     }
 
+    /// The panel in layer coordinates when fully shown: a side panel on the right edge, the gear
+    /// panel above the bar's right end.
+    pub fn panel_rect(&self, w: f32, h: f32) -> Rect {
+        match &self.panel {
+            Some(Panel::Gear(g)) => {
+                layout::gear_rect(w, self.bar_rect(w, h), self.panel_top, g.height())
+            }
+            _ => layout::panel_rect(w, h, self.panel_top, self.panel_width(w)),
+        }
+    }
+
+    /// The tallest the panel may be in a `w` x `h` layer.
+    fn panel_room(&self, w: f32, h: f32) -> f32 {
+        match &self.panel {
+            Some(Panel::Gear(_)) => {
+                layout::gear_max_height(h, self.bar_rect(w, h).y, self.panel_top)
+            }
+            _ => layout::panel_rect(w, h, self.panel_top, self.panel_width(w)).h,
+        }
+    }
+
     /// Brings what depends on the layer's size and on the side panel back in line: the width of
     /// the bar and the height of the panel.
     pub fn sync_geometry(&mut self, w: f32, h: f32) {
-        let bar_w = match self.audio.as_ref().filter(|a| a.compact) {
-            Some(a) => layout::audio_bar_width(w, (h - a.top).max(0.0)),
-            None => layout::bar_width_with_panel(w, self.reserve_t(), self.pip),
-        };
-        if self.bar.width != bar_w {
+        let (mode, space) = self.bar_room(w, h);
+        let bar_w = space.bar_width(mode);
+        if self.bar.max_width() != bar_w {
             self.bar.set_width(bar_w);
         }
-        let height = layout::panel_rect(w, h, self.panel_top, self.panel_width(w)).h;
+        let height = self.panel_room(w, h);
         if let Some(panel) = self.panel.as_mut() {
             panel.set_size(w, height);
         }

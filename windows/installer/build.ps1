@@ -28,7 +28,7 @@ if (-not (Test-Path 'vendor\libmpv\licenses\README.txt')) { throw 'Missing vendo
 
 # A payload left in the environment would make this first build embed it.
 Remove-Item Env:\LANTERNA_PAYLOAD -ErrorAction SilentlyContinue
-cargo build --release -p lanterna -p lanterna-setup
+cargo build --locked --release -p lanterna -p lanterna-setup
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 $release = Join-Path $root 'target\release'
 foreach ($f in 'lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninstall.exe', 'lanterna-pack.exe') {
@@ -51,6 +51,7 @@ foreach ($f in @('lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninsta
 }
 # Licences of libmpv and the libraries linked into it (LGPL: the user must be able to read them and replace the DLL).
 Copy-Item 'vendor\libmpv\licenses' (Join-Path $stage 'licenses') -Recurse
+Copy-Item 'shared\icons\material\LICENSE' (Join-Path $stage 'licenses\Material-Symbols-Apache-2.0.txt')
 Copy-Item 'windows\installer\THIRD-PARTY-NOTICES.txt' $stage
 # Lanterna's own licence (GPL-3.0-or-later) and the attribution notices of the linked Rust crates.
 Copy-Item 'LICENSE' $stage
@@ -100,7 +101,7 @@ if ($LASTEXITCODE -ne 0) { throw 'lanterna-pack failed' }
 # The setup embeds the payload at build time. windows\setup\build.rs reruns when LANTERNA_PAYLOAD or the file changes.
 $env:LANTERNA_PAYLOAD = $payload
 try {
-    cargo build --release -p lanterna-setup
+    cargo build --locked --release -p lanterna-setup
     if ($LASTEXITCODE -ne 0) { throw 'cargo build of the setup failed' }
 } finally {
     Remove-Item Env:\LANTERNA_PAYLOAD -ErrorAction SilentlyContinue

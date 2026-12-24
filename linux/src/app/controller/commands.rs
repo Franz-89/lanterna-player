@@ -1,6 +1,9 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
-use lanterna_core::library::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
+use lanterna_core::library::playlist::{
+    OpenSelection, OpenSelectionPolicy, OpenTarget, prepare_open, split_addresses,
+};
+use lanterna_core::video360::insta360::full_resolution_offer;
 
 use super::*;
 
@@ -34,6 +37,18 @@ impl Controller {
         });
     }
 
+    /// Counts the opens, dialogs and pastes that asked for something to play. An answer that was
+    /// waited for (the clipboard) is dropped when the count moved meanwhile.
+    pub fn open_serial(&self) -> u64 {
+        self.open_serial.get()
+    }
+
+    /// Something else now asks for a file: older pending answers are void. Returns the new count.
+    pub fn bump_open_serial(&self) -> u64 {
+        self.open_serial.set(self.open_serial.get() + 1);
+        self.open_serial.get()
+    }
+
     /// Opens a file; see [`Controller::open_paths`].
     pub fn open(&self, path: PathBuf) {
         self.open_paths(vec![path]);
@@ -48,10 +63,8 @@ impl Controller {
         if paths.is_empty() {
             return;
         }
-        let paths = paths
-            .into_iter()
-            .map(crate::platform::portal::host_path)
-            .collect();
+        let paths = crate::platform::portal::host_paths(paths);
+        self.open_serial.set(self.open_serial.get() + 1);
         self.recent.borrow_mut().tracker.cancel_continue();
         self.notify(&Update::Opening);
         if let Some(paths) = (self.request_open)(paths) {
@@ -61,9 +74,36 @@ impl Controller {
 
     /// Queues the opening of `paths` (the renderer is attached). Files that do not exist are left
     /// out, unless that leaves nothing: the failure is then reported for the first one.
+    ///
+    /// When the file this request starts is an Insta360 LRV preview with a complete original beside
+    /// it, nothing opens yet: the interface is asked ([`Update::FullResolution`]).
     pub fn open_now(&self, paths: Vec<PathBuf>) {
+        self.queue_open(paths, true);
+    }
+
+    /// Opens `paths` after the Insta360 question was answered: the answer already chose between the
+    /// preview and the original.
+    pub fn open_resolved(&self, paths: Vec<PathBuf>) {
+        self.queue_open(paths, false);
+    }
+
+    fn queue_open(&self, paths: Vec<PathBuf>, may_ask: bool) {
         let bridge = self.bridge.clone();
+        let serial = self.open_serial.get();
         self.run("open", None, move |p| {
+            let (target, notice) = split_addresses(paths);
+            if let Some(notice) = notice {
+                bridge.push(Raw::Error(notice.to_string()));
+            }
+            let paths = match target {
+                OpenTarget::Nothing => return Ok(()),
+                OpenTarget::Address(address) => {
+                    return p.open(&address).inspect_err(|e| {
+                        bridge.push(Raw::Error(format!("cannot open address: {e}")))
+                    });
+                }
+                OpenTarget::Files(paths) => paths,
+            };
             let selection = prepare_open(
                 paths,
                 OpenSelectionPolicy {
@@ -71,6 +111,21 @@ impl Controller {
                     ..OpenSelectionPolicy::default()
                 },
             );
+            let selection = if may_ask {
+                let paths = selection.into_paths();
+                if let Some((index, original)) = full_resolution_offer(&paths) {
+                    bridge.push(Raw::FullResolution {
+                        serial,
+                        paths,
+                        index,
+                        original,
+                    });
+                    return Ok(());
+                }
+                OpenSelection::from_paths(paths)
+            } else {
+                selection
+            };
             let first = match &selection {
                 OpenSelection::Single(path) => Some(path.display().to_string()),
                 OpenSelection::Playlist(paths) => paths.first().map(|f| f.display().to_string()),
@@ -80,11 +135,62 @@ impl Controller {
                 OpenSelection::Playlist(paths) => p.open_files(paths),
             };
             result.inspect_err(|e| {
-                bridge.push(Raw::Error(format!(
-                    "cannot open {}: {e}",
-                    first.unwrap_or_default()
-                )))
+                if let Some(maker) = e.unsupported_raw_maker() {
+                    bridge.push(Raw::UnsupportedCamera(maker.to_string()));
+                } else if let Some(refusal) = refusal_of(e) {
+                    bridge.push(refusal);
+                } else {
+                    bridge.push(Raw::Error(format!(
+                        "cannot open {}: {e}",
+                        first.unwrap_or_default()
+                    )));
+                }
             })
+        });
+    }
+
+    /// Reads the statistics of the playing file on the player's queue (property reads can wait for
+    /// libmpv) and reports them as [`Update::Statistics`]. Skipped when `token` is cleared before
+    /// the read starts; a newer request replaces one that has not started.
+    pub fn request_statistics(&self, token: Arc<AtomicBool>) {
+        let bridge = self.bridge.clone();
+        self.run("statistics", Some("statistics"), move |p| {
+            if !token.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // Before the read: a load that begins meanwhile makes the snapshot stale, and the
+            // difference shows when the main loop compares it with the file it has.
+            let loaded_at = bridge.loaded_at();
+            let snapshot = p.statistics()?.map(Box::new);
+            bridge.push(Raw::Statistics {
+                token,
+                loaded_at,
+                snapshot,
+            });
+            Ok(())
+        });
+    }
+
+    /// Reads the information of the loaded picture on the player's queue (it reads the file) and
+    /// reports it as [`Update::ImageInfo`]. Skipped when `token` is cleared before the read
+    /// starts; a newer request replaces one that has not started.
+    pub fn request_image_info(&self, token: Arc<AtomicBool>) {
+        let bridge = self.bridge.clone();
+        self.run("image information", Some("image-info"), move |p| {
+            if !token.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // Before the read, as for the statistics: the load these rows belong to.
+            let loaded_at = bridge.loaded_at();
+            let rows = p.image_info()?;
+            // A load that began during the read leaves rows that are not the open picture's.
+            let rows = rows.filter(|_| bridge.loaded_at() == loaded_at);
+            bridge.push(Raw::ImageInfo {
+                token,
+                loaded_at,
+                rows,
+            });
+            Ok(())
         });
     }
 
@@ -122,6 +228,15 @@ impl Controller {
         self.recent.borrow_mut().tracker.user_seeked();
         self.run("seek", Some("seek"), move |p| {
             p.seek_absolute_with(secs, SeekPrecision::Exact)
+        });
+    }
+
+    /// Seek of the skip button: it runs only if the file that was open when it was asked for is
+    /// still the one that plays.
+    pub fn seek_loaded_file(&self, loaded_at: Instant, secs: f64) {
+        self.recent.borrow_mut().tracker.user_seeked();
+        self.run("skip chapter", None, move |p| {
+            p.seek_loaded_file(loaded_at, secs)
         });
     }
 
@@ -256,18 +371,37 @@ impl Controller {
         });
     }
 
+    /// Starts or stops the slideshow of the open picture; the state comes back with the
+    /// playback state. It stays off when there is no other picture to go to.
+    pub fn set_slideshow(&self, on: bool) {
+        self.run("slideshow", None, move |p| p.set_slideshow(on).map(|_| ()));
+    }
+
+    /// Plays the clip of the open motion photo, or brings the picture back; the state comes back
+    /// with the playback state.
+    pub fn toggle_motion(&self) {
+        self.run("motion", None, |p| p.toggle_motion().map(|_| ()));
+    }
+
     /// Turns the open file to `degrees` (0, 90, 180 or 270) on top of its own rotation and
     /// remembers it for the file; [`Update::Rotated`] follows. Nothing happens when the file is
     /// already turned that far, is a sphere, or is not the open one any more.
     pub fn rotate(&self, degrees: u32) {
-        let Some(path) = self.media.borrow().as_ref().map(|m| m.path.clone()) else {
+        let Some((path, picture)) = self.media.borrow().as_ref().map(|m| {
+            let picture = lanterna_core::MediaProfile::for_info(m).image_pipeline;
+            (m.path.clone(), picture)
+        }) else {
             return;
         };
+        // The core keeps no preferences for a picture: its rotation is compared here.
+        if picture && self.file_preferences().rotation.unwrap_or_default() == degrees {
+            return;
+        }
         let bridge = self.bridge.clone();
         self.run("video rotation", None, move |p| {
             if p.state().path.as_deref() == Some(path.as_str())
                 && !p.projection().is_360()
-                && p.file_preferences().rotation.unwrap_or_default() != degrees
+                && (picture || p.file_preferences().rotation.unwrap_or_default() != degrees)
             {
                 p.set_rotation(degrees)?;
                 let effective = (p.source_rotation()? + degrees) % 360;
@@ -276,6 +410,38 @@ impl Controller {
                     degrees,
                     effective,
                 });
+            }
+            Ok(())
+        });
+    }
+
+    /// Converts the log recording that reported `loaded_at` to Rec.709 with `choice` (or stops converting)
+    /// and remembers it for the file ([`Controller::log_colors`]), or [`Update::LogColorsFailed`] and
+    /// nothing changes. A choice for a file that is not the open one any more is dropped by the core.
+    pub fn set_log_colors(
+        &self,
+        loaded_at: std::time::Instant,
+        choice: lanterna_core::media::log_video::LogColors,
+    ) {
+        let Some(path) = self.media.borrow().as_ref().map(|m| m.path.clone()) else {
+            return;
+        };
+        let bridge = self.bridge.clone();
+        self.run("log colors", None, move |p| {
+            let file = choice
+                .lut_path()
+                .and_then(|lut| lut.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            match p.set_log_colors_for_load(loaded_at, choice) {
+                Ok(()) => bridge.push(Raw::LogColors {
+                    path,
+                    choice: p.log_colors(),
+                }),
+                Err(error) => bridge.push(Raw::LogColorsFailed {
+                    file,
+                    reason: lanterna_core::media::log_video::reason_of(&error),
+                }),
             }
             Ok(())
         });
@@ -316,7 +482,9 @@ impl Controller {
                     Ok(())
                 }
                 Err(e) => {
-                    bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display())));
+                    bridge.push(refusal_of(&e).unwrap_or_else(|| {
+                        Raw::Error(format!("cannot open {}: {e}", path.display()))
+                    }));
                     Err(e)
                 }
             }
@@ -331,10 +499,14 @@ impl Controller {
     }
 
     /// Next file of the folder, playing at once (mpv pauses at the end of a file, also when the
-    /// shell moves on): what repeating the folder does at the end of the last file.
-    pub fn next_in_folder_playing(&self) {
+    /// shell moves on), for the load that reported `loaded_at`: it does nothing when another file
+    /// is open by the time it runs.
+    pub fn next_in_folder_playing_after(&self, loaded_at: Instant) {
         let bridge = self.bridge.clone();
         self.run("next file", None, move |p| {
+            if !p.is_loaded_at(loaded_at) {
+                return Ok(());
+            }
             let moved = p.next_in_folder();
             if matches!(moved, Ok(true)) {
                 p.set_paused(false)?;

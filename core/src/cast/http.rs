@@ -1,7 +1,7 @@
 //! HTTP server that serves the cast media (file, sidecar subtitle, cover, live stream) to the TV.
 //!
-//! Design: std only, one thread per connection (at most [`MAX_CONNECTIONS`]), `Connection: close`
-//! after every response. Every URL is `/<token>/...` with a random per-server token, and only the
+//! Design: std only, one thread per connection (at most [`MAX_CONNECTIONS`] for the TV and
+//! [`MAX_REMOTE_CONNECTIONS`] for the phone remote), `Connection: close` after every response. Every URL is `/<token>/...` with a random per-server token, and only the
 //! peers listed in [`ServerConfig::allowed_peers`] are served.
 
 use std::collections::HashMap;
@@ -22,6 +22,8 @@ use crate::error::{CoreError, Result};
 
 /// Maximum number of simultaneous connections; extra ones get 503.
 pub const MAX_CONNECTIONS: usize = 8;
+/// Maximum number of simultaneous phone-remote connections, counted apart from the TV's.
+pub const MAX_REMOTE_CONNECTIONS: usize = 6;
 /// Copy buffer size.
 const BUF_SIZE: usize = 256 * 1024;
 /// A hint older than this is ignored.
@@ -94,13 +96,17 @@ pub fn local_ip_towards(peer: IpAddr) -> io::Result<IpAddr> {
 
 mod helpers;
 mod range;
+pub mod remote;
 mod request;
 mod server;
+mod shared;
 
 pub(crate) use helpers::*;
 pub(crate) use range::*;
 use request::*;
 pub use server::*;
+pub(crate) use shared::CastLease;
+pub use shared::LanHttp;
 
 #[cfg(test)]
 mod tests;

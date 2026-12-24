@@ -78,15 +78,7 @@ pub enum Repeat {
     Folder,
 }
 
-impl From<Repeat> for lc::Repeat {
-    fn from(r: Repeat) -> Self {
-        match r {
-            Repeat::Off => lc::Repeat::Off,
-            Repeat::File => lc::Repeat::File,
-            Repeat::Folder => lc::Repeat::Folder,
-        }
-    }
-}
+mirror_enum!(lc::Repeat, Repeat; Off, File, Folder);
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Settings {
@@ -102,6 +94,8 @@ pub struct Settings {
     pub remember_recent: bool,
     /// Compress the dynamics and lift the centre channel so speech is easier to follow.
     pub clearer_dialogue: bool,
+    /// Send the audio as an encoded bitstream to a receiver (HDMI or S/PDIF), so the receiver decodes it and sets the volume.
+    pub audio_passthrough: bool,
     /// mpv name of the audio output device; `None` follows the system default.
     pub audio_device: Option<String>,
     pub hardware_decoding: bool,
@@ -131,6 +125,17 @@ pub struct Settings {
     pub translate_auto: bool,
     /// The user asked not to be offered the automatic translation again.
     pub translate_never_ask: bool,
+    /// Save complete generated and translated subtitles next to the video.
+    pub save_subtitles_next_to_video: bool,
+    /// What happens in an intro, recap, credits or preview chapter.
+    pub skip_intro: SkipMode,
+    /// The next episode starts by itself, after a countdown the user can cancel.
+    pub auto_next_episode: bool,
+    /// What the sleep timer does when it ends.
+    pub sleep_action: SleepAction,
+    /// Seconds each picture stays on screen during a slideshow (1..=3600).
+    #[uniffi(default = 5)]
+    pub slideshow_interval_secs: u32,
 }
 
 /// The model that recognizes the speech: automatic, accurate (large) or fast (small).
@@ -165,6 +170,7 @@ impl From<lc::Settings> for Settings {
             remember_position: s.remember_position,
             remember_recent: s.remember_recent,
             clearer_dialogue: s.clearer_dialogue,
+            audio_passthrough: s.audio_passthrough,
             audio_device: s.audio_device,
             hardware_decoding: s.hardware_decoding,
             seek_step_secs: s.seek_step_secs,
@@ -182,6 +188,11 @@ impl From<lc::Settings> for Settings {
             translation_choice: s.translation_choice.into(),
             translate_auto: s.translate_auto,
             translate_never_ask: s.translate_never_ask,
+            save_subtitles_next_to_video: s.save_subtitles_next_to_video,
+            skip_intro: s.skip_intro.into(),
+            auto_next_episode: s.auto_next_episode,
+            sleep_action: s.sleep_action.into(),
+            slideshow_interval_secs: s.slideshow_interval_secs,
         }
     }
 }
@@ -202,6 +213,7 @@ impl Settings {
             remember_position: self.remember_position,
             remember_recent: self.remember_recent,
             clearer_dialogue: self.clearer_dialogue,
+            audio_passthrough: self.audio_passthrough,
             audio_device: self.audio_device,
             hardware_decoding: self.hardware_decoding,
             seek_step_secs: self.seek_step_secs,
@@ -219,6 +231,11 @@ impl Settings {
             translation_choice: self.translation_choice.into(),
             translate_auto: self.translate_auto,
             translate_never_ask: self.translate_never_ask,
+            save_subtitles_next_to_video: self.save_subtitles_next_to_video,
+            skip_intro: self.skip_intro.into(),
+            auto_next_episode: self.auto_next_episode,
+            sleep_action: self.sleep_action.into(),
+            slideshow_interval_secs: self.slideshow_interval_secs,
             ..base
         }
     }

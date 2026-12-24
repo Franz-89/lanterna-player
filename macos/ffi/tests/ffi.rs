@@ -75,8 +75,21 @@ impl PlayerListener for Recorder {
         self.ev.lock().unwrap().errors.push(message);
         self.cv.notify_all();
     }
+    fn on_address_error(&self, message: String) {
+        self.ev.lock().unwrap().errors.push(message);
+        self.cv.notify_all();
+    }
     fn on_playback_restarted(&self) {}
+    fn on_file_skipped(&self, _: String) {}
     fn on_slow_playback(&self) {}
+    fn on_log_colors_unavailable(&self, _: String, _: String) {}
+    fn on_hdr_picture_changed(&self, _: bool) {}
+    fn on_picture_rotation_saved(&self, _: bool) {}
+    fn on_edit_ready(&self, _: Option<Arc<EditFailure>>) {}
+    fn on_edit_saved(&self, _: EditSaveEnd) {}
+    fn on_edit_ended(&self, _: EditEnd) {}
+    fn on_file_preparing(&self, _: bool) {}
+    fn on_model_refused(&self, _: Option<String>) {}
     fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
     fn on_projection_changed(&self, projection: Projection) {
         self.ev.lock().unwrap().projections.push(projection);
@@ -97,6 +110,7 @@ fn make(mpv: &str, dir: &Path, rec: &Arc<Recorder>) -> Arc<Player> {
         }],
         settings,
         rec.clone(),
+        None,
     )
     .unwrap()
 }
@@ -201,6 +215,7 @@ fn errors_are_mapped() {
         vec![],
         load_settings(dir.path().to_string_lossy().into_owned(), None).unwrap(),
         rec,
+        None,
     );
     assert!(matches!(err, Err(LanternaError::LibraryLoad { .. })));
 
@@ -223,6 +238,9 @@ fn render_api_requires_a_player_with_render_api() {
             0
         }
         fn on_frame_ready(&self) {}
+        fn save_still(&self, _: Still, _: String) -> bool {
+            false
+        }
     }
     let dir = tempfile::tempdir().unwrap();
     let rec = Arc::new(Recorder::default());
@@ -269,7 +287,6 @@ fn settings_round_trip_through_mirror_types() {
     save_settings(s.clone(), d.clone()).unwrap();
     assert_eq!(load_settings(d, None).unwrap(), s);
     assert!(!default_dirs().config_dir.is_empty());
-    assert!(!os_language().is_empty());
 }
 
 #[test]
@@ -315,6 +332,7 @@ fn saving_keeps_the_core_settings_the_mirror_does_not_carry() {
     s.subtitle_background = true;
     s.remember_recent = false;
     s.clearer_dialogue = true;
+    s.audio_passthrough = true;
     s.audio_device = Some("coreaudio/speakers".into());
     save_settings(s.clone(), d.clone()).unwrap();
     let after = lc::Settings::load(dir.path()).unwrap();
@@ -324,7 +342,12 @@ fn saving_keeps_the_core_settings_the_mirror_does_not_carry() {
     assert!(after.translate_never_ask);
     assert_eq!(after.volume, 77);
     assert_eq!(after.subtitle_scale, lc::SubtitleSize::Large);
-    assert!(after.subtitle_background && !after.remember_recent && after.clearer_dialogue);
+    assert!(
+        after.subtitle_background
+            && !after.remember_recent
+            && after.clearer_dialogue
+            && after.audio_passthrough
+    );
     assert_eq!(after.audio_device.as_deref(), Some("coreaudio/speakers"));
     // A fresh process (no settings loaded yet) saving over an existing file keeps the other fields too.
     assert_eq!(load_settings(d, None).unwrap(), s);
@@ -357,9 +380,7 @@ fn recent_history_records_orders_and_clears() {
 }
 
 #[test]
-fn format_helpers_expose_the_core_lists() {
-    assert!(video_extensions().contains(&"mp4".to_string()));
-    assert!(audio_extensions().contains(&"mp3".to_string()));
+fn format_helpers_expose_the_core_kinds() {
     assert_eq!(
         media_kind_of_path("/x/clip.MP4".into()),
         Some(MediaKind::Video)
@@ -368,9 +389,11 @@ fn format_helpers_expose_the_core_lists() {
         media_kind_of_path("/x/song.mp3".into()),
         Some(MediaKind::Audio)
     );
+    assert_eq!(
+        media_kind_of_path("/x/photo.JPG".into()),
+        Some(MediaKind::Image)
+    );
     assert_eq!(media_kind_of_path("/x/notes.txt".into()), None);
-    assert!(is_media_file("/x/song.mp3".into()));
-    assert!(!is_media_file("/x/notes.txt".into()));
 }
 
 #[test]
@@ -381,10 +404,14 @@ fn initial_view_comes_from_the_projection() {
         yaw: 0.0,
         pitch: 0.0,
         roll: 0.0,
+        center_h: 0.0,
+        center_v: 0.0,
         coverage_h: 360.0,
         coverage_v: 180.0,
         source: ProjectionSource::None,
         lenses: None,
+        eac: None,
+        level: None,
     };
     assert_eq!(
         initial_view(flat.clone()),
@@ -493,4 +520,81 @@ fn first_run_languages_follow_the_given_language() {
     // The file now exists: a later load with another language keeps what was saved.
     let again = load_settings(d, Some("fr-FR".into())).unwrap();
     assert_eq!(again.audio_languages, s.audio_languages);
+}
+
+fn playing(path: &str, position: f64, duration: f64) -> PlaybackState {
+    PlaybackState {
+        path: Some(path.into()),
+        position,
+        duration,
+        paused: false,
+        volume: 100.0,
+        muted: false,
+        speed: 1.0,
+        audio_passthrough: false,
+        address_seekable: false,
+        address_preview: false,
+        audio_track: None,
+        subtitle_track: None,
+        secondary_subtitle_track: None,
+        eof_reached: false,
+        buffering: false,
+        buffered: 0.0,
+        slideshow: false,
+        motion: false,
+    }
+}
+
+#[test]
+fn recent_tracking_leaves_no_entry_for_a_picture() {
+    let t = RecentTracking::new();
+    let out = t.loaded(
+        "/p/photo.jpg".into(),
+        MediaKind::Image,
+        0.0,
+        None,
+        true,
+        1.0,
+    );
+    assert_eq!(out.current, None);
+    assert_eq!(out.previous, None);
+    assert_eq!(t.finish(), None);
+}
+
+#[test]
+fn a_picture_after_a_video_still_saves_the_videos_last_position() {
+    let t = RecentTracking::new();
+    let first = t.loaded("/p/a.mp4".into(), MediaKind::Video, 100.0, None, true, 0.0);
+    assert_eq!(first.current.map(|c| c.path), Some("/p/a.mp4".into()));
+    assert_eq!(t.track(playing("/p/a.mp4", 42.0, 100.0), 1.0), None);
+    let out = t.loaded(
+        "/p/photo.jpg".into(),
+        MediaKind::Image,
+        0.0,
+        None,
+        true,
+        2.0,
+    );
+    let previous = out.previous.expect("the video is saved");
+    assert_eq!(
+        (previous.path.as_str(), previous.position),
+        ("/p/a.mp4", 42.0)
+    );
+    assert_eq!(out.current, None);
+    // Nothing is tracked any more: the picture's state saves nothing, even after a long time.
+    assert_eq!(t.track(playing("/p/photo.jpg", 0.0, 0.0), 500.0), None);
+}
+
+#[test]
+fn recent_tracking_saves_every_thirty_seconds_and_continues_a_row() {
+    let t = RecentTracking::new();
+    t.continue_from("/p/a.mp4".into(), Some(30.0));
+    let out = t.loaded("/p/a.mp4".into(), MediaKind::Video, 100.0, None, true, 0.0);
+    assert_eq!(out.seek_to, Some(30.0));
+    assert_eq!(t.track(playing("/p/a.mp4", 31.0, 100.0), 29.0), None);
+    let due = t
+        .track(playing("/p/a.mp4", 60.0, 100.0), 31.0)
+        .expect("due");
+    assert_eq!(due.position, 60.0);
+    assert_eq!(t.finish().map(|p| p.position), Some(60.0));
 }

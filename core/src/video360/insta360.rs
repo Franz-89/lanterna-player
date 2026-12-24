@@ -16,7 +16,10 @@
 //! followed (not preceded) by a 6-byte descriptor `format u8, id u8, size u32 LE`, so the records are
 //! walked backwards from the footer. Record id 1 is the metadata, a protobuf message
 //! (format 1) with string fields 1 = serial number, 2 = camera type ("Insta360 X3"),
-//! 3 = firmware and 5 = the calibration string (see [`parse_calibration`]).
+//! 3 = firmware, 5 = text calibration (see [`parse_calibration`]), 26 = file group info
+//! (`type`, `index`, `identify`), 47 = `fov_type`, 54 = `offset_v3` unified-camera-model
+//! calibration (see [`parse_offset_v3`]), 57 = `focus_sensor`, 58 = `expect_output_type`;
+//! record id 3 holds the motion sensor.
 //!
 //! Nothing here can fail loudly: every reader returns `None` on garbage, truncated or oversized
 //! input, and the amount read is bounded (a trailer read takes at most 8 MiB: a 1 MiB metadata record plus two 3 MiB scan windows).
@@ -30,7 +33,8 @@ use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
-use crate::video360::projection::{BoxHdr, MAX_STEPS, box_header, children, read_at};
+use crate::common::binary::bmff::{BoxHdr, Walk, children, find_moov, track_entry};
+use crate::common::binary::read_at;
 
 /// Magic closing every Insta360 trailer.
 const MAGIC: &[u8; 32] = b"8db42d694ccc418790edff439fe026bf";
@@ -71,10 +75,58 @@ pub struct Calibration {
     pub eq_height: u32,
 }
 
+/// Per-lens unified camera model (Mei) calibration from `offset_v3` (metadata field 54).
+///
+/// Each lens carries 19 underscore-separated fields in the string:
+/// `xi_fx_fy_cx_cy_a1_a2_a3_tx_ty_tz_k1_k2_k3_p1_p2_eqW_eqH_id`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OffsetV3Lens {
+    /// Unified camera model mirror parameter (`xi`).
+    pub xi: f64,
+    pub fx: f64,
+    pub fy: f64,
+    pub cx: f64,
+    pub cy: f64,
+    pub angles: [f64; 3],
+    pub translation: [f64; 3],
+    /// Radial distortion `[k1, k2, k3]`.
+    pub k: [f64; 3],
+    /// Tangential distortion `[p1, p2]`.
+    pub p: [f64; 2],
+}
+
+/// The `offset_v3` calibration string of a clip (metadata field 54).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OffsetV3Calibration {
+    pub lenses: [OffsetV3Lens; 2],
+    pub eq_width: u32,
+    pub eq_height: u32,
+}
+
+/// Grouping metadata for split or paired recordings (`file_group_info`, metadata field 26).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileGroupInfo {
+    pub kind: u32,
+    pub index: u32,
+    /// Group / first-part identifier when the camera sets one (`None` on single-part clips).
+    pub identify: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrailerInfo {
     pub model: Option<String>,
     pub calibration: Option<Calibration>,
+    /// Detailed per-lens distortion calibration (`offset_v3`, metadata field 54), when present.
+    pub offset_v3: Option<OffsetV3Calibration>,
+    /// Multi-part / paired recording grouping (`file_group_info`, metadata field 26).
+    pub file_group: Option<FileGroupInfo>,
+    /// Lens field-of-view mode (`fov_type`, metadata field 47).
+    pub fov_type: Option<u32>,
+    /// Active sensor selection (`focusSensor`, metadata field 57: 1 = front, 2 = rear, 3 = all).
+    pub focus_sensor: Option<u32>,
+    /// Recording / stitch output mode (`expectOutputType`, metadata field 58: 0 = default,
+    /// 1 = insta_pano, 2 = multi_camera, 3 = one_take).
+    pub expect_output_type: Option<u32>,
     pub version: u32,
 }
 
@@ -160,4 +212,4 @@ pub use tracks::*;
 pub use trailer::*;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

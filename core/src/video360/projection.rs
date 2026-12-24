@@ -11,22 +11,26 @@
 //!   the first `Tracks` element (or the `SeekHead` when the clusters come first).
 //! - Insta360 `.insv` / `.lrv`: always a dual fisheye ([`ProjectionKind::DualFisheye`]), the lens
 //!   geometry built from the calibration in the trailer ([`crate::video360::insta360`], [`DualFisheye`]).
+//! - GoPro MAX `.360`: an equi-angular cubemap in two video tracks ([`ProjectionKind::Eac`], found
+//!   by content: [`crate::video360::gopro`]).
 //!
 //! Every read is bounded and every length is checked: truncated or garbage files give `None`, never
 //! a panic. [`detect`] is the entry point; files with other extensions are skipped without opening.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek};
 use std::path::Path;
 
-use crate::video360::{dji, horizon, insta360};
+use crate::video360::{dji, gopro, horizon, insta360};
 
 mod detection;
 mod fisheye;
-mod matroska;
+pub(crate) mod matroska;
 mod motion;
 mod mp4;
+mod picture;
 mod types;
+mod xmp;
 
 pub use detection::*;
 use matroska::*;
@@ -34,5 +38,7 @@ pub use motion::*;
 pub(crate) use mp4::*;
 pub use types::*;
 
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod tests;

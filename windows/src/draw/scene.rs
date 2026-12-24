@@ -5,17 +5,26 @@ use std::sync::Arc;
 
 use super::anim::settle;
 use super::gfx::{Canvas, Fonts, Gfx, Panel, Result};
-use super::widgets::{Kind, Slider, Widget, WidgetId, glyph};
+use super::icons::Icon;
+use super::widgets::{Kind, Slider, Widget, WidgetId};
 use super::{ThumbBitmap, Ui};
 use crate::controls::bottom_bar::{self, BarMode};
 use crate::controls::thumb::CoverArt;
 use crate::empty_state::empty;
+use crate::panels::about::about_panel;
+use crate::panels::gear::gear_panel;
+use crate::panels::photo_edit::{self, CropLayer};
+use crate::panels::playlist::playlist_panel;
+use crate::panels::settings::settings_panel;
+use crate::panels::shortcuts::shortcuts_panel;
 use crate::platform::util::Rect;
 use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
 use crate::view360::orient_sphere;
-use lanterna_kit::notice::{self, Severity};
+use lanterna_core::controls::TooltipContent;
+use lanterna_core::controls::notice::{self, Severity};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 
 /// The background owns the transform, the foreground owns the changing pixels.
 struct Glass {
@@ -26,7 +35,14 @@ struct Glass {
 impl Glass {
     fn new(gfx: &Gfx) -> Result<Self> {
         let back = Panel::new(gfx, &gfx.root)?;
-        let front = Panel::new(gfx, &back.visual)?;
+        let front = match Panel::new(gfx, &back.visual) {
+            Ok(front) => front,
+            Err(error) => {
+                // SAFETY: the back visual is attached to this root by Panel::new.
+                let _ = unsafe { gfx.root.RemoveVisual(&back.visual) };
+                return Err(error);
+            }
+        };
         Ok(Self { back, front })
     }
 
@@ -137,6 +153,20 @@ impl Widgets {
     }
 }
 
+#[derive(PartialEq)]
+struct PromptPaint {
+    rect: Rect,
+    label: &'static str,
+    message: Option<String>,
+    hot: bool,
+    pressed: bool,
+    focused: bool,
+    scale: f32,
+    countdown: Option<crate::series::prompts::CountdownClock>,
+}
+
+const PROMPT_FOCUS_PAD: f32 = 6.0;
+
 pub(crate) struct Scene {
     pub gfx: Gfx,
     lantern: Panel,
@@ -163,10 +193,24 @@ pub(crate) struct Scene {
     message_wrap_width: f32,
     message_severity: Severity,
     tooltip: Glass,
-    tooltip_size: (f32, f32),
+    /// The widths of the texts of the tooltip: the time or the name, and the chapter.
+    tooltip_texts: (f32, Option<f32>),
     settings: Option<Glass>,
+    crop: Option<CropLayer>,
     orient: Glass,
+    skip: Panel,
+    skip_paint: Option<PromptPaint>,
+    next: Panel,
+    next_paint: Option<PromptPaint>,
     audio: Option<AudioLayer>,
+    /// The 3D model: a visual under everything else that shows the swap chain of the renderer.
+    model: Option<ModelLayer>,
+}
+
+/// The visual of a 3D model and the number of the swap chain it shows.
+struct ModelLayer {
+    visual: IDCompositionVisual,
+    version: u64,
 }
 
 impl Scene {
@@ -197,25 +241,34 @@ impl Scene {
             message_wrap_width: 0.0,
             message_severity: Severity::Info,
             tooltip: Glass::new(&gfx)?,
-            tooltip_size: (0.0, 0.0),
+            tooltip_texts: (0.0, None),
             settings: None,
+            crop: None,
             orient: Glass::new(&gfx)?,
+            skip: Panel::new(&gfx, &gfx.root)?,
+            skip_paint: None,
+            next: Panel::new(&gfx, &gfx.root)?,
+            next_paint: None,
             audio: None,
+            model: None,
             gfx,
         })
     }
 
     pub fn present(&mut self, ui: &Ui) -> Result<()> {
+        self.model(ui)?;
         self.empty_state(ui)?;
         if ui.audio.is_some() || self.audio.is_some() {
             self.audio(ui)?;
         }
         self.controls(ui)?;
         self.orient(ui)?;
+        self.prompts(ui)?;
         self.feedback(ui)?;
         self.working(ui)?;
         self.preview(ui)?;
         self.settings(ui)?;
+        CropLayer::sync(&mut self.crop, &self.gfx, &self.top.visual, ui)?;
         self.gfx.commit()
     }
 
@@ -227,6 +280,41 @@ impl Scene {
         self.status_msg.clear();
         self.working.text.clear();
         self.bar_widgets.painted.clear();
+        self.skip_paint = None;
+        self.next_paint = None;
+        Ok(())
+    }
+
+    /// Puts the swap chain of the open 3D model at the bottom of the tree, or takes it away.
+    fn model(&mut self, ui: &Ui) -> Result<()> {
+        match (&ui.model_chain, &self.model) {
+            (Some((_, version)), Some(layer)) if layer.version == *version => {}
+            (Some((chain, version)), _) => {
+                // SAFETY: the visual and the root share the composition device; with a null
+                // reference and TRUE the visual goes to the bottom, under every panel.
+                unsafe {
+                    if let Some(old) = self.model.take() {
+                        self.gfx.root.RemoveVisual(&old.visual)?;
+                    }
+                    let visual = self.gfx.dcomp.CreateVisual()?;
+                    visual.SetContent(chain)?;
+                    self.gfx
+                        .root
+                        .AddVisual(&visual, true, None::<&IDCompositionVisual>)?;
+                    self.model = Some(ModelLayer {
+                        visual,
+                        version: *version,
+                    });
+                }
+            }
+            (None, Some(_)) => {
+                if let Some(old) = self.model.take() {
+                    // SAFETY: this visual belongs to the root.
+                    unsafe { self.gfx.root.RemoveVisual(&old.visual)? };
+                }
+            }
+            (None, None) => {}
+        }
         Ok(())
     }
 
@@ -238,9 +326,14 @@ impl Scene {
             }
             return Ok(());
         };
+        let dim = if ui.gear_ref().is_some() || ui.edit_ref().is_some() {
+            0.0
+        } else {
+            ui.settings_t()
+        };
         let layer = match &mut self.audio {
             Some(layer) if !view.dirty.get() => {
-                return layer.panel.set_opacity(1.0 - 0.58 * ui.settings_t());
+                return layer.panel.set_opacity(1.0 - 0.58 * dim);
             }
             Some(layer) => layer,
             None => {
@@ -273,7 +366,7 @@ impl Scene {
         let layout = ui.audio_layout().unwrap();
         let r = layout.bounds;
         let s = ui.scale;
-        layer.panel.set_opacity(1.0 - 0.58 * ui.settings_t())?;
+        layer.panel.set_opacity(1.0 - 0.58 * dim)?;
         layer.panel.set_offset(r.x * s, r.y * s)?;
         layer.panel.paint(&self.gfx, (r.w, r.h), s, true, |c| {
             layout.draw(
@@ -295,30 +388,29 @@ impl Scene {
             0.0
         };
         self.empty.set_opacity(opacity)?;
-        self.lantern.set_opacity(if ui.shown_recent().is_empty() {
-            opacity
-        } else {
-            0.0
-        })?;
+        self.lantern.set_opacity(opacity)?;
         if ui.empty_visible && ui.empty_dirty.get() {
             let r = ui.empty_rect_px();
             let (w, h, y) = (r.w / s, r.h / s, r.y / s);
             self.empty.set_offset(r.x, r.y)?;
-            // Keep the lens above the wordmark, leaving room for error feedback
-            // even in a minimum-height window. The button never moves independently.
-            if ui.shown_recent().is_empty() {
-                let g = theme::LANTERN_SIZE;
+            let g = theme::LANTERN_SIZE;
+            let (k, top) = if ui.shown_recent().is_empty() {
+                // Keep the lens above the wordmark, leaving room for error feedback
+                // even in a minimum-height window. The button never moves independently.
                 let base = theme::LANTERN_BASE;
                 let k = ((y + base - theme::OSD_PILL_H - 16.0) / (base - theme::LANTERN_TOP))
                     .clamp(0.55, 1.0);
-                self.lantern
-                    .paint(&self.gfx, (g, g), s, false, empty::lantern)?;
-                self.lantern.set_scale_about_center(k, g * s, g * s)?;
-                self.lantern.set_offset(
-                    (ui.client_px.0 as f32 - g * s) / 2.0,
-                    (y + (base - g / 2.0) * (1.0 - k)) * s,
-                )?;
-            }
+                (k, y + (base - g / 2.0) * (1.0 - k))
+            } else {
+                // Small lantern at the top of the block, centred above the title.
+                let k = theme::LANTERN_COMPACT;
+                (k, empty::lantern_offset_y(y, theme::LANTERN_TOP, k))
+            };
+            self.lantern
+                .paint(&self.gfx, (g, g), s, false, empty::lantern)?;
+            self.lantern.set_scale_about_center(k, g * s, g * s)?;
+            self.lantern
+                .set_offset((ui.client_px.0 as f32 - g * s) / 2.0, top * s)?;
             let widgets = &ui.empty_widgets;
             let language = strings::language();
             let changed = self.empty_widgets.changed(widgets)
@@ -353,11 +445,18 @@ impl Scene {
     fn controls(&mut self, ui: &Ui) -> Result<()> {
         let s = ui.scale;
         let t = ui.controls_t;
-        let show_title = ui.bar.mode == BarMode::Full && ui.audio.is_none() && !ui.title.is_empty();
+        let show_title = matches!(
+            ui.bar.mode,
+            BarMode::Timeline | BarMode::Picture | BarMode::Model
+        ) && ui.audio.is_none()
+            && !ui.title.is_empty();
         self.top.set_opacity(if show_title { t } else { 0.0 })?;
-        self.bar
-            .back
-            .set_opacity(t * (1.0 - 0.58 * ui.settings_t()))?;
+        let dim = if ui.gear_ref().is_some() || ui.edit_ref().is_some() {
+            0.0
+        } else {
+            ui.settings_t()
+        };
+        self.bar.back.set_opacity(t * (1.0 - 0.58 * dim))?;
         if t <= 0.0 {
             return Ok(());
         }
@@ -388,12 +487,16 @@ impl Scene {
             }
         }
         let r = ui.bar_rect_px();
-        let slide = (1.0 - settle(t)) * theme::BAR_SLIDE;
-        let body = Rect::new(r.x / s, r.y / s + slide, ui.bar.width, ui.bar.mode.height());
-        let radius = if ui.bar.mode == BarMode::Audio {
-            12.0
-        } else {
-            body.h / 2.0
+        let slide = ui.bar_slide_dip();
+        let body = Rect::new(
+            r.x / s,
+            r.y / s + slide,
+            ui.bar.width(),
+            ui.bar.mode.height(),
+        );
+        let radius = match ui.bar.mode {
+            BarMode::Compact => theme::AUDIO_BAR_RADIUS,
+            BarMode::Pip | BarMode::Timeline | BarMode::Picture | BarMode::Model => body.h / 2.0,
         };
         self.bar.place(&self.gfx, s, body, radius, theme::GLASS)?;
         if ui.bar_dirty.get() {
@@ -408,6 +511,56 @@ impl Scene {
             self.bar_widgets
                 .sync(&self.gfx, &self.bar.front, s, widgets)?;
             ui.bar_dirty.set(false);
+        }
+        Ok(())
+    }
+
+    fn prompts(&mut self, ui: &Ui) -> Result<()> {
+        let now = std::time::Instant::now();
+        let pad = PROMPT_FOCUS_PAD;
+        let s = ui.scale;
+        for (layer, cached, prompt) in [
+            (
+                &mut self.skip,
+                &mut self.skip_paint,
+                ui.prompts.skip.as_ref(),
+            ),
+            (
+                &mut self.next,
+                &mut self.next_paint,
+                ui.prompts.next.as_ref(),
+            ),
+        ] {
+            let Some(prompt) = prompt.filter(|p| p.button.visible) else {
+                layer.set_opacity(0.0)?;
+                *cached = None;
+                continue;
+            };
+            let state = PromptPaint {
+                rect: prompt.button.rect,
+                label: prompt.label,
+                message: prompt.message.clone(),
+                hot: prompt.button.hot,
+                pressed: prompt.button.pressed,
+                focused: prompt.button.focused,
+                scale: s,
+                countdown: prompt.countdown,
+            };
+            let running = prompt.countdown.is_some_and(|c| c.running);
+            let changed = running || cached.as_ref() != Some(&state);
+            let r = prompt.button.rect;
+            layer.set_opacity(1.0)?;
+            layer.set_offset((r.x - pad) * s, (r.y - pad) * s)?;
+            layer.paint(
+                &self.gfx,
+                (r.w + 2.0 * pad, r.h + 2.0 * pad),
+                s,
+                changed,
+                |c| prompt.draw(c, pad, now),
+            )?;
+            if changed {
+                *cached = Some(state);
+            }
         }
         Ok(())
     }
@@ -453,20 +606,12 @@ impl Scene {
                     let d = theme::GLYPH_DIAMETER;
                     let body = Rect::new((g - d) / 2.0, (g - d) / 2.0, d, d);
                     c.glass(body, d / 2.0, theme::GLASS)?;
-                    let (icon, dx) = if ui.playing {
-                        (glyph::PAUSE, 0.0)
+                    let icon = if ui.playing {
+                        Icon::Pause
                     } else {
-                        (glyph::PLAY, 1.5)
+                        Icon::PlayArrow
                     };
-                    c.icon(
-                        icon,
-                        Rect {
-                            x: body.x + dx,
-                            ..body
-                        },
-                        theme::GLYPH_ICON_SIZE,
-                        theme::TEXT,
-                    );
+                    c.icon(icon, body, theme::GLYPH_ICON_SIZE * 1.35, theme::TEXT)?;
                     Ok(())
                 })?;
             self.playing = ui.playing;
@@ -485,10 +630,7 @@ impl Scene {
                 self.status_width = self.gfx.fonts.measure(&ui.status, &self.gfx.fonts.osd);
             }
             let (pad, h) = (theme::OSD_PAD_X, theme::OSD_PILL_H);
-            let width = (self.status_width.ceil() + 2.0 * pad + 4.0)
-                .min(theme::OSD_W)
-                .min(cw - 16.0)
-                .max(1.0);
+            let width = notice::pill_width(self.status_width, Severity::Info, cw);
             // Centred over the video; below the message line where that is taken (audio window, small window).
             // A notice that wrapped onto several lines is taller: stay below it.
             let extra = if ui.osd_alpha > 0.0 && !ui.osd_text.is_empty() {
@@ -496,13 +638,9 @@ impl Scene {
             } else {
                 0.0
             };
-            let y = if ui.bar.mode == BarMode::Pip {
-                8.0 + h + 8.0 + extra
-            } else if ui.audio.is_some() {
-                theme::OSD_TOP + h + 8.0 + extra
-            } else {
-                ((ch - h) / 2.0).max(theme::OSD_TOP + h + 8.0 + extra)
-            };
+            let pip = ui.bar.mode == BarMode::Pip;
+            let notice_top = if pip { 8.0 } else { theme::OSD_TOP };
+            let y = notice::status_top(ch, notice_top, extra, pip || ui.audio.is_some());
             self.status.place(
                 &self.gfx,
                 s,
@@ -557,8 +695,12 @@ impl Scene {
             let h = notice::pill_height(lines);
             let x = (cw - width) / 2.0;
             let y = if ui.empty_visible {
-                theme::OSD_TOP
-                    .min(((ch - theme::EMPTY_H) / 2.0 + theme::LANTERN_TOP - h - 8.0).max(6.0))
+                let above = if ui.shown_recent().is_empty() {
+                    (ch - theme::EMPTY_H) / 2.0 + theme::LANTERN_TOP
+                } else {
+                    ui.empty_rect_px().y / ui.scale
+                };
+                theme::OSD_TOP.min((above - h - 8.0).max(6.0))
             } else if ui.bar.mode == BarMode::Pip {
                 8.0
             } else if ui.audio.is_none()
@@ -660,64 +802,51 @@ impl Scene {
             return self.tooltip.back.set_opacity(0.0);
         };
         let s = ui.scale;
-        let bar_y = ui.bar_rect_px().y / s;
-        let pad = theme::TOOLTIP_PAD;
-        let caption = theme::TOOLTIP_CAPTION_H;
-        let changed = ui.tooltip_dirty.get();
-        let th = (theme::TOOLTIP_THUMB_W / ui.thumb_aspect)
-            .min(theme::TOOLTIP_THUMB_MAX_H)
-            .min((bar_y - theme::TOOLTIP_GAP - caption - pad - 8.0).max(0.0));
-        let tw = (th * ui.thumb_aspect).min(theme::TOOLTIP_THUMB_W);
-        let image = v.with_thumb && th > 1.0 && tw > 1.0;
-        if changed {
-            let text = self
-                .gfx
-                .fonts
-                .measure(&v.text, &self.gfx.fonts.button)
-                .ceil()
-                + 32.0;
-            let w = if image {
-                (tw + 2.0 * pad).max(text)
-            } else {
-                text
+        let (anchor_x, anchor_y) = if let Some(id) = v.prompt {
+            let Some(r) = ui.prompts.widget_rect(id) else {
+                return self.tooltip.back.set_opacity(0.0);
             };
-            self.tooltip_size = (
-                w.min(theme::TOOLTIP_MAX_W),
-                if image { pad + th + caption } else { caption },
-            );
+            (r.center().0, r.y)
+        } else {
+            (v.anchor_px / s, ui.bar_rect_px().y / s)
+        };
+        let chapter = v.chapter.as_deref().filter(|c| !c.is_empty());
+        let changed = ui.tooltip_dirty.get();
+        if changed {
+            let fonts = &self.gfx.fonts;
+            let width = |text: &str| fonts.measure(text, &fonts.button);
+            self.tooltip_texts = (width(&v.text), chapter.map(width));
         }
-        let (w, h) = self.tooltip_size;
-        let max_x = (ui.content_width_dip() - w - 8.0).max(8.0);
-        let x = (v.anchor_px / s - w / 2.0).clamp(8.0, max_x);
-        let y = (bar_y - theme::TOOLTIP_GAP - h).max(0.0);
-        let radius = theme::TOOLTIP_RADIUS.min(h / 2.0);
-        self.tooltip.place(
-            &self.gfx,
-            s,
-            Rect::new(x, y, w, h),
-            radius,
-            theme::FLOATING_GLASS,
-        )?;
+        let (text_w, chapter_w) = self.tooltip_texts;
+        let thumb = ui.thumb.as_ref().filter(|_| v.with_thumb);
+        let place = TooltipContent {
+            anchor_x,
+            above_y: anchor_y,
+            free_w: ui.content_width_dip(),
+            text_w,
+            chapter_w,
+            picture: thumb.map(|_| ui.thumb_aspect),
+        }
+        .layout();
+        let (body, radius) = (place.body, place.radius);
+        self.tooltip
+            .place(&self.gfx, s, body, radius, theme::FLOATING_GLASS)?;
         self.tooltip
             .front
-            .paint(&self.gfx, (w, h), s, changed, |c: &Canvas| {
-                if image {
-                    let area = Rect::new((w - tw) / 2.0, pad, tw, th);
-                    let inner = (radius - pad).min(tw / 2.0).min(th / 2.0);
-                    match &ui.thumb {
-                        Some(t) => {
-                            c.draw_bitmap_rounded(&t.bitmap, t.w as f32, t.h as f32, area, inner)?
-                        }
-                        None => c.fill_rrect(area, inner, theme::THUMB_PLACEHOLDER),
-                    }
+            .paint(&self.gfx, (body.w, body.h), s, changed, |c: &Canvas| {
+                if let Some((t, area)) = thumb.zip(place.picture) {
+                    let inner = (radius - theme::TOOLTIP_PAD)
+                        .min(area.w / 2.0)
+                        .min(area.h / 2.0);
+                    c.draw_bitmap_rounded(&t.bitmap, t.w as f32, t.h as f32, area, inner)?;
                     c.stroke_rrect(area, inner, c.hairline(), theme::BUTTON_BORDER);
                 }
-                c.text(
-                    &v.text,
-                    Rect::new(12.0, h - caption, w - 24.0, caption),
-                    &c.fonts.button,
-                    theme::TEXT,
-                );
+                if let Some((name, area)) = chapter.zip(place.chapter) {
+                    c.text(name, area, &c.fonts.button, theme::TEXT);
+                    c.text(&v.text, place.text, &c.fonts.time, theme::TEXT_DIM);
+                } else {
+                    c.text(&v.text, place.text, &c.fonts.button, theme::TEXT);
+                }
                 Ok(())
             })?;
         ui.tooltip_dirty.set(false);
@@ -738,35 +867,60 @@ impl Scene {
         };
         let s = ui.scale;
         let r = ui.settings_rect_px();
-        let slide = (1.0 - settle(settings.t)) * theme::SETTINGS_SLIDE;
-        let height = match (&settings.about, &settings.shortcuts, &settings.playlist) {
-            (Some(a), _, _) => a.height,
-            (_, Some(p), _) => p.height,
-            (_, _, Some(p)) => p.height,
+        let is_gear = settings.gear.is_some();
+        let height = match (
+            &settings.about,
+            &settings.shortcuts,
+            &settings.playlist,
+            &settings.gear,
+        ) {
+            (Some(a), _, _, _) => a.height,
+            (_, Some(p), _, _) => p.height,
+            (_, _, Some(p), _) => p.height,
+            (_, _, _, Some(g)) => g.height(),
             _ => settings.model.height,
         };
-        let body = Rect::new(r.x / s + slide, r.y / s, ui.overlay_width(), height);
-        layer.place(
-            &self.gfx,
-            s,
-            body,
-            theme::SETTINGS_RADIUS,
-            theme::SETTINGS_BG,
-        )?;
+        let body = if is_gear {
+            Rect::new(r.x / s, r.y / s, ui.overlay_width(), height)
+        } else {
+            let slide = (1.0 - settle(settings.t)) * theme::SETTINGS_SLIDE;
+            Rect::new(r.x / s + slide, r.y / s, ui.overlay_width(), height)
+        };
+        let radius = if is_gear {
+            theme::GEAR_RADIUS
+        } else {
+            theme::SETTINGS_RADIUS
+        };
+        layer.place(&self.gfx, s, body, radius, theme::SETTINGS_BG)?;
         layer.back.set_opacity(settings.t)?;
         layer.front.paint(
             &self.gfx,
             (body.w, body.h),
             s,
             ui.settings_dirty.get(),
-            |c| match (&settings.about, &settings.shortcuts, &settings.playlist) {
-                (Some(about), _, _) => about.draw(c),
-                (_, Some(shortcuts), _) => shortcuts.draw(c),
-                (_, _, Some(playlist)) => playlist.draw(c),
-                _ => settings.model.draw(c),
+            |c| match (
+                &settings.about,
+                &settings.shortcuts,
+                &settings.playlist,
+                &settings.gear,
+            ) {
+                (Some(about), _, _, _) => about_panel::draw(about, c),
+                (_, Some(shortcuts), _, _) => shortcuts_panel::draw(shortcuts, c),
+                (_, _, Some(playlist), _) => playlist_panel::draw(playlist, c),
+                (_, _, _, Some(gear)) => gear_panel::draw(gear, c),
+                _ => match &settings.edit {
+                    Some(edit) => photo_edit::draw(edit, c),
+                    None => settings_panel::draw(&settings.model, c),
+                },
             },
         )?;
         ui.settings_dirty.set(false);
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn prompts_use_plain_composition_surfaces() {
+    let _: fn(&Scene) -> (&Panel, &Panel) = |scene| (&scene.skip, &scene.next);
 }

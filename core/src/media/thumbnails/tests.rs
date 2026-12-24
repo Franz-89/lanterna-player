@@ -1,5 +1,6 @@
 use super::*;
 use crate::video360::test_support::existing_camera_sample;
+use std::io::Write;
 
 #[test]
 fn find_frame_accepts_any_frame_number_and_clear_removes_old_frames() {
@@ -98,14 +99,30 @@ fn only_insta360_thumbnails_get_a_versioned_cache_name() {
 
 #[test]
 fn the_filter_is_computed_once_per_file() {
-    let mut cache = Some((PathBuf::from("a.insv"), Some("kept".to_string())));
+    // Paths that are not on disk have the empty identity.
+    let mut cache = Some((
+        PathBuf::from("a.insv"),
+        String::new(),
+        Some("kept".to_string()),
+    ));
     assert_eq!(
         cached_filter(&mut cache, Path::new("a.insv")).as_deref(),
         Some("kept")
     );
     // Another file replaces the remembered one.
     assert_eq!(cached_filter(&mut cache, Path::new("b.mp4")), None);
-    assert_eq!(cache, Some((PathBuf::from("b.mp4"), None)));
+    assert_eq!(cache, Some((PathBuf::from("b.mp4"), String::new(), None)));
+}
+
+#[test]
+fn a_file_replaced_in_place_gets_its_filter_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.mp4");
+    std::fs::write(&path, b"one").unwrap();
+    let key = file_key(&path).unwrap();
+    let mut cache = Some((path.clone(), key, Some("stale".to_string())));
+    std::fs::write(&path, b"another, longer file").unwrap();
+    assert_eq!(cached_filter(&mut cache, &path), None);
 }
 
 #[test]
@@ -156,4 +173,210 @@ fn other_files_get_no_filter() {
         insta360_filter(Path::new("Z:/missing/VID_1_00_001.insv")),
         None
     );
+}
+
+#[test]
+fn a_remote_cover_job_loads_with_the_restricted_protocols_and_no_references() {
+    let remote = cover_options(true);
+    assert!(remote.contains("access-references=no"), "{remote}");
+    assert!(remote.contains(&address::load_options()), "{remote}");
+    // A local file keeps the plain options: nothing to restrict.
+    let local = cover_options(false);
+    assert!(!local.contains("access-references") && !local.contains("protocol_whitelist"));
+    assert!(local.starts_with("vid=no,"));
+}
+
+/// A generator whose mpv never starts: whatever it makes, it makes without libmpv.
+fn generator_without_mpv(cache: &Path) -> ThumbnailGenerator {
+    let work = cache.join(format!("{}test", cache::WORK_PREFIX));
+    ThumbnailGenerator::spawn(Engine::unavailable(work), cache).unwrap()
+}
+
+fn write_model(path: &Path, size: f32) {
+    let triangles = crate::model3d::testing::cube()
+        .into_iter()
+        .map(|t| t.map(|v| v.map(|c| c * size)))
+        .collect::<Vec<_>>();
+    std::fs::write(
+        path,
+        crate::model3d::testing::binary_stl(b"model", &triangles),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_model_gets_a_jpeg_without_mpv_whatever_the_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = dir.path().join("part.stl");
+    write_model(&model, 1.0);
+    let generator = generator_without_mpv(&dir.path().join("cache"));
+    let first = generator.thumbnail_at(&model, 0.0).unwrap();
+    assert_eq!(first.file_name().unwrap(), MODEL_FILE);
+    let bytes = std::fs::read(&first).unwrap();
+    assert_eq!(&bytes[..3], &[0xFF, 0xD8, 0xFF]);
+    let (w, h) = {
+        use ::image::ImageDecoder;
+        ::image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&bytes))
+            .unwrap()
+            .dimensions()
+    };
+    assert_eq!((w, h), (MODEL_WIDTH, MODEL_HEIGHT));
+    // Another time is the same picture, from the cache.
+    assert_eq!(generator.thumbnail_at(&model, 3600.0).unwrap(), first);
+    // A model has no cover.
+    assert_eq!(generator.cover_art(&model).unwrap(), None);
+    // What needs mpv fails, and does not break the next model.
+    let video = dir.path().join("clip.mp4");
+    std::fs::write(&video, b"not a video").unwrap();
+    assert!(matches!(
+        generator.thumbnail_at(&video, 1.0),
+        Err(CoreError::Unsupported(_))
+    ));
+    assert_eq!(generator.thumbnail_at(&model, 0.0).unwrap(), first);
+}
+
+#[test]
+fn the_picture_of_a_model_is_kept_until_the_file_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = dir.path().join("part.stl");
+    write_model(&model, 1.0);
+    let generator = generator_without_mpv(&dir.path().join("cache"));
+    let first = generator.thumbnail_at(&model, 0.0).unwrap();
+    let made = std::fs::metadata(&first).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(generator.thumbnail_at(&model, 0.0).unwrap(), first);
+    assert_eq!(std::fs::metadata(&first).unwrap().modified().unwrap(), made);
+
+    // A new file under the same name (another size and time) has its own folder and picture.
+    write_model(&model, 2.0);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&model)
+        .unwrap()
+        .write_all(&[0; 50])
+        .unwrap();
+    let second = generator.thumbnail_at(&model, 0.0).unwrap();
+    assert_ne!(second.parent(), first.parent());
+    assert!(second.is_file() && first.is_file());
+}
+
+#[test]
+fn a_huge_or_broken_model_is_refused_without_a_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let generator = generator_without_mpv(&dir.path().join("cache"));
+    let huge = dir.path().join("huge.stl");
+    let file = std::fs::File::create(&huge).unwrap();
+    file.set_len(MAX_MODEL_BYTES + 1).unwrap();
+    drop(file);
+    assert!(matches!(
+        generator.thumbnail_at(&huge, 0.0),
+        Err(CoreError::Unsupported(_))
+    ));
+    let broken = dir.path().join("broken.obj");
+    std::fs::write(&broken, b"f 1 2 3\n").unwrap();
+    assert!(generator.thumbnail_at(&broken, 0.0).is_err());
+    let missing = dir.path().join("missing.glb");
+    assert!(generator.thumbnail_at(&missing, 0.0).is_err());
+    // Nothing is left in the cache but the folders of finished pictures.
+    let leftovers = std::fs::read_dir(dir.path().join("cache"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter(|e| {
+            std::fs::read_dir(e.path())
+                .unwrap()
+                .flatten()
+                .any(|f| f.file_name().to_string_lossy().ends_with(".tmp"))
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+#[test]
+fn a_newer_request_cancels_the_waiting_ones_of_its_file_only() {
+    let mut queue = Queue::default();
+    let mut push = |file: &str, request| {
+        let (tx, rx) = channel();
+        queue.push(Job {
+            path: file.into(),
+            source: file.into(),
+            out: "out.jpg".into(),
+            request,
+            tx,
+        });
+        rx
+    };
+    let old = push("a.stl", Request::Model);
+    let other = push("b.mp4", Request::Thumbnail(5.0));
+    let new = push("a.stl", Request::Model);
+    assert_eq!(old.try_recv().unwrap(), Err(CoreError::Cancelled));
+    assert!(other.try_recv().is_err() && new.try_recv().is_err());
+    let waiting: Vec<_> = queue.jobs.iter().map(|j| j.path.clone()).collect();
+    assert_eq!(waiting, [PathBuf::from("b.mp4"), PathBuf::from("a.stl")]);
+}
+
+#[test]
+fn a_model_at_an_address_has_no_picture_and_never_reaches_mpv() {
+    let dir = tempfile::tempdir().unwrap();
+    let generator = generator_without_mpv(&dir.path().join("cache"));
+    let result = generator.thumbnail_at(Path::new("https://example.com/part.glb"), 0.0);
+    assert!(
+        matches!(&result, Err(CoreError::Unsupported(m)) if m.contains("address")),
+        "{result:?}"
+    );
+    assert!(!generator.unavailable());
+}
+
+#[test]
+fn the_generator_says_when_its_mpv_cannot_start_and_only_then() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = dir.path().join("part.stl");
+    write_model(&model, 1.0);
+    let generator = generator_without_mpv(&dir.path().join("cache"));
+    // Models need no mpv: a generator that only serves them is not unavailable.
+    generator.thumbnail_at(&model, 0.0).unwrap();
+    assert!(!generator.unavailable());
+    let video = dir.path().join("clip.mp4");
+    std::fs::write(&video, b"not a video").unwrap();
+    assert!(generator.thumbnail_at(&video, 1.0).is_err());
+    assert!(generator.unavailable());
+}
+
+#[test]
+fn a_model_with_a_missing_file_gets_a_picture_that_is_drawn_again_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let obj = dir.path().join("part.obj");
+    std::fs::write(
+        &obj,
+        "mtllib part.mtl\nusemtl red\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+    )
+    .unwrap();
+    let generator = generator_without_mpv(&dir.path().join("cache"));
+    let first = generator.thumbnail_at(&obj, 0.0).unwrap();
+    assert_eq!(first.file_name().unwrap(), MODEL_PARTIAL_FILE);
+    // Served as it is while it is fresh.
+    assert_eq!(generator.thumbnail_at(&obj, 0.0).unwrap(), first);
+    let made = std::fs::metadata(&first).unwrap().modified().unwrap();
+    // Once the library exists and the partial picture is old, the real one is made.
+    std::fs::write(dir.path().join("part.mtl"), "newmtl red\nKd 1 0 0\n").unwrap();
+    let old = made - PARTIAL_TTL - Duration::from_secs(1);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&first)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let second = generator.thumbnail_at(&obj, 0.0).unwrap();
+    assert_eq!(second.file_name().unwrap(), MODEL_FILE);
+    // The final picture takes over at once, whatever the age of the partial one.
+    assert_eq!(generator.thumbnail_at(&obj, 0.0).unwrap(), second);
+}
+
+#[test]
+fn buckets_are_five_seconds() {
+    assert_eq!(bucket_of(0.0), 0);
+    assert_eq!(bucket_of(4.99), 0);
+    assert_eq!(bucket_of(5.0), 1);
+    assert_eq!(bucket_of(-3.0), 0);
+    assert_eq!(bucket_of(f64::NAN), 0);
 }

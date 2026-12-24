@@ -3,23 +3,20 @@
 use crate::controls::layout::Rect;
 use crate::draw::paint::{Align, Font, Painter};
 use crate::i18n;
+use crate::input::text_of;
 use crate::panels::about::{AboutPanel, Part as AboutPart};
 use crate::panels::panel::Frame;
 use crate::panels::panel::frame;
 use crate::panels::panel::highlight;
 use crate::theme::{self, Color};
 use gtk::prelude::*;
+use lanterna_core::panels::about::LANTERN_SCALE;
+use lanterna_core::panels::inner_width;
 
 // ------------------------------------------------------------------------------------------ about
 
-/// Scale of the lantern picture on the about panel.
-pub(crate) const LANTERN_K: f32 = 0.62;
-
 pub fn draw_about(p: &Painter, a: &AboutPanel) {
-    let close_bg = highlight(
-        a.hot == Some(AboutPart::Close),
-        a.pressed == Some(AboutPart::Close),
-    );
+    let close_bg = highlight(a.hot, a.pressed, AboutPart::Close);
     let f = Frame {
         title: i18n::menu_about(),
         close_bg,
@@ -30,12 +27,12 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
     };
     frame(p, f, || {
         let x = theme::SETTINGS_PAD;
-        let iw = AboutPanel::inner_w();
+        let iw = inner_width();
         let sy = a.scroll;
         let l = a.layout();
 
         // The lantern of the empty state, scaled down, centred on the panel.
-        let k = LANTERN_K;
+        let k = LANTERN_SCALE;
         p.snap.save();
         p.translate(
             theme::SETTINGS_W / 2.0 - theme::LANTERN_SIZE / 2.0 * k,
@@ -81,7 +78,7 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
             p.fill_rrect(
                 r,
                 radius,
-                highlight(a.hot == Some(part), a.pressed == Some(part)).unwrap_or(theme::BUTTON_BG),
+                highlight(a.hot, a.pressed, part).unwrap_or(theme::BUTTON_BG),
             );
             p.stroke_rrect(r, radius, p.hairline, theme::BUTTON_BORDER);
             p.stroke_rrect(r.inflate(-1.0, -1.0), radius - 1.0, 1.0, Color::black(0.15));
@@ -127,7 +124,7 @@ pub fn draw_about(p: &Painter, a: &AboutPanel) {
                 theme::TEXT,
             );
             p.text(
-                &comp.detail(),
+                &comp.detail(&text_of),
                 Rect::new(r.x, r.y + 22.0, r.w, 18.0),
                 Align::Left,
                 Font::NOTE,

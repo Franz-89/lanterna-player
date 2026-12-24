@@ -5,12 +5,12 @@ description: About overlay panel per platform: version, the list of bundled libr
 tags: [about, licences, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-23T13:11:12+01:00
 covers: [windows/src/panels/about/**, windows/src/panels/about.rs, macos/Sources/Lanterna/panels/about/**, macos/Tests/LanternaTests/panels/about/**, macos/ffi/src/about.rs, linux/src/panels/about/**, linux/src/panels/about.rs, core/src/common/components.rs]
-src_hash: 296064acfe3f
+src_hash: c77f4cac0d28
 ---
 PURPOSE: shows the lantern, app name, version and tagline, and lists every bundled third-party library with version and licence (an obligation of the open-source licences Lanterna ships with). Two buttons open the licence texts and the third-party notices file.
-ENTRY: Windows `AboutPanel` (`windows/src/panels/about/about_panel.rs`) + `about_ui.rs` (opening, shell open); macOS `AboutPanelModel` / `AboutPanelView` + `SettingsController.openAbout` (`macos/Sources/Lanterna/panels/about/SettingsController+About.swift`); Linux `about::AboutPanel` (`linux/src/panels/about.rs`) + `Inner::open_about` (`linux/src/panels/ui.rs`) + `about_outcome` (`panels/ui/outcomes.rs`).
+ENTRY: core model `panels::about::AboutPanel` (features/panel-models), drawn by Windows `about_panel.rs` + `about_ui.rs` (opening, shell open); macOS `AboutPanelModel` / `AboutPanelView` + `SettingsController.openAbout` (`macos/Sources/Lanterna/panels/about/SettingsController+About.swift`); Linux `linux/src/panels/about/draw.rs` + `Inner::open_about` (`linux/src/panels/ui.rs`) + `about_outcome` (`panels/ui/outcomes.rs`).
 FLOW:
 1. Open: the app reads `<licences folder>/README.txt` and checks `THIRD-PARTY-NOTICES.txt`; version from `CARGO_PKG_VERSION` (Windows, Linux) or `CFBundleShortVersionString` (macOS).
 2. Parsing: core `common::components::parse_components` (`core/src/common/components.rs`): lines `name version (licence)  source-url`; lines without a URL ignored; a commit id used as version shortens to 7 chars; only the first licence of a list is kept. macOS reaches it through FFI `parse_licence_components` (`macos/ffi/src/about.rs`, used via `AboutComponents.parse`).
@@ -20,11 +20,11 @@ DATA: Licence locations: Windows `<exe dir>\licenses\README.txt`; macOS `Content
 CONTRACT: strings `about_*` in `shared/i18n` (`about_version` / `about_version_label`, `about_component_detail`, `about_component_spoken` for screen readers, `about_no_licenses`, `about_open_licenses`, `about_open_notices`); the build of each platform must ship the licence folder (see build-* / release cards).
 RULES:
 - Same size, glass look and 260 ms animation as the settings panel; shares its overlay slot, so opening About while settings is open swaps the content.
-- Panel models are pure (no windowing code); the app feeds data and performs actions. Windows is the model, macOS and Linux are ports with the same parts (`Close`, `Licences`, `Notices`) and keyboard model.
+- The model is pure and shared by Windows and Linux; the app feeds data and performs actions. The Mac has a Swift port with the same parts (`Close`, `Licences`, `Notices`) and keyboard model.
 - Keyboard focus starts on the close button; Tab moves between close and the two buttons.
 GOTCHAS:
 - Three copies of the component list parser exist only as thin wrappers; the rule lives in core, so change it there.
-- Windows draws the panel through the compositor (`ui_about.rs`); Linux `draw.rs` scales the lantern by its own constant.
+- Windows draws the panel through the compositor (`ui_about.rs`); both scale the lantern by core's `LANTERN_SCALE`.
 - A development build without bundled licences shows the empty state: that is expected.
-CHANGE: new button or line → model (`Part`, `Outcome`) on all three platforms + strings + tests (`about_panel/tests.rs`, `about/tests.rs`, `AboutPanelTests.swift`); parser change → `components.rs` and `macos/ffi/src/about.rs` test. Verify per-platform unit tests.
-SEE: features/settings-panel-windows, features/panels-scaffold, features/i18n, features/windows-installer, system/release-ci
+CHANGE: new button or line → core model (`Part`, `Outcome`), the two drawings, the Swift model + strings + tests (`core/src/panels/about/tests.rs`, `AboutPanelTests.swift`); parser change → `components.rs` and `macos/ffi/src/about.rs` test. Verify per-platform unit tests.
+SEE: features/panel-models, features/settings-panel-windows, features/panels-scaffold, features/i18n, features/windows-installer, system/release-ci

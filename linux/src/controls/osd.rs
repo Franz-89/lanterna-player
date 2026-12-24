@@ -6,6 +6,7 @@ use crate::app::state::Inner;
 use crate::app::state::alive;
 use crate::controls::notice::Severity;
 use crate::draw::anim::Target;
+use crate::i18n::{self, Key};
 use crate::theme;
 use adw::prelude::*;
 use gtk::glib;
@@ -39,6 +40,7 @@ impl Inner {
         render: impl Fn() -> String + 'static,
         hold: Duration,
     ) {
+        self.s.borrow_mut().osd_preparing = false;
         let text = render();
         // The picture is not enough for a screen reader user: say the message too.
         let dragged = self.s.borrow().drag != Drag::None;
@@ -64,6 +66,23 @@ impl Inner {
         }
     }
 
+    /// A Blender file is being made ready: the message stays however long Blender takes, and goes when the
+    /// preparation ends unless another message took its place.
+    pub(crate) fn osd_preparing(self: &Rc<Self>, preparing: bool) {
+        if preparing {
+            self.osd(
+                || i18n::text(Key::ModelBlenderPreparing).to_owned(),
+                lanterna_core::model3d::PREPARING_HOLD,
+            );
+            self.s.borrow_mut().osd_preparing = true;
+        } else if std::mem::take(&mut self.s.borrow_mut().osd_preparing) {
+            if let Some(timer) = self.s.borrow_mut().osd_timer.take() {
+                timer.remove();
+            }
+            self.animate(Target::Osd, 0.0, theme::OSD_FADE_OUT);
+        }
+    }
+
     /// Renders the visible message again after the interface language changed.
     pub(crate) fn refresh_osd(self: &Rc<Self>) {
         let render = self.s.borrow().osd_render.clone();
@@ -75,8 +94,8 @@ impl Inner {
     }
 
     pub(crate) fn pop_glyph(self: &Rc<Self>, playing: bool) {
-        // The audio window has no picture to flash it over.
-        if self.is_audio() {
+        // A file without a picture has nothing to flash it over.
+        if !self.profile().picture {
             return;
         }
         self.layer.with(|m| {

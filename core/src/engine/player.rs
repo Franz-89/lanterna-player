@@ -3,27 +3,35 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::util::file_key;
 use crate::engine::mpv::{
     EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode,
 };
 use crate::error::{CoreError, Result};
+pub use crate::image::ImageViewState;
+use crate::image::meta;
+use crate::image::motion::{MotionSource, find_motion};
 use crate::library::playlist::{FolderPlaylist, Repeat};
 use crate::library::resume::{
     AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice,
 };
+use crate::media::address;
+use crate::media::address::source_key;
 use crate::media::formats::MediaKind;
+use crate::media::profile::{MediaProfile, ResumePolicy};
 pub use crate::media::tracks::{Track, TrackKind};
 use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
+use crate::media::volume_fade::VolumeFade;
+use crate::model3d::ModelLayers;
 use crate::settings::Settings;
+use crate::video360::gopro::open as gopro_open;
 use crate::video360::horizon::UpTrack;
 use crate::video360::insta360::open as insta360_open;
 use crate::video360::insta360::speed::{Sample, Verdict, Window};
@@ -32,6 +40,16 @@ use crate::video360::projection::{
 };
 use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
+pub use edit::{EditEnd, EditSave, EditStart, EditState};
+pub use model_view::{AUTO_ROTATE_DEG_PER_SEC, ModelView, ModelViewState};
+use options::{bitstream_output, spdif_codecs};
+pub use statistics::PlaybackStatistics;
+pub use still::Still;
+pub use subtitle_style::subtitle_pos_for_inset;
+pub use subtitles::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
+pub use transport::{
+    VOLUME_MAX, VOLUME_NORMAL, check_open, check_open_files, step_volume, volume_limit,
+};
 
 const HOOK_PRELOADED: &str = "on_preloaded";
 const HOOK_ID: u64 = 1000;
@@ -43,22 +61,42 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a just-applied resume seek protects the stored position from being overwritten.
 const RESUME_GUARD: Duration = Duration::from_secs(3);
 
+mod bitstream;
+mod blend_open;
+mod clip_steps;
 mod dialogue;
+mod edit;
 mod events;
+mod give_way;
+mod hand_over;
+mod hdr;
+mod image_info;
+mod image_view;
 mod level;
 mod load;
+mod log_colors;
 mod media_info;
+mod mirror;
+mod model_view;
+mod motion;
 mod options;
+mod refine;
 mod render;
+mod rotation_save;
+mod shader_lists;
 mod speed_watch;
 mod state;
+mod statistics;
+mod still;
 mod subtitle_style;
+mod subtitles;
 mod transport;
 mod types;
 mod view;
 
 use dialogue::*;
 use level::*;
+use log_colors::LogApplied;
 pub(crate) use media_info::*;
 use speed_watch::*;
 use state::*;
@@ -103,20 +141,9 @@ fn path_str(p: &Path) -> Result<&str> {
     })
 }
 
-fn apply_rotation(mpv: &Mpv, degrees: u32) -> Result<()> {
-    // Numeric video-rotate is already additive in mpv. Zero uses the file's metadata as is.
-    mpv.set_property_string("file-local-options/video-rotate", &degrees.to_string())
-}
-
 /// Effective clockwise rotation: the file's own metadata plus the user's override.
 pub(crate) fn combined_rotation(source: u32, user: u32) -> u32 {
     (source + user) % 360
-}
-
-fn source_rotation(mpv: &Mpv) -> u32 {
-    mpv.get_property_i64("video-dec-params/rotate")
-        .unwrap_or(0)
-        .rem_euclid(360) as u32
 }
 
 /// mpv's `hwdec` for the user's hardware decoding setting.
@@ -130,8 +157,34 @@ fn monotonic_seconds() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
-fn spawn_detection(path: &Path) -> Option<Receiver<Option<Projection>>> {
-    if !projection::applies_to(path) {
+/// What a worker reads from a file while it loads: its spherical metadata and, for a picture, the
+/// clip of a motion photo and the gain map of an HDR one. One read of the picture's metadata serves
+/// all.
+#[derive(Default)]
+pub(super) struct Detection {
+    pub(super) projection: Option<Projection>,
+    pub(super) motion: Option<MotionSource>,
+    pub(super) gain_map: Option<crate::image::hdr::GainMapSource>,
+}
+
+fn detect_file(path: &Path) -> Detection {
+    if !crate::image::motion::applies_to(path) {
+        return Detection {
+            projection: projection::detect(path),
+            motion: None,
+            gain_map: None,
+        };
+    }
+    let meta = meta::read(path);
+    Detection {
+        projection: projection::detect_with_meta(path, &meta),
+        motion: find_motion(path, &meta),
+        gain_map: crate::image::hdr::find_gain_map(path, &meta),
+    }
+}
+
+fn spawn_detection(path: &Path) -> Option<Receiver<Detection>> {
+    if !projection::applies_to(path) && !crate::image::motion::applies_to(path) {
         return None;
     }
     let (tx, rx) = channel();
@@ -139,7 +192,7 @@ fn spawn_detection(path: &Path) -> Option<Receiver<Option<Projection>>> {
     std::thread::Builder::new()
         .name("lanterna-detect".into())
         .spawn(move || {
-            let _ = tx.send(catch_unwind(|| projection::detect(&p)).unwrap_or(None));
+            let _ = tx.send(catch_unwind(|| detect_file(&p)).unwrap_or_default());
         })
         .ok()?;
     Some(rx)
@@ -172,10 +225,18 @@ impl Player {
         let shader_cache = config.data_dir.join("shader-cache");
         std::fs::create_dir_all(&shader_cache)?;
         let shader_path = view360::install_shader_or_path(&config.data_dir);
+        edit::sweep(&config.cache_dir);
         let opt = |k: &str, v: &str| (k.to_string(), v.to_string());
         let mut options = vec![
             opt("vo", "gpu-next"),
             opt("audio-display", "no"),
+            opt("ytdl", "no"),
+            opt("tls-verify", "yes"),
+            opt("network-timeout", address::NETWORK_TIMEOUT_SECONDS),
+            opt(
+                "audio-spdif",
+                spdif_codecs(config.settings.audio_passthrough),
+            ),
             opt("deinterlace", "auto"),
             opt("hwdec", hwdec_value(config.settings.hardware_decoding)),
             opt("osc", "no"),
@@ -215,6 +276,10 @@ impl Player {
         options.extend(config.mpv_options.iter().cloned());
 
         let mpv = Mpv::new(lib, &options)?;
+        log::debug!(
+            "audio passthrough setting: {}",
+            config.settings.audio_passthrough
+        );
         // mpv's own subtitle border style, restored when the dark background is turned off again.
         let sub_style = SubStyle {
             border: mpv
@@ -225,7 +290,11 @@ impl Player {
         if config.settings.subtitle_background {
             sub_style.apply(&mpv, true)?;
         }
-        let dialogue_filter = dialogue_filter(config.settings.clearer_dialogue, None, None);
+        let dialogue_filter = dialogue_filter(
+            config.settings.clearer_dialogue && !config.settings.audio_passthrough,
+            None,
+            None,
+        );
         if let Some(filter) = dialogue_filter {
             mpv.command(&["af", "add", filter])?;
         }
@@ -238,6 +307,7 @@ impl Player {
             ("speed", MpvFormat::Double),
             ("aid", MpvFormat::String),
             ("sid", MpvFormat::String),
+            ("secondary-sid", MpvFormat::String),
             ("eof-reached", MpvFormat::Flag),
             ("paused-for-cache", MpvFormat::Flag),
             ("path", MpvFormat::String),
@@ -246,6 +316,13 @@ impl Player {
             (AUDIO_SOURCE_CHANNELS, MpvFormat::Int64),
             // A new device can negotiate the same channel count as the previous device.
             (AUDIO_OUTPUT_CHANNELS, MpvFormat::None),
+            ("audio-out-params/format", MpvFormat::String),
+            ("osd-dimensions", MpvFormat::Node),
+            ("video-params", MpvFormat::Node),
+            // The range and depth of the picture, for the log colour conversion.
+            ("video-params/colorlevels", MpvFormat::String),
+            ("video-params/pixelformat", MpvFormat::String),
+            ("video-params/hw-pixelformat", MpvFormat::String),
         ];
         for (i, (name, fmt)) in observed.iter().enumerate() {
             mpv.observe(name, *fmt, i as u64 + 1)?;
@@ -256,21 +333,28 @@ impl Player {
             log::debug!("cannot request mpv log messages: {e}");
         }
 
+        let volume = config.settings.volume;
         let state = PlaybackState {
-            volume: f64::from(config.settings.volume),
+            volume: f64::from(volume),
             speed: 1.0,
             ..PlaybackState::default()
         };
         let level = config.settings.level_horizon;
+        let slideshow_interval = config.settings.slideshow_interval();
         let shared = Arc::new(Shared {
             render: Mutex::new(None),
             render_host: Mutex::new(None),
             render_api: config.render_api,
+            surface: Mutex::new(None),
             mpv,
             listener,
             settings: Mutex::new(config.settings),
             rules: config.resume_rules,
+            volume: Mutex::new(VolumeFade::new(f64::from(volume))),
             state: Mutex::new(state),
+            subtitle_bottom: AtomicI64::new(-1),
+            bitstream_declined: AtomicBool::new(false),
+            output_is_bitstream: AtomicBool::new(false),
             file: Mutex::new(FileCtx::default()),
             resume: Mutex::new(ResumeStore::load(&config.data_dir)),
             dialogue_filter: Mutex::new(dialogue_filter),
@@ -278,9 +362,17 @@ impl Player {
             wake: Arc::new(Mutex::new(false)),
             wake_cv: Arc::new(Condvar::new()),
             stop: AtomicBool::new(false),
+            model: Mutex::new(None),
+            model_epoch: AtomicU64::new(0),
+            model_dragging: AtomicBool::new(false),
+            model_layers: Mutex::new(ModelLayers::ALL),
+            waiting: AtomicBool::new(false),
+            hand_over: Mutex::default(),
             v360: Mutex::new(V360 {
                 override_: None,
                 detected: None,
+                picture: false,
+                redraws: 0,
                 projection: Projection::flat(),
                 view: ViewState::default(),
                 active: false,
@@ -290,12 +382,35 @@ impl Player {
                 dynamic: None,
             }),
             v360_apply: Mutex::new(()),
+            still_options: Mutex::default(),
+            still_drawn: AtomicBool::new(false),
             shader_path,
             view_dirty: Mutex::new(false),
             view_cv: Condvar::new(),
             projection_notice: Mutex::new(None),
             level_loader: Mutex::new(None),
+            image_view: Mutex::new(image_view::ImageViewCtrl::default()),
+            slideshow: Mutex::new(crate::image::Slideshow::new(slideshow_interval)),
+            sharper: Mutex::default(),
+            prefetch: Mutex::default(),
+            hdr: Mutex::default(),
+            rotation: Arc::default(),
+            state_dirty: AtomicBool::new(false),
+            position_pace: Mutex::default(),
+            data_dir: config.data_dir.clone(),
+            cache_dir: config.cache_dir.clone(),
+            log: Mutex::new(LogApplied::default()),
+            rows_flipped: Mutex::default(),
+            turn: Mutex::default(),
+            edit: Mutex::default(),
+            edit_installed: Mutex::default(),
+            shader_list: Mutex::new(()),
+            me: std::sync::OnceLock::new(),
+            blender: config.blender,
+            blend_job: Mutex::new(None),
+            blend_carry: Mutex::new(None),
         });
+        let _ = shared.me.set(Arc::downgrade(&shared));
 
         // The callback holds only the wake flag and its condition variable, never the player
         // state: libmpv can run it on its own thread at the very moment the last reference to the
@@ -385,6 +500,9 @@ impl Player {
     /// host forgot to detach is freed here (without a current GL context, so call
     /// [`Player::detach_renderer`] first); no host callback runs after this returns.
     pub fn shutdown(&self) {
+        // The turns of photos not saved yet are written before the player ends.
+        self.shared.rotation_drain();
+        self.shared.edit_drain();
         self.shared.stop_and_save();
         *lock(&self.shared.wake) = true;
         self.shared.wake_cv.notify_all();

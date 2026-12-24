@@ -9,6 +9,7 @@ use crate::draw::anim::Target;
 use crate::{i18n, theme};
 use adw::prelude::*;
 use gtk::glib;
+use lanterna_core::controls::VolumeTrack;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -21,11 +22,15 @@ impl Inner {
         (x - bar.x, y - bar.y)
     }
 
-    fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
+    pub(crate) fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
+        let (bx, by) = self.to_bar(x, y);
+        // The skip and next-episode buttons stay while the bar is hidden.
+        if let Some(id) = self.layer.read(|m| m.bar.prompt_hit(bx, by)) {
+            return Some(id);
+        }
         if !self.s.borrow().controls_visible {
             return None;
         }
-        let (bx, by) = self.to_bar(x, y);
         self.layer.read(|m| m.bar.hit(bx, by))
     }
 
@@ -40,6 +45,7 @@ impl Inner {
         if let Some(id) = hot {
             self.animate(Target::Hover(id), 1.0, theme::HOVER_ANIM);
         }
+        self.sync_volume_expand();
         self.update_tooltip();
     }
 
@@ -69,6 +75,7 @@ impl Inner {
         if self.s.borrow().pressed.is_none() {
             self.set_hot(None);
         }
+        self.sync_volume_expand();
         self.update_tooltip();
         self.schedule_idle();
     }
@@ -86,11 +93,11 @@ impl Inner {
             let solid = s.wanted && s.controls_visible && self.layer.read(|m| m.controls_t >= 0.5);
             let bar = self.bar_rect();
             (
-                if solid {
+                self.layer.read(|m| m.bar.prompt_hit(bx, by)).or(if solid {
                     self.layer.read(|m| m.bar.hit(bx, by))
                 } else {
                     None
-                },
+                }),
                 solid && bar.contains(x, y),
             )
         };
@@ -106,6 +113,16 @@ impl Inner {
             let can_drag = !self.window.is_fullscreen() || s.projection.is_360();
             let from_video = s.wanted && id.is_none() && !in_bar && !on_header && can_drag;
             s.window_drag_from = from_video.then_some((x, y));
+        }
+        // A 3D model: the drag turns it (with Shift it moves it) and never moves the window.
+        if id.is_none() && !in_bar && !on_header {
+            let shift = gesture
+                .current_event_state()
+                .contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            if self.begin_model_drag((x, y), false, false, shift) {
+                self.s.borrow_mut().window_drag_from = None;
+                return;
+            }
         }
         if id.is_none() && !in_bar && !on_header && self.orient_hit(x, y) {
             // The orientation sphere: a click there resets the view; it never starts a drag.
@@ -133,16 +150,23 @@ impl Inner {
                 w.pressed = true;
             }
         });
+        // The receiver sets the volume: the press says so and starts no drag.
+        let locked = id == WidgetId::Volume && self.passthrough_volume_notice();
         {
             let mut s = self.s.borrow_mut();
             s.pressed = Some(id);
             s.drag = match id {
                 WidgetId::Seek => Drag::Seek,
+                WidgetId::Volume if locked => Drag::None,
                 WidgetId::Volume => Drag::Volume,
                 _ => Drag::None,
             };
         }
-        self.drag_to(x);
+        if id == WidgetId::Seek {
+            self.volume_expand_reset();
+        }
+        self.drag_to(x, false);
+        self.sync_volume_expand();
         self.update_tooltip();
         self.layer.queue_draw();
     }
@@ -150,8 +174,19 @@ impl Inner {
     pub(crate) fn on_drag(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) {
         self.s.borrow_mut().mouse = Some((x, y));
         self.activity();
+        if self.edit_drag(x, y) {
+            return;
+        }
         if self.s.borrow().look.is_some() {
             self.look_move(x, y);
+            return;
+        }
+        if self.s.borrow().image_pan.is_some() {
+            self.image_pan_move(x, y);
+            return;
+        }
+        if self.s.borrow().model_drag.is_some() {
+            self.model_drag_move(x, y);
             return;
         }
         self.maybe_move_window(gesture, x, y);
@@ -160,7 +195,7 @@ impl Inner {
             (s.pressed, s.drag)
         };
         if drag != Drag::None {
-            self.drag_to(x);
+            self.drag_to(x, true);
             self.update_tooltip();
         } else if let Some(id) = pressed {
             // A button shows as pressed only while the pointer is still over it.
@@ -178,6 +213,8 @@ impl Inner {
     pub(crate) fn reset_press(self: &Rc<Self>) {
         self.panel_cancel();
         self.end_look(false);
+        self.end_image_pan();
+        self.end_model_drag();
         {
             let mut s = self.s.borrow_mut();
             s.window_drag_from = None;
@@ -210,6 +247,7 @@ impl Inner {
             });
         }
         self.sync_bar();
+        self.sync_volume_expand();
         self.schedule_idle();
         self.layer.queue_draw();
     }
@@ -231,13 +269,21 @@ impl Inner {
             self.activity();
             return;
         }
+        if self.end_image_pan() {
+            self.activity();
+            return;
+        }
+        if self.end_model_drag() {
+            self.activity();
+            return;
+        }
         let (pressed, drag) = {
             let s = self.s.borrow();
             (s.pressed, s.drag)
         };
         let Some(id) = pressed else { return };
         if drag != Drag::None {
-            self.drag_to(x);
+            self.drag_to(x, true);
         }
         let activate = drag == Drag::None && self.hit(x, y) == Some(id);
         self.layer.with(|m| {
@@ -281,11 +327,13 @@ impl Inner {
         self.sync_bar();
         let hot = self.hit(x, y);
         self.set_hot(hot);
+        self.sync_volume_expand();
         self.layer.queue_draw();
     }
 
-    /// Moves the dragged slider to the pointer.
-    fn drag_to(self: &Rc<Self>, x: f32) {
+    /// Moves the dragged slider to the pointer. `dragging` is false for the press itself: the knob
+    /// only snaps to 100 % while it is being dragged.
+    fn drag_to(self: &Rc<Self>, x: f32, dragging: bool) {
         let drag = self.s.borrow().drag;
         let id = match drag {
             Drag::Seek => WidgetId::Seek,
@@ -310,9 +358,13 @@ impl Inner {
                     self.scrub_seek(t);
                 }
             }
-            Drag::Volume if self.cast_active() => self.cast_set_volume((frac * 100.0).round()),
+            Drag::Volume if self.cast_active() => {
+                let v = VolumeTrack::new(rect.w, true).volume(frac as f32, dragging);
+                self.cast_set_volume(v);
+            }
             Drag::Volume => {
-                let v = (frac * 100.0).round();
+                // Two parts: normal volume, then the boost to 130 % after the gap at 100 %.
+                let v = VolumeTrack::new(rect.w, false).volume(frac as f32, dragging);
                 self.controller.set_volume(v);
                 // Dragging the slider unmutes, like the keys and the wheel (all three apps).
                 if v > 0.0 && self.controller.state().muted {

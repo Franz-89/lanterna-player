@@ -10,7 +10,6 @@ extension PlayerWindow {
         var styleMask: NSWindow.StyleMask
         var level: NSWindow.Level
         var collectionBehavior: NSWindow.CollectionBehavior
-        var minSize: NSSize
         var wasFullScreen: Bool
     }
 
@@ -19,8 +18,9 @@ extension PlayerWindow {
 
     var isPip: Bool { pipSaved != nil }
 
-    /// Whether Picture-in-Picture can start: there is a picture and a window to take it from.
-    var canEnterPip: Bool { videoSize != nil && !isAudio }
+    /// Whether Picture-in-Picture can start: the open file offers it (its profile's `pip`) and there is a picture
+    /// and a window to take it from.
+    var canEnterPip: Bool { videoSize != nil && pipAllowed }
 
     /// The shape of the compact window: the video's, or 16:9 for a 360 video (which fills any shape).
     private var pipAspect: CGFloat {
@@ -46,7 +46,7 @@ extension PlayerWindow {
         pipReturnsToFullScreen = false
         pipSaved = PipSaved(
             frame: frame, styleMask: styleMask, level: level, collectionBehavior: collectionBehavior,
-            minSize: contentMinSize, wasFullScreen: wasFullScreen)
+            wasFullScreen: wasFullScreen)
         // No close, minimise or fullscreen: Restore and Close are on the bar. Without them the title bar
         // strip does nothing on a double click.
         styleMask = [.titled, .resizable, .fullSizeContentView]
@@ -77,7 +77,7 @@ extension PlayerWindow {
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             standardWindowButton(kind)?.isHidden = false
         }
-        contentMinSize = saved.minSize
+        contentMinSize = minimumSize
         applyAspect()
         setFrame(saved.frame, display: true, animate: animated)
         NotificationCenter.default.post(name: Self.pipDidChange, object: self)

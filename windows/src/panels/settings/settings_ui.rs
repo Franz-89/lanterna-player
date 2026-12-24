@@ -10,15 +10,15 @@ use std::time::{Duration, Instant};
 use crate::app::App;
 use crate::draw::Ui;
 use crate::draw::anim::Target;
-use crate::input::Mods;
+use crate::draw::widgets::WidgetId;
+use crate::input::{Mods, text_of};
 use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::{OverlayModel, nav_key, scroll_key};
-use crate::panels::settings::settings_panel::{self, Outcome, Part, RowId, SettingsPanel};
+use crate::panels::settings::settings_panel::{
+    self, Outcome, PanelKey, Part, RowId, SettingsFacts, SettingsPanel, Updates,
+};
 use crate::theme;
 use crate::video::engine::CoreEvent;
-
-/// Dip scrolled per wheel notch.
-pub(crate) const WHEEL_STEP: f32 = 48.0;
 
 /// Remembers the size of the speech models folder so that rebuilding the rows (after every
 /// change and on every progress event) does not walk the folder on the window thread each time.
@@ -78,7 +78,7 @@ impl OverlayModel for SettingsPanel {
 
 impl App {
     pub(crate) fn toggle_settings(&mut self) {
-        if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
+        if self.settings_rows_open() {
             self.close_settings();
         } else {
             self.open_settings();
@@ -86,15 +86,15 @@ impl App {
     }
 
     pub(crate) fn open_settings(&mut self) {
-        if (self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open)
-            || self.win.is_pip()
-            || self.ui.is_none()
-        {
+        if self.settings_rows_open() || self.win.is_pip() || self.ui.is_none() {
+            return;
+        }
+        if self.leave_editor_for(App::open_settings) {
             return;
         }
         self.show_overlay(OverlayKind::Settings, |app| {
             SPACE.with(|c| c.borrow_mut().forget());
-            app.hardware_probe();
+            app.speech_tell(crate::speech::Input::HardwareWanted);
             let rows = app.settings_rows();
             app.with_ui(|ui| ui.open_settings(rows));
         });
@@ -104,36 +104,58 @@ impl App {
         if !self.settings_open {
             return;
         }
+        if self.editing() {
+            self.end_photo_edit(true);
+        }
+        let restore_gear_focus =
+            self.gear_open && self.has_media && !self.win.is_pip() && self.profile.gear;
+        let focus_visible = self.gear_ref().is_some_and(|g| g.focus_visible);
+        self.release_gear_capture();
+        self.stop_statistics_poll();
+        self.stop_image_info();
+        self.remote.panel_open = false;
         self.settings_open = false;
         self.about_open = false;
         self.shortcuts_open = false;
         self.release_playlist_capture();
         self.playlist_open = false;
+        self.gear_open = false;
+        self.gear_status = None;
+        if restore_gear_focus {
+            self.focus = Some(WidgetId::Settings);
+            self.focus_visible = focus_visible;
+            if let Some(w) = self
+                .ui
+                .as_mut()
+                .and_then(|u| u.widget_mut(WidgetId::Settings))
+            {
+                w.focused = focus_visible;
+            }
+            self.dirty_bar = true;
+            self.sync_volume_expand();
+        }
+        self.sync_bar();
         self.animate(Target::Settings, 0.0, theme::SETTINGS_FADE);
         self.notify_overlay_closed();
-        self.auto_check();
+        self.speech_surroundings_changed();
         self.schedule_idle();
         self.flush();
     }
 
-    pub(super) fn models_view(&self) -> settings_panel::ModelsView {
-        settings_panel::ModelsView::from_hardware(
-            self.auto.hardware.clone(),
-            crate::speech::gpu::available_ram(),
-            self.translation_cpu_check(),
-        )
-        .with_calibrating(self.translate.calibrating())
-    }
-
     /// The rows of the panel for the current settings and the space the speech models use.
     pub(crate) fn settings_rows(&self) -> Vec<settings_panel::Row> {
-        settings_panel::rows_with(
-            &self.settings,
-            self.auto_update_enabled(),
-            SPACE.with(|c| c.borrow_mut().get(Instant::now(), || self.speech_space())),
-            &self.update_check,
-            &self.models_view(),
-        )
+        let facts = SettingsFacts {
+            speech_bytes: SPACE
+                .with(|c| c.borrow_mut().get(Instant::now(), || self.speech_space())),
+            models: &self.models_view().facts(&text_of),
+            updates: Some(Updates {
+                automatic: self.auto_update_enabled(),
+                check: &self.update_check,
+                version: env!("CARGO_PKG_VERSION"),
+            }),
+            saves_beside_videos: true,
+        };
+        settings_panel::settings_rows(&self.settings, &facts, &text_of)
     }
 
     pub(crate) fn settings_model(&mut self) -> Option<&mut settings_panel::SettingsPanel> {
@@ -148,40 +170,44 @@ impl App {
         match outcome {
             Outcome::None => {}
             Outcome::Close => self.close_settings(),
+            Outcome::Changed(change) if change.row == RowId::StatisticsCopy => {
+                self.copy_statistics()
+            }
+            Outcome::Changed(change) if change.row == RowId::RemoteStop => {
+                self.stop_phone_remote();
+                self.close_settings();
+            }
+            Outcome::Changed(change) if change.row == RowId::RemoteAddress => {
+                self.copy_phone_remote();
+            }
             Outcome::Changed(change) if change.row == RowId::SpeechSpace => {
                 SPACE.with(|c| c.borrow_mut().watch_from(Instant::now()));
-                self.speech_delete_models()
+                self.speech_tell(crate::speech::Input::DeleteModels)
             }
             Outcome::Changed(change) if change.row == RowId::UpdateCheck => self.update_check_now(),
             Outcome::Changed(change) if change.row == RowId::ProcessorCheck => {
-                self.translation_rerun_calibration()
+                self.speech_tell(crate::speech::Input::CheckProcessor)
             }
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
-                    if change.row == RowId::SubtitleMode {
-                        self.auto_recheck_source();
-                    }
-                    if change.row == RowId::TranslationModel {
-                        self.auto_refresh_engine();
-                    }
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
                     }
-                    if change.row == RowId::TranslateAuto && self.settings.translate_auto {
-                        self.auto_enable_from_settings();
-                    } else {
-                        if change.row == RowId::TranslateAuto {
-                            self.auto_option_turned_off();
-                        }
-                        self.commit_settings(change.row != RowId::UiLanguage);
+                    if change.row == RowId::TranslateAuto {
+                        self.speech_automatic_option(self.settings.translate_auto);
                     }
+                    self.commit_settings(change.row != RowId::UiLanguage);
                     match change.row {
-                        RowId::UiLanguage => self.change_ui_language(),
+                        RowId::UiLanguage => {
+                            self.change_ui_language();
+                            self.speech_surroundings_changed();
+                        }
                         RowId::RememberRecent if !self.settings.remember_recent => {
                             self.clear_recent()
                         }
                         RowId::RememberRecent => self.refresh_recent(),
                         RowId::ClearerDialogue => self.clearer_dialogue_notice(),
+                        RowId::SkipIntro | RowId::AutoNextEpisode => self.series_ensure_timer(),
                         _ => {}
                     }
                 }
@@ -237,8 +263,20 @@ impl App {
         self.commit_settings(true);
     }
 
+    fn settings_rows_open(&self) -> bool {
+        self.settings_open
+            && !self.about_open
+            && !self.shortcuts_open
+            && !self.playlist_open
+            && !self.gear_open
+            && self.statistics_poll.is_none()
+            && self.image_info_poll.is_none()
+            && !self.remote.panel_open
+            && !self.editing()
+    }
+
     pub(crate) fn refresh_settings_rows(&mut self) {
-        if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
+        if self.settings_rows_open() {
             let rows = self.settings_rows();
             if let Some(panel) = self.settings_model() {
                 panel.set_rows(rows);
@@ -264,6 +302,7 @@ impl App {
         {
             log::warn!("cannot save settings: {e}");
         }
+        self.speech_surroundings_changed();
     }
 
     pub(crate) fn settings_hover(&mut self, x: i32, y: i32) {
@@ -275,6 +314,9 @@ impl App {
         }
         if self.playlist_open {
             return self.playlist_hover(x, y);
+        }
+        if self.gear_open {
+            return self.gear_hover(x, y);
         }
         self.overlay_hover(x, y, Ui::settings_hit, Self::settings_model);
     }
@@ -290,6 +332,9 @@ impl App {
         if self.playlist_open {
             return self.playlist_button_down(x, y);
         }
+        if self.gear_open {
+            return self.gear_button_down(x, y);
+        }
         self.overlay_press(x, y, Ui::settings_hit, Self::settings_model)
     }
 
@@ -303,6 +348,9 @@ impl App {
         }
         if self.playlist_open {
             return self.playlist_button_up(x, y);
+        }
+        if self.gear_open {
+            return self.gear_button_up(x, y);
         }
         let Some((part, still_over)) =
             self.overlay_release(x, y, Ui::settings_hit, Self::settings_model)
@@ -326,6 +374,9 @@ impl App {
         if self.playlist_open {
             return self.playlist_capture_lost();
         }
+        if self.gear_open {
+            return self.gear_capture_lost();
+        }
         self.overlay_capture_lost(Self::settings_model);
     }
 
@@ -338,6 +389,9 @@ impl App {
         }
         if self.playlist_open {
             return self.playlist_wheel(delta);
+        }
+        if self.gear_open {
+            return self.gear_wheel(delta);
         }
         self.overlay_wheel(delta, Ui::settings_hit, Self::settings_model)
     }
@@ -353,17 +407,23 @@ impl App {
         if self.playlist_open {
             return self.playlist_key(vk, mods, repeat);
         }
+        if self.gear_open {
+            return self.gear_key(vk, mods, repeat);
+        }
+        if self.editing() {
+            return self.edit_key(vk, mods, repeat);
+        }
         let key = match vk {
             v if v == VK_ESCAPE.0 => {
                 self.close_settings();
                 return true;
             }
-            v if v == VK_OEM_COMMA.0 && mods.ctrl => {
+            v if v == VK_OEM_COMMA.0 && mods.primary && !self.info_panel_open() => {
                 self.close_settings();
                 return true;
             }
             _ => {
-                if !mods.ctrl
+                if !mods.primary
                     && !mods.alt
                     && let Some(scroll) = scroll_key(vk)
                 {
@@ -374,12 +434,16 @@ impl App {
                     return true;
                 }
                 match nav_key(vk, mods) {
+                    // No row of the picture information takes them: they step to another picture.
+                    Some(PanelKey::Left | PanelKey::Right) if self.image_info_poll.is_some() => {
+                        return false;
+                    }
                     Some(key) => key,
                     None => return false,
                 }
             }
         };
-        if mods.ctrl || mods.alt {
+        if mods.primary || mods.alt {
             return false;
         }
         if let Some(outcome) = self.settings_model().map(|m| m.key(key)) {

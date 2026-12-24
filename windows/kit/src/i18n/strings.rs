@@ -3,10 +3,9 @@
 #[cfg(not(any(test, feature = "test-support")))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use crate::util::fmt_time;
-use lanterna_core::media::tracks::{
-    TrackLabelParts, TrackLanguage, track_label_parts, track_language_key,
-};
+pub use lanterna_core::settings::ui_language::UI_LANGUAGES;
+
+use lanterna_core::common::messages::{self, Word};
 
 include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
 
@@ -100,12 +99,27 @@ pub fn resolve_language(setting: Option<&str>, installer: Option<&str>, system: 
     choose_language(setting, installer, system).0
 }
 
+/// The text of a word the core's message rules use, in the active language.
+pub fn word(word: Word) -> &'static str {
+    static POSITIONS: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
+    let positions = POSITIONS.get_or_init(|| messages::word_positions(&KEY_IDS));
+    TEXT[language() as usize][positions[word as usize]]
+}
+
 pub fn text(key: Key) -> &'static str {
     text_in(language(), key)
 }
 
 pub fn text_in(lang: Lang, key: Key) -> &'static str {
     TEXT[lang as usize][key as usize]
+}
+
+/// The text of the catalog entry called `id` (the `snake_case` name in `shared/i18n`), for the labels core
+/// names by id, such as the file types of the open dialog.
+pub fn text_by_id(id: &str) -> Option<&'static str> {
+    // The generator writes the names in alphabetical order.
+    let index = KEY_IDS.binary_search(&id).ok()?;
+    Some(TEXT[language() as usize][index])
 }
 
 /// The text of `key` with its `{name}` placeholders replaced by `values`.
@@ -115,12 +129,7 @@ pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
 
 /// Formats a signed delay with the current language's millisecond unit.
 pub fn delay_ms(ms: i64) -> String {
-    let signed = match ms.cmp(&0) {
-        std::cmp::Ordering::Less => format!("\u{2212}{}", ms.unsigned_abs()),
-        std::cmp::Ordering::Equal => "0".into(),
-        std::cmp::Ordering::Greater => format!("+{ms}"),
-    };
-    text_with(Key::DelayMs, &[("value", &signed)])
+    messages::delay_ms(&word, ms)
 }
 
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
@@ -147,58 +156,18 @@ text_functions! {
     open_file => OpenFile,
     open_dialog_title => OpenDialogTitle,
     media_files => MediaFiles,
-    video_files => VideoFiles,
-    audio_files => AudioFiles,
     all_files => AllFiles,
-    menu_screenshot => MenuScreenshot,
-    menu_audio => MenuAudio,
-    menu_subtitles => MenuSubtitles,
     menu_speed => MenuSpeed,
-    menu_aspect => MenuAspect,
-    menu_360 => Menu360,
-    menu_playback => MenuPlayback,
-    menu_video => MenuVideo,
-    projection_auto => ProjectionAuto,
-    projection_on => ProjectionOn,
-    projection_on_180 => ProjectionOn180,
-    projection_off => ProjectionOff,
     reset_view => ResetView,
-    menu_no_tracks => MenuNoTracks,
-    subtitles_none => SubtitlesNone,
     load_subtitles => LoadSubtitles,
-    speed_normal => SpeedNormal,
-    aspect_auto => AspectAuto,
-    always_on_top => AlwaysOnTop,
     picture_in_picture => PictureInPicture,
     menu_open_file => MenuOpenFile,
-    menu_settings => MenuSettings,
     menu_about => MenuAbout,
     subtitle_files => SubtitleFiles,
     load_subtitles_title => LoadSubtitlesTitle,
     settings_title => SettingsTitle,
     settings_close => SettingsClose,
-    setting_audio_language => SettingAudioLanguage,
-    setting_subtitle_language => SettingSubtitleLanguage,
-    setting_subtitle_mode => SettingSubtitleMode,
-    setting_remember => SettingRemember,
-    setting_remember_hint => SettingRememberHint,
-    setting_hwdec => SettingHwdec,
-    setting_hwdec_hint => SettingHwdecHint,
-    setting_window_size => SettingWindowSize,
-    setting_window_size_hint => SettingWindowSizeHint,
-    window_size_half => WindowSizeHalf,
-    window_size_original => WindowSizeOriginal,
-    window_size_double => WindowSizeDouble,
-    window_size_custom => WindowSizeCustom,
-    setting_seek_step => SettingSeekStep,
-    setting_volume_step => SettingVolumeStep,
-    setting_auto_update => SettingAutoUpdate,
-    setting_auto_update_hint => SettingAutoUpdateHint,
     settings_footnote => SettingsFootnote,
-    no_language => NoLanguage,
-    mode_auto => ModeAuto,
-    mode_always => ModeAlways,
-    mode_never => ModeNever,
     about_close => AboutClose,
     about_version => AboutVersion,
     about_tagline => AboutTagline,
@@ -219,11 +188,15 @@ text_functions! {
     acc_unmute => AccUnmute,
     acc_volume => AccVolume,
     acc_subtitles => AccSubtitles,
+    acc_chapters => AccChapters,
+    acc_replay => AccReplay,
+    subtitles_unavailable => SubtitlesUnavailable,
+    show_remaining_time => ShowRemainingTime,
+    show_elapsed_time => ShowElapsedTime,
     acc_fullscreen => AccFullscreen,
     acc_windowed => AccWindowed,
     shortcuts_title => ShortcutsTitle,
     shortcuts_close => ShortcutsClose,
-    shortcuts_spoken_or => ShortcutsSpokenOr,
 }
 
 /// The title and application name, or just the application name without a title.
@@ -238,71 +211,42 @@ pub fn window_title(title: Option<&str>) -> String {
 }
 
 pub fn audio_window_title(title: &str, artist: Option<&str>) -> String {
-    match artist.map(str::trim).filter(|a| !a.is_empty()) {
-        Some(artist) => format_text(
-            Key::AudioWindowTitle,
-            &[("title", title), ("artist", artist)],
-        ),
-        None => window_title(Some(title)),
-    }
+    messages::audio_window_title(&word, title, artist).unwrap_or_else(|| window_title(Some(title)))
 }
 
 pub fn audio_details(artist: Option<&str>, album: Option<&str>) -> String {
-    let artist = artist.unwrap_or_default().trim();
-    let album = album.unwrap_or_default().trim();
-    match (artist, album) {
-        ("", part) | (part, "") => part.to_string(),
-        _ => format_text(Key::AudioDetails, &[("artist", artist), ("album", album)]),
-    }
+    messages::audio_details(&word, artist, album)
 }
 
 /// OSD text for the field of view of a 360 video.
 pub fn field_of_view(degrees: u32) -> String {
-    format_text(Key::FieldOfView, &[("degrees", &degrees.to_string())])
+    messages::field_of_view(&word, degrees)
 }
 
 /// Accessibility value of the compass: where the view points.
 pub fn heading(degrees: u32) -> String {
-    format_text(Key::Heading, &[("degrees", &degrees.to_string())])
+    messages::heading(&word, degrees)
 }
 
 /// Help text of the compass: heading and field of view.
 pub fn compass_help(heading: u32, fov: u32) -> String {
-    format_text(
-        Key::CompassHelp,
-        &[("heading", &heading.to_string()), ("fov", &fov.to_string())],
-    )
+    messages::compass_help(&word, heading, fov)
 }
 
 pub fn volume(percent: f64) -> String {
-    let value = percent.round() as i64;
-    format_text(Key::Volume, &[("value", &value.to_string())])
+    messages::volume(&word, percent)
 }
 
 pub fn seek_offset(secs: f64) -> String {
-    let value = secs.round() as i64;
-    if value >= 0 {
-        format_text(Key::SeekOffset, &[("value", &value.to_string())])
-    } else {
-        format_text(Key::SeekOffsetNegative, &[("value", &(-value).to_string())])
-    }
-}
-
-fn speed_value(factor: f64) -> String {
-    let value = format!("{factor:.2}");
-    let value = value.trim_end_matches('0').trim_end_matches('.');
-    value.replace('.', text(Key::DecimalSeparator))
+    messages::seek_offset(&word, secs)
 }
 
 pub fn speed(factor: f64) -> String {
-    format_text(Key::Speed, &[("value", &speed_value(factor))])
+    messages::speed(&word, factor)
 }
 
 pub fn speed_label(factor: f64) -> String {
-    if (factor - 1.0).abs() < 1e-9 {
-        return speed_normal().to_string();
-    }
-    format_text(Key::SpeedLabel, &[("value", &speed_value(factor))])
+    messages::speed_label(&word, factor)
 }
 
 pub fn menu_shortcut(label: &str, shortcut: &str) -> String {
@@ -312,40 +256,28 @@ pub fn menu_shortcut(label: &str, shortcut: &str) -> String {
     )
 }
 
+pub fn seek_percent(percent: u8, time: &str) -> String {
+    messages::seek_percent(&word, percent, time)
+}
+
+pub fn zoom_percent(percent: u32) -> String {
+    format_text(Key::OsdZoom, &[("percent", &percent.to_string())])
+}
+
 pub fn resume(secs: f64) -> String {
-    format_text(Key::Resume, &[("time", &fmt_time(secs))])
+    messages::resume(&word, secs)
 }
 
 pub fn chapter(index: usize, title: &str) -> String {
-    let number = (index + 1).to_string();
-    if title.is_empty() {
-        format_text(Key::Chapter, &[("number", &number)])
-    } else {
-        format_text(
-            Key::ChapterWithTitle,
-            &[("number", &number), ("title", title)],
-        )
-    }
-}
-
-pub fn chapter_tooltip(time: &str, chapter: &str) -> String {
-    format_text(Key::ChapterTooltip, &[("time", time), ("chapter", chapter)])
+    messages::chapter(&word, index, title)
 }
 
 pub fn remaining_time(secs: f64) -> String {
-    format_text(Key::RemainingTime, &[("time", &fmt_time(secs))])
+    messages::remaining_time(&word, secs)
 }
 
 pub fn accessibility_time(label: &str, time: &str) -> String {
-    format_text(Key::AccTime, &[("label", label), ("time", time)])
-}
-
-pub fn seek_step(seconds: u32) -> String {
-    format_text(Key::SeekStep, &[("value", &seconds.to_string())])
-}
-
-pub fn volume_step(percent: u32) -> String {
-    format_text(Key::VolumeStep, &[("value", &percent.to_string())])
+    messages::accessibility_time(&word, label, time)
 }
 
 pub fn about_version_label(version: &str) -> String {
@@ -355,53 +287,16 @@ pub fn about_version_label(version: &str) -> String {
     )
 }
 
-pub fn about_component_detail(version: &str, licence: &str) -> String {
-    format_text(
-        Key::AboutComponentDetail,
-        &[
-            ("version", version),
-            ("separator", text(Key::AboutComponentSeparator)),
-            ("licence", licence),
-        ],
-    )
-}
-
-pub fn about_component_spoken(name: &str, version: &str, licence: &str) -> String {
-    let parts: Vec<&str> = [version, licence]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect();
-    if parts.is_empty() {
-        name.to_string()
-    } else {
-        format_text(
-            Key::AboutComponentSpoken,
-            &[
-                ("name", name),
-                ("detail", &parts.join(text(Key::AboutSpokenSeparator))),
-            ],
-        )
-    }
-}
-
-/// Spoken name of a shortcut line: the keys, then what they do.
-pub fn shortcut_spoken(keys: &str, description: &str) -> String {
-    format_text(
-        Key::ShortcutsSpoken,
-        &[("keys", keys), ("description", description)],
-    )
-}
-
 pub fn subtitle_track(label: &str) -> String {
-    format_text(Key::SubtitleTrack, &[("label", label)])
+    messages::subtitle_track(&word, label)
 }
 
 pub fn aspect_ratio(label: &str) -> String {
-    format_text(Key::AspectRatio, &[("label", label)])
+    messages::aspect_ratio(&word, label)
 }
 
 pub fn audio_track(label: &str) -> String {
-    format_text(Key::AudioTrack, &[("label", label)])
+    messages::audio_track(&word, label)
 }
 
 /// OSD notice shown on the first launch after an update.
@@ -409,58 +304,14 @@ pub fn updated_to(version: &str) -> String {
     format_text(Key::UpdatedTo, &[("version", version)])
 }
 
-/// The interface languages in selector order, written in their own languages.
-pub const UI_LANGUAGES: [(Lang, &str); 10] = [
-    (Lang::It, "Italiano"),
-    (Lang::En, "English"),
-    (Lang::Es, "Español"),
-    (Lang::Fr, "Français"),
-    (Lang::De, "Deutsch"),
-    (Lang::PtBr, "Português (Brasil)"),
-    (Lang::Ru, "Русский"),
-    (Lang::ZhHans, "简体中文"),
-    (Lang::Ja, "日本語"),
-    (Lang::Ko, "한국어"),
-];
-
 /// Localised name of an ISO 639-1/639-2 language code, when known.
 pub fn language_name(code: &str) -> Option<&'static str> {
-    let key = match track_language_key(code)? {
-        TrackLanguage::Italian => Key::LangIt,
-        TrackLanguage::English => Key::LangEn,
-        TrackLanguage::French => Key::LangFr,
-        TrackLanguage::German => Key::LangDe,
-        TrackLanguage::Spanish => Key::LangEs,
-        TrackLanguage::Portuguese => Key::LangPt,
-        TrackLanguage::Japanese => Key::LangJa,
-        TrackLanguage::Chinese => Key::LangZh,
-        TrackLanguage::Russian => Key::LangRu,
-        TrackLanguage::Korean => Key::LangKo,
-        TrackLanguage::Dutch => Key::LangNl,
-        TrackLanguage::Polish => Key::LangPl,
-        TrackLanguage::Swedish => Key::LangSv,
-        TrackLanguage::Turkish => Key::LangTr,
-        TrackLanguage::Arabic => Key::LangAr,
-        TrackLanguage::Hindi => Key::LangHi,
-        TrackLanguage::Greek => Key::LangEl,
-        TrackLanguage::Czech => Key::LangCs,
-        TrackLanguage::Ukrainian => Key::LangUk,
-        TrackLanguage::Romanian => Key::LangRo,
-    };
-    Some(text(key))
+    messages::language_name(&word, code)
 }
 
 /// Label of a track for the OSD, with a fallback based on its ID.
 pub fn track_label(title: Option<&str>, lang: Option<&str>, id: i64) -> String {
-    match track_label_parts(title, lang, id, lang.and_then(language_name)) {
-        TrackLabelParts::NameWithTitle { name, title } => format_text(
-            Key::TrackLabelWithTitle,
-            &[("name", &name), ("title", &title)],
-        ),
-        TrackLabelParts::Name(name) => name,
-        TrackLabelParts::Title(title) => title,
-        TrackLabelParts::Numbered(id) => format_text(Key::TrackLabel, &[("id", &id.to_string())]),
-    }
+    messages::track_label(&word, title, lang, id)
 }
 
 #[cfg(test)]

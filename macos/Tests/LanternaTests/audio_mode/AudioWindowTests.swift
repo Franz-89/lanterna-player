@@ -1,3 +1,4 @@
+import LanternaCore
 import MediaPlayer
 import XCTest
 @testable import Lanterna
@@ -19,24 +20,6 @@ final class AudioWindowTests: XCTestCase {
         XCTAssertEqual(single.title.minY, 16)
     }
 
-    func testBarSitsBesideTheCoverAndFitsAtTheMinimumWidth() {
-        let bar = AudioGeometry.barFrame(client: CGSize(width: 440, height: 160))
-        XCTAssertEqual(bar, CGRect(x: 160, y: 78, width: 264, height: 66))
-        XCTAssertEqual(bar.maxY, 144, "the bar's bottom lines up with the cover's")
-        let narrow = AudioGeometry.barWidth(client: CGSize(width: Theme.audioMinW, height: 160))
-        for (item, r) in BarLayout.audioFrames(width: narrow) {
-            XCTAssertGreaterThanOrEqual(r.minX, 0, "\(item)")
-            XCTAssertLessThanOrEqual(r.maxX, narrow, "\(item)")
-            XCTAssertGreaterThanOrEqual(r.minY, 0, "\(item)")
-            XCTAssertLessThanOrEqual(r.maxY, Theme.audioBarH, "\(item)")
-        }
-    }
-
-    func testAudioBarHasOnlyTheAudioControls() {
-        let items = Set(BarLayout.audioFrames(width: 264).keys)
-        XCTAssertEqual(items, [.elapsed, .seek, .total, .previous, .playPause, .next, .mute, .volume])
-    }
-
     func testFullscreenLayoutCentresALargeCoverAboveTheBar() {
         let client = CGSize(width: 1920, height: 1080)
         let layout = AudioGeometry.layout(client: client, compact: false, hasDetails: true)
@@ -51,8 +34,8 @@ final class AudioWindowTests: XCTestCase {
     // MARK: Window size
 
     func testWidthIsClampedBetweenTheMinimumAndTheScreen() {
-        XCTAssertEqual(AudioGeometry.width(requested: nil, screenWidth: 1440), 440)
-        XCTAssertEqual(AudioGeometry.width(requested: 200, screenWidth: 1440), 360)
+        XCTAssertEqual(AudioGeometry.width(requested: nil, screenWidth: 1440), 660)
+        XCTAssertEqual(AudioGeometry.width(requested: 200, screenWidth: 1440), 432)
         XCTAssertEqual(AudioGeometry.width(requested: 900, screenWidth: 1440), 900)
         XCTAssertEqual(AudioGeometry.width(requested: 9000, screenWidth: 1440), 1440)
     }
@@ -61,7 +44,7 @@ final class AudioWindowTests: XCTestCase {
         let area = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let current = NSRect(x: 300, y: 200, width: 1000, height: 600)
         let frame = AudioGeometry.frame(current: current, titleBar: 28, requestedWidth: nil, area: area)
-        XCTAssertEqual(frame.size, NSSize(width: 440, height: 188))
+        XCTAssertEqual(frame.size, NSSize(width: 660, height: 188))
         XCTAssertEqual(frame.minX, 300)
         XCTAssertEqual(frame.maxY, 800, "the top edge stays")
         // Near the right edge it is pushed back in.
@@ -92,19 +75,19 @@ final class AudioWindowTests: XCTestCase {
         XCTAssertNil(AudioGeometry.widthToRemember(layoutWidth: 100, fullScreen: false, zoomed: false))
     }
 
-    func testWidthFileRoundTripsAndRejectsJunk() throws {
+    func testWidthFileRoundTripsThroughTheCore() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lanterna-audio-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         XCTAssertNil(AudioWidthStore.load(from: dir))
+        try "100".write(to: dir.appendingPathComponent("audio-width"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(AudioWidthStore.load(from: dir), Theme.audioWindowMinW, "raised to the minimum")
         try AudioWidthStore.save(512, to: dir)
         XCTAssertEqual(AudioWidthStore.load(from: dir), 512)
         try AudioWidthStore.save(600, to: dir)
         XCTAssertEqual(AudioWidthStore.load(from: dir), 600)
-        try "abc".write(to: dir.appendingPathComponent(AudioWidthStore.fileName), atomically: true, encoding: .utf8)
+        try "abc".write(to: dir.appendingPathComponent("audio-width"), atomically: true, encoding: .utf8)
         XCTAssertNil(AudioWidthStore.load(from: dir))
-        try "100".write(to: dir.appendingPathComponent(AudioWidthStore.fileName), atomically: true, encoding: .utf8)
-        XCTAssertNil(AudioWidthStore.load(from: dir), "under the minimum")
     }
 
     // MARK: Text, controls, Now Playing
@@ -121,12 +104,14 @@ final class AudioWindowTests: XCTestCase {
     func testControlsNeverHideForAudio() {
         var s = AutoHide.Situation(controlsVisible: true, hasMedia: true, idle: 60)
         XCTAssertEqual(AutoHide.decide(s), .hide)
-        s.audio = true
+        s.profile = mediaProfile(kind: .audio, duration: 0, image: nil)
         XCTAssertEqual(AutoHide.decide(s), .stay)
     }
 
     func testNowPlayingReportsMusicWithArtistAndAlbum() {
-        let song = MediaSnapshot(hasMedia: true, title: "Brano", isAudio: true, artist: "Lei", album: "Disco", duration: 200)
+        let song = MediaSnapshot(
+            hasMedia: true, title: "Brano", artist: "Lei", album: "Disco", duration: 200,
+            profile: mediaProfile(kind: .audio, duration: 200, image: nil))
         let info = NowPlayingModel.info(for: song)
         XCTAssertEqual(info?[MPNowPlayingInfoPropertyMediaType] as? UInt, MPNowPlayingInfoMediaType.audio.rawValue)
         XCTAssertEqual(info?[MPMediaItemPropertyArtist] as? String, "Lei")

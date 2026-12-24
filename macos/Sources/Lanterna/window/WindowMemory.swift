@@ -36,7 +36,7 @@ enum WindowMemory {
     /// Writes the window frame and the volume into the settings loaded at start (nothing else changes).
     static func save(settings: Settings, volume: Double?, window: WindowGeometry?) {
         var updated = settings
-        if let volume { updated.volume = UInt32(min(max(volume.rounded(), 0), 130)) }
+        if let volume { updated.volume = UInt32(min(max(volume.rounded(), 0), volumeLimit(casting: false))) }
         if let window { updated.window = window }
         AppSettingsFile.save(updated)
     }

@@ -13,11 +13,13 @@ use std::time::Instant;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
+use lanterna_core::controls::{TooltipContent, VolumeTrack, Working};
 
-use super::layout::{self, Rect, Shape, WidgetId, shape_of};
-use super::model::{Bar, Icon, Kind, Slider, Widget};
+use super::layout::{self, BarMode, BarSpace, Rect, WidgetId};
+use super::model::{Bar, Kind, Slider, Widget};
 use super::notice::{self, Severity};
 use crate::a11y;
+use crate::draw::icons::Icon;
 use crate::draw::paint::{Align, Cache, Font, Painter};
 use crate::panels::panel::Panel;
 use crate::theme::{self, Color};
@@ -155,7 +157,7 @@ impl Layer {
 
     /// `f` runs when a screen reader sets the value of the seek or volume slider; it returns
     /// whether the value was taken.
-    pub fn connect_a11y_value(&self, f: impl Fn(WidgetId, f64) -> bool + 'static) {
+    pub fn connect_a11y_value(&self, f: impl Fn(a11y::Key, f64) -> bool + 'static) {
         *self.imp().on_value.borrow_mut() = Some(Rc::new(f));
     }
 

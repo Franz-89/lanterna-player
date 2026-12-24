@@ -163,4 +163,43 @@ fn heading_and_field_of_view_labels() {
     assert_eq!(heading_degrees(359.7), 0);
     assert_eq!(fov_degrees(74.6), 75);
     assert_eq!(fov_degrees(500.0), 120);
+    assert_eq!(fov_degrees(1.0), 25);
+}
+
+#[test]
+fn a_drag_without_movement_changes_nothing() {
+    let mut drag = LookDrag::begin((10.0, 10.0));
+    assert_eq!(drag.moved((10.0, 10.0), 0.0, 90.0, 1920.0, 1080.0), None);
+    assert_eq!(drag.release(0.01), None);
+}
+
+#[test]
+fn a_drag_follows_the_pointer_and_coasts_on_a_fast_release() {
+    let mut drag = LookDrag::begin((0.0, 0.0));
+    let mut turned = 0.0;
+    for i in 1..=10 {
+        let (dyaw, _) = drag
+            .moved(
+                ((i * 20) as f64, 0.0),
+                i as f64 * 0.01,
+                90.0,
+                1920.0,
+                1080.0,
+            )
+            .unwrap();
+        turned += dyaw;
+    }
+    assert!(close(turned, -10.0 * 20.0 * 90.0 / 1920.0), "{turned}");
+    let v = drag.release(0.105).expect("coasts");
+    assert!(v.vyaw < 0.0 && v.is_moving());
+    // A pointer that rested before the release leaves no inertia.
+    assert_eq!(drag.release(0.5), None);
+}
+
+#[test]
+fn old_samples_leave_the_drag() {
+    let mut drag = LookDrag::begin((0.0, 0.0));
+    drag.moved((5.0, 0.0), 0.0, 90.0, 1920.0, 1080.0);
+    drag.moved((10.0, 0.0), SAMPLE_KEEP + 0.1, 90.0, 1920.0, 1080.0);
+    assert_eq!(drag.samples.len(), 1);
 }

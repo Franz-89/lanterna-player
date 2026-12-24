@@ -50,7 +50,6 @@ mac_load_subtitles_message = "Choisissez un fichier de sous-titres"
 # Accessibility
 mac_previous_value = "Valeur précédente"
 mac_next_value = "Valeur suivante"
-mac_remaining = "Temps restant"
 mac_subtitles_active = "activés"
 mac_subtitles_inactive = "désactivés"
 mac_seek_value = "{position} sur {duration}"
@@ -65,3 +64,10 @@ graphics_card_none = "Aucune puce Apple : la traduction n'est pas disponible sur
 translation_confirm_download = "Pour traduire les sous-titres sur ce Mac, Lanterna télécharge :\n{items}\nTotal {total} Mo, enregistrés dans\n{folder}\nLes sous-titres ne quittent jamais ce Mac."
 setting_translate_auto_hint = "Tout reste sur ce Mac."
 mac_translation_needs_apple_chip = "nécessite un Mac avec une puce Apple"
+
+# Sleep timer: the Mac sleeps or shuts down
+sleep_then_suspend = "Puis mettre le Mac en veille"
+sleep_then_shutdown = "Puis éteindre le Mac"
+sleep_countdown_suspend = "Le Mac se mettra en veille dans {seconds} secondes."
+sleep_countdown_shutdown = "Le Mac s’éteindra dans {seconds} secondes."
+error_power = "Impossible de mettre le Mac en veille ou de l’éteindre"

@@ -27,10 +27,12 @@
     <string>Lanterna</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Lanterna asks the Mac to sleep or shut down when the sleep timer you set ends, after a countdown you can cancel.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Lanterna looks for TVs on your home network and sends them the video you choose to watch.</string>
+    <string>Lanterna looks for TVs on your home network and sends them the video you choose to watch, and lets a phone on the same network control playback when you switch on the phone remote control.</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.8.1</string>
+    <string>1.0.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>CFBundleDocumentTypes</key>
@@ -43,7 +45,7 @@
             <key>LSHandlerRank</key>
             <string>Alternate</string>
             <key>CFBundleTypeIconFile</key>
-            <string>Lanterna</string>
+            <string>FileVideo</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.movie</string>
@@ -78,9 +80,8 @@
                 <string>io.github.franz-89.lanterna.evo</string>
                 <string>org.videolan.gxf</string>
                 <string>io.github.franz-89.lanterna.ivf</string>
-                <string>io.github.franz-89.lanterna.insv</string>
                 <string>io.github.franz-89.lanterna.lrv</string>
-                <string>io.github.franz-89.lanterna.osv</string>
+                <string>io.github.franz-89.lanterna.gopro360</string>
                 <string>io.github.franz-89.lanterna.m1v</string>
                 <string>io.github.franz-89.lanterna.mj2</string>
                 <string>org.videolan.nsv</string>
@@ -89,8 +90,38 @@
                 <string>org.videolan.tod</string>
                 <string>io.github.franz-89.lanterna.trp</string>
                 <string>org.videolan.vro</string>
+                <string>io.github.franz-89.lanterna.mod</string>
                 <string>org.videolan.wtv</string>
                 <string>io.github.franz-89.lanterna.y4m</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>360 video</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>FileVideo360</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>io.github.franz-89.lanterna.insv</string>
+                <string>io.github.franz-89.lanterna.osv</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>360 picture</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>FileImage360</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>io.github.franz-89.lanterna.insp</string>
             </array>
         </dict>
         <dict>
@@ -101,7 +132,7 @@
             <key>LSHandlerRank</key>
             <string>Alternate</string>
             <key>CFBundleTypeIconFile</key>
-            <string>Lanterna</string>
+            <string>FileAudio</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.audio</string>
@@ -146,6 +177,77 @@
                 <string>io.github.franz-89.lanterna.mlp</string>
                 <string>io.github.franz-89.lanterna.voc</string>
                 <string>io.github.franz-89.lanterna.vqf</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Image</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>FileImage</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.image</string>
+                <string>public.camera-raw-image</string>
+                <string>public.jpeg</string>
+                <string>public.png</string>
+                <string>com.compuserve.gif</string>
+                <string>public.tiff</string>
+                <string>com.microsoft.bmp</string>
+                <string>com.microsoft.ico</string>
+                <string>public.heic</string>
+                <string>public.heif</string>
+                <string>org.webmproject.webp</string>
+                <string>com.adobe.photoshop-image</string>
+                <string>public.svg-image</string>
+                <string>public.jpeg-2000</string>
+                <string>com.truevision.tga-image</string>
+                <string>com.ilm.openexr-image</string>
+                <string>com.microsoft.dds</string>
+                <string>public.xbitmap-image</string>
+                <string>io.github.franz-89.lanterna.jpeg-variant</string>
+                <string>io.github.franz-89.lanterna.apng</string>
+                <string>io.github.franz-89.lanterna.hif</string>
+                <string>io.github.franz-89.lanterna.avif</string>
+                <string>io.github.franz-89.lanterna.dib</string>
+                <string>io.github.franz-89.lanterna.qoi</string>
+                <string>io.github.franz-89.lanterna.netpbm</string>
+                <string>io.github.franz-89.lanterna.hdr</string>
+                <string>io.github.franz-89.lanterna.j2k</string>
+                <string>io.github.franz-89.lanterna.pcx</string>
+                <string>io.github.franz-89.lanterna.sgi</string>
+                <string>io.github.franz-89.lanterna.ras</string>
+                <string>io.github.franz-89.lanterna.jls</string>
+                <string>io.github.franz-89.lanterna.dpx</string>
+                <string>io.github.franz-89.lanterna.xwd</string>
+                <string>io.github.franz-89.lanterna.jxl</string>
+                <string>io.github.franz-89.lanterna.svgz</string>
+                <string>io.github.franz-89.lanterna.cur</string>
+                <string>io.github.franz-89.lanterna.raw-photo</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>3D model</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>FileModel</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.3d-content</string>
+                <string>org.khronos.gltf</string>
+                <string>org.khronos.glb</string>
+                <string>com.autodesk.fbx</string>
+                <string>org.3mf.model</string>
+                <string>com.pixar.universal-scene-description</string>
+                <string>com.pixar.universal-scene-description-mobile</string>
+                <string>org.blenderfoundation.blender.file</string>
             </array>
         </dict>
     </array>
@@ -400,6 +502,8 @@
         <dict>
             <key>UTTypeIdentifier</key>
             <string>io.github.franz-89.lanterna.insv</string>
+            <key>UTTypeIconFile</key>
+            <string>FileVideo360</string>
             <key>UTTypeDescription</key>
             <string>Insta360 video</string>
             <key>UTTypeConformsTo</key>
@@ -411,6 +515,25 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>insv</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.insp</string>
+            <key>UTTypeIconFile</key>
+            <string>FileImage360</string>
+            <key>UTTypeDescription</key>
+            <string>Insta360 picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.jpeg</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>insp</string>
                 </array>
             </dict>
         </dict>
@@ -434,6 +557,8 @@
         <dict>
             <key>UTTypeIdentifier</key>
             <string>io.github.franz-89.lanterna.osv</string>
+            <key>UTTypeIconFile</key>
+            <string>FileVideo360</string>
             <key>UTTypeDescription</key>
             <string>DJI Osmo 360 video</string>
             <key>UTTypeConformsTo</key>
@@ -445,6 +570,23 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>osv</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.gopro360</string>
+            <key>UTTypeDescription</key>
+            <string>GoPro MAX video</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>360</string>
                 </array>
             </dict>
         </dict>
@@ -581,6 +723,23 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>vro</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.mod</string>
+            <key>UTTypeDescription</key>
+            <string>MOD camcorder video</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>mod</string>
                 </array>
             </dict>
         </dict>
@@ -972,6 +1131,503 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>vqf</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.jpeg-variant</string>
+            <key>UTTypeDescription</key>
+            <string>JPEG-based picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.jpeg</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>jps</string>
+                    <string>mpo</string>
+                    <string>jfif</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.apng</string>
+            <key>UTTypeDescription</key>
+            <string>Animated PNG</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.png</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>apng</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.hif</string>
+            <key>UTTypeDescription</key>
+            <string>HEIF picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.heif</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>hif</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.avif</string>
+            <key>UTTypeDescription</key>
+            <string>AVIF picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>avif</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.dib</string>
+            <key>UTTypeDescription</key>
+            <string>Device-independent bitmap</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>dib</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.qoi</string>
+            <key>UTTypeDescription</key>
+            <string>QOI picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>qoi</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.netpbm</string>
+            <key>UTTypeDescription</key>
+            <string>Netpbm picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>pbm</string>
+                    <string>pgm</string>
+                    <string>ppm</string>
+                    <string>pnm</string>
+                    <string>pam</string>
+                    <string>pfm</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.hdr</string>
+            <key>UTTypeDescription</key>
+            <string>Radiance HDR picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>hdr</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.j2k</string>
+            <key>UTTypeDescription</key>
+            <string>JPEG 2000 codestream</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>j2k</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.pcx</string>
+            <key>UTTypeDescription</key>
+            <string>PCX picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>pcx</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.sgi</string>
+            <key>UTTypeDescription</key>
+            <string>SGI picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>sgi</string>
+                    <string>rgb</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.ras</string>
+            <key>UTTypeDescription</key>
+            <string>Sun raster picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>ras</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.jls</string>
+            <key>UTTypeDescription</key>
+            <string>JPEG-LS picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>jls</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.dpx</string>
+            <key>UTTypeDescription</key>
+            <string>DPX picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>dpx</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.xwd</string>
+            <key>UTTypeDescription</key>
+            <string>X window dump</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>xwd</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.jxl</string>
+            <key>UTTypeDescription</key>
+            <string>JPEG XL picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>jxl</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.svgz</string>
+            <key>UTTypeDescription</key>
+            <string>Compressed SVG picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.svg-image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>svgz</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.cur</string>
+            <key>UTTypeDescription</key>
+            <string>Windows cursor</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>cur</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.raw-photo</string>
+            <key>UTTypeDescription</key>
+            <string>Camera raw photo</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.camera-raw-image</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>cr2</string>
+                    <string>cr3</string>
+                    <string>crw</string>
+                    <string>nef</string>
+                    <string>nrw</string>
+                    <string>arw</string>
+                    <string>srf</string>
+                    <string>sr2</string>
+                    <string>raf</string>
+                    <string>rw2</string>
+                    <string>rwl</string>
+                    <string>orf</string>
+                    <string>pef</string>
+                    <string>srw</string>
+                    <string>erf</string>
+                    <string>kdc</string>
+                    <string>dcr</string>
+                    <string>dcs</string>
+                    <string>mrw</string>
+                    <string>mef</string>
+                    <string>mos</string>
+                    <string>iiq</string>
+                    <string>3fr</string>
+                    <string>fff</string>
+                    <string>x3f</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.khronos.gltf</string>
+            <key>UTTypeDescription</key>
+            <string>glTF 3D model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.3d-content</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>gltf</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>model/gltf+json</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.khronos.glb</string>
+            <key>UTTypeDescription</key>
+            <string>glTF binary 3D model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.3d-content</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>glb</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>model/gltf-binary</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.autodesk.fbx</string>
+            <key>UTTypeDescription</key>
+            <string>Autodesk FBX 3D model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.3d-content</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>fbx</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.3mf.model</string>
+            <key>UTTypeDescription</key>
+            <string>3MF 3D model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.3d-content</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>3mf</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>model/3mf</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.blenderfoundation.blender.file</string>
+            <key>UTTypeDescription</key>
+            <string>Blender file</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>blend</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>application/x-blender</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.pixar.universal-scene-description</string>
+            <key>UTTypeDescription</key>
+            <string>Universal Scene Description</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.3d-content</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>usd</string>
+                    <string>usda</string>
+                    <string>usdc</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.pixar.universal-scene-description-mobile</string>
+            <key>UTTypeDescription</key>
+            <string>Universal Scene Description package</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.3d-content</string>
+                <string>public.zip-archive</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>usdz</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>model/vnd.usdz+zip</string>
                 </array>
             </dict>
         </dict>

@@ -1,6 +1,6 @@
 # Lanterna
 
-A fast, beautiful desktop video player. Named after the *lanterna magica*, the projector that put moving pictures on the wall long before cinema.
+A fast, beautiful desktop player for video, music, photos and 3D models. Named after the *lanterna magica*, the projector that put moving pictures on the wall long before cinema.
 
 - Plays almost everything, through [libmpv](https://mpv.io/).
 - Opens files fast: from double click to first frame with no wait.
@@ -76,7 +76,7 @@ Common to every platform:
 
 ### Linux
 
-The Linux app targets Fedora (GNOME on Wayland) first. Build dependencies: `gcc git rsync ffmpeg rustup gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel 'pkgconfig(mpv)' mpv-libs`, with ffmpeg from [RPM Fusion](https://rpmfusion.org) (Fedora's own `ffmpeg-free` has no H.264/HEVC decoders). Fedora installs libmpv as `/usr/lib64/libmpv.so.2`: set `LANTERNA_MPV_DLL` to that path for the core tests.
+The Linux app targets Fedora (GNOME on Wayland) first. Build dependencies: `gcc gcc-c++ git rsync ffmpeg rustup gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel 'pkgconfig(mpv)' mpv-libs`, with ffmpeg from [RPM Fusion](https://rpmfusion.org) (Fedora's own `ffmpeg-free` has no H.264/HEVC decoders). Fedora installs libmpv as `/usr/lib64/libmpv.so.2`: set `LANTERNA_MPV_DLL` to that path for the core tests.
 
 Without a Linux PC, develop in a virtual machine on a Mac with Apple Silicon (`linux/tools/vm/`):
 

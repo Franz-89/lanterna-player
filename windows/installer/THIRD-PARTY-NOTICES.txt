@@ -2,8 +2,8 @@ Lanterna - third-party notices
 =============================
 
 Lanterna plays video through libmpv. The file libmpv-2.dll in this folder is built
-from unmodified source releases of mpv and the libraries listed below, linked into
-that DLL, except FFmpeg: FFmpeg is built as shared libraries, the DLLs avcodec-N.dll,
+from unmodified source releases of mpv and its dependencies. FFmpeg and its
+dependencies are built into shared libraries: the DLLs avcodec-N.dll,
 avformat-N.dll, avutil-N.dll, avfilter-N.dll, swscale-N.dll and swresample-N.dll in this
 folder, which libmpv-2.dll uses, and ffmpeg.exe (the FFmpeg command-line program, linked
 against the same DLLs, which Lanterna runs to prepare video for casting to a TV). As a
@@ -17,6 +17,7 @@ Components of libmpv-2.dll and the FFmpeg DLLs
 ---------------------------------------------
 mpv 0.42.0                 LGPL-2.1-or-later   https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
 FFmpeg 9.1 (DLLs, ffmpeg.exe)  LGPL-2.1-or-later   https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+libxml2 2.15.3 (network-enabled FFmpeg)  MIT  https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.3.tar.xz
 AMF headers v1.5.3         MIT (headers only)  https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.5.3/AMF-headers-v1.5.3.tar.gz
 nv-codec-headers n13.1.15.0  MIT (headers only)  https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n13.1.15.0.tar.gz
 libplacebo 7.387.0         LGPL-2.1-or-later   https://code.videolan.org/videolan/libplacebo/-/archive/v7.387.0/libplacebo-v7.387.0.tar.bz2
@@ -66,9 +67,9 @@ The corresponding source code of every library above is the unmodified release
 archive at the URL listed next to it (no patches are applied). The same archives, the
 script that builds libmpv-2.dll and the FFmpeg files from them (versions, SHA-256
 checks and exact build flags), the rebuild steps and SHA-256 sums are also published
-as one package, the corresponding source for the version of Lanterna you have:
+as a corresponding libmpv-sources package for each service build at:
 
-  https://github.com/Franz-89/lanterna-player/releases/tag/libmpv-sources-1
+  https://github.com/Franz-89/lanterna-player/releases
 
 The script alone, with the rebuild steps, is at
 https://github.com/Franz-89/lanterna-player/tree/HEAD/libmpv
@@ -112,6 +113,12 @@ Hy-MT3 7B (Hy-MT3-7B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All
   Licence: Apache License 2.0, with no additional restrictions:
   https://www.apache.org/licenses/LICENSE-2.0
   The model is downloaded by you onto your PC; Lanterna does not redistribute it.
+
+Bundled icons
+-------------
+Material Symbols Rounded   Apache-2.0   Copyright (c) Google LLC
+  https://github.com/google/material-design-icons
+  The full Apache License 2.0 text is in licenses\Material-Symbols-Apache-2.0.txt.
 
 Lanterna itself and its Rust crates
 -----------------------------------

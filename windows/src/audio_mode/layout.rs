@@ -6,7 +6,7 @@ use crate::empty_state::empty;
 use crate::platform::util::Rect;
 use crate::theme;
 
-pub(crate) fn cover_side(client_h: f32) -> f32 {
+fn cover_side(client_h: f32) -> f32 {
     (client_h - 2.0 * theme::AUDIO_PAD).max(0.0)
 }
 

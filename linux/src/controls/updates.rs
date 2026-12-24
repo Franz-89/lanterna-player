@@ -10,6 +10,16 @@ use crate::platform::util;
 use crate::view360::insta360::insta360_notice;
 use crate::{i18n, theme};
 use gtk::glib;
+use lanterna_core::model3d::NoticeReason;
+
+/// The words for why a `.cube` file cannot be used: the core's text, or ours when the file is not there.
+fn lut_reason(reason: &str) -> String {
+    if reason.is_empty() {
+        i18n::text(Key::LogColorsLutNotFound).to_owned()
+    } else {
+        reason.to_owned()
+    }
+}
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -19,40 +29,80 @@ impl Inner {
     pub(crate) fn on_update(self: &Rc<Self>, update: &Update) {
         match update {
             Update::Loaded(info) => {
+                // Its picture is no longer on screen.
+                self.leave_photo_edit();
+                self.cancel_subtitle_sync(false);
+                self.s.borrow_mut().last_secondary_subtitle = None;
                 self.on_loaded(info);
+                self.series_loaded(info);
                 self.speech_loaded(info);
-                self.translate_loaded(info);
-                self.auto_loaded();
-                self.auto_check();
                 self.menus_file_changed();
+                self.statistics_file_changed();
+                self.image_info_file_changed();
+                self.shortcuts_file_changed();
             }
-            Update::PreviewLoaded(info) => self.on_preview_loaded(info),
+            Update::Statistics {
+                token,
+                loaded_at,
+                snapshot,
+            } => self.on_statistics(token, *loaded_at, snapshot.as_deref()),
+            Update::ImageInfo {
+                token,
+                loaded_at,
+                rows,
+            } => self.on_image_info(token, *loaded_at, rows.as_deref()),
+            Update::Edit(news) => self.on_edit_news(news),
+            Update::SubtitlePrefs => {
+                self.refresh_gear();
+            }
+            Update::SubtitleSync(event) => self.on_subtitle_sync_event(event.clone()),
+            Update::Intro(event) => self.on_intro_event(event.clone()),
+            Update::PreviewLoaded(info) => {
+                self.series_preview_loaded(info);
+                self.on_preview_loaded(info)
+            }
             // A late verdict about the file that is being replaced says nothing about the next one.
             Update::SlowPlayback if self.s.borrow().loading == 0 => {
                 self.osd_warning(|| i18n::text(Key::OsdInsta360Slow).to_owned())
             }
             Update::SlowPlayback => {}
+            // One file of a selection: the next one is on its way, so nothing here goes.
+            Update::FileSkipped => self.osd_error(|| i18n::error_open().to_owned()),
+            Update::RotationNotSaved => {
+                self.osd_warning(|| i18n::text(Key::RotationNotSaved).to_owned())
+            }
             Update::LevelApplied => self.video.redraw(),
             Update::Projection(p) => self.on_projection(*p),
             Update::State => self.on_state(),
             Update::Ended(reason) => {
-                // Repeating the folder: the last file is followed by the first.
-                if *reason == lanterna_core::EndReason::Eof
-                    && self.controller.repeat() == lanterna_core::Repeat::Folder
+                let eof = *reason == lanterna_core::EndReason::Eof;
+                // The core decides whether the next file starts (or the first, when the folder repeats).
+                let end = if eof
                     && self.s.borrow().wanted
-                    && self.can_step_file(true)
+                    && self.s.borrow().loading == 0
+                    && !self.cast_active()
                 {
-                    // The loop belongs to the file that ended; the next one is on its way.
-                    self.clear_ab_loop();
-                    self.begin_loading();
-                    self.controller.next_in_folder_playing();
+                    self.series_file_ended()
+                } else {
+                    crate::series::FileEnd::Continue
+                };
+                if end == crate::series::FileEnd::Advanced {
                     return;
                 }
                 self.show_cursor();
                 self.show_controls();
             }
+            Update::FullResolution {
+                serial,
+                paths,
+                index,
+                original,
+            } => self.ask_full_resolution(*serial, paths.clone(), *index, original.clone()),
             Update::Opening => {
-                self.speech_opening();
+                self.withdraw_full_question();
+                // Whoever opens a file is awake: no suspend or shut down after it.
+                self.end_countdown_cancelled("another file was requested");
+                self.cancel_subtitle_sync(false);
                 // A TV playing the old file keeps playing until the new file has loaded
                 // (`cast_file_loaded`), so a refused open does not drop the cast.
                 // mpv would keep a forced ratio for the next file; the menu starts from "Automatico"
@@ -74,18 +124,42 @@ impl Inner {
                 // it, as after a file that failed to play.
                 self.reset_to_empty();
             }
+            // An address the player refused before starting: the same network notice as one that fails.
+            Update::Error(message) if error_class(message) == ErrorClass::OpenAddress => {
+                self.handle_open_refusal("an address failed to open", || {
+                    i18n::text(Key::AddressFailed).to_owned()
+                });
+            }
             // Never started: what was playing, if anything, keeps playing.
-            Update::Error(message) if message.starts_with("cannot open") => {
-                self.end_loading_request();
-                self.osd_error(|| i18n::error_open().to_owned());
-                if !self.s.borrow().wanted {
-                    // The window may have been made the audio one for a file that did not open.
-                    audio_mode::leave_audio(&self.window, &self.header);
-                    self.set_empty(true);
-                }
+            Update::Error(message) if error_class(message) == ErrorClass::OpenFile => {
+                self.handle_open_refusal("a file failed to open", || i18n::error_open().to_owned());
+            }
+            Update::UnsupportedRaw(maker) => {
+                let maker = maker.clone();
+                self.handle_open_refusal("an unsupported RAW file was opened", move || {
+                    i18n::error_unsupported_raw(&maker)
+                });
+            }
+            // A 3D model that Lanterna cannot read: said the way any refused file is.
+            Update::UnsupportedModel(feature) => {
+                let feature = feature.clone();
+                self.handle_open_refusal("an unsupported 3D model was opened", move || {
+                    i18n::text_with(Key::ModelUnsupported, &[("feature", &feature)])
+                });
+            }
+            Update::InvalidModel => {
+                self.handle_open_refusal("a damaged 3D model was opened", || {
+                    i18n::text(Key::ModelDamaged).to_owned()
+                });
+            }
+            Update::Preparing(preparing) => self.osd_preparing(*preparing),
+            // A network source started and failed: nothing plays any more.
+            Update::Error(message) if error_class(message) == ErrorClass::PlayAddress => {
+                self.osd_error(|| i18n::text(Key::AddressFailed).to_owned());
+                self.reset_to_empty();
             }
             // Started and failed: nothing plays any more.
-            Update::Error(message) if message.starts_with("cannot play file") => {
+            Update::Error(message) if error_class(message) == ErrorClass::PlayFile => {
                 self.osd_error(|| i18n::error_open().to_owned());
                 self.reset_to_empty();
             }
@@ -99,9 +173,11 @@ impl Inner {
             Update::SubtitlesLoaded(false) => {
                 self.osd_error(|| i18n::subtitles_failed().to_owned())
             }
-            // A menu that is open keeps what it shows; the next one starts from the new list.
-            Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
-            Update::Tracks => {}
+            // The menu is built when it opens, so it needs no refresh here.
+            Update::Tracks => {
+                self.refresh_gear();
+                self.speech_tracks_changed();
+            }
             Update::Delay { audio, ms } => self.delay_notice(*audio, *ms),
             Update::Repeat(mode) => {
                 // Repeating the folder makes the previous and next buttons usable at its ends.
@@ -117,13 +193,32 @@ impl Inner {
             }
             Update::Recent => self.sync_recent_view(),
             Update::Rotated { degrees, effective } => self.on_rotated(*degrees, *effective),
+            Update::LogColorsFailed { file, reason } => {
+                let reason = lut_reason(reason);
+                let text = i18n::text_with(
+                    Key::LogColorsLutError,
+                    &[("file", file.as_str()), ("reason", reason.as_str())],
+                );
+                self.osd_error(move || text.clone());
+            }
+            Update::LogColorsGone { file, reason } => {
+                let reason = lut_reason(reason);
+                let text = i18n::text_with(
+                    Key::LogColorsLutMissing,
+                    &[("file", file.as_str()), ("reason", reason.as_str())],
+                );
+                self.osd_warning(move || text.clone());
+            }
             Update::AbLoopRefused => self.ab_loop_refused(),
             Update::Playlist => self.sync_playlist(),
-            Update::Ready | Update::Error(_) | Update::Settings => {}
+            Update::Settings => self.series_settings_changed(),
+            Update::Ready | Update::Error(_) => {}
         }
     }
 
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
+        self.close_gear();
+        self.s.borrow_mut().load_serial += 1;
         self.cast_file_loaded(&info.path);
         self.video.new_file();
         // A subtitle track id belongs to its file: the CC key must not reuse the previous one.
@@ -159,7 +254,7 @@ impl Inner {
             s.chapters = info.chapters.iter().map(|c| c.start).collect();
             s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
             s.media_path = Some(std::path::PathBuf::from(&info.path));
-            s.has_video = info.kind == lanterna_core::MediaKind::Video && info.video_width > 0;
+            s.has_video = s.profile.seek_preview && info.video_width > 0;
             let (shown_w, shown_h) = util::rotated_size(s.video_size, s.rotation);
             if shown_w > 0 && shown_h > 0 {
                 s.thumb_aspect = shown_w as f32 / shown_h as f32;
@@ -196,12 +291,34 @@ impl Inner {
         self.redraw();
         self.schedule_idle();
         self.request_cover(info);
+        if info
+            .model
+            .as_ref()
+            .is_some_and(crate::model_mode::lacks_files)
+        {
+            self.osd_key(Key::ModelMissingFiles, theme::OSD_HOLD);
+        }
+        // A Blender file shown without the modifiers only Blender can apply says so.
+        if let Some(notice) = info
+            .model
+            .as_ref()
+            .and_then(|m| lanterna_core::model3d::modifier_notice(&m.warnings))
+        {
+            let key = match notice.reason {
+                NoticeReason::NoBlender => Key::ModelBlendNoBlender,
+                NoticeReason::Unreachable => Key::ModelBlendSandbox,
+                NoticeReason::BlenderFailed => Key::ModelBlendFailed,
+                NoticeReason::NetworkPaths => Key::ModelBlendNetwork,
+            };
+            self.osd_warning(move || i18n::text_with(key, &[("names", &notice.names)]));
+        }
         if let Some((key, file)) = insta360_notice(info) {
             self.osd_warning(move || match &file {
                 Some(file) => i18n::text_with(key, &[("file", file)]),
                 None => i18n::text(key).to_owned(),
             });
         }
+        self.cast_next_loaded();
     }
 
     /// The open Insta360 file now plays as its low-resolution LRV preview, from the same place.
@@ -218,9 +335,6 @@ impl Inner {
         self.watch_preview_size(info.path.clone());
         self.sync_orient();
         self.sync_render();
-        if !self.s.borrow().popover_open {
-            self.refresh_menu();
-        }
         self.redraw();
         self.osd_warning(|| i18n::text(Key::OsdInsta360Preview).to_owned());
     }
@@ -229,47 +343,68 @@ impl Inner {
     /// 360 pass needs the size the preview decodes at, or it would draw every frame scaled up to
     /// the original's. mpv knows it a moment after the load: asked every 25 ms, for 1.5 s at most.
     fn watch_preview_size(self: &Rc<Self>, path: String) {
+        self.ask_preview_size(path, 60);
+    }
+
+    /// One look at the size the preview decodes at, off the main loop; another one in 25 ms while
+    /// mpv does not know it and `left` allows.
+    fn ask_preview_size(self: &Rc<Self>, path: String, left: u32) {
         let weak = Rc::downgrade(self);
-        let mut polls = 0;
-        glib::timeout_add_local(Duration::from_millis(25), move || {
-            let Some(i) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            polls += 1;
-            let still_preview = i
-                .controller
-                .media()
-                .is_some_and(|m| m.insta360_preview && m.path == path);
-            if !still_preview || polls > 60 {
-                return glib::ControlFlow::Break;
-            }
-            let read = |name: &str| {
-                i.controller
-                    .player()
-                    .and_then(|p| p.mpv_property(name).ok())
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .filter(|&n| n > 0)
-            };
-            let (Some(w), Some(h)) = (read("video-params/w"), read("video-params/h")) else {
-                return glib::ControlFlow::Continue;
-            };
-            log::debug!("the preview decodes at {w}x{h}");
-            i.s.borrow_mut().video_size = (w, h);
-            i.sync_render();
-            i.redraw();
-            glib::ControlFlow::Break
-        });
+        self.controller
+            .read_properties(&["video-params/w", "video-params/h"], move |values| {
+                let Some(i) = weak.upgrade() else {
+                    return;
+                };
+                let still_preview = i
+                    .controller
+                    .media()
+                    .is_some_and(|m| m.insta360_preview && m.path == path);
+                if !still_preview {
+                    return;
+                }
+                let number = |at: usize| {
+                    values
+                        .get(at)
+                        .and_then(|v| v.as_deref())
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .filter(|&n| n > 0)
+                };
+                let (Some(w), Some(h)) = (number(0), number(1)) else {
+                    if left > 1 {
+                        glib::timeout_add_local_once(Duration::from_millis(25), move || {
+                            if let Some(i) = weak.upgrade() {
+                                i.ask_preview_size(path, left - 1);
+                            }
+                        });
+                    }
+                    return;
+                };
+                log::debug!("the preview decodes at {w}x{h}");
+                i.s.borrow_mut().video_size = (w, h);
+                i.sync_render();
+                i.redraw();
+            });
     }
 
     fn on_state(self: &Rc<Self>) {
         let st = self.controller.state();
-        let (wanted, paused_changed, eof_started) = {
+        let (wanted, paused_changed, eof_started, slideshow_changed) = {
             let mut s = self.s.borrow_mut();
             let old = s.last_paused.replace(st.paused);
             let eof_started = st.eof_reached && !s.last_eof;
             s.last_eof = st.eof_reached;
-            (s.wanted, old.is_some_and(|o| o != st.paused), eof_started)
+            let slideshow_changed =
+                std::mem::replace(&mut s.last_slideshow, st.slideshow) != st.slideshow;
+            (
+                s.wanted,
+                old.is_some_and(|o| o != st.paused),
+                eof_started,
+                slideshow_changed,
+            )
         };
+        if wanted && slideshow_changed {
+            self.slideshow_changed(st.slideshow);
+        }
         if wanted && paused_changed {
             if !st.eof_reached && !self.cast_active() {
                 self.pop_glyph(!st.paused);
@@ -287,8 +422,67 @@ impl Inner {
             self.show_controls();
         }
         self.speech_state();
-        self.translate_state();
+        self.intro_state_changed();
         self.sync_bar();
         self.sync_working();
+    }
+
+    fn handle_open_refusal(
+        self: &Rc<Self>,
+        reason: &'static str,
+        render: impl Fn() -> String + 'static,
+    ) {
+        self.end_countdown_cancelled(reason);
+        self.end_loading_request();
+        self.osd_error(render);
+        if !self.s.borrow().wanted {
+            audio_mode::leave_audio(&self.window, &self.header);
+            self.set_empty(true);
+        }
+    }
+}
+
+/// Which notice a controller error asks for. An address is told apart first: its message also
+/// starts with the file one.
+#[derive(Debug, PartialEq, Eq)]
+enum ErrorClass {
+    OpenAddress,
+    OpenFile,
+    PlayAddress,
+    PlayFile,
+    Other,
+}
+
+fn error_class(message: &str) -> ErrorClass {
+    if message.starts_with("cannot open address") {
+        ErrorClass::OpenAddress
+    } else if message.starts_with("cannot open") {
+        ErrorClass::OpenFile
+    } else if message.starts_with("cannot play network address") {
+        ErrorClass::PlayAddress
+    } else if message.starts_with("cannot play file") {
+        ErrorClass::PlayFile
+    } else {
+        ErrorClass::Other
+    }
+}
+
+#[cfg(test)]
+mod class_tests {
+    use super::*;
+
+    #[test]
+    fn an_address_that_cannot_open_gets_the_network_notice_not_the_file_one() {
+        assert_eq!(
+            error_class("cannot open address: x"),
+            ErrorClass::OpenAddress
+        );
+        assert_eq!(error_class("cannot open /a/b.mp4: x"), ErrorClass::OpenFile);
+        assert_eq!(
+            error_class("cannot play network address: x"),
+            ErrorClass::PlayAddress
+        );
+        assert_eq!(error_class("cannot play file: x"), ErrorClass::PlayFile);
+        assert_eq!(error_class("something else"), ErrorClass::Other);
     }
 }

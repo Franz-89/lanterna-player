@@ -11,14 +11,6 @@ enum SettingsLayout {
         max(client - reserve(progress: progress), 0)
     }
 
-    /// Width of the bar. While the panel is open the bar never goes below `Theme.barMinW` (or the width the
-    /// window itself would give it).
-    static func barWidth(client: CGFloat, progress: CGFloat) -> CGFloat {
-        let width = BarLayout.barWidth(clientWidth: contentWidth(client: client, progress: progress))
-        guard progress > 0 else { return width }
-        return max(width, min(Theme.barMinW, BarLayout.barWidth(clientWidth: client)))
-    }
-
     /// Opacity of the bar while the panel is `progress` shown.
     static func barDim(progress: CGFloat) -> CGFloat { 1 - 0.58 * progress }
 

@@ -72,9 +72,34 @@ final class WindowSizingTests: XCTestCase {
         XCTAssertEqual(frame.midY, work.midY, accuracy: 0.5)
     }
 
-    func testAWindowBiggerThanTheWorkAreaStartsAtItsCorner() {
+    func testAWindowBiggerThanTheWorkAreaStartsAtItsTopLeftCorner() {
         let work = NSRect(x: 100, y: 50, width: 800, height: 600)
         let frame = WindowSizing.frame(around: NSPoint(x: 500, y: 350), outer: NSSize(width: 1000, height: 700), in: work)
-        XCTAssertEqual(frame.origin, NSPoint(x: 100, y: 50))
+        // The title bar stays reachable: the top edge is the work area's.
+        XCTAssertEqual(frame.minX, work.minX)
+        XCTAssertEqual(frame.maxY, work.maxY)
+    }
+
+    @MainActor func testTheMinimumSizeFollowsWhatTheWindowShows() {
+        let window = PlayerWindow()
+        XCTAssertEqual(window.contentMinSize, NSSize(width: 480, height: 270), "the start screen, as on the other platforms")
+        window.showsStart = false
+        XCTAssertEqual(window.contentMinSize, Theme.minimumContentSize, "an upright video may be narrow")
+        window.setContentSize(NSSize(width: 320, height: 180))
+        window.showsStart = true
+        XCTAssertEqual(window.contentMinSize, Theme.minimumStartSize)
+        let content = window.contentRect(forFrameRect: window.frame).size
+        XCTAssertGreaterThanOrEqual(content.width, 480, "the start screen comes back in a window it fits")
+        XCTAssertGreaterThanOrEqual(content.height, 270)
+    }
+
+    @MainActor
+    func testAnUnknownVideoSizeLeavesTheWindowAloneWhenTurned() {
+        let window = PlayerWindow()
+        let before = window.frame
+        window.fitRotated(toVideo: .zero, mode: .custom)
+        XCTAssertEqual(window.frame, before)
+        window.fitRotated(toVideo: NSSize(width: 0, height: 1080), mode: .custom)
+        XCTAssertEqual(window.frame, before)
     }
 }

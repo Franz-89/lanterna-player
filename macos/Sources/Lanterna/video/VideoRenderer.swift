@@ -14,8 +14,27 @@ protocol VideoRenderer: AnyObject, Sendable {
     /// A file finished loading. Its first frame is held until its colours are known (HDR or not), so an
     /// HDR video starts in EDR without a flash of the SDR picture. `headroom`: see `screenChanged`. Main thread.
     func fileLoaded(hasVideo: Bool, headroom: CGFloat)
+    /// The log colour conversion of the open file was switched on or off. Main thread.
+    func logColorsChanged()
+    /// Keeps the picture on screen until `releasePicture`; `nil` when there is none to keep. Main thread.
+    func holdPicture() -> UInt64?
+    /// Ends the hold `hold` (`nil`: any), once the output fits the colours asked for so far. Main thread.
+    func releasePicture(_ hold: UInt64?)
     /// The EDR headroom of the screen showing the video changed (1 = no EDR). Main thread.
     func screenChanged(headroom: CGFloat)
+    /// Whether the layer can show EDR at all (a 16-bit float pixel format exists). Main thread.
+    var canShowEDR: Bool { get }
+    /// The player swapped the picture on screen for its HDR rendering (`shown`) or put the photo's own
+    /// picture back, with no new file: the output follows the colours of the new picture. Main thread.
+    func hdrPictureChanged(shown: Bool)
+    /// The open file is a 3D model (`shown`), or it is not any more. The layer draws a model itself, as an SDR
+    /// picture whatever came before it. Main thread.
+    func modelShown(_ shown: Bool)
+    /// Called on the main thread when a model cannot be shown, with the reason.
+    var onModelFailure: ((String) -> Void)? { get set }
+    /// Called on the main thread when the model starts or stops needing frames without input (inertia, the
+    /// turntable).
+    var onModelAnimating: ((Bool) -> Void)? { get set }
     /// Called on the main thread when the layer must be replaced by a new `makeLayer()` (the output switched
     /// between SDR and EDR, which use different pixel formats).
     var onLayerChange: (() -> Void)? { get set }

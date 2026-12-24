@@ -5,9 +5,9 @@ import AppKit
 enum WorkingGeometry {
     /// The strip the capsule is centred in: just above the subtitles (and above the bar while it is shown),
     /// clear of the message line and the title. `nil` where the indicator does not show: no media, the
-    /// compact window, the audio layout, or a window too small for the strip.
-    static func area(contentWidth: CGFloat, height: CGFloat, controlsShown: Bool, pip: Bool, audio: Bool, hasMedia: Bool) -> CGRect? {
-        guard hasMedia, !pip, !audio else { return nil }
+    /// Picture-in-Picture window, the compact layout, or a window too small for the strip.
+    static func area(contentWidth: CGFloat, height: CGFloat, controlsShown: Bool, pip: Bool, compact: Bool, hasMedia: Bool) -> CGRect? {
+        guard hasMedia, !pip, !compact else { return nil }
         let gap = SubtitleLift.gap
         let width = contentWidth - 2 * gap
         let inset = controlsShown ? SubtitleLift.fullInset(pip: false) : gap
@@ -86,6 +86,8 @@ final class WorkingView: NSView {
     private var hiding: DispatchWorkItem?
     /// The strip the capsule goes in; `nil` where it does not show.
     private var area: CGRect?
+    /// The indicator has room in the window now (it can show).
+    var hasRoom: Bool { area != nil }
 
     override var isFlipped: Bool { true }
 

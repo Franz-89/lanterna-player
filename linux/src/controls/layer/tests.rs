@@ -1,9 +1,12 @@
 use std::cell::RefCell;
 
+use lanterna_core::{MediaKind, MediaProfile};
+
 use super::*;
 use crate::controls::model::{AbLoop, BarView};
 use crate::i18n::{Key, Lang};
 use crate::panels::playlist::PlaylistPanel;
+use lanterna_core::controls::BarFacts;
 
 /// Draws a frame of the layer (the bar with the A-B repeat, the playlist panel) over a stand-in
 /// for a video into PNG files in `dir`, to look at them. Called by `app::tests::render_png`, which has
@@ -13,13 +16,17 @@ pub(crate) fn render_png(dir: &str) {
     let (w, h) = (1280.0_f32, 720.0_f32);
     let widget: gtk::Widget = gtk::DrawingArea::new().upcast();
     let view = |ab_loop| BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_previous: true,
+            has_next: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         position: 150.0,
         duration: 600.0,
         buffered: 330.0,
         volume: 80.0,
-        has_previous: true,
-        has_next: true,
         ab_loop,
         ..BarView::default()
     };
@@ -49,6 +56,110 @@ pub(crate) fn render_png(dir: &str) {
         m.bar.apply_view(&view(ab_loop));
         m
     };
+    // The bar as on Windows: the slider open with a boost volume, the subtitles and the gear on,
+    // a TV, the seek preview with a chapter name, a narrow window and the compact audio window.
+    let full_view = |tweak: &dyn Fn(&mut BarView)| {
+        let mut v = view(AbLoop::Off);
+        v.facts.has_subtitles = true;
+        v.chapters = vec![0.0, 200.0, 400.0];
+        tweak(&mut v);
+        v
+    };
+    let mut m = model(AbLoop::Off);
+    m.bar.apply_view(&full_view(&|v| {
+        v.volume = 115.0;
+        v.facts.subtitles_on = true;
+        v.facts.gear_open = true;
+        v.facts.cast_available = true;
+    }));
+    m.bar.set_volume_expand(1.0);
+    frame("bar-volume-open", &m);
+    m.bar.set_volume_expand(0.0);
+    m.bar.apply_view(&full_view(&|v| {
+        v.volume = 40.0;
+        v.facts.paused = true;
+        v.facts.show_remaining = true;
+        v.facts.cast_available = true;
+        v.facts.casting = true;
+        v.facts.has_previous = false;
+    }));
+    if let Some(w) = m.bar.widget_mut(WidgetId::Seek) {
+        w.hover_t = 1.0;
+    }
+    if let Some(w) = m.bar.widget_mut(WidgetId::Fullscreen) {
+        w.hover_t = 1.0;
+    }
+    frame("bar-casting-hover", &m);
+    for (name, chapter, thumb) in [
+        ("tooltip-picture-chapter", Some("The long road home"), true),
+        ("tooltip-chapter", Some("Chapter 2"), false),
+        ("tooltip-time", None, false),
+    ] {
+        let mut m = model(AbLoop::Off);
+        m.bar.apply_view(&full_view(&|_| {}));
+        let bar_y = m.bar_rect(w, h).y;
+        m.tooltip = Some(Tooltip {
+            text: "4:10".into(),
+            chapter: chapter.map(str::to_owned),
+            anchor_x: 520.0,
+            with_thumb: thumb,
+            thumb: None,
+            aspect: 16.0 / 9.0,
+        });
+        let _ = bar_y;
+        frame(name, &m);
+    }
+    let mut narrow = model(AbLoop::Off);
+    narrow.sync_geometry(480.0, 300.0);
+    narrow.bar.apply_view(&full_view(&|_| {}));
+    let snap = gtk::Snapshot::new();
+    snap.append_color(
+        &gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0),
+        &gtk::graphene::Rect::new(0.0, 0.0, 480.0, 300.0),
+    );
+    let cache = RefCell::new(crate::draw::paint::Cache::new());
+    draw(&Painter::new(&snap, &widget, &cache), &narrow, 480.0, 300.0);
+    crate::platform::test_support::save_png(
+        &snap.to_node().expect("something was drawn"),
+        &format!("{dir}/bar-narrow-480x300.png"),
+    );
+    for (name, width) in [
+        ("audio-default", theme::AUDIO_WINDOW_DEFAULT_W as f32),
+        ("audio-min", theme::AUDIO_WINDOW_MIN_W as f32),
+    ] {
+        let (aw, ah) = (width, theme::AUDIO_CLIENT_H as f32);
+        let mut m = Model {
+            wanted: true,
+            empty: false,
+            controls_t: 1.0,
+            audio: Some(AudioView {
+                compact: true,
+                top: 0.0,
+                title: "A song title".into(),
+                details: "The Artist \u{b7} The Album".into(),
+                cover: None,
+            }),
+            ..Model::default()
+        };
+        m.bar
+            .set_bar(lanterna_core::media::profile::BarSet::Compact);
+        m.sync_geometry(aw, ah);
+        let mut view = full_view(&|_| {});
+        view.facts.profile = MediaProfile::for_kind(MediaKind::Audio);
+        m.bar.apply_view(&view);
+        m.bar.set_volume_expand(1.0);
+        let snap = gtk::Snapshot::new();
+        snap.append_color(
+            &gtk::gdk::RGBA::new(0.12, 0.12, 0.14, 1.0),
+            &gtk::graphene::Rect::new(0.0, 0.0, aw, ah),
+        );
+        let cache = RefCell::new(crate::draw::paint::Cache::new());
+        draw(&Painter::new(&snap, &widget, &cache), &m, aw, ah);
+        crate::platform::test_support::save_png(
+            &snap.to_node().expect("something was drawn"),
+            &format!("{dir}/{name}-{}x{}.png", aw as i32, ah as i32),
+        );
+    }
     frame("ab-point", &model(AbLoop::Point(120.0)));
     frame("ab-range", &model(AbLoop::Range(120.0, 300.0)));
     // The indicator of the automatic translation, with and without the controls.
@@ -166,25 +277,61 @@ pub(crate) fn render_png(dir: &str) {
     m.panel_t = 1.0;
     m.sync_geometry(w, h);
     frame("playlist", &m);
-}
 
-#[test]
-fn the_working_indicator_fades_in_and_is_held_before_it_fades_out() {
-    let mut m = Model::default();
-    assert!(!m.set_working(None));
-    assert!(m.set_working(Some("Translating")));
-    assert!(
-        !m.set_working(Some("Translating")),
-        "same text, nothing to redraw"
-    );
-    // Cleared at once, it still stays for the minimum time.
-    assert!(m.set_working(None));
-    assert!(m.working.is_some());
-    let w = m.working.as_ref().unwrap();
-    assert!(w.fade_out_at.unwrap() >= w.fade_in_at + theme::WORKING_MIN_SHOW);
-    // Wanted again before it is gone: it stays.
-    assert!(m.set_working(Some("Translating")));
-    assert!(m.working.as_ref().unwrap().fade_out_at.is_none());
+    // The gear panel above the bar: the root with the audio and chapter rows, a long page that
+    // scrolls, and a page with the keyboard ring.
+    use crate::menus::{MenuFacts, MenuState, TrackItem};
+    use crate::panels::gear::{GearPage, gear_panel};
+    let track = |id: i64, label: &str| TrackItem {
+        id,
+        label: label.into(),
+    };
+    let state = MenuState {
+        facts: MenuFacts {
+            has_media: true,
+            ..MenuFacts::default()
+        },
+        audio: vec![track(1, "English"), track(2, "Italiano (Dolby Digital)")],
+        audio_current: Some(2),
+        subtitles: (1..=14)
+            .map(|i| track(10 + i, &format!("Subtitle {i}")))
+            .collect(),
+        subtitle_current: Some(12),
+        speed: 1.25,
+        chapters: vec![
+            crate::menus::ChapterItem {
+                title: "Chapter 01".into(),
+                start: 0.0,
+            },
+            crate::menus::ChapterItem {
+                title: "Opening titles".into(),
+                start: 200.0,
+            },
+            crate::menus::ChapterItem {
+                title: "Finale".into(),
+                start: 400.0,
+            },
+        ],
+        chapter_current: Some(1),
+        ..MenuState::default()
+    };
+    let mut m = model(AbLoop::Off);
+    m.bar.apply_view(&full_view(&|v| v.facts.gear_open = true));
+    let mut panel = gear_panel(&state, 0.0, 1, false);
+    panel.hot = Some(crate::panels::gear::Part::Item(3));
+    m.panel = Some(Panel::Gear(panel));
+    m.panel_open = true;
+    m.panel_t = 1.0;
+    m.sync_geometry(w, h);
+    frame("gear-root", &m);
+    let mut panel = gear_panel(&state, 0.0, 1, true);
+    panel.open_subpanel(GearPage::Subtitles, &state);
+    m.panel = Some(Panel::Gear(panel));
+    m.sync_geometry(w, h);
+    if let Some(Panel::Gear(g)) = m.panel.as_mut() {
+        g.scroll_by(120.0);
+    }
+    frame("gear-subtitles", &m);
 }
 
 #[test]

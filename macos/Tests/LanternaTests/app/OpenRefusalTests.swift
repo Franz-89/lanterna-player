@@ -7,6 +7,7 @@ final class OpenRefusalTests: XCTestCase {
         let folder = NSTemporaryDirectory()
         XCTAssertNotNil(MediaFiles.refusal(for: .single(folder)))
         XCTAssertNotNil(MediaFiles.refusal(for: .playlist([folder])))
+        XCTAssertEqual("\(MediaFiles.refusal(for: .single(folder))!)".contains("not a file"), true, "the core's reason")
     }
 
     func testAVanishedPathIsRefused() {
@@ -18,6 +19,6 @@ final class OpenRefusalTests: XCTestCase {
         try Data().write(to: URL(fileURLWithPath: file))
         defer { try? FileManager.default.removeItem(atPath: file) }
         XCTAssertNil(MediaFiles.refusal(for: .single(file)))
-        XCTAssertNil(MediaFiles.refusal(for: .playlist(["/definitely/not/here.mkv", file])))
+        XCTAssertNil(MediaFiles.refusal(for: .playlist([file, "/definitely/not/here.mkv"])))
     }
 }

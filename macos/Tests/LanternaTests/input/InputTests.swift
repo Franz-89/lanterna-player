@@ -1,9 +1,10 @@
 import XCTest
+import LanternaCore
 @testable import Lanterna
 
 final class KeyMapTests: XCTestCase {
-    private func action(_ code: UInt16, _ chars: String? = nil, _ mods: NSEvent.ModifierFlags = []) -> KeyAction? {
-        KeyMap.action(keyCode: code, characters: chars, modifiers: mods)
+    private func action(_ code: UInt16, _ chars: String? = nil, _ mods: NSEvent.ModifierFlags = []) -> Command? {
+        KeyMap.command(keyCode: code, characters: chars, modifiers: mods)
     }
 
     func testLetters() {
@@ -12,8 +13,8 @@ final class KeyMapTests: XCTestCase {
         XCTAssertEqual(action(34, "i"), .togglePip)
         XCTAssertEqual(action(34, "I"), .togglePip)
         XCTAssertNil(action(34, "i", [.command]))
-        XCTAssertEqual(action(38, "j"), .seekSeconds(-10))
-        XCTAssertEqual(action(37, "l"), .seekSeconds(10))
+        XCTAssertEqual(action(38, "j"), .seekSecs(-10))
+        XCTAssertEqual(action(37, "l"), .seekSecs(10))
         XCTAssertEqual(action(46, "m"), .toggleMute)
         XCTAssertEqual(action(45, "n"), .nextFile)
         XCTAssertEqual(action(35, "p"), .previousFile)
@@ -23,12 +24,12 @@ final class KeyMapTests: XCTestCase {
     }
 
     func testArrowsReturnAndEscape() {
-        XCTAssertEqual(action(KeyMap.left), .seekStep(direction: -1))
-        XCTAssertEqual(action(KeyMap.right, nil, [.function, .numericPad]), .seekStep(direction: 1))
-        XCTAssertEqual(action(KeyMap.up), .volumeStep(direction: 1))
-        XCTAssertEqual(action(KeyMap.down), .volumeStep(direction: -1))
-        XCTAssertEqual(action(KeyMap.left, nil, .shift), .frameOrMinute(forward: false))
-        XCTAssertEqual(action(KeyMap.right, nil, .shift), .frameOrMinute(forward: true))
+        XCTAssertEqual(action(KeyMap.left), .seekStep(-1))
+        XCTAssertEqual(action(KeyMap.right, nil, [.function, .numericPad]), .seekStep(1))
+        XCTAssertEqual(action(KeyMap.up), .volumeStep(1))
+        XCTAssertEqual(action(KeyMap.down), .volumeStep(-1))
+        XCTAssertEqual(action(KeyMap.left, nil, .shift), .frameOrMinute(-1))
+        XCTAssertEqual(action(KeyMap.right, nil, .shift), .frameOrMinute(1))
         XCTAssertEqual(action(KeyMap.returnKey), .toggleFullscreen)
         XCTAssertEqual(action(KeyMap.escape), .leaveFullscreen)
     }
@@ -38,20 +39,44 @@ final class KeyMapTests: XCTestCase {
         XCTAssertNil(action(3, "f", [.command, .control]))
         XCTAssertNil(action(1, "s", [.command, .shift]))
         XCTAssertNil(action(0, "a", .option))
-        XCTAssertNil(action(1, "s", .shift))
-        XCTAssertNil(action(KeyMap.up, nil, .shift))
+        XCTAssertEqual(action(1, "S", .shift), .cycleSubtitles, "⇧ does not matter to a letter without a row of its own")
         XCTAssertNil(action(12, "q"))
-        XCTAssertNil(action(18, "1"))
         XCTAssertNil(action(0, "ab"))
     }
 
+    func testDigitsSeekToATenthOfTheFile() {
+        for digit in 0...9 { XCTAssertEqual(action(18, String(digit)), .seekPercent(UInt8(digit))) }
+        XCTAssertNil(action(18, "!", .shift))
+        XCTAssertNil(action(18, "1", .command))
+        XCTAssertNil(action(18, "1", .option))
+    }
+
+    func testCommaAndPeriodStepOneFrame() {
+        XCTAssertEqual(action(43, ","), .frameStep(-1))
+        XCTAssertEqual(action(47, "."), .frameStep(1))
+        XCTAssertNil(action(43, ",", .command), "⌘, is Settings")
+    }
+
+    func testShiftedCommaAndPeriodChangeTheSpeed() {
+        XCTAssertEqual(action(43, "<", .shift), .speedStep(-1))
+        XCTAssertEqual(action(47, ">", .shift), .speedStep(1))
+        XCTAssertEqual(action(43, ",", .shift), .speedStep(-1), "layouts that report the unshifted key")
+        XCTAssertEqual(action(47, ".", .shift), .speedStep(1))
+    }
+
+    func testCTogglesSubtitles() {
+        XCTAssertEqual(action(8, "c"), .toggleSubtitles)
+        XCTAssertEqual(action(8, "C"), .toggleSubtitles, "caps lock")
+        XCTAssertNil(action(8, "c", .command))
+    }
+
     func testOnlySeekingAndVolumeRepeat() {
-        XCTAssertTrue(KeyAction.seekStep(direction: 1).repeats)
-        XCTAssertTrue(KeyAction.volumeStep(direction: -1).repeats)
-        XCTAssertTrue(KeyAction.seekSeconds(10).repeats)
-        XCTAssertFalse(KeyAction.toggleMute.repeats)
-        XCTAssertFalse(KeyAction.toggleFullscreen.repeats)
-        XCTAssertFalse(KeyAction.nextFile.repeats)
+        XCTAssertTrue(commandRepeats(command: .seekStep(1)))
+        XCTAssertTrue(commandRepeats(command: .volumeStep(-1)))
+        XCTAssertTrue(commandRepeats(command: .seekSecs(10)))
+        XCTAssertFalse(commandRepeats(command: .toggleMute))
+        XCTAssertFalse(commandRepeats(command: .toggleFullscreen))
+        XCTAssertFalse(commandRepeats(command: .nextFile))
     }
 
     func testTrackCycle() {
@@ -150,10 +175,10 @@ final class WindowMemoryTests: XCTestCase {
 
     func testEmptyWindowIsNeverEnlarged() {
         XCTAssertEqual(
-            Geometry.emptyContentSize(NSSize(width: 960, height: 540), in: NSSize(width: 2056, height: 1150), fraction: 0.9),
+            WindowSizing.fitted(video: NSSize(width: 960, height: 540), in: NSSize(width: 2056, height: 1150), fraction: 0.9, enlarge: false),
             NSSize(width: 960, height: 540))
         XCTAssertEqual(
-            Geometry.emptyContentSize(NSSize(width: 960, height: 540), in: NSSize(width: 800, height: 600), fraction: 0.9),
+            WindowSizing.fitted(video: NSSize(width: 960, height: 540), in: NSSize(width: 800, height: 600), fraction: 0.9, enlarge: false),
             NSSize(width: 720, height: 405))
     }
 }
@@ -182,5 +207,8 @@ final class VolumeStepTests: XCTestCase {
         XCTAssertEqual(InputController.steppedVolume(from: 100, steps: 1, step: 5), 105)
         XCTAssertEqual(InputController.steppedVolume(from: 128, steps: 1, step: 5), 130)
         XCTAssertEqual(InputController.steppedVolume(from: 2, steps: -1, step: 5), 0)
+        // A TV stops at 100, like its slider.
+        XCTAssertEqual(InputController.steppedVolume(from: 98, steps: 1, step: 5, casting: true), 100)
+        XCTAssertEqual(InputController.steppedVolume(from: 100, steps: 1, step: 5, casting: true), 100)
     }
 }

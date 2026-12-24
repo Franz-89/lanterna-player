@@ -6,10 +6,10 @@ final class SpeechSettingsMergeTests: XCTestCase {
     private func settings() -> Settings {
         Settings(
             audioLanguages: [], subtitleLanguages: [], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
-            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioPassthrough: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5, autoUpdate: nil, uiLanguage: nil, windowSize: .original,
             window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false)
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause)
     }
 
     func testASpeechUpdateKeepsSettingsChangedMeanwhile() {

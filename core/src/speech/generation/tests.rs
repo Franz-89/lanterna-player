@@ -168,6 +168,7 @@ impl Setup {
             stop: &self.stop,
             feed: &self.feed,
             feed_run,
+            save_next_to_video: true,
         }
     }
 
@@ -249,6 +250,42 @@ fn a_file_is_recognized_chunk_by_chunk_in_order_and_ends_complete() {
     assert!(cache.is_complete(75.0) && cache.cues().len() == 3);
     assert_eq!(cache.model(), WhisperModel::Small.component().id);
     assert_eq!(cache.covered(), [(0.0, 75.0)]);
+}
+
+#[test]
+fn a_complete_generation_is_saved_next_to_the_video_and_a_partial_one_is_not() {
+    let setup = Setup::new();
+    let config = setup.config(75.0, Some("it"), WhisperModel::Small, 0);
+    let mut fake = Fake::new(&setup.stop);
+    let (outcome, _) = setup.run(&config, &mut fake);
+    assert_eq!(outcome, GenerationOutcome::Complete);
+    let saved = setup.dir.path().join("film.it.srt");
+    assert_eq!(
+        std::fs::read(&saved).unwrap(),
+        std::fs::read(setup.cache(Some("it")).srt_path()).unwrap()
+    );
+    // With the setting off nothing is written.
+    let setup = Setup::new();
+    let mut config = setup.config(75.0, Some("it"), WhisperModel::Small, 0);
+    config.save_next_to_video = false;
+    let mut fake = Fake::new(&setup.stop);
+    let (outcome, _) = setup.run(&config, &mut fake);
+    assert_eq!(outcome, GenerationOutcome::Complete);
+    assert!(!setup.dir.path().join("film.it.srt").exists());
+    // A run that stops before the end leaves only the cache copy.
+    let setup = Setup::new();
+    let config = setup.config(75.0, Some("it"), WhisperModel::Small, 0);
+    let mut fake = Fake::new(&setup.stop);
+    fake.transcribe = Box::new(|index, _| {
+        if index == 1 {
+            setup.stop.store(true, Ordering::SeqCst);
+        }
+        Ok(speech("hello"))
+    });
+    let (outcome, _) = setup.run(&config, &mut fake);
+    assert_eq!(outcome, GenerationOutcome::Cancelled);
+    assert!(setup.cache(Some("it")).cues().len() == 1);
+    assert!(!setup.dir.path().join("film.it.srt").exists());
 }
 
 #[test]
@@ -731,6 +768,7 @@ fn waiting_for_a_server_ends_when_it_answers() {
     let stop = AtomicBool::new(false);
     let mut asked = 0;
     let ready = await_ready(
+        "server",
         &stop,
         Duration::from_secs(5),
         || {
@@ -738,7 +776,6 @@ fn waiting_for_a_server_ends_when_it_answers() {
             asked == 3
         },
         || false,
-        true,
     );
     assert_eq!((ready, asked), (Ok(()), 3));
 }
@@ -747,21 +784,22 @@ fn waiting_for_a_server_ends_when_it_answers() {
 fn waiting_for_a_server_that_quit_says_so_and_a_stop_wins_over_it() {
     let stop = AtomicBool::new(false);
     assert_eq!(
-        await_ready(&stop, Duration::from_secs(5), || false, || true, true),
+        await_ready("server", &stop, Duration::from_secs(5), || false, || true),
         Err((StartFailure::Failed, true))
     );
     assert_eq!(
-        await_ready(&stop, Duration::ZERO, || false, || false, true),
+        await_ready("server", &stop, Duration::ZERO, || false, || false),
         Err((StartFailure::Failed, false)),
         "timed out, not quit"
     );
     stop.store(true, Ordering::SeqCst);
     assert_eq!(
-        await_ready(&stop, Duration::from_secs(5), || true, || false, true),
+        await_ready("server", &stop, Duration::from_secs(5), || true, || false),
         Err((StartFailure::Cancelled, false))
     );
     let stop = AtomicBool::new(false);
     let result = await_ready(
+        "server",
         &stop,
         Duration::from_secs(5),
         || false,
@@ -769,7 +807,6 @@ fn waiting_for_a_server_that_quit_says_so_and_a_stop_wins_over_it() {
             stop.store(true, Ordering::SeqCst);
             true
         },
-        true,
     );
     assert_eq!(
         result,
@@ -827,64 +864,6 @@ fn the_cache_lookup_finds_only_a_filled_entry_of_the_same_track_and_language() {
         None,
         "a file that is gone"
     );
-}
-
-#[test]
-fn a_server_that_timed_out_or_quit_is_asked_about_its_exit_once_unless_the_app_wants_a_second_look()
-{
-    // Windows: the check waits behind the slot's lock, so a failed start takes it once.
-    for (recheck, calls) in [(false, 1), (true, 2)] {
-        let stop = AtomicBool::new(false);
-        let mut asked = 0;
-        let result = await_ready(
-            &stop,
-            Duration::from_secs(5),
-            || false,
-            || {
-                asked += 1;
-                true
-            },
-            recheck,
-        );
-        assert_eq!(
-            (result, asked),
-            (Err((StartFailure::Failed, true)), calls),
-            "recheck {recheck}"
-        );
-        let mut asked = 0;
-        let result = await_ready(
-            &stop,
-            Duration::ZERO,
-            || false,
-            || {
-                asked += 1;
-                false
-            },
-            recheck,
-        );
-        assert_eq!(
-            (result, asked),
-            (
-                Err((StartFailure::Failed, false)),
-                if recheck { 2 } else { 1 }
-            )
-        );
-    }
-    // A cancel that arrives while the check waits gives the cancel, with the same single check.
-    let stop = AtomicBool::new(false);
-    let mut asked = 0;
-    let result = await_ready(
-        &stop,
-        Duration::from_secs(5),
-        || false,
-        || {
-            asked += 1;
-            stop.store(true, Ordering::SeqCst);
-            true
-        },
-        false,
-    );
-    assert_eq!((result, asked), (Err((StartFailure::Cancelled, false)), 1));
 }
 
 #[test]

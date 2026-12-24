@@ -57,9 +57,15 @@ pub fn resume_decision(
     }
 }
 
-/// The partial file of a download of `dest`: always the same name, so that a later attempt finds it.
-pub fn part_path(dest: &Path) -> PathBuf {
+/// The partial file of a download of `dest` whose content must hash to `sha256`: always the same
+/// name for the same pinned file, so that a later attempt finds it, and another name for another
+/// file, so that the bytes of one version are never continued with the bytes of another.
+pub fn part_path(dest: &Path, sha256: &[u8; 32]) -> PathBuf {
     let mut name: OsString = dest.as_os_str().to_owned();
+    name.push(".");
+    for byte in &sha256[..8] {
+        name.push(format!("{byte:02x}"));
+    }
     name.push(".part");
     PathBuf::from(name)
 }
@@ -96,10 +102,26 @@ mod tests {
     }
 
     #[test]
-    fn the_partial_file_has_a_name_that_depends_only_on_the_target() {
+    fn the_partial_file_has_a_name_that_depends_on_the_target_and_its_hash() {
+        let mut a = [0u8; 32];
+        a[0] = 0xab;
+        a[7] = 0x01;
+        let mut b = a;
+        b[7] = 0x02;
         assert_eq!(
-            part_path(Path::new("/m/model.gguf")),
-            Path::new("/m/model.gguf.part")
+            part_path(Path::new("/m/model.gguf"), &a),
+            Path::new("/m/model.gguf.ab00000000000001.part")
+        );
+        assert_ne!(
+            part_path(Path::new("/m/model.gguf"), &a),
+            part_path(Path::new("/m/model.gguf"), &b)
+        );
+        // Bytes past the eighth are not in the name: the final hash check covers them.
+        let mut c = a;
+        c[20] = 9;
+        assert_eq!(
+            part_path(Path::new("/m/model.gguf"), &a),
+            part_path(Path::new("/m/model.gguf"), &c)
         );
     }
 }

@@ -222,6 +222,112 @@ fn set_uri_body(fake: &Fake) -> String {
 }
 
 #[test]
+fn phone_remote_and_tv_share_a_port_and_release_it_independently() {
+    use lanterna_core::cast::http::LanHttp;
+    use lanterna_core::cast::http::remote::{RemoteControl, RemoteNetwork, RemotePage};
+    use std::net::Ipv4Addr;
+
+    let lan = Arc::new(LanHttp::default());
+    let start_remote = || {
+        RemoteControl::start(
+            Arc::clone(&lan),
+            RemoteNetwork::new(Ipv4Addr::LOCALHOST, 8).unwrap(),
+            RemotePage::new("en", &|id| id),
+            || {},
+        )
+        .unwrap()
+    };
+    let remote = start_remote();
+    let old_address = remote.address();
+    let (address, _) = host_port(&old_address);
+    let fake = Fake::start_with_sink(SINK);
+    let controller = CastController::connect_on(
+        renderer(&fake),
+        ControllerConfig::new(PathBuf::new()),
+        Arc::new(Rec::default()),
+        Some(&lan),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.mp4");
+    std::fs::write(&file, b"example video").unwrap();
+    controller
+        .cast(&mp4_media(), source(&file, 0.0), &CastPrefs::default())
+        .unwrap();
+    assert!(poll_until(
+        Duration::from_secs(3),
+        Duration::from_millis(10),
+        || { !fake.body_of("SetAVTransportURI").is_empty() }
+    ));
+    let media = url_with(&set_uri_body(&fake), "/media/").unwrap();
+    assert_eq!(host_port(&media).0, address);
+    assert_eq!(get(&old_address, None).0, 200);
+    drop(remote);
+    assert_eq!(get(&old_address, None).0, 404);
+    assert_eq!(get(&media, None), (200, b"example video".to_vec()));
+
+    let remote = start_remote();
+    assert_eq!(host_port(&remote.address()).0, address);
+    assert_eq!(get(&old_address, None).0, 404);
+    controller.disconnect();
+    assert_eq!(get(&media, None).0, 404);
+    assert_eq!(get(&remote.address(), None).0, 200);
+    drop(remote);
+    assert!(TcpStream::connect(&address).is_err());
+}
+
+#[test]
+fn a_new_cast_waits_for_the_old_one_to_finish_stopping_its_tv() {
+    use lanterna_core::cast::http::LanHttp;
+
+    let lan = Arc::new(LanHttp::default());
+    let connect = |fake: &Fake| {
+        CastController::connect_on(
+            renderer(fake),
+            ControllerConfig::new(PathBuf::new()),
+            Arc::new(Rec::default()),
+            Some(&lan),
+        )
+    };
+    let fake = Fake::start_with_sink(SINK);
+    let first = Arc::new(connect(&fake).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.mp4");
+    std::fs::write(&file, b"example video").unwrap();
+    first
+        .cast(&mp4_media(), source(&file, 0.0), &CastPrefs::default())
+        .unwrap();
+    assert!(poll_until(
+        Duration::from_secs(3),
+        Duration::from_millis(10),
+        || { !fake.body_of("SetAVTransportURI").is_empty() }
+    ));
+    // The TV is slow to answer the stop: the lease is held until it has.
+    fake.state.lock().unwrap().stop_delay = Duration::from_millis(1500);
+    let stopping = {
+        let first = Arc::clone(&first);
+        thread::spawn(move || first.disconnect())
+    };
+    thread::sleep(Duration::from_millis(300));
+    // "Stop casting" and an immediate choice of a TV must not fail with "already has a TV".
+    let other = Fake::start_with_sink(SINK);
+    let second = connect(&other).expect("the second cast waits for the first one's listener");
+    // The first stop reached its TV before the lease went.
+    assert!(
+        fake.state
+            .lock()
+            .unwrap()
+            .log
+            .iter()
+            .filter(|(a, _)| a == "Stop")
+            .count()
+            >= 2
+    );
+    stopping.join().unwrap();
+    second.disconnect();
+}
+
+#[test]
 fn direct_cast_sends_stop_set_uri_play_and_the_tv_can_download_the_file() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(5000, ffmpeg());
@@ -728,6 +834,32 @@ fn burn_in_subtitles_are_not_offered_as_a_sidecar() {
 }
 
 #[test]
+fn a_stop_queued_behind_a_slow_command_still_reaches_the_tv_when_the_cast_is_closed() {
+    require_samples!("h264-1080p.mp4");
+    let (fake, c, _rec) = setup(5000, ffmpeg());
+    c.cast(
+        &mp4_media(),
+        source(&sample("h264-1080p.mp4", false), 0.0),
+        &CastPrefs::default(),
+    )
+    .unwrap();
+    wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
+    let count = |what: &str| fake.actions().iter().filter(|a| *a == what).count();
+    let (plays, stops) = (count("Play"), count("Stop"));
+    // The TV takes its time to answer: the stop waits in the queue when the session is closed.
+    *fake.play_delay.lock().unwrap() = Duration::from_millis(600);
+    c.play();
+    wait_actions(&fake, "second play", |a| {
+        a.iter().filter(|x| *x == "Play").count() > plays
+    });
+    c.stop();
+    c.disconnect();
+    assert!(count("Stop") > stops, "{:?}", fake.actions());
+    assert_eq!(fake.actions().last().map(String::as_str), Some("Stop"));
+    assert_eq!(fake.state.lock().unwrap().transport, "STOPPED");
+}
+
+#[test]
 fn disconnect_stops_the_tv_and_closes_the_controller() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, _rec) = setup(5000, ffmpeg());
@@ -795,4 +927,34 @@ fn audio_only_file_is_cast_directly_as_a_music_track_with_its_cover() {
     assert_eq!(get(&cover, None), (200, b"\xFF\xD8cover".to_vec()));
     let (status, bytes) = get(&url_with(&body, "/media/").unwrap(), None);
     assert_eq!((status, bytes), (200, std::fs::read(&file).unwrap()));
+}
+
+#[test]
+fn closing_while_the_tv_loads_never_leaves_it_playing() {
+    // Slow at taking the address, then slow at starting to play.
+    for (set_uri, play) in [(700, 0), (0, 700), (0, 1400)] {
+        let (fake, c, _rec) = setup(5000, PathBuf::new());
+        fake.state.lock().unwrap().set_uri_delay = Duration::from_millis(set_uri);
+        *fake.play_delay.lock().unwrap() = Duration::from_millis(play);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("example.mp4");
+        std::fs::write(&file, b"example video").unwrap();
+        c.cast(&mp4_media(), source(&file, 0.0), &CastPrefs::default())
+            .unwrap();
+        let busy_with = if set_uri > 0 {
+            "SetAVTransportURI"
+        } else {
+            "Play"
+        };
+        wait_actions(&fake, busy_with, |a| a.iter().any(|x| x == busy_with));
+        c.disconnect();
+        thread::sleep(Duration::from_millis(1000));
+        assert_eq!(
+            fake.actions().last().map(String::as_str),
+            Some("Stop"),
+            "{:?}",
+            fake.actions()
+        );
+        assert_eq!(fake.state.lock().unwrap().transport, "STOPPED");
+    }
 }

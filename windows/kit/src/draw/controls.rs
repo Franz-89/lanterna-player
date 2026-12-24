@@ -1,9 +1,9 @@
 //! Shared drawing for the Lanterna empty state and settings controls.
 
+use crate::draw::icons::Icon;
 use crate::gfx::{Align, Canvas, Result};
 use crate::theme::{self, Color};
 use crate::util::Rect;
-use crate::widgets::glyph;
 
 /// The fill of an interactive element: pressed wins over hovered, `None` when neither.
 pub fn interaction_highlight(hot: bool, pressed: bool) -> Option<Color> {
@@ -101,6 +101,33 @@ pub fn draw_control_frame(c: &Canvas, r: Rect, focused: bool) {
     }
 }
 
+/// The raised face of the chosen one of several choices, or the highlight of another one.
+pub fn draw_choice_face(
+    c: &Canvas,
+    face: Rect,
+    radius: f32,
+    selected: bool,
+    highlight: Option<Color>,
+) -> Result<()> {
+    if selected {
+        c.fill_rrect(
+            Rect {
+                y: face.y + 1.5,
+                ..face
+            },
+            radius,
+            Color::black(0.30),
+        );
+        c.fill_rrect(face, radius, theme::SELECTED_BG);
+        c.wash(face, radius, theme::GLASS_LIGHT)?;
+        c.rim(face, radius)?;
+    }
+    if let Some(bg) = highlight {
+        c.fill_rrect(face, radius, bg);
+    }
+    Ok(())
+}
+
 pub fn draw_switch(c: &Canvas, pill: Rect, on: bool, focused: bool) -> Result<()> {
     let rad = pill.h / 2.0;
     if on {
@@ -123,11 +150,16 @@ pub fn draw_switch(c: &Canvas, pill: Rect, on: bool, focused: bool) -> Result<()
     Ok(())
 }
 
-pub fn draw_stepper(c: &Canvas, r: Rect, value: &str, highlights: [Option<Color>; 2]) {
+pub fn draw_stepper(
+    c: &Canvas,
+    r: Rect,
+    value: &str,
+    highlights: [Option<Color>; 2],
+) -> Result<()> {
     let arrow = theme::SETTINGS_CONTROL_H;
     for ((x, icon), highlight) in [
-        (r.x, glyph::CHEVRON_LEFT),
-        (r.right() - arrow, glyph::CHEVRON_RIGHT),
+        (r.x, Icon::ChevronLeft),
+        (r.right() - arrow, Icon::ChevronRight),
     ]
     .into_iter()
     .zip(highlights)
@@ -138,7 +170,8 @@ pub fn draw_stepper(c: &Canvas, r: Rect, value: &str, highlights: [Option<Color>
             theme::CONTROL_RADIUS - 4.0,
             highlight.unwrap_or(theme::BUTTON_BG),
         );
-        c.icon(icon, button, theme::CHEVRON_SIZE, theme::ICON);
+        c.icon(icon, button, theme::PANEL_ICON_SIZE, theme::ICON)?;
     }
     c.label(value, r.inflate(-arrow, 0.0), Align::Center, theme::TEXT);
+    Ok(())
 }

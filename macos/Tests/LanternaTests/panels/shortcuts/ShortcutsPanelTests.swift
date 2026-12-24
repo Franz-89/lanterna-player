@@ -1,5 +1,7 @@
 import AppKit
+import LanternaCore
 import Testing
+import XCTest
 @testable import Lanterna
 
 @Suite struct ShortcutsPanelTests {
@@ -10,7 +12,7 @@ import Testing
 
     private func panel(client: CGSize) -> ShortcutsPanelModel {
         ShortcutsPanelModel(
-            groups: ShortcutGroups.from(KeyBindings.all), width: ShortcutsPanelModel.width(forClient: client.width),
+            groups: ShortcutGroups.current(), width: ShortcutsPanelModel.width(forClient: client.width),
             height: client.height - 2 * Theme.settingsInset, measure: fake)
     }
 
@@ -20,26 +22,23 @@ import Testing
 
     // MARK: The table
 
-    /// The keys `KeyMap` reads must be the ones the table lists: the panel is generated from the table.
-    @Test func everyKeyMapRowIsWhatKeyMapDoes() {
-        for b in KeyBindings.all {
-            guard case .keyMap(let action) = b.handler else { continue }
-            let chars: String? = if case .char(let c) = b.chord.key { c } else { nil }
-            let found = KeyMap.action(keyCode: b.chord.key.keyCode ?? 255, characters: chars, modifiers: b.chord.modifiers)
-            #expect(found == action, "\(b.chord.caps(spoken: false)) should be \(action)")
+    /// Every item of the menu bar that has a key in the table shows it, and the window leaves it to the menu or does the
+    /// same thing with it.
+    @Test func theWindowNeverGivesAMenuKeyAnotherMeaning() throws {
+        for item in MenuCommand.allCases {
+            guard let command = item.keyCommand else { continue }
+            let chord = try #require(menuBarChord(command: command), "\(item) has no key")
+            let window = commandForKey(key: chord.key, mods: chord.mods, scope: .timed)
+            #expect(window == nil || window == command, "\(item)")
         }
     }
 
-    /// Every key `KeyMap` knows has a row (letters and arrows are checked on a sample of the table's own actions).
-    @Test func theTableListsEveryPlainLetterKeyMapUses() {
-        let letters = Set(KeyBindings.all.compactMap { b -> String? in
-            guard case .keyMap = b.handler, b.chord.modifiers.isEmpty, case .char(let c) = b.chord.key else { return nil }
-            return c
-        })
-        for letter in "kfijlmnpsar" {
-            #expect(KeyMap.action(keyCode: 255, characters: String(letter), modifiers: []) != nil)
-            #expect(letters.contains(String(letter)), "\(letter) is not in the table")
-        }
+    @Test func everyKeyOfTheKeyboardThatTheTableNamesIsTranslated() {
+        #expect(KeyMap.key(keyCode: 49, characters: " ") == .space)
+        #expect(KeyMap.key(keyCode: 76, characters: "\u{3}") == .enter)
+        #expect(KeyMap.key(keyCode: 122, characters: nil) == .function(number: 1))
+        #expect(KeyMap.key(keyCode: 40, characters: "K") == .character(value: "K"))
+        #expect(KeyMap.key(keyCode: 40, characters: nil) == nil)
     }
 
     @Test func menuKeysComeFromTheTableAndBareKeysAreBare() {
@@ -47,29 +46,20 @@ import Testing
             guard let key = MenuKey.of(command) else { continue }
             #expect(key.modifiers.isEmpty == command.usesBareKey, "\(command)")
         }
-        #expect(MenuKey.of(.open) == MenuKey(KeyChord.char("o", .command)))
+        #expect(MenuKey.of(.open) == MenuKey(key: "o", modifiers: .command))
         #expect(MenuKey.of(.fullscreen)?.modifiers == [.command, .control])
         #expect(MenuKey.of(.shortcuts)?.key == String(UnicodeScalar(UInt32(NSF1FunctionKey))!))
-    }
-
-    @Test func aChordDoesOneThing() {
-        var seen: [String: Key] = [:]
-        for b in KeyBindings.all {
-            let id = "\(b.chord.modifiers.rawValue)-\(b.chord.key)"
-            if let other = seen[id] { #expect(other == b.text, "\(id) is bound to two different things") }
-            seen[id] = b.text
-        }
     }
 
     // MARK: Groups
 
     @Test func theTableBecomesGroupsAndLines() {
-        let groups = ShortcutGroups.from(KeyBindings.all)
-        #expect(groups.count == KeyTopic.allCases.count)
+        let groups = ShortcutGroups.current()
+        #expect(groups.count == 10)
         #expect(groups.first?.title == Strings.text(.menuPlayback))
         let play = entry(groups, Strings.text(.shortcutPlayPause))
         #expect(play?.alternatives == [[Strings.text(.keySpace)], ["K"]])
-        // The menu and KeyMap both bind the arrows: one chord, listed once.
+        // The menu bar and the window both act on the arrows: one chord, listed once.
         #expect(entry(groups, Strings.text(.shortcutSeekBack))?.alternatives == [["←"]])
         #expect(entry(groups, Strings.text(.openFile))?.alternatives == [["⌘", "O"]])
         #expect(entry(groups, Strings.text(.openFile))?.spoken == "⌘+O: \(Strings.text(.openFile))")
@@ -79,29 +69,14 @@ import Testing
         #expect(entry(groups, Strings.text(.shortcutFrameBack))?.alternatives == [["⇧", "←"]])
     }
 
-    @Test func everyBindingShowsUpInsideOneLine() {
-        let groups = ShortcutGroups.from(KeyBindings.all)
-        let chords = groups.flatMap(\.entries).flatMap(\.alternatives)
-        for b in KeyBindings.all { #expect(chords.contains(b.chord.caps(spoken: false)), "\(b.chord.caps(spoken: false))") }
-    }
-
     @Test func spokenNamesUseWordsForArrows() {
-        let groups = ShortcutGroups.from(KeyBindings.all)
+        let groups = ShortcutGroups.current()
         let back = entry(groups, Strings.text(.shortcutFrameBack))
         #expect(back?.spoken == "⇧+\(Strings.text(.keyLeft)): \(Strings.text(.shortcutFrameBack))")
     }
 
     // MARK: Layout
 
-    @Test func aWideWindowFlowsIntoColumnsAndASmallOneScrolls() {
-        let large = panel(client: CGSize(width: 1920, height: 1080))
-        let small = panel(client: CGSize(width: 683, height: 384))
-        #expect(large.columns > small.columns)
-        #expect(large.width == ShortcutsPanelModel.maxW)
-        #expect(small.width == 683 - 2 * Theme.settingsInset)
-        #expect(large.maxScroll == 0)
-        #expect(small.maxScroll > 0)
-    }
 
     @Test func nothingIsPlacedOutsideItsColumnAndTheKeysEndAtTheEdge() {
         for client in [CGSize(width: 1920, height: 1080), CGSize(width: 1366, height: 768), CGSize(width: 480, height: 280)] {
@@ -133,7 +108,7 @@ import Testing
 
     @Test func theItemsListTitlesAndLinesInReadingOrder() {
         let m = panel(client: CGSize(width: 1920, height: 1080))
-        let groups = ShortcutGroups.from(KeyBindings.all)
+        let groups = ShortcutGroups.current()
         #expect(m.items.count == groups.count + groups.flatMap(\.entries).count)
         #expect(m.items.first?.isTitle == true)
     }
@@ -204,5 +179,43 @@ import Testing
         #expect(alert.messageText == Strings.appName)
         #expect(alert.buttons.map(\.title) == [Strings.text(.settingYes), Strings.text(.settingNo)])
         #expect(alert.buttons.first?.keyEquivalent == "\r")
+    }
+}
+
+@Suite struct ShortcutsFocusGroupTests {
+    @Test func theFocusGroupListsTabSpaceAndReturn() {
+        let groups = ShortcutGroups.current()
+        let focus = groups.first { $0.title == Strings.text(.shortcutsFocus) }
+        #expect(focus != nil)
+        #expect(focus?.entries.count == 2)
+        #expect(groups.last?.title == Strings.text(.shortcutsFocus))
+    }
+}
+
+/// The layout of the panel in English, as the Windows tests pin it: the Italian descriptions are longer, so the same
+/// window holds two columns instead of three. XCTest runs serially, so the language can be set here without racing the
+/// Swift Testing suites that read the strings.
+final class ShortcutsPanelLayoutTests: XCTestCase {
+    private func fake(_ text: String, _ face: ShortcutFace) -> CGFloat {
+        CGFloat(text.count) * (face == .cap ? 7.4 : 6.6)
+    }
+
+    private func panel(client: CGSize) -> ShortcutsPanelModel {
+        ShortcutsPanelModel(
+            groups: ShortcutGroups.current(), width: ShortcutsPanelModel.width(forClient: client.width),
+            height: client.height - 2 * Theme.settingsInset, measure: fake)
+    }
+
+    override func setUp() { Strings.setLanguage(.en) }
+    override func tearDown() { Strings.setLanguage(.it) }
+
+    func testAWideWindowFlowsIntoColumnsAndASmallOneScrolls() {
+        let large = panel(client: CGSize(width: 1920, height: 1080))
+        let small = panel(client: CGSize(width: 683, height: 384))
+        XCTAssertGreaterThan(large.columns, small.columns)
+        XCTAssertEqual(large.width, ShortcutsPanelModel.maxW)
+        XCTAssertEqual(small.width, 683 - 2 * Theme.settingsInset)
+        XCTAssertEqual(large.maxScroll, 0)
+        XCTAssertGreaterThan(small.maxScroll, 0)
     }
 }

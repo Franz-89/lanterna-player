@@ -8,6 +8,7 @@ use crate::empty_state::recent;
 use crate::panels::panel;
 use crate::window;
 use adw::prelude::*;
+use lanterna_core::MediaProfile;
 use std::rc::Rc;
 
 impl Inner {
@@ -15,6 +16,9 @@ impl Inner {
     pub(crate) fn set_empty(self: &Rc<Self>, shown: bool) {
         self.empty.set_shown(shown);
         self.layer.with(|m| m.empty = shown);
+        // The start screen draws the name itself: in a short window the header's would run into it
+        // (`window::build` does the same for the first one).
+        self.header.set_show_title(!shown);
         if shown {
             self.window.set_title(Some(window::APP_TITLE));
             self.controller.refresh_recent();
@@ -22,21 +26,35 @@ impl Inner {
         }
         // Before the first video frame the layer stays undrawn (it would delay that frame), unless
         // the empty state is what is waiting to be seen.
-        if shown || self.s.borrow().ready || self.is_audio() {
+        if shown || self.s.borrow().ready || !self.profile().picture {
             self.layer.queue_draw();
         }
     }
 
     /// The file could not be played: back to the empty state, as when the app starts.
     pub(crate) fn reset_to_empty(self: &Rc<Self>) {
+        self.leave_photo_edit();
+        self.cancel_subtitle_sync(false);
+        self.speech_closed();
+        self.series_closed();
         // The playlist lists the files of the media that is gone: it does not stay over the empty screen.
         if self
             .layer
             .read(|m| matches!(m.panel, Some(panel::Panel::Playlist(_))))
+            || self.statistics_showing()
+            || self.image_info_showing()
         {
             self.close_panel();
         }
+        self.close_gear();
+        self.s.borrow_mut().profile = MediaProfile::default();
+        self.shortcuts_file_changed();
         self.leave_audio();
+        self.sync_bar_set();
+        // The next picture opens a window of its own size, not the one that followed a picture.
+        if let Some(sizing) = crate::window::SIZING.with(|s| s.borrow().upgrade()) {
+            sizing.begin_file(MediaProfile::default());
+        }
         self.forget_projection();
         self.cancel_click();
         self.hide_tooltip();

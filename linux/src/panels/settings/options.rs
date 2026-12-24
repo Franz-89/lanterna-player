@@ -19,7 +19,7 @@ impl Inner {
     pub(crate) fn change_delay(self: &Rc<Self>, audio: bool, step: Option<i64>) {
         let st = self.controller.state();
         let wanted = self.s.borrow().wanted;
-        if !wanted || (audio && st.audio_track.is_none()) || (!audio && self.is_audio()) {
+        if !wanted || (audio && st.audio_track.is_none()) || (!audio && !self.profile().subtitles) {
             return;
         }
         self.controller.change_delay(audio, step);
@@ -100,6 +100,11 @@ impl Inner {
     /// remembered by name.
     pub(crate) fn set_audio_device(self: &Rc<Self>, name: Option<String>) {
         self.change_settings(|s| s.audio_device = name);
+    }
+
+    /// The slideshow interval chosen in the gear panel or the menu, in seconds.
+    pub(crate) fn set_slideshow_interval(self: &Rc<Self>, secs: u32) {
+        self.change_settings(|s| s.slideshow_interval_secs = secs);
     }
 
     /// "Clear list": forgets the recent files.

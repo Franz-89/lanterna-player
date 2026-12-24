@@ -18,6 +18,7 @@ extension SettingsContentView {
             }
             var enabled = true
             if case .segment(let i, let j) = part { enabled = !model.rows[i].isDisabled(j) }
+            if case .action(let i) = part { enabled = !model.rows[i].actionDisabled }
             out.append(element(role: role(of: part), label: label(of: part), value: value(of: part), rect: rect, part: part, enabled: enabled))
         }
         // The graphics card has no control to press: it is text to read.
@@ -58,7 +59,10 @@ extension SettingsContentView {
         case .next(let i): "\(model.rows[i].label), \(Strings.nextValue)"
         case .toggle(let i): model.rows[i].label
         case .action(let i):
-            if case .action(_, let button) = model.rows[i].control { "\(model.rows[i].label), \(button)" } else { model.rows[i].label }
+            // The remote panel's buttons are named by what they do, as on Windows.
+            if case .action(_, let button) = model.rows[i].control {
+                model.rows[i].id.isRemote ? button : "\(model.rows[i].label), \(button)"
+            } else { model.rows[i].label }
         }
     }
 
@@ -66,7 +70,8 @@ extension SettingsContentView {
         switch part {
         case .segment(let i, let j): model.rows[i].selected == j ? 1 : 0
         case .toggle(let i): model.rows[i].selected
-        case .previous(let i), .next(let i), .action(let i): model.rows[i].selectedLabel
+        case .action(let i): model.rows[i].detail ?? model.rows[i].selectedLabel
+        case .previous(let i), .next(let i): model.rows[i].selectedLabel
         case .close: nil
         }
     }

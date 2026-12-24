@@ -10,10 +10,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use crate::app::App;
 use crate::draw::Ui;
 use crate::input::Mods;
-use crate::panels::scroll::Scroll;
 use crate::panels::settings::settings_panel::PanelKey;
-use crate::panels::settings::settings_ui::WHEEL_STEP;
 use crate::platform::util::WHEEL_NOTCH;
+use lanterna_core::panels::{Scroll, WHEEL_STEP};
 
 /// What the pointer handling needs from a panel model.
 pub(crate) trait OverlayModel {
@@ -150,13 +149,16 @@ impl App {
         hit: HitFn<M::Part>,
         model: ModelFn<M>,
     ) -> bool {
-        let over = self
-            .ui
-            .as_ref()
-            .is_some_and(|u| hit(u, self.mouse.0, self.mouse.1).is_some());
+        let (x, y) = self.mouse;
+        let over = self.ui.as_ref().is_some_and(|u| hit(u, x, y).is_some());
         if over && let Some(m) = model(self) {
             m.wheel_scroll(wheel_offset(delta));
             self.dirty_settings = true;
+            // Another part may now lie under the pointer, which did not move.
+            let hot = self.ui.as_ref().and_then(|u| hit(u, x, y)).flatten();
+            if let Some(m) = model(self) {
+                update_hover(m, hot);
+            }
         }
         over
     }

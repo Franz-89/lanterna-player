@@ -114,7 +114,6 @@ struct FakeRuntime {
     stopped_servers: usize,
     request_failures: usize,
     naps: Vec<Duration>,
-    final_when: Box<dyn Fn(TranslateFail) -> bool>,
     base: Instant,
     elapsed: Duration,
     /// How far each reading of the clock moves it.
@@ -133,7 +132,6 @@ impl FakeRuntime {
             stopped_servers: 0,
             request_failures: 0,
             naps: Vec::new(),
-            final_when: Box::new(|fail| matches!(fail, TranslateFail::Other)),
             base: Instant::now(),
             elapsed: Duration::ZERO,
             step: Duration::ZERO,
@@ -167,14 +165,6 @@ impl TranslationRuntime for FakeRuntime {
 
     fn request_failed(&mut self) {
         self.request_failures += 1;
-    }
-
-    fn is_final(&self, fail: TranslateFail) -> bool {
-        (self.final_when)(fail)
-    }
-
-    fn describe_failure(&self, e: &SpeechError) -> String {
-        e.to_string()
     }
 
     fn now(&mut self) -> Instant {
@@ -246,6 +236,7 @@ impl Setup {
             feed: &self.feed,
             stamp_model: Some("llama-model"),
             covered_after_progress: false,
+            save_next_to_video: true,
         }
     }
 
@@ -323,6 +314,25 @@ fn a_track_is_translated_in_batches_in_order_and_the_entry_ends_complete() {
         "without the covered ranges after it"
     );
     assert!(runtime.running && runtime.stopped_servers == 0);
+}
+
+#[test]
+fn a_complete_translation_is_saved_next_to_the_video_under_the_target_language() {
+    let setup = Setup::new();
+    let track = setup.srt(25, 4.0);
+    let config = setup.config(TranslationSource::Track(&track), 100.0);
+    let service = FakeService::echo();
+    let mut runtime = FakeRuntime::new(&setup, &service);
+    let (outcome, _) = setup.run(&config, &mut runtime);
+    assert_eq!(outcome, TranslationOutcome::Complete);
+    let saved = setup.media.with_file_name(format!(
+        "{}.it.srt",
+        setup.media.file_stem().unwrap().to_string_lossy()
+    ));
+    assert_eq!(
+        std::fs::read(saved).unwrap(),
+        std::fs::read(setup.cache().srt_path()).unwrap()
+    );
 }
 
 #[test]
@@ -501,7 +511,7 @@ fn a_final_failure_ends_the_run_at_the_first_request() {
     );
     assert_eq!((service.requests(), runtime.naps.len()), (1, 0));
 
-    // Whether a status of the server is final is the app's say.
+    // So does a server that does not know the model.
     let service = FakeService::new(|_, _| {
         Err(SpeechError::Status {
             code: 404,
@@ -509,20 +519,6 @@ fn a_final_failure_ends_the_run_at_the_first_request() {
         })
     });
     let mut runtime = FakeRuntime::new(&setup, &service);
-    let (outcome, _) = setup.run(&config, &mut runtime);
-    assert_eq!(
-        outcome,
-        TranslationOutcome::Failed(TranslationFailure::Service(TranslateFail::Server(404)))
-    );
-    assert_eq!(service.requests(), 3, "not final unless the app says so");
-    let service = FakeService::new(|_, _| {
-        Err(SpeechError::Status {
-            code: 404,
-            body: String::new(),
-        })
-    });
-    let mut runtime = FakeRuntime::new(&setup, &service);
-    runtime.final_when = Box::new(|fail| fail == TranslateFail::Server(404));
     let (outcome, _) = setup.run(&config, &mut runtime);
     assert_eq!(
         outcome,

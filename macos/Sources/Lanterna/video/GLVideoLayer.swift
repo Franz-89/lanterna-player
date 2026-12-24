@@ -53,7 +53,10 @@ final class GLVideoLayer: CAOpenGLLayer {
     // MARK: Drawing
 
     override func canDraw(inCGLContext ctx: CGLContextObj, pixelFormat pf: CGLPixelFormatObj, forLayerTime t: CFTimeInterval, displayTime ts: UnsafePointer<CVTimeStamp>?) -> Bool {
-        true
+        // A held layer keeps its last picture, stretched to its bounds if the window is resized meanwhile.
+        guard renderer.keepsPicture(of: self) else { return true }
+        renderer.drawUnseen()
+        return false
     }
 
     override func draw(inCGLContext ctx: CGLContextObj, pixelFormat pf: CGLPixelFormatObj, forLayerTime t: CFTimeInterval, displayTime ts: UnsafePointer<CVTimeStamp>?) {
@@ -63,14 +66,24 @@ final class GLVideoLayer: CAOpenGLLayer {
         if let player = renderer.player, width > 0, height > 0, !renderer.awaitsOutput {
             var framebuffer: GLint = 0
             glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
-            let projection = player.shownProjection()
+            if renderer.drawModel(player: player, framebuffer: framebuffer, width: width, height: height) {
+                // A 3D model: no mpv frame, no colour check, no 360 pass. The renderer leaves its own state saved.
+                glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(framebuffer))
+                glFlush()
+                super.draw(inCGLContext: ctx, pixelFormat: pf, forLayerTime: t, displayTime: ts)
+                onDraw?(false)
+                return
+            }
+            // Only a sphere comes back as a record: a flat video is a plain "nothing".
+            let projection = player.shownSphere()
             let newFrame = renderer.takeFrameReady()
             // A new file's colours are being checked, or its output is switching.
             let pending = renderer.colourPending
             // A frame consumed during the check was not shown: render it (mpv redraws it) now.
             let afterCheck = !pending && renderer.renderAfterCheck
             if !pending { renderer.renderAfterCheck = false }
-            if projection.isSphere, renderer.sphere.prepare(video: renderer.videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : renderer.videoSize, float: edr) {
+            let fallbackSize = renderer.videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : renderer.videoSize
+            if let projection, projection.isSphere, renderer.sphere.prepare(video: SpherePass.sourceSize(projection: projection, fallback: fallbackSize), float: edr) {
                 // 360: mpv renders the flat picture into the offscreen texture (only when it has a new
                 // frame), then the layer shows the perspective view of it.
                 let pass = renderer.sphere
@@ -84,11 +97,20 @@ final class GLVideoLayer: CAOpenGLLayer {
                     glClearColor(0, 0, 0, 1)
                     glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
                 } else {
-                    pass.draw(
-                        .init(
-                            view: player.view(), stereo: projection.stereo, coverageH: projection.coverageH, coverageV: projection.coverageV,
-                            lenses: projection.lenses, level: renderer.levelHorizon),
-                        width: width, height: height)
+                    pass.draw(.init(player: player, projection: projection, level: renderer.levelHorizon), width: width, height: height)
+                }
+            } else if let edit = renderer.edit.prepare(player: player, width: width, height: height, float: edr) {
+                // The photo editor: mpv renders the picture into the offscreen texture, and the layer shows it with
+                // the changes. mpv redraws its last frame when there is no new one, as below.
+                let pass = renderer.edit
+                let result = try? player.renderFrame(fbo: GLint(pass.framebuffer), width: pass.size.width, height: pass.size.height, flipY: false)
+                drewFrame = result ?? false || (afterCheck && result != nil)
+                glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(framebuffer))
+                if result == nil {
+                    glClearColor(0, 0, 0, 1)
+                    glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+                } else {
+                    pass.draw(edit, width: width, height: height)
                 }
             } else {
                 // Always renders: the layer's buffer is fresh on every draw, so mpv redraws its last frame

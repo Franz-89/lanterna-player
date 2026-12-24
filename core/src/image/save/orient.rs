@@ -1,0 +1,65 @@
+//! Turns a decoded picture upright: the EXIF orientation applied to the pixels.
+
+use rayon::prelude::*;
+
+use crate::error::Result;
+use crate::image::edit::{PixelBuf, Samples};
+
+/// Where the pixel at (`x`, `y`) of the upright picture comes from in a picture of `width` x
+/// `height` stored with `orientation` (`1..=8`, as EXIF numbers them).
+fn source_of(
+    orientation: u8,
+    (x, y): (usize, usize),
+    (width, height): (usize, usize),
+) -> (usize, usize) {
+    match orientation {
+        2 => (width - 1 - x, y),
+        3 => (width - 1 - x, height - 1 - y),
+        4 => (x, height - 1 - y),
+        5 => (y, x),
+        6 => (y, height - 1 - x),
+        7 => (width - 1 - y, height - 1 - x),
+        8 => (width - 1 - y, x),
+        _ => (x, y),
+    }
+}
+
+/// The picture as it is meant to be seen. Orientation 1, or a number that is no orientation, gives
+/// the picture itself.
+pub(super) fn upright(pixels: PixelBuf, orientation: u8) -> Result<PixelBuf> {
+    if !(2..=8).contains(&orientation) {
+        return Ok(pixels);
+    }
+    let (width, height) = (pixels.width() as usize, pixels.height() as usize);
+    let (out_width, out_height) = if orientation >= 5 {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let channels = pixels.channels();
+    let samples = match pixels.samples() {
+        Samples::Eight(v) => Samples::Eight(turned(v, channels, orientation, (width, height))),
+        Samples::Sixteen(v) => Samples::Sixteen(turned(v, channels, orientation, (width, height))),
+    };
+    PixelBuf::new(out_width as u32, out_height as u32, channels, samples)
+}
+
+fn turned<T: Copy + Default + Send + Sync>(
+    data: &[T],
+    channels: usize,
+    orientation: u8,
+    (width, height): (usize, usize),
+) -> Vec<T> {
+    let out_width = if orientation >= 5 { height } else { width };
+    let mut out = vec![T::default(); data.len()];
+    out.par_chunks_mut(out_width * channels)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, px) in row.chunks_exact_mut(channels).enumerate() {
+                let (sx, sy) = source_of(orientation, (x, y), (width, height));
+                let at = (sy * width + sx) * channels;
+                px.copy_from_slice(&data[at..at + channels]);
+            }
+        });
+    out
+}

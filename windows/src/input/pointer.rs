@@ -7,6 +7,7 @@ use crate::draw::widgets::WidgetId;
 use crate::input::Command;
 use crate::theme;
 use crate::window;
+use lanterna_core::input::{WheelTarget, wheel_target};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, ReleaseCapture, SetCapture};
@@ -18,7 +19,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_CLICK);
         }
-        if self.has_media && !self.win.audio {
+        if self.has_media && self.profile.click_to_pause {
             self.execute(Command::TogglePause);
         }
     }
@@ -32,8 +33,11 @@ impl App {
     pub fn on_mouse_leave(&mut self) {
         self.leave_tracked = false;
         self.mouse_inside = false;
+        self.edit_pointer_left();
         if self.drag == Drag::None {
             self.set_hover(None);
+            self.sync_volume_expand();
+            self.sync_bar_tooltip();
             self.update_tooltip();
         }
         self.flush();
@@ -69,6 +73,8 @@ impl App {
         self.hover = id;
         self.dirty_bar = true;
         self.dirty_empty = true;
+        self.sync_volume_expand();
+        self.sync_bar_tooltip();
     }
 
     pub fn on_mouse_move(&mut self, x: i32, y: i32) {
@@ -79,15 +85,21 @@ impl App {
         self.mouse_inside = true;
         self.track_leave();
         self.activity();
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             self.settings_hover(x, y);
             self.flush();
             return;
         }
+        if self.editing() && self.edit_pointer_move(x, y) {
+            self.flush();
+            return;
+        }
         match self.drag {
-            Drag::Seek => self.scrub_to(x, false),
-            Drag::Volume => self.volume_to(x),
+            Drag::Seek(track) => self.scrub_to(track, x, false),
+            Drag::Volume => self.volume_to(x, true),
+            Drag::None if self.model_drag.is_some() => self.model_drag_move(x, y),
             Drag::None if self.look.is_some() => self.look_move(x, y),
+            Drag::None if self.image_pan.is_some() => self.image_pan_move(x, y),
             Drag::None => {
                 if let Some(p) = self.press {
                     let (tx, ty) = (
@@ -100,6 +112,9 @@ impl App {
                             // 360 video: the drag turns the view, starting from the point of the press.
                             self.begin_look((p.x, p.y));
                             self.look_move(x, y);
+                        } else if self.drag_pans_image() {
+                            self.begin_image_pan((p.x, p.y));
+                            self.image_pan_move(x, y);
                         } else if !self.win.fullscreen {
                             let mut pt = POINT { x, y };
                             // SAFETY: valid point for the conversion; releasing our own capture.
@@ -114,6 +129,8 @@ impl App {
                 if self.pressed.is_none() {
                     let hit = self.hit(x, y);
                     self.set_hover(hit);
+                    self.sync_volume_expand();
+                    self.sync_bar_tooltip();
                     let on_orient = self.orient_hit(x, y);
                     self.set_orient_hot(on_orient);
                 }
@@ -131,7 +148,13 @@ impl App {
         self.mouse_inside = true;
         self.focus_clear();
         self.activity();
-        if self.settings_open && self.settings_button_down(x, y) {
+        self.sync_bar_tooltip();
+        let taken = if self.editing() {
+            self.edit_button_down(x, y, double_click)
+        } else {
+            self.settings_open && self.settings_button_down(x, y)
+        };
+        if taken {
             self.flush();
             return;
         }
@@ -148,16 +171,15 @@ impl App {
             self.dirty_empty = true;
             match id {
                 WidgetId::Seek => {
-                    self.drag = Drag::Seek;
-                    self.scrub_to(x, false);
+                    self.begin_scrub(x);
                 }
-                WidgetId::Volume => {
+                WidgetId::Volume if !self.passthrough_volume_notice() => {
                     self.drag = Drag::Volume;
-                    self.volume_to(x);
+                    self.volume_to(x, false);
                 }
                 _ => {}
             }
-        } else if !self.win.audio
+        } else if !self.win.is_compact()
             && self
                 .ui
                 .as_ref()
@@ -181,6 +203,8 @@ impl App {
             } else {
                 self.toggle_fullscreen();
             }
+        } else if self.model_press(x, y, crate::model_view::input::Button::Left) {
+            // The drag turns the model (or pans it with Shift); it never moves the window.
         } else {
             // SAFETY: capturing the mouse for our own window.
             unsafe {
@@ -197,7 +221,12 @@ impl App {
         unsafe {
             let _ = ReleaseCapture();
         }
-        if self.settings_button_up(x, y) {
+        let taken = if self.editing() {
+            self.edit_button_up(x, y)
+        } else {
+            self.settings_button_up(x, y)
+        };
+        if taken {
             self.flush();
             return;
         }
@@ -208,7 +237,9 @@ impl App {
             self.flush();
             return;
         }
+        self.model_drag_end();
         self.end_look(true);
+        self.end_image_pan();
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         let pressed = self.pressed.take();
         if let Some(id) = pressed {
@@ -219,7 +250,7 @@ impl App {
             self.dirty_empty = true;
         }
         match drag {
-            Drag::Seek => self.scrub_to(x, true),
+            Drag::Seek(track) => self.scrub_to(track, x, true),
             Drag::Volume => {}
             Drag::None => {
                 if let Some(id) = pressed
@@ -232,7 +263,7 @@ impl App {
         if self.ignore_next_up {
             self.ignore_next_up = false;
             self.press = None;
-        } else if self.press.take().is_some() && self.has_media && !self.win.audio {
+        } else if self.press.take().is_some() && self.has_media && self.profile.click_to_pause {
             // A click on the video: toggle pause once the double-click time has passed without a second click.
             // SAFETY: plain timer call.
             unsafe {
@@ -241,16 +272,25 @@ impl App {
         }
         let hit = self.hit(x, y);
         self.set_hover(hit);
+        self.sync_volume_expand();
+        self.sync_bar_tooltip();
         self.update_tooltip();
         self.flush();
     }
 
     pub fn on_capture_lost(&mut self) {
-        self.settings_capture_lost();
+        if self.editing() {
+            self.edit_capture_lost();
+        } else {
+            self.settings_capture_lost();
+        }
         self.drag = Drag::None;
+        self.sync_volume_expand();
         self.press = None;
         self.orient_pressed = false;
+        self.model_drag_end();
         self.end_look(false);
+        self.end_image_pan();
         if let Some(id) = self.pressed.take()
             && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
         {
@@ -267,19 +307,42 @@ impl App {
     pub fn on_wheel(&mut self, delta: i32, at: (i32, i32)) {
         self.mouse = at;
         self.activity();
-        if self.settings_open && self.settings_wheel(delta) {
+        let taken = if self.editing() {
+            self.edit_wheel(delta)
+        } else {
+            self.settings_open && self.settings_wheel(delta)
+        };
+        if taken {
             self.flush();
             return;
         }
-        if Self::mods().ctrl && self.is_360() {
-            // Ctrl+wheel zooms a 360 video; the plain wheel stays the volume.
-            self.zoom_view(f64::from(delta) / 120.0);
-            self.flush();
-            return;
-        }
-        let steps = self.wheel_rest.push(delta);
-        if steps != 0 {
-            self.execute(Command::VolumeStep(steps));
+        let over_volume = matches!(
+            self.hit(at.0, at.1),
+            Some(WidgetId::Mute | WidgetId::Volume)
+        );
+        let target = wheel_target(
+            self.model_is_open(),
+            self.is_360(),
+            self.can_image_zoom_pan(),
+            Self::mods().primary,
+            over_volume,
+        );
+        match target {
+            WheelTarget::Model => self.model_wheel(delta, at),
+            WheelTarget::ImageZoom => self.zoom_image_by_wheel(delta, at),
+            WheelTarget::Zoom => {
+                let steps = self.wheel_rest.push(f64::from(delta));
+                if steps != 0 {
+                    // Wheel up (positive) zooms in.
+                    self.zoom_view(f64::from(steps));
+                }
+            }
+            WheelTarget::Volume => {
+                let steps = self.wheel_rest.push(f64::from(delta));
+                if steps != 0 {
+                    self.execute(Command::VolumeStep(steps));
+                }
+            }
         }
         self.flush();
     }
@@ -290,7 +353,18 @@ impl App {
             WidgetId::Previous => self.execute(Command::PreviousFile),
             WidgetId::Next => self.execute(Command::NextFile),
             WidgetId::Mute => self.execute(Command::ToggleMute),
-            WidgetId::Subtitles => self.request_menu_from_button(WidgetId::Subtitles),
+            WidgetId::Subtitles => self.toggle_subtitles(),
+            WidgetId::Zoom => self.execute(Command::ImageToggleActualSize),
+            WidgetId::Rotate => self.execute(Command::RotateStep(1)),
+            WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),
+            WidgetId::Motion => self.execute(Command::ToggleMotion),
+            WidgetId::Info => self.execute(Command::ShowImageInfo),
+            WidgetId::Edit => self.execute(Command::EditPicture),
+            WidgetId::ResetView => self.execute(Command::ModelResetView),
+            WidgetId::Turntable => self.execute(Command::ToggleTurntable),
+            WidgetId::Wireframe => self.execute(Command::ToggleWireframe),
+            WidgetId::Settings => self.toggle_gear(self.focus == Some(WidgetId::Settings)),
+            WidgetId::Pip => self.execute(Command::TogglePip),
             WidgetId::Cast => {
                 self.search_before_menu(true);
                 self.request_menu_from_button(WidgetId::Cast);
@@ -300,11 +374,16 @@ impl App {
             WidgetId::Close => self.request_close(),
             WidgetId::OpenFile => self.execute(Command::OpenFile),
             WidgetId::Recent(index) => self.open_recent(usize::from(index)),
-            WidgetId::Total => {
-                self.show_remaining = !self.show_remaining;
-                self.sync_bar();
+            WidgetId::Elapsed | WidgetId::Total => {
+                if self.view_duration() > 0.0 {
+                    self.show_remaining = !self.show_remaining;
+                    self.sync_bar();
+                    self.update_tooltip();
+                }
             }
-            WidgetId::Elapsed | WidgetId::Seek | WidgetId::Volume => {}
+            WidgetId::Skip => self.skip_now(),
+            WidgetId::NextPlay => self.next_play_now(),
+            WidgetId::Seek | WidgetId::Volume => {}
         }
     }
 }

@@ -15,12 +15,13 @@ final class SettingsController: NSObject {
     var aboutPanel: AboutPanelView?
     var shortcutsPanel: ShortcutsPanelView?
     var playlistPanel: PlaylistPanelView?
+    var photoEditPanel: PhotoEditPanelView?
     /// The app's resources folder, where `Licenses` lives.
     let resources: URL?
     private var link: CADisplayLink?
     private var animation: (from: Double, to: Double, start: CFTimeInterval)?
 
-    enum Content { case settings, about, shortcuts, playlist }
+    enum Content { case settings, about, shortcuts, playlist, statistics, remote, imageInfo, photoEdit }
 
     var isOpen = false
     /// What the open (or closing) panel shows.
@@ -33,12 +34,28 @@ final class SettingsController: NSObject {
     var onOpenChanged: ((Bool) -> Void)?
     /// Called after the user picked another interface language (already saved in the settings).
     var onLanguageChanged: (() -> Void)?
+    /// Whether the open file is a 3D model: the shortcuts panel lists the keys of what is open.
+    var modelOpen: () -> Bool = { false }
     /// Called after a setting changed and was saved, with the row that changed.
     var onSettingChanged: ((SettingsRowID) -> Void)?
+    /// The switch of the automatic translation was turned on or off. Told before the setting is saved.
+    var onTranslateAuto: ((Bool) -> Void)?
     /// The bytes the speech models use, for their row.
     var speechRows: (() -> UInt64)?
     /// A button of an action row was pressed.
     var onAction: ((SettingsRowID) -> Void)?
+    /// The statistics panel stopped being shown (closed, or another panel took its place): its readings stop.
+    var onStatisticsLeft: (() -> Void)?
+    /// The interface language changed while the statistics are shown: they are worded again.
+    var onStatisticsLanguageChanged: (() -> Void)?
+    /// The picture information stopped being shown (closed, or another panel took its place): nothing is read for it.
+    var onImageInfoLeft: (() -> Void)?
+    /// The interface language changed while the picture information is shown: its rows are worded again.
+    var onImageInfoLanguageChanged: (() -> Void)?
+    /// The photo editor stopped being shown without having closed itself (another panel took its place).
+    var onPhotoEditLeft: (() -> Void)?
+    /// The interface language changed while the phone remote panel is shown: its rows are worded again.
+    var onRemoteLanguageChanged: (() -> Void)?
     /// A row of the playlist panel was chosen: its index and the file it held when it was shown.
     var onPlayPlaylistItem: ((Int, String) -> Void)?
 
@@ -59,15 +76,28 @@ final class SettingsController: NSObject {
     /// The panel the user sees now.
     private var activeView: NSView? {
         switch content {
-        case .settings: panel
+        case .settings, .statistics, .remote, .imageInfo: panel
         case .about: aboutPanel
         case .shortcuts: shortcutsPanel
         case .playlist: playlistPanel
+        case .photoEdit: photoEditPanel
         }
     }
 
     /// Whether the shown panel takes its width from the video area. The wide shortcuts panel covers the video instead.
     var reservesSpace: Bool { content != .shortcuts }
+
+    /// Whether the bar gives way to the shown panel. It stays in use beside the photo editor.
+    var dimsBar: Bool { content != .photoEdit }
+
+    /// Whether the statistics are what the open panel shows.
+    var statisticsOpen: Bool { isOpen && content == .statistics }
+
+    /// Whether the picture information is what the open panel shows.
+    var imageInfoOpen: Bool { isOpen && content == .imageInfo }
+
+    /// Whether the phone remote control is what the open panel shows.
+    var remoteOpen: Bool { isOpen && content == .remote }
 
     /// Whether the playlist is what the open panel shows.
     var playlistOpen: Bool { isOpen && content == .playlist }
@@ -85,7 +115,15 @@ final class SettingsController: NSObject {
         reset: (View) -> Void
     ) {
         let existing = self[keyPath: slot]
-        for other in [panel, aboutPanel, shortcutsPanel, playlistPanel] as [NSView?] where other !== existing { other?.isHidden = true }
+        let leavesStatistics = isOpen && content == .statistics && kind != .statistics
+        let leavesImageInfo = isOpen && content == .imageInfo && kind != .imageInfo
+        let leavesPhotoEdit = isOpen && content == .photoEdit && kind != .photoEdit
+        defer {
+            if leavesStatistics { onStatisticsLeft?() }
+            if leavesImageInfo { onImageInfoLeft?() }
+            if leavesPhotoEdit { onPhotoEditLeft?() }
+        }
+        for other in [panel, aboutPanel, shortcutsPanel, playlistPanel, photoEditPanel] as [NSView?] where other !== existing { other?.isHidden = true }
         let wasOpen = isOpen
         content = kind
         isOpen = true
@@ -126,14 +164,28 @@ final class SettingsController: NSObject {
 
     func close() {
         guard isOpen else { return }
+        let wasStatistics = content == .statistics
+        let wasImageInfo = content == .imageInfo
+        let wasPhotoEdit = content == .photoEdit
         isOpen = false
+        if wasStatistics { onStatisticsLeft?() }
+        if wasImageInfo { onImageInfoLeft?() }
+        if wasPhotoEdit { onPhotoEditLeft?() }
         onOpenChanged?(false)
         animate(to: 0)
     }
 
     /// The interface language changed: the panels that exist are redrawn in the new language.
     func languageChanged() {
-        if let panel, let settings = player()?.settings { panel.refreshLanguage(rows: rows(for: settings)) }
+        if content == .statistics {
+            onStatisticsLanguageChanged?()
+        } else if content == .imageInfo {
+            onImageInfoLanguageChanged?()
+        } else if content == .remote {
+            onRemoteLanguageChanged?()
+        } else if let panel, let settings = player()?.settings {
+            panel.refreshLanguage(rows: rows(for: settings))
+        }
         aboutPanel?.refreshLanguage()
         playlistPanel?.refreshLanguage()
         // The shortcuts are worded again in the new language.
@@ -159,6 +211,8 @@ final class SettingsController: NSObject {
             playlistPanel.setSize(width: PlaylistPanelModel.width(forClient: host?.bounds.width ?? 0), height: height)
             place(playlistPanel)
         }
+        // The core lays its parts out again for the new height (`PhotoEditController.windowResized`).
+        if let photoEditPanel { place(photoEditPanel) }
     }
 
     // MARK: Events
@@ -166,13 +220,16 @@ final class SettingsController: NSObject {
     /// A key while the panel is open. Returns whether the panel took it: Tab, the arrows, Space and Return move
     /// and change values, Esc closes; everything else keeps its normal meaning.
     func handleKey(_ event: NSEvent) -> Bool {
-        guard isOpen else { return false }
+        // The photo editor has its own keys (`PhotoEditController.handleKey`).
+        guard isOpen, content != .photoEdit else { return false }
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         if content == .about { return handleAboutKey(event) }
         if content == .shortcuts { return handleShortcutsKey(event) }
         if content == .playlist { return handlePlaylistKey(event) }
         guard let panel else { return false }
         switch event.keyCode {
+        // No row of the picture information takes the arrows: they step to another picture.
+        case 123 where content == .imageInfo, 124 where content == .imageInfo: return false
         case 53: close()
         case 48: panel.handle(key: .tab(backwards: event.modifierFlags.contains(.shift)))
         case 123: panel.handle(key: .left)
@@ -187,7 +244,8 @@ final class SettingsController: NSObject {
 
     /// A click on the video outside the panel closes it and does nothing else (the traffic lights keep working).
     func handleOutsideClick(_ event: NSEvent) -> Bool {
-        guard isOpen, let panel = activeView else { return false }
+        // The picture beside the photo editor is part of it.
+        guard isOpen, content != .photoEdit, let panel = activeView else { return false }
         if panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { return false }
         // The traffic lights belong to the window frame: close, minimise and fullscreen keep working.
         if Self.isOnWindowButton(event.locationInWindow, in: window) { return false }
@@ -195,7 +253,7 @@ final class SettingsController: NSObject {
         return true
     }
 
-    private static func isOnWindowButton(_ point: NSPoint, in window: NSWindow) -> Bool {
+    static func isOnWindowButton(_ point: NSPoint, in window: NSWindow) -> Bool {
         [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].contains { kind in
             guard let button = window.standardWindowButton(kind) else { return false }
             return button.convert(button.bounds, to: nil).insetBy(dx: -4, dy: -4).contains(point)
@@ -206,15 +264,17 @@ final class SettingsController: NSObject {
     func debugScroll(_ delta: CGFloat) { panel?.content.debugScroll(delta) }
     #endif
 
-    private func apply(_ outcome: SettingsOutcome) {
+    func apply(_ outcome: SettingsOutcome) {
         switch outcome {
         case .none: break
         case .close: close()
-        case .changed(let change) where change.row == .speechSpace:
+        case .changed(let change)
+        where change.row == .speechSpace || change.row == .statisticsCopy || change.row == .remoteAddress || change.row == .remoteStop:
             onAction?(change.row)
         case .changed(let change):
             guard let player = player(), var settings = player.settings else { return }
             if SettingsRows.apply(change, to: &settings) {
+                if change.row == .translateAuto { onTranslateAuto?(settings.translateAuto) }
                 player.updateSettings(settings)
                 if change.row == .uiLanguage { onLanguageChanged?() }
                 onSettingChanged?(change.row)
@@ -237,7 +297,9 @@ final class SettingsController: NSObject {
 
     func animate(to target: Double) {
         animation = (progress, target, CACurrentMediaTime())
-        guard link == nil, let created = host?.displayLink(target: self, selector: #selector(tick(_:))) else {
+        // A fade that runs only changes direction; the next frame follows the new target from where it is.
+        if link != nil { return }
+        guard let created = host?.displayLink(target: self, selector: #selector(tick(_:))) else {
             finish(target)
             return
         }
@@ -262,6 +324,7 @@ final class SettingsController: NSObject {
             aboutPanel?.isHidden = true
             shortcutsPanel?.isHidden = true
             playlistPanel?.isHidden = true
+            photoEditPanel?.isHidden = true
         }
     }
 

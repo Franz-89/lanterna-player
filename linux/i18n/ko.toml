@@ -14,3 +14,7 @@ translation_local_unavailable = "이 버전에서는 이 컴퓨터에서 번역�
 # Reasons shown by the session while it keeps the computer awake
 inhibit_playing = "동영상 재생 중"
 inhibit_casting = "TV로 전송 중"
+
+# Subtitles saved next to the video (the Flatpak cannot write there)
+setting_save_subtitles_sandboxed = "여기서는 사용할 수 없습니다. Flatpak은 동영상과 같은 위치에 쓸 수 없습니다."
+osd_subtitles_not_saved = "자막을 동영상과 같은 위치에 저장할 수 없습니다. 폴더가 읽기 전용입니다."

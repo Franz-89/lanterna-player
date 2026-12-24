@@ -18,11 +18,14 @@ extension ControlsController {
     /// ⌘P and the menu item: opens the playlist panel, or closes it when it is open.
     func togglePlaylist() {
         guard !window.isPip, hasMedia, let list = player?.playlist(), !list.paths.isEmpty else { return }
+        if leaveEditor(for: { [weak self] in self?.togglePlaylist() }) { return }
+        closeGear()
         overlay().togglePlaylist(paths: list.paths, current: list.index)
     }
 
     /// A row of the playlist panel was chosen.
     func playPlaylistItem(index: Int, path: String) {
+        if leaveEditor(for: { [weak self] in self?.playPlaylistItem(index: index, path: path) }) { return }
         player?.playPlaylistItem(index: index, path: path, resume: state.eofReached) { [weak self] in
             self?.showError(Strings.cannotOpen)
         }

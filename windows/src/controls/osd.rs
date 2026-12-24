@@ -1,7 +1,7 @@
 //! Transient playback messages retain their data so they can be rendered in any UI language.
 
+use lanterna_core::controls::notice::Severity;
 use lanterna_core::{Repeat, Track};
-use lanterna_kit::notice::Severity;
 
 use crate::menus::menu::Aspect;
 use crate::platform::util::fmt_time;
@@ -29,12 +29,16 @@ pub(crate) enum Osd {
     Repeat(Repeat),
     AbLoop(AbLoop),
     Rotation(u32),
+    /// Image zoom percentage, or `None` for Fit.
+    ImageZoom(Option<u32>),
     /// Downloading a speech component; the percent of the whole download.
     SpeechDownload(Part, u8),
     /// Downloading the translation model; the percent of the whole download.
     TranslateDownload(u8),
     /// A message already in words (a failure with its reason).
     Message(String),
+    /// An unsupported camera RAW file was opened (maker name, e.g. RED, ARRI).
+    UnsupportedRaw(String),
     /// Another message that is a problem rather than a change.
     Flagged(Severity, Box<Osd>),
 }
@@ -71,8 +75,13 @@ impl Osd {
             Self::SeekOffset(seconds) => strings::seek_offset(*seconds),
             Self::Speed(speed) => strings::speed(*speed),
             Self::FieldOfView(degrees) => strings::field_of_view(*degrees),
-            Self::Chapter(index, title) => strings::chapter(*index, title),
-            Self::Aspect(aspect) => strings::aspect_ratio(aspect.label()),
+            Self::Chapter(index, title) => strings::chapter(
+                *index,
+                lanterna_core::media::chapters::shown_title(title).unwrap_or(""),
+            ),
+            Self::Aspect(aspect) => {
+                strings::aspect_ratio(crate::menus::menu::aspect_label(*aspect))
+            }
             Self::AudioTrack(track) => strings::audio_track(&track_label(track)),
             Self::SubtitleTrack(track) => strings::subtitle_track(&track_label(track)),
             Self::Delay { audio, ms } => {
@@ -97,11 +106,16 @@ impl Osd {
             Self::Rotation(degrees) => {
                 strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())])
             }
+            Self::ImageZoom(Some(percent)) => strings::zoom_percent(*percent),
+            Self::ImageZoom(None) => strings::text(Key::ZoomFit).into(),
             Self::TranslateDownload(percent) => strings::text_with(
                 Key::OsdTranslateDownloading,
                 &[("percent", &percent.to_string())],
             ),
             Self::Message(text) => text.clone(),
+            Self::UnsupportedRaw(maker) => {
+                strings::text_with(Key::ErrorUnsupportedRaw, &[("maker", maker)])
+            }
             Self::Flagged(_, inner) => inner.text(),
             Self::SpeechDownload(part, percent) => {
                 let key = if *part == Part::Engine {

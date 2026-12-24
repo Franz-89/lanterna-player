@@ -31,10 +31,6 @@ fn formatting_substitutes_placeholders() {
     }
     assert_eq!(chapter(0, "{number}"), "Capitolo 1: {number}");
     assert_eq!(
-        chapter_tooltip("12:34", "Capitolo 1"),
-        "12:34  \u{b7}  Capitolo 1"
-    );
-    assert_eq!(
         menu_shortcut(menu_open_file(), "Ctrl+O"),
         "Apri file\u{2026}\tCtrl+O"
     );
@@ -60,20 +56,6 @@ fn titles_and_numbers() {
     assert_eq!(chapter(2, ""), "Capitolo 3");
     assert_eq!(chapter(0, "Intro"), "Capitolo 1: Intro");
     assert_eq!(updated_to("0.2.0"), "Aggiornato alla 0.2.0");
-}
-
-#[test]
-fn about_spoken_label() {
-    let libass = about_component_spoken("libass", "0.17.5", "ISC");
-    assert_eq!(libass, "libass, 0.17.5, ISC");
-    assert_eq!(about_component_spoken("zlib", "1.3", ""), "zlib, 1.3");
-    assert_eq!(about_component_spoken("x", "", "MIT"), "x, MIT");
-    assert_eq!(about_component_spoken("x", "", ""), "x");
-    // A separator-like sequence inside the data is left untouched.
-    assert_eq!(
-        about_component_spoken("x", "1", "A \u{b7} B"),
-        "x, 1, A \u{b7} B"
-    );
 }
 
 fn list(tags: &[&str]) -> Vec<String> {
@@ -151,18 +133,13 @@ fn every_language_formats_every_function_without_leftover_braces() {
             speed(1.25),
             speed_label(1.25),
             menu_shortcut("Label", "Ctrl+O"),
+            seek_percent(50, "05:00"),
             resume(754.0),
             chapter(0, ""),
             chapter(0, "Intro"),
-            chapter_tooltip("12:34", "Chapter"),
             remaining_time(61.0),
             accessibility_time("Elapsed", "1:01"),
-            seek_step(5),
-            volume_step(5),
             about_version_label("0.2.0"),
-            about_component_detail("1.0", "MIT"),
-            about_component_spoken("name", "1.0", "MIT"),
-            shortcut_spoken("Ctrl+O", "Open file"),
             subtitle_track("Track"),
             aspect_ratio("16:9"),
             audio_track("Track"),
@@ -191,4 +168,13 @@ fn track_labels() {
     assert_eq!(track_label(Some("Italiano"), Some("ita"), 2), "Italiano");
     assert_eq!(track_label(None, Some("xyz"), 3), "XYZ");
     assert_eq!(track_label(None, None, 4), "Traccia 4");
+}
+
+/// The lookup by name relies on the order the generator writes.
+#[test]
+fn every_text_is_found_by_its_name() {
+    for (index, id) in KEY_IDS.iter().enumerate() {
+        assert_eq!(text_by_id(id), Some(TEXT[language() as usize][index]));
+    }
+    assert_eq!(text_by_id("no_such_text"), None);
 }

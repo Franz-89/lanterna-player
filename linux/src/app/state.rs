@@ -9,12 +9,12 @@ use crate::controls::scrub::Throttle;
 use crate::controls::thumb::{ThumbCache, ThumbWorker};
 use crate::draw::anim::Animator;
 use crate::empty_state::widget::Empty;
-use crate::input::WheelSteps;
 use crate::panels::about::licences::Licences;
 use crate::theme;
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use lanterna_core::{Projection, ProjectionOverride, ViewState};
+use lanterna_core::media::profile::WindowLayout;
+use lanterna_core::{MediaProfile, Projection, ProjectionOverride, ViewState};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
@@ -73,14 +73,19 @@ pub(crate) struct State {
     pub(crate) last_paused: Option<bool>,
     pub(crate) last_eof: bool,
     pub(crate) last_subtitle: Option<i64>,
+    /// The second subtitle that was on when the subtitles were switched off.
+    pub(crate) last_secondary_subtitle: Option<i64>,
     pub(crate) folder: Option<(usize, usize)>,
     pub(crate) chapters: Vec<f64>,
     pub(crate) chapter_titles: Vec<String>,
     /// The open file, for the previews; None for a file without video.
     pub(crate) media_path: Option<std::path::PathBuf>,
     pub(crate) has_video: bool,
-    /// The open file is audio: the compact player window, and no video tools.
-    pub(crate) audio: bool,
+    /// The layout the controls and the window were set up for (`profile.layout` of the loaded file;
+    /// Full while empty). Set when the window enters or leaves the compact player.
+    pub(crate) layout: WindowLayout,
+    /// What the kind of the open file allows; default while empty.
+    pub(crate) profile: MediaProfile,
     pub(crate) thumb_aspect: f32,
     /// Second mpv that makes the previews, created on the first hover.
     pub(crate) thumbs: Option<ThumbWorker>,
@@ -94,6 +99,9 @@ pub(crate) struct State {
     /// Rate limit of the keyframe seeks while dragging, and the trailing one.
     pub(crate) scrub_throttle: Throttle,
     pub(crate) scrub_timer: Option<glib::SourceId>,
+    /// The volume slider beside the speaker: wanted open, or closing after its delay.
+    pub(crate) volume_opening: lanterna_core::controls::VolumeOpening,
+    pub(crate) volume_collapse_timer: Option<glib::SourceId>,
     pub(crate) popover_open: bool,
     /// Aspect ratio chosen from the menu for the open file.
     pub(crate) aspect: crate::menus::Aspect,
@@ -115,7 +123,7 @@ pub(crate) struct State {
     pub(crate) held: std::collections::HashSet<u32>,
     /// The control with the keyboard focus ring (Tab), if any.
     pub(crate) focus: Option<WidgetId>,
-    pub(crate) wheel: WheelSteps,
+    pub(crate) wheel: lanterna_core::input::WheelSteps,
     /// Where a press on the video started, while it may still become a window drag.
     pub(crate) window_drag_from: Option<(f32, f32)>,
     /// The press became a window drag: it is not a click.
@@ -124,15 +132,34 @@ pub(crate) struct State {
     pub(crate) osd_timer: Option<glib::SourceId>,
     /// Builds the text of the last playback message in the active language.
     pub(crate) osd_render: Option<Rc<dyn Fn() -> String>>,
+    /// The message on screen is "Blender is preparing this file": it goes when the preparation ends.
+    pub(crate) osd_preparing: bool,
     pub(crate) click_timer: Option<glib::SourceId>,
     /// The open dialog is on screen.
     pub(crate) dialog_open: bool,
+    /// The window received its close request: nothing may open from now on.
+    pub(crate) closing: bool,
+    /// The question about playing an Insta360 original instead of the preview that was opened.
+    pub(crate) full_question: Option<crate::dialogs::ui::FullQuestion>,
+    /// The statistics panel's once-a-second refresh, while that panel is open.
+    pub(crate) statistics_poll: Option<crate::panels::statistics::Poll>,
+    /// The picture information panel is open: cleared when it closes, so a late read is dropped.
+    pub(crate) image_info_poll: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The settings or the about panel is open (or sliding in).
     pub(crate) panel_open: bool,
     /// The part of the panel the button went down on.
     pub(crate) panel_pressed: Option<crate::panels::ui::PanelPart>,
     /// Where the licence texts were found when the about panel opened.
     pub(crate) licences: Option<Licences>,
+    /// Counts the files that have loaded: a gear panel or a chapter pick belongs to one of them.
+    pub(crate) load_serial: u64,
+    /// What the open gear panel was last built from, to rebuild it only when that changes.
+    pub(crate) gear_status: Option<crate::panels::gear::ui::GearStatus>,
+    /// The bar button the pointer rests on and the one whose tooltip is showing (it shows after
+    /// `BAR_TOOLTIP_DELAY`).
+    pub(crate) bar_tooltip_candidate: Option<WidgetId>,
+    pub(crate) bar_tooltip_for: Option<WidgetId>,
+    pub(crate) bar_tooltip_timer: Option<glib::SourceId>,
     /// The `sub-pos` (percent) the player was last told to use for the subtitles.
     pub(crate) sub_pos: i64,
     /// How the open file is drawn: a sphere (360) or flat.
@@ -142,7 +169,13 @@ pub(crate) struct State {
     /// The 360 mode chosen from the menu for the open file (`None`: automatic).
     pub(crate) proj_choice: Option<ProjectionOverride>,
     /// A drag on the video that turns a 360 view.
-    pub(crate) look: Option<crate::view360::look::LookDrag>,
+    pub(crate) look: Option<lanterna_core::video360::look::LookDrag>,
+    /// A drag that moves an enlarged picture: where the pointer was last.
+    pub(crate) image_pan: Option<(f32, f32)>,
+    /// A drag that turns or moves a 3D model.
+    pub(crate) model_drag: Option<crate::model_mode::ModelDrag>,
+    /// Whether the slideshow ran at the last state report (a change is told on screen).
+    pub(crate) last_slideshow: bool,
     /// The view keeps turning after a drag was released.
     pub(crate) inertia: Option<lanterna_core::video360::look::Inertia>,
     pub(crate) inertia_t: Instant,
@@ -155,14 +188,16 @@ pub(crate) struct State {
     pub(crate) pinch_last: f64,
     /// Origin of the clock of the drag samples.
     pub(crate) epoch: Instant,
-    /// Output devices the player listed when a menu last opened, as `(name, description)`.
-    pub(crate) audio_devices: Vec<(String, String)>,
     /// Makes the thumbnails of Continue watching; it lives only while the start screen shows.
     pub(crate) recent_thumbs: Option<ThumbWorker>,
     /// Size in pixels of the open video.
     pub(crate) video_size: (u32, u32),
     /// mpv's own subtitles are hidden and the layer draws them (a 360 video).
     pub(crate) sub_hidden: bool,
+    /// The timer that reads the subtitle text of a 360 video, while one runs.
+    pub(crate) sub_poll: Option<glib::SourceId>,
+    /// A read of that text is on its way.
+    pub(crate) sub_read: bool,
     /// The crop mpv was told to apply (the first eye of a stereo sphere) or restore.
     pub(crate) crop: Option<(u32, u32)>,
 }
@@ -180,14 +215,18 @@ pub(crate) struct Inner {
     pub(crate) s: RefCell<State>,
     /// The TVs found and the cast mode.
     pub(crate) cast: RefCell<crate::cast::CastState>,
-    /// What the cast worker threads report, for the main loop.
-    pub(crate) cast_events: std::sync::Arc<crate::cast::Events>,
-    /// The generated subtitles: the run, the track and what the worker threads report.
+    /// The generated and translated subtitles: what the controller of the core knows, its worker
+    /// threads, and what is on screen of them.
     pub(crate) speech: RefCell<crate::speech::speech_ui::SpeechUi>,
-    /// The translation of subtitles: the run and the translated track.
-    pub(crate) translate: RefCell<crate::speech::translate_ui::TranslateUi>,
-    /// Automatic translation: the question, the option's runs and the indicator.
-    pub(crate) auto: RefCell<crate::speech::auto_translate_ui::AutoUi>,
+    /// The audio alignment of the subtitles that runs, if one does.
+    pub(crate) sync: RefCell<crate::tracks::sync::SubtitleSyncUi>,
+    pub(crate) screen_reader: crate::platform::screen_reader::ScreenReader,
+    /// Skip button, next episode and sleep timer.
+    pub(crate) series: RefCell<crate::series::Series>,
+    /// The phone remote session, off until the user opens it.
+    pub(crate) remote: RefCell<crate::remote::Remote>,
+    /// The photo editor, while its panel is open.
+    pub(crate) photo_edit: RefCell<crate::panels::photo_edit::PhotoEdit>,
 }
 
 pub struct Controls {
@@ -217,12 +256,20 @@ pub fn stop_cast(session_ending: bool) {
     }
 }
 
+/// Turns the phone remote off (main thread): call when the application shuts down.
+pub fn stop_remote() {
+    if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.phone_remote_shutdown();
+    }
+}
+
 /// Stops the generation of subtitles and its recognizer (main thread): call when the application
 /// shuts down.
 pub fn stop_speech() {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.cancel_subtitle_sync(false);
+        inner.intro_closed();
         inner.speech_shutdown();
-        inner.translate_shutdown();
     }
 }
 
@@ -235,6 +282,7 @@ impl Controls {
         video: crate::video::VideoView,
     ) -> Controls {
         let inner = Rc::new(Inner {
+            screen_reader: crate::platform::screen_reader::ScreenReader::start(),
             video,
             layer: parts.layer,
             window: window.clone(),
@@ -244,12 +292,14 @@ impl Controls {
             controller: controller.clone(),
             menus: std::cell::OnceCell::new(),
             cast: RefCell::new(crate::cast::CastState::new()),
-            cast_events: crate::cast::Events::new(),
             speech: RefCell::new(crate::speech::speech_ui::SpeechUi::new(
                 crate::speech::Dirs::resolve(),
+                !controller.persists(),
             )),
-            translate: RefCell::new(crate::speech::translate_ui::TranslateUi::new()),
-            auto: RefCell::default(),
+            sync: RefCell::default(),
+            series: RefCell::new(crate::series::Series::new()),
+            remote: RefCell::new(crate::remote::Remote::new()),
+            photo_edit: RefCell::default(),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -267,12 +317,14 @@ impl Controls {
                 last_paused: None,
                 last_eof: false,
                 last_subtitle: None,
+                last_secondary_subtitle: None,
                 folder: None,
                 chapters: Vec::new(),
                 chapter_titles: Vec::new(),
                 media_path: None,
                 has_video: false,
-                audio: false,
+                layout: WindowLayout::Full,
+                profile: MediaProfile::default(),
                 thumb_aspect: 16.0 / 9.0,
                 thumbs: None,
                 thumb_cache: ThumbCache::textures(),
@@ -282,6 +334,8 @@ impl Controls {
                 tooltip_visible: false,
                 scrub_throttle: Throttle::new(theme::SCRUB_INTERVAL),
                 scrub_timer: None,
+                volume_opening: Default::default(),
+                volume_collapse_timer: None,
                 popover_open: false,
                 aspect: crate::menus::Aspect::Auto,
                 ab_loop: AbLoop::Off,
@@ -292,17 +346,21 @@ impl Controls {
                 ready: false,
                 held: std::collections::HashSet::new(),
                 focus: None,
-                wheel: WheelSteps::default(),
+                wheel: lanterna_core::input::WheelSteps::new(1.0),
                 window_drag_from: None,
                 window_dragged: false,
                 idle_timer: None,
                 osd_timer: None,
                 osd_render: None,
+                osd_preparing: false,
                 click_timer: None,
                 projection: Projection::flat(),
                 proj_choice: None,
                 pip_hint_shown: false,
                 look: None,
+                image_pan: None,
+                model_drag: None,
+                last_slideshow: false,
                 inertia: None,
                 inertia_t: Instant::now(),
                 inertia_ticking: false,
@@ -311,14 +369,24 @@ impl Controls {
                 pinch_last: 1.0,
                 epoch: Instant::now(),
                 video_size: (0, 0),
-                audio_devices: Vec::new(),
                 recent_thumbs: None,
                 sub_hidden: false,
+                sub_poll: None,
+                sub_read: false,
                 crop: None,
                 dialog_open: false,
+                closing: false,
+                full_question: None,
+                statistics_poll: None,
+                image_info_poll: None,
                 panel_open: false,
                 panel_pressed: None,
                 licences: None,
+                load_serial: 0,
+                gear_status: None,
+                bar_tooltip_candidate: None,
+                bar_tooltip_for: None,
+                bar_tooltip_timer: None,
                 sub_pos: layout::SUB_POS_DEFAULT,
             }),
         });
@@ -328,6 +396,8 @@ impl Controls {
         inner.connect();
         inner.install_menus();
         inner.install_cast();
+        inner.install_remote();
+        inner.install_model_mode();
         inner.install_speech();
         inner.install_credentials_cleanup();
         let weak = Rc::downgrade(&inner);
@@ -343,6 +413,29 @@ impl Controls {
         } else {
             ON_FIRST_FRAME.set(Some(Box::new(ready)));
         }
+        window.connect_close_request({
+            let weak = Rc::downgrade(&inner);
+            move |_| {
+                // The editor asks about what would be lost first; closing goes on when it is closed.
+                let mut asking = false;
+                alive(&weak, |i| {
+                    asking = i.leave_editor_for(|i| {
+                        // An editor with nothing to lose closes at once, still inside this request: GTK takes no
+                        // second one before the first is answered.
+                        let window = i.window.clone();
+                        glib::idle_add_local_once(move || window.close());
+                    });
+                });
+                if asking {
+                    return glib::Propagation::Stop;
+                }
+                alive(&weak, |i| {
+                    i.s.borrow_mut().closing = true;
+                    i.withdraw_full_question();
+                });
+                glib::Propagation::Proceed
+            }
+        });
         Controls { inner }
     }
 }

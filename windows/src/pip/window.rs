@@ -56,9 +56,6 @@ fn set_corner_preference(hwnd: HWND, preference: i32) {
     set_dwm_i32(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, preference);
 }
 
-/// Largest share of the monitor's work area height a tall (portrait) compact window takes.
-const PIP_MAX_SCREEN_H: f64 = 0.8;
-
 /// Outer size in pixels of the compact window for a video of `aspect` (width / height), at most
 /// `max_h` tall.
 pub fn pip_size(dpi: u32, aspect: f32, width_dip: f32, max_h: Option<i32>) -> (i32, i32) {
@@ -84,7 +81,7 @@ fn max_pip_height(hwnd: HWND) -> i32 {
     // SAFETY: plain monitor lookup.
     let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
     let work = monitor_info(mon).unwrap_or_default().rcWork;
-    (f64::from(work.bottom - work.top) * PIP_MAX_SCREEN_H) as i32
+    window_geometry::pip_max_height(f64::from(work.bottom - work.top)) as i32
 }
 
 /// Top left corner of a `size` window whose bottom right corner is `margin` inside that of `area`.

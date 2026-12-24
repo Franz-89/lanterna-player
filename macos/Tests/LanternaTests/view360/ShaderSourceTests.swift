@@ -43,8 +43,37 @@ final class ShaderSourceTests: XCTestCase {
     }
 
     func testABrokenShaderIsReported() throws {
-        let broken = SpherePass.fragmentSource.replacingOccurrences(of: "fragColor = vec4(sum.rgb / cnt, 1.0);", with: "fragColor = vec4(sum.rgb / cnt, 1.0)")
+        let broken = SpherePass.fragmentSource.replacingOccurrences(of: "return vec4(sum.rgb / cnt, 1.0);", with: "return vec4(sum.rgb / cnt, 1.0)")
         XCTAssertNotEqual(broken, SpherePass.fragmentSource)
         XCTAssertNotNil(try Self.validate(stage: "frag", source: broken))
+    }
+
+    func testTheEacShaderBranchDefinesAllSixFacesAndModeTwo() {
+        XCTAssertTrue(SpherePass.fragmentSource.contains("if (uMode == 2)"))
+        XCTAssertTrue(SpherePass.fragmentSource.contains("uniform vec4 uEac;"))
+        for expected in [
+            "EacFace(vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), 0.0, outer, centre, false)",
+            "EacFace(vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), 1.0, outer, centre, false)",
+            "EacFace(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), 0.0, outer + centre, outer, true)",
+            "EacFace(vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), 0.0, 0.0, outer, true)",
+            "EacFace(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0), 1.0, outer + centre, outer, true)",
+            "EacFace(vec3(0.0, -1.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(1.0, 0.0, 0.0), 1.0, 0.0, outer, true)",
+        ] {
+            XCTAssertTrue(SpherePass.fragmentSource.contains(expected), "missing \(expected)")
+        }
+    }
+
+    func testTheEquirectangularPathMeasuresFromTheMiddleOfThePictureAndAppliesThePose() {
+        let source = SpherePass.fragmentSource
+        // The middle of the picture shifts the longitude, which wraps back to (-pi, pi]; the latitude shifts too.
+        XCTAssertTrue(source.contains("uniform float uOffH, uOffV;"))
+        XCTAssertTrue(source.contains("float lon = atan(d.x, d.z) - radians(uOffH);"))
+        XCTAssertTrue(source.contains("lon -= 2.0 * PI * ceil((lon - PI) / (2.0 * PI));"))
+        XCTAssertTrue(source.contains("float lat = asin(clamp(d.y, -1.0, 1.0)) - radians(uOffV);"))
+        // Every ray lookup of the plain path goes through the pose; the footprint angle stays on the unrotated rays.
+        XCTAssertTrue(source.contains("vec3 d0 = level(r0);"))
+        XCTAssertTrue(source.contains("to_uv(level(ray(pos + o * px, aspect)))"))
+        XCTAssertFalse(source.contains("to_uv(ray("))
+        XCTAssertTrue(source.contains("float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),"))
     }
 }

@@ -1,4 +1,4 @@
-//! The `ffmpeg` children of casting live in a job object that kills them when Lanterna ends: a
+//! Shared ffmpeg children live in a job object that kills them when Lanterna ends: a
 //! crash or a hard kill must not leave `ffmpeg.exe` running from the install folder, where it
 //! would block an update or an uninstall.
 
@@ -41,19 +41,19 @@ fn create_job() -> Option<JobHandle> {
     }
 }
 
-/// Puts a freshly spawned cast child into the job. A failure is only logged: casting works without it.
+/// Puts a freshly spawned ffmpeg child into the job. A failure is logged.
 fn join_job(child: &Child) {
     let Some(job) = JOB.get_or_init(create_job) else {
-        log::warn!("cast: cannot create the job object for ffmpeg");
+        log::warn!("cannot create the job object for ffmpeg");
         return;
     };
     // SAFETY: the process handle is valid while `child` lives; the job handle is never closed.
     if let Err(e) = unsafe { AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())) } {
-        log::warn!("cast: cannot put ffmpeg in the job object: {e}");
+        log::warn!("cannot put ffmpeg in the job object: {e}");
     }
 }
 
-/// Registers the job with the core, once: every `ffmpeg` that casting starts joins it.
+/// Registers the job with the shared ffmpeg launcher at startup.
 pub fn install() {
     lanterna_core::cast::children::set_child_hook(join_job);
 }

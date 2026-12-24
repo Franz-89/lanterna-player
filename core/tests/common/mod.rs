@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod formats;
 pub mod http;
 pub mod mpv;
 pub mod paths;
@@ -28,6 +29,8 @@ pub struct FakeState {
     pub log: Vec<(String, String)>,
     /// Time `SetAVTransportURI` takes to answer.
     pub set_uri_delay: Duration,
+    /// Time `Stop` takes to answer.
+    pub stop_delay: Duration,
 }
 
 pub struct Fake {
@@ -250,6 +253,10 @@ fn handle(
             .log
             .push((action.clone(), body.clone()));
     }
+    if action == "Stop" {
+        let d = state.lock().unwrap().stop_delay;
+        thread::sleep(d);
+    }
     if action == "SetAVTransportURI" {
         let d = state.lock().unwrap().set_uri_delay;
         thread::sleep(d);
@@ -269,8 +276,9 @@ fn handle(
         "GetPositionInfo" => {
             let s = state.lock().unwrap();
             format!(
-                "<Track>1</Track><TrackDuration>0:03:00</TrackDuration><RelTime>0:00:{:02}</RelTime><AbsTime>NOT_IMPLEMENTED</AbsTime>",
-                s.rel_secs
+                "<Track>1</Track><TrackDuration>0:03:00</TrackDuration><RelTime>0:{:02}:{:02}</RelTime><AbsTime>NOT_IMPLEMENTED</AbsTime>",
+                s.rel_secs / 60,
+                s.rel_secs % 60
             )
         }
         "GetVolume" => format!(
@@ -284,7 +292,9 @@ fn handle(
         "GetMute" => "<CurrentMute>1</CurrentMute>".to_string(),
         "Play" => {
             state.lock().unwrap().transport = "LG_TRANSITIONING".into();
-            thread::sleep(*delay.lock().unwrap());
+            // Copied, so that a test can change it while this waits.
+            let d = *delay.lock().unwrap();
+            thread::sleep(d);
             state.lock().unwrap().transport = "PLAYING".into();
             String::new()
         }

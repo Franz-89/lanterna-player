@@ -49,6 +49,17 @@ fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
             .expect("the pair shares the trailer of the _00_ file");
         assert_eq!(t.model.as_deref(), Some("Insta360 Synthetic"));
         assert_eq!(t.version, 3);
+        assert_eq!(t.fov_type, Some(3));
+        assert_eq!(t.focus_sensor, Some(3));
+        assert_eq!(t.expect_output_type, Some(0));
+        let fg = t.file_group.as_ref().expect("file_group");
+        assert_eq!(
+            (fg.kind, fg.index, fg.identify.as_deref()),
+            (6, 0, Some("SYNTHGRP001"))
+        );
+        let ov3 = t.offset_v3.as_ref().expect("offset_v3");
+        assert_eq!((ov3.eq_width, ov3.eq_height), (1920, 960));
+        assert!((ov3.lenses[0].xi - 1.7).abs() < 1e-6);
         let c = t.calibration.as_ref().expect("calibration");
         assert_eq!((c.eq_width, c.eq_height), (1920, 960));
         let (l0, l1) = (c.scaled(0, 960), c.scaled(1, 960));
@@ -64,11 +75,15 @@ fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
     let two = info(2);
     assert_eq!(two.layout, Layout::TwoTracks);
     assert_eq!(two.video_tracks.len(), 2);
-    assert!(
-        two.trailer
+    let two_trailer = two.trailer.as_ref().expect("two-tracks trailer");
+    assert!(two_trailer.calibration.is_some());
+    assert!(two_trailer.offset_v3.is_some());
+    assert_eq!(
+        two_trailer
+            .file_group
             .as_ref()
-            .and_then(|t| t.calibration.as_ref())
-            .is_some()
+            .map(|g| (g.kind, g.index, g.identify.as_deref())),
+        Some((6, 0, None))
     );
 
     let lrv = info(3);
@@ -77,9 +92,14 @@ fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
         (lrv.video_tracks[0].width, lrv.video_tracks[0].height),
         (1920, 960)
     );
+    let lrv_trailer = lrv.trailer.as_ref().expect("lrv trailer");
+    assert_eq!(lrv_trailer.model.as_deref(), Some("Insta360 Synthetic"));
     assert_eq!(
-        lrv.trailer.as_ref().and_then(|t| t.model.as_deref()),
-        Some("Insta360 Synthetic")
+        lrv_trailer
+            .file_group
+            .as_ref()
+            .map(|g| (g.kind, g.index, g.identify.as_deref())),
+        Some((6, 1, Some("SYNTHGRP001")))
     );
 
     let lonely = info(4);
@@ -197,6 +217,19 @@ fn assert_merged_and_playing(f: &Fixture, info: &MediaInfo) {
     assert_eq!(info.projection.kind, ProjectionKind::DualFisheye);
     assert!(!info.insta360_missing_twin);
     wait_for(10, "playback advances", || f.player.state().position > 0.3);
+    // The graph holds only the video: the audio is a normal selected track of the file, so the
+    // active track is known (menus check it, the delay applies) and audio reaches the output.
+    if info.tracks.iter().any(|t| t.kind == TrackKind::Audio) {
+        assert_eq!(f.player.mpv_property("aid").unwrap(), "1");
+        wait_for(10, "audio output parameters", || {
+            f.player
+                .mpv_property("audio-params/channel-count")
+                .is_ok_and(|c| c != "0")
+        });
+        wait_for(10, "the listener knows the audio track", || {
+            f.player.state().audio_track == Some(1)
+        });
+    }
     f.player.seek_absolute(1.0).unwrap();
     wait_for(10, "seek lands", || {
         (f.player.state().position - 1.0).abs() < 0.5 && f.rec.restarts.load(Ordering::SeqCst) > 1
@@ -239,7 +272,7 @@ fn an_insta360_pair_opens_with_both_lenses_merged_audio_and_seeking() {
         );
         assert_eq!(
             f.player.mpv_property("lavfi-complex").unwrap(),
-            "[vid1][vid2]hstack[vo];[aid1]anull[ao]"
+            "[vid1][vid2]hstack[vo]"
         );
         assert_eq!(
             f.player.mpv_property("hwdec").unwrap(),
@@ -296,7 +329,7 @@ fn a_dji_osv_file_opens_merged_with_audio_and_seeking() {
         );
         assert_eq!(
             f.player.mpv_property("lavfi-complex").unwrap(),
-            "[vid1][vid2]hstack[vo];[aid1]anull[ao]"
+            "[vid1][vid2]hstack[vo]"
         );
         assert_eq!(
             f.player.mpv_property("hwdec").unwrap(),
@@ -415,7 +448,7 @@ fn paths_with_option_separators_still_merge() {
 }
 
 #[test]
-fn choosing_another_audio_track_does_not_disturb_a_merged_file() {
+fn a_merged_file_plays_its_own_audio_track_as_the_selected_one() {
     if !insta_samples_present() {
         return;
     }
@@ -423,7 +456,7 @@ fn choosing_another_audio_track_does_not_disturb_a_merged_file() {
         let f = start(&dll, |_| {});
         let info = open_and_wait(&f, INSTA_PAIR);
         assert_eq!(played_size(&f), (1920, 960));
-        // The audio of the other file is not offered, and asking for it changes nothing.
+        // The audio of the other file is not offered; the file's own audio is the selected track.
         assert!(
             info.tracks
                 .iter()
@@ -431,7 +464,6 @@ fn choosing_another_audio_track_does_not_disturb_a_merged_file() {
             "{:?}",
             info.tracks
         );
-        f.player.select_audio(2).unwrap();
         let at = f.player.state().position;
         wait_for(10, "playback goes on", || {
             f.player.state().position > at + 0.3
@@ -440,6 +472,7 @@ fn choosing_another_audio_track_does_not_disturb_a_merged_file() {
             f.player.mpv_property("current-tracks/audio/id").unwrap(),
             "1"
         );
+        assert_eq!(f.player.mpv_property("aid").unwrap(), "1");
         assert!(f.rec.errors.lock().unwrap().is_empty());
         f.player.shutdown();
     });
@@ -485,7 +518,7 @@ fn changing_hardware_decoding_while_a_merged_file_plays_reaches_the_next_file() 
 // --- Insta360 files: seek-bar thumbnails --------------------------------------------------------------
 
 /// (width, height) from the first start-of-frame marker of a JPEG.
-fn jpeg_size(bytes: &[u8]) -> (u32, u32) {
+pub(crate) fn jpeg_size(bytes: &[u8]) -> (u32, u32) {
     let mut i = 2;
     while i + 9 < bytes.len() {
         assert_eq!(bytes[i], 0xFF, "not a JPEG marker at {i}");

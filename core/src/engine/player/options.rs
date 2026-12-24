@@ -2,10 +2,24 @@
 
 use super::*;
 
+pub(super) fn spdif_codecs(enabled: bool) -> &'static str {
+    if enabled {
+        "ac3,eac3,dts,dts-hd,truehd"
+    } else {
+        ""
+    }
+}
+
+pub(super) fn bitstream_output(format: Option<&str>) -> bool {
+    format.is_some_and(|name| name.starts_with("spdif-"))
+}
+
 impl Player {
     /// Forces a display aspect ratio (width / height); `None` restores the file's own.
     pub fn set_aspect_override(&self, ratio: Option<f64>) -> Result<()> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         match ratio {
             Some(r) if r.is_finite() && r > 0.0 => s
                 .mpv
@@ -17,13 +31,8 @@ impl Player {
         }
     }
 
-    /// Does nothing for an Insta360 file with both lenses merged: its filter graph takes the audio
-    /// of the first file whatever track is selected.
     pub fn select_audio(&self, id: i64) -> Result<()> {
         let s = self.alive()?;
-        if lock(&s.file).insta.merged {
-            return Ok(());
-        }
         s.change_file_preferences(
             |mpv| mpv.set_property_i64("aid", id),
             |prefs| prefs.audio_track = Some(id),
@@ -33,22 +42,21 @@ impl Player {
     /// `None` turns subtitles off.
     pub fn select_subtitle(&self, id: Option<i64>) -> Result<()> {
         let s = self.alive()?;
-        s.change_file_preferences(
-            |mpv| match id {
-                Some(id) => mpv.set_property_i64("sid", id),
-                None => mpv.set_property_string("sid", "no"),
-            },
-            |prefs| {
-                prefs.subtitle_track =
-                    Some(id.map_or(SubtitleTrackChoice::Off, SubtitleTrackChoice::Track))
-            },
-        )
+        let file = lock(&s.file);
+        if file.loaded {
+            s.select_primary_subtitle(&file, id)?;
+            s.remember_primary_subtitle(&file, id);
+        }
+        Ok(())
     }
 
     /// Hides the original subtitles while their translation is on its way, or shows them again.
     pub fn set_subtitle_visibility(&self, visible: bool) -> Result<()> {
-        self.alive()?
-            .mpv
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
+        let _options = s.lock_to_set("sub-visibility");
+        s.mpv
             .set_property_string("sub-visibility", if visible { "yes" } else { "no" })
     }
 
@@ -87,22 +95,32 @@ impl Player {
                 "rotation must be 0, 90, 180 or 270 degrees".into(),
             ));
         }
+        // The photo editor has the turn while it is open.
+        if s.editing() {
+            return Ok(());
+        }
         s.change_file_preferences(
-            |mpv| apply_rotation(mpv, degrees),
+            |_| s.set_turn(degrees),
             |prefs| prefs.rotation = Some(degrees),
-        )
+        )?;
+        s.on_image_rotated(degrees);
+        s.rotation_turned(degrees);
+        Ok(())
     }
 
     /// Source rotation before any user override.
     pub fn source_rotation(&self) -> Result<u32> {
-        Ok(source_rotation(&self.alive()?.mpv))
+        Ok(self.alive()?.file_turn().unwrap_or(0))
     }
 
     /// Sets the session crop. Spherical playback always has panscan off.
     pub fn set_fill_screen(&self, enabled: bool) -> Result<()> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         let _apply = lock(&s.v360_apply);
         let fill = enabled && !lock(&s.v360).projection.is_360();
+        let _options = lock(&s.still_options);
         s.mpv.set_property_f64("panscan", f64::from(fill))
     }
 
@@ -149,18 +167,50 @@ impl Player {
         window_height_px: u32,
     ) -> Result<()> {
         let pos = subtitle_pos_for_inset(inset_px, window_height_px);
-        self.alive()?.mpv.set_property_i64("sub-pos", pos)
+        let s = self.alive()?;
+        if s.subtitle_bottom.load(Ordering::Relaxed) == pos {
+            return Ok(());
+        }
+        let file = lock(&s.file);
+        if s.subtitle_bottom.load(Ordering::Relaxed) == pos {
+            return Ok(());
+        }
+        s.mpv.set_property_i64("sub-pos", pos)?;
+        if file.loaded
+            && s.mpv
+                .get_property_i64("secondary-sid")
+                .is_ok_and(|id| id > 0)
+        {
+            s.update_secondary_position(&s.subtitle_preferences(&file), pos)?;
+        }
+        s.subtitle_bottom.store(pos, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Loads an external subtitle file and selects it.
     pub fn add_subtitle_file(&self, path: &Path) -> Result<()> {
         let p = path_str(path)?;
-        self.alive()?.mpv.command(&["sub-add", p, "select"])
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
+        let file = lock(&s.file);
+        s.mpv.command(&["sub-add", p, "select"])?;
+        if file.loaded
+            && s.subtitle_preferences(&file).can_undo_sync()
+            && let Some(id) = self
+                .external_subtitle_tracks(p)
+                .into_iter()
+                .find_map(|(id, selected)| selected.then_some(id))
+        {
+            s.remember_primary_subtitle(&file, Some(id));
+        }
+        Ok(())
     }
 
     /// The external subtitle tracks that were loaded from the file `path`: each id and whether it is
     /// the selected track, read from mpv's track list when called.
     pub fn external_subtitle_tracks(&self, path: &str) -> Vec<(i64, bool)> {
+        let selected = self.shared.mpv.get_property_i64("sid").ok();
         let Some(count) = self
             .mpv_property("track-list/count")
             .ok()
@@ -175,10 +225,8 @@ impl Player {
                 if property("type")? != "sub" || property("external-filename")? != path {
                     return None;
                 }
-                Some((
-                    property("id")?.trim().parse().ok()?,
-                    property("selected").is_some_and(|s| s.trim() == "yes"),
-                ))
+                let id = property("id")?.trim().parse().ok()?;
+                Some((id, selected == Some(id)))
             })
             .collect()
     }
@@ -195,11 +243,21 @@ impl Player {
         title: &str,
         select_new: bool,
     ) -> Result<Option<i64>> {
+        let Some(s) = self.playing()? else {
+            return Ok(None);
+        };
+        let file = lock(&s.file);
         let before = self.mpv_property("sid").ok().map(|s| s.trim().to_string());
+        let secondary = s.mpv.get_property_i64("secondary-sid").ok();
         let mut was_selected = false;
-        for path in remove {
+        let mut was_secondary = false;
+        // The same subtitles saved next to the video and loaded by mpv: this track replaces that one.
+        let mut remove = remove.to_vec();
+        remove.extend(self.duplicate_subtitle_files(add, &remove));
+        for path in &remove {
             for (id, selected) in self.external_subtitle_tracks(path) {
                 was_selected |= selected;
+                was_secondary |= secondary == Some(id);
                 let _ = self.mpv_command(&["sub-remove", &id.to_string()]);
             }
         }
@@ -210,7 +268,13 @@ impl Player {
         );
         match (id, was_selected || select_new) {
             (Some(id), true) => {
-                let _ = self.mpv_command(&["set", "sid", &id.to_string()]);
+                s.select_primary_subtitle(&file, Some(id))?;
+                if was_secondary {
+                    s.remember_secondary_replacement(&file, None);
+                }
+                if file.loaded && s.subtitle_preferences(&file).can_undo_sync() {
+                    s.remember_primary_subtitle(&file, Some(id));
+                }
             }
             (_, false) => {
                 // Back to what was there. Set without looking first: mpv may pick the new track a moment
@@ -222,7 +286,36 @@ impl Player {
             }
             (None, true) => {}
         }
+        if was_secondary
+            && !(was_selected || select_new)
+            && let Some(id) = id
+        {
+            s.mpv.set_property_i64(super::subtitles::SECONDARY_ID, id)?;
+            s.remember_secondary_replacement(&file, Some(add));
+        }
         Ok(id)
+    }
+
+    /// The external subtitle files of the loaded video, other than `add` and `skip`, whose content is the
+    /// same as `add`: the saved copy of a generated or translated subtitle that mpv found next to the video.
+    fn duplicate_subtitle_files(&self, add: &str, skip: &[String]) -> Vec<String> {
+        let Some(count) = self
+            .mpv_property("track-list/count")
+            .ok()
+            .and_then(|c| c.trim().parse::<usize>().ok())
+        else {
+            return Vec::new();
+        };
+        let external: Vec<String> = (0..count)
+            .filter_map(|i| {
+                let property =
+                    |name: &str| self.mpv_property(&format!("track-list/{i}/{name}")).ok();
+                (property("type")? == "sub")
+                    .then(|| property("external-filename"))
+                    .flatten()
+            })
+            .collect();
+        crate::speech::sidecar::identical_copies(add, &external, skip)
     }
 
     /// Applies new settings at runtime. Preferred languages and the subtitle mode apply to the next
@@ -240,7 +333,7 @@ impl Player {
         };
         if old.hardware_decoding != new.hardware_decoding {
             let mut f = lock(&s.file);
-            if f.insta.merged {
+            if f.insta.merged || f.software_decode {
                 // The merged file keeps its copy variant (or software decoding) until it ends.
                 f.hwdec_resync = true;
             } else {
@@ -265,7 +358,31 @@ impl Player {
             *lock(&s.view_dirty) = true;
             s.view_cv.notify_one();
         }
-        let f = lock(&s.file);
+        if old.slideshow_interval_secs != new.slideshow_interval_secs {
+            lock(&s.slideshow).set_interval(new.slideshow_interval());
+            s.wake_events();
+        }
+        let mut f = lock(&s.file);
+        if old.audio_passthrough != new.audio_passthrough {
+            log::debug!("audio passthrough setting: {}", new.audio_passthrough);
+            // Give mpv an unfiltered chain before it negotiates bitstream output.
+            if new.audio_passthrough {
+                apply(s.update_dialogue_filter(false));
+            }
+            apply(
+                s.mpv
+                    .set_property_string("audio-spdif", spdif_codecs(new.audio_passthrough)),
+            );
+            // Switched off, or off and on again: a load that fell back tries the bitstream anew.
+            if new.audio_passthrough {
+                s.retry_bitstream(&mut f);
+            } else {
+                s.bitstream_declined.store(false, Ordering::SeqCst);
+            }
+            if !new.audio_passthrough {
+                apply(s.update_dialogue_filter(false));
+            }
+        }
         if old.audio_device != new.audio_device {
             // Let the new device negotiate its output layout with the full source channel count.
             apply(s.update_dialogue_filter(false));
@@ -273,6 +390,10 @@ impl Player {
                 "audio-device",
                 new.audio_device.as_deref().unwrap_or("auto"),
             ));
+            // Another device may take the bitstream the last one refused.
+            if new.audio_passthrough {
+                s.retry_bitstream(&mut f);
+            }
         } else if old.clearer_dialogue != new.clearer_dialogue {
             apply(s.update_dialogue_filter(f.loaded));
         }
@@ -285,6 +406,19 @@ impl Player {
         result
     }
 
+    /// Whether mpv plays the file `path` right now. It may have gone to the next file of a playlist
+    /// before [`Player::state`] says so.
+    pub fn plays(&self, path: &str) -> bool {
+        let Ok(s) = self.alive() else {
+            return false;
+        };
+        // What mpv plays has another name for a preview, a joined or a converted file.
+        let named = lock(&s.file).source_path();
+        named
+            .or_else(|| s.mpv.get_property_string("path").ok())
+            .is_some_and(|playing| playing == path)
+    }
+
     /// Reads an mpv property as text, for diagnostics and tests.
     #[doc(hidden)]
     pub fn mpv_property(&self, name: &str) -> Result<String> {
@@ -295,7 +429,9 @@ impl Player {
     /// shell's display (the macOS shell switches the colour output for HDR video on an EDR screen);
     /// player behaviour belongs in the typed methods above.
     pub fn set_mpv_property(&self, name: &str, value: &str) -> Result<()> {
-        self.alive()?.mpv.set_property_string(name, value)
+        let s = self.alive()?;
+        let _options = still::is_still_option(name).then(|| s.lock_to_set(name));
+        s.mpv.set_property_string(name, value)
     }
 
     /// What the loaded file looks like to the casting table, read from mpv's properties.

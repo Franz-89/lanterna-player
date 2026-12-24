@@ -3,9 +3,9 @@
 //! cache, report progress, and stop on cancellation. When the part ahead of the playback is done the
 //! run waits, and lets the recognition server go after a minute without work.
 //!
-//! What depends on the app comes in through [`GenerationRuntime`]: starting the recognition server
-//! (engine, graphics card, retry rules), killing it, running ffmpeg and calling the server. The run
-//! reports through the `emit` closure, and the app maps the events to its own.
+//! What surrounds the loop comes in through [`GenerationRuntime`] (see [`super::worker`]): starting
+//! the recognition server (engine, graphics card, retry rules), killing it, running ffmpeg and
+//! calling the server. The run reports through the `emit` closure.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -17,6 +17,7 @@ use super::catalog::WhisperModel;
 use super::coord::{Claim, Feed};
 use super::planner::{self, PlanRequest};
 use super::process::{ExtractError, IDLE_STOP_SECS};
+use super::sidecar;
 use super::source::spoken_tag;
 use super::whisper::{self, Transcript};
 
@@ -49,6 +50,9 @@ pub struct GenerationConfig<'a> {
     /// Tells the translations that follow the text when it grows; `feed_run` is this run's number in it.
     pub feed: &'a Feed,
     pub feed_run: u64,
+    /// Copy the finished subtitles next to the video (`Settings::save_subtitles_next_to_video`; a change
+    /// applies to the next run).
+    pub save_next_to_video: bool,
 }
 
 /// The two phases the loop itself reports (the app reports the ones before it).
@@ -100,7 +104,7 @@ pub enum StartFailure {
     Failed,
 }
 
-/// What the loop needs from the app.
+/// What the loop needs from the run around it.
 pub trait GenerationRuntime {
     /// Starts the recognition server (and waits until its model is loaded) and returns its port. The
     /// app decides engine, placement and retries; the process stays in the app's slot.
@@ -154,15 +158,13 @@ pub fn nap(stop: &AtomicBool, total: Duration) {
 
 /// Waits until a server that was just started answers on `port`. `probe` asks it once (waiting at
 /// most half a second); `exited` tells whether the process is gone. The error `Failed(exited)` says
-/// whether the program quit before it was ready, which an app may want to answer with another start. With
-/// `recheck_exit` the process is asked a second time for that answer (as Linux and macOS always did); without
-/// it `exited` is called once per failed probe, so an app whose check waits on a lock takes it only once.
+/// whether the program quit before it was ready, which may be answered with another start.
 pub fn await_ready(
+    server: &str,
     stop: &AtomicBool,
     timeout: Duration,
     mut probe: impl FnMut() -> bool,
     mut exited: impl FnMut() -> bool,
-    recheck_exit: bool,
 ) -> Result<(), (StartFailure, bool)> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -174,12 +176,11 @@ pub fn await_ready(
         }
         let quit = exited();
         if quit || Instant::now() >= deadline {
-            log::warn!("speech: whisper-server did not become ready");
-            let gone = if recheck_exit { exited() } else { quit };
+            log::warn!("speech: {server} did not become ready");
             return Err(if stop.load(Ordering::SeqCst) {
                 (StartFailure::Cancelled, false)
             } else {
-                (StartFailure::Failed, gone)
+                (StartFailure::Failed, quit)
             });
         }
     }
@@ -268,6 +269,14 @@ pub fn run_generation(
                     Some(Ok(())) => config.feed.grew(),
                 }
                 emit(GenerationEvent::Progress(100));
+                if !cache.cues().is_empty() {
+                    sidecar::save_complete(
+                        config.save_next_to_video,
+                        cache.srt_path(),
+                        config.media,
+                        cache.language().or(config.language),
+                    );
+                }
                 return GenerationOutcome::Complete;
             }
             // The window ahead is done: wait for the position to move, and let the server go after a minute.

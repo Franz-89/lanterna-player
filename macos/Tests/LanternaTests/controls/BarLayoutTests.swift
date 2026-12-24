@@ -1,107 +1,109 @@
+import AppKit
+import LanternaCore
 import XCTest
 @testable import Lanterna
 
-final class BarLayoutTests: XCTestCase {
-    func testWidthIsMarginedAndCapped() {
-        XCTAssertEqual(BarLayout.barWidth(clientWidth: 2000), 960)
-        XCTAssertEqual(BarLayout.barWidth(clientWidth: 500), 468)
-        XCTAssertEqual(BarLayout.barWidth(clientWidth: 10), 0)
+/// The bar takes its layout from the core and works out the frames of the opening volume slider by itself.
+final class BarFramesTests: XCTestCase {
+    private func params(_ width: CGFloat, mode: BarMode = .timeline, flags: Int = 0b11001) -> BarLayoutParams {
+        let on = { (bit: Int) in flags >> bit & 1 == 1 }
+        return BarLayoutParams(
+            width: width, mode: mode, pipAllowed: on(0), cast: on(1), motion: on(2), playPause: on(3), timeline: on(4),
+            elapsedWidth: 48, totalWidth: 56)
     }
 
-    func testControlsFitAndDoNotOverlap() {
-        for width in [960.0, 800, 640, 639, 560, 448, 431, 320, 307, 176] as [CGFloat] {
-            let frames = BarLayout.frames(width: width)
-            let others = frames.filter { $0.key != .seek }.sorted { $0.value.minX < $1.value.minX }
-            var previousRight: CGFloat = 0
-            for (item, rect) in others {
-                XCTAssertGreaterThanOrEqual(rect.minX, previousRight - 0.01, "\(item) overlaps at \(width)")
-                XCTAssertLessThanOrEqual(rect.maxX, width + 0.01, "\(item) leaves the bar at \(width)")
-                previousRight = rect.maxX
+    func testTheFramesWhileTheVolumeOpensAreTheOnesOfTheCore() {
+        for (mode, least) in [(BarMode.timeline, 424), (.compact, 254), (.picture, 312)] {
+            for width in least...960 {
+                let params = params(CGFloat(width), mode: mode, flags: 0b11011)
+                let frames = BarFrames(params)
+                for t in [0, 0.05, 0.13, 0.5, 0.9, 1] as [CGFloat] {
+                    let core = barLayout(params: params, volumeOpen: t)
+                    let ours = frames.at(volumeOpen: t)
+                    XCTAssertEqual(Set(ours.keys), Set(core.controls.map(\.control)), "\(mode) \(width) \(t)")
+                    for item in core.controls {
+                        guard let frame = ours[item.control] else { continue }
+                        XCTAssertEqual(frame.minX, item.frame.x, accuracy: 1e-3, "\(item.control) \(width) \(t)")
+                        XCTAssertEqual(frame.width, item.frame.width, accuracy: 1e-3, "\(item.control) \(width) \(t)")
+                    }
+                }
             }
-            let seek = frames[.seek]!
-            XCTAssertGreaterThanOrEqual(seek.width, 20)
-            XCTAssertLessThanOrEqual(seek.maxX, frames[.total]?.minX ?? frames[.subtitles]!.minX)
         }
     }
 
-    func testVolumeSliderDroppedBelowCompactWidth() {
-        XCTAssertNotNil(BarLayout.frames(width: 640)[.volume])
-        XCTAssertNil(BarLayout.frames(width: 639)[.volume])
-        XCTAssertNil(BarLayout.frames(width: 448)[.volume])
-        XCTAssertEqual(BarLayout.frames(width: 960)[.volume]?.width, Theme.volumeW)
+    func testAPictureWithoutATimelineHasABarAsWideAsItsButtons() {
+        XCTAssertEqual(BarFrames(params(960, mode: .picture, flags: 0)).width, 370)
+        XCTAssertEqual(BarFrames(params(960, mode: .picture)).width, 960)
     }
 
-    func testFullWidthGeometry() {
-        let f = BarLayout.frames(width: 960)
-        XCTAssertEqual(f[.previous], CGRect(x: 12, y: 12, width: 36, height: 36))
-        XCTAssertEqual(f[.playPause], CGRect(x: 52, y: 10, width: 40, height: 40))
-        XCTAssertEqual(f[.elapsed], CGRect(x: 140, y: 18, width: 54, height: 24))
-        XCTAssertEqual(f[.fullscreen]?.maxX, 948)
-        XCTAssertEqual(f[.seek]?.height, 4)
-        XCTAssertEqual(f[.seek]?.midY, 30)
-    }
-
-    func testNarrowBarShedsTheLeastImportantControlsFirst() {
-        let items: (CGFloat) -> Set<BarItem> = { Set(BarLayout.frames(width: $0).keys) }
-        XCTAssertEqual(items(960), Set(BarItem.allCases).subtracting([.cast]))
-        XCTAssertEqual(items(639), Set(BarItem.allCases).subtracting([.cast, .volume]))
-        XCTAssertEqual(items(432), Set(BarItem.allCases).subtracting([.cast, .volume]))
-        XCTAssertEqual(items(431), [.playPause, .elapsed, .seek, .total, .subtitles, .fullscreen])
-        XCTAssertEqual(items(308), [.playPause, .elapsed, .seek, .total, .subtitles, .fullscreen])
-        XCTAssertEqual(items(307), [.playPause, .seek, .subtitles, .fullscreen])
-        XCTAssertGreaterThanOrEqual(BarLayout.frames(width: Theme.barMinW)[.seek]!.width, 20)
-    }
-
-    func testSliderHitAreaIsTallerAndWider() {
-        let hit = BarLayout.sliderHitFrame(track: CGRect(x: 100, y: 26, width: 400, height: 4))
-        XCTAssertEqual(hit, CGRect(x: 94, y: 14, width: 412, height: 28))
+    func testThePlayButtonOfPictureInPictureIsOnAWholePoint() {
+        XCTAssertEqual(BarFrames(params(223, mode: .pip)).at(volumeOpen: 0)[.playPause]?.minX, 92)
     }
 }
 
-final class SliderMathTests: XCTestCase {
-    func testPositionMapsLinearlyAndClamps() {
-        XCTAssertEqual(SliderMath.fraction(x: 100, trackX: 100, trackWidth: 400), 0)
-        XCTAssertEqual(SliderMath.fraction(x: 300, trackX: 100, trackWidth: 400), 0.5)
-        XCTAssertEqual(SliderMath.fraction(x: 900, trackX: 100, trackWidth: 400), 1)
-        XCTAssertEqual(SliderMath.fraction(x: -5, trackX: 100, trackWidth: 400), 0)
-        XCTAssertEqual(SliderMath.position(x: 300, trackX: 100, trackWidth: 400, duration: 120), 60)
-        XCTAssertEqual(SliderMath.fraction(x: 5, trackX: 0, trackWidth: 0), 0)
+@MainActor
+final class BarHitTests: XCTestCase {
+    func testTheSpeakerWinsOverTheAreaOfTheOpenSliderBesideIt() {
+        let bar = BottomBarView()
+        bar.frame = NSRect(x: 0, y: 0, width: 960, height: 60)
+        bar.apply(BarModel(hasMedia: true, duration: 60), force: true)
+        bar.keyboardVolumeFocus = true
+        RunLoop.main.run(until: Date().addingTimeInterval(Theme.volumeExpand + 0.15))
+        XCTAssertEqual(bar.volumeExpandT, 1)
+        let edge = bar.mute.frame.maxX - 1
+        XCTAssertTrue(bar.volume.frame.contains(CGPoint(x: edge, y: 30)), "the areas overlap here")
+        XCTAssertTrue(bar.hitTest(CGPoint(x: edge, y: 30)) === bar.mute)
+        XCTAssertTrue(bar.hitTest(CGPoint(x: bar.volume.frame.midX, y: 30)) === bar.volume)
+        bar.keyboardVolumeFocus = false
     }
 
-    func testChapterSegments() {
-        XCTAssertEqual(SliderMath.segments(ticks: []).count, 1)
-        let s = SliderMath.segments(ticks: [0, 0.5, 0.5, 1, 2])
-        XCTAssertEqual(s.map(\.start), [0, 0.5])
-        XCTAssertEqual(s.map(\.end), [0.5, 1])
-        XCTAssertEqual(SliderMath.segments(ticks: [0.75, 0.25]).map(\.end), [0.25, 0.75, 1])
+    func testTheVolumeOpensInTheCompactBarToo() {
+        let bar = BottomBarView()
+        bar.frame = NSRect(x: 0, y: 0, width: 484, height: 66)
+        bar.setMode(.compact)
+        bar.apply(BarModel(hasMedia: true, duration: 60), force: true)
+        XCTAssertTrue(bar.volume.isHidden)
+        bar.keyboardVolumeFocus = true
+        RunLoop.main.run(until: Date().addingTimeInterval(Theme.volumeExpand + 0.15))
+        XCTAssertEqual(bar.volume.trackWidth, 48)
+        bar.keyboardVolumeFocus = false
+    }
+}
+
+final class SliderGeometryTests: XCTestCase {
+    func testTheViewHasRoomForTheKnobAroundTheTrack() {
+        let edge = SliderGeometry.edge
+        let view = SliderGeometry.frame(track: CGRect(x: 100, y: 26, width: 400, height: 4))
+        XCTAssertEqual(view, CGRect(x: 100 - edge, y: 28 - Theme.sliderHitH / 2, width: 400 + 2 * edge, height: Theme.sliderHitH))
     }
 
-    func testSegmentSpansLeaveTheChapterGap() {
-        let spans = SliderMath.segmentSpans(ticks: [0.5], width: 400)
-        XCTAssertEqual(spans.count, 2)
-        XCTAssertEqual(spans[0].x0, 0)
-        XCTAssertEqual(spans[0].x1, 199)
-        XCTAssertEqual(spans[1].x0, 201)
-        XCTAssertEqual(spans[1].x1, 400)
-        XCTAssertEqual(spans[1].x0 - spans[0].x1, Theme.chapterGap)
+    func testAPositionMapsLinearlyAndClamps() {
+        XCTAssertEqual(SliderGeometry.fraction(x: 100, trackX: 100, trackWidth: 400), 0)
+        XCTAssertEqual(SliderGeometry.fraction(x: 300, trackX: 100, trackWidth: 400), 0.5)
+        XCTAssertEqual(SliderGeometry.fraction(x: 900, trackX: 100, trackWidth: 400), 1)
+        XCTAssertEqual(SliderGeometry.fraction(x: 5, trackX: 0, trackWidth: 0), 0)
+    }
+
+    func testSpansLeaveTheChapterGap() {
+        let spans = SliderGeometry.spans(trackSegments(ticks: [0.5]), width: 400)
+        XCTAssertEqual(spans.map(\.x0), [0, 201])
+        XCTAssertEqual(spans.map(\.x1), [199, 400])
     }
 
     func testTicksAreFractionsOfTheDuration() {
-        XCTAssertEqual(SliderMath.tickFractions(chapterStarts: [0, 30, 150], duration: 120), [0, 0.25, 1])
-        XCTAssertEqual(SliderMath.tickFractions(chapterStarts: [0, 30], duration: 0), [])
+        XCTAssertEqual(SliderGeometry.ticks(chapterStarts: [0, 30, 150], duration: 120), [0, 0.25, 1])
+        XCTAssertEqual(SliderGeometry.ticks(chapterStarts: [0, 30], duration: 0), [])
     }
 }
 
 final class VolumeIconTests: XCTestCase {
     func testThresholds() {
-        XCTAssertEqual(VolumeIcon.symbol(volume: 100, muted: false), Theme.symbolVolumeHigh)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 67, muted: false), Theme.symbolVolumeHigh)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 66, muted: false), Theme.symbolVolumeMid)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 34, muted: false), Theme.symbolVolumeMid)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 33, muted: false), Theme.symbolVolumeLow)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 1, muted: false), Theme.symbolVolumeLow)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 0.5, muted: false), Theme.symbolMute)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 80, muted: true), Theme.symbolMute)
+        XCTAssertEqual(VolumeIcon.icon(volume: 100, muted: false), .volumeUp)
+        XCTAssertEqual(VolumeIcon.icon(volume: 50, muted: false), .volumeUp)
+        XCTAssertEqual(VolumeIcon.icon(volume: 49, muted: false), .volumeDown)
+        XCTAssertEqual(VolumeIcon.icon(volume: 1, muted: false), .volumeDown)
+        XCTAssertEqual(VolumeIcon.icon(volume: 0.5, muted: false), .volumeOff)
+        XCTAssertEqual(VolumeIcon.icon(volume: 80, muted: true), .volumeOff)
     }
 }
 
@@ -118,7 +120,7 @@ final class AutoHideTests: XCTestCase {
     func testAsksAgainWhenTheWaitIsNotOver() {
         XCTAssertEqual(AutoHide.decide(playing(idle: 0.5)), .check(after: 1.5))
         guard case .check(let after) = AutoHide.decide(playing(idle: 1.999)) else { return XCTFail("expected a check") }
-        XCTAssertEqual(after, AutoHide.minimumWait, accuracy: 1e-9)
+        XCTAssertEqual(after, 0.03, accuracy: 1e-9)
     }
 
     func testNeverHidesWhenSomethingKeepsTheControls() {
@@ -156,34 +158,72 @@ final class TrackLabelTests: XCTestCase {
     }
 }
 
-final class PipBarLayoutTests: XCTestCase {
-    func testCompactBarIsNarrowAndMargined() {
-        XCTAssertEqual(BarLayout.pipBarWidth(clientWidth: 400), 240)
-        XCTAssertEqual(BarLayout.pipBarWidth(clientWidth: 240), 224)
-        XCTAssertEqual(BarLayout.pipBarWidth(clientWidth: 10), 0)
+final class BarModeTests: XCTestCase {
+    /// The bar mode is the file's `bar` set, with Picture-in-Picture over it; the compact set needs the small window.
+    func testTheBarModeFollowsTheBarSetOfTheProfile() {
+        for fullScreen in [false, true] {
+            XCTAssertEqual(BarMode.make(bar: .timeline, pip: false, fullScreen: fullScreen), .timeline)
+            XCTAssertEqual(BarMode.make(bar: .picture, pip: false, fullScreen: fullScreen), .picture)
+            XCTAssertEqual(BarMode.make(bar: .model, pip: false, fullScreen: fullScreen), .model)
+            for bar in [BarSet.timeline, .compact, .picture, .model] {
+                XCTAssertEqual(BarMode.make(bar: bar, pip: true, fullScreen: fullScreen), .pip)
+            }
+        }
+        XCTAssertEqual(BarMode.make(bar: .compact, pip: false, fullScreen: false), .compact)
+        XCTAssertEqual(BarMode.make(bar: .compact, pip: false, fullScreen: true), .timeline)
     }
 
-    func testCompactControlsSitLeftCentreRightWithoutOverlap() {
-        for width in [224.0, 240] as [CGFloat] {
-            let f = BarLayout.pipFrames(width: width)
-            XCTAssertEqual(Set(f.keys), Set(PipBarItem.allCases))
-            XCTAssertEqual(f[.playPause]!.midX, width / 2, accuracy: 0.5)
-            XCTAssertEqual(f[.restore]!.minX, Theme.pipBarPad)
-            XCTAssertEqual(f[.close]!.maxX, width - Theme.pipBarPad)
-            XCTAssertLessThanOrEqual(f[.restore]!.maxX, f[.playPause]!.minX)
-            XCTAssertLessThanOrEqual(f[.playPause]!.maxX, f[.close]!.minX)
-            for rect in f.values {
-                XCTAssertEqual(rect.midY, Theme.pipBarH / 2, accuracy: 0.01)
-                XCTAssertGreaterThanOrEqual(rect.minY, 0)
-                XCTAssertLessThanOrEqual(rect.maxY, Theme.pipBarH)
-            }
+    func testEveryKindGetsTheBarOfItsProfile() {
+        let expected: [MediaKind: BarMode] = [.video: .timeline, .audio: .compact, .image: .picture, .model: .model]
+        XCTAssertEqual(Set(expected.keys), Set(mediaKinds()), "a new kind needs its bar mode here")
+        for kind in mediaKinds() {
+            let profile = mediaProfile(kind: kind, duration: 0, image: nil)
+            XCTAssertEqual(BarMode.make(bar: profile.bar, pip: false, fullScreen: false), expected[kind], "\(kind)")
         }
     }
 
-    func testModesCarryTheirOwnMetrics() {
-        XCTAssertEqual(BarMode.pip.height, 48)
-        XCTAssertEqual(BarMode.pip.margin, 8)
-        XCTAssertEqual(BarMode.pip.maxWidth, 240)
-        XCTAssertEqual(BarMode.full.height, Theme.barH)
+    /// `MediaInfo.profile` is the profile of its kind, duration and image details.
+    func testALoadedFilesProfileIsReadFromItsInfo() {
+        let info = MediaInfo(
+            path: "/a/b.mp3", duration: 120, title: nil, kind: .audio, artist: nil, album: nil, videoWidth: 0, videoHeight: 0,
+            tracks: [], chapters: [], resumePosition: nil, projection: Look360Defaults.flat, insta360MissingTwin: false,
+            insta360MissingLens: false, insta360Preview: false, videoRotation: 0, image: nil)
+        XCTAssertEqual(info.profile, mediaProfile(kind: .audio, duration: 120, image: nil))
+        XCTAssertEqual(info.profile.layout, .compact)
+    }
+}
+
+/// The controls view takes the layout and the bar set of the open file from its profile.
+@MainActor
+final class ControlsLayoutTests: XCTestCase {
+    private func view() -> ControlsView {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled], backing: .buffered, defer: true)
+        let controls = ControlsView()
+        controls.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
+        window.contentView?.addSubview(controls)
+        return controls
+    }
+
+    func testTheBarFollowsTheProfileAndFullScreenKeepsTheNormalBar() {
+        let controls = view()
+        XCTAssertEqual(controls.barMode, .timeline)
+        let audio = mediaProfile(kind: .audio, duration: 0, image: nil)
+        controls.setLayout(audio.layout, bar: audio.bar, fullScreen: false, topInset: 28)
+        XCTAssertEqual(controls.barMode, .compact)
+        XCTAssertEqual(controls.bottomBar.mode, .compact)
+        XCTAssertFalse(controls.audio.isHidden)
+        controls.setLayout(audio.layout, bar: audio.bar, fullScreen: true, topInset: 0)
+        XCTAssertEqual(controls.barMode, .timeline)
+        XCTAssertFalse(controls.audio.isHidden, "the large cover stays in full screen")
+        let picture = mediaProfile(kind: .image, duration: 0, image: nil)
+        controls.setLayout(picture.layout, bar: picture.bar, fullScreen: false, topInset: 28)
+        XCTAssertEqual(controls.barMode, .picture)
+        XCTAssertTrue(controls.audio.isHidden)
+        let video = mediaProfile(kind: .video, duration: 0, image: nil)
+        controls.setLayout(video.layout, bar: video.bar, fullScreen: false, topInset: 28)
+        XCTAssertEqual(controls.barMode, .timeline)
+        XCTAssertEqual(controls.windowLayout, .full)
+        controls.setPip(true)
+        XCTAssertEqual(controls.barMode, .pip)
     }
 }

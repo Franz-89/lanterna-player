@@ -206,3 +206,26 @@ fn refusers_are_capped_and_slots_come_back() {
     counter.fetch_sub(1, Ordering::SeqCst);
     assert!(try_acquire(&counter, 3));
 }
+
+#[test]
+fn remote_connections_have_their_own_budget() {
+    let server = CastServer::bind(
+        ServerConfig {
+            bind_ip: Ipv4Addr::LOCALHOST.into(),
+            allowed_peers: Vec::new(),
+        },
+        true,
+    )
+    .unwrap();
+    let inner = &server.inner;
+    for _ in 0..MAX_REMOTE_CONNECTIONS {
+        assert!(inner.admit(false));
+    }
+    assert!(!inner.admit(false), "the remote budget is bounded");
+    for _ in 0..MAX_CONNECTIONS {
+        assert!(inner.admit(true), "the TV keeps all of its slots");
+    }
+    assert!(!inner.admit(true));
+    inner.release(false);
+    assert!(inner.admit(false));
+}

@@ -183,11 +183,6 @@ impl Renderer {
             .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
             .ok_or_else(|| DlnaError::Parse("GetMute without CurrentMute".into()))
     }
-
-    pub fn set_mute(&self, mute: bool) -> Result<()> {
-        self.rc("SetMute", &[("DesiredMute", if mute { "1" } else { "0" })])
-            .map(drop)
-    }
 }
 
 fn service<'a>(s: &'a Option<ServiceInfo>, name: &str) -> Result<&'a ServiceInfo> {

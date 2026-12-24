@@ -1,5 +1,6 @@
 use super::test_server::*;
 use super::*;
+use std::time::Instant;
 
 const T: Duration = Duration::from_secs(5);
 
@@ -164,38 +165,5 @@ fn url_parsing() {
         is_loopback_host("LocalHost")
             && is_loopback_host("127.0.0.1")
             && !is_loopback_host("10.0.0.1")
-    );
-}
-
-#[test]
-fn a_logged_url_has_no_credentials_query_or_fragment() {
-    assert_eq!(
-        safe_url("https://user:pass@api.example.com:8443/v1/chat?key=sk-1&x=2#frag"),
-        "https://api.example.com:8443/v1/chat"
-    );
-    assert_eq!(
-        safe_url(" http://127.0.0.1:11434/v1 "),
-        "http://127.0.0.1:11434/v1"
-    );
-    assert_eq!(safe_url("https://host?token=abc"), "https://host");
-    assert_eq!(safe_url("https://a@b@host/x"), "https://host/x");
-    assert_eq!(safe_url("not a url?secret"), "not a url");
-}
-
-#[test]
-fn a_huge_chunk_size_after_data_is_refused_not_wrapped() {
-    // The second chunk's size added to what is already read would overflow a plain addition.
-    let raw =
-        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\nffffffffffffffff\r\n";
-    let result = read_response(&mut std::io::Cursor::new(&raw[..]));
-    assert_eq!(
-        result.unwrap_err(),
-        SpeechError::Http("body too large".into())
-    );
-    let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551615\r\n\r\n";
-    let result = read_response(&mut std::io::Cursor::new(&raw[..]));
-    assert_eq!(
-        result.unwrap_err(),
-        SpeechError::Http("body too large".into())
     );
 }

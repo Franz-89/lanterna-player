@@ -71,7 +71,7 @@ enum AboutOutcome: Equatable {
 }
 
 /// The state and layout of the About panel, in panel coordinates (origin top left). Port of `AboutPanel` in
-/// `windows/src/panels/about/about_panel.rs`; the view only paints it.
+/// `core/src/panels/about.rs`; the view only paints it.
 struct AboutPanelModel {
     var version: String
     var content: AboutContent

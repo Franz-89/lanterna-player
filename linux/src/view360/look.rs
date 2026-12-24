@@ -1,4 +1,4 @@
-//! Interaction with 360 degree videos: drag to look around (with inertia), zoom (Ctrl+wheel, pinch
+//! Interaction with 360 degree videos: drag to look around (with inertia), zoom (wheel, pinch
 //! and keys), keyboard rotation, the animated reset and the orientation sphere. Everything runs on the main
 //! loop and talks to the player directly through its cheap, non-blocking view setters. Mirrors
 //! `windows/src/view360/look_ui.rs`.
@@ -18,25 +18,16 @@ use crate::view360::orient_sphere;
 use crate::view360::orient_sphere::OrientView;
 use crate::{i18n, theme};
 use lanterna_core::video360::look as look360;
-use lanterna_core::video360::look::{Inertia, Sample};
-
-/// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
-const SAMPLE_KEEP: f64 = 0.25;
+use lanterna_core::video360::look::LookDrag;
 
 /// How often the subtitle of a 360 video is read from mpv.
 const SUBTITLE_POLL: std::time::Duration = std::time::Duration::from_millis(120);
-
-/// A drag that looks around a 360 video.
-pub(crate) struct LookDrag {
-    last: (f32, f32),
-    samples: Vec<Sample>,
-}
 
 impl Inner {
     /// True when the open video is shown as a sphere.
     pub(crate) fn is_360(&self) -> bool {
         let s = self.s.borrow();
-        s.projection.is_360() && !s.audio
+        s.projection.is_360() && s.profile.view360
     }
 
     /// A drag on the video turns the view of a 360 video; in Picture-in-Picture it moves the window
@@ -200,15 +191,23 @@ impl Inner {
         self.sync_orient();
     }
 
-    /// A touchpad pinch: `scale` is the pinch so far (1 at the start).
+    /// A touchpad pinch on a 360 video or a flat picture: `scale` is the pinch so far (1 at the start).
     pub(crate) fn on_pinch(self: &Rc<Self>, scale: f64) {
-        if !self.is_360() || scale <= 0.0 {
+        let image = self.can_image_zoom_pan();
+        let model = self.model_open();
+        if !(image || model || self.is_360()) || scale <= 0.0 {
             return;
         }
         let last = std::mem::replace(&mut self.s.borrow_mut().pinch_last, scale);
         let factor = scale / last;
         if (factor - 1.0).abs() > 1e-3 {
-            self.zoom_by(factor);
+            if model {
+                self.model_zoom_pinch(factor);
+            } else if image {
+                self.zoom_image_by_pinch(factor);
+            } else {
+                self.zoom_by(factor);
+            }
         }
     }
 
@@ -253,28 +252,39 @@ impl Inner {
         }
     }
 
-    /// Reads the subtitle text of a 360 video while its own rendering is off.
+    /// Reads the subtitle text of a 360 video while its own rendering is off. The reads go through
+    /// the player queue, one at a time, and one timer serves however often the mode flips.
     fn poll_subtitle(self: &Rc<Self>) {
+        if self.s.borrow().sub_poll.is_some() {
+            return;
+        }
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(SUBTITLE_POLL, move || {
+        let source = glib::timeout_add_local(SUBTITLE_POLL, move || {
             let mut flow = glib::ControlFlow::Break;
             alive(&weak, |i| {
                 if !i.s.borrow().sub_hidden {
+                    i.s.borrow_mut().sub_poll = None;
                     return;
                 }
                 flow = glib::ControlFlow::Continue;
-                let text = i
-                    .controller
-                    .player()
-                    .and_then(|p| p.mpv_property("sub-text").ok())
-                    .unwrap_or_default();
-                if i.layer.read(|m| m.subtitle != text) {
-                    i.layer.with(|m| m.subtitle = text);
-                    i.layer.queue_draw();
+                if std::mem::replace(&mut i.s.borrow_mut().sub_read, true) {
+                    return;
                 }
+                let weak = Rc::downgrade(i);
+                i.controller.read_properties(&["sub-text"], move |values| {
+                    alive(&weak, |i| {
+                        i.s.borrow_mut().sub_read = false;
+                        let text = values.into_iter().next().flatten().unwrap_or_default();
+                        if i.s.borrow().sub_hidden && i.layer.read(|m| m.subtitle != text) {
+                            i.layer.with(|m| m.subtitle = text);
+                            i.layer.queue_draw();
+                        }
+                    })
+                });
             });
             flow
         });
+        self.s.borrow_mut().sub_poll = Some(source);
     }
 
     // ------------------------------------------------------------------ 360 mode
@@ -319,8 +329,8 @@ impl Inner {
 
     /// The player reported a new projection for the open file.
     pub(crate) fn on_projection(self: &Rc<Self>, p: Projection) {
-        // A late report for the video that was open before: music has no sphere.
-        if self.is_audio() {
+        // A late report for the video that was open before: this kind has no sphere.
+        if !self.profile().view360 {
             return;
         }
         let was_360 = {
@@ -344,9 +354,6 @@ impl Inner {
                 theme::OSD_HOLD,
             );
         }
-        if !self.s.borrow().popover_open {
-            self.refresh_menu();
-        }
     }
 
     // ------------------------------------------------------------------ drag
@@ -355,10 +362,7 @@ impl Inner {
     /// point.
     pub(crate) fn begin_look(&self, from: (f32, f32)) {
         self.cancel_view_motion();
-        self.s.borrow_mut().look = Some(LookDrag {
-            last: from,
-            samples: Vec::new(),
-        });
+        self.s.borrow_mut().look = Some(LookDrag::begin((f64::from(from.0), f64::from(from.1))));
         self.overlay.set_cursor_from_name(Some("grabbing"));
     }
 
@@ -372,25 +376,16 @@ impl Inner {
         let (dyaw, dpitch) = {
             let mut s = self.s.borrow_mut();
             let Some(l) = s.look.as_mut() else { return };
-            let (dx, dy) = (x - l.last.0, y - l.last.1);
-            if dx == 0.0 && dy == 0.0 {
-                return;
-            }
-            l.last = (x, y);
-            let (dyaw, dpitch) = look360::drag_to_angles(
-                f64::from(dx),
-                f64::from(dy),
+            let Some(angles) = l.moved(
+                (f64::from(x), f64::from(y)),
+                now,
                 fov,
                 f64::from(w),
                 f64::from(h),
-            );
-            l.samples.push(Sample {
-                t: now,
-                dyaw,
-                dpitch,
-            });
-            l.samples.retain(|s| now - s.t <= SAMPLE_KEEP);
-            (dyaw, dpitch)
+            ) else {
+                return;
+            };
+            angles
         };
         self.rotate(dyaw, dpitch);
     }
@@ -408,7 +403,7 @@ impl Inner {
                 self.overlay.set_cursor(None::<&gdk::Cursor>);
             }
         }
-        if coast && let Some(v) = Inertia::from_release(&l.samples, self.seconds()) {
+        if coast && let Some(v) = l.release(self.seconds()) {
             {
                 let mut s = self.s.borrow_mut();
                 s.inertia = Some(v);

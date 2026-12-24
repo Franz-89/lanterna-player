@@ -44,12 +44,16 @@ pub(super) struct Inner {
     base: String,
     addr: SocketAddr,
     allowed: Vec<IpAddr>,
+    pub(super) routes: Mutex<shared::Routes>,
     stopping: AtomicBool,
+    /// Connections from the TV (or any non-remote peer), capped by `MAX_CONNECTIONS`.
     active: AtomicUsize,
+    /// Connections from phone-remote peers, capped by `MAX_REMOTE_CONNECTIONS` so they never use TV slots.
+    remote_active: AtomicUsize,
     next_id: AtomicU64,
     next_n: AtomicU64,
     /// Connections accepted from allowed peers (any request counts, valid or not).
-    requests: AtomicU64,
+    pub(super) requests: AtomicU64,
     pub(super) state: Mutex<State>,
     /// Open connections (for shutdown) with the cancel flag of the resource they stream.
     pub(super) conns: Mutex<HashMap<u64, ConnEntry>>,
@@ -58,6 +62,24 @@ pub(super) struct Inner {
 }
 
 impl Inner {
+    fn slots(&self, cast_peer: bool) -> (&AtomicUsize, usize) {
+        if cast_peer {
+            (&self.active, MAX_CONNECTIONS)
+        } else {
+            (&self.remote_active, MAX_REMOTE_CONNECTIONS)
+        }
+    }
+
+    /// Takes a connection slot from the budget of the peer's kind.
+    pub(super) fn admit(&self, cast_peer: bool) -> bool {
+        let (counter, max) = self.slots(cast_peer);
+        try_acquire(counter, max)
+    }
+
+    pub(super) fn release(&self, cast_peer: bool) {
+        self.slots(cast_peer).0.fetch_sub(1, Ordering::SeqCst);
+    }
+
     /// Marks the resource as gone and closes the connections that stream it.
     fn cancel(&self, flag: &Arc<AtomicBool>) {
         flag.store(true, Ordering::SeqCst);
@@ -96,7 +118,11 @@ impl Inner {
     }
 
     fn url(&self, rel: &str) -> Url {
-        format!("{}/{}", self.base, rel)
+        let routes = lock(&self.routes);
+        match routes.cast {
+            Some((local, _)) => format!("http://{local}:{}/{rel}", self.addr.port()),
+            None => format!("{}/{rel}", self.base),
+        }
     }
 
     fn rel(&self, kind: &str, ext: &str) -> String {
@@ -122,13 +148,17 @@ impl Drop for LiveGuard {
 
 /// The running server. Dropping it stops it.
 pub struct CastServer {
-    inner: Arc<Inner>,
+    pub(super) inner: Arc<Inner>,
     listener: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl CastServer {
     /// Binds `bind_ip:0` and starts accepting.
     pub fn start(config: ServerConfig) -> Result<CastServer> {
+        Self::bind(config, false)
+    }
+
+    pub(super) fn bind(config: ServerConfig, shared: bool) -> Result<CastServer> {
         let listener = TcpListener::bind((config.bind_ip, 0))?;
         let addr = listener.local_addr()?;
         let host = match addr.ip() {
@@ -140,8 +170,13 @@ impl CastServer {
             base: format!("http://{host}:{}", addr.port()),
             addr,
             allowed: config.allowed_peers,
+            routes: Mutex::new(shared::Routes {
+                shared,
+                ..Default::default()
+            }),
             stopping: AtomicBool::new(false),
             active: AtomicUsize::new(0),
+            remote_active: AtomicUsize::new(0),
             next_id: AtomicU64::new(0),
             next_n: AtomicU64::new(0),
             requests: AtomicU64::new(0),
@@ -164,6 +199,14 @@ impl CastServer {
     /// Base URL (`http://ip:port`).
     pub fn base_url(&self) -> &str {
         &self.inner.base
+    }
+
+    pub(super) fn port(&self) -> u16 {
+        self.inner.addr.port()
+    }
+
+    pub(super) fn cancel_connections(&self, flag: &Arc<AtomicBool>) {
+        self.inner.cancel(flag);
     }
 
     /// How many connections the allowed peers have opened since the server started. It only grows,
@@ -276,11 +319,11 @@ impl CastServer {
             self.inner.addr
         };
         let _ = TcpStream::connect_timeout(&wake, Duration::from_secs(1));
-        for (stream, _) in lock(&self.inner.conns).values() {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
         if let Some(h) = lock(&self.listener).take() {
             let _ = h.join();
+        }
+        for (stream, _) in lock(&self.inner.conns).values() {
+            let _ = stream.shutdown(Shutdown::Both);
         }
         log::info!("cast http server stopped");
     }
@@ -378,33 +421,72 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
             continue;
         };
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-        if !peer_allowed(&inner.allowed, peer.ip()) {
+        let (cast_peer, remote) = {
+            let routes = lock(&inner.routes);
+            let cast_peer = if routes.shared {
+                routes.cast.is_some_and(|(local, tv)| {
+                    peer.ip() == IpAddr::V4(tv)
+                        && stream
+                            .local_addr()
+                            .is_ok_and(|addr| addr.ip() == IpAddr::V4(local))
+                })
+            } else {
+                peer_allowed(&inner.allowed, peer.ip())
+            };
+            let remote = routes.remote.as_ref().filter(|remote| {
+                stream
+                    .local_addr()
+                    .is_ok_and(|local| remote.allows(local.ip(), peer.ip()))
+            });
+            (cast_peer, remote.cloned())
+        };
+        if !cast_peer && remote.is_none() {
             log::warn!("cast http: refused connection from {} (403)", peer.ip());
             refuse_in_background(stream, 403);
             continue;
         }
-        inner.requests.fetch_add(1, Ordering::SeqCst);
-        if inner.active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-            inner.active.fetch_sub(1, Ordering::SeqCst);
+        if !inner.admit(cast_peer) {
             log::warn!("cast http: too many connections, {} gets 503", peer.ip());
             refuse_in_background(stream, 503);
             continue;
         }
         let id = inner.next_id.fetch_add(1, Ordering::SeqCst);
         if let Ok(clone) = stream.try_clone() {
-            lock(&inner.conns).insert(id, (clone, None));
+            // A remote-only peer is tagged before its request is read, so turning the remote off
+            // also closes sockets that are still sending headers.
+            let tag = remote
+                .as_ref()
+                .filter(|_| !cast_peer)
+                .map(|remote| Arc::clone(&remote.cancel));
+            lock(&inner.conns).insert(id, (clone, tag));
         }
         let inner2 = inner.clone();
         let spawned = thread::Builder::new()
             .name("cast-http-conn".into())
             .spawn(move || {
-                handle_connection(&inner2, id, stream, peer);
+                handle_connection(
+                    &inner2,
+                    Connection {
+                        id,
+                        peer,
+                        cast_peer,
+                        remote,
+                    },
+                    stream,
+                );
                 lock(&inner2.conns).remove(&id);
-                inner2.active.fetch_sub(1, Ordering::SeqCst);
+                inner2.release(cast_peer);
             });
         if spawned.is_err() {
             lock(&inner.conns).remove(&id);
-            inner.active.fetch_sub(1, Ordering::SeqCst);
+            inner.release(cast_peer);
         }
     }
+}
+
+pub(super) struct Connection {
+    pub id: u64,
+    pub peer: SocketAddr,
+    pub cast_peer: bool,
+    pub remote: Option<Arc<remote::Session>>,
 }

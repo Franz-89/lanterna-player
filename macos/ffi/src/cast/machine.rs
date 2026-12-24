@@ -1,9 +1,8 @@
-//! The cast mode as a state machine lives in the core (`lanterna_core::cast::machine`); here its
-//! phases and notices become the types Swift sees.
+//! What the core decides about a cast, as the types Swift sees.
 
 use super::*;
-
-pub use lc::cast::machine::{Effect, Leave, Machine, Notice, Phase, Tv, plan_notice};
+use lc::cast::machine::{Notice, Phase};
+use lc::cast::session::{Failure, Left, Message};
 
 impl From<Phase> for CastPhase {
     fn from(phase: Phase) -> Self {
@@ -17,13 +16,37 @@ impl From<Phase> for CastPhase {
     }
 }
 
-impl From<Notice> for CastNotice {
-    fn from(notice: Notice) -> Self {
-        match notice {
-            Notice::AcceptHint => CastNotice::AcceptHint,
-            Notice::NoConnection => CastNotice::NoConnection,
-            Notice::SubtitleUnavailable => CastNotice::SubtitleUnavailable,
-            Notice::ColorsDiffer => CastNotice::ColorsDiffer,
+impl From<Message> for CastNotice {
+    fn from(message: Message) -> Self {
+        match message {
+            Message::Notice(Notice::AcceptHint) => CastNotice::AcceptHint,
+            Message::Notice(Notice::NoConnection) => CastNotice::NoConnection,
+            Message::Notice(Notice::SubtitleUnavailable) => CastNotice::SubtitleUnavailable,
+            Message::Notice(Notice::ColorsDiffer) => CastNotice::ColorsDiffer,
+            Message::CommandFailed => CastNotice::CommandFailed,
+            Message::Ended => CastNotice::Ended,
+            Message::StoppedOnTv => CastNotice::StoppedOnTv,
+            Message::Lost => CastNotice::Lost,
+            Message::MayStillPlay => CastNotice::MayStillPlay,
+            // The app ships its own ffmpeg: without one there is no encoder.
+            Message::Failed(Failure::NoEncoder | Failure::NoFfmpeg) => CastNotice::NoEncoder,
+            // There is no firewall step on a Mac.
+            Message::Failed(
+                Failure::Other
+                | Failure::NotStarted
+                | Failure::FirewallDeclined
+                | Failure::FirewallError,
+            ) => CastNotice::Failed,
+        }
+    }
+}
+
+impl CastLeft {
+    pub(super) fn new(left: Left, seq: u64) -> CastLeft {
+        CastLeft {
+            paused: left.resume.paused(),
+            notice: left.message.map(CastNotice::from),
+            seq,
         }
     }
 }

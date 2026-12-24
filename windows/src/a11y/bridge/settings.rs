@@ -2,6 +2,7 @@
 
 use crate::a11y::uia::{ElemId, Info, Role};
 use crate::app::App;
+use crate::input::text_of;
 use crate::panels::settings::settings_panel::{Control, Outcome, Part, RowId, SettingsPanel, Stop};
 use crate::platform::util::Rect;
 use crate::strings;
@@ -28,7 +29,7 @@ impl App {
             .settings
             .as_ref()?
             .model
-            .rows
+            .rows()
             .iter()
             .position(|r| r.id == id)
     }
@@ -51,10 +52,10 @@ impl App {
 pub(crate) fn settings_elem_children(panel: &SettingsPanel, id: ElemId) -> Vec<ElemId> {
     match id {
         ElemId::SettingsPane => std::iter::once(ElemId::SettingsClose)
-            .chain(panel.rows.iter().map(|r| ElemId::SettingRow(r.id)))
+            .chain(panel.rows().iter().map(|r| ElemId::SettingRow(r.id)))
             .collect(),
         ElemId::SettingRow(row_id) => {
-            let Some(row) = panel.rows.iter().find(|r| r.id == row_id) else {
+            let Some(row) = panel.rows().iter().find(|r| r.id == row_id) else {
                 return Vec::new();
             };
             match &row.control {
@@ -74,9 +75,9 @@ pub(crate) fn settings_elem_children(panel: &SettingsPanel, id: ElemId) -> Vec<E
 
 pub(crate) fn settings_elem_parent(panel: &SettingsPanel, id: ElemId) -> Option<ElemId> {
     match id {
-        ElemId::SettingRow(row_id) => panel.rows.iter().any(|r| r.id == row_id).then_some(ElemId::SettingsPane),
+        ElemId::SettingRow(row_id) => panel.rows().iter().any(|r| r.id == row_id).then_some(ElemId::SettingsPane),
         ElemId::SettingSegment(row_id, j) => panel
-            .rows
+            .rows()
             .iter()
             .find(|r| r.id == row_id)
             .is_some_and(|r| matches!(&r.control, Control::Segmented { options, .. } if usize::from(j) < options.len()))
@@ -91,7 +92,7 @@ pub(crate) fn settings_elem_info(
 ) -> Option<(Info, Option<Rect>)> {
     match id {
         ElemId::SettingsPane => Some((
-            Info::new(strings::settings_title(), Role::Pane, "SettingsPanel"),
+            Info::new(text_of(panel.kind.title()), Role::Pane, "SettingsPanel"),
             None,
         )),
         ElemId::SettingsClose => {
@@ -102,13 +103,20 @@ pub(crate) fn settings_elem_info(
             Some((info, Some(SettingsPanel::close_rect())))
         }
         ElemId::SettingRow(row_id) => {
-            let i = panel.rows.iter().position(|r| r.id == row_id)?;
-            let row = &panel.rows[i];
-            let mut info = Info::new(
-                row.label,
-                Role::Group,
-                format!("Setting{}", row.id as usize),
-            );
+            let i = panel.rows().iter().position(|r| r.id == row_id)?;
+            let row = &panel.rows()[i];
+            let label = match &row.control {
+                Control::Action { button, .. }
+                    if matches!(
+                        row.id,
+                        RowId::StatisticsCopy | RowId::RemoteStop | RowId::RemoteAddress
+                    ) =>
+                {
+                    *button
+                }
+                _ => row.label,
+            };
+            let mut info = Info::new(label, Role::Group, format!("Setting{}", row.id as usize));
             let focused = panel.focus == Stop::Row(i);
             match &row.control {
                 Control::Switch { on } => {
@@ -121,7 +129,7 @@ pub(crate) fn settings_elem_info(
                 Control::Stepper { .. } | Control::Action { .. } => {
                     info.role = Role::Button;
                     info.invoke = true;
-                    info.value = Some(row.selected_label());
+                    info.value = Some(row.selected_label(&text_of));
                     info.help = row
                         .hint_text()
                         .map(str::to_string)
@@ -147,8 +155,8 @@ pub(crate) fn settings_elem_info(
             Some((info, Some(panel.control_rect(i))))
         }
         ElemId::SettingSegment(row_id, j) => {
-            let i = panel.rows.iter().position(|r| r.id == row_id)?;
-            let row = &panel.rows[i];
+            let i = panel.rows().iter().position(|r| r.id == row_id)?;
+            let row = &panel.rows()[i];
             let Control::Segmented {
                 options, selected, ..
             } = &row.control

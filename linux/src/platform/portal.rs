@@ -16,20 +16,50 @@ use gtk::{gio, glib};
 /// Longest wait for the portal's answer: it is a local call, normally a few milliseconds.
 const TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The real path of `path` when it is a document portal path the app can read there, else `path`.
-/// Only such paths reach the session bus: they exist only where a document portal serves a sandbox
-/// (`/run/flatpak/doc` inside the Flatpak, `/run/user/<uid>/doc` on the host), so a native run with
-/// ordinary paths never opens a bus connection here. The call is synchronous, on the main thread,
-/// with a short timeout.
-pub fn host_path(path: PathBuf) -> PathBuf {
+/// The real path of each of `paths` that is a document portal path the app can read there, else
+/// the path as it was. Only such paths reach the session bus: they exist only where a document
+/// portal serves a sandbox (`/run/flatpak/doc` inside the Flatpak, `/run/user/<uid>/doc` on the
+/// host), so a native run with ordinary paths never opens a bus connection here. All the
+/// documents are asked in one call, which is synchronous, on the main thread, with a short timeout.
+pub fn host_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let runtime_dir = glib::user_runtime_dir();
-    let Some((id, rest)) = document_id(&path, &runtime_dir) else {
-        return path;
-    };
-    match lookup(&id) {
-        Some(host) => resolve(&host, &rest).filter(|p| p.exists()).unwrap_or(path),
-        None => path,
+    let documents: Vec<Option<(String, PathBuf)>> = paths
+        .iter()
+        .map(|path| document_id(path, &runtime_dir))
+        .collect();
+    let mut ids: Vec<String> = documents
+        .iter()
+        .flatten()
+        .map(|(id, _)| id.clone())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
+        return paths;
     }
+    let hosts = lookup(&ids);
+    paths
+        .into_iter()
+        .zip(documents)
+        .map(|(path, document)| {
+            let Some((id, rest)) = document else {
+                return path;
+            };
+            hosts
+                .iter()
+                .find(|(known, _)| *known == id)
+                .and_then(|(_, host)| resolve(host, &rest))
+                .filter(|p| p.exists())
+                .unwrap_or(path)
+        })
+        .collect()
+}
+
+/// Whether `path` is one the document portal lends, when [`host_paths`] could not turn it back.
+/// The folder of a lent file is a view of that one file: another file written there stays private
+/// to the portal and never reaches the host.
+pub fn is_document(path: &Path) -> bool {
+    document_id(path, &glib::user_runtime_dir()).is_some()
 }
 
 /// The document id and the path inside the document of a path under the document portal's mount:
@@ -68,30 +98,36 @@ fn resolve(host: &Path, rest: &Path) -> Option<PathBuf> {
     Some(host.parent()?.join(rest))
 }
 
-/// Asks the document portal for the host path of the document `id`.
-fn lookup(id: &str) -> Option<PathBuf> {
-    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
-    let reply = bus
-        .call_sync(
+/// Asks the document portal for the host paths of the documents `ids`; one that it does not
+/// know is left out. An unreachable portal gives nothing.
+fn lookup(ids: &[String]) -> Vec<(String, PathBuf)> {
+    let ask = || -> Option<glib::Variant> {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+        bus.call_sync(
             Some("org.freedesktop.portal.Documents"),
             "/org/freedesktop/portal/documents",
             "org.freedesktop.portal.Documents",
             "GetHostPaths",
-            Some(&(vec![id],).to_variant()),
+            Some(&(ids.to_vec(),).to_variant()),
             Some(glib::VariantTy::new("(a{say})").ok()?),
             gio::DBusCallFlags::NONE,
             TIMEOUT.as_millis() as i32,
             gio::Cancellable::NONE,
         )
-        .ok()?;
+        .ok()
+    };
+    let Some(reply) = ask() else {
+        return Vec::new();
+    };
     let map = reply.child_value(0);
-    for i in 0..map.n_children() {
-        let entry = map.child_value(i);
-        if entry.child_value(0).str() == Some(id) {
-            return path_from_bytes(entry.child_value(1).fixed_array::<u8>().ok()?);
-        }
-    }
-    None
+    (0..map.n_children())
+        .filter_map(|i| {
+            let entry = map.child_value(i);
+            let id = entry.child_value(0).str()?.to_owned();
+            let path = path_from_bytes(entry.child_value(1).fixed_array::<u8>().ok()?)?;
+            Some((id, path))
+        })
+        .collect()
 }
 
 /// A path from the portal's byte string (`ay`): usually NUL-terminated, not necessarily UTF-8.

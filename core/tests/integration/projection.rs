@@ -166,7 +166,7 @@ fn view_setters_clamp_wrap_and_reach_mpv() {
         assert_eq!(f.player.view(), ViewState::default());
         f.player.set_view(190.0, 120.0, 10.0).unwrap();
         let v = f.player.view();
-        assert_eq!((v.yaw, v.pitch, v.fov), (-170.0, 90.0, 30.0));
+        assert_eq!((v.yaw, v.pitch, v.fov), (-170.0, 90.0, 25.0));
         f.player.set_view(10.0, -20.0, 200.0).unwrap();
         assert_eq!(
             (
@@ -184,7 +184,7 @@ fn view_setters_clamp_wrap_and_reach_mpv() {
         f.player.zoom_view(2.0).unwrap();
         assert_eq!(f.player.view().fov, 45.0);
         f.player.zoom_view(100.0).unwrap();
-        assert_eq!(f.player.view().fov, 30.0);
+        assert_eq!(f.player.view().fov, 25.0);
         f.player.zoom_view(0.01).unwrap();
         assert_eq!(f.player.view().fov, 120.0);
         assert!(matches!(
@@ -314,6 +314,35 @@ fn projection_override_on_a_flat_file_and_back() {
             info.projection.is_360(),
             "the override was for the previous file"
         );
+        f.player.shutdown();
+    });
+}
+
+/// The capture of the window hides the subtitles for as long as it takes: what the user chose meanwhile
+/// is what counts afterwards.
+#[test]
+fn subtitles_switched_during_a_360_screenshot_stay_as_chosen() {
+    if !sample_or_skip("360-equirect-mono.mp4", true) {
+        return;
+    }
+    run_mpv(60, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "360-equirect-mono.mp4");
+        let out = f.data.path().join("360.png");
+        for round in 0..300u64 {
+            let (player, out) = (f.player.clone(), out.clone());
+            f.player.set_subtitle_visibility(true).unwrap();
+            let shot = std::thread::spawn(move || player.screenshot(&out));
+            std::thread::sleep(Duration::from_micros(round % 60 * 20));
+            let visible = round % 3 == 0;
+            f.player.set_subtitle_visibility(visible).unwrap();
+            let _ = shot.join().unwrap();
+            assert_eq!(
+                f.player.mpv_property("sub-visibility").unwrap(),
+                if visible { "yes" } else { "no" },
+                "round {round}"
+            );
+        }
         f.player.shutdown();
     });
 }

@@ -2,10 +2,14 @@
 //! levelling and the view state.
 
 pub mod dji;
+pub mod gopro;
 pub mod horizon;
 pub mod insta360;
 pub mod look;
+pub mod offscreen;
+pub mod orient;
 pub mod projection;
+pub mod shader;
 pub mod view360;
 
 #[cfg(test)]

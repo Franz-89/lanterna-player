@@ -4,8 +4,9 @@
 
 use std::net::IpAddr;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND, WAIT_FAILED};
+use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND, WAIT_FAILED, WAIT_TIMEOUT};
 use windows::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses,
     IP_ADAPTER_ADDRESSES_LH,
@@ -20,17 +21,21 @@ use windows::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, IDispatch,
 };
 use windows::Win32::System::Ole::IEnumVARIANT;
-use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
+use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
 use windows::Win32::System::Variant::{VARIANT, VariantClear};
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{GUID, Interface, PCWSTR};
 
+use lanterna_kit::platform::system::{FIREWALL_RULE_NAME, system_tool, system32};
+
 use crate::platform::util::wide;
 
-/// Name of the inbound rule added by [`request_allow`] and removed by Setup's uninstall
-/// (`windows/setup/src/firewall.rs` repeats this name: change both together).
-pub const RULE_NAME: &str = "Lanterna (trasmissione alla TV)";
+/// Name of the inbound rule added by [`request_allow`] and removed by Setup's uninstall.
+const RULE_NAME: &str = FIREWALL_RULE_NAME;
+
+/// How long one wait for the elevated command lasts before the stop flag is looked at again.
+const WAIT_SLICE_MS: u32 = 200;
 
 /// Outcome of [`status`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,13 +100,16 @@ fn add_rule_arguments(exe: &str) -> Result<String, String> {
     ))
 }
 
-/// Adds the allow rule behind a single UAC prompt. `Ok(false)` when the user declined the prompt.
-pub fn request_allow(exe: &Path) -> windows::core::Result<bool> {
+/// Adds the allow rule behind a single UAC prompt. `Ok(false)` when the user declined the prompt or
+/// `cancel` was set while it was open (the elevated command is then left to finish on its own).
+pub fn request_allow(exe: &Path, cancel: &AtomicBool) -> windows::core::Result<bool> {
     let exe = exe.to_string_lossy();
     let args = add_rule_arguments(&exe)
         .map_err(|m| windows::core::Error::new(windows::Win32::Foundation::E_INVALIDARG, m))?;
     let verb = wide("runas");
-    let file = wide("cmd.exe");
+    // By full path and from System32: a bare name is looked up in the current folder first.
+    let file = wide(&system_tool("cmd.exe").to_string_lossy());
+    let dir = wide(&system32().to_string_lossy());
     let params = wide(&args);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -110,6 +118,7 @@ pub fn request_allow(exe: &Path) -> windows::core::Result<bool> {
         lpVerb: PCWSTR(verb.as_ptr()),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(params.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
         nShow: SW_HIDE.0,
         ..Default::default()
     };
@@ -129,7 +138,16 @@ pub fn request_allow(exe: &Path) -> windows::core::Result<bool> {
     }
     // SAFETY: `process` is a valid handle owned by us (SEE_MASK_NOCLOSEPROCESS); closed below.
     let result = unsafe {
-        let waited = WaitForSingleObject(process, INFINITE);
+        let waited = loop {
+            let waited = WaitForSingleObject(process, WAIT_SLICE_MS);
+            if waited != WAIT_TIMEOUT {
+                break waited;
+            }
+            if cancel.load(Ordering::SeqCst) {
+                let _ = CloseHandle(process);
+                return Ok(false);
+            }
+        };
         let mut code = 1u32;
         let got = waited != WAIT_FAILED && GetExitCodeProcess(process, &mut code).is_ok();
         let _ = CloseHandle(process);

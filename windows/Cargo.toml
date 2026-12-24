@@ -1,6 +1,6 @@
 [package]
 name = "lanterna"
-version = "0.8.1"
+version = "1.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Lanterna video player for Windows"
@@ -11,7 +11,7 @@ name = "lanterna"
 path = "src/main.rs"
 
 [dependencies]
-lanterna-core = { path = "../core" }
+lanterna-core = { path = "../core", features = ["pinned-download", "subtitle-sync"] }
 lanterna-kit = { path = "kit" }
 libloading = "0.9.1"
 log = { version = "0.4.35", features = ["std"] }
@@ -25,6 +25,7 @@ features = [
   "Foundation",
   "Media",
   "Storage_Streams",
+  "Win32_Devices_Display",
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Graphics_Direct2D",
@@ -54,6 +55,7 @@ features = [
   "Win32_System_IO",
   "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
   "Win32_System_Ole",
   "Win32_System_Power",
   "Win32_System_Registry",
@@ -65,6 +67,7 @@ features = [
   "Win32_UI_Controls",
   "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Input_Touch",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
@@ -73,6 +76,8 @@ features = [
 [dev-dependencies]
 lanterna-kit = { path = "kit", features = ["test-support"] }
 tempfile = "3.27.0"
+png = "0.18"
 
 [build-dependencies]
 embed-resource = "3"
+naga = { version = "31", default-features = false, features = ["wgsl-in", "glsl-out", "hlsl-out"] }

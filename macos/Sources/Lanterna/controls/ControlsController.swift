@@ -15,7 +15,7 @@ final class ControlsController: NSObject {
     /// What the local player reports. While a TV is cast to, the player is paused behind the window.
     var localState = PlaybackState(
         path: nil, position: 0, duration: 0, paused: false, volume: 100, muted: false, speed: 1,
-        audioTrack: nil, subtitleTrack: nil, eofReached: false, buffering: false, buffered: 0)
+        audioPassthrough: false, addressSeekable: false, addressPreview: false, audioTrack: nil, subtitleTrack: nil, secondarySubtitleTrack: nil, eofReached: false, buffering: false, buffered: 0)
     /// What the window shows and every command works from: the player's state, or the TV's while casting.
     var state: PlaybackState { CastModel.overlay(localState, session: cast.session) }
     /// TV casting: the list of TVs and the mode in which the window is a remote control.
@@ -30,11 +30,39 @@ final class ControlsController: NSObject {
         speech.onRowsChanged = { [weak self] in self?.settingsPanel?.refreshSpeechRows() }
         return speech
     }()
-    var info: MediaInfo?
-    var folder: (index: Int, count: Int)?
+    /// Skippable chapters, the next-episode button and the sleep timer: made when the first file loads.
+    private(set) lazy var series = SeriesController(controls: self)
+    /// The open file's description. What the bar derives from it (chapter starts, whether it has subtitles) is worked
+    /// out when it changes, not on every state report.
+    var info: MediaInfo? {
+        didSet {
+            chapterStarts = info?.chapters.map(\.start) ?? []
+            hasSubtitleTracks = info?.tracks.contains { $0.kind == .subtitle } ?? false
+        }
+    }
+    private(set) var chapterStarts: [Double] = []
+    private(set) var hasSubtitleTracks = false
+    var folder: (index: Int, count: Int)? { didSet { refreshStepAvailability() } }
+    /// Whether the previous and the next file can be stepped to (the core's rule, asked when its inputs change).
+    private(set) var canStepBack = false
+    private(set) var canStepForward = false
     private(set) var hasMedia = false
+    private func refreshStepAvailability() {
+        guard let folder else {
+            canStepBack = false
+            canStepForward = false
+            return
+        }
+        let (index, count) = (UInt32(folder.index), UInt32(folder.count))
+        canStepBack = canStepInFolder(index: index, count: count, forward: false, repeat: repeatMode)
+        canStepForward = canStepInFolder(index: index, count: count, forward: true, repeat: repeatMode)
+    }
+
+    /// Identifies the load of the open file; `nil` without media. A panel opened for one file is stale after another loads.
+    private(set) var loadID: Int?
+    private var loadCount = 0
     /// The repeat mode (it stays across files, like the player's).
-    var repeatMode = Repeat.off
+    var repeatMode = Repeat.off { didSet { refreshStepAvailability() } }
     /// The A-B repeat of the current file (cleared when another file starts).
     var abLoop = AbLoop.off
     /// The playlist plays in shuffled order (read back from the core when the playlist changes).
@@ -43,19 +71,97 @@ final class ControlsController: NSObject {
     var fillScreen = false
     /// The rotation the user added to the current file, in degrees.
     var rotation = 0
+    /// The log colour conversion of the current file: `off`, a format id or `lut:<path>`.
+    var logColors = "off"
     /// The picture's shape changed because the user rotated it: the window follows.
     var onRotated: ((MediaInfo) -> Void)?
+    /// The log colour conversion of the open file changed: the output colours are decided again.
+    var onLogColorsChanged: (() -> Void)?
+    /// Keeps the picture on screen while a conversion is put in place, and lets it go (`VideoRenderer`).
+    var onHoldPicture: (() -> UInt64?)?
+    var onReleasePicture: ((UInt64) -> Void)?
     /// Delays of the current file in seconds, as the core remembers them.
     var subtitleDelay = 0.0
     var audioDelay = 0.0
+    /// What the core remembers about the second subtitle and the synchronized copy of the current file.
+    var secondaryDelay = 0.0
+    var secondaryPosition: UInt8?
+    var canUndoSync = false
+    /// Where the second subtitle sits and the synchronization with the audio: built the first time they are used.
+    private var createdSubtitleSync: SubtitleSyncUI?
+    var subtitleSync: SubtitleSyncUI {
+        if let createdSubtitleSync { return createdSubtitleSync }
+        let sync = SubtitleSyncUI(controls: self)
+        createdSubtitleSync = sync
+        player?.subtitleSync = sync
+        return sync
+    }
+    /// The run is over (another file, another track): nothing happens when the feature was never used.
+    func stopSubtitleSync() { createdSubtitleSync?.tracksChanged() }
+    /// The text the pill shows while a synchronization runs (it wins over the translation indicator).
+    var syncWorkingText: String?
+    var speechWorking = false
+    /// The second track the user turned off with C, and brings back with it.
+    var lastSecondarySubtitleTrack: Int64?
     /// Bumped when the user changes a delay, so the stored values read after a load do not overwrite it.
     var delayEdits = 0
-    /// An audio file is open: the compact window with the cover, no picture-only features.
-    private(set) var isAudio = false
+    /// What the kind of the open file allows (reset to default when nothing is open).
+    private(set) var fileProfile = defaultMediaProfile() { didSet { refreshProfile() } }
+    /// What the window offers for the open file now: less than the file allows while the photo editor is open.
+    private(set) var profile = defaultMediaProfile()
+    func refreshProfile() { profile = isEditing ? profileWhileEditing(profile: fileProfile) : fileProfile }
     var showRemaining = false
+    /// The subtitle track showing before the last switch off, brought back by the subtitles button and C.
+    var lastSubtitleTrack: Int64?
     var menuOpen = false
     /// The settings panel: built the first time it is opened.
     var settingsPanel: SettingsController?
+    /// The playback statistics: made the first time they open.
+    private(set) var createdStatistics: StatisticsPanel?
+    var statistics: StatisticsPanel {
+        if let createdStatistics { return createdStatistics }
+        let created = StatisticsPanel(controls: self)
+        createdStatistics = created
+        return created
+    }
+    /// The information panel of a picture: made the first time it opens.
+    private(set) var createdImageInfo: ImageInfoPanel?
+    var imageInfoPanel: ImageInfoPanel {
+        if let createdImageInfo { return createdImageInfo }
+        let created = ImageInfoPanel(controls: self)
+        createdImageInfo = created
+        return created
+    }
+    /// The photo editor: made the first time it opens.
+    private(set) var createdPhotoEdit: PhotoEditController?
+    var photoEdit: PhotoEditController {
+        if let createdPhotoEdit { return createdPhotoEdit }
+        let created = PhotoEditController(controls: self)
+        createdPhotoEdit = created
+        return created
+    }
+    /// The view the picture is drawn in (the photo editor takes some of its room), set by the app delegate.
+    weak var pictureView: NSView?
+    /// The phone remote control: made the first time the user opens it; nothing listens before.
+    private(set) var createdPhoneRemote: PhoneRemoteController?
+    var phoneRemote: PhoneRemoteController {
+        if let createdPhoneRemote { return createdPhoneRemote }
+        let created = PhoneRemoteController(controls: self)
+        createdPhoneRemote = created
+        return created
+    }
+    /// The gear panel above the bar: built the first time it is opened.
+    var gear: GearController?
+    /// Where the gear panel gets the state it lists and how it runs a choice (set by the menu bar, which owns both).
+    var gearSource: GearSource?
+    /// A bar control is being activated from the keyboard (the gear then opens with its focus ring).
+    var keyboardActivation = false
+    /// The bar control whose tooltip is shown, or about to be, and the timer that shows it.
+    var tooltipTarget: NSView?
+    var tooltipTimer: Timer?
+    var tooltipShown = false
+    /// What the shown text was made from.
+    var tooltipFacts: BarFacts?
     /// Reports how far the settings panel is shown, 0 to 1 (the empty state dims with it).
     var onSettingsProgress: ((CGFloat) -> Void)?
     /// Called after the user picked another interface language in the settings (the choice is saved).
@@ -67,6 +173,8 @@ final class ControlsController: NSObject {
     /// Where a finished scrub landed, shown until the player gets there or `Theme.seekSettle` passes.
     var settling: (target: Double, until: Date)?
     var volumeDragging = false
+    /// The message on screen is "Blender is preparing this file" (see `preparing(_:)`).
+    private var preparingShown = false
     var lastActivity = Date()
     var idleTimer: Timer?
     private var monitor: Any?
@@ -97,12 +205,15 @@ final class ControlsController: NSObject {
         look.on360Changed = { [weak window] sphere in window?.setAspectLocked(!sphere) }
         wireBar()
         let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(windowResignedKey(_:)), name: NSWindow.didResignKeyNotification, object: window)
         center.addObserver(self, selector: #selector(pipChanged(_:)), name: PlayerWindow.pipDidChange, object: window)
         for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
             center.addObserver(self, selector: #selector(windowGeometryChanged(_:)), name: name, object: window)
         }
         monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .scrollWheel, .keyDown]
+            matching: [
+                .mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .otherMouseDown, .otherMouseDragged, .scrollWheel, .keyDown,
+            ]
         ) { [weak self] event in MonitorRouting.result(owner: self, event: event) { $0.handle($1) } }
     }
 
@@ -119,15 +230,25 @@ final class ControlsController: NSObject {
         player.refreshAudioDevices()
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
+        player.onSkipped = { [weak self] in self?.showError(Strings.cannotOpen) }
+        player.onPreparing = { [weak self] on in self?.preparing(on) }
+        player.onRotationSaved = { [weak self] written in
+            if !written { self?.osd(Strings.rotationNotSaved, severity: .warning) }
+        }
+        player.onLogColorsGone = { [weak self] file, reason in
+            self?.osd(Strings.format(.logColorsLutMissing, ["file": file, "reason": reason.isEmpty ? Strings.text(.logColorsLutNotFound) : reason]), severity: .warning)
+        }
         player.cast = cast
         player.speech = speech
         if let ffi = player.player, let settings = player.settings { speech.connect(player: ffi, settings: settings) }
+        connectPhotoEdit(player)
         player.onTracks = { [weak self] tracks in self?.tracksChanged(tracks) }
         cast.connect(rememberedTvs: player.settings?.castKnownTvs ?? [])
         player.onProjection = { [weak self] projection in
-            // An audio file has no picture to look around in.
-            guard let self, !isAudio else { return }
+            guard let self, fileProfile.view360 else { return }
             look.projectionChanged(projection)
+            // Zoom and rotation of a picture depend on it.
+            syncBar()
         }
         syncBar()
     }
@@ -146,11 +267,21 @@ final class ControlsController: NSObject {
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if continuesSession(with: loaded) {
             info = loaded
+            // For the subtitles it is the file that played: what was asked for is over.
+            speech.openRefused(loading: player?.loading ?? false)
+            cast.fileLoaded(path: loaded.path)
             look.previewReplaced(loaded)
             if loaded.insta360Preview { osd(Strings.insta360Preview, severity: .warning) }
             return
         }
+        // Another file is on screen: there is nothing left to edit.
+        createdPhotoEdit?.abandon()
         info = loaded
+        loadCount += 1
+        loadID = loadCount
+        stopSubtitleSync()
+        resetSubtitlePreferences()
+        closeGear()
         speech.loaded(loaded)
         #if DEBUG
         if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] == "generate" {
@@ -163,14 +294,25 @@ final class ControlsController: NSObject {
         #endif
         // Another file than the one being cast: the TV stops and the new file plays here.
         cast.fileLoaded(path: loaded.path)
+        let wasModel = isModelScope
         hasMedia = true
-        isAudio = loaded.kind == .audio
+        fileProfile = loaded.profile
+        // The shortcuts panel lists the keys of what is open: it closes when a model gives way to another kind or back.
+        if wasModel != isModelScope, settingsPanel?.isOpen == true, settingsPanel?.content == .shortcuts {
+            settingsPanel?.close()
+        }
         abLoop = .off
         rotation = 0
+        logColors = "off"
         syncPlaylist()
+        series.fileLoaded(loaded)
         subtitleDelay = 0
         audioDelay = 0
         checkRememberedDevice()
+        player?.readLogColors(path: loaded.path) { [weak self] id in
+            self?.logColors = id
+            self?.onLogColorsChanged?()
+        }
         let editsAtLoad = delayEdits
         player?.readFilePreferences(path: loaded.path) { [weak self] prefs in
             guard let self, delayEdits == editsAtLoad else { return }
@@ -178,24 +320,30 @@ final class ControlsController: NSObject {
             self.audioDelay = prefs.audioDelay ?? 0
             self.rotation = Int(prefs.rotation ?? 0)
         }
+        reloadSubtitlePreferences()
         preview.fileChanged(loaded)
+        createdStatistics?.fileChanged()
+        createdImageInfo?.fileChanged()
+        createdPhoneRemote?.fileChanged()
         look.fileLoaded(loaded)
         if look.is360 { fillScreen = false }
         scrub = nil
         settling = nil
-        let name = URL(fileURLWithPath: loaded.path).lastPathComponent
+        let name = SourceName.display(loaded.path)
         let title = loaded.title.flatMap { $0.isEmpty ? nil : $0 } ?? name
         view.topBar.title = title
         view.videoArea.title = title
         view.videoArea.hasMedia = true
         view.audio.title = title
-        view.audio.details = isAudio ? Strings.audioDetails(artist: loaded.artist, album: loaded.album) : ""
+        view.audio.details = profile.layout == .compact ? Strings.audioDetails(artist: loaded.artist, album: loaded.album) : ""
         view.audio.cover = nil
-        applyAudioLayout()
+        applyLayout()
         NSAccessibility.post(element: view, notification: .layoutChanged)
         updateTitleBar()
         if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
         if let notice = Insta360Notice.text(for: loaded) { osd(notice, severity: .warning) }
+        announceModelWarnings(loaded)
+        cast.nextLoaded()
         syncBar()
         activity()
     }
@@ -204,6 +352,7 @@ final class ControlsController: NSObject {
     func tracksChanged(_ tracks: [Track]) {
         guard info != nil else { return }
         info?.tracks = tracks
+        refreshGear(force: true)
         speech.tracksChanged(tracks)
     }
 
@@ -215,14 +364,23 @@ final class ControlsController: NSObject {
 
     /// The file could not be played: back to a state without media (the empty state shows instead).
     func mediaFailed() {
+        createdPhotoEdit?.abandon()
+        if isModelScope, settingsPanel?.isOpen == true, settingsPanel?.content == .shortcuts { settingsPanel?.close() }
+        speech.closed()
         hasMedia = false
-        isAudio = false
+        loadID = nil
+        stopSubtitleSync()
+        resetSubtitlePreferences()
+        closeGear()
+        fileProfile = defaultMediaProfile()
         info = nil
         folder = nil
         abLoop = .off
         rotation = 0
         shuffled = false
-        if settingsPanel?.playlistOpen == true { settingsPanel?.close() }
+        if settingsPanel?.playlistOpen == true || settingsPanel?.statisticsOpen == true || settingsPanel?.imageInfoOpen == true {
+            settingsPanel?.close()
+        }
         subtitleDelay = 0
         audioDelay = 0
         scrub = nil
@@ -230,12 +388,14 @@ final class ControlsController: NSObject {
         view.audio.title = ""
         view.audio.details = ""
         view.audio.cover = nil
-        applyAudioLayout()
+        applyLayout()
         view.topBar.title = ""
         view.videoArea.title = ""
         view.videoArea.hasMedia = false
         NSAccessibility.post(element: view, notification: .layoutChanged)
         look.mediaFailed()
+        series.mediaFailed()
+        createdPhoneRemote?.fileChanged()
         view.setShown(false, animated: false)
         subtitleLift.setShown(false, animated: false)
         fadeTrafficLights(to: 1)
@@ -245,13 +405,36 @@ final class ControlsController: NSObject {
 
     /// The translation indicator shows or hides.
     func setWorking(_ on: Bool) {
-        view.setWorking(on)
+        speechWorking = on
+        updateWorking()
+    }
+
+    /// The synchronization's percentage wins over the translation indicator.
+    func updateWorking() {
+        if let syncWorkingText {
+            view.setWorking(true, text: syncWorkingText)
+        } else {
+            view.setWorking(speechWorking)
+        }
     }
 
     /// A message for the pill (`hold` is how long it stays before fading).
     func osd(_ text: String, severity: NoticeSeverity = .info, hold: TimeInterval? = nil, announce: Bool = true) {
+        preparingShown = false
         view.showOSD(text, severity: severity, hold: hold)
         if announce { Announcer.say(text, from: view) }
+    }
+
+    /// A Blender file is being made ready: the message stays however long Blender takes (a little more than its time limit),
+    /// and goes when the preparation ends unless another message took its place.
+    func preparing(_ on: Bool) {
+        if on {
+            osd(Strings.text(.modelBlenderPreparing), hold: 330)
+            preparingShown = true
+        } else if preparingShown {
+            preparingShown = false
+            view.dismissOSD()
+        }
     }
 
     /// An action failed: the message carries the error icon and stays long enough to be read.
@@ -266,16 +449,21 @@ final class ControlsController: NSObject {
         if volumeDragging { new.volume = localState.volume }
         let old = localState
         localState = new
+        if hasMedia, let path = new.path, SourceName.isAddress(path) { preview.stateChanged(new) }
         speech.stateChanged()
         // A new file is starting (playlist jump, auto-advance, open): the loop belonged to the old one.
         if abLoop != .off, old.path != new.path { abLoop = .off }
         // The local pause that goes with casting is not the user's: no glyph, and the TV's state rules the bar.
-        if hasMedia, old.paused != new.paused, !cast.isActive {
-            if !new.eofReached, !isAudio { view.glyph.pop(playing: !new.paused) }
+        // A picture that cannot be paused shows neither the glyph nor the bar for it.
+        if hasMedia, old.paused != new.paused, !cast.isActive, profile.playPause {
+            if !new.eofReached, profile.picture { view.glyph.pop(playing: !new.paused) }
             if new.paused { showControls() } else { lastActivity = Date() }
         }
+        if hasMedia, old.slideshow != new.slideshow { slideshowChanged(running: new.slideshow) }
         if new.eofReached, !old.eofReached, !cast.isActive { showControls() }
+        if hasMedia, old.paused != new.paused || old.eofReached != new.eofReached { series.stateChanged(old: old) }
         if let settling, abs(new.position - settling.target) < 1 || Date() > settling.until { self.settling = nil }
+        createdPhotoEdit?.followPicture()
         syncBar()
         reschedule()
     }
@@ -283,18 +471,20 @@ final class ControlsController: NSObject {
     // MARK: Window
 
     @objc private func windowGeometryChanged(_ notification: Notification) {
-        applyAudioLayout()
+        applyLayout()
         updateTitleBar()
         syncBar()
         settingsPanel?.windowResized()
+        createdPhotoEdit?.windowResized()
+        gear?.windowResized()
         subtitleLift.viewResized()
     }
 
-    /// The audio layout follows the window: compact (cover beside the bar) in the small window, the large cover
-    /// with the normal bar in fullscreen. A video keeps the plain layout.
-    private func applyAudioLayout() {
+    /// The layout and the bar of the open file follow the window: the compact layout has the cover beside the bar in
+    /// the small window and the large cover with the normal bar in fullscreen. A video keeps the plain layout.
+    private func applyLayout() {
         let fullScreen = window.styleMask.contains(.fullScreen)
-        view.setAudio(isAudio, compact: !fullScreen, topInset: fullScreen ? 0 : window.titleBarHeight)
+        view.setLayout(profile.layout, bar: profile.bar, fullScreen: fullScreen, topInset: fullScreen ? 0 : window.titleBarHeight)
     }
 
     /// Sets the cover of the audio file being shown.

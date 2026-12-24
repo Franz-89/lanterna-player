@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <!-- The 360 types name their icon twice. As the icon alone, GTK would prefer the theme's generic video icon (the
+       fallback GIO adds after it) to ours, because it searches the whole theme for every name before the next theme. -->
+  <mime-type type="video/x-insta360-insv">
+    <comment>Insta360 video</comment>
+    <sub-class-of type="video/mp4"/>
+    <icon name="io.github.franz_89.lanterna-player.video-360"/>
+    <generic-icon name="io.github.franz_89.lanterna-player.video-360"/>
+    <glob pattern="*.insv"/>
+  </mime-type>
+  <mime-type type="video/x-dji-osv">
+    <comment>DJI Osmo 360 video</comment>
+    <sub-class-of type="video/mp4"/>
+    <icon name="io.github.franz_89.lanterna-player.video-360"/>
+    <generic-icon name="io.github.franz_89.lanterna-player.video-360"/>
+    <glob pattern="*.osv"/>
+  </mime-type>
+  <!-- Types shared-mime-info does not have, so the file manager can offer Lanterna for these files. Registered names
+       where IANA has one. The weight is below the usual 50: a distribution or an application that owns the pattern
+       keeps it. -->
+  <mime-type type="model/x-ply">
+    <comment>PLY 3D model</comment>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.ply" weight="40"/>
+  </mime-type>
+  <mime-type type="model/x-fbx">
+    <comment>FBX 3D model</comment>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.fbx" weight="40"/>
+  </mime-type>
+  <mime-type type="model/x-usd">
+    <comment>USD 3D scene</comment>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.usd" weight="40"/>
+  </mime-type>
+  <mime-type type="model/vnd.usda">
+    <comment>USD 3D scene (text)</comment>
+    <sub-class-of type="text/plain"/>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.usda" weight="40"/>
+  </mime-type>
+  <mime-type type="model/x-usdc">
+    <comment>USD 3D scene (binary)</comment>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.usdc" weight="40"/>
+  </mime-type>
+  <mime-type type="model/vnd.usdz+zip">
+    <comment>USDZ 3D scene</comment>
+    <sub-class-of type="application/zip"/>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.usdz" weight="40"/>
+  </mime-type>
+  <mime-type type="image/x-portable-arbitrarymap">
+    <comment>PAM image</comment>
+    <glob pattern="*.pam" weight="40"/>
+  </mime-type>
+  <mime-type type="image/jls">
+    <comment>JPEG-LS image</comment>
+    <glob pattern="*.jls" weight="40"/>
+  </mime-type>
+  <mime-type type="image/dpx">
+    <comment>DPX image</comment>
+    <glob pattern="*.dpx" weight="40"/>
+  </mime-type>
+  <mime-type type="image/x-kodak-dcs">
+    <comment>Kodak DCS raw image</comment>
+    <sub-class-of type="image/x-dcraw"/>
+    <sub-class-of type="image/tiff"/>
+    <glob pattern="*.dcs" weight="40"/>
+  </mime-type>
+</mime-info>

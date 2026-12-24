@@ -5,8 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::common::http::{loopback_file_server, mpv_has_http};
 use crate::common::mpv::run_mpv;
 use crate::common::paths::{sample, sample_or_skip};
+use crate::common::poll::poll_until;
 use crate::support::*;
 use lanterna_core::engine::mpv::{Mpv, MpvLib, MpvNode};
 use lanterna_core::{
@@ -142,6 +144,31 @@ fn bundled_libmpv_has_the_declared_demuxers_and_decoders() {
             "gsm",
             "twinvq",
             "pcm_u8",
+            "mjpeg",
+            "png",
+            "apng",
+            "gif",
+            "webp",
+            "bmp",
+            "tiff",
+            "qoi",
+            "exr",
+            "psd",
+            "targa",
+            "dds",
+            "pcx",
+            "sgi",
+            "sunrast",
+            "pbm",
+            "pgm",
+            "ppm",
+            "pam",
+            "pfm",
+            "hdr",
+            "jpegls",
+            "dpx",
+            "xwd",
+            "xbm",
         ];
         let missing_demuxers: Vec<_> = expected_demuxers
             .into_iter()
@@ -180,13 +207,233 @@ fn open_reports_file_loaded_and_duration() {
 }
 
 #[test]
-fn hevc_hdr_sample_opens() {
+fn the_sleep_fade_never_changes_the_users_volume_and_a_volume_set_during_it_is_taken_at_once() {
     run_mpv(60, |dll| {
         let f = start(&dll, |_| {});
+        f.player.set_volume(80.0).unwrap();
+        assert_eq!(f.player.state().volume, 80.0);
+        f.player.set_fade_gain(0.5).unwrap();
+        // The state keeps showing the user's volume while the output is faded.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(f.player.state().volume, 80.0);
+        // A user change during the fade is the user's volume at once, with no beat in between.
+        f.player.set_volume(60.0).unwrap();
+        assert_eq!(f.player.state().volume, 60.0);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(f.player.state().volume, 60.0);
+        f.player.set_fade_gain(1.0).unwrap();
+        assert_eq!(f.player.state().volume, 60.0);
+        // The limit holds.
+        f.player.set_volume(500.0).unwrap();
+        assert_eq!(f.player.state().volume, lanterna_core::VOLUME_MAX);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn hevc_hdr_sample_opens() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |cfg| cfg.settings.hardware_decoding = false);
+        assert!(f.player.statistics().unwrap().is_none());
         let info = open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
         assert!((info.duration - 15.0).abs() < 1.0);
         assert_eq!(info.video_width, 3840);
+        wait_for(15, "decoded HDR statistics", || {
+            f.player
+                .statistics()
+                .unwrap()
+                .is_some_and(|s| s.hdr == Some(true))
+        });
+        let stats = f.player.statistics().unwrap().unwrap();
+        assert_eq!(stats.source, info.path);
+        assert_eq!(stats.resolution, Some((3840, 2160)));
+        assert_eq!(stats.video_codec.as_deref(), Some("hevc"));
+        assert_eq!(stats.hardware_decoder.as_deref(), Some("no"));
+        assert_eq!(stats.dolby_vision, Some(false));
         f.player.shutdown();
+    });
+}
+
+#[test]
+fn http_hls_blocks_file_segments() {
+    run_mpv(90, |dll| {
+        let segment_name = "mpeg2-interlaced.ts";
+        if !mpv_has_http(&dll) || !sample_or_skip(segment_name, true) {
+            return;
+        }
+        let segment = sample(segment_name, true);
+        let segments = loopback_file_server();
+        let segment_url = segments.set_file(&segment, "video/mp2t", None);
+        let manifests = loopback_file_server();
+        let data = tempfile::tempdir().unwrap();
+        let playback_log = data.path().join("mpv.log");
+        let manifest_url = |segment_url: &str| {
+            let path = data.path().join("media.m3u8");
+            std::fs::write(
+                &path,
+                format!(
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n{segment_url}\n#EXT-X-ENDLIST\n"
+                ),
+            )
+            .unwrap();
+            manifests.set_file(path, "application/vnd.apple.mpegurl", None)
+        };
+        let f = start(&dll, |cfg| {
+            cfg.mpv_options
+                .push(("log-file".into(), playback_log.to_str().unwrap().into()));
+        });
+        f.player.open_address(&manifest_url(&segment_url)).unwrap();
+        wait_for(15, "HTTP HLS playback", || {
+            f.rec.restarts.load(Ordering::SeqCst) != 0
+        });
+        assert!(segments.requests_served() > 0);
+
+        let path = segment.to_str().unwrap().replace('\\', "/");
+        let url = manifest_url(&format!("file:///{}", path.trim_start_matches('/')));
+        f.player.open_address(&url).unwrap();
+        wait_for(15, "local segment refused", || {
+            !f.rec.errors.lock().unwrap().is_empty()
+        });
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 1);
+        let log = std::fs::read_to_string(&playback_log).unwrap();
+        assert!(log.contains("Protocol 'file' not on whitelist 'http,https,tcp,tls,crypto'"));
+
+        let thumbs =
+            ThumbnailGenerator::new(MpvLib::load(&dll).unwrap(), &data.path().join("thumbs"))
+                .unwrap();
+        assert!(thumbs.thumbnail_at(Path::new(&url), 0.0).is_err());
+        if sample_or_skip("h264-1080p.mp4", true) {
+            let mp4 = segments.set_file(sample("h264-1080p.mp4", true), "video/mp4", None);
+            assert!(thumbs.thumbnail_at(Path::new(&mp4), 5.0).unwrap().is_file());
+        }
+        assert!(thumbs.thumbnail_at(&segment, 0.0).unwrap().is_file());
+        open_and_wait(&f, segment_name);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_guarded_seek_runs_asynchronously_and_accepts_only_the_current_load() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |cfg| cfg.settings.remember_position = false);
+        let first = open_and_wait(&f, "h264-1080p.mp4");
+        let p = &f.player;
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused", || p.state().paused);
+        p.seek_loaded_file(first.loaded_at, 12.0).unwrap();
+        wait_for(10, "guarded seek", || {
+            (p.state().position - 12.0).abs() < 1.5
+        });
+
+        let second = open_and_wait(&f, "h264-1080p.mp4");
+        wait_for(10, "reopened at the start", || p.state().position < 1.5);
+        p.seek_loaded_file(first.loaded_at, 20.0).unwrap();
+        assert!(!poll_until(
+            Duration::from_millis(300),
+            Duration::from_millis(20),
+            || { p.state().position > 1.5 }
+        ));
+        p.seek_loaded_file(second.loaded_at, 20.0).unwrap();
+        wait_for(10, "guarded seek after reopen", || {
+            (p.state().position - 20.0).abs() < 1.5
+        });
+        p.shutdown();
+    });
+}
+
+#[test]
+fn a_player_that_waits_for_a_tv_never_starts() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |cfg| cfg.settings.remember_position = false);
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        let p = &f.player;
+        let is_silent = |what: &str| {
+            wait_for(10, what, || p.state().paused);
+            let at = p.state().position;
+            std::thread::sleep(Duration::from_millis(700));
+            let st = p.state();
+            assert!(
+                st.paused && (st.position - at).abs() < 0.05,
+                "{what}: {st:?}"
+            );
+        };
+        // A cast begins in the middle of a file, and another file is opened during it.
+        p.set_waiting(true);
+        p.set_paused(true).unwrap();
+        is_silent("the file being cast");
+        open_and_wait(&f, "h264-1080p.mp4");
+        is_silent("a file opened during the cast");
+        // Neither do the ways that start a file here.
+        p.set_paused(false).unwrap();
+        is_silent("told to play");
+        p.toggle_pause().unwrap();
+        is_silent("toggled");
+        p.set_waiting(false);
+        p.set_paused(false).unwrap();
+        wait_for(10, "playing", || {
+            !p.state().paused && p.state().position > 0.3
+        });
+
+        // The same for a cast of a file that had ended: the player is paused by the end, not by the user.
+        p.seek_absolute_with(info.duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        wait_for(20, "end of the file", || {
+            p.state().eof_reached && p.state().paused
+        });
+        p.set_waiting(true);
+        p.set_paused(true).unwrap();
+        open_and_wait(&f, "h264-1080p.mp4");
+        is_silent("a file opened after the end of the one being cast");
+
+        // Such a file goes on where the TV was, not from the beginning.
+        p.seek_absolute_with(info.duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        p.set_waiting(false);
+        p.set_paused(false).unwrap();
+        wait_for(20, "end of the file", || {
+            p.state().eof_reached && p.state().paused
+        });
+        let load = p.loaded_at().unwrap();
+        p.set_position_elsewhere(load, 12.0);
+        p.move_from_elsewhere(load, 12.0);
+        p.set_paused(false).unwrap();
+        wait_for(10, "playing on from the position of the TV", || {
+            let st = p.state();
+            !st.paused && st.position > 12.2
+        });
+        assert!(p.state().position < 14.0, "{:?}", p.state());
+        p.shutdown();
+    });
+}
+
+#[test]
+fn a_file_opened_after_the_end_of_another_plays_at_once() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |cfg| cfg.settings.remember_position = false);
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        let p = &f.player;
+        p.seek_absolute_with(info.duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        wait_for(20, "end of the file", || {
+            p.state().eof_reached && p.state().paused
+        });
+
+        open_and_wait(&f, "h264-1080p.mp4");
+        wait_for(10, "the next file plays", || {
+            let st = p.state();
+            !st.paused && !st.eof_reached && st.position > 0.3
+        });
+
+        // A pause of the user is not the end of a file: it stays.
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused", || p.state().paused);
+        open_and_wait(&f, "h264-1080p.mp4");
+        assert!(!poll_until(
+            Duration::from_millis(500),
+            Duration::from_millis(20),
+            || !p.state().paused
+        ));
+        p.shutdown();
     });
 }
 
@@ -596,7 +843,9 @@ fn load_notification_is_prompt_and_ordered() {
             loaded_at <= restart_at,
             "loaded must come before the first restart: {log:?}"
         );
-        // The listener is called right after the core received FILE_LOADED: no mpv call in between.
+        // The listener is called right after the core received FILE_LOADED: mpv's playback thread is
+        // then opening the decoders and the audio output, and any call to it waits for them. The
+        // time shows it only when that thread is slower than the core, the calls always do.
         let lag = loaded_at.saturating_duration_since(info.loaded_at);
         assert!(
             lag < Duration::from_millis(50),
@@ -607,6 +856,13 @@ fn load_notification_is_prompt_and_ordered() {
         assert!(
             log.first().map(|(_, e)| *e) != Some(Ev::TracksChanged),
             "{log:?}"
+        );
+        // A file with a subtitle selected in the hook, opened after another.
+        open_and_wait(&f, "multi-audio-subs.mkv");
+        assert_eq!(
+            *f.rec.loaded_after_calls.lock().unwrap(),
+            [0, 0],
+            "calls to mpv between FILE_LOADED and the listener"
         );
         f.player.shutdown();
     });

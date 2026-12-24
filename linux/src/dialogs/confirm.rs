@@ -30,6 +30,8 @@ pub enum Buttons {
     Translate,
     /// "Delete the model" and "Keep it".
     DeleteKeep,
+    /// "Play at full resolution" and "Keep the preview": the question of an Insta360 preview.
+    FullResolution,
 }
 
 impl Buttons {
@@ -41,6 +43,7 @@ impl Buttons {
             Buttons::Download => (Key::SpeechDownloadButton, Key::SetupCancel),
             Buttons::Translate => (Key::TranslateAskYes, Key::TranslateAskNo),
             Buttons::DeleteKeep => (Key::TranslationDeleteModel, Key::TranslationKeepModel),
+            Buttons::FullResolution => (Key::Insta360PlayFull, Key::Insta360KeepPreview),
         };
         (i18n::text(accept), i18n::text(refuse))
     }
@@ -62,18 +65,60 @@ pub fn ask(
     );
 }
 
-/// Like [`ask`], with `link` (an address inside `text`) clickable in the body.
-pub fn ask_linked(
+/// Asks whether to play the original of the Insta360 preview the user opened, over `parent`'s
+/// window; `answer` gets true for "Play at full resolution" (the default) and false for "Keep the
+/// preview", Esc or a close. The returned dialog may be closed by the application (`force_close`)
+/// when something else is opened meanwhile.
+pub fn ask_full_resolution(
+    parent: &impl IsA<gtk::Widget>,
+    answer: impl FnOnce(bool) + 'static,
+) -> adw::AlertDialog {
+    let text = format!(
+        "{}\n\n{}",
+        i18n::text(Key::Insta360FullQuestion),
+        i18n::text(Key::Insta360FullDetail)
+    );
+    let dialog = adw::AlertDialog::new(None, Some(&text));
+    let (accept, refuse) = Buttons::FullResolution.labels();
+    dialog.add_responses(&[("refuse", refuse), ("accept", accept)]);
+    dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("accept"));
+    dialog.set_close_response("refuse");
+    dialog
+        .clone()
+        .choose(Some(parent), gio::Cancellable::NONE, move |response| {
+            answer(response == "accept")
+        });
+    dialog
+}
+
+pub use lanterna_core::media::sleep::PowerChoice;
+
+/// Asks `text` over `parent`'s window with Cancel as the default answer and "Do it now" as the
+/// second one. The returned dialog may be closed by the application (`force_close`) when time runs
+/// out, and its text may change while it is open.
+pub fn ask_power(
     parent: &impl IsA<gtk::Widget>,
     text: &str,
-    link: &str,
-    buttons: Buttons,
-    answer: impl FnOnce(bool) + 'static,
-) {
-    let dialog = adw::AlertDialog::new(None, None);
-    dialog.set_body_use_markup(true);
-    dialog.set_body(&linked_markup(text, link));
-    present(parent, dialog, buttons, answer);
+    answer: impl FnOnce(PowerChoice) + 'static,
+) -> adw::AlertDialog {
+    let dialog = adw::AlertDialog::new(None, Some(text));
+    dialog.add_responses(&[
+        ("cancel", i18n::text(Key::SetupCancel)),
+        ("now", i18n::text(Key::SleepNow)),
+    ]);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("closed");
+    dialog
+        .clone()
+        .choose(Some(parent), gio::Cancellable::NONE, move |response| {
+            answer(match response.as_str() {
+                "now" => PowerChoice::Now,
+                "cancel" => PowerChoice::Cancel,
+                _ => PowerChoice::Closed,
+            });
+        });
+    dialog
 }
 
 /// How often a question that the application may take back looks at the flag that says so.
@@ -117,17 +162,6 @@ pub fn ask_with_check(
         open.set(false);
         answer(response == "accept", tick.is_active());
     });
-}
-
-/// `text` as Pango markup, with every occurrence of `link` turned into a link to it. All the rest is
-/// escaped, so a folder name with `<` or `&` in it cannot break the markup.
-pub fn linked_markup(text: &str, link: &str) -> String {
-    let escaped = gtk::glib::markup_escape_text(text).to_string();
-    let target = gtk::glib::markup_escape_text(link).to_string();
-    if target.is_empty() {
-        return escaped;
-    }
-    escaped.replace(&target, &format!("<a href=\"{target}\">{target}</a>"))
 }
 
 fn present(

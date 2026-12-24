@@ -82,7 +82,8 @@ final class EmptyStateView: NSView {
     /// Asks for the thumbnails of the rows shown that are not on hand yet.
     func loadThumbnails() {
         guard !isHidden, shownRows > 0 else { return }
-        let missing = recentEntries.prefix(shownRows).filter { rows.images[rows.thumbKey($0)] == nil }
+        // An address has no thumbnail: reading it would use the network just to show the start screen.
+        let missing = recentEntries.prefix(shownRows).filter { !SourceName.isAddress($0.path) && rows.images[rows.thumbKey($0)] == nil }
         guard !missing.isEmpty else { return }
         thumbnails.request(missing.map { ($0.path, RecentRules.resumePosition($0) ?? 0) }) { [weak self] path, position, image in
             self?.rows.images[RecentRowsView.ThumbKey(path: path, position: position)] = image
@@ -103,8 +104,8 @@ final class EmptyStateView: NSView {
         relayout()
     }
 
-    /// Places the block: the lantern, the name, the hint and the button as before, or, when files can be continued
-    /// and fit, the name, the button, the heading and the rows (no lantern, as on Windows).
+    /// Places the block: the lantern, the name, the hint and the button, or, when files can be continued and at
+    /// least one row fits, a small lantern, the name, the button, the heading and the rows (as on Windows).
     private func relayout() {
         let size = bounds.size
         shownRows = RecentRules.visibleRows(client: size, entries: recentEntries.count)
@@ -112,13 +113,18 @@ final class EmptyStateView: NSView {
         let blockSize = RecentRules.size(client: size, rows: shownRows)
         let y = ((size.height - blockSize.height) / 2).rounded()
         block.frame = CGRect(x: ((size.width - blockSize.width) / 2).rounded(), y: y, width: blockSize.width, height: blockSize.height)
-        lantern.isHidden = rowsShown
         hint.isHidden = rowsShown
         rows.isHidden = !rowsShown
         if rowsShown {
-            name.frame = centred(CGRect(x: 0, y: 0, width: blockSize.width, height: RecentRules.titleH), name)
+            let top = RecentRules.lanternSlot
+            name.frame = centred(CGRect(x: 0, y: top, width: blockSize.width, height: RecentRules.titleH), name)
             let w = min(Theme.emptyButtonW, blockSize.width)
-            button.frame = CGRect(x: (blockSize.width - w) / 2, y: RecentRules.buttonY, width: w, height: RecentRules.buttonH)
+            button.frame = CGRect(x: (blockSize.width - w) / 2, y: top + RecentRules.buttonY, width: w, height: RecentRules.buttonH)
+            // The small lantern's art starts at the top of the block, centred above the name.
+            let g = Theme.lanternSize, k = Theme.lanternCompact
+            lantern.scale = k
+            lantern.frame = CGRect(
+                x: ((size.width - g) / 2).rounded(), y: (y - g / 2 - (Theme.lanternTop - g / 2) * k).rounded(), width: g, height: g)
             rows.frame = block.bounds
             rows.setEntries(Array(recentEntries.prefix(shownRows)))
             loadThumbnails()
@@ -216,7 +222,7 @@ final class EmptyButton: NSView {
         super.init(frame: .zero)
         label.font = .systemFont(ofSize: Theme.fontBody, weight: .semibold)
         label.textColor = Theme.ink
-        icon.image = SymbolCache.image(Theme.symbolFolder, pointSize: Theme.iconSize)
+        icon.image = IconArt.image(.folder, size: Theme.panelIconSize)
         icon.contentTintColor = Theme.ink
         addSubview(icon)
         addSubview(label)

@@ -78,6 +78,32 @@ fn shader_opts_lists_every_parameter_of_the_shader() {
 }
 
 #[test]
+fn shader_opts_of_a_cubemap_select_mode_2_and_keep_the_view_forward() {
+    let p =
+        crate::video360::projection::Projection::eac(crate::video360::gopro::EacLayout::max_5k());
+    assert_eq!(p.eac, Some(crate::video360::gopro::EacLayout::max_5k()));
+    assert!(p.is_360() && !p.is_unsupported() && !p.can_level());
+    let v = ViewState::initial(&p);
+    assert_eq!(
+        (v.yaw, v.pitch, v.roll, v.fov),
+        (0.0, 0.0, 0.0, FOV_DEFAULT)
+    );
+    let o = shader_opts(&v, &p, true);
+    assert!(o.contains("eq_mode=2"), "{o}");
+    // The levelling stays the identity: the camera's motion data is not used.
+    assert!(
+        o.contains("eq_lv_00=1.000000") && o.contains("eq_lv_01=0.000000"),
+        "{o}"
+    );
+    for line in SHADER_SOURCE
+        .lines()
+        .filter_map(|l| l.strip_prefix("//!PARAM "))
+    {
+        assert!(o.contains(&format!("{}=", line.trim())), "missing {line}");
+    }
+}
+
+#[test]
 fn shader_opts_of_a_dual_fisheye_lists_every_parameter_and_the_lenses() {
     let mut lenses = DualFisheye::nominal(190.0);
     lenses.lenses[1].roll = -12.5;
@@ -189,20 +215,131 @@ fn equirectangular_videos_are_untouched_by_the_levelling() {
     };
     assert_eq!(shader_opts(&v, &p, true), shader_opts(&v, &p, false));
     assert_eq!(lv(&shader_opts(&v, &p, true)), IDENTITY_ROWS);
-    // ...even for a projection that carries a level, once it is not a dual fisheye.
+    // ...even for a projection that carries the camera's level of a dual fisheye, once it is not one.
     let lenses =
         DualFisheye::nominal(190.0).with_level(Some("Insta360 X5"), (1, 1), [-0.5, 0.5, 0.5]);
     let mut q = crate::video360::projection::Projection::dual_fisheye(lenses);
     q.kind = crate::video360::projection::ProjectionKind::Equirectangular;
     assert_eq!(lv(&shader_opts(&v, &q, true)), IDENTITY_ROWS);
-    // ...and the equirectangular path of the shader never reads it.
-    let mode0 = SHADER_SOURCE.split("vec4 hook() {").nth(1).expect("hook");
-    assert!(!mode0.contains("level(") && !mode0.contains("eq_lv_"));
-    let level_calls: Vec<_> = SHADER_SOURCE.match_indices("level(").collect();
+}
+
+#[test]
+fn the_pose_of_a_panorama_picture_levels_it_only_while_levelling_is_on() {
+    let rot = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let p = Projection {
+        level: Some(rot),
+        ..ProjectionOverride::Equirectangular {
+            stereo: StereoLayout::Mono,
+        }
+        .to_projection()
+    };
+    assert!(p.can_level());
+    let v = ViewState::initial(&p);
+    let on = lv(&shader_opts(&v, &p, true));
+    assert_eq!(on, rot.iter().flatten().copied().collect::<Vec<_>>());
+    assert_eq!(lv(&shader_opts(&v, &p, false)), IDENTITY_ROWS);
+    assert_eq!(level_rotation(&p, true), Some(rot));
+    assert_eq!(level_rotation(&p, false), None);
+    // Another kind of picture ignores it.
+    let q = Projection {
+        kind: ProjectionKind::Eac,
+        ..p
+    };
+    assert_eq!(level_rotation(&q, true), None);
+    assert!(!q.can_level());
+}
+
+#[test]
+fn the_picture_is_placed_on_the_sphere_for_equirectangular_pictures_only() {
+    let off = |o: &str| {
+        let get = |name: &str| -> f64 {
+            o.split(',')
+                .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+                .expect(name)
+                .parse()
+                .expect("number")
+        };
+        (get("eq_off_h"), get("eq_off_v"))
+    };
+    let crop = Projection {
+        center_h: 45.0,
+        center_v: -20.5,
+        coverage_h: 90.0,
+        coverage_v: 60.0,
+        ..ProjectionOverride::Equirectangular {
+            stereo: StereoLayout::Mono,
+        }
+        .to_projection()
+    };
+    let v = ViewState::default();
+    assert_eq!(off(&shader_opts(&v, &crop, true)), (45.0, -20.5));
+    // Out of range values are held in range, and every other picture is at the middle.
+    let wild = Projection {
+        center_h: 700.0,
+        center_v: f64::NAN,
+        ..crop
+    };
+    assert_eq!(off(&shader_opts(&v, &wild, true)), (180.0, 0.0));
+    for kind in [
+        ProjectionKind::DualFisheye,
+        ProjectionKind::Eac,
+        ProjectionKind::Flat,
+    ] {
+        let p = Projection { kind, ..crop };
+        assert_eq!(off(&shader_opts(&v, &p, true)), (0.0, 0.0), "{kind:?}");
+    }
+    assert_eq!(off(&shader_opts(&v, &Projection::flat(), true)), (0.0, 0.0));
+}
+
+/// The part of the shader that draws an equirectangular picture, in the form the ports copy.
+fn shader_source_of(name: &str) -> &'static str {
+    let start = SHADER_SOURCE.find(name).expect(name);
+    &SHADER_SOURCE[start..start + 600.min(SHADER_SOURCE.len() - start)]
+}
+
+#[test]
+fn the_shader_places_the_picture_and_levels_it_in_mode_0() {
+    // The longitude is measured from the middle of the picture and wrapped to (-pi, pi], the
+    // latitude too, before the coverage division.
+    let to_uv = shader_source_of("vec3 to_uv(vec3 d) {");
     assert!(
-        level_calls.len() >= 3,
-        "definition and the dual-fisheye calls"
+        to_uv.contains("float lon = atan(d.x, d.z) - radians(uOffH);"),
+        "{to_uv}"
     );
+    assert!(
+        to_uv.contains("lon -= 2.0 * PI * ceil((lon - PI) / (2.0 * PI));"),
+        "{to_uv}"
+    );
+    assert!(
+        to_uv.contains("float lat = asin(clamp(d.y, -1.0, 1.0)) - radians(uOffV);"),
+        "{to_uv}"
+    );
+    assert!(
+        to_uv.contains("0.5 + lon / radians(uCovH)")
+            && to_uv.contains("0.5 - lat / radians(uCovV)")
+    );
+    // A picture that wraps all round keeps its seam whatever its place.
+    assert!(
+        SHADER_SOURCE.contains("uv.x = (uCovH >= 359.9) ? fract(uv.x) : clamp(uv.x, 0.0, 1.0);")
+    );
+    // Both parameters exist, within the ranges the options keep them in.
+    for (name, limit) in [("eq_off_h", "180"), ("eq_off_v", "90")] {
+        let at = SHADER_SOURCE.find(&format!("//!PARAM {name}")).expect(name);
+        let decl = &SHADER_SOURCE[at..at + 180];
+        assert!(
+            decl.contains(&format!("//!MINIMUM -{limit}"))
+                && decl.contains(&format!("//!MAXIMUM {limit}")),
+            "{decl}"
+        );
+    }
+    // The pose turns every ray into the picture's frame before it is looked up, also when the
+    // output pixel covers several source pixels.
+    let mode0 = SHADER_SOURCE
+        .split("vec4 sphere_pixel(")
+        .nth(1)
+        .expect("hook");
+    assert!(mode0.contains("vec3 d0 = level(r0);"));
+    assert!(mode0.contains("to_uv(level(ray(pos + o * px, aspect)))"));
 }
 
 #[test]

@@ -1,10 +1,12 @@
 //! The settings panel of the compositor.
 
+use lanterna_core::panels::gear::gear_width;
+
 use crate::draw::SettingsUi;
 use crate::draw::Ui;
 use crate::draw::gfx::Result;
 use crate::panels::playlist::playlist_panel::PlaylistPanel;
-use crate::panels::settings::settings_panel::{Part, Row, SettingsPanel};
+use crate::panels::settings::settings_panel::{PanelKind, Part, Row, rows_panel};
 use crate::platform::util::Rect;
 use crate::theme;
 
@@ -15,7 +17,9 @@ impl Ui {
 
     pub fn open_settings(&mut self, rows: Vec<Row>) -> Result<()> {
         let height = self.settings_rect_px().h / self.scale;
-        self.replace_overlay(|_, t| SettingsUi::bare(SettingsPanel::new(rows, height), t))
+        self.replace_overlay(|_, t| {
+            SettingsUi::bare(rows_panel(PanelKind::Settings, rows, height), t)
+        })
     }
 
     pub fn close_settings(&mut self) -> Result<()> {
@@ -23,6 +27,8 @@ impl Ui {
         self.settings = None;
         if self.content_width_px() != before {
             self.layout();
+        } else {
+            self.layout_prompts();
         }
         Ok(())
     }
@@ -51,6 +57,8 @@ impl Ui {
         let before = self.content_width_px();
         let h = self.settings_rect_px().h / self.scale;
         let playlist_w = PlaylistPanel::width_for(self.client_dip().0);
+        let gear_w = gear_width(self.client_dip().0);
+        let gear_max_h = self.gear_max_height_dip();
         if let Some(s) = self.settings.as_mut() {
             s.model.set_height(h);
             if let Some(a) = s.about.as_mut() {
@@ -58,6 +66,13 @@ impl Ui {
             }
             if let Some(p) = s.playlist.as_mut() {
                 p.set_size(playlist_w, h);
+            }
+            if let Some(e) = s.edit.as_mut() {
+                e.panel.set_height(h);
+            }
+            if let Some(g) = s.gear.as_mut() {
+                g.width = gear_w;
+                g.set_max_height(gear_max_h);
             }
         }
         let w = self.shortcuts_width();
@@ -71,6 +86,9 @@ impl Ui {
 
     /// Where the overlay sits when fully shown, in client pixels.
     pub fn settings_rect_px(&self) -> Rect {
+        if self.gear_ref().is_some() {
+            return self.gear_rect_px();
+        }
         let w = self.overlay_width() * self.scale;
         let inset = (theme::SETTINGS_INSET * self.scale).round();
         Rect::new(

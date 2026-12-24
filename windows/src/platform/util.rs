@@ -2,7 +2,9 @@
 
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 
-pub use lanterna_kit::util::{Rect, fmt_time, interface_language, os_languages, wide};
+pub use lanterna_kit::util::{
+    Rect, fmt_bar_time, fmt_time, interface_language, os_languages, wide,
+};
 
 /// AppUserModelID shared by the process (taskbar grouping, "now playing" name) and the installer's
 /// Start menu shortcut (formerly in the Inno Setup script).
@@ -41,27 +43,6 @@ pub fn wheel_delta(wp: WPARAM) -> i32 {
 
 /// Number of wheel units in one notch (`WHEEL_DELTA`).
 pub const WHEEL_NOTCH: i32 = 120;
-
-/// Collects the wheel deltas that are smaller than a notch, as a precision touchpad or a free-spinning wheel
-/// sends them, and hands out whole notches. A change of direction drops what was collected.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct WheelRest(i32);
-
-impl WheelRest {
-    /// Adds a wheel report and returns the whole notches now complete (positive up, negative down).
-    pub fn push(&mut self, delta: i32) -> i32 {
-        if delta == 0 {
-            return 0;
-        }
-        if self.0 != 0 && (self.0 < 0) != (delta < 0) {
-            self.0 = 0;
-        }
-        self.0 += delta;
-        let notches = self.0 / WHEEL_NOTCH;
-        self.0 -= notches * WHEEL_NOTCH;
-        notches
-    }
-}
 
 #[cfg(test)]
 mod tests;

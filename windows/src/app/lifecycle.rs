@@ -2,9 +2,8 @@
 
 use crate::app::integrations;
 use crate::app::{
-    App, AppInit, Drag, EndSessionAction, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH,
-    TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT,
-    TIMER_OSD, TIMER_REBUILD, TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING, end_session_action,
+    ALL_TIMERS, App, AppInit, Drag, EndSessionAction, TIMER_REBUILD, TIMER_UPDATE,
+    TIMER_VOLUME_COLLAPSE, end_session_action,
 };
 use crate::draw::Ui;
 use crate::draw::anim::Animator;
@@ -13,10 +12,12 @@ use crate::i18n::language;
 use crate::menus::menu::Aspect;
 use crate::panels::settings::preferences::{self, AbLoop};
 use crate::platform::timing;
-use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
+use crate::platform::util::WHEEL_NOTCH;
+use crate::speech::speech_ui;
 use crate::video::engine::CoreEvent;
 use crate::window::{self};
-use lanterna_core::{PlaybackState, Projection, Repeat};
+use lanterna_core::input::WheelSteps;
+use lanterna_core::{MediaProfile, PlaybackState, Projection, Repeat};
 use std::cell::OnceCell;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -42,6 +43,8 @@ impl App {
             win,
         } = init;
         let loading = opts.starts_with_media;
+        let speech = speech_ui::SpeechUi::new(speech_dirs, &events, hwnd, opts.measure);
+        let cast = crate::cast::CastState::new(&events);
         let dpi = opts.dpi_override.unwrap_or_else(|| window::dpi_of(hwnd));
         let center_first_video = settings.window.is_none();
         App {
@@ -76,10 +79,10 @@ impl App {
             video_fit_pending: None,
             integrations: integrations::Integrations::default(),
             language_updates: language::LanguageUpdates::default(),
-            cast: crate::cast::CastState::new(),
-            speech: speech_ui::SpeechUi::new(speech_dirs),
-            auto: auto_translate_ui::AutoUi::default(),
-            translate: translate_ui::TranslateUi::new(),
+            cast,
+            remote: crate::phone_remote::PhoneRemote::default(),
+            speech,
+            subtitle_sync: crate::tracks::sync::SubtitleUi::default(),
             pending_menu: None,
             menu_open: false,
             repeat: Repeat::Off,
@@ -91,17 +94,28 @@ impl App {
             aspect: Aspect::Auto,
             topmost: false,
             settings_open: false,
+            statistics_poll: None,
+            image_info_poll: None,
+            photo_edit: Default::default(),
+            address_dialog_open: false,
             about_open: false,
             shortcuts_open: false,
             playlist_open: false,
+            gear_open: false,
+            gear_status: None,
             dirty_settings: false,
             st: PlaybackState {
                 speed: 1.0,
                 ..PlaybackState::default()
             },
             file_prefs: lanterna_core::FilePrefs::default(),
+            log_colors: Default::default(),
+            lut_target: None,
             info: None,
+            last_subtitle_track: None,
+            last_secondary_subtitle_track: None,
             has_media: false,
+            profile: MediaProfile::default(),
             loading,
             engine_ready: false,
             folder: None,
@@ -118,8 +132,9 @@ impl App {
             drag: Drag::None,
             press: None,
             ignore_next_up: false,
-            wheel_rest: Default::default(),
+            wheel_rest: WheelSteps::new(f64::from(WHEEL_NOTCH)),
             focus: None,
+            focus_visible: false,
             scrub: None,
             seek_shown: None,
             osd_alpha: 0.0,
@@ -130,14 +145,22 @@ impl App {
             thumb_wanted: None,
             thumb_shown_for: None,
             last_tooltip: None,
+            bar_tooltip_candidate: None,
+            bar_tooltip_for: None,
+            volume_opening: Default::default(),
             projection: Projection::flat(),
             proj_choice: None,
             look: None,
+            image_pan: None,
+            model_drag: None,
+            pinch_distance: None,
+            model: Default::default(),
             inertia: None,
             inertia_t: Instant::now(),
             view_reset: None,
             orient_pressed: false,
             epoch: Instant::now(),
+            series: crate::series::SeriesState::new(),
             shutting_down: false,
             closing_engine: false,
             closing_recent: false,
@@ -151,11 +174,21 @@ impl App {
         match Ui::new(self.hwnd, self.scale, client) {
             Ok(ui) => self.ui = Some(ui),
             Err(e) => {
-                log::error!("cannot create the UI layer: {e}");
-                return;
+                // The GPU may be resetting (typical at logon): the rebuild path retries on a
+                // timer, so the window does not stay black until the next start.
+                let delay = rebuild_retry_delay_ms(self.rebuild_attempts);
+                log::error!("cannot create the UI layer ({e}); retrying in {delay} ms");
+                self.rebuild_pending = true;
+                self.rebuild_attempts = self.rebuild_attempts.saturating_add(1);
+                // SAFETY: plain timer call on our own window.
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_REBUILD, delay, None);
+                }
             }
         }
-        self.after_geometry_change();
+        if self.ui.is_some() {
+            self.after_geometry_change();
+        }
         if self.loading {
             self.show_controls();
         } else if !self.opts.measure {
@@ -177,8 +210,10 @@ impl App {
     }
 
     pub(crate) fn rebuild_ui(&mut self) {
-        log::warn!("graphics device lost, rebuilding the UI layer");
+        log::warn!("rebuilding the UI layer");
         self.rebuild_pending = false;
+        self.release_gear_capture();
+        self.park_photo_edit();
         self.ui = None;
         let client = self.client();
         match Ui::new(self.hwnd, self.scale, client) {
@@ -203,18 +238,41 @@ impl App {
                 return;
             }
         }
-        self.after_geometry_change();
-        if self.win.audio {
+        // The new layer has no panel: close whatever the app believed was open, so both agree.
+        if !self.restore_photo_edit() {
+            self.close_settings();
+        }
+        if std::mem::take(&mut self.volume_opening).closing {
+            // SAFETY: plain timer call on our own window.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME_COLLAPSE);
+            }
+        }
+        if self.win.is_compact() {
+            self.sync_layout();
             self.sync_audio_labels();
             if let Some(ui) = &mut self.ui {
                 ui.set_audio_cover(self.cover.clone());
             }
+        } else if self.win.is_pip() {
+            self.with_ui(|ui| ui.set_pip(true));
+        } else {
+            self.sync_layout();
         }
         if self.empty_visible() {
             self.sync_recent_view();
         }
-        // The new layer has no panel: close whatever the app believed was open, so both agree.
-        self.close_settings();
+        // The new layer shows the 3D model that is open again.
+        self.model_attach_chain();
+        // Restore the bar model before after_geometry_change() reconciles keyboard focus.
+        self.sync_bar();
+        self.after_geometry_change();
+        if let Some(id) = self.focus
+            && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
+        {
+            w.focused = self.focus_visible;
+        }
+        self.sync_volume_expand();
         self.redraw_all();
     }
 
@@ -237,6 +295,7 @@ impl App {
         self.dirty_empty = true;
         self.dirty_settings = true;
         self.needs_commit = true;
+        self.sync_hdr_screen();
         self.flush();
     }
 
@@ -256,44 +315,37 @@ impl App {
         }
     }
 
-    pub fn close_requested(&mut self) {
-        if self.shutting_down {
-            return;
-        }
-        self.shutting_down = true;
-        self.save_settings();
+    /// Hides the window and stops every timer of the app: nothing may tick and repaint while the
+    /// engine and the jobs shut down, however the session ends.
+    fn hide_and_stop_timers(&self) {
         // SAFETY: plain window calls on our own window.
         unsafe {
-            for id in [
-                TIMER_ANIM,
-                TIMER_IDLE,
-                TIMER_CLICK,
-                TIMER_OSD,
-                TIMER_THUMB,
-                TIMER_MEASURE,
-                TIMER_MEASURE_LIMIT,
-                TIMER_INTEGRATE,
-                TIMER_UPDATE,
-                TIMER_CAST_SEARCH,
-                TIMER_CAST_TICK,
-                TIMER_CAST_RECAST,
-                TIMER_WORKING,
-                TIMER_REBUILD,
-            ] {
+            for id in ALL_TIMERS {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+    }
+
+    pub fn close_requested(&mut self) {
+        if self.shutting_down || self.leave_editor_for(App::close_requested) {
+            return;
+        }
+        self.shutting_down = true;
+        self.stop_phone_remote();
+        self.intro_closed();
+        self.stop_statistics_poll();
+        self.stop_image_info();
+        self.save_settings();
+        self.hide_and_stop_timers();
         self.thumbs = None;
         self.integrations = integrations::Integrations::default();
         self.cast_shutdown();
         self.speech_shutdown();
-        self.translation_shutdown();
+        self.cancel_subtitle_sync(false);
         self.closing_recent = self.stop_recent();
-        self.closing_engine = self.engine_ready || self.has_media;
-        if self.closing_engine {
-            self.engine.shutdown();
-        }
+        self.closing_engine = self.engine_ready || self.has_media || self.engine.has_player();
+        self.engine.shutdown();
         if self.closing_engine || self.closing_recent {
             // Safety net: if mpv ever hangs while stopping, do not leave a zombie process.
             std::thread::spawn(|| {
@@ -315,35 +367,23 @@ impl App {
         let already = self.shutting_down;
         if !already {
             self.shutting_down = true;
-            self.auto.question_withdrawn(false);
+            self.stop_phone_remote();
+            self.intro_closed();
+            self.stop_statistics_poll();
+            self.stop_image_info();
             self.save_settings();
-            // SAFETY: plain window calls on our own window.
-            unsafe {
-                for id in [
-                    TIMER_ANIM,
-                    TIMER_IDLE,
-                    TIMER_CLICK,
-                    TIMER_OSD,
-                    TIMER_THUMB,
-                    TIMER_MEASURE,
-                    TIMER_MEASURE_LIMIT,
-                    TIMER_INTEGRATE,
-                    TIMER_UPDATE,
-                    TIMER_WORKING,
-                    TIMER_REBUILD,
-                ] {
-                    let _ = KillTimer(Some(self.hwnd), id);
-                }
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
-            }
+            self.hide_and_stop_timers();
             self.thumbs = None;
             self.integrations = integrations::Integrations::default();
+            // Jobs that start child processes are told to stop. The TV is told to stop in the
+            // background and waited for below, inside the time of the loop that waits for the engine.
+            self.cast.mode.quit();
+            self.speech_shutdown();
+            self.cancel_subtitle_sync(false);
             self.closing_recent = self.stop_recent();
-            self.closing_engine = self.engine_ready || self.has_media;
-            if self.closing_engine {
-                // The worker saves the resume position first, then stops mpv.
-                self.engine.shutdown();
-            }
+            self.closing_engine = self.engine_ready || self.has_media || self.engine.has_player();
+            // The worker saves the resume position first, then stops mpv.
+            self.engine.shutdown();
         }
         // Wait (bounded) for the worker, so the position is on disk before we return.
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -359,6 +399,9 @@ impl App {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+        // What is left of the time goes to the stop on its way to the TV.
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        self.cast.mode.stops().wait(left);
         if action == EndSessionAction::SaveAndClose || already {
             self.destroy_window();
         }
@@ -375,8 +418,9 @@ impl App {
         if self.opts.measure {
             return;
         }
-        self.settings.volume = self.st.volume.round().clamp(0.0, 130.0) as u32;
-        if !self.win.audio
+        // The state holds the user's volume, never the faded output.
+        self.settings.volume = self.st.volume.round().clamp(0.0, lanterna_core::VOLUME_MAX) as u32;
+        if !self.win.is_compact()
             && self.video_fit_pending.is_none()
             && let Some(g) = window::capture_geometry(self.hwnd, &self.win)
         {
@@ -388,7 +432,7 @@ impl App {
         if let Some(width) = self.win.audio_width {
             let dir = self.config_dir.clone();
             self.engine.run("save audio width", move |_| {
-                crate::audio_mode::frame::save_audio_width(&dir, width)
+                lanterna_core::common::audio_window::save_width(&dir, width)
             });
         }
     }
@@ -420,15 +464,8 @@ pub fn thumbnails_dir(
 
 /// `%LOCALAPPDATA%` (the non-roaming data folder), when the shell knows it.
 pub fn local_app_data() -> Option<std::path::PathBuf> {
-    use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-    // SAFETY: the returned string is copied and freed with CoTaskMemFree.
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const _));
-        s.map(std::path::PathBuf::from)
-    }
+    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT};
+    lanterna_kit::util::known_folder(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT).ok()
 }
 
 /// Delay before the next try after `attempts` failed rebuilds in a row: 0.5 s, doubling up to 8 s.

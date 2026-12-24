@@ -9,10 +9,10 @@ import Testing
         let a = AbLoop.off.advance(at: 83)
         #expect(a == .point(83))
         #expect(a.range == nil)
-        #expect(a.menuKey == .menuSetPointB)
+        #expect(a.menuTitle == Strings.text(.menuSetPointB))
         let active = a.advance(at: 130)
         #expect(active == .range(83, 130))
-        #expect(active.menuKey == .menuClearAb)
+        #expect(active.menuTitle == Strings.text(.menuClearAb))
         #expect(active.advance(at: 90) == .off)
     }
 
@@ -133,80 +133,6 @@ final class LoopOnTheSeekBarTests: XCTestCase {
 }
 
 @Suite struct VideoMenuTests {
-    private func state(_ edit: (inout MenuState) -> Void = { _ in }) -> MenuState {
-        var s = MenuState()
-        s.hasMedia = true
-        s.canRepeatAb = true
-        s.playlistCount = 3
-        edit(&s)
-        return s
-    }
-
-    @Test func fillScreenAndRotationAreCheckedAndOffForAudioAnd360() {
-        let s = state { $0.fillScreen = true; $0.rotation = 90 }
-        let options = MenuModel.pictureOptions(s)
-        guard case .item(.toggleFillScreen, _, let checked, let enabled, let key) = options[0] else { Issue.record("no fill item"); return }
-        #expect(checked && enabled)
-        #expect(key == MenuKey(KeyChord.char("z")))
-        #expect(MenuModel.rotations(s).map(\.title) == ["0°", "90°", "180°", "270°"])
-        #expect(MenuModel.rotations(s).compactMap { if case .item(_, let t, true, _, _) = $0 { t } else { nil } } == ["90°"])
-        for edit in [{ (s: inout MenuState) in s.isAudioFile = true }, { (s: inout MenuState) in s.is360 = true }] {
-            let off = MenuModel.pictureOptions(state(edit))
-            guard case .item(_, _, _, false, _) = off[0], case .submenu(_, false, _) = off[1] else { Issue.record("still enabled"); return }
-        }
-    }
-
-    @Test func playbackShowsTheLoopStateAndWhatThePlaylistAllows() {
-        var s = state { $0.playlistCount = 1 }
-        for (loop, key, checked) in [(AbLoop.off, Key.menuRepeatAb, false), (.point(1), .menuSetPointB, true), (.range(1, 2), .menuClearAb, true)] {
-            s.abLoop = loop
-            let items = MenuModel.playbackExtras(s)
-            guard case .item(.repeatAb, let title, let c, true, let k) = items[0] else { Issue.record("no A-B item"); return }
-            #expect(title == Strings.text(key) && c == checked)
-            #expect(k == MenuKey(KeyChord.char("b")))
-            // One file: nothing to shuffle, but the playlist still opens.
-            guard case .item(.toggleShuffle, _, _, false, _) = items[1], case .item(.openPlaylist, _, _, true, let pk) = items[2] else {
-                Issue.record("wrong shuffle or playlist entry"); return
-            }
-            #expect(pk == MenuKey(KeyChord.char("p", .command)))
-        }
-        s.playlistCount = 3
-        s.shuffled = true
-        s.pip = true
-        s.canRepeatAb = false
-        let items = MenuModel.playbackExtras(s)
-        guard case .item(.repeatAb, _, _, false, _) = items[0], case .item(.toggleShuffle, _, true, true, _) = items[1],
-            case .item(.openPlaylist, _, _, false, _) = items[2]
-        else { Issue.record("wrong state"); return }
-    }
-
-    @Test func theMenuRulesFollowThePicture() {
-        var c = MenuContext(hasMedia: true, canRepeatAb: true, playlistCount: 2)
-        #expect(MenuRules.isEnabled(.fillScreen, c) && MenuRules.isEnabled(.rotateMenu, c))
-        #expect(MenuRules.isEnabled(.repeatAb, c) && MenuRules.isEnabled(.shuffle, c) && MenuRules.isEnabled(.playlist, c))
-        c.is360 = true
-        #expect(!MenuRules.isEnabled(.fillScreen, c) && !MenuRules.isEnabled(.rotateMenu, c))
-        c.pip = true
-        #expect(!MenuRules.isEnabled(.playlist, c))
-        c.playlistCount = 1
-        #expect(!MenuRules.isEnabled(.shuffle, c))
-    }
-
-    @Test func theNewKeysAreInTheTable() {
-        #expect(KeyMap.action(keyCode: 255, characters: "b", modifiers: []) == .repeatAb)
-        #expect(KeyMap.action(keyCode: 255, characters: "z", modifiers: []) == .toggleFillScreen)
-        #expect(KeyMap.action(keyCode: 255, characters: "p", modifiers: []) == .previousFile)
-        #expect(KeyMap.action(keyCode: 255, characters: "p", modifiers: .command) == nil)
-        #expect(MenuKey.of(.playlist) == MenuKey(KeyChord.char("p", .command)))
-        let groups = ShortcutGroups.from(KeyBindings.all)
-        let video = groups.first { $0.title == Strings.text(.menuVideo) }
-        #expect(video?.entries.map(\.description) == [Strings.text(.shortcutFillScreen)])
-        #expect(video?.entries.first?.alternatives == [["Z"]])
-        let all = groups.flatMap(\.entries)
-        #expect(all.first { $0.description == Strings.text(.shortcutRepeatAb) }?.alternatives == [["B"]])
-        #expect(all.first { $0.description == Strings.text(.shortcutPlaylist) }?.alternatives == [["⌘", "P"]])
-    }
-
     @Test func aRotatedPictureSwapsItsSides() {
         func info(_ rotation: UInt32) -> CGSize {
             var i = MediaInfo(
@@ -220,5 +146,20 @@ final class LoopOnTheSeekBarTests: XCTestCase {
         #expect(info(90) == CGSize(width: 1080, height: 1920))
         #expect(info(180) == CGSize(width: 1920, height: 1080))
         #expect(info(270) == CGSize(width: 1080, height: 1920))
+    }
+
+    @Test func theNewKeysAreInTheTable() {
+        #expect(KeyMap.command(keyCode: 255, characters: "b", modifiers: []) == .repeatAb)
+        #expect(KeyMap.command(keyCode: 255, characters: "z", modifiers: []) == .toggleFillScreen)
+        #expect(KeyMap.command(keyCode: 255, characters: "p", modifiers: []) == .previousFile)
+        #expect(KeyMap.command(keyCode: 255, characters: "p", modifiers: .command) == nil)
+        #expect(MenuKey.of(.playlist) == MenuKey(key: "p", modifiers: .command))
+        let groups = ShortcutGroups.current()
+        let video = groups.first { $0.title == Strings.text(.menuVideo) }
+        #expect(video?.entries.map(\.description) == [Strings.text(.shortcutFillScreen)])
+        #expect(video?.entries.first?.alternatives == [["Z"]])
+        let all = groups.flatMap(\.entries)
+        #expect(all.first { $0.description == Strings.text(.shortcutRepeatAb) }?.alternatives == [["B"]])
+        #expect(all.first { $0.description == Strings.text(.shortcutPlaylist) }?.alternatives == [["⌘", "P"]])
     }
 }

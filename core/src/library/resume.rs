@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::util::{
-    StateFile, file_key, now_secs, read_state_file, set_aside_bad, write_atomic,
-};
+use crate::common::util::{StateFile, now_secs, read_state_file, set_aside_bad, write_atomic};
 use crate::error::{CoreError, Result};
+
+use crate::media::address::source_key;
 
 /// File name inside the data directory.
 pub const RESUME_FILE: &str = "resume.json";
@@ -37,6 +37,55 @@ pub struct FilePrefs {
     pub subtitle_track: Option<SubtitleTrackChoice>,
     /// Rotation in degrees: 0, 90, 180 or 270.
     pub rotation: Option<u32>,
+    /// User-selected playback speed. None uses the default on a direct open.
+    pub speed: Option<f64>,
+}
+
+/// An embedded track ID is stable for the same file. External tracks can be added in any order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum SubtitleRef {
+    Embedded(i64),
+    External(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SyncSelection {
+    pub original: SubtitleRef,
+    pub file: PathBuf,
+    pub title: String,
+    pub original_delay: f64,
+    pub selected: bool,
+}
+
+/// Subtitle choices whose paths and timing need to survive reopening the file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubtitlePrefs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) primary_external: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) secondary: Option<SubtitleRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary_delay: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary_position: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) synchronized: Option<SyncSelection>,
+}
+
+impl SubtitlePrefs {
+    pub fn can_undo_sync(&self) -> bool {
+        self.synchronized.is_some()
+    }
+
+    /// A track has to be added or selected again when the file opens.
+    pub(crate) fn has_tracks(&self) -> bool {
+        self.primary_external.is_some() || self.secondary.is_some() || self.synchronized.is_some()
+    }
+
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// One remembered file. A zero duration means that only preferences are stored.
@@ -55,6 +104,14 @@ pub struct ResumeEntry {
     pub subtitle_track: Option<SubtitleTrackChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
+    #[serde(default, skip_serializing_if = "SubtitlePrefs::is_empty")]
+    pub subtitles: SubtitlePrefs,
+    /// The log-colour conversion chosen for the file (`LogColors::id`). Kept as text so an entry
+    /// written by a later version still loads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_colors: Option<String>,
 }
 
 impl ResumeEntry {
@@ -65,6 +122,7 @@ impl ResumeEntry {
             audio_track: self.audio_track,
             subtitle_track: self.subtitle_track,
             rotation: self.rotation,
+            speed: self.speed,
         }
     }
 
@@ -74,6 +132,7 @@ impl ResumeEntry {
         self.audio_track = prefs.audio_track;
         self.subtitle_track = prefs.subtitle_track;
         self.rotation = prefs.rotation;
+        self.speed = prefs.speed;
     }
 }
 
@@ -85,6 +144,7 @@ impl FilePrefs {
         self.audio_delay = self
             .audio_delay
             .filter(|delay| delay.is_finite() && *delay != 0.0);
+        self.speed = self.speed.filter(|v| (0.25..=4.0).contains(v) && *v != 1.0);
         self.rotation = self.rotation.filter(|r| matches!(r, 90 | 180 | 270));
         self
     }
@@ -184,9 +244,10 @@ pub struct ResumeStore {
     path: PathBuf,
     entries: HashMap<String, ResumeEntry>,
     dirty: bool,
-    /// Keys that were in the file when it was read: one missing from memory now was removed by
-    /// this session, one that is only on disk was added by another running instance.
-    loaded_keys: HashSet<String>,
+    /// Keys this session knows: those in the file when it was read and those it removed. One of
+    /// them missing from memory must not come back from disk; any other key found only on disk
+    /// was added by another running instance.
+    known_keys: HashSet<String>,
     /// The file exists but could not be read: saving would replace it with what is in memory.
     unreadable: bool,
 }
@@ -216,14 +277,17 @@ impl ResumeStore {
         entries.retain(|_, entry| {
             let prefs = entry.preferences().normalized();
             entry.set_preferences(prefs);
-            entry.duration != 0.0 || prefs != FilePrefs::default()
+            entry.duration != 0.0
+                || prefs != FilePrefs::default()
+                || !entry.subtitles.is_empty()
+                || entry.log_colors.is_some()
         });
-        let loaded_keys = entries.keys().cloned().collect();
+        let known_keys = entries.keys().cloned().collect();
         let mut store = ResumeStore {
             path,
             entries,
             dirty: false,
-            loaded_keys,
+            known_keys,
             unreadable,
         };
         store.prune();
@@ -264,7 +328,7 @@ impl ResumeStore {
     /// Reads preferences using the same file identity as playback resume.
     /// An unreadable or unremembered file returns empty preferences.
     pub fn preferences(&self, path: &Path) -> FilePrefs {
-        file_key(path).map_or_else(
+        source_key(path).map_or_else(
             |_| FilePrefs::default(),
             |key| self.preferences_for_key(&key),
         )
@@ -273,7 +337,7 @@ impl ResumeStore {
     /// Replaces the file's preferences in memory. Call [`Self::save`] to persist them.
     /// Zero delays, non-finite delays, zero rotation and unsupported rotations are treated as unset.
     pub fn set_preferences(&mut self, path: &Path, prefs: FilePrefs) -> Result<()> {
-        self.set_preferences_for_key(&file_key(path)?, prefs);
+        self.set_preferences_for_key(&source_key(path)?, prefs);
         Ok(())
     }
 
@@ -284,7 +348,10 @@ impl ResumeStore {
 
     pub(crate) fn set_preferences_for_key(&mut self, key: &str, prefs: FilePrefs) {
         let prefs = prefs.normalized();
-        if prefs == FilePrefs::default() && self.get(key).is_none_or(|entry| entry.duration == 0.0)
+        if prefs == FilePrefs::default()
+            && self.get(key).is_none_or(|entry| {
+                entry.duration == 0.0 && entry.subtitles.is_empty() && entry.log_colors.is_none()
+            })
         {
             self.clear(key);
             return;
@@ -299,6 +366,63 @@ impl ResumeStore {
         self.prune();
     }
 
+    pub(crate) fn subtitle_preferences(&self, key: &str) -> SubtitlePrefs {
+        self.get(key)
+            .map(|entry| entry.subtitles.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_subtitle_preferences(&mut self, key: &str, prefs: SubtitlePrefs) {
+        if self.subtitle_preferences(key) == prefs {
+            return;
+        }
+        let entry = self.entries.entry(key.to_string()).or_default();
+        if prefs.is_empty()
+            && entry.duration == 0.0
+            && entry.preferences() == FilePrefs::default()
+            && entry.log_colors.is_none()
+        {
+            self.clear(key);
+        } else {
+            entry.subtitles = prefs;
+            entry.updated_at = now_secs();
+            self.dirty = true;
+            self.prune();
+        }
+    }
+
+    /// The remembered log-colour choice of a file, as `LogColors::id` text.
+    pub(crate) fn log_colors(&self, key: &str) -> Option<String> {
+        self.get(key).and_then(|entry| entry.log_colors.clone())
+    }
+
+    /// Remembers (`Some`) or forgets (`None`) the log-colour choice of a file.
+    pub(crate) fn set_log_colors(&mut self, key: &str, id: Option<String>) {
+        if self.log_colors(key) == id {
+            return;
+        }
+        let Some(id) = id else {
+            let entry = self.entries.get_mut(key);
+            if let Some(entry) = entry {
+                entry.log_colors = None;
+                let bare = entry.duration == 0.0
+                    && entry.subtitles.is_empty()
+                    && entry.preferences() == FilePrefs::default();
+                if bare {
+                    self.clear(key);
+                } else {
+                    self.dirty = true;
+                }
+            }
+            return;
+        };
+        let entry = self.entries.entry(key.to_string()).or_default();
+        entry.log_colors = Some(id);
+        entry.updated_at = now_secs();
+        self.dirty = true;
+        self.prune();
+    }
+
     fn prune(&mut self) {
         prune_oldest(&mut self.entries);
     }
@@ -306,6 +430,9 @@ impl ResumeStore {
     /// Removes an entry; returns true when it existed.
     pub fn clear(&mut self, key: &str) -> bool {
         let changed = self.entries.remove(key).is_some();
+        if changed {
+            self.known_keys.insert(key.to_string());
+        }
         self.dirty |= changed;
         changed
     }
@@ -315,7 +442,10 @@ impl ResumeStore {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;
         };
-        if entry.preferences() == FilePrefs::default() {
+        if entry.preferences() == FilePrefs::default()
+            && entry.subtitles.is_empty()
+            && entry.log_colors.is_none()
+        {
             return self.clear(key);
         }
         let changed = entry.position != 0.0 || entry.duration != 0.0;
@@ -349,7 +479,7 @@ impl ResumeStore {
                     Some(_) => {
                         merged.insert(key, theirs);
                     }
-                    None if !self.loaded_keys.contains(&key) => {
+                    None if !self.known_keys.contains(&key) => {
                         merged.insert(key, theirs);
                     }
                     None => {}

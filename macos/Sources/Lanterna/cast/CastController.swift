@@ -2,9 +2,9 @@ import AppKit
 import LanternaCore
 
 /// TV casting on the window side: the list of TVs, starting and stopping, and the cast mode in which the window
-/// is a remote control. Everything that talks to the network lives in the core (`CastCoordinator`); this class
-/// turns its reports into what the window shows and the window's commands into calls on it. Port of
-/// `windows/src/cast/cast_ui.rs`. Main thread only, except the observer methods the core calls from its workers.
+/// is a remote control. The cast mode lives in the core (`CastCoordinator`); this class turns its reports into what
+/// the window shows and the window's commands into calls on it. Main thread only, except the observer methods the core
+/// calls from its workers.
 final class CastController: NSObject, CastObserver, @unchecked Sendable {
     /// First search after the start of the application.
     static let firstSearchDelay: TimeInterval = 3
@@ -23,8 +23,6 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
     private(set) var snapshot = CastSnapshot(devices: [], searching: false, session: nil, seq: 0)
     /// The newest `seq` seen in a snapshot or a leave: anything numbered below it is stale.
     private var lastSeq: UInt64 = 0
-    /// A new file is being opened and the cast is on its way out: the window and the transport are local already.
-    private var leavingForNewFile = false
     /// Keep the look of ASS subtitles by burning them in (a menu choice, kept for the session).
     private(set) var keepSubStyle = false
     private var lastSearch: Date?
@@ -39,7 +37,7 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         super.init()
     }
 
-    var session: CastSessionInfo? { leavingForNewFile ? nil : snapshot.session }
+    var session: CastSessionInfo? { snapshot.session }
     var isActive: Bool { session != nil }
     var devices: [CastDeviceItem] { snapshot.devices }
 
@@ -89,15 +87,10 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         DispatchQueue.main.async { [self] in accept(snapshot) }
     }
 
-    /// Reports come from several threads, so an old one can arrive late: it is dropped, and so is any session
-    /// while the cast is leaving (the leave decides the end).
-    private func accept(_ new: CastSnapshot) {
+    /// Snapshots are also taken on the main thread, so one can arrive after a newer one: it is dropped.
+    func accept(_ new: CastSnapshot) {
         guard new.seq > lastSeq else { return }
         lastSeq = new.seq
-        var new = new
-        // The core says there is no cast (a leave it never had to report): nothing is left to wait for.
-        if new.session == nil { leavingForNewFile = false }
-        if leavingForNewFile { new.session = nil }
         snapshot = new
         onChange?()
     }
@@ -108,6 +101,13 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
 
     func onLeft(left: CastLeft) {
         DispatchQueue.main.async { [self] in finish(left) }
+    }
+
+    /// The TV is silent: the file opened in place of the cast one plays.
+    func onPlayNewFile() {
+        DispatchQueue.main.async { [self] in
+            controls.castPlayer?.run("play after casting") { try $0.setPaused(paused: false) }
+        }
     }
 
     func onKnownTvs(tvs: [KnownTv]) {
@@ -121,33 +121,21 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
 
     /// The cast mode ended: the local playback goes on as told, and the notice, if any, is shown.
     private func finish(_ left: CastLeft) {
-        // The list may arrive after the end: the mode is over already.
-        lastSeq = max(lastSeq, left.seq)
-        snapshot.session = nil
-        let castPath = self.castPath
-        let forNewFile = leavingForNewFile
-        leavingForNewFile = false
-        self.castPath = nil
+        if left.seq > lastSeq {
+            lastSeq = left.seq
+            snapshot.session = nil
+        }
         recastTimer?.invalidate()
         if let activity = sleepActivity {
             ProcessInfo.processInfo.endActivity(activity)
             sleepActivity = nil
         }
-        let player = controls.castPlayer
-        // Another file is loaded already (or being opened): the old position and pause state are not its own.
-        let sameFile = !forNewFile && castPath != nil && controls.info?.path == castPath
-        switch sameFile ? left.resume : nil {
-        case nil: break
-        case .play, .pause:
-            let play = left.resume == .play
-            let position = left.position
-            player?.run("resume after casting") {
-                try $0.seekAbsolute(secs: position)
-                try $0.setPaused(paused: !play)
-            }
-        case .restore:
-            let paused = left.wasPaused
-            player?.run("resume after casting") { try $0.setPaused(paused: paused) }
+        let paused = left.paused
+        // The file is at the position of the TV already.
+        controls.castPlayer?.run("resume after casting") { try $0.setPaused(paused: paused) }
+        if left.notice == .ended, goesOn() {
+            onChange?()
+            return
         }
         if let notice = left.notice {
             let shown = CastModel.notice(notice)
@@ -156,20 +144,38 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         onChange?()
     }
 
+    /// The file ended on the TV and another one of its selection follows there: it is on its way, and `nextLoaded`
+    /// casts it.
+    func goesOn() -> Bool {
+        guard controls.hasMedia, let coordinator, controls.series.tvEnded(), coordinator.nextFileFollows() else { return false }
+        controls.series.startNextFile()
+        return true
+    }
+
+    /// The file that has just loaded goes to the TV when it follows the one that ended there.
+    func nextLoaded() {
+        guard let tv = coordinator?.tvForNext() else { return }
+        start(deviceId: tv)
+        coordinator?.nextFileDone()
+    }
+
     // MARK: Starting and stopping
 
     func start(deviceId: UInt64) {
         guard !isActive, controls.hasMedia, let coordinator, let info = controls.info, let player = controls.castPlayer?.player else { return }
-        let local = controls.localState
+        if controls.leaveEditor(for: { [weak self] in self?.start(deviceId: deviceId) }) { return }
+        // A file that has just loaded for the TV is told before its own state, so that one is read from the player.
+        let local = coordinator.tvForNext() == nil ? controls.localState : player.state()
         let title = controls.castTitle
         let request = CastRequest(
             deviceId: deviceId, path: info.path, title: title, position: local.position, duration: local.duration,
             volume: min(max(local.volume, 0), 100), paused: local.paused, quality: controls.castQuality,
             audioTrack: local.audioTrack, subTrack: local.subtitleTrack, keepSubStyle: keepSubStyle)
         guard coordinator.start(player: player, request: request) else { return }
+        // Casting and the synchronization compete for the same disk and ffmpeg: the run stops, and does not come back.
+        controls.stopSubtitleSync()
+        controls.series.introStop()
         // The mode is on from here on, before the core's own report arrives.
-        castPath = info.path
-        leavingForNewFile = false
         accept(coordinator.snapshot())
         // The picture stays where it is while the TV plays; the file is not unloaded.
         controls.castPlayer?.run("pause for casting") { try $0.setPaused(paused: true) }
@@ -184,20 +190,19 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         coordinator?.stop()
     }
 
-    /// Another file is being opened: the TV stops, the new file plays here.
-    func leaveForNewFile() {
-        guard isActive else { return }
-        leavingForNewFile = true
-        coordinator?.leave()
-    }
+    /// Another file is being opened, or that is over. From any thread.
+    func openingChanged(_ opening: Bool) { coordinator?.setOpening(opening: opening) }
 
-    /// A file finished loading: if it is not the one being cast, the cast is over.
+    /// A file finished loading: if it is not the one being cast, the TV stops and the new file plays here.
     func fileLoaded(path: String) {
-        guard let current = castPath, current != path else { return }
-        leaveForNewFile()
+        guard isActive, let coordinator else { return }
+        coordinator.fileLoaded(path: path)
+        // The mode is over from here on, before the core's own report arrives.
+        accept(coordinator.snapshot())
     }
 
-    private var castPath: String?
+    /// Volume, mute and jumps do something: always here, on a TV only while it is connected.
+    var commandsWork: Bool { session?.takesCommands ?? true }
 
     /// Closing the application: the TV is stopped before the process goes, within a few seconds.
     func shutdown() {
@@ -260,8 +265,8 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         for entry in MenuModel.cast(menuState) {
             switch entry {
             case .separator: menu.addItem(.separator())
-            case .item(let action, let title, _, let enabled, _):
-                let item = NSMenuItem(title: title, action: #selector(pick(_:)), keyEquivalent: "")
+            case .item(let action, _, _, _, _, _, let enabled):
+                let item = NSMenuItem(title: entry.shownTitle, action: #selector(pick(_:)), keyEquivalent: "")
                 item.target = self
                 item.isEnabled = enabled
                 item.representedObject = CastPick(action: action)

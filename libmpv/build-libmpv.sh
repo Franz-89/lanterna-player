@@ -111,6 +111,8 @@ SC_SPVTOOLS=(spirv-tools bae21b0eccf2959ae63addd37723403a30eb1070
 SC_SPVHEADERS=(spirv-headers fb1379425b16e58dcbdda7be0f8604a7f5cdce78
   https://github.com/KhronosGroup/SPIRV-Headers/archive/fb1379425b16e58dcbdda7be0f8604a7f5cdce78.tar.gz
   392a1bdee677e72186fa1bebca50231bc66a3c266ea3288a8aec5f2ff61e0074)
+LIBXML2=(libxml2 2.15.3 https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.3.tar.xz
+  78262a6e7ac170d6528ebfe2efccdf220191a5af6a6cd61ea4a9a9a5042c7a07)
 FFMPEG=(ffmpeg 9.1 https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
   1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433)
 # Header-only build dependencies of FFmpeg's AMD (AMF) and NVIDIA (NVENC) encoders, both MIT: nothing of them is
@@ -243,21 +245,25 @@ SPVCROSS_OPTS=(-DSPIRV_CROSS_SHARED=OFF -DSPIRV_CROSS_STATIC=ON -DSPIRV_CROSS_CL
 SHADERC_OPTS=(-DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON -DSHADERC_SKIP_COPYRIGHT_CHECK=ON
   -DSHADERC_ENABLE_WERROR_COMPILE=OFF -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV_WERROR=OFF
   -DENABLE_GLSLANG_BINARIES=OFF -DGLSLANG_TESTS=OFF -DENABLE_CTEST=OFF)
+# DASH manifests use FFmpeg's libxml2 demuxer. Keep the XML library static.
+LIBXML2_OPTS=(-DLIBXML2_WITH_PROGRAMS=OFF -DLIBXML2_WITH_TESTS=OFF -DLIBXML2_WITH_ICONV=OFF
+  -DLIBXML2_WITH_MODULES=OFF -DLIBXML2_WITH_THREADS=ON)
 # The FFmpeg libraries libmpv and ffmpeg.exe share, installed as lib<name>.dll.a and <name>-<major>.dll.
 FFMPEG_LIBS=(avcodec avformat avutil avfilter swscale swresample)
 # FFmpeg as shared libraries (libmpv-2.dll and ffmpeg.exe use the same DLLs). Decoding: every LGPL decoder, demuxer,
 # parser, bitstream filter and filter stays. Encoders and muxers only for what Lanterna needs: MJPEG and PNG (mpv
 # screenshots and thumbnails), and for casting to a TV: AAC/AC-3 audio, subtitles (WebVTT, SRT) and hardware video
 # (AMD AMF, NVIDIA NVENC, Windows Media Foundation; no x264, which is GPL), muxed to MPEG-TS, MP4, HLS, WebVTT, SRT
-# and ADTS; and 16 kHz PCM in WAV, the chunks of audio that the speech recognizer reads.
-# No network (only the file, pipe, subfile and data protocols; Lanterna serves files itself), no devices
+# and ADTS; 16 kHz PCM in WAV for speech recognition; IEC 61937 framing for audio passthrough.
+# HTTP and HTTPS input, HLS and DASH demuxing, Windows SChannel for TLS. The pipe protocol
+# carries ffmpeg.exe stdout for cast streams and subtitle extraction for casting and speech. No capture devices
 # (libavdevice is off). D3D11VA, DXVA2 and D3D12VA give hardware decoding, dav1d AV1 in software, zlib compressed MKV
 # tracks, libass the subtitles filter. ffmpeg.exe is the only program built. --disable-autodetect keeps the result
 # the same whatever is installed in MSYS2. No iconv (mpv converts subtitle charsets itself), no bzip2/lzma.
-FFMPEG_OPTS=(--disable-autodetect --disable-programs --enable-ffmpeg --disable-doc --disable-avdevice --disable-network
+FFMPEG_OPTS=(--disable-autodetect --disable-programs --enable-ffmpeg --disable-doc --disable-avdevice --enable-network --enable-schannel --enable-libxml2
   --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_amf,hevc_amf,h264_nvenc,hevc_nvenc,h264_mf,hevc_mf,pcm_s16le
-  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav --disable-devices --disable-debug
-  --disable-protocols --enable-protocol=file,pipe,subfile,data
+  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav,spdif,pcm_s16le --disable-devices --disable-debug
+  --disable-protocols --enable-protocol=file,pipe,data,http,https,httpproxy,tcp,tls,crypto
   --disable-pthreads --enable-w32threads --enable-zlib --disable-iconv --enable-libdav1d --enable-libass
   --enable-d3d11va --enable-dxva2 --enable-d3d12va --enable-amf --enable-ffnvcodec --enable-nvenc
   --enable-mediafoundation --enable-shared --disable-static)
@@ -355,6 +361,10 @@ build_ffnvcodec() {
   run_logged nv-codec-headers make -C "$src" install PREFIX="$P"
   [ -f "$prefix_u/lib/pkgconfig/ffnvcodec.pc" ] || fail "ffnvcodec.pc was not installed"
 }
+build_libxml2() {
+  fetch_unpack LIBXML2 "$work/libxml2"
+  cmake_pkg libxml2 "$work/libxml2" "${LIBXML2_OPTS[@]}"
+}
 build_ffmpeg() {
   local src="$work/ffmpeg" build="$work/ffmpeg-build" rt="$prefix_u/ffmpeg-rt" lib
   fetch_unpack FFMPEG "$src"
@@ -418,7 +428,7 @@ build_mpv() {
   meson_pkg mpv "$work/mpv" "$work/native-mpv.ini" "${MPV_OPTS[@]}"
 }
 
-steps=(zlib libiconv fribidi freetype harfbuzz libass dav1d lcms2 spirvcross shaderc amf_headers ffnvcodec ffmpeg uchardet libdovi libplacebo mpv)
+steps=(zlib libiconv fribidi freetype harfbuzz libass dav1d lcms2 spirvcross shaderc amf_headers ffnvcodec libxml2 ffmpeg uchardet libdovi libplacebo mpv)
 key_of() {
   case "$1" in
     zlib) echo "${ZLIB[1]}" ;;
@@ -433,6 +443,7 @@ key_of() {
     shaderc) echo "${SHADERC[1]} ${SC_GLSLANG[1]} ${SC_SPVTOOLS[1]} ${SC_SPVHEADERS[1]} ${SHADERC_OPTS[*]}" ;;
     amf_headers) echo "${AMF[1]}" ;;
     ffnvcodec) echo "${FFNVCODEC[1]}" ;;
+    libxml2) echo "${LIBXML2[1]} ${LIBXML2_OPTS[*]}" ;;
     ffmpeg) echo "${FFMPEG[1]} ${FFMPEG_OPTS[*]}" ;;
     uchardet) echo "${UCHARDET[1]} ${UCHARDET_OPTS[*]}" ;;
     libdovi) echo "${LIBDOVI[1]} $LIBDOVI_TARGET $CARGO_C_VERSION" ;;
@@ -485,6 +496,7 @@ if [ "$rebuilt" = yes ] || [ ! -f "$out/libmpv-2.dll" ]; then
   lic "$work/mpv/Copyright" mpv-Copyright
   lic "$work/ffmpeg/COPYING.LGPLv2.1" ffmpeg-COPYING.LGPLv2.1
   lic "$work/ffmpeg/LICENSE.md" ffmpeg-LICENSE.md
+  lic "$work/libxml2/Copyright" libxml2-Copyright
   lic "$work/libplacebo/LICENSE" libplacebo-LICENSE
   lic "$work/libass/COPYING" libass-COPYING
   lic "$work/freetype/LICENSE.TXT" freetype-LICENSE.TXT
@@ -514,15 +526,22 @@ if [ "$rebuilt" = yes ] || [ ! -f "$out/libmpv-2.dll" ]; then
   sed -n '/^Copyright notice:/,$p' "$work/zlib/README" > "$out/licenses/zlib-LICENSE"
   # The toolchain's runtime that is linked in statically: GPL-3.0 with the GCC Runtime Library Exception
   # (libgcc, libstdc++), mingw-w64 CRT (ZPL/public domain) and winpthreads (MIT).
-  for f in /ucrt64/share/licenses/gcc-libs/RUNTIME.LIBRARY.EXCEPTION /ucrt64/share/licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt \
-           /ucrt64/share/licenses/winpthreads/COPYING; do
-    lic "$f" "runtime-$(basename "$f")"
-  done
+  # MSYS2 has moved these texts between packages: the first path that exists wins, the name in licenses/ stays.
+  runtime_lic() { # DEST_NAME CANDIDATE...
+    local name="$1" f; shift
+    for f in "$@"; do [ -f "$f" ] && { lic "$f" "$name"; return; }; done
+    fail "licence file missing: $*"
+  }
+  L=/ucrt64/share/licenses
+  runtime_lic runtime-RUNTIME.LIBRARY.EXCEPTION "$L/gcc-libs/RUNTIME.LIBRARY.EXCEPTION" "$L/libgcc/COPYING.RUNTIME"
+  runtime_lic runtime-COPYING.MinGW-w64-runtime.txt "$L/mingw-w64/COPYING.MinGW-w64-runtime.txt" \
+    "$L/crt/COPYING.MinGW-w64-runtime.txt"
+  runtime_lic runtime-COPYING "$L/winpthreads/COPYING"
   cat > "$out/licenses/README.txt" <<EOF
 libmpv-2.dll, the FFmpeg DLLs (avcodec, avformat, avutil, avfilter, swscale, swresample) and ffmpeg.exe for Lanterna
 (Windows x64), built by libmpv/build-libmpv.sh from unmodified source releases (official URLs below, SHA-256
-checked by the script). libmpv-2.dll has every library except FFmpeg linked in; FFmpeg is in the separate DLLs, which
-libmpv-2.dll and ffmpeg.exe use, so you can replace FFmpeg with your own build (same major version, or relink libmpv).
+checked by the script). FFmpeg and its dependencies are in separate DLLs used by libmpv-2.dll and ffmpeg.exe.
+You can replace FFmpeg with your own build (same major version, or relink libmpv).
 Everything depends only on Windows system DLLs and on each other. The set is LGPL-2.1-or-later as a whole: you may
 replace any library with your own build by re-running the script with a modified source archive (the exact flags are
 in the script) and relinking.
@@ -534,6 +553,7 @@ nasm,pkgconf,cmake,python} make curl tar patch diffutils xz bzip2  then  libmpv/
 Component (licence)                                      Source
 mpv ${MPV[1]} (LGPL-2.1-or-later, -Dgpl=false)           ${MPV[2]}
 FFmpeg ${FFMPEG[1]} (LGPL-2.1-or-later, no GPL/nonfree; shared DLLs + ffmpeg.exe)  ${FFMPEG[2]}
+libxml2 ${LIBXML2[1]} (MIT, static inside FFmpeg)       ${LIBXML2[2]}
 AMF headers ${AMF[1]} (MIT, headers only)                ${AMF[2]}
 nv-codec-headers ${FFNVCODEC[1]} (MIT, headers only)     ${FFNVCODEC[2]}
 libplacebo ${LIBPLACEBO[1]} (LGPL-2.1-or-later)          ${LIBPLACEBO[2]}
@@ -558,14 +578,14 @@ mingw-w64 CRT, winpthreads (MIT/ZPL), libgcc and libstdc++ (GPL-3.0 with the GCC
 MSYS2 UCRT64 toolchain's runtime, linked statically.
 
 Source archives:
-$(for v in MPV FFMPEG AMF FFNVCODEC LIBPLACEBO UCHARDET LIBDOVI FRIBIDI ICONV LIBASS HARFBUZZ FREETYPE DAV1D LCMS2 ZLIB SHADERC SC_GLSLANG SC_SPVTOOLS SC_SPVHEADERS SPVCROSS PL_FAST_FLOAT PL_VULKAN_HEADERS; do
+$(for v in MPV FFMPEG LIBXML2 AMF FFNVCODEC LIBPLACEBO UCHARDET LIBDOVI FRIBIDI ICONV LIBASS HARFBUZZ FREETYPE DAV1D LCMS2 ZLIB SHADERC SC_GLSLANG SC_SPVTOOLS SC_SPVHEADERS SPVCROSS PL_FAST_FLOAT PL_VULKAN_HEADERS; do
   declare -n a="$v"; echo "  ${a[2]}"; done)
 
 Lanterna project: https://github.com/Franz-89/lanterna-player   Website: https://lanternaplayer.com/
 
 Corresponding source code: the archives above, the build script and the rebuild steps are also published as one
-package (all the archives, build-libmpv.sh, README-SOURCES.txt and SHA-256 sums) at
-  https://github.com/Franz-89/lanterna-player/releases/tag/libmpv-sources-1
+libmpv-sources package matching the service build at
+  https://github.com/Franz-89/lanterna-player/releases
 Written offer: for at least three years from the release of this version of Lanterna, you may ask for the
 corresponding source code of the LGPL components above, on any physical medium customarily used for software
 interchange, for a charge no more than the cost of performing that distribution, by opening an issue at
@@ -574,6 +594,7 @@ interchange, for a charge no more than the cost of performing that distribution,
 Portions of this software are copyright (C) The FreeType Project (www.freetype.org). All rights reserved.
 
 FFmpeg configuration: ${FFMPEG_OPTS[*]}
+libxml2: ${LIBXML2_OPTS[*]}
 libplacebo: ${LIBPLACEBO_OPTS[*]}
 mpv: ${MPV_OPTS[*]}
 EOF
@@ -598,8 +619,16 @@ for e in aac ac3 webvtt srt h264_amf hevc_amf h264_nvenc hevc_nvenc h264_mf hevc
 done
 ! echo "$ffenc" | grep -qE ' (libx264|libx265|libfdk_aac) ' || fail "ffmpeg.exe lists a GPL/nonfree encoder"
 ffmux="$("$out/ffmpeg.exe" -hide_banner -muxers)"
-for m in mpegts mp4 hls webvtt srt adts wav; do
+for m in mpegts mp4 hls webvtt srt adts wav spdif s16le; do
   echo "$ffmux" | grep -qE "^ [D ]E +$m " || fail "ffmpeg.exe has no $m muxer"
+done
+ffprotocols="$("$out/ffmpeg.exe" -hide_banner -protocols)"
+for p in http https pipe; do
+  echo "$ffprotocols" | grep -qE "^ +$p$" || fail "ffmpeg.exe has no $p protocol"
+done
+ffdemux="$("$out/ffmpeg.exe" -hide_banner -demuxers)"
+for m in dash hls; do
+  echo "$ffdemux" | grep -qE "^ [D ]+ +$m " || fail "ffmpeg.exe has no $m demuxer"
 done
 PYTHONUTF8=1 python - "$(cygpath -m "$dll")" <<'EOF'
 import ctypes, os, sys

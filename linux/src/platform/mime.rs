@@ -17,11 +17,13 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     ("m4v", &["video/mp4", "video/x-m4v"]),
     ("f4v", &["video/mp4"]),
     ("lrv", &["video/mp4"]),
-    // Insta360 recordings: shared-mime-info has no pattern for them, but they are MP4 files and
-    // GIO identifies them by content as video/mp4.
-    ("insv", &["video/mp4"]),
-    // DJI Osmo 360 recordings: the same, MP4 files without a pattern of their own.
-    ("osv", &["video/mp4"]),
+    // Insta360 and DJI Osmo 360 recordings are MP4 files, but shared-mime-info has no pattern for
+    // them: the app ships its own types (`data/<app id>.xml`, sub-classes of video/mp4) so that they
+    // get the 360 file icon. A file manager that has not loaded that file still sees video/mp4.
+    ("insv", &["video/x-insta360-insv"]),
+    ("osv", &["video/x-dji-osv"]),
+    // GoPro 360 recordings: MP4 files without a pattern of their own, identified as video/mp4.
+    ("360", &["video/mp4"]),
     ("mov", &["video/quicktime"]),
     ("qt", &["video/quicktime"]),
     ("3gp", &["video/3gpp"]),
@@ -43,6 +45,7 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     ("mpeg", &["video/mpeg"]),
     ("mpe", &["video/mpeg"]),
     ("vob", &["video/mpeg"]),
+    ("mod", &["video/mpeg"]),
     ("ogv", &["video/ogg"]),
     ("ogm", &["video/x-ogm+ogg"]),
     ("mxf", &["application/mxf"]),
@@ -91,14 +94,108 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     ("weba", &["audio/webm"]),
     ("gsm", &["audio/x-gsm"]),
     ("voc", &["audio/x-voc"]),
+    // Pictures. Insta360 `insp`, `mpo` and `jps` are JPEG files without a pattern of their own,
+    // so GIO identifies them as image/jpeg. Camera files based on TIFF that have none either (`srw`,
+    // `iiq`, `3fr` and others) are identified as image/tiff. `apng` had no type before 2.3.
+    ("jpg", &["image/jpeg"]),
+    ("jpeg", &["image/jpeg"]),
+    ("jpe", &["image/jpeg"]),
+    ("jfif", &["image/jpeg"]),
+    ("mpo", &["image/jpeg"]),
+    ("jps", &["image/jpeg"]),
+    ("insp", &["image/jpeg"]),
+    ("png", &["image/png"]),
+    ("apng", &["image/apng", "image/png"]),
+    ("gif", &["image/gif"]),
+    ("webp", &["image/webp"]),
+    ("avif", &["image/avif"]),
+    ("heic", &["image/heic"]),
+    ("heif", &["image/heif"]),
+    ("hif", &["image/heif"]),
+    ("bmp", &["image/bmp"]),
+    ("dib", &["image/bmp"]),
+    ("tif", &["image/tiff"]),
+    ("tiff", &["image/tiff"]),
+    ("ico", &["image/vnd.microsoft.icon", "image/x-icon"]),
+    ("cur", &["image/x-win-bitmap"]),
+    ("tga", &["image/x-tga"]),
+    ("qoi", &["image/qoi"]),
+    ("pbm", &["image/x-portable-bitmap"]),
+    ("pgm", &["image/x-portable-graymap"]),
+    ("ppm", &["image/x-portable-pixmap"]),
+    ("pnm", &["image/x-portable-anymap"]),
+    ("pfm", &["image/x-pfm"]),
+    ("exr", &["image/x-exr"]),
+    ("hdr", &["image/vnd.radiance"]),
+    ("dds", &["image/x-dds"]),
+    ("psd", &["image/vnd.adobe.photoshop", "image/x-psd"]),
+    ("jp2", &["image/jp2"]),
+    ("j2k", &["image/x-jp2-codestream"]),
+    ("pcx", &["image/vnd.zbrush.pcx", "image/x-pcx"]),
+    ("sgi", &["image/x-sgi"]),
+    ("rgb", &["image/x-rgb", "image/x-sgi"]),
+    ("ras", &["image/x-cmu-raster"]),
+    ("xbm", &["image/x-xbitmap"]),
+    ("xwd", &["image/x-xwindowdump"]),
+    ("jxl", &["image/jxl"]),
+    ("svg", &["image/svg+xml"]),
+    ("svgz", &["image/svg+xml-compressed"]),
+    ("cr2", &["image/x-canon-cr2"]),
+    ("cr3", &["image/x-canon-cr3"]),
+    ("crw", &["image/x-canon-crw"]),
+    ("nef", &["image/x-nikon-nef"]),
+    ("nrw", &["image/x-nikon-nrw"]),
+    ("arw", &["image/x-sony-arw"]),
+    ("srf", &["image/x-sony-srf"]),
+    ("sr2", &["image/x-sony-sr2"]),
+    ("raf", &["image/x-fuji-raf"]),
+    ("rw2", &["image/x-panasonic-rw2"]),
+    ("orf", &["image/x-olympus-orf"]),
+    ("dng", &["image/x-adobe-dng"]),
+    ("pef", &["image/x-pentax-pef"]),
+    ("srw", &["image/tiff"]),
+    ("erf", &["image/tiff"]),
+    ("kdc", &["image/x-kodak-kdc"]),
+    ("dcr", &["image/x-kodak-dcr"]),
+    ("mrw", &["image/x-minolta-mrw"]),
+    ("mef", &["image/tiff"]),
+    ("mos", &["image/tiff"]),
+    ("iiq", &["image/tiff"]),
+    ("3fr", &["image/tiff"]),
+    ("fff", &["image/tiff"]),
+    ("x3f", &["image/x-sigma-x3f"]),
+    // The database has no pattern for `*.rwl` of its own: it lists it under the Panasonic type.
+    ("rwl", &["image/x-panasonic-rw2"]),
+    // Pictures the database has no type for: the app declares them (`data/<app id>.xml`).
+    ("pam", &["image/x-portable-arbitrarymap"]),
+    ("jls", &["image/jls"]),
+    ("dpx", &["image/dpx"]),
+    ("dcs", &["image/x-kodak-dcs"]),
+    // 3D models. The older types that share `*.obj` (object code, TGIF drawings) are not claimed.
+    ("obj", &["model/obj"]),
+    ("stl", &["model/stl"]),
+    ("gltf", &["model/gltf+json"]),
+    ("glb", &["model/gltf-binary"]),
+    ("3mf", &["model/3mf"]),
+    // Declared by the app too, as above.
+    ("ply", &["model/x-ply"]),
+    ("fbx", &["model/x-fbx"]),
+    ("usd", &["model/x-usd"]),
+    ("usda", &["model/vnd.usda"]),
+    ("usdc", &["model/x-usdc"]),
+    ("usdz", &["model/vnd.usdz+zip"]),
 ];
 
-/// Extensions the core plays for which shared-mime-info has no type (raw or rare containers): the
+/// Extensions the core opens for which shared-mime-info has no type (raw or rare containers): the
 /// player still opens them from "Open with", the file manager just cannot offer it by type.
 pub const NO_MIME_TYPE: &[&str] = &[
     "m2v", "m1v", "m2p", "tod", "tp", "trp", "evo", "wtv", "dvr-ms", "ivf", "nut", "y4m", "amv",
     "dav", "nuv", "gxf", "vro", "w64", "caf", "eac3", "ec3", "thd", "mlp", "mpa", "mp1", "bwf",
     "vqf",
+    // A Blender file has a type (`application/x-blender`), but a desktop file cannot say that Lanterna comes after
+    // Blender for it, and with both installed and no choice of the user it must not come first: it is opened from
+    // "Open with" by name only.
+    "blend",
 ];
 
 #[cfg(test)]

@@ -1,8 +1,9 @@
 import AppKit
+import LanternaCore
 
 /// Where everything sits in the audio window (`windows/src/audio_mode/layout.rs`, `windows/src/window.rs`). Pure
 /// geometry in points, shared by the view, the window and the tests. Coordinates have the origin at the top
-/// left of the layout area: the window's content below the title bar, 440 × 160 by default.
+/// left of the layout area: the window's content below the title bar, 660 × 160 by default.
 enum AudioGeometry {
     private static let titleH: CGFloat = 26
     private static let detailsH: CGFloat = 20
@@ -11,18 +12,6 @@ enum AudioGeometry {
 
     /// Side of the square cover of the compact window.
     static func coverSide(clientHeight: CGFloat) -> CGFloat { max(clientHeight - 2 * Theme.audioPad, 0) }
-
-    /// Width of the control bar to the right of the cover.
-    static func barWidth(client: CGSize) -> CGFloat {
-        max(client.width - 3 * Theme.audioPad - coverSide(clientHeight: client.height), 0)
-    }
-
-    /// The control bar of the compact window: against the right and bottom padding.
-    static func barFrame(client: CGSize) -> CGRect {
-        let width = barWidth(client: client)
-        return CGRect(x: client.width - Theme.audioPad - width, y: client.height - Theme.audioPad - Theme.audioBarH,
-                      width: width, height: Theme.audioBarH)
-    }
 
     /// The elements of the audio view: the block that holds them and, inside it, the cover and the text lines.
     struct Layout: Equatable {
@@ -65,11 +54,14 @@ enum AudioGeometry {
 
     // MARK: The window
 
-    /// The layout-area width to give the window: the remembered one (440 when there is none), kept between the
+    /// The layout-area width to give the window: the remembered one (660 when there is none), kept between the
     /// minimum and the width of the screen.
     static func width(requested: CGFloat?, screenWidth: CGFloat) -> CGFloat {
-        let wanted = requested ?? Theme.audioClientW
-        return min(max(wanted, Theme.audioMinW), max(screenWidth, Theme.audioMinW))
+        CGFloat(
+            fitAudioWindowWidth(
+                remembered: requested.map { UInt32(max($0, 0).rounded()) },
+                defaultWidth: UInt32(Theme.audioWindowDefaultW), min: UInt32(Theme.audioWindowMinW),
+                max: UInt32(max(screenWidth, 0).rounded(.down))))
     }
 
     /// The window frame for the compact size: the top left corner stays where it is, and the window is pushed
@@ -96,7 +88,7 @@ enum AudioGeometry {
     /// The width worth remembering after the user resized the window: a whole number of points, and only a
     /// real choice (not a window that is zoomed, fullscreen or narrower than the minimum).
     static func widthToRemember(layoutWidth: CGFloat, fullScreen: Bool, zoomed: Bool) -> CGFloat? {
-        guard !fullScreen, !zoomed, layoutWidth >= Theme.audioMinW else { return nil }
+        guard !fullScreen, !zoomed, layoutWidth >= Theme.audioWindowMinW else { return nil }
         return layoutWidth.rounded()
     }
 }
@@ -104,25 +96,47 @@ enum AudioGeometry {
 /// The width of the audio window, kept between launches in a file of its own next to the settings
 /// (`audio-width`, in points), like the Windows app. Read once, when the first audio file opens.
 enum AudioWidthStore {
-    static let fileName = "audio-width"
-
-    /// The stored width; `nil` when missing, not a number or under the minimum.
+    /// The stored width, raised to the minimum when smaller; `nil` when missing or not a number.
     static func load(from directory: URL) -> CGFloat? {
-        guard let text = try? String(contentsOf: directory.appendingPathComponent(fileName), encoding: .utf8),
-            let width = UInt32(text.trimmingCharacters(in: .whitespacesAndNewlines)), CGFloat(width) >= Theme.audioMinW
-        else { return nil }
-        return CGFloat(width)
+        loadAudioWindowWidth(dir: directory.path, min: UInt32(Theme.audioWindowMinW)).map { CGFloat($0) }
     }
 
-    /// Writes through a temporary file so a crash never leaves half a number.
+    /// Written in one step by the core, so a crash never leaves half a number.
     static func save(_ width: CGFloat, to directory: URL) throws {
-        let temp = directory.appendingPathComponent("audio-width.tmp")
-        try "\(Int(width.rounded()))".write(to: temp, atomically: false, encoding: .utf8)
-        let target = directory.appendingPathComponent(fileName)
-        if FileManager.default.fileExists(atPath: target.path) {
-            _ = try FileManager.default.replaceItemAt(target, withItemAt: temp)
-        } else {
-            try FileManager.default.moveItem(at: temp, to: target)
+        try saveAudioWindowWidth(dir: directory.path, width: UInt32(max(width, 0).rounded()))
+    }
+}
+
+/// The remembered audio window width as the app uses it: read from the file once, when the first audio file opens,
+/// then kept in memory; a new width is written on a background queue and flushed when the app ends.
+final class RememberedAudioWidth {
+    private let directory: URL
+    private var loaded = false
+    private var value: CGFloat?
+    private let writer: LatestWriter<CGFloat>
+
+    init(directory: URL) {
+        self.directory = directory
+        writer = LatestWriter<CGFloat>(label: "lanterna.audio-width") { width in
+            do { try AudioWidthStore.save(width, to: directory) } catch { Log.error("cannot save the audio width: \(error)") }
         }
     }
+
+    /// The width, `nil` when none is remembered.
+    func width() -> CGFloat? {
+        if !loaded {
+            value = AudioWidthStore.load(from: directory)
+            loaded = true
+        }
+        return value
+    }
+
+    func save(_ width: CGFloat) {
+        value = width
+        loaded = true
+        writer.submit(width)
+    }
+
+    /// Returns when the last width is on disk.
+    func flush() { writer.flush() }
 }

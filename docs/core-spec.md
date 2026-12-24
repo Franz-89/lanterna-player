@@ -1,0 +1,53 @@
+# Lanterna core: shared product rules
+
+The rules every app follows because they live in `lanterna-core` (`core/`). Per-app specs: [Windows](windows-app-spec.md), [macOS](macos-app-spec.md), [Linux](linux-app-spec.md). Checks for a person: [user-checks.md](user-checks.md). Code-level detail: `docs/agent/`.
+
+## Files chosen together
+
+Two or more files opened in one go (Open dialog, drop, file manager, command line) are a selection: they play one after another in the order received, without a setting. The parts of one recording count as one file, and files that are not media do not count.
+
+- At the end of a file the next one of the selection starts by itself, also in picture-in-picture and while casting, when the TV gets it. Previous, Next, a click in the playlist panel and shuffle move inside the selection and do not end it.
+- After the last file playback stays on its last frame; with Repeat folder the selection starts again.
+- Repeat file, a sleep timer that ends with the file and a next episode the user cancelled keep playback at the end of the file.
+- A picture or a 3D model has no end, so the selection waits there; a slideshow goes on. A file that cannot be opened shows the usual error and the next one plays; a file that fails in the middle (a network share that went away) stops playback with the error.
+- A question about the open file (translate it, download what it needs, delete the models) holds the next file until it is answered. An open side panel does not.
+- One file opened alone has its folder as playlist and stays on its last frame, as before: the folder goes on only with Repeat folder, the next episode of a series, the sleep timer "end of the playlist" or a slideshow.
+
+## Pictures
+
+The image viewer opens still pictures and animations in the player window, with the controls of a photo instead of those of a video. The format list is `IMAGE_EXTENSIONS` in `core/src/media/formats.rs`; content decides the format, the extension only when a format has no signature.
+
+- **Opening.** Any route that opens a video opens a picture: Open, drag and drop, command line, "Open with", recent files of the folder. A file mpv cannot show gets the usual error notice. Camera RAW shows its embedded JPEG first and the developed picture replaces it without a jump; JPEG XL, SVG, cursors and JPEG XR are converted once and cached.
+- **Mixed folders.** Opening a photo lists the photos and videos of its folder in natural order; opening a video lists only the videos, a song only the audio. A photo's motion clip is not an entry of its own. Dropping several files makes one playlist of them; with audio among them the pictures are left out, since they are usually album covers.
+- **Keys.** Left and Right: previous and next. Space: slideshow. Z: fit or actual size. + and -: zoom by 1.25. Ctrl+0 (Command+0 on macOS): fit. R and Shift+R: rotate a quarter turn. I: information panel. L: motion clip. E: edit. Double click: full screen. The wheel zooms by 1.2 per notch at the pointer; a drag moves an enlarged picture, otherwise the window.
+- **Bar.** Previous, Next, Play/Pause (animations only), time and seek (animations longer than 10 seconds), Zoom, Rotate, Edit (still pictures), Motion (only with a clip), Slideshow, Info, Settings, Full screen. Narrow windows hide items in a fixed order.
+- **Zoom.** A picture is shown fitted: big ones shrink, small ones are never enlarged. Zooming out ends at fit; the maximum is at least 8 times. Every load and every rotation starts at fit.
+- **Slideshow.** A picture stays for the interval (setting, 1 to 3600 seconds, default 5), at least one pass of its animation. A video in the folder plays to its end. At the end of the list the slideshow wraps when repeat is on, otherwise stops. Zoom, pan and rotation restart the wait. Next and Previous keep it running.
+- **360 photos.** A picture with panorama metadata opens as a 360 view with the keys and gestures of 360 video; Zoom and Rotate of the bar are off there.
+- **Motion photos.** A phone photo with a clip (Google, Samsung, iPhone Live Photo with its `.mov`, HEIF and AVIF) offers Motion: it plays the clip once with sound and shows the photo again.
+- **HDR photos.** A photo with a gain map is shown in HDR on a screen that reports headroom; on any other screen, and in screenshots and copies, it is the SDR picture.
+- **Information panel.** Name, format, dimensions, file size, frames, date taken, camera, lens, exposure, focal length, and whether the photo has a place. Coordinates are never shown. The panel reads the metadata without decoding the picture.
+- **Editing.** E, the Edit button or the menu opens a panel beside a still picture: crop with fixed shapes, straighten, turn and mirror; exposure, contrast, highlights, shadows; automatic white, gray point, temperature, tint, saturation; levels and curves; effects and vignette; Enhance. Every change shows at once, with undo, redo, reset and a comparison with the original. "Save a copy" writes a new file beside the original; "Overwrite" asks first, says what the new file would lose, and is refused where something could not be kept (RAW, gain map, motion photo). JPEG, HEIC and RAW give a JPEG, everything else a PNG. Another file, another panel or closing the window asks about unsaved changes. Nothing of the editor is loaded before it opens.
+- **Remembered state.** Nothing is remembered for a picture: no resume position, recent entry, rotation or zoom. A turned JPEG is saved in the file instead.
+- **Rotation of a JPEG.** The turn is written in the file a moment after the last key or click, without a new compression, so other programs show it too. A read-only, changed or damaged file stays as it was: the view stays turned and a notice says that the rotation was not saved. Other formats, animations and the 360 view turn on the view only.
+- **Power.** A still picture lets the display sleep; a slideshow, a playing animation or a motion clip keeps it awake like a video.
+- **Not supported.** Casting a picture to a TV; JPEG XR outside Windows; reading a gain map inside HEIC; HDR output on Linux; editing animations, EXR, Radiance, DPX and PFM.
+
+## File associations
+
+Every app registers Lanterna for the video, audio and picture extensions of the core lists so that it is offered in "Open with" and in the system's default-apps list. Lanterna never makes itself the default for a type and never changes the user's choice. SVG, SVGZ and PSD, which another program normally edits, are in "Open with" only on Windows.
+
+## 3D models
+
+The format list is `MODEL_EXTENSIONS` in `core/src/media/formats.rs`; what only one app does is in its own spec.
+
+- Opens OBJ, STL, PLY, glTF, GLB, FBX, 3MF, USD (`.usd`, `.usda`, `.usdc`, `.usdz`) and Blender files, to look at only: nothing in the file is ever changed. A `.blend` is made ready by the user's own Blender, when one is installed, in the background (scripts off, 5 minutes at most, the file that was open stays open and plays meanwhile, "Blender is preparing this file…" is shown); without Blender, or if it fails, the starting mesh of the file is shown with a notice that names the modifiers that are not applied. Thumbnails never start Blender: they use the picture the file carries, else the starting mesh.
+- A model never goes through mpv: it is read in core and drawn on the graphics card, and it opens in a few milliseconds when it is small. Nothing is drawn while nothing moves.
+- Mouse, keys and buttons are the same on the three apps: turn, move, zoom at the pointer, first view, turntable, wireframe, full screen, previous and next file.
+- **Layers.** Besides colour the viewer draws relief (normal and bump maps), metal and roughness, glow (emissive) and baked shadows (occlusion). Colour, relief, metal, glow and shadows are layers that can be switched on and off one by one (keys 1 to 5, the Layers submenu of the menu, the gear). Only the layers the file really has are offered; a file with none has the gear off.
+- With colour off the model is neutral grey clay, but transparent parts keep their shape. Switching a layer redraws at once; its textures load after the mesh shows, and only when the layer is on (a layer that is off at open costs nothing).
+- The gear lists the layers as switches and stays open while you choose. Every layer is on when the first model opens; the next model opens with the choice made last, until the app closes (nothing is saved).
+- Information shows format, triangles, vertices, points, parts, textures, file size and the files that are missing. A model that misses its materials or textures still opens.
+- **Point clouds.** A PLY without faces (ascii or binary, also a Gaussian splat file, drawn as plain coloured points), an OBJ with vertices and no faces, and the points of a glTF are drawn as small round dots in their own colours, lit like a surface when the file has normals, a soft grey ramp along the up axis when it has neither (a cloud whose colours are all the same gets that colour times the ramp; with the Colour layer off a cloud without normals keeps the ramp). A dot is at least a pixel and a half and grows with the density of the cloud. Up to 33 million points open; while the view moves (drag, wheel, keys) a big cloud shows an even sample of it, 250 thousand to 3 million points depending on how fast the frames come, and the whole cloud comes back a moment after the view stops. The wireframe switch, key and menu entry are off for a model with no triangles.
+- glTF files that require an extension Lanterna does not know, and files that hold only lines are refused with a notice that names the reason; what was playing goes on. Draco and meshopt compressed glTF files, and WebP and KTX2 (Basis Universal) textures, are read. Animations are ignored: the model shows still. FBX models show in their stored pose, with hidden nodes left out. A 3MF shows every object of its build plate, with the colours and textures it names (a slicer project gets its filament colours); encrypted 3MF packages are refused, and beam lattices and slices alone are refused with their name.
+- **Associations.** Every system offers Lanterna for the 3D formats and never makes it the default.

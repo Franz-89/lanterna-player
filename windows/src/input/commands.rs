@@ -4,31 +4,24 @@ use crate::app::App;
 use crate::app::WM_FILE_PICKED;
 use crate::controls::osd::Osd;
 use crate::dialogs::{self, PickKind};
-use crate::input::{self, Command};
-use crate::strings::Key;
+use crate::input::Command;
+use crate::platform::util::fmt_time;
+use crate::strings::{self, Key};
+use lanterna_core::SeekPrecision;
+use lanterna_core::input::{Situation, percent_target, step_speed};
+use lanterna_core::model3d::ModelLayers;
 
 impl App {
+    /// Runs `cmd`, or what it means now ([`Command::resolve`]).
     pub fn execute(&mut self, cmd: Command) {
-        let works_without_media = matches!(
-            cmd,
-            Command::ToggleFullscreen
-                | Command::LeaveFullscreen
-                | Command::OpenFile
-                | Command::Quit
-                | Command::VolumeStep(_)
-                | Command::ToggleMute
-                | Command::OpenSettings
-                | Command::ShowShortcuts
-                | Command::ShowMenu
-                | Command::ToggleClearerDialogue
-                | Command::MoveFocus { .. }
-                | Command::ActivateFocused
-        );
-        if !works_without_media && !self.has_media {
+        let Some(cmd) = cmd.resolve(&self.situation()) else {
             return;
-        }
+        };
         // While casting the transport commands go to the TV.
         if self.cast_command(&cmd) {
+            return;
+        }
+        if self.model_command(cmd) {
             return;
         }
         match cmd {
@@ -41,7 +34,9 @@ impl App {
                 }
             }
             Command::LeaveFullscreen => {
-                if self.settings_open {
+                if self.editing() {
+                    self.toggle_photo_edit();
+                } else if self.settings_open {
                     self.close_settings();
                 } else if self.win.is_pip() {
                     self.leave_pip();
@@ -59,38 +54,58 @@ impl App {
             Command::SeekStep(d) => {
                 self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs))
             }
-            Command::FrameOrMinute(d) => {
-                if self.st.paused {
-                    if self.win.audio {
-                        self.seek_relative(f64::from(d) * 60.0);
-                    } else if d > 0 {
-                        self.engine.run("frame step", |p| p.frame_step());
-                        self.osd(Key::FrameForward);
-                    } else {
-                        self.engine.run("frame back step", |p| p.frame_back_step());
-                        self.osd(Key::FrameBack);
+            Command::SeekPercent(n) => {
+                let dur = self.view_duration();
+                if dur > 0.0 && self.commands_work() {
+                    let target = percent_target(n, dur);
+                    if self.seek_to(target, SeekPrecision::Exact) {
+                        self.osd(Osd::Message(strings::seek_percent(
+                            n.min(9) * 10,
+                            &fmt_time(target),
+                        )));
                     }
+                }
+            }
+            // Resolved into a frame or a minute.
+            Command::FrameOrMinute(_) => {}
+            Command::FrameStep(d) => {
+                if d > 0 {
+                    self.engine.run("frame step", |p| p.frame_step());
+                    self.osd(Key::FrameForward);
                 } else {
-                    self.seek_relative(f64::from(d) * 60.0);
+                    self.engine.run("frame back step", |p| p.frame_back_step());
+                    self.osd(Key::FrameBack);
                 }
             }
             Command::VolumeStep(d) => {
-                let v = input::stepped_volume(self.st.volume, d, self.settings.volume_step);
+                let v = lanterna_core::step_volume(
+                    self.st.volume,
+                    d,
+                    self.settings.volume_step,
+                    lanterna_core::volume_limit(self.cast_active()),
+                );
                 self.set_volume(v, d > 0);
             }
             Command::ToggleMute => {
+                if self.passthrough_volume_notice() {
+                    return;
+                }
                 let muted = !self.st.muted;
                 self.st.muted = muted;
                 self.engine.run("mute", move |p| p.set_muted(muted));
                 self.sync_bar();
                 self.osd(if muted { Key::Muted } else { Key::Unmuted });
             }
-            Command::SpeedStep(d) => self.set_speed(input::stepped_speed(self.st.speed, d)),
+            Command::SpeedStep(d) => self.set_speed(step_speed(self.st.speed, d)),
             Command::SpeedReset => self.set_speed(1.0),
             Command::NextChapter => self.step_chapter(1),
             Command::PreviousChapter => self.step_chapter(-1),
+            Command::SkipIntro => self.skip_now(),
+            Command::MarkIntro => self.mark_intro(),
+            Command::CycleSleepTimer => self.cycle_sleep_timer(),
             Command::NextFile => self.step_file(true, false),
             Command::PreviousFile => self.step_file(false, false),
+            Command::ToggleSubtitles => self.toggle_subtitles(),
             Command::CycleSubtitles => self.cycle_subtitles(),
             Command::CycleAudio => self.cycle_audio(),
             Command::SubtitleDelay(step) => self.change_delay(false, Some(step)),
@@ -100,26 +115,72 @@ impl App {
             Command::RepeatAb => self.cycle_ab_loop(),
             Command::ToggleFillScreen => self.toggle_fill_screen(),
             Command::ShowPlaylist => self.toggle_playlist(),
+            Command::OpenAddress => self.prompt_address(),
+            Command::PasteAddress => self.paste_address(),
+            Command::ShowStatistics => self.toggle_statistics(),
+            Command::ShowImageInfo => self.toggle_image_info(),
+            Command::EditPicture => self.toggle_photo_edit(),
             Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Media),
             Command::Screenshot => self.screenshot(),
-            Command::Quit => self.request_close(),
-            Command::LookStep { yaw, pitch } => {
-                if self.is_360() {
-                    self.look_step(yaw, pitch);
-                }
-            }
-            Command::ZoomView(d) => {
-                if self.is_360() {
-                    self.zoom_view(f64::from(d));
-                }
-            }
+            Command::Quit | Command::CloseWindow => self.request_close(),
+            Command::LookStep { yaw, pitch } => self.look_step(yaw, pitch),
+            Command::ZoomView(d) => self.zoom_view(f64::from(d)),
             Command::ResetView => self.reset_view(),
+            Command::ToggleSlideshow => self.toggle_slideshow(),
+            Command::ToggleMotion => self.toggle_motion(),
+            Command::ImageToggleActualSize => self.toggle_image_actual_size(None),
+            Command::ImageZoom(steps) => self.zoom_image_by_key(steps),
+            Command::ImageResetView => self.reset_image_view(),
+            Command::RotateStep(dir) => self.rotate_image_step(dir),
+            // Done by `model_command`.
+            Command::ModelZoom(_)
+            | Command::ModelResetView
+            | Command::ToggleTurntable
+            | Command::ToggleWireframe
+            | Command::ToggleModelLayer(_) => {}
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
-                if let Some(id) = self.focus {
+                self.reconcile_focus();
+                if let Some(id) = self.focus
+                    && self.is_widget_activatable(id)
+                {
                     self.activate(id);
                 }
             }
+        }
+    }
+
+    /// Where the player here is at this moment, for the commands that compare or record a time: `st` holds the
+    /// position last reported, which can be a tenth of a second old. That one stays when the player has gone on to
+    /// another file.
+    pub(crate) fn position_now(&self) -> f64 {
+        self.engine
+            .player()
+            .map(|player| player.state())
+            .filter(|now| now.path == self.st.path)
+            .map_or(self.st.position, |now| now.position)
+    }
+
+    /// Where the user is in the file: on the TV while one plays it, since the player here waits, hidden. A TV that
+    /// has not started yet counts as being where the player here was.
+    pub(crate) fn watched_position(&self) -> f64 {
+        self.cast
+            .mode
+            .view()
+            .map_or_else(|| self.position_now(), |tv| tv.position)
+    }
+
+    /// What the player is doing, for the rules of the core.
+    fn situation(&self) -> Situation {
+        Situation {
+            has_media: self.has_media,
+            profile: self.profile_now(),
+            is_360: self.is_360(),
+            paused: self.st.paused,
+            casting: self.cast_active(),
+            model_layers: self
+                .model_state()
+                .map_or(ModelLayers::NONE, |s| s.available),
         }
     }
 
@@ -142,22 +203,11 @@ impl App {
         if info.chapters.is_empty() {
             return;
         }
-        let pos = self.st.position;
-        // Chapter playing now; going back more than 3 s into it restarts it instead of going to the previous one.
-        let current = info
-            .chapters
-            .iter()
-            .rposition(|c| c.start <= pos + 0.05)
-            .unwrap_or(0);
-        let target = if delta > 0 {
-            if current + 1 >= info.chapters.len() {
-                return;
-            }
-            current + 1
-        } else if pos - info.chapters[current].start > 3.0 {
-            current
-        } else {
-            current.saturating_sub(1)
+        let starts: Vec<f64> = info.chapters.iter().map(|c| c.start).collect();
+        let Some(target) =
+            lanterna_core::media::chapters::step_target(&starts, self.position_now(), delta > 0)
+        else {
+            return;
         };
         let title = info.chapters[target].title.clone();
         if delta > 0 {

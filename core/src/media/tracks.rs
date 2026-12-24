@@ -27,6 +27,9 @@ pub struct Track {
     /// The video track is an attached cover image.
     #[serde(default)]
     pub albumart: bool,
+    /// The video track is a still image stream.
+    #[serde(default)]
+    pub image: bool,
 }
 
 /// Preferences driving the choice.
@@ -371,5 +374,8 @@ pub fn next_track_id(ids: &[i64], current: Option<i64>, allow_off: bool) -> Opti
     }
 }
 
+pub(crate) mod pcm;
+#[cfg(feature = "subtitle-sync")]
+pub mod sync;
 #[cfg(test)]
 mod tests;

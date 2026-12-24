@@ -5,14 +5,16 @@ description: The cast compatibility decision (direct, remux, convert), the ffmpe
 tags: [cast, http, ffmpeg, transcode, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
-covers: [core/src/cast/http.rs, core/src/cast/http/**, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
-src_hash: 068c1d266266
+timestamp: 2026-12-22T20:55:41+01:00
+covers: [core/src/cast/http.rs, core/src/cast/http/server.rs, core/src/cast/http/request.rs, core/src/cast/http/helpers.rs, core/src/cast/http/range.rs, core/src/cast/http/shared.rs, core/src/cast/http/tests.rs, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
+src_hash: 85c94e0acec6
 ---
 PURPOSE: a DLNA TV does not receive the video, it fetches it by URL. This card owns what is served (the file, or a live MPEG-TS made by ffmpeg), the decision of how to serve it for a given TV, and the small HTTP server that only that TV may reach.
 ENTRY: core/src/cast/mod.rs re-exports
 - decision: `plan::decide(media, profile, prefs, encoders)` → `CastPlan { mode, video, audio, subtitles, reasons }` (`CastMode::{Direct, Remux, Convert}`)
 - server: `CastServer::start(ServerConfig { bind_ip, allowed_peers })`, `set_file`, `set_live`/`set_live_with`, `set_cover`, `subtitle_url`, `seek_hint`, `clear`, `stop`, `requests_served`
+- Windows: `LanHttp` leases the same server to a cast controller and a phone remote with independent route ownership.
+- `LanHttp::attach_cast` waits up to 6 s (no lock held, polling) for the previous cast's route, which `CastController::disconnect` keeps until the TV answered the stop (up to 3 s); `ControllerConfig::cancel` ends the wait early. It blocks, so call `connect_on` from a worker thread (Windows job, macOS worker; Linux does not use `LanHttp`).
 - stream: `FfmpegSource` (a `LiveSource`), `FfmpegArgs::build`, `EncoderCaps::probe(ffmpeg)`, `estimate_len`
 - input: `CastMedia::from_mpv(...)` in `media.rs` (container, video/audio/subtitle streams, HDR, bit depth)
 FLOW:
@@ -26,16 +28,16 @@ DATA: `Quality` (Auto, P1080, P720, P2160) stored in settings as `cast_quality`;
 CONTRACT: URLs handed to the TV are `http://<bind_ip>:<port>/<token>/media|stream|sub|cover/<n>.<ext>` plus the DIDL (`contentFeatures.dlna.org`, `CaptionInfo.sec` for the subtitle). The TV side is integrations/dlna-upnp.
 RULES:
 - Security model of the server, all enforced in `core/src/cast/http/`:
-  - Bind address: `local_ip_towards(tv_ip)`, the local address of the interface that routes to the TV, never `0.0.0.0`; port always ephemeral (`bind_ip:0`). IPv6 base URLs are bracketed.
-  - TV only: `allowed_peers` = `[tv_ip]` from `CastController::connect`; every other peer gets 403 on a short-lived refuser thread (at most 8, `MAX_REFUSERS`, then the socket is dropped). IPv4-mapped IPv6 peers are unmapped before the check. Only allowed peers count in `requests_served`.
-  - Token: every URL starts with a 32-hex per-server token (`random_token`: nanosecond clock, pid, address and OS-seeded `RandomState` keys); a wrong or missing token → 404, and the log shows the path with the token removed.
+  - Dedicated cast bind: `local_ip_towards(tv_ip)` with port 0. IPv6 base URLs are bracketed. Shared Windows bind: ephemeral IPv4 wildcard socket; cast traffic must match both the TV address and the local address towards it. Advertised cast links use that local address.
+  - Dedicated `allowed_peers` = `[tv_ip]`; IPv4-mapped IPv6 peers are unmapped. Peers outside both route scopes get 403 on a short-lived refuser thread (at most 8). Only cast requests count in `requests_served`.
+  - Token: every URL starts with a 32-hex per-server token (`random_token`: 16 bytes from the operating system's random source); a wrong or missing token → 404, and the log shows the path with the token removed.
   - Exact URLs only: only resources installed by `set_*` exist (current media, its sidecar subtitle, cover), each under a counter-numbered name; there is no directory serving, so no path from the request ever reaches the filesystem. Only GET and HEAD (405 otherwise).
-  - Limits: 8 simultaneous connections (extra → 503), head ≤ 16 KiB, 10 s request timeout, `Connection: close`, at most 2 live ffmpeg producers (`MAX_LIVE`; the oldest is closed so a seek's new connection can start).
-  - Lifetime: `set_*` replaces the media and cancels its streams; `clear` (on stop) makes old URLs 404; dropping `CastServer` stops the listener and closes connections.
+  - Limits: 8 simultaneous TV connections (extra → 503) plus a separate budget of 6 for phone-remote peers, head ≤ 16 KiB, 10 s request timeout, `Connection: close`, at most 2 live ffmpeg producers (`MAX_LIVE`; the oldest is closed so a seek's new connection can start).
+  - Lifetime: `set_*` replaces the media and cancels its streams; `clear` makes old URLs 404. On Windows either lease can close its own routes while the other stays open. Releasing the last lease stops the listener and closes connections.
 GOTCHAS:
 - LG probes the stream tail (`bytes=90%-`) right after start: requests in the last 1 % get headers only (`is_tail_probe`), requests in the probe zone (≥ 85 %) wait `PROBE_GRACE` (400 ms) and do not start ffmpeg if the TV closes the connection; a fresh `seek_hint` is taken by such a request only if close to the hinted position.
 - A stream longer than its estimated length loses its end on the TV, hence the generous convert margin.
 - A paused TV stops reading: writes time out (5 s) and retry up to `WRITE_STALL_LIMIT` (1 h) before the connection is given up.
 - The token is not a password: the firewall rule and the peer allow-list are the real boundary.
 CHANGE: new codec/container rule → `plan.rs` + `plan/tests.rs`; ffmpeg command line → `transcode/args.rs` + `transcode/tests.rs`; server behaviour → `http/server.rs`/`request.rs`/`range.rs`; verify: `cargo test -p lanterna-core cast`, `core/tests/cast_http.rs`, `core/tests/cast_transcode.rs`; manual: `cargo run -p lanterna-core --example cast_serve`.
-SEE: features/cast-session, features/cast-discovery (`DeviceProfile`), integrations/dlna-upnp, features/media-formats, features/cast-ui-windows (firewall rule), features/cast-ui-linux (ffmpeg lookup, Flatpak encoders), features/cast-ui-macos (bundled ffmpeg, VideoToolbox)
+SEE: features/phone-remote, features/cast-session, features/cast-hls, features/cast-discovery (`DeviceProfile`), integrations/dlna-upnp, features/media-formats, features/cast-ui-windows (firewall rule), features/cast-ui-linux (ffmpeg lookup, Flatpak encoders), features/cast-ui-macos (bundled ffmpeg, VideoToolbox)

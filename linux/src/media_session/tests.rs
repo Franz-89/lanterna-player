@@ -126,19 +126,19 @@ fn cleanup_removes_only_files_made_in_the_cache() {
 }
 
 #[test]
-fn a_cached_picture_is_renamed_for_its_request_and_a_folder_cover_is_left() {
+fn a_cached_picture_is_renamed_for_its_file_and_a_folder_cover_is_left() {
     let base = std::env::temp_dir().join(format!("lanterna-claim-{}", std::process::id()));
     let cache = base.join("cache");
     std::fs::create_dir_all(cache.join("key")).unwrap();
     std::fs::create_dir_all(base.join("music")).unwrap();
     let cached = cache.join("key").join("cover.jpg");
     std::fs::write(&cached, "x").unwrap();
-    let mine = claim(&cache, &cached, 7).unwrap();
-    assert!(mine.ends_with(format!("art-{}-7.jpg", std::process::id())) && mine.exists());
+    let mine = claim(&cache, &cached, "abc").unwrap();
+    assert!(mine.ends_with("art-abc.jpg") && mine.exists());
     assert!(!cached.exists());
     let beside = base.join("music").join("cover.jpg");
     std::fs::write(&beside, "x").unwrap();
-    assert_eq!(claim(&cache, &beside, 8).unwrap(), beside);
+    assert_eq!(claim(&cache, &beside, "def").unwrap(), beside);
     assert!(beside.exists());
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -158,6 +158,8 @@ fn snap() -> Snapshot {
         status: Status::Playing,
         track_rev: 1,
         has_media: true,
+        can_pause: true,
+        can_seek: true,
         volume: 100,
         rate: 1000,
         can_previous: false,
@@ -188,6 +190,22 @@ fn only_differences_are_reported() {
 }
 
 #[test]
+fn moving_between_a_video_and_a_picture_reports_what_can_be_done() {
+    let video = snap();
+    let picture = Snapshot {
+        can_pause: false,
+        can_seek: false,
+        track_rev: 2,
+        ..video
+    };
+    assert_eq!(
+        changed(&video, &picture),
+        ["Metadata", "CanPlay", "CanPause", "CanSeek"]
+    );
+    assert_eq!(changed(&picture, &picture), Vec::<&str>::new());
+}
+
+#[test]
 fn a_jump_is_a_seek_normal_progress_is_not() {
     assert!(!is_seek(10.0, true, 1.0, 0.5, 10.5));
     assert!(!is_seek(10.0, true, 2.0, 1.0, 12.0));
@@ -207,4 +225,54 @@ fn mime_types_come_from_the_desktop_file() {
     let m = mime_types();
     assert!(m.iter().any(|t| t == "video/mp4"));
     assert!(m.iter().all(|t| !t.is_empty() && !t.contains(';')));
+}
+
+#[test]
+fn only_the_latest_picture_request_starts_a_generator() {
+    let gate = ArtGate::waiting(Duration::ZERO);
+    let file = std::env::temp_dir().join("lanterna-art-gate.mkv");
+    let started = std::cell::Cell::new(0);
+    gate.supersede(1);
+    gate.supersede(2);
+    // Request 1 was overtaken before it began: no generator.
+    let old = gate.picture(1, &file, "frame", |_| {
+        started.set(started.get() + 1);
+        Ok(None)
+    });
+    assert_eq!(old, Ok(None));
+    assert_eq!(started.get(), 0);
+    let new = gate.picture(2, &file, "frame", |_| {
+        started.set(started.get() + 1);
+        Ok(None)
+    });
+    assert_eq!(new, Ok(None));
+    assert_eq!(started.get(), 1);
+}
+
+#[test]
+fn a_picture_made_before_is_not_made_again() {
+    let base = std::env::temp_dir().join(format!("lanterna-art-again-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    let picture = base.join("art-x.jpg");
+    std::fs::write(&picture, "x").unwrap();
+    let gate = ArtGate::waiting(Duration::ZERO);
+    let file = base.join("clip.mkv");
+    gate.supersede(1);
+    let made = std::cell::Cell::new(0);
+    for _ in 0..2 {
+        let got = gate.picture(1, &file, "frame", |_| {
+            made.set(made.get() + 1);
+            Ok(Some(picture.clone()))
+        });
+        assert_eq!(got, Ok(Some(picture.clone())));
+    }
+    assert_eq!(made.get(), 1, "the second look finds the picture");
+    // Another thing asked of the same file is another picture.
+    gate.picture(1, &file, "cover", |_| {
+        made.set(made.get() + 1);
+        Ok(None)
+    })
+    .unwrap();
+    assert_eq!(made.get(), 2);
+    let _ = std::fs::remove_dir_all(&base);
 }

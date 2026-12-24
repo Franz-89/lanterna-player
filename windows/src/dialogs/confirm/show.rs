@@ -1,16 +1,22 @@
 //! Entry points: showing the dialog modally, with a check box, or withdrawn by a stop flag.
 
-use super::show_dialog;
+use super::{DialogInput, Reply, show_dialog};
 use crate::dialogs::Buttons;
+#[cfg(debug_assertions)]
 use crate::platform::util::wide;
 use lanterna_kit::platform::com::Apartment;
 use lanterna_kit::strings::{self, Key};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::HWND;
+#[cfg(debug_assertions)]
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
+#[cfg(debug_assertions)]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(debug_assertions)]
 use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(debug_assertions)]
 use windows::core::{PCWSTR, w};
 
 /// Shows `text` with two buttons over `owner`, and returns true for OK or Yes. Blocks the calling
@@ -28,7 +34,7 @@ pub fn show_unless(
     buttons: Buttons,
     withdrawn: Option<Arc<AtomicBool>>,
 ) -> windows::core::Result<bool> {
-    show_modal(owner, text, buttons, None, withdrawn).map(|(answer, _)| answer)
+    show_modal(owner, text, buttons, DialogInput::None, withdrawn).map(|reply| reply.accepted)
 }
 
 /// Like [`show`], with an initially unticked check box. Returns whether the primary button was
@@ -41,19 +47,42 @@ pub fn show_with_check(
     check: &str,
     withdrawn: Option<Arc<AtomicBool>>,
 ) -> windows::core::Result<(bool, bool)> {
-    show_modal(owner, text, buttons, Some(check), withdrawn)
+    show_modal(owner, text, buttons, DialogInput::Check(check), withdrawn)
+        .map(|reply| (reply.accepted, reply.ticked))
+}
+
+/// Like [`show_unless`], returning which button was pressed (0 primary, 1 secondary), `None` when
+/// the dialog was dismissed or withdrawn.
+pub fn show_choice(
+    owner: HWND,
+    text: &str,
+    buttons: Buttons,
+    withdrawn: Option<Arc<AtomicBool>>,
+) -> windows::core::Result<Option<usize>> {
+    show_modal(owner, text, buttons, DialogInput::None, withdrawn).map(|reply| reply.chosen)
+}
+
+pub(crate) fn address(owner: HWND) -> windows::core::Result<Option<String>> {
+    show_modal(
+        owner,
+        strings::text(Key::AddressPrompt),
+        Buttons::OpenAddress,
+        DialogInput::Address,
+        None,
+    )
+    .map(|reply| reply.address)
 }
 
 fn show_modal(
     owner: HWND,
     text: &str,
     buttons: Buttons,
-    check: Option<&str>,
+    input: DialogInput<'_>,
     withdrawn: Option<Arc<AtomicBool>>,
-) -> windows::core::Result<(bool, bool)> {
+) -> windows::core::Result<Reply> {
     // COM is initialised for this thread, and released after every object created here.
     let apartment = Apartment::enter_best_effort(COINIT_APARTMENTTHREADED);
-    let result = show_dialog(owner, text, buttons, check, withdrawn);
+    let result = show_dialog(owner, text, buttons, input, withdrawn);
     drop(apartment);
     result
 }
@@ -131,7 +160,8 @@ pub fn debug_show() {
             let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
         });
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        // -1 is an error, not a message: stop instead of spinning.
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

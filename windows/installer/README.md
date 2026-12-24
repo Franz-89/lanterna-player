@@ -28,9 +28,9 @@ Code signing is optional: `-CertThumbprint <sha1>` (certificate in the user's st
 
 Everything goes under `HKCU` and is removed on uninstall:
 
-- ProgIDs `Lanterna.VideoFile` (video extensions) and `Lanterna.AudioFile` (audio extensions), each with icon and `"<install dir>\lanterna.exe" "%1"` as the open command;
-- `OpenWithProgids` entries for every video and audio extension listed in `core/src/media/formats.rs` (each extension points to the ProgID of its kind), so Lanterna appears in "Open with";
-- `Software\Classes\Applications\lanterna.exe`, `Capabilities` and a `RegisteredApplications` value, so Lanterna appears in Windows Default Apps.
+- ProgIDs `Lanterna.VideoFile` (video extensions), `Lanterna.Video360File` (`.insv`, `.osv`: Insta360 and DJI 360 containers), `Lanterna.AudioFile` (audio extensions), `Lanterna.ImageFile` (picture extensions) and `Lanterna.ModelFile` (3D model extensions), each with its own icon (resources of `lanterna.exe`, referenced by negative id) and `"<install dir>\lanterna.exe" "%1"` as the open command;
+- `OpenWithProgids` entries for every video, audio, picture and 3D model extension listed in `core/src/media/formats.rs` (each extension points to the ProgID of its kind), so Lanterna appears in "Open with";
+- `Software\Classes\Applications\lanterna.exe`, `Capabilities` and a `RegisteredApplications` value, so Lanterna appears in Windows Default Apps. SVG, SVGZ and PSD pictures are listed in "Open with" only, not on that page.
 
 It never changes the user's default apps (`UserChoice`): the user chooses Lanterna in Settings.
 

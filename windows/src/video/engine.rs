@@ -10,23 +10,27 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use lanterna_core::image::save::{EditError, Saved};
 use lanterna_core::library::playlist::{
-    OpenSelection, OpenSelectionPolicy, natural_cmp, prepare_open,
+    OpenNotice, OpenSelection, OpenSelectionPolicy, OpenTarget, natural_cmp, prepare_open,
+    split_addresses,
 };
-use lanterna_core::media::formats::MediaKind;
+use lanterna_core::media::profile::WindowLayout;
+use lanterna_core::video360::insta360::full_resolution_offer;
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection,
-    Result as CoreResult, Settings, Track,
+    CoreError, EditEnd, EndReason, MediaInfo, MediaProfile, PlaybackState, Player, PlayerConfig,
+    PlayerListener, Projection, Result as CoreResult, Settings, Track,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-use lanterna_kit::notice::Severity;
+use lanterna_core::controls::notice::Severity;
 
+use crate::panels::photo_edit::EditNews;
 use crate::platform::timing;
 use crate::strings::Key;
 
@@ -43,9 +47,31 @@ pub enum CoreEvent {
     Ended(EndReason),
     /// The file that was playing is gone (it failed to play) or nothing started.
     Error(String),
+    AddressError(String),
+    AddressPicked(windows::core::Result<Option<String>>),
+    /// The rows of the information panel, read for the picture at the path.
+    ImageInfo(
+        Arc<AtomicBool>,
+        String,
+        Option<Vec<lanterna_core::image::InfoRow>>,
+    ),
+    Statistics(
+        Arc<AtomicBool>,
+        Option<Box<lanterna_core::engine::player::PlaybackStatistics>>,
+    ),
+
     /// An open request was refused before the playing file was touched (a folder, a path that
     /// vanished, no media in the selection): the old file still plays, so the shell keeps it.
     OpenRefused(String),
+    /// An unsupported camera RAW file was opened; playback stays untouched and the shell shows a
+    /// maker-specific notice.
+    UnsupportedRaw(String),
+    /// A 3D model file was refused: the feature it needs that is not supported, or `None` when the
+    /// file is damaged. The file that was open stays open.
+    ModelRefused(Option<String>),
+    /// A Blender file is being prepared in the background (`true`), or no longer is. The file that was
+    /// open stays open and plays meanwhile.
+    Preparing(bool),
     /// The first frame after loading was displayed.
     FirstFrame,
     /// The 360 mode of the current file changed (a manual choice).
@@ -55,6 +81,11 @@ pub enum CoreEvent {
     Ready,
     /// The player could not be created.
     Failed(String),
+    /// Ask about replacing an explicitly opened preview before this open job loads it.
+    Insta360FullResolution {
+        answer: Sender<bool>,
+        stop: Arc<AtomicBool>,
+    },
     /// String key for the on-screen display, from a worker thread.
     Notice(Key, Severity),
     FilePreferences {
@@ -65,6 +96,21 @@ pub enum CoreEvent {
         path: String,
         audio: bool,
         ms: i64,
+    },
+    /// The log conversion of the file, read back from the player.
+    LogColors {
+        path: String,
+        choice: lanterna_core::media::log_video::LogColors,
+    },
+    /// The conversion asked for could not be applied.
+    LogColorsFailed {
+        file: String,
+        reason: String,
+    },
+    /// The remembered conversion could not be applied when the file opened; it plays without it.
+    LogColorsGone {
+        file: String,
+        reason: String,
     },
     Rotated {
         path: String,
@@ -90,6 +136,9 @@ pub enum CoreEvent {
         entries: Vec<lanterna_core::RecentEntry>,
     },
     RecentStopped,
+    /// Part of an open request was left out (an address among files, several addresses): said on
+    /// the screen, playback untouched.
+    OpenNotice(String),
     /// Version to announce on the on-screen display after an update.
     UpdateNotice(String),
     /// A check for updates the user asked for finished.
@@ -97,18 +146,30 @@ pub enum CoreEvent {
     /// The worker finished shutting the player down.
     ShutdownDone,
     /// Something happened with TV casting (a search finished, the TV reported, ...).
-    Cast(crate::cast::CastEvent),
-    /// Generated subtitles: a run of the recognizer reported something.
+    Cast(lanterna_core::cast::session::CastEvent),
+    RemoteReady(
+        Arc<AtomicBool>,
+        Result<lanterna_core::cast::http::remote::RemoteNetwork, crate::cast::Failure>,
+    ),
+    RemoteCommands,
+    /// Generated or translated subtitles: a run reported something.
     Speech(crate::speech::SpeechEvent),
-    Translate(crate::speech::TranslateEvent),
+    SubtitleSync(crate::tracks::sync::Event),
+    /// The intro of a series was marked or searched for.
+    Intro(crate::series::intro::Event),
     /// Legacy online translation keys in Windows Credential Manager were removed.
     CredentialsCleaned,
+    /// The photo editor: what became of its requests, and what the player says by itself.
+    Edit(EditNews),
+    /// The sleep timer's countdown dialog closed; how it ended.
+    PowerAnswer(u64, lanterna_core::media::sleep::PowerAnswer),
 }
 
 /// Queue of events for the UI thread.
 pub struct Events {
     hwnd: AtomicIsize,
     queue: Mutex<Vec<CoreEvent>>,
+    loaded_at: Mutex<Option<Instant>>,
     pending: AtomicBool,
 }
 
@@ -117,6 +178,7 @@ impl Events {
         Arc::new(Events {
             hwnd: AtomicIsize::new(0),
             queue: Mutex::new(Vec::new()),
+            loaded_at: Mutex::new(None),
             pending: AtomicBool::new(false),
         })
     }
@@ -139,13 +201,24 @@ impl Events {
         }
     }
 
+    pub(crate) fn loaded_at(&self) -> Option<Instant> {
+        *lock(&self.loaded_at)
+    }
+
+    pub(crate) fn matches_load(&self, player: &Player, load: Instant, path: &str) -> bool {
+        self.loaded_at() == Some(load) && player.state().path.as_deref() == Some(path)
+    }
+
     pub fn push(&self, ev: CoreEvent) {
+        if let CoreEvent::Loaded(info, _) = &ev {
+            *lock(&self.loaded_at) = Some(info.loaded_at);
+        }
         {
             let mut q = lock(&self.queue);
             // Only the newest playback state matters; so does the newest position of the TV.
             if let (CoreEvent::State(_), Some(last @ CoreEvent::State(_))) = (&ev, q.last_mut()) {
                 *last = ev;
-            } else if matches!((&ev, q.last()), (CoreEvent::Cast(new), Some(CoreEvent::Cast(old))) if crate::cast::replaces_position(new, old))
+            } else if matches!((&ev, q.last()), (CoreEvent::Cast(new), Some(CoreEvent::Cast(old))) if new.replaces(old))
                 && let Some(last) = q.last_mut()
             {
                 *last = ev;
@@ -180,7 +253,7 @@ impl PlayerListener for UiListener {
     }
     fn on_file_loaded(&self, info: MediaInfo) {
         timing::mark_loaded_at(info.loaded_at);
-        let audio_width = if info.kind == MediaKind::Audio {
+        let audio_width = if MediaProfile::for_info(&info).layout == WindowLayout::Compact {
             *self
                 .audio_width
                 .get_or_init(|| crate::audio_mode::frame::load_audio_width(&self.config_dir))
@@ -199,13 +272,48 @@ impl PlayerListener for UiListener {
     fn on_error(&self, message: String) {
         self.events.push(CoreEvent::Error(message));
     }
+    fn on_address_error(&self, message: String) {
+        self.events.push(CoreEvent::AddressError(message));
+    }
     fn on_projection_changed(&self, projection: Projection) {
         self.events
             .push(CoreEvent::Projection(Box::new(projection)));
     }
+    fn on_log_colors_unavailable(&self, file: String, reason: String) {
+        self.events.push(CoreEvent::LogColorsGone { file, reason });
+    }
+    fn on_file_skipped(&self, message: String) {
+        // One file of a selection: the next one is on its way, so nothing here goes.
+        log::warn!("skipped a file of the selection: {message}");
+        self.events
+            .push(CoreEvent::Notice(Key::ErrorOpen, Severity::Error));
+    }
     fn on_slow_playback(&self) {
         self.events
             .push(CoreEvent::Notice(Key::OsdInsta360Slow, Severity::Warning));
+    }
+    fn on_file_preparing(&self, preparing: bool) {
+        self.events.push(CoreEvent::Preparing(preparing));
+    }
+    fn on_model_refused(&self, feature: Option<String>) {
+        self.events.push(CoreEvent::ModelRefused(feature));
+    }
+    fn on_picture_rotation_saved(&self, written: bool) {
+        // A turn that is written needs no word: the view was turned already. One that could not be
+        // stays on the view only, and the user is told.
+        if !written {
+            self.events
+                .push(CoreEvent::Notice(Key::RotationNotSaved, Severity::Warning));
+        }
+    }
+    fn on_edit_ready(&self, result: Result<(), EditError>) {
+        self.events.push(CoreEvent::Edit(EditNews::Ready(result)));
+    }
+    fn on_edit_saved(&self, result: Result<Saved, EditError>) {
+        self.events.push(CoreEvent::Edit(EditNews::Saved(result)));
+    }
+    fn on_edit_ended(&self, reason: EditEnd) {
+        self.events.push(CoreEvent::Edit(EditNews::Ended(reason)));
     }
     fn on_playback_restarted(&self) {
         if !timing::first_frame_done() {
@@ -222,6 +330,7 @@ pub struct BootParams {
     pub settings: Settings,
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
     pub files: Vec<PathBuf>,
     pub mpv_options: Vec<(String, String)>,
 }
@@ -243,6 +352,8 @@ struct Shared {
     cv: Condvar,
     player: Mutex<Option<Arc<Player>>>,
     burst: Mutex<OpenBurst>,
+    /// True while the worker owns, or is about to create, a `Player` and will post `ShutdownDone`.
+    live: AtomicBool,
 }
 
 /// Open requests closer together than this belong to one Explorer multi-selection: Explorer starts
@@ -329,6 +440,7 @@ pub fn start(libmpv: PathBuf, events: Arc<Events>) -> (Engine, Sender<BootParams
         cv: Condvar::new(),
         player: Mutex::new(None),
         burst: Mutex::new(OpenBurst::default()),
+        live: AtomicBool::new(false),
     });
     let (tx, rx) = channel();
     let engine = Engine {
@@ -363,8 +475,12 @@ fn worker_main(
     log::debug!("libmpv loaded");
     let Ok(params) = boot.recv() else { return };
     log::debug!("window handle received");
+    // From here on a `Player` (a child of the main window's video container) may exist even before
+    // `Ready`, so the UI has to wait for `ShutdownDone` before it destroys the window.
+    shared.live.store(true, Ordering::SeqCst);
 
     let mut config = PlayerConfig::new(libmpv.clone(), params.data_dir);
+    config.cache_dir = params.cache_dir;
     config.wid = Some(params.wid);
     config.settings = params.settings;
     // Keep an audio chain available for reloading if the selected device is unplugged.
@@ -382,13 +498,15 @@ fn worker_main(
         Ok(p) => p,
         Err(e) => {
             log::error!("cannot create the player: {e}");
+            shared.live.store(false, Ordering::SeqCst);
             events.push(CoreEvent::Failed(e.to_string()));
             return;
         }
     };
     log::debug!("player created");
     if !params.files.is_empty()
-        && let Err(e) = open_selection(&player, &shared.burst, Some(Instant::now()), params.files)
+        && let Err(e) = open_selection(&player, shared, events, Some(Instant::now()), params.files)
+        && !matches!(e, CoreError::Shutdown)
     {
         events.push(open_failure(&e));
     }
@@ -410,7 +528,15 @@ fn worker_main(
             }
         };
         match job {
-            Some(j) => (j.run)(&player),
+            // A job that panics must not end the thread: the queue would never be drained and the
+            // shutdown (which saves the resume position) would never run.
+            Some(j) => {
+                let run = j.run;
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&player))).is_err()
+                {
+                    log::error!("an engine job panicked");
+                }
+            }
             None => break,
         }
     }
@@ -511,11 +637,13 @@ impl Engine {
         let shared = Arc::clone(&self.shared);
         self.enqueue(
             None,
-            Box::new(move |p| match open_selection(p, &shared.burst, at, paths) {
-                Ok(true) => events.push(CoreEvent::PlaylistChanged { merged: true }),
-                Ok(false) => {}
-                Err(e) => events.push(open_failure(&e)),
-            }),
+            Box::new(
+                move |p| match open_selection(p, &shared, &events, at, paths) {
+                    Ok(true) => events.push(CoreEvent::PlaylistChanged { merged: true }),
+                    Ok(false) => {}
+                    Err(e) => events.push(open_failure(&e)),
+                },
+            ),
         );
     }
 
@@ -539,6 +667,12 @@ impl Engine {
             .is_some_and(|p| p.is_shuffled())
     }
 
+    /// Whether a player exists or is being created, so the worker will post `ShutdownDone` after
+    /// [`Engine::shutdown`]. It can be true before `Ready`, while the first open waits for a dialog.
+    pub fn has_player(&self) -> bool {
+        self.shared.live.load(Ordering::SeqCst)
+    }
+
     /// Asks the worker to stop the player after the queued commands; it posts `ShutdownDone`.
     pub fn shutdown(&self) {
         lock(&self.shared.queue).closed = true;
@@ -548,21 +682,48 @@ impl Engine {
 
 /// The event for a failed open: a refusal keeps the playing file, any other failure means nothing plays.
 fn open_failure(e: &lanterna_core::CoreError) -> CoreEvent {
-    if e.is_open_refused() {
+    if let Some(maker) = e.unsupported_raw_maker() {
+        CoreEvent::UnsupportedRaw(maker.to_string())
+    } else if let Some(feature) = e.unsupported_model_feature() {
+        CoreEvent::ModelRefused(Some(feature.to_string()))
+    } else if matches!(e, lanterna_core::CoreError::InvalidModel(_)) {
+        CoreEvent::ModelRefused(None)
+    } else if e.is_open_refused() {
         CoreEvent::OpenRefused(e.to_string())
     } else {
         CoreEvent::Error(e.to_string())
     }
 }
 
+/// The event for a left-out part of an open request: it only informs, unlike a failed open.
+fn open_notice_event(notice: OpenNotice) -> CoreEvent {
+    CoreEvent::OpenNotice(notice.to_string())
+}
+
 /// A selection plays its first playable file: missing files and unsupported ones are skipped.
 /// A request that joins a burst (see [`plan_open`]) only extends the playlist.
 fn open_selection(
     player: &Player,
-    burst: &Mutex<OpenBurst>,
+    shared: &Shared,
+    events: &Events,
     at: Option<Instant>,
     paths: Vec<PathBuf>,
 ) -> CoreResult<bool> {
+    if lock(&shared.queue).closed {
+        return Err(CoreError::Shutdown);
+    }
+    let (target, notice) = split_addresses(paths);
+    if let Some(notice) = notice {
+        events.push(open_notice_event(notice));
+    }
+    let paths = match target {
+        OpenTarget::Nothing => return Ok(false),
+        OpenTarget::Address(address) => {
+            *lock(&shared.burst) = OpenBurst::default();
+            return player.open(&address).map(|()| false);
+        }
+        OpenTarget::Files(paths) => paths,
+    };
     let usable = prepare_open(
         paths,
         OpenSelectionPolicy {
@@ -571,13 +732,58 @@ fn open_selection(
         },
     )
     .into_paths();
-    match plan_open(&mut lock(burst), at, OPEN_BURST_WINDOW, usable) {
+    // A selection of unsupported RAW files only is refused before it can join or start a burst.
+    if let Some(maker) = usable
+        .first()
+        .and_then(|p| lanterna_core::media::formats::unsupported_raw_maker(p))
+        && usable
+            .iter()
+            .all(|p| lanterna_core::media::formats::unsupported_raw_maker(p).is_some())
+    {
+        return Err(CoreError::UnsupportedRaw {
+            maker: maker.to_string(),
+        });
+    }
+    let plan = plan_open(&mut lock(&shared.burst), at, OPEN_BURST_WINDOW, usable);
+    match plan {
         OpenPlan::Merge(selection) => player.set_selection(&selection).map(|()| true),
-        OpenPlan::Replace(paths) => match OpenSelection::from_paths(paths) {
-            OpenSelection::Single(path) => player.open(&path),
-            OpenSelection::Playlist(paths) => player.open_files(&paths),
+        OpenPlan::Replace(mut paths) => {
+            // Only the entry that this request starts playing is eligible for the question.
+            if let Some((index, original)) = full_resolution_offer(&paths)
+                && confirm_full_resolution(shared, events)?
+            {
+                paths[index] = original;
+                lock(&shared.burst).selection.clone_from(&paths);
+            }
+            match OpenSelection::from_paths(paths) {
+                OpenSelection::Single(path) => player.open(&path),
+                OpenSelection::Playlist(paths) => player.open_files(&paths),
+            }
+            .map(|()| false)
         }
-        .map(|()| false),
+    }
+}
+
+fn confirm_full_resolution(shared: &Shared, events: &Events) -> CoreResult<bool> {
+    let (answer, reply) = channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    // The UI starts the dialog after its window is visible. The dialog owns its own thread so
+    // ending the Windows session can stop the engine even while the dialog is being withdrawn.
+    events.push(CoreEvent::Insta360FullResolution {
+        answer,
+        stop: Arc::clone(&stop),
+    });
+    loop {
+        let response = reply.recv_timeout(Duration::from_millis(50));
+        if lock(&shared.queue).closed {
+            stop.store(true, Ordering::SeqCst);
+            return Err(CoreError::Shutdown);
+        }
+        match response {
+            Ok(agreed) => return Ok(agreed),
+            Err(RecvTimeoutError::Disconnected) => return Ok(false),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
     }
 }
 

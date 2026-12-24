@@ -5,12 +5,15 @@ use super::*;
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        204 => "No Content",
         206 => "Partial Content",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        415 => "Unsupported Media Type",
         416 => "Range Not Satisfiable",
+        429 => "Too Many Requests",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
         _ => "Unknown",
@@ -21,7 +24,13 @@ fn reason(status: u16) -> &'static str {
 /// unread data makes Windows send a reset, and the client can lose the answer. The drain is capped
 /// in bytes (16 KiB) and in total time, so a client that trickles bytes cannot hold the thread.
 pub(super) fn refuse(mut stream: TcpStream, status: u16) {
-    let _ = stream.write_all(&build_head(status, &[("Content-Length", "0".into())]));
+    let _ = stream.write_all(&build_head(
+        status,
+        &[
+            ("Content-Length", "0".into()),
+            ("Cache-Control", "no-store".into()),
+        ],
+    ));
     let _ = stream.shutdown(Shutdown::Write);
     let deadline = Instant::now() + REFUSE_DRAIN_LIMIT;
     let mut buf = [0u8; 4096];
@@ -59,7 +68,17 @@ pub(super) fn peer_allowed(allowed: &[IpAddr], ip: IpAddr) -> bool {
     allowed.contains(&ip)
 }
 
+/// A 128-bit token from the operating system's random source.
 pub(super) fn random_token() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        return time_seeded_token();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Only when the system has no random source: keys of this process mixed with the time.
+fn time_seeded_token() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())

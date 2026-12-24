@@ -2,12 +2,15 @@
 
 pub(crate) mod activate;
 pub(crate) mod animation;
+pub(crate) mod button_tip;
 pub(crate) mod connect;
+pub(crate) mod expand;
 pub(crate) mod layer;
 pub(crate) mod layout;
 pub(crate) mod model;
 pub(crate) mod notice;
 pub(crate) mod osd;
+pub(crate) mod passthrough;
 pub(crate) mod pointer;
 pub(crate) mod scrub;
 pub(crate) mod sync;

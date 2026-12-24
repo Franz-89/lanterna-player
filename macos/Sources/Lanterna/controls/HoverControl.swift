@@ -5,6 +5,8 @@ import AppKit
 /// Subclasses add the content on top: an icon or a text.
 class HoverControl: NSView {
     var onClick: (() -> Void)?
+    /// The pointer entered or left, whether or not the control is enabled (a disabled one still has a tooltip).
+    var onHoverChanged: ((Bool) -> Void)?
     /// A disabled control ignores the pointer and shows no fill.
     var isEnabled = true {
         didSet {
@@ -41,10 +43,12 @@ class HoverControl: NSView {
     override func isAccessibilityElement() -> Bool { true }
     /// One element per control: the symbol or the text drawn inside it is not a separate thing to read.
     override func accessibilityChildren() -> [Any]? { [] }
-    override func isAccessibilityEnabled() -> Bool { isEnabled }
+    /// The control works for the pointer but not for a screen reader (the volume while a receiver has it).
+    var accessibilityUnavailable = false
+    override func isAccessibilityEnabled() -> Bool { isEnabled && !accessibilityUnavailable }
 
     override func accessibilityPerformPress() -> Bool {
-        guard isEnabled, isClickable else { return false }
+        guard isEnabled, !accessibilityUnavailable, isClickable else { return false }
         onClick?()
         return true
     }
@@ -85,8 +89,15 @@ class HoverControl: NSView {
             rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { setHovered(true) }
-    override func mouseExited(with event: NSEvent) { setHovered(false) }
+    override func mouseEntered(with event: NSEvent) {
+        setHovered(true)
+        onHoverChanged?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHovered(false)
+        onHoverChanged?(false)
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled, isClickable else { return }

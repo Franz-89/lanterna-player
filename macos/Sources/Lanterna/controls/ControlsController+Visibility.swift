@@ -6,7 +6,23 @@ extension ControlsController {
 
     func handle(_ event: NSEvent) -> NSEvent? {
         guard event.window === window else { return event }
-        // While the settings panel is open it takes its keys, and a click outside it only closes it.
+        if let editor = createdPhotoEdit, editor.isOpen {
+            switch event.type {
+            case .keyDown where editor.handleKey(event):
+                activity()
+                return nil
+            case .mouseMoved: editor.syncCursor()
+            default: break
+            }
+        }
+        // While a panel is open it takes its keys, and a click outside it only closes it.
+        if let gear, gear.isOpen {
+            switch event.type {
+            case .keyDown where gear.handleKey(event): return nil
+            case .leftMouseDown, .rightMouseDown: if gear.handleOutsideClick(event) { return nil }
+            default: break
+            }
+        }
         if let panel = settingsPanel, panel.isOpen {
             switch event.type {
             case .keyDown where panel.handleKey(event): return nil
@@ -14,22 +30,72 @@ extension ControlsController {
             default: break
             }
         }
-        if event.type == .keyDown {
-            // Space toggles pause (the other shortcuts come with the keyboard step).
-            if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty, !event.isARepeat {
-                player?.togglePause()
-                activity()
-                return nil
-            }
-        }
+        if event.type == .leftMouseDown { barPressed() }
+        if event.type == .keyDown, hasMedia, series.handleKey(event) { return nil }
+        if event.type == .keyDown, handleBarKey(event) { return nil }
         activity()
         return event
+    }
+
+    /// Keys that move or use the keyboard focus over the bar: Tab and Shift+Tab move, Space and Return press the
+    /// focused control, Esc lets go of it, and the arrows step the volume while it is on the speaker or the slider.
+    /// Space is play/pause and Return full screen while nothing is focused.
+    private func handleBarKey(_ event: NSEvent) -> Bool {
+        guard !settingsOpen, !gearOpen, !menuOpen, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+            !(window.firstResponder is NSText)
+        else { return false }
+        let shift = event.modifierFlags.contains(.shift)
+        switch event.keyCode {
+        case 48:
+            // Tab goes on to the system when the bar has nothing to focus, and always with Full Keyboard Access on.
+            guard hasMedia, view.isShown || hasKeyboardFocus || !view.visiblePrompts.isEmpty, !NSApp.isFullKeyboardAccessEnabled,
+                !bar.focusOrder().isEmpty || !view.visiblePrompts.isEmpty
+            else { return false }
+            if event.isARepeat { return true }
+            activity()
+            moveBarFocus(backwards: shift)
+            return true
+        case 49, KeyMap.returnKey, KeyMap.keypadEnter:
+            if hasKeyboardFocus {
+                activity()
+                if !event.isARepeat { activateBarFocus() }
+                return true
+            }
+            guard event.keyCode == 49 else { return false }
+            // Space toggles pause (the slideshow on a picture, the turntable on a model; a still has nothing to pause).
+            if event.isARepeat { return true }
+            if isImageScope {
+                toggleSlideshow()
+            } else if isModelScope {
+                toggleTurntable()
+            } else if profile.playPause {
+                player?.togglePause()
+            }
+            activity()
+            return true
+        case KeyMap.escape:
+            guard hasKeyboardFocus, !window.isPip else { return false }
+            clearBarFocus()
+            activity()
+            return true
+        default:
+            let maximum = volumeLimit(casting: cast.isActive)
+            guard let change = Self.volumeFocusKey(
+                on: bar.focused, bar: bar, event: event, current: state.volume, maximum: maximum, step: player?.settings?.volumeStep ?? 5)
+            else { return false }
+            activity()
+            setVolume(change.volume / volumeRange)
+            return true
+        }
     }
 
     /// The user did something: show the controls and start the countdown again.
     func activity() {
         lastActivity = Date()
         showControls()
+        // A check already armed looks at `lastActivity` when it fires and waits again for what is left, so the pointer
+        // moving 60 times a second does not need a new timer and a new look at the system state each time.
+        if view.isShown, idleTimer?.isValid == true { return }
         reschedule()
     }
 
@@ -42,6 +108,8 @@ extension ControlsController {
 
     private func hideControls() {
         guard view.isShown else { return }
+        clearBarFocus()
+        hideBarTooltip()
         view.setShown(false)
         subtitleLift.setShown(false)
         fadeTrafficLights(to: 0)
@@ -57,9 +125,9 @@ extension ControlsController {
         let pointer = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return AutoHide.Situation(
             controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
-            settingsOpen: settingsOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (window.isPip || view.isOverBar(pointer) || view.isOverCompass(pointer)),
+            settingsOpen: settingsOpen || gearOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (window.isPip || view.isOverBar(pointer) || view.isOverCompass(pointer)),
             assistiveTechnology: NSWorkspace.shared.isVoiceOverEnabled,
-            dragging: bar.seek.isDragging || bar.volume.isDragging, audio: isAudio,
+            dragging: bar.seek.isDragging || bar.volume.isDragging || bar.isVolumeOpen, profile: profile,
             idle: Date().timeIntervalSince(lastActivity))
     }
 

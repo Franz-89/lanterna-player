@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lanterna_core::media::formats::MediaKind;
+use lanterna_core::media::profile::SessionKind;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Media::{
     MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs,
@@ -157,24 +157,28 @@ impl Smtc {
     /// Metadata shown in the flyout.
     pub fn set_metadata(
         &self,
-        kind: MediaKind,
+        session: SessionKind,
         title: &str,
         artist: Option<&str>,
         album: Option<&str>,
     ) {
         let result = (|| {
             let updater = self.controls.DisplayUpdater()?;
-            match kind {
-                MediaKind::Video => {
+            match session {
+                SessionKind::Video => {
                     updater.SetType(MediaPlaybackType::Video)?;
                     updater.VideoProperties()?.SetTitle(&HSTRING::from(title))?;
                 }
-                MediaKind::Audio => {
+                SessionKind::Music => {
                     updater.SetType(MediaPlaybackType::Music)?;
                     let music = updater.MusicProperties()?;
                     music.SetTitle(&HSTRING::from(title))?;
                     music.SetArtist(&HSTRING::from(artist.unwrap_or_default()))?;
                     music.SetAlbumTitle(&HSTRING::from(album.unwrap_or_default()))?;
+                }
+                SessionKind::Picture => {
+                    updater.SetType(MediaPlaybackType::Image)?;
+                    updater.ImageProperties()?.SetTitle(&HSTRING::from(title))?;
                 }
             }
             updater.Update()

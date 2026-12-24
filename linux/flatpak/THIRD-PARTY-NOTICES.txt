@@ -78,3 +78,10 @@ Hy-MT3 7B (Hy-MT3-7B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All
   Licence: Apache License 2.0, with no additional restrictions:
   https://www.apache.org/licenses/LICENSE-2.0
   The model is downloaded by you onto your computer; Lanterna does not redistribute it.
+
+Bundled icons
+-------------
+Material Symbols Rounded   Apache-2.0   Copyright (c) Google LLC
+  https://github.com/google/material-design-icons
+  The control bar and the panels draw these icons, converted to vector paths when Lanterna is built.
+  The full Apache License 2.0 text is in licenses/Material-Symbols-Apache-2.0.txt.

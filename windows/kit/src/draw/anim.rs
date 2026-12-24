@@ -18,22 +18,13 @@ pub enum Target {
     Settings,
     /// Hover amount 0..1 of a widget.
     Hover(WidgetId),
+    /// Inline volume slider expand/collapse progress 0..1.
+    VolumeExpand,
     /// Progress 0..1 of the return of a 360 view to its initial direction.
     ViewReset,
 }
 
-/// Cubic ease-out: fast start, gentle stop.
-pub fn ease_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
-}
-
-/// Ease-out with a short, damped return. Input is already cubic-out; keep
-/// opacity monotonic and apply this only to spatial properties.
-pub fn settle(progress: f32) -> f32 {
-    let p = progress.clamp(0.0, 1.0);
-    p + 1.55 * p.powi(3) * (1.0 - p)
-}
+pub use lanterna_core::common::motion::{ease_out_cubic, settle};
 
 /// A repeating 0…1 pulse that rests gently at both ends.
 pub fn pulse(elapsed: Duration, period: Duration) -> f32 {

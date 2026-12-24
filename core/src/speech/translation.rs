@@ -3,9 +3,9 @@
 //! translate it, retry the lines the model could not give back, commit to the cache, report progress,
 //! and wait for more text or let the server go when idle.
 //!
-//! What depends on the app comes in through [`TranslationRuntime`]: how the local server is started
-//! and found again (engine, placement, ports), when a failed request is final, and the wording of the
-//! log for it. The loop reports through the `emit` closure.
+//! How the local server is started and found again (engine, placement, ports) comes in through
+//! [`TranslationRuntime`] (see [`super::translate_worker`]). The loop reports through the `emit`
+//! closure.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,9 +19,12 @@ use super::generation::StartFailure;
 use super::model_policy::{CALIBRATION_LINES, CalibrationOutcome, classify};
 use super::planner::{self, PlanRequest, done_ranges, gaps, merge_ranges};
 use super::process::IDLE_STOP_SECS;
+use super::sidecar;
 use super::source::{CANCELLED, TrackSource, load_cues_cancellable};
 use super::srt::Cue;
-use super::translate::{CONTEXT_LINES, ChatClient, TranslateFail, translate_failure};
+use super::translate::{
+    CONTEXT_LINES, ChatClient, TranslateFail, describe_failure, is_final, translate_failure,
+};
 
 /// A line that could not be translated is tried this many times in one run, then left for a later one.
 pub const MAX_LINE_TRIES: u32 = 2;
@@ -67,6 +70,9 @@ pub struct TranslationConfig<'a> {
     /// Whether the covered ranges are sent after every progress report, even when the entry has no
     /// lines yet, instead of only together with a track.
     pub covered_after_progress: bool,
+    /// Copy the finished translation next to the video (`Settings::save_subtitles_next_to_video`; a change
+    /// applies to the next run).
+    pub save_next_to_video: bool,
 }
 
 /// The phases the loop itself reports.
@@ -113,7 +119,7 @@ pub enum TranslationOutcome {
     Failed(TranslationFailure),
 }
 
-/// What the loop needs from the app.
+/// What the loop needs from the run around it.
 pub trait TranslationRuntime {
     /// A client for the running server, starting the server first when there is none (or it died). The
     /// flag says that a server was started now.
@@ -127,12 +133,6 @@ pub trait TranslationRuntime {
 
     /// A request failed: forget the server when its process is gone, so that the next request starts it.
     fn request_failed(&mut self);
-
-    /// A failure that retrying cannot fix.
-    fn is_final(&self, fail: TranslateFail) -> bool;
-
-    /// What to say in the log about a failed request.
-    fn describe_failure(&self, e: &SpeechError) -> String;
 
     /// The clock the loop measures idle time and speed with.
     fn now(&mut self) -> Instant {
@@ -317,8 +317,17 @@ pub fn run_translation(
                 return match claim.write(config.stop, || cache.mark_complete()) {
                     None => TranslationOutcome::Cancelled,
                     Some(result) => {
-                        if let Err(e) = result {
-                            log::warn!("translate: cannot mark the translation complete: {e}");
+                        match result {
+                            Err(e) => {
+                                log::warn!("translate: cannot mark the translation complete: {e}");
+                            }
+                            Ok(()) if !cache.cues().is_empty() => sidecar::save_complete(
+                                config.save_next_to_video,
+                                cache.srt_path(),
+                                config.media,
+                                Some(config.target),
+                            ),
+                            Ok(()) => {}
                         }
                         report(&mut emit, &cache, 100);
                         TranslationOutcome::Complete
@@ -413,9 +422,9 @@ pub fn run_translation(
                     // The text of the error, never the answer of the service: it may repeat what was sent.
                     log::warn!(
                         "translate: request failed ({failures}): {}",
-                        runtime.describe_failure(&e)
+                        describe_failure(&e)
                     );
-                    if runtime.is_final(fail) || failures >= MAX_FAILURES {
+                    if is_final(fail) || failures >= MAX_FAILURES {
                         return TranslationOutcome::Failed(TranslationFailure::Service(fail));
                     }
                     runtime.request_failed();

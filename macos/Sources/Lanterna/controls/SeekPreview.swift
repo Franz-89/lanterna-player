@@ -11,8 +11,12 @@ final class SeekPreview {
     private let loader: ThumbnailLoader<CGImage>
     private var path: String?
     private var duration: Double = 0
+    private var chapters: [Chapter] = []
     private var aspect: CGFloat = 16.0 / 9.0
-    private var hasVideo = false
+    private var canPreview = false
+    /// An address gets thumbnails only when the core says its timeline is finite and not adaptive (see `addressPreview`);
+    /// a local file always does.
+    private var addressAllowsThumbnails = false
 
     init(tooltip: SeekTooltipView) {
         self.tooltip = tooltip
@@ -38,10 +42,24 @@ final class SeekPreview {
         tooltip.setImage(nil)
         path = info?.path
         duration = info?.duration ?? 0
-        // An audio file shows the time only, even with a cover (no frames to preview).
-        hasVideo = info?.kind == .video && (info?.videoWidth ?? 0) > 0 && (info?.videoHeight ?? 0) > 0
-        if let info, hasVideo { aspectChanged(info) }
+        chapters = info?.chapters ?? []
+        // Files without seek preview show the time only (no frames to preview).
+        canPreview = info.map { $0.profile.seekPreview && $0.videoWidth > 0 && $0.videoHeight > 0 } ?? false
+        if let info, canPreview { aspectChanged(info) }
+        addressAllowsThumbnails = false
         sourceBox.path = path
+    }
+
+    /// Whether hovering the seek bar shows pictures of the video.
+    var showsThumbnails: Bool { canPreview && (!isAddress || addressAllowsThumbnails) }
+
+    private var isAddress: Bool { path.map(SourceName.isAddress) ?? false }
+
+    /// The player's state says whether the address being played can have previews (its timeline is finite and the
+    /// stream is not adaptive). Only for the file this preview was told about.
+    func stateChanged(_ state: PlaybackState) {
+        guard isAddress, state.path == path else { return }
+        addressAllowsThumbnails = state.addressPreview
     }
 
     /// The picture is shown turned: the thumbnails take its new shape.
@@ -55,9 +73,10 @@ final class SeekPreview {
     func hover(fraction: Double, anchorX: CGFloat, barTop: CGFloat, containerWidth: CGFloat) {
         guard duration > 0, path != nil else { return hide() }
         let secs = min(max(fraction, 0), 1) * duration
-        let thumbs = hasVideo && !loader.isUnsupported
+        let thumbs = canPreview && !loader.isUnsupported && (!isAddress || addressAllowsThumbnails)
         tooltip.show(
-            text: TimeFormat.clock(secs), withThumb: thumbs, aspect: aspect,
+            text: TimeFormat.clock(secs), chapter: ChapterText.tooltipText(at: secs, chapters: chapters),
+            withThumb: thumbs, aspect: aspect,
             anchorX: anchorX, barTop: barTop, containerWidth: containerWidth)
         if thumbs { loader.request(seconds: secs) }
     }
@@ -72,13 +91,11 @@ final class SeekPreview {
     }
 }
 
-/// Makes thumbnail images with the core's generator. Touched only from the loader's queue, except
-/// `path`, which is set on the main thread before a file's first request.
+/// Makes thumbnail images with the seek-preview generator of `ThumbnailService`. Touched only from the loader's queue,
+/// except `path`, which is set on the main thread before a file's first request.
 private final class ThumbnailSource: @unchecked Sendable {
     private let lock = NSLock()
     private var _path: String?
-    private var generator: ThumbnailGenerator?
-    private var generatorFailed = false
 
     var path: String? {
         get { lock.withLock { _path } }
@@ -87,20 +104,13 @@ private final class ThumbnailSource: @unchecked Sendable {
 
     func image(at secs: Double) throws -> CGImage {
         guard let path else { throw ThumbnailFailure.failed }
-        if generatorFailed { throw ThumbnailFailure.unsupported }
-        if generator == nil {
-            do {
-                generator = try ThumbnailGenerator(libmpvPath: LibMpv.path, cacheDir: Self.cacheDir.path)
-            } catch {
-                Log.error("thumbnails unavailable: \(error)")
-                generatorFailed = true
-                throw ThumbnailFailure.unsupported
-            }
-        }
-        guard let generator else { throw ThumbnailFailure.failed }
+        // No image output in this libmpv: the preview of a video cannot exist, so do not ask again at every hover.
+        if ThumbnailService.shared.framesUnavailable(.seekPreview) { throw ThumbnailFailure.unsupported }
         let file: String
         do {
-            file = try generator.thumbnailAt(path: path, secs: secs)
+            file = try ThumbnailService.shared.with(.seekPreview) { try $0.thumbnailAt(path: path, secs: secs) }
+        } catch is ThumbnailService.Unavailable {
+            throw ThumbnailFailure.unsupported
         } catch LanternaError.Unsupported {
             throw ThumbnailFailure.unsupported
         } catch {
@@ -112,11 +122,5 @@ private final class ThumbnailSource: @unchecked Sendable {
             let image = CGImageSourceCreateImageAtIndex(src, 0, options)
         else { throw ThumbnailFailure.failed }
         return image
-    }
-
-    static var cacheDir: URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Lanterna/thumbnails", isDirectory: true)
     }
 }

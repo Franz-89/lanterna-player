@@ -1,49 +1,5 @@
 import AppKit
-
-/// The geometry of the seek tooltip, free of views so it can be tested.
-enum TooltipMath {
-    /// Distance kept between the tooltip and the window edge.
-    static let edgeInset: CGFloat = 8
-
-    /// `source` scaled to fit inside `box` with its aspect kept (never enlarged past the box).
-    static func aspectFit(source: CGSize, in box: CGSize) -> CGSize {
-        guard source.width > 0, source.height > 0, box.width > 0, box.height > 0 else { return .zero }
-        let k = min(box.width / source.width, box.height / source.height)
-        return CGSize(width: source.width * k, height: source.height * k)
-    }
-
-    /// The thumbnail area for a video of the given aspect (width / height): 208 wide, at most 118 high,
-    /// and no taller than the room above the bar (`barTop` is the bar's top edge, `.infinity` for no limit).
-    static func thumbSize(aspect: CGFloat, barTop: CGFloat = .infinity) -> CGSize {
-        let a = aspect.isFinite && aspect > 0 ? aspect : 16.0 / 9.0
-        let w = Theme.tooltipThumbW
-        let room = max(barTop - Theme.tooltipGap - Theme.tooltipCaptionH - Theme.tooltipPad - edgeInset, 0)
-        let h = min(w / a, Theme.tooltipThumbMaxH, room)
-        return CGSize(width: min(h * a, w), height: h)
-    }
-
-    /// The size of the tooltip for a caption `textWidth` wide, and whether it shows a thumbnail
-    /// (false when there is no room for one).
-    static func size(textWidth: CGFloat, withThumb: Bool, aspect: CGFloat, barTop: CGFloat = .infinity) -> (size: CGSize, thumb: Bool) {
-        let pad = Theme.tooltipPad
-        let text = textWidth + 32
-        let thumb = thumbSize(aspect: aspect, barTop: barTop)
-        guard withThumb, thumb.width > 1, thumb.height > 1 else {
-            return (CGSize(width: min(text, Theme.tooltipMaxW), height: Theme.tooltipCaptionH), false)
-        }
-        let width = min(max(thumb.width + 2 * pad, text), Theme.tooltipMaxW)
-        return (CGSize(width: width, height: pad + thumb.height + Theme.tooltipCaptionH), true)
-    }
-
-    /// Where the tooltip goes (top-left origin): centred on `anchorX`, `Theme.tooltipGap` above `barTop`,
-    /// kept `edgeInset` inside the container.
-    static func frame(anchorX: CGFloat, size: CGSize, barTop: CGFloat, containerWidth: CGFloat) -> CGRect {
-        let maxX = max(containerWidth - size.width - edgeInset, edgeInset)
-        let x = min(max(anchorX - size.width / 2, edgeInset), maxX)
-        let y = max(barTop - Theme.tooltipGap - size.height, 0)
-        return CGRect(origin: CGPoint(x: x.rounded(), y: y.rounded()), size: size)
-    }
-}
+import LanternaCore
 
 /// The glass card above the seek bar: the time, and a thumbnail of the frame under the pointer when the
 /// file has video. Doesn't take the pointer.
@@ -52,10 +8,13 @@ final class SeekTooltipView: NSView {
     private let thumbLayer = CALayer()
     private let thumbBorder = CAShapeLayer()
     private let label = NSTextField(labelWithString: "")
-    private var withThumb = false
+    private let chapterLabel = NSTextField(labelWithString: "")
+    /// Room a text field needs beyond the width of its text, or it ellipsises ("Chapter two" as "Chapter…").
+    static let fieldSlack: CGFloat = 4
+    /// Where the picture and the texts are in the card.
+    private var parts: TooltipLayout?
     private var videoAspect: CGFloat = 16.0 / 9.0
-    private var lastShow: (text: String, withThumb: Bool, anchorX: CGFloat, barTop: CGFloat, containerWidth: CGFloat)?
-    private var thumbSize = CGSize.zero
+    private var lastShow: (text: String, chapter: String?, withThumb: Bool, anchorX: CGFloat, barTop: CGFloat, containerWidth: CGFloat)?
 
     override var isFlipped: Bool { true }
 
@@ -72,9 +31,14 @@ final class SeekTooltipView: NSView {
         label.textColor = Theme.tooltipText
         label.alignment = .center
         label.lineBreakMode = .byTruncatingTail
+        chapterLabel.font = Theme.tooltipFont
+        chapterLabel.textColor = Theme.tooltipText
+        chapterLabel.alignment = .center
+        chapterLabel.lineBreakMode = .byTruncatingTail
         layer?.addSublayer(card)
         for sub in [thumbLayer, thumbBorder] as [CALayer] { card.addSublayer(sub) }
         addSubview(label)
+        addSubview(chapterLabel)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -96,15 +60,23 @@ final class SeekTooltipView: NSView {
 
     /// Sets what the tooltip says and shows. `anchorX` and `barTop` are in the superview's coordinates;
     /// `aspect` is the video's width / height.
-    func show(text: String, withThumb: Bool, aspect: CGFloat, anchorX: CGFloat, barTop: CGFloat, containerWidth: CGFloat) {
-        lastShow = (text, withThumb, anchorX, barTop, containerWidth)
+    func show(
+        text: String, chapter: String? = nil, withThumb: Bool, aspect: CGFloat, anchorX: CGFloat, barTop: CGFloat,
+        containerWidth: CGFloat
+    ) {
+        lastShow = (text, chapter, withThumb, anchorX, barTop, containerWidth)
         videoAspect = aspect
         label.stringValue = text
-        let textWidth = ceil(label.attributedStringValue.size().width)
-        let fit = TooltipMath.size(textWidth: textWidth, withThumb: withThumb, aspect: aspect, barTop: barTop)
-        self.withThumb = fit.thumb
-        thumbSize = TooltipMath.thumbSize(aspect: aspect, barTop: barTop)
-        let target = TooltipMath.frame(anchorX: anchorX, size: fit.size, barTop: barTop, containerWidth: containerWidth)
+        let name = chapter.flatMap { $0.isEmpty ? nil : $0 }
+        chapterLabel.stringValue = name ?? ""
+        label.textColor = name == nil ? Theme.tooltipText : Theme.textDim
+        let width = { (field: NSTextField) in Double(ceil(field.attributedStringValue.size().width) + Self.fieldSlack) }
+        let layout = tooltipLayout(content: TooltipContent(
+            anchorX: anchorX, aboveY: barTop, freeWidth: containerWidth, textWidth: width(label),
+            chapterWidth: name == nil ? nil : width(chapterLabel), picture: withThumb ? aspect : nil))
+        parts = layout
+        var target = CGRect(layout.body)
+        target.origin = CGPoint(x: target.minX.rounded(), y: target.minY.rounded())
         if frame != target { frame = target }
         layoutCard()
         if alphaValue < 1 { alphaValue = 1 }
@@ -122,7 +94,7 @@ final class SeekTooltipView: NSView {
         if let image, image.height > 0, let last = lastShow, isShown {
             let shape = CGFloat(image.width) / CGFloat(image.height)
             if abs(shape - videoAspect) > 0.01 {
-                show(text: last.text, withThumb: last.withThumb, aspect: shape, anchorX: last.anchorX, barTop: last.barTop, containerWidth: last.containerWidth)
+                show(text: last.text, chapter: last.chapter, withThumb: last.withThumb, aspect: shape, anchorX: last.anchorX, barTop: last.barTop, containerWidth: last.containerWidth)
             }
         }
         withoutActions {
@@ -132,27 +104,31 @@ final class SeekTooltipView: NSView {
     }
 
     private func layoutCard() {
-        let pad = Theme.tooltipPad
-        let b = bounds
-        let radius = min(Theme.tooltipRadius, b.height / 2)
-        let h = ceil(label.intrinsicContentSize.height)
+        guard let parts else { return }
+        func centred(_ field: NSTextField, in box: CGRect) {
+            let height = min(ceil(field.intrinsicContentSize.height), box.height)
+            field.frame = CGRect(x: box.minX, y: box.minY + ((box.height - height) / 2).rounded(), width: box.width, height: height)
+        }
         withoutActions {
-            card.frame = b
-            thumbLayer.isHidden = !withThumb
-            thumbBorder.isHidden = !withThumb
-            if withThumb {
-                let area = CGRect(x: ((b.width - thumbSize.width) / 2).rounded(), y: pad, width: thumbSize.width, height: thumbSize.height)
-                let corner = min(max(radius - pad, 0), area.width / 2, area.height / 2)
+            card.frame = bounds
+            thumbLayer.isHidden = parts.picture == nil
+            thumbBorder.isHidden = parts.picture == nil
+            chapterLabel.isHidden = parts.chapter == nil
+            if let picture = parts.picture {
+                var area = CGRect(picture)
+                area.origin.x.round()
+                let corner = min(max(parts.radius - Theme.tooltipPad, 0), area.width / 2, area.height / 2)
                 thumbLayer.frame = area
                 thumbLayer.cornerRadius = corner
                 thumbBorder.frame = .zero
                 thumbBorder.path = CGPath(roundedRect: area, cornerWidth: corner, cornerHeight: corner, transform: nil)
-                label.frame = CGRect(
-                    x: 12, y: b.height - Theme.tooltipCaptionH + ((Theme.tooltipCaptionH - h) / 2).rounded(),
-                    width: b.width - 24, height: h)
-            } else {
-                label.frame = CGRect(x: 12, y: ((b.height - h) / 2).rounded(), width: b.width - 24, height: h)
             }
+            if let chapter = parts.chapter {
+                var box = CGRect(chapter)
+                box.origin.x.round()
+                centred(chapterLabel, in: box)
+            }
+            centred(label, in: CGRect(parts.text))
         }
     }
 }

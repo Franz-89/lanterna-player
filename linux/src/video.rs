@@ -10,9 +10,12 @@
 //! switches to the GLArea path by itself, keeping the file and its position.
 
 mod dmabuf;
+mod edit_pass;
 pub(crate) mod gl;
 mod glarea;
+mod model;
 mod offload;
+mod still;
 
 /// Draws the Insta360 samples as 360 views into PNG files (see `app::tests::render_png`).
 #[cfg(test)]
@@ -25,10 +28,16 @@ use std::sync::Arc;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use lanterna_core::Player;
+use lanterna_core::{Player, Still};
 
 use glarea::GlAreaView;
 use offload::OffloadView;
+use still::Picture;
+
+/// Told in words when the renderer of a 3D model fails.
+type OnModelError = Rc<dyn Fn(String)>;
+/// Draws a still for a screenshot (see `still`).
+type OnStill = Rc<dyn Fn(Still) -> Result<Picture, String>>;
 
 /// What a video path tells the view.
 #[derive(Clone)]
@@ -43,6 +52,8 @@ pub(crate) struct Hooks {
     pub video_size: Rc<Cell<(u32, u32)>>,
     /// Counts the opened files: a 360 pass that failed tries again for each new one.
     pub generation: Rc<Cell<u32>>,
+    /// The renderer of a 3D model failed, with the reason.
+    pub model_error: OnModelError,
 }
 
 /// The video widget and the path that currently draws into it.
@@ -65,6 +76,8 @@ struct Inner {
     restore_video: RefCell<Option<String>>,
     video_size: Rc<Cell<(u32, u32)>>,
     generation: Rc<Cell<u32>>,
+    /// Told when the renderer of a 3D model fails.
+    on_model_error: RefCell<Option<OnModelError>>,
 }
 
 enum Backend {
@@ -93,6 +106,7 @@ impl VideoView {
             restore_video: RefCell::new(None),
             video_size: Rc::new(Cell::new((0, 0))),
             generation: Rc::new(Cell::new(0)),
+            on_model_error: RefCell::new(None),
         });
         if std::env::var("LANTERNA_VIDEO").is_ok_and(|v| v == "offload") {
             inner.use_offload();
@@ -116,6 +130,9 @@ impl VideoView {
         self.inner
             .generation
             .set(self.inner.generation.get().wrapping_add(1));
+        // The last picture of a 3D model must not stay on screen when a file without a video
+        // frame (music) replaces it: mpv asks for no draw then.
+        self.redraw();
     }
 
     /// Draws again now with the player's current view (a 360 view turned while no new frame comes).
@@ -137,6 +154,11 @@ impl VideoView {
         }
     }
 
+    /// Sets what runs, on the main loop, when the renderer of a 3D model fails.
+    pub fn set_model_error_handler(&self, handler: impl Fn(String) + 'static) {
+        *self.inner.on_model_error.borrow_mut() = Some(Rc::new(handler));
+    }
+
     /// Detaches the renderer, with its GL context current. Safe to call more than once.
     pub fn release(&self) {
         match &*self.inner.backend.borrow() {
@@ -149,7 +171,8 @@ impl VideoView {
 
 impl Inner {
     fn hooks(self: &Rc<Self>) -> Hooks {
-        let (frame, attached, failure) = (
+        let (frame, attached, failure, model_error) = (
+            Rc::downgrade(self),
             Rc::downgrade(self),
             Rc::downgrade(self),
             Rc::downgrade(self),
@@ -172,6 +195,14 @@ impl Inner {
             }),
             video_size: self.video_size.clone(),
             generation: self.generation.clone(),
+            model_error: Rc::new(move |message| {
+                if let Some(inner) = model_error.upgrade() {
+                    let handler = inner.on_model_error.borrow().clone();
+                    if let Some(handler) = handler {
+                        handler(message);
+                    }
+                }
+            }),
         }
     }
 
@@ -188,8 +219,8 @@ impl Inner {
     }
 
     fn use_glarea(self: &Rc<Self>) {
-        let view = GlAreaView::new(self.hooks());
         self.frame.set_handlers(None, None);
+        let view = GlAreaView::new(&self.frame, self.hooks());
         self.frame.set_child(Some(view.widget().upcast_ref()));
         if let Some(player) = self.player.borrow().clone() {
             view.set_player(player);
@@ -238,6 +269,8 @@ mod imp {
         pub on_resize: RefCell<Option<Rc<dyn Fn()>>>,
         /// Asked to draw now (see [`super::VideoFrame::request_redraw`]).
         pub on_redraw: RefCell<Option<Rc<dyn Fn()>>>,
+        /// Asked to draw a still for a screenshot.
+        pub on_still: RefCell<Option<OnStill>>,
     }
 
     #[glib::object_subclass]
@@ -310,6 +343,16 @@ impl VideoFrame {
     fn set_handlers(&self, on_resize: Option<Rc<dyn Fn()>>, on_redraw: Option<Rc<dyn Fn()>>) {
         *self.imp().on_resize.borrow_mut() = on_resize;
         *self.imp().on_redraw.borrow_mut() = on_redraw;
+    }
+
+    fn set_still_handler(&self, on_still: Option<OnStill>) {
+        *self.imp().on_still.borrow_mut() = on_still;
+    }
+
+    /// Has the current path draw `still`, now.
+    fn draw_still(&self, still: Still) -> Result<Picture, String> {
+        let on_still = self.imp().on_still.borrow().clone();
+        on_still.ok_or("no video path")?(still)
     }
 
     /// Runs the current path's redraw handler (the offload path draws outside GTK's frame cycle).

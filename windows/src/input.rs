@@ -1,18 +1,14 @@
-//! Keyboard mapping: virtual keys to application commands (the table of the specification).
-//!
-//! Every binding is one row of [`BINDINGS`]. `map_key` and `map_char` look the keys up in it, and
-//! the shortcuts panel (F1) is generated from the same rows, so the two cannot drift apart.
+//! Keyboard and mouse input: Windows key events become keys of the core's keyboard table
+//! ([`lanterna_core::input`]), which says what each one does, and the commands run on the app.
 
 mod commands;
 mod keyboard;
 mod map;
 mod pointer;
-mod table;
-mod types;
 
+pub use lanterna_core::input::{Command, Mods};
+pub use lanterna_core::media::profile::KeyScope;
 pub use map::*;
-pub use table::*;
-pub use types::*;
 
 #[cfg(test)]
 mod tests;

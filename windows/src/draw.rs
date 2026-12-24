@@ -6,40 +6,46 @@
 
 pub(crate) mod scene;
 
-pub use lanterna_kit::{anim, gfx, widgets};
+pub use lanterna_kit::{anim, gfx, icons, widgets};
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use lanterna_core::RecentEntry;
+use lanterna_core::controls::Working;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 use self::gfx::{Gfx, Result};
 use self::scene::Scene;
 use self::widgets::{Kind, Widget, WidgetId};
-use crate::audio_mode::layout as audio;
 use crate::audio_mode::ui_audio::AudioView;
-use crate::controls::bottom_bar::{BarMode, BarView, BottomBar, bar_width};
+use crate::controls::bottom_bar::{BarMode, BarView, BottomBar};
 use crate::controls::thumb::Image;
-use crate::controls::ui_bar::Working;
 use crate::empty_state::empty;
 use crate::panels::about::about_panel::AboutPanel;
+use crate::panels::gear::gear_panel::GearPanel;
+use crate::panels::photo_edit::EditUi;
 use crate::panels::playlist::playlist_panel::PlaylistPanel;
 use crate::panels::settings::settings_panel::{Row, SettingsPanel};
 use crate::panels::shortcuts::shortcuts_panel::ShortcutsPanel;
 use crate::platform::util::Rect;
+use crate::series::prompts::{PromptButton, Prompts};
 use crate::theme;
 use crate::view360::orient_sphere::OrientView;
-use lanterna_kit::notice::Severity;
+use lanterna_core::controls::notice::Severity;
+use lanterna_core::controls::{BarSpace, time_width, widest_times};
 
 /// Content of the seek tooltip.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TooltipView {
     pub text: String,
+    pub chapter: Option<String>,
     /// Horizontal anchor in client pixels (the pointer position).
     pub anchor_px: f32,
+    /// A prompt tooltip follows the button as the bar slides.
+    pub prompt: Option<WidgetId>,
     /// Reserve room for a thumbnail.
     pub with_thumb: bool,
 }
@@ -74,8 +80,68 @@ pub struct SettingsUi {
     /// So does the keyboard shortcuts panel, which is wider than the settings.
     pub shortcuts: Option<ShortcutsPanel>,
     pub playlist: Option<PlaylistPanel>,
+    pub gear: Option<GearPanel>,
+    pub edit: Option<EditUi>,
     /// 0 hidden, 1 fully shown.
     pub(crate) t: f32,
+}
+
+/// Shape of the formatted duration string for caching measured bar time widths without
+/// re-running DirectWrite layouts on every playback tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TimeShape {
+    None,
+    Minutes1,
+    Minutes2,
+    Hours(u8),
+}
+
+impl TimeShape {
+    pub(crate) fn for_duration(dur: f64) -> Self {
+        if !dur.is_finite() || dur <= 0.0 {
+            return Self::None;
+        }
+        let secs = dur as u64;
+        if secs < 600 {
+            Self::Minutes1
+        } else if secs < 3600 {
+            Self::Minutes2
+        } else {
+            let mut hours = secs / 3600;
+            let mut digits = 1u8;
+            while hours >= 10 {
+                hours /= 10;
+                digits = digits.saturating_add(1);
+            }
+            Self::Hours(digits)
+        }
+    }
+}
+
+/// The widths of the elapsed and the total time, measured again when what they depend on changes.
+#[derive(Default)]
+pub(crate) struct BarWidthCache {
+    key: Option<(TimeShape, u64, u32)>,
+    widths: (f32, f32),
+}
+
+impl BarWidthCache {
+    pub(crate) fn widths(
+        &mut self,
+        dur: f64,
+        fonts_gen: u64,
+        scale: f32,
+        measure: impl Fn(&str) -> f32,
+    ) -> (f32, f32) {
+        let key = (TimeShape::for_duration(dur), fonts_gen, scale.to_bits());
+        if self.key != Some(key) {
+            let (elapsed, total) = widest_times(dur, &crate::input::text_of);
+            let width = |text: &str| time_width(measure(text).ceil());
+            self.widths = (width(&elapsed), width(&total));
+            self.key = Some(key);
+        }
+        self.widths
+    }
 }
 
 /// Layout and input work immediately. The device and all surfaces are created
@@ -86,6 +152,8 @@ pub struct Ui {
     pub(crate) scale: f32,
     pub(crate) client_px: (i32, i32),
     pub bar: BottomBar,
+    pub(crate) fonts_gen: u64,
+    pub(crate) bar_width_cache: BarWidthCache,
     pub empty_widgets: Vec<Widget>,
     pub(crate) recent_entries: Vec<RecentEntry>,
     pub(crate) recent_images: HashMap<(PathBuf, u64), Image>,
@@ -109,6 +177,11 @@ pub struct Ui {
     /// The 360 orient while the video is a sphere (and not in Picture-in-Picture).
     pub(crate) orient: Option<OrientView>,
     pub(crate) orient_hot: bool,
+    /// The swap chain of the 3D model on screen, with a number that changes with every chain: the
+    /// compositor shows it below every control.
+    pub(crate) model_chain: Option<(windows::Win32::Graphics::Dxgi::IDXGISwapChain1, u64)>,
+    /// The skip and next-episode buttons over the video.
+    pub(crate) prompts: Prompts,
     // App::flush holds a shared reference while it batches these invalidations.
     pub(crate) bar_dirty: Cell<bool>,
     pub(crate) empty_dirty: Cell<bool>,
@@ -125,6 +198,8 @@ impl Ui {
             client_px,
             scene: RefCell::new(None),
             bar: BottomBar::new(),
+            fonts_gen: 0,
+            bar_width_cache: BarWidthCache::default(),
             empty_widgets: empty::widgets(),
             recent_entries: Vec::new(),
             recent_images: HashMap::new(),
@@ -146,6 +221,8 @@ impl Ui {
             settings: None,
             orient: None,
             orient_hot: false,
+            model_chain: None,
+            prompts: Prompts::default(),
             orient_dirty: Cell::new(true),
             bar_dirty: Cell::new(true),
             empty_dirty: Cell::new(true),
@@ -154,6 +231,15 @@ impl Ui {
         };
         ui.layout();
         Ok(ui)
+    }
+
+    /// Shows `chain` (a 3D model) below the controls, or nothing. The next commit attaches it.
+    pub fn set_model_chain(
+        &mut self,
+        chain: Option<windows::Win32::Graphics::Dxgi::IDXGISwapChain1>,
+    ) {
+        let version = self.model_chain.as_ref().map_or(0, |(_, v)| *v) + 1;
+        self.model_chain = chain.map(|c| (c, version));
     }
 
     pub fn client_dip(&self) -> (f32, f32) {
@@ -210,11 +296,11 @@ impl Ui {
     /// animating): the bar, tooltip and centred feedback lay out within it.
     pub fn content_width_px(&self) -> f32 {
         let full = self.client_px.0 as f32;
-        if matches!(self.bar.mode, BarMode::Pip | BarMode::Audio) {
+        if matches!(self.bar.mode, BarMode::Pip | BarMode::Compact) {
             return full;
         }
-        // The wide shortcuts panel covers the video instead of squeezing it.
-        let reserve = if self.shortcuts_ref().is_some() {
+        // The wide shortcuts panel and the floating gear panel cover the video instead of squeezing it.
+        let reserve = if self.shortcuts_ref().is_some() || self.gear_ref().is_some() {
             0.0
         } else {
             (self.overlay_width() + theme::SETTINGS_INSET) * self.scale * self.settings_t()
@@ -227,37 +313,27 @@ impl Ui {
         self.content_width_px() / self.scale
     }
 
-    pub(crate) fn layout(&mut self) {
-        let mut width = if self.bar.mode == BarMode::Audio {
-            let (w, h) = self.client_dip();
-            (w - 3.0 * theme::AUDIO_PAD - audio::cover_side(h)).max(0.0)
-        } else {
-            bar_width(self.content_width_dip(), self.bar.mode)
-        };
-        if self.bar.mode == BarMode::Full && self.settings_t() > 0.0 {
-            width = width.max(theme::BAR_MIN_W.min(bar_width(self.client_dip().0, self.bar.mode)));
+    /// The room of the bar, `scale` of whose units make a dip.
+    fn bar_space(&self, scale: f32) -> BarSpace {
+        BarSpace {
+            window_w: self.client_px.0 as f32 / scale,
+            window_h: self.client_px.1 as f32 / scale,
+            free_w: self.content_width_px() / scale,
         }
+    }
+
+    pub(crate) fn layout(&mut self) {
+        let width = self.bar_space(self.scale).bar_width(self.bar.mode);
         self.bar.set_width(width);
+        self.layout_prompts();
         self.bar_dirty.set(true);
         self.tooltip_dirty.set(true);
     }
 
     /// The shadow is outside the interactive rectangle shared with UI Automation.
     pub fn bar_rect_px(&self) -> Rect {
-        let s = self.scale;
-        let w = self.bar.width * s;
-        let x = if self.bar.mode == BarMode::Audio {
-            self.client_px.0 as f32 - theme::AUDIO_PAD * s - w
-        } else {
-            (self.content_width_px() - w) / 2.0
-        };
-        Rect::new(
-            x.round().max(0.0),
-            (self.client_px.1 as f32 - (self.bar.mode.margin() + self.bar.mode.height()) * s)
-                .round(),
-            w,
-            self.bar.mode.height() * s,
-        )
+        self.bar_space(1.0)
+            .place(self.bar.width(), self.bar.mode, self.scale)
     }
 
     pub fn client_px(&self) -> (i32, i32) {
@@ -282,40 +358,98 @@ impl Ui {
         }
         if let Some(settings) = &mut self.settings {
             settings.model.set_rows(rows);
+            if let Some(edit) = &mut settings.edit {
+                edit.panel.texts_changed();
+            }
         }
         if let Some(audio) = &self.audio {
             audio.dirty.set(true);
         }
         self.orient_dirty.set(true);
         self.tooltip_dirty.set(true);
+        self.fonts_gen = self.fonts_gen.wrapping_add(1);
         if let Some(scene) = self.scene.get_mut() {
             scene.refresh_text_formats()?;
         }
         Ok(())
     }
 
-    /// Width of the overlay in dip: the settings width, or the shortcuts panel's own.
+    /// Width of the overlay in dip: the settings width, or the shortcuts/playlist/gear panel's own.
     pub fn overlay_width(&self) -> f32 {
         self.settings.as_ref().map_or(theme::SETTINGS_W, |s| {
             s.shortcuts
                 .as_ref()
                 .map(|p| p.width)
                 .or_else(|| s.playlist.as_ref().map(|p| p.width))
+                .or_else(|| s.gear.as_ref().map(|g| g.width))
                 .unwrap_or(theme::SETTINGS_W)
         })
     }
 
-    /// Widgets of the bar or of the empty state, by id.
+    pub(crate) fn set_skip(&mut self, mut skip: Option<PromptButton>) {
+        if let (Some(old), Some(new)) = (&self.prompts.skip, &mut skip) {
+            new.button.hot = old.button.hot;
+            new.button.pressed = old.button.pressed;
+            new.button.focused = old.button.focused;
+        }
+        self.prompts.skip = skip;
+        self.layout_prompts();
+    }
+
+    pub(crate) fn set_next(&mut self, mut next: Option<PromptButton>) {
+        if let (Some(old), Some(new)) = (&self.prompts.next, &mut next) {
+            new.button.hot = old.button.hot;
+            new.button.pressed = old.button.pressed;
+            new.button.focused = old.button.focused;
+        }
+        self.prompts.next = next;
+        self.layout_prompts();
+    }
+
+    pub(crate) fn clear_prompts(&mut self) {
+        self.prompts = Prompts::default();
+    }
+
+    /// The bar's animated top and outer edges anchor the buttons in client DIP.
+    pub(crate) fn layout_prompts(&mut self) {
+        if self.prompts.is_empty() {
+            return;
+        }
+        let r = self.bar_rect_px();
+        let s = self.scale;
+        let y = r.y / s + self.bar_slide_dip();
+        let bar = Rect::new(r.x / s, y, r.w / s, r.h / s);
+        self.prompts.layout(bar, !self.settings_open());
+    }
+
+    pub(crate) fn bar_slide_dip(&self) -> f32 {
+        (1.0 - crate::draw::anim::settle(self.controls_t)) * theme::BAR_SLIDE
+    }
+
+    /// Widgets of the bar, of the empty state or of the prompts, by id.
     pub fn widget_mut(&mut self, id: WidgetId) -> Option<&mut Widget> {
-        if id.is_empty_state() {
+        if id.is_prompt() {
+            self.prompts.widget_mut(id)
+        } else if id.is_empty_state() {
             self.empty_widgets.iter_mut().find(|w| w.id == id)
         } else {
             self.bar.widget_mut(id)
         }
     }
 
-    pub fn apply_bar_view(&mut self, v: &BarView) -> bool {
-        self.bar.apply_view(v)
+    pub fn apply_bar_view(&mut self, v: &BarView, measure: bool) -> bool {
+        let measured = if measure && let Some(scene) = self.scene.borrow().as_ref() {
+            let f = &scene.gfx.fonts;
+            Some(self.bar_width_cache.widths(
+                v.duration.max(0.0),
+                self.fonts_gen,
+                self.scale,
+                |s| f.measure(s, &f.time),
+            ))
+        } else {
+            None
+        };
+        self.bar.apply_view_with_widths(v, measured)
             || (self.scene.borrow().is_none() && crate::platform::timing::first_frame_done())
     }
 
@@ -329,6 +463,9 @@ impl Ui {
     ) -> Option<WidgetId> {
         let s = self.scale;
         let (x, y) = (x_px as f32, y_px as f32);
+        if let Some(id) = self.prompts.hit(x / s, y / s) {
+            return Some(id);
+        }
         if bar_active {
             let r = self.bar_rect_px();
             if r.contains(x, y) {
@@ -337,12 +474,7 @@ impl Ui {
         }
         if empty_active {
             let r = self.empty_rect_px();
-            return widgets::hit_test(
-                &self.empty_widgets,
-                (x - r.x) / s,
-                (y - r.y) / s,
-                theme::SLIDER_HIT_H,
-            );
+            return widgets::hit_test(&self.empty_widgets, (x - r.x) / s, (y - r.y) / s);
         }
         None
     }

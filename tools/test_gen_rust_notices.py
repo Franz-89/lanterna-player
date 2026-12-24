@@ -4,6 +4,7 @@ import importlib.util
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("gen", os.path.join(os.path.dirname(__file__), "gen-rust-notices.py"))
 gen = importlib.util.module_from_spec(spec)
@@ -27,6 +28,54 @@ class LicenceFiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, "Cargo.toml"), "w").write("x")
             self.assertEqual(gen.licence_files({"manifest_path": os.path.join(d, "Cargo.toml")}), [])
+
+
+    def test_alignment_crate_source_header(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "src"
+            source.mkdir()
+            (source / "lib.rs").write_text(
+                "// Copyright (C) kaegi\n//\n// GPL terms\n\nfn do_work() {}",
+                encoding="utf-8",
+            )
+            header, = gen.notice_texts({"name": "alass-core", "manifest_path": os.path.join(d, "Cargo.toml")})
+            self.assertIn("Copyright (C) kaegi\n\nGPL terms", header)
+            self.assertNotIn("do_work", header)
+
+    def test_meshopt_notices_include_the_bundled_meshoptimizer_licence(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "vendor" / "src"
+            source.mkdir(parents=True)
+            (source / "meshoptimizer.h").write_text(
+                "int f();\n\n/**\n * Copyright (c) 2016-2026 Arseny Kapoulkine\n *\n"
+                " * Permission is hereby granted.\n */\n",
+                encoding="utf-8",
+            )
+            pkg = {"name": "meshopt", "manifest_path": str(Path(d) / "Cargo.toml"), "authors": ["A. Author"]}
+            text, = gen.notice_texts(pkg)
+            self.assertIn("Copyright (c) A. Author", text)
+            self.assertIn("Copyright (c) 2016-2026 Arseny Kapoulkine\n\nPermission is hereby granted.", text)
+            self.assertNotIn("int f", text)
+
+    def test_ufbx_notice_carries_the_mit_terms_and_the_authors(self):
+        with tempfile.TemporaryDirectory() as d:
+            pkg = {"name": "ufbx", "manifest_path": str(Path(d) / "Cargo.toml"), "authors": ["B. Author <b@example.com>"]}
+            text, = gen.notice_texts(pkg)
+        self.assertIn("Copyright (c) B. Author", text)
+        self.assertIn("Permission is hereby granted", text)
+
+    def test_vad_notices_include_the_bundled_c_library(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "LICENSE").write_text("MIT", encoding="utf-8")
+            libfvad = root / "resources" / "libfvad"
+            libfvad.mkdir(parents=True)
+            for name in ("LICENSE", "PATENTS", "AUTHORS"):
+                (libfvad / name).write_text(f"libfvad {name}", encoding="utf-8")
+            self.assertEqual(
+                list(gen.notice_texts({"name": "webrtc-vad", "manifest_path": str(root / "Cargo.toml")})),
+                ["MIT", "libfvad LICENSE", "libfvad PATENTS", "libfvad AUTHORS"],
+            )
 
 
 if __name__ == "__main__":

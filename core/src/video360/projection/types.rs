@@ -1,5 +1,7 @@
 //! The projection types: kinds, stereo layouts, the detected `Projection`, lens geometry and the user's override.
 
+use crate::video360::gopro::EacLayout;
+
 /// How the picture maps onto the world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectionKind {
@@ -14,6 +16,10 @@ pub enum ProjectionKind {
     /// Two fisheye circles side by side (Insta360 cameras): lens 1 in the left half of the frame,
     /// lens 2 in the right half, geometry in [`Projection::lenses`].
     DualFisheye,
+    /// Two strips of three cube faces each, side by side (GoPro MAX): the left half of the frame
+    /// holds the left, front and right faces, the right half the down, back and up faces, in an
+    /// equi-angular mapping (see [`crate::video360::gopro`]).
+    Eac,
 }
 
 /// Where the two eyes of a stereoscopic video are in the picture.
@@ -48,6 +54,11 @@ pub struct Projection {
     pub pitch: f64,
     /// Initial horizon tilt.
     pub roll: f64,
+    /// Where the middle of the picture lies on the sphere, to the right (+), degrees: 0 unless the
+    /// picture is a crop of a larger panorama. The coverage is measured around it.
+    pub center_h: f64,
+    /// Where the middle of the picture lies on the sphere, up (+), degrees.
+    pub center_v: f64,
     /// Horizontal extent of the picture on the sphere (360 for a full equirectangular picture).
     pub coverage_h: f64,
     /// Vertical extent of the picture on the sphere (180 for a full equirectangular picture).
@@ -55,6 +66,12 @@ pub struct Projection {
     pub source: ProjectionSource,
     /// Lens geometry of a [`ProjectionKind::DualFisheye`] picture, `None` for every other kind.
     pub lenses: Option<DualFisheye>,
+    /// Strip geometry of a [`ProjectionKind::Eac`] picture, `None` for every other kind.
+    pub eac: Option<EacLayout>,
+    /// How the camera of an equirectangular picture was held: the turn from the levelled world to
+    /// the camera (`camera = level * world`, same frame and meaning as [`DualFisheye::level`]).
+    /// `None` for a picture without a pose and for every other kind. See [`level_rotation`].
+    pub level: Option<Rotation>,
 }
 
 /// One fisheye lens of a dual-fisheye frame. Positions are normalised over the whole side-by-side
@@ -95,6 +112,9 @@ pub struct DualFisheye {
     pub level: Option<Rotation>,
 }
 
+/// Least horizontal coverage, degrees, of a picture that opens as a 360 view by itself.
+pub const PICTURE_SPHERE_COVERAGE: f64 = 359.0;
+
 /// A 3 x 3 rotation matrix, row-major.
 pub type Rotation = [[f64; 3]; 3];
 
@@ -110,10 +130,14 @@ impl Projection {
             yaw: 0.0,
             pitch: 0.0,
             roll: 0.0,
+            center_h: 0.0,
+            center_v: 0.0,
             coverage_h: 360.0,
             coverage_v: 180.0,
             source: ProjectionSource::None,
             lenses: None,
+            eac: None,
+            level: None,
         }
     }
 
@@ -128,12 +152,30 @@ impl Projection {
         }
     }
 
-    /// True when the player renders this video as a sphere (equirectangular or dual fisheye).
+    /// An equi-angular cubemap picture (GoPro MAX) with strip layout `layout`, the initial view
+    /// looking at the front face.
+    pub fn eac(layout: EacLayout) -> Projection {
+        Projection {
+            kind: ProjectionKind::Eac,
+            source: ProjectionSource::Metadata,
+            eac: Some(layout),
+            ..Projection::flat()
+        }
+    }
+
+    /// True when the player renders this video as a sphere (equirectangular, dual fisheye or
+    /// equi-angular cubemap).
     pub fn is_360(&self) -> bool {
         matches!(
             self.kind,
-            ProjectionKind::Equirectangular | ProjectionKind::DualFisheye
+            ProjectionKind::Equirectangular | ProjectionKind::DualFisheye | ProjectionKind::Eac
         )
+    }
+
+    /// True when the picture covers (nearly) the whole sphere sideways: what a still picture needs
+    /// to open as a 360 view by itself (a narrower panorama is a photo with zoom and pan).
+    pub fn covers_sphere(&self) -> bool {
+        self.coverage_h >= PICTURE_SPHERE_COVERAGE
     }
 
     /// True for a spherical projection the player cannot render yet (cube map, mesh).
@@ -141,10 +183,15 @@ impl Projection {
         matches!(self.kind, ProjectionKind::Cubemap | ProjectionKind::Mesh)
     }
 
-    /// True for a dual-fisheye picture that the camera's motion data can level
-    /// ([`DualFisheye::level`]).
+    /// True when the picture carries a levelling the "level horizon" setting can apply: the
+    /// camera's motion data of a dual-fisheye picture ([`DualFisheye::level`]) or the pose of an
+    /// equirectangular one ([`Projection::level`]). The one rule every app's menu asks.
     pub fn can_level(&self) -> bool {
-        self.kind == ProjectionKind::DualFisheye && self.lenses.is_some_and(|l| l.level.is_some())
+        match self.kind {
+            ProjectionKind::DualFisheye => self.lenses.is_some_and(|l| l.level.is_some()),
+            ProjectionKind::Equirectangular => self.level.is_some(),
+            _ => false,
+        }
     }
 }
 

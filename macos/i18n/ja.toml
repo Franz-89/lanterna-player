@@ -50,7 +50,6 @@ mac_load_subtitles_message = "字幕ファイルを選択"
 # Accessibility
 mac_previous_value = "前の値"
 mac_next_value = "次の値"
-mac_remaining = "残り時間"
 mac_subtitles_active = "オン"
 mac_subtitles_inactive = "オフ"
 mac_seek_value = "{duration}中{position}"
@@ -65,3 +64,10 @@ graphics_card_none = "Apple チップがありません：この Mac では翻�
 translation_confirm_download = "この Mac で字幕を翻訳するため、Lanterna は次をダウンロードします：\n{items}\n合計 {total} MB、保存先：\n{folder}\n字幕がこの Mac の外に出ることはありません。"
 setting_translate_auto_hint = "すべてこの Mac の中にとどまります。"
 mac_translation_needs_apple_chip = "Apple チップを搭載した Mac が必要です"
+
+# Sleep timer: the Mac sleeps or shuts down
+sleep_then_suspend = "その後、Macをスリープさせる"
+sleep_then_shutdown = "その後、Macをシステム終了する"
+sleep_countdown_suspend = "Macは{seconds}秒後にスリープします。"
+sleep_countdown_shutdown = "Macは{seconds}秒後にシステム終了します。"
+error_power = "Macをスリープまたはシステム終了できませんでした"

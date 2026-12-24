@@ -1,384 +1,184 @@
 import React from 'react';
-import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from 'remotion';
+import { AbsoluteFill, interpolate } from 'remotion';
+import { path, ramp, useSceneFrame } from '../anim';
 import { FilmBackdrop } from '../components/FilmBackdrop';
-import { SceneHeadline } from '../components/LanternaUI';
-import { COLORS, FONTS, glassPanelStyle, SAFE_BOTTOM } from '../theme';
+import { GEAR_PAD, GearHead, GearRow, GearRowSpec, GlassShell, HEAD_H, pageHeight, ROW_H } from '../components/GearPanel';
+import { ClickRing, Cursor, OsdPill, SceneHeadline } from '../components/LanternaUI';
+import { PlayerBar } from '../components/PlayerBar';
+import { COLORS, FONTS } from '../theme';
 
-const AUDIO_TRACKS = [
-  { id: 'ja', label: 'Japanese', detail: 'DTS-HD 5.1' },
-  { id: 'en', label: 'English', detail: 'AAC 5.1', preferred: true },
-  { id: 'cm', label: 'Director Commentary', detail: 'Stereo' },
+const BAR_BOTTOM = 160;
+const PANEL_W = 500;
+const PANEL_LEFT = 1632 - PANEL_W;
+const PANEL_BOTTOM = BAR_BOTTOM + 84 + 18;
+
+const ROOT: GearRowSpec[] = [
+  { label: 'Speed', value: 'Normal', chevron: true },
+  { label: 'Audio', value: 'English', chevron: true },
+  { label: 'Subtitles', value: 'English', chevron: true },
+  { label: 'Chapters', chevron: true },
+  { label: 'Sleep timer', chevron: true },
+];
+const SUBS = (second: boolean): GearRowSpec[] => [
+  { label: 'Off' },
+  { label: 'English', checked: true },
+  { label: 'Italian' },
+  { label: 'Second subtitle', value: second ? 'Italian' : 'Off', chevron: true, rule: true },
+];
+const SECOND = (italian: boolean): GearRowSpec[] => [
+  { label: 'Off', checked: !italian },
+  { label: 'English' },
+  { label: 'Italian', checked: italian },
 ];
 
-const SUB_TRACKS = [
-  { id: 'off', label: 'Off' },
-  { id: 'en-forced', label: 'English (Forced)' },
-  { id: 'en', label: 'English', preferred: true },
-];
+const rowCenterY = (rows: GearRowSpec[], head: boolean, idx: number): number => {
+  const h = pageHeight(rows, head);
+  const top = 1080 - PANEL_BOTTOM - h;
+  const rules = rows.slice(0, idx + 1).filter((r) => r.rule).length * 13;
+  return top + GEAR_PAD + (head ? HEAD_H + 6 : 0) + idx * ROW_H + rules + ROW_H / 2;
+};
+
+const Sub: React.FC<{ text: string; opacity: number; small?: boolean }> = ({ text, opacity, small }) => (
+  <div
+    style={{
+      alignSelf: 'center',
+      opacity,
+      padding: small ? '8px 26px' : '10px 30px',
+      borderRadius: 14,
+      background: 'rgba(8,10,15,0.78)',
+      border: '1px solid rgba(255,255,255,0.14)',
+      fontFamily: FONTS.sans,
+      fontSize: small ? 36 : 44,
+      fontWeight: 500,
+      color: small ? COLORS.amberFocus : '#fff',
+      textShadow: '0 2px 10px rgba(0,0,0,0.7)',
+      whiteSpace: 'nowrap',
+    }}
+  >
+    {text}
+  </div>
+);
 
 export const Scene03Tracks: React.FC<{ durationInFrames: number }> = ({ durationInFrames }) => {
-  const frame = useCurrentFrame();
+  const frame = useSceneFrame(126, durationInFrames);
+  const sceneIn = ramp(frame, 0, 8);
 
-  const sceneIn = interpolate(frame, [0, 10], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-  const sceneOut = interpolate(frame, [durationInFrames - 8, durationInFrames], [1, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
+  const panel = ramp(frame, 10, 20) * (1 - ramp(frame, 58, 66));
+  const p2 = ramp(frame, 30, 36); // subtitles page
+  const p3 = ramp(frame, 48, 54); // second subtitle page
+  const italian = frame >= 58;
 
-  // Headline entrance
-  const headlineProgress = interpolate(frame, [4, 22], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.out(Easing.cubic),
-  });
+  // Page heights for the shell (blended)
+  const hRoot = pageHeight(ROOT, false);
+  const hSubs = pageHeight(SUBS(false), true);
+  const hSecond = pageHeight(SECOND(false), true);
+  const shellH = interpolate(p3, [0, 1], [interpolate(p2, [0, 1], [hRoot, hSubs]), hSecond]);
 
-  // Glass track menu slides in from right (matching Lanterna's right-side panel motion)
-  const menuProgress = interpolate(frame, [10, 30], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.out(Easing.cubic),
-  });
+  // Cursor
+  const cursorX = 1450;
+  const cursorY = path(frame, [
+    [12, 560],
+    [24, rowCenterY(ROOT, false, 2)],
+    [38, rowCenterY(SUBS(false), true, 3)],
+    [56, rowCenterY(SECOND(false), true, 2)],
+    [74, rowCenterY(SECOND(true), true, 2) + 60],
+  ]);
+  const cx = interpolate(ramp(frame, 12, 22), [0, 1], [1760, cursorX]);
+  const click = (a: number) => ramp(frame, a, a + 2) * (1 - ramp(frame, a + 3, a + 7));
+  const press = Math.max(click(26), click(42), click(56));
+  const cursorOpacity = ramp(frame, 12, 18) * (1 - ramp(frame, 56, 64));
 
-  // Auto-selection beats: Audio picks English at frame 38, Subtitles pick English at frame 68
-  const audioSelected = frame >= 38;
-  const audioPulse = interpolate(frame, [38, 48], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.out(Easing.cubic),
-  });
+  // Hover highlight
+  const hotRoot = (i: number) => (i === 2 ? ramp(frame, 22, 26) : i === 1 ? ramp(frame, 14, 18) * (1 - ramp(frame, 18, 22)) : 0);
+  const rootRows = ROOT.map((r, i) => ({ ...r, hot: hotRoot(i) }));
+  const subsRows = SUBS(italian).map((r, i) => ({ ...r, hot: i === 3 ? ramp(frame, 40, 44) : 0 }));
+  const secondRows = SECOND(italian).map((r, i) => ({ ...r, hot: i === 2 && !italian ? ramp(frame, 54, 57) : 0 }));
 
-  const subSelected = frame >= 68;
-  const subPulse = interpolate(frame, [68, 78], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.out(Easing.cubic),
-  });
+  const enOn = ramp(frame, 62, 68);
+  const itOn = ramp(frame, 66, 72);
 
-  // Subtitle line fades in cleanly after subtitles are selected
-  const subtitleOpacity = interpolate(frame, [78, 94], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.out(Easing.cubic),
-  });
-  const subtitleY = interpolate(frame, [78, 94], [10, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.out(Easing.cubic),
-  });
+  const h1 = ramp(frame, 6, 18) * (1 - ramp(frame, 78, 86));
+  const h2 = ramp(frame, 86, 96);
 
-  // Gentle breathing pulse on lighthouse beam
-  const beamGlow = 0.22 + 0.08 * Math.sin(frame * 0.11);
-
+  const osdGen = ramp(frame, 96, 102) * (1 - ramp(frame, 110, 114));
+  const osdDone = ramp(frame, 112, 118);
+  
   return (
-    <AbsoluteFill style={{ backgroundColor: COLORS.ink, opacity: sceneIn * sceneOut }}>
+    <AbsoluteFill style={{ backgroundColor: COLORS.ink, opacity: sceneIn }}>
       <FilmBackdrop
         src="stills/03-lighthouse.jpg"
         durationInFrames={durationInFrames}
         scaleFrom={1.02}
-        scaleTo={1.095}
-        panXFrom={-14}
-        panXTo={18}
-        panYFrom={6}
-        panYTo={-10}
-        vignette={0.38}
+        scaleTo={1.08}
+        panXFrom={-6}
+        panXTo={-30}
+        panYFrom={0}
+        panYTo={-8}
+        brightness={1.0}
+        vignette={0.4}
       />
 
-      {/* Subtle warm shimmer accent aligned with the lighthouse lamp */}
+      <SceneHeadline text="It picks your audio and subtitles." opacity={h1} translateY={(1 - h1) * 14} />
+      <SceneHeadline text="Or writes them for you." opacity={h2} translateY={(1 - h2) * 14} />
+
+      {/* Subtitles: the line, and a second one in another language above it */}
       <div
         style={{
           position: 'absolute',
-          left: 420,
-          top: 130,
-          width: 300,
-          height: 300,
-          borderRadius: '50%',
-          background:
-            'radial-gradient(circle, rgba(255,235,189,0.55) 0%, rgba(255,194,99,0.16) 40%, rgba(255,194,99,0) 75%)',
-          mixBlendMode: 'screen',
-          opacity: beamGlow,
-          pointerEvents: 'none',
-        }}
-      />
-
-      {/* Editorial headline */}
-      <SceneHeadline
-        text="It picks your audio and subtitles."
-        opacity={headlineProgress}
-        translateY={(1 - headlineProgress) * 14}
-        position="top-left"
-      />
-
-      {/* Faithful Lanterna glass Tracks menu */}
-      <div
-        style={{
-          position: 'absolute',
-          right: 84,
-          top: 150,
-          width: 468,
-          opacity: menuProgress,
-          transform: `translateX(${(1 - menuProgress) * 34}px)`,
-          ...glassPanelStyle(0.78, 20),
-          padding: '26px 26px 24px',
+          left: 0,
+          right: 0,
+          bottom: BAR_BOTTOM + 84 + 14,
           display: 'flex',
           flexDirection: 'column',
-          gap: 20,
+          gap: 10,
+          zIndex: 10,
         }}
       >
-        {/* Header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingBottom: 14,
-            borderBottom: '1px solid rgba(255,255,255,0.1)',
-          }}
-        >
-          <span
-            style={{
-              fontFamily: FONTS.sans,
-              fontSize: 22,
-              fontWeight: 600,
-              color: COLORS.text,
-              letterSpacing: '-0.01em',
-            }}
-          >
-            Audio & Subtitles
-          </span>
-          <span
-            style={{
-              fontFamily: FONTS.mono,
-              fontSize: 13,
-              fontWeight: 500,
-              color: COLORS.amber,
-              backgroundColor: 'rgba(255, 194, 99, 0.14)',
-              border: '1px solid rgba(255, 194, 99, 0.32)',
-              borderRadius: 999,
-              padding: '4px 12px',
-            }}
-          >
-            AUTO
-          </span>
-        </div>
-
-        {/* Audio Tracks Section */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div
-            style={{
-              fontFamily: FONTS.mono,
-              fontSize: 13,
-              letterSpacing: '0.08em',
-              color: COLORS.textMuted,
-              paddingLeft: 10,
-              marginBottom: 2,
-            }}
-          >
-            AUDIO TRACK
-          </div>
-          {AUDIO_TRACKS.map((track) => {
-            const isActive = audioSelected && Boolean(track.preferred);
-            const isDefaultBefore = !audioSelected && track.id === 'ja';
-            return (
-              <div
-                key={track.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '12px 14px',
-                  borderRadius: 13,
-                  backgroundColor: isActive
-                    ? `rgba(255, 212, 133, ${0.14 * audioPulse})`
-                    : isDefaultBefore
-                      ? 'rgba(255, 255, 255, 0.06)'
-                      : 'transparent',
-                  border: isActive
-                    ? `1.5px solid rgba(255, 212, 133, ${0.85 * audioPulse})`
-                    : '1.5px solid transparent',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  {/* Radio / check indicator */}
-                  <div
-                    style={{
-                      width: 18,
-                      height: 18,
-                      borderRadius: '50%',
-                      border: isActive
-                        ? `2px solid ${COLORS.amberFocus}`
-                        : '1.5px solid rgba(255,255,255,0.32)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {(isActive || isDefaultBefore) && (
-                      <div
-                        style={{
-                          width: 8,
-                          height: 8,
-                          borderRadius: '50%',
-                          backgroundColor: isActive ? COLORS.amberFocus : 'rgba(255,255,255,0.5)',
-                          transform: `scale(${isActive ? audioPulse : 1})`,
-                        }}
-                      />
-                    )}
-                  </div>
-                  <span
-                    style={{
-                      fontFamily: FONTS.sans,
-                      fontSize: 19,
-                      fontWeight: isActive ? 600 : 400,
-                      color: isActive ? COLORS.text : COLORS.textDim,
-                    }}
-                  >
-                    {track.label}
-                  </span>
-                </div>
-                <span
-                  style={{
-                    fontFamily: FONTS.mono,
-                    fontSize: 13,
-                    color: isActive ? COLORS.cream : COLORS.textMuted,
-                  }}
-                >
-                  {isActive ? 'Preferred' : track.detail}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Subtitles Section */}
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            paddingTop: 12,
-            borderTop: '1px solid rgba(255,255,255,0.1)',
-          }}
-        >
-          <div
-            style={{
-              fontFamily: FONTS.mono,
-              fontSize: 13,
-              letterSpacing: '0.08em',
-              color: COLORS.textMuted,
-              paddingLeft: 10,
-              marginBottom: 2,
-            }}
-          >
-            SUBTITLES
-          </div>
-          {SUB_TRACKS.map((track) => {
-            const isActive = subSelected && Boolean(track.preferred);
-            const isDefaultBefore = !subSelected && track.id === 'off';
-            return (
-              <div
-                key={track.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '12px 14px',
-                  borderRadius: 13,
-                  backgroundColor: isActive
-                    ? `rgba(255, 212, 133, ${0.14 * subPulse})`
-                    : isDefaultBefore
-                      ? 'rgba(255, 255, 255, 0.06)'
-                      : 'transparent',
-                  border: isActive
-                    ? `1.5px solid rgba(255, 212, 133, ${0.85 * subPulse})`
-                    : '1.5px solid transparent',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div
-                    style={{
-                      width: 18,
-                      height: 18,
-                      borderRadius: '50%',
-                      border: isActive
-                        ? `2px solid ${COLORS.amberFocus}`
-                        : '1.5px solid rgba(255,255,255,0.32)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {(isActive || isDefaultBefore) && (
-                      <div
-                        style={{
-                          width: 8,
-                          height: 8,
-                          borderRadius: '50%',
-                          backgroundColor: isActive ? COLORS.amberFocus : 'rgba(255,255,255,0.5)',
-                          transform: `scale(${isActive ? subPulse : 1})`,
-                        }}
-                      />
-                    )}
-                  </div>
-                  <span
-                    style={{
-                      fontFamily: FONTS.sans,
-                      fontSize: 19,
-                      fontWeight: isActive ? 600 : 400,
-                      color: isActive ? COLORS.text : COLORS.textDim,
-                    }}
-                  >
-                    {track.label}
-                  </span>
-                </div>
-                {isActive && (
-                  <span
-                    style={{
-                      fontFamily: FONTS.mono,
-                      fontSize: 13,
-                      color: COLORS.cream,
-                    }}
-                  >
-                    Selected
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <Sub text="La luce non si spegne finché la nebbia non svanisce." opacity={itOn} small />
+        <Sub text="Keep the lamp burning until the fog clears." opacity={enOn} />
       </div>
 
-      {/* Bottom-center film subtitle (well above the 90px free bottom band) */}
-      <div
-        style={{
-          position: 'absolute',
-          bottom: SAFE_BOTTOM + 26,
-          left: '50%',
-          transform: `translate(-50%, ${subtitleY}px)`,
-          opacity: subtitleOpacity,
-          backgroundColor: 'rgba(8, 10, 15, 0.62)',
-          backdropFilter: 'blur(8px)',
-          padding: '12px 28px',
-          borderRadius: 12,
-          border: '1px solid rgba(255,255,255,0.08)',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        <span
-          style={{
-            fontFamily: FONTS.sans,
-            fontSize: 32,
-            fontWeight: 500,
-            letterSpacing: '-0.01em',
-            color: '#FFFFFF',
-            textShadow: '0 2px 10px rgba(0,0,0,0.9)',
-          }}
-        >
-          Keep the lamp burning until the fog clears.
-        </span>
-      </div>
+      <PlayerBar
+        kind="video"
+        elapsed="12:07"
+        total="1:42:30"
+        progress={0.118}
+        buffered={0.2}
+        chapters={[0.1, 0.24, 0.38, 0.49, 0.61, 0.73, 0.86]}
+        subOn={frame >= 62}
+        gearOpen={panel > 0.3}
+        bottom={BAR_BOTTOM}
+      />
+
+      {panel > 0.01 && (
+        <GlassShell left={PANEL_LEFT} bottom={PANEL_BOTTOM} width={PANEL_W} height={shellH} opacity={panel}>
+          <div style={{ position: 'relative', height: '100%' }}>
+            <div style={{ position: 'absolute', inset: 0, opacity: 1 - p2, pointerEvents: 'none' }}>
+              {rootRows.map((r) => (
+                <GearRow key={r.label} spec={r} indent={false} />
+              ))}
+            </div>
+            <div style={{ position: 'absolute', inset: 0, opacity: p2 * (1 - p3) }}>
+              <GearHead title="Subtitles" />
+              {subsRows.map((r) => (
+                <GearRow key={r.label} spec={r} />
+              ))}
+            </div>
+            <div style={{ position: 'absolute', inset: 0, opacity: p3 }}>
+              <GearHead title="Second subtitle" />
+              {secondRows.map((r) => (
+                <GearRow key={r.label} spec={r} />
+              ))}
+            </div>
+          </div>
+        </GlassShell>
+      )}
+
+      <OsdPill text="Generating subtitles…" centerX={1330} opacity={osdGen} translateY={(1 - osdGen) * -8} />
+      <OsdPill text="Subtitles generated" centerX={1330} opacity={osdDone} translateY={(1 - osdDone) * -8} />
+
+      <ClickRing x={cx} y={cursorY} t={Math.max(ramp(frame, 26, 36), 0) < 1 && frame < 40 ? ramp(frame, 27, 37) : frame < 56 ? ramp(frame, 43, 53) : ramp(frame, 57, 67)} />
+      <Cursor x={cx} y={cursorY} press={press} opacity={cursorOpacity} />
     </AbsoluteFill>
   );
 };

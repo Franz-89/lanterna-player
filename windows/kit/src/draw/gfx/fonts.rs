@@ -5,11 +5,11 @@ use crate::theme::{self};
 use crate::util::{utf16, wide};
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
-    IDWriteFactory, IDWriteTextFormat,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_MEDIUM,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
 };
 use windows_core::PCWSTR;
 
@@ -25,7 +25,12 @@ pub enum Align {
 pub struct Fonts {
     pub dwrite: IDWriteFactory,
     pub body: IDWriteTextFormat,
+    pub body_ellipsis: IDWriteTextFormat,
     pub body_right: IDWriteTextFormat,
+    /// Tabular time display (`0:12 / 1:23:45`), 13/500 centred.
+    pub time: IDWriteTextFormat,
+    /// Gear sub-panel header title, 13/500 left-aligned with ellipsis.
+    pub chapter: IDWriteTextFormat,
     /// Small left-aligned text, one line.
     pub note: IDWriteTextFormat,
     /// Small left-aligned text that wraps, anchored at the top.
@@ -35,14 +40,11 @@ pub struct Fonts {
     /// The notice font, wrapping onto several lines instead of one trimmed line.
     pub osd_wrap: IDWriteTextFormat,
     pub button: IDWriteTextFormat,
+    pub prompt_note: IDWriteTextFormat,
     /// Cardinal letters of the 360 compass.
     pub compass: IDWriteTextFormat,
     pub empty_name: IDWriteTextFormat,
     pub empty_hint: IDWriteTextFormat,
-    pub chevron: IDWriteTextFormat,
-    pub icon_small: IDWriteTextFormat,
-    pub icon_play: IDWriteTextFormat,
-    pub icon_glyph: IDWriteTextFormat,
 }
 
 fn has_family(dwrite: &IDWriteFactory, name: &str) -> bool {
@@ -125,7 +127,6 @@ impl Fonts {
         // SAFETY: creating the shared DirectWrite factory has no preconditions.
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         let ui = pick_family(&dwrite, theme::UI_FONTS);
-        let icons = pick_family(&dwrite, theme::ICON_FONTS);
         let locale = wide(lang.code());
         let format = |family: &str, weight, size, align, ellipsis| {
             make_format(
@@ -141,7 +142,22 @@ impl Fonts {
         let n = DWRITE_FONT_WEIGHT_NORMAL;
         Ok(Fonts {
             body: format(&ui, n, theme::FONT_BODY, Align::Left, false)?,
-            body_right: format(&ui, n, theme::FONT_BODY, Align::Right, false)?,
+            body_ellipsis: format(&ui, n, theme::FONT_BODY, Align::Left, true)?,
+            body_right: format(&ui, n, theme::FONT_BODY, Align::Right, true)?,
+            time: format(
+                &ui,
+                DWRITE_FONT_WEIGHT_MEDIUM,
+                theme::FONT_BODY,
+                Align::Center,
+                false,
+            )?,
+            chapter: format(
+                &ui,
+                DWRITE_FONT_WEIGHT_MEDIUM,
+                theme::FONT_BODY,
+                Align::Left,
+                true,
+            )?,
             note: format(&ui, n, theme::FONT_SMALL, Align::Left, true)?,
             note_wrap: {
                 let f = format(&ui, n, theme::FONT_SMALL, Align::Left, false)?;
@@ -194,6 +210,7 @@ impl Fonts {
                 Align::Center,
                 true,
             )?,
+            prompt_note: format(&ui, n, theme::FONT_SMALL, Align::Center, true)?,
             compass: format(
                 &ui,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -209,25 +226,8 @@ impl Fonts {
                 false,
             )?,
             empty_hint: format(&ui, n, theme::FONT_BODY + 1.0, Align::Center, true)?,
-            chevron: format(&icons, n, theme::CHEVRON_SIZE, Align::Center, false)?,
-            icon_small: format(&icons, n, theme::ICON_SIZE, Align::Center, false)?,
-            icon_play: format(&icons, n, theme::PLAY_ICON_SIZE, Align::Center, false)?,
-            icon_glyph: format(&icons, n, theme::GLYPH_ICON_SIZE, Align::Center, false)?,
             dwrite,
         })
-    }
-
-    /// Cached icon formats in dip.
-    pub fn icon(&self, size: f32) -> &IDWriteTextFormat {
-        if (size - theme::CHEVRON_SIZE).abs() < 0.5 {
-            &self.chevron
-        } else if (size - theme::GLYPH_ICON_SIZE).abs() < 0.5 {
-            &self.icon_glyph
-        } else if (size - theme::PLAY_ICON_SIZE).abs() < 0.5 {
-            &self.icon_play
-        } else {
-            &self.icon_small
-        }
     }
 
     /// Width in dip of `text` laid out on one line with `format`.

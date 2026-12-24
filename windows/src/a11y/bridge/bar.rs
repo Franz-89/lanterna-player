@@ -1,19 +1,20 @@
 //! UI Automation: the bottom bar and the orientation sphere.
 
-use crate::a11y::uia::{Info, Range, Role};
+use crate::a11y::events::Snapshot;
+use crate::a11y::uia::{ElemId, Info, Range, Role};
 use crate::app::App;
 use crate::controls::bar::Playback;
 use crate::draw::widgets::{Kind, Widget, WidgetId};
+use crate::input::text_of;
 use crate::platform::util::Rect;
 use crate::strings;
-
-/// The most the player allows for its own volume, in percent. The TV's volume stops at 100.
-const LOCAL_VOLUME_MAX: f64 = 130.0;
+use lanterna_core::controls::BarFacts;
+use lanterna_core::input::Platform;
 
 /// The volume slider as a screen reader sees it: muted reads as zero, and the range ends where
 /// the player's limit does, so a volume above 100 is not reported as 100.
 pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Range {
-    let max = if casting { 100.0 } else { LOCAL_VOLUME_MAX };
+    let max = lanterna_core::volume_limit(casting);
     Range {
         value: if playback.muted {
             0.0
@@ -28,11 +29,25 @@ pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Ran
 }
 
 impl App {
+    /// The visible prompts, in reading order.
+    pub(crate) fn prompt_ids(&self) -> Vec<WidgetId> {
+        let Some(ui) = self.ui.as_ref() else {
+            return Vec::new();
+        };
+        ui.prompts.visible().map(|p| p.button.id).collect()
+    }
+
     fn bar_widget_rect_px(&self, w: &Widget) -> Rect {
         let Some(ui) = self.ui.as_ref() else {
             return w.rect;
         };
         let s = self.scale;
+        if w.id.is_prompt() {
+            return ui
+                .prompts
+                .widget_rect(w.id)
+                .map_or(w.rect, |r| Rect::new(r.x * s, r.y * s, r.w * s, r.h * s));
+        }
         let bar = if w.id.is_empty_state() {
             ui.empty_rect_px()
         } else {
@@ -46,61 +61,31 @@ impl App {
         )
     }
 
-    fn bar_name(&self, w: &Widget, playback: &Playback) -> String {
-        match w.id {
-            WidgetId::PlayPause => if playback.paused {
-                strings::acc_play()
-            } else {
-                strings::acc_pause()
-            }
-            .to_string(),
-            WidgetId::Previous => strings::acc_previous().to_string(),
-            WidgetId::Next => strings::acc_next().to_string(),
-            WidgetId::Elapsed | WidgetId::Total => {
-                let text = match &w.kind {
-                    Kind::Label { text, .. } => text.as_str(),
-                    _ => "",
-                };
-                let label = if w.id == WidgetId::Elapsed {
-                    strings::acc_elapsed()
-                } else {
-                    strings::acc_total()
-                };
-                strings::accessibility_time(label, text)
-            }
-            WidgetId::Seek => strings::acc_seek().to_string(),
-            WidgetId::Mute => if playback.muted {
-                strings::acc_unmute()
-            } else {
-                strings::acc_mute()
-            }
-            .to_string(),
-            WidgetId::Volume => strings::acc_volume().to_string(),
-            WidgetId::Subtitles => strings::acc_subtitles().to_string(),
-            WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
-            WidgetId::Fullscreen => if self.win.fullscreen {
-                strings::acc_windowed()
-            } else {
-                strings::acc_fullscreen()
-            }
-            .to_string(),
-            WidgetId::OpenFile => strings::open_file().to_string(),
-            WidgetId::Recent(_) => match &w.kind {
-                Kind::Label { text, .. } => text.clone(),
-                _ => String::new(),
-            },
-            WidgetId::Restore => strings::pip_restore().to_string(),
-            WidgetId::Close => strings::pip_close().to_string(),
+    fn bar_name(w: &Widget, facts: &BarFacts) -> String {
+        if w.id == WidgetId::OpenFile {
+            return strings::open_file().to_string();
+        }
+        let own = match &w.kind {
+            Kind::Label { text, .. } => text.as_str(),
+            Kind::TextButton { label } => label,
+            _ => "",
+        };
+        match facts.name(w.id, Platform::Windows).map(text_of) {
+            Some(name) if w.id.is_time() => strings::accessibility_time(name, own),
+            Some(name) => name.to_string(),
+            None => own.to_string(),
         }
     }
 
     pub(crate) fn bar_info(&self, id: WidgetId) -> Option<Info> {
         // An overlay is modal: the controls behind it are not exposed.
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             return None;
         }
         let ui = self.ui.as_ref()?;
-        let w = if id.is_empty_state() {
+        let w = if id.is_prompt() {
+            ui.prompts.widget(id)?
+        } else if id.is_empty_state() {
             if !self.empty_visible() {
                 return None;
             }
@@ -108,22 +93,45 @@ impl App {
         } else {
             ui.bar.widget(id)?
         };
-        if !w.visible {
+        let collapsed_volume = id == WidgetId::Volume
+            && !w.visible
+            && ui.bar.widget(WidgetId::Mute).is_some_and(|m| m.visible);
+        if !w.visible && !collapsed_volume {
             return None;
         }
+        let rect_widget = if collapsed_volume {
+            ui.bar.widget(WidgetId::Mute)?
+        } else {
+            w
+        };
         let role = match &w.kind {
             Kind::Slider(_) => Role::Slider,
             Kind::Label { .. } if !w.clickable => Role::Text,
             _ => Role::Button,
         };
         let playback = self.playback_view();
-        let mut info = Info::new(self.bar_name(w, &playback), role, format!("{id:?}"));
-        info.rect = self.screen_rect(self.bar_widget_rect_px(w));
+        let mut info = Info::new(
+            Self::bar_name(w, &self.bar_facts(&playback)),
+            role,
+            format!("{id:?}"),
+        );
+        info.rect = self.screen_rect(self.bar_widget_rect_px(rect_widget));
         info.enabled = w.enabled;
         info.focusable = w.is_interactive();
         info.focused = self.focus == Some(id);
-        info.offscreen = !id.is_empty_state() && !self.controls_visible;
+        info.offscreen =
+            (!id.is_empty_state() && !id.is_prompt() && !self.controls_visible) || collapsed_volume;
         info.invoke = role == Role::Button;
+        if id.is_prompt() {
+            info.help = ui.prompts.description(id).map(str::to_owned);
+        }
+        if id.is_toggle() {
+            info.toggle = Some(w.active);
+        }
+        if matches!(id, WidgetId::Volume | WidgetId::Mute) && self.passthrough_active() {
+            info.enabled = false;
+            info.help = Some(strings::text(strings::Key::VolumePassthrough).into());
+        }
         info.range = match id {
             WidgetId::Seek => Some(Range {
                 value: playback.position.clamp(0.0, playback.duration.max(0.0)),
@@ -139,12 +147,15 @@ impl App {
             )),
             _ => None,
         };
+        if id == WidgetId::Volume {
+            info.value = info.range.as_ref().map(|r| format!("{:.0} %", r.value));
+        }
         Some(info)
     }
 
     /// The orient: a button that resets the view, with the heading as its value.
     pub(crate) fn orient_info(&self) -> Option<Info> {
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             return None;
         }
         let (heading, fov) = self.orient_state()?;
@@ -157,6 +168,131 @@ impl App {
         info.help = Some(strings::compass_help(heading, fov));
         Some(info)
     }
+
+    fn bar_widget_snapshot(
+        &self,
+        id: WidgetId,
+        w: &Widget,
+        collapsed_volume: bool,
+        ctx: &SnapshotContext<'_>,
+    ) -> Snapshot {
+        let enabled = if matches!(id, WidgetId::Volume | WidgetId::Mute) && ctx.passthrough {
+            false
+        } else {
+            w.enabled
+        };
+        let offscreen =
+            (!id.is_empty_state() && !id.is_prompt() && !self.controls_visible) || collapsed_volume;
+        let toggle = id.is_toggle().then_some(w.active);
+        let value = match id {
+            WidgetId::Seek => Some(
+                ctx.playback
+                    .position
+                    .clamp(0.0, ctx.playback.duration.max(0.0)),
+            ),
+            WidgetId::Volume => {
+                Some(volume_range(ctx.playback, ctx.casting, ctx.volume_step).value)
+            }
+            _ => None,
+        };
+        Snapshot {
+            id: ElemId::Bar(id),
+            name: Self::bar_name(w, &ctx.facts),
+            value,
+            toggle,
+            text_value: if id == WidgetId::Volume {
+                value.map(|v| format!("{v:.0} %"))
+            } else {
+                None
+            },
+            selected: None,
+            expanded: None,
+            enabled,
+            offscreen,
+        }
+    }
+
+    /// Snapshots only child ids and diffed properties for root bar/audio/orient/prompt/empty
+    /// elements, skipping `ClientToScreen` and full `Info` construction.
+    pub(crate) fn bar_snapshots(&self) -> Vec<Snapshot> {
+        if self.overlay_hides_bar() {
+            return Vec::new();
+        }
+        let playback = self.playback_view();
+        let ctx = SnapshotContext {
+            playback: &playback,
+            facts: self.bar_facts(&playback),
+            passthrough: self.passthrough_active(),
+            casting: self.cast_active(),
+            volume_step: f64::from(self.settings.volume_step),
+        };
+        let mut out = Vec::new();
+        if self.has_media
+            && let Some(ui) = self.ui.as_ref()
+        {
+            if self.win.is_compact() {
+                for (details, id) in [(false, ElemId::AudioTitle), (true, ElemId::AudioDetails)] {
+                    if let Some((text, _)) = ui.audio_label(details) {
+                        out.push(Snapshot {
+                            id,
+                            name: text.to_string(),
+                            value: None,
+                            toggle: None,
+                            text_value: None,
+                            selected: None,
+                            expanded: None,
+                            enabled: true,
+                            offscreen: false,
+                        });
+                    }
+                }
+            }
+            for wid in ui.bar.a11y_order() {
+                if let Some(w) = ui.bar.widget(wid) {
+                    let collapsed_volume = wid == WidgetId::Volume
+                        && !w.visible
+                        && ui.bar.widget(WidgetId::Mute).is_some_and(|m| m.visible);
+                    if w.visible || collapsed_volume {
+                        out.push(self.bar_widget_snapshot(wid, w, collapsed_volume, &ctx));
+                    }
+                }
+            }
+        }
+        if self.orient_state().is_some() {
+            out.push(Snapshot {
+                id: ElemId::Orient,
+                name: strings::reset_view().to_string(),
+                value: None,
+                toggle: None,
+                text_value: None,
+                selected: None,
+                expanded: None,
+                enabled: true,
+                offscreen: !self.controls_visible,
+            });
+        }
+        if let Some(ui) = self.ui.as_ref() {
+            for wid in self.prompt_ids() {
+                if let Some(w) = ui.prompts.widget(wid) {
+                    out.push(self.bar_widget_snapshot(wid, w, false, &ctx));
+                }
+            }
+            if self.empty_visible() {
+                for w in ui.empty_widgets.iter().filter(|w| w.visible) {
+                    out.push(self.bar_widget_snapshot(w.id, w, false, &ctx));
+                }
+            }
+        }
+        out
+    }
+}
+
+struct SnapshotContext<'a> {
+    playback: &'a Playback,
+    facts: BarFacts,
+    passthrough: bool,
+    casting: bool,
+    volume_step: f64,
 }
 
 #[cfg(test)]

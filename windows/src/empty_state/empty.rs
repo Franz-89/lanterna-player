@@ -4,6 +4,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use lanterna_core::RecentEntry;
+use lanterna_core::common::start_screen::{
+    self, BUTTON_H, BUTTON_Y, HEADING_H, HEADING_Y, ROW_PITCH, ROWS_Y, TITLE_H, lantern_slot,
+};
 use lanterna_core::library::recent::{ContinuePolicy, continue_position};
 
 use crate::controls::bottom_bar::draw_widget;
@@ -32,31 +35,12 @@ pub fn thumb_key(entry: &RecentEntry) -> (PathBuf, u64) {
 }
 
 pub fn recent_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
+    lanterna_core::media::address::display_name(path)
 }
-
-// Vertical layout, in DIPs, of the start screen with Continue watching: the title, the Open button
-// right under it, then the heading and the rows.
-const TITLE_H: f32 = 38.0;
-const BUTTON_Y: f32 = 46.0;
-const BUTTON_H: f32 = 36.0;
-const HEADING_Y: f32 = 106.0;
-const HEADING_H: f32 = 21.0;
-const ROWS_Y: f32 = 134.0;
-const ROW_PITCH: f32 = 46.0;
-const BOTTOM_PAD: f32 = 6.0;
 
 /// How many of `entries` rows fit in a window of this client size; 0 shows the plain start screen.
 pub fn visible_rows(client: (f32, f32), entries: usize) -> usize {
-    let room = client.1 - 16.0 - ROWS_Y - BOTTOM_PAD;
-    if room < ROW_PITCH {
-        0
-    } else {
-        entries.min((room / ROW_PITCH) as usize)
-    }
+    start_screen::visible_rows(client.1, entries)
 }
 
 /// Size of the start screen for `entries` rows already limited by [`visible_rows`].
@@ -66,7 +50,7 @@ pub fn size(client: (f32, f32), entries: usize) -> (f32, f32) {
     } else {
         (
             theme::EMPTY_W.min((client.0 - 20.0).max(1.0)),
-            ROWS_Y + entries as f32 * ROW_PITCH + BOTTOM_PAD,
+            start_screen::block_height(entries),
         )
     }
 }
@@ -94,7 +78,8 @@ pub fn layout_recent(widgets: &mut Vec<Widget>, entries: &[RecentEntry], client:
     if !entries.is_empty() {
         let (w, _) = size(client, entries.len());
         let button_w = theme::EMPTY_BUTTON_W.min(w);
-        next[0].rect = Rect::new((w - button_w) / 2.0, BUTTON_Y, button_w, BUTTON_H);
+        let top = lantern_slot();
+        next[0].rect = Rect::new((w - button_w) / 2.0, top + BUTTON_Y, button_w, BUTTON_H);
         for (i, entry) in entries.iter().enumerate() {
             let mut row = Widget::new(
                 WidgetId::Recent(i as u8),
@@ -106,7 +91,7 @@ pub fn layout_recent(widgets: &mut Vec<Widget>, entries: &[RecentEntry], client:
             row.clickable = true;
             row.rect = Rect::new(
                 8.0,
-                ROWS_Y + i as f32 * ROW_PITCH,
+                top + ROWS_Y + i as f32 * ROW_PITCH,
                 (w - 16.0).max(1.0),
                 ROW_PITCH - 4.0,
             );
@@ -126,6 +111,13 @@ pub fn layout_recent(widgets: &mut Vec<Widget>, entries: &[RecentEntry], client:
 
 pub fn lantern(c: &Canvas) -> Result<()> {
     draw_lantern(c, theme::LANTERN_SIZE / 2.0, 90.0, 1.0)
+}
+
+/// Top of the lantern layer (a `LANTERN_SIZE` square scaled by `k` about its centre) that puts the
+/// art row `art_y` of the unscaled square at `y` on screen.
+pub fn lantern_offset_y(y: f32, art_y: f32, k: f32) -> f32 {
+    let c = theme::LANTERN_SIZE / 2.0;
+    y - c - (art_y - c) * k
 }
 
 pub fn draw(c: &Canvas, widgets: &[Widget]) -> Result<()> {
@@ -157,13 +149,13 @@ pub fn draw_recent(
 ) -> Result<()> {
     c.text(
         strings::app_name(),
-        Rect::new(0.0, 0.0, w, TITLE_H),
+        Rect::new(0.0, lantern_slot(), w, TITLE_H),
         &c.fonts.empty_name,
         theme::TEXT,
     );
     c.text(
         strings::text(strings::Key::ContinueWatching),
-        Rect::new(12.0, HEADING_Y, w - 24.0, HEADING_H),
+        Rect::new(12.0, lantern_slot() + HEADING_Y, w - 24.0, HEADING_H),
         &c.fonts.body,
         theme::TEXT_DIM,
     );

@@ -1,9 +1,10 @@
 //! What the speech worker threads use to talk to an application's window: an ordered queue of
 //! events that wakes the window once per burst, the single-use reply of a yes/no question, and the
-//! counter of file loads that tells a job started for one file to do nothing for the next.
+//! counter of file loads that tells a job started for one file to do nothing for the next. It also
+//! counts the questions on screen.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -104,6 +105,33 @@ impl ReplySender {
     /// Both are the same question.
     pub fn same(&self, other: &ReplySender) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// The questions of the runs that wait for their answer. An application is one window.
+static OPEN_QUESTIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a run waits for the answer to a question.
+pub(super) fn question_open() -> bool {
+    OPEN_QUESTIONS.load(Ordering::SeqCst) > 0
+}
+
+/// A question of a run is on screen for as long as this lives.
+#[cfg(feature = "pinned-download")]
+pub(super) struct QuestionOpen;
+
+#[cfg(feature = "pinned-download")]
+impl QuestionOpen {
+    pub(super) fn new() -> QuestionOpen {
+        OPEN_QUESTIONS.fetch_add(1, Ordering::SeqCst);
+        QuestionOpen
+    }
+}
+
+#[cfg(feature = "pinned-download")]
+impl Drop for QuestionOpen {
+    fn drop(&mut self) {
+        OPEN_QUESTIONS.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

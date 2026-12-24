@@ -6,8 +6,10 @@ use super::d2d_rect;
 use super::device::Gradients;
 use super::fonts::Align;
 use super::fonts::Fonts;
+use crate::draw::icons::{Icon, build_geometry};
 use crate::theme::{self, Color};
 use crate::util::{Rect, utf16};
+use std::cell::RefCell;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
     D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
@@ -19,7 +21,8 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-    ID2D1Bitmap, ID2D1DeviceContext, ID2D1LinearGradientBrush, ID2D1SolidColorBrush,
+    ID2D1Bitmap, ID2D1DeviceContext, ID2D1LinearGradientBrush, ID2D1PathGeometry,
+    ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::{DWRITE_MEASURING_MODE_NATURAL, IDWriteTextFormat};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -29,6 +32,7 @@ pub struct Canvas<'a> {
     pub dc: &'a ID2D1DeviceContext,
     pub(crate) brush: &'a ID2D1SolidColorBrush,
     pub(crate) gradients: &'a Gradients,
+    pub(crate) icons: &'a RefCell<[Option<ID2D1PathGeometry>; Icon::COUNT]>,
     pub fonts: &'a Fonts,
     pub scale: f32,
 }
@@ -135,10 +139,38 @@ impl Canvas<'_> {
         };
     }
 
+    /// Open line through `points` (at least two).
+    pub fn polyline(&self, points: &[(f32, f32)], width: f32, c: Color) -> Result<()> {
+        let Some((first, rest)) = points.split_first().filter(|(_, rest)| !rest.is_empty()) else {
+            return Ok(());
+        };
+        // SAFETY: the geometry and its sink are used and closed within this call.
+        unsafe {
+            let geometry = self.dc.GetFactory()?.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            let start = Vector2 {
+                x: first.0,
+                y: first.1,
+            };
+            sink.BeginFigure(start, D2D1_FIGURE_BEGIN_HOLLOW);
+            for p in rest {
+                sink.AddLine(Vector2 { x: p.0, y: p.1 });
+            }
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            self.dc.DrawGeometry(&geometry, self.solid(c), width, None);
+        }
+        Ok(())
+    }
+
     /// The severity icon in the square `r`: an amber triangle for a warning, a red disc for an error.
     /// The shapes differ so that the severity does not depend on colour alone.
-    pub fn notice_icon(&self, severity: crate::notice::Severity, r: Rect) -> Result<()> {
-        use crate::notice::Severity;
+    pub fn notice_icon(
+        &self,
+        severity: lanterna_core::controls::notice::Severity,
+        r: Rect,
+    ) -> Result<()> {
+        use lanterna_core::controls::notice::Severity;
         let (cx, d) = (r.x + r.w / 2.0, r.w.min(r.h));
         let cy = r.y + r.h / 2.0;
         let (fill, mark) = match severity {
@@ -225,10 +257,57 @@ impl Canvas<'_> {
         }
     }
 
-    /// One icon-font glyph centred in `r`.
-    pub fn icon(&self, glyph: char, r: Rect, size: f32, c: Color) {
-        let mut buf = [0u8; 4];
-        self.text(glyph.encode_utf8(&mut buf), r, self.fonts.icon(size), c);
+    /// Draws a cached vector `icon` centred in `r` at `size` x `size` dip.
+    pub fn icon(&self, icon: Icon, r: Rect, size: f32, c: Color) -> Result<()> {
+        self.icon_rotated(icon, r, size, c, 0.0)
+    }
+
+    /// Draws a cached vector `icon` centred in `r` at `size` x `size` dip, rotated clockwise by `angle_rad`.
+    pub fn icon_rotated(
+        &self,
+        icon: Icon,
+        r: Rect,
+        size: f32,
+        c: Color,
+        angle_rad: f32,
+    ) -> Result<()> {
+        let mut icons = self.icons.borrow_mut();
+        let slot = &mut icons[icon as usize];
+        let geom = match slot {
+            Some(g) => g,
+            None => {
+                // SAFETY: GetFactory returns the live factory of this device context.
+                let factory = unsafe { self.dc.GetFactory()? };
+                let g = build_geometry(&factory, icon)?;
+                slot.insert(g)
+            }
+        };
+        let k = size / 24.0;
+        let (sin, cos) = angle_rad.sin_cos();
+        let (cx, cy) = r.center();
+        let m11 = k * cos;
+        let m12 = k * sin;
+        let m21 = -k * sin;
+        let m22 = k * cos;
+        let m31 = cx - 12.0 * (m11 + m21);
+        let m32 = cy - 12.0 * (m12 + m22);
+        let mut prev = Matrix3x2::default();
+        // SAFETY: transform is saved and restored around FillGeometry inside BeginDraw/EndDraw.
+        unsafe {
+            self.dc.GetTransform(&mut prev);
+            let next = Matrix3x2 {
+                m11: m11 * prev.m11 + m12 * prev.m21,
+                m12: m11 * prev.m12 + m12 * prev.m22,
+                m21: m21 * prev.m11 + m22 * prev.m21,
+                m22: m21 * prev.m12 + m22 * prev.m22,
+                m31: m31 * prev.m11 + m32 * prev.m21 + prev.m31,
+                m32: m31 * prev.m12 + m32 * prev.m22 + prev.m32,
+            };
+            self.dc.SetTransform(&next);
+            self.dc.FillGeometry(&*geom, self.solid(c), None);
+            self.dc.SetTransform(&prev);
+        }
+        Ok(())
     }
 
     fn gradient(&self, r: Rect, colors: [Color; 4]) -> Result<ID2D1LinearGradientBrush> {

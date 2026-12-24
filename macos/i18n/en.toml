@@ -50,7 +50,6 @@ mac_load_subtitles_message = "Choose a subtitle file"
 # Accessibility
 mac_previous_value = "Previous value"
 mac_next_value = "Next value"
-mac_remaining = "Time remaining"
 mac_subtitles_active = "on"
 mac_subtitles_inactive = "off"
 mac_seek_value = "{position} of {duration}"
@@ -65,3 +64,10 @@ graphics_card_none = "No Apple chip: translation is not available on this Mac"
 translation_confirm_download = "To translate subtitles on this Mac, Lanterna downloads:\n{items}\nTotal {total} MB, saved in\n{folder}\nThe subtitles never leave this Mac."
 setting_translate_auto_hint = "Everything stays on this Mac."
 mac_translation_needs_apple_chip = "needs a Mac with an Apple chip"
+
+# Sleep timer: the Mac sleeps or shuts down
+sleep_then_suspend = "Then sleep the Mac"
+sleep_then_shutdown = "Then shut down the Mac"
+sleep_countdown_suspend = "The Mac will go to sleep in {seconds} seconds."
+sleep_countdown_shutdown = "The Mac will shut down in {seconds} seconds."
+error_power = "Could not sleep or shut down the Mac"

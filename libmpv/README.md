@@ -5,6 +5,10 @@ Lanterna for Windows ships `libmpv-2.dll`, an LGPL build of [mpv](https://mpv.io
 - [build-libmpv.sh](build-libmpv.sh): the script that builds the DLL from the unmodified source release archives (pinned versions, SHA-256 checked, exact build flags).
 - [COMPONENTS.txt](COMPONENTS.txt): every component with its version, licence and source URL, plus the rebuild steps.
 
+Address playback requires a build with the HTTP and HTTPS protocols and the HLS and DASH demuxers. The recipe uses Windows SChannel for HTTPS and static libxml2 for DASH. The FFmpeg S/PDIF muxer supplies bitstream framing for audio passthrough. The recipe checks these capabilities before staging the build.
+
+`ffmpeg.exe` uses `pipe:1` for cast streams and subtitle extraction for casting and speech. The build omits `subfile` because Lanterna uses no byte-range input protocol for local files. Address playback only allows HTTP, HTTPS, TCP, TLS and the FFmpeg crypto wrapper for encrypted HLS.
+
 ## Rebuild
 
 1. Install [MSYS2](https://www.msys2.org) and open the **UCRT64** shell.

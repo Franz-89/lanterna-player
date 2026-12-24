@@ -1,128 +1,88 @@
 import AppKit
+import LanternaCore
 
-/// What a key press asks the player to do. The table is `KeyBindings.swift`.
-enum KeyAction: Equatable {
-    case togglePause
-    case toggleFullscreen
-    case leaveFullscreen
-    case togglePip
-    /// ← / → : the configured seek step, in the given direction.
-    case seekStep(direction: Int)
-    /// J / L : a fixed number of seconds.
-    case seekSeconds(Double)
-    /// ⇧← / ⇧→ : one frame when paused, a minute otherwise.
-    case frameOrMinute(forward: Bool)
-    /// ↑ / ↓ : the configured volume step.
-    case volumeStep(direction: Int)
-    case toggleMute
-    case cycleSubtitles
-    case cycleAudio
-    /// G / H : subtitle delay by `step` milliseconds.
-    case subtitleDelay(step: Int)
-    /// ⇧G / ⇧H : audio delay by `step` milliseconds.
-    case audioDelay(step: Int)
-    /// D : clearer dialogue on or off.
-    case toggleClearerDialogue
-    /// B : sets the A point, then the B point of the A-B repeat, then clears it.
-    case repeatAb
-    /// Z : fills the window with the picture, cropping the black bars.
-    case toggleFillScreen
-    case nextFile
-    case previousFile
-    /// ⌥ + arrows (360 video only): turn the view by 15 degrees, `yaw` right (+) and `pitch` up (+).
-    case look(yaw: Int, pitch: Int)
-    /// ⌘+ / ⌘− (360 video only): narrower (+1) or wider (−1) field of view.
-    case zoomView(steps: Int)
-    /// R (360 video only): back to the initial view.
-    case resetView
-
-    /// Whether the action belongs to 360 video: elsewhere the key is left alone.
-    var needs360: Bool {
-        switch self {
-        case .look, .zoomView, .resetView: true
-        default: false
-        }
-    }
-
-    /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
-    var repeats: Bool {
-        switch self {
-        case .seekStep, .seekSeconds, .frameOrMinute, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay: true
-        default: false
-        }
-    }
-}
-
-/// Key press to action. Pure: no AppKit state, so the table can be tested.
+/// AppKit key events as the keys of the core's keyboard table (`commandForKey`), which says what each one does.
+/// Pure: no AppKit state, so the translation can be tested.
 enum KeyMap {
     static let returnKey: UInt16 = 36, keypadEnter: UInt16 = 76, escape: UInt16 = 53
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
 
-    /// `characters` is `charactersIgnoringModifiers`. Keys with ⌘, ⌃ or ⌥ are never ours (menu shortcuts
-    /// and system ones) except the 360 keys: ⌥ + arrows and ⌘+ / ⌘− (⌃ + arrows belong to Mission
-    /// Control's spaces); ⇧ only changes the arrows.
-    static func action(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> KeyAction? {
-        let mods = modifiers.intersection([.command, .control, .option, .shift])
-        if let action = view360Action(keyCode: keyCode, characters: characters, modifiers: mods) { return action }
-        let shift = mods == [.shift]
-        guard mods.isEmpty || shift else { return nil }
-        switch keyCode {
-        case returnKey, keypadEnter: return shift ? nil : .toggleFullscreen
-        case escape: return shift ? nil : .leaveFullscreen
-        case left: return shift ? .frameOrMinute(forward: false) : .seekStep(direction: -1)
-        case right: return shift ? .frameOrMinute(forward: true) : .seekStep(direction: 1)
-        case up: return shift ? nil : .volumeStep(direction: 1)
-        case down: return shift ? nil : .volumeStep(direction: -1)
-        default: break
-        }
-        guard let key = characters?.lowercased(), key.count == 1 else { return nil }
-        if shift {
-            switch key {
-            case "g": return .audioDelay(step: -DelayFormat.audioStep)
-            case "h": return .audioDelay(step: DelayFormat.audioStep)
-            default: return nil
-            }
-        }
+    /// The keys known by their place on the keyboard (`kVK_*`); the others are known by what they type.
+    private static let byCode: [UInt16: ShortcutKey] = [
+        returnKey: .enter, keypadEnter: .enter, escape: .escape, 48: .tab, 49: .space, 51: .backspace,
+        left: .left, right: .right, down: .down, up: .up, 115: .home, 116: .pageUp, 119: .end, 121: .pageDown,
+        122: .function(number: 1), 109: .function(number: 10), 103: .function(number: 11),
+        // The Menu key of a PC keyboard.
+        110: .menu,
+    ]
+
+    /// `characters` is `charactersIgnoringModifiers`.
+    static func key(keyCode: UInt16, characters: String?) -> ShortcutKey? {
+        byCode[keyCode] ?? characters.map { .character(value: $0) }
+    }
+
+    static func mods(_ flags: NSEvent.ModifierFlags) -> KeyMods {
+        KeyMods(
+            command: flags.contains(.command), control: flags.contains(.control), option: flags.contains(.option),
+            shift: flags.contains(.shift))
+    }
+
+    /// The command of a key press for the window; the keys of the menu bar and of the focused bar are not among them.
+    static func command(
+        keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags, scope: KeyScope = .timed
+    ) -> Command? {
+        key(keyCode: keyCode, characters: characters).flatMap { commandForKey(key: $0, mods: mods(modifiers), scope: scope) }
+    }
+}
+
+extension KeyChord {
+    /// The `keyEquivalent` of a menu item; empty for a key no menu item takes.
+    var menuKey: String {
+        func scalar(_ key: Int) -> String { String(UnicodeScalar(UInt32(key)).map(Character.init) ?? " ") }
         switch key {
-        case "k": return .togglePause
-        case "f": return .toggleFullscreen
-        case "i": return .togglePip
-        case "j": return .seekSeconds(-10)
-        case "l": return .seekSeconds(10)
-        case "m": return .toggleMute
-        case "n": return .nextFile
-        case "p": return .previousFile
-        case "s": return .cycleSubtitles
-        case "a": return .cycleAudio
-        case "g": return .subtitleDelay(step: -DelayFormat.subtitleStep)
-        case "h": return .subtitleDelay(step: DelayFormat.subtitleStep)
-        case "d": return .toggleClearerDialogue
-        case "b": return .repeatAb
-        case "z": return .toggleFillScreen
-        case "r": return .resetView
-        default: return nil
+        case .character(let value): return value.lowercased()
+        case .left: return scalar(NSLeftArrowFunctionKey)
+        case .right: return scalar(NSRightArrowFunctionKey)
+        case .up: return scalar(NSUpArrowFunctionKey)
+        case .down: return scalar(NSDownArrowFunctionKey)
+        case .space: return " "
+        case .enter: return "\r"
+        case .escape: return "\u{1B}"
+        case .tab: return "\t"
+        case .backspace: return "\u{8}"
+        case .pageUp: return scalar(NSPageUpFunctionKey)
+        case .pageDown: return scalar(NSPageDownFunctionKey)
+        case .home: return scalar(NSHomeFunctionKey)
+        case .end: return scalar(NSEndFunctionKey)
+        case .function(let number): return scalar(NSF1FunctionKey + Int(number) - 1)
+        case .print, .menu: return ""
         }
     }
 
-    /// The keys with modifiers that only 360 video uses. ⌘+ may arrive as ⌘⇧= on some layouts.
-    private static func view360Action(
-        keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags
-    ) -> KeyAction? {
-        if mods == [.option] {
-            switch keyCode {
-            case left: return .look(yaw: -1, pitch: 0)
-            case right: return .look(yaw: 1, pitch: 0)
-            case up: return .look(yaw: 0, pitch: 1)
-            case down: return .look(yaw: 0, pitch: -1)
-            default: return nil
-            }
-        }
-        guard mods == [.command] || mods == [.command, .shift], let key = characters else { return nil }
-        switch key {
-        case "+", "=": return .zoomView(steps: 1)
-        case "-", "_": return .zoomView(steps: -1)
-        default: return nil
-        }
+    /// The `keyEquivalentModifierMask` of a menu item.
+    var modifiers: NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if mods.command { flags.insert(.command) }
+        if mods.control { flags.insert(.control) }
+        if mods.option { flags.insert(.option) }
+        if mods.shift { flags.insert(.shift) }
+        return flags
+    }
+}
+
+/// The subtitle tracks the C key brings back.
+enum SubtitleToggle {
+    /// The `(first, second)` tracks to show after the key. Both off when either is showing (or the file has no
+    /// subtitle track). Otherwise the first track shown last when the file still has it, else the first track
+    /// that is not the second one; the second comes back when it is still there and not the same track.
+    static func pick(
+        ids: [Int64], currentPrimary: Int64?, currentSecondary: Int64?, lastPrimary: Int64?, lastSecondary: Int64?
+    ) -> (primary: Int64?, secondary: Int64?) {
+        if currentPrimary != nil || currentSecondary != nil || ids.isEmpty { return (nil, nil) }
+        let remembered = lastPrimary.flatMap { ids.contains($0) ? $0 : nil }
+        let secondary = lastSecondary.flatMap { ids.contains($0) && $0 != remembered ? $0 : nil }
+        let primary = remembered ?? ids.first { $0 != secondary } ?? ids.first
+        return (primary, secondary == primary ? nil : secondary)
     }
 }
 

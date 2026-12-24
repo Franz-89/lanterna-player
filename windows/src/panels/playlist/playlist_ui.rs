@@ -5,6 +5,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_TAB, VK_UP,
 };
 
+use lanterna_core::panels::playlist::Outcome;
+
 use crate::app::App;
 use crate::draw::Ui;
 use crate::input::Mods;
@@ -52,6 +54,9 @@ impl App {
         else {
             return;
         };
+        if self.leave_editor_for(App::open_playlist) {
+            return;
+        }
         let (items, index) = (list.items().to_vec(), list.index());
         self.show_overlay(OverlayKind::Playlist, |app| {
             app.with_ui(|ui| ui.open_playlist(items, index))
@@ -120,7 +125,7 @@ impl App {
                         Err(e) => {
                             events.push(crate::video::engine::CoreEvent::Notice(
                                 Key::ErrorOpen,
-                                lanterna_kit::notice::Severity::Error,
+                                lanterna_core::controls::notice::Severity::Error,
                             ));
                             Err(e)
                         }
@@ -168,6 +173,8 @@ impl App {
         } else if self.shortcuts_open {
             ui.shortcuts_mut()
                 .is_some_and(|m| m.pressed.take().is_some())
+        } else if self.gear_open {
+            ui.gear_mut().is_some_and(|m| m.pressed.take().is_some())
         } else {
             ui.settings
                 .as_mut()
@@ -209,7 +216,7 @@ impl App {
     }
 
     pub(crate) fn playlist_key(&mut self, vk: u16, mods: Mods, repeat: bool) -> bool {
-        if mods.ctrl || mods.alt {
+        if mods.primary || mods.alt {
             return false;
         }
         let key = match vk {
@@ -240,8 +247,12 @@ impl App {
         if repeat && matches!(key, PanelKey::Activate | PanelKey::Tab { .. }) {
             return true;
         }
-        if let Some(part) = self.playlist_model().and_then(|panel| panel.key(key)) {
-            self.playlist_activate(part);
+        match self.playlist_model().map(|panel| panel.key(key)) {
+            Some(Outcome::Play(index)) => {
+                self.playlist_activate(Part::File(index));
+            }
+            Some(Outcome::Close) => self.close_settings(),
+            _ => {}
         }
         self.dirty_settings = true;
         self.notify_focus_changed();

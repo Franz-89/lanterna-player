@@ -3,7 +3,6 @@ import AppKit
 /// Drawing helpers of the side panels (settings and About): rounded fills and strokes, the focus ring, the
 /// symbols and the text boxes, all in a flipped view with the origin at the top left.
 enum PanelPaint {
-    private static var symbols: [String: NSImage] = [:]
 
     static func fill(_ ctx: CGContext, _ rect: CGRect, radius: CGFloat, _ color: NSColor) {
         ctx.setFillColor(color.cgColor)
@@ -26,17 +25,9 @@ enum PanelPaint {
         stroke(ctx, outer, radius: radius + 3, width: 2, Theme.focusRing)
     }
 
-    static func symbol(_ name: String, in rect: CGRect) {
-        let image: NSImage
-        if let cached = symbols[name] {
-            image = cached
-        } else {
-            let config = NSImage.SymbolConfiguration(pointSize: Theme.chevronSize, weight: .medium)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [Theme.icon]))
-            guard let made = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
-            symbols[name] = made
-            image = made
-        }
+    /// Draws `icon` centred in `rect`, `Theme.panelIconSize` wide, in the icon colour.
+    static func symbol(_ icon: MaterialIcon, in rect: CGRect) {
+        let image = IconArt.image(icon, size: Theme.panelIconSize, color: Theme.icon)
         let size = image.size
         let target = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
         image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -68,7 +59,7 @@ enum PanelPaint {
     static func closeButton(_ ctx: CGContext, _ rect: CGRect, highlight: NSColor?, focused: Bool, hairline: CGFloat) {
         fill(ctx, rect, radius: rect.height / 2, highlight ?? Theme.buttonBg)
         stroke(ctx, rect, radius: rect.height / 2, width: hairline, Theme.buttonBorder)
-        symbol(Theme.symbolClose, in: rect)
+        symbol(.close, in: rect)
         if focused { focus(ctx, rect, radius: rect.height / 2) }
     }
 

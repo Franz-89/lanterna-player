@@ -50,7 +50,6 @@ mac_load_subtitles_message = "자막 파일을 선택하세요"
 # Accessibility
 mac_previous_value = "이전 값"
 mac_next_value = "다음 값"
-mac_remaining = "남은 시간"
 mac_subtitles_active = "켜짐"
 mac_subtitles_inactive = "꺼짐"
 mac_seek_value = "{duration} 중 {position}"
@@ -65,3 +64,10 @@ graphics_card_none = "Apple 칩 없음: 이 Mac에서는 번역을 사용할 수
 translation_confirm_download = "이 Mac에서 자막을 번역하기 위해 Lanterna가 다음을 다운로드합니다:\n{items}\n총 {total} MB, 저장 위치:\n{folder}\n자막은 이 Mac 밖으로 나가지 않습니다."
 setting_translate_auto_hint = "모든 내용은 이 Mac에 남습니다."
 mac_translation_needs_apple_chip = "Apple 칩이 탑재된 Mac이 필요합니다"
+
+# Sleep timer: the Mac sleeps or shuts down
+sleep_then_suspend = "그런 다음 Mac을 잠자기 상태로 전환"
+sleep_then_shutdown = "그런 다음 Mac 시스템 종료"
+sleep_countdown_suspend = "Mac이 {seconds}초 후에 잠자기 상태로 전환됩니다."
+sleep_countdown_shutdown = "Mac이 {seconds}초 후에 시스템 종료됩니다."
+error_power = "Mac을 잠자기 상태로 전환하거나 시스템 종료할 수 없습니다"

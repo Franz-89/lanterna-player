@@ -1,31 +1,35 @@
 import AppKit
 
-/// A bar button showing one SF Symbol. The play button also carries a medallion: a lit disc with a rim.
+/// A bar button showing one Material icon (`windows/src/controls/bottom_bar.rs`, `Kind::IconButton`).
 final class IconButton: HoverControl {
+    /// What `isActive` looks like.
+    enum ActiveStyle {
+        /// The icon turns amber (the cast button while casting).
+        case tint
+        /// A short amber bar sits under the icon (the subtitles button while subtitles are on).
+        case underline
+        /// The icon is turned by 30° (the settings button while its panel is open).
+        case turned
+        /// Amber icon with the short bar under it (the slideshow button while it runs).
+        case tintAndUnderline
+    }
+
     private let imageView = NSImageView()
-    private let medallion = CALayer()
-    private let medallionRim = RimLayer()
-    private let dot = CALayer()  // this view is not flipped: its layer runs upward
-    private(set) var symbol: String
-    private let pointSize: CGFloat
-    /// The subtitles button while subtitles are on: amber icon and a dot under it.
+    private let underline = CALayer()
+    private(set) var icon: MaterialIcon
+    private(set) var iconSize: CGFloat
+    var activeStyle = ActiveStyle.tint
     var isActive = false { didSet { if oldValue != isActive { refresh() } } }
 
-    /// - Parameter hasMedallion: draws the lit disc behind the icon (the play button).
-    init(symbol: String, pointSize: CGFloat, label: String, hasMedallion: Bool = false) {
-        self.symbol = symbol
-        self.pointSize = pointSize
+    init(icon: MaterialIcon, size: CGFloat, label: String) {
+        self.icon = icon
+        self.iconSize = size
         super.init()
         imageView.imageScaling = .scaleNone
         imageView.imageAlignment = .alignCenter
-        if hasMedallion {
-            medallion.backgroundColor = Theme.medallion.cgColor
-            layer?.insertSublayer(medallion, at: 0)
-            layer?.insertSublayer(medallionRim, above: medallion)
-        }
-        dot.backgroundColor = Theme.warm.cgColor
-        dot.isHidden = true
-        layer?.addSublayer(dot)
+        underline.backgroundColor = Theme.warm.cgColor
+        underline.isHidden = true
+        layer?.addSublayer(underline)
         addSubview(imageView)
         setAccessibilityLabel(label)
         setAccessibilityRole(.button)
@@ -34,9 +38,11 @@ final class IconButton: HoverControl {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func setSymbol(_ name: String) {
-        guard name != symbol else { return }
-        symbol = name
+    func setIcon(_ new: MaterialIcon, size: CGFloat? = nil) {
+        let newSize = size ?? iconSize
+        guard new != icon || newSize != iconSize else { return }
+        icon = new
+        iconSize = newSize
         refresh()
         layoutContent()
     }
@@ -45,49 +51,25 @@ final class IconButton: HoverControl {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        let scale = window?.backingScaleFactor ?? 2
-        medallion.contentsScale = scale
-        medallionRim.contentsScale = scale
-        dot.contentsScale = scale
+        underline.contentsScale = window?.backingScaleFactor ?? 2
         layoutContent()
     }
 
     override func layoutContent() {
-        // The visual centre of the triangular play symbol sits left of its box centre.
-        let shift: CGFloat = symbol == Theme.symbolPlay ? 1 : 0
-        imageView.frame = bounds.offsetBy(dx: shift, dy: 0)
+        imageView.frame = bounds
         withoutActions {
-            medallion.frame = bounds
-            medallion.cornerRadius = bounds.height / 2
-            medallionRim.frame = bounds
-            medallionRim.update(radius: bounds.height / 2, scale: window?.backingScaleFactor ?? 2)
-            let r = Theme.activeDotRadius
-            dot.bounds = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
-            dot.cornerRadius = r
-            dot.position = CGPoint(x: bounds.midX, y: bounds.midY - Theme.activeDotDrop)
-            dot.isHidden = !(isActive && isEnabled)
+            underline.bounds = CGRect(x: 0, y: 0, width: Theme.ccUnderlineW, height: Theme.ccUnderlineH)
+            underline.cornerRadius = Theme.ccUnderlineH / 2
+            // This view is not flipped: its layer runs upward.
+            underline.position = CGPoint(x: bounds.midX, y: bounds.midY - Theme.ccUnderlineOffset - Theme.ccUnderlineH / 2)
+            underline.isHidden = !(isActive && isEnabled && (activeStyle == .underline || activeStyle == .tintAndUnderline))
         }
     }
 
     private func refresh() {
-        imageView.image = SymbolCache.image(symbol, pointSize: pointSize)
-        imageView.contentTintColor = !isEnabled ? Theme.iconDisabled : isActive ? Theme.warm : Theme.icon
-        withoutActions { dot.isHidden = !(isActive && isEnabled) }
-    }
-}
-
-/// SF Symbols in the sizes of the bar, medium weight so their stroke matches Segoe Fluent.
-enum SymbolCache {
-    nonisolated(unsafe) private static var images: [String: NSImage] = [:]
-
-    static func image(_ name: String, pointSize: CGFloat) -> NSImage? {
-        let key = "\(name)@\(pointSize)"
-        if let cached = images[key] { return cached }
-        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else {
-            return nil
-        }
-        images[key] = image
-        return image
+        let turned = isActive && activeStyle == .turned
+        imageView.image = IconArt.image(icon, size: iconSize, rotation: turned ? .pi / 6 : 0)
+        imageView.contentTintColor = !isEnabled ? Theme.iconDisabled : (isActive && (activeStyle == .tint || activeStyle == .tintAndUnderline)) ? Theme.warm : Theme.icon
+        withoutActions { underline.isHidden = !(isActive && isEnabled && (activeStyle == .underline || activeStyle == .tintAndUnderline)) }
     }
 }

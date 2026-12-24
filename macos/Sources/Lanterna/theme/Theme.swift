@@ -14,7 +14,11 @@ enum Theme {
     static let initialWindowFraction: CGFloat = 0.7
     /// Largest share of the screen the empty window takes (it is 960 × 540, smaller on small screens).
     static let emptyWindowFraction: CGFloat = 0.9
+    /// Smallest window with a video in it. Below the start screen's, which is the one of the other platforms: a window
+    /// keeps the shape of its video here, and an upright one could not be narrower than most of the screen's height.
     static let minimumContentSize = NSSize(width: 320, height: 180)
+    /// Smallest window without a video: the start screen needs the room for its button.
+    static let minimumStartSize = NSSize(width: minClientW, height: minClientH)
     /// Size of the window before any video is known.
     static let emptyContentSize = NSSize(width: 960, height: 540)
     static let background = NSColor.black
@@ -29,21 +33,10 @@ enum Theme {
 
     // MARK: Bottom bar
 
-    /// Radius of the dot under the subtitles icon while subtitles are on, and its distance below the centre.
-    static let activeDotRadius: CGFloat = 1.6
-    static let activeDotDrop: CGFloat = 13
-    /// Knob radius at rest (it grows to `knobR` on hover) and how far its shadow sits below it.
-    static let knobRestR: CGFloat = 3.5
+    /// How far the knob's shadow sits below it.
     static let knobShadowDrop: CGFloat = 0.75
-    /// Height of the time labels in the bar.
-    static let labelH: CGFloat = 24
-    /// Space between the groups of the bar (Windows uses a literal 8).
-    static let barGroupGap: CGFloat = 8
 
     // MARK: Audio window
-
-    /// Corner radius of the bar beside the cover (the other bars are capsules).
-    static let audioBarRadius: CGFloat = 12
 
     // MARK: Top bar
 
@@ -55,8 +48,6 @@ enum Theme {
 
     // MARK: OSD, glyph, tooltip, empty state
 
-    /// The widest the message and cast-status capsules get (`OSD_W`, 760 on every platform).
-    static let osdW: CGFloat = 760
     static let osdH: CGFloat = 44
     /// Top of the message when the title would run into it, and how far it slides while it fades in.
     static let osdTopBelowTitle: CGFloat = 54
@@ -64,7 +55,6 @@ enum Theme {
     /// The turn of the spinner's arc (radians) and its line.
     static let workingArcSweep: CGFloat = 4.4
     static let workingArcWidth: CGFloat = 1.75
-    static let tooltipMaxH: CGFloat = 168
     static let tooltipThumbBorder = white(0.16)
     /// The glass look: a wash from the top, and the rim, as alphas of white at `glassStops`.
     static let glassStops: [NSNumber] = [0, 0.24, 0.68, 1]
@@ -72,7 +62,6 @@ enum Theme {
 
     // MARK: Picture-in-Picture (the same numbers as Windows)
 
-    static let pipBarPad: CGFloat = 6
     /// Top of the message in the compact window.
     static let pipOsdTop: CGFloat = 8
 
@@ -101,29 +90,6 @@ enum Theme {
     static var osdFont: NSFont { .systemFont(ofSize: fontOsd, weight: .semibold) }
     static var emptyNameFont: NSFont { .systemFont(ofSize: fontEmptyName, weight: .light) }
     static var emptyHintFont: NSFont { .systemFont(ofSize: fontEmptyHint, weight: .regular) }
-
-    // MARK: Icons (SF Symbols; Segoe Fluent Icons on Windows)
-
-    static let symbolPlay = "play.fill"
-    static let symbolPause = "pause.fill"
-    static let symbolPrevious = "backward.end.fill"
-    static let symbolNext = "forward.end.fill"
-    static let symbolVolumeHigh = "speaker.wave.3.fill"
-    static let symbolVolumeMid = "speaker.wave.2.fill"
-    static let symbolVolumeLow = "speaker.wave.1.fill"
-    static let symbolMute = "speaker.slash.fill"
-    static let symbolSubtitles = "captions.bubble"
-    /// The cast button: Windows draws the TV monitor glyph (U+E7F4) of Segoe Fluent Icons, a screen on a stand.
-    static let symbolCast = "display"
-    static let symbolFullscreen = "arrow.up.left.and.arrow.down.right"
-    static let symbolWindowed = "arrow.down.right.and.arrow.up.left"
-    static let symbolFolder = "folder"
-    static let symbolClose = "xmark"
-    static let symbolPipExit = "pip.exit"
-    static let symbolChevronLeft = "chevron.left"
-    static let symbolChevronRight = "chevron.right"
-    /// Differs from Windows and Linux (`CHEVRON_SIZE` is 13 there): an SF Symbol, not the Segoe glyph.
-    static let chevronSize: CGFloat = 12
 
     // MARK: Colour helpers
 

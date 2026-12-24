@@ -24,6 +24,8 @@ pub(crate) fn media_info(path: &str) -> MediaInfo {
         insta360_missing_twin: false,
         insta360_missing_lens: false,
         insta360_preview: false,
+        image: None,
+        model: None,
         loaded_at: Instant::now(),
     }
 }

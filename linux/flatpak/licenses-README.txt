@@ -23,12 +23,15 @@ whisper.cpp 1.9.6 (MIT, separate program whisper-server)   https://github.com/gg
 
 Files in this folder: mpv-LICENSE.LGPL, mpv-Copyright, FFmpeg-COPYING.LGPLv2.1, FFmpeg-LICENSE.md,
 libplacebo-LICENSE, fast_float-LICENSE-MIT, fast_float-LICENSE-APACHE, libass-COPYING, uchardet-COPYING, libdisplay-info-LICENSE,
-whisper.cpp-LICENSE.
+whisper.cpp-LICENSE, Material-Symbols-Apache-2.0.txt (the icons Lanterna draws).
 
 FFmpeg configuration: --enable-shared --disable-static --disable-programs --enable-ffmpeg --disable-doc
---disable-debug --disable-network --disable-avdevice --disable-devices --disable-encoders
---enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi,pcm_s16le --disable-muxers --enable-muxer=mpegts,adts,srt,wav
+--disable-debug --enable-network --enable-gnutls --enable-libxml2 --disable-protocols
+--enable-protocol=file,pipe,subfile,data,http,https,httpproxy,tcp,tls,crypto --disable-avdevice --disable-devices --disable-encoders
+--enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi,pcm_s16le --disable-muxers --enable-muxer=mpegts,adts,srt,wav,spdif
 --enable-libass --enable-libdav1d --enable-vaapi --enable-libdrm --enable-vulkan. The ffmpeg program
 (/app/bin/ffmpeg, same licence) prepares the stream when Lanterna casts a video to a TV.
+Playing http and https addresses uses the GNOME runtime's GnuTLS (LGPL-2.1-or-later) and, for DASH, its libxml2 (MIT);
+neither is copied into this package.
 mpv: -Dgpl=false -Dlibmpv=true -Dcplayer=false, no Lua/JavaScript, discs or capture inputs (full list in the
 manifest).

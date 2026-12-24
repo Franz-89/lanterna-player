@@ -1,12 +1,15 @@
 //! The application window: the video surface with a transparent header bar laid over it.
 
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use lanterna_core::WindowGeometry;
+use lanterna_core::media::address;
+use lanterna_core::media::profile::SessionKind;
 use lanterna_core::settings::WindowSize;
+use lanterna_core::{MediaInfo, MediaProfile, WindowGeometry};
 
 use crate::app::state::Parts;
 use crate::controls::layer::Layer;
@@ -46,11 +49,34 @@ pub fn media_title(info: &lanterna_core::MediaInfo) -> String {
     info.title
         .clone()
         .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| title_for(Some(&gtk::gio::File::for_path(&info.path))))
+        .unwrap_or_else(|| address::display_name(Path::new(&info.path)))
 }
 
-/// Title shown for a file: its name, or the application name when there is none.
+/// The title of the window (and of the cast) for a file: a music file adds its artist.
+pub fn window_title(info: &MediaInfo, profile: MediaProfile) -> String {
+    let title = media_title(info);
+    match profile.session {
+        SessionKind::Music => crate::i18n::audio_window_title(&title, info.artist.as_deref()),
+        SessionKind::Video | SessionKind::Picture => title,
+    }
+}
+
+/// The address a GIO file stands for when it is a direct HTTP or HTTPS one (a link from a browser,
+/// a launcher or `lanterna https://...`): such a file has no path, only the URI.
+pub fn address_of(file: &gtk::gio::File) -> Option<PathBuf> {
+    if file.path().is_some() {
+        return None;
+    }
+    let uri = file.uri();
+    address::parse(&uri).ok().map(PathBuf::from)
+}
+
+/// Title shown for a file: its name, or the application name when there is none. An address is
+/// named by its last path segment, never by its user info or query.
 pub fn title_for(file: Option<&gtk::gio::File>) -> String {
+    if let Some(address) = file.and_then(address_of) {
+        return address::display_name(&address);
+    }
     file.and_then(|f| f.basename()).map_or_else(
         || APP_TITLE.to_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -81,6 +107,7 @@ pub fn build(
     // The empty state (no file yet) is under the controls layer, which draws its error messages.
     let empty = Empty::new();
     empty.set_shown(!has_file);
+    header.set_show_title(has_file);
     overlay.add_overlay(&empty);
     let layer = Layer::new();
     overlay.add_overlay(&layer);
@@ -97,7 +124,7 @@ pub fn build(
     // A music file starts as the compact window: its own minimum, not the video one.
     if audio_primed() {
         window.set_size_request(
-            theme::AUDIO_MIN_W as i32,
+            theme::AUDIO_WINDOW_MIN_W as i32,
             audio_window_size(0, HEADER_MIN_H).1,
         );
     } else {
@@ -108,6 +135,7 @@ pub fn build(
         at_first_paint: Cell::new(None),
         restored: initial.restored,
         last_asked: Cell::new(None),
+        asked_from: Cell::new(None),
         user_shaped: Cell::new(false),
         video: Cell::new(None),
         mode: Cell::new(WindowSize::default()),
@@ -115,6 +143,10 @@ pub fn build(
         bounds: Cell::new(None),
         widget: video.clone(),
         hold: Rc::new(Cell::new(0)),
+        profile: Cell::new(MediaProfile::default()),
+        keep_window: Cell::new(false),
+        from_compact: Cell::new(false),
+        forced_pending: Cell::new(false),
     });
     SIZING.with(|s| *s.borrow_mut() = Rc::downgrade(&sizing));
     // The compositor's own idea of the largest window, for the sizing.

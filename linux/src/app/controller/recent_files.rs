@@ -21,13 +21,16 @@ impl Controller {
         let mut state = self.recent.borrow_mut();
         if state.worker.is_none() {
             let bridge = self.bridge.clone();
-            state.worker =
-                recent::Worker::start(default_dirs().data_dir, move |generation, entries| {
+            state.worker = recent::Worker::start(
+                default_dirs().data_dir,
+                move |generation, entries| {
                     bridge.push(Raw::Recent {
                         generation,
                         entries,
                     })
-                });
+                },
+                || {},
+            );
         }
         if let Some(worker) = &state.worker {
             worker.send(request);
@@ -153,10 +156,7 @@ impl Controller {
             return;
         }
         if self.invalid_file.replace(false) {
-            let _ = std::fs::rename(
-                self.config_dir.join("settings.toml"),
-                self.config_dir.join("settings.toml.bad"),
-            );
+            Settings::set_aside_invalid(&self.config_dir);
         }
         if let Err(e) = self.settings.borrow().save(&self.config_dir) {
             eprintln!("lanterna: cannot save settings: {e}");

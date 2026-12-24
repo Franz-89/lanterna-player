@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Lanterna</title>
+  <link rel="stylesheet" href="remote.css">
+  <script defer src="remote.js"></script>
+</head>
+<body>
+  <main>
+    <header><span>Lanterna</span><span id="connection" role="status"></span></header>
+    <section class="glass">
+      <img id="thumbnail" alt="" hidden>
+      <h1 id="title"></h1>
+      <fieldset id="transport" disabled>
+        <input id="position" type="range" min="0" max="0" step="0.1">
+        <div class="times"><output id="elapsed" for="position">0:00</output><span id="duration">0:00</span></div>
+        <div class="controls">
+          <button id="previous" type="button" data-command="previous">⏮</button>
+          <button id="back" type="button" data-command="seek_relative" data-value="-10">−10</button>
+          <button id="play" class="primary" type="button" data-command="play_pause">▶</button>
+          <button id="forward" type="button" data-command="seek_relative" data-value="10">+10</button>
+          <button id="next" type="button" data-command="next">⏭</button>
+        </div>
+        <button id="skip" type="button" data-command="skip" hidden></button>
+      </fieldset>
+    </section>
+    <fieldset id="options" class="glass options" disabled>
+      <div class="volume">
+        <label id="volume-label" for="volume"></label>
+        <input id="volume" type="range" min="0" max="100" step="1">
+        <button id="mute" type="button" data-command="mute">♪</button>
+      </div>
+      <label><span id="audio-label"></span><select id="audio"></select></label>
+      <label><span id="subtitles-label"></span><select id="subtitles"></select></label>
+      <label><span id="speed-label"></span><select id="speed"></select></label>
+      <button id="fullscreen" type="button" data-command="fullscreen"></button>
+    </fieldset>
+  </main>
+</body>
+</html>

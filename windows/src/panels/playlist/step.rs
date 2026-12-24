@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::strings::Key;
+use lanterna_core::media::profile::Artwork;
 
 impl App {
     pub(crate) fn can_step_file(&self, forward: bool) -> bool {
@@ -17,8 +18,11 @@ impl App {
             });
             return;
         }
+        if self.leave_editor_for(move |app| app.step_file(forward, play)) {
+            return;
+        }
         self.clear_ab_loop();
-        if self.win.audio {
+        if self.profile.artwork == Artwork::Cover {
             self.clear_cover();
         }
         self.engine.run("change file", move |p| {

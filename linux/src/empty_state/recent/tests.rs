@@ -25,3 +25,9 @@ fn thumbnail_key_follows_the_position_shown() {
     assert_ne!(first, thumb_key(&e));
     assert_eq!(first.0, thumb_key(&e).0);
 }
+
+#[test]
+fn a_row_for_an_address_is_named_by_its_last_segment_without_user_info_or_query() {
+    let e = entry("https://user:pw@example.com/v/a.mp4?t=1#x", 5.0, 60.0);
+    assert_eq!(recent_name(&e.path), "a.mp4");
+}
