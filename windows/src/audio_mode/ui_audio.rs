@@ -37,16 +37,18 @@ impl Ui {
         self.layout();
     }
 
-    pub fn set_audio_panel(&mut self, open: bool) {
+    /// True when the panel was made now and waits for what it shows.
+    pub fn set_audio_panel(&mut self, open: bool) -> bool {
         if self.audio_panel == open {
-            return;
+            return false;
         }
         self.audio_panel = open;
-        self.sync_transcript_view();
+        let made = self.sync_transcript_view();
         if let Some(audio) = &self.audio {
             audio.dirty.set(true);
         }
         self.layout();
+        made
     }
 
     pub fn set_audio_details(&mut self, details: &str) {

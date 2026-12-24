@@ -95,6 +95,14 @@ impl TranscriptView {
         Ok(())
     }
 
+    /// The words drawn on a button that has `room` dips for them: the Language one says what it
+    /// is where that fits, else only what is chosen.
+    pub(crate) fn drawn_text(&self, part: Part, room: f32) -> Option<String> {
+        let (text, name) = self.button_texts(part)?;
+        let whole = part == Part::Language && self.fonts.measure(&name, &self.fonts.button) <= room;
+        Some(if whole { name } else { text })
+    }
+
     /// The words on a button, and what its tooltip and accessible name say.
     pub(crate) fn button_texts(&self, part: Part) -> Option<(String, String)> {
         let label = self.model.label(part)?;
@@ -160,18 +168,23 @@ pub(crate) fn message_text(message: Message) -> String {
 }
 
 impl Ui {
-    /// The panel exists while the window has it open.
-    pub(crate) fn sync_transcript_view(&mut self) {
+    /// The panel exists while the window has it open. True when it was made now, with nothing
+    /// to show yet.
+    pub(crate) fn sync_transcript_view(&mut self) -> bool {
         if !self.audio_panel {
             self.transcript = None;
         } else if self.transcript.is_none() {
             let (w, h) = self.client_dip();
             let r = audio_window::panel_rect(w, h);
             match TranscriptView::new(r.w, r.h) {
-                Ok(view) => self.transcript = Some(view),
+                Ok(view) => {
+                    self.transcript = Some(view);
+                    return true;
+                }
                 Err(e) => log::error!("cannot make the transcript panel: {e}"),
             }
         }
+        false
     }
 
     /// The panel on screen has something new to paint.

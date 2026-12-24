@@ -104,6 +104,7 @@ impl App {
     fn apply_audio_panel(&mut self, panel: Option<u32>) {
         frame::set_panel(&mut self.win, panel);
         // Also when a picture closes the panel and the window is no longer compact.
+        // Filled by `transcript_panel_toggled` below.
         self.with_ui(|ui| {
             ui.set_audio_panel(panel.is_some());
             Ok(())
@@ -128,9 +129,12 @@ impl App {
     /// file.
     pub(crate) fn sync_layout(&mut self) {
         let framed = self.win.is_compact_framed();
-        if let Some(ui) = &mut self.ui {
-            ui.set_layout(self.win.layout, self.profile.bar, framed);
-            ui.set_audio_panel(self.win.panel_height.is_some());
+        let Some(ui) = &mut self.ui else { return };
+        ui.set_layout(self.win.layout, self.profile.bar, framed);
+        // A UI layer built anew (lost graphics device, resume from sleep) has a blank panel.
+        if ui.set_audio_panel(self.win.panel_height.is_some()) {
+            self.transcript.tip = None;
+            self.transcript_refresh();
         }
     }
 

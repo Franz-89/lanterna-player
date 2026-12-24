@@ -46,6 +46,7 @@ pub(crate) struct TranscriptUi {
     pub(crate) reported_deleting: bool,
     /// The loaded file and the number of its load.
     media: Option<(u64, Media)>,
+    loads: Loads,
     /// The last state message a screen reader was told of.
     said: Option<Message>,
     /// What the screen reader was last told the panel holds.
@@ -71,6 +72,7 @@ impl TranscriptUi {
             reported_busy: false,
             reported_deleting: false,
             media: None,
+            loads: Loads::default(),
             said: None,
             shape: None,
             tip: None,
@@ -86,6 +88,60 @@ impl TranscriptUi {
     pub(crate) fn asks(&self) -> bool {
         self.controller.asks()
     }
+}
+
+/// The load the controller counts by, as it was last told, and whether another file is being
+/// opened.
+#[derive(Default)]
+struct Loads {
+    number: u64,
+    opening: bool,
+}
+
+impl Loads {
+    fn told(&mut self, input: &Input<'_>) {
+        match *input {
+            Input::Opening { file } => (self.number, self.opening) = (file, true),
+            Input::OpenRefused { loading } => self.opening &= loading,
+            Input::Loaded { file, .. } | Input::Closed { file } => {
+                (self.number, self.opening) = (file, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// The number to tell the loaded file again with, for the controller to take it as the same
+    /// one; `None` while another file is being opened.
+    fn again(&self) -> Option<u64> {
+        (!self.opening).then_some(self.number)
+    }
+}
+
+/// What a report of the player says about the loaded file that the controller has not heard.
+#[derive(Debug, PartialEq)]
+enum News {
+    /// The length became known: the file is told again, as the load of this number.
+    Length(u64),
+    Stream(u32),
+}
+
+fn news(
+    media: &Media,
+    duration: f64,
+    same_path: bool,
+    stream: Option<u32>,
+    again: Option<u64>,
+) -> Option<News> {
+    if media.duration <= 0.0
+        && duration > 0.0
+        && same_path
+        && let Some(number) = again
+    {
+        return Some(News::Length(number));
+    }
+    stream
+        .filter(|_| stream != media.audio_index)
+        .map(News::Stream)
 }
 
 /// The ids of what Copy and Save came to: they are announced when they show, not as states.
@@ -114,6 +170,7 @@ impl App {
     // ------------------------------------------------------------------ what happens
 
     pub(crate) fn transcript_tell(&mut self, input: Input<'_>) {
+        self.transcript.loads.told(&input);
         let actions = self.transcript.controller.on(input);
         self.transcript_do(actions);
     }
@@ -161,29 +218,40 @@ impl App {
     /// With every report of the player: the position, the audio stream and a length that became
     /// known.
     pub(crate) fn transcript_state(&mut self) {
-        let playback = self.playback_view();
-        let (position, duration) = (playback.position, playback.duration);
-        if let Some((file, media)) = &self.transcript.media {
+        let duration = self.playback_view().duration;
+        let again = self.transcript.loads.again();
+        if let Some((file, media)) = &mut self.transcript.media {
             let stream = self
                 .info
                 .as_ref()
                 .filter(|info| info.path == media.path)
                 .and_then(|info| audio_stream_index(&info.tracks, self.st.audio_track));
-            let (file, mut media) = (*file, media.clone());
-            if media.duration <= 0.0
-                && duration > 0.0
-                && self.st.path.as_ref() == Some(&media.path)
-            {
-                media.duration = duration;
-                media.audio_index = stream.or(media.audio_index);
-                self.transcript.media = Some((file, media.clone()));
-                self.transcript_tell(Input::Loaded { file, media });
-            } else if stream.is_some() && stream != media.audio_index {
-                media.audio_index = stream;
-                self.transcript.media = Some((file, media));
-                self.transcript_tell(Input::AudioStream(stream));
+            let same_path = self.st.path.as_ref() == Some(&media.path);
+            match news(media, duration, same_path, stream, again) {
+                Some(News::Length(number)) => {
+                    media.duration = duration;
+                    media.audio_index = stream.or(media.audio_index);
+                    *file = number;
+                    let media = media.clone();
+                    self.transcript_tell(Input::Loaded {
+                        file: number,
+                        media,
+                    });
+                }
+                Some(News::Stream(stream)) => {
+                    media.audio_index = Some(stream);
+                    self.transcript_tell(Input::AudioStream(Some(stream)));
+                }
+                None => {}
             }
         }
+        self.transcript_position();
+    }
+
+    /// Where playback is, here or on the TV. The controller asks for nothing while the current
+    /// line stays.
+    pub(crate) fn transcript_position(&mut self) {
+        let position = self.playback_view().position;
         self.transcript_tell(Input::Playback { position });
     }
 

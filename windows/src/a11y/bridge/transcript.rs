@@ -11,8 +11,11 @@ use crate::strings;
 use crate::transcript::{DESCRIBED_MARGIN, TranscriptView};
 
 impl App {
-    /// The panel while it is on screen.
+    /// The panel while it is on screen and no overlay is over it.
     fn transcript_on_screen(&self) -> Option<(&Ui, &TranscriptView)> {
+        if self.overlay_hides_bar() {
+            return None;
+        }
         let ui = self.ui.as_ref()?;
         ui.transcript_area()?;
         Some((ui, ui.transcript.as_ref()?))
@@ -126,6 +129,10 @@ impl App {
 
     /// Carries out what a click on the part does; the keyboard stays where it was.
     pub(crate) fn uia_invoke_transcript(&mut self, part: Part) -> bool {
+        // A provider the screen reader still holds cannot act under Settings or the playlist.
+        if self.transcript_on_screen().is_none() {
+            return false;
+        }
         let Some(view) = self.ui.as_mut().and_then(|u| u.transcript.as_mut()) else {
             return false;
         };

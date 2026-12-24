@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T21:45:29+01:00
+timestamp: 2026-12-24T22:09:18+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: 3348586914b2
+src_hash: 0827d0026330
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -49,6 +49,7 @@ RULES:
 - macOS accessibility lives in many UI files not owned here (grep `setAccessibility|accessibilityLabel`): controls/ (BottomBarView, SliderView `onAccessibilityStep/Set`, TimeLabel, IconButton), video/VideoAreaView, audio_mode/AudioView, empty_state, panels/* (settings `+Accessibility`, about, shortcuts, playlist), view360/OrientSphereView.
 - Linux: the Skip and NextPlay bar specs are named by the prompt label ("Skip intro", "Next episode") with the prompt help as description; the sleep and skip messages are announced through `layer.announce`.
 GOTCHAS:
+- Windows: a provider held by a screen reader outlives the screen it described: what an overlay covers is checked again when it is invoked (`transcript_on_screen`).
 - Series buttons are `ElemId::Bar(WidgetId::Skip | NextPlay)` below the root while visible. Names match the action; HelpText gives the skip message or following episode. Tab and Invoke use the same visible buttons. When a focused prompt disappears, focus moves to a surviving prompt or bar control, or UIA is notified that focus returned to `ElemId::Root`.
 - The volume range of the bar's accessible slider is core `volume_limit(casting)` on every app: `VOLUME_MAX` for local playback, `VOLUME_NORMAL` (100) while casting.
 - Windows `Bar` elements come from `WidgetId`; adding a bar widget needs bridge/bar.rs naming or it is silent.

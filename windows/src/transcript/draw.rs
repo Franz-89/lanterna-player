@@ -107,8 +107,11 @@ fn message(view: &TranscriptView, c: &Canvas) {
 fn buttons(view: &TranscriptView, c: &Canvas) {
     let model = &view.model;
     for part in model.buttons() {
-        let Some((r, (label, _))) = model.part_rect(part).map(rect).zip(view.button_texts(part))
-        else {
+        let Some(r) = model.part_rect(part).map(rect) else {
+            continue;
+        };
+        let room = (r.w - 2.0 * LABEL_PAD).max(0.0);
+        let Some(label) = view.drawn_text(part, room) else {
             continue;
         };
         let radius = r.h / 2.0;

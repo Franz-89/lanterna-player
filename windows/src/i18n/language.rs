@@ -84,6 +84,9 @@ impl App {
         self.uia_forget_bar_events();
         let rows = self.settings_rows();
         self.with_ui(move |ui| ui.refresh_language(rows));
+        // The language translations go into may follow the interface, and its name is worded.
+        self.transcript_surroundings();
+        self.transcript_refresh();
         self.dirty_settings = true;
         self.dirty_empty = true;
         self.dirty_bar = true;
