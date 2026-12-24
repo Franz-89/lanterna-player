@@ -475,6 +475,7 @@ impl Shared {
         self.rotation_begin(savable);
         f.motion = None;
         f.gain_map = None;
+        self.cancel_hdr_rendering();
         f.motion_tracks = None;
         f.converted_from = converted.then(|| target.to_string_lossy().into_owned());
         f.sensor = sensor;
@@ -771,8 +772,10 @@ impl Shared {
             .motion
             .filter(|_| f.image.is_some_and(|s| !s.animated));
         f.gain_map = detection.gain_map.filter(|_| {
-            f.image
-                .is_some_and(|s| !s.animated && s.format == crate::image::ImageFormat::Jpeg)
+            use crate::image::ImageFormat;
+            f.image.is_some_and(|s| {
+                !s.animated && matches!(s.format, ImageFormat::Jpeg | ImageFormat::Heif)
+            })
         });
         let kind = media_kind_from_tracks(&tracks, sniffed.as_ref());
         let is_image = MediaProfile::for_kind(kind).image_pipeline;

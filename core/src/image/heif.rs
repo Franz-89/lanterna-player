@@ -1,6 +1,6 @@
 //! What mpv does not get from a HEIC or AVIF file: the turn and the mirror of the main picture (the item
-//! properties `irot` and `imir`; the orientation in the EXIF block only informs and is not read) and,
-//! for one in tiles, its colours (`colr`).
+//! properties `irot` and `imir`; the orientation in the EXIF block only informs and is not read),
+//! for one in tiles its colours (`colr`), and which of its pictures is an iPhone's HDR gain map.
 
 use std::io::{Read, Seek};
 
@@ -13,6 +13,13 @@ use crate::image::edit::{ColorSpace, Transfer};
 const MAX_BOXES: usize = 4096;
 /// A list of items or of their properties is never read past this size.
 const MAX_LIST: u64 = 1024 * 1024;
+
+/// What the `auxC` property of an iPhone's gain map calls it.
+pub(crate) const APPLE_GAIN_MAP: &[u8] = b"urn:com:apple:photo:2020:aux:hdrgainmap";
+/// Auxiliary pictures of the main one that are looked at.
+const MAX_AUXILIARY: usize = 16;
+/// How much the shape of a gain map may differ from the shape of its picture.
+const MAX_SHAPE_DIFFERENCE: f64 = 0.02;
 
 /// How far a number of a profile's matrix may be from the one of the space it is taken for.
 const SAME_MATRIX: f32 = 0.01;
@@ -109,39 +116,72 @@ pub(super) struct Main {
     pub(super) tiles: Option<TileColours>,
 }
 
+/// The boxes of `meta`, the main item and the properties of the items.
+struct Items {
+    boxes: Vec<BoxHdr>,
+    primary: u32,
+    /// `ipma` and the boxes of `ipco`; empty when they cannot be read.
+    ipma: Vec<u8>,
+    properties: Vec<BoxHdr>,
+}
+
+impl Items {
+    fn read<R: Read + Seek>(r: &mut R, len: u64) -> Option<Self> {
+        let mut steps = 0;
+        let meta = child(r, 0, len, len, &mut steps, b"meta")?;
+        // A full box: version and flags come first.
+        let boxes = children(
+            r,
+            meta.content() + 4,
+            meta.end(),
+            len,
+            &mut steps,
+            MAX_BOXES,
+        );
+        let find = |kind: &[u8; 4]| boxes.iter().find(|b| &b.kind == kind);
+        let pitm = payload(r, find(b"pitm")?, len)?;
+        let primary = match pitm.first()? {
+            0 => u32::from(be16(&pitm, 4)?),
+            _ => be32(&pitm, 4)?,
+        };
+        let (ipma, properties) = find(b"iprp")
+            .and_then(|b| property_lists(r, b, len, &mut steps))
+            .unwrap_or_default();
+        Some(Self {
+            boxes,
+            primary,
+            ipma,
+            properties,
+        })
+    }
+
+    /// The content of the box `kind` of `meta`.
+    fn content<R: Read + Seek>(&self, r: &mut R, kind: &[u8; 4], len: u64) -> Option<Vec<u8>> {
+        payload(r, self.boxes.iter().find(|b| &b.kind == kind)?, len)
+    }
+
+    /// The properties the item `id` has, in its order.
+    fn of(&self, id: u32) -> Vec<BoxHdr> {
+        // Numbers start at 1; 0 stands for none.
+        let property = |number: usize| self.properties.get(number.checked_sub(1)?).copied();
+        let numbers = numbers_of(&self.ipma, id).unwrap_or_default();
+        numbers.into_iter().filter_map(property).collect()
+    }
+}
+
 /// `None` when the file has no main picture that can be read.
 pub(super) fn main_picture<R: Read + Seek>(r: &mut R, len: u64) -> Option<Main> {
-    let mut steps = 0;
-    let meta = child(r, 0, len, len, &mut steps, b"meta")?;
-    // A full box: version and flags come first.
-    let boxes = children(
-        r,
-        meta.content() + 4,
-        meta.end(),
-        len,
-        &mut steps,
-        MAX_BOXES,
-    );
-    let find = |kind: &[u8; 4]| boxes.iter().find(|b| &b.kind == kind);
-    let pitm = payload(r, find(b"pitm")?, len)?;
-    let id = match pitm.first()? {
-        0 => u32::from(be16(&pitm, 4)?),
-        _ => be32(&pitm, 4)?,
-    };
-    let kind = find(b"iinf")
-        .and_then(|b| payload(r, b, len))
+    let items = Items::read(r, len)?;
+    let id = items.primary;
+    let kind = items
+        .content(r, b"iinf", len)
         .and_then(|b| item_kind(&b, id));
-    let mut properties = |r: &mut R, id| {
-        find(b"iprp")
-            .and_then(|b| properties_of(r, b, id, len, &mut steps))
-            .unwrap_or_default()
-    };
-    let own = properties(r, id);
+    let own = items.of(id);
     let tiles = matches!(kind.as_ref(), Some(b"grid" | b"iovl")).then(|| {
         // Older iPhones write the profile on the tiles only.
-        let mut of_tile = |r: &mut R| {
-            let iref = payload(r, find(b"iref")?, len)?;
-            let tile = properties(r, first_tile(&iref, id)?);
+        let of_tile = |r: &mut R| {
+            let iref = items.content(r, b"iref", len)?;
+            let tile = items.of(first_tile(&iref, id)?);
             colours(r, &tile, len)
         };
         colours(r, &own, len)
@@ -152,6 +192,102 @@ pub(super) fn main_picture<R: Read + Seek>(r: &mut R, len: u64) -> Option<Main> 
         orientation: turn_and_mirror(r, &own, len),
         tiles,
     })
+}
+
+/// The colours of the main picture as the file describes them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PictureColours {
+    /// Its ICC profile.
+    Profile(Vec<u8>),
+    /// The code point of its primaries (ITU-T H.273); 2 is "not said".
+    Primaries(u8),
+}
+
+/// The HDR gain map an iPhone keeps beside its picture, as an auxiliary picture of the main one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct GainMapItem {
+    pub(super) item: u32,
+    /// Its stored size.
+    pub(super) size: (u32, u32),
+    /// Whether it is one coded picture, not one put together from tiles.
+    pub(super) coded: bool,
+    /// The colours of the picture it belongs to.
+    pub(super) colours: PictureColours,
+}
+
+/// `None` when the file has no gain map, or one that does not fit its picture: another shape, or
+/// another turn.
+pub(super) fn apple_gain_map<R: Read + Seek>(r: &mut R, len: u64) -> Option<GainMapItem> {
+    let items = Items::read(r, len)?;
+    let primary = items.primary;
+    let iref = items.content(r, b"iref", len)?;
+    let item = auxiliaries(&iref, primary)
+        .into_iter()
+        .take(MAX_AUXILIARY)
+        .find(|id| {
+            items.of(*id).iter().any(|p| {
+                &p.kind == b"auxC"
+                    && payload(r, p, len).is_some_and(|b| {
+                        let name = b.get(4..).and_then(|n| n.split(|b| *b == 0).next());
+                        name == Some(APPLE_GAIN_MAP)
+                    })
+            })
+        })?;
+    let (own, map) = (items.of(primary), items.of(item));
+    let size = stored_size(r, &map, len)?;
+    let picture = stored_size(r, &own, len)?;
+    let shape = |(w, h): (u32, u32)| f64::from(w) / f64::from(h);
+    if (shape(size) / shape(picture) - 1.0).abs() > MAX_SHAPE_DIFFERENCE
+        || turn_and_mirror(r, &map, len) != turn_and_mirror(r, &own, len)
+    {
+        return None;
+    }
+    let iinf = items.content(r, b"iinf", len)?;
+    let coded = !matches!(&item_kind(&iinf, item)?, b"grid" | b"iovl");
+    // Tiles are told apart from the picture by their size alone.
+    if !coded && size == picture {
+        return None;
+    }
+    let tile = first_tile(&iref, primary).map(|id| items.of(id));
+    let lists = [Some(&own), tile.as_ref()];
+    let colours = lists
+        .iter()
+        .flatten()
+        .find_map(|list| profile_of(r, list, len))
+        .map(PictureColours::Profile)
+        .unwrap_or_else(|| {
+            let code = lists
+                .iter()
+                .flatten()
+                .find_map(|list| colours(r, list, len))
+                .map_or(2, |c| c.primaries);
+            PictureColours::Primaries(code)
+        });
+    Some(GainMapItem {
+        item,
+        size,
+        coded,
+        colours,
+    })
+}
+
+/// The width and height the `ispe` of `properties` gives, neither of them 0.
+fn stored_size<R: Read + Seek>(r: &mut R, properties: &[BoxHdr], len: u64) -> Option<(u32, u32)> {
+    let ispe = payload(r, properties.iter().find(|b| &b.kind == b"ispe")?, len)?;
+    let (width, height) = (be32(&ispe, 4)?, be32(&ispe, 8)?);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+/// The ICC profile `properties` hold.
+fn profile_of<R: Read + Seek>(r: &mut R, properties: &[BoxHdr], len: u64) -> Option<Vec<u8>> {
+    properties
+        .iter()
+        .filter(|b| &b.kind == b"colr")
+        .filter_map(|b| payload(r, b, len))
+        .find_map(|colr| match colr.split_at_checked(4)? {
+            (b"prof" | b"rICC", icc) => Some(icc.to_vec()),
+            _ => None,
+        })
 }
 
 fn child<R: Read + Seek>(
@@ -190,9 +326,9 @@ fn item_kind(iinf: &[u8], id: u32) -> Option<[u8; 4]> {
         })
 }
 
-/// The first of the items `iref` says the picture `id` is put together from.
-fn first_tile(iref: &[u8], id: u32) -> Option<u32> {
-    let wide = *iref.first()? != 0;
+/// The references of `iref` of the type `kind`: each the item it is from and the items it is to.
+fn references(iref: &[u8], kind: &[u8; 4]) -> Vec<(u32, Vec<u32>)> {
+    let wide = iref.first().is_some_and(|v| *v != 0);
     let number = |b: &[u8], at: usize| {
         if wide {
             be32(b, at)
@@ -201,30 +337,45 @@ fn first_tile(iref: &[u8], id: u32) -> Option<u32> {
         }
     };
     let size = if wide { 4 } else { 2 };
-    mem_boxes(iref.get(4..)?, MAX_BOXES)
+    mem_boxes(iref.get(4..).unwrap_or_default(), MAX_BOXES)
         .into_iter()
-        .filter(|(kind, _)| kind == b"dimg")
-        .filter(|(_, from)| number(from, 0) == Some(id) && be16(from, size) > Some(0))
-        .find_map(|(_, from)| number(from, size + 2))
+        .filter(|(k, _)| k == kind)
+        .filter_map(|(_, entry)| {
+            let count = usize::from(be16(entry, size)?);
+            let to = (0..count).map_while(|i| number(entry, size + 2 + i * size));
+            Some((number(entry, 0)?, to.collect()))
+        })
+        .collect()
 }
 
-/// The properties the item `id` has, in its order.
-fn properties_of<R: Read + Seek>(
+/// The first of the items `iref` says the picture `id` is put together from.
+fn first_tile(iref: &[u8], id: u32) -> Option<u32> {
+    let tiles = references(iref, b"dimg");
+    let of_picture = tiles.into_iter().filter(|(from, _)| *from == id);
+    of_picture.filter_map(|(_, to)| to.first().copied()).next()
+}
+
+/// The auxiliary pictures of the item `id`.
+fn auxiliaries(iref: &[u8], id: u32) -> Vec<u32> {
+    let all = references(iref, b"auxl").into_iter();
+    all.filter(|(_, to)| to.contains(&id))
+        .map(|(from, _)| from)
+        .collect()
+}
+
+/// `ipma`, and the boxes of `ipco` its numbers point at.
+fn property_lists<R: Read + Seek>(
     r: &mut R,
     iprp: &BoxHdr,
-    id: u32,
     len: u64,
     steps: &mut usize,
-) -> Option<Vec<BoxHdr>> {
+) -> Option<(Vec<u8>, Vec<BoxHdr>)> {
     let parts = children(r, iprp.content(), iprp.end(), len, steps, 16);
     let part = |kind: &[u8; 4]| parts.iter().find(|b| &b.kind == kind);
     let ipma = payload(r, part(b"ipma")?, len)?;
     let ipco = part(b"ipco")?;
     let properties = children(r, ipco.content(), ipco.end(), len, steps, MAX_BOXES);
-    // Numbers start at 1; 0 stands for none.
-    let property = |number: usize| properties.get(number.checked_sub(1)?).copied();
-    let numbers = numbers_of(&ipma, id)?;
-    Some(numbers.into_iter().filter_map(property).collect())
+    Some((ipma, properties))
 }
 
 /// The turn and the mirror `properties` ask for, as an EXIF orientation.

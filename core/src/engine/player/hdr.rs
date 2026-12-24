@@ -7,6 +7,7 @@
 //! for a new screen, the rendering is made again.
 
 use super::*;
+use crate::engine::mpv::MpvLib;
 use crate::image::HdrScreen;
 use crate::image::prepare::prepare_hdr;
 
@@ -21,6 +22,17 @@ pub(super) struct HdrCtl {
     notice: Option<(u64, bool)>,
     /// A screenshot shows the picture's own track for a moment: the rendering is left as it is.
     held: bool,
+    /// Gives up the rendering being made.
+    cancel: Arc<AtomicBool>,
+    /// Gives up the renderings made ahead of a slideshow: set when the player ends.
+    closing: Arc<AtomicBool>,
+}
+
+/// What the rendering of the next picture of a slideshow is made with.
+pub(super) struct Ahead {
+    pub(super) screen: HdrScreen,
+    pub(super) lib: Arc<MpvLib>,
+    pub(super) cancel: Arc<AtomicBool>,
 }
 
 /// How long a capture waits for the picture's own track to be on screen.
@@ -39,11 +51,11 @@ impl Drop for OriginalShown<'_> {
         let f = lock(&self.shared.file);
         let _apply = lock(&self.shared.v360_apply);
         let same_file = f.generation == self.generation && f.loaded;
-        if same_file
-            && !self.shared.stop.load(Ordering::SeqCst)
-            && let Err(e) = self.shared.mpv.set_property_i64("vid", self.rendering)
-        {
-            log::warn!("cannot show the HDR rendering again after the screenshot: {e}");
+        if same_file && !self.shared.stop.load(Ordering::SeqCst) {
+            if let Err(e) = self.shared.mpv.set_property_i64("vid", self.rendering) {
+                log::warn!("cannot show the HDR rendering again after the screenshot: {e}");
+            }
+            self.shared.sync_swapped_turn(&f);
         }
         let mut hdr = lock(&self.shared.hdr);
         hdr.held = false;
@@ -91,6 +103,7 @@ impl Shared {
                 return None;
             }
             self.mpv.set_property_i64("vid", original).ok()?;
+            self.sync_swapped_turn(&f);
             let mut hdr = lock(&self.hdr);
             hdr.held = true;
             hdr.notice = Some((generation, false));
@@ -110,7 +123,35 @@ impl Shared {
             }
         }
         self.wait_for_log_colors();
+        self.wait_for_turn_filter(began);
         Some(shown)
+    }
+
+    /// The filter of a picture in tiles works from the next frame it passes: waits for that frame.
+    fn wait_for_turn_filter(&self, began: Instant) {
+        let Some((turn, primaries)) = self.turn_filter_says() else {
+            return;
+        };
+        let read = |name| self.mpv.get_property_string(name).ok();
+        while began.elapsed() < CAPTURE_PATIENCE && !self.stop.load(Ordering::SeqCst) {
+            let turned = read("video-out-params/rotate") == Some(turn.to_string());
+            if turned && (primaries.is_none() || read("video-out-params/primaries") == primaries) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Gives up the rendering being made: another file takes the place of its photo.
+    pub(super) fn cancel_hdr_rendering(&self) {
+        lock(&self.hdr).cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// The player ends: every rendering being made is given up.
+    pub(super) fn close_hdr(&self) {
+        let hdr = lock(&self.hdr);
+        hdr.cancel.store(true, Ordering::Relaxed);
+        hdr.closing.store(true, Ordering::Relaxed);
     }
 
     /// Event thread: the host is told of the HDR rendering that took the place of the picture or
@@ -204,12 +245,18 @@ impl Shared {
             }
             sharper.drawing = true;
         }
-        lock(&self.hdr).target = Some((generation, screen));
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut hdr = lock(&self.hdr);
+            hdr.target = Some((generation, screen));
+            hdr.cancel = Arc::clone(&cancel);
+        }
+        let lib = Arc::clone(self.mpv.lib());
         self.spawn_rendering(
             generation,
             "render the picture in HDR".into(),
             move |s| lock(&s.hdr).screen == Some(screen) && !s.editing(),
-            move |cache| prepare_hdr(&gain_map, sniffed, cache, screen),
+            move |cache| prepare_hdr(&gain_map, sniffed, cache, screen, &lib, &cancel),
         );
     }
 
@@ -258,6 +305,7 @@ impl Shared {
                 .set_property_i64("vid", original)
                 .map_err(|e| CoreError::Io(e.to_string()))?;
         }
+        self.sync_swapped_turn(f);
         self.mpv
             .command(&["video-remove", &track.to_string()])
             .map_err(|e| CoreError::Io(e.to_string()))?;
@@ -289,7 +337,12 @@ impl Player {
     }
 }
 
-/// The screen the next picture of a slideshow is prepared for.
-pub(super) fn screen_of(shared: &Shared) -> Option<HdrScreen> {
-    lock(&shared.hdr).screen
+/// What the next picture of a slideshow is rendered with, when the screen shows HDR.
+pub(super) fn ahead_of(shared: &Shared) -> Option<Ahead> {
+    let hdr = lock(&shared.hdr);
+    Some(Ahead {
+        screen: hdr.screen?,
+        lib: Arc::clone(shared.mpv.lib()),
+        cancel: Arc::clone(&hdr.closing),
+    })
 }

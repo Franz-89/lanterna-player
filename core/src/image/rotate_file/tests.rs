@@ -864,23 +864,24 @@ fn the_gain_map_is_found_after_the_save_and_is_the_same_picture() {
                 let now = std::fs::read(&path).unwrap();
                 let after = find_gain_map(&path, &meta::read(&path))
                     .expect("the gain map is found after the save");
-                assert_eq!(after.offset, before.offset + saved.inserted);
-                assert_eq!(after.len, before.len);
+                assert_eq!(jpeg_place(&after).0, jpeg_place(&before).0 + saved.inserted);
+                assert_eq!(jpeg_place(&after).1, jpeg_place(&before).1);
                 assert_eq!(after.params, before.params);
                 assert_eq!(after.to_bt2020, before.to_bt2020);
                 let map = |b: &[u8], s: &crate::image::GainMapSource| {
-                    b[s.offset as usize..(s.offset + s.len) as usize].to_vec()
+                    b[jpeg_place(s).0 as usize..(jpeg_place(s).0 + jpeg_place(s).1) as usize]
+                        .to_vec()
                 };
                 assert_eq!(map(&now, &after), map(&bytes, &before));
                 // Everything after the primary picture is the same bytes.
                 assert_eq!(
-                    &now[before.offset as usize + saved.inserted as usize..],
-                    &bytes[before.offset as usize..]
+                    &now[jpeg_place(&before).0 as usize + saved.inserted as usize..],
+                    &bytes[jpeg_place(&before).0 as usize..]
                 );
                 assert_eq!(orientation_of(&path), compose(orientation, turns));
                 assert_eq!(
-                    pixels(&now[..after.offset as usize]),
-                    pixels(&bytes[..before.offset as usize])
+                    pixels(&now[..jpeg_place(&after).0 as usize]),
+                    pixels(&bytes[..jpeg_place(&before).0 as usize])
                 );
             }
         }
@@ -990,13 +991,15 @@ fn a_real_apple_hdr_photo_is_turned_and_keeps_its_gain_map() {
         let saved = save(&path, current).unwrap();
         assert_eq!(orientation_of(&path), current);
         let after = find_gain_map(&path, &meta::read(&path)).unwrap();
-        assert_eq!(after.len, before.len);
+        assert_eq!(jpeg_place(&after).1, jpeg_place(&before).1);
         assert_eq!(after.params, before.params);
         assert_eq!(meta::read(&path).content_id, id);
         let now = std::fs::read(&path).unwrap();
         assert_eq!(
-            &now[after.offset as usize..(after.offset + after.len) as usize],
-            &bytes[before.offset as usize..(before.offset + before.len) as usize]
+            &now[jpeg_place(&after).0 as usize
+                ..(jpeg_place(&after).0 + jpeg_place(&after).1) as usize],
+            &bytes[jpeg_place(&before).0 as usize
+                ..(jpeg_place(&before).0 + jpeg_place(&before).1) as usize]
         );
         eprintln!("{saved:?}");
     }
@@ -1101,10 +1104,10 @@ fn the_size_an_index_gives_for_the_first_picture_follows_the_save() {
                 .all(|i| (at..at + 4).contains(i))
         );
         let after = find_gain_map(&path, &meta::read(&path)).unwrap();
-        assert_eq!(after.offset, before.offset + saved.inserted);
-        assert_eq!(after.len, before.len);
+        assert_eq!(jpeg_place(&after).0, jpeg_place(&before).0 + saved.inserted);
+        assert_eq!(jpeg_place(&after).1, jpeg_place(&before).1);
         assert_eq!(after.params, before.params);
-        assert_eq!(new.primary_end as u64, after.offset);
+        assert_eq!(new.primary_end as u64, jpeg_place(&after).0);
     }
 }
 
@@ -1170,4 +1173,12 @@ fn a_rewrite_keeps_the_extended_attributes_and_the_creation_date_on_macos() {
     assert_eq!(after.created().unwrap(), created, "creation date");
     assert!(after.modified().unwrap() > created, "modified now");
     only_the_file(dir.path());
+}
+
+/// Where the gain map JPEG of a photo is.
+fn jpeg_place(source: &crate::image::GainMapSource) -> (u64, u64) {
+    match source.place {
+        crate::image::MapPlace::Jpeg { offset, len } => (offset, len),
+        crate::image::MapPlace::Heif { .. } => panic!("a map of a HEIC"),
+    }
 }

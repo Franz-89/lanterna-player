@@ -1686,7 +1686,8 @@ Still to do, found during this work:
 - [x] `image/hdr/`: JPEG with Ultra HDR, ISO 21496-1 and Apple gain maps; `ImageDetails.hdr`; tests, and one real Apple file
 - [x] Applied on HDR screens on Windows, SDR picture otherwise; screenshots stay SDR. 12 megapixels 0.9 s, 48 megapixels 2.9 s, both in the background
 - [x] The same on macOS (CI green). Linux has no HDR output yet, so it shows the SDR picture
-- [ ] HEIC gain maps (iPhone): core has no HEVC decoder; choose how to read them when a real sample is there
+- [x] HEIC gain maps (iPhone): a headless libmpv decodes the picture and its map, the rest is shared with JPEG. 12 megapixels 1.5 to 2.1 s in the background; tried on a real iPhone 13 Pro Max photo
+- [ ] Gain maps in AVIF and in the HEIC of other phones (`tmap` item of ISO 21496-1): needs a real sample
 - [ ] Verification on an HDR screen on Windows and macOS, with real Ultra HDR and iPhone photos
 
 ### 7.L Integration, documents and release

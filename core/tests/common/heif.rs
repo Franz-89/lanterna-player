@@ -6,6 +6,9 @@
 //! by row, for a file in tiles, as phones write them. Not two tiles: mpv takes the second one of a
 //! pair for the enhancement layer of the first, and such a picture sometimes never shows. Made with
 //! FFmpeg (libaom, x265), BT.709 with sRGB's curve.
+//!
+//! `hevc-map.bin` (300x200, left half 0, right half 255) and `hevc-map-dark.bin`,
+//! `hevc-map-bright.bin` (150x100, its quarters) are gain maps: lossless monochrome HEVC, full range.
 
 pub const STORED: (u32, u32) = (1200, 800);
 /// The side of a block of one colour.
@@ -79,9 +82,97 @@ fn full(kind: &[u8; 4], version: u8, flags: u8, payload: &[u8]) -> Vec<u8> {
 struct Item {
     id: u16,
     kind: [u8; 4],
+    /// The content type of a `mime` item.
+    mime: Option<&'static str>,
     data: Vec<u8>,
     /// Numbers of the properties, from 1.
     properties: Vec<u8>,
+}
+
+/// The size of the gain map.
+pub const MAP: (u32, u32) = (300, 200);
+/// The name Apple gives the gain map in its `auxC` property.
+pub const APPLE_GAIN_MAP: &str = "urn:com:apple:photo:2020:aux:hdrgainmap";
+
+/// Where the headroom of the gain map is written.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Headroom {
+    /// In the XMP of an item that describes the map.
+    Xmp(f32),
+    /// In the MakerNote of the photo: the two numbers Apple's formula makes 8 from.
+    MakerNote,
+    None,
+}
+
+/// An auxiliary picture as an iPhone writes its gain map: turned like the picture.
+#[derive(Debug, Clone, Copy)]
+pub struct GainMap {
+    /// Put together from four tiles.
+    pub grid: bool,
+    pub headroom: Headroom,
+    /// The `auxl` reference that ties it to the picture.
+    pub referenced: bool,
+    /// What its `auxC` property calls it.
+    pub name: &'static str,
+    /// The size its `ispe` property gives.
+    pub size: (u32, u32),
+    /// The content of a colour box (`colr`) of the picture.
+    pub colr: Option<&'static [u8]>,
+    /// A depth picture is beside it.
+    pub depth: bool,
+}
+
+impl Default for GainMap {
+    fn default() -> Self {
+        Self {
+            grid: false,
+            headroom: Headroom::Xmp(8.0),
+            referenced: true,
+            name: APPLE_GAIN_MAP,
+            size: MAP,
+            colr: None,
+            depth: false,
+        }
+    }
+}
+
+/// An EXIF block whose Apple MakerNote gives the headroom 8: tag 0x21 is 1, tag 0x30 is 0.
+fn maker_note_exif() -> Vec<u8> {
+    let entry = |tag: u16, kind: u16, count: u32, value: u32| {
+        [
+            tag.to_be_bytes().as_slice(),
+            &kind.to_be_bytes(),
+            &count.to_be_bytes(),
+            &value.to_be_bytes(),
+        ]
+        .concat()
+    };
+    // Two signed rationals behind the entries, at offsets from the start of the note.
+    let data_at = 14 + 2 + 2 * 12 + 4;
+    let note = [
+        b"Apple iOS\0\0\x01MM".as_slice(),
+        &2u16.to_be_bytes(),
+        &entry(0x21, 10, 1, data_at),
+        &entry(0x30, 10, 1, data_at + 8),
+        &[0; 4],
+        &[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1],
+    ]
+    .concat();
+    let ifd = |tag, kind, count, value| {
+        [&[0, 1], entry(tag, kind, count, value).as_slice(), &[0; 4]].concat()
+    };
+    // IFD0 at 8 leads to the EXIF IFD at 26, whose maker note starts at 44.
+    let tiff = [
+        b"MM\0*".as_slice(),
+        &8u32.to_be_bytes(),
+        &ifd(0x8769, 4, 1, 26),
+        &ifd(0x927C, 7, note.len() as u32, 44),
+        &note,
+    ]
+    .concat();
+    // The item says first how far into it the TIFF starts.
+    [&[0; 4], tiff.as_slice()].concat()
 }
 
 /// A file with the picture whole, or as two rows of two `tiles` that belong to a `grid` item.
@@ -91,6 +182,21 @@ pub fn heif(codec: Codec, tiles: bool, turned: Turned) -> Vec<u8> {
 
 /// The same with a colour box (`colr`) of this content.
 pub fn coloured_heif(codec: Codec, tiles: bool, turned: Turned, colr: Option<&[u8]>) -> Vec<u8> {
+    build(codec, tiles, turned, colr, None)
+}
+
+/// An HEVC file with a gain map.
+pub fn gain_map_heif(tiles: bool, turned: Turned, map: GainMap) -> Vec<u8> {
+    build(Codec::Hevc, tiles, turned, map.colr, Some(map))
+}
+
+fn build(
+    codec: Codec,
+    tiles: bool,
+    turned: Turned,
+    colr: Option<&[u8]>,
+    map: Option<GainMap>,
+) -> Vec<u8> {
     let (item_kind, brand, names): (&[u8; 4], &[u8; 4], [&[u8]; 5]) = match codec {
         Codec::Av1 => (
             b"av01",
@@ -143,7 +249,7 @@ pub fn coloured_heif(codec: Codec, tiles: bool, turned: Turned, colr: Option<&[u
         properties.push(config);
         (properties.len() as u8, data)
     };
-    let (items, primary) = if tiles {
+    let (mut items, primary) = if tiles {
         let coded: Vec<(u8, Vec<u8>)> = names[1..].iter().map(|n| coded(n)).collect();
         properties.push(ispe(STORED.0 / 2, STORED.1 / 2));
         let quarter = properties.len() as u8;
@@ -153,6 +259,7 @@ pub fn coloured_heif(codec: Codec, tiles: bool, turned: Turned, colr: Option<&[u
             .map(|(id, (config, data))| Item {
                 id,
                 kind: *item_kind,
+                mime: None,
                 data,
                 properties: [vec![quarter, config], of_tiles.clone()].concat(),
             })
@@ -160,15 +267,17 @@ pub fn coloured_heif(codec: Codec, tiles: bool, turned: Turned, colr: Option<&[u
         items.push(Item {
             id: 5,
             kind: *b"grid",
+            mime: None,
             // Rows and columns, less one.
             data: [&[0, 0, 1, 1], w.as_slice(), &h].concat(),
-            properties: [vec![1], orientation].concat(),
+            properties: [vec![1], orientation.clone()].concat(),
         });
         // The first quarter stands for the thumbnail of a phone: a picture of the same shape that mpv
         // lists before the whole one.
         let thumbnail = Item {
             id: 6,
             kind: *item_kind,
+            mime: None,
             data: items[0].data.clone(),
             properties: items[0].properties.clone(),
         };
@@ -179,11 +288,108 @@ pub fn coloured_heif(codec: Codec, tiles: bool, turned: Turned, colr: Option<&[u
         let whole = Item {
             id: 1,
             kind: *item_kind,
+            mime: None,
             data,
-            properties: [vec![1, config], orientation].concat(),
+            properties: [vec![1, config], orientation.clone()].concat(),
         };
         (vec![whole], 1)
     };
+
+    // References besides those of the picture in tiles: from, type, to.
+    let mut references: Vec<(&[u8; 4], u16, Vec<u16>)> = Vec::new();
+    if let Some(map) = map {
+        properties.push(full(b"auxC", 0, 0, &[map.name.as_bytes(), &[0]].concat()));
+        let auxiliary = properties.len() as u8;
+        properties.push(ispe(map.size.0, map.size.1));
+        let size = properties.len() as u8;
+        // The turn and the mirror are the picture's.
+        let turn = orientation.clone();
+        let mut coded = |bytes: &[u8]| {
+            let (config, data) = split(bytes);
+            properties.push(config);
+            (properties.len() as u8, data)
+        };
+        if map.grid {
+            let dark = coded(include_bytes!("../fixtures/image/heif/hevc-map-dark.bin"));
+            let bright = coded(include_bytes!("../fixtures/image/heif/hevc-map-bright.bin"));
+            properties.push(ispe(MAP.0 / 2, MAP.1 / 2));
+            let quarter = properties.len() as u8;
+            for (id, (config, data)) in (8..).zip([&dark, &bright, &dark, &bright]) {
+                items.push(Item {
+                    id,
+                    kind: *b"hvc1",
+                    mime: None,
+                    data: data.clone(),
+                    properties: vec![quarter, *config],
+                });
+            }
+            let [w, h] = [MAP.0, MAP.1].map(|v| (v as u16).to_be_bytes());
+            items.push(Item {
+                id: 7,
+                kind: *b"grid",
+                mime: None,
+                data: [&[0, 0, 1, 1], w.as_slice(), &h].concat(),
+                properties: [vec![size, auxiliary], turn].concat(),
+            });
+            references.push((b"dimg", 7, vec![8, 9, 10, 11]));
+        } else {
+            let (config, data) = coded(include_bytes!("../fixtures/image/heif/hevc-map.bin"));
+            items.push(Item {
+                id: 7,
+                kind: *b"hvc1",
+                mime: None,
+                data,
+                properties: [vec![size, config, auxiliary], turn].concat(),
+            });
+        }
+        if map.referenced {
+            references.push((b"auxl", 7, vec![primary]));
+        }
+        match map.headroom {
+            Headroom::Xmp(headroom) => {
+                let xmp = format!(
+                    "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description \
+                     HDRGainMap:HDRGainMapVersion=\"65536\" \
+                     HDRGainMap:HDRGainMapHeadroom=\"{headroom}\"/></rdf:RDF></x:xmpmeta>"
+                );
+                items.push(Item {
+                    id: 12,
+                    kind: *b"mime",
+                    mime: Some("application/rdf+xml"),
+                    data: xmp.into_bytes(),
+                    properties: Vec::new(),
+                });
+                references.push((b"cdsc", 12, vec![7]));
+            }
+            Headroom::MakerNote => {
+                items.push(Item {
+                    id: 13,
+                    kind: *b"Exif",
+                    mime: None,
+                    data: maker_note_exif(),
+                    properties: Vec::new(),
+                });
+                references.push((b"cdsc", 13, vec![primary]));
+            }
+            Headroom::None => {}
+        }
+        if map.depth {
+            let name = b"urn:mpeg:hevc:2015:auxid:2\0";
+            properties.push(full(b"auxC", 0, 0, name));
+            let depth = properties.len() as u8;
+            let data = items[0].data.clone();
+            let mut of_depth = items[0].properties.clone();
+            of_depth.push(depth);
+            items.push(Item {
+                id: 14,
+                kind: *b"hvc1",
+                mime: None,
+                data,
+                properties: of_depth,
+            });
+            references.push((b"auxl", 14, vec![primary]));
+        }
+    }
 
     let ftyp = bx(
         b"ftyp",
@@ -197,11 +403,15 @@ pub fn coloured_heif(codec: Codec, tiles: bool, turned: Turned, colr: Option<&[u
         let mut at = data_at;
         for item in &items {
             let id = item.id.to_be_bytes();
+            let mime = item
+                .mime
+                .map(|m| [m.as_bytes(), &[0]].concat())
+                .unwrap_or_default();
             iinf.extend(full(
                 b"infe",
                 2,
                 0,
-                &[id.as_slice(), &[0, 0], &item.kind, &[0]].concat(),
+                &[id.as_slice(), &[0, 0], &item.kind, &[0], &mime].concat(),
             ));
             // No construction method, one extent.
             iloc.extend([id.as_slice(), &[0, 0, 0, 1]].concat());
@@ -217,12 +427,27 @@ pub fn coloured_heif(codec: Codec, tiles: bool, turned: Turned, colr: Option<&[u
             full(b"ipma", 0, 0, &ipma),
         ]
         .concat();
-        let iref = if tiles {
-            let tiles = bx(b"dimg", &[0, 5, 0, 4, 0, 1, 0, 2, 0, 3, 0, 4]);
-            let thumbnail = bx(b"thmb", &[0, 6, 0, 1, 0, 5]);
-            full(b"iref", 0, 0, &[tiles, thumbnail].concat())
-        } else {
+        let reference = |kind: &[u8; 4], from: u16, to: &[u16]| {
+            let numbers = [from, to.len() as u16]
+                .into_iter()
+                .chain(to.iter().copied());
+            bx(
+                kind,
+                &numbers.flat_map(u16::to_be_bytes).collect::<Vec<u8>>(),
+            )
+        };
+        let mut all = Vec::new();
+        if tiles {
+            all.extend(reference(b"dimg", 5, &[1, 2, 3, 4]));
+            all.extend(reference(b"thmb", 6, &[5]));
+        }
+        for (kind, from, to) in &references {
+            all.extend(reference(kind, *from, to));
+        }
+        let iref = if all.is_empty() {
             Vec::new()
+        } else {
+            full(b"iref", 0, 0, &all)
         };
         let hdlr = full(
             b"hdlr",
