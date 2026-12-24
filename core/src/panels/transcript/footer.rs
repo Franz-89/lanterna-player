@@ -151,6 +151,7 @@ fn message(status: Status, translation: Translation, has_lines: bool) -> Option<
             }
         })),
         Status::Empty => Some(Message::Text("transcript_empty")),
+        Status::Reading => Some(Message::Text("transcript_preparing")),
         Status::Working { phase, percent } => Some(match phase {
             Phase::Preparing => Message::Text("transcript_preparing"),
             Phase::Downloading(_) => Message::Percent("transcript_downloading", percent),
@@ -159,7 +160,7 @@ fn message(status: Status, translation: Translation, has_lines: bool) -> Option<
         Status::Stopped { percent } => {
             translating.or(Some(Message::Percent("transcript_stopped", percent)))
         }
-        // Without lines the saved text is still being read: the panel must not be blank.
+        // The controller gives lines with it; without them the panel must not be blank.
         Status::Ready => {
             translating.or((!has_lines).then_some(Message::Text("transcript_preparing")))
         }
@@ -214,7 +215,7 @@ impl Footer {
             Status::Working { .. } => Some(button(Part::Stop, true, "transcript_stop")),
             Status::Stopped { .. } => start("transcript_continue"),
             Status::Failed(_) => start("transcript_retry"),
-            Status::Unavailable(_) | Status::Ready | Status::NoSpeech => None,
+            Status::Unavailable(_) | Status::Reading | Status::Ready | Status::NoSpeech => None,
         };
         buttons.extend(action);
         let first_row = buttons.len();

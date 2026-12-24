@@ -5,9 +5,9 @@ description: The text of an audio file with its translation - the state machine 
 tags: [speech, transcript, audio, srt, state-machine, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T21:08:04+01:00
+timestamp: 2026-12-24T21:47:10+01:00
 covers: [core/src/transcript/**, core/src/panels/transcript.rs, core/src/panels/transcript/**]
-src_hash: adb0fec8d3c1
+src_hash: 1129a31fe70d
 ---
 PURPOSE: the text of an audio file (interview, podcast, voice memo) with its translation, to read while listening, copy and save; over the recognition and translation of `core/src/speech`, the same for the three apps.
 ENTRY: core/src/transcript/controller.rs (`Controller::on`, the entry, the recognition, `status`, `lines`, `current`, `can_save`, `busy`, `asks`), controller/types.rs (`Input`, `Action`, `Media`, `Status`, `Unavailable`, `Translation`, `FIRST_SESSION`, `Owner`, `owner`)
@@ -24,14 +24,15 @@ FLOW:
 5. `View::of(&Controller)` → `TranscriptPanel::update` → the app paints `buttons`, `message`, `visible_lines`, `thumb`; pointer and keys → `hit` / `click` / `key` / `scroll_by` → `Outcome`; `tick` while `needs_tick`; Copy / Save result → `show_notice`; another file → `new_file`
 CONTRACT: the app measures wrapped text (`measure(text, width)`) and words the ids of `label` and `Message`; `Failed` and `TranslationFailed` are worded as for film subtitles. `{language}` of Translate and `{percent}` (of `Label` and `Message`) are filled by the app; `StopTranslation` reads `menu_translate_stop` while the transcription has its own Stop; the Language button shows the chosen language, its id being the accessible name. Panel coordinates, list on top, footer at the bottom.
 RULES:
-- Nothing starts by itself: no recognition, translation or download without `Start` or `Translate`; the settings that automate subtitles count for nothing. The one restart is of a translation the user asked for, which ended `UpTo` and goes on when its text grows (`Follow`), until it is stopped; while it cannot start (casting, a deletion) it waits for the next text. A restart leaves hidden translations hidden.
+- Nothing starts by itself: no recognition, translation or download without `Start` or `Translate`; the settings that automate subtitles count for nothing. The one restart is of a translation the user asked for (`Follow`): one that ended `UpTo` goes on when its text grows, and once more when the recognition ends with the whole text done; one dropped because the language heard turned out to be its target comes back when the language changes. `StopTranslation`, a cast, another file, stream, spoken language or target end the wait; `Stop` ends only the wait for another language. While it cannot start (a deletion) it waits for the next text. A restart leaves hidden translations hidden.
 - Entry = the text of one audio stream in one spoken language. Another file, stream or language stops the runs, drops the lines and looks up again. `AudioStream(None)` (no stream of the file) leaves the last one. `Loaded` again with the same number and path only updates what is known (a length that came later; a known one stays). `Opening` alone changes nothing on screen; `OpenRefused` asks the lost lookup again, and with `loading` (yet another file on its way) still nothing starts.
 - Once a run has said what is saved, a lookup answer that comes later counts for nothing.
 - Another target language stops the translation and drops it; the text stays.
-- `status`: unreadable (`NotLocal`, `NoAudio` also for a file without transcript, `UnknownLength`) → `Working` → `Ready` or `NoSpeech` when the whole file is done → `Unavailable(Casting | NoEngine)` → `Failed` → `Stopped { percent }` → `Empty`. The percent of a download never counts as text done.
+- `status`: unreadable (`NotLocal`, `NoAudio` also for a file without transcript, `UnknownLength`) → `Working` → `Reading` (a saved text whose lines are not here yet) → `Ready` or `NoSpeech` when the whole file is done → `Unavailable(Casting | NoEngine)` → `Failed` → `Stopped { percent }` → `Empty`. The percent of a download never counts as text done.
+- A saved text whose reads are all answered with no line counts as nothing saved, once no recognition runs: `Empty` (`Failed` after a failed run), and `Start` does the work. The run opens the cache itself: it reads the entry if it can, else starts it over.
 - A cast stops both runs when it begins; the lines stay and nothing comes back by itself.
-- `translation`: `Working` → `SameLanguage` (fixed or heard) → `Ready` (the run or the saved entry is complete) → `Failed` → `Partial` (there is translated text) → `None`. `Translate` goes on from a partial entry. A language heard during a run that turns out to be its target stops it and drops the translation.
-- `busy`: a translation run in any phase (also waiting for text: it goes on by itself), or a recognition that uses the models (`speech::run::models_busy`); `asks` is any open question of a run.
+- `translation`: `Working` (a run) → `SameLanguage` (fixed or heard) → `Working` in `TPhase::Waiting` with the percent reached (a `Follow` while a recognition runs; `StopTranslation` ends it and `can_translate` is false) → `Ready` (the run or the saved entry is complete) → `Failed` → `Partial` (there is translated text) → `None`. `Translate` goes on from a partial entry. A language heard during a run that turns out to be its target stops it and drops the translation (see the `Follow` above).
+- `busy`: a translation run in any phase (also waiting for text: it goes on by itself; a `Follow` without a run does not count), or a recognition that uses the models (`speech::run::models_busy`); `asks` is any open question of a run.
 - While the models are deleted (`models_deleting`, the subtitles' `deleting`) nothing starts.
 - Sessions and request numbers count from `FIRST_SESSION`, so they never meet those of the subtitles; `owner` gives `Both` for an event without a session. A read older than the lines held, one for a dropped entry and one that found nothing change nothing.
 - `current` is a binary search, asked at each frame; `Input::Playback` says `Changed` only when it moves.

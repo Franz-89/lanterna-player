@@ -43,6 +43,7 @@ fn statuses() -> Vec<State> {
             percent("transcript_stopped"),
             Some("transcript_continue"),
         ),
+        (Status::Reading, &[], text("transcript_preparing"), None),
         (Status::Ready, &[], None, None),
         (Status::NoSpeech, &[], text("transcript_no_speech"), None),
         (

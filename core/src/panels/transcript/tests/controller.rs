@@ -124,7 +124,7 @@ use Part::{Copy, Language, Save, ShowTranslations, Start, Stop, Translate};
 #[test]
 fn a_whole_text_not_yet_read_says_it_is_preparing() {
     let (mut app, actions) = App::found(Some((100, true)));
-    assert_eq!(app.controller.status(), Status::Ready);
+    assert_eq!(app.controller.status(), Status::Reading);
     assert_eq!(app.draw(), []);
     assert_eq!(
         app.panel.message(),

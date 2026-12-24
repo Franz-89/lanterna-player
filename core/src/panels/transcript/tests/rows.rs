@@ -57,7 +57,7 @@ type Case = (Status, Translation, Vec<Line>, Vec<Vec<Part>>);
 
 #[test]
 fn every_part_sits_in_its_row() {
-    use Status::{Empty, Failed, NoSpeech, Ready, Stopped, Unavailable as Off};
+    use Status::{Empty, Failed, NoSpeech, Reading, Ready, Stopped, Unavailable as Off};
     use Translation as T;
     let stopped = Stopped { percent: 40 };
     let failed = Failed(Fail::Engine);
@@ -126,6 +126,7 @@ fn every_part_sits_in_its_row() {
             vec![vec![ShowTranslations], vec![Translate, Copy, Save]],
         ),
         (NoSpeech, T::None, vec![], vec![]),
+        (Reading, T::None, vec![], vec![]),
         (casting, T::None, plain(), vec![vec![Translate, Copy, Save]]),
         (
             casting,

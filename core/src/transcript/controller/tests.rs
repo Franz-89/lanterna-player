@@ -147,6 +147,15 @@ impl Bench {
         })
     }
 
+    /// New text of the run `session`, heard as `language`.
+    fn heard(&mut self, session: u64, language: Option<&str>) -> Vec<Action> {
+        self.event(SpeechEvent::Track {
+            session,
+            srt: TEXT.into(),
+            language: language.map(str::to_string),
+        })
+    }
+
     fn finished(&mut self, session: u64, outcome: Outcome) -> Vec<Action> {
         self.event(SpeechEvent::Finished { session, outcome })
     }
@@ -253,8 +262,9 @@ fn saved_text_is_shown_on_load() {
             if srt == &PathBuf::from(TEXT) && lookup.source_tag == "k0" && lookup.target == "it"
                 && lookup.path == SONG && lookup.duration == 100.0
     ));
-    assert_eq!(b.c.status(), Status::Ready);
+    assert_eq!(b.c.status(), Status::Reading);
     b.read(&read, &["one", "two"]);
+    assert_eq!(b.c.status(), Status::Ready);
     assert_eq!(b.texts(), ["one", "two"]);
     assert!(b.c.can_save());
     assert_eq!(b.does(Input::Start), []);
@@ -1006,20 +1016,98 @@ fn a_language_that_settles_as_the_target_stops_the_translation() {
     let mut b = Bench::empty();
     b.does(Input::Start);
     b.phase(S, Phase::Generating);
-    let heard = |language: Option<&str>| SpeechEvent::Track {
-        session: S,
-        srt: TEXT.into(),
-        language: language.map(str::to_string),
-    };
-    b.event(heard(None));
+    b.heard(S, None);
     b.does(Input::Translate);
-    let actions = b.event(heard(Some("it")));
+    let actions = b.heard(S, Some("it"));
     assert!(matches!(
         &actions[..],
         [Action::ReadCues { .. }, Action::StopTranslation]
     ));
     assert_eq!(b.c.translation(), Translation::SameLanguage);
     assert!(!b.c.can_translate());
+}
+
+/// A translation into Italian is dropped because the run `S` heard Italian.
+fn dropped_for_its_language() -> Bench {
+    let mut b = Bench::empty();
+    b.does(Input::Start);
+    b.phase(S, Phase::Generating);
+    b.heard(S, None);
+    b.does(Input::Translate);
+    b.heard(S, Some("it"));
+    assert_eq!(b.c.translation(), Translation::SameLanguage);
+    b
+}
+
+fn translates(actions: &[Action]) -> bool {
+    actions.iter().any(|a| matches!(a, Action::Translate(_)))
+}
+
+#[test]
+fn a_translation_dropped_for_its_language_comes_back_when_it_changes() {
+    let mut b = dropped_for_its_language();
+    assert!(!translates(&b.heard(S, Some("it"))), "still the target");
+    let again = b.heard(S, Some("es"));
+    assert_eq!(translation_request(&again).session, S + 2);
+    assert!(matches!(b.c.translation(), Translation::Working { .. }));
+
+    // While it waits it uses no model.
+    let mut b = dropped_for_its_language();
+    b.finished(S, Outcome::Complete);
+    assert!(!b.c.busy());
+}
+
+#[test]
+fn what_ends_a_translation_also_ends_its_wait_for_another_language() {
+    // A Stop, with the run that would bring the other language.
+    let mut b = dropped_for_its_language();
+    b.does(Input::Stop);
+    b.does(Input::Start);
+    assert!(!translates(&b.heard(S + 2, Some("es"))), "stop");
+
+    let mut b = dropped_for_its_language();
+    b.does(Input::StopTranslation);
+    assert!(
+        !translates(&b.heard(S, Some("es"))),
+        "stop of the translation"
+    );
+
+    let mut b = dropped_for_its_language();
+    b.casting = true;
+    b.around();
+    b.casting = false;
+    b.around();
+    b.does(Input::Start);
+    assert!(!translates(&b.heard(S + 2, Some("es"))), "cast");
+
+    let mut b = dropped_for_its_language();
+    b.settings.subtitle_languages = vec!["fr".into()];
+    b.around();
+    assert!(!translates(&b.heard(S, Some("es"))), "target");
+
+    for change in ["file", "stream", "spoken language"] {
+        let mut b = dropped_for_its_language();
+        match change {
+            "file" => drop(b.load(media("/music/b.mp3"))),
+            "stream" => drop(b.does(Input::AudioStream(Some(1)))),
+            _ => {
+                b.settings.speech_language = Some("es".into());
+                b.around();
+            }
+        }
+        b.does(Input::Start);
+        assert!(!translates(&b.heard(S + 2, Some("es"))), "{change}");
+    }
+}
+
+#[test]
+fn another_target_ends_the_wait_of_a_translation_that_caught_up() {
+    let mut b = Bench::working();
+    b.does(Input::Translate);
+    b.translation_ends(S + 1, TOutcome::UpTo);
+    b.settings.subtitle_languages = vec!["fr".into()];
+    b.around();
+    assert!(!translates(&b.text(S, TEXT)));
 }
 
 #[test]
@@ -1189,4 +1277,135 @@ fn events_reach_their_owner() {
     for event in of_none {
         assert_eq!(owner(&event), Owner::Both, "{event:?}");
     }
+}
+
+// ----- following the text while it grows
+
+/// The run `S` recognizes and its translation has caught up with it, at 60.
+fn following() -> Bench {
+    let mut b = Bench::working();
+    b.does(Input::Translate);
+    b.translated(TranslateEvent::Progress {
+        session: S + 1,
+        percent: 60,
+    });
+    b.translated(TranslateEvent::Track {
+        session: S + 1,
+        srt: ITALIAN.into(),
+    });
+    b.translation_ends(S + 1, TOutcome::UpTo);
+    b
+}
+
+const FOLLOWING: Translation = Translation::Working {
+    phase: TPhase::Waiting,
+    percent: 60,
+};
+
+#[test]
+fn a_followed_translation_is_shown_at_work_and_can_be_stopped() {
+    let mut b = following();
+    assert_eq!(b.c.translation(), FOLLOWING);
+    assert!(!b.c.can_translate());
+    assert!(!translates(&b.does(Input::Translate)), "it follows already");
+
+    assert!(b.does(Input::StopTranslation).is_empty(), "no run to stop");
+    assert_eq!(b.c.translation(), Translation::Partial);
+    assert!(b.c.can_translate());
+    assert!(!translates(&b.text(S, TEXT)));
+}
+
+#[test]
+fn with_the_recognition_stopped_a_followed_translation_is_partial() {
+    let mut b = following();
+    b.does(Input::Stop);
+    assert_eq!(b.c.translation(), Translation::Partial);
+    assert!(!b.c.busy());
+
+    b.does(Input::Start);
+    assert_eq!(b.c.translation(), FOLLOWING);
+}
+
+#[test]
+fn a_translation_waiting_for_text_is_busy_until_its_run_ends() {
+    let mut b = Bench::working();
+    b.does(Input::Translate);
+    b.translated(TranslateEvent::Phase {
+        session: S + 1,
+        phase: TPhase::Waiting,
+    });
+    b.does(Input::Stop);
+    assert!(b.c.busy(), "the run of the translation is still there");
+    b.translation_ends(S + 1, TOutcome::UpTo);
+    assert!(!b.c.busy(), "what waits to be followed uses no model");
+}
+
+#[test]
+fn a_followed_translation_ends_with_the_recognition_that_adds_no_line() {
+    let mut b = following();
+    let last = b.finished(S, Outcome::Complete);
+    assert_eq!(translation_request(&last).session, S + 2);
+    b.translation_ends(S + 2, TOutcome::Complete);
+    assert_eq!(b.c.translation(), Translation::Ready);
+}
+
+// ----- a saved text that cannot be read
+
+#[test]
+fn a_saved_text_being_read_is_not_ready_yet() {
+    let mut b = Bench::new();
+    b.load(media(SONG));
+    let read = b.found(Some(TEXT), 100, true);
+    assert_eq!(b.c.status(), Status::Reading);
+    b.read(&read, &["one"]);
+    assert_eq!(b.c.status(), Status::Ready);
+
+    // While more of it comes, the lines held stay.
+    let mut b = Bench::working();
+    b.text(S, TEXT);
+    b.does(Input::Stop);
+    assert_eq!(b.c.status(), Status::Stopped { percent: 20 });
+}
+
+#[test]
+fn a_saved_text_that_cannot_be_read_is_as_if_nothing_were_saved() {
+    for (percent, complete) in [(100, true), (40, false)] {
+        let mut b = Bench::new();
+        b.load(media(SONG));
+        let read = b.found(Some(TEXT), percent, complete);
+        b.read(&read, &[]);
+        assert_eq!(b.c.status(), Status::Empty, "{percent}");
+        assert_eq!(b.c.translation(), Translation::None);
+        assert!(!b.c.can_translate());
+        let start = b.does(Input::Start);
+        assert_eq!(recognition(&start).session, S);
+    }
+}
+
+#[test]
+fn an_unread_text_does_not_pass_for_a_text_without_speech() {
+    // The run finds the whole file saved and ends before its text is read.
+    let mut b = Bench::empty();
+    b.does(Input::Start);
+    let read = b.text(S, TEXT);
+    b.finished(S, Outcome::Complete);
+    assert_eq!(b.c.status(), Status::Reading);
+    b.read(&read, &[]);
+    assert_eq!(b.c.status(), Status::Empty);
+
+    // The read fails while the run is still at work.
+    let mut b = Bench::empty();
+    b.does(Input::Start);
+    let read = b.text(S, TEXT);
+    b.read(&read, &[]);
+    b.finished(S, Outcome::Complete);
+    assert_eq!(b.c.status(), Status::Empty);
+
+    // A run that failed still says so.
+    let mut b = Bench::empty();
+    b.does(Input::Start);
+    let read = b.text(S, TEXT);
+    b.read(&read, &[]);
+    b.finished(S, Outcome::Failed(Fail::Engine));
+    assert_eq!(b.c.status(), Status::Failed(Fail::Engine));
 }

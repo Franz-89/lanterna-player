@@ -63,6 +63,8 @@ pub enum Status {
     Unavailable(Unavailable),
     /// Nothing saved, nothing running.
     Empty,
+    /// The saved text was found and its lines are being read.
+    Reading,
     Working {
         phase: Phase,
         percent: u8,

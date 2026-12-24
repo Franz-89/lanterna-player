@@ -25,6 +25,8 @@ pub(super) struct Translated {
     looked: bool,
     /// The number of the lookup under way.
     looking_up: Option<u64>,
+    /// How far the run that caught up with the text had got.
+    percent: u8,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +49,12 @@ impl Controller {
         if self.same_language(&self.target()) {
             return Translation::SameLanguage;
         }
+        if self.following() {
+            return Translation::Working {
+                phase: TPhase::Waiting,
+                percent: self.translated.percent,
+            };
+        }
         match self.translated.end {
             Some(End::Complete) => Translation::Ready,
             Some(End::Failed(fail)) => Translation::Failed(fail),
@@ -56,17 +64,34 @@ impl Controller {
     }
 
     /// The audio is in `target` already, by what the user fixed or what was heard.
-    fn same_language(&self, target: &str) -> bool {
+    pub(super) fn same_language(&self, target: &str) -> bool {
         let spoken = self.settings.speech_language.as_deref();
         spoken
             .or(self.entry.language.as_deref())
             .is_some_and(|spoken| lang::is_same_language(spoken, target))
     }
 
+    /// The translation goes on by itself with what the recognition at work adds.
+    fn following(&self) -> bool {
+        let key = self.entry.text.key();
+        self.run.is_some()
+            && !matches!(self.translated.end, Some(End::Complete))
+            && self
+                .follow
+                .as_ref()
+                .is_some_and(|f| key.is_none_or(|key| key == f.key))
+    }
+
     /// Translate would do something: start a translation, or say that the models are being
     /// deleted. False with no text, while one runs, when it is done, for audio in the target
-    /// language, while casting and while another file is being opened.
+    /// language, while casting, while another file is being opened and while a translation that
+    /// caught up waits for more text.
     pub fn can_translate(&self) -> bool {
+        !self.following() && self.could_translate()
+    }
+
+    /// A translation of the text can start.
+    fn could_translate(&self) -> bool {
         let done = matches!(self.translated.end, Some(End::Complete));
         let target = self.target();
         self.translating.is_none()
@@ -167,18 +192,34 @@ impl Controller {
         self.translated.looking_up = Some(request);
     }
 
-    /// The language heard is the target after all: the translation under way is of no use.
+    /// The audio turned out to be in the target of the run: it is dropped, and waits for the
+    /// language to change, since the user asked for it.
     pub(super) fn drop_needless_translation(&mut self, a: &mut Actions) {
-        let same = |run: &Run| self.same_language(&run.target);
-        if self.translating.as_ref().is_some_and(same) {
-            self.drop_translation(a);
-        }
+        let running = self.translating.as_ref();
+        let Some(target) = running
+            .filter(|run| self.same_language(&run.target))
+            .map(|run| run.target.clone())
+        else {
+            return;
+        };
+        self.drop_translation(a);
+        self.follow = self.followed(target);
+    }
+
+    /// What goes on by itself for the text of the entry.
+    fn followed(&self, target: String) -> Option<Follow> {
+        Some(Follow {
+            path: self.media.as_ref()?.path.clone(),
+            key: self.entry.text.key()?,
+            target,
+            automatic: false,
+        })
     }
 
     /// The recognition added text: a translation that had caught up with it goes on. One that
     /// cannot start now waits for the next text.
     pub(super) fn text_grew(&mut self, a: &mut Actions) {
-        if !self.can_translate() || self.models_deleting {
+        if !self.could_translate() || self.models_deleting {
             return;
         }
         let key = self.entry.text.key();
@@ -262,14 +303,8 @@ impl Controller {
             TOutcome::Complete => self.translated.end = Some(End::Complete),
             // Caught up with a text that is not growing: starts again when it does.
             TOutcome::UpTo => {
-                if let (Some(media), Some(key)) = (&self.media, self.entry.text.key()) {
-                    self.follow = Some(Follow {
-                        path: media.path.clone(),
-                        key,
-                        target: run.target,
-                        automatic: false,
-                    });
-                }
+                self.translated.percent = run.percent;
+                self.follow = self.followed(run.target);
             }
             TOutcome::Failed(fail) => self.translated.end = Some(End::Failed(fail)),
             TOutcome::Cancelled | TOutcome::Declined | TOutcome::NotReady | TOutcome::TooSlow => {}

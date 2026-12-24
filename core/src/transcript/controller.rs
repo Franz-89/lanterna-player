@@ -44,12 +44,27 @@ struct Text {
     cues: Vec<Cue>,
     /// The number of the read the lines came from.
     read: u64,
+    /// The read not answered yet, when it is the last one asked for.
+    asked: Option<u64>,
 }
 
 impl Text {
+    /// Nothing is held yet and the answer of the last read is not here.
+    fn unread(&self) -> bool {
+        self.cues.is_empty() && self.asked.is_some()
+    }
+
+    /// The saved file gave no line: every read is answered and nothing is held.
+    fn lost(&self) -> bool {
+        self.srt.is_some() && self.cues.is_empty() && self.asked.is_none()
+    }
+
     /// Takes the answer of the read `request`; false when it is older than the lines held, or says
     /// nothing (the file could not be read).
     fn take(&mut self, request: u64, srt: &PathBuf, cues: &mut Vec<Cue>) -> bool {
+        if self.asked == Some(request) {
+            self.asked = None;
+        }
         let newer = self.srt.as_ref() == Some(srt) && request > self.read && !cues.is_empty();
         if newer {
             self.read = request;
@@ -208,7 +223,15 @@ impl Controller {
             Input::AudioStream(stream) => self.audio_stream(stream, a),
             Input::Playback { .. } => {}
             Input::Start => self.start(a),
-            Input::Stop => self.stop_recognition(a),
+            Input::Stop => {
+                // A wait for the audio to turn out to be in another language ends here; a
+                // translation that caught up goes on with the next run.
+                let same = |f: &Follow| self.same_language(&f.target);
+                if self.follow.as_ref().is_some_and(same) {
+                    self.follow = None;
+                }
+                self.stop_recognition(a);
+            }
             Input::Translate => self.translate(a),
             Input::StopTranslation => {
                 self.follow = None;
@@ -223,6 +246,7 @@ impl Controller {
             }
         }
         // Whatever changed may be what one of these waited for.
+        self.forget_lost_text(a);
         self.look_up_text(a);
         self.look_up_translation(a);
         if self.drawn() != before {
@@ -244,6 +268,9 @@ impl Controller {
             };
         }
         let entry = &self.entry;
+        if entry.text.unread() {
+            return Status::Reading;
+        }
         if entry.complete {
             return match entry.text.srt {
                 Some(_) => Status::Ready,
@@ -427,6 +454,19 @@ impl Controller {
         self.join_lines();
     }
 
+    /// A saved text that gives no line counts as nothing saved, so that Start does the work again:
+    /// a run that cannot read it either starts over. A run at work may still bring the lines.
+    fn forget_lost_text(&mut self, a: &mut Actions) {
+        if self.run.is_none() && self.entry.text.lost() {
+            self.drop_translation(a);
+            self.entry = Entry {
+                failed: self.entry.failed,
+                ..Entry::default()
+            };
+            self.join_lines();
+        }
+    }
+
     /// Looks for the text saved before, once it is known what to look for.
     fn look_up_text(&mut self, a: &mut Actions) {
         if !self.look_up || self.loading || self.unreadable().is_some() {
@@ -539,7 +579,7 @@ impl Controller {
                 self.entry.complete = complete;
                 self.entry.language = language;
                 if let Some(srt) = srt {
-                    self.read(srt.clone(), a);
+                    self.entry.text.asked = Some(self.read(srt.clone(), a));
                     self.entry.text.srt = Some(srt);
                 }
             }
@@ -580,7 +620,7 @@ impl Controller {
             }
             SpeechEvent::Track { srt, language, .. } => {
                 self.entry.language = language;
-                self.read(srt.clone(), a);
+                self.entry.text.asked = Some(self.read(srt.clone(), a));
                 self.entry.text.srt = Some(srt);
                 self.drop_needless_translation(a);
                 self.text_grew(a);
@@ -597,6 +637,8 @@ impl Controller {
                     Outcome::Complete => {
                         self.entry.complete = true;
                         self.entry.percent = 100;
+                        // No more text is coming: what was followed is brought to its end.
+                        self.text_grew(a);
                     }
                     Outcome::Failed(fail) => self.entry.failed = Some(fail),
                     Outcome::Cancelled | Outcome::Declined => {}
@@ -610,9 +652,10 @@ impl Controller {
     }
 
     /// Asks for the lines of a saved text.
-    fn read(&mut self, srt: PathBuf, a: &mut Actions) {
+    fn read(&mut self, srt: PathBuf, a: &mut Actions) -> u64 {
         let request = self.request();
         a.push(Action::ReadCues { request, srt });
+        request
     }
 
     fn request(&mut self) -> u64 {
