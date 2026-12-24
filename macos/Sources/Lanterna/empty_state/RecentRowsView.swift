@@ -58,7 +58,7 @@ final class RecentRowsView: NSView {
     }
 
     func rowRect(_ i: Int) -> CGRect {
-        CGRect(x: 8, y: RecentRules.rowsY + CGFloat(i) * RecentRules.rowPitch, width: max(bounds.width - 16, 1), height: RecentRules.rowPitch - 4)
+        CGRect(x: 8, y: RecentRules.lanternSlot + RecentRules.rowsY + CGFloat(i) * RecentRules.rowPitch, width: max(bounds.width - 16, 1), height: RecentRules.rowPitch - 4)
     }
 
     private func row(at point: NSPoint) -> Int? {
@@ -75,7 +75,7 @@ final class RecentRowsView: NSView {
         guard !entries.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
         PanelPaint.text(
             Strings.text(.continueWatching),
-            in: CGRect(x: 12, y: RecentRules.headingY, width: max(bounds.width - 24, 1), height: RecentRules.headingH),
+            in: CGRect(x: 12, y: RecentRules.lanternSlot + RecentRules.headingY, width: max(bounds.width - 24, 1), height: RecentRules.headingH),
             font: .systemFont(ofSize: Theme.fontBody, weight: .regular), color: Theme.textDim, alignment: .left)
         for (i, entry) in entries.enumerated() { drawRow(ctx, i, entry) }
     }

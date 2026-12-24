@@ -25,7 +25,7 @@ RULES:
 - Opening the editor stops the preparation of a Blender file: its model would replace the picture later, without a question.
 - An unsaved session never stops another file from loading. A save goes on when the file is left, and the end of the player waits for it for a bounded time.
 - Screenshots and copies are drawn by core at full size: mpv's own capture has another size with the hooks.
-- The pixels mpv holds are never mirrored (features/image-formats): `Decoded.orientation` is only the turn mpv makes plus the one saved since the load.
+- The pixels mpv holds are never mirrored (features/image-formats): `Decoded.orientation` is only the turn of the file (`file_turn`: mpv's, or core's own for a picture in tiles) plus the one saved since the load.
 GOTCHAS:
 - mpv keeps the drawn frame of a still and ignores a changed shader parameter: `redraw_still` moves `sigmoid-slope` by millionths, to a value of its own for each request: several requests before one draw would else end on the value drawn last, and the old view would stay on screen.
 - mpv keeps a hook by its path ∴ new curves need a new file name.

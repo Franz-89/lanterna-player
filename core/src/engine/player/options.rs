@@ -100,7 +100,7 @@ impl Player {
             return Ok(());
         }
         s.change_file_preferences(
-            |mpv| apply_rotation(mpv, degrees),
+            |_| s.set_turn(degrees),
             |prefs| prefs.rotation = Some(degrees),
         )?;
         s.on_image_rotated(degrees);
@@ -110,7 +110,7 @@ impl Player {
 
     /// Source rotation before any user override.
     pub fn source_rotation(&self) -> Result<u32> {
-        Ok(source_rotation(&self.alive()?.mpv))
+        Ok(self.alive()?.file_turn().unwrap_or(0))
     }
 
     /// Sets the session crop. Spherical playback always has panscan off.

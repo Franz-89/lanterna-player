@@ -42,8 +42,9 @@ enum RepeatModes {
 
 /// The recent files as the start screen and the menu use them (`windows/src/empty_state/empty.rs`).
 enum RecentRules {
-    // Vertical layout in points of the start screen with rows: the name, the open button right under it, the
-    // heading, then the rows. The distances are the core's, the same on all three apps.
+    // Vertical layout in points of the start screen with rows: the small lantern, the name, the open button right
+    // under it, the heading, then the rows. The distances are the core's, the same on all three apps; the offsets
+    // below start under the lantern slot.
     private static let metrics = startScreenMetrics()
     static let titleH = CGFloat(metrics.titleH)
     static let buttonY = CGFloat(metrics.buttonY)
@@ -52,6 +53,8 @@ enum RecentRules {
     static let headingH = CGFloat(metrics.headingH)
     static let rowsY = CGFloat(metrics.rowsY)
     static let rowPitch = CGFloat(metrics.rowPitch)
+    /// Height of the small lantern and the gap under it, at the top of the start screen with rows.
+    static let lanternSlot = CGFloat(metrics.lanternSlot)
 
     static func name(_ entry: RecentEntry) -> String { SourceName.display(entry.path) }
 
@@ -76,7 +79,7 @@ enum RecentRules {
         recentContinueEntries(entries: entries, endMargin: endMargin)
     }
 
-    /// How many of `entries` rows fit in a window this big; 0 shows the plain start screen.
+    /// How many of `entries` rows fit under the small lantern in a window this big; 0 shows the plain start screen.
     static func visibleRows(client: CGSize, entries: Int) -> Int {
         Int(startScreenVisibleRows(clientHeight: Float(client.height), entries: UInt32(entries)))
     }
