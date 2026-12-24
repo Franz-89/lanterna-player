@@ -47,9 +47,14 @@ const POLL: Duration = Duration::from_millis(20);
 const SAMPLE_FORMAT: &str = "audio-params/format";
 const GAMMA: &str = "video-params/gamma";
 
+/// The reply id of the `stop` that ends a load.
+const STOPPED: u64 = 1;
+
 /// A silent libmpv, kept by a worker and used for file after file.
 pub(crate) struct Reader {
-    mpv: Mpv,
+    lib: Arc<MpvLib>,
+    /// `None` after an instance was given up, until the next file.
+    mpv: Option<Mpv>,
 }
 
 /// What a file holds.
@@ -83,7 +88,10 @@ pub struct Cover {
 
 impl Reader {
     pub fn new(lib: &Arc<MpvLib>) -> Result<Reader, Failure> {
-        Ok(Reader { mpv: silent(lib)? })
+        Ok(Reader {
+            lib: Arc::clone(lib),
+            mpv: Some(silent(lib)?),
+        })
     }
 
     /// Reads the streams of the local file `path`; network addresses are refused.
@@ -114,29 +122,80 @@ impl Reader {
         let target = absolute.to_str().ok_or_else(|| {
             Failure::Refused(Refusal::Unreadable("the name is not valid UTF-8".into()))
         })?;
-        let deadline = Instant::now() + limit;
-        self.mpv.command(&["loadfile", target]).map_err(tool)?;
-        let facts = self
-            .wait_loaded(cancel, deadline)
-            .and_then(|()| self.facts(cancel, metadata.len()));
-        self.unload();
-        facts
+        self.load(target, metadata.len(), cancel, limit)
     }
 
-    fn wait_loaded(&self, cancel: &AtomicBool, deadline: Instant) -> Result<(), Failure> {
-        let mut started = false;
+    /// Loads `target`, which has passed the checks, reads it and lets go of it.
+    fn load(
+        &mut self,
+        target: &str,
+        bytes: u64,
+        cancel: &AtomicBool,
+        limit: Duration,
+    ) -> Result<MediaFacts, Failure> {
+        let deadline = Instant::now() + limit;
+        let mpv = match self.mpv.take() {
+            Some(mpv) => mpv,
+            None => silent(&self.lib)?,
+        };
+        let mut load = Load {
+            mpv: &mpv,
+            cancel,
+            started: false,
+            ended: false,
+        };
+        let facts = mpv
+            .command(&["loadfile", target])
+            .map_err(tool)
+            .and_then(|()| load.wait_loaded(deadline))
+            .and_then(|()| load.facts(bytes));
+        if load.unload() {
+            self.mpv = Some(mpv);
+        } else {
+            close_aside(mpv);
+        }
+        facts
+    }
+}
+
+/// One file in an instance, from `loadfile` until the instance has let go of it.
+struct Load<'a> {
+    mpv: &'a Mpv,
+    cancel: &'a AtomicBool,
+    started: bool,
+    ended: bool,
+}
+
+impl Load<'_> {
+    /// The next event, noting whether the file has been started and ended.
+    fn wait(&mut self, timeout: Duration) -> MpvEvent {
+        let event = self.mpv.wait_event(timeout);
+        match event {
+            MpvEvent::StartFile => self.started = true,
+            MpvEvent::EndFile { .. } => self.ended = true,
+            _ => {}
+        }
+        event
+    }
+
+    fn check_cancel(&self) -> Result<(), Failure> {
+        if self.cancel.load(Ordering::SeqCst) {
+            Err(Failure::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn wait_loaded(&mut self, deadline: Instant) -> Result<(), Failure> {
         loop {
-            if cancel.load(Ordering::SeqCst) {
-                return Err(Failure::Cancelled);
-            }
+            self.check_cancel()?;
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(Failure::Stalled);
             }
-            match self.mpv.wait_event(left.min(POLL)) {
-                MpvEvent::StartFile => started = true,
-                MpvEvent::FileLoaded if started => return Ok(()),
-                MpvEvent::EndFile { error, .. } if started => return Err(refusal(error)),
+            match self.wait(left.min(POLL)) {
+                MpvEvent::FileLoaded if self.started => return Ok(()),
+                MpvEvent::EndFile { error, .. } if self.started => return Err(refusal(error)),
                 MpvEvent::Shutdown => return Err(Failure::Tool("mpv has shut down".into())),
                 _ => {}
             }
@@ -144,7 +203,7 @@ impl Reader {
     }
 
     /// The description of the file just loaded.
-    fn facts(&self, cancel: &AtomicBool, bytes: u64) -> Result<MediaFacts, Failure> {
+    fn facts(&mut self, bytes: u64) -> Result<MediaFacts, Failure> {
         let format = self
             .mpv
             .get_property_string("file-format")
@@ -161,9 +220,12 @@ impl Reader {
         let picture = tracks.iter().find(|t| {
             text(t, "type") == Some("video") && !flag(t, "albumart") && !flag(t, "image")
         });
+        // Read before any wait for a decoder, during which the file may end.
+        let duration = self.mpv.get_property_f64("duration").ok();
+        let chapters = self.mpv.get_property_i64("chapter-list/count").unwrap_or(0);
         // The transfer curve, and often the pixel format, show only on a decoded frame.
         let gamma = match picture {
-            Some(_) => self.decoded(GAMMA, cancel)?,
+            Some(_) => self.decoded(GAMMA, "vid")?,
             None => None,
         };
         let decoded_format = self
@@ -176,7 +238,6 @@ impl Reader {
                 .find(|t| text(t, "type") == Some("video") && !flag(t, "albumart"))
                 .and_then(|t| text(t, "format-name"))
         });
-        let duration = self.mpv.get_property_f64("duration").ok();
         let media = CastMedia::from_mpv(&format, duration, &list, pixel_format, gamma.as_deref());
         let cover = match tracks.iter().find(|t| flag(t, "albumart")) {
             Some(track) => Some(Cover {
@@ -204,12 +265,11 @@ impl Reader {
                     .and_then(MpvNode::as_i64)
                     .and_then(|rate| u32::try_from(rate).ok())
                     .unwrap_or(0),
-                depth: self.depth(track, stream.id, cancel)?,
+                depth: self.depth(track, stream.id)?,
                 language: text(track, "lang").map(str::to_string),
                 title: text(track, "title").map(str::to_string),
             });
         }
-        let chapters = self.mpv.get_property_i64("chapter-list/count").unwrap_or(0);
         Ok(MediaFacts {
             media,
             audio,
@@ -219,7 +279,7 @@ impl Reader {
         })
     }
 
-    fn depth(&self, track: &MpvNode, id: i64, cancel: &AtomicBool) -> Result<u8, Failure> {
+    fn depth(&mut self, track: &MpvNode, id: i64) -> Result<u8, Failure> {
         if !lossless(track) {
             return Ok(16);
         }
@@ -233,60 +293,66 @@ impl Reader {
                     self.mpv.set_property_string("aid", "no").map_err(tool)?;
                     self.mpv.set_property_string("aid", &id).map_err(tool)?;
                 }
-                self.decoded(SAMPLE_FORMAT, cancel)?
+                self.decoded(SAMPLE_FORMAT, "aid")?
             }
         };
         let wide = format.is_some_and(|f| !matches!(f.as_str(), "u8" | "u8p" | "s16" | "s16p"));
         Ok(if wide { 24 } else { 16 })
     }
 
-    /// The value of `property` once a decoder gives it; `None` when none does.
-    fn decoded(&self, property: &str, cancel: &AtomicBool) -> Result<Option<String>, Failure> {
+    /// The value of `property` once a decoder gives it; `None` when none does, which shows as the
+    /// end of the file or as `selection` having no track left.
+    fn decoded(&mut self, property: &str, selection: &str) -> Result<Option<String>, Failure> {
         let deadline = Instant::now() + DECODE_LIMIT;
         loop {
             if let Ok(value) = self.mpv.get_property_string(property) {
                 return Ok(Some(value));
             }
-            if cancel.load(Ordering::SeqCst) {
-                return Err(Failure::Cancelled);
-            }
-            if Instant::now() >= deadline {
+            self.check_cancel()?;
+            let deselected = self
+                .mpv
+                .get_property_string(selection)
+                .is_ok_and(|track| track == "no");
+            if self.ended || deselected || Instant::now() >= deadline {
                 return Ok(None);
             }
             // The properties are observed, so their arrival is an event too.
-            if let MpvEvent::EndFile { .. } | MpvEvent::Shutdown = self.mpv.wait_event(POLL) {
-                return Ok(None);
-            }
+            self.wait(POLL);
         }
     }
 
-    /// Lets go of the file and leaves no event of it behind.
-    fn unload(&mut self) {
+    /// Stops the file and waits until the instance has closed it, leaving no event of it behind.
+    /// `false` when it does not in time: the instance may be blocked on the file, so up to there
+    /// nothing is asked of it that would wait for an answer.
+    fn unload(&mut self) -> bool {
+        if self.mpv.command_async(STOPPED, &["stop"]).is_err() {
+            return false;
+        }
         let deadline = Instant::now() + STOP_LIMIT;
-        let _ = self.mpv.command(&["stop"]);
-        while !self.mpv.get_property_bool("idle-active").unwrap_or(false) {
-            if Instant::now() >= deadline {
-                self.replace();
-                return;
+        let mut stopped = false;
+        // A file that was started is closed only at its end; one stopped before that never starts.
+        while !(stopped && (self.ended || !self.started)) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
             }
-            self.mpv.wait_event(Duration::from_millis(1));
+            if let MpvEvent::CommandReply {
+                reply_id: STOPPED, ..
+            } = self.wait(left)
+            {
+                stopped = true;
+            }
         }
         while self.mpv.wait_event(Duration::ZERO) != MpvEvent::None {}
-        let _ = self.mpv.set_property_string("aid", "auto");
+        self.mpv.set_property_string("aid", "auto").is_ok()
     }
+}
 
-    /// Takes a new instance for one that does not let go of its file. The old one is closed aside,
-    /// as closing may wait for that file too.
-    fn replace(&mut self) {
-        log::warn!("convert: mpv does not stop, taking another");
-        match silent(self.mpv.lib()) {
-            Ok(mpv) => {
-                let old = std::mem::replace(&mut self.mpv, mpv);
-                thread::spawn(move || drop(old));
-            }
-            Err(e) => log::warn!("convert: cannot start mpv: {e:?}"),
-        }
-    }
+/// Closes an instance that does not let go of its file on a thread of its own: closing waits for
+/// that file too. The thread lasts until the read returns, or else until the app ends.
+fn close_aside(mpv: Mpv) {
+    log::warn!("convert: mpv does not stop, giving it up");
+    thread::spawn(move || drop(mpv));
 }
 
 fn silent(lib: &Arc<MpvLib>) -> Result<Mpv, Failure> {

@@ -287,6 +287,33 @@ fn a_panic_of_the_listener_does_not_leave_ffmpeg_running() {
 }
 
 #[test]
+fn a_child_that_closes_its_output_and_hangs_is_stalled() {
+    // Any program that stays: what counts is that no report can come any more.
+    let mut cmd = if cfg!(windows) {
+        let ping = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32\\PING.EXE");
+        let mut cmd = Command::new(ping);
+        cmd.args(["-n", "8", "127.0.0.1"]);
+        cmd
+    } else {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("8");
+        cmd
+    };
+    let mut child = Reaped(cmd.stdout(Stdio::null()).spawn().unwrap());
+    let (_, reports) = mpsc::channel();
+    let start = Instant::now();
+    let result = watch(
+        &mut child.0,
+        &reports,
+        Duration::from_secs(1),
+        &AtomicBool::new(false),
+        &|_| {},
+    );
+    assert_eq!(result, Err(STALLED.to_string()));
+    assert!(start.elapsed() < Duration::from_secs(4));
+}
+
+#[test]
 fn a_cancelled_run_is_not_started() {
     let result = run_progress(
         Path::new("Z:/no/such/ffmpeg.exe"),

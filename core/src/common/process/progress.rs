@@ -215,12 +215,17 @@ fn watch(
                     return Err(STALLED.into());
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => reporting = false,
+                // The end of the output counts as an advance: the exit has the whole limit.
+                Err(RecvTimeoutError::Disconnected) => {
+                    reporting = false;
+                    moved = Instant::now();
+                }
             }
         } else {
-            // The output has ended, so the exit is a moment away.
+            // The output has ended, so the exit is a moment away, unless the program hangs.
             match child.try_wait().map_err(|e| e.to_string())? {
                 Some(status) => return Ok(status),
+                None if moved.elapsed() >= stall => return Err(STALLED.into()),
                 None => thread::sleep(Duration::from_millis(1)),
             }
         }

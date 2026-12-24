@@ -266,6 +266,124 @@ fn a_reader_that_gave_up_reads_the_next_file() {
     });
 }
 
+/// A cancel that lands anywhere in the loading of a large video.
+#[test]
+fn a_cancel_while_loading_leaves_the_reader_ready() {
+    let Some(files) = samples(&["hevc10-hdr10-2160p.mp4", SONG]) else {
+        return;
+    };
+    with_reader(move |reader| {
+        let mut cancelled = 0;
+        for delay in (0..=50).step_by(2) {
+            let cancel = AtomicBool::new(false);
+            let result = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(delay));
+                    cancel.store(true, Ordering::SeqCst);
+                });
+                reader.media(&files[0], &cancel)
+            });
+            match result {
+                Err(Failure::Cancelled) => cancelled += 1,
+                Ok(facts) => assert_eq!(facts.media.video.unwrap().hdr, Hdr::Hdr10),
+                other => panic!("{delay} ms: {other:?}"),
+            }
+            assert_song(&read(reader, &files[1]).unwrap());
+        }
+        assert!(cancelled > 0);
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn the_file_is_closed_when_the_answer_comes() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let Some(files) = samples(&["hevc10-hdr10-2160p.mp4"]) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("video.mp4");
+    fs::copy(&files[0], &copy).unwrap();
+    with_reader(move |reader| {
+        let _dir = dir;
+        let alone = || fs::OpenOptions::new().read(true).share_mode(0).open(&copy);
+        for run in 0..30 {
+            read(reader, &copy).unwrap();
+            alone().unwrap_or_else(|e| panic!("run {run}: {e}"));
+            let cancelled = reader.media(&copy, &AtomicBool::new(true));
+            assert_eq!(cancelled, Err(Failure::Cancelled));
+            alone().unwrap_or_else(|e| panic!("cancelled run {run}: {e}"));
+        }
+    });
+}
+
+/// A pipe that is opened and never written to stands for a dead share or a pulled disk.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[test]
+fn a_file_whose_read_blocks_costs_only_its_own_time() {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+    use windows::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
+    use windows::core::HSTRING;
+
+    let Some(files) = samples(&[SONG]) else {
+        return;
+    };
+    let name = format!(r"\\.\pipe\lanterna-read-{}", std::process::id());
+    with_reader(move |reader| {
+        // SAFETY: the name outlives the call; the handle is closed below.
+        let pipe = unsafe {
+            CreateNamedPipeW(
+                &HSTRING::from(name.as_str()),
+                PIPE_ACCESS_OUTBOUND,
+                PIPE_TYPE_BYTE,
+                1,
+                0,
+                0,
+                0,
+                None,
+            )
+        };
+        assert!(!pipe.is_invalid());
+        let start = Instant::now();
+        let limit = Duration::from_millis(500);
+        let stuck = reader.load(&name, 0, &AtomicBool::new(false), limit);
+        assert_eq!(stuck, Err(Failure::Stalled));
+        assert!(start.elapsed() < limit + STOP_LIMIT + Duration::from_secs(1));
+        let next = Instant::now();
+        assert_song(&read(reader, &files[0]).unwrap());
+        assert!(next.elapsed() < Duration::from_secs(1));
+        // SAFETY: the handle made above, closed once.
+        let _ = unsafe { CloseHandle(pipe) };
+    });
+}
+
+/// A video whose picture cannot be decoded: the codec of its sample entry is renamed.
+#[test]
+fn a_picture_that_never_decodes_is_not_waited_for() {
+    let Some(files) = samples(&["h264-1080p.mp4"]) else {
+        return;
+    };
+    let mut bytes = fs::read(&files[0]).unwrap();
+    let find = |bytes: &[u8], from: usize, name: &[u8]| {
+        from + bytes[from..].windows(4).position(|w| w == name).unwrap()
+    };
+    let at = find(&bytes, find(&bytes, 0, b"stsd"), b"avc1");
+    bytes[at..at + 4].copy_from_slice(b"zzzz");
+    let dir = tempfile::tempdir().unwrap();
+    let broken = dir.path().join("broken.mp4");
+    fs::write(&broken, bytes).unwrap();
+    with_reader(move |reader| {
+        let _dir = dir;
+        let start = Instant::now();
+        let result = read(reader, &broken);
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(1), "{took:?} {result:?}");
+    });
+}
+
 #[test]
 fn network_addresses_are_refused_and_windows_paths_are_not() {
     for address in [
@@ -343,6 +461,27 @@ fn a_file_that_points_elsewhere_is_not_followed() {
             server.accept().map(drop).map_err(|e| e.kind()),
             Err(ErrorKind::WouldBlock)
         );
+    });
+}
+
+#[test]
+#[ignore = "timing only: run in release"]
+fn twenty_reads_of_a_large_video() {
+    let Some(files) = samples(&["hevc10-hdr10-2160p.mp4"]) else {
+        return;
+    };
+    with_reader(move |reader| {
+        let best = (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                for _ in 0..20 {
+                    read(reader, &files[0]).unwrap();
+                }
+                start.elapsed()
+            })
+            .min()
+            .unwrap();
+        eprintln!("20 x {}: {best:?}", files[0].display());
     });
 }
 
