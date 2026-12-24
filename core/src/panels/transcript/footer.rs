@@ -1,13 +1,14 @@
 //! The footer of the panel: which buttons and which message exist in each state, and where they sit. A button
-//! that cannot be used is absent; only Translate, when it would do nothing now (a TV playing, a file being
-//! opened), and Save, while the text is being made, stay and are off.
+//! that cannot be used is absent; only Translate and the language, when they would do nothing now (a TV
+//! playing, a file being opened), and Save, while the text is being made, stay and are off.
 //!
 //! The buttons are read in one order: the spoken language, what starts or stops the transcription, what
 //! translates, showing the translations, then Copy and Save. They take one row when they fit, with the message
 //! before them; else two, Copy and Save always on the second. A failure that does not fit before the buttons
-//! of its row has a row of its own above them.
+//! of its row has a row of its own above them. The language gives way to a failure that would otherwise need
+//! that row.
 //!
-//! The language gives way to a failure that would otherwise need that row. A [`Notice`] takes the place of the message of the state for a while.
+//! A [`Notice`] takes the place of the message of the state for a while.
 
 use std::time::Duration;
 
@@ -221,14 +222,11 @@ impl Footer {
             Status::Unavailable(_) | Status::Reading | Status::Ready | Status::NoSpeech => None,
         });
         match view.translation {
-            Translation::Working { percent, .. } => {
+            Translation::Working { .. } => {
                 let mut stop = button(Part::StopTranslation, true, "transcript_stop");
                 // Beside the Stop of the transcription it has to say which one it is.
                 if matches!(view.status, Status::Working { .. }) {
-                    stop.label = Label {
-                        id: "menu_translate_stop",
-                        percent: Some(percent),
-                    };
+                    stop.label.id = "transcript_stop_translation";
                 }
                 buttons.push(stop);
             }

@@ -5,9 +5,9 @@ description: The text of an audio file with its translation - the state machine 
 tags: [speech, transcript, audio, srt, state-machine, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T23:49:08+01:00
+timestamp: 2026-12-25T00:06:12+01:00
 covers: [core/src/transcript/**, core/src/panels/transcript.rs, core/src/panels/transcript/**]
-src_hash: 80d2fcce6491
+src_hash: 9eeb31efbea4
 ---
 PURPOSE: the text of an audio file (interview, podcast, voice memo) with its translation, to read while listening, copy and save; over the recognition and translation of `core/src/speech`, the same for the three apps.
 ENTRY: core/src/transcript/controller.rs (`Controller::on`, the entry, the recognition, `status`, `lines`, `current`, `can_save`, `busy`, `asks`), controller/types.rs (`Input`, `Action`, `Media`, `Status`, `Unavailable`, `Translation`, `FIRST_SESSION`, `Owner`, `owner`)
@@ -22,7 +22,7 @@ FLOW:
 3. `Start` asks for a recognition (lines of at most 400 characters); each `Track` of the run is read again. The panel's "Translate…" (`can_translate`) opens `menu::transcript_language_menu(text, target(), audio_language())`; its choice is `Input::Translate(code)`, which translates the entry of the text into it, also while the recognition runs.
 4. Save: the app offers `suggested_name(media, format)` → `save(path, lines, translations)` writes what `format_of(path)` says.
 5. `View::of(&Controller)` → `TranscriptPanel::update` → the app paints `buttons`, `message`, `visible_lines`, `thumb`; pointer and keys → `hit` / `click` / `key` / `scroll_by` → `Outcome`; `tick` while `needs_tick`; Copy / Save result → `show_notice`; another file → `new_file`
-CONTRACT: the app measures wrapped text (`measure(text, width)`, passed to every call that can move the list or change its height: `update`, `set_size`, `forget_heights`, `scroll_by`, `key`, `focus_part`, `tick`, `show_notice`) and words the ids of `label` and `Message`; `Failed` and `TranslationFailed` are worded as for film subtitles. `{language}` of Translate and `{percent}` (of `Label` and `Message`) are filled by the app; `StopTranslation` reads `menu_translate_stop` while the transcription has its own Stop; the Language button reads "<menu_speech_language>: <chosen language>" when it fits, else the language alone, and says the whole as tooltip and accessible name. Panel coordinates, list on top, footer at the bottom.
+CONTRACT: the app measures wrapped text (`measure(text, width)`, passed to every call that can move the list or change its height: `update`, `set_size`, `forget_heights`, `scroll_by`, `key`, `focus_part`, `tick`, `show_notice`) and words the ids of `label` and `Message`; `Failed` and `TranslationFailed` are worded as for film subtitles. `{language}` of Translate and `{percent}` (of `Label` and `Message`) are filled by the app; `StopTranslation` reads `transcript_stop_translation` while the transcription has its own Stop; the Language button reads "<menu_speech_language>: <chosen language>" when it fits, else the language alone, and says the whole as tooltip and accessible name. Panel coordinates, list on top, footer at the bottom.
 RULES:
 - `target()`: `Settings::transcript_language` when it names one of `speech::lang::TRANSCRIPT_TARGETS`, else what the subtitles would be translated into (first preferred subtitle language, else interface), `pt` and `zh` as `pt-BR` and `zh-Hans`. A choice says `KeepTranscriptLanguage`; film subtitles never read it.
 - A choice: not the language of the audio, not while `can_translate` is false. It stays asked for while its saved copy is looked up (`can_save` false) and while a file is being opened, starting when that is refused; with the models being deleted by then it says `ModelsBusy` and is dropped. Another target drops the translated lines; what is saved for it is looked up first (`Working` in `Preparing` meanwhile, not `busy`; `StopTranslation`, a cast or another file forget it) and a run starts only when it is missing or partial. A complete one is only shown. The same one after a stop or a failure goes on.
