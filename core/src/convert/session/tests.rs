@@ -236,7 +236,9 @@ fn a_folder_adds_only_the_kinds_in_the_list() {
         !bench.session.view().can_start,
         "not while a folder is read"
     );
+    assert!(bench.session.view().scanning);
     let view = bench.until(|view| view.can_start);
+    assert!(!view.scanning);
     assert_eq!(counts(&view), [(Kind::Audio, 2)]);
 
     bench.session.clear();

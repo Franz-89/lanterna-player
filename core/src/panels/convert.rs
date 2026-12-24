@@ -6,13 +6,14 @@
 //! [`ConvertPanel::blocks`]; the [title](ConvertPanel::title) stands in the header beside the
 //! close button. Names are whole: the app cuts a line that does not fit.
 
+use std::collections::HashMap;
 use std::mem::discriminant;
 use std::path::{Path, PathBuf};
 
 use super::settings::{NoteHeights, NoteSetting, PanelTexts};
 use super::text::{failure_id, fill, loss_id};
 use super::{BOTTOM_GAP, PanelKey, Scroll, WHEEL_STEP};
-use super::{clamp_scroll, close_rect, in_viewport, scroll_key_offset, step_stop, viewport_height};
+use super::{clamp_scroll, close_rect, in_viewport, scroll_key_offset, viewport_height};
 use crate::controls::Rect;
 use crate::convert::{
     Destination, Failure, Format, Group, Kind, Phase, Progress, Quality, Summary, View,
@@ -27,8 +28,12 @@ const FORMAT_H: f32 = 32.0;
 const GAP: f32 = 6.0;
 /// The narrowest a format button is, when the panel has room for more than one.
 const FORMAT_MIN_W: f32 = 92.0;
-/// Below this width the two buttons that add files stand one over the other.
-const PAIR_MIN_W: f32 = 260.0;
+/// Texts are measured in the small font of the notes: how much wider the same words are on a
+/// button, and the room kept at each side of them.
+const BUTTON_SCALE: f32 = 1.25;
+const BUTTON_INSET: f32 = 8.0;
+/// A width no text of a button reaches.
+const UNWRAPPED_W: f32 = 4096.0;
 const HEADING_H: f32 = 28.0;
 const LINE_H: f32 = 21.0;
 /// Least height of a note.
@@ -125,6 +130,8 @@ pub struct ConvertPanel {
     view: View,
     texts: PanelTexts,
     heights: NoteHeights,
+    /// The width of each button text on one line, in the measure of `laid_in`.
+    widths: HashMap<String, f32>,
     /// What the texts were measured in.
     laid_in: NoteSetting,
     width: f32,
@@ -148,6 +155,7 @@ impl ConvertPanel {
             view,
             texts,
             heights: NoteHeights::default(),
+            widths: HashMap::new(),
             laid_in,
             width,
             height,
@@ -162,14 +170,13 @@ impl ConvertPanel {
         };
         panel.relayout();
         panel.focus = panel.first_focus();
-        if panel.view.needs_folder {
-            panel.scroll_to_focus();
-        }
+        panel.scroll_to_focus();
         panel
     }
 
     /// Takes a new view of the session. The focus and the scroll stay, unless the phase changes
-    /// or a folder is asked for, which takes the focus to the button that chooses it.
+    /// or a folder is asked for, which takes the focus to the button that chooses it. Convert
+    /// keeps the focus while it is greyed.
     pub fn update(&mut self, view: View) {
         if view == self.view && (self.texts.setting)() == self.laid_in {
             return;
@@ -184,12 +191,15 @@ impl ConvertPanel {
             self.hot = None;
             self.pressed = None;
             self.focus = self.first_focus();
+            self.scroll_to_focus();
         } else {
             let there = |part: &Part| self.parts.iter().any(|p| p.part == *part);
             self.hot = self.hot.filter(there);
             self.pressed = self.pressed.filter(there);
             let stops = self.stops();
-            if !stops.contains(&self.focus) {
+            // Convert is greyed only for a while: elsewhere, Enter would do something else.
+            let waits = self.focus == Part::Convert && there(&self.focus);
+            if !waits && !stops.contains(&self.focus) {
                 let near = at.unwrap_or(0).min(stops.len().saturating_sub(1));
                 self.focus = stops.get(near).copied().unwrap_or(Part::Close);
             }
@@ -203,7 +213,7 @@ impl ConvertPanel {
 
     pub fn set_size(&mut self, width: f32, height: f32) {
         self.height = height;
-        if width != self.width {
+        if width != self.width || (self.texts.setting)() != self.laid_in {
             self.width = width;
             self.relayout();
         }
@@ -337,12 +347,15 @@ impl ConvertPanel {
         usable.map(|p| p.part).collect()
     }
 
-    /// Never on Cancel: Enter pressed twice on Convert would stop the batch it started.
+    /// Never on Cancel: Enter pressed twice on Convert would stop the batch it started. Nor on
+    /// Convert more after a cancel that left nothing: Enter pressed twice on Cancel would clear
+    /// the summary.
     fn first_focus(&self) -> Part {
-        let wanted: &[Part] = match self.view.phase {
+        let wanted: &[Part] = match &self.view.phase {
             _ if self.view.needs_folder => &[Part::ChooseFolder],
             Phase::Choosing => &[Part::AddFiles],
             Phase::Running(_) => &[],
+            Phase::Done(summary) if summary.cancelled && summary.made.is_empty() => &[],
             Phase::Done(_) => &[Part::ShowFolder, Part::Again],
         };
         let there = |part: &&Part| self.parts.iter().any(|p| p.part == **part);
@@ -350,8 +363,14 @@ impl ConvertPanel {
     }
 
     fn move_focus(&mut self, delta: i32) {
-        if let Some(next) = step_stop(&self.stops(), self.focus, delta) {
-            self.focus = next;
+        // From where the focus is, which may be a greyed Convert.
+        let at = self.parts.iter().position(|p| p.part == self.focus);
+        let (at, len) = (at.unwrap_or(0) as i32, self.parts.len() as i32);
+        let next = (1..=len)
+            .map(|k| &self.parts[(at + delta * k).rem_euclid(len) as usize])
+            .find(|p| p.enabled);
+        if let Some(next) = next {
+            self.focus = next.part;
         }
         self.focus_visible = true;
         self.scroll_to_focus();
@@ -381,10 +400,15 @@ impl ConvertPanel {
     }
 
     fn relayout(&mut self) {
-        self.laid_in = (self.texts.setting)();
+        let setting = (self.texts.setting)();
+        if setting != self.laid_in {
+            self.widths.clear();
+            self.laid_in = setting;
+        }
         let mut page = Page {
             texts: &self.texts,
             heights: &mut self.heights,
+            widths: &mut self.widths,
             setting: self.laid_in,
             width: (self.width - 2.0 * SETTINGS_PAD).max(0.0),
             y: SETTINGS_HEADER_H,
@@ -408,6 +432,7 @@ impl ConvertPanel {
 struct Page<'a> {
     texts: &'a PanelTexts,
     heights: &'a mut NoteHeights,
+    widths: &'a mut HashMap<String, f32>,
     setting: NoteSetting,
     /// Width of the content.
     width: f32,
@@ -479,6 +504,68 @@ impl Page<'_> {
         (height + 2.0).max(NOTE_MIN_H)
     }
 
+    /// The narrowest a button with `text` on one line can be. The apps only say how tall a text
+    /// is in a width, so the width is searched for.
+    fn button_width(&mut self, text: &str) -> f32 {
+        let note_height = &self.texts.note_height;
+        let natural = *self.widths.entry(text.to_owned()).or_insert_with(|| {
+            let line = note_height("x", UNWRAPPED_W);
+            let (mut wraps, mut fits) = (0.0, UNWRAPPED_W);
+            while fits - wraps > 1.0 {
+                let mid = (wraps + fits) / 2.0;
+                if note_height(text, mid) > line {
+                    wraps = mid;
+                } else {
+                    fits = mid;
+                }
+            }
+            fits
+        });
+        natural * BUTTON_SCALE + 2.0 * BUTTON_INSET
+    }
+
+    /// The widths of buttons side by side, `gap` apart: equal when every text fits that way,
+    /// else each as wide as its own needs and an equal part of what is left. `None` when they do
+    /// not fit on one line.
+    fn share(&mut self, texts: &[String], gap: f32) -> Option<Vec<f32>> {
+        let count = texts.len() as f32;
+        let room = self.width - gap * (count - 1.0);
+        let needs: Vec<f32> = texts.iter().map(|text| self.button_width(text)).collect();
+        if needs.iter().all(|&need| need <= room / count) {
+            return Some(vec![room / count; texts.len()]);
+        }
+        let left = room - needs.iter().sum::<f32>();
+        (left >= 0.0).then(|| needs.iter().map(|need| need + left / count).collect())
+    }
+
+    /// Buttons on one line, or one under the other when their texts do not fit on one, with the
+    /// space that follows them.
+    fn row(&mut self, buttons: Vec<(Part, String, String)>, gap: f32) -> &mut [PartView] {
+        let texts: Vec<String> = buttons.iter().map(|(_, text, _)| text.clone()).collect();
+        let widths = self.share(&texts, gap);
+        let (first, mut x) = (self.parts.len(), SETTINGS_PAD);
+        for (i, (part, text, name)) in buttons.into_iter().enumerate() {
+            let rect = match &widths {
+                Some(widths) => {
+                    let w = widths.get(i).copied().unwrap_or_default();
+                    let rect = Rect::new(x, self.y, w, SETTINGS_CONTROL_H);
+                    x += w + gap;
+                    rect
+                }
+                None => {
+                    let rect = self.take(SETTINGS_CONTROL_H);
+                    self.y += GAP;
+                    rect
+                }
+            };
+            self.push(part, rect, text, name);
+        }
+        if widths.is_some() {
+            self.y += SETTINGS_CONTROL_H + GAP;
+        }
+        &mut self.parts[first..]
+    }
+
     fn note(&mut self, kind: BlockKind, text: String) {
         let h = self.measure(&text);
         self.block(kind, h, text);
@@ -486,17 +573,18 @@ impl Page<'_> {
 
     fn choosing(&mut self, view: &View) {
         let add = [
-            (Part::AddFiles, self.text("convert_add_files")),
-            (Part::AddFolder, self.text("convert_add_folder")),
+            (Part::AddFiles, "convert_add_files"),
+            (Part::AddFolder, "convert_add_folder"),
         ];
-        let columns = if self.width >= PAIR_MIN_W { 2 } else { 1 };
-        self.grid(SETTINGS_CONTROL_H, columns, add.len(), |page, i, rect| {
-            let (part, text) = add[i].clone();
-            page.push(part, rect, text.clone(), text);
-        });
+        let add = add.map(|(part, id)| (part, self.text(id), self.text(id)));
+        self.row(add.to_vec(), GAP);
         self.y += SECTION_GAP;
         if view.groups.is_empty() {
-            let empty = self.text("convert_empty");
+            let empty = self.text(if view.scanning {
+                "convert_preparing"
+            } else {
+                "convert_empty"
+            });
             self.note(BlockKind::Note, empty);
             self.y += SECTION_GAP;
         }
@@ -510,6 +598,11 @@ impl Page<'_> {
             self.note(BlockKind::Warning, text);
         }
         self.y += SECTION_GAP;
+        // A greyed Convert says why.
+        if view.scanning && !view.groups.is_empty() {
+            let text = self.text("convert_preparing");
+            self.note(BlockKind::Note, text);
+        }
         if let Some(convert) = self.button(Part::Convert, "convert_start") {
             convert.enabled = view.ready && view.can_start;
             convert.primary = !view.needs_folder;
@@ -551,6 +644,11 @@ impl Page<'_> {
             self.note(BlockKind::Note, text);
             return;
         }
+        if group.formats.is_empty() {
+            let text = self.text("convert_nothing_to_write");
+            self.note(BlockKind::Note, text);
+            return;
+        }
         // The audio formats of a video give only its sound.
         let audio = Format::all_for(Kind::Audio);
         let sound = |format: &Format| group.kind == Kind::Video && audio.contains(format);
@@ -566,20 +664,22 @@ impl Page<'_> {
             self.block(BlockKind::Line, LINE_H, label.clone());
             self.formats(group, &only_sound, &[&heading, &label]);
         }
-        if group.formats.is_empty() || group.choice.format.lossless() {
+        if group.choice.format.lossless() {
             return;
         }
         let label = self.text("convert_quality");
         self.block(BlockKind::Line, LINE_H, label.clone());
-        let rect = self.take(SETTINGS_CONTROL_H);
-        let w = rect.w / QUALITIES.len() as f32;
-        for (i, (quality, id)) in QUALITIES.into_iter().enumerate() {
-            let text = self.text(id);
-            let name = self.spoken(&[&heading, &label, &text]);
-            let r = Rect::new(rect.x + w * i as f32, rect.y, w, rect.h);
-            if let Some(part) = self.push(Part::Quality(group.kind, i), r, text, name) {
-                part.selected = Some(group.choice.quality == quality);
-            }
+        let buttons = QUALITIES
+            .iter()
+            .enumerate()
+            .map(|(i, &(_, id))| {
+                let text = self.text(id);
+                let name = self.spoken(&[&heading, &label, &text]);
+                (Part::Quality(group.kind, i), text, name)
+            })
+            .collect();
+        for (part, (quality, _)) in self.row(buttons, 0.0).iter_mut().zip(QUALITIES) {
+            part.selected = Some(group.choice.quality == quality);
         }
     }
 
@@ -696,7 +796,8 @@ impl Page<'_> {
                 _ => self.text(failure_id(failure)),
             };
             let (h, name) = if reason.is_empty() {
-                (LINE_H, file.clone())
+                let full = self.text(failure_id(failure));
+                (LINE_H, self.spoken(&[&file, &full]))
             } else {
                 let h = LINE_H + self.measure(&reason);
                 (h, self.spoken(&[&file, &reason]))

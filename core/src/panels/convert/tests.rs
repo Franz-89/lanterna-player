@@ -56,6 +56,7 @@ fn choosing() -> View {
         can_start: true,
         ready: true,
         needs_folder: false,
+        scanning: false,
     }
 }
 
@@ -433,7 +434,8 @@ fn done_counts_what_was_not_made() {
     assert_eq!(says(&panel, "Not converted: 0"), 0);
     // Nothing was made: there is nothing to show.
     assert_eq!(ids(&panel), [Part::Close, Part::Again]);
-    assert_eq!(panel.focus, Part::Again);
+    // After a cancel Enter must not clear what is said here.
+    assert_eq!(panel.focus, Part::Close);
 }
 
 #[test]
@@ -447,7 +449,10 @@ fn a_full_disk_is_said_once() {
     assert_eq!(says(&panel, "The disk is full"), 1);
     assert_eq!(part(&panel, Part::Failure(1)).text, "b.mp3");
     assert_eq!(part(&panel, Part::Failure(1)).detail, "");
-    assert_eq!(part(&panel, Part::Failure(1)).name, "b.mp3");
+    assert_eq!(
+        part(&panel, Part::Failure(1)).name,
+        "b.mp3, The disk is full"
+    );
 }
 
 #[test]
@@ -524,8 +529,7 @@ fn updating_keeps_focus_and_scroll() {
     let mut view = choosing();
     view.groups[0].choice.format = Format::Wav;
     panel.update(view);
-    assert!(ids(&panel).contains(&panel.focus));
-    assert_ne!(panel.focus, Part::Close);
+    assert_eq!(panel.focus, Part::Format(Kind::Picture, 2));
 
     // While running only the numbers and the name change.
     panel.update(running(1));
@@ -534,4 +538,186 @@ fn updating_keeps_focus_and_scroll() {
     assert_eq!(panel.focus, Part::Cancel);
     assert_eq!(says(&panel, "2 of 48"), 2);
     assert_eq!(measured.get(), before);
+}
+
+/// The width the stand-in text engine gives a text on one line.
+fn natural(text: &str) -> f32 {
+    text.chars().count() as f32 * 7.0
+}
+
+fn qualities(panel: &ConvertPanel) -> Vec<PartView> {
+    panel
+        .parts()
+        .into_iter()
+        .filter(|p| matches!(p.part, Part::Quality(Kind::Audio, _)))
+        .collect()
+}
+
+#[test]
+fn quality_buttons_are_as_wide_as_their_words_need() {
+    let mut view = choosing();
+    view.groups.truncate(1);
+    let english = qualities(&panel(view.clone()));
+    assert!(english.iter().all(|p| p.rect.w == english[0].rect.w));
+
+    let texts = texts();
+    set_language("es");
+    let spanish = ConvertPanel::new(view.clone(), SETTINGS_W, HEIGHT, texts);
+    let parts = qualities(&spanish);
+    for p in &parts {
+        assert!(p.rect.w >= natural(&p.text) + 16.0, "{p:?}");
+        assert_eq!(p.rect.y, parts[0].rect.y);
+    }
+    assert!(parts[2].rect.w > parts[0].rect.w);
+    assert!((parts[2].rect.right() - (SETTINGS_W - SETTINGS_PAD)).abs() < 0.01);
+
+    let mut narrow = spanish;
+    narrow.set_size(PlaylistPanel::width_for(200.0), HEIGHT);
+    let parts = qualities(&narrow);
+    assert!(parts.iter().all(|p| p.rect.w == parts[0].rect.w));
+    assert!(parts[1].rect.y >= parts[0].rect.bottom());
+    assert!(parts[2].rect.y >= parts[1].rect.bottom());
+    // So do the two buttons that add files.
+    let add = part(&narrow, Part::AddFiles).rect;
+    assert!(part(&narrow, Part::AddFolder).rect.y >= add.bottom());
+}
+
+#[test]
+fn a_folder_being_listed_is_said() {
+    let mut view = choosing();
+    view.scanning = true;
+    view.can_start = false;
+    let panel = panel(view.clone());
+    assert_eq!(says(&panel, "Getting ready…"), 1);
+    let note = panel
+        .blocks()
+        .into_iter()
+        .find(|b| b.text == "Getting ready…")
+        .unwrap();
+    assert!(note.rect.bottom() <= part(&panel, Part::Convert).rect.y);
+    view.groups.clear();
+    let empty = self::panel(view);
+    assert_eq!(says(&empty, "Getting ready…"), 1);
+    assert_eq!(says(&empty, "Add files or drop them here"), 0);
+}
+
+#[test]
+fn a_new_language_lays_out_again_at_the_same_size() {
+    let mut panel = panel(choosing());
+    set_language("it");
+    panel.set_size(SETTINGS_W, HEIGHT);
+    assert_eq!(part(&panel, Part::Convert).text, t("convert_start"));
+}
+
+#[test]
+fn a_new_phase_brings_the_focus_into_view_and_drops_the_pointer() {
+    let mut panel = panel(running(3));
+    panel.hot = Some(Part::Cancel);
+    panel.pressed = Some(Part::Cancel);
+    panel.scroll = 10.0;
+    panel.update(done(summary()));
+    assert_eq!(panel.focus, Part::ShowFolder);
+    assert_eq!(panel.scroll, 0.0);
+    assert_eq!((panel.hot, panel.pressed), (None, None));
+
+    let mut short = ConvertPanel::new(running(3), SETTINGS_W, 130.0, texts());
+    short.update(done(summary()));
+    let r = part(&short, short.focus).rect;
+    assert!(
+        r.y >= SETTINGS_HEADER_H && r.bottom() <= 130.0 - 8.0,
+        "{r:?}"
+    );
+    let new = ConvertPanel::new(done(summary()), SETTINGS_W, 130.0, texts());
+    let r = part(&new, new.focus).rect;
+    assert!(r.bottom() <= 130.0 - 8.0, "{r:?}");
+}
+
+#[test]
+fn what_is_scrolled_out_of_sight_takes_no_click() {
+    let mut panel = ConvertPanel::new(choosing(), SETTINGS_W, 300.0, texts());
+    panel.scroll_by(120.0);
+    let (mut above, mut inside, mut below) = (0, 0, 0);
+    for p in panel.parts() {
+        let (x, y) = p.rect.center();
+        if p.part == Part::Close {
+            assert_eq!(panel.hit(x, y), Some(Part::Close));
+        } else if y < SETTINGS_HEADER_H {
+            above += 1;
+            assert_ne!(panel.hit(x, y), Some(p.part), "{p:?}");
+        } else if y >= 300.0 - 8.0 {
+            below += 1;
+            assert_eq!(panel.hit(x, y), None, "{p:?}");
+        } else {
+            inside += 1;
+            assert_eq!(panel.hit(x, y), Some(p.part), "{p:?}");
+        }
+    }
+    assert!(above > 0 && inside > 0 && below > 0);
+}
+
+#[test]
+fn a_convert_greyed_for_a_while_keeps_the_focus() {
+    let mut listing = choosing();
+    listing.scanning = true;
+    listing.can_start = false;
+    let mut panel = panel(choosing());
+    panel.click(Part::Convert);
+    panel.update(listing.clone());
+    assert_eq!(panel.focus, Part::Convert);
+    assert_eq!(panel.key(PanelKey::Activate), Outcome::None);
+    panel.update(choosing());
+    assert_eq!(panel.focus, Part::Convert);
+
+    // Tab goes on from where it is, and then it stays where the user put it.
+    panel.update(listing.clone());
+    panel.key(PanelKey::Tab { backwards: true });
+    assert_eq!(panel.focus, Part::ChooseFolder);
+    panel.update(choosing());
+    assert_eq!(panel.focus, Part::ChooseFolder);
+    panel.click(Part::Convert);
+    panel.update(listing);
+    tab(&mut panel);
+    assert_eq!(panel.focus, Part::Close);
+}
+
+#[test]
+fn enter_twice_on_cancel_keeps_the_summary() {
+    let cancelled = |made: Vec<PathBuf>| {
+        done(Summary {
+            made,
+            left: 3,
+            cancelled: true,
+            ..Summary::default()
+        })
+    };
+    let mut panel = panel(running(1));
+    panel.click(Part::Cancel);
+    panel.update(cancelled(Vec::new()));
+    assert_eq!(panel.focus, Part::Close);
+    let mut panel = self::panel(running(1));
+    panel.update(cancelled(vec![PathBuf::from("a.wav")]));
+    assert_eq!(panel.focus, Part::ShowFolder);
+}
+
+#[test]
+fn a_group_with_nothing_to_write_says_so() {
+    let mut view = choosing();
+    view.groups = vec![group(Kind::Picture, 2, Format::Jpg)];
+    view.groups[0].formats.clear();
+    let panel = panel(view);
+    let blocks = panel.blocks();
+    let heading = blocks
+        .iter()
+        .position(|b| b.text == "Pictures (2)")
+        .unwrap();
+    assert_eq!(
+        blocks[heading + 1].text,
+        "Lanterna cannot convert these files on this computer."
+    );
+    assert_eq!(blocks[heading + 1].kind, BlockKind::Note);
+    assert!(
+        !ids(&panel)
+            .iter()
+            .any(|p| matches!(p, Part::Format(..) | Part::Quality(..)))
+    );
 }

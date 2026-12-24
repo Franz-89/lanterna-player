@@ -75,6 +75,8 @@ pub struct View {
     /// The destination cannot take the new files, as [`Session::start`] or the end of a batch
     /// found: another one is to be chosen.
     pub needs_folder: bool,
+    /// A folder is still being listed: nothing can be started until then.
+    pub scanning: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -419,6 +421,7 @@ impl Session {
             can_start: self.can_start(),
             ready: self.capabilities.is_some(),
             needs_folder: self.needs_folder(),
+            scanning: self.scanning > 0,
         }
     }
 

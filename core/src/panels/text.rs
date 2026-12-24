@@ -90,6 +90,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_more",
         "convert_no_sound",
         "convert_not_smaller",
+        "convert_nothing_to_write",
         "convert_pictures",
         "convert_preparing",
         "convert_progress",
