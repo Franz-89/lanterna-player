@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::common::*;
+use crate::common::util::is_writable;
 use crate::image::edit::{Adjustments, Chain, ColorSpace, PixelBuf, Samples};
 use crate::image::orientation::find_tiff_orientation;
 use crate::image::save::jpeg_in::headers;
@@ -545,6 +546,13 @@ fn overwriting_a_read_only_file_is_refused() {
     permissions.set_readonly(true);
     std::fs::set_permissions(&path, permissions.clone()).unwrap();
     let before = std::fs::read(&path).unwrap();
+    // Where the system says no, the refusal comes before anything is tried. It does not on Windows,
+    // nor for root, who may write any file: there the mark of the file itself is respected.
+    let expected = if is_writable(&path) {
+        EditError::NotWritable
+    } else {
+        EditError::NotOverwritable(Refusal::ReadOnly)
+    };
     let error = run(
         &path,
         &exposure(),
@@ -554,12 +562,6 @@ fn overwriting_a_read_only_file_is_refused() {
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
     std::fs::set_permissions(&path, permissions).unwrap();
-    // Where `access` answers, the refusal comes before anything is tried.
-    let expected = if cfg!(unix) {
-        EditError::NotOverwritable(Refusal::ReadOnly)
-    } else {
-        EditError::NotWritable
-    };
     assert_eq!(error.unwrap_err(), expected);
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert_eq!(names(dir.path()), ["own.jpg"]);

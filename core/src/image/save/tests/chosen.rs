@@ -116,11 +116,15 @@ fn a_picture_in_a_read_only_folder_is_saved_elsewhere_only() {
         Ok(())
     };
     assert_eq!(can_overwrite(&path), told);
-    let proposal = copy_proposal(&path, true).unwrap();
-    assert_eq!(proposal.folder.as_deref(), Some(from.as_path()));
-    assert_eq!(proposal.name, "own-edited.jpg");
-    assert_eq!(proposal.format, OutputFormat::Jpeg);
-    let target = to.join(&proposal.name);
+    // Windows is not asked beforehand, so nothing is proposed there.
+    let proposal = copy_proposal(&path, true);
+    assert_eq!(proposal.is_some(), cfg!(unix));
+    if let Some(proposal) = proposal {
+        assert_eq!(proposal.folder.as_deref(), Some(from.as_path()));
+        assert_eq!(proposal.name, "own-edited.jpg");
+        assert_eq!(proposal.format, OutputFormat::Jpeg);
+    }
+    let target = to.join("own-edited.jpg");
     // The cache of the test helper lies beside the picture: it is not needed for a JPEG.
     chosen(&path, &target, &running()).unwrap();
     drop(lock);
