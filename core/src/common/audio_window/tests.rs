@@ -48,9 +48,13 @@ fn the_panel_height_is_remembered() {
     assert_eq!(load_panel_height(dir.path(), 160), Some(420));
     save_panel_height(dir.path(), 160).unwrap();
     assert_eq!(load_panel_height(dir.path(), 160), Some(160));
-    // Too small, not a number or not a readable file: nothing is remembered.
     let file = dir.path().join("audio-panel-height");
-    for bad in ["159", "0", "-200", "abc", ""] {
+    for small in ["159", "0"] {
+        std::fs::write(&file, small).unwrap();
+        assert_eq!(load_panel_height(dir.path(), 160), Some(160), "{small}");
+    }
+    // Not a number or not a readable file: nothing is remembered.
+    for bad in ["-200", "abc", ""] {
         std::fs::write(&file, bad).unwrap();
         assert_eq!(load_panel_height(dir.path(), 160), None, "{bad:?}");
     }

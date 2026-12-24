@@ -12,9 +12,10 @@ const NAME_MAX_BYTES: usize = 200;
 /// The name when the media file gives none.
 const FALLBACK_NAME: &str = "Lanterna";
 /// Names Windows keeps for its devices, also before an extension.
-const RESERVED: [&str; 22] = [
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+const RESERVED: [&str; 32] = [
+    "con", "prn", "aux", "nul", "conin$", "conout$", "com0", "com1", "com2", "com3", "com4",
+    "com5", "com6", "com7", "com8", "com9", "com¹", "com²", "com³", "lpt0", "lpt1", "lpt2", "lpt3",
+    "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9", "lpt¹", "lpt²", "lpt³",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,10 +45,12 @@ pub fn format_of(path: &Path) -> Format {
 /// valid on every platform.
 pub fn suggested_name(media: &Path, format: Format) -> String {
     let stem = media.file_stem().unwrap_or_default().to_string_lossy();
-    let mut name = file_name_base(&stem, FALLBACK_NAME, NAME_MAX_BYTES, NAME_MAX_BYTES);
+    let base = |title: &str| file_name_base(title, FALLBACK_NAME, NAME_MAX_BYTES, NAME_MAX_BYTES);
+    let mut name = base(&stem);
     let device = name.split('.').next().unwrap_or_default().trim_end();
     if RESERVED.iter().any(|r| device.eq_ignore_ascii_case(r)) {
-        name.insert(0, '_');
+        // Cleaned again: the added character counts towards the limit.
+        name = base(&format!("_{name}"));
     }
     format!("{name}.{}", format.extension())
 }

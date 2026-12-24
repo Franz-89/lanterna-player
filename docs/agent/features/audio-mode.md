@@ -5,9 +5,9 @@ description: The compact player window an audio file gets: cover art, title and 
 tags: [audio, window, cover-art]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:57:46+01:00
+timestamp: 2026-12-24T20:07:35+01:00
 covers: [windows/src/audio_mode.rs, windows/src/audio_mode/**, macos/Sources/Lanterna/audio_mode/**, macos/Tests/LanternaTests/audio_mode/**, linux/src/audio_mode.rs, linux/src/audio_mode/**, core/src/common/audio_window.rs, core/src/common/audio_window/**, macos/ffi/src/audio_width.rs]
-src_hash: e0b30ba1d65f
+src_hash: 3d4fecf8d598
 ---
 PURPOSE: playing music should not leave a big black video window. When the loaded file has no picture, the window shrinks to a small player: cover on the left, title and "artist · album" on the right, the control bar beside or below. In fullscreen it shows a large centred cover with the text below. There is no visualiser: the picture is only the cover, or the app's lantern when the file has none.
 ENTRY: Windows windows/src/audio_mode/mode.rs `App::set_layout`, `sync_layout`, `request_cover`, `on_cover_ready`, `clear_cover`; frame.rs `set_layout`, `fit_to_audio`, `load_audio_width`; layout.rs `draw`; ui_audio.rs `Ui::set_layout`, `audio_layout`. macOS macos/Sources/Lanterna/audio_mode/PlayerWindow+Audio.swift `setLayout(_:rememberedWidth:)`, AudioView.swift, `ControlsView.setLayout`, AudioGeometry.swift `AudioGeometry`, `AudioWidthStore`; core `common/audio_window.rs` (`layout`, `content_height`, `place`, `load_width`, `save_width`, `fit_width`, `load_panel_height`, `save_panel_height`, `fit_panel_height`; ffi `audio_width.rs`). Linux linux/src/audio_mode/ui.rs `sync_media_kind`, `enter_audio`, `leave_audio`, `request_cover`, `on_cover`; linux/src/audio_mode.rs (window sizing, width file; `AudioState.layout` is the window's `WindowLayout`, `is_compact`).
@@ -25,7 +25,7 @@ RULES:
 - Mode is chosen once per loaded file, never from the extension alone.
 - Compact frame is not applied while the window is fullscreen or zoomed (macOS waits until it ends; Windows `audio_size_pending`, Linux `audio_compact`); the video window's own frame is kept and given back.
 - The width file stores a normal compact window's whole-number width. The reader raises a stored width under the app's audio window minimum (432) to the minimum and ignores a file that is not a number; `fit_width` keeps the width between that minimum and the screen on all three apps.
-- `load_panel_height` ignores a missing, unreadable or non-numeric file and a height under the minimum (the default applies). `fit_panel_height` takes the remembered height or the default, at least the minimum and at most the room on the screen, which wins when it is under the minimum.
+- `load_panel_height` ignores a missing, unreadable or non-numeric file (the default applies) and raises a height under the minimum to it, as `load_width` does. `fit_panel_height` takes the remembered height or the default, at least the minimum and at most the room on the screen, which wins when it is under the minimum.
 - Window keeps its top-left position when it shrinks and is pushed back inside the visible screen area.
 - The audio view takes no pointer events; clicks and drags go to the window as in video mode.
 - Per platform:

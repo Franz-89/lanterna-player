@@ -234,8 +234,9 @@ pub fn is_model_file(path: &Path) -> bool {
     kind_of_path(path) == Some(MediaKind::Model)
 }
 
-/// Characters a screenshot name cannot hold on some platform (Windows' set, which covers the other two).
-const SCREENSHOT_FORBIDDEN: &str = "<>:\"/\\|?*";
+/// Characters no file name may hold: those some platform refuses (Windows'
+/// set, which covers the other two).
+const FORBIDDEN_IN_NAMES: &str = "<>:\"/\\|?*";
 /// The title part is cut to this many characters...
 const SCREENSHOT_MAX_CHARS: usize = 60;
 /// ...and to this many UTF-8 bytes, so that title, timestamp, a ` (n)` counter and `.png` stay far
@@ -261,7 +262,7 @@ pub(crate) fn file_name_base(
     let cleaned: String = title
         .chars()
         .map(|c| {
-            if SCREENSHOT_FORBIDDEN.contains(c) || c.is_control() {
+            if FORBIDDEN_IN_NAMES.contains(c) || c.is_control() {
                 '_'
             } else {
                 c

@@ -57,10 +57,10 @@ pub fn fit_width(remembered: Option<u32>, default: u32, min: u32, max: Option<u3
         .max(min)
 }
 
-/// The remembered height of the panel; `None` when the file is missing, cannot be read, is not a
-/// number or holds less than `min`.
+/// The remembered height of the panel, raised to `min` when it is smaller; `None` when the file is
+/// missing, cannot be read or is not a number.
 pub fn load_panel_height(dir: &Path, min: u32) -> Option<u32> {
-    load_number(dir, PANEL_FILE).filter(|&h| h >= min)
+    load_number(dir, PANEL_FILE).map(|h| h.max(min))
 }
 
 /// Remembers the height of the panel.

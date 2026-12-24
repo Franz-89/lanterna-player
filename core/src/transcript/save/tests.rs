@@ -76,6 +76,16 @@ fn the_suggested_name_is_valid_on_every_system() {
         "LPT9",
         "con.backup",
         "nul .x",
+        "com0",
+        "LPT0",
+        "com¹",
+        "COM²",
+        "com³",
+        "LPT¹",
+        "lpt²",
+        "LPT³",
+        "conin$",
+        "CONOUT$",
     ] {
         assert_eq!(
             name(&format!("{reserved}.mp3")),
@@ -103,6 +113,14 @@ fn a_very_long_suggested_name_can_still_be_saved() {
         save(&dir.path().join(&name), &lines(), false).unwrap();
         assert_eq!(names(dir.path()), [name]);
     }
+}
+
+#[test]
+fn the_underscore_of_a_device_name_is_inside_the_limit() {
+    let media = format!("con.{}.mp3", "a".repeat(300));
+    let name = suggested_name(Path::new(&media), Format::Txt);
+    assert!(name.starts_with("_con.a"), "{name}");
+    assert_eq!(name.len(), 204);
 }
 
 #[test]
