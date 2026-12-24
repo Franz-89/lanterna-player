@@ -5,9 +5,9 @@ description: macOS settings overlay panel in Swift, its rows and changes, the sh
 tags: [settings, macos, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T13:20:10+01:00
+timestamp: 2026-12-24T17:16:37+01:00
 covers: [macos/Sources/Lanterna/panels/settings/**, macos/Tests/LanternaTests/panels/settings/**]
-src_hash: d9fd31589502
+src_hash: 9ba7a19d2d0c
 ---
 PURPOSE: the settings overlay of the Mac app (⌘,), the rows of core (features/panel-models) in a Swift panel, minus the update and processor-check rows. Changes apply at once and the file is written. It is an overlay on the video window, not a separate window.
 ENTRY: `SettingsController.toggle` / `open` / `close` in `macos/Sources/Lanterna/panels/settings/SettingsController.swift`; rows `SettingsRows.rows(for:hardware:speechBytes:)`; change `SettingsRows.apply(_:to:)` (both thin calls to core through the bridge); save `PlayerController.updateSettings` (`macos/Sources/Lanterna/app/PlayerController.swift`) → `AppSettingsFile.save`.
@@ -20,6 +20,7 @@ FLOW:
 DATA: `Settings` is the UniFFI mirror (see settings-core). File: `settings.toml` via `AppSettingsFile.load` (first-run defaults from `SystemLanguage.current`). `SettingsRowID` is the bridge's `RowId`; headings: Playback (`rememberPosition`), Audio, Subtitles, Window (`uiLanguage`).
 CONTRACT: `SettingsController` shares one overlay slot with About, Shortcuts and Playlist (`content: Content`, including `.statistics`, `.imageInfo` (features/image-info) and `.remote`, the phone remote panel: `openRemote(rows:)`, rows from `PhoneRemoteRows`, plain-text note rows and the QR row via `SettingsRow.isNote` / `qr` / `detail`): opening one while another shows swaps content in place, no new animation; Esc, keys and outside click work for all. `PlaybackPrefs.swift` holds `DelayFormat` (ms steps from core `settings::choices`, signed text from core `delay_ms`), `SubtitleSizes`, `RepeatModes` (next via FFI `repeatNext`), `RecentRules` (limits and start-screen layout, read from the core through FFI `start_screen_metrics`, `start_screen_visible_rows`, `start_screen_block_height`; finished/continue logic delegates to FFI `recent_is_finished`, `recent_continue_position`, `recent_continue_entries`).
 RULES:
+- A hint or `detail` under a label is always shown whole: `SettingsRow.hintText` wraps to `hintWidth` (a switch leaves room for its pill), `hintHeight` is the measured height (at least 18) and `height`, `controlRect`, hit test, scroll height and accessibility frames all follow it.
 - Interface language options come from core `ui_language::UI_LANGUAGES`; index 0 = automatic (`uiLanguage = nil`).
 - No automatic-update rows (no updater on Mac), no processor-check row: translation needs an Apple chip (`mac_translation_needs_apple_chip`).
 - Speech/translation rows show the effective choice for this Mac's hardware (`HardwareState`), with a reason when a model is unavailable; choosing the shown Automatic replaces a saved model that cannot run (`SettingsRow.stored`).

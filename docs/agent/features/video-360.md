@@ -5,9 +5,9 @@ description: How Lanterna shows 360 and dual-fisheye video: projection detection
 tags: [360, projection, view, shader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T14:07:31+01:00
+timestamp: 2026-12-24T17:16:37+01:00
 covers: [core/src/video360.rs, core/src/video360/projection.rs, core/src/video360/projection/detection.rs, core/src/video360/projection/matroska.rs, core/src/video360/projection/mp4.rs, core/src/video360/projection/types.rs, core/src/video360/projection/tests.rs, core/src/video360/projection/xmp.rs, core/src/video360/projection/picture.rs, core/src/video360/projection/picture_tests.rs, core/tests/integration/panorama.rs, core/src/video360/view360.rs, core/src/video360/view360/**, core/src/video360/look.rs, core/src/video360/look/**, core/src/video360/offscreen.rs, core/shaders/sphere*.glsl, core/tests/integration/projection.rs, windows/src/view360.rs, windows/src/view360/**, macos/Sources/Lanterna/view360/**, macos/Tests/LanternaTests/view360/**, macos/ffi/src/view360.rs, linux/src/view360.rs, linux/src/view360/**, macos/ffi/src/look.rs, core/src/video360/orient.rs, core/src/video360/orient/**, core/src/video360/shader.rs, core/src/video360/shader/tests.rs]
-src_hash: 4955d13d92b6
+src_hash: 64c41f1ace25
 ---
 PURPOSE: play 360 videos (equirectangular, VR180, stereo, Insta360/DJI dual fisheye, GoPro MAX cubemap) as a perspective view the user drags, zooms and resets, on all three apps. Panorama photos and Insta360 `.insp` photos use the same view. Flat video is untouched.
 ENTRY: core `video360::projection::detect(path)` (per file, from the load hook) → `Projection`; `Player::projection`, `shown_projection`, `set_projection`, `view`, `sphere_view`, `set_view`, `rotate_view`, `zoom_view`, `reset_view` (engine/player/view.rs); `video360::view360::shader_opts`; `video360::look` maths. App side: windows/src/view360/look_ui.rs, linux/src/view360/look.rs, macos/Sources/Lanterna/view360/LookController.swift.
@@ -42,6 +42,8 @@ RULES:
 - `eq_mode` is 0 equirectangular, 1 dual fisheye, 2 GoPro MAX equi-angular cubemap (`eq_mode` 2 reads the hstacked frame of the two tracks: strip 0 = left, front, right; strip 1 = down, back, up; geometry in features/camera-formats). The initial view faces the front lens (yaw 0).
 - A manual "On" / "On (180)" choice on a camera file with its own projection (dual fisheye, MAX cubemap) keeps the detected projection (`V360::effective`); only "Off" changes it.
 - Linux 360 video hides mpv's own subtitles and draws them itself: one 120 ms timer (`poll_subtitle`, kept in `sub_poll`) asks for `sub-text` through `Controller::read_properties`, one read at a time, so the main loop never waits for mpv; the Insta360 preview size is asked the same way, until mpv knows it.
+- Linux: a new 360 file hides mpv's subtitles again (`on_media_projection`), since opening a file turns them on.
+- macOS 360 video does the same through `SphereSubtitles` (view360/): mpv renders subtitles into the flat picture the sphere pass projects, so `sub-visibility` is set to `no` while the video is a sphere (and again to `yes` on leaving 360, on a flat file or on a close; a new 360 file repeats it, since opening a file turns it on), a 120 ms timer reads `sub-text` off the main thread (one read at a time), and `SphereSubtitleView` draws the lines flat at the bottom, rising with `SubtitleLift.progress` to the bar's strip. A picture subtitle has no text and shows nothing. Screenshots never contain subtitles.
 - Notices for Insta360 files that load (preview in use, missing half of recording, unusable lens) are warnings: Windows `insta360_notice` (video/core_events.rs), macOS `Insta360Notice`, Linux view360/insta360.rs.
 - A 3D model open drops the 360 projection like any new file (`Shared::load_model` resets the view and `apply_projection(false)`).
 GOTCHAS:

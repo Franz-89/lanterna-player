@@ -330,6 +330,19 @@ Short checks on real devices. Everything below should look and behave as before.
 - [ ] Play audio with a cover: the media panel of the desktop shows the cover picture.
 - [ ] Set the sleep timer to suspend: the countdown shows, then the PC suspends and wakes without the player running again by itself.
 
+### Same behaviour on the three apps
+
+- [ ] macOS and Windows: with a video in full screen, go to one of another shape, then leave full screen: the window takes the new shape once, without a second jump. The same with a maximised (zoomed) window and with Picture in Picture.
+- [ ] macOS: change "Window size" in the settings with a video open: the window follows at once; in full screen it follows on return; Custom leaves it alone.
+- [ ] macOS: force an aspect ratio, then open Picture in Picture: the small window has that shape, and follows when the ratio changes.
+- [ ] macOS: open a 360 video with subtitles, then another one: the text is flat at the bottom, never bent with the picture, and rises with the bar. A flat video after it has its normal subtitles. Linux: the same with two 360 videos in a row.
+- [ ] macOS: the long hints in the settings are read whole, and nothing overlaps while the panel scrolls.
+- [ ] macOS: while casting to a TV, press the right arrow three times quickly: the TV jumps three steps.
+- [ ] macOS: start the app from the terminal with `LANTERNA_LOG=debug`: the lines of the core are printed.
+- [ ] Start screen on the three apps: the pictures of recent files fill their frame and are not stretched, music covers included.
+- [ ] Windows, Narrator or NVDA: the seek bar says "time of duration", and does not speak every second while the video plays.
+- [ ] Linux, Orca: a choice that is off in the settings is said to be unavailable.
+
 ### Casting to a real TV (any platform)
 
 - [ ] Press stop while the TV is still loading: the app returns to local playback with no error and no stuck spinner.
