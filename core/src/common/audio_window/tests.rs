@@ -173,6 +173,31 @@ fn the_content_is_as_tall_as_the_player_and_the_panel_under_it() {
 }
 
 #[test]
+fn the_player_keeps_its_height_above_an_open_panel() {
+    assert_eq!(player_height(480.0, true), 160.0);
+    // A window too low for the panel: the player takes what there is.
+    assert_eq!(player_height(120.0, true), 120.0);
+    // No panel: the player is the window.
+    assert_eq!(player_height(480.0, false), 480.0);
+}
+
+#[test]
+fn the_panel_is_the_part_under_the_player() {
+    assert_eq!(
+        panel_rect(660.0, 480.0),
+        Rect::new(0.0, 160.0, 660.0, 320.0)
+    );
+    assert_eq!(panel_rect(660.0, 100.0), Rect::new(0.0, 160.0, 660.0, 0.0));
+}
+
+#[test]
+fn the_panel_gets_what_the_player_leaves_of_a_height() {
+    assert_eq!(panel_share(1000), 840);
+    assert_eq!(panel_share(160), 0);
+    assert_eq!(panel_share(100), 0);
+}
+
+#[test]
 fn the_window_keeps_its_top_left_corner_and_stays_in_the_area() {
     let area = Rect::new(0.0, 0.0, 1440.0, 900.0);
     let at = |x, y| place(Rect::new(x, y, 1000.0, 600.0), (660.0, 188.0), area);

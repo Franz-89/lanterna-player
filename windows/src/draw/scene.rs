@@ -596,7 +596,7 @@ impl Scene {
 
     fn feedback(&mut self, ui: &Ui) -> Result<()> {
         let s = ui.scale;
-        let ch = ui.client_dip().1;
+        let ch = ui.player_h_dip();
         let cw = ui.content_width_dip();
         let p = ui.glyph_progress;
         self.glyph.set_opacity(1.0 - p * p)?;

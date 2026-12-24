@@ -80,7 +80,7 @@ impl App {
             cast_available: self.cast_available(),
             casting,
             transcript_available: false,
-            transcript_open: false,
+            transcript_open: self.win.panel_height.is_some(),
             fullscreen: self.win.fullscreen,
             show_remaining: self.show_remaining,
         }

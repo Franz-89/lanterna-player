@@ -47,6 +47,11 @@ pub struct WindowState {
     /// file changes.
     pub layout: WindowLayout,
     pub audio_width: Option<u32>,
+    /// The panel under the compact player is open when `Some`: the height wanted for it, in dip,
+    /// whatever the screen has room for. Written by `audio_mode::frame::set_panel`.
+    pub panel_height: Option<u32>,
+    /// The panel height to open with and to save: read from its file or dragged by the user.
+    pub panel_remembered: Option<u32>,
     pub audio_size_pending: bool,
     pub(crate) saved_style: isize,
     saved_place: WINDOWPLACEMENT,
@@ -62,6 +67,8 @@ impl WindowState {
             fullscreen: false,
             layout: WindowLayout::Full,
             audio_width: None,
+            panel_height: None,
+            panel_remembered: None,
             audio_size_pending: false,
             saved_style: 0,
             saved_place: WINDOWPLACEMENT::default(),
@@ -77,6 +84,11 @@ impl WindowState {
     /// The window is the small one of the compact layout (its frame, size and drawing).
     pub fn is_compact(&self) -> bool {
         self.layout == WindowLayout::Compact
+    }
+
+    /// The compact player is on screen at its own size, not full screen nor waiting to take it.
+    pub fn is_compact_framed(&self) -> bool {
+        self.is_compact() && !self.fullscreen && !self.audio_size_pending
     }
 }
 
@@ -133,6 +145,14 @@ pub struct Placement {
 pub(crate) fn work_area(rect: &RECT) -> RECT {
     // SAFETY: plain monitor lookup.
     let mon = unsafe { MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST) };
+    monitor_info(mon).unwrap_or_default().rcWork
+}
+
+/// Work area of the monitor `hwnd` is on. A minimised window has its rectangle off every screen;
+/// its monitor is still the one it comes back to.
+pub(crate) fn window_work_area(hwnd: HWND) -> RECT {
+    // SAFETY: plain monitor lookup.
+    let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
     monitor_info(mon).unwrap_or_default().rcWork
 }
 

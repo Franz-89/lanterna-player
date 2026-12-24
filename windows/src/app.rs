@@ -1,6 +1,7 @@
 //! Application state and behaviour. The window procedure (`window/wndproc.rs`) translates Win32
 //! messages into calls on [`App`]; everything here runs on the UI thread.
 
+use crate::audio_mode::frame::PanelDrag;
 use crate::controls::thumb::{CoverArt, ThumbWorker};
 use crate::draw::anim::Animator;
 use crate::draw::widgets::WidgetId;
@@ -191,6 +192,9 @@ pub struct App {
     pub(crate) working_timer: bool,
     pub(crate) win: WindowState,
     pub(crate) audio_resize_start: Option<u32>,
+    pub(crate) panel_drag: Option<PanelDrag>,
+    /// Windows is running its move or size loop for the window.
+    pub(crate) in_move_loop: bool,
     pub(crate) center_first_video: bool,
     /// A fit inherited from an audio-to-video transition that waits for the window to restore.
     pub(crate) video_fit_pending: Option<VideoFit>,

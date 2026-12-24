@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T18:57:01+01:00
+timestamp: 2026-12-24T20:30:45+01:00
 covers: [core/src/input.rs, core/src/input/**, macos/ffi/src/input.rs, macos/ffi/src/input/**, windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: 752b99e4eedc
+src_hash: 44cdaaf7fed4
 ---
 PURPOSE: one player, one set of keys. Core holds what can be asked (`Command`), the rule that says what a command does now, and one keyboard table for the three platforms; the shortcuts panel, the menu key hints and the tooltips read the same rows, so they cannot name a key that does not work. An app only translates the key events of its toolkit and runs the commands.
 ENTRY:
@@ -20,7 +20,7 @@ FLOW:
 2. `command_for_key(platform, key, mods, focus_active, scope)` finds the row. `Mods::primary` is Ctrl on Windows and Linux, ⌘ on macOS; `control` is only the Mac's ⌃. With Shift held the Shift rows win and the others follow (Shift+← steps a frame, Shift+K is still K). On Windows and Linux Alt hides Ctrl, because AltGr is Ctrl+Alt and types characters.
 3. Held key: only the commands with `repeats()` go on (seek, volume, frame/minute, 360 look and zoom, picture zoom, delays); the others run once per press.
 4. `execute` / `perform` runs `Command::resolve(&Situation)`: `None` when nothing is open and the command needs a file, when the `MediaProfile` lacks what it works on, or when a TV plays the file and has no speed, chapters or frame steps. It can answer with another command: Shift+arrow becomes a frame step (paused video) or a seek of ±60 s, and on a picture shown as a 360 view the zoom keys zoom the view and Z, fit and rotate go back to the first view. What depends on more (a next file, a photo with a clip, a chapter to go to) is checked by the action itself, which says so on screen.
-5. Pointer: single click on video toggles pause after the double-click interval passes without a second click; double click toggles fullscreen; drag on the bare video moves the window (not on 360 video, where it looks around). Wheel (`wheel_target`): volume step on flat video, zoom on a picture (features/image-mode), zoom on a 360 view except over the speaker button and volume slider, where it stays the volume unless Ctrl (⌘) is held. Open panels scroll first. One accumulator serves both uses.
+5. Pointer: single click on video toggles pause after the double-click interval passes without a second click; double click toggles fullscreen; drag on the bare video moves the window (not on 360 video, where it looks around). On Windows a press on the area of the audio panel does none of this (features/audio-mode). Wheel (`wheel_target`): volume step on flat video, zoom on a picture (features/image-mode), zoom on a 360 view except over the speaker button and volume slider, where it stays the volume unless Ctrl (⌘) is held. Open panels scroll first. One accumulator serves both uses.
 6. Drop: dropped files go to the open-paths path of the app (playlist/open flow); unopenable drops (remote file, only folders) show an OSD error on Linux.
 DATA: `settings.seek_step_secs`, `settings.volume_step` (core settings) set step sizes; the arrows on a focused speaker or slider move by `volume_step` too. Speed steps 0.25 in 0.25..4 (`step_speed`); volume clamped by core `step_volume` to 0..`volume_limit(casting)` (130 locally, 100 while casting).
 CONTRACT:

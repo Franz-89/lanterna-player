@@ -34,6 +34,7 @@ use crate::platform::util::Rect;
 use crate::series::prompts::{PromptButton, Prompts};
 use crate::theme;
 use crate::view360::orient_sphere::OrientView;
+use lanterna_core::common::audio_window::player_height;
 use lanterna_core::controls::notice::Severity;
 use lanterna_core::controls::{BarSpace, time_width, widest_times};
 
@@ -162,6 +163,8 @@ pub struct Ui {
     pub(crate) empty_visible: bool,
     pub(crate) title: String,
     pub(crate) audio: Option<AudioView>,
+    /// The panel under the compact audio player is open: the player keeps the top of the window.
+    pub(crate) audio_panel: bool,
     pub(crate) osd_text: String,
     pub(crate) osd_severity: Severity,
     pub(crate) osd_alpha: f32,
@@ -208,6 +211,7 @@ impl Ui {
             empty_visible: false,
             title: String::new(),
             audio: None,
+            audio_panel: false,
             osd_text: String::new(),
             osd_severity: Severity::Info,
             osd_alpha: 0.0,
@@ -247,6 +251,13 @@ impl Ui {
             self.client_px.0 as f32 / self.scale,
             self.client_px.1 as f32 / self.scale,
         )
+    }
+
+    /// The height in dip the player draws in: the client area, or its top while the audio panel
+    /// is open under the compact player.
+    pub(crate) fn player_h_dip(&self) -> f32 {
+        let compact = self.bar.mode == BarMode::Compact;
+        player_height(self.client_dip().1, self.audio_panel && compact)
     }
 
     pub fn commit(&self) -> Result<()> {
@@ -317,7 +328,7 @@ impl Ui {
     fn bar_space(&self, scale: f32) -> BarSpace {
         BarSpace {
             window_w: self.client_px.0 as f32 / scale,
-            window_h: self.client_px.1 as f32 / scale,
+            window_h: self.player_h_dip() * self.scale / scale,
             free_w: self.content_width_px() / scale,
         }
     }

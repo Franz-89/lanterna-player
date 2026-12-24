@@ -324,6 +324,10 @@ impl App {
         self.read_subtitle_preferences();
         self.series_loaded();
         self.set_layout(profile.layout, audio_width);
+        // A picture closes the panel of the player; one audio file after another keeps it.
+        if !compact {
+            self.close_audio_panel();
+        }
         self.sync_bar_set();
         self.sync_model_mode(was_compact);
         self.sync_orient();
