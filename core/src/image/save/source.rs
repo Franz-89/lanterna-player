@@ -23,6 +23,7 @@ use super::policy::Facts;
 use super::profile::{self, Profile};
 use crate::engine::mpv::MpvLib;
 use crate::error::{CoreError, Result};
+use crate::image::Sniffed;
 use crate::image::convert::{MAX_SOURCE_BYTES, check_dimensions, check_file_size};
 use crate::image::edit::{ColorSpace, PixelBuf, Samples};
 use crate::image::format::ImageFormat;
@@ -60,7 +61,7 @@ pub(super) fn read(path: &Path, facts: &Facts, env: &Env) -> Result<Source> {
         ImageFormat::Jpeg => read_jpeg(path),
         ImageFormat::Png => read_png(path),
         format if format.needs_conversion() => read_converted(path, facts, env),
-        format => read_with_mpv(path, format, env),
+        _ => read_with_mpv(path, &facts.sniffed, env),
     }?;
     // The EXIF of these is the file itself or lies in a box, and what a converter or libmpv made
     // from them does not carry it.
@@ -209,7 +210,8 @@ fn read_converted(path: &Path, facts: &Facts, env: &Env) -> Result<Source> {
     }
 }
 
-fn read_with_mpv(path: &Path, format: ImageFormat, env: &Env) -> Result<Source> {
+fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
+    let format = sniffed.format;
     let lib = env.mpv.ok_or_else(|| {
         CoreError::Unsupported(format!(
             "a {} picture is decoded by libmpv, which is not available",
@@ -218,7 +220,7 @@ fn read_with_mpv(path: &Path, format: ImageFormat, env: &Env) -> Result<Source> 
     })?;
     check_file_size(path, MAX_SOURCE_BYTES)?;
     std::fs::create_dir_all(env.cache_dir)?;
-    let decoded = mpv::decode(lib, path, env.cache_dir, env.cancel)?;
+    let decoded = mpv::decode(lib, path, sniffed, env.cache_dir, env.cancel)?;
     check_dimensions(decoded.pixels.width(), decoded.pixels.height())?;
     let icc = containers::icc_profile(path, format);
     let (space, profile) = profile::classify(icc, decoded.cicp)?;
