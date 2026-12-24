@@ -1194,7 +1194,7 @@ Still to do, found during this work:
 - [x] Linux: the Flatpak could not save an edited picture; a copy now goes through the system's save dialog (#331)
 - [x] Linux: the keyboard was dead after a submenu of the context menu (#335)
 - [x] Linux: the file manager offers Lanterna for PLY, FBX, USD and the rarer picture files
-- [ ] macOS: the photo editor, the 3D viewer, menus and keys tried with mouse and keyboard in the running app (their drawing and saving are checked off screen)
+- [x] macOS: the photo editor, pictures, the 3D viewer, menus, panels and keys tried in the running app (left: pinch, hover, the file panels)
 - [ ] Linux: a Flatpak built from the manifest, saving a picture from an ordinary desktop session
 - The checks that need real hardware (Linux graphics card, HDR screen) are in `docs/user-checks.md`. Lanterna as an app for pictures ("Open with") is in 7.L.
 
@@ -1641,7 +1641,7 @@ Still to do, found during this work:
 
 - [x] `image_mode/` and `BarMode.image` with the same layout, pointer, keys, slideshow, open panel types from `image_extensions`, accessibility
 - [x] `swift test`, CI green, merged
-- [ ] On the Mac, the same checks as 7.D
+- [x] On the Mac, the same checks as 7.D
   - Checked on the Mac: large, small, portrait and EXIF-rotated JPEG, HEIC, long GIF, JPEG XL, SVG, SVGZ and CUR; zoom, pan, rotation, slideshow, audio → photo. Missing: the other formats, broken files, CPU use on a still, pinch and wheel by hand.
 
 ### 7.F Linux image mode

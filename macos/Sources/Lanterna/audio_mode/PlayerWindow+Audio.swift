@@ -45,7 +45,7 @@ extension PlayerWindow {
 
     /// The compact size's limits go away (the minimum and maximum content size of the audio window).
     func liftAudioSizeLimits() {
-        contentMinSize = Theme.minimumContentSize
+        contentMinSize = minimumSize
         contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
     }
 
