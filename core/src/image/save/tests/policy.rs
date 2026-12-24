@@ -433,10 +433,10 @@ fn an_auxiliary_picture_of_a_heif_file_is_found_but_an_alpha_plane_is_not() {
     use crate::image::save::source::containers::has_auxiliary_picture;
     let dir = folder();
     let depth = heif_with_auxiliary(dir.path(), "urn:com:apple:photo:2020:aux:hdrgainmap");
-    assert!(has_auxiliary_picture(&depth, ImageFormat::Heif));
-    assert!(!has_auxiliary_picture(&depth, ImageFormat::Jpeg));
+    assert!(has_auxiliary_picture(&depth, ImageFormat::Heif, false));
+    assert!(!has_auxiliary_picture(&depth, ImageFormat::Jpeg, false));
     let alpha = heif_with_auxiliary(dir.path(), "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha");
-    assert!(!has_auxiliary_picture(&alpha, ImageFormat::Heif));
+    assert!(!has_auxiliary_picture(&alpha, ImageFormat::Heif, false));
 }
 
 #[test]
@@ -485,4 +485,32 @@ fn what_a_save_will_lack_is_what_it_reports_afterwards() {
     }
     let missing = dir.path().join("nothing.jpg");
     assert!(will_lack(&missing, &Adjustments::default()).is_err());
+}
+
+#[allow(dead_code, clippy::duplicate_mod)]
+#[path = "../../../../tests/common/heif.rs"]
+mod heif_files;
+
+#[test]
+fn a_heic_with_a_gain_map_loses_it_in_a_copy_and_is_refused_as_before() {
+    use crate::image::save::{Dropped, will_lack};
+    use heif_files::{GainMap, Turned, gain_map_heif};
+    let dir = folder();
+    let turned = Turned {
+        left_turns: 0,
+        mirror: None,
+    };
+    for depth in [false, true] {
+        let map = GainMap {
+            depth,
+            ..GainMap::default()
+        };
+        let path = file(dir.path(), "a.heic", &gain_map_heif(true, turned, map));
+        assert_eq!(can_overwrite(&path), Err(Refusal::OtherFormat));
+        let lacks = will_lack(&path, &Adjustments::default()).unwrap();
+        assert!(lacks.contains(&Dropped::GainMap), "{lacks:?}");
+        // The map is not told of twice; a picture beside it still is.
+        assert_eq!(lacks.contains(&Dropped::OtherPictures), depth, "{lacks:?}");
+        std::fs::remove_file(path).unwrap();
+    }
 }

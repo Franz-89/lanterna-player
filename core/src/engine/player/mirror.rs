@@ -104,6 +104,18 @@ impl Shared {
         }
     }
 
+    /// The turn filter is for the picture's own track: a rendering shown in place of a picture in
+    /// tiles is one picture, which mpv turns by itself. Called after the track on screen changed.
+    pub(super) fn sync_swapped_turn(&self, f: &FileCtx) {
+        let rendering = lock(&self.sharper).of(f.generation).track;
+        let shown = rendering.is_some_and(|track| {
+            self.mpv
+                .get_property_string("vid")
+                .is_ok_and(|vid| vid == track.to_string())
+        });
+        self.swap_turn(f.tiles().filter(|_| !shown));
+    }
+
     /// Turns what is on screen `degrees` clockwise from how its file shows it.
     pub(super) fn set_turn(&self, degrees: u32) -> Result<()> {
         let mut turn = lock(&self.turn);
@@ -147,6 +159,16 @@ impl Shared {
             return tiles.colours.primaries_name().map(str::to_owned);
         }
         self.mpv.get_property_string("video-params/primaries").ok()
+    }
+
+    /// The turn in degrees and the primaries the filter of a picture in tiles gives it; `None` while
+    /// there is no such filter.
+    pub(super) fn turn_filter_says(&self) -> Option<(u32, Option<String>)> {
+        let turn = lock(&self.turn);
+        turn.tiles.map(|tiles| {
+            let primaries = tiles.colours.primaries_name().map(str::to_owned);
+            (combined_rotation(tiles.turn, turn.added), primaries)
+        })
     }
 
     /// What was added to the turn of the file on screen, in degrees.

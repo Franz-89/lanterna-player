@@ -1,6 +1,7 @@
 //! HEIC and AVIF pictures that their file turns and mirrors (`irot`, `imir`), against the real libmpv.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::common::mpv::run_mpv;
@@ -32,9 +33,14 @@ fn off(path: &Path, expected: &image::RgbImage) -> Option<f64> {
 
 fn open(f: &Fixture, path: &Path) {
     let before = f.rec.loaded.lock().unwrap().len();
+    let restarts = f.rec.restarts.load(Ordering::SeqCst);
     f.player.open(path).unwrap();
     wait_for(20, "file loaded", || {
         f.rec.loaded.lock().unwrap().len() > before
+    });
+    // Until then mpv shows the picture before, and says its turn.
+    wait_for(20, "a frame of this file", || {
+        f.rec.restarts.load(Ordering::SeqCst) > restarts
     });
     wait_for(20, "the first frame", || {
         !prop(f, "video-out-params/rotate").is_empty()
