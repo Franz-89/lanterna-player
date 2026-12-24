@@ -18,9 +18,19 @@ impl Random {
     }
 }
 
-fn measure(text: &str, width: f32) -> f32 {
+type Measure = fn(&str, f32) -> f32;
+
+/// Wider characters than the model reckons with: estimates are short.
+fn roomy(text: &str, width: f32) -> f32 {
     let wide = text.starts_with('あ');
     let per_line = (width / if wide { 16.0 } else { 9.0 }).floor().max(1.0) as usize;
+    18.0 * text.chars().count().div_ceil(per_line).max(1) as f32
+}
+
+/// Narrower ones: estimates are tall.
+fn narrow(text: &str, width: f32) -> f32 {
+    let wide = text.starts_with('あ');
+    let per_line = (width / if wide { 9.0 } else { 4.5 }).floor().max(1.0) as usize;
     18.0 * text.chars().count().div_ceil(per_line).max(1) as f32
 }
 
@@ -31,7 +41,7 @@ fn text(random: &mut Random) -> String {
 }
 
 /// The tops of every row, all measured.
-fn reference(panel: &TranscriptPanel, lines: &[Line]) -> Vec<f64> {
+fn reference(panel: &TranscriptPanel, lines: &[Line], measure: Measure) -> Vec<f64> {
     let width = (panel.width - 2.0 * 16.0 - crate::theme::TIME_W).max(0.0);
     let mut tops = vec![0.0];
     for line in lines {
@@ -47,8 +57,8 @@ fn reference(panel: &TranscriptPanel, lines: &[Line]) -> Vec<f64> {
 }
 
 /// Where the view is in the measured layout, having checked that what shows is that layout.
-fn position(panel: &TranscriptPanel, lines: &[Line], case: &str) -> f64 {
-    let tops = reference(panel, lines);
+fn position(panel: &TranscriptPanel, lines: &[Line], measure: Measure, case: &str) -> f64 {
+    let tops = reference(panel, lines, measure);
     let visible = panel.visible_lines();
     let first = visible.start;
     let at = tops[first] - f64::from(panel.line_rect(first).y);
@@ -77,12 +87,13 @@ fn what_shows_is_what_a_fully_measured_list_shows() {
         for l in &mut all {
             l.text = text(random);
         }
+        let mut measure: Measure = if seed % 2 == 0 { narrow } else { roomy };
         let mut panel = TranscriptPanel::new(432.0, 320.0);
         panel.update(view(&all, None), now, &mut measure);
         let mut current = None;
         for step in 0..STEPS {
-            let at = position(&panel, &all, &format!("seed {seed} step {step}"));
-            let tops = reference(&panel, &all);
+            let at = position(&panel, &all, measure, &format!("seed {seed} step {step}"));
+            let tops = reference(&panel, &all, measure);
             let max = (tops[all.len()] - f64::from(panel.list_rect().h)).max(0.0);
             let thumb = panel.thumb().map(|t| t.y);
             let mut scrolled = None;
@@ -90,7 +101,7 @@ fn what_shows_is_what_a_fully_measured_list_shows() {
             match what {
                 0..=3 => {
                     let delta = random.below(401) as f32 - 200.0;
-                    panel.scroll_by(delta, now);
+                    panel.scroll_by(delta, now, &mut measure);
                     scrolled = Some(delta);
                 }
                 4 => {
@@ -122,16 +133,15 @@ fn what_shows_is_what_a_fully_measured_list_shows() {
                         PanelKey::Page(1),
                         PanelKey::Page(-1),
                     ];
-                    panel.key(keys[random.below(6) as usize]);
+                    panel.key(keys[random.below(6) as usize], &mut measure);
                 }
                 _ => {
-                    panel.forget_heights();
+                    panel.forget_heights(&mut measure);
                     panel.update(view(&all, current), now, &mut measure);
                 }
             }
-            panel.measure_shown(&mut measure);
             let case = format!("seed {seed} step {step} op {what}");
-            let after = position(&panel, &all, &case);
+            let after = position(&panel, &all, measure, &case);
             if let Some(delta) = scrolled {
                 let expected = (at + f64::from(delta)).clamp(0.0, max);
                 assert!(

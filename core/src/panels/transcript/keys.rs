@@ -56,7 +56,7 @@ impl TranscriptPanel {
     }
 
     /// A key. Space and Enter act only where the ring shows.
-    pub fn key(&mut self, key: PanelKey) -> Outcome {
+    pub fn key(&mut self, key: PanelKey, measure: &mut dyn FnMut(&str, f32) -> f32) -> Outcome {
         let last = self.len().checked_sub(1);
         let index = match key {
             PanelKey::Escape => return Outcome::Close,
@@ -68,7 +68,7 @@ impl TranscriptPanel {
                 };
             }
             PanelKey::Tab { backwards } => {
-                self.tab(backwards);
+                self.tab(backwards, measure);
                 return Outcome::None;
             }
             PanelKey::Line(step) => self.selected().saturating_add_signed(step),
@@ -77,35 +77,35 @@ impl TranscriptPanel {
             PanelKey::End => usize::MAX,
         };
         if let Some(last) = last {
-            self.focus_part(Part::Line(index.min(last)));
+            self.focus_part(Part::Line(index.min(last)), measure);
         }
         Outcome::None
     }
 
     /// Puts the keyboard focus on a part, shows the ring and brings a line into view. False when the part
     /// does not exist or cannot be used.
-    pub fn focus_part(&mut self, part: Part) -> bool {
+    pub fn focus_part(&mut self, part: Part, measure: &mut dyn FnMut(&str, f32) -> f32) -> bool {
         if !self.enabled(part) {
             return false;
         }
         self.focus = part;
         self.focus_visible = true;
         if let Part::Line(index) = part {
-            self.reveal_focus(index);
+            self.reveal_focus(index, measure);
         }
         true
     }
 
-    fn reveal_focus(&mut self, index: usize) {
+    fn reveal_focus(&mut self, index: usize, measure: &mut dyn FnMut(&str, f32) -> f32) {
         let before = self.scroll;
         self.show_line(index);
-        self.pin = Some(Pin::Focus(index));
         if before != self.scroll {
             self.following = Following::Paused(None);
         } else if self.current != Some(index) && self.max_scroll() > 0.0 {
             // The playing line must not take the list away from the one being read.
             self.following = Following::Paused(None);
         }
+        self.settle(Some(Pin::Focus(index)), None, measure);
     }
 
     /// The line the keys start from: the focused one, else the playing one if it shows, else the first that
@@ -151,7 +151,7 @@ impl TranscriptPanel {
             .collect()
     }
 
-    fn tab(&mut self, backwards: bool) {
+    fn tab(&mut self, backwards: bool, measure: &mut dyn FnMut(&str, f32) -> f32) {
         let stops = self.stops();
         let delta = if backwards { -1 } else { 1 };
         let next = if self.focus_visible && stops.contains(&self.focus) {
@@ -162,7 +162,7 @@ impl TranscriptPanel {
             stops.first().copied()
         };
         if let Some(part) = next {
-            self.focus_part(part);
+            self.focus_part(part, measure);
         }
     }
 

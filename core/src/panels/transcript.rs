@@ -4,7 +4,8 @@
 //!
 //! The list starts at the top of the panel and the footer is at its bottom. The panel never reads a clock: the
 //! apps pass the time to [`TranscriptPanel::update`], [`TranscriptPanel::scroll_by`] and
-//! [`TranscriptPanel::tick`].
+//! [`TranscriptPanel::tick`]. Nor does it measure text: whatever can move the list or change its height takes
+//! `measure(text, width)`, the height of wrapped text, and leaves the lines near the view measured.
 
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -93,7 +94,7 @@ enum Following {
     Paused(Option<Instant>),
 }
 
-/// What the list was last brought to show, to be done again once the rows around it are measured.
+/// What the list is being brought to show, to be done again once the rows around it are measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Pin {
     Start,
@@ -125,7 +126,6 @@ pub struct TranscriptPanel {
     following: Following,
     /// In the coordinates of the rows as they are, measured or estimated.
     scroll: f32,
-    pin: Option<Pin>,
 }
 
 fn size(value: f32) -> f32 {
@@ -152,7 +152,6 @@ impl TranscriptPanel {
             current: None,
             following: Following::On,
             scroll: 0.0,
-            pin: None,
         }
     }
 
@@ -188,15 +187,13 @@ impl TranscriptPanel {
         self.footer.lay_out(self.width, self.height);
         self.restore(anchor);
         self.mend_focus();
-        self.follow(before.filter(|_| !resumed));
-        self.settle(anchor, measure);
+        self.settle_and_follow(before.filter(|_| !resumed), anchor, measure);
     }
 
     /// The panel changed size.
     pub fn set_size(&mut self, width: f32, height: f32, measure: &mut dyn FnMut(&str, f32) -> f32) {
         let (width, height) = (size(width), size(height));
         if width == self.width && height == self.height {
-            self.measure_shown(measure);
             return;
         }
         let before = self.place();
@@ -206,21 +203,15 @@ impl TranscriptPanel {
         self.rows.set_width(width);
         self.footer.lay_out(width, height);
         self.restore(anchor);
-        self.follow(before);
-        self.settle(anchor, measure);
+        self.settle_and_follow(before, anchor, measure);
     }
 
-    /// Measures the lines that have come near the view; call it after anything that moves the list (a scroll,
-    /// a key, a focus, a tick) and before drawing or reading rectangles. Nothing on screen moves for it. True
-    /// when anything was measured or moved.
-    pub fn measure_shown(&mut self, measure: &mut dyn FnMut(&str, f32) -> f32) -> bool {
-        self.settle(None, measure)
-    }
-
-    /// The fonts or the scale changed: heights are measured again from the next `update`, `set_size` or
-    /// `measure_shown` on.
-    pub fn forget_heights(&mut self) {
+    /// The fonts or the scale changed: heights are measured again.
+    pub fn forget_heights(&mut self, measure: &mut dyn FnMut(&str, f32) -> f32) {
+        let before = self.place();
+        let anchor = self.anchor();
         self.rows.forget();
+        self.settle_and_follow(before, anchor, measure);
     }
 
     /// The area in which the lines scroll; without lines, the area of the message.
@@ -381,11 +372,18 @@ impl TranscriptPanel {
 
     /// Shows what Copy or Save came to in the place of the message, until [`Self::tick`] finds its time over.
     /// A newer one replaces it.
-    pub fn show_notice(&mut self, notice: Notice, now: Instant) {
+    pub fn show_notice(
+        &mut self,
+        notice: Notice,
+        now: Instant,
+        measure: &mut dyn FnMut(&str, f32) -> f32,
+    ) {
         let before = self.place();
+        let anchor = self.anchor();
         let until = now.checked_add(notice.hold()).unwrap_or(now);
         self.set_notice(Some((notice, until)));
-        self.follow(before);
+        self.restore(anchor);
+        self.settle_and_follow(before, anchor, measure);
     }
 
     /// Another file is open: nothing of the one before stays. [`Self::update`] gives the new one.
@@ -434,14 +432,19 @@ impl TranscriptPanel {
     }
 
     /// The wheel or the touchpad: the list stops following for [`RESUME_AFTER`].
-    pub fn scroll_by(&mut self, delta: f32, now: Instant) {
+    pub fn scroll_by(
+        &mut self,
+        delta: f32,
+        now: Instant,
+        measure: &mut dyn FnMut(&str, f32) -> f32,
+    ) {
         let max = self.max_scroll();
         if !delta.is_finite() || max <= 0.0 {
             return;
         }
         self.scroll = clamp_scroll(self.scroll, delta, max);
         // An end that is reached stays reached when the rows there turn out taller.
-        self.pin = if delta > 0.0 && self.scroll >= max {
+        let pin = if delta > 0.0 && self.scroll >= max {
             Some(Pin::End)
         } else if delta < 0.0 && self.scroll <= 0.0 {
             Some(Pin::Start)
@@ -449,6 +452,7 @@ impl TranscriptPanel {
             None
         };
         self.following = Following::Paused(Some(resume_time(now)));
+        self.settle(pin, None, measure);
     }
 
     /// True while a scroll by hand, or the keys, keep the list from following.
@@ -473,17 +477,20 @@ impl TranscriptPanel {
     }
 
     /// True when following resumed or a notice went: draw again.
-    pub fn tick(&mut self, now: Instant) -> bool {
+    pub fn tick(&mut self, now: Instant, measure: &mut dyn FnMut(&str, f32) -> f32) -> bool {
         let before = self.place();
+        let anchor = self.anchor();
         let resumed = self.advance(now);
         let expired = self.expire(now);
-        if resumed {
-            self.reveal_current();
-        } else if expired {
-            self.follow(before);
-        }
         // A list that grew back has less to scroll.
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+        if resumed {
+            self.reveal_current();
+            self.settle(Some(Pin::Current), None, measure);
+        } else if expired {
+            self.restore(anchor);
+            self.settle_and_follow(before, anchor, measure);
+        }
         resumed || expired
     }
 
@@ -513,19 +520,25 @@ impl TranscriptPanel {
         ))
     }
 
-    /// Brings the playing line into view when it, or its place, changed since `before`.
-    fn follow(&mut self, before: Option<Place>) {
+    /// Measures the lines now in view, and only then brings the playing line into view if it, or its place,
+    /// changed since `before`: an estimated height must not decide that it does not fit.
+    fn settle_and_follow(
+        &mut self,
+        before: Option<Place>,
+        anchor: Option<Anchor>,
+        measure: &mut dyn FnMut(&str, f32) -> f32,
+    ) {
+        self.settle(None, anchor, measure);
         if self.following == Following::On && (before.is_none() || self.place() != before) {
             self.reveal_current();
+            self.settle(Some(Pin::Current), None, measure);
         }
-        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
     }
 
     fn reveal_current(&mut self) {
         let Some(index) = self.current.filter(|i| *i < self.rows.len()) else {
             return;
         };
-        self.pin = Some(Pin::Current);
         let view = self.list_rect().h;
         let top = self.rows.top(index) as f32;
         let height = self.rows.height(index);
@@ -562,21 +575,19 @@ impl TranscriptPanel {
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
     }
 
-    /// Measures around the view, keeping in place what was asked to be in sight, else `anchor`, else the line
+    /// Measures around the view, keeping in place what `pin` asks to be in sight, else `anchor`, else the line
     /// the list is at.
     fn settle(
         &mut self,
+        pin: Option<Pin>,
         anchor: Option<Anchor>,
         measure: &mut dyn FnMut(&str, f32) -> f32,
-    ) -> bool {
+    ) {
         let len = self.rows.len();
         let Some(last) = len.checked_sub(1) else {
-            self.pin = None;
-            return false;
+            return;
         };
         let view = self.list_rect().h;
-        let before = self.scroll;
-        let pin = self.pin.take();
         let under_top =
             |panel: &Self, index: usize| (panel.rows.top(index) - f64::from(panel.scroll)) as f32;
         let pinned = match pin {
@@ -592,11 +603,9 @@ impl TranscriptPanel {
             }),
         };
         let mut at = pinned.or_else(|| self.anchor_row().map(|i| (i, under_top(self, i))));
-        let mut changed = false;
         // A second turn only when an end of the list moved the view over rows not measured yet.
         while let Some((index, y)) = at {
             let (y, measured) = self.rows.cover(index, y, view, measure);
-            changed |= measured;
             self.scroll =
                 ((self.rows.top(index) - f64::from(y)) as f32).clamp(0.0, self.max_scroll());
             match pin {
@@ -606,13 +615,11 @@ impl TranscriptPanel {
                 Some(Pin::Current) => self.reveal_current(),
                 None => {}
             }
-            self.pin = None;
             at = self
                 .anchor_row()
                 .filter(|_| measured)
                 .map(|i| (i, under_top(self, i)));
         }
-        changed || self.scroll != before
     }
 
     /// The least movement that shows the line, its top before its end.
