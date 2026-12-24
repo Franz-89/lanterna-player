@@ -144,7 +144,7 @@ struct Entry {
 
 impl Session {
     pub fn new(tools: Tools, saved: Saved) -> Session {
-        let writer = Arc::new(Ffmpeg(tools.ffmpeg.clone()));
+        let writer = Arc::new(Ffmpeg::new(tools.ffmpeg.clone()));
         Session::new_with(writer, Limits::of_this_computer(), tools, saved)
     }
 
@@ -655,7 +655,7 @@ impl Writer for Known {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<(), Failure> {
+    ) -> Result<Vec<Loss>, Failure> {
         self.writer.write(task, source, output, cancel, on_time)
     }
 

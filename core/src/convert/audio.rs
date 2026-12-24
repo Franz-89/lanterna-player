@@ -2,14 +2,21 @@
 
 use std::ffi::OsString;
 
+use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
-use super::read::{AudioFacts, MediaFacts};
+use super::read::{AudioFacts, MediaFacts, USUAL_TAGS, tag_name};
 use super::{Choice, Format, Quality, Refusal};
 use crate::cast::media::{AudioCodec, Container};
 
 #[cfg(test)]
 mod tests;
 
+/// The tags the INFO list of a WAV has a place for.
+const WAV_TAGS: [&str; 7] = [
+    "title", "artist", "album", "track", "date", "genre", "comment",
+];
+/// The longest text given to `ffmpeg` on its command line, which Windows bounds.
+const LONGEST_ARGUMENT: usize = 30_000;
 /// Room in an estimate for headers, tags and the padding of an encoder.
 const OVERHEAD: u64 = 64 * 1024;
 
@@ -50,7 +57,8 @@ const ALAC_LAYOUTS: &[&str] = &[
     "7.1(wide)",
 ];
 /// A gain of one in all but name. With gains of exactly 0 and 1 `pan` only renumbers channels, and
-/// gets some orders backwards; this one is still exact for samples of up to 32 bits.
+/// gets some orders backwards; this one is still exact for integers of up to 24 bits and 32-bit
+/// floats, and at most one 24-bit step off for wider integers.
 const WHOLE: &str = "0.999999999";
 /// What the channels of a layout that no format can hold are folded into.
 const FOLDED: &str = "5.1";
@@ -397,25 +405,114 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
     // The muxers of FLAC, OGG (Vorbis) and WAV write no chapters.
     let chapters_lost =
         facts.chapters > 0 && matches!(format, Format::Flac | Format::Ogg | Format::Wav);
+    let cover = facts.cover.as_ref().and_then(|cover| {
+        let mime = cover::mime(&cover.codec).filter(|_| cover::keeps(format, &cover.codec))?;
+        let stream = match cover.ff_index {
+            Some(index) => format!("0:{index}"),
+            None => format!("0:disp:attached_pic:{}?", cover.nth),
+        };
+        Some(Picture { stream, mime })
+    });
+    // Opus and OGG take theirs as a tag, which a metadata file brings.
+    let (tagged, copied) = match format {
+        Format::Opus | Format::Ogg => (cover, None),
+        _ => (None, cover),
+    };
+    let tags = tags(facts, format);
     let mut lost = Vec::new();
-    lost.extend(facts.cover.is_some().then_some(Loss::Cover));
+    let cover_lost = facts.cover.is_some() && tagged.is_none() && copied.is_none();
+    lost.extend(cover_lost.then_some(Loss::Cover));
+    lost.extend(tags.lost.then_some(Loss::Tags));
     lost.extend(chapters_lost.then_some(Loss::Chapters));
     let bytes = estimate(facts, &sound);
     lost.extend(sound.lost);
 
-    let stream = format!("0:{}", sound_facts.ff_index);
-    let mapping = ["-map", &stream, "-map_metadata", "0", "-vn", "-sn", "-dn"];
-    let mut args: Vec<OsString> = mapping.map(OsString::from).to_vec();
+    let mut args: Vec<OsString> = Vec::new();
+    let mut add = |values: &[&str]| args.extend(values.iter().map(OsString::from));
+    if tagged.is_some() {
+        add(&["-f", "ffmetadata", "-i", "pipe:0"]);
+    }
+    add(&["-map", &format!("0:{}", sound_facts.ff_index)]);
+    if let Some(cover) = &copied {
+        add(&["-map", &cover.stream]);
+    }
+    // Ogg keeps its tags on each stream, and the other containers on the file.
+    let origin = match facts.media.container {
+        Container::Ogg => format!("0:s:a:{chosen}"),
+        _ => "0".into(),
+    };
+    add(&["-map_metadata", &origin]);
+    if tagged.is_some() {
+        add(&["-map_metadata:s:a", "1:g"]);
+    }
+    if copied.is_none() {
+        add(&["-vn"]);
+    }
+    add(&["-sn", "-dn"]);
     args.extend(sound.args);
-    args.extend(["-threads", "1"].map(OsString::from));
+    let mut add = |values: &[&str]| args.extend(values.iter().map(OsString::from));
+    if copied.is_some() {
+        add(&["-c:v", "copy", "-disposition:v", "attached_pic"]);
+        // The kind of picture, which ID3 and FLAC read from here.
+        add(&["-metadata:s:v", "comment=Cover (front)"]);
+    }
+    for value in &tags.args {
+        add(&["-metadata", value]);
+    }
+    add(&["-threads", "1"]);
     args.extend(muxer_args(format).iter().map(OsString::from));
     Plan::Work(Work {
         lane: Lane::Light,
         lost,
         seconds: facts.media.duration,
         bytes,
-        task: Task::Ffmpeg(args),
+        task: match tagged {
+            Some(picture) => Task::FfmpegWithPicture { args, picture },
+            None => Task::Ffmpeg(args),
+        },
     })
+}
+
+/// What becomes of the tags of a source.
+struct Tags {
+    /// `name=value` pairs to set besides those `ffmpeg` carries over; an empty value removes.
+    args: Vec<String>,
+    /// Some of the usual tags will not be in the new file.
+    lost: bool,
+}
+
+/// A comment or lyrics that ID3 keeps by language get their plain name, except where ID3 is
+/// written again; then what `format` has no place for is looked for.
+fn tags(facts: &MediaFacts, format: Format) -> Tags {
+    let id3 = matches!(format, Format::Mp3 | Format::Aiff);
+    let mut args = Vec::new();
+    let mut renamed = Vec::new();
+    for plain in ["comment", "lyrics"] {
+        if id3 || facts.tags.iter().any(|(name, _)| name == plain) {
+            continue;
+        }
+        let by_language = facts
+            .tags
+            .iter()
+            .find(|(name, value)| tag_name(name) == plain && value.len() <= LONGEST_ARGUMENT);
+        if let Some((name, value)) = by_language {
+            args.extend([format!("{plain}={value}"), format!("{name}=")]);
+            renamed.push(plain);
+        }
+    }
+    let held: &[&str] = match format {
+        Format::Wav => &WAV_TAGS,
+        _ => &USUAL_TAGS,
+    };
+    let lost = facts.tags.iter().any(|(name, _)| {
+        let tag = tag_name(name);
+        // By its language, only ID3 and the formats of Vorbis comments and FLAC keep it.
+        let named = name == tag
+            || renamed.contains(&tag)
+            || !matches!(format, Format::M4a | Format::Alac | Format::Wav);
+        !held.contains(&tag) || !named
+    });
+    Tags { args, lost }
 }
 
 /// The estimate for a file holding `sound`, from the duration; `None` without one worth trusting.

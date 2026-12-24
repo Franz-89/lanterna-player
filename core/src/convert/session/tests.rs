@@ -43,7 +43,7 @@ impl Writer for Fake {
         output: &Path,
         cancel: &AtomicBool,
         _on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<(), Failure> {
+    ) -> Result<Vec<Loss>, Failure> {
         if let Some(started) = lock(&self.started).as_ref() {
             let _ = started.send(source.to_path_buf());
         }
@@ -66,7 +66,7 @@ impl Writer for Fake {
             return Err(Failure::Cancelled);
         }
         fs::write(output, b"made").unwrap();
-        Ok(())
+        Ok(Vec::new())
     }
 }
 

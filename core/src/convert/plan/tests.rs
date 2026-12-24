@@ -64,6 +64,7 @@ fn song() -> MediaFacts {
         },
         audio: Vec::new(),
         cover: None,
+        tags: Vec::new(),
         chapters: 0,
         bytes: 160_000,
     };
@@ -168,20 +169,140 @@ fn a_wav_is_skipped() {
     }
 }
 
+fn cover(codec: &str) -> Option<Cover> {
+    Some(Cover {
+        ff_index: Some(1),
+        nth: 0,
+        codec: codec.into(),
+    })
+}
+
+fn tag(name: &str, value: &str) -> (String, String) {
+    (name.into(), value.into())
+}
+
+/// The arguments of a plan, and the stream of the picture that goes in as a tag.
+fn arguments(facts: &MediaFacts, format: Format) -> (Vec<String>, Option<String>, Vec<Loss>) {
+    let Plan::Work(work) = plan_at(facts, format, Quality::Medium) else {
+        panic!("{format:?}");
+    };
+    let (args, picture) = match work.task {
+        Task::Ffmpeg(args) => (args, None),
+        Task::FfmpegWithPicture { args, picture } => (args, Some(picture.stream)),
+    };
+    let args = args.into_iter().map(|a| a.into_string().unwrap()).collect();
+    (args, picture, work.lost)
+}
+
+fn holds(args: &[String], run: &[&str]) -> bool {
+    args.windows(run.len()).any(|window| window == run)
+}
+
 #[test]
-fn a_cover_is_reported_lost() {
+fn a_cover_is_copied_taken_as_a_tag_or_reported_lost() {
     let mut facts = song();
-    facts.cover = Some(Cover {
-        ff_index: 1,
-        codec: "mjpeg".into(),
-    });
+    facts.media.container = Container::Mp4;
+    facts.cover = cover("mjpeg");
     for &format in Format::all_for(Kind::Audio) {
-        let Plan::Work(work) = plan_at(&facts, format, Quality::Medium) else {
-            assert_eq!(format, Format::Flac);
-            continue;
-        };
-        assert_eq!(work.lost, [Loss::Cover], "{format:?}");
+        let (args, picture, lost) = arguments(&facts, format);
+        let copied = holds(&args, &["-c:v", "copy", "-disposition:v", "attached_pic"]);
+        let tag = holds(&args, &["-map_metadata:s:a", "1:g"]);
+        match format {
+            Format::Wav => assert!(!copied && !tag && lost == [Loss::Cover]),
+            Format::Opus | Format::Ogg => {
+                assert!(!copied && tag && lost.is_empty(), "{format:?}: {args:?}");
+                assert_eq!(picture.as_deref(), Some("0:1"));
+                assert!(holds(&args[..4], &["-f", "ffmetadata", "-i", "pipe:0"]));
+            }
+            _ => {
+                assert!(copied && !tag && lost.is_empty(), "{format:?}: {args:?}");
+                assert!(holds(&args, &["-map", "0:1"]) && !holds(&args, &["-vn"]));
+                assert_eq!(picture, None);
+            }
+        }
     }
+}
+
+#[test]
+fn a_picture_a_format_refuses_is_reported_lost() {
+    let mut facts = song();
+    facts.cover = cover("webp");
+    for format in [Format::M4a, Format::Alac, Format::Wav] {
+        assert_eq!(arguments(&facts, format).2, [Loss::Cover], "{format:?}");
+    }
+    assert!(arguments(&facts, Format::Mp3).2.is_empty());
+    facts.cover = cover("jpeg2000");
+    assert_eq!(arguments(&facts, Format::Opus).2, [Loss::Cover]);
+}
+
+#[test]
+fn an_attachment_without_a_number_is_taken_by_its_place() {
+    let mut facts = song();
+    facts.cover = cover("png");
+    facts.cover.as_mut().unwrap().ff_index = None;
+    let (args, ..) = arguments(&facts, Format::Mp3);
+    assert!(
+        holds(&args, &["-map", "0:disp:attached_pic:0?"]),
+        "{args:?}"
+    );
+}
+
+#[test]
+fn a_wav_has_no_place_for_some_tags() {
+    let mut facts = song();
+    facts.media.container = Container::Mp4;
+    facts.tags = vec![tag("title", "a"), tag("track", "1"), tag("comment", "c")];
+    assert!(arguments(&facts, Format::Wav).2.is_empty());
+    for name in ["album_artist", "disc", "composer", "lyrics"] {
+        let mut facts = facts.clone();
+        facts.tags.push(tag(name, "x"));
+        assert_eq!(arguments(&facts, Format::Wav).2, [Loss::Tags], "{name}");
+        for format in [
+            Format::Mp3,
+            Format::M4a,
+            Format::Flac,
+            Format::Opus,
+            Format::Aiff,
+        ] {
+            assert!(arguments(&facts, format).2.is_empty(), "{name} {format:?}");
+        }
+    }
+}
+
+#[test]
+fn ogg_keeps_its_tags_on_the_stream() {
+    let mut facts = song();
+    facts.media.container = Container::Ogg;
+    let (args, ..) = arguments(&facts, Format::Mp3);
+    assert!(holds(&args, &["-map_metadata", "0:s:a:0"]), "{args:?}");
+    facts.media.container = Container::Flac;
+    let (args, ..) = arguments(&facts, Format::Mp3);
+    assert!(holds(&args, &["-map_metadata", "0"]), "{args:?}");
+}
+
+#[test]
+fn a_comment_kept_by_language_gets_its_plain_name() {
+    let mut facts = song();
+    facts.media.container = Container::Mp3;
+    facts.tags = vec![tag("comment-eng", "a=b\nc"), tag("lyrics-xxx", "la")];
+    for format in [Format::M4a, Format::Flac, Format::Opus] {
+        let (args, _, lost) = arguments(&facts, format);
+        assert!(lost.is_empty(), "{format:?}: {lost:?}");
+        for pair in ["comment=a=b\nc", "comment-eng=", "lyrics=la", "lyrics-xxx="] {
+            assert!(holds(&args, &["-metadata", pair]), "{format:?}: {pair}");
+        }
+    }
+    // A WAV has a place for the comment only.
+    assert_eq!(arguments(&facts, Format::Wav).2, [Loss::Tags]);
+    // ID3 writes them as it read them.
+    let (args, ..) = arguments(&facts, Format::Aiff);
+    assert!(!holds(&args, &["-metadata"]), "{args:?}");
+
+    // Too long for a command line: a format without the name by language loses it.
+    facts.tags = vec![tag("lyrics-eng", &"a".repeat(40_000))];
+    assert_eq!(arguments(&facts, Format::M4a).2, [Loss::Tags]);
+    let (args, _, lost) = arguments(&facts, Format::Flac);
+    assert!(lost.is_empty() && !holds(&args, &["-metadata"]));
 }
 
 #[test]

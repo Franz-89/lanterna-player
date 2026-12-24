@@ -60,7 +60,7 @@ impl Writer for Fake {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<(), Failure> {
+    ) -> Result<Vec<Loss>, Failure> {
         if let Some(started) = lock(&self.started).as_ref() {
             let _ = started.send(source.to_path_buf());
         }
@@ -106,7 +106,9 @@ impl Writer for Fake {
             _ => {}
         }
         fs::write(output, b"made").unwrap();
-        Ok(())
+        // What only the writing can find, such as a cover too large.
+        let found = source.file_stem().unwrap() == "uncovered";
+        Ok(found.then_some(Loss::Cover).into_iter().collect())
     }
 
     fn free_space(&self, _: &Path) -> Option<u64> {
@@ -265,6 +267,19 @@ fn told() -> (Fake, Receiver<PathBuf>) {
         ..Fake::default()
     };
     (fake, receive)
+}
+
+#[test]
+fn what_only_the_writing_finds_lost_is_told_too() {
+    with_mpv(|mut bench| {
+        let files = bench.songs(&["uncovered"]);
+        let _batch = bench.start(files, Fake::default(), 1);
+        let source = bench.path("uncovered.m4a");
+        assert_eq!(
+            bench.summary().lost,
+            [(source.clone(), Loss::Chapters), (source, Loss::Cover)]
+        );
+    });
 }
 
 #[test]

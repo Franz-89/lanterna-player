@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 
+use super::cover::Picture;
 use super::read::MediaFacts;
 use super::{Capabilities, Choice, Refusal, audio};
 
@@ -48,6 +49,12 @@ pub struct Work {
 pub enum Task {
     /// The arguments of `ffmpeg` between the input and the output.
     Ffmpeg(Vec<OsString>),
+    /// The same, where `args` also read a metadata file from the standard input, made of a
+    /// picture of the source.
+    FfmpegWithPicture {
+        args: Vec<OsString>,
+        picture: Picture,
+    },
 }
 
 /// Why a file needs no conversion.
@@ -62,6 +69,8 @@ pub enum Loss {
     Chapters,
     /// There are more channels than the new file can hold.
     Channels,
+    /// Some of the usual tags, such as the composer, have no place in the new file.
+    Tags,
 }
 
 /// The plan for a file holding `facts`. A format the build cannot write is refused.

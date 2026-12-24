@@ -888,6 +888,424 @@ fn a_source_cut_in_half_is_converted_as_far_as_it_goes() {
     });
 }
 
+/// What a user writes in a tag, to be found as it is in the new file.
+const WRITTEN: &str = "Citt\u{e0} = \"gi\u{e0}\"; \u{65e5}\u{672c}\u{8a9e} #1";
+const LINES: &str = "first line\nsecond = two; # three \\ end";
+
+/// The usual tags, by name.
+fn usual_tags() -> [(&'static str, &'static str); 11] {
+    [
+        ("album", WRITTEN),
+        ("album_artist", "Various"),
+        ("artist", WRITTEN),
+        ("comment", LINES),
+        ("composer", "Someone"),
+        ("date", "2001"),
+        ("disc", "1"),
+        ("genre", "Rock"),
+        ("lyrics", LINES),
+        ("title", WRITTEN),
+        ("track", "3"),
+    ]
+}
+
+/// A PNG of noise, which hardly gets smaller.
+fn png_of(path: &Path, width: u32, height: u32) {
+    let mut state = 1u32;
+    let pixels: Vec<u8> = (0..width * height * 3)
+        .map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 24) as u8
+        })
+        .collect();
+    let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&pixels)
+        .unwrap();
+}
+
+/// A small JPEG in `dir`.
+fn jpeg(ffmpeg: &Path, dir: &Path) -> PathBuf {
+    let png = dir.join("cover.png");
+    png_of(&png, 64, 48);
+    let jpeg = dir.join("cover.jpg");
+    run(ffmpeg, &png, &["-c:v", "mjpeg", "-f", "image2pipe"], &jpeg);
+    jpeg
+}
+
+/// The bytes of the first picture of `path`, if it has one.
+fn picture_of(ffmpeg: &Path, path: &Path) -> Option<Vec<u8>> {
+    let out = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-c", "copy", "-frames:v", "1"])
+        .args(["-f", "image2pipe", "pipe:1"])
+        .output()
+        .unwrap();
+    out.status.success().then_some(out.stdout)
+}
+
+/// The metadata file that puts `image`, a JPEG, into an Ogg file.
+fn picture_tag(image: &[u8]) -> String {
+    let mut block = Vec::new();
+    for field in [3, 10] {
+        block.extend(u32::to_be_bytes(field));
+    }
+    block.extend(b"image/jpeg");
+    for field in [0, 64, 48, 24, 0, image.len() as u32] {
+        block.extend(field.to_be_bytes());
+    }
+    block.extend(image);
+    let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::from(";FFMETADATA1\nMETADATA_BLOCK_PICTURE=");
+    for chunk in block.chunks(3) {
+        let mut three = [0; 4];
+        three[1..=chunk.len()].copy_from_slice(chunk);
+        let bits = u32::from_be_bytes(three);
+        for n in 0..4 {
+            match n <= chunk.len() {
+                true => text.push(digits[(bits >> (18 - 6 * n)) as usize & 63].into()),
+                false => text.push_str("\\="),
+            }
+        }
+    }
+    text + "\n"
+}
+
+/// A song made of the WAV `sound`, with `tags` and, when there is one, `cover`.
+fn tagged(ffmpeg: &Path, sound: &Path, cover: Option<&Path>, tags: &[(&str, &str)], output: &Path) {
+    let extension = output.extension().unwrap().to_str().unwrap();
+    let codec = match extension {
+        "mp3" => "libmp3lame",
+        "m4a" => "aac",
+        "opus" => "libopus",
+        _ => "flac",
+    };
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-nostdin", "-v", "error", "-y", "-i"])
+        .arg(sound);
+    let metadata = output.with_extension("meta");
+    match cover {
+        // Which cannot be given a picture by copying it.
+        Some(cover) if extension == "opus" => {
+            fs::write(&metadata, picture_tag(&fs::read(cover).unwrap())).unwrap();
+            command.args(["-f", "ffmetadata", "-i"]).arg(&metadata);
+            command.args(["-map", "0", "-map_metadata:s:a", "1:g"]);
+        }
+        Some(cover) => {
+            command.arg("-i").arg(cover);
+            command.args(["-map", "0", "-map", "1", "-c:v", "copy"]);
+            command.args(["-disposition:v", "attached_pic"]);
+        }
+        None => {}
+    }
+    for (name, value) in tags {
+        command.arg("-metadata").arg(format!("{name}={value}"));
+    }
+    command.args(["-c:a", codec]).arg(output);
+    assert!(command.status().unwrap().success(), "{output:?}");
+}
+
+/// The tags the reader finds in `path`, by name.
+fn tags_of(reader: &mut Reader, path: &Path) -> Vec<(String, String)> {
+    let mut tags = reader.media(path, &AtomicBool::new(false)).unwrap().tags;
+    tags.sort();
+    tags
+}
+
+fn owned(tags: &[(&str, &str)]) -> Vec<(String, String)> {
+    tags.iter()
+        .map(|&(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+/// Converts `file` to `format` into a folder of its own, below High so that a lossy source is
+/// encoded again.
+fn made_from(ffmpeg: &Path, lib: &Arc<MpvLib>, file: &Path, format: Format, out: &Path) -> Summary {
+    let choice = Choice {
+        format,
+        quality: Quality::Medium,
+    };
+    let dest = Destination::Folder(out.to_path_buf());
+    let cache = tempfile::tempdir().unwrap();
+    let files = [file.to_path_buf()];
+    convert_to(choice, ffmpeg, lib, cache.path(), &files, dest).0
+}
+
+fn lost(summary: &Summary) -> Vec<Loss> {
+    summary.lost.iter().map(|l| l.1).collect()
+}
+
+#[test]
+fn tags_and_the_cover_are_in_every_format_that_holds_them() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let cover = jpeg(&ffmpeg, dir.path());
+        let image = fs::read(&cover).unwrap();
+        let mut reader = Reader::new(&lib).unwrap();
+        let mut wrong = Vec::new();
+        for extension in ["flac", "mp3", "m4a", "opus"] {
+            let source = dir.path().join(format!("song.{extension}"));
+            tagged(&ffmpeg, &sound, Some(&cover), &usual_tags(), &source);
+            assert_eq!(tags_of(&mut reader, &source), owned(&usual_tags()));
+            assert!(picture_of(&ffmpeg, &source) == Some(image.clone()));
+            for format in offered(&ffmpeg) {
+                let what = format!("{extension} to {format:?}");
+                let out = tempfile::tempdir().unwrap();
+                let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+                assert_eq!(summary.failed, [], "{what}");
+                // A FLAC is one at any quality.
+                if extension == "flac" && format == Format::Flac {
+                    assert_eq!(summary.skipped, 1);
+                    continue;
+                }
+                let wav = format == Format::Wav;
+                let mut expected = owned(&usual_tags());
+                if wav {
+                    expected.retain(|(name, _)| {
+                        !["album_artist", "composer", "disc", "lyrics"].contains(&name.as_str())
+                    });
+                }
+                let got = tags_of(&mut reader, &summary.made[0]);
+                if got != expected {
+                    wrong.push(format!("{what}: {got:?}"));
+                }
+                let picture = picture_of(&ffmpeg, &summary.made[0]);
+                if picture != (!wav).then(|| image.clone()) {
+                    wrong.push(format!("{what}: picture of {:?}", picture.map(|p| p.len())));
+                }
+                let expected: &[Loss] = match wav {
+                    true => &[Loss::Cover, Loss::Tags],
+                    false => &[],
+                };
+                if lost(&summary) != expected {
+                    wrong.push(format!("{what}: lost {:?}", lost(&summary)));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// An MP3 as most taggers write it: comment and lyrics in frames that say a language.
+fn id3_by_language(ffmpeg: &Path, sound: &Path, path: &Path) {
+    let plain = path.with_extension("plain");
+    let args = ["-c:a", "libmp3lame", "-map_metadata", "-1"];
+    let untagged = ["-write_id3v2", "0", "-f", "mp3"];
+    run(ffmpeg, sound, &[args, untagged].concat(), &plain);
+    let mut frames = Vec::new();
+    for (name, head, text) in [
+        (b"TIT2", &b"\x03"[..], "Title"),
+        (b"COMM", b"\x03eng\x00", LINES),
+        (b"USLT", b"\x03eng\x00", LINES),
+    ] {
+        frames.extend(name);
+        frames.extend(((head.len() + text.len()) as u32).to_be_bytes());
+        frames.extend([0, 0]);
+        frames.extend(head);
+        frames.extend(text.as_bytes());
+    }
+    let mut file = b"ID3\x03\x00\x00".to_vec();
+    // Seven bits to a byte.
+    file.extend([21, 14, 7, 0].map(|shift| (frames.len() >> shift) as u8 & 127));
+    file.extend(frames);
+    file.extend(fs::read(plain).unwrap());
+    fs::write(path, file).unwrap();
+}
+
+#[test]
+fn a_comment_and_lyrics_kept_by_language_stay() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let source = dir.path().join("song.mp3");
+        id3_by_language(&ffmpeg, &sound, &source);
+        let mut reader = Reader::new(&lib).unwrap();
+        let by_language = [
+            ("comment-eng", LINES),
+            ("lyrics-eng", LINES),
+            ("title", "Title"),
+        ];
+        assert_eq!(tags_of(&mut reader, &source), owned(&by_language));
+        let plain = [("comment", LINES), ("lyrics", LINES), ("title", "Title")];
+        for format in offered(&ffmpeg) {
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            let expected = match format {
+                Format::Mp3 | Format::Aiff => owned(&by_language),
+                Format::Wav => owned(&[plain[0], plain[2]]),
+                _ => owned(&plain),
+            };
+            assert_eq!(
+                tags_of(&mut reader, &summary.made[0]),
+                expected,
+                "{format:?}"
+            );
+            let told = lost(&summary).contains(&Loss::Tags);
+            assert_eq!(told, format == Format::Wav, "{format:?}");
+        }
+    });
+}
+
+#[test]
+fn the_front_cover_is_the_one_kept() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let front = jpeg(&ffmpeg, dir.path());
+        let back = dir.path().join("cover.png");
+        let source = dir.path().join("song.flac");
+        let mut command = Command::new(&ffmpeg);
+        command.args(["-nostdin", "-v", "error", "-i"]).arg(&sound);
+        command.arg("-i").arg(&back).arg("-i").arg(&front);
+        command.args(["-map", "0", "-map", "1", "-map", "2", "-c:v", "copy"]);
+        command.args(["-disposition:v", "attached_pic"]);
+        command.args(["-metadata:s:v:0", "comment=Cover (back)"]);
+        command.args(["-metadata:s:v:1", "comment=Cover (front)"]);
+        assert!(command.arg(&source).status().unwrap().success());
+        let image = fs::read(front).unwrap();
+        for format in [Format::Mp3, Format::M4a, Format::Ogg] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(lost(&summary), [], "{format:?}");
+            let picture = picture_of(&ffmpeg, &summary.made[0]);
+            assert!(picture == Some(image.clone()), "{format:?}");
+        }
+    });
+}
+
+#[test]
+fn a_cover_too_large_for_a_tag_is_reported_and_the_rest_converted() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let cover = jpeg(&ffmpeg, dir.path());
+        // Still the same picture, with more than 10 MB after its end.
+        let mut image = fs::read(&cover).unwrap();
+        image.resize(11 * 1024 * 1024, 0);
+        fs::write(&cover, &image).unwrap();
+        let source = dir.path().join("song.flac");
+        let tags = [("title", WRITTEN)];
+        tagged(&ffmpeg, &sound, Some(&cover), &tags, &source);
+        let mut reader = Reader::new(&lib).unwrap();
+        for format in [Format::Opus, Format::Ogg] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(lost(&summary), [Loss::Cover], "{format:?}");
+            assert_eq!(picture_of(&ffmpeg, &summary.made[0]), None);
+            assert_eq!(tags_of(&mut reader, &summary.made[0]), owned(&tags));
+        }
+    });
+}
+
+/// mpv reads a Matroska file itself, and gives its attachments no stream number.
+#[test]
+fn the_cover_attached_to_a_matroska_file_is_kept() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let cover = jpeg(&ffmpeg, dir.path());
+        let source = dir.path().join("song.mka");
+        let mut command = Command::new(&ffmpeg);
+        command.args(["-nostdin", "-v", "error", "-i"]).arg(&sound);
+        command.arg("-attach").arg(&cover);
+        command.args(["-metadata:s:t", "mimetype=image/jpeg"]);
+        command.args(["-c:a", "flac", "-f", "matroska"]);
+        assert!(command.arg(&source).status().unwrap().success());
+        let image = fs::read(cover).unwrap();
+        for format in [Format::Mp3, Format::Opus] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            let picture = picture_of(&ffmpeg, &summary.made[0]);
+            assert!(picture == Some(image.clone()), "{format:?}");
+        }
+    });
+}
+
+#[test]
+fn a_tag_that_is_no_text_does_not_stop_a_file() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let source = dir.path().join("song.flac");
+        let tags = [("title", "Title"), ("genre", "QQQQ"), ("composer", "")];
+        tagged(&ffmpeg, &sound, None, &tags, &source);
+        let mut bytes = fs::read(&source).unwrap();
+        let at = bytes.windows(4).position(|w| w == b"QQQQ").unwrap();
+        bytes[at..at + 4].copy_from_slice(&[0xFF, 0xFE, 0xC3, 0x28]);
+        fs::write(&source, bytes).unwrap();
+        for format in offered(&ffmpeg) {
+            if format == Format::Flac {
+                continue;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+        }
+    });
+}
+
+/// `cargo test --release -p lanterna-core --test convert album -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measure, not a check"]
+fn speed_of_an_album_to_opus_with_and_without_its_cover() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 240);
+        let cover = dir.path().join("large.png");
+        png_of(&cover, 1_400, 1_250);
+        println!("cover: {} bytes", fs::metadata(&cover).unwrap().len());
+        for (name, cover) in [("with", Some(cover.as_path())), ("without", None)] {
+            let first = dir.path().join(format!("{name}0.flac"));
+            tagged(&ffmpeg, &sound, cover, &usual_tags(), &first);
+            let mut files = vec![first.clone()];
+            for n in 1..12 {
+                let path = dir.path().join(format!("{name}{n}.flac"));
+                fs::hard_link(&first, &path).unwrap();
+                files.push(path);
+            }
+            let choice = Choice {
+                format: Format::Opus,
+                quality: Quality::High,
+            };
+            let mut times: Vec<f64> = (0..3)
+                .map(|_| {
+                    let out = tempfile::tempdir().unwrap();
+                    let dest = Destination::Folder(out.path().to_path_buf());
+                    let start = Instant::now();
+                    let (summary, _) =
+                        convert_to(choice, &ffmpeg, &lib, cache.path(), &files, dest);
+                    assert_eq!(summary.made.len(), 12, "{:?}", summary.failed);
+                    assert_eq!(summary.lost, []);
+                    start.elapsed().as_secs_f64()
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            println!(
+                "12 songs of 4 minutes to Opus {name} cover: {:.2} s",
+                times[1]
+            );
+        }
+    });
+}
+
 /// Starts the bundled `ffmpeg` once for each file, `workers` at once, as one would by hand, with
 /// `args` for the output of the extension `to`.
 fn by_hand(ffmpeg: &Path, files: &[PathBuf], out: &Path, workers: usize, to: &str, args: &str) {

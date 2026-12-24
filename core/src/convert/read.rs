@@ -41,6 +41,21 @@ const OPTIONS: [(&str, &str); 15] = [
 const LOAD_LIMIT: Duration = Duration::from_secs(15);
 /// Longest wait for what only a decoder knows.
 const DECODE_LIMIT: Duration = Duration::from_secs(2);
+/// The tags a user is told of when the new file cannot hold them.
+pub(super) const USUAL_TAGS: [&str; 11] = [
+    "title",
+    "artist",
+    "album",
+    "album_artist",
+    "track",
+    "disc",
+    "date",
+    "genre",
+    "composer",
+    "comment",
+    "lyrics",
+];
+
 /// Longest wait for mpv to let go of a file.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
 /// How late a cancel may be noticed; an event wakes at once.
@@ -65,7 +80,11 @@ pub struct MediaFacts {
     pub media: CastMedia,
     /// One for each of `media.audio`, in the same order.
     pub audio: Vec<AudioFacts>,
+    /// The front cover when the file says which of its pictures that is, else the first.
     pub cover: Option<Cover>,
+    /// The tags of [`USUAL_TAGS`] that have a text, by the names of `ffmpeg` in lower case. One
+    /// kept by language, as ID3 does, ends in `-` and three letters.
+    pub tags: Vec<(String, String)>,
     pub chapters: usize,
     pub bytes: u64,
 }
@@ -89,7 +108,10 @@ pub struct AudioFacts {
 /// The picture attached to a sound file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cover {
-    pub ff_index: i64,
+    /// `None` for an attachment of a Matroska file, which mpv does not number.
+    pub ff_index: Option<i64>,
+    /// Its place among the pictures of the file.
+    pub nth: usize,
     pub codec: String,
 }
 
@@ -228,6 +250,10 @@ impl Load<'_> {
             text(t, "type") == Some("video") && !flag(t, "albumart") && !flag(t, "image")
         });
         // Read before any wait for a decoder, during which the file may end.
+        let tags = self
+            .mpv
+            .get_property_node("metadata")
+            .map_or_else(|_| Vec::new(), |metadata| usual_tags(&metadata));
         let duration = self.mpv.get_property_f64("duration").ok();
         let chapters = self.mpv.get_property_i64("chapter-list/count").unwrap_or(0);
         // The transfer curve, and often the pixel format, show only on a decoded frame.
@@ -251,13 +277,16 @@ impl Load<'_> {
         if format == "w64" {
             media.container = Container::Other(format);
         }
-        let cover = match tracks.iter().find(|t| flag(t, "albumart")) {
-            Some(track) => Some(Cover {
-                ff_index: ff_index(track)?,
+        let cover = tracks
+            .iter()
+            .filter(|t| flag(t, "albumart"))
+            .enumerate()
+            .min_by_key(|(_, track)| rank(track))
+            .map(|(nth, track)| Cover {
+                ff_index: track.get("ff-index").and_then(MpvNode::as_i64),
+                nth,
                 codec: text(track, "codec").unwrap_or_default().to_string(),
-            }),
-            None => None,
-        };
+            });
         if media.video.is_none() && media.audio.is_empty() {
             return Err(not_media());
         }
@@ -290,6 +319,7 @@ impl Load<'_> {
             media,
             audio,
             cover,
+            tags,
             chapters: usize::try_from(chapters).unwrap_or(0),
             bytes,
         })
@@ -361,6 +391,50 @@ impl Load<'_> {
         }
         while self.mpv.wait_event(Duration::ZERO) != MpvEvent::None {}
         self.mpv.set_property_string("aid", "auto").is_ok()
+    }
+}
+
+/// How well a picture track serves as the cover, the lowest best: one that says it is the front,
+/// then an attachment named as one, then any.
+fn rank(track: &MpvNode) -> u8 {
+    let comment = track.get("metadata").and_then(|m| text(m, "comment"));
+    let title = text(track, "title");
+    let front = |name: &str| name.eq_ignore_ascii_case("Cover (front)");
+    if comment.is_some_and(front) || title.is_some_and(front) {
+        0
+    } else if title.is_some_and(|name| name.to_ascii_lowercase().starts_with("cover.")) {
+        1
+    } else {
+        2
+    }
+}
+
+/// The usual tags of the map mpv gives for `metadata`.
+fn usual_tags(metadata: &MpvNode) -> Vec<(String, String)> {
+    let MpvNode::Map(entries) = metadata else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|(name, value)| {
+            let name = name.to_ascii_lowercase();
+            let value = value.as_str().filter(|value| !value.is_empty())?;
+            USUAL_TAGS
+                .contains(&tag_name(&name))
+                .then(|| (name, value.to_string()))
+        })
+        .collect()
+}
+
+/// `name` without the language ID3 keeps a comment or lyrics by.
+pub(super) fn tag_name(name: &str) -> &str {
+    match name.rsplit_once('-') {
+        Some((tag @ ("comment" | "lyrics"), language))
+            if language.len() == 3 && language.bytes().all(|b| b.is_ascii_alphabetic()) =>
+        {
+            tag
+        }
+        _ => name,
     }
 }
 

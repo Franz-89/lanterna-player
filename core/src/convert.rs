@@ -11,6 +11,7 @@ use crate::common::process::run_capture;
 
 mod audio;
 mod batch;
+mod cover;
 mod failure;
 mod format;
 mod lanes;

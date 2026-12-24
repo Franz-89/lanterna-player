@@ -13,7 +13,7 @@ pub mod children;
 pub(crate) mod pcm;
 pub(crate) mod pdeathsig;
 mod progress;
-pub(crate) use progress::{file_arg, run_progress};
+pub(crate) use progress::{file_arg, run_progress, run_progress_fed};
 
 pub(crate) const STDERR_LIMIT: u64 = 64 * 1024;
 pub(crate) const PROBE_STDERR_LIMIT: u64 = 1024 * 1024;
