@@ -57,7 +57,7 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
             }
         }
         p.snap.restore();
-        if let Some(tip) = &m.tooltip {
+        if let Some(tip) = m.tooltip.as_ref().filter(|tip| tip.prompt.is_none()) {
             draw_tooltip(p, tip, r.y, cw);
         }
         if let Some(view) = m.orient {
@@ -73,6 +73,10 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
     }
     if m.wanted {
         draw_prompts(p, m, w, h);
+        // Over the buttons, and there while the bar is not, like the buttons themselves.
+        if let Some(tip) = m.tooltip.as_ref().filter(|tip| tip.prompt.is_some()) {
+            draw_tooltip(p, tip, m.tooltip_above_y(w, h, tip.prompt), cw);
+        }
     }
     if m.glyph_progress < 1.0 {
         draw_glyph(p, m, cw, h);

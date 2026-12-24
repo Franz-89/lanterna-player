@@ -80,6 +80,9 @@ pub(crate) struct State {
     pub(crate) chapter_titles: Vec<String>,
     /// The open file, for the previews; None for a file without video.
     pub(crate) media_path: Option<std::path::PathBuf>,
+    /// Title of the open file (what a screenshot is named after). An original that takes over from
+    /// its preview keeps the title of the request.
+    pub(crate) media_title: String,
     pub(crate) has_video: bool,
     /// The layout the controls and the window were set up for (`profile.layout` of the loaded file;
     /// Full while empty). Set when the window enters or leaves the compact player.
@@ -322,6 +325,7 @@ impl Controls {
                 chapters: Vec::new(),
                 chapter_titles: Vec::new(),
                 media_path: None,
+                media_title: String::new(),
                 has_video: false,
                 layout: WindowLayout::Full,
                 profile: MediaProfile::default(),
