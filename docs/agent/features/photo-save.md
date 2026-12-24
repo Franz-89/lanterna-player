@@ -5,18 +5,19 @@ description: How core reads a picture at full resolution, runs the editor chain 
 tags: [core, image, editor, save, exif, xmp, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T13:58:05+01:00
+timestamp: 2026-12-24T14:07:12+01:00
 covers: [core/src/image/save.rs, core/src/image/save/**]
-src_hash: 50788b0ba2e9
+src_hash: 618187155247
 ---
 PURPOSE: turn a photo and its `Adjustments` into a file. The original is the user's own: every doubt ends in a refusal with the file untouched, and what the new file lacks is always reported.
-ENTRY: `save(&SaveRequest, &AtomicBool)` → `Saved` (path, format, size, `dropped`, identity); `copy_proposal(path)` → folder, free `-edited` name and format for a save dialog; `can_edit`, `can_overwrite` → `Refusal` with the reason for the apps; `will_lack(path, &Adjustments)` → what the new file will lack, for a warning before an overwrite (save.rs, policy.rs).
+ENTRY: `save(&SaveRequest, &AtomicBool)` → `Saved` (path, format, size, `dropped`, identity); `copy_proposal(path, stays_beside)` → folder, free `-edited` name and format for a save dialog, `None` when the copy can go beside the picture; `can_edit`, `can_overwrite` → `Refusal` with the reason for the apps; `will_lack(path, &Adjustments)` → what the new file will lack, for a warning before an overwrite (save.rs, policy.rs).
 FLOW: facts of the file → refusals → temporary file beside the target → source.rs reads the upright pixels, colour space and EXIF → `Chain::render` → jpeg_out.rs or png_out.rs → flush → copy under a new name, a rename onto the file the user chose (`Mode::Chosen`), or the replacement shared with the rotation (`rotate_file::install`).
 RULES:
 - JPEG gives JPEG; HEIC and camera RAW give JPEG; everything else gives PNG (16 bit stays 16 bit).
 - A copy is `<stem>-edited.<ext>`, then `-edited-2`; it is made with a link or `create_new`, never over an existing file.
 - Overwriting is refused for RAW, gain map, motion photo, Live Photo, a JPEG with other pictures in its MPF index (depth map, second view), a damaged file, another output format or a wrong extension, a file or folder that cannot be written (`is_writable`: `access`, so a read-only mount too; always yes on Windows) and a file changed since it was read.
 - `Mode::Chosen` replaces an existing file, never the original (canonical path, device and number, or name, size and time, which is all the document portal of a Flatpak keeps), and only under a name that says the format (`BadTarget`): a portal path cannot be renamed afterwards. The temporary file lies beside the target, which the portal allows.
+- The folder of a file lent by a document portal is a view of that file: a new file there never reaches the host, so the app says `stays_beside = false` and the proposal has no folder.
 - A read-only file system (EROFS) is `NotWritable` like a missing permission.
 - Sources: JPEG and PNG in core; JPEG XL, SVG, ICO, JPEG XR, JP2 and RAW through prepare.rs; the rest through a headless libmpv (`vo=image`), which turns the picture upright but does not apply the profile ∴ containers.rs reads the ICC of WebP, AVIF, HEIF and TIFF. EXR, Radiance, DPX, PFM and HDR video colours are not editable.
 - EXIF is changed in place so that maker note offsets stay valid: orientation 1, new sizes, no thumbnail, no Live Photo identifier. RAW, TIFF, JPEG XL, JPEG XR and JP2 get a small new block from an allow-list (meta/exif/shooting.rs). GPS stays.

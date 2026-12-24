@@ -349,7 +349,7 @@ fn a_part_that_cannot_be_used_is_not_there_for_assistive_clients() {
 
 fn proposal() -> CopyProposal {
     CopyProposal {
-        folder: "/photos".into(),
+        folder: Some("/photos".into()),
         name: "a-edited.jpg".into(),
         format: OutputFormat::Jpeg,
     }

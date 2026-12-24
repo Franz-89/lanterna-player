@@ -116,8 +116,8 @@ fn a_picture_in_a_read_only_folder_is_saved_elsewhere_only() {
         Ok(())
     };
     assert_eq!(can_overwrite(&path), told);
-    let proposal = copy_proposal(&path).unwrap();
-    assert_eq!(proposal.folder, from);
+    let proposal = copy_proposal(&path, true).unwrap();
+    assert_eq!(proposal.folder.as_deref(), Some(from.as_path()));
     assert_eq!(proposal.name, "own-edited.jpg");
     assert_eq!(proposal.format, OutputFormat::Jpeg);
     let target = to.join(&proposal.name);
@@ -132,5 +132,18 @@ fn a_picture_in_a_read_only_folder_is_saved_elsewhere_only() {
 fn the_proposed_name_is_the_first_that_is_free() {
     let (_dir, path, _to) = picture();
     file(path.parent().unwrap(), "own-edited.jpg", b"there");
-    assert_eq!(copy_proposal(&path).unwrap().name, "own-edited-2.jpg");
+    assert_eq!(
+        copy_proposal(&path, false).unwrap().name,
+        "own-edited-2.jpg"
+    );
+}
+
+#[test]
+fn a_place_is_asked_when_a_file_beside_the_picture_would_not_stay() {
+    let (_dir, path, _to) = picture();
+    // The folder can be written: the copy goes there, unless what is put there is lost.
+    assert_eq!(copy_proposal(&path, true), None);
+    let proposal = copy_proposal(&path, false).unwrap();
+    assert_eq!(proposal.folder, None);
+    assert_eq!(proposal.name, "own-edited.jpg");
 }

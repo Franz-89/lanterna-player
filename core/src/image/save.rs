@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::common::util::folder;
+use crate::common::util::{folder, is_writable};
 use crate::engine::mpv::MpvLib;
 use crate::image::edit::{Adjustments, Chain, ColorSpace, PixelBuf};
 use crate::image::format::ImageFormat;
@@ -233,18 +233,24 @@ fn lost(path: &Path, facts: &Facts) -> Vec<Dropped> {
 /// What a save dialog offers for a copy of a picture.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CopyProposal {
-    /// The folder of the picture.
-    pub folder: PathBuf,
+    /// The folder of the picture, where the dialog starts; `None` when what is put beside the
+    /// picture does not stay there, so that the folder is not a place to offer.
+    pub folder: Option<PathBuf>,
     /// The name the copy would get there, `<stem>-edited.<ext>`.
     pub name: OsString,
     pub format: OutputFormat,
 }
 
-/// The proposal for a copy of the picture at `path`; `None` when it is no picture.
-pub fn copy_proposal(path: &Path) -> Option<CopyProposal> {
+/// What to ask when a copy of the picture at `path` cannot be written beside it; `None` when it
+/// can, or when the file is no picture. `stays_beside` is false for a path whose folder is only a
+/// view of one file, where a new file would be written and never reach the user.
+pub fn copy_proposal(path: &Path, stays_beside: bool) -> Option<CopyProposal> {
+    if stays_beside && is_writable(folder(path)) {
+        return None;
+    }
     let format = OutputFormat::of(Facts::read(path)?.sniffed.format);
     Some(CopyProposal {
-        folder: folder(path).to_path_buf(),
+        folder: stays_beside.then(|| folder(path).to_path_buf()),
         name: free_copy_name(path, &policy::copy_extension(path, format)),
         format,
     })

@@ -29,7 +29,9 @@ impl Inner {
         };
         let filter = open::filter(name, &[proposal.format.extensions()]);
         let dialog = open::file_dialog(text_of("edit_save_copy"), &[&filter]);
-        dialog.set_initial_folder(Some(&gio::File::for_path(&proposal.folder)));
+        if let Some(folder) = &proposal.folder {
+            dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
+        }
         dialog.set_initial_name(Some(&proposal.name.to_string_lossy()));
         let weak = Rc::downgrade(self);
         dialog.save(Some(&self.window), Some(&cancellable), move |result| {

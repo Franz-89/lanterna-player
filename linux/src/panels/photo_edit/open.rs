@@ -17,7 +17,7 @@ use crate::app::state::{ACTIVE, Inner};
 use crate::input::text_of;
 use crate::panels::panel::Panel;
 use crate::panels::settings::panel_texts;
-use crate::platform::portal::host_paths;
+use crate::platform::portal::is_document;
 use crate::theme;
 
 /// The words of what went wrong.
@@ -313,9 +313,13 @@ impl Inner {
         };
         let bridge = self.controller.bridge();
         self.controller.on_player("photo editor", move |p| {
-            queue.run_asking_place(p, &|answer| {
-                bridge.push(Raw::Edit(EditNews::Answer(session, answer)));
-            });
+            queue.run_asking_place(
+                p,
+                &|answer| {
+                    bridge.push(Raw::Edit(EditNews::Answer(session, answer)));
+                },
+                &|path| !is_document(path),
+            );
         });
     }
 
@@ -381,9 +385,7 @@ impl Inner {
     fn on_edit_saved(self: &Rc<Self>, result: Result<Saved, EditError>) {
         match &result {
             Ok(saved) => {
-                // A file chosen in the sandbox's dialog is named where it really is.
-                let path = host_paths(vec![saved.path.clone()]);
-                let text = saved_text(&text_of, path.first().unwrap_or(&saved.path));
+                let text = saved_text(&text_of, &saved.path);
                 self.osd(move || text.clone(), theme::OSD_HOLD);
             }
             // The panel says it, when it is there.

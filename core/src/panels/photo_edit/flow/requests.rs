@@ -2,6 +2,7 @@
 //! changes that piled up.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::EditRequest;
@@ -68,21 +69,32 @@ impl EditQueue {
 
     /// Runs what waits, in its order, then says how the session is. Not on the main thread.
     pub fn run(&self, player: &Player, say: &dyn Fn(EditAnswer)) {
-        self.run_requests(player, say, false);
+        self.run_requests(player, say, None);
     }
 
     /// [`Self::run`] for an app with a save dialog: a copy that cannot be written beside the picture
-    /// is asked about with [`EditAnswer::ChoosePlace`] instead of failing.
-    pub fn run_asking_place(&self, player: &Player, say: &dyn Fn(EditAnswer)) {
-        self.run_requests(player, say, true);
+    /// is asked about with [`EditAnswer::ChoosePlace`] instead of failing. `stays_beside` is the one
+    /// of [`Player::edit_copy_proposal`].
+    pub fn run_asking_place(
+        &self,
+        player: &Player,
+        say: &dyn Fn(EditAnswer),
+        stays_beside: &dyn Fn(&Path) -> bool,
+    ) {
+        self.run_requests(player, say, Some(stays_beside));
     }
 
-    fn run_requests(&self, player: &Player, say: &dyn Fn(EditAnswer), ask_place: bool) {
+    fn run_requests(
+        &self,
+        player: &Player,
+        say: &dyn Fn(EditAnswer),
+        ask_place: Option<&dyn Fn(&Path) -> bool>,
+    ) {
         let (requests, sent) = self.take();
         for request in requests {
-            if ask_place
+            if let Some(stays_beside) = ask_place
                 && request == EditRequest::Save(EditSave::Copy)
-                && let Some(proposal) = player.edit_copy_proposal()
+                && let Some(proposal) = player.edit_copy_proposal(stays_beside)
             {
                 say(EditAnswer::ChoosePlace(proposal));
                 continue;

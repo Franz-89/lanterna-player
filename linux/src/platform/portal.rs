@@ -55,6 +55,13 @@ pub fn host_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether `path` is one the document portal lends, when [`host_paths`] could not turn it back.
+/// The folder of a lent file is a view of that one file: another file written there stays private
+/// to the portal and never reaches the host.
+pub fn is_document(path: &Path) -> bool {
+    document_id(path, &glib::user_runtime_dir()).is_some()
+}
+
 /// The document id and the path inside the document of a path under the document portal's mount:
 /// `/run/flatpak/doc` in the sandbox, `/run/user/<uid>/doc` or `$XDG_RUNTIME_DIR/doc` outside it,
 /// optionally through `by-app/<app id>/`. Any other path gives `None`.

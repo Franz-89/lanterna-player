@@ -7,7 +7,6 @@ use super::super::*;
 use super::session::{EditStart, EditState, Reduced};
 use super::work::Job;
 use super::{EditResult, refused};
-use crate::common::util::{folder, is_writable};
 use crate::image::edit::preview::uniforms;
 use crate::image::edit::{
     Adjustments, EditPass, Histogram, History, auto_enhance, auto_white, white_from_point,
@@ -200,18 +199,16 @@ impl Player {
     }
 
     /// What to offer in a save dialog when no copy can be written beside the picture; `None` when it
-    /// can, or without a session.
-    pub fn edit_copy_proposal(&self) -> Option<CopyProposal> {
+    /// can, or without a session. `stays_beside` answers, for the path of the picture, whether a new
+    /// file in its folder reaches the user (it does not beside a file lent by a document portal).
+    pub fn edit_copy_proposal(&self, stays_beside: &dyn Fn(&Path) -> bool) -> Option<CopyProposal> {
         let path = lock(&self.shared.edit)
             .session
             .as_ref()?
             .opened
             .path
             .clone();
-        if is_writable(folder(&path)) {
-            return None;
-        }
-        save::copy_proposal(&path)
+        save::copy_proposal(&path, stays_beside(&path))
     }
 
     fn save_session(&self, to: EditSave, chosen: Option<PathBuf>) -> EditResult<()> {
