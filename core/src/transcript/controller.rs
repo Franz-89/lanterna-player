@@ -94,6 +94,7 @@ struct Drawn {
     current: Option<usize>,
     shows: bool,
     can_save: bool,
+    can_translate: bool,
     target: String,
     spoken: Option<String>,
 }
@@ -104,6 +105,7 @@ pub struct Controller {
     settings: Settings,
     interface: String,
     casting: bool,
+    models_deleting: bool,
     shutting_down: bool,
     /// The number of the file load that is current.
     file: u64,
@@ -142,6 +144,7 @@ impl Controller {
             settings: Settings::default(),
             interface: String::new(),
             casting: false,
+            models_deleting: false,
             shutting_down: false,
             file: 0,
             loading: false,
@@ -188,14 +191,18 @@ impl Controller {
                 settings,
                 interface,
                 casting,
-            } => self.surroundings(settings, interface, casting, a),
+                models_deleting,
+            } => {
+                self.models_deleting = models_deleting;
+                self.surroundings(settings, interface, casting, a);
+            }
             Input::Opening { file } => {
                 self.file = file;
                 self.loading = true;
                 // The answer under way is for the load before and will not count.
                 self.look_up |= self.looking_up.take().is_some();
             }
-            Input::OpenRefused => self.loading = false,
+            Input::OpenRefused { loading } => self.loading &= loading,
             Input::Loaded { file, media } => self.loaded(file, media, a),
             Input::Closed { file } => self.closed(file, a),
             Input::AudioStream(stream) => self.audio_stream(stream, a),
@@ -282,12 +289,11 @@ impl Controller {
         !self.lines.is_empty() && self.run.is_none() && self.translating.is_none()
     }
 
-    /// The models are in use: they cannot be deleted.
+    /// The models are in use: they cannot be deleted, and no other feature may start a run by
+    /// itself. A translation counts also while it waits for text: it goes on by itself, and a run
+    /// started meanwhile would take its place.
     pub fn busy(&self) -> bool {
-        models_busy(
-            self.run.as_ref().map(|r| r.phase),
-            self.translating.as_ref().map(|t| t.phase),
-        )
+        self.translating.is_some() || models_busy(self.run.as_ref().map(|r| r.phase), None)
     }
 
     /// A question of a run waits for its answer: the next file does not start by itself over it.
@@ -303,6 +309,7 @@ impl Controller {
             current: self.current(),
             shows: self.show_translations,
             can_save: self.can_save(),
+            can_translate: self.can_translate(),
             target: self.target(),
             spoken: self.settings.speech_language.clone(),
         }
@@ -367,8 +374,14 @@ impl Controller {
         if file == self.file && !self.loading && same_path {
             let stream = media.audio_index;
             if let Some(known) = self.media.as_mut() {
+                // A length that was known stays.
+                let duration = match media.duration > 0.0 {
+                    true => media.duration,
+                    false => known.duration,
+                };
                 *known = Media {
                     audio_index: known.audio_index,
+                    duration,
                     ..media
                 };
             }
@@ -453,6 +466,10 @@ impl Controller {
         else {
             return;
         };
+        if self.models_deleting {
+            a.push(Action::ModelsBusy);
+            return;
+        }
         let session = self.next_session;
         self.next_session += 1;
         a.push(Action::Recognise(RecognitionRequest {
@@ -514,8 +531,8 @@ impl Controller {
                 if file != self.file || self.looking_up.take_if(|l| *l == asked).is_none() {
                     return;
                 }
-                // What a run already said is saved is newer.
-                if self.run.is_some() && (self.entry.percent > 0 || self.entry.text.srt.is_some()) {
+                // What a run said is saved, during it or at its end, is newer.
+                if self.entry.complete || self.entry.percent > 0 || self.entry.text.srt.is_some() {
                     return;
                 }
                 self.entry.percent = percent;
@@ -565,6 +582,7 @@ impl Controller {
                 self.entry.language = language;
                 self.read(srt.clone(), a);
                 self.entry.text.srt = Some(srt);
+                self.drop_needless_translation(a);
                 self.text_grew(a);
             }
             SpeechEvent::Measured { rtf, .. } => {

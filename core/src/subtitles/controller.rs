@@ -270,14 +270,16 @@ impl Controller {
         if same {
             return false;
         }
-        let model = self.settings.translation_choice != settings.translation_choice;
+        // Another model, or a processor check made elsewhere: the engine is another one.
+        let engine = self.settings.translation_choice != settings.translation_choice
+            || self.settings.translation_cpu_check != settings.translation_cpu_check;
         let mode = self.settings.subtitle_mode != settings.subtitle_mode;
         self.settings = settings.clone();
         self.interface = around.interface.to_string();
         self.casting = around.casting;
         self.panel_open = around.panel_open;
         self.models_in_use = around.models_in_use;
-        if model {
+        if engine {
             self.auto.engine.refresh();
         }
         if mode {
@@ -375,6 +377,11 @@ impl Controller {
             self.deleting = Deleting::Asking;
             a.push(Action::ConfirmDelete);
         }
+    }
+
+    /// The models are being deleted, or the question before it is open: no feature may start a run.
+    pub fn deleting(&self) -> bool {
+        self.deleting != Deleting::No
     }
 
     fn models_busy(&self) -> bool {

@@ -27,6 +27,7 @@ struct Bench {
     c: Controller,
     settings: Settings,
     casting: bool,
+    deleting: bool,
     file: u64,
 }
 
@@ -62,6 +63,7 @@ impl Bench {
             c: Controller::new(true),
             settings: Settings::default(),
             casting: false,
+            deleting: false,
             file: 0,
         };
         b.settings.speech_language = None;
@@ -79,6 +81,7 @@ impl Bench {
             settings: &self.settings,
             interface: "en",
             casting: self.casting,
+            models_deleting: self.deleting,
         }))
     }
 
@@ -492,7 +495,10 @@ fn a_refused_file_leaves_the_one_playing_as_it_was() {
     // The answer under way is for the load before.
     assert_eq!(b.does(Input::Opening { file: 2 }), []);
     assert_eq!(b.does(Input::Start), []);
-    let asked = b.does(Input::OpenRefused);
+    // Yet another one is on its way.
+    assert_eq!(b.does(Input::OpenRefused { loading: true }), []);
+    assert_eq!(b.does(Input::Start), []);
+    let asked = b.does(Input::OpenRefused { loading: false });
     assert!(matches!(&asked[..], [Action::LookUp(l)] if l.file == 2));
 }
 
@@ -612,6 +618,21 @@ fn a_length_known_later_is_looked_up_then() {
     };
     assert!(matches!(&b.does(update)[..], [Action::LookUp(_)]));
     assert_eq!(b.c.status(), Status::Empty);
+}
+
+#[test]
+fn a_reload_that_knows_less_keeps_the_length() {
+    let mut b = Bench::working();
+    let less = Media {
+        duration: 0.0,
+        ..media(SONG)
+    };
+    let update = Input::Loaded {
+        file: 1,
+        media: less,
+    };
+    assert_eq!(b.does(update), []);
+    assert!(matches!(b.c.status(), Status::Working { .. }));
 }
 
 #[test]
@@ -830,8 +851,11 @@ fn translation_starts_again_after_it_caught_up() {
     b.translation_ends(S + 1, TOutcome::UpTo);
     assert_eq!(b.c.translation(), Translation::Partial);
     b.does(Input::Start);
+    b.does(Input::ShowTranslations(false));
     let again = b.text(S + 2, TEXT);
     assert_eq!(translation_request(&again).session, S + 3);
+    // Hidden stays hidden: the user did not ask for this restart.
+    assert!(!b.c.shows_translations());
     // A translation the user stops does not come back.
     b.does(Input::StopTranslation);
     assert!(matches!(
@@ -927,6 +951,114 @@ fn a_processor_check_is_kept() {
     b.does(Input::StopTranslation);
     let verdicts = translation_request(&b.does(Input::Translate)).verdicts;
     assert_eq!(verdicts.session, Some(check));
+}
+
+#[test]
+fn a_late_lookup_answer_does_not_undo_a_run_that_is_over() {
+    let mut b = Bench::new();
+    b.load(media(SONG));
+    b.does(Input::Start);
+    b.finished(S, Outcome::Complete);
+    assert_eq!(b.found(Some(TEXT), 40, false), []);
+    assert_eq!(b.c.status(), Status::NoSpeech);
+
+    let mut b = Bench::new();
+    b.load(media(SONG));
+    b.does(Input::Start);
+    b.phase(S, Phase::Generating);
+    b.progress(S, 60);
+    b.does(Input::Stop);
+    assert_eq!(b.found(Some(TEXT), 40, false), []);
+    assert_eq!(b.c.status(), Status::Stopped { percent: 60 });
+}
+
+#[test]
+fn nothing_starts_while_the_models_are_deleted() {
+    let mut b = Bench::empty();
+    b.deleting = true;
+    b.around();
+    assert_eq!(b.does(Input::Start), [Action::ModelsBusy]);
+    b.deleting = false;
+    b.around();
+    assert_eq!(recognition(&b.does(Input::Start)).session, S);
+
+    let mut b = Bench::ready();
+    b.deleting = true;
+    b.around();
+    assert_eq!(b.does(Input::Translate), [Action::ModelsBusy]);
+    // Nothing to do anyway: nothing to say.
+    assert_eq!(b.does(Input::Start), []);
+
+    // A translation that waits for text goes on after the deletion.
+    let mut b = Bench::working();
+    b.does(Input::Translate);
+    b.translation_ends(S + 1, TOutcome::UpTo);
+    b.deleting = true;
+    b.around();
+    assert!(matches!(&b.text(S, TEXT)[..], [Action::ReadCues { .. }]));
+    b.deleting = false;
+    b.around();
+    assert_eq!(translation_request(&b.text(S, TEXT)).session, S + 2);
+}
+
+#[test]
+fn a_language_that_settles_as_the_target_stops_the_translation() {
+    let mut b = Bench::empty();
+    b.does(Input::Start);
+    b.phase(S, Phase::Generating);
+    let heard = |language: Option<&str>| SpeechEvent::Track {
+        session: S,
+        srt: TEXT.into(),
+        language: language.map(str::to_string),
+    };
+    b.event(heard(None));
+    b.does(Input::Translate);
+    let actions = b.event(heard(Some("it")));
+    assert!(matches!(
+        &actions[..],
+        [Action::ReadCues { .. }, Action::StopTranslation]
+    ));
+    assert_eq!(b.c.translation(), Translation::SameLanguage);
+    assert!(!b.c.can_translate());
+}
+
+#[test]
+fn translate_is_known_to_be_possible_or_not() {
+    let b = Bench::empty();
+    assert!(!b.c.can_translate(), "no text");
+    let mut b2 = Bench::ready();
+    assert!(b2.c.can_translate());
+    b2.casting = true;
+    assert_eq!(
+        b2.c.on(Input::Surroundings {
+            settings: &b2.settings,
+            interface: "en",
+            casting: true,
+            models_deleting: false,
+        }),
+        [Action::Changed]
+    );
+    assert!(!b2.c.can_translate());
+    b2.casting = false;
+    b2.around();
+    b2.does(Input::Translate);
+    assert!(!b2.c.can_translate(), "running");
+    b2.translation_ends(S, TOutcome::Complete);
+    assert!(!b2.c.can_translate(), "done");
+}
+
+#[test]
+fn a_translation_that_waits_still_keeps_the_models() {
+    let mut b = Bench::working();
+    b.does(Input::Translate);
+    b.translated(TranslateEvent::Phase {
+        session: S + 1,
+        phase: TPhase::Waiting,
+    });
+    b.finished(S, Outcome::Complete);
+    assert!(b.c.busy(), "it goes on in a moment");
+    b.translation_ends(S + 1, TOutcome::Complete);
+    assert!(!b.c.busy());
 }
 
 // ----- the shared parts

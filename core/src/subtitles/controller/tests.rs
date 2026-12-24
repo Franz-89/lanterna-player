@@ -756,13 +756,16 @@ fn an_application_that_measures_itself_looks_nothing_up() {
 #[test]
 fn models_used_by_a_transcript_are_not_deleted() {
     let mut b = Bench::playing();
+    assert!(!b.c.deleting());
     b.models_in_use = true;
     assert_eq!(b.does(Input::DeleteModels), ["ModelsBusy"]);
     b.models_in_use = false;
     assert_eq!(b.does(Input::DeleteModels), ["confirm delete"]);
     // The transcript began to work while the question was open.
+    assert!(b.c.deleting());
     b.models_in_use = true;
     assert_eq!(b.event(SpeechEvent::DeleteAnswer(true)), ["ModelsBusy"]);
+    assert!(!b.c.deleting());
 }
 
 #[test]

@@ -104,13 +104,18 @@ pub enum Input<'a> {
         interface: &'a str,
         /// A TV plays the file.
         casting: bool,
+        /// The models are being deleted (`deleting` of the subtitle controller).
+        models_deleting: bool,
     },
     /// A file was asked for. `file` is the new number of the load (see `events::file_changed`).
     Opening {
         file: u64,
     },
-    /// The file asked for could not be opened and the one before, if any, plays on.
-    OpenRefused,
+    /// The file asked for could not be opened and the one before, if any, plays on. `loading`: yet
+    /// another one is on its way.
+    OpenRefused {
+        loading: bool,
+    },
     /// A file is loaded. Said again with the same number when something about it got known.
     Loaded {
         file: u64,
@@ -157,6 +162,9 @@ pub enum Action {
     KeepTurboSpeed(f64),
     /// Keep the processor check in the settings.
     KeepCpuCheck(CpuCheck),
+    /// What was asked for cannot start while the models are deleted: say it as the subtitles do
+    /// (their `Notice::ModelsBusy`).
+    ModelsBusy,
     /// Status, lines or current line changed: draw again.
     Changed,
 }

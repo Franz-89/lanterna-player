@@ -275,6 +275,50 @@ fn a_stream_is_not_translated_but_an_opt_in_over_it_sets_the_engine_up() {
 }
 
 #[test]
+fn a_setup_waits_while_another_feature_uses_the_models() {
+    let mut b = Bench::new();
+    b.models_in_use = true;
+    assert_eq!(b.does(Input::AutomaticOption(true)), OPTION_ON);
+    b.models_in_use = false;
+    assert_eq!(b.plays(), ["probe"]);
+    // The models are taken again before the engine is known.
+    b.models_in_use = true;
+    assert_eq!(b.engine(MISSING), [""; 0]);
+    b.models_in_use = false;
+    assert_eq!(b.plays(), ["translate 1 setup"]);
+}
+
+#[test]
+fn a_setup_that_another_feature_ended_waits_for_it() {
+    let mut b = Bench::new();
+    b.does(Input::AutomaticOption(true));
+    assert_eq!(b.engine(MISSING), ["translate 1 setup"]);
+    // The translation of the other feature took the place of this run.
+    b.models_in_use = true;
+    let words = b.t_finished(1, TOutcome::Cancelled);
+    assert!(
+        !words.iter().any(|w| w.starts_with("translate")),
+        "{words:?}"
+    );
+    b.models_in_use = false;
+    assert_eq!(b.plays(), ["translate 2 setup"]);
+}
+
+#[test]
+fn a_processor_check_made_elsewhere_is_looked_at_again() {
+    let mut b = Bench::wanted(false);
+    b.engine(UNAVAILABLE);
+    assert_eq!(b.plays(), [""; 0]);
+    b.settings.translation_cpu_check = Some(CpuCheck {
+        cpu: "Test CPU".into(),
+        model: TranslationModel::Light.id().into(),
+        secs: 5.0,
+        limit: 20.0,
+    });
+    assert_eq!(b.plays(), ["probe"]);
+}
+
+#[test]
 fn a_refusal_turns_the_option_off_again() {
     for outcome in [
         TOutcome::Declined,
