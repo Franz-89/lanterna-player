@@ -12,11 +12,7 @@ use std::time::{Duration, Instant};
 pub mod children;
 pub(crate) mod pcm;
 pub(crate) mod pdeathsig;
-// Nothing outside the tests converts yet.
-#[cfg_attr(not(test), expect(dead_code))]
 mod progress;
-// Nothing outside the tests converts yet.
-#[cfg_attr(not(test), expect(unused_imports))]
 pub(crate) use progress::{file_arg, run_progress};
 
 pub(crate) const STDERR_LIMIT: u64 = 64 * 1024;
@@ -36,8 +32,10 @@ pub(crate) fn run_capture(
 pub(crate) const CANCELLED: &str = "cancelled";
 
 /// What [`run_progress`] says when the work stopped advancing.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) const STALLED: &str = "stalled";
+
+/// What [`run_progress`] says when a volume it was writing to has no room left.
+pub(crate) const DISK_FULL: &str = "disk full";
 
 /// Like [`run_capture`], and the process is killed as soon as `cancel` is set: the error is then [`CANCELLED`].
 pub(crate) fn run_capture_cancellable(

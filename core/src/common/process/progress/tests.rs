@@ -101,6 +101,26 @@ fn progress_lines_give_seconds() {
 }
 
 #[test]
+fn a_full_disk_is_told_by_any_of_its_lines() {
+    // What ffmpeg says of a failed write, with the error in the place of the reason.
+    let written = |reason: &str| {
+        format!(
+            "[aost#0:0/pcm_s16le @ 01] Error submitting a packet to the muxer: {reason}\r\n\
+             [out#0/wav @ 02] Error writing trailer: {reason}\r\n\
+             [out#0/wav @ 02] Error closing file: {reason}\r\n\
+             Conversion failed!\r\n"
+        )
+    };
+    assert!(says_disk_full(
+        written("No space left on device").as_bytes()
+    ));
+    assert!(says_disk_full(written("Disk quota exceeded").as_bytes()));
+    assert!(!says_disk_full(written("Permission denied").as_bytes()));
+    let named = b"file:C:\\No space left on device.flac: Invalid data found\n";
+    assert!(!says_disk_full(named));
+}
+
+#[test]
 fn n_a_and_cut_lines_are_ignored() {
     let mut progress = Progress::default();
     progress.read(b"out_time_us=2000000\n");

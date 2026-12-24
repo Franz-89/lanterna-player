@@ -337,18 +337,66 @@ fn a_name_is_listed_before_it_is_claimed() {
     let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
     let journal = Journal::open(cache.path()).unwrap();
     let file = filled(&reserved(dir.path(), "song"), &journal, b"mine");
-    let target = dir.path().join("song.wav");
-    let mut listed = Vec::new();
+    // A journal that takes no more lines: nothing that cannot be listed may be made.
+    let path = journal.0.path.clone();
+    *lock(&journal.0.file) = File::open(path).unwrap();
+    let mut renamed = false;
     let published = file.publish_with(|from, to| {
-        listed = lines_of(&journal);
+        renamed = true;
         fs::rename(from, to)
     });
-    assert_eq!(published.unwrap(), target);
-    assert!(listed.contains(&Line::Claimed(target.clone().into())));
+    assert!(published.is_err());
+    assert!(!renamed);
+    assert_eq!(listing(dir.path()), [] as [&str; 0]);
+}
+
+#[test]
+fn a_claim_that_cannot_be_removed_stays_listed() {
+    let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
+    let journal = Journal::open(cache.path()).unwrap();
+    let file = filled(&reserved(dir.path(), "song"), &journal, b"mine");
+    let target = dir.path().join("song.wav");
+    let mut held = None;
+    let published = file.publish_with(|_, to| {
+        held.get_or_insert_with(|| hold(to));
+        Err(io::ErrorKind::PermissionDenied.into())
+    });
+    assert_eq!(published, Err(Failure::CannotWrite));
     assert_eq!(
         lines_of(&journal).last(),
-        Some(&Line::Released(target.into()))
+        Some(&Line::Claimed(target.clone().into()))
     );
+    // Once it can be removed, the end of the batch does.
+    drop(held);
+    #[cfg(unix)]
+    allow_removal(dir.path(), true);
+    drop(journal);
+    assert!(!target.exists());
+    assert_eq!(journals(cache.path()), 0);
+}
+
+/// Makes the empty file `path` impossible to remove while the result lives: held open without
+/// sharing on Windows, elsewhere in a folder that cannot be written.
+#[cfg(windows)]
+fn hold(path: &Path) -> File {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn hold(path: &Path) {
+    allow_removal(path.parent().unwrap(), false);
+}
+
+#[cfg(unix)]
+fn allow_removal(dir: &Path, allow: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if allow { 0o755 } else { 0o555 };
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
 }
 
 /// What the journal of a running batch lists, read through the handle that holds its lock.

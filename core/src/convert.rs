@@ -10,25 +10,31 @@ use crate::cast::transcode::parse_encoder_list;
 use crate::common::process::run_capture;
 
 mod audio;
+mod batch;
 mod failure;
 mod format;
-// Nothing outside the tests runs a batch yet.
-#[cfg_attr(not(test), expect(dead_code))]
+mod lanes;
 mod output;
-
-// Nothing outside the tests plans a file yet.
-#[expect(dead_code)]
 mod plan;
-
-// Nothing outside the tests reads a file yet.
-#[cfg_attr(not(test), expect(dead_code))]
 mod read;
 
+pub use batch::{Batch, Event, Progress, Summary, Tools};
 pub use failure::*;
 pub use format::*;
+pub use lanes::Limits;
+pub use plan::Loss;
+pub use read::{AudioFacts, Cover, MediaFacts, Reader};
 
 #[cfg(test)]
 mod tests;
+
+// The helpers of the integration tests, loaded once for the unit tests that need the real libmpv.
+#[cfg(test)]
+#[path = "../tests/common/mpv.rs"]
+mod libmpv;
+#[cfg(test)]
+#[path = "../tests/common/paths.rs"]
+mod paths;
 
 /// Longest `ffmpeg` may take to list what it can do.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);

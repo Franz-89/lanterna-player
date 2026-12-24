@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{CANCELLED, STALLED, STDERR_LIMIT, pdeathsig, spawn_adopted};
+use super::{CANCELLED, DISK_FULL, STALLED, STDERR_LIMIT, pdeathsig, spawn_adopted};
 use crate::common::priority;
 
 /// What every run starts with: never read the keyboard, say only errors on stderr, report progress
@@ -131,12 +131,23 @@ pub(crate) fn file_arg(path: &Path) -> OsString {
     arg
 }
 
+/// Whether a line of `stderr` ends with what the system says of a volume with no room. It is rarely
+/// the last one: closing the file and the run itself have their own.
+fn says_disk_full(stderr: &[u8]) -> bool {
+    String::from_utf8_lossy(stderr)
+        .split(['\r', '\n'])
+        .map(str::trim_end)
+        .any(|line| {
+            line.ends_with("No space left on device") || line.ends_with("Disk quota exceeded")
+        })
+}
+
 /// Runs ffmpeg to the end. No total limit: it is stopped when `out_time_us`, `frame` and
 /// `total_size` all stand still for `stall` ([`STALLED`]), or when `cancel` is set ([`CANCELLED`]).
 /// `on_time` gets the seconds written so far, each time they grow, on the calling thread.
 ///
 /// `args` are the inputs, the streams and the outputs, paths as [`file_arg`]. The error of a failed
-/// run is the last line of stderr.
+/// run is [`DISK_FULL`] when the volume of an output filled up, else the last line of stderr.
 pub(crate) fn run_progress(
     program: &Path,
     args: &[OsString],
@@ -171,6 +182,9 @@ pub(crate) fn run_progress(
     let status = status?;
     if status.success() {
         return Ok(());
+    }
+    if says_disk_full(&stderr) {
+        return Err(DISK_FULL.into());
     }
     let line = last_line(&stderr);
     Err(if line.is_empty() {

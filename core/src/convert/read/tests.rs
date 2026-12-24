@@ -5,11 +5,7 @@ use std::time::Instant;
 
 use super::*;
 use crate::cast::media::{AudioCodec, Hdr, VideoCodec};
-
-#[path = "../../../tests/common/mpv.rs"]
-mod libmpv;
-#[path = "../../../tests/common/paths.rs"]
-mod paths;
+use crate::convert::{libmpv, paths};
 
 const SONG: &str = "audio/cover-embedded.mp3";
 

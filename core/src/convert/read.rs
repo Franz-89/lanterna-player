@@ -53,7 +53,7 @@ const GAMMA: &str = "video-params/gamma";
 const STOPPED: u64 = 1;
 
 /// A silent libmpv, kept by a worker and used for file after file.
-pub(crate) struct Reader {
+pub struct Reader {
     lib: Arc<MpvLib>,
     /// `None` after an instance was given up, until the next file.
     mpv: Option<Mpv>,

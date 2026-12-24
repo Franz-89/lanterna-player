@@ -186,11 +186,7 @@ impl Unfinished {
                     return Ok(target);
                 };
                 if attempt >= RENAME_TRIES {
-                    // Only while it is still the empty file made by the claim.
-                    if is_empty_file(&target) {
-                        let _ = fs::remove_file(&target);
-                    }
-                    self.release(&target);
+                    self.give_up(&target);
                     return Err(e.into());
                 }
                 attempt += 1;
@@ -234,6 +230,19 @@ impl Unfinished {
             }
             *number += 1;
         }
+    }
+
+    /// Removes the file made by the claim of `target`, only while it is still that empty file. A
+    /// claim whose file cannot be removed stays listed, so that clearing tries again.
+    fn give_up(&self, target: &Path) {
+        if is_empty_file(target)
+            && let Err(e) = fs::remove_file(target)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!("convert: cannot remove {}: {e}", target.display());
+            return;
+        }
+        self.release(target);
     }
 
     /// Lists that the name `target` is not claimed any more. Should that fail, clearing still

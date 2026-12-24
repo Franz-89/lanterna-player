@@ -9,14 +9,17 @@ const NICE: libc::c_int = 5;
 #[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests;
 
-/// Makes the program `cmd` starts run below normal priority; on Windows also without a window.
+/// Makes the program `cmd` starts run below normal priority; on Windows also without a window, so
+/// its streams must be piped or closed.
 pub fn lower_child(cmd: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
-        // One call: each `creation_flags` replaces the flags of the one before.
-        cmd.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0);
+        use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, DETACHED_PROCESS};
+        // No console at all: `CREATE_NO_WINDOW` makes a hidden one for each program, which costs
+        // half again of a short run. One call: each `creation_flags` replaces the flags of the one
+        // before.
+        cmd.creation_flags(DETACHED_PROCESS.0 | BELOW_NORMAL_PRIORITY_CLASS.0);
     }
     #[cfg(unix)]
     #[allow(unsafe_code)]
