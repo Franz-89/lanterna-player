@@ -373,7 +373,7 @@ fn silent(lib: &Arc<MpvLib>) -> Result<Mpv, Failure> {
 
 /// Whether `path` is an address rather than a file: `scheme://`, which takes in mpv's own `edl://`,
 /// `memory://` and `lavf://`. One letter before the colon is a drive.
-fn is_address(path: &Path) -> bool {
+pub(super) fn is_address(path: &Path) -> bool {
     let text = path.to_string_lossy();
     text.split_once("://").is_some_and(|(scheme, _)| {
         scheme.len() > 1

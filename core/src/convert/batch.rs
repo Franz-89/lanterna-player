@@ -111,7 +111,7 @@ pub(crate) trait Writer: Send + Sync {
 }
 
 /// The writer of audio and video.
-struct Ffmpeg(Option<PathBuf>);
+pub(super) struct Ffmpeg(pub(super) Option<PathBuf>);
 
 impl Ffmpeg {
     fn program(&self) -> Result<&Path, Failure> {
