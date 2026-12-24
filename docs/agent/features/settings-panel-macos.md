@@ -5,9 +5,9 @@ description: macOS settings overlay panel in Swift, its rows and changes, the sh
 tags: [settings, macos, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T17:16:37+01:00
+timestamp: 2026-12-24T23:07:10+01:00
 covers: [macos/Sources/Lanterna/panels/settings/**, macos/Tests/LanternaTests/panels/settings/**]
-src_hash: 9ba7a19d2d0c
+src_hash: ee063aa1838d
 ---
 PURPOSE: the settings overlay of the Mac app (⌘,), the rows of core (features/panel-models) in a Swift panel, minus the update and processor-check rows. Changes apply at once and the file is written. It is an overlay on the video window, not a separate window.
 ENTRY: `SettingsController.toggle` / `open` / `close` in `macos/Sources/Lanterna/panels/settings/SettingsController.swift`; rows `SettingsRows.rows(for:hardware:speechBytes:)`; change `SettingsRows.apply(_:to:)` (both thin calls to core through the bridge); save `PlayerController.updateSettings` (`macos/Sources/Lanterna/app/PlayerController.swift`) → `AppSettingsFile.save`.
