@@ -793,7 +793,8 @@ const bar4kLt = document.getElementById('race-4k-lt');
 const bar4kVlc = document.getElementById('race-4k-vlc');
 
 if (raceBtn && bar1080Lt && bar1080Vlc && bar4kLt && bar4kVlc) {
-  /* Relative bar lengths from the measured medians in bench-results.md */
+  /* When each first frame comes, as a share of the slowest one (measured medians in bench-results.md).
+     The bar widths in index.html are per row: VLC fills its bar, Lanterna's is its share of VLC's time. */
   const R_1080_LT = 0.544;
   const R_1080_VLC = 0.707;
   const R_4K_LT = 0.758;
