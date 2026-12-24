@@ -122,6 +122,11 @@ impl Shared {
         }
     }
 
+    /// What is on screen is a picture in tiles.
+    pub(super) fn is_in_tiles(&self) -> bool {
+        lock(&self.turn).tiles.is_some()
+    }
+
     /// What was added to the turn of the file on screen, in degrees.
     pub(super) fn added_turn(&self) -> u32 {
         {

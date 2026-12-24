@@ -1,7 +1,7 @@
 //! HEIC and AVIF pictures that their file turns and mirrors (`irot`, `imir`), against the real libmpv.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::common::mpv::run_mpv;
 use crate::common::poll::poll_until;
@@ -137,6 +137,13 @@ fn a_picture_in_tiles_is_turned_by_the_user_and_leaves_nothing_behind() {
         assert_eq!(f.player.source_rotation().unwrap(), 90);
 
         let shot = dir.path().join("shot.png");
+        let began = Instant::now();
+        f.player.screenshot(&shot).unwrap();
+        let took = began.elapsed();
+        assert!(
+            took < Duration::from_millis(1500),
+            "a capture took {took:?}"
+        );
         let shows = |what: &str, expected: &image::RgbImage| {
             // A turn draws the picture again in the background.
             let mut seen = None;

@@ -5,9 +5,9 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T13:28:17+01:00
+timestamp: 2026-12-24T13:51:23+01:00
 covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/format.rs, core/src/image/heif/**, core/src/image/heif.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/mirror.rs, core/src/engine/player/refine.rs, core/tests/common/heif.rs, core/tests/integration/heif.rs, core/tests/integration/image.rs, core/tests/integration/orientation.rs, core/tests/fixtures/image/**]
-src_hash: d33526cf0265
+src_hash: 8b24b112435e
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
@@ -57,6 +57,7 @@ GOTCHAS:
 - mpv shows no property that says a picture is mirrored, and its `window` capture on `gpu-next` leaves the mirror out: check with pixels of the screen (`edit_preview.rs`, `every_orientation_looks_the_same_on_screen`, `heif_pictures_look_on_screen_as_their_file_turns_them`).
 - A turn (`video-rotate`) makes mpv seek in the still: a demuxer that cannot seek ends playback and leaves a black window. ∴ JPEG loads with `demuxer-lavf-format=jpeg_pipe` (`seek_options`; FFmpeg would pick `jpeg_mpf` for a photo with an index of pictures) and icons are converted. File-local options also reach what `video-add` opens: `free_demuxer_choice` clears the name first. A new format goes in core/tests/integration/rotation_seek.rs.
 - `video-params/rotate` holds the file's turn plus the user's (0 for tiles), `dw`/`dh` are before rotation: swap once.
+- Picture in tiles: `video-params` (before the filters) says `auto` for its colours, `video-out-params` the filter's ∴ nothing waits for the two to agree (`is_in_tiles` in `wait_for_log_colors`).
 - `vo=null` reports `osd-dimensions` 0x0: headless tests set the viewport with `Player::simulate_viewport`.
 - Lock order: `file` → `v360_apply` → `image_view`; nothing locks `file` while holding `v360_apply`. `sharper` and `prefetch` are leaf locks.
 - Picture workers hold the player weakly and are never joined: shutdown does not wait for them.
