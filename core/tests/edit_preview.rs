@@ -28,7 +28,7 @@ mod icc;
 mod window;
 use common::mpv::run_mpv;
 use common::poll::poll_until;
-use heif_files::{Codec, Turned, heif};
+use heif_files::{Codec, Turned, coloured_heif, heif};
 use window::{TestWindow, pump};
 
 const WINDOW: (i32, i32) = (640, 360);
@@ -719,6 +719,61 @@ fn times_of_opening_and_of_a_change() {
                 rig.settle(300);
             }
         }
+        rig.finish();
+    });
+}
+
+/// The picture, whose numbers are Display P3, in sRGB; colours outside are clipped.
+fn p3_in_srgb(picture: &image::RgbImage) -> image::RgbImage {
+    let p3 = lanterna_core::image::edit::ColorSpace::display_p3();
+    let (to_srgb, curve) = (p3.to_srgb(), p3.transfer());
+    let mut out = picture.clone();
+    for pixel in out.pixels_mut() {
+        let light = pixel.0.map(|v| curve.decode(f32::from(v) / 255.0));
+        pixel.0 = to_srgb.map(|row| {
+            let v: f32 = row.iter().zip(light).map(|(m, l)| m * l).sum();
+            (curve.encode(v).min(1.0) * 255.0).round() as u8
+        });
+    }
+    out
+}
+
+/// Display P3 in a profile, as phones write it, beside a PNG with the same colours worked out here.
+#[test]
+#[ignore = "opens a window; run by hand"]
+fn a_wide_picture_in_tiles_has_its_colours_on_screen() {
+    run_mpv(600, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = Rig::new(&dll);
+        rig.window.raise();
+        rig.player
+            .set_mpv_property("gamut-mapping-mode", "clip")
+            .unwrap();
+        let p3 = icc::matrix_profile(icc::P3, &icc::srgb_parametric());
+        let colr = [b"prof", p3.as_slice()].concat();
+        let turned = Turned {
+            left_turns: 3,
+            mirror: None,
+        };
+        let png = dir.path().join("expected.png");
+        p3_in_srgb(&turned.seen()).save(&png).unwrap();
+        let expected = look(&rig, dir.path(), &png);
+        let mut wrong = Vec::new();
+        for (codec, extension) in [(Codec::Hevc, "heic"), (Codec::Av1, "avif")] {
+            let look = |colr: Option<&[u8]>| {
+                let path = dir.path().join(format!("{}.{extension}", colr.is_some()));
+                std::fs::write(&path, coloured_heif(codec, true, turned, colr)).unwrap();
+                look(&rig, dir.path(), &path)
+            };
+            let name = format!("{codec:?}");
+            let seen = look(Some(&colr));
+            // Enlarged, the noise of the compression counts too; shrunk, the colours alone do.
+            wrong.extend(differences(&name, &seen, &expected, 7.0));
+            wrong.extend(differences(&name, &seen[..1], &expected[..1], 1.5));
+            let lost = spot_difference(&look(None)[0].1, &expected[0].1);
+            assert!(lost > 3.0, "the check does not see a lost profile: {lost}");
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         rig.finish();
     });
 }

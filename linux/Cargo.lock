@@ -1403,7 +1403,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-core"
-version = "0.8.1"
+version = "1.0.0"
 dependencies = [
  "alass-core",
  "basisu",
@@ -1442,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-linux"
-version = "0.8.1"
+version = "1.0.0"
 dependencies = [
  "gtk4",
  "lanterna-core",

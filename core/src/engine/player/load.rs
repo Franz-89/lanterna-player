@@ -798,7 +798,7 @@ impl Shared {
                 .source_path()
                 .unwrap_or_else(|| self.mpv.get_property_string("path").unwrap_or_default()),
         };
-        self.begin_turn(f.tiles_turn().filter(|_| is_image));
+        self.begin_turn(f.tiles().filter(|_| is_image));
         let (key, prefs, choice) = if is_image {
             (
                 None,

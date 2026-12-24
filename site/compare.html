@@ -11,7 +11,9 @@
 <meta property="og:url" content="https://lanternaplayer.com/compare.html">
 <meta property="og:image" content="https://lanternaplayer.com/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="lanterna.ico">
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="theme-color" content="#0b0d13">
 <link rel="canonical" href="https://lanternaplayer.com/compare.html">
 <meta name="site-kind" content="software">
@@ -76,14 +78,15 @@
           <div class="wrap grid">
             <div class="menu-col span-3">
               <p class="t-label">Playback</p>
-              <a href="index.html#playlist">Folder playlists<span>Next and previous with N and P</span></a>
+              <a href="index.html#playlist">Folder playlists<span>Next and previous with N and P; arrows for photos and 3D</span></a>
               <a href="index.html#settings">Settings panel<span>Languages, subtitles, hardware decode</span></a>
               <a href="index.html#speed">Startup speed<span>First frames against VLC</span></a>
             </div>
             <div class="menu-col span-3">
               <p class="t-label">Beyond playback</p>
-              <a href="index.html#cameras">360° cameras<span>Insta360 and DJI files, stitched</span></a>
-              <a href="index.html#subtitles">Subtitles from speech<span>Made and translated on your computer</span></a>
+              <a href="index.html#photos">Photos and 3D models<span>Viewer, editor, RAW, Blender files</span></a>
+              <a href="index.html#cameras">360° cameras<span>Insta360, DJI and GoPro MAX files</span></a>
+              <a href="index.html#subtitles">Subtitles from speech<span>Generated, synced and translated locally</span></a>
               <a href="index.html#cast">Cast to a TV<span>DLNA smart TVs at home</span></a>
             </div>
             <div class="menu-col span-3">
@@ -95,6 +98,7 @@
           </div>
         </div>
       </div>
+      <div class="nav__item"><a class="nav__link" href="index.html#photos">Photos</a></div>
       <div class="nav__item"><a class="nav__link" href="index.html#cameras">Cameras</a></div>
       <div class="nav__item"><a class="nav__link" href="index.html#features">Features</a></div>
       <div class="nav__item"><a class="nav__link" href="formats.html">Formats</a></div>
@@ -114,7 +118,7 @@
     <div class="wrap"><div class="hero-text grid hero__grid">
       <div class="hero__text span-5">
         <h1 id="hero-h">Lanterna and VLC media player compared</h1>
-        <p class="hero__lead">What each player does that the other does not, feature by feature. Checked against VLC 3.0.24 and the VLC 4 test builds on 19 December 2026.</p>
+        <p class="hero__lead">What each player does that the other does not, feature by feature, for video and music. Lanterna also opens photos and 3D models; this page makes no claim about what VLC does with them. Checked against VLC 3.0.24 and the VLC 4 test builds on 19 December 2026.</p>
         <div class="btn-row"><a class="btn btn--primary" href="index.html#download" data-download-btn>Download Lanterna</a><a class="btn btn--secondary" href="#vlc-ahead">See where VLC is ahead</a></div>
         <p class="hero__proof">Every VLC claim has a source at the end of this page.</p>
       </div>
@@ -142,11 +146,12 @@
         </div>
         <div class="span-6 start-7">
           <ul class="rows cmp-rows" aria-label="Where Lanterna is ahead of VLC">
-            <li><span class="rows__name">360° camera files</span><span class="rows__value">Raw Insta360 .insv and DJI .osv files play stitched with the camera’s calibration, and supported Insta360 models are levelled. VLC needs a separate stitching tool and manual rotation.</span></li>
-            <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Made and translated on your computer from Lanterna’s own menu (on a Mac, Apple Silicon; the Linux Flatpak makes subtitles but does not translate). VLC showed a demo in January 2025; today it takes third-party add-ons.</span></li>
-            <li><span class="rows__name">Seek bar previews</span><span class="rows__value">Frame thumbnails with time and chapter ticks; chapter titles show on Windows and Linux, ticks only on a Mac. VLC 3 shows the time and chapter titles; thumbnails need a separate helper.</span></li>
+            <li><span class="rows__name">360° camera files</span><span class="rows__value">Raw Insta360 .insv, DJI .osv and 5.6K GoPro MAX .360 play stitched with camera calibration, and supported Insta360 models are levelled; split clips and AVCHD folders join automatically. VLC needs separate stitching tools.</span></li>
+            <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Generated, synced to audio and translated on your computer (Apple Silicon on a Mac; the Linux Flatpak generates and syncs without translating), with complete .srt files saved next to the video and two tracks at once. VLC needs add-ons for speech, audio sync and secondary subtitles in VLC 3.</span></li>
+            <li><span class="rows__name">Series &amp; phone remote</span><span class="rows__value">Episode order, skip intro and credits (by chapter or by sound fingerprint), next-episode countdown, sleep timer and a QR-paired phone browser remote.</span></li>
+            <li><span class="rows__name">Seek bar previews</span><span class="rows__value">Frame thumbnails with chapter names, time and chapter ticks. VLC 3 shows the time and chapter titles; thumbnails need a separate helper.</span></li>
             <li><span class="rows__name">DLNA TVs</span><span class="rows__value">A list of TVs, conversion when needed and subtitles in one place. VLC 3 streams and converts to UPnP TVs by hand (it casts to Chromecast in one click); VLC 4 adds DLNA output.</span></li>
-            <li><span class="rows__name">Resume and tracks</span><span class="rows__value">Automatic resume, Continue watching, delays and rotation kept per file, and subtitle rules that read the audio language.</span></li>
+            <li><span class="rows__name">Resume and tracks</span><span class="rows__value">Automatic resume, Continue watching, delays, rotation and speed kept per file (and carried across a playlist), plus subtitle rules that read the audio language.</span></li>
             <li><span class="rows__name">Startup speed</span><span class="rows__value">518 against 674 ms to the first frame of a 1080p H.264 file, and 722 against 953 ms for 4K HDR10 HEVC: median of nine runs on one Windows 10 PC.</span></li>
           </ul>
         </div>
@@ -165,10 +170,10 @@
         <div class="span-6 start-7">
           <ul class="rows cmp-rows" aria-label="Where VLC is ahead of Lanterna">
             <li><span class="rows__name">Discs and capture</span><span class="rows__value">DVD, Blu-ray, Audio CD and VCD, capture devices and desktop recording.</span></li>
-            <li><span class="rows__name">Network</span><span class="rows__value">Links and streams, NAS and UPnP sources, and Chromecast.</span></li>
+            <li><span class="rows__name">Network</span><span class="rows__value">Web-page streams and non-HTTP protocols, NAS and UPnP sources, and Chromecast.</span></li>
             <li><span class="rows__name">Conversion and streaming</span><span class="rows__value">Remuxing, converting to files and streaming out.</span></li>
             <li><span class="rows__name">Queue and navigation</span><span class="rows__value">Playlist files, editable and saved queues, bookmarks, jump to a time, codec details.</span></li>
-            <li><span class="rows__name">Sound and picture</span><span class="rows__value">A 10-band equalizer, spatializer, HDMI passthrough, any rotation angle and more picture filters.</span></li>
+            <li><span class="rows__name">Sound and picture</span><span class="rows__value">A 10-band equalizer, spatializer, any video rotation angle and more video picture filters.</span></li>
             <li><span class="rows__name">Add-ons and control</span><span class="rows__value">Lua extensions, skins, custom keys, mouse gestures and a web interface.</span></li>
             <li><span class="rows__name">Platforms</span><span class="rows__value">Windows on x86, x64 and ARM64, plus phones and tablets.</span></li>
           </ul>
@@ -190,9 +195,10 @@
           <tbody>
             <tr class="cmp-group"><th scope="rowgroup" colspan="3">Playback</th></tr>
             <tr><th scope="row">Formats and hardware decoding</th><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Speed, frame by frame, chapters</th><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Resume where you stopped</th><td>Never, Ask or Always</td><td>Automatic, with tracks and delays</td></tr>
+            <tr><th scope="row">Speed, frame by frame, chapters</th><td>Yes</td><td>Yes; speed kept across playlists and per file</td></tr>
+            <tr><th scope="row">Resume where you stopped</th><td>Never, Ask or Always</td><td>Automatic, with tracks, delays and speed</td></tr>
             <tr><th scope="row">Repeat, A-B loop, shuffle</th><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Skip intro, next episode, sleep timer</th><td class="is-no">No</td><td>Yes (chapters or audio mark; pause, close, suspend, shut down)</td></tr>
             <tr><th scope="row">Go to a time, bookmarks</th><td>Yes</td><td class="is-no">No</td></tr>
             <tr><th scope="row">Several files as one playlist</th><td>Yes</td><td>Yes</td></tr>
             <tr><th scope="row">Playlist panel</th><td>Editable queue</td><td>List and jump</td></tr>
@@ -205,7 +211,7 @@
             <tr><th scope="row">Output device</th><td>Yes</td><td>Yes</td></tr>
             <tr><th scope="row">Clearer dialogue</th><td>In the settings</td><td>One key</td></tr>
             <tr><th scope="row">Equalizer</th><td>Yes</td><td class="is-no">No</td></tr>
-            <tr><th scope="row">Audio passthrough</th><td>Yes</td><td>Upcoming Windows release</td></tr>
+            <tr><th scope="row">Audio passthrough</th><td>Yes</td><td>AC-3, E-AC-3, DTS, DTS-HD and TrueHD</td></tr>
             <tr><th scope="row">Volume above 100%</th><td>Up to 200%</td><td>Up to 130%</td></tr>
           </tbody>
           <tbody>
@@ -214,10 +220,11 @@
             <tr><th scope="row">Delay</th><td>Yes</td><td>Kept per file</td></tr>
             <tr><th scope="row">Size and background</th><td>Yes</td><td>Yes</td></tr>
             <tr><th scope="row">Lifted above the controls</th><td>Margin setting</td><td>Automatic</td></tr>
-            <tr><th scope="row">Made from the speech</th><td>Add-ons only</td><td>Built in</td></tr>
-            <tr><th scope="row">Translated</th><td>Add-ons only</td><td>Built in, on your computer; Apple Silicon on a Mac, not in the Linux Flatpak</td></tr>
+            <tr><th scope="row">Made from the speech</th><td>Add-ons only</td><td>Built in; saved as .srt next to the video</td></tr>
+            <tr><th scope="row">Translated</th><td>Add-ons only</td><td>Built in, on your computer (Apple Silicon on Mac, not in Linux Flatpak); saved as .srt</td></tr>
+            <tr><th scope="row">Synced with audio</th><td>Manual delay</td><td>Automatic alignment to speech (keeps original file)</td></tr>
             <tr><th scope="row">Downloaded from the internet</th><td>VLSub extension</td><td class="is-no">No</td></tr>
-            <tr><th scope="row">Two subtitles at once</th><td>VLC 4 test builds</td><td class="is-no">No</td></tr>
+            <tr><th scope="row">Two subtitles at once</th><td>VLC 4 test builds</td><td>Yes, with own delay, position and “Also show the original”</td></tr>
           </tbody>
         </table>
       </div>
@@ -230,6 +237,7 @@
       <div class="section-head">
         <h2 id="more-h">Video, window, network and TV</h2>
         <p>VLC 4 will add a second subtitle, TV output and native Picture-in-Picture on Mac. It has no release date yet.</p>
+        <p>Lanterna also opens 72 photo types (three more on Windows), with an editor, and 12 3D model types. They are not in this table because this page makes no claim about VLC there.</p>
       </div>
       <div class="fm-table-wrap" role="region" aria-labelledby="more-h" tabindex="0">
         <table class="fm-table cmp-table">
@@ -237,27 +245,29 @@
           <tbody>
             <tr class="cmp-group"><th scope="rowgroup" colspan="3">Video</th></tr>
             <tr><th scope="row">Fill, rotation, deinterlacing</th><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Picture filters and effects</th><td>Yes</td><td class="is-no">No</td></tr>
-            <tr><th scope="row">360° and 180° video</th><td>Viewpoint controls</td><td>Inertia and an orientation widget</td></tr>
-            <tr><th scope="row">Raw Insta360 and DJI files</th><td>Separate stitching tools</td><td>Stitched as they play</td></tr>
-            <tr><th scope="row">Seek bar previews</th><td>Time and chapter titles</td><td>Frame thumbnails; chapter titles on Windows and Linux</td></tr>
+            <tr><th scope="row">Video picture filters and effects</th><td>Yes</td><td class="is-no">No for video (Log colours and .cube LUTs only); the photo editor has its own light, colour, curves and effects</td></tr>
+            <tr><th scope="row">360° and 180° video</th><td>Viewpoint controls</td><td>Inertia, wheel zoom and orientation widget</td></tr>
+            <tr><th scope="row">Raw Insta360, DJI and GoPro MAX files</th><td>Separate stitching tools</td><td>Stitched as they play (5.6K for GoPro MAX); spatial video played flat</td></tr>
+            <tr><th scope="row">Seek bar previews</th><td>Time and chapter titles</td><td>Frame thumbnails and chapter names</td></tr>
           </tbody>
           <tbody>
             <tr class="cmp-group"><th scope="rowgroup" colspan="3">Window and system</th></tr>
             <tr><th scope="row">Picture-in-Picture</th><td>Minimal window and Always on top</td><td>One key; kept on top except on Linux with Wayland</td></tr>
             <tr><th scope="row">List of shortcuts</th><td>In the settings</td><td>F1 overlay</td></tr>
+            <tr><th scope="row">Playback statistics</th><td>Media information</td><td>Live panel with one-click copy (Ctrl+I / ⌘I)</td></tr>
             <tr><th scope="row">Custom keys, mouse gestures</th><td>Yes</td><td class="is-no">No</td></tr>
             <tr><th scope="row">Interface languages</th><td>Many</td><td>10</td></tr>
-            <tr><th scope="row">Install and updates</th><td>Portable ZIP, update notices</td><td>Per-user install, silent updates on Windows</td></tr>
+            <tr><th scope="row">Install and updates</th><td>Portable ZIP, update notices</td><td>Per-user install; silent updates on Windows, Flatpak repo on Linux</td></tr>
           </tbody>
           <tbody>
             <tr class="cmp-group"><th scope="rowgroup" colspan="3">Network and TV</th></tr>
-            <tr><th scope="row">Open a link or a stream</th><td>Yes</td><td>HTTP(S), HLS and DASH in the upcoming Windows release</td></tr>
+            <tr><th scope="row">Open a link or a stream</th><td>Yes</td><td>Direct HTTP(S), HLS and DASH</td></tr>
             <tr><th scope="row">NAS and network shares</th><td>Yes</td><td>Shared-folder paths only</td></tr>
             <tr><th scope="row">DLNA smart TVs</th><td>By hand in VLC 3</td><td>A list of TVs, conversion, subtitles</td></tr>
+            <tr><th scope="row">Phone remote control</th><td>Web interface, third-party apps</td><td>Built-in LAN browser remote with QR code</td></tr>
             <tr><th scope="row">Chromecast</th><td>Yes</td><td class="is-no">No</td></tr>
             <tr><th scope="row">Discs, conversion, recording, capture</th><td>Yes</td><td class="is-no">No</td></tr>
-            <tr><th scope="row">Extensions, skins, web remote</th><td>Yes</td><td class="is-no">No</td></tr>
+            <tr><th scope="row">Extensions, skins</th><td>Yes</td><td class="is-no">No</td></tr>
           </tbody>
         </table>
       </div>
@@ -308,7 +318,7 @@
     <div class="closing__cta close--word">
       <div class="section-head--split">
         <div>
-          <h2 id="close-h">Play your next video or album</h2>
+          <h2 id="close-h">Open your next video, song, photo or 3D model</h2>
           <p class="t-lead">Free for Windows 10 and 11, macOS 14 or later and Linux.</p>
         </div>
         <a class="btn btn--primary" href="index.html#download" data-download-btn>Download Lanterna<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
@@ -320,7 +330,7 @@
       <div class="grid">
         <div class="span-4 footer__col">
           <h3>Player</h3>
-          <ul><li><a href="index.html#cameras">360° cameras</a></li><li><a href="index.html#subtitles">Subtitles from speech</a></li><li><a href="index.html#cast">Cast to a TV</a></li></ul>
+          <ul><li><a href="index.html#photos">Photos and 3D models</a></li><li><a href="index.html#cameras">360° cameras</a></li><li><a href="index.html#subtitles">Subtitles from speech</a></li><li><a href="index.html#cast">Cast to a TV</a></li></ul>
         </div>
         <div class="span-4 footer__col">
           <h3>Guides</h3>
@@ -328,7 +338,7 @@
         </div>
         <div class="span-4 footer__col">
           <h3>Project</h3>
-          <ul><li><a href="https://github.com/Franz-89/lanterna-player" rel="noopener">GitHub</a></li><li><a href="https://github.com/Franz-89/lanterna-player/releases" rel="noopener">All releases</a></li></ul>
+          <ul><li><a href="https://github.com/Franz-89/lanterna-player" rel="noopener">GitHub</a></li><li><a href="news.html">What's new</a></li><li><a href="https://github.com/Franz-89/lanterna-player/releases" rel="noopener">All releases</a></li></ul>
         </div>
       </div>
       <div class="footer__legal">

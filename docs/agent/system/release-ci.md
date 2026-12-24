@@ -5,17 +5,17 @@ description: GitHub workflows (CI, DCO, Linux, release, pages, whisper-runtime),
 tags: [ci, release, github-actions, libmpv, whisper]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T15:43:02+01:00
+timestamp: 2026-12-24T13:18:17+01:00
 covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, tools/check-versions.sh, tools/gen-rust-notices.py, tools/test_gen_rust_notices.py, CONTRIBUTING.md]
-src_hash: 37b45ff274bf
+src_hash: ccc63cc7a170
 ---
 PURPOSE: Every PR is built and tested on the three platforms; a merge to `main` with a new version creates the GitHub release as a draft (Windows installer, macOS DMG and library sources, two signed Flatpak bundles), which the owner signs and publishes with `windows/installer/sign-release.ps1`; service builds publish the libmpv bundle and the speech engines the apps download. This card is the map of those pipelines.
 ENTRY: `.github/workflows/ci.yml`, `dco.yml`, `linux.yml`, `release.yml`, `pages.yml`, `whisper-runtime.yml`; `windows/installer/sign-release.ps1`; `libmpv/build-libmpv.sh`; `CONTRIBUTING.md`
 FLOW:
-1. PR or push to `initial-development`/`main`/`linux-development` → `ci.yml` (concurrency cancels older runs): jobs `agent-cards`, `versions` (same version in every manifest) and `site` (the bundle the site deploy would publish has every file the pages load); job `windows` (`windows-2025`: fetch libmpv asset, fmt, clippy `-D warnings`, tests), job `macos` (`xcode-27`: restore or build libmpv with `macos/tools/build-deps.sh`, fmt, clippy, `cargo test` in `macos/ffi`, `brew install glslang`, generators, `swift test --skip FileAssociationTests`), job `linux` (`ubuntu-latest` with a Fedora container for GTK: build, clippy, test, core tests, fmt). Nothing is signed or packaged here.
+1. PR or push to `initial-development`/`main`/`linux-development` → `ci.yml` (concurrency cancels older runs): jobs `agent-cards`, `versions` (same version in every manifest) and `site` (the bundle the site deploy would publish has every file the pages load; the release notes are all readable, `tools/test_site_news.py` passes and the news page builds from a sample list); job `windows` (`windows-2025`: fetch libmpv asset, fmt, clippy `-D warnings`, tests), job `macos` (`xcode-27`: restore or build libmpv with `macos/tools/build-deps.sh`, fmt, clippy, `cargo test` in `macos/ffi`, `brew install glslang`, generators, `swift test --skip FileAssociationTests`), job `linux` (`ubuntu-latest` with a Fedora container for GTK: build, clippy, test, core tests, fmt). Nothing is signed or packaged here.
 2. PR by anyone but the repository owner → `dco.yml`: every non-merge commit needs `Signed-off-by: Name <email>`.
 3. `linux.yml` (push/PR on `main` and `linux-development` touching `linux/`, `core/`, `shared/i18n|theme|build`): the Flatpak x86_64 build only; the native build, clippy and tests are the `linux` job of `ci.yml`.
-4. `pages.yml`: deploys `site/` to GitHub Pages (push to `main`/`initial-development`) with, under `/flatpak`, the signed Flatpak repository rebuilt from the latest published release; a published release triggers it too (features/website-video).
+4. `pages.yml`: deploys `site/` to GitHub Pages (push to `main`/`initial-development`, also when `docs/release-notes/**` changes) with the "What's new" page, home line and `news.xml` built from the notes of the published releases (`gh release list`; a failed list fails the deploy) and, under `/flatpak`, the signed Flatpak repository rebuilt from the latest published release; a published release triggers it too (features/website-video).
 5. Release (`release.yml`, push to `main` or manual dispatch; `publish` input off = dry run, artifacts kept 7 days; only a run on `main` can publish):
 - `prepare`: version = `windows/Cargo.toml`; `tools/check-versions.sh` (also the `versions` job of `ci.yml`, so a forgotten bump fails the pull request) requires core, kit, setup, macos/ffi, linux `Cargo.toml`, `macos/Info.plist` `CFBundleShortVersionString` and the newest `<release>` in the Linux metainfo to equal it; `docs/release-notes/v<version>.md` must exist and be non-empty; if tag `v<version>` exists the run ends successfully with nothing to release.
 - `build` (Windows): clippy, tests, `windows/installer/build.ps1` → `Lanterna-Setup-<version>-x64.exe` (+ SHA-256).
@@ -40,7 +40,7 @@ RULES:
 - Generated Rust notices include the `alass-core` copyright and GPL grant from its source header and the nested libfvad licence, patent grant and authors from `webrtc-vad`.
 - The Windows ffmpeg service build enables the raw signed 16-bit PCM muxer for subtitle sync. Existing bundles can pipe the same PCM with WAVE framing.
 - A merge to `main` without a version bump releases nothing.
-- Bump all version carriers together and write versioned release notes in `docs/release-notes/vX.Y.Z.md` when preparing a release.
+- Bump all version carriers together and write versioned release notes in `docs/release-notes/vX.Y.Z.md` when preparing a release. The headline comment `<!-- news: one line, at most 90 characters -->` goes on the first line of that file (invisible on GitHub, shown on the website's "What's new" page and home line once the release is published); an optional `<!-- news-image: media/x.jpg | alt text -->` goes on the next line, naming a picture that is under `site/`. `tools/site_news.py check` in the `site` job fails on an unreadable file or a too long headline.
 - Release notes are not edited by the workflow; the macOS and Linux sections are appended in `publish`.
 - The macOS app is ad-hoc signed, not notarized. The runner never signs Windows files: the Certum cloud certificate needs the owner's one-time code, so only `sign-release.ps1` signs and publishes.
 - A draft is invisible to users, the Windows updater and the site; only publishing makes a release live.

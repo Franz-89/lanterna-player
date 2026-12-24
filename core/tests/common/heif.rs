@@ -86,6 +86,11 @@ struct Item {
 
 /// A file with the picture whole, or as two rows of two `tiles` that belong to a `grid` item.
 pub fn heif(codec: Codec, tiles: bool, turned: Turned) -> Vec<u8> {
+    coloured_heif(codec, tiles, turned, None)
+}
+
+/// The same with a colour box (`colr`) of this content.
+pub fn coloured_heif(codec: Codec, tiles: bool, turned: Turned, colr: Option<&[u8]>) -> Vec<u8> {
     let (item_kind, brand, names): (&[u8; 4], &[u8; 4], [&[u8]; 5]) = match codec {
         Codec::Av1 => (
             b"av01",
@@ -118,6 +123,13 @@ pub fn heif(codec: Codec, tiles: bool, turned: Turned) -> Vec<u8> {
 
     let mut properties = vec![ispe(STORED.0, STORED.1)];
     let mut orientation = Vec::new();
+    // Phones give the colours to the tiles as well as to the picture.
+    let mut of_tiles = Vec::new();
+    if let Some(colr) = colr {
+        properties.push(bx(b"colr", colr));
+        of_tiles.push(properties.len() as u8);
+        orientation.push(properties.len() as u8);
+    }
     if turned.left_turns > 0 {
         properties.push(bx(b"irot", &[turned.left_turns]));
         orientation.push(properties.len() as u8);
@@ -142,7 +154,7 @@ pub fn heif(codec: Codec, tiles: bool, turned: Turned) -> Vec<u8> {
                 id,
                 kind: *item_kind,
                 data,
-                properties: vec![quarter, config],
+                properties: [vec![quarter, config], of_tiles.clone()].concat(),
             })
             .collect();
         items.push(Item {

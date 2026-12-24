@@ -5,8 +5,10 @@ use std::time::{Duration, Instant};
 
 use crate::common::mpv::run_mpv;
 use crate::common::poll::poll_until;
-use crate::heif_files::{Codec, Turned, heif};
+use crate::heif_files::{Codec, Turned, coloured_heif, heif};
+use crate::icc;
 use crate::support::*;
+use image::ImageDecoder;
 use lanterna_core::EditSave;
 use lanterna_core::image::edit::Adjustments;
 
@@ -197,6 +199,102 @@ fn a_picture_in_tiles_is_turned_by_the_user_and_leaves_nothing_behind() {
         assert_eq!(prop(&f, "vf"), "");
         assert_eq!(f.player.source_rotation().unwrap(), 0);
         shows("the next file", &upright);
+        f.player.shutdown();
+    });
+}
+
+/// mpv's join of the tiles drops the profile and the code points of the file.
+#[test]
+fn a_picture_in_tiles_keeps_its_colours() {
+    run_mpv(120, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let f = start(&dll, |_| {});
+        f.player.simulate_viewport(1000.0, 800.0);
+        let turned = Turned {
+            left_turns: 3,
+            mirror: None,
+        };
+        let expected = turned.seen();
+        let p3 = icc::matrix_profile(icc::P3, &icc::srgb_parametric());
+        let p3 = [b"prof", p3.as_slice()].concat();
+        let pq = [&b"nclx"[..], &[0, 9, 0, 16, 0, 9, 0]].concat();
+        let shown = |what: &str| prop(&f, &format!("video-out-params/{what}"));
+        for (codec, extension) in [(Codec::Hevc, "heic"), (Codec::Av1, "avif")] {
+            let write = |name: &str, tiles: bool, colr: &[u8]| {
+                let path = dir.path().join(format!("{name}.{extension}"));
+                std::fs::write(&path, coloured_heif(codec, tiles, turned, Some(colr))).unwrap();
+                path
+            };
+
+            open(&f, &write("hdr", true, &pq));
+            assert_eq!(
+                (shown("primaries"), shown("gamma")),
+                ("bt.2020".into(), "pq".into())
+            );
+
+            let ready = f.rec.edit_ready.lock().unwrap().len();
+            f.player.edit_begin().unwrap();
+            wait_for(20, "the picture read", || {
+                f.rec.edit_ready.lock().unwrap().len() > ready
+            });
+            let editable = f.rec.edit_ready.lock().unwrap().last().copied();
+            assert_eq!(
+                editable,
+                Some(false),
+                "HDR would be saved as something else"
+            );
+            f.player.edit_end().unwrap();
+
+            // A turn of the user does not take the colours away, and the copy has the numbers and the
+            // profile of the file, as the one of a whole picture has.
+            for tiles in [true, false] {
+                open(
+                    &f,
+                    &write(if tiles { "tiles" } else { "whole" }, tiles, &p3),
+                );
+                if tiles {
+                    let colours = || (shown("primaries"), shown("gamma"));
+                    assert_eq!(colours(), ("display-p3".into(), "srgb".into()));
+                    f.player.set_rotation(180).unwrap();
+                    wait_for(10, "the turn", || prop(&f, "vf").contains("rotate=270"));
+                    // Not known for a moment while mpv changes the filter.
+                    wait_for(10, "the colours after the turn", || {
+                        colours() == ("display-p3".into(), "srgb".into())
+                    });
+                    f.player.set_rotation(0).unwrap();
+                }
+                let ready = f.rec.edit_ready.lock().unwrap().len();
+                f.player.edit_begin().unwrap();
+                wait_for(20, "the picture read", || {
+                    f.rec.edit_ready.lock().unwrap().len() > ready
+                });
+                let mirrored = Adjustments {
+                    mirror: true,
+                    ..Adjustments::default()
+                };
+                f.player.edit_set(mirrored).unwrap();
+                let saved = f.rec.edit_saved.lock().unwrap().len();
+                f.player.edit_save(EditSave::Copy).unwrap();
+                wait_for(30, "the save", || {
+                    f.rec.edit_saved.lock().unwrap().len() > saved
+                });
+                let copy = match f.rec.edit_saved.lock().unwrap().last().unwrap() {
+                    Ok(saved) => saved.path.clone(),
+                    Err(e) => panic!("the copy: {e}"),
+                };
+                let seen = off(&copy, &image::imageops::flip_horizontal(&expected));
+                assert!(
+                    seen.is_some_and(|d| d < 4.0),
+                    "{codec:?}, {tiles}: {seen:?}"
+                );
+                let mut decoder = image::ImageReader::open(&copy)
+                    .unwrap()
+                    .into_decoder()
+                    .unwrap();
+                assert_eq!(decoder.icc_profile().unwrap().as_deref(), Some(&p3[4..]));
+                f.player.edit_end().unwrap();
+            }
+        }
         f.player.shutdown();
     });
 }
