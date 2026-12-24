@@ -83,6 +83,9 @@ libwebp-sys = "0.14"
 ravif = { version = "0.13", default-features = false }
 imgref = "1"
 rgb = "0.8"
+# The AVIF container and the alpha channel around the SVT-AV1 of the bundled `ffmpeg`.
+avif-serialize = "0.8"
+rav1e = { version = "0.8", default-features = false }
 
 # The tests of the optional download run with the plain `cargo test -p lanterna-core`: the `ureq` ones on
 # Linux and macOS, the ones with a fake transport everywhere.

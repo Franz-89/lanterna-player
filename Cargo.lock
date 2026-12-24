@@ -1287,6 +1287,7 @@ name = "lanterna-core"
 version = "1.0.0"
 dependencies = [
  "alass-core",
+ "avif-serialize",
  "basisu",
  "dirs",
  "draco-core",
@@ -1307,6 +1308,7 @@ dependencies = [
  "meshopt",
  "naga",
  "png",
+ "rav1e",
  "ravif",
  "rawler",
  "rayon",
