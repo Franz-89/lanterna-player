@@ -26,7 +26,7 @@ fn source_of(
 
 /// The picture as it is meant to be seen. Orientation 1, or a number that is no orientation, gives
 /// the picture itself.
-pub(super) fn upright(pixels: PixelBuf, orientation: u8) -> Result<PixelBuf> {
+pub(in crate::image) fn upright(pixels: PixelBuf, orientation: u8) -> Result<PixelBuf> {
     if !(2..=8).contains(&orientation) {
         return Ok(pixels);
     }
