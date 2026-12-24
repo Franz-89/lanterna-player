@@ -75,7 +75,7 @@ impl Shared {
             Err(e) => {
                 self.restore_playing(&playing);
                 self.flip_rows(f.is_mirrored());
-                self.swap_turn(f.tiles());
+                self.sync_swapped_turn(&f);
                 return Err(e);
             }
         };
@@ -147,7 +147,7 @@ impl Shared {
             let _apply = lock(&self.v360_apply);
             self.restore_playing(&playing);
             self.flip_rows(f.is_mirrored());
-            self.swap_turn(f.tiles());
+            self.sync_swapped_turn(f);
             lock(&self.image_view).motion_active = false;
             lock(&self.state).motion = false;
         }

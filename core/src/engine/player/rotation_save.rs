@@ -9,13 +9,14 @@
 //!
 //! Only the net turn is written: after [`SAVE_DELAY`] without another turn, and at once when the
 //! file is left or the player ends. A worker writes, one at a time; a turn made while it writes is
-//! written after it. Only a plain JPEG file is saved (no converted picture, address or 360 view).
+//! written after it. Only a plain JPEG, HEIC or TIFF file is saved (no converted picture, animation,
+//! address or 360 view).
 
 use std::sync::{Condvar, Mutex};
 
 use super::*;
-use crate::image::ImageFormat;
 use crate::image::rotate_file::{FileIdentity, SaveError, Saved, compose, save_orientation};
+use crate::image::{ImageFormat, MapPlace, format_of_path};
 
 type SaveResult = std::result::Result<Saved, SaveError>;
 
@@ -270,21 +271,35 @@ fn run(job: &Job) -> SaveResult {
 }
 
 impl Shared {
-    /// A file loaded: the picture on screen is a JPEG file that can be saved, or not.
+    /// A file loaded: the picture on screen is a file that can be saved, or not.
     pub(super) fn rotation_begin(&self, file: Option<SavedFile>) {
         lock(&self.rotation.state).begin(file);
         // What was on screen and is not now is written at once.
         self.wake_events();
     }
 
-    /// Whether the picture just loaded can be saved: a plain JPEG file, not a converted copy.
+    /// Whether the picture at `path` may be one that can be saved, by its name: what is read before
+    /// the load to tell a later change of the file.
+    pub(super) fn savable_name(path: &Path) -> bool {
+        matches!(
+            format_of_path(path),
+            Some(ImageFormat::Jpeg | ImageFormat::Heif | ImageFormat::Tiff)
+        )
+    }
+
+    /// Whether the picture just loaded can be saved: a plain JPEG, HEIC or TIFF file, not a
+    /// converted copy. A TIFF only under its own extension: a camera file is a TIFF inside.
     pub(super) fn savable_file(
         generation: u64,
         path: &Path,
         sniffed: Option<&crate::image::Sniffed>,
         identity: Option<FileIdentity>,
     ) -> Option<SavedFile> {
-        let sniffed = sniffed.filter(|s| s.format == ImageFormat::Jpeg && !s.animated)?;
+        let sniffed = sniffed.filter(|s| match s.format {
+            ImageFormat::Jpeg | ImageFormat::Heif => !s.animated,
+            ImageFormat::Tiff => !s.animated && format_of_path(path) == Some(ImageFormat::Tiff),
+            _ => false,
+        })?;
         Some(SavedFile::new(
             generation,
             path.to_path_buf(),
@@ -367,8 +382,11 @@ impl Shared {
         if f.generation != shift.generation {
             return;
         }
-        if let Some(map) = f.gain_map.as_mut() {
-            map.offset = shift.apply(map.offset);
+        // The map of a HEIC is found by its item, which keeps its number.
+        if let Some(map) = f.gain_map.as_mut()
+            && let MapPlace::Jpeg { offset, .. } = &mut map.place
+        {
+            *offset = shift.apply(*offset);
         }
         if let Some(MotionSource::Embedded { offset, .. }) = f.motion.as_mut() {
             *offset = shift.apply(*offset);

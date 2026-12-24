@@ -14,8 +14,8 @@ use crate::image::edit::{PixelBuf, Samples, picture_samples};
 const MAX_DECODE_BYTES: usize = 3_200_000_000;
 
 /// A decoded PNG with what its chunks say about it.
-pub(super) struct Decoded {
-    pub(super) pixels: PixelBuf,
+pub(in crate::image) struct Decoded {
+    pub(in crate::image) pixels: PixelBuf,
     pub(super) icc: Option<Vec<u8>>,
     pub(super) cicp: Option<[u8; 4]>,
     pub(super) exif: Option<Vec<u8>>,
@@ -29,7 +29,7 @@ fn io(e: impl std::fmt::Display) -> CoreError {
     CoreError::Io(format!("PNG: {e}"))
 }
 
-pub(super) fn read(path: &Path) -> Result<Decoded> {
+pub(in crate::image) fn read(path: &Path) -> Result<Decoded> {
     let file = File::open(path)?;
     let mut decoder = png::Decoder::new_with_limits(
         BufReader::new(file),

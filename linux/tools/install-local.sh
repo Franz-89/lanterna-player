@@ -32,7 +32,7 @@ uninstall() {
     rm -f "$BIN_DIR/lanterna"
   fi
   rm -f "$APPS_DIR/$APP_ID.desktop" "$MIME_DIR/packages/$APP_ID.xml"
-  # Rebuild the MIME database while the packages folder still exists, so the two types disappear from it.
+  # Rebuild the MIME database while the packages folder still exists, so its types disappear from it.
   command -v update-mime-database >/dev/null && [ -d "$MIME_DIR/packages" ] && update-mime-database "$MIME_DIR" 2>/dev/null || true
   prune "$MIME_DIR/packages"
   for size in "${SIZES[@]}"; do

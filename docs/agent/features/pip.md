@@ -5,9 +5,9 @@ description: The compact, small video window (Picture-in-Picture) on each platfo
 tags: [pip, window, compact]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T14:07:31+01:00
+timestamp: 2026-12-24T19:36:04+01:00
 covers: [windows/src/pip/**, windows/src/pip.rs, macos/Sources/Lanterna/pip/**, macos/Tests/LanternaTests/pip/**, linux/src/pip/**, linux/src/pip.rs]
-src_hash: b4d1f3610c91
+src_hash: fd6e3d97e308
 ---
 PURPOSE: lets the user keep a small video on screen while working. It is the same main window restyled as a compact player (never a second window or the OS-native PiP), so video layer, renderer and controls are untouched and nothing draws twice. Toggle: key I / menu entry; Restore, Esc, F, double click leave.
 ENTRY: Windows windows/src/pip/app_pip.rs (App::toggle_pip, enter_pip, leave_pip, display_aspect), windows/src/pip/window.rs (enter_pip, leave_pip, refit_pip, constrain_aspect, pip_hit), windows/src/pip/ui_pip.rs (Ui::set_pip → BarMode::Pip); macOS macos/Sources/Lanterna/pip/PlayerWindow+Pip.swift (enterPip, leavePip, refitPip), PipGeometry.swift, ControlsController+Pip.swift; Linux linux/src/pip.rs (enter_pip, leave_pip, refit_pip, PipState), linux/src/pip/ui.rs (Controller toggle/enter/leave, leave_pip_for_audio).

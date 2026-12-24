@@ -145,7 +145,7 @@ pub enum Update {
     SlowPlayback,
     /// A file of a selection could not be opened and the next one is on its way.
     FileSkipped,
-    /// The turn of a JPEG photo could not be written to its file: it stays on the view only.
+    /// The turn of a photo could not be written to its file: it stays on the view only.
     RotationNotSaved,
     /// The player levels the horizon (or stops) as the settings now say: the 360 picture is drawn
     /// differently.
