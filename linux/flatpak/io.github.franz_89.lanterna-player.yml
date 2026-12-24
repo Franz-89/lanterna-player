@@ -5,7 +5,7 @@
 # --enable-gpl/--enable-nonfree), like the Windows and Mac builds and like Flathub's mpv and Celluloid:
 # the runtime's own FFmpeg is the patent-free subset, and the codecs-extra extension is not something
 # an app can depend on for libavcodec's full decoder set. GTK, HarfBuzz, FreeType, FriBidi, dav1d,
-# libva, libdrm, Mesa and PipeWire/PulseAudio come from the runtime.
+# libva, libdrm, Mesa, PipeWire/PulseAudio, libogg, libvorbis and Opus come from the runtime.
 app-id: io.github.franz_89.lanterna-player
 runtime: org.gnome.Platform
 runtime-version: '51'
@@ -76,6 +76,52 @@ modules:
           stable-only: true
           url-template: https://www.freedesktop.org/software/uchardet/releases/uchardet-$version.tar.xz
 
+  # The encoder libraries of FFmpeg for file conversion that are built here: LAME (MP3) and SVT-AV1
+  # (AV1), the versions the Windows and Mac builds use. Ogg, Vorbis and Opus are the runtime's (the
+  # SDK has their headers and pkg-config files).
+  - name: lame
+    config-opts:
+      - --disable-static
+      # The library alone: FFmpeg decodes MP3 itself.
+      - --disable-frontend
+      - --disable-decoder
+    post-install:
+      - install -Dm644 COPYING /app/share/lanterna/licenses/lame-COPYING
+      - install -Dm644 LICENSE /app/share/lanterna/licenses/lame-LICENSE
+    sources:
+      - type: archive
+        url: https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz
+        sha256: 9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11
+        x-checker-data:
+          type: anitya
+          project-id: 12523
+          stable-only: true
+          url-template: https://downloads.sourceforge.net/project/lame/lame/$version/lame-$version.tar.gz
+
+  - name: svt-av1
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_APPS=OFF
+      - -DBUILD_TESTING=OFF
+      - -DSVT_AV1_LTO=OFF
+    post-install:
+      - install -Dm644 ../LICENSE.md /app/share/lanterna/licenses/SVT-AV1-LICENSE.md
+      - install -Dm644 ../LICENSE-BSD2.md /app/share/lanterna/licenses/SVT-AV1-LICENSE-BSD2.md
+      - install -Dm644 ../PATENTS.md /app/share/lanterna/licenses/SVT-AV1-PATENTS.md
+      - install -Dm644 ../third_party/fastfeat/LICENSE /app/share/lanterna/licenses/SVT-AV1-fastfeat-LICENSE
+    sources:
+      - type: archive
+        url: https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.3.0/SVT-AV1-v4.3.0.tar.bz2
+        sha256: 9223ce06e6172ad41357ed23b3b00f036e03794b86b0e20ea9ccb3f648b8955d
+        x-checker-data:
+          type: anitya
+          project-id: 24271
+          stable-only: true
+          url-template: https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v$version/SVT-AV1-v$version.tar.bz2
+
   - name: ffmpeg
     config-opts:
       - --enable-shared
@@ -105,10 +151,19 @@ modules:
       # (whisper-server's input), hence pcm_s16le and wav. Decoders, demuxers and filters
       # (aresample, via libswresample) are left at their defaults. The S/PDIF muxer is what mpv's
       # audio-spdif uses to pass AC-3, E-AC-3, DTS, DTS-HD and TrueHD untouched to an amplifier.
+      # File conversion adds MP3 (LAME), FLAC, ALAC, Opus, Vorbis, 24-bit PCM, AV1 (SVT-AV1), GIF and
+      # MP4 and WebVTT subtitles, muxed to MP3, FLAC, M4A, Opus, OGG, AIFF, MKV, MOV, MP4, WebM, GIF
+      # and an image pipe. The post-install below requires every name of these two lists.
       - --disable-encoders
-      - --enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi,pcm_s16le
+      - --enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi,pcm_s16le,libmp3lame,flac,alac,libopus,libvorbis,pcm_s24le,pcm_s16be,pcm_s24be,movtext,gif,libsvtav1,webvtt
       - --disable-muxers
-      - --enable-muxer=mpegts,adts,srt,wav,spdif
+      - --enable-muxer=mpegts,adts,srt,wav,spdif,mp3,flac,ipod,opus,ogg,aiff,matroska,mov,webm,gif,image2pipe,webvtt,mp4
+      - --enable-libmp3lame
+      - --enable-libopus
+      - --enable-libvorbis
+      - --enable-libsvtav1
+      # FFmpeg looks for LAME without pkg-config, so the header folder of the modules is named here.
+      - --extra-cflags=-I/app/include
       # The `subtitles` filter that burns text subtitles into a converted video.
       - --enable-libass
       - --enable-libdav1d
@@ -118,6 +173,22 @@ modules:
     post-install:
       - install -Dm644 COPYING.LGPLv2.1 /app/share/lanterna/licenses/FFmpeg-COPYING.LGPLv2.1
       - install -Dm644 LICENSE.md /app/share/lanterna/licenses/FFmpeg-LICENSE.md
+      # The build proves itself inside the sandbox: every encoder and muxer asked for, and the LGPL.
+      - |
+        set -e
+        ffmpeg() { /app/bin/ffmpeg -hide_banner "$@"; }
+        version="$(ffmpeg -version)"
+        case "$version" in *--enable-gpl*|*--enable-nonfree*|*--enable-version3*) echo "ffmpeg is not plain LGPL" >&2; exit 1 ;; esac
+        encoders="$(ffmpeg -encoders)"
+        # (mov_text is what configure calls movtext.)
+        for e in png mjpeg aac ac3 srt h264_vaapi hevc_vaapi pcm_s16le libmp3lame flac alac libopus libvorbis \
+            pcm_s24le pcm_s16be pcm_s24be mov_text gif libsvtav1 webvtt; do
+          echo "$encoders" | grep -E "^ [A-Z.]+ $e " >/dev/null || { echo "ffmpeg has no $e encoder" >&2; exit 1; }
+        done
+        muxers="$(ffmpeg -muxers)"
+        for m in mpegts adts srt wav spdif mp3 flac ipod opus ogg aiff matroska mov webm gif image2pipe webvtt mp4; do
+          echo "$muxers" | grep -E "^ [D ]E +$m " >/dev/null || { echo "ffmpeg has no $m muxer" >&2; exit 1; }
+        done
     sources:
       - type: archive
         url: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz

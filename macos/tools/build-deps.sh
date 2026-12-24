@@ -15,7 +15,8 @@
 # and --enable-nonfree, mpv with -Dgpl=false; the other libraries are LGPL or permissive (see licences below).
 #
 # Nothing is taken from Homebrew: the build tools that are usually installed with it (pkg-config, meson, ninja,
-# nasm) are built from source into the cache too. Only Xcode's command line tools, python3, curl and tar are used.
+# nasm, and CMake for the libraries that need it) are built from source into the cache too. Only Xcode's command line
+# tools, python3, curl and tar are used.
 set -euo pipefail
 
 MIN_MACOS=14.0  # LSMinimumSystemVersion in Info.plist, platforms in Package.swift
@@ -44,6 +45,8 @@ NINJA=(ninja 1.13.2 https://github.com/ninja-build/ninja/archive/refs/tags/v1.13
   974d6b2f4eeefa25625d34da3cb36bdcebe7fbce40f4c16ac0835fd1c0cbae17)
 MESON=(meson 1.12.1 https://github.com/mesonbuild/meson/releases/download/1.12.1/meson-1.12.1.tar.gz
   ab0a6ca09f8ef70c564c8241fb5a23957886a0b53fb58412b5e07eaf07dba743)
+CMAKE=(cmake 4.5.2 https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2.tar.gz
+  643d30d1e939eaf827a9a8c4f1ec3ff67c2f6df9f8b90dc523f2c37eb545a2a7)
 # Libraries, in build order.
 FRIBIDI=(fribidi 1.0.18 https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz
   1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f)
@@ -55,6 +58,18 @@ LIBASS=(libass 0.17.5 https://github.com/libass/libass/releases/download/0.17.5/
   2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc)
 DAV1D=(dav1d 1.5.5 https://code.videolan.org/videolan/dav1d/-/archive/1.5.5/dav1d-1.5.5.tar.bz2
   afc5378daba30eafd11d7b4f0ec863270d7b175f38393a2e1e0ff76f3a45c8b9)
+# Encoder libraries of FFmpeg: LAME (MP3, LGPL-2.0+), Ogg, Vorbis and Opus (BSD-3-Clause), SVT-AV1 (AV1,
+# BSD-3-Clause-Clear with the AOM patent licence). SVT-AV1 publishes no checksum for its archive.
+LAME=(lame 4.1 https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz
+  9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11)
+OGG=(libogg 1.3.6 https://downloads.xiph.org/releases/ogg/libogg-1.3.6.tar.xz
+  5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061)
+VORBIS=(libvorbis 1.3.7 https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.xz
+  b33cc4934322bcbf6efcbacf49e3ca01aadbea4114ec9589d1b1e9d20f72954b)
+OPUS=(opus 1.6.1 https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
+  6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1)
+SVTAV1=(svt-av1 4.3.0 https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.3.0/SVT-AV1-v4.3.0.tar.bz2
+  9223ce06e6172ad41357ed23b3b00f036e03794b86b0e20ea9ccb3f648b8955d)
 FFMPEG=(ffmpeg 9.1 https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
   1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433)
 LIBPLACEBO=(libplacebo 7.387.0 https://code.videolan.org/videolan/libplacebo/-/archive/v7.387.0/libplacebo-v7.387.0.tar.bz2
@@ -126,12 +141,13 @@ unpack() {
 }
 
 # --package-sources DIR: the corresponding source of the bundled libraries. The build tools (pkgconf, nasm, ninja,
-# meson) are not part of the app and are left out; everything the dylibs and the ffmpeg program are built from is in.
+# meson, CMake) are not part of the app and are left out; everything the dylibs and the ffmpeg program are built from
+# is in.
 if [ -n "$package_dir" ]; then
   tools_here="$(cd "$(dirname "$0")" && pwd)"
   mkdir -p "$package_dir/sources" "$package_dir/patches"
-  for spec in FRIBIDI FREETYPE HARFBUZZ LIBASS DAV1D FFMPEG LIBPLACEBO PL_GLAD PL_JINJA PL_MARKUPSAFE PL_FAST_FLOAT \
-      PL_VULKAN_HEADERS MPV; do
+  for spec in FRIBIDI FREETYPE HARFBUZZ LIBASS DAV1D LAME OGG VORBIS OPUS SVTAV1 FFMPEG LIBPLACEBO PL_GLAD PL_JINJA \
+      PL_MARKUPSAFE PL_FAST_FLOAT PL_VULKAN_HEADERS MPV; do
     eval "pkg=(\"\${$spec[@]}\")"
     cp "$(fetch "${pkg[@]}")" "$package_dir/sources/"
   done
@@ -151,7 +167,8 @@ patches/       the changes made to a source archive before building. mpv ${MPV[1
                library is patched.
 build-deps.sh  the script that builds all of it (versions, configure flags, patches), as used for the release:
                bash build-deps.sh builds a universal (arm64 + x86_64) libmpv into
-               ~/Library/Caches/lanterna-deps/universal/lib. It needs Xcode's command line tools, python3 and curl.
+               ~/Library/Caches/lanterna-deps/universal/lib. It needs Xcode's command line tools, python3 and curl;
+               the other build tools (CMake among them) it downloads and builds itself.
 
 Lanterna's own source, including this script, is at https://github.com/Franz-89/lanterna-player (macos/tools).
 You may replace any of these libraries with your own build: the app loads them from Contents/Frameworks.
@@ -202,6 +219,17 @@ build_tools() {
     printf '#!/bin/sh\nexec "%s" "%s/meson/meson.py" "$@"\n' "$PYTHON" "$tools" > "$tools/bin/meson"
     chmod +x "$tools/bin/meson"
     done_stamp tool-meson "$key"
+  fi
+  key="${CMAKE[1]}"
+  if ! up_to_date tool-cmake "$key"; then
+    a="$(fetch "${CMAKE[@]}")"; unpack "$a" "$work/tool-cmake"
+    log "build cmake ${CMAKE[1]}"
+    (cd "$work/tool-cmake" && ./bootstrap --prefix="$tools" --parallel="$jobs" -- -DCMAKE_USE_OPENSSL=OFF \
+      -DCMAKE_BUILD_TYPE=Release "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local" >"$work/tool-cmake.log" 2>&1 \
+      && make -j"$jobs" >>"$work/tool-cmake.log" 2>&1 && make install >>"$work/tool-cmake.log" 2>&1) \
+      || { tail -40 "$work/tool-cmake.log" >&2; exit 1; }
+    rm -rf "$work/tool-cmake"  # its build tree is large and the CI caches this folder
+    done_stamp tool-cmake "$key"
   fi
 }
 
@@ -259,6 +287,25 @@ meson_pkg() {
   fi
 }
 
+# cmake_pkg ARCH NAME SRC_DIR [cmake options...]: shared libraries with absolute install names, as meson and
+# libtool write them (merge() turns them into @rpath).
+cmake_pkg() {
+  local arch="$1" name="$2" src="$3"; shift 3
+  local build="$work/$arch/$name-build" logf="$work/$arch/$name.log"
+  rm -rf "$build"
+  log "[$arch] $name"
+  if ! { cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
+           -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_NAME_DIR="$prefix/lib" -DBUILD_SHARED_LIBS=ON \
+           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_OSX_ARCHITECTURES="$arch" \
+           -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_MACOS" -DCMAKE_OSX_SYSROOT="$SDKROOT" -DCMAKE_PREFIX_PATH="$prefix" \
+           "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "$@" \
+         && cmake --build "$build" -j"$jobs" && cmake --install "$build"; } >"$logf" 2>&1; then
+    echo "build-deps: $name ($arch) failed, last lines of $logf:" >&2
+    tail -40 "$logf" >&2
+    exit 1
+  fi
+}
+
 # The options below are part of each package's stamp key: changing them rebuilds that package and the ones after it.
 FRIBIDI_OPTS=(-Ddocs=false -Dbin=false -Dtests=false)
 FREETYPE_OPTS=(-Dbrotli=disabled -Dbzip2=disabled -Dharfbuzz=disabled -Dpng=disabled -Dzlib=internal -Dtests=disabled)
@@ -271,8 +318,18 @@ LIBASS_OPTS=(-Dfontconfig=disabled -Ddirectwrite=disabled -Dcoretext=enabled -Dl
   -Drequire-system-font-provider=true -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled
   -Dcheckasm=disabled)
 DAV1D_OPTS=(-Denable_asm=true -Denable_tools=false -Denable_examples=false -Denable_tests=false -Denable_docs=false)
+# Encoder libraries, shared like the others. LAME without its frontend and MP3 decoder (FFmpeg decodes MP3 itself);
+# its SSE and NEON intrinsics are detected by its configure. SVT-AV1 is the encoder alone, with its assembly (nasm on
+# x86_64, NEON on arm64).
+LAME_OPTS=(--enable-shared --disable-static --disable-frontend --disable-decoder)
+OGG_OPTS=(-DBUILD_TESTING=OFF -DINSTALL_DOCS=OFF)
+VORBIS_OPTS=(-DBUILD_TESTING=OFF)
+OPUS_OPTS=(-Dtests=disabled -Dextra-programs=disabled -Ddocs=disabled)
+SVTAV1_OPTS=(-DBUILD_APPS=OFF -DBUILD_TESTING=OFF -DSVT_AV1_LTO=OFF)
 # Decoding: every LGPL decoder, demuxer, parser and filter stays (the formats in VideoFiles.extensions and their
-# audio). Encoders and muxers only for what Lanterna needs: MJPEG and PNG (screenshots, thumbnails) and, for casting
+# audio). Encoders and muxers only for what Lanterna needs: MJPEG and PNG (screenshots, thumbnails); for file
+# conversion MP3 (LAME), AAC, FLAC, ALAC, Opus, Vorbis, 16 and 24-bit PCM, AV1 (SVT-AV1), GIF and MP4 subtitles,
+# muxed to MP3, FLAC, M4A, Opus, OGG, WAV, AIFF, MKV, MOV, MP4, WebM, GIF and an image pipe; and, for casting
 # to a TV, AAC/AC-3 audio, text subtitles (WebVTT, SRT) and VideoToolbox hardware video (no x264, which is GPL),
 # muxed to MPEG-TS, MP4, HLS, WebVTT, SRT and ADTS, plus 16 kHz PCM in WAV (the speech recognizer's chunks). The
 # `ffmpeg` command-line program is built from the same configure (--enable-ffmpeg) and linked to the same dylibs, so
@@ -286,12 +343,16 @@ DAV1D_OPTS=(-Denable_asm=true -Denable_tools=false -Denable_examples=false -Dena
 # audio-spdif uses to pass AC-3, E-AC-3, DTS, DTS-HD and TrueHD untouched to an amplifier. No devices.
 # VideoToolbox gives hardware decoding and encoding, AudioToolbox the system audio codecs. --disable-autodetect keeps the result the same on every Mac whatever is installed. No iconv: mpv converts
 # subtitle charsets itself (and FFmpeg's configure, with autodetection off, enables it without linking libiconv).
+# verify_ffmpeg requires every name of these two lists in the finished build.
+FFMPEG_ENCODERS=mjpeg,png,aac,ac3,webvtt,srt,h264_videotoolbox,hevc_videotoolbox,pcm_s16le,libmp3lame,flac,alac,libopus,libvorbis,pcm_s24le,pcm_s16be,pcm_s24be,movtext,gif,libsvtav1
+FFMPEG_MUXERS=mpegts,mp4,hls,webvtt,srt,adts,wav,spdif,mp3,flac,ipod,opus,ogg,aiff,matroska,mov,webm,gif,image2pipe
 FFMPEG_OPTS=(--disable-autodetect --disable-programs --enable-ffmpeg --disable-doc --disable-avdevice --enable-network
-  --enable-securetransport --enable-libxml2 --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_videotoolbox,hevc_videotoolbox,pcm_s16le
-  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav,spdif --disable-devices --disable-debug
+  --enable-securetransport --enable-libxml2 --disable-encoders --enable-encoder="$FFMPEG_ENCODERS"
+  --disable-muxers --enable-muxer="$FFMPEG_MUXERS" --disable-devices --disable-debug
   --disable-protocols --enable-protocol=file,pipe,subfile,data,http,https,httpproxy,tcp,tls,crypto
   --enable-pthreads --enable-zlib --enable-bzlib --disable-iconv --enable-videotoolbox --enable-audiotoolbox
-  --enable-libdav1d --enable-libass --enable-shared --disable-static)
+  --enable-libdav1d --enable-libass --enable-libmp3lame --enable-libopus --enable-libvorbis --enable-libsvtav1
+  --enable-shared --disable-static)
 LIBPLACEBO_OPTS=(-Dopengl=enabled -Dvulkan=disabled -Dd3d11=disabled -Dglslang=disabled -Dshaderc=disabled
   -Dlcms=disabled -Dlibdovi=disabled -Dunwind=disabled -Dxxhash=disabled -Ddemos=false -Dtests=false)
 # libmpv only, as the app uses it: render API on OpenGL (gl-cocoa) with VideoToolbox interop, CoreAudio output,
@@ -339,6 +400,26 @@ build_arch() {
     meson_pkg "$arch" libass "$work/$arch/libass" "${LIBASS_OPTS[@]}"; }
   build_dav1d() { a="$(fetch "${DAV1D[@]}")"; unpack "$a" "$work/$arch/dav1d"
     meson_pkg "$arch" dav1d "$work/$arch/dav1d" "${DAV1D_OPTS[@]}"; }
+  build_lame() {
+    local src="$work/$arch/lame" logf="$work/$arch/lame.log" cpu="$arch"
+    a="$(fetch "${LAME[@]}")"; unpack "$a" "$src"
+    [ "$arch" = arm64 ] && cpu=aarch64
+    log "[$arch] lame"
+    if ! (cd "$src" && CC="clang -arch $arch" ./configure --prefix="$prefix" --host="$cpu-apple-darwin" \
+          "${LAME_OPTS[@]}" && make -j"$jobs" && make install) >"$logf" 2>&1; then
+      echo "build-deps: lame ($arch) failed, last lines of $logf:" >&2
+      tail -40 "$logf" >&2
+      exit 1
+    fi
+  }
+  build_ogg() { a="$(fetch "${OGG[@]}")"; unpack "$a" "$work/$arch/libogg"
+    cmake_pkg "$arch" libogg "$work/$arch/libogg" "${OGG_OPTS[@]}"; }
+  build_vorbis() { a="$(fetch "${VORBIS[@]}")"; unpack "$a" "$work/$arch/libvorbis"
+    cmake_pkg "$arch" libvorbis "$work/$arch/libvorbis" "${VORBIS_OPTS[@]}"; }
+  build_opus() { a="$(fetch "${OPUS[@]}")"; unpack "$a" "$work/$arch/opus"
+    meson_pkg "$arch" opus "$work/$arch/opus" "${OPUS_OPTS[@]}"; }
+  build_svtav1() { a="$(fetch "${SVTAV1[@]}")"; unpack "$a" "$work/$arch/svt-av1"
+    cmake_pkg "$arch" svt-av1 "$work/$arch/svt-av1" "${SVTAV1_OPTS[@]}" -DCMAKE_ASM_NASM_COMPILER="$tools/bin/nasm"; }
   build_ffmpeg() {
     local src="$work/$arch/ffmpeg" build="$work/$arch/ffmpeg-build" logf="$work/$arch/ffmpeg.log" cross=()
     a="$(fetch "${FFMPEG[@]}")"; unpack "$a" "$src"
@@ -355,8 +436,8 @@ Cflags: -I$SDKROOT/usr/include/libxml2
 PC
     if ! (cd "$build" && "$src/configure" --prefix="$prefix" ${cross[@]+"${cross[@]}"} --cc="clang -arch $arch" \
           --cxx="clang++ -arch $arch" --objcc="clang -arch $arch" --x86asmexe="$tools/bin/nasm" \
-          --pkg-config="$tools/bin/pkg-config" --extra-cflags="-mmacosx-version-min=$MIN_MACOS" \
-          --extra-ldflags="-mmacosx-version-min=$MIN_MACOS" "${FFMPEG_OPTS[@]}" \
+          --pkg-config="$tools/bin/pkg-config" --extra-cflags="-mmacosx-version-min=$MIN_MACOS -I$prefix/include" \
+          --extra-ldflags="-mmacosx-version-min=$MIN_MACOS -L$prefix/lib" "${FFMPEG_OPTS[@]}" \
           && make -j"$jobs" && make install) >"$logf" 2>&1; then
       echo "build-deps: ffmpeg ($arch) failed, last lines of $logf:" >&2
       tail -40 "$logf" >&2; tail -20 "$build/ffbuild/config.log" >&2 2>/dev/null || true
@@ -385,6 +466,11 @@ PC
   step harfbuzz "${HARFBUZZ[1]} ${HARFBUZZ_OPTS[*]}"
   step libass "${LIBASS[1]} ${LIBASS_OPTS[*]}"
   step dav1d "${DAV1D[1]} ${DAV1D_OPTS[*]}"
+  step lame "${LAME[1]} ${LAME_OPTS[*]}"
+  step ogg "${OGG[1]} ${OGG_OPTS[*]}"
+  step vorbis "${VORBIS[1]} ${VORBIS_OPTS[*]}"
+  step opus "${OPUS[1]} ${OPUS_OPTS[*]}"
+  step svtav1 "${SVTAV1[1]} ${SVTAV1_OPTS[*]}"
   step ffmpeg "${FFMPEG[1]} ${FFMPEG_OPTS[*]}"
   step libplacebo "${LIBPLACEBO[1]} ${PL_GLAD[1]} ${PL_JINJA[1]} ${PL_MARKUPSAFE[1]} ${PL_FAST_FLOAT[1]} ${PL_VULKAN_HEADERS[1]} ${LIBPLACEBO_OPTS[*]}"
   step mpv "${MPV[1]} ${MPV_OPTS[*]} $(cat "${MPV_PATCHES[@]}" | shasum -a 256 | cut -c1-16)"
@@ -464,6 +550,15 @@ merge() {
   cp "$w/harfbuzz/COPYING" "$out/licenses/harfbuzz-COPYING"
   cp "$w/fribidi/COPYING" "$out/licenses/fribidi-COPYING"
   cp "$w/dav1d/COPYING" "$out/licenses/dav1d-COPYING"
+  cp "$w/lame/COPYING" "$out/licenses/lame-COPYING"
+  cp "$w/lame/LICENSE" "$out/licenses/lame-LICENSE"
+  cp "$w/libogg/COPYING" "$out/licenses/libogg-COPYING"
+  cp "$w/libvorbis/COPYING" "$out/licenses/libvorbis-COPYING"
+  cp "$w/opus/COPYING" "$out/licenses/opus-COPYING"
+  cp "$w/svt-av1/LICENSE.md" "$out/licenses/SVT-AV1-LICENSE.md"
+  cp "$w/svt-av1/LICENSE-BSD2.md" "$out/licenses/SVT-AV1-LICENSE-BSD2.md"
+  cp "$w/svt-av1/PATENTS.md" "$out/licenses/SVT-AV1-PATENTS.md"
+  cp "$w/svt-av1/third_party/fastfeat/LICENSE" "$out/licenses/SVT-AV1-fastfeat-LICENSE"
   # What libplacebo's 3rdparty folder adds (a missing file stops the build: cp fails under set -e).
   local pl="$w/libplacebo/3rdparty"
   cp "$pl/fast_float/LICENSE-MIT" "$out/licenses/fast_float-LICENSE-MIT"
@@ -479,8 +574,9 @@ ffmpeg command-line tool of the same FFmpeg build (it converts files for a TV), 
 source releases by macos/tools/build-deps.sh. mpv carries one upstream patch (commit f32e7ef of mpv, a
 CAMetalLayer cast in video/out/mac/view.swift: macos/tools/patches/mpv-0.42.0-view-without-vulkan.patch); the
 other libraries are unmodified. Network playback uses macOS's own TLS (Secure Transport) and XML library
-(libxml2) from the system, which are not bundled. libmpv, FFmpeg, libplacebo and FriBidi are under the GNU Lesser General Public
-License 2.1 or later; you may replace them with your own builds.
+(libxml2) from the system, which are not bundled. libmpv, FFmpeg, libplacebo, FriBidi and LAME are under the GNU Lesser General Public
+License 2.1 or later (LAME: 2.0 or later); you may replace them with your own builds. SVT-AV1 also comes with the
+Alliance for Open Media Patent License 1.0 (SVT-AV1-PATENTS.md).
 
 mpv ${MPV[1]} (LGPL-2.1-or-later, built with -Dgpl=false)          ${MPV[2]}
 FFmpeg ${FFMPEG[1]} (LGPL-2.1-or-later, no GPL or nonfree parts)    ${FFMPEG[2]}
@@ -490,9 +586,52 @@ libass ${LIBASS[1]} (ISC)                                          ${LIBASS[2]}
 HarfBuzz ${HARFBUZZ[1]} (MIT)                                      ${HARFBUZZ[2]}
 FreeType ${FREETYPE[1]} (FreeType License)                         ${FREETYPE[2]}
 dav1d ${DAV1D[1]} (BSD-2-Clause)                                   ${DAV1D[2]}
+LAME ${LAME[1]} (LGPL-2.0-or-later, MP3 encoder)                   ${LAME[2]}
+libogg ${OGG[1]} (BSD-3-Clause)                                    ${OGG[2]}
+libvorbis ${VORBIS[1]} (BSD-3-Clause)                              ${VORBIS[2]}
+Opus ${OPUS[1]} (BSD-3-Clause)                                     ${OPUS[2]}
+SVT-AV1 ${SVTAV1[1]} (BSD-3-Clause-Clear and AOM Patent License 1.0)  ${SVTAV1[2]}
 
 Portions of this software are copyright (C) The FreeType Project (www.freetype.org). All rights reserved.
 EOF
+}
+
+# The result, checked at every run (a cached one too): for every architecture, every encoder and muxer of the lists,
+# the assembly and the LGPL. What the FFmpeg build configured is read for both slices; the slices this Mac can run
+# are also asked.
+verify_ffmpeg() {
+  local arch name kind build simd version encoders muxers ffmpeg="$out/bin/ffmpeg"
+  fail() { echo "build-deps: ffmpeg ($arch) $*" >&2; exit 1; }
+  for arch in "${ARCHS[@]}"; do
+    build="$work/$arch/ffmpeg-build"
+    lipo "$ffmpeg" -verify_arch "$arch" || fail "is not in $ffmpeg"
+    for kind in ENCODER MUXER; do
+      if [ "$kind" = ENCODER ]; then name="$FFMPEG_ENCODERS"; else name="$FFMPEG_MUXERS"; fi
+      for name in ${name//,/ }; do
+        grep -q "^#define CONFIG_$(echo "$name" | tr '[:lower:]' '[:upper:]')_$kind 1\$" "$build/config_components.h" \
+          || fail "was configured without the $name $kind"
+      done
+    done
+    if [ "$arch" = x86_64 ]; then simd=HAVE_X86ASM; else simd=HAVE_NEON; fi
+    grep -q "^#define $simd 1\$" "$build/config.h" || fail "was configured without assembly ($simd)"
+
+    if ! arch "-$arch" /usr/bin/true 2>/dev/null; then
+      log "[$arch] this Mac cannot run the slice: checked its configure results only"
+      continue
+    fi
+    version="$(arch "-$arch" "$ffmpeg" -hide_banner -version)" || fail "does not run"
+    case "$version" in *--enable-gpl*|*--enable-nonfree*|*--enable-version3*) fail "is not plain LGPL" ;; esac
+    encoders="$(arch "-$arch" "$ffmpeg" -hide_banner -encoders)"
+    for name in ${FFMPEG_ENCODERS//,/ }; do
+      [ "$name" = movtext ] && name=mov_text  # what configure calls movtext
+      grep -qE "^ [A-Z.]+ $name " <<< "$encoders" || fail "has no $name encoder"
+    done
+    muxers="$(arch "-$arch" "$ffmpeg" -hide_banner -muxers)"
+    for name in ${FFMPEG_MUXERS//,/ }; do
+      grep -qE "^ [D ]E +$name " <<< "$muxers" || fail "has no $name muxer"
+    done
+    log "[$arch] every encoder and muxer is there"
+  done
 }
 
 start=$(date +%s)
@@ -503,5 +642,6 @@ if [ "$any_rebuilt" = yes ] || [ ! -f "$out/lib/libmpv.2.dylib" ] || [ ! -f "$ou
   log "merge into universal dylibs"
   merge
 fi
+verify_ffmpeg
 size=$(du -sk "$out/lib" | cut -f1)
 log "done in $(( $(date +%s) - start )) s: $out/lib ($(( size / 1024 )) MB, $(lipo -archs "$out/lib/libmpv.2.dylib"))"

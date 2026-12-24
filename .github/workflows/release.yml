@@ -378,8 +378,8 @@ jobs:
             grep -q " $f\$" <<< "$listing" || { echo "::error::$f is missing from $zip_name"; exit 1; }
           done
           sources=$(grep -c ' sources/' <<< "$listing" || true)
-          if [ "$sources" -lt 13 ]; then
-            echo "::error::$zip_name has only $sources source archives (expected 13)"
+          if [ "$sources" -lt 18 ]; then
+            echo "::error::$zip_name has only $sources source archives (expected 18)"
             exit 1
           fi
           echo "- Sources: \`$zip_name\` ($(du -m "dist/$zip_name" | cut -f1) MB)" >> "$GITHUB_STEP_SUMMARY"

@@ -5,9 +5,9 @@ description: GitHub workflows (CI, DCO, Linux, release, pages, whisper-runtime),
 tags: [ci, release, github-actions, libmpv, whisper]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:27:14+01:00
+timestamp: 2026-12-24T19:30:25+01:00
 covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, tools/check-versions.sh, tools/gen-rust-notices.py, tools/test_gen_rust_notices.py, CONTRIBUTING.md]
-src_hash: cb71ecf989af
+src_hash: d3af9479d0e8
 ---
 PURPOSE: Every PR is built and tested on the three platforms; a merge to `main` with a new version creates the GitHub release as a draft (Windows installer, macOS DMG and library sources, two signed Flatpak bundles), which the owner signs and publishes with `windows/installer/sign-release.ps1`; service builds publish the libmpv bundle and the speech engines the apps download. This card is the map of those pipelines.
 ENTRY: `.github/workflows/ci.yml`, `dco.yml`, `linux.yml`, `release.yml`, `pages.yml`, `whisper-runtime.yml`; `windows/installer/sign-release.ps1`; `libmpv/build-libmpv.sh`; `CONTRIBUTING.md`
@@ -45,7 +45,7 @@ RULES:
 - The macOS app is ad-hoc signed, not notarized. The runner never signs Windows files: the Certum cloud certificate needs the owner's one-time code, so only `sign-release.ps1` signs and publishes.
 - A draft is invisible to users, the Windows updater and the site; only publishing makes a release live.
 - Licence and notice files shipped in installers and bundles are produced by the platform builds (system/build-*); their content is out of scope here. `tools/gen-rust-notices.py` (`cargo metadata` + the licence files of the crates linked into a binary, normal dependencies only, per target) writes `THIRD-PARTY-RUST.txt` for all three packages: `windows/installer/build.ps1`, `macos/build.sh`, the Flatpak manifest (offline, vendored crates). It exits non-zero on an empty result. Release dry-run checks: `windows-notices` artifact (LICENSE, notices, licenses), `build-macos` checks `Contents/Resources/Licenses`, the Flatpak job imports the bundle and lists `LICENSE`, `THIRD-PARTY-NOTICES.txt`, `THIRD-PARTY-RUST.txt`.
-- `build-macos` also builds `Lanterna-<version>-macOS-libmpv-sources.zip` with `build-deps.sh --package-sources` (pinned archives, mpv patch, script, SHA256SUMS) and publishes it next to the DMG: the source offer for the macOS LGPL libraries.
+- `build-macos` also builds `Lanterna-<version>-macOS-libmpv-sources.zip` with `build-deps.sh --package-sources` (pinned archives, mpv patch, script, SHA256SUMS; the job requires the number of archives the script pins) and publishes it next to the DMG: the source offer for the macOS LGPL libraries.
 GOTCHAS:
 - Run `build-libmpv.sh` in a real UCRT64 console window: from a redirected non-interactive shell `windres` cannot start the preprocessor ("can't popen ... Bad file descriptor") on the libxml2, FFmpeg and mpv resource files.
 - A `LANTERNA_DEPS_DIR` inside a cargo workspace (a folder of this repository) fails at libdovi ("believes it's in a workspace"): keep the cache outside.
