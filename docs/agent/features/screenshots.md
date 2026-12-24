@@ -37,7 +37,7 @@ RULES:
 - `Player::screenshot` returns `Ok` only when the file holds bytes; otherwise it removes the file and returns an error (the apps show the failure notice), so an empty PNG is never left.
 - No file is written for audio files or when no video is loaded.
 - Per platform (what differs):
-  - Title: Windows uses the window title (`self.title`), macOS `WindowTitle.make(mediaTitle:path:)`, Linux the file stem of the media path. The three can name the same shot differently.
+  - Title: Windows uses the window title (`self.title`), macOS `WindowTitle.make(mediaTitle:path:)`, Linux `window::media_title` of the loaded `MediaInfo`, kept in `media_title` (an LRV original that takes over keeps the preview request's title). All three use the metadata title, else the file's display name.
   - Notice: Windows and Linux OSD with `Key`/i18n, macOS `Strings.screenshotSaved`/`screenshotFailed`.
   - macOS has no bare PrintScreen binding (⇧⌘S by design; Ctrl+S would read as Save).
 - A photo shown in HDR is captured as its SDR picture: `save_picture` holds `show_original_for_capture` for the time of the capture.

@@ -5,7 +5,7 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T00:25:23+01:00
+timestamp: 2026-12-25T00:26:26+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**]
 src_hash: 9dc7cad6eb33
 ---

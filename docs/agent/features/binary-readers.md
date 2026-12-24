@@ -5,9 +5,9 @@ description: The one set of byte, box, EBML and JPEG readers that read untrusted
 tags: [mp4, bmff, ebml, jpeg, ffmpeg, process, priority]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T22:58:42+01:00
+timestamp: 2026-12-25T00:26:26+01:00
 covers: [core/src/common/binary.rs, core/src/common/binary/**, core/src/common/process.rs, core/src/common/process/**, core/src/common/priority.rs, core/src/common/priority/**, core/src/common/srt_file.rs, core/src/common/srt_file/**]
-src_hash: e812c143cf56
+src_hash: 719909643525
 ---
 PURPOSE: every file reader of core (image metadata, motion photos, 360 detection, camera files, split recordings, cast HLS, RAW previews) walks untrusted bytes; one set of readers with explicit limits means a fix or a cap is made once. One runner starts every ffmpeg so each child is tied to the app the same way.
 ENTRY: core/src/common/binary/bmff.rs `box_header`, `children`, `all_children`, `find_moov`, `mem_boxes`, `track_entry`, `movie_duration`; bytes.rs `Endian`, `be16/be32/be64/be_i32/le32`; ebml.rs `ebml_at`, `find_segment`, `ebml_iter`; jpeg.rs `marker`; binary.rs `read_at`. core/src/common/process.rs `run_capture`, `run_pipe_cancellable`, `run_pipe_spawned`, `run_stderr_cancellable`, `CANCELLED`; process/pcm.rs `pcm_args`; process/children.rs `set_child_hook`; process/progress.rs `run_progress`, `file_arg`, with `STALLED`, `DISK_FULL` and `UNREADABLE` beside `CANCELLED` (crate only, used by `convert`); priority.rs `lower_child`, `lower_thread` (crate only, used by `run_progress` and the conversion workers); srt_file.rs `decode_srt`, `read_srt_file`, `extract_srt_args`.
@@ -33,6 +33,6 @@ GOTCHAS:
 - On Linux a nice value belongs to a thread, on macOS to the process: `lower_thread` sets the quality of service there. The Blender runner and the Linux intro detection set their own priority.
 - `pcm_args` has two uses with different cut points (`PcmUse::Chunk` for recognition, `PcmUse::Track` for subtitle timing); the argument order is part of the contract.
 - The image extension list and `format_of_path` come from one table in core/src/image/format.rs; `jxr`, `hdp` and `wdp` name JPEG XR everywhere but are listed for the pickers on Windows only.
-- Linux speech still sets its own `PR_SET_PDEATHSIG` for the recognition server in linux/src/speech/platform.rs; ffmpeg children started by the runner get it from core.
+- Linux speech ties its recognition server and tools to the app with the core `common::process::pdeathsig::die_with_parent`, the same hook the runner uses for ffmpeg children.
 CHANGE: new box reader → use `common::binary::bmff` and pass a `max`; new track field → read it from the `TrackEntry`. New ffmpeg call → `common::process` (long ones → `run_progress`). Verify: `cargo test -p lanterna-core --lib common::`, `video360`, `image`, `cast::hls`, `media::split`.
 SEE: features/video-360, features/cast-hls, features/image-info, features/motion-photos, features/camera-formats, features/cast-session

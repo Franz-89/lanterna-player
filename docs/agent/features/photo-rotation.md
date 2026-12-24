@@ -5,9 +5,9 @@ description: Turning a JPEG, HEIC or TIFF in the viewer writes its orientation i
 tags: [core, image, rotation, exif, heif, tiff, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T21:21:07+01:00
+timestamp: 2026-12-24T23:01:11+01:00
 covers: [core/src/image/rotate_file.rs, core/src/image/rotate_file/**, core/src/engine/player/rotation_save.rs, core/src/engine/player/rotation_save/**, core/tests/integration/rotation.rs, core/tests/integration/rotation_seek.rs]
-src_hash: 9d157381f296
+src_hash: 36aad11484da
 ---
 PURPOSE: a turn made in the viewer stays in the photo, at once and without loss. The file is the user's own: every doubt ends in "not saved", with the file as it was and the view turned.
 ENTRY: `save_orientation(path, FileIdentity, new)`, `compose(orientation, quarter_turns)` (core/src/image/rotate_file.rs); one format each in `rotate_file/` `jpeg.rs`, `tiff.rs`, `heif.rs`, the TIFF directory in `ifd.rs`; `Shared::rotation_turned`, `check_rotation_save`, `rotation_settle`, `rotation_drain` (core/src/engine/player/rotation_save.rs); `PlayerListener::on_picture_rotation_saved(written)`.
@@ -24,7 +24,7 @@ DATA: `save_orientation` picks the format by content (`sniff`); each gives a `Pl
 RULES:
 - mpv keeps the picture it loaded: nothing reloads and the view rotation stays. Whatever is made later from the loaded file uses `FileCtx::image` (the loaded orientation), which a save never updates, or it would be turned twice.
 - Inserted bytes move the motion clip and a JPEG's gain map: `rotation_moved` shifts their offsets (a HEIC map is found by item number).
-- Refused everywhere: file changed since it was read, read-only (also a read-only volume or mount, as the Flatpak shows the user's folders), over 256 MB when it has to be read whole, an attribute that cannot be kept, two Orientation tags.
+- Refused everywhere: file changed since it was read, read-only (also a read-only volume or mount, as the Flatpak shows the user's folders; on macOS also a file locked in Finder that needs a copy, asked before `copyfile` gives the lock to the copy, which could then not be removed), over 256 MB when it has to be read whole, an attribute that cannot be kept, two Orientation tags.
 - Refused JPEG: not parsing to its end of image, full EXIF segment, picture index (MPF) before the insertion.
 - Refused TIFF: BigTIFF, tag not one SHORT, directory out of the file, unsorted directory when the tag is added.
 - Refused HEIC: stereo pair (`grpl`/`ster`), a `tmap` without `irot`, `imir` before `irot`, a tile with `irot`, a property shared with an item that must not turn or by items needing different values, duplicate items, boxes that do not parse; for a copy also `moov`, several `meta`, `meta` with size 0 or 64-bit, data inside `meta` or in another file, a position or property number that does not fit, new items needing different values (mirrors differ).
