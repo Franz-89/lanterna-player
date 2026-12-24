@@ -40,9 +40,9 @@ concurrency:
 env:
   # Service pre-release with libmpv, FFmpeg and the licence texts (not in git).
   # Republish it as libmpv-bin-<n> and update the three values (also in ci.yml) when libmpv/FFmpeg change.
-  LIBMPV_TAG: libmpv-bin-2
-  LIBMPV_ASSET: lanterna-libmpv-bin-2.zip
-  LIBMPV_SHA256: 9b0d192da513e75d683cff9a4e17bc17ff9e486d2e284b2e388ccb2dbd2c2f64
+  LIBMPV_TAG: libmpv-bin-3
+  LIBMPV_ASSET: lanterna-libmpv-bin-3.zip
+  LIBMPV_SHA256: e65c8e821b32c4977198f6fba87dc9458a24047ddf418f09d4eab1eb02ba3a26
   # Key that signs the Flatpak commits and bundles (private key in the
   # FLATPAK_GPG_PRIVATE_KEY secret, public key in linux/flatpak/lanterna-repo.gpg).
   FLATPAK_GPG_FPR: 68E0187644BFA42C06520C93B92B0CDA0C43446C
