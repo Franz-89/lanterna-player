@@ -12,9 +12,11 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::cast::Container;
 use lanterna_core::convert::{
-    Batch, Capabilities, Choice, Choices, Destination, Event, Failure, Format, Kind, Limits,
-    Notice, Quality, Reader, Refusal, Saved, Session, Start, Summary, Tools,
+    Batch, Capabilities, Choice, Choices, Destination, Event, Format, Kind, Limits, Notice,
+    Quality, Reader, Saved, Session, Start, Summary, Tools,
 };
+#[cfg(windows)]
+use lanterna_core::convert::{Failure, Refusal};
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::speech::events::EventQueue;
 
