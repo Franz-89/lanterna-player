@@ -1747,7 +1747,8 @@ Still to do, found during this work:
 - [x] Saving with the rules above, shooting data and colour profile kept, safe write (12 megapixel JPEG: about 0.6 s on Windows)
 - [x] Saving a copy checked with 15 real HEIC photos on Windows
 - [ ] Saving checked with real JPEG XR and JPEG 2000 photos
-- [ ] The screenshot of a large photo takes 5 to 15 s at 12 MP and over 30 s at 33 MP, whatever its format: mpv writes the PNG. Choose whether core writes it instead
+- [x] Screenshot of a large photo: 0.6 s at 12 MP on Windows instead of 6 to 14 s (fast PNG compression, 16 bits only for sources of more than 8)
+- [ ] Pictures the Linux and macOS apps draw themselves (turned photos, 360 view) go through the PNG writers of GTK and ImageIO: measure them there
 
 #### 7.M.4 Apps
 

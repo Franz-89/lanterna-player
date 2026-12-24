@@ -811,6 +811,53 @@ fn screenshots_are_the_view_for_360_files_and_the_frame_for_flat_ones() {
     });
 }
 
+/// Depth and colour type of a PNG, and the second byte of its data: how hard zlib was told to try.
+fn png_kind(path: &Path) -> (u8, u8, u8) {
+    let b = std::fs::read(path).unwrap();
+    let data = b.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+    (b[24], b[25], b[data + 1])
+}
+
+/// A large picture takes ten times longer with mpv's own choices: 16 bits with alpha for everything
+/// `gpu-next` draws, and a slow compression.
+#[test]
+fn a_screenshot_has_the_depth_of_its_source_and_is_compressed_fast() {
+    run_mpv(120, |dll| {
+        let rig = start_with(&dll, tempfile::tempdir().unwrap(), |cfg| {
+            cfg.mpv_options
+                .retain(|(name, _)| !name.starts_with("screenshot-"));
+        });
+        let file = |name: &str| rig.data.path().join(name);
+        image::RgbImage::from_fn(640, 400, |x, y| image::Rgb([x as u8, y as u8, 90]))
+            .save(file("photo.bmp"))
+            .unwrap();
+        image::ImageBuffer::<image::Rgb<u16>, _>::from_fn(64, 40, |x, y| {
+            image::Rgb([x as u16 * 1000, y as u16 * 1500, 9000])
+        })
+        .save(file("deep.png"))
+        .unwrap();
+        write_bars8(&file("clip.y4m"), &[60, 120, 200], true);
+        write_bars(&file("deep.y4m"), &[240, 480, 800], true);
+        // The first one again at the end: what a deep picture needed is gone.
+        for (name, depth) in [
+            ("photo.bmp", 8),
+            ("deep.png", 16),
+            ("clip.y4m", 8),
+            ("deep.y4m", 16),
+            ("photo.bmp", 8),
+        ] {
+            rig.open_path(&file(name));
+            let out = file("shot.png");
+            rig.player.screenshot(&out).unwrap();
+            let (seen, colour, effort) = png_kind(&out);
+            eprintln!("{name}: {seen} bits, colour type {colour}, zlib {effort:#x}");
+            assert_eq!(seen, depth, "{name}");
+            assert_eq!(effort >> 6, 0, "{name}: the fastest level of zlib");
+        }
+        rig.finish();
+    });
+}
+
 #[test]
 fn dropping_the_player_releases_the_window() {
     run_mpv(60, |dll| {

@@ -236,11 +236,15 @@ fn a_picture_in_tiles_keeps_its_colours() {
                 path
             };
 
+            // For a moment after a file opens mpv still says some colours of the one before.
+            let wait_for_colours = |what: &str, primaries: &str, gamma: &str| {
+                wait_for(10, what, || {
+                    (shown("primaries"), shown("gamma")) == (primaries.into(), gamma.into())
+                });
+            };
+
             open(&f, &write("hdr", true, &pq));
-            assert_eq!(
-                (shown("primaries"), shown("gamma")),
-                ("bt.2020".into(), "pq".into())
-            );
+            wait_for_colours("the colours of HDR", "bt.2020", "pq");
 
             let ready = f.rec.edit_ready.lock().unwrap().len();
             f.player.edit_begin().unwrap();
@@ -263,14 +267,11 @@ fn a_picture_in_tiles_keeps_its_colours() {
                     &write(if tiles { "tiles" } else { "whole" }, tiles, &p3),
                 );
                 if tiles {
-                    let colours = || (shown("primaries"), shown("gamma"));
-                    assert_eq!(colours(), ("display-p3".into(), "srgb".into()));
+                    wait_for_colours("the colours of the tiles", "display-p3", "srgb");
                     f.player.set_rotation(180).unwrap();
                     wait_for(10, "the turn", || prop(&f, "vf").contains("rotate=270"));
                     // Not known for a moment while mpv changes the filter.
-                    wait_for(10, "the colours after the turn", || {
-                        colours() == ("display-p3".into(), "srgb".into())
-                    });
+                    wait_for_colours("the colours after the turn", "display-p3", "srgb");
                     f.player.set_rotation(0).unwrap();
                 }
                 let ready = f.rec.edit_ready.lock().unwrap().len();
