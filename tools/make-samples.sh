@@ -39,6 +39,11 @@ ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=3840x2160:rate=24 -t 15 -c:v libx265 
   -x265-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400:log-level=error" \
   -tag:v hvc1 hevc10-hdr10-2160p.mp4
 
+# HEVC 10-bit with wide (BT.2020) primaries and the ordinary BT.709 curve, as some cameras tag log footage.
+ffmpeg "${q[@]}" -f lavfi -i smptebars=size=640x360:rate=25 -t 6 -c:v libx265 -pix_fmt yuv420p10le \
+  -x265-params "log-level=error:colorprim=bt2020:transfer=bt709:colormatrix=bt2020nc" \
+  -tag:v hvc1 wide-gamut-bt709.mp4
+
 # MKV 720p, 20 s, two audio tracks (ita, eng) and an Italian ASS subtitle without the default flag.
 ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=frequency=440 -f lavfi -i sine=frequency=880 \
   -i subs.ass -t 20 -map 0:v -map 1:a -map 2:a -map 3:s -c:v libx264 -pix_fmt yuv420p -c:a aac -c:s ass \

@@ -53,7 +53,10 @@ final class GLVideoLayer: CAOpenGLLayer {
     // MARK: Drawing
 
     override func canDraw(inCGLContext ctx: CGLContextObj, pixelFormat pf: CGLPixelFormatObj, forLayerTime t: CFTimeInterval, displayTime ts: UnsafePointer<CVTimeStamp>?) -> Bool {
-        true
+        // A held layer keeps its last picture, stretched to its bounds if the window is resized meanwhile.
+        guard renderer.keepsPicture(of: self) else { return true }
+        renderer.drawUnseen()
+        return false
     }
 
     override func draw(inCGLContext ctx: CGLContextObj, pixelFormat pf: CGLPixelFormatObj, forLayerTime t: CFTimeInterval, displayTime ts: UnsafePointer<CVTimeStamp>?) {

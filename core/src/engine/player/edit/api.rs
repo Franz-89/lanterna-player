@@ -1,5 +1,6 @@
 //! The photo editor's calls on [`Player`].
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::super::*;
@@ -10,7 +11,7 @@ use crate::image::edit::preview::uniforms;
 use crate::image::edit::{
     Adjustments, EditPass, Histogram, History, auto_enhance, auto_white, white_from_point,
 };
-use crate::image::save::{self, Dropped, EditError, Refusal};
+use crate::image::save::{self, CopyProposal, Dropped, EditError, Refusal};
 
 /// Where [`Player::edit_save`] writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +188,30 @@ impl Player {
     /// the original pixels, and closing the editor shows the new file. One save at a time. A save
     /// goes on when another file is opened.
     pub fn edit_save(&self, to: EditSave) -> EditResult<()> {
+        self.save_session(to, None)
+    }
+
+    /// [`Player::edit_save`] as a copy in the file the user chose, for a picture whose folder cannot
+    /// be written. An existing file is replaced; the original never is, and the name has to say the
+    /// format ([`Player::edit_copy_proposal`]).
+    pub fn edit_save_to(&self, target: &Path) -> EditResult<()> {
+        self.save_session(EditSave::Copy, Some(target.to_path_buf()))
+    }
+
+    /// What to offer in a save dialog when no copy can be written beside the picture; `None` when it
+    /// can, or without a session. `stays_beside` answers, for the path of the picture, whether a new
+    /// file in its folder reaches the user (it does not beside a file lent by a document portal).
+    pub fn edit_copy_proposal(&self, stays_beside: &dyn Fn(&Path) -> bool) -> Option<CopyProposal> {
+        let path = lock(&self.shared.edit)
+            .session
+            .as_ref()?
+            .opened
+            .path
+            .clone();
+        save::copy_proposal(&path, stays_beside(&path))
+    }
+
+    fn save_session(&self, to: EditSave, chosen: Option<PathBuf>) -> EditResult<()> {
         self.alive()?;
         let job = {
             let slot = lock(&self.shared.edit);
@@ -206,6 +231,7 @@ impl Player {
                 path: opened.path.clone(),
                 adjustments: session.adjustments().clone(),
                 expected: (to == EditSave::Overwrite).then_some(opened.identity),
+                chosen,
                 backup: session.backup.clone(),
                 folder: Arc::clone(&opened.folder),
             }

@@ -54,6 +54,13 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     private var frameReady = true
     private var sphereObserver: Any?
 
+    // The picture kept on screen (`holdPicture`), main thread only.
+    /// The layer that is not drawn: a layer made meanwhile (the output switched) draws as usual.
+    private weak var heldLayer: CALayer?
+    private var holdCount: UInt64 = 0
+    /// A hold nobody releases ends by itself: longer than the core waits for a conversion (2 s).
+    var holdLimit: TimeInterval = 2.5
+
     // Colour output (HDR on EDR screens), all under `frameLock`.
     /// What mpv and the layer are set up for.
     private var output = ColourOutput.sdr
@@ -131,7 +138,63 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
         while colour == .querying, frameLock.wait(until: deadline) {}
     }
 
+    /// Keeps the picture on screen as it is while a change that mpv applies in two steps is made to a paused
+    /// video: a log colour conversion's hook works on the next redraw, the retag of the picture only once mpv
+    /// has decoded the frame again. Returns what `releasePicture` takes, or `nil` when there is no picture to keep.
+    func holdPicture() -> UInt64? {
+        guard !showsModel, !colourPending, let layer else { return nil }
+        holdCount &+= 1
+        heldLayer = layer
+        let hold = holdCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + holdLimit) { [weak self] in self?.endHold(hold) }
+        return hold
+    }
+
+    /// Ends the hold `hold` (`nil`: whatever is held) after the colour work asked for before this call, so that
+    /// an output switch is in place; the layer then draws once.
+    func releasePicture(_ hold: UInt64?) {
+        guard heldLayer != nil else { return }
+        let hold = hold ?? holdCount
+        colourQueue.async { [weak self] in
+            DispatchQueue.main.async { self?.endHold(hold) }
+        }
+    }
+
+    /// Whether `layer` is to be left as it is.
+    func keepsPicture(of layer: CALayer) -> Bool { heldLayer === layer }
+
+    /// Renders a frame mpv announced while the picture is held, off screen: its video thread waits for each frame to
+    /// be rendered, so one left alone would make the change being waited for late. The layer's context is current or
+    /// not; the one that was is current again after. Main thread.
+    func drawUnseen() {
+        guard let player, let context, frameLock.withLock({ frameReady }) else { return }
+        let previous = CGLGetCurrentContext()
+        CGLSetCurrentContext(context)
+        defer { CGLSetCurrentContext(previous) }
+        let side: Int32 = 16
+        var framebuffer: GLuint = 0, buffer: GLuint = 0, before: GLint = 0
+        glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &before)
+        glGenRenderbuffers(1, &buffer)
+        glBindRenderbuffer(GLenum(GL_RENDERBUFFER), buffer)
+        glRenderbufferStorage(GLenum(GL_RENDERBUFFER), GLenum(GL_RGBA8), side, side)
+        glGenFramebuffers(1, &framebuffer)
+        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), framebuffer)
+        glFramebufferRenderbuffer(GLenum(GL_FRAMEBUFFER), GLenum(GL_COLOR_ATTACHMENT0), GLenum(GL_RENDERBUFFER), buffer)
+        if (try? player.renderFrame(fbo: GLint(framebuffer), width: side, height: side, flipY: false)) != nil { player.reportSwap() }
+        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(before))
+        glDeleteFramebuffers(1, &framebuffer)
+        glDeleteRenderbuffers(1, &buffer)
+    }
+
+    /// Ends the hold `hold` now, unless a later one replaced it.
+    func endHold(_ hold: UInt64) {
+        guard hold == holdCount, heldLayer != nil else { return }
+        heldLayer = nil
+        layer?.setNeedsDisplay()
+    }
+
     func fileLoaded(hasVideo: Bool, headroom: CGFloat) {
+        endHold(holdCount)
         let query = frameLock.withLock {
             self.headroom = headroom
             self.hasVideo = hasVideo
@@ -271,6 +334,7 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
         // Nothing starts to use the player from here on, and the colour work already running is finished
         // before the player is released.
         self.player = nil
+        heldLayer = nil
         colourQueue.sync {}
         CGLSetCurrentContext(context)
         sphere.free()
@@ -290,6 +354,7 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     /// back to SDR (mpv's options and the layer's pixel format, as when an SDR file follows an HDR one). Leaving
     /// the model frees its buffers. Main thread.
     func modelShown(_ shown: Bool) {
+        endHold(holdCount)
         showsModel = shown
         modelFailureReported = false
         guard shown else {

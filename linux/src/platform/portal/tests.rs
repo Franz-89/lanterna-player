@@ -107,3 +107,10 @@ fn a_path_that_is_not_a_document_comes_back_unchanged() {
     let p = PathBuf::from("/home/me/Videos/clip.mkv");
     assert_eq!(host_paths(vec![p.clone()]), vec![p]);
 }
+
+#[test]
+fn a_lent_file_is_told_from_an_ordinary_one() {
+    assert!(is_document(Path::new("/run/flatpak/doc/Ab12/photo.jpg")));
+    assert!(is_document(Path::new("/run/user/1000/doc/Ab12/photo.jpg")));
+    assert!(!is_document(Path::new("/home/me/Pictures/photo.jpg")));
+}

@@ -1,3 +1,4 @@
+mod chosen;
 mod common;
 mod exif;
 mod extras;

@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::common::*;
+use crate::common::util::is_writable;
 use crate::image::edit::{Adjustments, Chain, ColorSpace, PixelBuf, Samples};
 use crate::image::orientation::find_tiff_orientation;
 use crate::image::save::jpeg_in::headers;
 use crate::image::save::jpeg_out::{Metadata, QUALITY, encode_jpeg};
 use crate::image::save::profile::{Profile, display_p3_icc};
 use crate::image::save::{
-    Dropped, EditError, FileIdentity, Mode, OutputFormat, SaveRequest, Saved, save,
+    Dropped, EditError, FileIdentity, Mode, OutputFormat, Refusal, SaveRequest, Saved, save,
 };
 use image::GenericImageView;
 
@@ -545,6 +546,13 @@ fn overwriting_a_read_only_file_is_refused() {
     permissions.set_readonly(true);
     std::fs::set_permissions(&path, permissions.clone()).unwrap();
     let before = std::fs::read(&path).unwrap();
+    // Where the system says no, the refusal comes before anything is tried. It does not on Windows,
+    // nor for root, who may write any file: there the mark of the file itself is respected.
+    let expected = if is_writable(&path) {
+        EditError::NotWritable
+    } else {
+        EditError::NotOverwritable(Refusal::ReadOnly)
+    };
     let error = run(
         &path,
         &exposure(),
@@ -554,7 +562,7 @@ fn overwriting_a_read_only_file_is_refused() {
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
     std::fs::set_permissions(&path, permissions).unwrap();
-    assert_eq!(error.unwrap_err(), EditError::NotWritable);
+    assert_eq!(error.unwrap_err(), expected);
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert_eq!(names(dir.path()), ["own.jpg"]);
 }
@@ -610,10 +618,10 @@ fn a_folder_that_cannot_be_written_gives_an_error_and_nothing_is_left() {
 
 /// A folder nobody can add files to, until this goes. `None` when the system lets this account
 /// write anyway.
-struct Locked(PathBuf);
+pub(super) struct Locked(PathBuf);
 
 #[cfg(windows)]
-fn deny_writing(dir: &Path) -> Option<Locked> {
+pub(super) fn deny_writing(dir: &Path) -> Option<Locked> {
     let user = std::env::var("USERNAME").ok()?;
     let run = |args: &[&str]| {
         std::process::Command::new("icacls")
@@ -645,7 +653,7 @@ impl Drop for Locked {
 }
 
 #[cfg(unix)]
-fn deny_writing(dir: &Path) -> Option<Locked> {
+pub(super) fn deny_writing(dir: &Path) -> Option<Locked> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).ok()?;
     let locked = Locked(dir.to_path_buf());

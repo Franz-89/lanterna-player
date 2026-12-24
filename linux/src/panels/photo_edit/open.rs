@@ -17,6 +17,7 @@ use crate::app::state::{ACTIVE, Inner};
 use crate::input::text_of;
 use crate::panels::panel::Panel;
 use crate::panels::settings::panel_texts;
+use crate::platform::portal::is_document;
 use crate::theme;
 
 /// The words of what went wrong.
@@ -215,6 +216,9 @@ impl Inner {
         {
             timer.remove();
         }
+        if let Some(dialog) = editing.choosing {
+            dialog.cancel();
+        }
         self.set_edit_cursor(None);
         self.layer.with(|m| {
             if let Some(Panel::Edit(edit)) = &mut m.panel {
@@ -309,9 +313,13 @@ impl Inner {
         };
         let bridge = self.controller.bridge();
         self.controller.on_player("photo editor", move |p| {
-            queue.run(p, &|answer| {
-                bridge.push(Raw::Edit(EditNews::Answer(session, answer)));
-            });
+            queue.run_asking_place(
+                p,
+                &|answer| {
+                    bridge.push(Raw::Edit(EditNews::Answer(session, answer)));
+                },
+                &|path| !is_document(path),
+            );
         });
     }
 
@@ -363,7 +371,14 @@ impl Inner {
 
     fn on_edit_answer(self: &Rc<Self>, session: SessionId, answer: EditAnswer) {
         if self.is_session(session) {
+            let place = match &answer {
+                EditAnswer::ChoosePlace(proposal) => Some(proposal.clone()),
+                _ => None,
+            };
             self.edit_do(|flow, panel| ((), flow.hear(panel, answer)));
+            if let Some(proposal) = place {
+                self.ask_copy_place(session, proposal);
+            }
         }
     }
 

@@ -9,13 +9,14 @@ pub(crate) mod icons;
 pub(crate) mod input;
 mod open;
 mod picture;
+mod place;
 
 pub(crate) use open::{open_from_desktop, step_from_desktop};
 
 use std::rc::Rc;
 use std::time::Instant;
 
-use gtk::glib;
+use gtk::{gio, glib};
 use lanterna_core::image::save::{EditError, Saved};
 use lanterna_core::panels::photo_edit::{
     EditAnswer, EditFlow, EditOpening, EditPanel, HistogramThread, PartId, SessionId,
@@ -72,6 +73,8 @@ pub(crate) struct Editing {
     pub(crate) tip_for: Option<PartId>,
     pub(crate) tip_timer: Option<glib::SourceId>,
     pub(crate) keys_timer: Option<glib::SourceId>,
+    /// The save dialog of a copy, while it is open.
+    pub(crate) choosing: Option<gio::Cancellable>,
     /// The last press on the panel, to tell a double click.
     pub(crate) last_press: Option<input::LastPress>,
 }
@@ -89,6 +92,7 @@ impl Editing {
             tip_for: None,
             tip_timer: None,
             keys_timer: None,
+            choosing: None,
             last_press: None,
         }
     }
