@@ -1560,10 +1560,11 @@ Still to do, found during this work:
 - [x] Extra libraries, with license
 - [x] Decisions (below); the proposals were confirmed by the user on 2026-12-21
 - [ ] Real samples in `C:\WebDev\campioni-immagini` with `SOURCES.md`: 48 MP iPhone HEIC, Live Photo, Google and Samsung motion photos, Ultra HDR, RAW from several brands, 360° photos, JPEG XR
+  - 15 HEIC photos from phones and one camera (iPhone 8 to 13 Pro, Samsung, Nokia, Sony) are in `telefoni`: size, turn and colours right on Windows in the window, in the screenshot and in the saved copy. Still missing: a 48 MP iPhone HEIC and the motion photos.
 - Measured on the bundled build:
   - Opens: jpg, png (8 and 16 bit), apng, gif, webp (still and animated), avif (still and animated), bmp, tiff (first page), ico, tga, qoi, pbm, pgm, ppm, pam, pfm, exr, hdr, dds, psd, jp2, pcx, sgi, ras, xbm, plus jls, dpx, xwd.
   - Does not open: jxl and svg (no decoder), cur (not recognized), wbmp. xpm: one hand-written sample failed, to be repeated.
-  - Not measured: heic and jxr (no sample). mpv 0.42 release notes say it joins the tiles of HEIC and AVIF grids.
+  - HEIC: 12 MP phone photos on screen in 0.3 to 0.9 s; mpv joins the tiles. Not measured: jxr (no sample).
   - The content decides the format, not the extension, except tga and pam.
   - `track-list` has `image`, `demux-w`, `demux-h` already at the preload hook. Stills and one-frame GIFs have `image` = yes, animations no. Animated AVIF has two video tracks: only the selected one tells. TGA has no size before decoding.
   - Stills report duration 0 (tga 1 s).
@@ -1753,7 +1754,9 @@ Still to do, found during this work:
 - [x] Effects with an intensity: black and white, sepia, warm, cool, vintage, vignette
 - [x] Full-resolution calculation on all cores, compared by tests with the preview
 - [x] Saving with the rules above, shooting data and colour profile kept, safe write (12 megapixel JPEG: about 0.6 s on Windows)
-- [ ] Saving checked with real HEIC, JPEG XR and JPEG 2000 photos
+- [x] Saving a copy checked with 15 real HEIC photos on Windows
+- [ ] Saving checked with real JPEG XR and JPEG 2000 photos
+- [ ] The screenshot of a large photo takes 5 to 15 s at 12 MP and over 30 s at 33 MP, whatever its format: mpv writes the PNG. Choose whether core writes it instead
 
 #### 7.M.4 Apps
 

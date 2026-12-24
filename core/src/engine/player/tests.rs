@@ -669,6 +669,28 @@ mod display_size {
         let no_par = MpvNode::Array(vec![video_track(720, 576, None)]);
         assert_eq!(video_size_from_tracks(&no_par), (720, 576));
     }
+
+    /// A phone lists the thumbnail of a photo before the photo.
+    #[test]
+    fn the_size_is_the_one_of_the_track_mpv_shows() {
+        let default = |track: MpvNode| {
+            let MpvNode::Map(mut pairs) = track else {
+                unreachable!()
+            };
+            pairs.push(("default".to_string(), MpvNode::Flag(true)));
+            MpvNode::Map(pairs)
+        };
+        let thumbnail = video_track(320, 240, None);
+        let photo = video_track(4032, 3024, None);
+        let list = MpvNode::Array(vec![thumbnail.clone(), default(photo.clone())]);
+        assert_eq!(video_size_from_tracks(&list), (4032, 3024));
+        // No track is marked: the first one.
+        let list = MpvNode::Array(vec![thumbnail.clone(), photo]);
+        assert_eq!(video_size_from_tracks(&list), (320, 240));
+        // The marked one has no size.
+        let list = MpvNode::Array(vec![thumbnail, default(video_track(0, 0, None))]);
+        assert_eq!(video_size_from_tracks(&list), (320, 240));
+    }
 }
 
 #[test]
