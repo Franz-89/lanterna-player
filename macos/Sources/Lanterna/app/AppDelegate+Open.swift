@@ -141,6 +141,7 @@ extension AppDelegate {
     /// The empty state replaces the video while nothing plays.
     func showEmptyState(_ visible: Bool, pictureless: Bool = false) {
         empty.isHidden = !visible
+        window.showsStart = visible
         // A file without a picture of its own (a cover only): mpv draws nothing, and the controls view shows the cover.
         videoView.isHidden = visible || pictureless
     }
