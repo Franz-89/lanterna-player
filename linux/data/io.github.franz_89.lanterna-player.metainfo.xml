@@ -288,7 +288,6 @@
     <mediatype>model/gltf+json</mediatype>
     <mediatype>model/gltf-binary</mediatype>
     <mediatype>model/3mf</mediatype>
-    <mediatype>model/vnd.usdz+zip</mediatype>
   </provides>
 
   <releases>
