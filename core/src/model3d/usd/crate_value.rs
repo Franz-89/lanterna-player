@@ -3,6 +3,8 @@
 //! compressed, and a payload that is the value or its offset. Arrays are read straight from the
 //! file bytes into their final vectors. Anything that does not fit in the file is `None`.
 
+use std::sync::atomic::Ordering::Relaxed;
+
 use super::coding::{ints32, ints64};
 use super::crate_file::{CrateData, Ctx, u32_at, u64_at};
 use super::layer::{ListOp, NONE, Reference, Value};
@@ -128,8 +130,17 @@ impl CrateData {
             .filter_map(|&f| self.fields.get(f as usize).copied())
     }
 
-    pub fn has_field(&self, start: u32, name: &str, cx: &Ctx) -> bool {
-        self.set(start).any(|(t, _)| cx.layer.names.get(t) == name)
+    /// The rep of the value `value` would decode: arrays that share their bytes share the rep.
+    pub fn value_rep(&self, start: u32, cx: &Ctx) -> Option<u64> {
+        let mut samples = None;
+        for (t, rep) in self.set(start) {
+            match cx.layer.names.get(t) {
+                "default" => return Some(rep),
+                "timeSamples" => samples = Some(rep),
+                _ => {}
+            }
+        }
+        samples
     }
 
     pub fn field(&self, start: u32, name: &str, cx: &Ctx) -> Option<Value> {
@@ -299,7 +310,13 @@ impl CrateData {
             usize::try_from((from as i64).checked_add(rel)?).ok()
         };
         let times_rep = jump(at)?;
-        let times = self.decode(u64_at(&self.data, times_rep)?, cx)?;
+        // A time sample list inside another is not a thing: it would only be a loop.
+        let plain = |rep: u64| (rep >> 48) as u8 != ty::TIME_SAMPLES;
+        let times_rep_value = u64_at(&self.data, times_rep)?;
+        if !plain(times_rep_value) {
+            return None;
+        }
+        let times = self.decode(times_rep_value, cx)?;
         let values = jump(times_rep.checked_add(8)?)?;
         let n = usize::try_from(u64_at(&self.data, values)?).ok()?;
         let reps = self.bytes(values + 8, n.checked_mul(8)?)?;
@@ -310,7 +327,8 @@ impl CrateData {
             return None;
         }
         let first = (0..n).min_by(|&a, &b| times[a].total_cmp(&times[b]))?;
-        self.decode(u64_at(reps, first * 8)?, cx)
+        let rep = u64_at(reps, first * 8)?;
+        plain(rep).then(|| self.decode(rep, cx)).flatten()
     }
 
     fn list_op(&self, t: u8, at: usize, cx: &Ctx) -> Option<ListOp<String>> {
@@ -404,6 +422,15 @@ impl CrateData {
             (u32_at(&self.data, at)? as usize, at + 4)
         };
         if n > MAX_ARRAY {
+            return None;
+        }
+        // What an array takes when decoded counts against the layer, however often it is asked for.
+        let cost = n.saturating_mul(16);
+        if self
+            .budget
+            .try_update(Relaxed, Relaxed, |left| left.checked_sub(cost))
+            .is_err()
+        {
             return None;
         }
         if let Some((dim, comp, quat)) = shape(t) {

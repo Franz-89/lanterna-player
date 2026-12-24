@@ -18,8 +18,10 @@ const MAX_LAYERS: usize = 512;
 const MAX_STACK: usize = 256;
 const MAX_PRIMS: usize = 1 << 20;
 const MAX_ARC_DEPTH: usize = 24;
-const MAX_SOURCES: usize = 4096;
 const MAX_SUBLAYER_DEPTH: usize = 8;
+const MAX_COMPOSE_DEPTH: usize = 48;
+/// Sources all the prims of a stage may have together.
+const MAX_TOTAL_SOURCES: usize = 1 << 21;
 
 /// One place a prim is described: a prim or variant body of a layer, and how paths written in
 /// that layer map to the scene (`NONE`: the same).
@@ -80,6 +82,10 @@ pub(super) struct Stage<'a> {
     pub notes: Notes,
     /// The bytes of all layers read.
     pub layer_bytes: usize,
+    depth: usize,
+    sources_left: usize,
+    /// Choose the first variant of a set that selects none (only for a scene that is empty without).
+    pub first_variants: bool,
 }
 
 struct Expand {
@@ -87,6 +93,8 @@ struct Expand {
     seen: HashSet<(u32, u32)>,
     selection: HashMap<String, String>,
     specializes: Vec<(Source, Vec<String>)>,
+    /// The scene path of the prim being composed.
+    here: String,
 }
 
 fn parse_layer(bytes: Vec<u8>) -> Result<Layer, ModelError> {
@@ -116,6 +124,9 @@ impl<'a> Stage<'a> {
             composing: HashSet::new(),
             notes: Notes::default(),
             layer_bytes: bytes.len(),
+            depth: 0,
+            sources_left: MAX_TOTAL_SOURCES,
+            first_variants: false,
         };
         let root = parse_layer(bytes)?;
         let root = stage.add_layer(root, place, 0);
@@ -217,36 +228,56 @@ impl<'a> Stage<'a> {
         Some(p)
     }
 
-    /// The scene path of a path written in the layer of `source`.
-    pub fn scene_path(&self, source: &Source, path: &str) -> Option<String> {
-        self.translate(source.map, path)
+    // -- composition --------------------------------------------------------------------------
+    //
+    // The strength order of the arcs holds over the whole layer stack of a prim: every local
+    // opinion (of all its layers) comes first, then the inherited classes, the variants, the
+    // references and the payloads, and last the specialized classes.
+
+    /// Counts one more source against the budget of the whole stage.
+    fn spend(&mut self) -> bool {
+        if self.sources_left == 0 {
+            self.notes.over_budget = true;
+            return false;
+        }
+        self.sources_left -= 1;
+        true
     }
 
-    // -- composition --------------------------------------------------------------------------
-
-    fn expand_all(&mut self, local: Vec<Source>) -> Vec<Source> {
+    fn expand_all(&mut self, local: Vec<Source>, here: &str) -> Vec<Source> {
         let mut x = Expand {
             out: Vec::new(),
             seen: HashSet::new(),
             selection: HashMap::new(),
             specializes: Vec::new(),
+            here: here.to_string(),
         };
-        for s in &local {
-            if let Some(Value::Sel(v)) = self.layer(s.layer).field(s.node, "variantSelection") {
-                for (set, name) in v {
-                    x.selection.entry(set).or_insert(name);
-                }
-            }
-        }
-        for s in local {
-            self.expand(s, &mut x, 0);
-        }
+        self.expand_group(&local, &mut x, 0);
         for (s, paths) in std::mem::take(&mut x.specializes) {
             for p in paths {
                 self.add_class(&s, &p, &mut x);
             }
         }
         x.out
+    }
+
+    /// A map that turns the paths a source of a class writes into the paths below the prim that
+    /// inherits or specializes it: the source's own map first, then the class to the instance.
+    fn class_map(&mut self, own: u32, class: &str, instance: &str) -> u32 {
+        let mut chain = Vec::new();
+        let mut at = own;
+        while at != NONE && chain.len() < 64 {
+            let m = &self.maps[at as usize];
+            chain.push((m.from.clone(), m.to.clone()));
+            at = m.parent;
+        }
+        chain.push((class.to_string(), instance.to_string()));
+        let mut parent = NONE;
+        for (from, to) in chain.into_iter().rev() {
+            self.maps.push(Map { from, to, parent });
+            parent = self.maps.len() as u32 - 1;
+        }
+        parent
     }
 
     /// The sources of the prim at `path` (written in the layer of `s`), added after `s`.
@@ -258,34 +289,38 @@ impl<'a> Stage<'a> {
         match self.prim_at(&path) {
             Some(t) => {
                 for c in self.prims[t as usize].sources.clone() {
-                    if x.seen.insert((c.layer, c.node)) && x.out.len() < MAX_SOURCES {
-                        x.out.push(c);
+                    if x.seen.contains(&(c.layer, c.node)) {
+                        continue;
                     }
+                    if !self.spend() {
+                        return;
+                    }
+                    x.seen.insert((c.layer, c.node));
+                    let map = self.class_map(c.map, &path, &x.here);
+                    x.out.push(Source { map, ..c });
                 }
             }
             None => self.notes.unresolved += 1,
         }
     }
 
-    fn expand(&mut self, s: Source, x: &mut Expand, depth: usize) {
-        if depth > MAX_ARC_DEPTH || x.out.len() >= MAX_SOURCES || !x.seen.insert((s.layer, s.node))
-        {
+    /// The sources of one place of the scene (the layers of a layer stack, or a variant body) and
+    /// what they bring in, in the order of the arcs.
+    fn expand_group(&mut self, group: &[Source], x: &mut Expand, depth: usize) {
+        if depth > MAX_ARC_DEPTH {
             return;
         }
-        x.out.push(s);
-        let l = self.layer(s.layer);
-        let field = |name: &str| l.field(s.node, name);
-        let (inherits, sets, refs, payload, special) = (
-            field("inheritPaths"),
-            field("variantSetNames"),
-            field("references"),
-            field("payload"),
-            field("specializes"),
-        );
-        if let Some(Value::Sel(v)) = field("variantSelection") {
-            for (set, name) in v {
-                x.selection.entry(set).or_insert(name);
+        let mut fresh: Vec<Source> = Vec::new();
+        for s in group {
+            if x.seen.contains(&(s.layer, s.node)) {
+                continue;
             }
+            if !self.spend() {
+                break;
+            }
+            x.seen.insert((s.layer, s.node));
+            x.out.push(*s);
+            fresh.push(*s);
         }
         let items = |v: Option<Value>| -> Vec<String> {
             let mut list = Vec::new();
@@ -294,32 +329,48 @@ impl<'a> Stage<'a> {
             }
             list
         };
-        for p in items(inherits) {
-            self.add_class(&s, &p, x);
-        }
-        for set in items(sets) {
-            let l = self.layer(s.layer);
-            let name = match x.selection.get(&set) {
-                Some(n) => Some(n.clone()),
-                None => l.variant_names(s.node, &set).into_iter().next(),
-            };
-            let body = name.and_then(|n| l.variant(s.node, &set, &n));
-            if let Some(body) = body {
-                self.expand(Source { node: body, ..s }, x, depth + 1);
+        for s in &fresh {
+            if let Some(Value::Sel(v)) = self.layer(s.layer).field(s.node, "variantSelection") {
+                for (set, name) in v {
+                    x.selection.entry(set).or_insert(name);
+                }
             }
         }
-        for op in [refs, payload] {
-            let mut list: Vec<Reference> = Vec::new();
-            if let Some(Value::Refs(op)) = op {
-                op.apply(&mut list);
-            }
-            for r in list {
-                self.follow(&s, &r, x, depth);
+        for s in &fresh {
+            for p in items(self.layer(s.layer).field(s.node, "inheritPaths")) {
+                self.add_class(s, &p, x);
             }
         }
-        let paths = items(special);
-        if !paths.is_empty() {
-            x.specializes.push((s, paths));
+        for s in &fresh {
+            for set in items(self.layer(s.layer).field(s.node, "variantSetNames")) {
+                let l = self.layer(s.layer);
+                let name = match x.selection.get(&set) {
+                    Some(n) => Some(n.clone()),
+                    // Nothing selected: no variant, unless the stage was found to be empty.
+                    None if self.first_variants => l.variant_names(s.node, &set).into_iter().next(),
+                    None => None,
+                };
+                if let Some(body) = name.and_then(|n| l.variant(s.node, &set, &n)) {
+                    self.expand_group(&[Source { node: body, ..*s }], x, depth + 1);
+                }
+            }
+        }
+        for name in ["references", "payload"] {
+            for s in &fresh {
+                let mut list: Vec<Reference> = Vec::new();
+                if let Some(Value::Refs(op)) = self.layer(s.layer).field(s.node, name) {
+                    op.apply(&mut list);
+                }
+                for r in list {
+                    self.follow(s, &r, x, depth);
+                }
+            }
+        }
+        for s in &fresh {
+            let paths = items(self.layer(s.layer).field(s.node, "specializes"));
+            if !paths.is_empty() {
+                x.specializes.push((*s, paths));
+            }
         }
     }
 
@@ -362,23 +413,22 @@ impl<'a> Stage<'a> {
             parent: s.map,
         });
         let map = self.maps.len() as u32 - 1;
-        let mut found = false;
-        for l in self.layers[target as usize].stack.clone() {
-            if let Some(node) = self.layer(l).find_prim(&path) {
-                found = true;
-                self.expand(
-                    Source {
-                        layer: l,
-                        node,
-                        map,
-                    },
-                    x,
-                    depth + 1,
-                );
-            }
-        }
-        if !found {
+        let found: Vec<Source> = self.layers[target as usize]
+            .stack
+            .iter()
+            .filter_map(|&l| {
+                let node = self.layer(l).find_prim(&path)?;
+                Some(Source {
+                    layer: l,
+                    node,
+                    map,
+                })
+            })
+            .collect();
+        if found.is_empty() {
             self.notes.unresolved += 1;
+        } else {
+            self.expand_group(&found, x, depth + 1);
         }
     }
 
@@ -396,6 +446,12 @@ impl<'a> Stage<'a> {
             self.notes.over_budget = true;
             return None;
         }
+        // A class that names a class that names a class... is composed from the bottom up, each
+        // inside the one before: the depth is bounded.
+        if self.depth >= MAX_COMPOSE_DEPTH {
+            self.notes.over_budget = true;
+            return None;
+        }
         if !self.composing.insert(path.clone()) {
             return None;
         }
@@ -406,7 +462,9 @@ impl<'a> Stage<'a> {
                 local.push(Source { node, ..*s });
             }
         }
-        let sources = self.expand_all(local);
+        self.depth += 1;
+        let sources = self.expand_all(local, &path);
+        self.depth -= 1;
         self.composing.remove(&path);
         if sources.is_empty() {
             return None;
@@ -421,6 +479,17 @@ impl<'a> Stage<'a> {
         });
         self.by_path.insert(path, id);
         Some(id)
+    }
+
+    /// Composes everything again, choosing the first variant of every set without a selection.
+    pub fn restart_with_first_variants(&mut self) {
+        self.prims.truncate(1);
+        self.prims[0].children = None;
+        self.by_path.retain(|k, _| k == "/");
+        self.composing.clear();
+        self.depth = 0;
+        self.sources_left = MAX_TOTAL_SOURCES;
+        self.first_variants = true;
     }
 
     /// The prims below `prim`, composed the first time.
@@ -562,10 +631,5 @@ impl<'a> Stage<'a> {
     /// True when the prim or an ancestor of the scene says `field` is false for `active`.
     pub fn active(&self, prim: u32) -> bool {
         !matches!(self.prim_field(prim, "active"), Some(Value::Bool(false)))
-    }
-
-    /// The layer where a prim's strongest source is, for resolving the files its values name.
-    pub fn first_source(&self, prim: u32) -> Option<Source> {
-        self.prims[prim as usize].sources.first().copied()
     }
 }

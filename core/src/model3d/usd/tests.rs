@@ -504,3 +504,187 @@ fn damage_list() {
     }
     eprintln!("{loads} damaged loads, {accepted} still loaded, slowest {worst:.0} ms");
 }
+
+const TRI: &str = "int[] faceVertexCounts=[3] int[] faceVertexIndices=[0,1,2] point3f[] points=[(0,0,0),(1,0,0),(0,1,0)]";
+
+#[test]
+fn time_samples_that_hold_time_samples_end() {
+    let rep = 46u64 << 48 | 24;
+    let mut bytes = encoder::write(vec![prim(
+        "M",
+        "Mesh",
+        vec![],
+        vec![attr("points", "point3f[]", Val::Raw(rep))],
+    )]);
+    bytes[24..32].copy_from_slice(&8u64.to_le_bytes());
+    bytes[32..40].copy_from_slice(&rep.to_le_bytes());
+    let _ = load(&bytes, None);
+}
+
+#[test]
+fn a_long_chain_of_classes_ends() {
+    let n = 1000;
+    let mut s = String::from("#usda 1.0\n");
+    for i in 0..n {
+        s.push_str(&format!(
+            "class Xform \"c{i}\" (inherits = </c{}>) {{ }}\n",
+            i + 1
+        ));
+    }
+    s.push_str(&format!("class Xform \"c{n}\" {{ }}\n"));
+    s.push_str(&format!(
+        "def Xform \"X\" (inherits = </c0>) {{ def Mesh \"Q\" {{ {TRI} }} }}\n"
+    ));
+    let scene = load(s.as_bytes(), None).unwrap();
+    assert_eq!(scene.triangle_count(), 1);
+}
+
+#[test]
+fn only_the_six_orders_of_euler_angles_are_rotations() {
+    for op in ["rotateQWE", "rotate", "rotateXY", "rotateXYZW", "rotateXXX"] {
+        let s = format!(
+            "#usda 1.0\ndef Xform \"X\" {{ double3 xformOp:{op} = (1,2,3)
+             uniform token[] xformOpOrder = [\"xformOp:{op}\"]
+             def Mesh \"Q\" {{ {TRI} }} }}\n"
+        );
+        let scene = load(s.as_bytes(), None).unwrap();
+        assert_eq!(scene.triangle_count(), 1, "{op}");
+    }
+}
+
+#[test]
+fn many_prims_with_one_name_do_not_cost_more_than_their_number() {
+    let kids: Vec<_> = (0..20_000)
+        .map(|_| prim("N", "Xform", vec![], vec![]))
+        .collect();
+    let bytes = encoder::write(vec![prim("M", "Xform", vec![], kids)]);
+    let _ = crate_file::parse(bytes);
+}
+
+#[test]
+fn an_instancer_that_holds_itself_adds_nothing() {
+    let s = "#usda 1.0\ndef PointInstancer \"I\" { rel prototypes = [</I>, </I>]
+        int[] protoIndices = [0,1,0,1] point3f[] positions = [(0,0,0),(1,0,0),(2,0,0),(3,0,0)] }\n";
+    if let Ok(scene) = load(s.as_bytes(), None) {
+        assert_eq!(scene.triangle_count(), 0);
+    }
+    // Instancers nested in a chain of prototypes: each prototype is made once.
+    let mut s = String::from("#usda 1.0\n");
+    let depth = 12;
+    for d in 0..depth {
+        s.push_str(&format!(
+            "def PointInstancer \"I{d}\" {{ rel prototypes = [</I{}>] int[] protoIndices = [0,0,0,0]
+             point3f[] positions = [(0,0,0),(1,0,0),(2,0,0),(3,0,0)] }}\n",
+            d + 1
+        ));
+    }
+    s.push_str(&format!("def Mesh \"I{depth}\" {{ {TRI} }}\n"));
+    let scene = load(s.as_bytes(), None).unwrap();
+    assert!(scene.triangle_count() <= 1 << 19);
+}
+
+#[test]
+fn hidden_instances_are_left_out() {
+    let s = format!(
+        "#usda 1.0\ndef PointInstancer \"I\" {{ rel prototypes = [</I/P>] int[] protoIndices = [0,0,0]
+          point3f[] positions = [(0,0,0),(1,0,0),(2,0,0)] int64[] invisibleIds = [1]
+          def Mesh \"P\" {{ {TRI} }} }}\n"
+    );
+    assert_eq!(load(s.as_bytes(), None).unwrap().triangle_count(), 2);
+}
+
+#[test]
+fn a_set_of_variants_nobody_selected_adds_no_variant() {
+    let body = format!(
+        "def Xform \"V\" (prepend variantSets = \"size\") {{
+           variantSet \"size\" = {{ \"big\" {{ double3 xformOp:scale = (3, 3, 3) }} }}
+           uniform token[] xformOpOrder = [\"xformOp:scale\"]
+           def Mesh \"Q\" {{ {TRI} }} }}"
+    );
+    // The scale op has no value without the variant: the mesh keeps its size.
+    let s = open(&body);
+    assert!(near(extent(&s)[0], 1.0), "{:?}", extent(&s));
+    // A scene with nothing in it but a variant's content shows that variant.
+    let s = open(&format!(
+        "def Xform \"V\" (prepend variantSets = \"look\") {{
+           variantSet \"look\" = {{ \"a\" {{ def Mesh \"Q\" {{ {TRI} }} }} }} }}"
+    ));
+    assert_eq!(s.triangle_count(), 1);
+}
+
+#[test]
+fn the_local_opinions_of_every_layer_come_before_any_reference() {
+    let strong = String::from(
+        "#usda 1.0\nover \"X\" (references = </P>) { }\ndef Xform \"P\" { double3 xformOp:translate = (9, 0, 0)
+           uniform token[] xformOpOrder = [\"xformOp:translate\"] }\n"
+    );
+    let weak = format!(
+        "#usda 1.0\ndef Xform \"X\" {{ double3 xformOp:translate = (1, 0, 0)
+           uniform token[] xformOpOrder = [\"xformOp:translate\"] def Mesh \"Q\" {{ {TRI} }} }}\n"
+    );
+    let root = "#usda 1.0\n(\n subLayers = [@strong.usda@, @weak.usda@]\n)\n";
+    let bytes = zip(&[
+        ("root.usda", root.as_bytes(), false),
+        ("strong.usda", strong.as_bytes(), false),
+        ("weak.usda", weak.as_bytes(), false),
+    ]);
+    let s = load(&bytes, None).unwrap();
+    assert!(near(s.bounds.min[0], 1.0), "{:?}", s.bounds);
+}
+
+#[test]
+fn names_that_leave_the_package_are_not_found() {
+    let layer = format!(
+        "#usda 1.0\n(\n subLayers = [@../outside.usda@, @/etc/x.usda@, @C:/x.usda@, @//host/share/x.usda@]\n)\n{}",
+        quad("Q", "")
+    );
+    let bytes = zip(&[("sub/root.usda", layer.as_bytes(), false)]);
+    let s = load(&bytes, None).unwrap();
+    assert_eq!(s.triangle_count(), 2);
+}
+
+#[test]
+fn a_transform2d_turns_the_coordinates() {
+    let layer = format!(
+        "#usda 1.0\n{}{}",
+        "def Material \"M\" { token outputs:surface.connect = </M/S.outputs:surface>
+           def Shader \"S\" { uniform token info:id = \"UsdPreviewSurface\"
+             color3f inputs:diffuseColor.connect = </M/T.outputs:rgb> token outputs:surface }
+           def Shader \"T\" { uniform token info:id = \"UsdUVTexture\" asset inputs:file = @a.png@
+             float2 inputs:st.connect = </M/X.outputs:result> float3 outputs:rgb }
+           def Shader \"X\" { uniform token info:id = \"UsdTransform2d\" float inputs:rotation = 90
+             float2 inputs:scale = (2, 3) float2 inputs:translation = (0.25, 0.5)
+             float2 inputs:in.connect = </M/R.outputs:result> float2 outputs:result }
+           def Shader \"R\" { uniform token info:id = \"UsdPrimvarReader_float2\"
+             string inputs:varname = \"st\" float2 outputs:result } }\n",
+        quad("Q", "rel material:binding = </M>")
+    );
+    let bytes = zip(&[
+        ("model.usda", layer.as_bytes(), false),
+        ("a.png", b"\x89PNG not really", false),
+    ]);
+    let s = load(&bytes, None).unwrap();
+    let t = s.materials[0]
+        .base_color_texture
+        .unwrap()
+        .transform
+        .unwrap();
+    assert!(near(t.rotation, std::f32::consts::FRAC_PI_2), "{t:?}");
+    assert!(near(t.scale[0], 2.0) && near(t.scale[1], 3.0));
+    // A point of the quad at (u, v) in USD space ends at rotate(scale * (u, v)) + translation;
+    // the scene's coordinates have v flipped on both sides.
+    let (u, v) = (0.3f32, 0.6f32);
+    let (su, sv) = (u, 1.0 - v);
+    let (x, y) = (t.scale[0] * su, t.scale[1] * sv);
+    let (sin, cos) = t.rotation.sin_cos();
+    let got = [
+        t.offset[0] + cos * x + sin * y,
+        t.offset[1] - sin * x + cos * y,
+    ];
+    let (qx, qy) = (2.0 * u, 3.0 * v);
+    let want = [0.0 * qx - qy + 0.25, qx + 0.5];
+    assert!(
+        near(got[0], want[0]) && near(got[1], 1.0 - want[1]),
+        "{got:?} {want:?}"
+    );
+}

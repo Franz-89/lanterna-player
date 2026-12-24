@@ -65,14 +65,6 @@ impl<T> Default for ListOp<T> {
 }
 
 impl<T: Clone + PartialEq> ListOp<T> {
-    /// A list that is just `items`.
-    pub fn explicit(items: Vec<T>) -> Self {
-        Self {
-            explicit: Some(items),
-            ..Self::default()
-        }
-    }
-
     /// Edits `list`, the result of the weaker layers.
     pub fn apply(&self, list: &mut Vec<T>) {
         if let Some(items) = &self.explicit {
@@ -198,6 +190,9 @@ fn hash(parent: u32, kind: Kind, name: &str) -> usize {
     (h ^ (h >> 29)) as usize
 }
 
+/// Most slots a name is searched in.
+const MAX_PROBES: usize = 64;
+
 impl Layer {
     /// Builds the layer around its nodes: links the children and indexes the names.
     pub fn new(names: Names, mut nodes: Vec<Node>, store: Store, root: u32) -> Self {
@@ -214,11 +209,23 @@ impl Layer {
             if n.parent == NONE {
                 continue;
             }
-            let mut slot = hash(n.parent, n.kind, names.get(n.name)) & (size - 1);
-            while table[slot] != NONE {
+            let name = names.get(n.name);
+            let mut slot = hash(n.parent, n.kind, name) & (size - 1);
+            let mut probes = 0;
+            // A repeated name is found as the first of them; a run of names that hash alike (made
+            // on purpose) is cut short, so that no search is long.
+            while table[slot] != NONE && probes < MAX_PROBES {
+                let o = &nodes[table[slot] as usize];
+                if o.parent == n.parent && o.kind == n.kind && names.get(o.name) == name {
+                    probes = MAX_PROBES;
+                    break;
+                }
                 slot = (slot + 1) & (size - 1);
+                probes += 1;
             }
-            table[slot] = i as u32;
+            if probes < MAX_PROBES {
+                table[slot] = i as u32;
+            }
         }
         Self {
             names,
@@ -237,10 +244,6 @@ impl Layer {
         &self.nodes[id as usize]
     }
 
-    pub fn len(&self) -> usize {
-        self.nodes.len()
-    }
-
     pub fn name(&self, id: u32) -> &str {
         self.names.get(self.nodes[id as usize].name)
     }
@@ -249,7 +252,7 @@ impl Layer {
     pub fn find(&self, parent: u32, kind: Kind, name: &str) -> Option<u32> {
         let mask = self.table.len() - 1;
         let mut slot = hash(parent, kind, name) & mask;
-        loop {
+        for _ in 0..=MAX_PROBES {
             let id = self.table[slot];
             if id == NONE {
                 return None;
@@ -260,6 +263,7 @@ impl Layer {
             }
             slot = (slot + 1) & mask;
         }
+        None
     }
 
     pub fn children(&self, id: u32) -> Children<'_> {
@@ -320,10 +324,6 @@ impl Layer {
             .collect()
     }
 
-    pub fn has_spec(&self, id: u32) -> bool {
-        self.nodes[id as usize].spec != 0
-    }
-
     pub fn field(&self, id: u32, name: &str) -> Option<Value> {
         let n = &self.nodes[id as usize];
         if n.fields == NONE {
@@ -339,16 +339,21 @@ impl Layer {
         }
     }
 
-    pub fn has_field(&self, id: u32, name: &str) -> bool {
+    /// Tells which value an attribute has without decoding it: two attributes of one layer that
+    /// share the bytes of their value have the same identity.
+    pub fn value_identity(&self, id: u32) -> Option<u64> {
         let n = &self.nodes[id as usize];
         if n.fields == NONE {
-            return false;
+            return None;
         }
         match &self.store {
-            Store::Crate(c) => c.has_field(n.fields, name, &self.ctx()),
-            Store::Text(t) => t
-                .get(n.fields as usize)
-                .is_some_and(|f| f.iter().any(|(k, _)| k == name)),
+            Store::Crate(c) => c.value_rep(n.fields, &self.ctx()),
+            Store::Text(t) => {
+                let f = t.get(n.fields as usize)?;
+                f.iter()
+                    .any(|(k, _)| k == "default" || k == "timeSamples")
+                    .then_some(u64::from(n.fields) | 1 << 63)
+            }
         }
     }
 
@@ -388,13 +393,6 @@ impl Iterator for Children<'_> {
 }
 
 impl Value {
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Value::S(s) => Some(s),
-            _ => None,
-        }
-    }
-
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Value::F(v) if v.len() == 1 => Some(v[0]),
@@ -416,25 +414,6 @@ impl Value {
     pub fn vec(&self, n: usize) -> Option<&[f64]> {
         match self {
             Value::F(v) if v.len() == n => Some(v),
-            _ => None,
-        }
-    }
-
-    pub fn vec3(&self) -> Option<[f64; 3]> {
-        self.vec(3).map(|v| [v[0], v[1], v[2]])
-    }
-
-    /// The floats of an array whose elements have `dim` floats.
-    pub fn floats(&self, dim: u8) -> Option<&[f32]> {
-        match self {
-            Value::Fs(d, v) if *d == dim => Some(v),
-            _ => None,
-        }
-    }
-
-    pub fn ints(&self) -> Option<&[i32]> {
-        match self {
-            Value::Is(v) => Some(v),
             _ => None,
         }
     }

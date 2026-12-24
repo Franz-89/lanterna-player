@@ -14,8 +14,6 @@
 //!   skinning at the first sample of the animation, `material.rs` UsdPreviewSurface materials.
 //! - Time samples are read at their earliest time. The scene's up axis is the stage's `upAxis`.
 
-#![allow(dead_code)]
-
 mod assets;
 mod coding;
 mod crate_file;
@@ -32,9 +30,6 @@ mod text;
 mod text_value;
 mod walk;
 mod xform;
-#[allow(clippy::duplicate_mod)]
-#[path = "threemf/zip.rs"]
-mod zip;
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +43,7 @@ use super::format::ModelFormat;
 use super::mesh::MeshBuild;
 use super::place::{Instance, Placement, Shape, assemble};
 use super::scene::{Scene, UpAxis, Warning};
+use super::zip;
 use assets::{Assets, LAYER_LIMIT, Place};
 use layer::Value;
 use stage::Stage;
@@ -101,6 +97,13 @@ pub(super) fn load(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene, Model
     let big = stage.layer_bytes > 512 << 10;
     let mut walk = Walk::new(&mut stage);
     walk.run();
+    if walk.items.is_empty() && walk.points.points.is_empty() {
+        // A scene that shows nothing may keep its look in a variant nobody selected.
+        drop(walk);
+        stage.restart_with_first_variants();
+        walk = Walk::new(&mut stage);
+        walk.run();
+    }
     let Walk {
         materials,
         tasks,
@@ -130,7 +133,12 @@ pub(super) fn load(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene, Model
     };
     let degenerate: usize = built.iter().map(|b| b.1).sum();
 
-    let mut build = MeshBuild::new(ModelFormat::Gltf, up);
+    let format = if bytes.starts_with(b"PK") {
+        ModelFormat::Usdz
+    } else {
+        ModelFormat::Usd
+    };
+    let mut build = MeshBuild::new(format, up);
     let instances: Vec<Instance> = items
         .iter()
         .filter_map(|item| {
@@ -178,21 +186,6 @@ pub(super) fn load(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene, Model
         &mut warnings,
         "skinned meshes without a usable skeleton",
         left.skin_failed,
-    );
-    skipped(
-        &mut warnings,
-        "roughness or metalness images that are not one image",
-        counts.separate_metal,
-    );
-    skipped(
-        &mut warnings,
-        "opacity images that are not the alpha of the colour image",
-        counts.opacity_images,
-    );
-    skipped(
-        &mut warnings,
-        "occlusion images with another channel",
-        counts.other_channels,
     );
     skipped(
         &mut warnings,

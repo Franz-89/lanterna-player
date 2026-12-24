@@ -3,6 +3,8 @@
 //! tree and the specs. Only the structure is read here; a value is decoded when it is asked for
 //! (`crate_value.rs`). Versions 0.4 and later (all that compress their structure sections).
 
+use std::sync::atomic::AtomicUsize;
+
 use super::coding::{decompress, ints32};
 use super::layer::{Kind, Layer, NONE, Names, Node, Store};
 use crate::model3d::error::ModelError;
@@ -12,6 +14,14 @@ pub(super) const MAGIC: &[u8] = b"PXR-USDC";
 const MAX_ITEMS: usize = 1 << 24;
 /// The most bytes a section may unpack to.
 const MAX_UNPACKED: usize = 1 << 29;
+/// Longest token, and the most bytes the names of all the paths may have.
+const MAX_TOKEN: usize = 1 << 16;
+const MAX_NAME: usize = 4096;
+const MAX_PATH_BYTES: usize = 1 << 26;
+/// Longest set of fields of one spec.
+const MAX_SET: usize = 4096;
+/// Bytes of arrays a layer decodes in all.
+pub(super) const DECODE_BUDGET: usize = 1 << 31;
 
 fn bad(what: &str) -> ModelError {
     ModelError::malformed(format!("the USD file is damaged: {what}"))
@@ -26,6 +36,8 @@ pub(super) struct CrateData {
     pub(super) fields: Vec<(u32, u64)>,
     /// Field indices, a set after another, each ended by `NONE`.
     pub(super) fieldsets: Vec<u32>,
+    /// Bytes of arrays this layer may still decode (a value is decoded each time it is asked for).
+    pub(super) budget: AtomicUsize,
 }
 
 /// Where the names and the paths of the layer are, for the values that mention them.
@@ -136,6 +148,9 @@ pub(super) fn parse(data: Vec<u8>) -> Result<Layer, ModelError> {
     let blob = decompress(s.take(packed)?, unpacked)
         .filter(|b| b.len() == unpacked)
         .ok_or_else(|| bad("the tokens do not unpack"))?;
+    if blob.split(|&b| b == 0).any(|t| t.len() > MAX_TOKEN) {
+        return Err(bad("a token is too long"));
+    }
     let names = Names::from_blob(&blob, count);
     if names.len() != count {
         return Err(bad("the token count is wrong"));
@@ -181,6 +196,17 @@ pub(super) fn parse(data: Vec<u8>) -> Result<Layer, ModelError> {
     };
     let count = s.count()?;
     let fieldsets: Vec<u32> = s.ints(count)?.into_iter().map(|v| v as u32).collect();
+    // Every set ends, and none is long: a spec reads its set up to the end mark.
+    let mut run = 0usize;
+    for &f in &fieldsets {
+        run = if f == NONE { 0 } else { run + 1 };
+        if run > MAX_SET {
+            return Err(bad("a set of fields has no end"));
+        }
+    }
+    if run != 0 {
+        return Err(bad("the last set of fields has no end"));
+    }
 
     let mut s = Section {
         d: find("PATHS")?,
@@ -222,6 +248,7 @@ pub(super) fn parse(data: Vec<u8>) -> Result<Layer, ModelError> {
         strings,
         fields,
         fieldsets,
+        budget: AtomicUsize::new(DECODE_BUDGET),
     };
     Ok(Layer::new(
         names,
@@ -254,6 +281,11 @@ fn build_tree(
     if total < n {
         return Err(bad("more paths than the table has"));
     }
+    // The table holds a node for every path, so it must not be much longer than the entries.
+    if total > n.saturating_add(n / 2 + 64) {
+        return Err(bad("the path table is longer than its entries"));
+    }
+    let mut bytes = 0usize;
     let mut nodes = vec![blank; total];
     let mut seen = vec![false; total];
     let mut pending: Vec<(usize, u32)> = Vec::new();
@@ -272,6 +304,11 @@ fn build_tree(
         let name = token.unsigned_abs();
         if name as usize >= names.len() {
             return Err(bad("a path names no token"));
+        }
+        let len = names.get(name).len();
+        bytes += len;
+        if len > MAX_NAME || bytes > MAX_PATH_BYTES {
+            return Err(bad("the names of the paths are too long"));
         }
         let kind = if parent == NONE {
             Kind::Root

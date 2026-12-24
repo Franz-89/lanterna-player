@@ -67,10 +67,6 @@ impl<'a> Assets<'a> {
         }
     }
 
-    pub fn package(&self) -> Option<&Package<'a>> {
-        self.package.as_ref()
-    }
-
     /// The place `name` (written in a file at `from`) refers to, when it exists.
     pub fn resolve(&self, from: &Place, name: &str) -> Option<Place> {
         let name = name.trim();

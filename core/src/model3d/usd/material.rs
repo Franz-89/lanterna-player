@@ -2,19 +2,20 @@
 //! inputs read through UsdUVTexture nodes (and the UsdTransform2d and primvar readers on their
 //! coordinates), found through connections, interface inputs of the material included.
 //!
-//! The scene's metal slot reads roughness in green and metalness in blue of one image, so only a
-//! roughness and a metalness that come from one image's green and blue channels become a texture;
-//! otherwise the constants stand and the images are counted as left out. An opacity that is not the
-//! alpha of the colour image is left out the same way.
+//! The scene's metal slot reads roughness in green and metalness in blue of one image, and the
+//! alpha of the colour image is the opacity: where a file keeps them in other images or channels,
+//! the texture is a combination (`TextureSource::Combined`) made when the textures are decoded.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::assets::Place;
 use super::layer::Value;
 use super::stage::Stage;
 use crate::model3d::scene::{
-    AlphaMode, Material, Relief, Shadow, Texture, TextureRef, TextureRole, TextureTransform, Wrap,
+    AlphaMode, Combine, Fill, Material, Relief, Shadow, Texture, TextureRef, TextureRole,
+    TextureSource, TextureTransform, Wrap,
 };
 
 const MAX_TEXTURES: usize = 1024;
@@ -23,10 +24,7 @@ const MAX_HOPS: usize = 8;
 
 #[derive(Default)]
 pub(super) struct Counts {
-    pub separate_metal: usize,
-    pub opacity_images: usize,
     pub unsupported_images: usize,
-    pub other_channels: usize,
     pub too_many: usize,
 }
 
@@ -38,6 +36,7 @@ pub(super) struct Materials {
     pub uv: Vec<String>,
     by_key: HashMap<(u32, bool), Option<u32>>,
     by_texture: HashMap<(Place, u8, u8, u8), u32>,
+    by_combined: HashMap<(String, u8, u8, u8), u32>,
     pub counts: Counts,
     pub missing: Vec<PathBuf>,
 }
@@ -63,6 +62,15 @@ struct Image {
     uv: String,
     /// The channel the connection asked for: `rgb`, `r`, `g`, `b` or `a`.
     channel: String,
+}
+
+fn role_kind(role: TextureRole) -> u8 {
+    match role {
+        TextureRole::Color => 0,
+        TextureRole::Glow => 1,
+        TextureRole::Data => 2,
+        _ => 3,
+    }
 }
 
 fn f32s(v: &Value, n: usize) -> Option<Vec<f32>> {
@@ -152,17 +160,31 @@ impl Materials {
         if Self::shader_id(stage, node) != "UsdUVTexture" {
             return None;
         }
-        let file = stage.attr(node, "inputs:file").or_else(|| {
-            // The file may come through an interface input.
-            match self.input(stage, node, "inputs:file", 0) {
-                Some(Input::Const(v)) => Some(super::stage::Attr {
-                    value: v,
-                    layer: 0,
-                    node: 0,
-                }),
-                _ => None,
+        // The file may come through interface inputs; its path means what the layer that wrote the
+        // value means.
+        let file = {
+            let (mut at, mut name) = (node, "inputs:file".to_string());
+            let mut found = None;
+            for _ in 0..MAX_HOPS {
+                let link = stage
+                    .path_list(at, &name, "connectionPaths")
+                    .first()
+                    .cloned();
+                match link.as_deref().and_then(|l| l.split_once('.')) {
+                    Some((path, prop)) if prop.starts_with("inputs:") => {
+                        match stage.prim_at(path) {
+                            Some(t) => (at, name) = (t, prop.to_string()),
+                            None => break,
+                        }
+                    }
+                    _ => {
+                        found = stage.attr(at, &name);
+                        break;
+                    }
+                }
             }
-        })?;
+            found.or_else(|| stage.attr(node, "inputs:file"))?
+        };
         let name = match &file.value {
             Value::S(s) => s.clone(),
             _ => return None,
@@ -208,17 +230,20 @@ impl Materials {
             let id = Self::shader_id(stage, prim);
             if id == "UsdTransform2d" {
                 let num = |s: &mut Stage, n: &str, d: &[f32]| {
-                    get(s, n)
-                        .and_then(|v| f32s(&v, d.len()))
+                    s.attr(prim, n)
+                        .and_then(|a| f32s(&a.value, d.len()))
                         .unwrap_or(d.to_vec())
                 };
                 let sc = num(stage, "inputs:scale", &[1.0, 1.0]);
                 let tr = num(stage, "inputs:translation", &[0.0, 0.0]);
+                let degrees = num(stage, "inputs:rotation", &[0.0])[0];
                 if image.transform.is_none() {
-                    // The image's v runs downwards in the scene.
+                    // USD turns counter-clockwise with v up; the scene's v runs downwards, which
+                    // flips the sense of the turn and moves the offset with it.
+                    let (sin, cos) = degrees.to_radians().sin_cos();
                     image.transform = Some(TextureTransform {
-                        offset: [tr[0], 1.0 - sc[1] - tr[1]],
-                        rotation: 0.0,
+                        offset: [tr[0] - sc[1] * sin, 1.0 - tr[1] - sc[1] * cos],
+                        rotation: degrees.to_radians(),
                         scale: [sc[0], sc[1]],
                     });
                 }
@@ -242,12 +267,7 @@ impl Materials {
         image: &Image,
         role: TextureRole,
     ) -> Option<TextureRef> {
-        let kind = match role {
-            TextureRole::Color => 0,
-            TextureRole::Glow => 1,
-            TextureRole::Data => 2,
-            _ => 3,
-        };
+        let kind = role_kind(role);
         let key = (
             image.place.clone(),
             kind,
@@ -277,6 +297,79 @@ impl Materials {
             texture: index,
             transform: image.transform,
         })
+    }
+
+    /// A channel of an image as a part of a combined texture.
+    fn fill(&self, stage: &mut Stage, image: &Image) -> Option<Fill> {
+        let channel = match image.channel.as_str() {
+            "g" => 1,
+            "b" => 2,
+            "a" => 3,
+            _ => 0,
+        };
+        Some(Fill::Channel {
+            source: stage.assets.image(&image.place)?,
+            channel,
+            scale: image.scale[usize::from(channel)],
+            bias: image.bias[usize::from(channel)],
+        })
+    }
+
+    /// A texture of channels from several places, one texture for the same combination. The
+    /// wrap modes and the coordinate transform are those of `like`.
+    fn combined(&mut self, rgba: [Fill; 4], like: &Image, role: TextureRole) -> Option<TextureRef> {
+        let key = format!(
+            "{:?}",
+            rgba.iter()
+                .map(|f| match f {
+                    Fill::Value(v) => format!("v{v}"),
+                    Fill::Channel {
+                        source,
+                        channel,
+                        scale,
+                        bias,
+                    } => format!(
+                        "{}:{channel}:{}:{}",
+                        self.source_key(source),
+                        scale.to_bits(),
+                        bias.to_bits()
+                    ),
+                })
+                .collect::<Vec<_>>()
+        );
+        let key = (key, role_kind(role), like.wrap_s as u8, like.wrap_t as u8);
+        let index = match self.by_combined.get(&key) {
+            Some(&i) => i,
+            None => {
+                if self.textures.len() >= MAX_TEXTURES {
+                    self.counts.too_many += 1;
+                    return None;
+                }
+                self.textures.push(Texture {
+                    source: TextureSource::Combined(Arc::new(Combine { rgba })),
+                    wrap_s: like.wrap_s,
+                    wrap_t: like.wrap_t,
+                    role,
+                });
+                let i = self.textures.len() as u32 - 1;
+                self.by_combined.insert(key, i);
+                i
+            }
+        };
+        Some(TextureRef {
+            texture: index,
+            transform: like.transform,
+        })
+    }
+
+    /// A short text that tells two image sources apart without their bytes.
+    fn source_key(&self, source: &TextureSource) -> String {
+        match source {
+            TextureSource::Embedded { bytes, .. } => {
+                format!("e{:p}:{}", bytes.as_ptr(), bytes.len())
+            }
+            other => format!("{other:?}"),
+        }
     }
 
     /// The image behind an input when it is the output of a texture node.
@@ -332,49 +425,78 @@ impl Materials {
         let threshold = constant(&input!("inputs:opacityThreshold"))
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0) as f32;
+        let mode = if threshold > 0.0 {
+            AlphaMode::Mask(threshold)
+        } else {
+            AlphaMode::Blend
+        };
         match (&opacity, self.textured(stage, &opacity)) {
             (_, Some(img)) => {
                 let same = color_image.as_ref().is_some_and(|c| c.place == img.place);
-                if same && img.channel == "a" {
-                    m.alpha = if threshold > 0.0 {
-                        AlphaMode::Mask(threshold)
-                    } else {
-                        AlphaMode::Blend
+                if same && img.channel == "a" && m.base_color_texture.is_some() {
+                    m.alpha = mode;
+                } else if let Some(alpha) = self.fill(stage, &img) {
+                    // The colour image's channels with the opacity's channel as alpha.
+                    let rgb = match color_image.as_ref().filter(|c| c.channel == "rgb") {
+                        Some(c) if m.base_color_texture.is_some() => {
+                            let source = stage.assets.image(&c.place);
+                            [0, 1, 2].map(|k| match &source {
+                                Some(s) => Fill::channel(s.clone(), k),
+                                None => Fill::Value(255),
+                            })
+                        }
+                        _ => [Fill::Value(255), Fill::Value(255), Fill::Value(255)],
                     };
-                } else {
-                    self.counts.opacity_images += 1;
+                    let [r, g, b] = rgb;
+                    let wraps = color_image.as_ref().unwrap_or(&img);
+                    if let Some(t) = self.combined([r, g, b, alpha], wraps, TextureRole::Color) {
+                        m.base_color_texture = Some(t);
+                        m.alpha = mode;
+                        if uv.is_empty() {
+                            uv = img.uv.clone();
+                        }
+                    }
                 }
             }
             (o, None) => {
                 if let Some(a) = constant(o).and_then(|v| v.as_f64()).filter(|&a| a < 1.0) {
                     m.base_color[3] = a.clamp(0.0, 1.0) as f32;
-                    m.alpha = if threshold > 0.0 {
-                        AlphaMode::Mask(threshold)
-                    } else {
-                        AlphaMode::Blend
-                    };
+                    m.alpha = mode;
                 }
             }
         }
 
-        // Metalness and roughness.
+        // Metalness and roughness: green and blue of one image.
         let (rough, metal) = (input!("inputs:roughness"), input!("inputs:metallic"));
         let (rough_image, metal_image) =
             (self.textured(stage, &rough), self.textured(stage, &metal));
         m.roughness = constant(&rough).and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
         m.metallic = constant(&metal).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-        match (&rough_image, &metal_image) {
-            (Some(r), Some(t)) if r.place == t.place && r.channel == "g" && t.channel == "b" => {
-                m.metal_texture = self.texture(stage, r, TextureRole::Data);
+        if rough_image.is_some() || metal_image.is_some() {
+            let value = |v: f32| Fill::Value((v.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let g = rough_image
+                .as_ref()
+                .and_then(|i| self.fill(stage, i))
+                .unwrap_or_else(|| value(m.roughness));
+            let b = metal_image
+                .as_ref()
+                .and_then(|i| self.fill(stage, i))
+                .unwrap_or_else(|| value(m.metallic));
+            let wraps = rough_image.as_ref().or(metal_image.as_ref());
+            if let Some(wraps) = wraps
+                && let Some(t) = self.combined(
+                    [Fill::Value(255), g, b, Fill::Value(255)],
+                    wraps,
+                    TextureRole::Data,
+                )
+            {
+                m.metal_texture = Some(t);
                 m.roughness = 1.0;
                 m.metallic = 1.0;
+                if uv.is_empty() {
+                    uv = wraps.uv.clone();
+                }
             }
-            (Some(r), None) if r.channel == "g" && m.metallic == 0.0 => {
-                m.metal_texture = self.texture(stage, r, TextureRole::Data);
-                m.roughness = 1.0;
-            }
-            (None, None) => {}
-            _ => self.counts.separate_metal += 1,
         }
 
         // Normal map.
@@ -410,15 +532,21 @@ impl Materials {
         // Occlusion.
         let occlusion = input!("inputs:occlusion");
         if let Some(img) = self.textured(stage, &occlusion) {
-            if img.channel == "r" {
-                if let Some(texture) = self.texture(stage, &img, TextureRole::Data) {
-                    m.shadow = Some(Shadow {
-                        texture,
-                        strength: 1.0,
-                    });
-                }
+            let texture = if img.channel == "r" {
+                self.texture(stage, &img, TextureRole::Data)
             } else {
-                self.counts.other_channels += 1;
+                // Occlusion is read from red: bring the channel there.
+                self.fill(stage, &img).and_then(|red| {
+                    let rest = [Fill::Value(0), Fill::Value(0), Fill::Value(255)];
+                    let [g, b, a] = rest;
+                    self.combined([red, g, b, a], &img, TextureRole::Data)
+                })
+            };
+            if let Some(texture) = texture {
+                m.shadow = Some(Shadow {
+                    texture,
+                    strength: 1.0,
+                });
             }
         }
 

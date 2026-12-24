@@ -4,6 +4,9 @@
 use super::layer::{ListOp, Reference, Value};
 use super::text::Parser;
 
+/// Most values one array of a text layer may have (floats count each component).
+const MAX_ELEMENTS: usize = 1 << 26;
+
 /// How a type name of an attribute is read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Shape {
@@ -319,6 +322,9 @@ impl Parser<'_> {
                             break;
                         }
                         self.element(dim, &mut out)?;
+                        if out.len() > MAX_ELEMENTS {
+                            return None;
+                        }
                         self.comma();
                     }
                     Some(Value::Fs(dim, out))
@@ -331,6 +337,9 @@ impl Parser<'_> {
                             break;
                         }
                         out.push(self.int()? as i32);
+                        if out.len() > MAX_ELEMENTS {
+                            return None;
+                        }
                         self.comma();
                     }
                     Some(Value::Is(out))
@@ -343,6 +352,9 @@ impl Parser<'_> {
                             break;
                         }
                         out.push(self.int()?);
+                        if out.len() > MAX_ELEMENTS {
+                            return None;
+                        }
                         self.comma();
                     }
                     Some(Value::Ls(out))
@@ -416,6 +428,9 @@ impl Parser<'_> {
                     break;
                 }
                 out.push(item(self)?);
+                if out.len() > MAX_ELEMENTS {
+                    return None;
+                }
                 self.comma();
             }
         } else if !self.eat_none() {

@@ -35,6 +35,7 @@ mod texture;
 mod texture_stream;
 mod threemf;
 mod usd;
+mod zip;
 
 use std::path::Path;
 
@@ -54,8 +55,9 @@ pub use points::{
     ramp_level,
 };
 pub use scene::{
-    AlphaMode, Bounds, Material, Part, Relief, Scene, Shadow, Slot, Texture, TextureNeed,
-    TextureRef, TextureRole, TextureSource, TextureTransform, UpAxis, Vertex, Warning, Wrap,
+    AlphaMode, Bounds, Combine, Fill, Material, Part, Relief, Scene, Shadow, Slot, Texture,
+    TextureNeed, TextureRef, TextureRole, TextureSource, TextureTransform, UpAxis, Vertex, Warning,
+    Wrap,
 };
 pub use slots::{Placeholder, SlotBinding};
 pub use still::{MAX_SIDE as STILL_MAX_SIDE, StillImage, home_frame, render_frame, render_still};
@@ -86,6 +88,7 @@ pub fn load_bytes(
         ModelFormat::Fbx => fbx::load(bytes, base_dir),
         ModelFormat::ThreeMf => threemf::load(bytes),
         ModelFormat::Blend => blend::load(bytes, base_dir),
+        ModelFormat::Usd | ModelFormat::Usdz => usd::load(bytes, base_dir),
     }
 }
 

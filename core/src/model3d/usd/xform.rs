@@ -25,11 +25,6 @@ pub(super) fn point(m: &M4, p: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|j| p[0] * m[j] + p[1] * m[4 + j] + p[2] * m[8 + j] + m[12 + j])
 }
 
-pub(super) fn det3(m: &M4) -> f64 {
-    m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8])
-        + m[2] * (m[4] * m[9] - m[5] * m[8])
-}
-
 pub(super) fn invert(m: &M4) -> Option<M4> {
     let mut a = *m;
     let mut r = ID;
@@ -127,6 +122,14 @@ pub(super) fn from_f32(v: &[f32; 16]) -> M4 {
     std::array::from_fn(|i| f64::from(v[i]))
 }
 
+/// `rotateXYZ` and the five other orders of the three axes, and nothing else.
+fn is_euler_order(name: &str) -> bool {
+    matches!(
+        name.strip_prefix("rotate"),
+        Some("XYZ" | "XZY" | "YXZ" | "YZX" | "ZXY" | "ZYX")
+    )
+}
+
 fn op_matrix(kind: &str, v: &Value) -> Option<M4> {
     let f = |n: usize| v.vec(n).map(|s| s.to_vec());
     let ok = |m: M4| m.iter().all(|x| x.is_finite()).then_some(m);
@@ -138,7 +141,7 @@ fn op_matrix(kind: &str, v: &Value) -> Option<M4> {
         "rotateZ" => rotation(2, v.as_f64()?),
         "orient" => quaternion(f(4)?.try_into().ok()?),
         "transform" => f(16)?.try_into().ok()?,
-        order if order.starts_with("rotate") && order.len() == 9 => {
+        order if is_euler_order(order) => {
             let a = f(3)?;
             // `rotateXYZ` turns about X first, then Y, then Z.
             let mut m = ID;

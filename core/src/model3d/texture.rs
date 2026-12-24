@@ -8,9 +8,10 @@ use rayon::prelude::*;
 
 use super::error::ModelError;
 use super::resource::{self, TEXTURE_LIMIT};
-use super::scene::{Texture, TextureRole, TextureSource};
+use super::scene::{Combine, Texture, TextureRole, TextureSource};
 
 mod bump;
+mod combine;
 mod ktx2;
 mod webp;
 
@@ -43,6 +44,7 @@ pub fn decode_texture(source: &TextureSource) -> Result<DecodedTexture, ModelErr
         TextureSource::File(path) => decode_bytes(&resource::read(path, TEXTURE_LIMIT)?),
         TextureSource::Embedded { bytes, .. } => decode_bytes(bytes),
         TextureSource::Choice(choices) => first_that_decodes(choices, decode_texture),
+        TextureSource::Combined(c) => Ok(combine::gather(c, decode_texture)?.build()),
     }
 }
 
@@ -119,6 +121,8 @@ struct Budget {
     limit: usize,
     used: Mutex<usize>,
     freed: Condvar,
+    /// The most that was reserved at one moment.
+    peak: AtomicUsize,
 }
 
 impl Default for Budget {
@@ -133,6 +137,7 @@ impl Budget {
             limit,
             used: Mutex::new(0),
             freed: Condvar::new(),
+            peak: AtomicUsize::new(0),
         }
     }
 
@@ -143,6 +148,7 @@ impl Budget {
             used = self.freed.wait(used).unwrap_or_else(|e| e.into_inner());
         }
         *used += bytes;
+        self.peak.fetch_max(*used, Relaxed);
     }
 
     fn release(&self, bytes: usize) {
@@ -162,8 +168,31 @@ fn decode_then<T>(
         TextureSource::Choice(choices) => {
             first_that_decodes(choices, |choice| decode_then(choice, budget, kept, then))
         }
+        TextureSource::Combined(c) => decode_combined(c, budget, kept, then),
         _ => decode_one(source, budget, kept, then),
     }
+}
+
+/// A combined texture: its images come one at a time, each under the budget, and the finished
+/// image is reserved when they are all gathered, so the budget never holds more than one image.
+fn decode_combined<T>(
+    combine: &Combine,
+    budget: &Budget,
+    kept: &AtomicUsize,
+    then: &dyn Fn(DecodedTexture) -> T,
+) -> Result<T, ModelError> {
+    let gathered = combine::gather(combine, |part| {
+        decode_then(part, budget, &AtomicUsize::new(0), &|decoded| decoded)
+    })?;
+    let output = gathered.output_bytes();
+    if kept.fetch_add(output, Relaxed).saturating_add(output) > TOTAL_BYTES {
+        kept.fetch_sub(output, Relaxed);
+        return Err(bad_texture("the textures together are too large"));
+    }
+    budget.acquire(output);
+    let done = then(gathered.build());
+    budget.release(output);
+    Ok(done)
 }
 
 fn decode_one<T>(
@@ -179,7 +208,9 @@ fn decode_one<T>(
             &file
         }
         TextureSource::Embedded { bytes, .. } => bytes,
-        TextureSource::Choice(_) => unreachable!("a choice is resolved by decode_then"),
+        TextureSource::Choice(_) | TextureSource::Combined(_) => {
+            unreachable!("a choice or a combination is resolved by decode_then")
+        }
     };
     // The header says what the pixels will take; a header that cannot be read is the decoder's error.
     let pixels = header_pixels(bytes).unwrap_or(0);

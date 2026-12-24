@@ -20,6 +20,8 @@ const MAX_VISITS: usize = 1 << 20;
 /// Most placements of shapes.
 pub(super) const MAX_PLACEMENTS: usize = 1 << 18;
 const MAX_DEPTH: usize = 256;
+/// Array elements the instancers of a scene may read in all, and what each placement costs.
+const MAX_WORK: usize = 1 << 24;
 
 pub(super) enum Task {
     Mesh { job: MeshJob, pose: Option<usize> },
@@ -56,10 +58,15 @@ pub(super) struct Walk<'s, 'a> {
     pub poses: Vec<(Pose, M4)>,
     pub points: PointsBuild,
     pub left: Left,
-    by_key: HashMap<Vec<(u32, u32)>, usize>,
+    by_key: HashMap<Vec<(u32, u64)>, usize>,
     by_shape: HashMap<shapes::Params, usize>,
     pose_by: HashMap<(u32, Option<u32>), Option<usize>>,
     visits: usize,
+    /// The instancers being expanded, so that none holds itself.
+    expanding: Vec<u32>,
+    /// What a prototype makes in its own space, once for each way it is bound.
+    built: HashMap<(u32, Option<u32>), Vec<Item>>,
+    work: usize,
 }
 
 fn text(v: Option<Value>) -> Option<String> {
@@ -83,6 +90,9 @@ impl<'s, 'a> Walk<'s, 'a> {
             by_shape: HashMap::new(),
             pose_by: HashMap::new(),
             visits: 0,
+            expanding: Vec::new(),
+            built: HashMap::new(),
+            work: 0,
         }
     }
 
@@ -204,14 +214,17 @@ impl<'s, 'a> Walk<'s, 'a> {
     }
 
     /// The key of the arrays a mesh is built from: the spec each one comes from.
-    fn key(&self, prim: u32, names: &[String]) -> Vec<(u32, u32)> {
+    fn key(&self, prim: u32, names: &[String]) -> Vec<(u32, u64)> {
         names
             .iter()
             .map(|n| {
                 self.stage
                     .prop_nodes(prim, n)
-                    .find(|(s, node)| self.stage.layer(s.layer).value(*node).is_some())
-                    .map_or((NONE, NONE), |(s, node)| (s.layer, node))
+                    .find_map(|(s, node)| {
+                        let id = self.stage.layer(s.layer).value_identity(node)?;
+                        Some((s.layer, id))
+                    })
+                    .unwrap_or((NONE, u64::from(NONE)))
             })
             .collect()
     }
@@ -295,7 +308,7 @@ impl<'s, 'a> Walk<'s, 'a> {
         for &s in &subsets {
             key.extend(self.key(s, &["indices".to_string()]));
         }
-        key.push((pose.map_or(NONE, |p| p as u32), u32::from(display_color)));
+        key.push((pose.map_or(NONE, |p| p as u32), u64::from(display_color)));
         let task = match self.by_key.get(&key) {
             Some(&t) => t,
             None => {
@@ -421,6 +434,10 @@ impl<'s, 'a> Walk<'s, 'a> {
     }
 
     fn instancer(&mut self, prim: u32, world: &M4, cx: &Context, depth: usize) {
+        if self.expanding.contains(&prim) || self.expanding.len() >= 16 {
+            self.left.over_budget = true;
+            return;
+        }
         let get = |s: &Stage, n: &str| s.attr(prim, n).map(|a| a.value);
         let Some(Value::Is(index)) = get(self.stage, "protoIndices") else {
             return;
@@ -428,10 +445,29 @@ impl<'s, 'a> Walk<'s, 'a> {
         let Some(Value::Fs(3, pos)) = get(self.stage, "positions") else {
             return;
         };
-        let orient = match get(self.stage, "orientations") {
-            Some(Value::Fs(4, o)) => Some(o),
-            _ => None,
+        self.work += index.len() + pos.len() / 3;
+        if self.work > MAX_WORK {
+            self.left.over_budget = true;
+            return;
+        }
+        let orient =
+            match get(self.stage, "orientationsf").or_else(|| get(self.stage, "orientations")) {
+                Some(Value::Fs(4, o)) => Some(o),
+                _ => None,
+            };
+        // Instances that are hidden: by the `ids` they carry, else by their place in the list.
+        let ints = |v: Option<Value>| -> Option<Vec<i64>> {
+            match v? {
+                Value::Is(v) => Some(v.into_iter().map(i64::from).collect()),
+                Value::Ls(v) => Some(v),
+                _ => None,
+            }
         };
+        let ids = ints(get(self.stage, "ids")).filter(|ids| ids.len() == index.len());
+        let hidden: std::collections::HashSet<i64> = ints(get(self.stage, "invisibleIds"))
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         let scales = match get(self.stage, "scales") {
             Some(Value::Fs(3, s)) => Some(s),
             _ => None,
@@ -452,9 +488,20 @@ impl<'s, 'a> Walk<'s, 'a> {
                 built.insert(k, Vec::new());
                 continue;
             };
-            let start = self.items.len();
-            self.visit(*proto, &ID, *cx, depth + 1);
-            built.insert(k, self.items.split_off(start));
+            let key = (*proto, cx.binding.map(|b| b.0));
+            let items = match self.built.get(&key) {
+                Some(items) => items.clone(),
+                None => {
+                    let start = self.items.len();
+                    self.expanding.push(prim);
+                    self.visit(*proto, &ID, *cx, depth + 1);
+                    self.expanding.pop();
+                    let items = self.items.split_off(start);
+                    self.built.insert(key, items.clone());
+                    items
+                }
+            };
+            built.insert(k, items);
         }
         let at = |v: &[f32], i: usize, n: usize| -> Option<Vec<f64>> {
             v.get(i * n..(i + 1) * n)
@@ -462,6 +509,10 @@ impl<'s, 'a> Walk<'s, 'a> {
         };
         for (i, k) in index.iter().enumerate() {
             let Some(p) = at(&pos, i, 3) else { break };
+            let id = ids.as_ref().map_or(i as i64, |ids| ids[i]);
+            if hidden.contains(&id) {
+                continue;
+            }
             let mut m = ID;
             if let Some(s) = scales.as_deref().and_then(|s| at(s, i, 3)) {
                 m = xform::scale([s[0], s[1], s[2]]);

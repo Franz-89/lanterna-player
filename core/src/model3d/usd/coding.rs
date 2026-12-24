@@ -80,6 +80,11 @@ macro_rules! integer_decoder {
         /// saying common, small, medium or large, then the widths that were chosen.
         pub(super) fn $name(packed: &[u8], n: usize) -> Option<Vec<$t>> {
             const W: usize = size_of::<$t>();
+            // A value takes a quarter of a byte at the least, and the compression of blocks
+            // does not go past 255 to 1: more values than that cannot be in `packed`.
+            if n > packed.len().saturating_mul(1020) {
+                return None;
+            }
             let codes = n.div_ceil(4);
             let bound = W.checked_add(codes)?.checked_add(n.checked_mul(W)?)?;
             let raw = decompress(packed, bound)?;

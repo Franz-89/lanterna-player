@@ -268,3 +268,141 @@ fn a_panic_in_a_decoder_that_is_not_ours_is_an_error_of_that_texture() {
     });
     assert!(fine.is_ok());
 }
+
+mod combined {
+    use super::*;
+    use crate::model3d::scene::{Combine, Fill};
+
+    fn combined(rgba: [Fill; 4]) -> TextureSource {
+        TextureSource::Combined(Arc::new(Combine { rgba }))
+    }
+
+    #[test]
+    fn channels_of_two_images_meet_in_one() {
+        let rough = embedded(
+            png(png::ColorType::Rgb, 2, 1, &[10, 11, 12, 20, 21, 22]),
+            None,
+        );
+        let metal = embedded(png(png::ColorType::Grayscale, 2, 1, &[200, 100]), None);
+        let source = combined([
+            Fill::Value(255),
+            Fill::channel(rough.clone(), 0),
+            Fill::channel(metal.clone(), 0),
+            Fill::Value(7),
+        ]);
+        let d = decode_texture(&source).unwrap();
+        assert_eq!((d.width, d.height), (2, 1));
+        assert_eq!(d.rgba, [255, 10, 200, 7, 255, 20, 100, 7]);
+        // Through the budgeted path as well.
+        let all = decode_all(&[Texture {
+            source,
+            wrap_s: Wrap::Repeat,
+            wrap_t: Wrap::Repeat,
+            role: TextureRole::Data,
+        }]);
+        assert_eq!(all[0].as_ref().unwrap(), &d);
+    }
+
+    #[test]
+    fn scale_bias_and_constants() {
+        let image = embedded(png(png::ColorType::Grayscale, 1, 1, &[100]), None);
+        let source = combined([
+            Fill::Channel {
+                source: image.clone(),
+                channel: 0,
+                scale: -1.0,
+                bias: 1.0,
+            },
+            Fill::Channel {
+                source: image.clone(),
+                channel: 0,
+                scale: 2.0,
+                bias: 0.0,
+            },
+            Fill::Value(0),
+            Fill::Value(255),
+        ]);
+        let d = decode_texture(&source).unwrap();
+        assert_eq!(d.rgba, [155, 200, 0, 255]);
+    }
+
+    #[test]
+    fn the_smaller_image_is_scaled_to_the_bigger() {
+        let big = embedded(png(png::ColorType::Grayscale, 4, 4, &[9; 16]), None);
+        let small = embedded(
+            png(png::ColorType::Grayscale, 2, 2, &[0, 100, 100, 200]),
+            None,
+        );
+        let d = decode_texture(&combined([
+            Fill::channel(big, 0),
+            Fill::channel(small, 0),
+            Fill::Value(0),
+            Fill::Value(255),
+        ]))
+        .unwrap();
+        assert_eq!((d.width, d.height), (4, 4));
+        assert!(d.rgba.as_chunks::<4>().0.iter().all(|p| p[0] == 9));
+        assert_eq!(d.rgba[1], 0);
+        assert_eq!(d.rgba[(15 * 4) + 1], 200);
+        assert!(d.rgba.as_chunks::<4>().0.iter().all(|p| p[1] <= 200));
+    }
+
+    #[test]
+    fn constants_only_make_one_pixel_and_a_broken_part_is_an_error() {
+        let d = decode_texture(&combined([
+            Fill::Value(1),
+            Fill::Value(2),
+            Fill::Value(3),
+            Fill::Value(4),
+        ]))
+        .unwrap();
+        assert_eq!(d.rgba, [1, 2, 3, 4]);
+        let broken = embedded(b"nope".to_vec(), None);
+        let r = decode_texture(&combined([
+            Fill::channel(broken, 0),
+            Fill::Value(0),
+            Fill::Value(0),
+            Fill::Value(0),
+        ]));
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn two_images_of_8k_are_never_whole_in_memory_together() {
+        let side = 8192u32;
+        let flat = |v: u8| {
+            embedded(
+                png(
+                    png::ColorType::Grayscale,
+                    side,
+                    side,
+                    &vec![v; (side * side) as usize],
+                ),
+                None,
+            )
+        };
+        let source = combined([
+            Fill::channel(flat(30), 0),
+            Fill::channel(flat(60), 0),
+            Fill::Value(0),
+            Fill::Value(255),
+        ]);
+        let budget = Budget::default();
+        let kept = AtomicUsize::new(0);
+        let (w, first) = decode_then(&source, &budget, &kept, &|d| {
+            (d.width, d.rgba[..4].to_vec())
+        })
+        .unwrap();
+        assert_eq!((w, first), (side, vec![30, 60, 0, 255]));
+        // One 8K image is 256 MiB: the peak is one of them, not the two and the result.
+        assert!(
+            budget.peak.load(Relaxed) <= 300 << 20,
+            "{}",
+            budget.peak.load(Relaxed)
+        );
+        assert_eq!(kept.load(Relaxed), (side * side * 4) as usize);
+        // A kept total that has no room left refuses the texture.
+        let full = AtomicUsize::new(TOTAL_BYTES);
+        assert!(decode_then(&source, &Budget::default(), &full, &|d| d.width).is_err());
+    }
+}

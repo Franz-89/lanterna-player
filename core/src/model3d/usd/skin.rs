@@ -115,8 +115,35 @@ pub(super) fn pose(stage: &Stage, skeleton: u32, animation: Option<u32>) -> Opti
     Some(Pose { matrices, index })
 }
 
+/// A mesh moved by a pose: its points, and for each point the 3x3 matrix its normals go through
+/// (the cofactors of the blended rotation part, which keeps normals square to the surface under
+/// scaling).
+pub(super) struct Skinned {
+    pub points: Vec<f32>,
+    pub normal_frames: Vec<f32>,
+}
+
+/// The 3x3 matrix whose product with a normal (a row) gives the normal after `m`.
+fn cofactors(m: &[f64; 9]) -> [f64; 9] {
+    let c = |a: usize, b: usize, d: usize, e: usize| m[a] * m[e] - m[b] * m[d];
+    let det = m[0] * c(4, 5, 7, 8) - m[1] * c(3, 5, 6, 8) + m[2] * c(3, 4, 6, 7);
+    let sign = if det < 0.0 { -1.0 } else { 1.0 };
+    [
+        c(4, 5, 7, 8),
+        -c(3, 5, 6, 8),
+        c(3, 4, 6, 7),
+        -c(1, 2, 7, 8),
+        c(0, 2, 6, 8),
+        -c(0, 1, 6, 7),
+        c(1, 2, 4, 5),
+        -c(0, 2, 3, 5),
+        c(0, 1, 3, 4),
+    ]
+    .map(|v| v * sign)
+}
+
 /// The points of a mesh moved by the pose, or `None` when the mesh has no usable weights.
-pub(super) fn apply(stage: &Stage, mesh: u32, pose: &Pose) -> Option<Vec<f32>> {
+pub(super) fn apply(stage: &Stage, mesh: u32, pose: &Pose) -> Option<Skinned> {
     let Value::Fs(3, points) = stage.attr(mesh, "points")?.value else {
         return None;
     };
@@ -155,7 +182,8 @@ pub(super) fn apply(stage: &Stage, mesh: u32, pose: &Pose) -> Option<Vec<f32>> {
         pose.matrices.get(j)
     };
     let mut out = vec![0f32; points.len()];
-    let one = |(v, out): (usize, &mut [f32])| {
+    let mut frames = vec![0f32; points.len() * 3];
+    let one = |(v, (out, frame)): (usize, (&mut [f32], &mut [f32]))| {
         let p = point(
             &geom,
             [
@@ -165,6 +193,7 @@ pub(super) fn apply(stage: &Stage, mesh: u32, pose: &Pose) -> Option<Vec<f32>> {
             ],
         );
         let mut sum = [0.0f64; 3];
+        let mut rot = [0.0f64; 9];
         let mut total = 0.0f64;
         for k in 0..per {
             let w = f64::from(weights[v * per + k]);
@@ -176,21 +205,55 @@ pub(super) fn apply(stage: &Stage, mesh: u32, pose: &Pose) -> Option<Vec<f32>> {
                 for c in 0..3 {
                     sum[c] += w * q[c];
                 }
+                for r in 0..3 {
+                    for c in 0..3 {
+                        rot[r * 3 + c] += w * m[r * 4 + c];
+                    }
+                }
                 total += w;
             }
         }
+        // The weights count as they are relative to each other, whatever they add up to.
         for c in 0..3 {
             out[c] = if total > 0.0 {
-                sum[c] as f32
+                (sum[c] / total) as f32
             } else {
                 p[c] as f32
             };
         }
+        let mut f = if total > 0.0 {
+            rot.map(|v| v / total)
+        } else {
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        };
+        // The bind transform sits before the joints.
+        let g = [
+            geom[0], geom[1], geom[2], geom[4], geom[5], geom[6], geom[8], geom[9], geom[10],
+        ];
+        let mut after = [0.0f64; 9];
+        for r in 0..3 {
+            for c in 0..3 {
+                after[r * 3 + c] = (0..3).map(|k| g[r * 3 + k] * f[k * 3 + c]).sum();
+            }
+        }
+        f = cofactors(&after);
+        for (d, v) in frame.iter_mut().zip(f) {
+            *d = v as f32;
+        }
     };
     if n > 8192 {
-        out.par_chunks_mut(3).enumerate().for_each(one);
+        out.par_chunks_mut(3)
+            .zip(frames.par_chunks_mut(9))
+            .enumerate()
+            .for_each(one);
     } else {
-        out.chunks_mut(3).enumerate().for_each(one);
+        out.chunks_mut(3)
+            .zip(frames.chunks_mut(9))
+            .enumerate()
+            .for_each(one);
     }
-    Some(out)
+    Some(Skinned {
+        points: out,
+        normal_frames: frames,
+    })
 }

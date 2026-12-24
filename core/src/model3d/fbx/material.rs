@@ -11,8 +11,8 @@ use ufbx::{MaterialMap, ShaderType, Texture as FbxTexture, TextureType, WrapMode
 use super::super::color::srgb_to_linear;
 use super::super::resource;
 use super::super::scene::{
-    AlphaMode, Material, Relief, Shadow, Texture, TextureRef, TextureRole, TextureSource,
-    TextureTransform, Warning, Wrap, roughness_from_shininess,
+    AlphaMode, Combine, Fill, Material, Relief, Shadow, Texture, TextureRef, TextureRole,
+    TextureSource, TextureTransform, Warning, Wrap, roughness_from_shininess,
 };
 
 /// Textures one model may name; more are left out with a warning.
@@ -29,7 +29,7 @@ pub(super) struct Converter<'a> {
     missing: HashSet<PathBuf>,
     /// The folders a bare texture name is looked for in, listed on first use.
     folders: Option<Vec<PathBuf>>,
-    separate_metal: usize,
+    by_combined: HashMap<String, u32>,
     over_limit: usize,
 }
 
@@ -77,26 +77,18 @@ impl<'a> Converter<'a> {
             by_texture: HashMap::new(),
             missing: HashSet::new(),
             folders: None,
-            separate_metal: 0,
+            by_combined: HashMap::new(),
             over_limit: 0,
         }
     }
 
     /// The warnings that count what was left out.
     pub fn finish(&mut self) {
-        for (count, what) in [
-            (
-                self.separate_metal,
-                "metalness or roughness textures that are not one image",
-            ),
-            (self.over_limit, "textures over the limit"),
-        ] {
-            if count > 0 {
-                self.warnings.push(Warning::Skipped {
-                    what: what.into(),
-                    count,
-                });
-            }
+        if self.over_limit > 0 {
+            self.warnings.push(Warning::Skipped {
+                what: "textures over the limit".into(),
+                count: self.over_limit,
+            });
         }
     }
 
@@ -138,7 +130,10 @@ impl<'a> Converter<'a> {
         out.base_color_texture = color_texture;
 
         let alpha = self.opacity(m);
-        if alpha < 1.0 {
+        if let Some(mask) = self.opacity_texture(m, &mut out) {
+            out.base_color_texture = Some(mask);
+            out.alpha = AlphaMode::Blend;
+        } else if alpha < 1.0 {
             out.base_color[3] = alpha;
             out.alpha = AlphaMode::Blend;
         }
@@ -153,7 +148,7 @@ impl<'a> Converter<'a> {
         } else if let Some(shininess) = real(&fbx.specular_exponent) {
             out.roughness = roughness_from_shininess(shininess);
         }
-        out.metal_texture = self.metal_texture(m);
+        out.metal_texture = self.metal_texture(m, &mut out);
 
         out.relief = match self.map_texture(&pbr.normal_map, TextureRole::Normal) {
             Some(texture) => Some(Relief {
@@ -225,9 +220,10 @@ impl<'a> Converter<'a> {
         alpha.clamp(0.0, 1.0)
     }
 
-    /// Roughness in green and metalness in blue need one image; two images (or one alone) cannot
-    /// be expressed, so the factors stand and the textures are counted as left out.
-    fn metal_texture(&mut self, m: &ufbx::Material) -> Option<TextureRef> {
+    /// Roughness in green and metalness in blue of one image: the image itself when both maps are
+    /// one, else a combination of the maps (a map is a grey image, read from its red channel).
+    /// The factors become 1 where a combined texture holds them.
+    fn metal_texture(&mut self, m: &ufbx::Material, out: &mut Material) -> Option<TextureRef> {
         let (rough, metal) = (&m.pbr.roughness, &m.pbr.metalness);
         let used = |map: &MaterialMap| map.texture.is_some() && map.texture_enabled;
         match (used(rough), used(metal)) {
@@ -235,11 +231,122 @@ impl<'a> Converter<'a> {
             (true, true) if same_image(&rough.texture, &metal.texture) => {
                 self.map_texture(metal, TextureRole::Data)
             }
-            _ => {
-                self.separate_metal += 1;
-                None
+            (r, t) => {
+                let glossy = m.features.roughness_as_glossiness.enabled;
+                let value = |v: f32| Fill::Value((v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                let g = self.map_fill(rough, r, glossy);
+                let b = self.map_fill(metal, t, false);
+                let like = g.as_ref().or(b.as_ref()).map(|x| x.1)?;
+                let key = format!(
+                    "m{:?}{:?}{}{}",
+                    g.as_ref().map(|x| x.1.element.typed_id),
+                    b.as_ref().map(|x| x.1.element.typed_id),
+                    u8::from(glossy),
+                    out.roughness.to_bits() ^ out.metallic.to_bits().rotate_left(7)
+                );
+                let g = g.map_or_else(|| value(out.roughness), |x| x.0);
+                let b = b.map_or_else(|| value(out.metallic), |x| x.0);
+                let texture = self.combined(
+                    like,
+                    [Fill::Value(255), g, b, Fill::Value(255)],
+                    key,
+                    TextureRole::Data,
+                )?;
+                out.roughness = 1.0;
+                out.metallic = 1.0;
+                Some(texture)
             }
         }
+    }
+
+    /// A grey map as a channel of a combination: its red channel, upside down for a glossiness.
+    fn map_fill<'m>(
+        &mut self,
+        map: &'m MaterialMap,
+        on: bool,
+        invert: bool,
+    ) -> Option<(Fill, &'m FbxTexture)> {
+        let file = map
+            .texture
+            .as_ref()
+            .filter(|_| on)
+            .and_then(|t| file_texture(t))?;
+        let source = self.source(file)?;
+        Some((
+            Fill::Channel {
+                source,
+                channel: 0,
+                scale: if invert { -1.0 } else { 1.0 },
+                bias: if invert { 1.0 } else { 0.0 },
+            },
+            file,
+        ))
+    }
+
+    /// The colour image with an opacity map as its alpha (the alpha channel of the colour image
+    /// itself when the opacity map is that image).
+    fn opacity_texture(&mut self, m: &ufbx::Material, out: &mut Material) -> Option<TextureRef> {
+        let map = &m.pbr.opacity;
+        let file = map
+            .texture
+            .as_ref()
+            .filter(|_| map.texture_enabled)
+            .and_then(|t| file_texture(t))?;
+        let color = &m.pbr.base_color;
+        let color_file = color
+            .texture
+            .as_ref()
+            .filter(|_| color.texture_enabled)
+            .and_then(|t| file_texture(t));
+        if color_file.is_some_and(|c| c.element.typed_id == file.element.typed_id) {
+            // The alpha of the colour image: nothing to combine.
+            return out.base_color_texture;
+        }
+        let alpha = Fill::channel(self.source(file)?, 0);
+        let mut key = format!("a{};", file.element.typed_id);
+        let (rgb, like) = match color_file.and_then(|c| self.source(c).map(|s| (c, s))) {
+            Some((c, s)) => {
+                key.push_str(&format!("c{}", c.element.typed_id));
+                ([0, 1, 2].map(|k| Fill::channel(s.clone(), k)), c)
+            }
+            None => ([Fill::Value(255), Fill::Value(255), Fill::Value(255)], file),
+        };
+        let [r, g, b] = rgb;
+        self.combined(like, [r, g, b, alpha], key, TextureRole::Color)
+    }
+
+    /// A texture of channels of several maps; the same combination is one texture.
+    fn combined(
+        &mut self,
+        like: &FbxTexture,
+        rgba: [Fill; 4],
+        key: String,
+        role: TextureRole,
+    ) -> Option<TextureRef> {
+        let (kind, _) = role_key(role);
+        let key = format!("{key}|{kind}|{}|{}", like.wrap_u as u8, like.wrap_v as u8);
+        let index = match self.by_combined.get(&key) {
+            Some(&i) => i,
+            None => {
+                if self.textures.len() >= MAX_TEXTURES {
+                    self.over_limit += 1;
+                    return None;
+                }
+                self.textures.push(Texture {
+                    source: TextureSource::Combined(Arc::new(Combine { rgba })),
+                    wrap_s: wrap(like.wrap_u),
+                    wrap_t: wrap(like.wrap_v),
+                    role,
+                });
+                let i = self.textures.len() as u32 - 1;
+                self.by_combined.insert(key, i);
+                i
+            }
+        };
+        Some(TextureRef {
+            texture: index,
+            transform: transform_of(like),
+        })
     }
 
     /// The scene texture a material map names, with its transform. `None` for no texture, a

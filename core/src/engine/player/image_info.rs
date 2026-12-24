@@ -128,6 +128,8 @@ fn model_format_name(format: ModelFormat) -> &'static str {
         ModelFormat::Fbx => "Autodesk FBX",
         ModelFormat::ThreeMf => "3MF",
         ModelFormat::Blend => "Blender",
+        ModelFormat::Usd => "USD",
+        ModelFormat::Usdz => "USDZ",
     }
 }
 

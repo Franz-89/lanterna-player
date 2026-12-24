@@ -11,6 +11,8 @@ use crate::model3d::scan::line_of;
 
 /// Prims and variant bodies nested deeper than this are refused.
 const MAX_DEPTH: usize = 128;
+/// Most nodes (prims and properties) a text layer may have.
+const MAX_NODES: usize = 1 << 22;
 
 pub(super) struct Parser<'a> {
     pub(super) b: &'a [u8],
@@ -234,7 +236,7 @@ impl<'a> Parser<'a> {
     }
 
     fn prim(&mut self, parent: u32, specifier: &str, depth: usize) -> Parsed<()> {
-        if depth > MAX_DEPTH {
+        if depth > MAX_DEPTH || self.nodes.len() > MAX_NODES {
             return None;
         }
         let type_name = if matches!(self.peek()?, b'"' | b'\'') {

@@ -6,6 +6,7 @@
 use rayon::prelude::*;
 
 use super::layer::Value;
+use super::skin::Skinned;
 use super::stage::Stage;
 use crate::model3d::color::linear_to_srgb_u8;
 use crate::model3d::error::ModelError;
@@ -42,7 +43,6 @@ enum Interp {
 /// A per point, per face or per corner array of a mesh.
 pub(super) struct Primvar {
     values: Vec<f32>,
-    dim: usize,
     interp: Interp,
     indices: Option<Vec<i32>>,
 }
@@ -93,8 +93,33 @@ fn interp_of(name: &str) -> Option<Interp> {
     })
 }
 
+/// A constant `displayColor` of the nearest ancestor that has one: it reaches every mesh below.
+fn inherited_color(stage: &Stage, prim: u32) -> Option<Primvar> {
+    let one = Counts {
+        points: 0,
+        faces: 0,
+        corners: 0,
+    };
+    let mut at = stage.prims[prim as usize].parent;
+    let mut steps = 0;
+    while at != 0 && at != crate::model3d::usd::layer::NONE && steps < 256 {
+        if let Some(p) = primvar(stage, at, "primvars:displayColor", 3, &one)
+            && p.interp == Interp::Constant
+        {
+            return Some(p);
+        }
+        at = stage.prims[at as usize].parent;
+        steps += 1;
+    }
+    None
+}
+
 fn floats(stage: &Stage, prim: u32, name: &str, dim: u8) -> Option<(Vec<f32>, Option<String>)> {
     let a = stage.attr(prim, name)?;
+    // Several values for each element (`elementSize`) are not something a mesh can use.
+    if matches!(stage.meta(&a, "elementSize"), Some(Value::Int(n)) if n != 1) {
+        return None;
+    }
     let interp = match stage.meta(&a, "interpolation") {
         Some(Value::S(s)) => Some(s),
         _ => None,
@@ -150,7 +175,6 @@ fn primvar(stage: &Stage, prim: u32, name: &str, dim: u8, c: &Counts) -> Option<
     }
     Some(Primvar {
         values,
-        dim,
         interp,
         indices,
     })
@@ -164,7 +188,7 @@ fn bits3(p: &Primvar, i: usize) -> [u32; 3] {
 pub(super) fn build(
     stage: &Stage,
     job: &MeshJob,
-    skinned: Option<Vec<f32>>,
+    skinned: Option<Skinned>,
 ) -> Result<Option<Built>, ModelError> {
     let prim = job.prim;
     let take_points = || match stage.attr(prim, "points") {
@@ -174,8 +198,12 @@ pub(super) fn build(
         },
         None => None,
     };
-    let Some(points) = skinned.or_else(take_points) else {
-        return Ok(None);
+    let (points, frames) = match skinned {
+        Some(s) => (s.points, Some(s.normal_frames)),
+        None => match take_points() {
+            Some(p) => (p, None),
+            None => return Ok(None),
+        },
     };
     let (Some(Value::Is(counts)), Some(Value::Is(fvi))) = (
         stage.attr(prim, "faceVertexCounts").map(|a| a.value),
@@ -212,7 +240,10 @@ pub(super) fn build(
         .or_else(|| primvar(stage, prim, "primvars:st", 2, &c));
     let color = job
         .display_color
-        .then(|| primvar(stage, prim, "primvars:displayColor", 3, &c))
+        .then(|| {
+            primvar(stage, prim, "primvars:displayColor", 3, &c)
+                .or_else(|| inherited_color(stage, prim))
+        })
         .flatten();
 
     // Faces that draw: in range, three corners or more, not a hole.
@@ -230,51 +261,82 @@ pub(super) fn build(
         start.push(at as u32);
         at = at.saturating_add(n.max(0) as usize);
     }
-    let mut order: Vec<u32> = Vec::with_capacity(fvi.len().min(at) / 2 * 3);
-    let mut face_of: Vec<u32> = Vec::new();
-    let mut runs: Vec<Run> = Vec::new();
-    let mut degenerate = 0usize;
     let needs_face = [&normals, &uv, &color]
         .iter()
         .any(|p| p.as_ref().is_some_and(|p| p.interp == Interp::Uniform));
-    let passes = if slots.is_some() { nslots } else { 1 };
-    for slot in 0..passes {
-        let first = order.len();
-        let list =
-            (0..counts.len()).filter(|&f| slots.as_ref().is_none_or(|s| s[f] as usize == slot));
-        for f in list {
-            let n = counts[f].max(0) as usize;
-            let base = start[f] as usize;
-            if n < 3 || holes.binary_search(&(f as i32)).is_ok() || base + n > fvi.len() {
-                degenerate += usize::from(n < 3);
-                continue;
+    let mut degenerate = 0usize;
+    // The faces that draw, counted for each slot before anything is made: no face is looked at
+    // more than twice, and a mesh with too many triangles is refused with nothing allocated.
+    let draws = |f: usize| -> Option<usize> {
+        let n = counts[f].max(0) as usize;
+        let base = start[f] as usize;
+        if n < 3 || holes.binary_search(&(f as i32)).is_ok() || base + n > fvi.len() {
+            return None;
+        }
+        if !in_range
+            && fvi[base..base + n]
+                .iter()
+                .any(|&i| i < 0 || i as usize >= npoints)
+        {
+            return None;
+        }
+        Some(n)
+    };
+    let mut tris = vec![0usize; nslots];
+    let mut keep = vec![false; counts.len()];
+    for f in 0..counts.len() {
+        match draws(f) {
+            Some(n) => {
+                keep[f] = true;
+                tris[slots.as_ref().map_or(0, |s| s[f] as usize)] += n - 2;
             }
-            if !in_range
-                && fvi[base..base + n]
-                    .iter()
-                    .any(|&i| i < 0 || i as usize >= npoints)
-            {
-                degenerate += 1;
-                continue;
-            }
-            for i in 1..n - 1 {
-                let (a, b, d) = (base, base + i, base + i + 1);
-                order
-                    .extend_from_slice(&if flip { [a, d, b] } else { [a, b, d] }.map(|v| v as u32));
-                if needs_face {
-                    face_of.push(f as u32);
-                }
+            None => {
+                let fits = start[f] as usize + counts[f].max(0) as usize <= fvi.len();
+                let hole = holes.binary_search(&(f as i32)).is_ok();
+                degenerate += usize::from(counts[f] < 3 || (fits && !hole));
             }
         }
-        if order.len() > first {
+    }
+    let total: usize = tris.iter().sum();
+    if total.saturating_mul(3) > MAX_INDICES {
+        return Err(ModelError::malformed("the model has too many vertices"));
+    }
+    let mut cursor = vec![0usize; nslots];
+    let mut runs: Vec<Run> = Vec::new();
+    let mut at_slot = 0usize;
+    for (slot, &t) in tris.iter().enumerate() {
+        cursor[slot] = at_slot;
+        if t > 0 {
             runs.push(Run {
                 slot: slot as u32,
-                first: first as u32,
-                count: (order.len() - first) as u32,
+                first: (at_slot * 3) as u32,
+                count: (t * 3) as u32,
             });
         }
-        if order.len() > MAX_INDICES {
-            return Err(ModelError::malformed("the model has too many vertices"));
+        at_slot += t;
+    }
+    let mut order = vec![0u32; total * 3];
+    let mut face_of: Vec<u32> = if needs_face {
+        vec![0; total]
+    } else {
+        Vec::new()
+    };
+    for f in 0..counts.len() {
+        if !keep[f] {
+            continue;
+        }
+        let n = counts[f] as usize;
+        let base = start[f] as usize;
+        let slot = slots.as_ref().map_or(0, |s| s[f] as usize);
+        for i in 1..n - 1 {
+            let (a, b, d) = (base, base + i, base + i + 1);
+            let t = cursor[slot];
+            cursor[slot] += 1;
+            order[t * 3..t * 3 + 3]
+                .copy_from_slice(&if flip { [a, d, b] } else { [a, b, d] }.map(|v| v as u32));
+            if needs_face {
+                face_of[t] = f as u32;
+            }
         }
     }
     if order.is_empty() {
@@ -343,6 +405,15 @@ pub(super) fn build(
         };
         if let Some(p) = &normals {
             v.normal = p.get3(p.at(corner, point, face));
+            if let Some(f) = &frames {
+                let (n, m) = (v.normal, &f[point * 9..point * 9 + 9]);
+                let t: [f32; 3] =
+                    std::array::from_fn(|c| n[0] * m[c] + n[1] * m[3 + c] + n[2] * m[6 + c]);
+                let len = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
+                if len > 0.0 {
+                    v.normal = t.map(|x| x / len);
+                }
+            }
         }
         if let Some(p) = &uv {
             let k = p.at(corner, point, face);

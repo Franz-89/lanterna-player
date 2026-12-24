@@ -2,6 +2,8 @@
 //! file with every section the reader needs. Blocks are stored as LZ4 literals, which every reader
 //! must take, and integers use all three widths of the delta coding.
 
+// A writer for every kind of value; each test uses the few it needs.
+#![allow(dead_code)]
 use std::collections::HashMap;
 
 pub(super) enum Val<'a> {
