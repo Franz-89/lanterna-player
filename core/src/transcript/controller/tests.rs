@@ -1409,3 +1409,59 @@ fn an_unread_text_does_not_pass_for_a_text_without_speech() {
     b.finished(S, Outcome::Failed(Fail::Engine));
     assert_eq!(b.c.status(), Status::Failed(Fail::Engine));
 }
+
+/// `Bench::ready` with a complete saved translation, and the read of it.
+fn saved_translation() -> (Bench, Vec<Action>) {
+    let mut b = Bench::new();
+    b.load(media(SONG));
+    let asked = b.found(Some(TEXT), 100, true);
+    b.read(&asked, &["one", "two"]);
+    let Some(Action::LookUpTranslation(lookup)) = asked.last() else {
+        panic!("{asked:?}");
+    };
+    let read = b.translated(TranslateEvent::Cached {
+        request: lookup.request,
+        target: "it".into(),
+        srt: Some(ITALIAN.into()),
+        complete: true,
+    });
+    (b, read)
+}
+
+#[test]
+fn a_saved_translation_that_cannot_be_read_can_be_asked_again() {
+    let (mut b, read) = saved_translation();
+    let after = b.read(&read, &[]);
+    assert_eq!(after, [], "nothing is looked for or started by itself");
+    assert_eq!(b.c.translation(), Translation::None);
+    assert!(b.c.can_translate());
+    assert_eq!(b.texts(), ["one", "two"]);
+    assert!(translates(&b.does(Input::Translate)));
+
+    // The run that serves the same file ends before it is read, and it still cannot be.
+    let session = S;
+    let read = b.translated(TranslateEvent::Track {
+        session,
+        srt: ITALIAN.into(),
+    });
+    b.translation_ends(session, TOutcome::Complete);
+    assert_eq!(b.c.translation(), Translation::Ready, "being read");
+    assert_eq!(b.read(&read, &[]), []);
+    assert_eq!(b.c.translation(), Translation::None);
+    assert!(b.c.can_translate());
+}
+
+#[test]
+fn a_translation_that_fails_to_be_read_while_it_runs_waits_for_its_run() {
+    let mut b = Bench::ready();
+    b.does(Input::Translate);
+    let read = b.translated(TranslateEvent::Track {
+        session: S,
+        srt: ITALIAN.into(),
+    });
+    b.read(&read, &[]);
+    assert!(matches!(b.c.translation(), Translation::Working { .. }));
+    b.translation_ends(S, TOutcome::Complete);
+    assert_eq!(b.c.translation(), Translation::None);
+    assert!(b.c.can_translate());
+}

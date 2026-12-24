@@ -5,9 +5,9 @@ description: The text of an audio file with its translation - the state machine 
 tags: [speech, transcript, audio, srt, state-machine, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T21:47:10+01:00
+timestamp: 2026-12-24T21:55:29+01:00
 covers: [core/src/transcript/**, core/src/panels/transcript.rs, core/src/panels/transcript/**]
-src_hash: 1129a31fe70d
+src_hash: d919b067c9b7
 ---
 PURPOSE: the text of an audio file (interview, podcast, voice memo) with its translation, to read while listening, copy and save; over the recognition and translation of `core/src/speech`, the same for the three apps.
 ENTRY: core/src/transcript/controller.rs (`Controller::on`, the entry, the recognition, `status`, `lines`, `current`, `can_save`, `busy`, `asks`), controller/types.rs (`Input`, `Action`, `Media`, `Status`, `Unavailable`, `Translation`, `FIRST_SESSION`, `Owner`, `owner`)
@@ -29,7 +29,7 @@ RULES:
 - Once a run has said what is saved, a lookup answer that comes later counts for nothing.
 - Another target language stops the translation and drops it; the text stays.
 - `status`: unreadable (`NotLocal`, `NoAudio` also for a file without transcript, `UnknownLength`) → `Working` → `Reading` (a saved text whose lines are not here yet) → `Ready` or `NoSpeech` when the whole file is done → `Unavailable(Casting | NoEngine)` → `Failed` → `Stopped { percent }` → `Empty`. The percent of a download never counts as text done.
-- A saved text whose reads are all answered with no line counts as nothing saved, once no recognition runs: `Empty` (`Failed` after a failed run), and `Start` does the work. The run opens the cache itself: it reads the entry if it can, else starts it over.
+- A saved text whose reads are all answered with no line counts as nothing saved, once no recognition runs: `Empty` (`Failed` after a failed run), and `Start` does the work. The run opens the cache itself: it reads the entry if it can, else starts it over. The same for a saved translation once no translation runs: it is dropped (not looked for again) and `Translate` is offered.
 - A cast stops both runs when it begins; the lines stay and nothing comes back by itself.
 - `translation`: `Working` (a run) → `SameLanguage` (fixed or heard) → `Working` in `TPhase::Waiting` with the percent reached (a `Follow` while a recognition runs; `StopTranslation` ends it and `can_translate` is false) → `Ready` (the run or the saved entry is complete) → `Failed` → `Partial` (there is translated text) → `None`. `Translate` goes on from a partial entry. A language heard during a run that turns out to be its target stops it and drops the translation (see the `Follow` above).
 - `busy`: a translation run in any phase (also waiting for text: it goes on by itself; a `Follow` without a run does not count), or a recognition that uses the models (`speech::run::models_busy`); `asks` is any open question of a run.

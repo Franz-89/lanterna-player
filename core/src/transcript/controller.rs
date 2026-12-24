@@ -247,6 +247,7 @@ impl Controller {
         }
         // Whatever changed may be what one of these waited for.
         self.forget_lost_text(a);
+        self.forget_lost_translation();
         self.look_up_text(a);
         self.look_up_translation(a);
         if self.drawn() != before {
