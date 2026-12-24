@@ -1,23 +1,25 @@
 ---
 type: Agent Card
 title: Transcript of an audio file
-description: The text of an audio file with its translation - the state machine every app drives (lookup, recognition, translation, what is drawn), pairing recognized and translated lines, the phrase at a position, and the text to copy or save as plain text or SRT.
+description: The text of an audio file with its translation - the state machine every app drives (lookup, recognition, translation, what is drawn), pairing recognized and translated lines, the phrase at a position, the text to copy or save as plain text or SRT, and the saved file.
 tags: [speech, transcript, audio, srt, state-machine]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:51:30+01:00
+timestamp: 2026-12-24T20:11:54+01:00
 covers: [core/src/transcript/**]
-src_hash: 15c9e41ea9c5
+src_hash: 89250cb9b33e
 ---
 PURPOSE: the text of an audio file (interview, podcast, voice memo) with its translation, to read while listening, copy and save; over the recognition and translation of `core/src/speech`, the same for the three apps.
 ENTRY: core/src/transcript/controller.rs (`Controller::on`, the entry, the recognition, `status`, `lines`, `current`, `can_save`, `busy`, `asks`), controller/types.rs (`Input`, `Action`, `Media`, `Status`, `Unavailable`, `Translation`, `FIRST_SESSION`, `Owner`, `owner`)
 - translation: controller/translation.rs (`translation`, `translate`, `look_up_translation`, `text_grew` over `speech::follow::Follow`, `translate_event`)
 - what the runs are asked with: transcript/mod.rs `caller` (the words of the download questions, "lines of a transcript" for the prompt, nothing saved on completion)
 - phrases: core/src/transcript/lines.rs (`Line`, `join`, `line_at`, `to_txt`, `to_srt`)
+- saving: core/src/transcript/save.rs (`Format`, `format_of`, `suggested_name`, `save`)
 FLOW:
 1. The app reports `Input::Surroundings` (settings, interface language, casting) when they change, the file (`Opening`, `Loaded`, `OpenRefused`, `Closed` with the number of `events::file_changed`), the audio stream, the position, the buttons and the events that `owner` gives to the transcript. There is no driver: the app carries `Recognise`, `Translate`, the stops, the lookups and `ReadCues` out with `speech::runner::Runner`, keeps `KeepTurboSpeed` and `KeepCpuCheck` in the settings, and draws the read-only answers again on `Changed`.
 2. A readable file (audio, local, with a stream and a known length) is looked up (`LookUp`); a saved text is read (`ReadCues` → `SpeechEvent::Cues`) → `join` → `Line`s; with a text, a saved translation is looked up (`LookUpTranslation`).
 3. `Start` asks for a recognition (lines of at most 400 characters); each `Track` of the run is read again. `Translate` translates the entry of the text into the language of the film subtitles, also while the recognition runs.
+4. Save: the app offers `suggested_name(media, format)` → `save(path, lines, translations)` writes what `format_of(path)` says.
 RULES:
 - Nothing starts by itself: no recognition, translation or download without `Start` or `Translate`; the settings that automate subtitles count for nothing. The one restart is of a translation the user asked for, which ended `UpTo` and goes on when its text grows (`Follow`), until it is stopped.
 - Entry = the text of one audio stream in one spoken language. Another file, stream or language stops the runs, drops the lines and looks up again. `AudioStream(None)` (no stream of the file) leaves the last one. `Loaded` again with the same number and path only updates what is known (a length that came later). `Opening` alone changes nothing on screen; `OpenRefused` asks the lost lookup again.
@@ -33,6 +35,9 @@ RULES:
 - Text is written as heard, leading dashes included; a line break inside a phrase becomes a space, so a phrase stays one line per language.
 - `to_txt`: no times, `\n` line ends, final newline when not empty; with translations, each under its phrase and an empty line between phrases.
 - `to_srt`: `speech::srt::write`; the translation is a second line of the same cue. An empty phrase or translation is left out, so a cue is not ended early.
+- `format_of`: `.srt` in any case is SRT, everything else plain text.
+- `suggested_name`: the media name without its last extension, made valid on every platform (`media::formats::file_name_base`), a `_` before a Windows device name, at most 200 bytes before the extension; `Lanterna` when the path gives no name.
+- `save`: UTF-8 without BOM through `write_atomic`: a failed write leaves the old file and no temporary one. A read-only file is refused on Windows; elsewhere the folder's permissions decide.
 - `speech` never imports `transcript` (`speech/tests.rs`).
 GOTCHAS:
 - The runner is shared with the subtitles and keeps one run of a kind: a processor check from the settings ends a transcript translation (and the other way round), which reports `Finished` as cancelled. When a file replaces one of the other feature, the app tells the feature that stops its runs before the one that may start some.
