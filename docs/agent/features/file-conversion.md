@@ -5,13 +5,13 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T23:36:27+01:00
+timestamp: 2026-12-24T23:39:43+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**]
-src_hash: cb82cab10181
+src_hash: 9bd330766f4d
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
-- `available()` → whether the apps offer conversion
+- `available()` → whether the apps offer conversion: the "Convert…" entry of the menus (`menu::Action::Convert`, features/menus). No app opens a panel yet: Windows and macOS do nothing, Linux shows the entry greyed
 - `Capabilities::probe(ffmpeg)` → `Capabilities::formats(kind)`: what can be offered
 - `convert/format.rs`: `Kind`, `Format`, `Quality`, `Choice`, `Choices`
 - `convert/failure.rs`: `Failure`, `Refusal` (why a file was not converted)
@@ -35,7 +35,7 @@ FLOW:
 9. `Event::Finished(Summary)` is sent once, last, however the batch ends. `Batch::cancel` returns at once; dropping a `Batch` cancels it and waits at most 1 s for the files being written to be removed, never for a worker that is only reading.
 10. `Session` holds the list, the choices and the destination while the panel is open or closed, for the interface thread: no method reads a file or lists a folder (`add` resolves each parent folder once, `start` asks once whether each source folder can be written). `Capabilities` are asked on a thread when it is made (`View::ready`), folders are listed on a thread each, headers read on one thread (what was found stays with its entry; a file whose header arrives twice, being read when the looking stopped and started again, counts once); each result goes to an inbox, then `Event::Changed` wakes the application, which calls `poll` (for a header only when some choice offered for the file loses something). A thread that cannot start leaves nothing waiting: no capabilities is nothing offered. `Batch` shares the same `EventQueue` and gets a writer that already knows the capabilities.
 11. `Session` states: choosing → running (`start`) → done (the `Event::Finished` taken by `poll`, which returns `Notice::Finished`). `add` with something accepted, `add_folder` or `clear` after the end begin a new list; while running, nothing changes the list, the choices or the destination.
-DATA: `Format::id` is the name saved in the settings; `Format::extension` is the output's (ALAC and M4A share `m4a`); `Format::label` is not translated; `Destination::{Beside, Folder}`.
+DATA: `Format::id` and `Quality::id` are the names saved in the settings (`Settings::convert_saved` and `keep_convert`, features/settings-core; the module knows nothing of them); `Format::extension` is the output's (ALAC and M4A share `m4a`); `Format::label` is not translated; `Destination::{Beside, Folder}`.
 - WAV: 16-bit PCM of the default audio track, else the first (`-map 0:<ff_index>`), RF64 past 4 GiB; a video gives its sound and its picture is no loss; a cover and chapters are `Loss`. A source whose container is WAV is skipped, whatever its samples. Lane `Light`.
 - `Work::bytes` is a best guess, only to refuse early when there is surely no room; a full disk is still handled during the run. WAV: seconds × rate × channels × 2 + 64 KiB, `None` with no duration or rate and for MP3 and ADTS AAC, whose duration may be made up from the bit rate (`seconds` too: progress must not rely on it). A WebM with a wrong short duration keeps its low figure.
 - A W64 source has `Container::Other("w64")` (the reader overrides what casting calls WAV), so it is converted.
@@ -49,7 +49,7 @@ CONTRACT: `Format::all_for(Kind::Video)` ends with every audio format (they give
 - `Failure::from(io::Error)` is the one mapping of system errors: not found → `Missing`, no permission or read-only → `CannotWrite`, full disk or quota → `DiskFull`, else `Tool`.
 - `AudioFacts::depth` is 24 for a lossless codec with samples wider than 16 bits, else 16; `audio` follows the order of `media.audio`; `cover` is the attached picture, never `media.video`.
 - `Reader::media` errors: missing → `Missing`; no audio or video (text, subtitles, playlist, folder, empty or unreadable header) → `NotMedia`; `scheme://` → `Network`.
-- `Format::id` values never change: the settings keep them.
+- `Format::id` and `Quality::id` values never change: the settings keep them.
 - Session list: a file is the same when its canonical folder and its name are (case ignored on Windows and macOS); a link and its target are two files. Addresses, 3D models, subtitles and unknown extensions are `refused`. `add_folder` takes one level, the kinds in the list or all when it is empty, no name starting with a dot, nothing hidden or system (Windows attributes, macOS `UF_HIDDEN`).
 - `can_start`: choosing, no folder still being listed, and a kind in the list has a format offered; else `start` gives `Empty`. A file of a kind with no format stays in the list and the batch refuses it (`NotOffered`).
 - `View::groups[].choice` is what is saved, with the first format offered when the build cannot write that one; `saved` keeps the stored format until `choose`.
@@ -76,4 +76,4 @@ GOTCHAS: `core/tests/fixtures/convert/{loudfirst.mp3,loudfirst.aac,nototal.flac,
 - A new journal is locked as `<pid>-<random>.new` and then renamed, never over another: under its final name an unlocked journal means a dead batch. An unlocked `.new` is removed too, so `Journal::open` retries with another name when a clearing batch got there first.
 - `core/tests/fixtures/convert/two-alac.m4a` (ALAC 16-bit `eng`, 24-bit `ita`) is committed because the bundled `ffmpeg` cannot encode ALAC.
 CHANGE: new format → `convert/format.rs` + `Capabilities::writes`/`formats` + its plan (`plan_media`, `convert/audio.rs` for sound); verify with `cargo test -p lanterna-core convert::` and `--test convert`. session → `convert/session.rs` (its tests replace the writer through `Session::new_with`). Batch speed against the same commands by hand: `cargo test --release -p lanterna-core --test convert speed -- --ignored --nocapture`. Reader speed: `cargo test --release -p lanterna-core --lib convert::read -- --ignored --nocapture`.
-SEE: features/cast-http-transcode (`parse_encoder_list`, `CastMedia`), integrations/libmpv-api
+SEE: features/cast-http-transcode (`parse_encoder_list`, `CastMedia`), features/menus, features/settings-core, integrations/libmpv-api

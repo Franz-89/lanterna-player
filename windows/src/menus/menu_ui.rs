@@ -176,6 +176,7 @@ impl App {
             audio_count: tracks.iter().filter(|t| t.kind == TrackKind::Audio).count(),
             passthrough: self.passthrough_active(),
             muted: self.st.muted,
+            convert: lanterna_core::convert::available(),
         }
     }
 
@@ -439,6 +440,8 @@ impl App {
             Action::OpenRecent(path) if self.settings.remember_recent => self.open_path(path),
             Action::OpenRecent(_) => {}
             Action::ClearRecent => self.clear_recent(),
+            // There is no panel to open yet.
+            Action::Convert => {}
             Action::OpenSettings => self.execute(Command::OpenSettings),
             Action::Screenshot => self.execute(Command::Screenshot),
             Action::OpenAbout => self.open_about(),

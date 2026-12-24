@@ -122,6 +122,7 @@ impl Inner {
             audio_count,
             passthrough: self.passthrough_active(),
             muted: st.muted,
+            convert: lanterna_core::convert::available(),
         }
     }
 
