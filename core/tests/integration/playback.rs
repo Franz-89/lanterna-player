@@ -144,6 +144,31 @@ fn bundled_libmpv_has_the_declared_demuxers_and_decoders() {
             "gsm",
             "twinvq",
             "pcm_u8",
+            "mjpeg",
+            "png",
+            "apng",
+            "gif",
+            "webp",
+            "bmp",
+            "tiff",
+            "qoi",
+            "exr",
+            "psd",
+            "targa",
+            "dds",
+            "pcx",
+            "sgi",
+            "sunrast",
+            "pbm",
+            "pgm",
+            "ppm",
+            "pam",
+            "pfm",
+            "hdr",
+            "jpegls",
+            "dpx",
+            "xwd",
+            "xbm",
         ];
         let missing_demuxers: Vec<_> = expected_demuxers
             .into_iter()
@@ -177,6 +202,30 @@ fn open_reports_file_loaded_and_duration() {
         wait_for(10, "playback advances", || f.player.state().position > 0.3);
         assert!(f.rec.states.load(Ordering::SeqCst) > 0);
         assert!(f.player.state().path.is_some());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn the_sleep_fade_never_changes_the_users_volume_and_a_volume_set_during_it_is_taken_at_once() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |_| {});
+        f.player.set_volume(80.0).unwrap();
+        assert_eq!(f.player.state().volume, 80.0);
+        f.player.set_fade_gain(0.5).unwrap();
+        // The state keeps showing the user's volume while the output is faded.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(f.player.state().volume, 80.0);
+        // A user change during the fade is the user's volume at once, with no beat in between.
+        f.player.set_volume(60.0).unwrap();
+        assert_eq!(f.player.state().volume, 60.0);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(f.player.state().volume, 60.0);
+        f.player.set_fade_gain(1.0).unwrap();
+        assert_eq!(f.player.state().volume, 60.0);
+        // The limit holds.
+        f.player.set_volume(500.0).unwrap();
+        assert_eq!(f.player.state().volume, lanterna_core::VOLUME_MAX);
         f.player.shutdown();
     });
 }
@@ -288,6 +337,102 @@ fn a_guarded_seek_runs_asynchronously_and_accepts_only_the_current_load() {
         wait_for(10, "guarded seek after reopen", || {
             (p.state().position - 20.0).abs() < 1.5
         });
+        p.shutdown();
+    });
+}
+
+#[test]
+fn a_player_that_waits_for_a_tv_never_starts() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |cfg| cfg.settings.remember_position = false);
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        let p = &f.player;
+        let is_silent = |what: &str| {
+            wait_for(10, what, || p.state().paused);
+            let at = p.state().position;
+            std::thread::sleep(Duration::from_millis(700));
+            let st = p.state();
+            assert!(
+                st.paused && (st.position - at).abs() < 0.05,
+                "{what}: {st:?}"
+            );
+        };
+        // A cast begins in the middle of a file, and another file is opened during it.
+        p.set_waiting(true);
+        p.set_paused(true).unwrap();
+        is_silent("the file being cast");
+        open_and_wait(&f, "h264-1080p.mp4");
+        is_silent("a file opened during the cast");
+        // Neither do the ways that start a file here.
+        p.set_paused(false).unwrap();
+        is_silent("told to play");
+        p.toggle_pause().unwrap();
+        is_silent("toggled");
+        p.set_waiting(false);
+        p.set_paused(false).unwrap();
+        wait_for(10, "playing", || {
+            !p.state().paused && p.state().position > 0.3
+        });
+
+        // The same for a cast of a file that had ended: the player is paused by the end, not by the user.
+        p.seek_absolute_with(info.duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        wait_for(20, "end of the file", || {
+            p.state().eof_reached && p.state().paused
+        });
+        p.set_waiting(true);
+        p.set_paused(true).unwrap();
+        open_and_wait(&f, "h264-1080p.mp4");
+        is_silent("a file opened after the end of the one being cast");
+
+        // Such a file goes on where the TV was, not from the beginning.
+        p.seek_absolute_with(info.duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        p.set_waiting(false);
+        p.set_paused(false).unwrap();
+        wait_for(20, "end of the file", || {
+            p.state().eof_reached && p.state().paused
+        });
+        let load = p.loaded_at().unwrap();
+        p.set_position_elsewhere(load, 12.0);
+        p.move_from_elsewhere(load, 12.0);
+        p.set_paused(false).unwrap();
+        wait_for(10, "playing on from the position of the TV", || {
+            let st = p.state();
+            !st.paused && st.position > 12.2
+        });
+        assert!(p.state().position < 14.0, "{:?}", p.state());
+        p.shutdown();
+    });
+}
+
+#[test]
+fn a_file_opened_after_the_end_of_another_plays_at_once() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |cfg| cfg.settings.remember_position = false);
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        let p = &f.player;
+        p.seek_absolute_with(info.duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        wait_for(20, "end of the file", || {
+            p.state().eof_reached && p.state().paused
+        });
+
+        open_and_wait(&f, "h264-1080p.mp4");
+        wait_for(10, "the next file plays", || {
+            let st = p.state();
+            !st.paused && !st.eof_reached && st.position > 0.3
+        });
+
+        // A pause of the user is not the end of a file: it stays.
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused", || p.state().paused);
+        open_and_wait(&f, "h264-1080p.mp4");
+        assert!(!poll_until(
+            Duration::from_millis(500),
+            Duration::from_millis(20),
+            || !p.state().paused
+        ));
         p.shutdown();
     });
 }
@@ -698,7 +843,9 @@ fn load_notification_is_prompt_and_ordered() {
             loaded_at <= restart_at,
             "loaded must come before the first restart: {log:?}"
         );
-        // The listener is called right after the core received FILE_LOADED: no mpv call in between.
+        // The listener is called right after the core received FILE_LOADED: mpv's playback thread is
+        // then opening the decoders and the audio output, and any call to it waits for them. The
+        // time shows it only when that thread is slower than the core, the calls always do.
         let lag = loaded_at.saturating_duration_since(info.loaded_at);
         assert!(
             lag < Duration::from_millis(50),
@@ -709,6 +856,13 @@ fn load_notification_is_prompt_and_ordered() {
         assert!(
             log.first().map(|(_, e)| *e) != Some(Ev::TracksChanged),
             "{log:?}"
+        );
+        // A file with a subtitle selected in the hook, opened after another.
+        open_and_wait(&f, "multi-audio-subs.mkv");
+        assert_eq!(
+            *f.rec.loaded_after_calls.lock().unwrap(),
+            [0, 0],
+            "calls to mpv between FILE_LOADED and the listener"
         );
         f.player.shutdown();
     });

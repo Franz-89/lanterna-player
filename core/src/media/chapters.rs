@@ -3,6 +3,9 @@
 
 use crate::engine::player::Chapter;
 
+mod nav;
+pub use nav::{index_at, playing_at, shown_title, step_target};
+
 /// What a chapter of an episode holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChapterKind {
@@ -14,6 +17,13 @@ pub enum ChapterKind {
     Credits,
     /// The teaser of the next episode.
     Preview,
+}
+
+impl ChapterKind {
+    /// Credits and preview belong to the end of the video; intro and recap to the start.
+    pub fn is_end(self) -> bool {
+        matches!(self, Self::Credits | Self::Preview)
+    }
 }
 
 /// A chapter range that can be skipped: playing from `start` up to `end` (seconds).

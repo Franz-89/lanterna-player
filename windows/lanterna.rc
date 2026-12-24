@@ -1,8 +1,10 @@
 // Resources of lanterna.exe: application manifest (type 24, id 1) and icons. The app icon is id 1
-// (first icon: exe, shortcuts); the file-type icons are ids 2-4, referenced from the registry as
+// (first icon: exe, shortcuts); the file-type icons are ids 2-6, referenced from the registry as
 // "<exe>",-<id> (windows/setup/src/registry.rs ICON_FILE_*; keep both in sync).
 1 24 "lanterna.manifest"
 1 ICON "assets/lanterna.ico"
 2 ICON "assets/file-video.ico"
 3 ICON "assets/file-audio.ico"
 4 ICON "assets/file-video-360.ico"
+5 ICON "assets/file-image.ico"
+6 ICON "assets/file-model.ico"

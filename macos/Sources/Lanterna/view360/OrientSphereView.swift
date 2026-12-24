@@ -3,8 +3,8 @@ import LanternaCore
 
 /// The 360 orientation sphere: a round glass widget at the top right of the video showing the three world
 /// axes as the viewer sees them (X right in red, Y up in green, Z the front of the video in blue). The world
-/// is turned by the current view, so the centre of the disc is where the video looks. Clicking it resets
-/// the view. The drawing follows `windows/src/view360/orient_sphere.rs`; the numbers are in `OrientGeometry`.
+/// is turned by the current view and seen from outside along the line of sight. Clicking it resets
+/// the view. The drawing follows `windows/src/view360/orient_sphere.rs`; the numbers are the core's (`orientScene`).
 ///
 /// The glass is a retained layer painted once; only the content is redrawn, and only when the view
 /// changed, the pointer entered or left, or the controls fade back in.
@@ -44,7 +44,7 @@ final class OrientSphereView: NSView {
     }
 
     private static func spoken(_ view: ViewState) -> String {
-        Strings.compassValue(heading: Look360.headingDegrees(view.yaw), fov: Look360.fovDegrees(view.fov))
+        Strings.compassValue(heading: Int(lookHeadingDegrees(yaw: view.yaw)), fov: Int(lookFovDegrees(fov: view.fov)))
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -188,7 +188,7 @@ private final class OrientContent: NSView {
                 endCenter: CGPoint(x: mid * 0.78, y: mid * 0.74), endRadius: mid * 1.15, options: [])
         }
         let radius = mid * 0.70
-        func project(_ v: [Double]) -> SeenVector { OrientGeometry.project(yaw: state.yaw, pitch: state.pitch, roll: state.roll, v) }
+        let scene = orientScene(yaw: state.yaw, pitch: state.pitch, roll: state.roll)
         func at(_ s: SeenVector) -> CGPoint { CGPoint(x: mid + CGFloat(s.x) * radius, y: mid - CGFloat(s.y) * radius) }
         func line(_ a: CGPoint, _ b: CGPoint, _ width: CGFloat, _ colour: NSColor) {
             context.setStrokeColor(colour.cgColor)
@@ -207,28 +207,27 @@ private final class OrientContent: NSView {
                 CGPoint(x: mid + CGFloat(cos(b)) * radius, y: mid - CGFloat(sin(b)) * radius), 1.0, edge.withAlphaComponent(0.20))
         }
         // great circles: the horizon (equator) and one meridian through the front and the top
-        func circle(_ point: (Double) -> [Double]) -> [(SeenVector, SeenVector)] {
-            let n = 72
-            let points = (0...n).map { project(point(Double($0) / Double(n) * 2 * .pi)) }
-            return (0..<n).map { (points[$0], points[$0 + 1]) }
-        }
-        let horizon = circle { [cos($0), 0, sin($0)] }
-        let meridian = circle { [0, sin($0), cos($0)] }
+        func segments(_ points: [SeenVector]) -> [(SeenVector, SeenVector)] { (0..<(points.count - 1)).map { (points[$0], points[$0 + 1]) } }
+        let horizon = segments(scene.horizon)
+        let meridian = segments(scene.meridian)
         func ring(_ segments: [(SeenVector, SeenVector)], front: Bool, width: CGFloat, alpha: CGFloat) {
             for (i, (a, b)) in segments.enumerated() {
-                let ahead = (a.z + b.z) * 0.5 >= 0
-                if ahead != front { continue }
+                let near = (a.z + b.z) * 0.5 >= 0
+                if near != front { continue }
                 // the far half is dashed
                 if !front && i % 2 == 1 { continue }
                 line(at(a), at(b), width, edge.withAlphaComponent(alpha))
             }
         }
-        var arms: [Arm] = []
-        for (axis, colour) in [(OrientGeometry.axisX, Self.red), (OrientGeometry.axisY, Self.green), (OrientGeometry.axisZ, Self.blue)] {
-            arms.append(Arm(end: project(axis), colour: colour, positive: true, isFront: colour == Self.blue))
-            arms.append(Arm(end: project(axis.map { -$0 }), colour: colour, positive: false, isFront: false))
+        let arms = scene.arms.map { arm in
+            let colour: NSColor
+            switch arm.axis {
+            case .x: colour = Self.red
+            case .y: colour = Self.green
+            case .z: colour = Self.blue
+            }
+            return Arm(end: arm.end, colour: colour, positive: arm.positive, isFront: arm.axis == .z)
         }
-        arms.sort { $0.end.z < $1.end.z }
         let centre = CGPoint(x: mid, y: mid)
         var frontTip: (point: CGPoint, alpha: CGFloat)?
         func drawArm(_ arm: Arm) {
@@ -273,7 +272,7 @@ private final class OrientContent: NSView {
             let size = letter.size()
             letter.draw(at: CGPoint(x: lx - size.width / 2, y: ly - size.height / 2))
         }
-        // where the view points
+        // the centre of the sphere
         context.setFillColor(Theme.text.cgColor)
         context.fillEllipse(in: CGRect(x: mid - 1.5, y: mid - 1.5, width: 3, height: 3))
     }

@@ -10,6 +10,8 @@ final class IconButton: HoverControl {
         case underline
         /// The icon is turned by 30° (the settings button while its panel is open).
         case turned
+        /// Amber icon with the short bar under it (the slideshow button while it runs).
+        case tintAndUnderline
     }
 
     private let imageView = NSImageView()
@@ -60,14 +62,14 @@ final class IconButton: HoverControl {
             underline.cornerRadius = Theme.ccUnderlineH / 2
             // This view is not flipped: its layer runs upward.
             underline.position = CGPoint(x: bounds.midX, y: bounds.midY - Theme.ccUnderlineOffset - Theme.ccUnderlineH / 2)
-            underline.isHidden = !(isActive && isEnabled && activeStyle == .underline)
+            underline.isHidden = !(isActive && isEnabled && (activeStyle == .underline || activeStyle == .tintAndUnderline))
         }
     }
 
     private func refresh() {
         let turned = isActive && activeStyle == .turned
         imageView.image = IconArt.image(icon, size: iconSize, rotation: turned ? .pi / 6 : 0)
-        imageView.contentTintColor = !isEnabled ? Theme.iconDisabled : (isActive && activeStyle == .tint) ? Theme.warm : Theme.icon
-        withoutActions { underline.isHidden = !(isActive && isEnabled && activeStyle == .underline) }
+        imageView.contentTintColor = !isEnabled ? Theme.iconDisabled : (isActive && (activeStyle == .tint || activeStyle == .tintAndUnderline)) ? Theme.warm : Theme.icon
+        withoutActions { underline.isHidden = !(isActive && isEnabled && (activeStyle == .underline || activeStyle == .tintAndUnderline)) }
     }
 }

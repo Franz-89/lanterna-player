@@ -4,15 +4,18 @@
 mod about;
 mod bar;
 mod gear;
+mod photo_edit;
 mod playlist;
 mod settings;
 mod shortcuts;
 
 use self::gear::gear_elem_children;
 use self::gear::gear_elem_parent;
+pub(crate) use self::photo_edit::Heard;
 use self::settings::settings_elem_children;
 use self::settings::settings_elem_parent;
 
+use lanterna_core::panels::photo_edit::PartId;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 
@@ -20,6 +23,7 @@ use crate::a11y::events::{Change, Snapshot, changes, osd_notification, sync_base
 use crate::a11y::uia::{self, ElemId, Info, Role};
 use crate::app::App;
 use crate::draw::widgets::WidgetId;
+use crate::input::Command;
 use crate::panels::about::about_panel;
 use crate::panels::gear::gear_panel;
 use crate::panels::playlist::playlist_panel;
@@ -55,7 +59,7 @@ impl App {
         match id {
             ElemId::Root => {
                 // An overlay is modal: while it is open the controls behind it are not exposed.
-                if self.settings_open {
+                if self.overlay_hides_bar() {
                     return vec![if self.about_open {
                         ElemId::AboutPane
                     } else if self.shortcuts_open {
@@ -68,11 +72,15 @@ impl App {
                         ElemId::SettingsPane
                     }];
                 }
-                let mut out = Vec::new();
+                let mut out = if self.editing() {
+                    self.edit_roots()
+                } else {
+                    Vec::new()
+                };
                 if self.has_media
                     && let Some(ui) = self.ui.as_ref()
                 {
-                    if self.win.audio {
+                    if self.win.is_compact() {
                         out.extend(ui.audio_label(false).map(|_| ElemId::AudioTitle));
                         out.extend(ui.audio_label(true).map(|_| ElemId::AudioDetails));
                     }
@@ -101,7 +109,7 @@ impl App {
                 let mut out = vec![ElemId::AboutClose, ElemId::AboutVersion];
                 out.extend(a.has_licences.then_some(ElemId::AboutLicences));
                 out.extend(a.has_notices.then_some(ElemId::AboutNotices));
-                out.extend((0..a.item_texts().len()).map(ElemId::AboutItem));
+                out.extend((0..a.item_count()).map(ElemId::AboutItem));
                 out
             }
             ElemId::ShortcutsPane => {
@@ -120,7 +128,8 @@ impl App {
                     (0..p.names().len()).map(ElemId::PlaylistItem).collect()
                 })
             }
-            ElemId::GearPane | ElemId::GearItem(_) if self.gear_open => self
+            ElemId::EditPane => self.edit_children(),
+            ElemId::GearPane | ElemId::GearRow(_) if self.gear_open => self
                 .gear_ref()
                 .map_or_else(Vec::new, |g| gear_elem_children(g, id)),
             ElemId::SettingsPane | ElemId::SettingRow(_) => self
@@ -157,7 +166,7 @@ impl App {
     /// Keeps a lightweight baseline even when no client is listening; events are raised only while
     /// a client is subscribed.
     pub(crate) fn uia_sync_bar_events(&mut self) {
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             LAST_BAR.with_borrow_mut(Vec::clear);
             return;
         }
@@ -232,10 +241,12 @@ impl App {
             ElemId::ShortcutsClose | ElemId::ShortcutsItem(_) => Some(ElemId::ShortcutsPane),
             ElemId::PlaylistClose | ElemId::PlaylistList => Some(ElemId::PlaylistPane),
             ElemId::PlaylistItem(_) => Some(ElemId::PlaylistList),
-            ElemId::GearBack(_) | ElemId::GearItem(_) if self.gear_open => {
+            ElemId::GearBack(_) | ElemId::GearRow(_) if self.gear_open => {
                 self.gear_ref().and_then(|g| gear_elem_parent(g, id))
             }
-            ElemId::GearBack(_) | ElemId::GearItem(_) => None,
+            ElemId::GearBack(_) | ElemId::GearRow(_) => None,
+            ElemId::EditPart(PartId::CropFrame) => Some(ElemId::Root),
+            ElemId::EditPart(_) => Some(ElemId::EditPane),
             ElemId::Bar(_)
             | ElemId::Orient
             | ElemId::AudioTitle
@@ -244,6 +255,7 @@ impl App {
             | ElemId::AboutPane
             | ElemId::PlaylistPane
             | ElemId::GearPane
+            | ElemId::EditPane
             | ElemId::ShortcutsPane => Some(ElemId::Root),
         }
     }
@@ -268,6 +280,7 @@ impl App {
                 info.rect = self.screen_rect(r);
                 Some(info)
             }
+            ElemId::EditPane | ElemId::EditPart(_) => self.edit_info(id),
             _ if self.settings_open && self.about_open => self.about_info(id),
             _ if self.settings_open && self.shortcuts_open => self.shortcuts_info(id),
             _ if self.settings_open && self.playlist_open => self.playlist_info(id),
@@ -286,6 +299,9 @@ impl App {
         // SAFETY: valid point for the conversion.
         unsafe {
             let _ = ScreenToClient(self.hwnd, &mut p);
+        }
+        if let Some(id) = self.edit_elem_at(p.x, p.y) {
+            return Some(id);
         }
         if self.settings_open
             && self.about_open
@@ -332,6 +348,7 @@ impl App {
             && !self.shortcuts_open
             && !self.playlist_open
             && !self.gear_open
+            && !self.editing()
             && let Some(hit) = self.ui.as_ref().and_then(|u| u.settings_hit(p.x, p.y))
         {
             return Some(match hit {
@@ -340,7 +357,7 @@ impl App {
                     .ui
                     .as_ref()
                     .and_then(|u| u.settings.as_ref())
-                    .and_then(|s| s.model.rows.get(i))
+                    .and_then(|s| s.model.rows().get(i))
                     .and_then(|r| {
                         u8::try_from(j)
                             .ok()
@@ -351,18 +368,18 @@ impl App {
                     .ui
                     .as_ref()
                     .and_then(|u| u.settings.as_ref())
-                    .and_then(|s| s.model.rows.get(i))
+                    .and_then(|s| s.model.rows().get(i))
                     .map_or(ElemId::SettingsPane, |r| ElemId::SettingRow(r.id)),
                 None => ElemId::SettingsPane,
             });
         }
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             return None;
         }
         if self.orient_hit(p.x, p.y) {
             return Some(ElemId::Orient);
         }
-        if self.win.audio
+        if self.win.is_compact()
             && let Some(ui) = &self.ui
         {
             for (details, id) in [(false, ElemId::AudioTitle), (true, ElemId::AudioDetails)] {
@@ -402,14 +419,17 @@ impl App {
             };
             return gear::gear_part_id(g, part);
         }
-        if self.settings_open {
+        if self.editing() && self.focus.is_none() {
+            return self.edit_panel().map(|p| ElemId::EditPart(p.focus()));
+        }
+        if self.overlay_hides_bar() {
             return self
                 .ui
                 .as_ref()
                 .and_then(|u| u.settings.as_ref())
                 .and_then(|s| match s.model.focus {
                     Stop::Close => Some(ElemId::SettingsClose),
-                    Stop::Row(i) => s.model.rows.get(i).map(|r| ElemId::SettingRow(r.id)),
+                    Stop::Row(i) => s.model.rows().get(i).map(|r| ElemId::SettingRow(r.id)),
                 });
         }
         self.focus.map(ElemId::Bar)
@@ -445,11 +465,14 @@ impl App {
                 };
                 let invokable = self
                     .settings_model()
-                    .and_then(|m| m.rows.get(i))
+                    .and_then(|m| m.rows().get(i))
                     .is_some_and(|r| {
                         matches!(r.control, Control::Stepper { .. } | Control::Action { .. })
                     });
                 invokable && self.settings_click(Part::Next(i))
+            }
+            ElemId::EditPart(part) => {
+                self.edit_info(id).is_some_and(|i| i.invoke) && self.edit_press(part)
             }
             ElemId::AboutClose => self.about_click(about_panel::Part::Close),
             ElemId::AboutLicences => self.about_click(about_panel::Part::Licences),
@@ -459,7 +482,7 @@ impl App {
             ElemId::PlaylistItem(index) => {
                 self.playlist_activate(playlist_panel::Part::File(index))
             }
-            ElemId::GearBack(_) | ElemId::GearItem(_) => self.uia_invoke_gear(id),
+            ElemId::GearBack(_) | ElemId::GearRow(_) => self.uia_invoke_gear(id),
             _ => false,
         };
         self.flush();
@@ -477,13 +500,66 @@ impl App {
                 }
                 usable
             }
+            ElemId::Bar(WidgetId::Slideshow) => {
+                let usable = self
+                    .bar_info(WidgetId::Slideshow)
+                    .is_some_and(|i| i.enabled);
+                if usable {
+                    self.toggle_slideshow();
+                }
+                usable
+            }
+            ElemId::Bar(WidgetId::Motion) => {
+                let usable = self.bar_info(WidgetId::Motion).is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::ToggleMotion);
+                }
+                usable
+            }
+            ElemId::Bar(WidgetId::Info) => {
+                let usable = self.bar_info(WidgetId::Info).is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::ShowImageInfo);
+                }
+                usable
+            }
+            ElemId::Bar(WidgetId::Edit) => {
+                let usable = self.bar_info(WidgetId::Edit).is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::EditPicture);
+                }
+                usable
+            }
+            ElemId::Bar(WidgetId::Turntable) => {
+                let usable = self
+                    .bar_info(WidgetId::Turntable)
+                    .is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::ToggleTurntable);
+                }
+                usable
+            }
+            ElemId::Bar(WidgetId::Wireframe) => {
+                let usable = self
+                    .bar_info(WidgetId::Wireframe)
+                    .is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::ToggleWireframe);
+                }
+                usable
+            }
+            ElemId::EditPart(part) => {
+                self.edit_info(id).is_some_and(|i| i.toggle.is_some()) && self.edit_press(part)
+            }
+            // A layer of a model in the gear: the same as pressing its row.
+            ElemId::GearRow(_) if self.gear_open => self.uia_invoke_gear(id),
             ElemId::SettingRow(row_id) => {
                 let Some(i) = self.settings_row_index(row_id) else {
                     return false;
                 };
                 let toggleable = self
                     .settings_model()
-                    .and_then(|m| m.rows.get(i))
+                    .and_then(|m| m.rows().get(i))
                     .is_some_and(|r| matches!(r.control, Control::Switch { .. }));
                 toggleable && self.settings_click(Part::Toggle(i))
             }
@@ -495,13 +571,16 @@ impl App {
 
     pub fn uia_select(&mut self, id: ElemId) -> bool {
         let done = match id {
+            ElemId::EditPart(part) => {
+                self.edit_info(id).is_some_and(|i| i.selected.is_some()) && self.edit_press(part)
+            }
             ElemId::SettingSegment(row_id, j) => self
                 .settings_row_index(row_id)
                 .is_some_and(|i| self.settings_click(Part::Segment(i, usize::from(j)))),
             ElemId::PlaylistItem(index) => {
                 self.playlist_activate(playlist_panel::Part::File(index))
             }
-            ElemId::GearItem(_) => {
+            ElemId::GearRow(_) => {
                 self.gear_info(id).is_some_and(|i| i.selected.is_some()) && self.uia_invoke_gear(id)
             }
             _ => false,
@@ -568,10 +647,14 @@ impl App {
 
     pub fn uia_set_range(&mut self, id: ElemId, value: f64) -> bool {
         // A client may send NaN or infinity; neither is a position or a volume.
-        if !value.is_finite() || self.settings_open {
+        if !value.is_finite() || self.overlay_hides_bar() {
             return false;
         }
         let done = match id {
+            ElemId::EditPart(part) => {
+                self.edit_info(id).is_some_and(|i| i.range.is_some())
+                    && self.edit_set_value(part, value)
+            }
             ElemId::Bar(WidgetId::Seek) => {
                 self.seek_to(value, lanterna_core::SeekPrecision::Default)
             }

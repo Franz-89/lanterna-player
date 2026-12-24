@@ -12,6 +12,7 @@
 
 #![allow(unsafe_code)]
 
+use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_int, c_ulong, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -299,6 +300,23 @@ impl std::fmt::Debug for Mpv {
     }
 }
 
+thread_local! {
+    static CALLS_SINCE_EVENT: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Notes a call that waits for mpv's playback thread to answer. While that thread opens the
+/// decoders and the audio output of a file the answer takes as long as they do.
+fn note_blocking_call() {
+    CALLS_SINCE_EVENT.set(CALLS_SINCE_EVENT.get().saturating_add(1));
+}
+
+/// How many blocking calls this thread made since [`Mpv::wait_event`] last returned to it. For the
+/// tests that check that an event reaches the listener without a wait for mpv in between.
+#[doc(hidden)]
+pub fn blocking_calls_since_event() -> u32 {
+    CALLS_SINCE_EVENT.get()
+}
+
 impl Mpv {
     /// Creates and initialises an instance; `options` are set before initialisation.
     pub fn new(lib: Arc<MpvLib>, options: &[(String, String)]) -> Result<Mpv> {
@@ -349,6 +367,7 @@ impl Mpv {
             .collect::<Result<Vec<_>>>()?;
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
+        note_blocking_call();
         // SAFETY: NULL-terminated array of valid C strings, alive during the call.
         let code = unsafe { (self.lib.f.command)(self.handle, ptrs.as_ptr()) };
         self.lib.check(code)
@@ -369,14 +388,72 @@ impl Mpv {
 
     pub fn set_property_string(&self, name: &str, value: &str) -> Result<()> {
         let (n, v) = (cstring(name)?, cstring(value)?);
+        note_blocking_call();
         // SAFETY: valid handle and C strings.
         let code = unsafe { (self.lib.f.set_property_string)(self.handle, n.as_ptr(), v.as_ptr()) };
+        self.lib.check(code)
+    }
+
+    /// Reads a list-of-strings option (`glsl-shaders`, `vf` entries are not strings) as its items.
+    pub fn get_property_string_list(&self, name: &str) -> Result<Vec<String>> {
+        match self.get_property_node(name)? {
+            MpvNode::Array(items) => Ok(items
+                .iter()
+                .filter_map(|n| n.as_str().map(str::to_owned))
+                .collect()),
+            MpvNode::None => Ok(Vec::new()),
+            other => Err(CoreError::Mpv {
+                code: 0,
+                message: format!("{name} is not a list: {other:?}"),
+            }),
+        }
+    }
+
+    /// Sets a list-of-strings option as a node array: every item stays one entry whatever characters
+    /// it holds (the text form of such a list splits at `:` or `;`).
+    pub fn set_property_string_list(&self, name: &str, items: &[String]) -> Result<()> {
+        let n = cstring(name)?;
+        let owned = items
+            .iter()
+            .map(|i| cstring(i))
+            .collect::<Result<Vec<_>>>()?;
+        let mut values: Vec<RawNode> = owned
+            .iter()
+            .map(|c| RawNode {
+                u: RawNodeData {
+                    string: c.as_ptr().cast_mut(),
+                },
+                format: FORMAT_STRING,
+            })
+            .collect();
+        let mut list = RawNodeList {
+            num: values.len() as c_int,
+            values: if values.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                values.as_mut_ptr()
+            },
+            keys: std::ptr::null_mut(),
+        };
+        let mut node = RawNode {
+            u: RawNodeData {
+                list: &raw mut list,
+            },
+            format: FORMAT_NODE_ARRAY,
+        };
+        note_blocking_call();
+        // SAFETY: FORMAT_NODE expects a pointer to an mpv_node; libmpv copies the tree before returning,
+        // and `owned`, `values` and `list` outlive the call.
+        let code = unsafe {
+            (self.lib.f.set_property)(self.handle, n.as_ptr(), FORMAT_NODE, (&raw mut node).cast())
+        };
         self.lib.check(code)
     }
 
     pub fn set_property_bool(&self, name: &str, value: bool) -> Result<()> {
         let n = cstring(name)?;
         let mut v: c_int = c_int::from(value);
+        note_blocking_call();
         // SAFETY: FORMAT_FLAG expects a pointer to an int.
         let code = unsafe {
             (self.lib.f.set_property)(self.handle, n.as_ptr(), FORMAT_FLAG, (&raw mut v).cast())
@@ -387,6 +464,7 @@ impl Mpv {
     pub fn set_property_i64(&self, name: &str, value: i64) -> Result<()> {
         let n = cstring(name)?;
         let mut v = value;
+        note_blocking_call();
         // SAFETY: FORMAT_INT64 expects a pointer to an int64_t.
         let code = unsafe {
             (self.lib.f.set_property)(self.handle, n.as_ptr(), FORMAT_INT64, (&raw mut v).cast())
@@ -397,6 +475,7 @@ impl Mpv {
     pub fn set_property_f64(&self, name: &str, value: f64) -> Result<()> {
         let n = cstring(name)?;
         let mut v = value;
+        note_blocking_call();
         // SAFETY: FORMAT_DOUBLE expects a pointer to a double.
         let code = unsafe {
             (self.lib.f.set_property)(self.handle, n.as_ptr(), FORMAT_DOUBLE, (&raw mut v).cast())
@@ -406,6 +485,7 @@ impl Mpv {
 
     pub fn get_property_string(&self, name: &str) -> Result<String> {
         let n = cstring(name)?;
+        note_blocking_call();
         // SAFETY: valid handle and C string.
         let p = unsafe { (self.lib.f.get_property_string)(self.handle, n.as_ptr()) };
         if p.is_null() {
@@ -423,6 +503,7 @@ impl Mpv {
     pub fn get_property_f64(&self, name: &str) -> Result<f64> {
         let n = cstring(name)?;
         let mut v = 0f64;
+        note_blocking_call();
         // SAFETY: FORMAT_DOUBLE writes a double through the pointer.
         let code = unsafe {
             (self.lib.f.get_property)(self.handle, n.as_ptr(), FORMAT_DOUBLE, (&raw mut v).cast())
@@ -434,6 +515,7 @@ impl Mpv {
     pub fn get_property_i64(&self, name: &str) -> Result<i64> {
         let n = cstring(name)?;
         let mut v = 0i64;
+        note_blocking_call();
         // SAFETY: FORMAT_INT64 writes an int64_t through the pointer.
         let code = unsafe {
             (self.lib.f.get_property)(self.handle, n.as_ptr(), FORMAT_INT64, (&raw mut v).cast())
@@ -445,6 +527,7 @@ impl Mpv {
     pub fn get_property_bool(&self, name: &str) -> Result<bool> {
         let n = cstring(name)?;
         let mut v: c_int = 0;
+        note_blocking_call();
         // SAFETY: FORMAT_FLAG writes an int through the pointer.
         let code = unsafe {
             (self.lib.f.get_property)(self.handle, n.as_ptr(), FORMAT_FLAG, (&raw mut v).cast())
@@ -460,6 +543,7 @@ impl Mpv {
             u: RawNodeData { int64: 0 },
             format: FORMAT_NONE,
         };
+        note_blocking_call();
         // SAFETY: FORMAT_NODE fills `raw`; its contents are released with free_node_contents.
         let code = unsafe {
             (self.lib.f.get_property)(self.handle, n.as_ptr(), FORMAT_NODE, (&raw mut raw).cast())
@@ -510,6 +594,7 @@ impl Mpv {
     pub fn wait_event(&self, timeout: Duration) -> MpvEvent {
         // SAFETY: returns a pointer valid until the next wait_event call, copied below.
         let ev = unsafe { (self.lib.f.wait_event)(self.handle, timeout.as_secs_f64()) };
+        CALLS_SINCE_EVENT.set(0);
         if ev.is_null() {
             return MpvEvent::None;
         }

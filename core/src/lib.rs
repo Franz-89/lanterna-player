@@ -1,17 +1,25 @@
 //! Lanterna core: everything of the player that is not drawing.
 //!
-//! `unsafe` code is confined to the [`engine::mpv`] module.
+//! `unsafe` code is denied by default: the few modules that call a C or graphics API allow it
+//! themselves.
 
 #![deny(unsafe_code)]
 
 pub mod cast;
 pub mod common;
+pub mod controls;
 pub mod engine;
 pub mod error;
+pub mod image;
+pub mod input;
 pub mod library;
 pub mod media;
+pub mod menu;
+pub mod model3d;
+pub mod panels;
 pub mod settings;
 pub mod speech;
+pub mod theme;
 pub mod video360;
 
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};
@@ -22,19 +30,24 @@ pub use cast::{
 pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use engine::player::{
-    Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost,
-    SeekPrecision, VOLUME_MAX,
+    Chapter, EditEnd, EditSave, EditStart, EditState, EndReason, ImageDetails, MediaInfo,
+    ModelDetails, ModelView, ModelViewState, PlaybackState, Player, PlayerConfig, PlayerListener,
+    RenderHost, SeekPrecision, Still, VOLUME_MAX, VOLUME_NORMAL, step_volume,
+    subtitle_pos_for_inset, volume_limit,
 };
 pub use error::{CoreError, Result};
-pub use library::playlist::{FolderPlaylist, Repeat};
+pub use image::{HdrScreen, ImageFormat, ImageViewState, InfoField, InfoRow, InfoValue};
+pub use library::playlist::{AbLoop, FolderPlaylist, Repeat};
 pub use library::recent::{RecentEntry, RecentList, same_recent_file};
 pub use library::resume::{FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};
 pub use media::formats::MediaKind;
+pub use media::profile::MediaProfile;
 pub use media::thumbnails::ThumbnailGenerator;
 pub use media::tracks::{Track, TrackChoice, TrackKind, TrackPrefs, choose_tracks};
 pub use settings::{
     Dirs, Settings, SkipMode, SubtitleMode, SubtitleSize, WindowGeometry, default_dirs, os_language,
 };
+pub use video360::gopro::EacLayout;
 pub use video360::projection::{
     DualFisheye, FisheyeLens, Projection, ProjectionKind, ProjectionOverride, ProjectionSource,
     StereoLayout,

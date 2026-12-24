@@ -1,4 +1,5 @@
 import Foundation
+import LanternaCore
 
 /// Keeps the Mac awake while something plays. libmpv's render API leaves this to the embedder, so
 /// the app holds an activity itself. A playing video keeps the display (screensaver, lock) and the
@@ -14,10 +15,17 @@ final class SleepInhibitor {
         case displayAndSystem
     }
 
-    /// Paused, ended and closed hold nothing; audio-only holds the system; video holds both.
+    /// What the core says the playback needs (`keepAwake`): paused, ended, closed and a still picture hold nothing; a
+    /// running slideshow, a playing clip of a motion photo or a playing video holds both; audio holds the system.
     static func hold(for snapshot: MediaSnapshot) -> Hold {
-        guard snapshot.playing else { return .none }
-        return snapshot.isAudio ? .system : .displayAndSystem
+        switch keepAwake(
+            hasMedia: snapshot.hasMedia, profile: snapshot.profile, paused: snapshot.paused, eofReached: snapshot.ended,
+            slideshow: snapshot.slideshow)
+        {
+        case .display?: return .displayAndSystem
+        case .system?: return .system
+        case nil: return .none
+        }
     }
 
     static func options(for hold: Hold) -> ProcessInfo.ActivityOptions? {

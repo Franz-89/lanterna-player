@@ -1,12 +1,11 @@
 //! Entry point: which projection a file carries, read from its container.
 
 use super::*;
+use crate::common::binary::read_at;
 
 /// Largest XMP packet or `sv3d` box that is read, and the cap on `Tracks` content.
 pub(super) const MAX_SMALL_BOX: u64 = 64 * 1024;
 pub(super) const MAX_TRACKS: u64 = 1024 * 1024;
-/// Header reads allowed per file: a damaged file cannot make detection loop.
-pub(crate) const MAX_STEPS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Container {
@@ -25,20 +24,38 @@ pub(super) fn container_for_extension(path: &Path) -> Option<Container> {
 
 /// Whether [`detect`] looks at files like `path` (by extension).
 pub(crate) fn applies_to(path: &Path) -> bool {
-    container_for_extension(path).is_some() || insta360::is_insta360_name(path)
+    container_for_extension(path).is_some()
+        || insta360::is_insta360_name(path)
+        || gopro::is_max_name(path)
+        || picture::applies_to_picture(path)
 }
 
-/// Spherical metadata of the file at `path`, `None` for flat videos, unsupported containers and
-/// anything unreadable. A few small reads for MP4/MOV/MKV/WebM; other extensions are skipped
-/// without touching the disk.
+/// Spherical metadata of the file at `path`, `None` for flat videos and pictures, unsupported
+/// containers and anything unreadable. A few small reads for MP4/MOV/MKV/WebM and for the metadata
+/// blocks of a picture; other extensions are skipped without touching the disk.
 pub fn detect(path: &Path) -> Option<Projection> {
     if insta360::is_insta360_name(path) {
         return detect_insta360(path);
+    }
+    if gopro::is_max_name(path) {
+        return gopro::inspect(path).map(|info| Projection::eac(info.layout));
+    }
+    if picture::applies_to_picture(path) {
+        return picture::detect_picture(path);
     }
     container_for_extension(path)?;
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     detect_reader(&mut f, len)
+}
+
+/// [`detect`] for a picture (one [`applies_to`] says it looks at) whose metadata was read already.
+pub fn detect_with_meta(path: &Path, meta: &crate::image::ImageMeta) -> Option<Projection> {
+    if picture::applies_to_picture(path) {
+        picture::detect_in(path, meta)
+    } else {
+        detect(path)
+    }
 }
 
 /// [`detect`] on any seekable source of `len` bytes (the container is recognised by its magic).
@@ -110,28 +127,9 @@ fn detect_insta360(path: &Path) -> Option<Projection> {
     Some(Projection::dual_fisheye(lenses))
 }
 
-/// Reads exactly `n` bytes at `pos`, `None` when they are not all inside the file.
-pub(crate) fn read_at<R: Read + Seek>(r: &mut R, pos: u64, n: u64, len: u64) -> Option<Vec<u8>> {
-    if pos.checked_add(n)? > len {
-        return None;
-    }
-    r.seek(SeekFrom::Start(pos)).ok()?;
-    let mut buf = vec![0u8; usize::try_from(n).ok()?];
-    r.read_exact(&mut buf).ok()?;
-    Some(buf)
-}
-
-pub(crate) fn be32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
-
-pub(super) fn be_i32(b: &[u8], at: usize) -> Option<i32> {
-    be32(b, at).map(|v| v as i32)
-}
-
 /// Smallest coverage, degrees, the 360 shader accepts (its `eq_cov_h`/`eq_cov_v` minimum); a
 /// smaller one in a file is nonsense and counts as the full sphere.
-const MIN_COVERAGE: f64 = 10.0;
+pub(super) const MIN_COVERAGE: f64 = 10.0;
 
 /// Builds the result for a spherical video; flat results become `None`.
 pub(super) fn finish(
@@ -163,9 +161,13 @@ pub(super) fn finish(
         yaw: sane(pose.0, 360.0),
         pitch: sane(pose.1, 90.0),
         roll: sane(pose.2, 180.0),
+        center_h: 0.0,
+        center_v: 0.0,
         coverage_h: cov(coverage.0, 360.0),
         coverage_v: cov(coverage.1, 180.0),
         source: ProjectionSource::Metadata,
         lenses: None,
+        eac: None,
+        level: None,
     })
 }

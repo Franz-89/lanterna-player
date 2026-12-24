@@ -58,7 +58,7 @@ uninstall() {
 install_app() {
   local binary="$1"
   if [ -z "$binary" ]; then
-    (cd "$LINUX" && cargo build --release)
+    (cd "$LINUX" && cargo build --locked --release)
     binary="$LINUX/target/release/lanterna"
   fi
   [ -x "$binary" ] || { echo "No executable at $binary" >&2; exit 1; }

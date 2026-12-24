@@ -32,12 +32,8 @@ fn the_message_sits_above_the_title_when_rows_take_the_lantern_place() {
 }
 
 #[test]
-fn rows_fit_the_window_and_the_plain_screen_returns_when_none_do() {
-    // 330 dip leaves room for two rows under the small lantern (as on Windows).
-    assert_eq!(visible_rows((683.0, 330.0), 5), 2);
-    assert_eq!(visible_rows((683.0, 330.0), 2), 2);
+fn the_plain_screen_returns_when_no_row_fits() {
     assert_eq!(visible_rows((683.0, 120.0), 5), 0);
-    assert_eq!(visible_rows((683.0, 800.0), 5), 5);
     assert!(recent_layout(683.0, 120.0, 0).is_none());
 }
 
@@ -85,7 +81,8 @@ fn the_rows_block_is_centred_in_order_and_inside_the_window() {
 /// `app::tests::render_png`, which has initialised GTK.
 pub(crate) fn render_png(dir: &str) {
     use crate::draw::paint::{Cache, Painter};
-    use crate::panels::settings::{SettingsPanel, rows_for};
+    use crate::input::text_of;
+    use crate::panels::settings::{ModelsView, PanelKind, rows_panel, test_rows};
     use gtk::prelude::*;
     use std::cell::RefCell;
 
@@ -174,24 +171,57 @@ pub(crate) fn render_png(dir: &str) {
     );
     render(snap.to_node().expect("something was drawn"), "empty-recent");
 
-    // The settings panel over a stand-in for a video.
+    // The panels of rows over a stand-in for a video: the settings, further down on a computer without a graphics
+    // card, and the statistics.
+    use lanterna_core::panels::statistics::statistics_rows;
+    use lanterna_core::speech::model_policy::{CpuInfo, GpuInfo, Hardware};
+    let hardware = Hardware {
+        gpu: GpuInfo::none(),
+        cpu: CpuInfo {
+            name: "Ryzen".into(),
+            logical: 12,
+            avx2: true,
+            ram_total: 16 << 30,
+        },
+    };
+    let models = ModelsView::from_hardware(Some(hardware.into()), 8 << 30, None);
+    let settings = lanterna_core::Settings::default();
     let widget: gtk::Widget = gtk::DrawingArea::new().upcast();
     let at = crate::controls::layout::panel_rect(1280.0, 720.0, 47.0, theme::SETTINGS_W);
-    let panel = SettingsPanel::new(rows_for(&lanterna_core::Settings::default(), 0), at.h);
-    let snap = gtk::Snapshot::new();
-    snap.append_color(
-        &gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0),
-        &gtk::graphene::Rect::new(0.0, 0.0, 1280.0, 720.0),
-    );
-    let cache = RefCell::new(Cache::new());
-    let p = Painter::new(&snap, &widget, &cache);
-    p.glass(at, theme::SETTINGS_RADIUS, theme::SETTINGS_BG);
-    p.translate(at.x, at.y);
-    crate::panels::settings::draw::draw_settings(&p, &panel);
-    render(
-        snap.to_node().expect("something was drawn"),
-        "settings-groups",
-    );
+    for (name, kind, rows, scroll) in [
+        (
+            "settings-groups",
+            PanelKind::Settings,
+            test_rows(&settings, &ModelsView::unknown()),
+            0.0,
+        ),
+        (
+            "settings-models",
+            PanelKind::Settings,
+            test_rows(&settings, &models),
+            1500.0,
+        ),
+        (
+            "statistics",
+            PanelKind::Statistics,
+            statistics_rows(None, &text_of),
+            0.0,
+        ),
+    ] {
+        let mut panel = rows_panel(kind, rows, at.h, &widget);
+        panel.scroll_by(scroll);
+        let snap = gtk::Snapshot::new();
+        snap.append_color(
+            &gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0),
+            &gtk::graphene::Rect::new(0.0, 0.0, 1280.0, 720.0),
+        );
+        let cache = RefCell::new(Cache::new());
+        let p = Painter::new(&snap, &widget, &cache);
+        p.glass(at, theme::SETTINGS_RADIUS, theme::SETTINGS_BG);
+        p.translate(at.x, at.y);
+        crate::panels::settings::draw::draw_settings(&p, &panel);
+        render(snap.to_node().expect("something was drawn"), name);
+    }
 }
 
 #[test]

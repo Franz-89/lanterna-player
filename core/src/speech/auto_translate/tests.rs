@@ -55,78 +55,11 @@ fn picks_after_start_and_all_stops_take_over() {
 }
 
 #[test]
-fn an_answer_applies_only_to_the_question_that_is_still_open() {
-    assert_eq!(answer(true, true, true, false), Answer::Enable);
-    assert_eq!(
-        answer(false, true, true, false),
-        Answer::No {
-            decline_file: true,
-            never_ask: true
-        }
-    );
-    assert_eq!(
-        answer(false, false, true, false),
-        Answer::No {
-            decline_file: true,
-            never_ask: false
-        }
-    );
-    // A late answer enables nothing and declines nothing; only the ticked box is kept.
-    assert_eq!(
-        answer(true, true, false, false),
-        Answer::Stale { never_ask: false }
-    );
-    assert_eq!(
-        answer(false, true, false, false),
-        Answer::Stale { never_ask: true }
-    );
-    assert_eq!(
-        answer(false, false, false, false),
-        Answer::Stale { never_ask: false }
-    );
-}
-
-#[test]
-fn a_withdrawn_question_declines_nothing_and_remembers_nothing() {
-    for (yes, never, current) in [
-        (true, true, true),
-        (false, true, true),
-        (false, true, false),
-        (false, false, true),
-    ] {
-        assert_eq!(
-            answer(yes, never, current, true),
-            Answer::Withdrawn,
-            "yes={yes} never={never} current={current}"
-        );
-    }
-}
-
-#[test]
 fn dropped_hits_need_another_lookup() {
     assert!(retry_cache_hit(true, false, true));
     assert!(retry_cache_hit(false, true, true));
     assert!(retry_cache_hit(false, false, false));
     assert!(!retry_cache_hit(false, false, true));
-}
-
-#[test]
-fn follow_retries_until_ready() {
-    assert_eq!(follow_action(true, false, false), FollowAction::Retry);
-    assert_eq!(follow_action(true, false, true), FollowAction::Start);
-    assert_eq!(follow_action(false, false, false), FollowAction::Drop);
-    assert_eq!(follow_action(true, true, true), FollowAction::Drop);
-}
-
-#[test]
-fn opt_in_setup_allows_an_empty_player_or_stream_but_waits_for_casting() {
-    let stream = Some("https://example.org/film.mkv");
-    for (has_media, path) in [(false, None), (true, stream)] {
-        assert!(!available(has_media, false, path, path, |p| p.starts_with('/')));
-        assert!(may_setup(true, false));
-        assert!(!may_setup(false, false));
-        assert!(!may_setup(true, true));
-    }
 }
 
 #[test]
@@ -320,39 +253,4 @@ fn coverage_includes_both_borders_with_tolerance() {
         assert!(!position_covered(&covered, position), "{position}");
     }
     assert!(!position_covered(&[], 0.0));
-}
-
-#[test]
-fn runs_require_local_playback() {
-    let local = |p: &str| p.starts_with('/');
-    assert!(available(
-        true,
-        false,
-        Some("/a.mkv"),
-        Some("/a.mkv"),
-        local
-    ));
-    assert!(
-        !available(false, false, Some("/a.mkv"), Some("/a.mkv"), local),
-        "no media"
-    );
-    assert!(
-        !available(true, true, Some("/a.mkv"), Some("/a.mkv"), local),
-        "casting"
-    );
-    assert!(
-        !available(true, false, Some("/a.mkv"), Some("/b.mkv"), local),
-        "not the file the player holds"
-    );
-    assert!(
-        !available(
-            true,
-            false,
-            Some("https://x/a.mkv"),
-            Some("https://x/a.mkv"),
-            local
-        ),
-        "a stream"
-    );
-    assert!(!available(true, false, None, None, local));
 }

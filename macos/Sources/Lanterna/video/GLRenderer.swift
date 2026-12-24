@@ -25,6 +25,23 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     var renderAfterCheck = false
     /// The pass that projects 360 video; created on first use, on the GL thread.
     let sphere = SpherePass()
+    /// The pass that shows a picture with the changes of the photo editor (GL thread).
+    let edit = EditPassDrawer()
+    /// Whether the open file is a 3D model, so that the layer draws it instead of mpv's frame (main thread only).
+    private(set) var showsModel = false
+    /// Draws the open model into the layer's framebuffer. Made by the first model's draw, never at start-up, and kept
+    /// for the next model (main thread, with the context current, only).
+    private var modelRenderer: ModelRenderer?
+    /// The model renderer could not be made (an old OpenGL, a shader that does not build): said once, not retried.
+    private var modelUnavailable = false
+    /// Said on the main thread when a model cannot be shown: the message to show as the open error.
+    var onModelFailure: ((String) -> Void)?
+    /// Said on the main thread when the open model starts or stops needing frames without any input (inertia, the
+    /// turntable): the view then drives the layer from the display link.
+    var onModelAnimating: ((Bool) -> Void)?
+    private var modelAnimating = false
+    /// A failure of the open model was reported: one message per model, not one per draw.
+    private var modelFailureReported = false
     /// Size of the current video, from the main thread.
     var videoSize = CGSize.zero
     /// The "Level horizon" setting, as the last notification said (read by the dual-fisheye pass).
@@ -42,12 +59,14 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     private var output = ColourOutput.sdr
     /// Whether the current file's colours are known. While not, its frames are not shown (see `colourPending`).
     private var colour = ColourCheck.decided
-    /// `video-params/gamma` of the current video, once known.
+    /// `video-out-params/gamma` of the current video, once known.
     private var gamma: String?
     /// Whether the current file has a picture.
     private var hasVideo = false
     /// EDR headroom of the video's screen.
     private var headroom: CGFloat = 1
+    /// Counts the HDR picture changes (and file loads): a pending one that is not the latest is dropped.
+    private var hdrChange = 0
     /// Reads mpv's video parameters and sets its options away from the main thread and from mpv's callbacks.
     private let colourQueue = DispatchQueue(label: "lanterna.colour", qos: .userInteractive)
     var onLayerChange: (() -> Void)?
@@ -117,6 +136,7 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
             self.headroom = headroom
             self.hasVideo = hasVideo
             gamma = nil
+            hdrChange += 1
             // Without an EDR screen nothing changes whatever the video is: no check (a later move to an EDR
             // screen checks then).
             guard hasVideo, headroom > 1 || output.isEDR else { colour = .decided; return false }
@@ -142,10 +162,54 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
         }
     }
 
-    /// Colour queue: reads the video's transfer curve. Until mpv knows it (the video output is not configured
-    /// yet), the next frame asks again.
+    /// The log colour conversion was switched on or off: the picture mpv hands to the output changes its
+    /// transfer curve (the conversion tags it as SDR), so the output is chosen again.
+    func logColorsChanged() {
+        let settled = frameLock.withLock { hasVideo && colour == .decided }
+        guard settled else { return }
+        colourQueue.async { [weak self] in self?.checkColour() }
+    }
+
+    var canShowEDR: Bool { floatPixelFormat != nil }
+
+    /// The player swapped the picture for its HDR rendering or back. The output follows the transfer curve of
+    /// the new picture. Going back to the photo's own picture waits `HDRPolicy.captureGrace` first, so that a
+    /// screenshot (which does that for a moment) does not rebuild the layer twice.
+    func hdrPictureChanged(shown: Bool) {
+        let change = frameLock.withLock {
+            hdrChange += 1
+            return hdrChange
+        }
+        let delay = shown ? 0 : HDRPolicy.captureGrace
+        colourQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.followHDRPicture(shown: shown, change: change)
+        }
+    }
+
+    /// Colour queue: waits until mpv reports the transfer curve of the new picture (`video-out-params` is
+    /// unavailable or still the old picture's for a moment after the track changes), then picks the output.
+    /// A later change or a new file ends it; if the curve never shows what the player announced (a log
+    /// conversion retags the picture), it reads once more and takes what it gets.
+    private func followHDRPicture(shown: Bool, change: Int) {
+        for _ in 0..<40 {
+            let ready = frameLock.withLock { hdrChange == change && hasVideo && colour == .decided }
+            guard player != nil, frameLock.withLock({ hdrChange == change }) else { return }
+            if ready, let value = try? player?.mpvProperty(name: "video-out-params/gamma"), !value.isEmpty,
+               HDRPolicy.isHDR(gamma: value) == shown {
+                decide(gamma: value)
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        guard frameLock.withLock({ hdrChange == change && hasVideo && colour == .decided }) else { return }
+        checkColour()
+    }
+
+    /// Colour queue: reads the transfer curve of the picture the output receives, after the video filters
+    /// (a log conversion retags it as SDR whatever the file says). Until mpv knows it (the video output is
+    /// not configured yet), the next frame asks again.
     private func checkColour() {
-        let value = try? player?.mpvProperty(name: "video-params/gamma")
+        let value = try? player?.mpvProperty(name: "video-out-params/gamma")
         guard let value, !value.isEmpty else {
             frameLock.withLock {
                 if colour == .querying { colour = .unchecked }
@@ -210,11 +274,102 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
         colourQueue.sync {}
         CGLSetCurrentContext(context)
         sphere.free()
+        edit.free()
+        modelRenderer?.release()
+        modelRenderer = nil
         player.detachRenderer()
         CGLSetCurrentContext(nil)
     }
 
     enum GLError: Error { case noContext }
+
+    // MARK: 3D models
+
+    /// A model opened (`shown`) or the file that was a model went away. The layer then draws the model, and an
+    /// HDR video that came before it no longer sets the output: the model is an SDR picture, so the output goes
+    /// back to SDR (mpv's options and the layer's pixel format, as when an SDR file follows an HDR one). Leaving
+    /// the model frees its buffers. Main thread.
+    func modelShown(_ shown: Bool) {
+        showsModel = shown
+        modelFailureReported = false
+        guard shown else {
+            freeModelScene()
+            setModelAnimating(false)
+            return
+        }
+        let backToSDR = frameLock.withLock {
+            hdrChange += 1
+            hasVideo = false
+            gamma = nil
+            colour = .decided
+            guard output.isEDR else { return false }
+            output = .sdr
+            return true
+        }
+        guard backToSDR else { return }
+        colourQueue.async { [weak self] in
+            if let player = self?.player {
+                for option in HDRPolicy.mpvOptions(.sdr) {
+                    do { try player.setMpvProperty(name: option.key, value: option.value) } catch {
+                        Log.error("hdr: cannot set \(option.key)=\(option.value): \(error)")
+                    }
+                }
+            }
+            DispatchQueue.main.async { self?.onLayerChange?() }
+        }
+    }
+
+    /// Draws the open model into the layer's framebuffer; the layer's context is current. Returns false when no
+    /// model is open (the layer then draws mpv's frame). A model that cannot be drawn leaves the empty view and
+    /// reports once through `onModelFailure`.
+    func drawModel(player: Player, framebuffer: GLint, width: Int32, height: Int32) -> Bool {
+        guard showsModel else { return false }
+        if modelRenderer == nil, !modelUnavailable {
+            do { modelRenderer = try ModelRenderer(host: self) } catch {
+                modelUnavailable = true
+                Log.error("3D model: no renderer: \(error)")
+                reportModelFailure("\(error)")
+            }
+        }
+        guard let modelRenderer else {
+            glClearColor(0, 0, 0, 1)
+            glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+            return true
+        }
+        do {
+            guard try modelRenderer.draw(player: player, fbo: framebuffer, width: width, height: height, now: ModelRules.now()) else {
+                // The model went away without another file taking its place: nothing moves any more.
+                setModelAnimating(false)
+                return false
+            }
+        } catch {
+            Log.error("3D model: \(error)")
+            reportModelFailure("\(error)")
+        }
+        setModelAnimating(player.modelIsAnimating())
+        return true
+    }
+
+    /// Frees the buffers of the model that was shown; the renderer stays for the next one. Main thread.
+    private func freeModelScene() {
+        guard let modelRenderer, let context else { return }
+        let previous = CGLGetCurrentContext()
+        CGLSetCurrentContext(context)
+        modelRenderer.clearScene()
+        CGLSetCurrentContext(previous)
+    }
+
+    private func reportModelFailure(_ message: String) {
+        guard !modelFailureReported else { return }
+        modelFailureReported = true
+        DispatchQueue.main.async { [weak self] in self?.onModelFailure?(message) }
+    }
+
+    private func setModelAnimating(_ on: Bool) {
+        guard on != modelAnimating else { return }
+        modelAnimating = on
+        onModelAnimating?(on)
+    }
 
     private func makePixelFormat() -> CGLPixelFormatObj? {
         if let pixelFormat { return pixelFormat }

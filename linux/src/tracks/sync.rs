@@ -4,12 +4,12 @@
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use lanterna_core::TrackKind;
 use lanterna_core::media::tracks::sync::{
-    Correction, Progress, Refusal, SyncError, SyncRequest, Synced,
+    Correction, Refusal, SyncError, SyncRequest, Synced, spawn_worker, stepped_progress,
 };
 use lanterna_core::speech::source::{audio_stream_index, is_image_codec};
 
@@ -85,7 +85,7 @@ impl Inner {
     }
 
     fn can_sync_subtitles(&self) -> bool {
-        if self.is_audio() || self.s.borrow().loading > 0 || self.cast_active() {
+        if !self.profile().subtitles || self.s.borrow().loading > 0 || self.cast_active() {
             return false;
         }
         let Some(info) = self.controller.media() else {
@@ -153,7 +153,7 @@ impl Inner {
             return;
         };
         let path = info.path;
-        let cache = self.speech.borrow().dirs.subtitles.join("sync");
+        let cache = self.speech.borrow().dirs().subtitles.join("sync");
         let stop = Arc::new(AtomicBool::new(false));
         self.sync.borrow_mut().job = Some(Job {
             stop: Arc::clone(&stop),
@@ -175,44 +175,32 @@ impl Inner {
                         return;
                     }
                 };
+                let progress = stepped_progress(&stop, {
+                    let (stop, bridge) = (Arc::clone(&stop), Arc::clone(&bridge));
+                    move |percent| {
+                        bridge.push(Raw::SubtitleSync(Event::Progress(
+                            Arc::clone(&stop),
+                            percent,
+                        )));
+                    }
+                });
                 let worker_bridge = Arc::clone(&bridge);
                 let worker_stop = Arc::clone(&stop);
-                let worker = std::thread::Builder::new()
-                    .name("lanterna-subtitle-sync".into())
-                    .spawn(move || {
-                        let progress: Progress = Arc::new({
-                            let stop = Arc::clone(&worker_stop);
-                            let bridge = Arc::clone(&worker_bridge);
-                            let last = AtomicU8::new(0);
-                            move |percent| {
-                                let percent = if percent < 20 {
-                                    percent / 2 * 2
-                                } else {
-                                    percent / 5 * 5
-                                };
-                                if !stop.load(Ordering::Relaxed)
-                                    && percent > last.fetch_max(percent, Ordering::Relaxed)
-                                {
-                                    bridge.push(Raw::SubtitleSync(Event::Progress(
-                                        Arc::clone(&stop),
-                                        percent,
-                                    )));
-                                }
-                            }
-                        });
-                        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            request.run(&ffmpeg, &worker_stop, &progress)
-                        }));
-                        let result = run
-                            .unwrap_or_else(|_| Err(SyncError::Failed("worker panicked".into())));
+                let worker = spawn_worker(
+                    {
+                        let (request, stop) = (request.clone(), Arc::clone(&stop));
+                        move || request.run(&ffmpeg, &stop, &progress)
+                    },
+                    move |result| {
                         let event = match result {
                             Ok(synced) => Event::Ready(worker_stop, request, synced),
                             Err(error) => Event::Failed(worker_stop, error),
                         };
                         worker_bridge.push(Raw::SubtitleSync(event));
-                    });
-                if let Err(e) = worker {
-                    notify(Event::Failed(stop, SyncError::Failed(e.to_string())));
+                    },
+                );
+                if let Err(error) = worker {
+                    notify(Event::Failed(stop, error));
                 }
             });
     }
@@ -234,7 +222,7 @@ impl Inner {
 
     /// Goes back to the subtitles as they were before the alignment.
     pub(crate) fn undo_subtitle_sync(self: &Rc<Self>) {
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         let Some((path, load)) = self.controller.media().map(|m| (m.path, m.loaded_at)) else {
             return;
         };
@@ -269,7 +257,7 @@ impl Inner {
                 self.show_sync_progress(percent);
             }
             Event::Ready(stop, request, synced) if self.active_subtitle_sync(&stop) => {
-                self.auto_user_chose_subtitle();
+                self.speech_tell(crate::speech::Input::UserChoseSubtitle);
                 let bridge = self.controller.bridge();
                 self.controller
                     .on_player("apply synchronized subtitles", move |p| {
@@ -342,7 +330,6 @@ impl Inner {
             Event::Applied(_, Ok(_)) => self.refresh_subtitle_sync_preferences(),
             _ => {}
         }
-        self.refresh_menu_if_closed();
     }
 
     fn refresh_subtitle_sync_preferences(&self) {

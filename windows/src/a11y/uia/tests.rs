@@ -71,6 +71,7 @@ fn navigation_walks_the_tree() {
 
 #[test]
 fn runtime_ids_are_unique() {
+    use lanterna_core::panels::photo_edit::PartId;
     let ids = [
         ElemId::Root,
         ElemId::Bar(WidgetId::PlayPause),
@@ -97,8 +98,12 @@ fn runtime_ids_are_unique() {
         ElemId::ShortcutsItem(60),
         ElemId::GearPane,
         ElemId::GearBack(20_000),
-        ElemId::GearItem(20_001),
-        ElemId::GearItem(20_020),
+        ElemId::GearRow(20_001),
+        ElemId::GearRow(20_020),
+        ElemId::EditPane,
+        ElemId::EditPart(PartId::Title),
+        ElemId::EditPart(PartId::CropFrame),
+        ElemId::EditPart(PartId::PageBack),
     ];
     let mut codes: Vec<i32> = ids.iter().map(|i| i.code()).collect();
     codes.sort_unstable();

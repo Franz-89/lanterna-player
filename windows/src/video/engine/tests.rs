@@ -86,7 +86,23 @@ fn a_refused_open_is_not_reported_as_a_lost_file() {
         CoreEvent::OpenRefused(_)
     ));
     assert!(matches!(
+        open_failure(&CoreError::UnsupportedRaw {
+            maker: "RED".into()
+        }),
+        CoreEvent::UnsupportedRaw(maker) if maker == "RED"
+    ));
+    assert!(matches!(
         open_failure(&CoreError::Io("disk".into())),
         CoreEvent::Error(_)
     ));
+}
+
+#[test]
+fn a_left_out_part_of_a_request_only_informs() {
+    use lanterna_core::library::playlist::OpenNotice;
+    let event = open_notice_event(OpenNotice::AddressWithFiles);
+    assert!(
+        matches!(&event, CoreEvent::OpenNotice(text) if text == "cannot open an address together with files"),
+        "a notice must not be an error: that would drop the file that plays"
+    );
 }

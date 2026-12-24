@@ -30,18 +30,26 @@ final class NowPlaying: NSObject {
         let pos = controller?.folderPosition()
         snapshot = MediaSnapshot(
             hasMedia: true, title: MediaSnapshot.title(mediaTitle: info.title, path: path),
-            isAudio: info.kind == .audio, artist: info.artist, album: info.album,
+            artist: info.artist, album: info.album,
             duration: info.duration, position: 0, paused: snapshot.paused, ended: false,
             speed: snapshot.speed,
             hasPrevious: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: false, repeat: .off) } ?? false,
-            hasNext: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: true, repeat: .off) } ?? false)
+            hasNext: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: true, repeat: .off) } ?? false,
+            profile: info.profile, slideshow: false)
         artwork = nil
         lastSent = nil
         publish()
         pendingArtwork = info
         if started { requestArtwork(info) }
-        // No frame is drawn for an audio file: do not wait for one forever.
+        // No frame is drawn for a file with a cover only: do not wait for one forever.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.start() }
+    }
+
+    /// Whether the file before and after the current one can be played, as the bar has it (repeat mode included).
+    func stepsChanged(hasPrevious: Bool, hasNext: Bool) {
+        guard snapshot.hasMedia, snapshot.hasPrevious != hasPrevious || snapshot.hasNext != hasNext else { return }
+        snapshot.hasPrevious = hasPrevious
+        snapshot.hasNext = hasNext
     }
 
     func stateChanged(_ state: PlaybackState) {
@@ -51,6 +59,8 @@ final class NowPlaying: NSObject {
         snapshot.paused = state.paused
         snapshot.ended = state.eofReached
         snapshot.speed = state.speed
+        // The clip of a motion photo keeps the Mac awake as a slideshow does.
+        snapshot.slideshow = state.slideshow || state.motion
         // A network video is read a second time only when the core says it can be (a finite, seekable file).
         previewAllowed = state.path == currentPath && state.addressPreview
         if previewAllowed, started, let info = pendingArtwork { requestArtwork(info) }
@@ -152,9 +162,12 @@ final class NowPlaying: NSObject {
         let c = MPRemoteCommandCenter.shared()
         let s = snapshot
         let enabled = s.hasMedia
-        for command in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand, c.changePlaybackPositionCommand,
-            c.skipForwardCommand, c.skipBackwardCommand]
-        where command.isEnabled != enabled { command.isEnabled = enabled }
+        let canPlay = enabled && s.profile.playPause, canSeek = enabled && s.profile.timeline
+        for command in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand] where command.isEnabled != canPlay {
+            command.isEnabled = canPlay
+        }
+        for command in [c.changePlaybackPositionCommand, c.skipForwardCommand, c.skipBackwardCommand]
+        where command.isEnabled != canSeek { command.isEnabled = canSeek }
         let next = s.hasMedia && s.hasNext, previous = s.hasMedia && s.hasPrevious
         if c.nextTrackCommand.isEnabled != next { c.nextTrackCommand.isEnabled = next }
         if c.previousTrackCommand.isEnabled != previous { c.previousTrackCommand.isEnabled = previous }
@@ -170,7 +183,7 @@ final class NowPlaying: NSObject {
         var info = NowPlayingModel.info(for: s) ?? [:]
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         center.nowPlayingInfo = info
-        center.playbackState = s.playing ? .playing : .paused
+        center.playbackState = s.playing || s.slideshow ? .playing : .paused
         lastSent = .init(at: now, position: s.position, playing: s.playing, speed: s.speed)
     }
 
@@ -182,9 +195,19 @@ final class NowPlaying: NSObject {
         // An address opens a connection of its own for the picture: wait until the player allows previews for it.
         if !NowPlayingModel.wantsArtwork(path: info.path, previewAllowed: previewAllowed) { return }
         pendingArtwork = nil
-        guard info.kind == .video, info.videoWidth > 0, info.videoHeight > 0,
-            let secs = NowPlayingModel.artworkSeconds(duration: info.duration)
-        else { return }
+        // A frame of the file itself, as the seek bar's preview makes it: a cover is made elsewhere, a picture is its own.
+        let profile = info.profile
+        // A 3D model has no timeline: its one still is made at 0.
+        guard profile.artwork == .frame else { return }
+        let seconds: Double?
+        if profile.renderer == .model {
+            seconds = 0
+        } else if profile.seekPreview, info.videoWidth > 0, info.videoHeight > 0 {
+            seconds = NowPlayingModel.artworkSeconds(duration: info.duration)
+        } else {
+            seconds = nil
+        }
+        guard let secs = seconds else { return }
         artworkGeneration += 1
         let generation = artworkGeneration
         let path = info.path

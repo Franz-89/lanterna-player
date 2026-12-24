@@ -149,12 +149,28 @@ impl ProgressGate {
 pub struct Taskbar {
     hwnd: HWND,
     list: ITaskbarList3,
-    previous: HICON,
-    next: HICON,
-    play: HICON,
-    pause: HICON,
+    /// The pictures of [`ICONS`].
+    icons: [HICON; 4],
     last: Option<(ThumbState, strings::Lang)>,
     gate: ProgressGate,
+}
+
+/// Previous, next, play and pause: the order of `Taskbar::icons`.
+const ICONS: [Icon; 4] = [
+    Icon::SkipPrevious,
+    Icon::SkipNext,
+    Icon::PlayArrow,
+    Icon::Pause,
+];
+
+/// Destroys icons made by `render_icon`; a null one is harmless.
+fn destroy(icons: &[HICON]) {
+    for icon in icons {
+        // SAFETY: each icon was created by `render_icon` and is given up by its only owner.
+        unsafe {
+            let _ = DestroyIcon(*icon);
+        }
+    }
 }
 
 fn tip(text: &str) -> [u16; 260] {
@@ -177,25 +193,16 @@ impl Taskbar {
             unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)? };
         // SAFETY: plain COM call.
         unsafe { list.HrInit()? };
-        // SAFETY: plain query.
-        let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
-        let icon = |ic: Icon| render_icon(ic, size).ok_or_else(windows::core::Error::from_thread);
         // The struct exists before the icons do, so `Drop` destroys the ones already made when a later
         // one (or `ThumbBarAddButtons`) fails; destroying a null icon is harmless.
         let mut t = Taskbar {
             hwnd,
             list,
-            previous: HICON::default(),
-            next: HICON::default(),
-            play: HICON::default(),
-            pause: HICON::default(),
+            icons: [HICON::default(); 4],
             last: None,
             gate: ProgressGate::default(),
         };
-        t.previous = icon(Icon::SkipPrevious)?;
-        t.next = icon(Icon::SkipNext)?;
-        t.play = icon(Icon::PlayArrow)?;
-        t.pause = icon(Icon::Pause)?;
+        t.draw_icons(dpi)?;
         // The buttons start disabled, until the first `update` brings them in line with the player.
         let buttons = t.buttons(ThumbState::default());
         // SAFETY: the array outlives the call.
@@ -203,8 +210,41 @@ impl Taskbar {
         Ok(t)
     }
 
+    /// Draws the icons in the size of small icons at `dpi`, in place of the ones held. When one fails the old ones stay.
+    fn draw_icons(&mut self, dpi: u32) -> windows::core::Result<()> {
+        // SAFETY: plain query.
+        let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
+        let mut drawn = [HICON::default(); 4];
+        for (slot, icon) in drawn.iter_mut().zip(ICONS) {
+            match render_icon(icon, size) {
+                Some(icon) => *slot = icon,
+                None => {
+                    let error = windows::core::Error::from_thread();
+                    destroy(&drawn);
+                    return Err(error);
+                }
+            }
+        }
+        destroy(&std::mem::replace(&mut self.icons, drawn));
+        Ok(())
+    }
+
+    /// The window moved to a monitor with another scale: the buttons get icons of its size.
+    pub fn set_dpi(&mut self, dpi: u32) {
+        let shown = self.last.map(|(state, _)| state).unwrap_or_default();
+        match self.draw_icons(dpi) {
+            Ok(()) => {
+                // The shell keeps the old handles until it is told of the new ones.
+                self.last = None;
+                self.update(shown);
+            }
+            Err(e) => log::debug!("cannot draw the taskbar icons again: {e}"),
+        }
+    }
+
     /// The three button descriptors (previous, play/pause, next) for `state`.
     fn buttons(&self, state: ThumbState) -> [THUMBBUTTON; 3] {
+        let [previous, next, play, pause] = self.icons;
         let button = |id: u32, icon: HICON, text: &str, enabled: bool| THUMBBUTTON {
             dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
             iId: id,
@@ -216,13 +256,13 @@ impl Taskbar {
         [
             button(
                 BUTTON_PREVIOUS,
-                self.previous,
+                previous,
                 strings::acc_previous(),
                 state.can_previous,
             ),
             button(
                 BUTTON_PLAY_PAUSE,
-                if state.playing { self.pause } else { self.play },
+                if state.playing { pause } else { play },
                 if state.playing {
                     strings::acc_pause()
                 } else {
@@ -230,7 +270,7 @@ impl Taskbar {
                 },
                 state.has_media,
             ),
-            button(BUTTON_NEXT, self.next, strings::acc_next(), state.can_next),
+            button(BUTTON_NEXT, next, strings::acc_next(), state.can_next),
         ]
     }
 
@@ -280,12 +320,7 @@ impl Taskbar {
 
 impl Drop for Taskbar {
     fn drop(&mut self) {
-        // SAFETY: the icons were created by `render_icon` and are destroyed once.
-        unsafe {
-            for icon in [self.previous, self.next, self.play, self.pause] {
-                let _ = DestroyIcon(icon);
-            }
-        }
+        destroy(&self.icons);
     }
 }
 

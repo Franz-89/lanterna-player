@@ -2,87 +2,21 @@
 
 use crate::app::App;
 use crate::app::{Drag, TIMER_BAR_TOOLTIP, TIMER_THUMB, TIMER_VOLUME_COLLAPSE, WM_THUMB};
-use crate::controls::bottom_bar::VolumeTrack;
 use crate::controls::osd::Osd;
 use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker};
 use crate::draw::TooltipView;
 use crate::draw::anim::Target;
 use crate::draw::widgets::WidgetId;
-use crate::input::{self, Command};
+use crate::input::text_of;
 use crate::platform::util::{Rect, fmt_bar_time};
 use crate::strings::{self, Key};
 use crate::theme;
-use lanterna_core::{SeekPrecision, TrackKind, VOLUME_MAX};
+use lanterna_core::controls::{VolumeOpening, VolumeStep, VolumeTrack, fraction_at};
+use lanterna_core::input::Platform;
+use lanterna_core::{SeekPrecision, VOLUME_MAX};
 use std::path::PathBuf;
 use std::time::Instant;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
-
-/// Builds the localized tooltip for a bar button (`"Name (key)"` when bound).
-pub(crate) fn tooltip_for_widget(
-    id: WidgetId,
-    paused: bool,
-    ended: bool,
-    muted: bool,
-    has_subtitles: bool,
-    fullscreen: bool,
-    show_remaining: bool,
-) -> Option<String> {
-    let with_key = |label: &str, cmd: Command| -> String {
-        match input::tooltip_key(cmd) {
-            Some(key) => strings::bar_tooltip_with_key(label, &key),
-            None => label.to_string(),
-        }
-    };
-    Some(match id {
-        WidgetId::Previous => with_key(strings::acc_previous(), Command::PreviousFile),
-        WidgetId::PlayPause => {
-            let label = if ended {
-                strings::acc_replay()
-            } else if paused {
-                strings::acc_play()
-            } else {
-                strings::acc_pause()
-            };
-            with_key(label, Command::TogglePause)
-        }
-        WidgetId::Next => with_key(strings::acc_next(), Command::NextFile),
-        WidgetId::Mute => with_key(
-            if muted {
-                strings::acc_unmute()
-            } else {
-                strings::acc_mute()
-            },
-            Command::ToggleMute,
-        ),
-        WidgetId::Subtitles => {
-            if !has_subtitles {
-                strings::subtitles_unavailable().to_string()
-            } else {
-                with_key(strings::acc_subtitles(), Command::ToggleSubtitles)
-            }
-        }
-        WidgetId::Settings => strings::settings_title().to_string(),
-        WidgetId::Pip => with_key(strings::picture_in_picture(), Command::TogglePip),
-        WidgetId::Cast => strings::text(Key::AccCast).to_string(),
-        WidgetId::Fullscreen => with_key(
-            if fullscreen {
-                strings::acc_windowed()
-            } else {
-                strings::acc_fullscreen()
-            },
-            Command::ToggleFullscreen,
-        ),
-        WidgetId::Elapsed | WidgetId::Total => strings::text(if show_remaining {
-            Key::ShowElapsedTime
-        } else {
-            Key::ShowRemainingTime
-        })
-        .to_string(),
-        WidgetId::Restore => strings::pip_restore().to_string(),
-        WidgetId::Close => strings::pip_close().to_string(),
-        _ => return None,
-    })
-}
 
 /// Formats the hovered time and optional chapter label for the seek preview tooltip.
 pub(crate) fn seek_tooltip_parts(
@@ -90,111 +24,16 @@ pub(crate) fn seek_tooltip_parts(
     chapters: &[lanterna_core::Chapter],
 ) -> (String, Option<String>) {
     let time = fmt_bar_time(secs);
-    let chapter = chapters
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, c)| c.start <= secs + 0.001)
-        .map(|(i, c)| {
-            let trimmed = c.title.trim();
-            if lanterna_core::media::chapters::is_generic_title(trimmed) {
-                strings::chapter(i, "")
-            } else {
-                trimmed.to_string()
-            }
-        });
+    let starts: Vec<f64> = chapters.iter().map(|c| c.start).collect();
+    let chapter = lanterna_core::media::chapters::index_at(&starts, secs).map(|i| {
+        lanterna_core::media::chapters::shown_title(&chapters[i].title)
+            .map_or_else(|| strings::chapter(i, ""), str::to_string)
+    });
     (time, chapter)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VolumeExpandStep {
-    None,
-    StartExpand,
-    CancelPendingExpand,
-    ArmCollapseTimer,
-    CollapseNow,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct VolumeExpandState {
-    pub expand_wanted: bool,
-    pub collapse_armed: bool,
-}
-
-pub(crate) fn is_volume_expanded(expand_t: f32, expand_wanted: bool, collapse_armed: bool) -> bool {
-    expand_t > 0.0 || expand_wanted || collapse_armed
-}
-
-pub(crate) fn decide_volume_expand(
-    state: VolumeExpandState,
-    wanted: bool,
-    controls_visible: bool,
-    expand_t: f32,
-) -> (VolumeExpandState, VolumeExpandStep) {
-    if wanted {
-        let next = VolumeExpandState {
-            expand_wanted: true,
-            collapse_armed: false,
-        };
-        let step = if !state.expand_wanted {
-            VolumeExpandStep::StartExpand
-        } else {
-            VolumeExpandStep::None
-        };
-        return (next, step);
-    }
-
-    if expand_t <= 0.0 {
-        let step = if state.expand_wanted || state.collapse_armed {
-            VolumeExpandStep::CancelPendingExpand
-        } else {
-            VolumeExpandStep::None
-        };
-        return (
-            VolumeExpandState {
-                expand_wanted: false,
-                collapse_armed: false,
-            },
-            step,
-        );
-    }
-
-    if !controls_visible {
-        let step = if state.expand_wanted || state.collapse_armed {
-            VolumeExpandStep::CollapseNow
-        } else {
-            VolumeExpandStep::None
-        };
-        return (
-            VolumeExpandState {
-                expand_wanted: false,
-                collapse_armed: false,
-            },
-            step,
-        );
-    }
-
-    if state.expand_wanted && !state.collapse_armed {
-        return (
-            VolumeExpandState {
-                expand_wanted: false,
-                collapse_armed: true,
-            },
-            VolumeExpandStep::ArmCollapseTimer,
-        );
-    }
-
-    (
-        VolumeExpandState {
-            expand_wanted: false,
-            collapse_armed: state.collapse_armed,
-        },
-        VolumeExpandStep::None,
-    )
-}
-
 fn seek_drag_fraction(track: Rect, x_px: i32) -> f64 {
-    f64::from(((x_px as f32 - track.x) / track.w).clamp(0.0, 1.0))
+    f64::from(fraction_at(track, x_px as f32))
 }
 
 impl App {
@@ -212,8 +51,7 @@ impl App {
         );
         self.drag = Drag::Seek(track);
         self.anim.cancel(Target::VolumeExpand);
-        self.volume_expand_wanted = false;
-        self.volume_collapse_armed = false;
+        self.volume_opening = VolumeOpening::default();
         // SAFETY: this timer belongs to our window.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME_COLLAPSE);
@@ -227,7 +65,7 @@ impl App {
         };
         ui.bar
             .widget(id)
-            .map_or(0.0, |w| w.fraction_at(ui.bar_local_x(x_px)))
+            .map_or(0.0, |w| fraction_at(w.rect, ui.bar_local_x(x_px)))
     }
 
     pub(crate) fn scrub_to(&mut self, track: Rect, x_px: i32, release: bool) {
@@ -274,12 +112,8 @@ impl App {
         let Some(widget) = ui.bar.widget(WidgetId::Volume) else {
             return;
         };
-        let fraction = widget.fraction_at(ui.bar_local_x(x_px));
-        let v = if self.cast_active() {
-            (f64::from(fraction) * 100.0).round()
-        } else {
-            VolumeTrack::new(widget.rect.w).volume(fraction, dragging)
-        };
+        let fraction = fraction_at(widget.rect, ui.bar_local_x(x_px));
+        let v = VolumeTrack::new(widget.rect.w, self.cast_active()).volume(fraction, dragging);
         self.set_volume(v, true);
     }
 
@@ -304,10 +138,6 @@ impl App {
         }
         let v = v.clamp(0.0, VOLUME_MAX);
         self.st.volume = v;
-        if self.series.fade.base.is_some() {
-            // The user's own level while the sleep timer fades the sound.
-            self.series.fade.base = Some(v);
-        }
         self.engine.run_keyed("volume", move |p| p.set_volume(v));
         if unmute && self.st.muted && v > 0.0 {
             self.st.muted = false;
@@ -319,11 +149,7 @@ impl App {
 
     pub(crate) fn volume_expanded(&self) -> bool {
         let expand_t = self.ui.as_ref().map_or(0.0, |u| u.volume_expand_t());
-        is_volume_expanded(
-            expand_t,
-            self.volume_expand_wanted,
-            self.volume_collapse_armed,
-        )
+        self.volume_opening.is_open(expand_t)
     }
 
     /// Expands the inline volume slider on hover or focus over Mute/Volume, and collapses it
@@ -334,45 +160,41 @@ impl App {
         }
         let hovered = self.mouse_inside
             && self.controls_visible
-            && !self.settings_open
+            && !self.overlay_hides_bar()
             && !self.menu_open
-            && (matches!(self.hover, Some(WidgetId::Mute | WidgetId::Volume))
+            && (self.hover.is_some_and(WidgetId::is_volume)
                 || self.ui.as_ref().is_some_and(|u| {
                     let bar = u.bar_rect_px();
                     let lx = (self.mouse.0 as f32 - bar.x) / self.scale;
                     let ly = (self.mouse.1 as f32 - bar.y) / self.scale;
                     u.bar.is_in_volume_zone(lx, ly)
                 }));
-        let focused = matches!(self.focus, Some(WidgetId::Mute | WidgetId::Volume));
+        let focused = self.focus.is_some_and(WidgetId::is_volume);
         let wanted = self.controls_visible
             && self.has_media
             && !self.win.is_pip()
             && (hovered || focused || self.drag == Drag::Volume);
 
         let expand_t = self.ui.as_ref().map_or(0.0, |u| u.volume_expand_t());
-        let prev = VolumeExpandState {
-            expand_wanted: self.volume_expand_wanted,
-            collapse_armed: self.volume_collapse_armed,
-        };
-        let (next, step) = decide_volume_expand(prev, wanted, self.controls_visible, expand_t);
-        self.volume_expand_wanted = next.expand_wanted;
-        self.volume_collapse_armed = next.collapse_armed;
-
-        if prev.collapse_armed && !next.collapse_armed {
+        let was_closing = self.volume_opening.closing;
+        let step = self
+            .volume_opening
+            .follow(wanted, self.controls_visible, expand_t);
+        if was_closing && !self.volume_opening.closing {
             // SAFETY: plain timer call on our own window.
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME_COLLAPSE);
             }
         }
         match step {
-            VolumeExpandStep::None => {}
-            VolumeExpandStep::StartExpand => {
+            VolumeStep::Keep => {}
+            VolumeStep::Open => {
                 self.animate(Target::VolumeExpand, 1.0, theme::VOLUME_EXPAND);
             }
-            VolumeExpandStep::CancelPendingExpand => {
+            VolumeStep::Cancel => {
                 self.anim.cancel(Target::VolumeExpand);
             }
-            VolumeExpandStep::ArmCollapseTimer => {
+            VolumeStep::CloseLater => {
                 // SAFETY: plain timer call on our own window.
                 unsafe {
                     SetTimer(
@@ -383,7 +205,7 @@ impl App {
                     );
                 }
             }
-            VolumeExpandStep::CollapseNow => {
+            VolumeStep::CloseNow => {
                 self.animate(Target::VolumeExpand, 0.0, theme::VOLUME_EXPAND);
             }
         }
@@ -394,8 +216,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME_COLLAPSE);
         }
-        self.volume_collapse_armed = false;
-        if !self.volume_expand_wanted && !matches!(self.drag, Drag::Seek(_)) {
+        if self.volume_opening.closes() && !matches!(self.drag, Drag::Seek(_)) {
             self.animate(Target::VolumeExpand, 0.0, theme::VOLUME_EXPAND);
             self.schedule_idle();
             self.flush();
@@ -426,19 +247,8 @@ impl App {
             let value = if playback.muted { 0.0 } else { playback.volume };
             return Some(format!("{value:.0} %"));
         }
-        let has_subtitles = self
-            .info
-            .as_ref()
-            .is_some_and(|i| i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle));
-        tooltip_for_widget(
-            id,
-            playback.paused,
-            self.st.eof_reached && !self.cast_active(),
-            playback.muted,
-            has_subtitles,
-            self.win.fullscreen,
-            self.show_remaining,
-        )
+        self.bar_facts(&playback)
+            .tooltip(id, Platform::Windows, self.key_scope(), &text_of)
     }
 
     fn bar_widget_center_x_px(&self, id: WidgetId) -> Option<f32> {
@@ -456,7 +266,7 @@ impl App {
             && self.drag == Drag::None
             && self.pressed.is_none()
             && !self.menu_open
-            && !self.settings_open
+            && !self.overlay_hides_bar()
             && self.hover != Some(WidgetId::Seek)
         {
             self.hover
@@ -501,7 +311,7 @@ impl App {
             });
             self.thumb_wanted = None;
             self.thumb_shown_for = None;
-            if !self.win.audio
+            if self.profile.seek_preview
                 && let Some(w) = &self.thumbs
             {
                 w.cancel();
@@ -533,7 +343,7 @@ impl App {
                 .as_ref()
                 .map_or(&[][..], |i| i.chapters.as_slice());
             let (text, chapter) = seek_tooltip_parts(secs, chapters);
-            let with_thumb = !self.win.audio
+            let with_thumb = self.profile.seek_preview
                 && self.info.as_ref().is_some_and(|i| i.video_width > 0)
                 && self.media_preview_allowed()
                 && !self.thumbs.as_ref().is_some_and(ThumbWorker::unavailable)
@@ -570,7 +380,7 @@ impl App {
             && self.drag == Drag::None
             && self.pressed.is_none()
             && !self.menu_open
-            && !self.settings_open
+            && !self.overlay_hides_bar()
             && let Some(id) = self.bar_tooltip_for
             && let Some(text) = self.bar_tooltip_text(id)
             && let Some(anchor_px) = self.bar_widget_center_x_px(id)
@@ -603,7 +413,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_THUMB);
         }
-        if self.win.audio || !self.media_preview_allowed() {
+        if !self.profile.seek_preview || !self.media_preview_allowed() {
             return;
         }
         let (Some(secs), Some(info)) = (self.thumb_wanted, self.info.as_ref()) else {
@@ -632,7 +442,7 @@ impl App {
         match self.thumbs.as_ref().and_then(ThumbWorker::take_result) {
             Some(ThumbResult::Cover(cover)) => self.on_cover_ready(cover),
             Some(ThumbResult::Frame { secs, image })
-                if !self.win.audio
+                if self.profile.seek_preview
                     && self.media_preview_allowed()
                     && self.last_tooltip.as_ref().is_some_and(|v| v.with_thumb) =>
             {
@@ -662,82 +472,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn bar_tooltips_include_key_from_bindings_and_localised_label() {
-        strings::set_language(strings::Lang::It);
-        assert_eq!(
-            tooltip_for_widget(
-                WidgetId::Fullscreen,
-                false,
-                false,
-                false,
-                true,
-                false,
-                false
-            )
-            .as_deref(),
-            Some("Schermo intero (f)")
-        );
-        assert_eq!(
-            tooltip_for_widget(WidgetId::PlayPause, true, false, false, true, false, false)
-                .as_deref(),
-            Some("Riproduci (k)")
-        );
-        assert_eq!(
-            tooltip_for_widget(WidgetId::Mute, false, false, false, true, false, false).as_deref(),
-            Some("Disattiva audio (m)")
-        );
-        assert_eq!(
-            tooltip_for_widget(WidgetId::Subtitles, false, false, false, true, false, false)
-                .as_deref(),
-            Some("Sottotitoli (c)")
-        );
-        assert_eq!(
-            tooltip_for_widget(
-                WidgetId::Subtitles,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            )
-            .as_deref(),
-            Some("Sottotitoli non disponibili")
-        );
-        assert_eq!(
-            tooltip_for_widget(WidgetId::Settings, false, false, false, true, false, false)
-                .as_deref(),
-            Some("Impostazioni")
-        );
-        assert_eq!(
-            tooltip_for_widget(WidgetId::Pip, false, false, false, true, false, false).as_deref(),
-            Some("Picture-in-Picture (i)")
-        );
-        assert_eq!(
-            tooltip_for_widget(WidgetId::Previous, false, false, false, true, false, false)
-                .as_deref(),
-            Some("File precedente (p)")
-        );
-        assert_eq!(
-            tooltip_for_widget(WidgetId::Next, false, false, false, true, false, false).as_deref(),
-            Some("File successivo (n)")
-        );
-        assert_eq!(
-            tooltip_for_widget(WidgetId::Elapsed, false, false, false, true, false, false)
-                .as_deref(),
-            Some("Mostra il tempo rimanente")
-        );
-        assert_eq!(
-            tooltip_for_widget(WidgetId::Total, false, false, false, true, false, true).as_deref(),
-            Some("Mostra il tempo trascorso")
-        );
-        assert_eq!(
-            tooltip_for_widget(WidgetId::Seek, false, false, false, true, false, false),
-            None
-        );
-    }
 
     #[test]
     fn seek_tooltip_selects_meaningful_generic_or_no_chapter() {
@@ -788,88 +522,5 @@ mod tests {
             seek_tooltip_parts(125.0, &chapters),
             ("2:05".into(), Some("Epilogo".into()))
         );
-    }
-
-    #[test]
-    fn leaving_speaker_at_zero_width_cancels_pending_expansion() {
-        let initial = VolumeExpandState {
-            expand_wanted: false,
-            collapse_armed: false,
-        };
-        let (hovered, step) = decide_volume_expand(initial, true, true, 0.0);
-        assert_eq!(
-            hovered,
-            VolumeExpandState {
-                expand_wanted: true,
-                collapse_armed: false,
-            }
-        );
-        assert_eq!(step, VolumeExpandStep::StartExpand);
-        assert!(is_volume_expanded(
-            0.0,
-            hovered.expand_wanted,
-            hovered.collapse_armed
-        ));
-
-        // Leave before the first animation tick: no collapse timer is armed and the pending
-        // expansion is cancelled so auto-hide is no longer blocked.
-        let (left, step) = decide_volume_expand(hovered, false, true, 0.0);
-        assert_eq!(
-            left,
-            VolumeExpandState {
-                expand_wanted: false,
-                collapse_armed: false,
-            }
-        );
-        assert_eq!(step, VolumeExpandStep::CancelPendingExpand);
-        assert!(!is_volume_expanded(
-            0.0,
-            left.expand_wanted,
-            left.collapse_armed
-        ));
-    }
-
-    #[test]
-    fn leaving_after_expansion_arms_collapse_and_hiding_controls_collapses_now() {
-        let expanded = VolumeExpandState {
-            expand_wanted: true,
-            collapse_armed: false,
-        };
-        let (armed, step) = decide_volume_expand(expanded, false, true, 0.4);
-        assert_eq!(
-            armed,
-            VolumeExpandState {
-                expand_wanted: false,
-                collapse_armed: true,
-            }
-        );
-        assert_eq!(step, VolumeExpandStep::ArmCollapseTimer);
-        assert!(is_volume_expanded(
-            0.4,
-            armed.expand_wanted,
-            armed.collapse_armed
-        ));
-
-        // Re-entering cancels the collapse timer and resumes expansion.
-        let (reentered, step) = decide_volume_expand(armed, true, true, 0.4);
-        assert_eq!(
-            reentered,
-            VolumeExpandState {
-                expand_wanted: true,
-                collapse_armed: false,
-            }
-        );
-        assert_eq!(step, VolumeExpandStep::StartExpand);
-
-        // Hiding controls while expanded collapses immediately without arming a delay timer.
-        let (hidden, step) = decide_volume_expand(reentered, false, false, 1.0);
-        assert_eq!(
-            hidden,
-            VolumeExpandState {
-                expand_wanted: false,
-                collapse_armed: false,
-            }
-        );
-        assert_eq!(step, VolumeExpandStep::CollapseNow);
     }
 }

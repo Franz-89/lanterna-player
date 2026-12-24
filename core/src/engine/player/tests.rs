@@ -20,6 +20,8 @@ fn levelled_view(track: Option<(u64, Arc<UpTrack>)>) -> V360 {
     V360 {
         override_: None,
         detected: Some(projection),
+        picture: false,
+        redraws: 0,
         projection,
         view: ViewState::initial(&projection),
         active: true,
@@ -273,6 +275,8 @@ fn a_preview_carrying_the_track_of_an_original_without_a_fixed_level_is_levelled
 fn a_failed_load_keeps_the_state_of_the_file_still_playing() {
     let playing = InstaFile {
         merged: true,
+        default_audio: None,
+        eac: None,
         missing_twin: true,
         missing_lens: false,
         size: Some((10, 5)),
@@ -399,6 +403,30 @@ fn parses_track_list_and_ignores_garbage() {
 }
 
 #[test]
+fn an_added_file_left_with_its_extension_as_title_shows_its_file_name() {
+    // mpv titles an added file with its name minus the name of the video.
+    let title = |external: bool, title: &str, file: &str| {
+        let list = MpvNode::Array(vec![map(vec![
+            ("type", MpvNode::String("sub".into())),
+            ("id", MpvNode::Int(1)),
+            ("external", MpvNode::Flag(external)),
+            ("title", MpvNode::String(title.into())),
+            ("external-filename", MpvNode::String(file.into())),
+        ])]);
+        parse_tracks(&list).remove(0).title.unwrap()
+    };
+    assert_eq!(title(true, "srt", "/films/clip.srt"), "clip.srt");
+    assert_eq!(title(true, "SRT", "/films/clip.SRT"), "clip.SRT");
+    // What still tells the file apart stays, and so does a title of its own.
+    assert_eq!(title(true, "en.srt", "/films/clip.en.srt"), "en.srt");
+    assert_eq!(
+        title(true, "Italiano (AI)", "/films/a.srt"),
+        "Italiano (AI)"
+    );
+    assert_eq!(title(false, "srt", ""), "srt");
+}
+
+#[test]
 fn only_a_real_video_track_makes_media_video() {
     let list = MpvNode::Array(vec![
         map(vec![
@@ -418,10 +446,98 @@ fn only_a_real_video_track_makes_media_video() {
     let tracks = parse_tracks(&list);
     assert!(tracks[1].albumart);
     assert!(!tracks[2].albumart);
-    assert_eq!(media_kind_from_tracks(&[]), MediaKind::Audio);
-    assert_eq!(media_kind_from_tracks(&tracks[..1]), MediaKind::Audio);
-    assert_eq!(media_kind_from_tracks(&tracks[..2]), MediaKind::Audio);
-    assert_eq!(media_kind_from_tracks(&tracks), MediaKind::Video);
+    assert_eq!(media_kind_from_tracks(&[], None), MediaKind::Audio);
+    assert_eq!(media_kind_from_tracks(&tracks[..1], None), MediaKind::Audio);
+    assert_eq!(media_kind_from_tracks(&tracks[..2], None), MediaKind::Audio);
+    assert_eq!(media_kind_from_tracks(&tracks, None), MediaKind::Video);
+}
+
+#[test]
+fn image_kind_follows_sniffed_and_track_image_flag() {
+    let image_only = parse_tracks(&MpvNode::Array(vec![map(vec![
+        ("type", MpvNode::String("video".into())),
+        ("id", MpvNode::Int(1)),
+        ("image", MpvNode::Flag(true)),
+    ])]));
+    assert!(image_only[0].image);
+    assert_eq!(media_kind_from_tracks(&image_only, None), MediaKind::Image);
+
+    // Still image track + audio track stays Video.
+    let still_with_audio = parse_tracks(&MpvNode::Array(vec![
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("id", MpvNode::Int(1)),
+            ("image", MpvNode::Flag(true)),
+        ]),
+        map(vec![
+            ("type", MpvNode::String("audio".into())),
+            ("id", MpvNode::Int(1)),
+        ]),
+    ]));
+    assert_eq!(
+        media_kind_from_tracks(&still_with_audio, None),
+        MediaKind::Video
+    );
+
+    // Cover art on an audio track stays Audio even when mpv sets image=true on it.
+    let audio_with_cover = parse_tracks(&MpvNode::Array(vec![
+        map(vec![
+            ("type", MpvNode::String("audio".into())),
+            ("id", MpvNode::Int(1)),
+        ]),
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("id", MpvNode::Int(1)),
+            ("albumart", MpvNode::Flag(true)),
+            ("image", MpvNode::Flag(true)),
+        ]),
+    ]));
+    assert_eq!(
+        media_kind_from_tracks(&audio_with_cover, None),
+        MediaKind::Audio
+    );
+
+    // Sniffed animated image (mpv reports image=false) is still Image.
+    let anim_tracks = parse_tracks(&MpvNode::Array(vec![map(vec![
+        ("type", MpvNode::String("video".into())),
+        ("id", MpvNode::Int(1)),
+        ("image", MpvNode::Flag(false)),
+    ])]));
+    let sniffed = crate::image::Sniffed {
+        format: crate::image::ImageFormat::Gif,
+        animated: true,
+        frame_count: Some(4),
+        loop_count: Some(0),
+        duration: Some(0.4),
+        orientation: 1,
+    };
+    assert_eq!(
+        media_kind_from_tracks(&anim_tracks, Some(&sniffed)),
+        MediaKind::Image
+    );
+}
+
+#[test]
+fn loadfile_options_leaves_ordinary_video_and_audio_unchanged() {
+    use super::load::loadfile_options;
+    assert_eq!(loadfile_options(None, None, None, false), None);
+    // Multilayer HEVC opens with software decoding, for that file only.
+    assert_eq!(
+        loadfile_options(None, None, None, true).as_deref(),
+        Some("hwdec=no")
+    );
+    let sniffed = crate::image::Sniffed {
+        format: crate::image::ImageFormat::Png,
+        animated: false,
+        frame_count: None,
+        loop_count: None,
+        duration: None,
+        orientation: 1,
+    };
+    assert_eq!(
+        loadfile_options(None, Some(&sniffed), None, false).as_deref(),
+        Some(crate::image::playback::load_options(&sniffed).as_str())
+    );
 }
 
 #[test]
@@ -551,4 +667,202 @@ mod display_size {
         let no_par = MpvNode::Array(vec![video_track(720, 576, None)]);
         assert_eq!(video_size_from_tracks(&no_par), (720, 576));
     }
+}
+
+#[test]
+fn an_equirectangular_choice_keeps_the_projection_of_a_camera_picture() {
+    use crate::video360::projection::{ProjectionKind, ProjectionOverride, StereoLayout};
+    let mono = StereoLayout::Mono;
+    for camera in [
+        unlevelled_view(None).detected.unwrap(),
+        Projection::eac(crate::video360::gopro::EacLayout::max_5k()),
+    ] {
+        let mut v = unlevelled_view(None);
+        v.detected = Some(camera);
+        for choice in [
+            ProjectionOverride::Equirectangular { stereo: mono },
+            ProjectionOverride::Equirectangular180 { stereo: mono },
+        ] {
+            v.override_ = Some(choice);
+            assert_eq!(v.effective().kind, camera.kind);
+        }
+        // "Off" shows the picture as it is.
+        v.override_ = Some(ProjectionOverride::Flat);
+        assert_eq!(v.effective().kind, ProjectionKind::Flat);
+    }
+    // A plain equirectangular file follows the choice as before.
+    let mut v = unlevelled_view(None);
+    v.detected = Some(Projection::flat());
+    v.override_ = Some(ProjectionOverride::Equirectangular { stereo: mono });
+    assert_eq!(v.effective().kind, ProjectionKind::Equirectangular);
+}
+
+/// A panorama picture of `coverage_h` degrees across, off the middle of the sphere, with a pose.
+fn panorama(coverage_h: f64) -> Projection {
+    use crate::video360::projection::{ProjectionKind, ProjectionSource};
+    Projection {
+        kind: ProjectionKind::Equirectangular,
+        source: ProjectionSource::Metadata,
+        coverage_h,
+        coverage_v: 90.0,
+        center_h: 40.0,
+        center_v: 10.0,
+        yaw: 40.0,
+        pitch: 10.0,
+        level: Some([[1.0, 0.0, 0.0], [0.0, 0.9, -0.4], [0.0, 0.4, 0.9]]),
+        ..Projection::flat()
+    }
+}
+
+fn file_view(picture: bool, detected: Option<Projection>) -> V360 {
+    let mut v = unlevelled_view(None);
+    v.picture = picture;
+    v.detected = detected;
+    v
+}
+
+#[test]
+fn a_picture_opens_as_a_sphere_only_when_it_covers_one() {
+    use crate::video360::projection::ProjectionKind;
+    let whole = panorama(360.0);
+    let half = panorama(180.0);
+    // A picture that covers the sphere opens in it; a narrower one opens flat.
+    assert_eq!(file_view(true, Some(whole)).effective(), whole);
+    assert_eq!(
+        file_view(true, Some(panorama(358.9))).effective(),
+        Projection::flat()
+    );
+    assert_eq!(file_view(true, Some(half)).effective(), Projection::flat());
+    assert_eq!(file_view(true, None).effective(), Projection::flat());
+    // A video takes what its metadata says, as before.
+    assert_eq!(file_view(false, Some(half)).effective(), half);
+    // The camera's two circles are a whole sphere.
+    let dual = unlevelled_view(None).detected.unwrap();
+    assert_eq!(
+        file_view(true, Some(dual)).effective().kind,
+        ProjectionKind::DualFisheye
+    );
+}
+
+#[test]
+fn on_uses_the_coverage_the_place_and_the_pose_of_the_picture() {
+    use crate::video360::projection::{
+        ProjectionKind, ProjectionOverride, ProjectionSource, StereoLayout,
+    };
+    let half = panorama(180.0);
+    let mut v = file_view(true, Some(half));
+    v.override_ = Some(ProjectionOverride::Equirectangular {
+        stereo: StereoLayout::Mono,
+    });
+    let on = v.effective();
+    assert_eq!(on.kind, ProjectionKind::Equirectangular);
+    assert_eq!(
+        (
+            on.coverage_h,
+            on.coverage_v,
+            on.center_h,
+            on.center_v,
+            on.level
+        ),
+        (180.0, 90.0, 40.0, 10.0, half.level)
+    );
+    // The first view is the middle of the picture; the choice is the user's.
+    assert_eq!((on.yaw, on.pitch), (40.0, 10.0));
+    assert_eq!(on.source, ProjectionSource::Override);
+    // The stereo layout is the one chosen.
+    v.override_ = Some(ProjectionOverride::Equirectangular {
+        stereo: StereoLayout::TopBottom,
+    });
+    assert_eq!(v.effective().stereo, StereoLayout::TopBottom);
+    // "On (180)" is the plain half sphere, and "Off" flat.
+    v.override_ = Some(ProjectionOverride::Equirectangular180 {
+        stereo: StereoLayout::Mono,
+    });
+    let plain = v.effective();
+    assert_eq!(
+        (plain.coverage_h, plain.center_h, plain.level),
+        (180.0, 0.0, None)
+    );
+    v.override_ = Some(ProjectionOverride::Flat);
+    assert_eq!(v.effective().kind, ProjectionKind::Flat);
+    // Without metadata "On" is the whole sphere, for a picture as for a video.
+    for picture in [true, false] {
+        let mut v = file_view(picture, None);
+        v.override_ = Some(ProjectionOverride::Equirectangular {
+            stereo: StereoLayout::Mono,
+        });
+        let on = v.effective();
+        assert_eq!(
+            (on.kind, on.coverage_h, on.coverage_v, on.center_h, on.level),
+            (ProjectionKind::Equirectangular, 360.0, 180.0, 0.0, None)
+        );
+    }
+}
+
+#[test]
+fn an_open_is_checked_without_opening_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("clip.mkv");
+    std::fs::write(&file, []).unwrap();
+    let refused = |r: Result<()>| match r {
+        Err(CoreError::OpenRefused(message)) => Some(message),
+        _ => None,
+    };
+    assert!(check_open(&file).is_ok());
+    // A folder that is not AVCHD, and a path that vanished, are refused with the reason `open` gives.
+    assert!(
+        refused(check_open(dir.path()))
+            .unwrap()
+            .starts_with("not a file")
+    );
+    assert!(
+        refused(check_open(&dir.path().join("gone.mkv")))
+            .unwrap()
+            .starts_with("not a file")
+    );
+    // A network address has no file to check.
+    assert!(check_open(Path::new("https://host/clip.mp4")).is_ok());
+    // A selection starts with its first file: if that one is gone, the open is refused.
+    assert!(check_open_files([file.clone(), dir.path().join("gone.mkv")]).is_ok());
+    assert!(
+        refused(check_open_files([
+            dir.path().join("gone.mkv"),
+            file.clone()
+        ]))
+        .is_some()
+    );
+    let notes = dir.path().join("notes.txt");
+    std::fs::write(&notes, []).unwrap();
+    assert_eq!(
+        refused(check_open_files([notes])).as_deref(),
+        Some("no supported media files")
+    );
+    assert!(check_open_files(Vec::<PathBuf>::new()).is_err());
+}
+
+#[test]
+fn the_choice_of_layers_is_read_after_the_model_is_parsed_and_only_for_a_model() {
+    use crate::model3d::{ModelLayer, ModelLayers};
+    let dir = tempfile::tempdir().unwrap();
+    let obj = dir.path().join("t.obj");
+    std::fs::write(&obj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+    let asked = std::cell::Cell::new(0);
+    let ask = || {
+        asked.set(asked.get() + 1);
+        ModelLayers::only(ModelLayer::Glow)
+    };
+    let model = load::read_model(&obj, ask).unwrap().unwrap();
+    assert_eq!(asked.get(), 1);
+    assert!(
+        model.view.state().layers.is_empty(),
+        "a bare mesh has no layer to show"
+    );
+    // A file that is not a model, and one that does not parse, never ask.
+    let text = dir.path().join("a.txt");
+    std::fs::write(&text, "x").unwrap();
+    assert!(load::read_model(&text, ask).unwrap().is_none());
+    let broken = dir.path().join("b.obj");
+    std::fs::write(&broken, "f 1 2 3\n").unwrap();
+    assert!(load::read_model(&broken, ask).is_err());
+    assert_eq!(asked.get(), 1);
 }

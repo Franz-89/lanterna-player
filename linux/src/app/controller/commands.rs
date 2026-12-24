@@ -1,24 +1,11 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
-use lanterna_core::library::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
-use lanterna_core::media::address;
-use lanterna_core::media::formats::is_media_file;
-use lanterna_core::video360::insta360::{full_resolution_for_lrv, lrv_original_of};
+use lanterna_core::library::playlist::{
+    OpenSelection, OpenSelectionPolicy, OpenTarget, prepare_open, split_addresses,
+};
+use lanterna_core::video360::insta360::full_resolution_offer;
 
 use super::*;
-
-/// The entry of an explicit selection that is an Insta360 LRV preview whose complete original sits
-/// beside it, with that original's path: only the entry this request starts playing is eligible,
-/// the first media file. Reads the disk, so it runs on the command thread.
-pub(super) fn preview_to_ask_about(paths: &[PathBuf]) -> Option<(usize, PathBuf)> {
-    let single = paths.len() == 1;
-    let index = paths.iter().position(|p| single || is_media_file(p))?;
-    let preview = &paths[index];
-    // The name decides first: most files are not LRVs and need no disk access.
-    lrv_original_of(preview)?;
-    preview.is_file().then_some(())?;
-    Some((index, full_resolution_for_lrv(preview)?))
-}
 
 impl Controller {
     // ---- commands (queued; they never block the main loop)
@@ -76,10 +63,7 @@ impl Controller {
         if paths.is_empty() {
             return;
         }
-        let paths = paths
-            .into_iter()
-            .map(crate::platform::portal::host_path)
-            .collect();
+        let paths = crate::platform::portal::host_paths(paths);
         self.open_serial.set(self.open_serial.get() + 1);
         self.recent.borrow_mut().tracker.cancel_continue();
         self.notify(&Update::Opening);
@@ -107,29 +91,19 @@ impl Controller {
         let bridge = self.bridge.clone();
         let serial = self.open_serial.get();
         self.run("open", None, move |p| {
-            // An address is not a file on disk (pruning missing files would drop it) and cannot
-            // join a playlist of files: files win, and the notice names no address.
-            let (addresses, paths): (Vec<_>, Vec<_>) = paths
-                .into_iter()
-                .partition(|path| address::from_path(path).is_some());
-            if paths.is_empty() {
-                let [first, rest @ ..] = addresses.as_slice() else {
-                    return Ok(());
-                };
-                if !rest.is_empty() {
-                    bridge.push(Raw::Error(
-                        "cannot open more than one address at a time".into(),
-                    ));
+            let (target, notice) = split_addresses(paths);
+            if let Some(notice) = notice {
+                bridge.push(Raw::Error(notice.to_string()));
+            }
+            let paths = match target {
+                OpenTarget::Nothing => return Ok(()),
+                OpenTarget::Address(address) => {
+                    return p.open(&address).inspect_err(|e| {
+                        bridge.push(Raw::Error(format!("cannot open address: {e}")))
+                    });
                 }
-                return p
-                    .open(first)
-                    .inspect_err(|e| bridge.push(Raw::Error(format!("cannot open address: {e}"))));
-            }
-            if !addresses.is_empty() {
-                bridge.push(Raw::Error(
-                    "cannot open an address together with files".into(),
-                ));
-            }
+                OpenTarget::Files(paths) => paths,
+            };
             let selection = prepare_open(
                 paths,
                 OpenSelectionPolicy {
@@ -139,7 +113,7 @@ impl Controller {
             );
             let selection = if may_ask {
                 let paths = selection.into_paths();
-                if let Some((index, original)) = preview_to_ask_about(&paths) {
+                if let Some((index, original)) = full_resolution_offer(&paths) {
                     bridge.push(Raw::FullResolution {
                         serial,
                         paths,
@@ -161,10 +135,16 @@ impl Controller {
                 OpenSelection::Playlist(paths) => p.open_files(paths),
             };
             result.inspect_err(|e| {
-                bridge.push(Raw::Error(format!(
-                    "cannot open {}: {e}",
-                    first.unwrap_or_default()
-                )))
+                if let Some(maker) = e.unsupported_raw_maker() {
+                    bridge.push(Raw::UnsupportedCamera(maker.to_string()));
+                } else if let Some(refusal) = refusal_of(e) {
+                    bridge.push(refusal);
+                } else {
+                    bridge.push(Raw::Error(format!(
+                        "cannot open {}: {e}",
+                        first.unwrap_or_default()
+                    )));
+                }
             })
         });
     }
@@ -186,6 +166,29 @@ impl Controller {
                 token,
                 loaded_at,
                 snapshot,
+            });
+            Ok(())
+        });
+    }
+
+    /// Reads the information of the loaded picture on the player's queue (it reads the file) and
+    /// reports it as [`Update::ImageInfo`]. Skipped when `token` is cleared before the read
+    /// starts; a newer request replaces one that has not started.
+    pub fn request_image_info(&self, token: Arc<AtomicBool>) {
+        let bridge = self.bridge.clone();
+        self.run("image information", Some("image-info"), move |p| {
+            if !token.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // Before the read, as for the statistics: the load these rows belong to.
+            let loaded_at = bridge.loaded_at();
+            let rows = p.image_info()?;
+            // A load that began during the read leaves rows that are not the open picture's.
+            let rows = rows.filter(|_| bridge.loaded_at() == loaded_at);
+            bridge.push(Raw::ImageInfo {
+                token,
+                loaded_at,
+                rows,
             });
             Ok(())
         });
@@ -368,18 +371,37 @@ impl Controller {
         });
     }
 
+    /// Starts or stops the slideshow of the open picture; the state comes back with the
+    /// playback state. It stays off when there is no other picture to go to.
+    pub fn set_slideshow(&self, on: bool) {
+        self.run("slideshow", None, move |p| p.set_slideshow(on).map(|_| ()));
+    }
+
+    /// Plays the clip of the open motion photo, or brings the picture back; the state comes back
+    /// with the playback state.
+    pub fn toggle_motion(&self) {
+        self.run("motion", None, |p| p.toggle_motion().map(|_| ()));
+    }
+
     /// Turns the open file to `degrees` (0, 90, 180 or 270) on top of its own rotation and
     /// remembers it for the file; [`Update::Rotated`] follows. Nothing happens when the file is
     /// already turned that far, is a sphere, or is not the open one any more.
     pub fn rotate(&self, degrees: u32) {
-        let Some(path) = self.media.borrow().as_ref().map(|m| m.path.clone()) else {
+        let Some((path, picture)) = self.media.borrow().as_ref().map(|m| {
+            let picture = lanterna_core::MediaProfile::for_info(m).image_pipeline;
+            (m.path.clone(), picture)
+        }) else {
             return;
         };
+        // The core keeps no preferences for a picture: its rotation is compared here.
+        if picture && self.file_preferences().rotation.unwrap_or_default() == degrees {
+            return;
+        }
         let bridge = self.bridge.clone();
         self.run("video rotation", None, move |p| {
             if p.state().path.as_deref() == Some(path.as_str())
                 && !p.projection().is_360()
-                && p.file_preferences().rotation.unwrap_or_default() != degrees
+                && (picture || p.file_preferences().rotation.unwrap_or_default() != degrees)
             {
                 p.set_rotation(degrees)?;
                 let effective = (p.source_rotation()? + degrees) % 360;
@@ -388,6 +410,38 @@ impl Controller {
                     degrees,
                     effective,
                 });
+            }
+            Ok(())
+        });
+    }
+
+    /// Converts the log recording that reported `loaded_at` to Rec.709 with `choice` (or stops converting)
+    /// and remembers it for the file ([`Controller::log_colors`]), or [`Update::LogColorsFailed`] and
+    /// nothing changes. A choice for a file that is not the open one any more is dropped by the core.
+    pub fn set_log_colors(
+        &self,
+        loaded_at: std::time::Instant,
+        choice: lanterna_core::media::log_video::LogColors,
+    ) {
+        let Some(path) = self.media.borrow().as_ref().map(|m| m.path.clone()) else {
+            return;
+        };
+        let bridge = self.bridge.clone();
+        self.run("log colors", None, move |p| {
+            let file = choice
+                .lut_path()
+                .and_then(|lut| lut.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            match p.set_log_colors_for_load(loaded_at, choice) {
+                Ok(()) => bridge.push(Raw::LogColors {
+                    path,
+                    choice: p.log_colors(),
+                }),
+                Err(error) => bridge.push(Raw::LogColorsFailed {
+                    file,
+                    reason: lanterna_core::media::log_video::reason_of(&error),
+                }),
             }
             Ok(())
         });
@@ -428,7 +482,9 @@ impl Controller {
                     Ok(())
                 }
                 Err(e) => {
-                    bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display())));
+                    bridge.push(refusal_of(&e).unwrap_or_else(|| {
+                        Raw::Error(format!("cannot open {}: {e}", path.display()))
+                    }));
                     Err(e)
                 }
             }

@@ -1,87 +1,64 @@
 import CoreGraphics
 import LanternaCore
 
-/// The pages of the gear panel: the root list and the sub-pages it opens in place.
-enum GearView: Equatable {
-    case root, speed, subtitles, secondarySubtitles, audio, chapters, sleep
-
-    /// The page Back and Esc return to.
-    var parent: GearView? {
-        switch self {
-        case .root: nil
-        case .secondarySubtitles: .subtitles
-        default: .root
-        }
-    }
+/// What a row stands for, apart from how it looks and whether it is checked: used to keep the keyboard on the same row when the
+/// list is rebuilt.
+enum GearRowKey: Hashable {
+    case page(GearPage)
+    case action(MenuAction)
 }
 
-enum GearItemKind: Equatable {
-    /// A row that opens a sub-page, with the choice made there as its value.
-    case subpanel(target: GearView, icon: MaterialIcon?, value: String)
-    /// A row that does something; a radio row shows a check mark while it is the choice.
-    case action(action: MenuAction, radio: Bool, checked: Bool)
-    case divider
-}
-
-/// What a row stands for, apart from how it looks and whether it is checked: used to keep the keyboard on the same
-/// row when the list is rebuilt.
-enum GearItemKey: Hashable {
-    case subpanel(GearView)
-    case speed(UInt64)
-    case audio(Int64)
-    case subtitle(Int64?)
-    case secondarySubtitle(Int64?)
-    case showOriginal(Int64)
-    case loadSubtitles
-    case chapter(Int)
-    case sleepSetting(SleepSetting)
-    case sleepAction(SleepAction)
-}
-
-struct GearItem: Equatable {
+/// A row of a page of the core (`lanterna_core::menu::gear_page`).
+extension GearRow {
     static let dividerHeight: CGFloat = 9
-
-    var label: String
-    var enabled: Bool
-    var kind: GearItemKind
-
-    static var divider: GearItem { GearItem(label: "", enabled: false, kind: .divider) }
 
     var isDivider: Bool { kind == .divider }
     var isInteractive: Bool { enabled && !isDivider }
     var height: CGFloat { isDivider ? Self.dividerHeight : Theme.gearRowH }
 
-    var subpanelTarget: GearView? {
-        if case .subpanel(let target, _, _) = kind { target } else { nil }
+    var target: GearPage? {
+        if case .page(let target, _) = kind { target } else { nil }
     }
 
-    /// The choice a sub-page row shows on the right; `nil` when there is none to show.
+    /// The choice a row that opens a page shows on the right; `nil` when there is none to show.
     var valueText: String? {
-        if case .subpanel(_, _, let value) = kind, !value.isEmpty { value } else { nil }
+        if case .page(_, let value) = kind, !value.isEmpty { value } else { nil }
     }
 
-    /// Whether a radio row is the choice; `nil` for rows that are not a choice.
+    /// Whether a choice is the one made; `nil` for rows that are not a choice.
     var checkedState: Bool? {
-        if case .action(_, true, let checked) = kind { checked } else { nil }
+        if case .action(_, let kind, let checked) = kind, kind != .plain { checked } else { nil }
     }
 
-    var key: GearItemKey? {
+    /// A row that switches something on or off and leaves the panel open: a layer of a 3D model.
+    var isSwitch: Bool {
+        if case .action(.toggleModelLayer(_), _, _) = kind { true } else { false }
+    }
+
+    var key: GearRowKey? {
         switch kind {
-        case .subpanel(let target, _, _): return .subpanel(target)
-        case .divider: return nil
-        case .action(let action, _, _):
-            switch action {
-            case .speed(let speed): return .speed(speed.bitPattern)
-            case .audio(let id): return .audio(id)
-            case .subtitle(let id): return .subtitle(id)
-            case .secondarySubtitle(let id): return .secondarySubtitle(id)
-            case .showOriginalSubtitle(let id): return .showOriginal(id)
-            case .loadSubtitles: return .loadSubtitles
-            case .chapter(let index): return .chapter(index)
-            case .sleepSetting(let setting): return .sleepSetting(setting)
-            case .sleepAction(let action): return .sleepAction(action)
-            default: return nil
-            }
+        case .page(let target, _): .page(target)
+        case .action(let action, _, _): .action(action)
+        case .divider: nil
+        }
+    }
+}
+
+extension GearPage {
+    var parent: GearPage? { gearPageParent(page: self) }
+
+    /// The icon of the row that opens the page; a page without one lines its label up with the others.
+    var icon: MaterialIcon? {
+        switch self {
+        case .speed: .speed
+        case .subtitles: .closedCaption
+        case .audio: .graphicEq
+        case .chapters: .formatListBulleted
+        case .sleep: .bedtime
+        case .rotate: .rotateRight
+        case .view360: .view360
+        case .slideshowInterval: .timer
+        case .root, .secondarySubtitles: nil
         }
     }
 }
@@ -110,6 +87,8 @@ enum GearOutcome: Equatable {
     case navigated
     /// A choice was made: run it, then close.
     case pick(MenuAction)
+    /// A switch was flipped: run it, keep the panel open and list the new state in place.
+    case `switch`(MenuAction)
 }
 
 enum GearRefresh: Equatable {
@@ -119,20 +98,22 @@ enum GearRefresh: Equatable {
 }
 
 /// The state and layout of the gear panel, in panel coordinates (origin top left): the pages, the rows, the
-/// keyboard stop, the scrolling and the hit test. Port of `GearPanel` in `windows/src/panels/gear/gear_panel.rs`;
+/// keyboard stop, the scrolling and the hit test. Port of `GearPanel` in `core/src/panels/gear.rs`;
 /// the view only paints it.
 struct GearPanelModel: PanelPointerModel {
     static let headerTop: CGFloat = 4
     static let headerGap: CGFloat = 4
     static let rowRadius: CGFloat = 10
 
-    private(set) var view = GearView.root
+    private(set) var view = GearPage.root
     private(set) var title: String?
-    private(set) var items: [GearItem] = []
+    private(set) var items: [GearRow] = []
     /// The load of the file the panel was opened for; the panel is stale once another file is loaded.
-    let loadID: Int?
+    let loadID: Int64?
     private var offsets: [CGFloat] = [0]
     private(set) var maxHeight: CGFloat
+    /// `Theme.gearW`, or less in a window too narrow for it (the core's `gearWidth`).
+    var width = Theme.gearW
     private(set) var scroll: CGFloat = 0
     var hot: GearPart?
     var pressed: GearPart?
@@ -142,16 +123,16 @@ struct GearPanelModel: PanelPointerModel {
     init(state: MenuState, maxHeight: CGFloat, focusVisible: Bool) {
         self.maxHeight = max(maxHeight, 0)
         self.focusVisible = focusVisible
-        loadID = state.loadID
+        loadID = state.loadId
         let built = Self.build(.root, state)
         title = built.title
-        setItems(built.items)
+        setItems(built.rows)
         focus = defaultFocus(child: nil)
         scrollToFocus()
     }
 
     /// Whether the open file changed or closed since the panel was opened.
-    func isStale(current: Int?) -> Bool { loadID != current }
+    func isStale(current: Int?) -> Bool { loadID != current.map(Int64.init) }
 
     // MARK: Layout
 
@@ -184,12 +165,12 @@ struct GearPanelModel: PanelPointerModel {
     static let wheelStep: CGFloat = 48
 
     var backRect: CGRect? {
-        view == .root ? nil : CGRect(x: Theme.gearPad, y: Self.headerTop, width: Theme.gearW - 2 * Theme.gearPad, height: Theme.gearRowH)
+        view == .root ? nil : CGRect(x: Theme.gearPad, y: Self.headerTop, width: width - 2 * Theme.gearPad, height: Theme.gearRowH)
     }
 
     func itemRect(_ index: Int) -> CGRect {
         CGRect(
-            x: Theme.gearPad, y: viewTop + offsets[index] - scroll, width: Theme.gearW - 2 * Theme.gearPad,
+            x: Theme.gearPad, y: viewTop + offsets[index] - scroll, width: width - 2 * Theme.gearPad,
             height: items.indices.contains(index) ? items[index].height : 0)
     }
 
@@ -229,7 +210,7 @@ struct GearPanelModel: PanelPointerModel {
 
     // MARK: Content
 
-    private mutating func setItems(_ new: [GearItem]) {
+    private mutating func setItems(_ new: [GearRow]) {
         offsets = [0]
         var total: CGFloat = 0
         for item in new {
@@ -239,91 +220,10 @@ struct GearPanelModel: PanelPointerModel {
         items = new
     }
 
-    /// The title and rows of a page for the current state. The Audio row shows from two tracks, the Chapters row
-    /// when the file has chapters.
-    static func build(_ view: GearView, _ s: MenuState) -> (title: String?, items: [GearItem]) {
-        let video = s.hasMedia && !s.isAudioFile
-        switch view {
-        case .root:
-            var rows = [
-                GearItem(
-                    label: Strings.speedMenu, enabled: s.hasMedia,
-                    kind: .subpanel(target: .speed, icon: .speed, value: MenuModel.speedLabel(s.speed))),
-                GearItem(
-                    label: Strings.subtitlesMenu, enabled: video,
-                    kind: .subpanel(target: .subtitles, icon: .closedCaption, value: subtitleSummary(s))),
-            ]
-            if s.audio.count > 1 {
-                rows.append(GearItem(
-                    label: Strings.audioTracks, enabled: true,
-                    kind: .subpanel(target: .audio, icon: .graphicEq, value: audioSummary(s))))
-            }
-            if !s.chapters.isEmpty, s.loadID != nil {
-                rows.append(GearItem(
-                    label: Strings.text(.accChapters), enabled: !s.cast.casting,
-                    kind: .subpanel(target: .chapters, icon: .formatListBulleted, value: chapterSummary(s))))
-            }
-            rows.append(GearItem(
-                label: Strings.text(.menuSleepTimer), enabled: true,
-                kind: .subpanel(target: .sleep, icon: .bedtime, value: sleepSummary(s.sleep))))
-            return (nil, rows)
-        case .speed:
-            return (Strings.speedMenu, rows(of: MenuModel.speed(s)))
-        case .subtitles:
-            var rows = rows(of: MenuModel.subtitleTracks(s))
-            rows.append(.divider)
-            rows.append(GearItem(
-                label: Strings.loadSubtitles, enabled: video, kind: .action(action: .loadSubtitles, radio: false, checked: false)))
-            rows.append(GearItem(
-                label: Strings.text(.secondSubtitle), enabled: MenuModel.hasSecondarySubtitles(s, video: video),
-                kind: .subpanel(target: .secondarySubtitles, icon: nil, value: secondarySummary(s))))
-            return (Strings.subtitlesMenu, rows)
-        case .secondarySubtitles:
-            return (Strings.text(.secondSubtitle), rows(of: MenuModel.secondaryTracks(s, video: video)))
-        case .audio:
-            return (Strings.audioTracks, rows(of: MenuModel.audioTracks(s)))
-        case .chapters:
-            return (Strings.text(.accChapters), rows(of: MenuModel.chapters(s)))
-        case .sleep:
-            return (Strings.text(.menuSleepTimer), rows(of: MenuModel.sleep(s)))
-        }
-    }
-
-    /// Choice rows of a menu model list: separators become dividers, submenus are left out.
-    private static func rows(of entries: [MenuEntry]) -> [GearItem] {
-        entries.compactMap { entry in
-            switch entry {
-            case .separator: return .divider
-            case .submenu: return nil
-            case .item(let action, let title, let checked, let enabled, _):
-                return GearItem(label: title, enabled: enabled, kind: .action(action: action, radio: action != .loadSubtitles, checked: checked))
-            }
-        }
-    }
-
-    /// What the Sleep timer row shows: off, the minutes left, or what it waits for.
-    private static func sleepSummary(_ sleep: SleepMenuState) -> String {
-        switch sleep.setting {
-        case .minutes(let minutes): Strings.format(.sleepMinutes, ["minutes": "\(sleep.minutesLeft ?? minutes)"])
-        default: SeriesRules.sleepChoiceText(sleep.setting)
-        }
-    }
-
-    private static func subtitleSummary(_ s: MenuState) -> String {
-        s.subtitleCurrent.flatMap { id in s.subtitles.first { $0.id == id }?.label } ?? Strings.subtitlesNone
-    }
-
-    private static func secondarySummary(_ s: MenuState) -> String {
-        s.secondary.current.flatMap { id in s.subtitles.first { $0.id == id }?.label } ?? Strings.subtitlesNone
-    }
-
-    private static func audioSummary(_ s: MenuState) -> String {
-        s.audioCurrent.flatMap { id in s.audio.first { $0.id == id }?.label } ?? ""
-    }
-
-    private static func chapterSummary(_ s: MenuState) -> String {
-        guard let current = s.chapterCurrent, s.chapters.indices.contains(current) else { return "" }
-        return ChapterText.osdText(index: current, title: s.chapters[current].title)
+    /// A page for the current state, or its parent when nothing leads to the page any more.
+    static func build(_ page: GearPage, _ s: MenuState) -> GearContent {
+        Strings.handOverTexts()
+        return gearContent(page: page, state: s)
     }
 
     // MARK: Refresh
@@ -331,36 +231,28 @@ struct GearPanelModel: PanelPointerModel {
     /// Takes the new state: the rows are rebuilt, the keyboard stays on the same row when it still exists, and a page
     /// that no longer applies gives way to its parent.
     mutating func refresh(_ state: MenuState) -> GearRefresh {
-        if view == .audio, state.audio.count <= 1 {
-            switchView(.root, state, focusChild: .audio)
-            return .structureChanged
-        }
-        if view == .chapters, state.chapters.isEmpty || state.loadID == nil {
-            switchView(.root, state, focusChild: nil)
-            return .structureChanged
-        }
-        if view == .secondarySubtitles, !MenuModel.hasSecondarySubtitles(state, video: state.hasMedia && !state.isAudioFile) {
-            switchView(.subtitles, state, focusChild: .secondarySubtitles)
-            return .structureChanged
-        }
         let built = Self.build(view, state)
-        if built.title == title, built.items == items { return .unchanged }
-        let structureChanged = items.count != built.items.count || zip(items, built.items).contains { $0.key != $1.key }
+        if built.page != view {
+            switchView(built.page, state, focusChild: view)
+            return .structureChanged
+        }
+        if built.title == title, built.rows == items { return .unchanged }
+        let structureChanged = items.count != built.rows.count || zip(items, built.rows).contains { $0.key != $1.key }
         let previousFocus = focus
-        let focusedKey: GearItemKey? = if case .item(let i) = focus, items.indices.contains(i) { items[i].key } else { nil }
+        let focusedKey: GearRowKey? = if case .item(let i) = focus, items.indices.contains(i) { items[i].key } else { nil }
         let old = items
         let sameTarget = { (part: GearPart) -> Bool in
             switch part {
             case .back: return true
             case .item(let i):
-                guard old.indices.contains(i), built.items.indices.contains(i) else { return false }
-                return built.items[i].isInteractive && old[i].key == built.items[i].key && old[i].label == built.items[i].label
+                guard old.indices.contains(i), built.rows.indices.contains(i) else { return false }
+                return built.rows[i].isInteractive && old[i].key == built.rows[i].key && old[i].label == built.rows[i].label
             }
         }
         hot = hot.flatMap { sameTarget($0) ? $0 : nil }
         pressed = pressed.flatMap { sameTarget($0) ? $0 : nil }
         title = built.title
-        setItems(built.items)
+        setItems(built.rows)
         scroll = PanelScroll.clamped(scroll, maximum: maxScroll)
         if let focusedKey {
             focus = items.firstIndex { $0.key == focusedKey && $0.isInteractive }.map(GearStop.item) ?? defaultFocus(child: nil)
@@ -371,11 +263,11 @@ struct GearPanelModel: PanelPointerModel {
 
     // MARK: Pages
 
-    mutating func switchView(_ new: GearView, _ state: MenuState, focusChild: GearView?) {
+    mutating func switchView(_ new: GearPage, _ state: MenuState, focusChild: GearPage?) {
         let built = Self.build(new, state)
         view = new
         title = built.title
-        setItems(built.items)
+        setItems(built.rows)
         scroll = 0
         hot = nil
         pressed = nil
@@ -383,7 +275,7 @@ struct GearPanelModel: PanelPointerModel {
         scrollToFocus()
     }
 
-    mutating func openSubpanel(_ target: GearView, _ state: MenuState) {
+    mutating func openSubpanel(_ target: GearPage, _ state: MenuState) {
         switchView(target, state, focusChild: nil)
     }
 
@@ -398,8 +290,8 @@ struct GearPanelModel: PanelPointerModel {
 
     /// Where the keyboard starts on a page: the row that opened the page just left, else the checked row of a
     /// sub-page, else the first row that can be used.
-    private func defaultFocus(child: GearView?) -> GearStop {
-        if let child, let i = items.firstIndex(where: { $0.isInteractive && $0.subpanelTarget == child }) { return .item(i) }
+    private func defaultFocus(child: GearPage?) -> GearStop {
+        if let child, let i = items.firstIndex(where: { $0.isInteractive && $0.target == child }) { return .item(i) }
         if view != .root, let i = items.firstIndex(where: { $0.isInteractive && $0.checkedState == true }) { return .item(i) }
         if let i = items.firstIndex(where: \.isInteractive) { return .item(i) }
         return view == .root ? .item(0) : .back
@@ -455,10 +347,10 @@ struct GearPanelModel: PanelPointerModel {
         case .item(let i):
             guard items.indices.contains(i), items[i].isInteractive else { return .none }
             switch items[i].kind {
-            case .subpanel(let target, _, _):
+            case .page(let target, _):
                 openSubpanel(target, state)
                 return .navigated
-            case .action(let action, _, _): return .pick(action)
+            case .action(let action, _, _): return items[i].isSwitch ? .switch(action) : .pick(action)
             case .divider: return .none
             }
         }

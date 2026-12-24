@@ -74,7 +74,7 @@ cp "$here/Info.plist" "$app/Contents/Info.plist"
 mkdir -p "$app/Contents/Resources"
 cp "$here/Assets/Lanterna.icns" "$app/Contents/Resources/Lanterna.icns"
 # Document icons named by CFBundleTypeIconFile / UTTypeIconFile in Info.plist.
-for icon in FileVideo FileAudio FileVideo360; do
+for icon in FileVideo FileAudio FileVideo360 FileImage FileModel; do
     cp "$here/Assets/$icon.icns" "$app/Contents/Resources/$icon.icns"
 done
 if [ "$bundle" = yes ]; then

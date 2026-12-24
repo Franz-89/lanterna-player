@@ -6,9 +6,10 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use lanterna_core::WindowGeometry;
 use lanterna_core::media::address;
+use lanterna_core::media::profile::SessionKind;
 use lanterna_core::settings::WindowSize;
+use lanterna_core::{MediaInfo, MediaProfile, WindowGeometry};
 
 use crate::app::state::Parts;
 use crate::controls::layer::Layer;
@@ -49,6 +50,15 @@ pub fn media_title(info: &lanterna_core::MediaInfo) -> String {
         .clone()
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| address::display_name(Path::new(&info.path)))
+}
+
+/// The title of the window (and of the cast) for a file: a music file adds its artist.
+pub fn window_title(info: &MediaInfo, profile: MediaProfile) -> String {
+    let title = media_title(info);
+    match profile.session {
+        SessionKind::Music => crate::i18n::audio_window_title(&title, info.artist.as_deref()),
+        SessionKind::Video | SessionKind::Picture => title,
+    }
 }
 
 /// The address a GIO file stands for when it is a direct HTTP or HTTPS one (a link from a browser,
@@ -97,6 +107,7 @@ pub fn build(
     // The empty state (no file yet) is under the controls layer, which draws its error messages.
     let empty = Empty::new();
     empty.set_shown(!has_file);
+    header.set_show_title(has_file);
     overlay.add_overlay(&empty);
     let layer = Layer::new();
     overlay.add_overlay(&layer);
@@ -124,6 +135,7 @@ pub fn build(
         at_first_paint: Cell::new(None),
         restored: initial.restored,
         last_asked: Cell::new(None),
+        asked_from: Cell::new(None),
         user_shaped: Cell::new(false),
         video: Cell::new(None),
         mode: Cell::new(WindowSize::default()),
@@ -131,6 +143,10 @@ pub fn build(
         bounds: Cell::new(None),
         widget: video.clone(),
         hold: Rc::new(Cell::new(0)),
+        profile: Cell::new(MediaProfile::default()),
+        keep_window: Cell::new(false),
+        from_compact: Cell::new(false),
+        forced_pending: Cell::new(false),
     });
     SIZING.with(|s| *s.borrow_mut() = Rc::downgrade(&sizing));
     // The compositor's own idea of the largest window, for the sizing.

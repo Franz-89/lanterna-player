@@ -9,9 +9,10 @@ pub enum ProjectionKind {
     Cubemap,
     Mesh,
     DualFisheye,
+    Eac,
 }
 
-mirror_enum!(lc::ProjectionKind, ProjectionKind; Flat, Equirectangular, Cubemap, Mesh, DualFisheye);
+mirror_enum!(lc::ProjectionKind, ProjectionKind; Flat, Equirectangular, Cubemap, Mesh, DualFisheye, Eac);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum StereoLayout {
@@ -39,11 +40,52 @@ pub struct Projection {
     pub yaw: f64,
     pub pitch: f64,
     pub roll: f64,
+    /// Where the middle of the picture lies on the sphere, right (+) and up (+); 0 unless it is a crop.
+    pub center_h: f64,
+    pub center_v: f64,
     pub coverage_h: f64,
     pub coverage_v: f64,
     pub source: ProjectionSource,
     /// Lens geometry of a `DualFisheye` picture (an Insta360 or DJI two-lens file), `None` for every other kind.
     pub lenses: Option<DualFisheye>,
+    /// Strip geometry of an `Eac` picture (GoPro MAX `.360`), `None` for every other kind.
+    pub eac: Option<EacLayout>,
+    /// The pose of an `Equirectangular` picture as a 3 x 3 rotation (row-major, 9 values, the
+    /// meaning of `DualFisheye.level`), `None` without one.
+    pub level: Option<Vec<f64>>,
+}
+
+/// Strip geometry of an equi-angular cubemap picture (`ProjectionKind::Eac`), in pixels of one track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct EacLayout {
+    pub strip_width: u32,
+    pub height: u32,
+    pub core: u32,
+    pub margin: u32,
+    pub overlap: u32,
+}
+
+impl From<lc::EacLayout> for EacLayout {
+    fn from(l: lc::EacLayout) -> Self {
+        EacLayout {
+            strip_width: l.width(),
+            height: l.height,
+            core: l.core,
+            margin: l.margin,
+            overlap: l.overlap,
+        }
+    }
+}
+
+impl From<EacLayout> for lc::EacLayout {
+    fn from(l: EacLayout) -> Self {
+        lc::EacLayout {
+            core: l.core,
+            height: l.height,
+            margin: l.margin,
+            overlap: l.overlap,
+        }
+    }
 }
 
 /// One fisheye lens of a dual-fisheye frame (see `core/src/video360/projection.rs`): positions are normalised
@@ -136,10 +178,14 @@ impl From<lc::Projection> for Projection {
             yaw: p.yaw,
             pitch: p.pitch,
             roll: p.roll,
+            center_h: p.center_h,
+            center_v: p.center_v,
             coverage_h: p.coverage_h,
             coverage_v: p.coverage_v,
             source: p.source.into(),
             lenses: p.lenses.map(Into::into),
+            eac: p.eac.map(Into::into),
+            level: p.level.map(|m| m.iter().flatten().copied().collect()),
         }
     }
 }
@@ -152,10 +198,17 @@ impl From<Projection> for lc::Projection {
             yaw: p.yaw,
             pitch: p.pitch,
             roll: p.roll,
+            center_h: p.center_h,
+            center_v: p.center_v,
             coverage_h: p.coverage_h,
             coverage_v: p.coverage_v,
             source: p.source.into(),
             lenses: p.lenses.map(Into::into),
+            eac: p.eac.map(Into::into),
+            level: p
+                .level
+                .filter(|m| m.len() == 9)
+                .map(|m| [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]]),
         }
     }
 }
@@ -179,6 +232,24 @@ impl From<ProjectionOverride> for lc::ProjectionOverride {
             }
             ProjectionOverride::Equirectangular180 { stereo } => {
                 lc::ProjectionOverride::Equirectangular180 {
+                    stereo: stereo.into(),
+                }
+            }
+        }
+    }
+}
+
+impl From<lc::ProjectionOverride> for ProjectionOverride {
+    fn from(o: lc::ProjectionOverride) -> Self {
+        match o {
+            lc::ProjectionOverride::Flat => ProjectionOverride::Flat,
+            lc::ProjectionOverride::Equirectangular { stereo } => {
+                ProjectionOverride::Equirectangular {
+                    stereo: stereo.into(),
+                }
+            }
+            lc::ProjectionOverride::Equirectangular180 { stereo } => {
+                ProjectionOverride::Equirectangular180 {
                     stereo: stereo.into(),
                 }
             }

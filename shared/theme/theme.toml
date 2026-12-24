@@ -1,6 +1,6 @@
 # The interface values that are the same in the three apps (Windows, Linux, macOS): colours, sizes and
-# durations. Windows (windows/kit/build.rs) and Linux (linux/build.rs) generate Rust constants from this file
-# through shared/build/theme_values.rs; macOS generates Swift ones with macos/tools/gen-theme.py (run by
+# durations. Core (core/build.rs) generates Rust constants from this file through shared/build/theme_values.rs and
+# Windows and Linux take them from there; macOS generates Swift ones with macos/tools/gen-theme.py (run by
 # macos/build.sh). Each constant keeps the name it has always had: KEY in upper case in Rust, key in
 # lowerCamelCase in Swift (glass_light, rim and shadow_pad are called glassWash, rim/glassRim and
 # glassShadowReach/glassShadowDrop in Swift, see macos/tools/gen-theme.py).
@@ -64,9 +64,22 @@ shadow_drop = 4.0
 # ---- bottom bar
 audio_pad = 16.0
 audio_bar_h = 66.0
+# The single-row bar beside the cover: smaller buttons and gaps, and a shorter volume slider.
+audio_bar_radius = 12.0
+audio_bar_pad = 6.0
+audio_button_size = 32.0
+audio_play_size = 36.0
+audio_icon_size = 18.0
+audio_play_icon_size = 20.0
+audio_group_gap = 4.0
+audio_volume_w = 48.0
 audio_cover_radius = 10.0
 audio_cover_fraction = 0.4
 bar_max_w = 960.0
+# Narrowest the flexible seek track gets in the single-row bar, and the narrowest the whole bar stays while a
+# side panel takes the right of the window (fits Play, Mute, expanded Volume, min Seek, CC, Gear and Fullscreen).
+seek_min_w = 96.0
+bar_full_min_w = 424.0
 bar_h = 60.0
 bar_margin = 16.0
 bar_pad = 12.0
@@ -91,11 +104,20 @@ volume_track_h = 4.0
 knob_r = 6.0
 chapter_gap = 2.0
 bar_button_gap = 2.0
+# Between the groups of the bar, and between the speaker and the volume slider that opens beside it.
+bar_group_gap = 8.0
+bar_volume_gap = 4.0
+# The narrowest that slider is drawn while it opens.
+bar_volume_min_w = 8.0
 bar_icon_size = 24.0
 bar_volume_w = 64.0
 bar_knob_rest_r = 6.0
 bar_knob_hover_r = 8.0
 bar_time_pad = 16.0
+# The two times: their height (a pill, like the buttons) and the narrowest they get.
+time_box_h = 32.0
+bar_elapsed_min_w = 36.0
+bar_total_min_w = 40.0
 cc_underline_w = 16.0
 cc_underline_h = 2.0
 cc_underline_offset = 12.0
@@ -104,12 +126,18 @@ panel_icon_size = 20.0
 bar_slide = 11.0
 icon_size = 16.0
 play_icon_size = 20.0
+# From the text to the ends of the buttons above the bar (skip, next episode).
+prompt_pad_x = 16.0
 # ---- top bar
 top_h = 96.0
 top_pad_x = 24.0
 top_title_y = 13.0
 # ---- OSD, glyph, tooltip, empty state
 osd_top = 20.0
+# The widest an OSD message or notice pill gets.
+osd_w = 760.0
+# Slack added to the measured text width of a notice pill.
+osd_pill_slack = 4.0
 osd_pill_h = 44.0
 osd_pad_x = 20.0
 working_h = 34.0
@@ -141,6 +169,9 @@ empty_w = 448.0
 empty_h = 320.0
 empty_button_w = 154.0
 empty_button_h = 44.0
+# ---- 360 orientation sphere
+orient_size = 64.0
+orient_margin = 16.0
 # ---- Picture-in-Picture
 pip_w = 400.0
 pip_min_w = 240.0
@@ -148,6 +179,7 @@ pip_margin = 16.0
 pip_bar_h = 48.0
 pip_bar_margin = 8.0
 pip_bar_max_w = 240.0
+pip_bar_pad = 6.0
 # Width of the resize zone along the edges of the borderless window.
 pip_edge = 8.0
 pip_corner = 16.0
@@ -186,6 +218,9 @@ font_empty_name = 36.0
 audio_client_w = 440
 audio_client_h = 160
 audio_min_w = 360
+# Compact audio window: width when nothing is remembered, and the narrowest it can be made.
+audio_window_default_w = 660
+audio_window_min_w = 432
 
 [window_ints]
 # ---- window

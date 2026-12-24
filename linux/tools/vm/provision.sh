@@ -38,7 +38,7 @@ CONF
 sudo dconf update
 
 # Build dependencies.
-sudo dnf install -y gcc git rsync ffmpeg rustup \
+sudo dnf install -y gcc gcc-c++ git rsync ffmpeg rustup \
   gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel 'pkgconfig(mpv)' mpv-libs
 
 # Rust through rustup, like on Windows and Mac.

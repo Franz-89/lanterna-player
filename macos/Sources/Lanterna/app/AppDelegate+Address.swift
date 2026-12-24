@@ -28,8 +28,8 @@ extension AppDelegate {
             controls?.showError(Strings.text(.addressInvalid))
             return
         }
-        // As on Windows, a side panel makes room for the address that opens.
-        controls?.settingsPanel?.close()
+        // As on Windows, a side panel makes room for the address that opens. The photo editor asks first (`open`).
+        if controls?.isEditing != true { controls?.settingsPanel?.close() }
         open(.single(address))
         window.makeKeyAndOrderFront(nil)
     }

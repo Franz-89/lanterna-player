@@ -1,11 +1,13 @@
 //! Keeps the screen from blanking and the PC from sleeping while a file plays.
 //!
 //! GTK's `Application::inhibit` talks to the session (GNOME's session manager, or the desktop
-//! portal in a sandbox), so the same code works on Wayland and X11. Playing a video holds both the
-//! idle (screen blanking, screensaver) and the suspend inhibitor; an audio-only file holds only the
-//! suspend one, so the screen may still blank while music plays (what mpv does as well: its
-//! `stop-screensaver` only applies while there is a video track). Pausing, the end of the file,
-//! closing the window and the empty state release it.
+//! portal in a sandbox), so the same code works on Wayland and X11. What to hold is the core's
+//! decision (`keep_awake`): playing a video, a playing animation, a running slideshow or the clip
+//! of a motion photo holds both the idle (screen blanking, screensaver) and the suspend
+//! inhibitor; an audio-only file holds only the suspend one, so the screen may still blank while
+//! music plays (what mpv does as well: its `stop-screensaver` only applies while there is a video
+//! track); a still picture holds nothing.
+//! Pausing, the end of the file, closing the window and the empty state release it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -13,14 +15,17 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{ApplicationInhibitFlags as Flags, glib};
 
+use lanterna_core::media::profile::{KeepAwake, keep_awake};
+use lanterna_core::{MediaInfo, MediaProfile};
+
 use crate::app::controller::{Controller, Update};
 
-/// What to hold for the current playback; `None` when nothing should be held.
-pub fn wanted_flags(playing: bool, has_video: bool) -> Option<Flags> {
-    match (playing, has_video) {
-        (false, _) => None,
-        (true, true) => Some(Flags::IDLE | Flags::SUSPEND),
-        (true, false) => Some(Flags::SUSPEND),
+/// What to hold for what the core wants kept awake; `None` when nothing should be held.
+pub fn wanted_flags(keep: Option<KeepAwake>) -> Option<Flags> {
+    match keep {
+        None => None,
+        Some(KeepAwake::Display) => Some(Flags::IDLE | Flags::SUSPEND),
+        Some(KeepAwake::System) => Some(Flags::SUSPEND),
     }
 }
 
@@ -33,7 +38,8 @@ struct Inner {
     /// Flags the session refused: not asked again until what is wanted changes.
     refused: Cell<Option<Flags>>,
     has_media: Cell<bool>,
-    has_video: Cell<bool>,
+    /// What the kind of the open file allows.
+    profile: Cell<MediaProfile>,
     /// The window is closing: nothing is held again.
     released: Cell<bool>,
 }
@@ -55,25 +61,18 @@ impl Inhibitor {
             held: Cell::new(None),
             refused: Cell::new(None),
             has_media: Cell::new(false),
-            has_video: Cell::new(false),
+            profile: Cell::new(MediaProfile::default()),
             released: Cell::new(false),
         });
         if let Some(info) = controller.media() {
-            inner.has_media.set(true);
-            inner.has_video.set(info.video_width > 0);
+            inner.loaded(&info);
         }
         let weak = Rc::downgrade(&inner);
         controller.subscribe(move |controller, update| {
             let Some(inner) = weak.upgrade() else { return };
             match update {
-                Update::Opening => {
-                    inner.has_media.set(false);
-                    inner.has_video.set(false);
-                }
-                Update::Loaded(info) => {
-                    inner.has_media.set(true);
-                    inner.has_video.set(info.video_width > 0);
-                }
+                Update::Opening => inner.has_media.set(false),
+                Update::Loaded(info) => inner.loaded(info),
                 Update::State | Update::Ended(_) | Update::Failed(_) | Update::Error(_) => {}
                 _ => return,
             }
@@ -98,13 +97,23 @@ impl Inhibitor {
 }
 
 impl Inner {
+    fn loaded(&self, info: &MediaInfo) {
+        self.has_media.set(true);
+        self.profile.set(MediaProfile::for_info(info));
+    }
+
     fn update(&self, controller: &Controller) {
         if self.released.get() {
             return;
         }
         let st = controller.state();
-        let playing = self.has_media.get() && !st.paused && !st.eof_reached;
-        let want = wanted_flags(playing, self.has_video.get());
+        let want = wanted_flags(keep_awake(
+            self.has_media.get(),
+            self.profile.get(),
+            st.paused,
+            st.eof_reached,
+            st.picture_in_motion(),
+        ));
         if want == self.held.get() || (want.is_some() && want == self.refused.get()) {
             return;
         }

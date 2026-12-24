@@ -2,7 +2,9 @@
 use std::io;
 use std::path::Path;
 
-use lanterna_core::media::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::media::formats::{
+    AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, MODEL_EXTENSIONS, VIDEO_EXTENSIONS,
+};
 use windows::Win32::Foundation::{ERROR_MORE_DATA, WIN32_ERROR};
 use windows::Win32::System::Registry::*;
 use windows::core::PCWSTR;
@@ -20,6 +22,8 @@ const REGISTERED: &str = r"Software\RegisteredApplications";
 const VIDEO: &str = "Lanterna.VideoFile";
 const AUDIO: &str = "Lanterna.AudioFile";
 const VIDEO_360: &str = "Lanterna.Video360File";
+const IMAGE: &str = "Lanterna.ImageFile";
+const MODEL: &str = "Lanterna.ModelFile";
 /// Video extensions that belong to `VIDEO_360` instead of `VIDEO` (Insta360 and DJI 360 containers).
 const VIDEO_360_EXTENSIONS: &[&str] = &["insv", "osv"];
 /// Resource ids of the icons in lanterna.exe (windows/lanterna.rc). The registry refers to them by
@@ -27,6 +31,12 @@ const VIDEO_360_EXTENSIONS: &[&str] = &["insv", "osv"];
 const ICON_FILE_VIDEO: u32 = 2;
 const ICON_FILE_AUDIO: u32 = 3;
 const ICON_FILE_VIDEO_360: u32 = 4;
+const ICON_FILE_IMAGE: u32 = 5;
+const ICON_FILE_MODEL: u32 = 6;
+
+/// Formats that another program normally edits (drawings, Photoshop files, Blender files). Lanterna is
+/// listed in their "Open with" menu only; it is not offered on the Default apps page for them.
+pub const OPEN_WITH_ONLY_EXTENSIONS: &[&str] = &["svg", "svgz", "psd", "blend"];
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Value {
@@ -52,16 +62,21 @@ fn extensions() -> impl Iterator<Item = (String, &'static str)> {
     let progid = |ext: &str| {
         if VIDEO_360_EXTENSIONS.contains(&ext) {
             VIDEO_360
-        } else if AUDIO_EXTENSIONS.contains(&ext) {
-            AUDIO
         } else {
             VIDEO
         }
     };
-    VIDEO_EXTENSIONS
+    let video = VIDEO_EXTENSIONS
         .iter()
-        .chain(AUDIO_EXTENSIONS)
-        .map(move |ext| (format!(".{ext}"), progid(ext)))
+        .map(move |ext| (format!(".{ext}"), progid(ext)));
+    let others = [
+        (AUDIO, AUDIO_EXTENSIONS),
+        (IMAGE, IMAGE_EXTENSIONS),
+        (MODEL, MODEL_EXTENSIONS),
+    ]
+    .into_iter()
+    .flat_map(|(id, list)| list.iter().map(move |ext| (format!(".{ext}"), id)));
+    video.chain(others)
 }
 
 /// Values an older install wrote that the current plan replaces: the 360 extensions used to list
@@ -117,6 +132,16 @@ pub fn install_plan(
             &options.file_type_video_360,
             exe_icon(&exe, ICON_FILE_VIDEO_360),
         ),
+        (
+            IMAGE,
+            &options.file_type_image,
+            exe_icon(&exe, ICON_FILE_IMAGE),
+        ),
+        (
+            MODEL,
+            &options.file_type_model,
+            exe_icon(&exe, ICON_FILE_MODEL),
+        ),
     ] {
         let key = format!(r"{CLASSES}\{id}");
         string(&key, "", description);
@@ -131,7 +156,9 @@ pub fn install_plan(
     for (ext, id) in extensions() {
         string(&open_with(&ext), id, "");
         string(&format!(r"{APPLICATION}\SupportedTypes"), &ext, "");
-        string(&format!(r"{CAPABILITIES}\FileAssociations"), &ext, id);
+        if !OPEN_WITH_ONLY_EXTENSIONS.contains(&&ext[1..]) {
+            string(&format!(r"{CAPABILITIES}\FileAssociations"), &ext, id);
+        }
     }
     string(PRODUCT_KEY, "Language", &options.language);
     string(CAPABILITIES, "ApplicationName", "Lanterna");
@@ -182,6 +209,8 @@ pub fn uninstall_plan() -> Vec<Removal> {
         Removal::Tree(format!(r"{CLASSES}\{VIDEO}")),
         Removal::Tree(format!(r"{CLASSES}\{AUDIO}")),
         Removal::Tree(format!(r"{CLASSES}\{VIDEO_360}")),
+        Removal::Tree(format!(r"{CLASSES}\{IMAGE}")),
+        Removal::Tree(format!(r"{CLASSES}\{MODEL}")),
         Removal::Tree(APPLICATION.into()),
         Removal::Tree(CAPABILITIES.into()),
         Removal::Value(PRODUCT_KEY.into(), "AutoUpdate".into()),

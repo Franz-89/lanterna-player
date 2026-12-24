@@ -32,21 +32,30 @@ impl Inner {
             let s = self.s.borrow();
             s.wanted && s.loading == 0
         };
-        ready && !self.cast_active() && self.controller.state().duration > 0.0
+        ready
+            && self.profile().ab_loop
+            && !self.cast_active()
+            && self.controller.state().duration > 0.0
     }
 
     /// Another file was asked for: the gate stays closed until each request has loaded or failed.
     pub(crate) fn begin_loading(self: &Rc<Self>) {
         // The gear panel describes the file that is being replaced.
         self.close_gear();
+        // What a phone asked for was meant for the file that is going.
+        self.forget_phone_commands();
         let mut s = self.s.borrow_mut();
         s.loading = s.loading.saturating_add(1);
+        drop(s);
+        self.speech_opening();
     }
 
     /// A request for another file came to nothing.
-    pub(crate) fn end_loading_request(&self) {
+    pub(crate) fn end_loading_request(self: &Rc<Self>) {
         let mut s = self.s.borrow_mut();
         s.loading = s.loading.saturating_sub(1);
+        drop(s);
+        self.speech_open_refused();
     }
 
     /// Forgets the loop (and its marks on the bar) as another file is about to start.
@@ -102,7 +111,7 @@ impl Inner {
 
     /// Z: the picture fills the window, cropping what does not fit.
     pub(crate) fn toggle_fill_screen(self: &Rc<Self>) {
-        if self.is_audio() || self.is_360() || self.s.borrow().loading > 0 {
+        if !self.profile().fill_screen || self.is_360() || self.s.borrow().loading > 0 {
             return;
         }
         let enabled = {
@@ -123,10 +132,29 @@ impl Inner {
 
     /// Turns the picture to `degrees` on top of the file's own rotation (from the Rotate menu).
     pub(crate) fn rotate_video(&self, degrees: u32) {
-        if self.is_audio() || self.is_360() || self.s.borrow().loading > 0 {
+        if !self.profile().rotate || self.is_360() || self.s.borrow().loading > 0 {
             return;
         }
         self.controller.rotate(degrees);
+    }
+
+    /// Converts the open log recording with `choice` (from the Log colors menu).
+    pub(crate) fn set_log_colors(&self, choice: lanterna_core::media::log_video::LogColors) {
+        if let Some(loaded_at) = self.controller.media().map(|m| m.loaded_at) {
+            self.set_log_colors_for(loaded_at, choice);
+        }
+    }
+
+    /// The same for the load that reported `loaded_at` (a file dialog can return after another file began).
+    pub(crate) fn set_log_colors_for(
+        &self,
+        loaded_at: std::time::Instant,
+        choice: lanterna_core::media::log_video::LogColors,
+    ) {
+        if !self.profile().log_colors || self.s.borrow().loading > 0 {
+            return;
+        }
+        self.controller.set_log_colors(loaded_at, choice);
     }
 
     /// The core turned the picture: the shapes that depend on it follow (the preview aspect, the

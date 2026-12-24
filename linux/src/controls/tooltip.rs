@@ -6,12 +6,13 @@ use crate::app::state::alive;
 use crate::controls::layer::Tooltip;
 use crate::controls::layout;
 use crate::controls::layout::WidgetId;
-use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
+use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker};
 use crate::platform::util;
 use crate::{i18n, theme};
 use adw::prelude::*;
 use gtk::glib;
 use lanterna_core::media::address;
+use lanterna_core::media::thumbnails::bucket_of;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -66,20 +67,11 @@ impl Inner {
             let mut s = self.s.borrow_mut();
             let text = util::fmt_bar_time(secs);
             // A meaningful title as it is; a generic one ("Chapter 3", a timestamp) as "Chapter N".
-            let chapter = s
-                .chapters
-                .iter()
-                .enumerate()
-                .rev()
-                .find(|(_, start)| **start <= secs + 0.001)
-                .map(|(i, _)| {
-                    let title = s.chapter_titles.get(i).map_or("", |t| t.trim());
-                    if lanterna_core::media::chapters::is_generic_title(title) {
-                        i18n::chapter(i, "")
-                    } else {
-                        title.to_owned()
-                    }
-                });
+            let chapter = lanterna_core::media::chapters::index_at(&s.chapters, secs).map(|i| {
+                let title = s.chapter_titles.get(i).map_or("", String::as_str);
+                lanterna_core::media::chapters::shown_title(title)
+                    .map_or_else(|| i18n::chapter(i, ""), str::to_owned)
+            });
             let with_thumb = s.has_video
                 && s.media_path.is_some()
                 && preview_allowed

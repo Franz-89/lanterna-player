@@ -1,113 +1,29 @@
 //! The tooltips of the bar buttons and of the two times: they show once the pointer has rested on
-//! the control for `BAR_TOOLTIP_DELAY`, as "Name (key)" when the action has a key. Port of
-//! `tooltip_for_widget` and the timer in windows/src/controls/scrub.rs.
+//! the control for `BAR_TOOLTIP_DELAY`, as "Name (key)" when the action has a key. The words are core's.
 
 use crate::app::state::{Drag, Inner, alive};
 use crate::controls::layer::Tooltip;
 use crate::controls::layout::WidgetId;
-use crate::i18n::{self, Key};
-use crate::input::{self, Command};
+use crate::input::{KeyScope, text_of};
 use crate::theme;
 use adw::prelude::*;
 use gtk::glib;
+use lanterna_core::input::Platform;
 use std::rc::Rc;
-
-/// What the bar button `id` is called in its tooltip, with its key when it has one. `None` for the
-/// controls that have no tooltip (the seek bar shows the time under the pointer instead).
-pub(crate) fn tooltip_for_widget(
-    id: WidgetId,
-    view: &ButtonState,
-    with_key: &dyn Fn(Command) -> Option<String>,
-) -> Option<String> {
-    let label_with_key = |label: &str, cmd: Command| match with_key(cmd) {
-        Some(key) => i18n::text_with(Key::BarTooltipWithKey, &[("label", label), ("key", &key)]),
-        None => label.to_string(),
-    };
-    Some(match id {
-        WidgetId::Previous => label_with_key(i18n::acc_previous(), Command::PreviousFile),
-        WidgetId::PlayPause => {
-            let label = if view.ended {
-                i18n::acc_replay()
-            } else if view.paused {
-                i18n::acc_play()
-            } else {
-                i18n::acc_pause()
-            };
-            label_with_key(label, Command::TogglePause)
-        }
-        WidgetId::Next => label_with_key(i18n::acc_next(), Command::NextFile),
-        WidgetId::Mute => label_with_key(
-            if view.muted {
-                i18n::acc_unmute()
-            } else {
-                i18n::acc_mute()
-            },
-            Command::ToggleMute,
-        ),
-        WidgetId::Subtitles => {
-            if view.has_subtitles {
-                label_with_key(i18n::acc_subtitles(), Command::ToggleSubtitles)
-            } else {
-                i18n::subtitles_unavailable().to_string()
-            }
-        }
-        WidgetId::Settings => i18n::settings_title().to_string(),
-        WidgetId::Pip => label_with_key(i18n::picture_in_picture(), Command::TogglePip),
-        WidgetId::Cast => i18n::text(Key::AccCast).to_string(),
-        WidgetId::Fullscreen => label_with_key(
-            if view.fullscreen {
-                i18n::acc_windowed()
-            } else {
-                i18n::acc_fullscreen()
-            },
-            Command::ToggleFullscreen,
-        ),
-        WidgetId::Elapsed | WidgetId::Total => i18n::text(if view.show_remaining {
-            Key::ShowElapsedTime
-        } else {
-            Key::ShowRemainingTime
-        })
-        .to_string(),
-        WidgetId::Restore => i18n::pip_restore().to_string(),
-        WidgetId::Close => i18n::pip_close().to_string(),
-        _ => return None,
-    })
-}
-
-/// The player state a tooltip's wording depends on.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct ButtonState {
-    pub paused: bool,
-    pub ended: bool,
-    pub muted: bool,
-    pub has_subtitles: bool,
-    pub fullscreen: bool,
-    pub show_remaining: bool,
-}
 
 impl Inner {
     /// The tooltip text of `id` now (the volume shows its percentage).
     fn bar_tooltip_text(&self, id: WidgetId) -> Option<String> {
-        let st = self.controller.state();
-        let casting = self.cast_active();
-        let tv = self.cast_bar_overrides();
-        let muted = tv.as_ref().map_or(st.muted, |t| t.muted);
+        let facts = self.bar_facts();
         if id == WidgetId::Volume {
-            let volume = tv.as_ref().map_or(st.volume, |t| t.volume);
-            let value = if muted { 0.0 } else { volume };
+            let volume = self
+                .cast_bar_overrides()
+                .map_or(self.controller.state().volume, |t| t.volume);
+            let value = if facts.muted { 0.0 } else { volume };
             return Some(format!("{value:.0} %"));
         }
-        let view = ButtonState {
-            paused: tv.as_ref().map_or(st.paused, |t| t.paused),
-            ended: st.eof_reached && !casting,
-            muted,
-            has_subtitles: !self
-                .tracks_of(lanterna_core::TrackKind::Subtitle)
-                .is_empty(),
-            fullscreen: self.window.is_fullscreen(),
-            show_remaining: self.s.borrow().show_remaining,
-        };
-        tooltip_for_widget(id, &view, &input::tooltip_key)
+        let scope = KeyScope::for_state(self.s.borrow().wanted, self.profile());
+        facts.tooltip(id, Platform::Linux, scope, &text_of)
     }
 
     /// The control a tooltip may be going to describe: the one under the pointer, or a disabled one
@@ -120,7 +36,7 @@ impl Inner {
                 || s.drag != Drag::None
                 || s.pressed.is_some()
                 || s.popover_open
-                || s.panel_open
+                || (s.panel_open && !self.editing())
                 || s.hot == Some(WidgetId::Seek)
             {
                 return None;
@@ -211,6 +127,3 @@ impl Inner {
         true
     }
 }
-
-#[cfg(test)]
-mod tests;

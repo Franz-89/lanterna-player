@@ -4,30 +4,30 @@ use crate::app::App;
 use crate::app::{Drag, TIMER_IDLE};
 use crate::draw::anim::Target;
 use crate::theme;
+use lanterna_core::controls::{AutoHide, ControlsState};
 use std::time::{Duration, Instant};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, SPI_GETSCREENREADER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetTimer,
+    SystemParametersInfoW,
+};
+use windows::core::BOOL;
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct AutoHideState {
-    pub audio_mode: bool,
-    pub controls_visible: bool,
-    pub has_media: bool,
-    pub paused: bool,
-    pub eof_reached: bool,
-    pub settings_open: bool,
-    pub menu_open: bool,
-    pub volume_expanded: bool,
-}
+/// How often to look again while the controls are in use: a pointer that leaves them sends nothing.
+const IN_USE_CHECK: Duration = Duration::from_millis(500);
 
-pub(crate) fn can_auto_hide_with(s: AutoHideState) -> bool {
-    !s.audio_mode
-        && s.controls_visible
-        && s.has_media
-        && !s.paused
-        && !s.eof_reached
-        && !s.settings_open
-        && !s.menu_open
-        && !s.volume_expanded
+/// Whether a screen reader says that it runs. NVDA and JAWS do; Narrator does not, and nothing documented tells.
+fn screen_reader_runs() -> bool {
+    let mut on = BOOL::default();
+    // SAFETY: the parameter is a BOOL that outlives the call.
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETSCREENREADER,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
+        )
+    };
+    asked.is_ok() && on.as_bool()
 }
 
 impl App {
@@ -47,7 +47,7 @@ impl App {
         if !self.controls_wanted() {
             return;
         }
-        if self.win.audio {
+        if !self.profile.auto_hide {
             if !self.controls_visible || self.ui.as_ref().is_some_and(|u| u.controls_t() < 1.0) {
                 self.controls_visible = true;
                 self.dirty_bar = true;
@@ -84,17 +84,29 @@ impl App {
         self.schedule_idle();
     }
 
-    fn can_auto_hide(&self) -> bool {
-        can_auto_hide_with(AutoHideState {
-            audio_mode: self.win.audio,
-            controls_visible: self.controls_visible,
+    /// What the controls do now, by the rule of the core.
+    fn auto_hide(&self) -> AutoHide {
+        let in_use = self.volume_expanded()
+            || self.pointer_on_controls()
+            || self.drag != Drag::None
+            || self.pressed.is_some()
+            || self.focus.is_some()
+            || self.look.is_some()
+            || self.image_pan.is_some()
+            || self.model_drag.is_some()
+            || self.orient_pressed;
+        ControlsState {
+            visible: self.controls_visible,
             has_media: self.has_media,
+            profile: self.profile,
             paused: self.st.paused,
-            eof_reached: self.st.eof_reached,
-            settings_open: self.settings_open,
-            menu_open: self.menu_open,
-            volume_expanded: self.volume_expanded(),
-        })
+            ended: self.st.eof_reached,
+            something_open: self.settings_open || self.menu_open,
+            screen_reader: screen_reader_runs(),
+            in_use,
+            idle: self.last_activity.elapsed(),
+        }
+        .auto_hide(theme::HIDE_AFTER)
     }
 
     fn pointer_on_controls(&self) -> bool {
@@ -107,21 +119,19 @@ impl App {
     }
 
     pub(crate) fn schedule_idle(&mut self) {
-        if self.win.audio {
+        if !self.profile.auto_hide {
             return;
         }
+        let wait = match self.auto_hide() {
+            AutoHide::Stay => None,
+            AutoHide::InUse => Some(IN_USE_CHECK),
+            AutoHide::After(wait) => Some(wait),
+            AutoHide::Hide => Some(Duration::from_millis(30)),
+        };
         // SAFETY: plain timer calls on our own window.
         unsafe {
-            if self.can_auto_hide() {
-                let remaining = theme::HIDE_AFTER
-                    .saturating_sub(self.last_activity.elapsed())
-                    .max(Duration::from_millis(30));
-                SetTimer(
-                    Some(self.hwnd),
-                    TIMER_IDLE,
-                    remaining.as_millis() as u32,
-                    None,
-                );
+            if let Some(wait) = wait {
+                SetTimer(Some(self.hwnd), TIMER_IDLE, wait.as_millis() as u32, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd), TIMER_IDLE);
             }
@@ -129,30 +139,8 @@ impl App {
     }
 
     pub fn on_idle_timer(&mut self) {
-        if !self.can_auto_hide() {
+        if self.auto_hide() != AutoHide::Hide {
             self.schedule_idle();
-            return;
-        }
-        let busy = self.pointer_on_controls()
-            || self.drag != Drag::None
-            || self.pressed.is_some()
-            || self.focus.is_some()
-            || self.look.is_some()
-            || self.orient_pressed;
-        if busy || self.last_activity.elapsed() < theme::HIDE_AFTER {
-            // Check again later; a pointer resting on the controls keeps them.
-            let wait = if busy {
-                500
-            } else {
-                theme::HIDE_AFTER
-                    .saturating_sub(self.last_activity.elapsed())
-                    .as_millis()
-                    .max(30) as u32
-            };
-            // SAFETY: plain timer call.
-            unsafe {
-                SetTimer(Some(self.hwnd), TIMER_IDLE, wait, None);
-            }
             return;
         }
         self.hide_controls();
@@ -164,57 +152,41 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controls::bottom_bar::BottomBar;
-    use crate::controls::scrub::{
-        VolumeExpandState, VolumeExpandStep, decide_volume_expand, is_volume_expanded,
-    };
+    use lanterna_core::controls::{VolumeOpening, VolumeStep};
+
+    /// The controls may hide now, with only the volume slider deciding whether they are in use.
+    fn can_hide(opening: &VolumeOpening, open: f32) -> bool {
+        let state = ControlsState {
+            visible: true,
+            has_media: true,
+            profile: lanterna_core::MediaProfile::default(),
+            paused: false,
+            ended: false,
+            something_open: false,
+            screen_reader: false,
+            in_use: opening.is_open(open),
+            idle: theme::HIDE_AFTER,
+        };
+        state.auto_hide(theme::HIDE_AFTER) == AutoHide::Hide
+    }
 
     #[test]
-    fn auto_hide_tracks_volume_expand_lifecycle_to_exact_zero() {
-        let mut bar = BottomBar::new();
-        let can_hide = |b: &BottomBar, s: VolumeExpandState| {
-            let expanded =
-                is_volume_expanded(b.volume_expand_t(), s.expand_wanted, s.collapse_armed);
-            can_auto_hide_with(AutoHideState {
-                audio_mode: false,
-                controls_visible: true,
-                has_media: true,
-                paused: false,
-                eof_reached: false,
-                settings_open: false,
-                menu_open: false,
-                volume_expanded: expanded,
-            })
-        };
+    fn the_controls_stay_while_the_volume_slider_is_open_and_hide_again_at_exactly_zero() {
+        let mut opening = VolumeOpening::default();
+        assert!(can_hide(&opening, 0.0));
 
-        let mut state = VolumeExpandState {
-            expand_wanted: false,
-            collapse_armed: false,
-        };
-        assert!(can_hide(&bar, state));
+        // The pointer comes and leaves before the slider has any width: it is forgotten and the controls hide.
+        assert_eq!(opening.follow(true, true, 0.0), VolumeStep::Open);
+        assert!(!can_hide(&opening, 0.0));
+        assert_eq!(opening.follow(false, true, 0.0), VolumeStep::Cancel);
+        assert!(can_hide(&opening, 0.0));
 
-        // Hover then leave before the first tick: expansion cancels cleanly and auto-hide works.
-        let (s1, step) = decide_volume_expand(state, true, true, bar.volume_expand_t());
-        assert_eq!(step, VolumeExpandStep::StartExpand);
-        assert!(!can_hide(&bar, s1));
-        let (s2, step) = decide_volume_expand(s1, false, true, bar.volume_expand_t());
-        assert_eq!(step, VolumeExpandStep::CancelPendingExpand);
-        assert!(can_hide(&bar, s2));
-
-        // Hover, tick, leave, collapse through near-zero tolerance to exact 0.0: auto-hide resumes.
-        let (s3, _) = decide_volume_expand(s2, true, true, bar.volume_expand_t());
-        assert!(bar.set_volume_expand(0.5));
-        let (s4, step) = decide_volume_expand(s3, false, true, bar.volume_expand_t());
-        assert_eq!(step, VolumeExpandStep::ArmCollapseTimer);
-        assert!(!can_hide(&bar, s4));
-        state = VolumeExpandState {
-            expand_wanted: false,
-            collapse_armed: false,
-        };
-        assert!(bar.set_volume_expand(5e-5));
-        assert!(!can_hide(&bar, state));
-        assert!(bar.set_volume_expand(0.0));
-        assert_eq!(bar.volume_expand_t(), 0.0);
-        assert!(can_hide(&bar, state));
+        // The slider opens and the pointer leaves: the controls stay until it is closed all the way.
+        opening.follow(true, true, 0.0);
+        assert_eq!(opening.follow(false, true, 0.5), VolumeStep::CloseLater);
+        assert!(!can_hide(&opening, 0.5));
+        assert!(opening.closes());
+        assert!(!can_hide(&opening, 5e-5));
+        assert!(can_hide(&opening, 0.0));
     }
 }

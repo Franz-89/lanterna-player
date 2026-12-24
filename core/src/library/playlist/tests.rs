@@ -144,6 +144,28 @@ fn lists_sorted_videos_and_navigates_without_wrap() {
 }
 
 #[test]
+fn models_list_only_models_and_the_side_files_of_a_gltf_are_not_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let obj = touch(dir.path(), "a.obj");
+    let glb = touch(dir.path(), "b.glb");
+    let gltf = touch(dir.path(), "c.gltf");
+    let stl = touch(dir.path(), "d.STL");
+    let mkv = touch(dir.path(), "e.mkv");
+    let png = touch(dir.path(), "c.png");
+    touch(dir.path(), "c.bin");
+    touch(dir.path(), "f.mp3");
+
+    let all = [obj.clone(), glb, gltf, stl];
+    assert_eq!(FolderPlaylist::for_file(&obj).items(), &all);
+    assert_eq!(FolderPlaylist::for_file(&all[2]).items(), &all);
+    assert_eq!(
+        FolderPlaylist::for_file(&mkv).items(),
+        std::slice::from_ref(&mkv)
+    );
+    assert!(!FolderPlaylist::for_file(&png).items().contains(&obj));
+}
+
+#[test]
 fn lists_siblings_of_the_opened_files_kind() {
     let dir = tempfile::tempdir().unwrap();
     let mp3 = touch(dir.path(), "a.mp3");
@@ -166,6 +188,58 @@ fn explicit_selection_keeps_input_order_and_filters_extensions() {
     assert_eq!(pl.items(), &paths);
     assert_eq!(pl.current(), Some(paths[0].as_path()));
     assert_eq!(pl.next(), Some(paths[1].as_path()));
+}
+
+#[test]
+fn two_or_more_files_handed_over_are_a_selection_and_a_folder_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b, cover] = ["a.mkv", "b.mkv", "cover.jpg"].map(|n| touch(dir.path(), n));
+    assert!(FolderPlaylist::from_files([&a, &b]).is_selection());
+    assert!(FolderPlaylist::from_selection([&a, &b], Some(&b)).is_selection());
+    // What is left of the request counts: one file is no selection.
+    let text = touch(dir.path(), "notes.txt");
+    assert!(!FolderPlaylist::from_files([&a, &text]).is_selection());
+    let song = touch(dir.path(), "song.mp3");
+    assert!(!FolderPlaylist::from_files([&song, &cover]).is_selection());
+    let lenses = ["VID_1_00_001.insv", "VID_1_10_001.insv"].map(|n| touch(dir.path(), n));
+    assert!(!FolderPlaylist::from_files(&lenses).is_selection());
+    assert!(FolderPlaylist::from_files([&lenses[1], &a]).is_selection());
+    assert!(!FolderPlaylist::from_files([&a]).is_selection());
+    assert!(!FolderPlaylist::for_file(&a).is_selection());
+}
+
+#[test]
+fn a_selection_stays_one_wherever_the_user_goes_in_it() {
+    let mut pl = FolderPlaylist::from_files(["a.mkv", "b.mkv", "c.mkv"]);
+    pl.set_repeat(Repeat::Folder);
+    pl.set_shuffle(true);
+    assert!(pl.is_selection());
+    for _ in 0..4 {
+        pl.next();
+    }
+    pl.previous();
+    pl.set_shuffle(false);
+    pl.select(2);
+    pl.set_current_path(Path::new("c.mkv"));
+    pl.next();
+    assert!(pl.is_selection());
+    assert!(pl.clone().is_selection());
+}
+
+#[test]
+fn an_entry_gives_way_only_when_going_on_in_a_selection() {
+    let mut pl = FolderPlaylist::from_files(["a.mkv", "b.mkv", "c.mkv"]);
+    assert!(pl.gives_way());
+    pl.next();
+    assert!(pl.gives_way());
+    pl.previous();
+    assert!(!pl.gives_way());
+    pl.next();
+    pl.select(2);
+    assert!(!pl.gives_way());
+    let mut folder = FolderPlaylist::from_files(["a.mkv"]);
+    folder.next();
+    assert!(!folder.gives_way());
 }
 
 #[test]
@@ -249,6 +323,40 @@ fn shuffled_folder_repeat_draws_a_permutation_at_each_boundary() {
     let mut sorted = pl.items().to_vec();
     sorted.sort();
     assert_eq!(sorted, paths);
+}
+
+#[test]
+fn peeking_names_the_entry_next_moves_to_without_moving() {
+    let paths = ["a.mkv", "b.mkv", "c.mkv"].map(PathBuf::from);
+    let mut pl = FolderPlaylist::from_files(&paths);
+    assert_eq!(pl.peek_next(), Some(Path::new("b.mkv")));
+    assert_eq!(pl.index(), 0);
+    pl.next();
+    assert_eq!(pl.peek_next(), Some(Path::new("c.mkv")));
+    pl.next();
+    // The end of the list: `next` stops there, unless the folder repeats.
+    assert_eq!(pl.peek_next(), None);
+    pl.set_repeat(Repeat::File);
+    assert_eq!(pl.peek_next(), None);
+    pl.set_repeat(Repeat::Folder);
+    assert_eq!(pl.peek_next(), Some(Path::new("a.mkv")));
+    assert_eq!(pl.next(), Some(Path::new("a.mkv")));
+    assert_eq!(pl.index(), 0);
+
+    // Mid-list, a shuffled playlist knows its next entry too; at the wrap it draws a new order.
+    pl.enable_shuffle(7);
+    let after = pl.items()[1].clone();
+    assert_eq!(pl.peek_next(), Some(after.as_path()));
+    assert_eq!(pl.next(), Some(after.as_path()));
+    pl.next();
+    assert_eq!(pl.peek_next(), None);
+    pl.set_repeat(Repeat::Off);
+    assert_eq!(pl.peek_next(), None);
+
+    assert_eq!(
+        FolderPlaylist::from_files(Vec::<PathBuf>::new()).peek_next(),
+        None
+    );
 }
 
 #[test]
@@ -346,7 +454,7 @@ fn several_dropped_files_are_one_playlist_in_the_order_received() {
 
 #[test]
 fn a_drop_without_media_opens_the_first_file() {
-    let p = paths(&["/a/notes.txt", "/a/pic.png"]);
+    let p = paths(&["/a/notes.txt", "/a/doc.pdf"]);
     assert_eq!(
         prepare_open(p, DROP),
         OpenSelection::Single(PathBuf::from("/a/notes.txt"))
@@ -426,4 +534,194 @@ fn names_that_differ_only_in_case_are_told_apart() {
         assert_eq!(list.items().len(), 2);
         assert_eq!(list.current(), Some(opened.as_path()));
     }
+}
+
+fn write_mpl(path: &Path, items: &[(&str, f64)]) {
+    let mut play_items = Vec::new();
+    for (clip, dur) in items {
+        let mut body = Vec::new();
+        body.extend_from_slice(clip.as_bytes());
+        body.extend_from_slice(b"M2TS\x00\x05\x00");
+        body.extend_from_slice(&27_000_u32.to_be_bytes());
+        body.extend_from_slice(&(27_000 + (*dur * 45_000.0).round() as u32).to_be_bytes());
+        body.extend_from_slice(&[0u8; 12]);
+        play_items.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        play_items.extend_from_slice(&body);
+    }
+    let mut out = b"MPLS0100".to_vec();
+    out.extend_from_slice(&40_u32.to_be_bytes());
+    out.resize(40, 0);
+    out.extend_from_slice(&((6 + play_items.len()) as u32).to_be_bytes());
+    out.extend_from_slice(&0_u16.to_be_bytes());
+    out.extend_from_slice(&(items.len() as u16).to_be_bytes());
+    out.extend_from_slice(&0_u16.to_be_bytes());
+    out.extend_from_slice(&play_items);
+    std::fs::write(path, out).unwrap();
+}
+
+#[test]
+fn avchd_folder_and_single_mts_open_in_recording_order_with_mpl_joins() {
+    let dir = tempfile::tempdir().unwrap();
+    let bdmv = dir.path().join("AVCHD").join("BDMV");
+    let stream = bdmv.join("STREAM");
+    let playlist = bdmv.join("PLAYLIST");
+    std::fs::create_dir_all(&stream).unwrap();
+    std::fs::create_dir_all(&playlist).unwrap();
+    let c0 = touch(&stream, "00000.MTS");
+    let c1 = touch(&stream, "00001.MTS");
+    let c2 = touch(&stream, "00002.MTS");
+    write_mpl(&playlist.join("00000.MPL"), &[("00002", 4.0)]);
+    write_mpl(
+        &playlist.join("00001.MPL"),
+        &[("00000", 2.0), ("00001", 3.0)],
+    );
+
+    let folder_list = FolderPlaylist::for_avchd(dir.path()).unwrap();
+    assert_eq!(folder_list.items(), &[c0.clone(), c2.clone()]);
+    assert_eq!(folder_list.index(), 0);
+
+    let (mts_list, split) = FolderPlaylist::for_open(&c1);
+    assert_eq!(mts_list.items(), &[c0.clone(), c2]);
+    assert_eq!(mts_list.index(), 0);
+    assert_eq!(mts_list.current(), Some(c0.as_path()));
+    let (recording, start) = split.unwrap();
+    assert_eq!(recording.first(), c0);
+    assert!((start - 2.0).abs() < 1e-6);
+
+    assert_eq!(
+        prepare_open(
+            vec![dir.path().to_path_buf()],
+            OpenSelectionPolicy {
+                skip_directories: false,
+                media_first: true,
+                prune_missing: true,
+            }
+        ),
+        OpenSelection::Single(dir.path().to_path_buf())
+    );
+}
+
+#[test]
+fn folder_playlists_keep_mpeg_mod_and_exclude_tracker_mod_and_raw() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = touch(dir.path(), "a.mp4");
+    let mpeg_mod = dir.path().join("b.MOD");
+    std::fs::write(&mpeg_mod, b"\x00\x00\x01\xba\x44\x00\x04\x00").unwrap();
+    let tracker_mod = dir.path().join("c.mod");
+    std::fs::write(&tracker_mod, b"TRACKER\x00\x00\x00\x00\x00").unwrap();
+    for raw in ["d.r3d", "e.ari", "f.arx", "g.crm", "h.braw"] {
+        touch(dir.path(), raw);
+    }
+
+    let list = FolderPlaylist::for_file(&video);
+    assert_eq!(list.items(), &[video.clone(), mpeg_mod.clone()]);
+    // The selection filter only looks at names; the playlist builder reads the `.mod` header.
+    assert_eq!(
+        FolderPlaylist::from_files([&tracker_mod, &video]).items(),
+        std::slice::from_ref(&video)
+    );
+    assert_eq!(
+        prepare_open(
+            vec![tracker_mod.clone(), video.clone()],
+            OpenSelectionPolicy {
+                media_first: true,
+                ..OpenSelectionPolicy::default()
+            }
+        ),
+        OpenSelection::Playlist(vec![tracker_mod, video])
+    );
+}
+
+#[test]
+fn photo_folder_lists_photos_and_videos() {
+    let dir = tempfile::tempdir().unwrap();
+    let img1 = touch(dir.path(), "IMG_001.jpg");
+    let clip = touch(dir.path(), "IMG_002.mp4");
+    let img2 = touch(dir.path(), "IMG_003.png");
+    let _song = touch(dir.path(), "track.flac");
+    let _note = touch(dir.path(), "readme.txt");
+
+    let list = FolderPlaylist::for_file(&img1);
+    assert_eq!(list.items(), [img1.clone(), clip, img2]);
+    assert_eq!(list.current(), Some(img1.as_path()));
+}
+
+#[test]
+fn video_opened_keeps_video_only_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let _img = touch(dir.path(), "IMG_001.jpg");
+    let clip1 = touch(dir.path(), "IMG_002.mp4");
+    let clip2 = touch(dir.path(), "IMG_003.mkv");
+    let _song = touch(dir.path(), "track.mp3");
+
+    let list = FolderPlaylist::for_file(&clip1);
+    assert_eq!(list.items(), [clip1.clone(), clip2]);
+    assert_eq!(list.current(), Some(clip1.as_path()));
+}
+
+#[test]
+fn album_cover_is_not_a_playlist_entry() {
+    let policy = OpenSelectionPolicy {
+        media_first: true,
+        ..OpenSelectionPolicy::default()
+    };
+    let album = paths(&["cover.jpg", "01.flac", "02.flac"]);
+    assert_eq!(
+        prepare_open(album.clone(), policy),
+        OpenSelection::Playlist(paths(&["01.flac", "02.flac"]))
+    );
+    assert_eq!(
+        FolderPlaylist::from_files(&album).items(),
+        paths(&["01.flac", "02.flac"])
+    );
+    assert_eq!(
+        prepare_open(paths(&["cover.jpg", "01.flac"]), policy),
+        OpenSelection::Single(PathBuf::from("01.flac"))
+    );
+
+    // Pure image selections and mixed image+video selections keep all items.
+    let photos = paths(&["a.jpg", "b.png"]);
+    assert_eq!(
+        prepare_open(photos.clone(), policy),
+        OpenSelection::Playlist(photos.clone())
+    );
+    assert_eq!(FolderPlaylist::from_files(&photos).items(), photos);
+
+    let camera = paths(&["a.jpg", "clip.mp4", "b.webp"]);
+    assert_eq!(
+        prepare_open(camera.clone(), policy),
+        OpenSelection::Playlist(camera.clone())
+    );
+    assert_eq!(FolderPlaylist::from_files(&camera).items(), camera);
+}
+
+#[test]
+fn an_open_request_with_addresses_and_files_follows_one_rule() {
+    let a = PathBuf::from("https://example.com/a.mp4");
+    let b = PathBuf::from("https://example.com/b.mp4");
+    let f = PathBuf::from("/media/f.mkv");
+    let g = PathBuf::from("/media/g.mkv");
+    assert_eq!(split_addresses(vec![]), (OpenTarget::Nothing, None));
+    assert_eq!(
+        split_addresses(vec![a.clone()]),
+        (OpenTarget::Address(a.clone()), None)
+    );
+    assert_eq!(
+        split_addresses(vec![a.clone(), b.clone()]),
+        (
+            OpenTarget::Address(a.clone()),
+            Some(OpenNotice::SeveralAddresses)
+        )
+    );
+    assert_eq!(
+        split_addresses(vec![f.clone(), g.clone()]),
+        (OpenTarget::Files(vec![f.clone(), g.clone()]), None)
+    );
+    assert_eq!(
+        split_addresses(vec![f.clone(), a, g.clone(), b]),
+        (
+            OpenTarget::Files(vec![f, g]),
+            Some(OpenNotice::AddressWithFiles)
+        )
+    );
 }

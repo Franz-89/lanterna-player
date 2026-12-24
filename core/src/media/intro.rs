@@ -14,14 +14,19 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::tracks::pcm;
-use crate::cast::controller::{CANCELLED, run_stderr_cancellable};
+use crate::common::process::{CANCELLED, run_stderr_cancellable};
 use crate::common::util::{canonical_media_path, file_identity, fnv1a64, lock, write_atomic};
 
 pub mod fingerprint;
 pub mod matching;
+pub mod session;
 
 pub use fingerprint::{FPS, Fingerprint};
 pub use matching::Found;
+pub use session::{
+    ClearOutcome, DiskScanner, IntroReport, IntroReporter, IntroScanner, IntroSession, LookupStart,
+    MarkRefusal,
+};
 
 /// How much of an episode is searched, from its start.
 pub const SEARCH_SECONDS: f64 = 900.0;

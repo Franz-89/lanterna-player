@@ -1,11 +1,16 @@
-//! Downloads one pinned file over HTTPS (the speech components on Linux and macOS): through a
-//! partial file, with progress and cancellation, then the size and SHA-256 are checked before the
-//! file is renamed into place. Redirects are followed only to `https` addresses (GitHub and Hugging
-//! Face send the files from their CDNs).
+//! Downloads one pinned file (the speech components, the Windows updater): through a partial file,
+//! with progress and cancellation, then the size and SHA-256 are checked before the file is renamed
+//! into place. This module is the whole procedure; what differs per platform is only the
+//! [`Transport`] that fetches the bytes of one address (`ureq` on Linux and macOS, WinHTTP on
+//! Windows, with the system proxy and certificates).
+//!
+//! A transport also keeps the rules of the connection: it follows redirects only as far as its
+//! platform allows (never from `https` to plain `http`) and never reads without a time limit.
 
 use std::fs::OpenOptions;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -13,11 +18,17 @@ pub use crate::common::resume::{Resume, part_path, resume_decision};
 pub use crate::common::util::decode_hex_32;
 use sha2::{Digest, Sha256};
 
-/// Why [`fetch_verified`] did not leave a file behind.
+#[cfg(feature = "https-download")]
+mod ureq_transport;
+#[cfg(feature = "https-download")]
+pub use ureq_transport::{UreqTransport, fetch_verified};
+
+/// Why [`fetch_verified_with`] did not leave a file behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FetchError {
     Cancelled,
-    /// The connection or the server failed.
+    /// The connection or the server failed, or the bytes stopped before the end (the partial
+    /// file is kept for the next try).
     Network(String),
     /// The disk refused the file.
     Disk(String),
@@ -27,10 +38,32 @@ pub enum FetchError {
 
 /// The `Disk` text of a download that found its partial file in use by another one.
 const BUSY: &str = "the file is being downloaded by another run";
-/// Redirects followed before giving up.
-const MAX_REDIRECTS: usize = 5;
 /// No byte for this long: the connection is dead.
-const STALL: Duration = Duration::from_secs(60);
+pub const STALL: Duration = Duration::from_secs(60);
+
+/// Where a [`Transport`] puts what it receives.
+pub trait Sink {
+    /// The answer to the request: its status, `Content-Range` and `Content-Length`. Redirects are
+    /// the transport's business; this is the final answer. `false` means stop: the transport ends
+    /// without an error, the download already knows why.
+    fn answer(
+        &mut self,
+        status: u16,
+        content_range: Option<&str>,
+        content_length: Option<u64>,
+    ) -> bool;
+    /// The next bytes of the body. `false` means stop, as above (cancelled, or too many bytes).
+    fn data(&mut self, bytes: &[u8]) -> bool;
+}
+
+/// One platform's way of fetching an address, over a connection it opens for the call.
+pub trait Transport: Send + Sync + 'static {
+    /// GETs `url` (with `Range: bytes=<from>-` when `range_from` is set), calls `sink.answer` once
+    /// and then `sink.data` for each block, and returns when the body is complete, the sink asked
+    /// to stop (`Ok`) or the connection failed (the text of the failure). It must give up on its
+    /// own after a stretch without data: it runs on a thread that nobody can interrupt.
+    fn get(&self, url: &str, range_from: Option<u64>, sink: &mut dyn Sink) -> Result<(), String>;
+}
 
 enum Piece {
     /// What the answer to the (ranged) request means; always the first piece.
@@ -40,10 +73,73 @@ enum Piece {
     Failed(FetchError),
 }
 
+/// Judges the answer and hands the body to the download over a channel.
+struct ChannelSink<'a> {
+    tx: &'a SyncSender<Piece>,
+    /// `(offset, pinned size)` of a resumed request.
+    range: Option<(u64, u64)>,
+    size: u64,
+}
+
+impl ChannelSink<'_> {
+    fn fail(&self, e: FetchError) -> bool {
+        let _ = self.tx.send(Piece::Failed(e));
+        false
+    }
+}
+
+impl Sink for ChannelSink<'_> {
+    fn answer(
+        &mut self,
+        status: u16,
+        content_range: Option<&str>,
+        content_length: Option<u64>,
+    ) -> bool {
+        let mode = match self.range {
+            None if status == 200 => Resume::FromStart,
+            None => return self.fail(FetchError::Network(format!("status {status}"))),
+            Some((offset, total)) if matches!(status, 200 | 206 | 416) => {
+                resume_decision(offset, status, content_range, total)
+            }
+            Some(_) => return self.fail(FetchError::Network(format!("status {status}"))),
+        };
+        if mode != Resume::Refetch {
+            // The pinned size is the size of the file: a body announced with another length than
+            // what is still missing is the wrong file, refused before a byte of it is written.
+            let kept = if mode == Resume::Append {
+                self.range.map_or(0, |(offset, _)| offset)
+            } else {
+                0
+            };
+            if content_length.is_some_and(|len| len != self.size.saturating_sub(kept)) {
+                // On a resumed request the answer may come from a captive portal or a changed
+                // file: the kept bytes are not at fault, so they stay for the next try.
+                return self.fail(if self.range.is_some() {
+                    FetchError::Network("the answer has the wrong length".into())
+                } else {
+                    FetchError::Corrupt
+                });
+            }
+        }
+        self.tx.send(Piece::Mode(mode)).is_ok() && mode != Resume::Refetch
+    }
+
+    fn data(&mut self, bytes: &[u8]) -> bool {
+        self.tx.send(Piece::Data(bytes.to_vec())).is_ok()
+    }
+}
+
 /// The SHA-256 of a file, read in pieces.
 pub fn sha256_file(path: &Path) -> std::io::Result<[u8; 32]> {
+    sha256_reader(&mut std::fs::File::open(path)?)
+}
+
+/// The SHA-256 of what `file` holds from its start. On Windows the partial file is locked while
+/// it is written and a second handle could not read it, so it is hashed through the one that holds
+/// the lock.
+fn sha256_reader(file: &mut std::fs::File) -> std::io::Result<[u8; 32]> {
     use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
+    file.seek(SeekFrom::Start(0))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
     loop {
@@ -55,9 +151,25 @@ pub fn sha256_file(path: &Path) -> std::io::Result<[u8; 32]> {
     }
 }
 
+/// Whether `url` may be fetched: `https` only. Plain `http` to this PC is accepted in debug builds
+/// and tests, for the local test servers and the debug update feed; a release build never speaks
+/// plain `http` for a download.
+pub fn check_url(url: &str) -> Result<(), String> {
+    let parsed = crate::common::http::parse_url(url).ok_or("not a usable address")?;
+    if parsed.https {
+        return Ok(());
+    }
+    let loopback = matches!(parsed.host.as_str(), "127.0.0.1" | "localhost" | "::1");
+    if loopback && cfg!(any(test, debug_assertions)) {
+        Ok(())
+    } else {
+        Err("only https addresses are downloaded".into())
+    }
+}
+
 /// The address a redirect from `current` to `location` leads to; only `https` is allowed, whatever
-/// the first address was.
-fn redirect_target(current: &str, location: &str) -> Result<String, FetchError> {
+/// the first address was. Every transport follows redirects through this rule, by hand.
+pub fn redirect_target(current: &str, location: &str) -> Result<String, String> {
     let absolute = if let Some(rest) = location.strip_prefix("//") {
         // Protocol-relative: another host, same scheme (only https passes below).
         format!("https://{rest}")
@@ -70,115 +182,26 @@ fn redirect_target(current: &str, location: &str) -> Result<String, FetchError> 
     } else {
         location.to_string()
     };
-    if absolute.starts_with("https://") {
+    if absolute.starts_with("https://") && crate::common::http::parse_url(&absolute).is_some() {
         Ok(absolute)
     } else {
-        Err(FetchError::Network(
-            "redirect to an address that is not https".into(),
-        ))
+        Err("redirect to an address that is not https".into())
     }
 }
 
-/// Opens `url` (following redirects) and sends the body in pieces; runs on its own thread so that
-/// a connection that hangs never blocks the cancellation. `range` is `(offset, total size)` of a
-/// resumed download: the request asks for the bytes from `offset` on and the first piece says what the
-/// answer means (see [`resume_decision`]).
-fn read_body(
-    url: &str,
-    version: &str,
-    stall: Duration,
-    range: Option<(u64, u64)>,
-    tx: &SyncSender<Piece>,
-) {
-    let result = (|| -> Result<(), FetchError> {
-        // `ring` has no post-quantum key exchange (rustls marks it deprecated for that); the
-        // alternative, aws-lc, needs a C++ toolchain, and the hash of the file is checked anyway.
-        #[allow(deprecated, reason = "ring is the provider that builds without CMake")]
-        let provider = rustls::crypto::ring::default_provider();
-        let tls = ureq::tls::TlsConfig::builder()
-            .unversioned_rustls_crypto_provider(std::sync::Arc::new(provider))
-            .build();
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .http_status_as_error(false)
-            .user_agent(format!("Lanterna/{version}"))
-            .timeout_connect(Some(Duration::from_secs(20)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
-            // Each read of the transport, the body's included: a server that stops sending ends
-            // this thread by itself even when nobody is waiting for it any more. A slow download that
-            // keeps delivering data is never cut, whatever its total time.
-            .timeout_per_read(Some(stall))
-            .build()
-            .into();
-        let mut current = url.to_string();
-        for _ in 0..=MAX_REDIRECTS {
-            let mut request = agent.get(&current);
-            if let Some((offset, _)) = range {
-                request = request.header("Range", format!("bytes={offset}-"));
-            }
-            let mut response = request
-                .call()
-                .map_err(|e| FetchError::Network(e.to_string()))?;
-            let status = response.status().as_u16();
-            match status {
-                200 | 206 | 416 => {
-                    let (offset, total) = range.unwrap_or((0, 0));
-                    let content_range = response
-                        .headers()
-                        .get("content-range")
-                        .and_then(|v| v.to_str().ok());
-                    let mode = if range.is_none() && status == 200 {
-                        Resume::FromStart
-                    } else {
-                        resume_decision(offset, status, content_range, total)
-                    };
-                    if mode == Resume::Refetch {
-                        let _ = tx.send(Piece::Mode(mode));
-                        return Ok(());
-                    }
-                    if tx.send(Piece::Mode(mode)).is_err() {
-                        return Ok(());
-                    }
-                    let mut body = response.body_mut().as_reader();
-                    let mut buffer = vec![0u8; 64 * 1024];
-                    loop {
-                        match body.read(&mut buffer) {
-                            Ok(0) => return Ok(()),
-                            Ok(n) => {
-                                if tx.send(Piece::Data(buffer[..n].to_vec())).is_err() {
-                                    return Ok(());
-                                }
-                            }
-                            Err(e) => {
-                                return Err(FetchError::Network(format!(
-                                    "the response was cut short: {e}"
-                                )));
-                            }
-                        }
-                    }
-                }
-                301 | 302 | 303 | 307 | 308 => {
-                    let location = response
-                        .headers()
-                        .get("location")
-                        .and_then(|v| v.to_str().ok())
-                        .map(str::to_string);
-                    let location = location.ok_or_else(|| {
-                        FetchError::Network(format!("status {status} without a location"))
-                    })?;
-                    current = redirect_target(&current, &location)?;
-                }
-                other => return Err(FetchError::Network(format!("status {other}"))),
-            }
-        }
-        Err(FetchError::Network("too many redirects".into()))
-    })();
-    let _ = tx.send(match result {
-        Ok(()) => Piece::End,
-        Err(e) => Piece::Failed(e),
-    });
+/// Redirects a transport follows before giving up.
+pub const MAX_REDIRECTS: usize = 5;
+
+/// What the length of the finished file says: a file shorter than the pinned size was cut off (a
+/// network failure, the bytes are kept for the next try), a longer one is wrong.
+fn check_length(on_disk: u64, size: u64) -> Result<(), FetchError> {
+    match on_disk.cmp(&size) {
+        std::cmp::Ordering::Less => Err(FetchError::Network(format!(
+            "truncated response: {on_disk} of {size} bytes"
+        ))),
+        std::cmp::Ordering::Equal => Ok(()),
+        std::cmp::Ordering::Greater => Err(FetchError::Corrupt),
+    }
 }
 
 /// Deletes the `.part` files under `root` that were last written more than `older_than` ago: what a
@@ -207,32 +230,37 @@ pub fn remove_stale_parts(root: &Path, older_than: Duration) -> usize {
     removed
 }
 
-/// Downloads `url` to `dest` through the partial file `<dest>.part` next to it, then checks its size and
-/// SHA-256 (lowercase hex) before renaming it into place. `progress(bytes so far)` returning false cancels;
-/// it is also called while no data arrives, so a cancel is seen within a fraction of a second.
+/// Downloads `url` to `dest` with `transport` through the partial file next to it (named after the
+/// file's hash, see [`part_path`]), then checks its size and SHA-256 (lowercase hex) before renaming it
+/// into place. `progress(bytes so far)` returning false cancels; it is also called while no data
+/// arrives, so a cancel is seen within a fraction of a second.
 ///
 /// The partial file is kept when the transfer is interrupted (`Network`, `Cancelled`) and the next call
 /// continues it with `Range: bytes=<length>-` when the server answers `206` for exactly those bytes
-/// (see [`resume_decision`]); any other answer starts again from the first byte. After a resume the
-/// whole file, the kept bytes included, is hashed before the rename. On `Corrupt` and `Disk` the
-/// partial file is removed. A partial file is locked while it is written: a second download of the
-/// same target at the same time fails with `Disk`.
-pub fn fetch_verified(
+/// (see [`resume_decision`]); any other answer starts again from the first byte. A partial file of
+/// another pinned file (another hash) is never continued: it has another name. The hash is computed
+/// while the bytes arrive, unless the download was resumed: then the whole file, the kept bytes
+/// included, is hashed before the rename. On `Corrupt` and `Disk` the partial file is removed. A
+/// partial file is locked while it is written: a second download of the same target at the same time
+/// fails with `Disk`.
+pub fn fetch_verified_with(
+    transport: &Arc<dyn Transport>,
     url: &str,
-    version: &str,
     dest: &Path,
     size: u64,
     sha256: &str,
     progress: &mut dyn FnMut(u64) -> bool,
 ) -> Result<(), FetchError> {
     let expected = decode_hex_32(sha256).ok_or(FetchError::Corrupt)?;
+    check_url(url).map_err(FetchError::Network)?;
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).map_err(|e| FetchError::Disk(e.to_string()))?;
     }
-    let part = part_path(dest);
+    let part = part_path(dest, &expected);
     let result = (|| {
         let mut file = OpenOptions::new()
             .create(true)
+            .read(true)
             .write(true)
             .truncate(false)
             .open(&part)
@@ -264,11 +292,22 @@ pub fn fetch_verified(
             let mut asked = offset;
             loop {
                 let (tx, rx) = sync_channel(8);
-                let (url, version) = (url.to_string(), version.to_string());
+                let (transport, url) = (Arc::clone(transport), url.to_string());
                 let range = (asked > 0).then_some((asked, size));
                 std::thread::Builder::new()
                     .name("lanterna-download".into())
-                    .spawn(move || read_body(&url, &version, STALL, range, &tx))
+                    .spawn(move || {
+                        let mut sink = ChannelSink {
+                            tx: &tx,
+                            range,
+                            size,
+                        };
+                        let result = transport.get(&url, range.map(|(from, _)| from), &mut sink);
+                        let _ = tx.send(match result {
+                            Ok(()) => Piece::End,
+                            Err(e) => Piece::Failed(FetchError::Network(e)),
+                        });
+                    })
                     .map_err(|e| FetchError::Network(e.to_string()))?;
                 let mut mode = None;
                 let (mut last_data, mut ended) = (Instant::now(), false);
@@ -343,24 +382,29 @@ pub fn fetch_verified(
         // not hold zero-filled blocks.
         file.sync_all()
             .map_err(|e| FetchError::Disk(e.to_string()))?;
-        if done != size {
-            return Err(FetchError::Corrupt);
-        }
+        check_length(done, size)?;
         let hash = if resumed {
             // The kept bytes were not seen by this run: hash the whole file.
-            sha256_file(&part).map_err(|e| FetchError::Disk(e.to_string()))?
+            sha256_reader(&mut file).map_err(|e| FetchError::Disk(e.to_string()))?
         } else {
             hasher.finalize().into()
         };
         if hash != expected {
             return Err(FetchError::Corrupt);
         }
+        // Hashing a large file takes a while: a cancellation that came meanwhile must not publish it.
+        if !progress(done) {
+            return Err(FetchError::Cancelled);
+        }
         drop(file);
         std::fs::rename(&part, dest).map_err(|e| FetchError::Disk(e.to_string()))
     })();
-    // An interrupted transfer keeps its bytes for the next try; a busy file is another download's.
+    // An interrupted transfer keeps its bytes for the next try, unless there are none; a busy file
+    // is another download's.
     if matches!(&result, Err(FetchError::Corrupt))
         || matches!(&result, Err(FetchError::Disk(m)) if m != BUSY)
+        || (matches!(&result, Err(FetchError::Network(_)))
+            && std::fs::metadata(&part).is_ok_and(|m| m.len() == 0))
     {
         let _ = std::fs::remove_file(&part);
     }
@@ -368,4 +412,6 @@ pub fn fetch_verified(
 }
 
 #[cfg(test)]
+mod fake_tests;
+#[cfg(all(test, feature = "https-download"))]
 mod tests;

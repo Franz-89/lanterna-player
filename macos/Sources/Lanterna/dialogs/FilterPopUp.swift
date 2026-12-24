@@ -1,17 +1,18 @@
 import AppKit
 import LanternaCore
 
-/// The open panel's "file type" menu: all media, video, audio, every file. Native panels offer such a menu as an
-/// accessory view; choosing an entry changes which files the panel lets through.
+/// The open panel's "file type" menu: all media, one entry per kind of media, every file. Native panels offer such a
+/// menu as an accessory view; choosing an entry changes which files the panel lets through.
 final class FilterPopUp: NSObject {
     let view: NSView
     private let button = NSPopUpButton(frame: .zero, pullsDown: false)
     private unowned let panel: NSOpenPanel
+    private let filters = MediaFiles.filters()
 
     init(panel: NSOpenPanel) {
         self.panel = panel
         let label = NSTextField(labelWithString: Strings.openFilterLabel)
-        button.addItems(withTitles: MediaFiles.Filter.allCases.map(\.title))
+        button.addItems(withTitles: filters.map(\.title))
         let container = NSStackView(views: [label, button])
         container.orientation = .horizontal
         container.spacing = 8
@@ -24,7 +25,7 @@ final class FilterPopUp: NSObject {
     }
 
     @objc private func changed() {
-        let filter = MediaFiles.Filter.allCases[max(button.indexOfSelectedItem, 0)]
+        let filter = filters[max(button.indexOfSelectedItem, 0)]
         panel.allowedContentTypes = filter.contentTypes
     }
 }

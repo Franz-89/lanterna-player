@@ -1,6 +1,8 @@
 //! Client of whisper.cpp's `whisper-server` and the ffmpeg arguments that feed it.
 
+#[cfg(test)]
 use std::ffi::OsString;
+#[cfg(test)]
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -9,7 +11,9 @@ use serde_json::Value;
 use super::SpeechError;
 use super::http::{Field, http_get, http_post_multipart};
 use super::srt::Cue;
-use crate::cast::controller::run_capture;
+use crate::common::process::pcm::{PcmUse, pcm_args};
+#[cfg(test)]
+use crate::common::process::run_capture;
 
 /// What the server heard in one chunk; cue times are relative to the chunk.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,9 +56,16 @@ pub const HALLUCINATIONS: &[&str] = &[
 ];
 
 fn is_hallucination(text: &str) -> bool {
-    HALLUCINATIONS
-        .iter()
-        .any(|h| h.to_lowercase() == text.to_lowercase())
+    let text = text.to_lowercase();
+    HALLUCINATIONS.iter().any(|h| h.to_lowercase() == text)
+}
+
+/// The hallucinations that are also lines people say in English: kept when the speech is English
+/// and other speech surrounds them, dropped when they are all a chunk has or the language is
+/// another one.
+fn is_plain_speech(text: &str) -> bool {
+    let text = text.to_lowercase();
+    HALLUCINATIONS[..2].iter().any(|h| h.to_lowercase() == text)
 }
 
 fn seconds(v: &Value) -> Option<f64> {
@@ -75,8 +86,7 @@ fn segment_cue(seg: &Value) -> Option<Cue> {
         )
     };
     let text = seg.get("text")?.as_str()?.trim();
-    (!text.is_empty() && !is_hallucination(text) && end > start && start >= 0.0)
-        .then(|| Cue::new(start, end, text))
+    (!text.is_empty() && end > start && start >= 0.0).then(|| Cue::new(start, end, text))
 }
 
 /// Parses a `verbose_json` answer: `segments[]` with seconds, or the older `transcription[]` with
@@ -99,10 +109,16 @@ pub fn parse_transcript(body: &[u8]) -> Result<Transcript, SpeechError> {
         .get("detected_language_probability")
         .and_then(Value::as_f64)
         .filter(|p| p.is_finite());
+    let mut segments: Vec<Cue> = list.iter().filter_map(segment_cue).collect();
+    // Other speech: a segment that is not itself one of the invented lines.
+    let other_speech = segments.iter().any(|c| !is_hallucination(&c.text));
+    let english_dialogue = other_speech && language.as_deref().is_some_and(|l| l == "en");
+    segments
+        .retain(|c| !is_hallucination(&c.text) || (english_dialogue && is_plain_speech(&c.text)));
     Ok(Transcript {
         language,
         language_probability,
-        segments: list.iter().filter_map(segment_cue).collect(),
+        segments,
     })
 }
 
@@ -165,39 +181,22 @@ pub fn chunk_wav_args(
     duration: f64,
     audio_track: u32,
 ) -> Vec<String> {
-    let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error"]
-        .map(String::from)
-        .into();
-    args.extend([
-        "-ss".into(),
-        format!("{:.3}", start.max(0.0)),
-        "-t".into(),
-        format!("{:.3}", duration.max(0.0)),
-        "-i".into(),
-        ffmpeg_input.into(),
-    ]);
-    args.extend(["-map".into(), format!("0:a:{audio_track}?")]);
-    args.extend(
-        [
-            "-vn",
-            "-sn",
-            "-dn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-c:a",
-            "pcm_s16le",
-            "-f",
-            "wav",
-            "-",
-        ]
-        .map(String::from),
-    );
-    args
+    pcm_args(
+        ffmpeg_input.as_ref(),
+        start,
+        duration,
+        &format!("0:a:{audio_track}"),
+        PcmUse::Chunk,
+    )
+    .into_iter()
+    .map(|arg| arg.to_string_lossy().into_owned())
+    .chain(["-f", "wav", "-"].map(String::from))
+    .collect()
 }
 
 /// Runs ffmpeg for one chunk and returns the WAV bytes. Blocks; call it from a worker thread.
+/// The apps run ffmpeg through their own cancellable wrappers; this one serves the tests.
+#[cfg(test)]
 pub fn extract_chunk(
     ffmpeg: &Path,
     input: &Path,

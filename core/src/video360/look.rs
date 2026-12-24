@@ -14,6 +14,10 @@ pub const INERTIA_MAX: f64 = 600.0;
 const VELOCITY_WINDOW: f64 = 0.10;
 /// A pointer that rested longer than this before the release leaves no inertia.
 const VELOCITY_REST: f64 = 0.06;
+/// Pointer samples older than this are dropped from a drag.
+pub const SAMPLE_KEEP: f64 = 0.25;
+/// Length of the animated return to the initial view, in seconds.
+pub const RESET_DURATION: f64 = 0.25;
 /// Ctrl+arrows turn the view by this many degrees.
 pub const KEY_STEP_DEG: f64 = 15.0;
 /// Zoom factor of one wheel notch and of one Ctrl+Plus / Ctrl+Minus press.
@@ -47,6 +51,55 @@ pub struct Sample {
     pub t: f64,
     pub dyaw: f64,
     pub dpitch: f64,
+}
+
+/// A drag with the pointer: where it last was and the recent movements that become inertia on release.
+/// Positions are in the pointer's own units with `y` growing downwards.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LookDrag {
+    last: (f64, f64),
+    samples: Vec<Sample>,
+}
+
+impl LookDrag {
+    /// A drag that starts at `from`.
+    pub fn begin(from: (f64, f64)) -> LookDrag {
+        LookDrag {
+            last: from,
+            samples: Vec::new(),
+        }
+    }
+
+    /// The pointer moved to `to` at time `now` (seconds) over a `w` x `h` picture seen with horizontal
+    /// field of view `fov_h`. Returns the view change `(dyaw, dpitch)`, or `None` when the pointer did
+    /// not move.
+    pub fn moved(
+        &mut self,
+        to: (f64, f64),
+        now: f64,
+        fov_h: f64,
+        w: f64,
+        h: f64,
+    ) -> Option<(f64, f64)> {
+        let (dx, dy) = (to.0 - self.last.0, to.1 - self.last.1);
+        if dx == 0.0 && dy == 0.0 {
+            return None;
+        }
+        self.last = to;
+        let (dyaw, dpitch) = drag_to_angles(dx, dy, fov_h, w, h);
+        self.samples.push(Sample {
+            t: now,
+            dyaw,
+            dpitch,
+        });
+        self.samples.retain(|s| now - s.t <= SAMPLE_KEEP);
+        Some((dyaw, dpitch))
+    }
+
+    /// The coasting speed at release time `now`, or `None` when the view should stay where it is.
+    pub fn release(&self, now: f64) -> Option<Inertia> {
+        Inertia::from_release(&self.samples, now)
+    }
 }
 
 /// Angular velocity of the view (degrees per second).

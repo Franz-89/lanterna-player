@@ -1107,6 +1107,35 @@ fn upgrading_an_older_install_moves_the_360_extensions_to_their_progid() {
 }
 
 #[test]
+fn upgrading_an_older_install_gives_pictures_and_models_their_own_icons() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    let exe = paths.install_dir.join("lanterna.exe").display().to_string();
+    let old = Value::String(format!(r#""{exe}",0"#));
+    for class in ["Lanterna.ImageFile", "Lanterna.ModelFile"] {
+        sandbox.set(
+            &format!(r"Software\Classes\{class}\DefaultIcon"),
+            "",
+            old.clone(),
+        );
+    }
+    engine.install_silent(FIXTURE, None).unwrap();
+    let icon = |class: &str| {
+        sandbox
+            .registry
+            .get(&format!(r"Software\Classes\{class}\DefaultIcon"), "")
+            .unwrap()
+    };
+    assert_eq!(
+        icon("Lanterna.ImageFile"),
+        Some(Value::String(format!(r#""{exe}",-5"#)))
+    );
+    assert_eq!(
+        icon("Lanterna.ModelFile"),
+        Some(Value::String(format!(r#""{exe}",-6"#)))
+    );
+}
+
+#[test]
 fn uninstall_leaves_no_empty_extension_keys_behind() {
     let (sandbox, _paths, engine) = shared_sandbox();
     // `.mkv` belongs to another program and must stay; `.avi` did not exist before the install.

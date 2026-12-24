@@ -105,5 +105,5 @@ fn host_paths_join_what_follows_the_document() {
 #[test]
 fn a_path_that_is_not_a_document_comes_back_unchanged() {
     let p = PathBuf::from("/home/me/Videos/clip.mkv");
-    assert_eq!(host_path(p.clone()), p);
+    assert_eq!(host_paths(vec![p.clone()]), vec![p]);
 }

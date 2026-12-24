@@ -7,6 +7,7 @@ use crate::platform::clipboard;
 use crate::strings::{self, Key};
 use crate::video::engine::CoreEvent;
 use lanterna_core::media::address;
+use lanterna_core::media::profile::Artwork;
 use std::panic::catch_unwind;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -79,7 +80,9 @@ impl App {
 
     fn open_address_input(&mut self, input: &str) {
         if let Ok(url) = address::parse(input) {
-            self.close_settings();
+            if !self.editing() {
+                self.close_settings();
+            }
             self.open_path(PathBuf::from(url));
         } else {
             self.osd(Osd::error(Key::AddressInvalid));
@@ -101,24 +104,27 @@ impl App {
     }
 
     fn open_paths_from(&mut self, paths: Vec<PathBuf>, external: bool) {
+        if self.editing() {
+            self.leave_editor_for(move |app| app.open_paths_from(paths, external));
+            return;
+        }
+        self.cancel_photo_edit_opening();
         // Whoever opens a file is awake: no suspend or shut down after it.
         self.end_countdown_cancelled("another file was requested");
         self.cancel_recent_resume();
         self.stop_recent_thumbs();
         self.loading = true;
+        self.speech_opening();
         if self.gear_open {
             self.close_settings();
         }
         self.focus_clear();
         // A TV playing the old file keeps playing until the new file has loaded (`cast_file_loaded`), so a
         // refused open does not drop the cast.
-        if self.win.audio {
+        if self.profile.artwork == Artwork::Cover {
             self.clear_cover();
         }
-        self.translate_loading();
         self.cancel_subtitle_sync(false);
-        self.auto_show_subtitles();
-        crate::speech::file_changed();
         self.clear_ab_loop();
         self.dirty_empty = true;
         self.with_ui(|ui| ui.set_empty_visible(false));
@@ -137,6 +143,15 @@ impl App {
             Some((PickKind::Subtitles, paths)) => {
                 if let Some(p) = paths.into_iter().next() {
                     self.load_subtitles(p)
+                }
+            }
+            Some((PickKind::Lut, paths)) => {
+                if let (Some(path), Some(load)) = (paths.into_iter().next(), self.lut_target.take())
+                {
+                    self.set_log_colors_for(
+                        load,
+                        lanterna_core::media::log_video::LogColors::Lut(path),
+                    );
                 }
             }
             None => {}

@@ -17,7 +17,9 @@ pub(super) fn bitstream_output(format: Option<&str>) -> bool {
 impl Player {
     /// Forces a display aspect ratio (width / height); `None` restores the file's own.
     pub fn set_aspect_override(&self, ratio: Option<f64>) -> Result<()> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         match ratio {
             Some(r) if r.is_finite() && r > 0.0 => s
                 .mpv
@@ -29,13 +31,8 @@ impl Player {
         }
     }
 
-    /// Does nothing for an Insta360 file with both lenses merged: its filter graph takes the audio
-    /// of the first file whatever track is selected.
     pub fn select_audio(&self, id: i64) -> Result<()> {
         let s = self.alive()?;
-        if lock(&s.file).insta.merged {
-            return Ok(());
-        }
         s.change_file_preferences(
             |mpv| mpv.set_property_i64("aid", id),
             |prefs| prefs.audio_track = Some(id),
@@ -55,8 +52,11 @@ impl Player {
 
     /// Hides the original subtitles while their translation is on its way, or shows them again.
     pub fn set_subtitle_visibility(&self, visible: bool) -> Result<()> {
-        self.alive()?
-            .mpv
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
+        let _options = s.lock_to_set("sub-visibility");
+        s.mpv
             .set_property_string("sub-visibility", if visible { "yes" } else { "no" })
     }
 
@@ -95,10 +95,17 @@ impl Player {
                 "rotation must be 0, 90, 180 or 270 degrees".into(),
             ));
         }
+        // The photo editor has the turn while it is open.
+        if s.editing() {
+            return Ok(());
+        }
         s.change_file_preferences(
             |mpv| apply_rotation(mpv, degrees),
             |prefs| prefs.rotation = Some(degrees),
-        )
+        )?;
+        s.on_image_rotated(degrees);
+        s.rotation_turned(degrees);
+        Ok(())
     }
 
     /// Source rotation before any user override.
@@ -108,9 +115,12 @@ impl Player {
 
     /// Sets the session crop. Spherical playback always has panscan off.
     pub fn set_fill_screen(&self, enabled: bool) -> Result<()> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         let _apply = lock(&s.v360_apply);
         let fill = enabled && !lock(&s.v360).projection.is_360();
+        let _options = lock(&s.still_options);
         s.mpv.set_property_f64("panscan", f64::from(fill))
     }
 
@@ -180,7 +190,9 @@ impl Player {
     /// Loads an external subtitle file and selects it.
     pub fn add_subtitle_file(&self, path: &Path) -> Result<()> {
         let p = path_str(path)?;
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         let file = lock(&s.file);
         s.mpv.command(&["sub-add", p, "select"])?;
         if file.loaded
@@ -231,7 +243,9 @@ impl Player {
         title: &str,
         select_new: bool,
     ) -> Result<Option<i64>> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(None);
+        };
         let file = lock(&s.file);
         let before = self.mpv_property("sid").ok().map(|s| s.trim().to_string());
         let secondary = s.mpv.get_property_i64("secondary-sid").ok();
@@ -319,7 +333,7 @@ impl Player {
         };
         if old.hardware_decoding != new.hardware_decoding {
             let mut f = lock(&s.file);
-            if f.insta.merged {
+            if f.insta.merged || f.software_decode {
                 // The merged file keeps its copy variant (or software decoding) until it ends.
                 f.hwdec_resync = true;
             } else {
@@ -343,6 +357,10 @@ impl Player {
             // The view thread pushes the new parameters (only while the 360 mode is on).
             *lock(&s.view_dirty) = true;
             s.view_cv.notify_one();
+        }
+        if old.slideshow_interval_secs != new.slideshow_interval_secs {
+            lock(&s.slideshow).set_interval(new.slideshow_interval());
+            s.wake_events();
         }
         let mut f = lock(&s.file);
         if old.audio_passthrough != new.audio_passthrough {
@@ -388,6 +406,19 @@ impl Player {
         result
     }
 
+    /// Whether mpv plays the file `path` right now. It may have gone to the next file of a playlist
+    /// before [`Player::state`] says so.
+    pub fn plays(&self, path: &str) -> bool {
+        let Ok(s) = self.alive() else {
+            return false;
+        };
+        // What mpv plays has another name for a preview, a joined or a converted file.
+        let named = lock(&s.file).source_path();
+        named
+            .or_else(|| s.mpv.get_property_string("path").ok())
+            .is_some_and(|playing| playing == path)
+    }
+
     /// Reads an mpv property as text, for diagnostics and tests.
     #[doc(hidden)]
     pub fn mpv_property(&self, name: &str) -> Result<String> {
@@ -398,7 +429,9 @@ impl Player {
     /// shell's display (the macOS shell switches the colour output for HDR video on an EDR screen);
     /// player behaviour belongs in the typed methods above.
     pub fn set_mpv_property(&self, name: &str, value: &str) -> Result<()> {
-        self.alive()?.mpv.set_property_string(name, value)
+        let s = self.alive()?;
+        let _options = still::is_still_option(name).then(|| s.lock_to_set(name));
+        s.mpv.set_property_string(name, value)
     }
 
     /// What the loaded file looks like to the casting table, read from mpv's properties.

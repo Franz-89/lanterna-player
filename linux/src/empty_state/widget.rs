@@ -426,11 +426,6 @@ impl Empty {
         self.queue_draw();
     }
 
-    /// The rows of Continue watching that fit, and how many.
-    pub fn visible_row_count(&self) -> usize {
-        self.imp().shown_rows().len()
-    }
-
     /// Tab and Shift+Tab: the focus ring goes from the button to the rows and round again.
     pub fn move_focus(&self, backwards: bool) {
         let imp = self.imp();

@@ -2,8 +2,21 @@
 
 Things Claude cannot do alone: listen, use physical devices, or test the screen reader's voice. Check them off here when done; successful tests should then be recorded in the plan.
 
+## Start here: macOS and Linux level with Windows
+
+The checks for the features macOS and Linux got last, and for the fixes made on all three apps with them. The boxes to tick are in the linked sections.
+
+1. **Windows**: next episode in picture-in-picture, and the sleep countdown cancelled by opening another file: [Series](#series-skip-next-episode-sleep-timer-3v).
+2. **Phone remote** with a real phone on the Wi-Fi: [Phone remote control](#phone-remote-control).
+3. **Real TV**: pause, stop, cast again: [Casting to TV](#casting-to-tv-3l).
+4. **Real receiver** with passthrough on: [all apps](#addresses-passthrough-statistics-and-speed), [macOS](#macos-addresses-passthrough-statistics-and-speed), [Linux](#linux-addresses-passthrough-and-statistics). The same sections hold web addresses and statistics.
+5. **Series** (skip, mark the intro on a real series, next episode, sleep timer): [macOS](#series-on-macos-skip-next-episode-sleep-timer), [Linux](#linux-series-next-episode-and-sleep-timer).
+6. **macOS**: keyboard context menu, long notices and the Insta360 question: [Addresses, passthrough, statistics and speed](#addresses-passthrough-statistics-and-speed).
+7. **Windows and Linux**: the Insta360 question: [Interface](#interface-3o).
+
 ## Casting to TV (3.L)
 
+- [ ] On Windows, macOS and Linux, cast a video to a real TV, press pause and right after it stop casting: the TV stops, it does not go on playing or stay on the paused picture. Cast to the same TV again at once: the new cast starts (it may wait a few seconds for the first one to close) and shows no error.
 - [ ] Convert with an NVIDIA graphics card (NVENC) and send in 4K when the video needs conversion: the test PC has an AMD card.
 - [ ] Google Cast (3.N): requires a Google device (Chromecast with Google TV or similar).
 
@@ -16,9 +29,12 @@ Things Claude cannot do alone: listen, use physical devices, or test the screen 
 
 ## Phone remote control
 
+- [ ] macOS: open a file with several audio and subtitle tracks and choose **Playback ▸ Phone remote control…**. The panel shows the QR code, link, code, "No phones connected" and Turn off; closing it leaves the menu item checked. Scan it from a phone on the same Wi-Fi (macOS may ask once for local network access and, with the firewall on, for incoming connections: allow). Check title and thumbnail, play/pause, seeking, volume, mute, previous/next, tracks, speed, full screen and the skip button on an episode with an intro. Connect two phones: both IPs show and one disappears when its tab closes. Turn off: the pages disconnect and the old link fails; turn it on again for a new code. Quit with a phone connected. With a TV casting, Turn off must leave the TV playing, and starting a cast with the remote on must not drop the phone.
 - [ ] Open a playlist with multiple audio or subtitle tracks. On this PC, choose **Playback ▸ Phone remote control…**, accept the prompt, copy the link and open it in a browser. The same link also works with the address replaced by `127.0.0.1`, keeping the port and complete path. Confirm that local controls update the page and that the browser changes playback on the PC.
 - [ ] On the same Wi-Fi, scan the QR code on Android Chrome and iPhone Safari. Test the title and thumbnail, play/pause, both 10-second jumps, drag and release on seek and volume, mute, previous/next, track selection, speed and PC full screen. Verify that intro, recap, credits and preview skips, and undo when offered, appear and disappear with the PC offer. Check command acknowledgement in the browser network inspector on the LAN against the 200 ms target.
 - [ ] Connect two phones and verify both IPs appear in the panel. Close one tab and confirm it disappears. Check an incomplete or altered link gives no pairing information, **Turn off** disconnects both pages, and the old port is closed when TV casting is idle. Turn it back on and verify the old code fails. Repeat shutdown by closing Lanterna with a phone connected. With a TV casting, verify **Turn off** leaves the TV playing and the phone link stops working.
+- [ ] Linux: choose **Playback ▸ Phone remote control…**: a question asks before anything listens. Cancel, Esc and closing the window leave no open port (`ss -ltn`); OK opens the panel; reopening the panel of a running session asks nothing. Behind an open dialog (address, sleep question) the phone's play/pause, seek, volume and mute still act and the rest does not; while the Insta360 full-resolution question is up no phone command acts.
+- [ ] Linux: on a PC with a firewall zone that blocks incoming ports (firewalld `public`), check the phone cannot connect and that opening the port (or the home zone) fixes it; nothing prompts. Check the panel with Orca and the keyboard, QR legibility, link wrapping, and the Flatpak build listens (`--share=network`). Turn off, then close the window with a phone connected, and confirm the port is closed (`ss -ltn`).
 - [ ] On a fresh Windows install or separate app copy, check the first-use firewall permission, the public-network warning, and cancellation before listening. Check the menu and panel with keyboard and Narrator, and inspect QR legibility, link wrapping, the stop button and scrolling at 1366×768 and 200% scaling. Repeat pairing after selecting another app language.
 
 ## Addresses, passthrough, statistics and speed
@@ -27,6 +43,9 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 
 - [ ] With the network-enabled Windows media bundle, open a real MP4 over HTTPS from Open ▸ Address… and paste a real HLS address with Ctrl+V from both the video and the empty window. Try a DASH address, a refused FTP link, a disconnected server and a 404. Verify a connection notice appears and a new address can be opened afterwards.
 - [ ] Reopen the MP4 from recents after watching it past the resume threshold. Check it resumes and shows seek previews. Hover the seek bar and taskbar for a live or durationless stream and verify that neither shows video frames.
+- [ ] On macOS with a real Insta360 recording (both lens files, or a two-track original) and its LRV beside it, open the LRV from Finder, the Dock, a drop, the open panel, Recent files and Continue watching. Verify a sheet of the window asks, "Play at full resolution" is the default, Esc keeps the preview, and each answer plays the chosen version once. Remove one lens file and verify the preview opens without asking. Open another file while the sheet is up: it must win, and the sheet must go.
+- [ ] On macOS trigger the longest notice in German, Russian and Japanese (for example the Insta360 preview notice, or any error shown over a very narrow window): the text wraps onto up to three lines with an ellipsis after the third, over the bar and the title, in PiP and in a small window; VoiceOver announces all of it.
+- [ ] On macOS press ⇧F10 (fn⇧F10 on a laptop), ⌃↩ and, with a PC keyboard, the Menu key: the context menu opens at the middle of the video, or by the control the Tab key put the focus on; the arrows reach the first entry; nothing opens in the address sheet's text field, with a sheet up or while another menu is open. Check the F1 panel row.
 - [ ] Choose 1.5× for one file, advance within its playlist, and verify 1.5× carries. Open a new file from Explorer at 1×, then reopen the first file at 1.5×. Restart and confirm the same saved speed.
 - [ ] Play AC-3 and another supported format with a compatible HDMI or S/PDIF receiver. Check the receiver identifies the bitstream and that the Audio menu, slider, volume keys and mute show the receiver volume message. Switch to PCM or turn passthrough off and check normal volume control.
 - [ ] Open Statistics on real 4K HDR and Dolby Vision video and with hardware decoding disabled. Compare the reported decoder, HDR, codecs and frame counts with the media and output. Copy the full report into a plain-text editor. Check that closing the panel stops refreshes and reopening starts them again.
@@ -63,7 +82,7 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Generate subtitles for two or three real movies (one in Italian, one in English, one with lots of music or noise): check that the sentences make sense, are in time, and that no invented sentences appear during music-only sections.
 - [ ] Translate a movie's English subtitles into Italian: check that the local translation is acceptable as a "traduzione approssimativa".
 - [ ] Start casting to the TV while subtitles are being generated: generation must stop.
-- [ ] Generate subtitles for a movie in a folder you can write to and let them finish: `<movie name>.<language>.srt` (for example `Film.it.srt`) appears next to the movie, and not before the generation is complete. Stop a second generation half way: no file appears. Do the same with a translation (the target language in the name). Reopen the movie: the track list shows the subtitles once, not twice. In Settings turn off "Save AI subtitles next to the video" (all three apps) and check that a new generation leaves no file. Put a different `Film.it.srt` there first and check that it is untouched and Lanterna writes `Film.it.ai.srt`. Make the folder read-only (or open a movie on a read-only share) and check that the generation still finishes with no error message. Let Jellyfin rescan the library and check that it lists the saved subtitles with the right language (needs you).
+- [ ] Generate subtitles for a movie in a folder you can write to and let them finish: `<movie name>.<language>.srt` (for example `Film.it.srt`) appears next to the movie, and not before the generation is complete. Stop a second generation half way: no file appears. Do the same with a translation (the target language in the name). Reopen the movie: the track list shows the subtitles once, not twice. In Settings turn off "Save AI subtitles next to the video" (all three apps) and check that a new generation leaves no file. Put a different `Film.it.srt` there first and check that it is untouched and Lanterna writes `Film.it.ai.srt`. Make the folder read-only (or open a movie on a read-only share) and check that the generation still finishes with no error message.
 - [ ] Cast an MKV with styled ASS subtitles (anime or colored signs) to the TV, turn on Subtitles ▸ Appearance ▸ "Mantieni lo stile dei sottotitoli" and check that the style appears on the TV.
 
 ## Dual subtitles and audio synchronization on Windows
@@ -150,6 +169,7 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] At the credits the "Next episode" button fills over 10 s and starts the next file; Return plays it now, Esc cancels and the skip button comes back. Pausing, opening the gear or settings panel, or starting casting holds or clears it.
 - [ ] Playback ▸ Sleep timer and T: 15 minutes shows the minutes left, the volume fades over the last 10 s and is restored afterwards (quit and reopen: the saved volume is the normal one). End of file and end of playlist stop at the right file.
 - [ ] Sleep action "Sleep the Mac" and "Shut down the Mac": a sheet counts down 30 s with Cancel (default, also Esc) and "Do it now". Cancel keeps the Mac on. Letting it run out, or "Do it now", really sleeps or shuts down the Mac; macOS asks once to allow Lanterna to control System Events/the login window the first time. This was not exercised in the automated tests.
+- [ ] On macOS, with the 30 s sheet of the sleep timer open, open another file from Finder or the Dock: the sheet closes, "Sleep timer cancelled" shows, the file plays and the Mac stays on.
 - [ ] Mark the intro: open `samples/series-intro/Intro Show - S01E01.mkv` (the opening is 4–24 s). Playback ▸ Series intro: "Mark intro end here" and "Forget…" are greyed. At 0:04 choose "Mark intro start here" ("Intro starts at 0:04…"), at 0:24 "Mark intro end here (started at 0:04)": "Learning the intro...", "Intro marked. Looking for it in the other episodes...", then "Intro found in 2 of 2 other episodes". ⇧X does the same in two presses; the key also shows next to the start entry in the right-click menu.
 - [ ] Open E02 (opening 12–32 s) and E03 (22–42 s): "Skip intro" appears over each opening and skips to its end; Automatic skips after 3 s with Undo; Never shows nothing. With the Mac in VoiceOver the three entries and the messages are read. Quit and reopen Lanterna: the mark is still there.
 - [ ] "Forget the intro of this series" removes the button at once and in the other episodes; marking again in any episode replaces the mark. Start a mark in a long season and press Forget, change file to another folder, close the window or quit while "Looking for it…" is shown: the search stops (no `ffmpeg` left in Activity Monitor) and no message follows.
@@ -191,6 +211,62 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] On Linux, with a file that has two subtitle tracks: the Subtitles menu shows Delay, Appearance, Second subtitle and Sync with audio in that order; picking a second track shows both lines (the second above the control bar's lift), its Delay and Position submenus move it, and the choice comes back when the file is reopened; for a translated subtitle, "Also show the original" shows the source language; the gear's Subtitles page has the same Second subtitle row.
 - [ ] On Linux, with a video whose subtitles are late: Sync with audio shows "Syncing subtitles (N%)" in the pill above the bar (or as a notice when the bar is hidden), Cancel stops it, a finished run says how far the subtitles moved and selects "Synchronized subtitles", Undo synchronization brings the original back, and the subtitle file on disk is unchanged. Changing file, track or closing the window stops the work.
 
+## Pictures, log colours and screenshots on macOS and Linux
+
+- [ ] On a real Linux PC, zoom a photo and an SVG above 100 % and rotate a photo: no thin black or white lines across the picture. The test container shows them because it has no graphics card.
+- [ ] On the same PC, save a screenshot (Ctrl+S) of a 360° video, of a video with Video ▸ Log colors on and of a rotated photo: the file shows what is on screen, upright and complete. Repeat with `LANTERNA_VIDEO=offload`.
+- [ ] On a Mac with an HDR screen, play an HDR 360° video and press ⇧⌘S several times: the video does not stutter, nothing flashes, and the saved colours look right on a normal screen.
+- [ ] On macOS and Linux, use Video ▸ Log colors on a real S-Log3, V-Log, D-Log or Apple Log recording: the colours look natural, and the choice is still there when the file is opened again.
+- [ ] On the Mac, in Video ▸ Log colors ▸ load a LUT file and in the panel that loads subtitles, choose "All files" in the Format menu: files with any extension can be selected.
+- [ ] On the Mac, zoom a photo with a two-finger pinch and with the wheel: the point under the pointer stays still.
+
+## 3D models
+
+Files to try: any `.obj`, `.stl`, `.ply`, `.gltf`, `.glb`, `.fbx`, `.3mf`, `.usdz`, `.usdc` or `.usda`, best a large one and one with textures.
+
+- [ ] On Windows, with a real mouse and keyboard: drag turns the model and it slows down gently after a quick release; Shift + drag and the middle button move it; the wheel zooms where the pointer is; Ctrl + arrows turn it; W, Space, Ctrl+0, I and double click do what the shortcuts panel (F1) says.
+- [ ] On a Mac: the same with the trackpad (two-finger pinch zooms, ⌥ + arrows turn), on a Retina screen the edges are smooth, and the model stays in place while the window is resized and in full screen.
+- [ ] On a real Linux PC (Wayland and X11): the same, also with `LANTERNA_VIDEO=offload`, and on a PC with two graphics cards.
+- [ ] With a touch screen: one finger turns, two fingers zoom.
+- [ ] Layers, with `samples/models/gltf/DamagedHelmet` (colour, relief, metal, glow and shadows): the model first shows plain, then the textures arrive. Keys 1 to 5 switch colour, relief, metal, glow and shadows; with 1 off the helmet is grey clay, with 4 off the visor lights stop glowing. The menu (right click ▸ 3D models ▸ Layers) shows five checked entries with their keys, and they follow the keys.
+- [ ] Compressed models, with `samples/models/gltf/CarConcept/glTF-KTX-BasisU-Draco`, `BrainStem/glTF-Meshopt` and `CarConcept/glTF-WEBP`: each opens as fast as its plain variant and looks the same, textures included.
+- [ ] FBX and 3MF, with `samples/models/fbx/threejs/monkey.fbx` (its checker texture sits in `monkey.fbm/`), `samples/models/fbx/ufbx-data/blender_340_z_up_7400_binary.fbx` and `samples/models/3mf/3mf-samples/sphere_logo.3mf`: each opens upright, the monkey and the sphere show their textures, and a 3MF from your own slicer shows its colours. Double-click a `.fbx` and a `.3mf` in Explorer, Finder and a Linux file manager: Lanterna is offered in "Open with".
+- [ ] USD, with `samples/models/usd/blender/blender_suzanne_tex.usdz`, `samples/models/usd/usd-wg/CesiumMan.usdz`, `samples/models/usd/usd-wg/BrainStem.usdz` and `samples/models/usd/blender/blender_multi_instances.usdz`: each opens upright with its textures and the right shape, Information (I) says `USDZ`, and a `.usda` or `.usdc` beside its own textures shows them. Double-click a `.usdz` in Explorer and Finder: Lanterna is listed in Open With and is not the default (Preview keeps it on the Mac).
+- [ ] Click the gear (Settings) of the bar with the helmet open: five switches; click several in a row: each one changes the picture and the panel stays open. Esc or a click outside closes it.
+- [ ] Point clouds, with `samples/models/points/open3d/EaglePointCloud.ply` and `samples/models/points/synthetic/surface-5m.ply`: they open at once and show as dots in the file's colours; dragging stays smooth and the whole cloud returns when you let go; W does nothing and the wireframe button is off; Information (I) shows Points and no Triangles.
+- [ ] Open a bare model (`samples/models/stl/3DBenchy.stl`): the gear is off, keys 1 to 5 do nothing and there is no Layers submenu. With `samples/models/casual-effects/crytek_sponza/sponza.obj` (bump maps), relief shows bricks with depth.
+- [ ] Switch glow off on the helmet, then open another model with Next: it opens with glow off if it has that layer, and the gear shows it unchecked. Closing and starting the app gives all layers on again.
+- [ ] Leave the turntable running, then minimise the window: the processor and the graphics card go quiet; the turntable goes on when the window is back.
+- [ ] Open a model, then a video, a photo, a song and the model again with Previous and Next: each has its own bar, nothing of the previous file stays on screen, and the video starts as fast as usual.
+- [ ] Move the window between two screens with different scaling while a model is open: the model stays sharp.
+- [ ] Open an `.obj` without its `.mtl` or textures: the model shows in plain colour, a notice says that files are missing, and Information (I) names them.
+- [ ] Open a few models, then go back to the start screen: "Continue watching" shows a picture of each. On the Mac and on Linux, Now Playing and the media controls show it too.
+- [ ] After installing, right-click an `.obj`, an `.stl`, a `.glb` and a `.3mf` in Explorer, in Finder and in a Linux file manager: "Open with" lists Lanterna, and the default program is the one it was before. On Windows, Settings ▸ Apps ▸ Default apps ▸ Lanterna lists the 3D types, and uninstalling removes them.
+
+## Photo editor
+
+Work on copies of your photos.
+
+- [ ] On each system, open a phone photo and press E: the panel opens at once. Move the sliders of Light and Color, bend a curve, choose an effect: the picture follows without delay. Hold the compare button: the original shows.
+- [ ] Crop: drag corners, sides and the inside of the frame, choose a shape, straighten, turn and mirror. Zoom and pan the picture and resize the window: the frame stays on the picture.
+- [ ] Save a copy and open it in another program: it looks as in the editor, upright, with date and camera. Then Overwrite on a copy of an iPhone, a Samsung and a Pixel photo: the question names what would be lost, or says why it is refused.
+- [ ] With unsaved changes press Next, open another panel, open a file from the file manager, close the window (on the Mac also Command+Q and Log Out): each asks first, and "keep editing" changes nothing.
+- [ ] Use the editor with the keyboard only, then with NVDA or Narrator, VoiceOver and Orca: every slider, tab and button has a name and says its value.
+- [ ] On a Mac with an HDR screen and on a real Linux PC with an Intel, AMD or NVIDIA card: the colours do not jump when the editor opens or closes, and saved copies match the preview.
+
+## Pictures: associations, HDR, motion, 360 and touch
+
+- [ ] Windows, after installing: right-click a `.jpg`, a `.heic`, a `.cr2`, a `.jxl` and an `.svg` in Explorer: "Open with" lists Lanterna with its icon. Settings ▸ Apps ▸ Default apps ▸ Lanterna lists the picture types, except SVG and PSD. The default for pictures is still the program it was before; uninstalling removes the entries.
+- [ ] macOS: Get Info on a `.png`, a `.heic`, a `.nef` and an Insta360 `.insp` ▸ Open with: Lanterna is listed; the default stays the one it was.
+- [ ] Linux (Flatpak and a native desktop): right-click a `.jpg`, a `.webp`, a `.avif` and a `.dng` in the file manager: "Open With" lists Lanterna and the default application is unchanged.
+- [ ] On each system, open a folder with a video, a song and three pictures from one picture: Left and Right walk through the pictures and the video, not the song; Space starts a slideshow that plays the video to its end. Opened from the video, the list has only the video.
+- [ ] On a PC or Mac with an HDR screen (HDR turned on), open a phone photo with a gain map: it is brighter in the highlights than on an ordinary screen. Move the window to an ordinary screen: it goes back to SDR without a flash. A screenshot of it is the SDR picture.
+- [ ] Open a Google, Samsung and iPhone motion photo (with its `.mov` beside it): the Motion button appears, the clip plays once with sound, and the photo comes back as it was. L does the same. Next and Previous do not stop on the `.mov`.
+- [ ] Open a 360 photo and an `.insp`: the picture is a 360 view; drag, keys and wheel look around, and Zoom and Rotate of the bar are off.
+- [ ] On copies: turn a JPEG with R, wait a second and open it in another program: it is turned. Do the same with a read-only copy: a notice says that the rotation was not saved and the file is unchanged. Turn an iPhone photo and a HEIC four times: the picture never disappears.
+- [ ] I opens the information panel with the format, size, camera and exposure; a photo with a place says only that it has one, never the coordinates.
+- [ ] Touch and gestures: pinch a photo on a Mac trackpad and on a Linux touch screen or touchpad: the point under the fingers stays still. On Windows a touch screen has no pinch; the wheel and the bar buttons zoom.
+
 ## Items still open in the plan that depend on you
 
 - [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.
@@ -215,3 +291,48 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Open Statistics on a real 4K HDR video; compare the values with the media, copy the report and read the paste. With an address that has dummy credentials and a query, check the panel, the copied report, the window title and the log show none of them.
 - [ ] Check Statistics with a screen reader and at high DPI, and that opening the panel, changing file and closing it leaves no timer running.
 - [ ] On Linux with passthrough on and an AC-3 file, unplug the receiver (or pick an output that refuses the bitstream) while it plays and at start: the sound should come back decoded within a few seconds, the volume and mute work again, and the next file tries the receiver again. Mute before the receiver starts and check the speaker button turns it off.
+
+## Files chosen together (all platforms)
+
+- [ ] Choose three short videos in the Open dialog, then drop three on the window, then select three in the file manager and open them (on Windows with Enter: they arrive as a burst): each time they play one after another, and the last one stays on its last frame.
+- [ ] Open one video of a folder with several: at its end it stays, and the next one does not start.
+- [ ] With three files chosen together, press Next, Previous and a row of the playlist panel, and turn shuffle on: at the end of each file the next one of the list still starts. With Repeat folder the first one follows the last; with Repeat file the same file goes on.
+- [ ] Choose two episodes together and turn the setting for next episodes off: the second one starts at the real end of the first. With the setting on, the countdown shows as usual and the second one starts once. Press Esc during the countdown: playback stays at the end of the first.
+- [ ] With two files chosen together, ask for generated subtitles near the end of the first, with the models not downloaded: the question about the download stays, the second file waits, and it starts once the question is answered. With the playlist panel or the settings open instead, it starts at once.
+- [ ] Put a damaged file between two good ones and open the three together: the error shows and the third one plays, with the window, full screen or picture-in-picture as it was.
+- [ ] Cast the first of three files chosen together to a real TV: at its end the TV plays the second, then the third, nothing is heard from the computer in between, and after the last one the cast ends with its notice. Stop the cast during the second file: it goes on in the window from there.
+- [ ] Cast one file to a real TV, let it end there, then open another file by hand: it plays at once in the window. Pause a file, cast it, pause it on the TV, stop the cast and open another file: that one opens paused.
+
+## After the code audit: rules moved into core (all platforms)
+
+Short checks on real devices. Everything below should look and behave as before.
+
+### Windows
+
+- [ ] Open a 360° video and drag the view: the picture follows the pointer; the shared shader gives the same picture as before.
+- [ ] With Narrator on, move over the control bar, the menus and the setup window: every control is read with its name, role and value.
+- [ ] Start an update download, disconnect the network for a minute (or stop the app), then start again: the download resumes and does not start from zero.
+- [ ] Start casting for the first time: the firewall question appears once and the cast works after answering it.
+- [ ] Sign out of Windows during a cast and sign in again: the TV does not keep playing from a dead session.
+- [ ] With generated subtitles on, switch the audio track twice quickly: the subtitles end up matching the final track.
+
+### macOS
+
+- [ ] Open the menus while a file is loading: they open, and the entries that need a loaded file are off.
+- [ ] Enter picture-in-picture: the small window has the same size as on Windows and Linux and keeps it after reopening.
+- [ ] Turn on automatic translation for the first time: the model download asks first and, once done, the translated subtitles appear.
+- [ ] Run `Lanterna a.mkv b.mkv` from Terminal: both files go to the playlist and the second one starts at the end of the first.
+
+### Linux
+
+- [ ] With Orca on, move through the menus: each entry is read with its name and state.
+- [ ] In the Flatpak, open the subtitles row of the gear panel: it shows the same rows as the system build.
+- [ ] Play audio with a cover: the media panel of the desktop shows the cover picture.
+- [ ] Set the sleep timer to suspend: the countdown shows, then the PC suspends and wakes without the player running again by itself.
+
+### Casting to a real TV (any platform)
+
+- [ ] Press stop while the TV is still loading: the app returns to local playback with no error and no stuck spinner.
+- [ ] Open another file during a cast: the TV changes to the new file.
+- [ ] Close the app during a cast: the TV stops.
+- [ ] Use the TV remote (play, pause, volume, seek): the app shows the same state.

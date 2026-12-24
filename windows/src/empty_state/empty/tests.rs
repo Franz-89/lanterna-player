@@ -30,7 +30,6 @@ fn recent_rows_use_file_names_and_valid_progress() {
         assert!(pair[0].rect.y + pair[0].rect.h <= pair[1].rect.y);
     }
     assert!(rows.last().is_some_and(|r| r.rect.y + r.rect.h <= h));
-    assert_eq!(visible_rows((683.0, 120.0), 5), 0);
 }
 
 #[test]

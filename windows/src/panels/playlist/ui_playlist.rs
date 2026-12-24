@@ -4,7 +4,7 @@ use crate::draw::SettingsUi;
 use crate::draw::Ui;
 use crate::draw::gfx::Result;
 use crate::panels::playlist::playlist_panel::{self, PlaylistPanel};
-use crate::panels::settings::settings_panel::SettingsPanel;
+use crate::panels::settings::settings_panel::{PanelKind, rows_panel};
 
 impl Ui {
     pub fn open_playlist(&mut self, paths: Vec<std::path::PathBuf>, current: usize) -> Result<()> {
@@ -13,7 +13,7 @@ impl Ui {
         let panel = PlaylistPanel::new(width, height, paths, current);
         self.replace_overlay(|_, t| SettingsUi {
             playlist: Some(panel),
-            ..SettingsUi::bare(SettingsPanel::new(Vec::new(), height), t)
+            ..SettingsUi::bare(rows_panel(PanelKind::Settings, Vec::new(), height), t)
         })
     }
 

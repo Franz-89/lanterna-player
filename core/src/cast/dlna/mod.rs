@@ -24,13 +24,6 @@ pub use renderer::{PositionInfo, Renderer, TransportState};
 pub use session::{CastSession, Command, CommandKind, SessionListener};
 pub use ssdp::Discovered;
 
-/// UPnP error 701: the action is not allowed in the current transport state.
-pub const UPNP_TRANSITION_NOT_AVAILABLE: u32 = 701;
-/// UPnP error 710: the seek mode is not supported.
-pub const UPNP_SEEK_MODE_NOT_SUPPORTED: u32 = 710;
-/// UPnP error 716: the resource was not found.
-pub const UPNP_RESOURCE_NOT_FOUND: u32 = 716;
-
 /// Result alias of this module.
 pub type Result<T> = std::result::Result<T, DlnaError>;
 

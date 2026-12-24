@@ -318,6 +318,35 @@ fn projection_override_on_a_flat_file_and_back() {
     });
 }
 
+/// The capture of the window hides the subtitles for as long as it takes: what the user chose meanwhile
+/// is what counts afterwards.
+#[test]
+fn subtitles_switched_during_a_360_screenshot_stay_as_chosen() {
+    if !sample_or_skip("360-equirect-mono.mp4", true) {
+        return;
+    }
+    run_mpv(60, |dll| {
+        let f = start(&dll, |_| {});
+        open_and_wait(&f, "360-equirect-mono.mp4");
+        let out = f.data.path().join("360.png");
+        for round in 0..300u64 {
+            let (player, out) = (f.player.clone(), out.clone());
+            f.player.set_subtitle_visibility(true).unwrap();
+            let shot = std::thread::spawn(move || player.screenshot(&out));
+            std::thread::sleep(Duration::from_micros(round % 60 * 20));
+            let visible = round % 3 == 0;
+            f.player.set_subtitle_visibility(visible).unwrap();
+            let _ = shot.join().unwrap();
+            assert_eq!(
+                f.player.mpv_property("sub-visibility").unwrap(),
+                if visible { "yes" } else { "no" },
+                "round {round}"
+            );
+        }
+        f.player.shutdown();
+    });
+}
+
 #[test]
 fn screenshot_of_a_360_video_does_not_break_headless() {
     if !sample_or_skip("360-equirect-mono.mp4", true) {

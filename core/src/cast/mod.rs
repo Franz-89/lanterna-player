@@ -3,18 +3,24 @@
 //!
 //! Everything here is pure logic over plain data, so it can be tested without a TV or a GPU.
 
-pub mod children;
+pub use crate::common::process::children;
 pub mod controller;
 pub mod device;
 pub mod discovery;
+pub mod hls;
 pub mod http;
+#[cfg(unix)]
+pub mod interfaces;
 pub mod jobs;
 pub mod machine;
 pub mod media;
 pub mod plan;
+pub mod session;
 pub mod transcode;
 
-pub use controller::{CastController, CastListener, CastSource, ControllerConfig, FfmpegObserver};
+pub use controller::{
+    CastController, CastListener, CastSource, Closed, ControllerConfig, FfmpegObserver,
+};
 pub use device::{DeviceProfile, VideoCap};
 pub use http::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
 pub use media::{

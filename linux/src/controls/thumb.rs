@@ -16,22 +16,16 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use lanterna_core::ThumbnailGenerator;
+use lanterna_core::cast::http::remote::RemoteThumbnail;
+use lanterna_core::common::latest::Latest;
 use lanterna_core::engine::mpv::MpvLib;
-
-/// Seconds covered by one thumbnail; the core caches one JPEG per bucket.
-pub const BUCKET_SECS: u64 = 5;
+use lanterna_core::media::formats;
+use lanterna_core::media::profile::Artwork;
+use lanterna_core::media::thumbnails::BUCKET_SECS;
+use lanterna_core::{MediaProfile, ThumbnailGenerator};
 
 /// Thumbnails kept as textures (about 230 KB each).
 const CACHE_SIZE: usize = 48;
-
-pub fn bucket_of(secs: f64) -> u64 {
-    if secs.is_finite() && secs > 0.0 {
-        secs as u64 / BUCKET_SECS
-    } else {
-        0
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThumbRequest {
@@ -62,50 +56,6 @@ impl ThumbImage {
             self.width as usize * 4,
         )
         .upcast()
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Latest-wins slot
-
-/// One pending request, replaced by every newer one. A generation number lets the worker tell,
-/// after a slow job, whether the world was reset (file changed, tooltip hidden) while it worked.
-pub struct Latest<T> {
-    pending: Option<(u64, T)>,
-    generation: u64,
-}
-
-impl<T> Default for Latest<T> {
-    fn default() -> Self {
-        Latest {
-            pending: None,
-            generation: 0,
-        }
-    }
-}
-
-impl<T> Latest<T> {
-    pub fn put(&mut self, request: T) {
-        self.pending = Some((self.generation, request));
-    }
-
-    pub fn take(&mut self) -> Option<(u64, T)> {
-        self.pending.take()
-    }
-
-    /// Forgets the pending request and makes every job in flight obsolete.
-    pub fn cancel(&mut self) {
-        self.generation += 1;
-        self.pending = None;
-    }
-
-    /// Nothing is waiting: a job that ended in an error was not superseded by a newer one.
-    pub fn is_idle(&self) -> bool {
-        self.pending.is_none()
-    }
-
-    pub fn is_current(&self, generation: u64) -> bool {
-        generation == self.generation
     }
 }
 
@@ -219,6 +169,9 @@ struct Slot {
     cover: Latest<ThumbRequest>,
     /// The rows of Continue watching, as `(file, position)`: produced one after the other.
     recent: Latest<Vec<(PathBuf, f64)>>,
+    /// The picture the phone remote shows for the open file, as `(file, second or cover)`; the
+    /// newest request wins.
+    remote: Option<(PathBuf, Option<f64>, RemoteThumbnail)>,
     stop: bool,
 }
 
@@ -226,6 +179,7 @@ struct Slot {
 enum Job {
     Preview(u64, ThumbRequest),
     Recent(u64, Vec<(PathBuf, f64)>),
+    Remote(PathBuf, Option<f64>, RemoteThumbnail),
 }
 
 fn lock(m: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
@@ -282,6 +236,14 @@ impl ThumbWorker {
         self.shared.cv.notify_one();
     }
 
+    /// Asks for the picture of the open file for the phone remote: the frame at `secs`, or the
+    /// cover of an audio file when `secs` is `None`. It goes straight to the session, which drops
+    /// it when the file or the session has changed meanwhile.
+    pub fn request_remote(&self, path: PathBuf, secs: Option<f64>, target: RemoteThumbnail) {
+        lock(&self.shared.slot).remote = Some((path, secs, target));
+        self.shared.cv.notify_one();
+    }
+
     /// Forgets pending previews and the result of any preview in flight (not a cover).
     pub fn cancel(&self) {
         lock(&self.shared.slot).latest.cancel();
@@ -334,6 +296,10 @@ impl Drop for ThumbWorker {
 fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
     let mut generator: Option<Arc<ThumbnailGenerator>> = None;
     loop {
+        // The generator starts its mpv with the first job that needs it: a failure shows after a job.
+        if generator.as_ref().is_some_and(|g| g.unavailable()) {
+            shared.failed.store(true, Ordering::SeqCst);
+        }
         let job = {
             let mut s = lock(&shared.slot);
             loop {
@@ -350,6 +316,9 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                 if let Some((generation, request)) = s.latest.take() {
                     break Job::Preview(generation, request);
                 }
+                if let Some((path, secs, target)) = s.remote.take() {
+                    break Job::Remote(path, secs, target);
+                }
                 if let Some((generation, files)) = s.recent.take() {
                     break Job::Recent(generation, files);
                 }
@@ -357,6 +326,10 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
             }
         };
         if generator.is_none() {
+            // A start that failed is not tried again for every request (and not reported again).
+            if shared.failed.load(Ordering::SeqCst) {
+                continue;
+            }
             generator = MpvLib::load(libmpv)
                 .and_then(|lib| ThumbnailGenerator::new(lib, cache_dir))
                 .map(Arc::new)
@@ -373,6 +346,24 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
         };
         let (generation, request) = match job {
             Job::Preview(generation, request) => (generation, request),
+            Job::Remote(path, secs, target) => {
+                if target.is_current() {
+                    let image = match secs {
+                        Some(secs) => g.thumbnail_at(&path, secs).map(Some),
+                        None => g.cover_art(&path),
+                    };
+                    match image {
+                        Ok(Some(image)) => {
+                            if let Err(e) = target.load(&image) {
+                                eprintln!("lanterna: phone thumbnail unavailable: {e}");
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => eprintln!("lanterna: phone thumbnail failed: {e}"),
+                    }
+                }
+                continue;
+            }
             Job::Recent(generation, files) => {
                 for (path, position) in files {
                     // One file at a time, so a cancelled list stops after the frame in progress.
@@ -383,9 +374,10 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                     if !live {
                         break;
                     }
-                    let audio = lanterna_core::media::formats::kind_of_path(&path)
-                        == Some(lanterna_core::MediaKind::Audio);
-                    let produced = if audio {
+                    let artwork =
+                        MediaProfile::for_kind(formats::playback_kind_of_path(&path)).artwork;
+                    let cover = artwork == Artwork::Cover;
+                    let produced = if cover {
                         g.cover_art(&path)
                             .map_err(|e| e.to_string())
                             .and_then(|found| {

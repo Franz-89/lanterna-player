@@ -16,6 +16,19 @@ pub const SETTINGS_FILE: &str = "settings.toml";
 /// Most TVs remembered in the settings.
 pub const MAX_KNOWN_TVS: usize = 8;
 
+/// Bounds and default for [`Settings::slideshow_interval_secs`].
+pub const SLIDESHOW_INTERVAL_MIN: u32 = 1;
+pub const SLIDESHOW_INTERVAL_MAX: u32 = 3600;
+pub const SLIDESHOW_INTERVAL_DEFAULT: u32 = 5;
+
+fn deserialize_slideshow_interval<'de, D>(deserializer: D) -> std::result::Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let secs = u32::deserialize(deserializer)?;
+    Ok(secs.clamp(SLIDESHOW_INTERVAL_MIN, SLIDESHOW_INTERVAL_MAX))
+}
+
 /// A TV that was found on the network once.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct KnownTv {
@@ -142,6 +155,9 @@ pub struct Settings {
     pub hardware_decoding: bool,
     pub seek_step_secs: u32,
     pub volume_step: u32,
+    /// Seconds each picture stays on screen during a slideshow, clamped to `1..=3600`.
+    #[serde(deserialize_with = "deserialize_slideshow_interval")]
+    pub slideshow_interval_secs: u32,
     /// Automatic updates: `None` follows the installer's choice (or defaults to enabled).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,
@@ -226,6 +242,7 @@ impl Settings {
             hardware_decoding: true,
             seek_step_secs: 5,
             volume_step: 5,
+            slideshow_interval_secs: SLIDESHOW_INTERVAL_DEFAULT,
             auto_update: None,
             ui_language: None,
             window_size: WindowSize::default(),
@@ -247,6 +264,14 @@ impl Settings {
             window: None,
             preserved: Preserved::default(),
         }
+    }
+
+    /// Clamped slideshow interval duration (`1..=3600` seconds).
+    pub fn slideshow_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(
+            self.slideshow_interval_secs
+                .clamp(SLIDESHOW_INTERVAL_MIN, SLIDESHOW_INTERVAL_MAX),
+        ))
     }
 }
 
@@ -275,37 +300,75 @@ impl Settings {
     /// Like [`Settings::load`]; when the file is missing or invalid, the created defaults use
     /// `language` (see [`Settings::for_language`]). An existing valid file is never changed.
     pub fn load_with_language(dir: &Path, language: Option<&str>) -> Result<Settings> {
-        let path = dir.join(SETTINGS_FILE);
-        // Temporary files of a save that was cut short by a crash or a power loss.
-        crate::common::util::sweep_stale_tmp(dir, STALE_TMP_AGE);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => match Settings::parse_lenient(&text, language) {
-                Ok((s, dropped)) => {
-                    if !dropped.is_empty() {
-                        // The file is left as it is: a save writes those values back (see
-                        // `Preserved`), so another version still finds them.
-                        log::warn!(
-                            "settings file {}: using defaults for {}",
-                            path.display(),
-                            dropped.join(", ")
-                        );
-                    }
-                    Ok(s)
+        Settings::sweep_stale_tmp(dir);
+        match std::fs::read_to_string(dir.join(SETTINGS_FILE)) {
+            Ok(text) => {
+                let (settings, invalid) = Settings::from_text(dir, &text, language);
+                if invalid {
+                    Settings::set_aside_invalid(dir);
+                    settings.save(dir)?;
                 }
-                Err(e) => {
-                    log::warn!("invalid settings file {}: {e}", path.display());
-                    let _ = std::fs::rename(&path, dir.join(format!("{SETTINGS_FILE}.bad")));
-                    let s = Settings::for_language(language);
-                    s.save(dir)?;
-                    Ok(s)
-                }
-            },
+                Ok(settings)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let s = Settings::for_language(language);
                 s.save(dir)?;
                 Ok(s)
             }
             Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Reads `<dir>/settings.toml` without touching the disk, for runs that must not create or
+    /// rewrite it (`--measure`, a launch that only forwards its file). A missing or unreadable
+    /// file gives the defaults for `language`; the flag says the file is there but is not valid
+    /// TOML, so the first real save can set it aside with [`Settings::set_aside_invalid`].
+    pub fn load_without_writing(dir: &Path, language: Option<&str>) -> (Settings, bool) {
+        match std::fs::read_to_string(dir.join(SETTINGS_FILE)) {
+            Ok(text) => Settings::from_text(dir, &text, language),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("cannot read the settings file in {}: {e}", dir.display());
+                }
+                (Settings::for_language(language), false)
+            }
+        }
+    }
+
+    /// Removes the temporary files of a save that was cut short by a crash or a power loss.
+    pub fn sweep_stale_tmp(dir: &Path) {
+        crate::common::util::sweep_stale_tmp(dir, STALE_TMP_AGE);
+    }
+
+    /// Moves an invalid settings file to `settings.toml.bad`, so the next save does not overwrite
+    /// what the person may want to repair.
+    pub fn set_aside_invalid(dir: &Path) {
+        let _ = std::fs::rename(
+            dir.join(SETTINGS_FILE),
+            dir.join(format!("{SETTINGS_FILE}.bad")),
+        );
+    }
+
+    /// The settings in the text of the file, and whether it was not valid TOML (defaults then).
+    fn from_text(dir: &Path, text: &str, language: Option<&str>) -> (Settings, bool) {
+        let path = dir.join(SETTINGS_FILE);
+        match Settings::parse_lenient(text, language) {
+            Ok((s, dropped)) => {
+                if !dropped.is_empty() {
+                    // The file is left as it is: a save writes those values back (see
+                    // `Preserved`), so another version still finds them.
+                    log::warn!(
+                        "settings file {}: using defaults for {}",
+                        path.display(),
+                        dropped.join(", ")
+                    );
+                }
+                (s, false)
+            }
+            Err(e) => {
+                log::warn!("invalid settings file {}: {e}", path.display());
+                (Settings::for_language(language), true)
+            }
         }
     }
 
@@ -317,10 +380,19 @@ impl Settings {
         text: &str,
         language: Option<&str>,
     ) -> std::result::Result<(Settings, Vec<String>), toml::de::Error> {
-        if let Ok(settings) = toml::from_str::<Settings>(text) {
+        let file: toml::Table = toml::from_str(text)?;
+        if let Ok(mut settings) = toml::from_str::<Settings>(text) {
+            // Everything parsed, but a key this version does not know (a newer version wrote it)
+            // is still kept for the next save.
+            if let Ok(toml::Value::Table(known)) = toml::Value::try_from(&settings) {
+                for (key, value) in file {
+                    if !known.contains_key(&key) {
+                        settings.preserved.unknown.insert(key, value);
+                    }
+                }
+            }
             return Ok((settings, Vec::new()));
         }
-        let file: toml::Table = toml::from_str(text)?;
         let defaults = Settings::for_language(language);
         let Ok(toml::Value::Table(mut merged)) = toml::Value::try_from(&defaults) else {
             return Ok((defaults, file.keys().cloned().collect()));
@@ -393,28 +465,23 @@ impl Settings {
 
 /// Two-letter OS language from `LC_ALL` / `LANG`, `en` when unknown.
 pub fn os_language() -> String {
-    ["LC_ALL", "LANG"]
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .filter_map(|k| std::env::var(k).ok())
         .find_map(|v| parse_locale(&v))
         .unwrap_or_else(|| "en".to_string())
 }
 
+/// The primary language (two or three letters, lower case) of a locale value or language tag.
 fn parse_locale(v: &str) -> Option<String> {
-    let lang: String = v
-        .chars()
-        .take_while(|c| c.is_ascii_alphabetic())
-        .collect::<String>()
+    let tag = ui_language::locale_tag(v)?;
+    let lang = tag
+        .split('-')
+        .next()
+        .unwrap_or_default()
         .to_ascii_lowercase();
-    if lang.len() == 2 || lang.len() == 3 {
-        if lang == "c" || lang == "posix" {
-            None
-        } else {
-            Some(lang)
-        }
-    } else {
-        None
-    }
+    ((lang.len() == 2 || lang.len() == 3) && lang.chars().all(|c| c.is_ascii_alphabetic()))
+        .then_some(lang)
 }
 
 /// Config and data directories.
@@ -435,6 +502,7 @@ pub fn default_dirs() -> Dirs {
     }
 }
 
+pub mod choices;
 pub mod ui_language;
 
 #[cfg(test)]

@@ -18,9 +18,11 @@ mod dialogs;
 mod draw;
 mod empty_state;
 mod i18n;
+mod image_mode;
 mod input;
 mod media_session;
 mod menus;
+mod model_view;
 mod panels;
 mod phone_remote;
 mod pip;
@@ -220,11 +222,28 @@ fn run(
         single::tag_window(hwnd, single::instance_key(args.profile_dir.as_deref()));
         events.set_hwnd(hwnd);
         let starts_with_media = !args.files.is_empty();
+        let local = if args.profile_dir.is_some() {
+            None
+        } else {
+            app::local_app_data()
+        };
+        if local.is_some() {
+            // The cache used to sit in the roaming folder; it is only a cache, so drop it in the background.
+            let old = dirs.data_dir.join("thumbnails");
+            std::thread::spawn(move || {
+                let _ = std::fs::remove_dir_all(old);
+            });
+        }
+        let thumb_dir = app::thumbnails_dir(&dirs.data_dir, local.as_deref());
+        let cache_dir = thumb_dir
+            .parent()
+            .map_or_else(|| dirs.data_dir.clone(), PathBuf::from);
         let _ = boot_tx.send(BootParams {
             wid: container.0 as i64,
             settings: settings.clone(),
             config_dir: dirs.config_dir.clone(),
             data_dir: dirs.data_dir.clone(),
+            cache_dir,
             files: args.files,
             mpv_options: args.mpv_options.clone(),
         });
@@ -251,7 +270,7 @@ fn run(
         #[cfg(not(debug_assertions))]
         let models_override = None;
         let speech_dirs =
-            speech::Dirs::resolve(&dirs.data_dir, args.profile_dir.is_some(), models_override);
+            speech::resolve_dirs(&dirs.data_dir, args.profile_dir.is_some(), models_override);
         let win = window::WindowState::new(settings.window.is_some());
         app::install(App::new(AppInit {
             hwnd,
@@ -264,21 +283,7 @@ fn run(
             },
             settings,
             config_dir: dirs.config_dir,
-            thumb_dir: {
-                let local = if args.profile_dir.is_some() {
-                    None
-                } else {
-                    app::local_app_data()
-                };
-                if local.is_some() {
-                    // The cache used to sit in the roaming folder; it is only a cache, so drop it in the background.
-                    let old = dirs.data_dir.join("thumbnails");
-                    std::thread::spawn(move || {
-                        let _ = std::fs::remove_dir_all(old);
-                    });
-                }
-                app::thumbnails_dir(&dirs.data_dir, local.as_deref())
-            },
+            thumb_dir,
             data_dir: dirs.data_dir,
             speech_dirs,
             libmpv,
@@ -305,7 +310,8 @@ fn run(
         let _ = SetForegroundWindow(hwnd);
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        // -1 is an error, not a message: stop instead of spinning.
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

@@ -43,7 +43,7 @@ impl Inner {
         };
         self.cancel_subtitle_sync(false);
         self.s.borrow_mut().last_secondary_subtitle = None;
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         self.controller.select_subtitle(id);
         self.cast_tracks_changed();
         self.osd(render, theme::OSD_HOLD);
@@ -62,6 +62,23 @@ impl Inner {
         self.refresh_menu();
     }
 
+    pub(crate) fn load_lut_dialog(self: &Rc<Self>) {
+        // The file the dialog was opened for: it can return after the next one began.
+        let Some(loaded_at) = self.controller.media().map(|m| m.loaded_at) else {
+            return;
+        };
+        self.pick_file(
+            lut_dialog(),
+            move |i, path| {
+                i.set_log_colors_for(
+                    loaded_at,
+                    lanterna_core::media::log_video::LogColors::Lut(path),
+                )
+            },
+            i18n::error_open,
+        );
+    }
+
     pub(crate) fn load_subtitles_dialog(self: &Rc<Self>) {
         self.pick_file(
             subtitles_dialog(),
@@ -71,5 +88,27 @@ impl Inner {
             },
             i18n::subtitles_failed,
         );
+    }
+
+    /// Index, title and start of each chapter of the open file.
+    pub(crate) fn menu_chapters(&self) -> Vec<ChapterItem> {
+        let s = self.s.borrow();
+        s.chapters
+            .iter()
+            .enumerate()
+            .map(|(i, start)| ChapterItem {
+                title: s.chapter_titles.get(i).cloned().unwrap_or_default(),
+                start: *start,
+            })
+            .collect()
+    }
+
+    /// Jumps to a chapter; false when the file no longer has it (the menu was built for another).
+    pub(crate) fn pick_chapter(self: &Rc<Self>, index: usize) -> bool {
+        if index >= self.s.borrow().chapters.len() {
+            return false;
+        }
+        self.seek_to_chapter(index);
+        true
     }
 }

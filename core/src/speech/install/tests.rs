@@ -45,7 +45,13 @@ impl InstallBackend for Fake {
         Ok(())
     }
 
-    fn unpack(&mut self, archive: &Path, target: &Path, marker: &str) -> Result<(), String> {
+    fn unpack(
+        &mut self,
+        archive: &Path,
+        target: &Path,
+        marker: &str,
+        _stamp: Option<&str>,
+    ) -> Result<(), String> {
         assert!(
             archive.is_file(),
             "the archive is there while it is unpacked"
@@ -291,7 +297,11 @@ fn make_archive(dir: &Path, files: &[(&str, &[u8])]) -> PathBuf {
     }
     let archive = dir.join("pack.tar.gz");
     let mut cmd = Command::new("tar");
-    cmd.arg("-czf").arg(&archive).arg("-C").arg(&source);
+    cmd.stdin(std::process::Stdio::null())
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&source);
     cmd.args(files.iter().map(|(name, _)| name));
     assert!(cmd.status().unwrap().success());
     archive
@@ -300,6 +310,7 @@ fn make_archive(dir: &Path, files: &[(&str, &[u8])]) -> PathBuf {
 #[cfg(unix)]
 fn tar(archive: &Path, staging: &Path) -> Result<(), String> {
     let status = Command::new("tar")
+        .stdin(std::process::Stdio::null())
         .arg("-xzf")
         .arg(archive)
         .arg("-C")
@@ -324,7 +335,7 @@ fn unpacking_puts_the_files_in_the_target_once_the_marker_is_there() {
     let target = dir.path().join("whisper-runtime");
     std::fs::create_dir_all(&target).unwrap();
     std::fs::write(target.join("old.txt"), b"old").unwrap();
-    unpack_into(&archive, &target, "whisper-server", false, tar).unwrap();
+    unpack_into(&archive, &target, "whisper-server", None, tar).unwrap();
     assert_eq!(std::fs::read(target.join("libggml.so")).unwrap(), b"lib");
     assert!(target.join("whisper-server").is_file());
     assert!(
@@ -336,24 +347,37 @@ fn unpacking_puts_the_files_in_the_target_once_the_marker_is_there() {
 
 #[cfg(unix)]
 #[test]
+fn the_record_of_the_archive_appears_together_with_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = make_archive(dir.path(), &[("whisper-server", b"exe")]);
+    let target = dir.path().join("whisper-runtime");
+    unpack_into(&archive, &target, "whisper-server", Some("abc"), tar).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(target.join(Component::STAMP_FILE)).unwrap(),
+        "abc"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn an_archive_without_the_marker_or_a_broken_one_leaves_no_folder() {
     let dir = tempfile::tempdir().unwrap();
     let archive = make_archive(dir.path(), &[("other.txt", b"x")]);
     let target = dir.path().join("engine");
     assert!(
-        unpack_into(&archive, &target, "whisper-server", false, tar)
+        unpack_into(&archive, &target, "whisper-server", None, tar)
             .unwrap_err()
             .contains("not in the archive")
     );
     assert!(!target.exists() && !dir.path().join("engine.unpacking").exists());
     std::fs::write(&archive, b"this is not an archive").unwrap();
-    assert!(unpack_into(&archive, &target, "whisper-server", false, tar).is_err());
+    assert!(unpack_into(&archive, &target, "whisper-server", None, tar).is_err());
     assert!(!target.exists() && !dir.path().join("engine.unpacking").exists());
 }
 
 #[cfg(unix)]
 #[test]
-fn an_archive_with_one_wrapping_folder_is_unwrapped_only_when_asked() {
+fn an_archive_with_one_wrapping_folder_is_unwrapped() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source/llama-b1");
     std::fs::create_dir_all(&source).unwrap();
@@ -362,6 +386,7 @@ fn an_archive_with_one_wrapping_folder_is_unwrapped_only_when_asked() {
     let archive = dir.path().join("pack.tar.gz");
     assert!(
         Command::new("tar")
+            .stdin(std::process::Stdio::null())
             .arg("-czf")
             .arg(&archive)
             .arg("-C")
@@ -372,12 +397,7 @@ fn an_archive_with_one_wrapping_folder_is_unwrapped_only_when_asked() {
             .success()
     );
     let target = dir.path().join("llama-server");
-    assert!(
-        unpack_into(&archive, &target, "llama-server", false, tar).is_err(),
-        "the marker is one folder down"
-    );
-    assert!(!target.exists());
-    unpack_into(&archive, &target, "llama-server", true, tar).unwrap();
+    unpack_into(&archive, &target, "llama-server", None, tar).unwrap();
     assert!(target.join("llama-server").is_file() && target.join("libllama.dylib").is_file());
     assert!(!dir.path().join("llama-server.unpacking").exists());
 }

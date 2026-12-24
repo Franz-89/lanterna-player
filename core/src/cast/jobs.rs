@@ -1,33 +1,28 @@
-//! The worker-thread pieces of casting that every app runs the same way: relaying what the TV
-//! reports, publishing a connected controller, serialising re-casts so the latest track choice wins,
-//! loading the current file (and stopping the TV when the cast was cancelled meanwhile), and closing
-//! a controller with a bounded wait.
-//!
-//! The apps keep what is theirs: the preflight before connecting (Windows firewall, Linux missing
-//! FFmpeg), the controller configuration, the events they push to their UI, and the counter of stops
-//! in flight (handed in as a guard).
+//! The worker-thread pieces of a cast session ([`super::session`]): relaying what the TV reports, publishing a
+//! connected controller, serialising re-casts so the latest track choice wins, loading the current file
+//! (and stopping the TV when the cast was cancelled meanwhile), and closing a controller.
 
 use super::{
-    CastController, CastError, CastListener, CastMedia, CastPlan, CastPrefs, CastSource, Reason,
-    TransportState,
+    CastController, CastError, CastListener, CastMedia, CastPlan, CastPrefs, CastSource, Closed,
+    Reason, TransportState,
     dlna::{CommandKind, DlnaError},
     machine::Tv,
 };
-use std::sync::mpsc::channel;
+use crate::common::util::lock;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
 
 /// Controller of the running session, filled by the worker once connected.
 pub type ControllerSlot<C = CastController> = Arc<Mutex<Option<Arc<C>>>>;
 
 /// Removes the controller from the slot (the session is ending).
 pub fn take_controller<C>(slot: &ControllerSlot<C>) -> Option<Arc<C>> {
-    slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+    lock(slot).take()
 }
 
 /// The controller in the slot, if the worker has connected.
 pub fn controller_of<C>(slot: &ControllerSlot<C>) -> Option<Arc<C>> {
-    slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    lock(slot).clone()
 }
 
 /// What the jobs need from a controller. [`CastController`] is the real one; the tests use a fake.
@@ -43,8 +38,10 @@ pub trait CastTarget: Send + Sync + 'static {
     fn stop(&self) -> Option<f64>;
     /// The TV's volume, when it says.
     fn volume(&self) -> Option<u8>;
-    /// Closes the controller (which stops the TV).
-    fn disconnect(&self);
+    /// Stops the TV and closes the controller; back once the TV has answered, or has taken too long.
+    fn close(&self) -> Closed;
+    /// After `close`: waits until nothing sent before can make the TV play any more.
+    fn settle(&self);
 }
 
 impl CastTarget for CastController {
@@ -62,8 +59,11 @@ impl CastTarget for CastController {
     fn volume(&self) -> Option<u8> {
         self.session().renderer().volume().ok()
     }
-    fn disconnect(&self) {
-        CastController::disconnect(self)
+    fn close(&self) -> Closed {
+        CastController::close(self)
+    }
+    fn settle(&self) {
+        CastController::settle(self)
     }
 }
 
@@ -99,7 +99,7 @@ impl<F: Fn(Tv) + Send + Sync> CastListener for Relay<F> {
 
 /// Where the TV starts when the local player is at `position` of `duration`. A file that has just
 /// ended (near the end by the resume rules) starts from the beginning: a cast from its last seconds
-/// would end at once. The three apps use this for the first cast of a file.
+/// would end at once.
 pub fn start_position(position: f64, duration: f64) -> f64 {
     if crate::ResumeRules::default().is_near_end(position, duration) {
         0.0
@@ -170,8 +170,6 @@ pub trait RecastJob: Send + 'static {
     fn slot(&self) -> &ControllerSlot<Self::Controller>;
     /// Casts the file with this job's choices.
     fn cast(&self, controller: &Self::Controller);
-    /// The worker thread could not start: tell the user the cast failed.
-    fn spawn_failed(&self);
 }
 
 /// Serializes the casts of one session: one runs at a time, and a request that comes while another
@@ -203,17 +201,18 @@ impl<J: RecastJob> Recasts<J> {
     }
 
     fn lock(&self) -> MutexGuard<'_, RecastsInner<J>> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.inner)
     }
 
-    /// Casts the file again with the choices of `job` (another audio or subtitle track).
-    pub fn request(self: &Arc<Self>, job: J) {
+    /// Casts the file again with the choices of `job` (another audio or subtitle track). False when the
+    /// worker thread could not start.
+    pub fn request(self: &Arc<Self>, job: J) -> bool {
         let mut inner = self.lock();
         let connected = controller_of(job.slot()).is_some();
         inner.pending = Some(job);
         if inner.running || !connected {
             // Running: it takes this one when it is done. Connecting: the start takes it.
-            return;
+            return true;
         }
         inner.running = true;
         drop(inner);
@@ -225,17 +224,17 @@ impl<J: RecastJob> Recasts<J> {
             log::warn!("cast: cannot start the worker: {e}");
             let mut inner = self.lock();
             inner.running = false;
-            if let Some(job) = inner.pending.take() {
-                job.spawn_failed();
-            }
+            inner.pending = None;
+            return false;
         }
+        true
     }
 
     /// Publishes the connected controller and marks a cast as running in one step, so a request
     /// cannot see a controller with nothing running and start a second worker beside the start.
     fn publish(&self, job: &J, controller: &Arc<J::Controller>) {
         let mut inner = self.lock();
-        *job.slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(controller));
+        *lock(job.slot()) = Some(Arc::clone(controller));
         inner.running = true;
     }
 
@@ -278,7 +277,8 @@ impl<J: RecastJob> Recasts<J> {
                 inner.pending = None;
                 inner.running = false;
             }
-            controller.disconnect();
+            controller.close();
+            controller.settle();
             return;
         }
         match self.begin() {
@@ -289,15 +289,18 @@ impl<J: RecastJob> Recasts<J> {
     }
 }
 
-/// Stops the TV and closes the controller on a worker thread. `on_stopped` gets the position the TV
-/// was at as soon as the stop went out; it is called by reference and stays alive (with whatever
-/// event sink it holds) until the worker ends, after `ticket` is released. `ticket` is dropped when
-/// the worker is done (the app counts stops in flight with it).
+/// Stops the TV and closes the controller on a worker thread. `on_stopped` is told how the TV was
+/// left as soon as it has answered the stop (or has not in time), so whoever plays on here does not play over
+/// it; it is always told, also when closing panics. It is called by reference and stays alive (with whatever
+/// event sink it holds) until the worker ends. `ticket` is dropped when nothing sent to the TV can make it play
+/// any more, which can be later (see [`CastTarget::settle`]).
+///
+/// False when the worker could not start: nothing is stopped and `on_stopped` is never called.
 pub fn stop_in_background<C: CastTarget>(
     controller: Option<Arc<C>>,
     ticket: impl Send + 'static,
-    on_stopped: impl Fn(Option<f64>) + Send + 'static,
-) {
+    on_stopped: impl Fn(Closed) + Send + 'static,
+) -> bool {
     // If the thread cannot start, the controller must not be dropped here (on the UI thread, where
     // closing it could block): this extra reference keeps it alive for good, a small leak in a case
     // that only happens when the process is out of threads.
@@ -306,46 +309,25 @@ pub fn stop_in_background<C: CastTarget>(
         .name("lanterna-cast-stop".into())
         .spawn(move || {
             let _ticket = ticket;
-            let position = controller.as_ref().and_then(|c| c.stop());
-            on_stopped(position);
-            if let Some(c) = controller {
-                c.disconnect();
-            }
+            let Some(controller) = controller else {
+                return on_stopped(Closed::default());
+            };
+            let closed = catch_unwind(AssertUnwindSafe(|| controller.close()));
+            on_stopped(closed.unwrap_or_else(|_| {
+                log::error!("cast: closing the connection to the TV failed");
+                Closed {
+                    position: None,
+                    silent: false,
+                }
+            }));
+            controller.settle();
         });
     if let Err(e) = spawned {
         log::warn!("cast: cannot start the stop thread: {e}");
         std::mem::forget(keep);
+        return false;
     }
-}
-
-/// Closes the controller (which stops the TV, within 3 s) and waits at most `limit`: for exit.
-/// `new_ticket` is called once, after the wait channel exists and before the worker starts; the
-/// guard it returns is dropped when the close is done, even after the wait gave up.
-pub fn disconnect_within<C: CastTarget, T: Send + 'static>(
-    controller: Arc<C>,
-    limit: Duration,
-    new_ticket: impl FnOnce() -> T,
-) {
-    let (tx, rx) = channel();
-    let ticket = new_ticket();
-    // Not dropped on this thread if the worker cannot start (see `stop_in_background`).
-    let keep = Arc::clone(&controller);
-    let spawned = std::thread::Builder::new()
-        .name("lanterna-cast-stop".into())
-        .spawn(move || {
-            let _ticket = ticket;
-            controller.disconnect();
-            let _ = tx.send(());
-        });
-    match spawned {
-        Ok(_) => {
-            let _ = rx.recv_timeout(limit);
-        }
-        Err(e) => {
-            log::warn!("cast: cannot start the stop thread: {e}");
-            std::mem::forget(keep);
-        }
-    }
+    true
 }
 
 #[cfg(test)]

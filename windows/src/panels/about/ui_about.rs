@@ -4,7 +4,7 @@ use crate::draw::SettingsUi;
 use crate::draw::Ui;
 use crate::draw::gfx::Result;
 use crate::panels::about::about_panel::{self, AboutPanel};
-use crate::panels::settings::settings_panel::SettingsPanel;
+use crate::panels::settings::settings_panel::{PanelKind, rows_panel};
 
 impl Ui {
     /// Shows the About panel in the overlay (replacing the settings if they are shown).
@@ -15,7 +15,13 @@ impl Ui {
         has_notices: bool,
     ) -> Result<()> {
         let height = self.settings_rect_px().h / self.scale;
-        let panel = AboutPanel::new(components, has_licences, has_notices, height);
+        let panel = AboutPanel::new(
+            env!("CARGO_PKG_VERSION"),
+            components,
+            has_licences,
+            has_notices,
+            height,
+        );
         self.replace_overlay(|prev, t| match prev {
             Some(s) => SettingsUi {
                 about: Some(panel),
@@ -25,7 +31,7 @@ impl Ui {
             },
             None => SettingsUi {
                 about: Some(panel),
-                ..SettingsUi::bare(SettingsPanel::new(Vec::new(), height), t)
+                ..SettingsUi::bare(rows_panel(PanelKind::Settings, Vec::new(), height), t)
             },
         })
     }

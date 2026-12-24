@@ -115,25 +115,18 @@ pub fn initial_view(projection: Projection) -> ViewState {
     lc::ViewState::initial(&projection.into()).into()
 }
 
+/// The fragment shader of the 360 projection for a desktop OpenGL 3.2 core context (GLSL 150), with
+/// its `#version` line: the one text of the maths all three apps share. The uniforms it declares
+/// (`uTex`, `uSize`, `uTarget`, `uYaw` ... `uEac`) are the app's to upload.
+#[uniffi::export]
+pub fn sphere_fragment_shader() -> String {
+    lc::video360::shader::GL.to_owned()
+}
+
 /// The other lens file of an Insta360 pair (`_00_` <-> `_10_`), whether or not it exists; `None` for any other file.
 #[uniffi::export]
 pub fn insta360_twin_of(path: String) -> Option<String> {
     lc::video360::insta360::twin_of(Path::new(&path)).map(|p| p.to_string_lossy().into_owned())
-}
-
-/// Two-letter language code of the operating system.
-#[uniffi::export]
-pub fn os_language() -> String {
-    lc::os_language()
-}
-
-/// Extensions treated as video, lowercase without the dot.
-#[uniffi::export]
-pub fn video_extensions() -> Vec<String> {
-    lc::media::formats::VIDEO_EXTENSIONS
-        .iter()
-        .map(|e| e.to_string())
-        .collect()
 }
 
 /// Extensions of subtitle files, lowercase without the dot (the list every app's picker offers).
@@ -145,25 +138,107 @@ pub fn subtitle_extensions() -> Vec<String> {
         .collect()
 }
 
-/// Extensions treated as audio, lowercase without the dot.
-#[uniffi::export]
-pub fn audio_extensions() -> Vec<String> {
-    lc::media::formats::AUDIO_EXTENSIONS
-        .iter()
-        .map(|e| e.to_string())
-        .collect()
-}
-
 /// Kind of media a path is by its extension, `None` when it is not a media file.
 #[uniffi::export]
 pub fn media_kind_of_path(path: String) -> Option<MediaKind> {
     lc::media::formats::kind_of_path(Path::new(&path)).map(Into::into)
 }
 
-/// Whether the path has a video or audio extension.
+/// Every kind of media, in the order the open dialogs list them.
 #[uniffi::export]
-pub fn is_media_file(path: String) -> bool {
-    lc::media::formats::is_media_file(Path::new(&path))
+pub fn media_kinds() -> Vec<MediaKind> {
+    lc::MediaKind::ALL.into_iter().map(Into::into).collect()
+}
+
+/// The file types the open dialogs offer, in dialog order (the "all media" entry is their union).
+#[uniffi::export]
+pub fn openable_formats() -> Vec<KindFormats> {
+    lc::media::formats::openable()
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+/// What the player offers for a file of `kind` with `duration` and optional `image` details.
+#[uniffi::export]
+pub fn media_profile(kind: MediaKind, duration: f64, image: Option<ImageDetails>) -> MediaProfile {
+    let image = image.map(lc::ImageDetails::from);
+    lc::MediaProfile::for_parts(kind.into(), duration, image.as_ref()).into()
+}
+
+/// What the player offers while no file is open (nothing ruled out by kind).
+#[uniffi::export]
+pub fn default_media_profile() -> MediaProfile {
+    lc::MediaProfile::default().into()
+}
+
+/// The scope the keyboard shortcuts act in for the open file: `Image` for a picture (flat or shown as a 360
+/// view), `Timed` otherwise.
+#[uniffi::export]
+pub fn key_scope_for_state(has_media: bool, profile: MediaProfile) -> KeyScope {
+    lc::media::profile::KeyScope::for_state(has_media, profile.into()).into()
+}
+
+/// What power hold the current playback needs; `None` lets the Mac and the display sleep.
+#[uniffi::export]
+pub fn keep_awake(
+    has_media: bool,
+    profile: MediaProfile,
+    paused: bool,
+    eof_reached: bool,
+    slideshow: bool,
+) -> Option<KeepAwake> {
+    lc::media::profile::keep_awake(has_media, profile.into(), paused, eof_reached, slideshow)
+        .map(Into::into)
+}
+
+/// Whether the picture carries a levelling the "Level horizon" setting can apply (the camera's motion data of a
+/// dual-fisheye picture, the pose of an equirectangular one): the one rule every app's menu asks.
+#[uniffi::export]
+pub fn projection_can_level(projection: Projection) -> bool {
+    lc::Projection::from(projection).can_level()
+}
+
+/// The entry of an open request (its paths in the order given) that the Insta360 full-resolution question
+/// is about, by the names alone: only the entry the request starts playing, and only when it is an LRV preview.
+/// An ordinary open pays nothing, the disk is not read.
+#[uniffi::export]
+pub fn insta360_preview_entry(paths: Vec<String>) -> Option<u32> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    lc::video360::insta360::preview_entry(&paths).map(|i| i as u32)
+}
+
+/// The full-resolution recording that replaces an entry of the request.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FullResolutionOffer {
+    /// Which path of the request is the low-resolution preview.
+    pub index: u32,
+    /// The complete original beside it.
+    pub path: String,
+}
+
+/// The entry of an open request that is an Insta360 low-resolution preview whose complete original sits
+/// beside it, with that original; `None` when there is nothing to ask. Reads the disk: not for the main thread.
+#[uniffi::export]
+pub fn insta360_full_resolution_offer(paths: Vec<String>) -> Option<FullResolutionOffer> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    lc::video360::insta360::full_resolution_offer(&paths).map(|(index, path)| FullResolutionOffer {
+        index: index as u32,
+        path: path_string(&path),
+    })
+}
+
+/// Throws what opening `path` would refuse, before anything is changed (see `Player::open`). Reads the
+/// file system: not for the main thread.
+#[uniffi::export]
+pub fn check_open(path: String) -> Res<()> {
+    Ok(lc::engine::player::check_open(Path::new(&path))?)
+}
+
+/// Throws what opening these files as a playlist would refuse (see `Player::open_files`).
+#[uniffi::export]
+pub fn check_open_files(paths: Vec<String>) -> Res<()> {
+    Ok(lc::engine::player::check_open_files(&paths)?)
 }
 
 /// The track to select after `current` when cycling through `ids` (in track order): the first one when
@@ -173,6 +248,30 @@ pub fn next_track_id(ids: Vec<i64>, current: Option<i64>, allow_off: bool) -> Op
     lc::media::tracks::next_track_id(&ids, current, allow_off)
 }
 
+/// The largest volume the controls reach in percent: 130 while playing here, 100 while the window controls a TV.
+#[uniffi::export]
+pub fn volume_limit(casting: bool) -> f64 {
+    lc::volume_limit(casting)
+}
+
+/// How many files the Recent menu lists.
+#[uniffi::export]
+pub fn offered_recent_menu_limit() -> u32 {
+    lc::settings::choices::RECENT_MENU_LIMIT as u32
+}
+
+/// Milliseconds one press of the subtitle delay keys moves the subtitles.
+#[uniffi::export]
+pub fn subtitle_delay_step() -> i64 {
+    lc::settings::choices::DELAY_STEP_SUB_MS
+}
+
+/// Milliseconds one press of the audio delay keys moves the sound.
+#[uniffi::export]
+pub fn audio_delay_step() -> i64 {
+    lc::settings::choices::DELAY_STEP_AUDIO_MS
+}
+
 /// ISO 639-1 codes of the languages offered for the preferred audio and subtitle languages, in list order.
 #[uniffi::export]
 pub fn preferred_languages() -> Vec<String> {
@@ -180,32 +279,6 @@ pub fn preferred_languages() -> Vec<String> {
         .iter()
         .map(|c| c.to_string())
         .collect()
-}
-
-/// The choices of a preferred-language row: the language codes in display order (a current language that
-/// is not offered comes first, in lowercase), then the app adds its "no preference" option.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct LanguageOptions {
-    pub codes: Vec<String>,
-    /// The option matching the current language; `codes.len()` (the "no preference" option) when none.
-    pub selected: u32,
-}
-
-/// Choices of a preferred-language row and the one matching `current` (the first preferred language).
-#[uniffi::export]
-pub fn preferred_language_options(current: Option<String>) -> LanguageOptions {
-    let options = lc::media::tracks::preferred_language_options(current.as_deref());
-    LanguageOptions {
-        selected: u32::try_from(options.selected).unwrap_or(u32::MAX),
-        codes: options.codes,
-    }
-}
-
-/// Preferred-language list after choosing option `index` of a row built from `preferred_language_options`
-/// for `list`: the choice goes first, the other entries stay as fall-backs (at most three in all).
-#[uniffi::export]
-pub fn apply_preferred_language(list: Vec<String>, index: u32) -> Vec<String> {
-    lc::media::tracks::apply_preferred_language(&list, index as usize)
 }
 
 /// File name of a screenshot: `<title> <timestamp>.png`, the title made safe for a file name by the
@@ -241,12 +314,6 @@ pub fn resume_end_margin() -> f64 {
     lc::ResumeRules::default().end_margin
 }
 
-/// Whether two paths name the same file the way the recent list compares them.
-#[uniffi::export]
-pub fn same_recent_file(a: String, b: String) -> bool {
-    lc::library::recent::same_recent_file(Path::new(&a), Path::new(&b))
-}
-
 /// The repeat mode the repeat command switches to: off, the file, the folder, off again.
 #[uniffi::export]
 pub fn repeat_next(mode: Repeat) -> Repeat {
@@ -266,13 +333,6 @@ pub fn can_step_in_folder(index: u32, count: u32, forward: bool, repeat: Repeat)
         forward,
         repeat.into(),
     )
-}
-
-/// Whether a chapter title carries no meaningful name (empty, a timestamp or a numbered label such as
-/// "Chapter 01"), so the apps show "Chapter N" instead.
-#[uniffi::export]
-pub fn is_generic_chapter_title(title: String) -> bool {
-    lc::media::chapters::is_generic_title(title.trim())
 }
 
 fn continue_policy(end_margin: f64) -> lc::library::recent::ContinuePolicy {
@@ -341,6 +401,43 @@ pub fn prepare_open_files(paths: Vec<String>) -> OpenSelection {
         },
         lc::library::playlist::OpenSelection::Playlist(paths) => OpenSelection::Playlist {
             paths: paths.iter().map(|p| path_string(p)).collect(),
+        },
+    }
+}
+
+/// A request told apart into the address it opens or the files it opens, as on Windows and Linux.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OpenSplit {
+    /// The one address that opens; set only when the request holds no file.
+    pub address: Option<String>,
+    /// The files of the request, in the order received.
+    pub files: Vec<String>,
+    /// What was left out, in words, when something was.
+    pub notice: Option<String>,
+}
+
+/// Tells addresses from files in an open request: files win over addresses, several addresses open
+/// the first.
+#[uniffi::export]
+pub fn split_open_request(paths: Vec<String>) -> OpenSplit {
+    let (target, notice) =
+        lc::library::playlist::split_addresses(paths.into_iter().map(Into::into).collect());
+    let notice = notice.map(|n| n.to_string());
+    match target {
+        lc::library::playlist::OpenTarget::Nothing => OpenSplit {
+            address: None,
+            files: Vec::new(),
+            notice,
+        },
+        lc::library::playlist::OpenTarget::Address(address) => OpenSplit {
+            address: Some(path_string(&address)),
+            files: Vec::new(),
+            notice,
+        },
+        lc::library::playlist::OpenTarget::Files(files) => OpenSplit {
+            address: None,
+            files: files.iter().map(|p| path_string(p)).collect(),
+            notice,
         },
     }
 }

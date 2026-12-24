@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use lanterna_core as lc;
 
+use crate::panel_rows::StatisticsReading;
 use crate::*;
 
 /// The player. Create one per window; call `shutdown()` before dropping the last reference.
@@ -14,8 +15,9 @@ pub struct Player {
 #[uniffi::export]
 impl Player {
     /// `render_api` draws through libmpv's OpenGL render API (needed on macOS); the app then calls
-    /// `attach_gl_renderer` before `open`.
-    #[uniffi::constructor]
+    /// `attach_gl_renderer` before `open`. `cache_dir` holds derived files such as converted images
+    /// (defaults to `data_dir` when omitted or empty).
+    #[uniffi::constructor(default(cache_dir = None))]
     pub fn new(
         libmpv_path: String,
         data_dir: String,
@@ -23,8 +25,12 @@ impl Player {
         mpv_options: Vec<MpvOption>,
         settings: Settings,
         listener: Arc<dyn PlayerListener>,
+        cache_dir: Option<String>,
     ) -> Res<Arc<Player>> {
         let mut config = lc::PlayerConfig::new(PathBuf::from(libmpv_path), PathBuf::from(data_dir));
+        if let Some(dir) = cache_dir.filter(|d| !d.is_empty()) {
+            config.cache_dir = PathBuf::from(dir);
+        }
         config.render_api = render_api;
         config.mpv_options = mpv_options.into_iter().map(|o| (o.key, o.value)).collect();
         config.settings = settings.into_core();
@@ -70,6 +76,11 @@ impl Player {
 
     pub fn set_volume(&self, volume: f64) -> Res<()> {
         Ok(self.inner.set_volume(volume)?)
+    }
+
+    /// The sleep timer's fade: the output plays at `gain` times the user's volume, which is kept.
+    pub fn set_fade_gain(&self, gain: f64) -> Res<()> {
+        Ok(self.inner.set_fade_gain(gain)?)
     }
 
     pub fn set_muted(&self, muted: bool) -> Res<()> {
@@ -176,6 +187,11 @@ impl Player {
         self.inner.is_shuffled()
     }
 
+    /// Whether the files of the playlist were chosen together, two or more in one go.
+    pub fn plays_selection(&self) -> bool {
+        self.inner.plays_selection()
+    }
+
     /// The playlist in playback order (folder or files opened together); `None` before any file.
     pub fn playlist(&self) -> Option<PlaylistInfo> {
         self.inner.playlist().map(|list| PlaylistInfo {
@@ -198,6 +214,36 @@ impl Player {
     /// Sets and remembers a clockwise rotation added to the file's own: 0, 90, 180 or 270 degrees.
     pub fn set_rotation(&self, degrees: u32) -> Res<()> {
         Ok(self.inner.set_rotation(degrees)?)
+    }
+
+    /// The log colour conversion of the loaded file as text: `off`, the id of a format from
+    /// the core's `LogProfile`, or `lut:` followed by the path of a `.cube` file.
+    pub fn log_colors(&self) -> String {
+        self.inner.log_colors().id()
+    }
+
+    /// The number that tells the loads of files apart: it changes with every file opened.
+    pub fn file_generation(&self) -> u64 {
+        self.inner.file_generation()
+    }
+
+    /// Sets and remembers the log colour conversion of the file whose `file_generation()` is `generation`
+    /// (a text as `log_colors()` returns it); a choice for a file that is gone is dropped. `None` when it
+    /// applies; otherwise the reason it did not (English), and nothing changes.
+    pub fn set_log_colors(&self, generation: u64, id: String) -> Option<String> {
+        let Some(choice) = lc::media::log_video::LogColors::from_id(&id) else {
+            return Some(format!("unknown choice {id}"));
+        };
+        self.inner
+            .set_log_colors_for_generation(generation, choice)
+            .err()
+            .map(|e| lc::media::log_video::reason_of(&e))
+    }
+
+    /// Returns once mpv puts out the picture with the log colours that are set (2 s at most): read its
+    /// `video-out-params` only then. Not on the OpenGL thread.
+    pub fn wait_for_log_colors(&self) {
+        self.inner.wait_for_log_colors();
     }
 
     /// The rotation in the file's own metadata, before the user's.
@@ -269,6 +315,13 @@ impl Player {
         self.inner.shown_projection().into()
     }
 
+    /// `shown_projection()` when the picture drawn now is a sphere, else `None`. A flat video is the common case of
+    /// the per-frame check and then crosses the bridge as a plain "nothing", without the whole record.
+    pub fn shown_sphere(&self) -> Option<Projection> {
+        let shown = self.inner.shown_projection();
+        shown.is_360().then(|| shown.into())
+    }
+
     /// Forces 360 on or off for the current file; `None` follows the file again. The listener's
     /// `on_projection_changed` reports the result.
     pub fn set_projection(&self, choice: Option<ProjectionOverride>) -> Res<()> {
@@ -301,10 +354,69 @@ impl Player {
         Ok(self.inner.reset_view()?)
     }
 
+    /// Zooms the loaded image by `factor` (> 1 zooms in) around `cursor` (physical pixels from
+    /// the viewport's top-left, or the centre when `None`). No effect on non-images or 360 views.
+    pub fn zoom_image(&self, factor: f64, cursor: Option<ImagePoint>) -> Res<()> {
+        Ok(self.inner.zoom_image(factor, cursor.map(|p| (p.x, p.y)))?)
+    }
+
+    /// Pans the loaded image by `(dx, dy)` physical pixels so the picture follows the pointer.
+    /// No effect on non-images or 360 views.
+    pub fn pan_image(&self, dx: f64, dy: f64) -> Res<()> {
+        Ok(self.inner.pan_image(dx, dy)?)
+    }
+
+    /// Toggles between Fit and actual size (1:1, or 2x when Fit is already 1:1) around `cursor`.
+    /// No effect on non-images or 360 views.
+    pub fn toggle_image_actual_size(&self, cursor: Option<ImagePoint>) -> Res<()> {
+        Ok(self
+            .inner
+            .toggle_image_actual_size(cursor.map(|p| (p.x, p.y)))?)
+    }
+
+    /// Resets the loaded image back to Fit with no pan. No effect on non-images or 360 views.
+    pub fn reset_image_view(&self) -> Res<()> {
+        Ok(self.inner.reset_image_view()?)
+    }
+
+    /// Current zoom/pan state of the loaded image, or `None` for non-images and 360 views.
+    pub fn image_view(&self) -> Option<ImageViewState> {
+        self.inner.image_view().map(Into::into)
+    }
+
+    /// Starts or stops the image slideshow. Returns whether the slideshow is running.
+    pub fn set_slideshow(&self, on: bool) -> Res<bool> {
+        Ok(self.inner.set_slideshow(on)?)
+    }
+
+    /// Plays the clip of a motion photo once in place of the picture, or stops it when it plays.
+    /// Returns whether it plays now; false when the picture has no clip to play.
+    pub fn toggle_motion(&self) -> Res<bool> {
+        Ok(self.inner.toggle_motion()?)
+    }
+
+    /// Tells the player whether the screen the picture is shown on shows HDR (`None` when it does not).
+    /// A photo with a gain map (`ImageDetails.hdr`) is then shown in HDR once its own picture is on
+    /// screen, and `PlayerListener.on_hdr_picture_changed` tells when it takes the picture's place or
+    /// leaves it. Ask the system when such a photo loads and when the screen changes.
+    pub fn set_hdr_screen(&self, screen: Option<HdrScreen>) -> Res<()> {
+        Ok(self.inner.set_hdr_screen(screen.map(Into::into))?)
+    }
+
     /// What the Statistics panel shows about the loaded file, `None` while nothing is loaded or the file
     /// changed during the reading. Reads libmpv properties, which can wait: call it off the main thread.
-    pub fn statistics(&self) -> Res<Option<PlaybackStatistics>> {
+    pub fn statistics(&self) -> Res<Option<StatisticsReading>> {
         Ok(self.inner.statistics()?.map(Into::into))
+    }
+
+    /// The rows of the information panel for the loaded picture (name, format, size, date, camera...),
+    /// `None` while no picture is loaded or the file changed during the reading. Reads the original file
+    /// from disk: call it off the main thread.
+    pub fn image_info(&self) -> Res<Option<Vec<InfoRow>>> {
+        Ok(self
+            .inner
+            .image_info()?
+            .map(|rows| rows.into_iter().map(Into::into).collect()))
     }
 
     /// Reads an mpv property as text (for example `video-params/gamma`); an error when it is unavailable.

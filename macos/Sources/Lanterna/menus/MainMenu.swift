@@ -34,6 +34,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     var speedMenu = NSMenu()
     var repeatMenu = NSMenu()
     var rotateMenu = NSMenu()
+    var logColorsMenu = NSMenu()
+    var chaptersMenu = NSMenu()
     /// The Audio menu of the menu bar: its options after the tracks are made when it opens.
     var audioTopMenu: NSMenu?
     var aspectMenu = NSMenu()
@@ -42,6 +44,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     var castMenu = NSMenu()
     var sleepMenu = NSMenu()
     var introMenu = NSMenu()
+    var modelLayersMenu = NSMenu()
     /// The aspect ratio forced on the video (it stays across files, as mpv keeps it).
     var aspect = AspectChoice.auto
 
@@ -71,12 +74,15 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         speedMenu = NSMenu(title: Strings.speedMenu)
         repeatMenu = NSMenu(title: Strings.text(.menuRepeat))
         rotateMenu = NSMenu(title: Strings.text(.menuRotate))
+        logColorsMenu = NSMenu(title: Strings.text(.menuLogColors))
+        chaptersMenu = NSMenu(title: Strings.text(.accChapters))
         aspectMenu = NSMenu(title: Strings.aspectMenu)
         projectionMenu = NSMenu(title: Strings.menu360)
         recentMenu = NSMenu(title: Strings.openRecent)
         castMenu = NSMenu(title: Strings.text(.menuCast))
         sleepMenu = NSMenu(title: Strings.text(.menuSleepTimer))
         introMenu = NSMenu(title: Strings.text(.menuIntro))
+        modelLayersMenu = NSMenu(title: Strings.text(.modelLayers))
         let main = NSMenu()
         main.addItem(submenu(Strings.appName) { menu in
             add(menu, Strings.about, #selector(showAbout(_:)), command: .about)
@@ -106,9 +112,12 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             menu.addItem(.separator())
             add(menu, Strings.nextFile, #selector(nextFile(_:)), command: .nextFile)
             add(menu, Strings.previousFile, #selector(previousFile(_:)), command: .previousFile)
+            add(menu, Strings.text(.slideshow), #selector(toggleSlideshow(_:)), command: .slideshow)
+            add(menu, Strings.text(.motionPlay), #selector(toggleMotion(_:)), command: .motion)
             menu.addItem(.separator())
             add(menu, Strings.nextChapter, #selector(nextChapter(_:)), command: .nextChapter)
             add(menu, Strings.previousChapter, #selector(previousChapter(_:)), command: .previousChapter)
+            menu.addItem(lazySubmenu(Strings.text(.accChapters), chaptersMenu, command: .chaptersMenu))
             menu.addItem(.separator())
             add(menu, Strings.speedUp, #selector(speedUp(_:)), command: .speedUp)
             add(menu, Strings.speedDown, #selector(speedDown(_:)), command: .speedDown)
@@ -123,6 +132,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             add(menu, Strings.text(.playlistTitle), #selector(showPlaylist(_:)), command: .playlist)
             menu.addItem(lazySubmenu(Strings.text(.menuIntro), introMenu, command: .introMenu))
             menu.addItem(lazySubmenu(Strings.text(.menuSleepTimer), sleepMenu, command: .sleepMenu))
+            add(menu, Strings.text(.remoteMenu), #selector(showPhoneRemote(_:)), command: .phoneRemote)
         })
         main.addItem(submenu(Strings.audioMenu) { menu in
             audioTopMenu = menu
@@ -148,6 +158,22 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             menu.addItem(lazySubmenu(Strings.aspectMenu, aspectMenu, command: .aspectMenu))
             add(menu, Strings.text(.menuFillScreen), #selector(toggleFillScreen(_:)), command: .fillScreen)
             menu.addItem(lazySubmenu(Strings.text(.menuRotate), rotateMenu, command: .rotateMenu))
+            menu.addItem(submenu(Strings.text(.menuZoom)) { zoom in
+                add(zoom, Strings.text(.zoomFit), #selector(imageFit(_:)), command: .zoomFit)
+                add(zoom, Strings.text(.zoomActual), #selector(imageActualSize(_:)), command: .zoomActual)
+                zoom.addItem(.separator())
+                add(zoom, Strings.text(.shortcutZoomIn), #selector(imageZoomIn(_:)), command: .zoomIn)
+                add(zoom, Strings.text(.shortcutZoomOut), #selector(imageZoomOut(_:)), command: .zoomOut)
+            })
+            add(menu, Strings.text(.imageInfo), #selector(showImageInfo(_:)), command: .imageInfo)
+            add(menu, Strings.text(.editPicture), #selector(editPicture(_:)), command: .editPicture)
+            menu.addItem(submenu(Strings.text(.modelFiles)) { model in
+                add(model, Strings.resetView, #selector(modelResetView(_:)), command: .modelResetView)
+                add(model, Strings.text(.modelAutoRotate), #selector(modelAutoRotate(_:)), command: .modelAutoRotate)
+                add(model, Strings.text(.modelWireframe), #selector(modelWireframe(_:)), command: .modelWireframe)
+                model.addItem(lazySubmenu(Strings.text(.modelLayers), modelLayersMenu, command: .modelLayersMenu))
+            })
+            menu.addItem(lazySubmenu(Strings.text(.menuLogColors), logColorsMenu, command: .logColorsMenu))
             menu.addItem(lazySubmenu(Strings.menu360, projectionMenu, command: .projectionMenu))
         })
         let windowMenu = submenu(Strings.windowMenu) { menu in
@@ -189,7 +215,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         return item
     }
 
-    /// Adds a command. Its key comes from the keyboard table (`KeyBindings`), the one the shortcuts panel lists.
+    /// Adds a command. Its key comes from the core's keyboard table, the one the shortcuts panel lists.
     @discardableResult
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector, command: MenuCommand) -> NSMenuItem {
         let key = MenuKey.of(command)

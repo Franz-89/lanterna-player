@@ -7,6 +7,10 @@ use super::*;
 pub(super) struct InstaFile {
     /// Both lenses go through a filter graph: the audio track is fixed and the other file's tracks are hidden.
     pub(super) merged: bool,
+    /// Audio track to use when no preference picks one.
+    pub(super) default_audio: Option<i64>,
+    /// A GoPro MAX cubemap: the projection is known from the plan.
+    pub(super) eac: Option<crate::video360::gopro::EacLayout>,
     pub(super) missing_twin: bool,
     pub(super) missing_lens: bool,
     /// Size of the merged picture.
@@ -22,6 +26,8 @@ impl InstaFile {
     pub(super) fn from_plan(plan: Option<&insta360_open::OpenPlan>) -> InstaFile {
         plan.map_or_else(InstaFile::default, |p| InstaFile {
             merged: p.merged,
+            default_audio: p.default_audio,
+            eac: p.eac,
             missing_twin: p.missing_twin,
             missing_lens: p.missing_lens,
             size: p.merged_size,
@@ -35,6 +41,12 @@ pub(super) struct V360 {
     pub(super) override_: Option<ProjectionOverride>,
     /// Spherical metadata of the current file.
     pub(super) detected: Option<Projection>,
+    /// The current file is a picture: it opens as a sphere by itself only when it covers one
+    /// ([`Projection::covers_sphere`]); a narrower panorama opens flat and keeps its metadata for
+    /// the user's "On".
+    pub(super) picture: bool,
+    /// How often a still was drawn again (see [`Shared::redraw_still`]).
+    pub(super) redraws: u32,
     /// What is in effect: the override, else the metadata, else flat.
     pub(super) projection: Projection,
     pub(super) view: ViewState,
@@ -51,6 +63,9 @@ pub(super) struct V360 {
     /// the projection while it is set).
     pub(super) dynamic: Option<Rotation>,
 }
+
+/// How the names of the 360 shader's parameters start.
+const OPTIONS: &str = "eq_";
 
 /// The continuous level is pushed to mpv only when it turned by more than this, degrees.
 const LEVEL_PUSH_DEGREES: f64 = 0.05;
@@ -101,10 +116,33 @@ impl V360 {
     }
 
     /// What is in effect: the override, else the metadata, else flat.
+    ///
+    /// A camera file whose picture is not an equirectangular one (dual fisheye, GoPro MAX cubemap)
+    /// keeps its detected projection when the user chooses "On" or "On (180)": reading those pictures
+    /// as equirectangular only garbles them. "Off" still shows them flat. "On" for a file whose
+    /// metadata is equirectangular uses that: its coverage, the place of the picture on the sphere
+    /// and its pose; without metadata it is the full sphere. A picture that covers less than a
+    /// sphere shows flat until the user chooses "On".
     pub(super) fn effective(&self) -> Projection {
-        match self.override_ {
-            Some(o) => o.to_projection(),
-            None => self.detected.unwrap_or_else(Projection::flat),
+        match (self.override_, self.detected) {
+            (Some(ProjectionOverride::Flat), _) => ProjectionOverride::Flat.to_projection(),
+            (Some(_), Some(d))
+                if matches!(d.kind, ProjectionKind::DualFisheye | ProjectionKind::Eac) =>
+            {
+                d
+            }
+            (Some(ProjectionOverride::Equirectangular { stereo }), Some(d))
+                if d.kind == ProjectionKind::Equirectangular =>
+            {
+                Projection {
+                    stereo,
+                    source: crate::video360::projection::ProjectionSource::Override,
+                    ..d
+                }
+            }
+            (Some(o), _) => o.to_projection(),
+            (None, Some(d)) if !self.picture || d.covers_sphere() => d,
+            (None, _) => Projection::flat(),
         }
     }
 
@@ -218,6 +256,7 @@ impl Shared {
             // in the shader path.
             match (projection.is_360(), was_active) {
                 (true, false) => {
+                    self.on_enter_360_locked();
                     let saved = self.force_360_options();
                     let mut v = lock(&self.v360);
                     v.active = true;
@@ -229,20 +268,26 @@ impl Shared {
                         v.active = false;
                         std::mem::take(&mut v.saved)
                     };
-                    restore_options(&self.mpv, &saved);
+                    self.restore_360_options(&saved);
+                    self.on_leave_360_locked();
                 }
                 _ => {}
             }
             return projection;
         }
         match (projection.is_360(), was_active) {
-            (true, false) => self.activate_360(&opts),
-            (true, true) => {
-                if let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts) {
-                    log::warn!("cannot set the 360 view: {e}");
+            (true, false) => {
+                self.on_enter_360_locked();
+                self.activate_360(&opts);
+                if !lock(&self.v360).active {
+                    self.on_leave_360_locked();
                 }
             }
-            (false, true) => self.deactivate_360(),
+            (true, true) => self.push_view_options(&opts),
+            (false, true) => {
+                self.deactivate_360();
+                self.on_leave_360_locked();
+            }
             (false, false) => {}
         }
         if projection.is_unsupported() {
@@ -256,6 +301,7 @@ impl Shared {
 
     /// Sets the mpv options a sphere needs and returns the values to restore afterwards.
     fn force_360_options(&self) -> Vec<(&'static str, String)> {
+        let _options = lock(&self.still_options);
         let saved: Vec<(&'static str, String)> = FORCED_OPTIONS
             .iter()
             // Leaving 360 keeps "Fill screen" off until the next toggle.
@@ -270,16 +316,21 @@ impl Shared {
         saved
     }
 
+    fn restore_360_options(&self, saved: &[(&'static str, String)]) {
+        let _options = lock(&self.still_options);
+        restore_options(&self.mpv, saved);
+    }
+
     fn activate_360(&self, opts: &str) {
         let saved = self.force_360_options();
         // Parameters first, so the very first frame already has the right view.
-        let result = self
-            .mpv
-            .set_property_string("glsl-shader-opts", opts)
-            .and_then(|()| {
-                self.mpv
-                    .command(&["change-list", "glsl-shaders", "append", &self.shader_path])
-            });
+        let result = self.set_shader_options(OPTIONS, opts).and_then(|()| {
+            self.edit_shader_list(|list| {
+                list.retain(|entry| *entry != self.shader_path);
+                // Last: the log conversion, when there is one, runs first.
+                list.push(self.shader_path.clone());
+            })
+        });
         match result {
             Ok(()) => {
                 let mut v = lock(&self.v360);
@@ -288,15 +339,14 @@ impl Shared {
             }
             Err(e) => {
                 log::error!("cannot enable the 360 shader: {e}");
-                restore_options(&self.mpv, &saved);
+                self.restore_360_options(&saved);
             }
         }
     }
 
     fn deactivate_360(&self) {
         if let Err(e) =
-            self.mpv
-                .command(&["change-list", "glsl-shaders", "remove", &self.shader_path])
+            self.edit_shader_list(|list| list.retain(|entry| *entry != self.shader_path))
         {
             log::warn!("cannot remove the 360 shader: {e}");
         }
@@ -305,7 +355,18 @@ impl Shared {
             v.active = false;
             std::mem::take(&mut v.saved)
         };
-        restore_options(&self.mpv, &saved);
+        self.restore_360_options(&saved);
+    }
+
+    /// Gives mpv the options of the view on screen. Caller must hold `self.v360_apply`.
+    fn push_view_options(&self, opts: &str) {
+        if let Err(e) = self.set_shader_options(OPTIONS, opts) {
+            log::warn!("cannot set the 360 view: {e}");
+            return;
+        }
+        if lock(&self.v360).picture {
+            self.redraw_still();
+        }
     }
 
     /// Applies `f` to the view of a 360 video (clamped) and wakes the view thread. No-op otherwise.
@@ -343,18 +404,20 @@ impl Shared {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            if self.render_api {
-                continue; // the host projects; nothing to push to mpv
-            }
             let _serial = lock(&self.v360_apply);
-            let opts = {
-                let v = lock(&self.v360);
-                v.active.then(|| v.opts())
-            };
-            if let Some(opts) = opts
-                && let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts)
-            {
-                log::warn!("cannot update the 360 view: {e}");
+            let edited = self.push_edit_locked();
+            if !self.render_api {
+                let opts = {
+                    let v = lock(&self.v360);
+                    v.active.then(|| v.opts())
+                };
+                if let Some(opts) = opts {
+                    self.push_view_options(&opts);
+                }
+            }
+            self.apply_image_props_locked();
+            if edited {
+                self.redraw_still();
             }
         }
     }

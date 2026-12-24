@@ -18,6 +18,16 @@ pub enum LanternaError {
     /// An open request was refused while the previous media stayed loaded.
     #[error("cannot open: {message}")]
     OpenRefused { message: String },
+    /// An unsupported camera RAW format was opened; the previous media stayed loaded.
+    #[error("unsupported RAW format ({maker})")]
+    UnsupportedRaw { maker: String },
+    /// A 3D model needs a feature that is not supported yet (`feature` is its English name, for example
+    /// "Draco"); the previous media stayed loaded.
+    #[error("unsupported 3D model feature: {feature}")]
+    UnsupportedModel { feature: String },
+    /// A 3D model file is damaged or empty; the previous media stayed loaded.
+    #[error("invalid 3D model: {message}")]
+    InvalidModel { message: String },
     #[error("request cancelled")]
     Cancelled,
     #[error("already shut down")]
@@ -35,6 +45,9 @@ impl From<lc::CoreError> for LanternaError {
             C::InvalidArgument(message) => LanternaError::InvalidArgument { message },
             C::Unsupported(message) => LanternaError::Unsupported { message },
             C::OpenRefused(message) => LanternaError::OpenRefused { message },
+            C::UnsupportedRaw { maker } => LanternaError::UnsupportedRaw { maker },
+            C::UnsupportedModel { feature } => LanternaError::UnsupportedModel { feature },
+            C::InvalidModel(message) => LanternaError::InvalidModel { message },
             C::Cancelled => LanternaError::Cancelled,
             C::Shutdown => LanternaError::Shutdown,
         }

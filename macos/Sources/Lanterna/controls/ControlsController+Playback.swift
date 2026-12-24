@@ -7,7 +7,7 @@ extension ControlsController {
     /// Moves the subtitle or audio delay by `step` ms, or back to 0 with `nil`; the core saves it for the file.
     /// Subtitles need a video, the audio delay needs an audio track.
     func changeDelay(audio: Bool, step: Int?) {
-        guard let info, hasMedia, let player, audio ? state.audioTrack != nil : !isAudio else { return }
+        guard let info, hasMedia, let player, audio ? state.audioTrack != nil : profile.subtitles else { return }
         delayEdits += 1
         let old = DelayFormat.millis(audio ? audioDelay : subtitleDelay)
         let ms = step.map { old &+ $0 } ?? 0
@@ -29,7 +29,7 @@ extension ControlsController {
 
     /// The D key and the menu item: the settings carry the choice.
     func toggleClearerDialogue() {
-        guard hasMedia, let player, var settings = player.settings else { return }
+        guard let player, var settings = player.settings else { return }
         settings.clearerDialogue.toggle()
         player.updateSettings(settings)
         clearerDialogueNotice()
@@ -42,14 +42,16 @@ extension ControlsController {
 
     // MARK: Video and playlist (fill screen, rotation, A-B repeat, shuffle, playlist)
 
-    /// The video options need a picture that is not a sphere (a 360 video has its own view).
-    var canAdjustPicture: Bool { hasMedia && !isAudio && !look.is360 }
+    /// The video options need a flat picture (a 360 video has its own view).
+    var canFillScreen: Bool { hasMedia && profile.fillScreen && !look.is360 }
 
-    var canRepeatAb: Bool { hasMedia && !cast.isActive && state.duration > 0 }
+    var canRotate: Bool { hasMedia && profile.rotate && !look.is360 }
+
+    var canRepeatAb: Bool { hasMedia && profile.abLoop && !cast.isActive && state.duration > 0 }
 
     /// Z and the menu item: crops the black bars until the picture fills the window.
     func toggleFillScreen() {
-        guard canAdjustPicture else { return }
+        guard canFillScreen else { return }
         fillScreen.toggle()
         player?.setFillScreen(fillScreen)
         osd(Strings.text(fillScreen ? .fillScreenOn : .fillScreenOff))
@@ -58,8 +60,10 @@ extension ControlsController {
     /// The Rotate submenu: adds `degrees` to the file's own rotation. The window follows the new shape.
     func rotateVideo(_ degrees: Int) {
         // The core ignores a rotation the file already has, so a not yet read `rotation` cannot cause a wrong skip.
-        guard canAdjustPicture, let info else { return }
-        player?.rotate(to: UInt32(degrees), path: info.path) { [weak self] effective in
+        guard canRotate, let info else { return }
+        // A picture has no saved rotation for the core to compare with: it is compared here.
+        if profile.imagePipeline, rotation == degrees { return }
+        player?.rotate(to: UInt32(degrees), path: info.path, skipsSame: !profile.imagePipeline) { [weak self] effective in
             guard let self, var current = self.info, current.path == info.path else { return }
             current.videoRotation = effective
             self.info = current
@@ -70,10 +74,39 @@ extension ControlsController {
         }
     }
 
+    /// The log colour conversions apply to any video, flat or 360.
+    var canLogColors: Bool { hasMedia && profile.logColors }
+
+    /// The Log colors submenu: converts the recording with `id` (`off`, a format id or `lut:<path>`).
+    /// `generation` is the load the choice was made for (a file panel returns later): `nil` is the open one.
+    func setLogColors(_ id: String, generation: UInt64? = nil) {
+        guard canLogColors, let generation = generation ?? player?.fileGeneration else { return }
+        let name = id.hasPrefix("lut:") ? URL(fileURLWithPath: String(id.dropFirst(4))).lastPathComponent : ""
+        let load = loadID
+        player?.setLogColors(id, generation: generation) { [weak self] reason, now in
+            guard let self, self.loadID == load else { return }
+            if let reason {
+                self.osd(Strings.format(.logColorsLutError, ["file": name, "reason": reason.isEmpty ? Strings.text(.logColorsLutNotFound) : reason]), severity: .error)
+            } else {
+                self.logColors = now
+                self.onLogColorsChanged?()
+            }
+        }
+    }
+
+    /// Where the player is at this moment, for the actions that record or compare a time: `state` holds the position last
+    /// reported, which can be a tenth of a second old.
+    /// The reported position stays when the player has gone on to another file, or when a TV plays this one.
+    var positionNow: Double {
+        guard !cast.isActive, let now = player?.currentState(), now.path == state.path else { return state.position }
+        return now.position
+    }
+
     /// B and the menu item: sets A, then B (the stretch loops, drawn on the seek bar), then clears.
     func cycleAbLoop() {
         guard canRepeatAb, let info else { return }
-        let position = min(max(scrub ?? settling?.target ?? state.position, 0), state.duration)
+        // The last committed seek while the player catches up, never the pointer of a drag in progress.
+        let position = min(max(settling?.target ?? positionNow, 0), state.duration)
         let old = abLoop
         abLoop = old.advance(at: position)
         let range = abLoop.range

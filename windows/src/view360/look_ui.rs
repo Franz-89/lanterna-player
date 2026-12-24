@@ -7,7 +7,7 @@ use std::time::Instant;
 use lanterna_core::{Player, ProjectionOverride, ViewState};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 
-use crate::app::{App, LookDrag};
+use crate::app::App;
 use crate::controls::osd::Osd;
 
 use crate::draw::anim::Target;
@@ -15,15 +15,12 @@ use crate::platform::util::Rect;
 use crate::strings::Key;
 use crate::theme;
 use crate::view360::orient_sphere::OrientView;
-use lanterna_core::video360::look::{self as look360, Inertia, Sample};
-
-/// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
-const SAMPLE_KEEP: f64 = 0.25;
+use lanterna_core::video360::look::{self as look360, LookDrag};
 
 impl App {
     /// True when the current video is shown as a sphere.
     pub(crate) fn is_360(&self) -> bool {
-        self.has_media && !self.win.audio && self.projection.is_360()
+        self.has_media && self.profile_now().view360 && self.projection.is_360()
     }
 
     /// The orient exists for 360 video outside Picture-in-Picture.
@@ -182,7 +179,7 @@ impl App {
 
     /// A 360 mode chosen from the menu (`None`: follow the file).
     pub(crate) fn set_projection_choice(&mut self, choice: Option<ProjectionOverride>) {
-        if self.win.audio {
+        if !self.profile.view360 {
             return;
         }
         self.proj_choice = choice;
@@ -192,7 +189,7 @@ impl App {
 
     /// The player reported a new projection for the current file.
     pub(crate) fn on_projection(&mut self, p: lanterna_core::Projection) {
-        if self.win.audio {
+        if !self.profile.view360 {
             return;
         }
         let was_360 = self.projection.is_360();
@@ -201,8 +198,10 @@ impl App {
             self.fill_screen = false;
         }
         self.end_look(false);
+        self.end_image_pan();
         self.cancel_view_motion();
         self.sync_orient();
+        self.sync_bar();
         if p.is_360() != was_360 {
             self.osd(if p.is_360() {
                 Key::Osd360On
@@ -217,10 +216,7 @@ impl App {
     /// The press on the video moved past the drag threshold: start looking around from the press point.
     pub(crate) fn begin_look(&mut self, from: (i32, i32)) {
         self.cancel_view_motion();
-        self.look = Some(LookDrag {
-            last: from,
-            samples: Vec::new(),
-        });
+        self.look = Some(LookDrag::begin((f64::from(from.0), f64::from(from.1))));
         crate::window::wndproc::set_look_cursor(true);
         self.log_frame_counters("drag start");
     }
@@ -233,24 +229,15 @@ impl App {
         };
         let now = self.seconds();
         let Some(l) = self.look.as_mut() else { return };
-        let (dx, dy) = (x - l.last.0, y - l.last.1);
-        if dx == 0 && dy == 0 {
-            return;
-        }
-        l.last = (x, y);
-        let (dyaw, dpitch) = look360::drag_to_angles(
-            f64::from(dx),
-            f64::from(dy),
+        let Some((dyaw, dpitch)) = l.moved(
+            (f64::from(x), f64::from(y)),
+            now,
             fov,
             f64::from(w),
             f64::from(h),
-        );
-        l.samples.push(Sample {
-            t: now,
-            dyaw,
-            dpitch,
-        });
-        l.samples.retain(|s| now - s.t <= SAMPLE_KEEP);
+        ) else {
+            return;
+        };
         self.rotate(dyaw, dpitch);
     }
 
@@ -264,7 +251,7 @@ impl App {
         unsafe {
             let _ = ReleaseCapture();
         }
-        if coast && let Some(v) = Inertia::from_release(&l.samples, self.seconds()) {
+        if coast && let Some(v) = l.release(self.seconds()) {
             self.inertia = Some(v);
             self.inertia_t = Instant::now();
             self.arm_anim_timer();

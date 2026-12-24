@@ -5,16 +5,16 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Lanterna</name>
-  <summary>Watch your videos and listen to your music</summary>
-  <summary xml:lang="it">Guarda i tuoi video e ascolta la tua musica</summary>
-  <summary xml:lang="es">Mira tus vídeos y escucha tu música</summary>
-  <summary xml:lang="fr">Regardez vos vidéos et écoutez votre musique</summary>
-  <summary xml:lang="de">Schau dir deine Videos an und höre deine Musik</summary>
-  <summary xml:lang="pt_BR">Assista aos seus vídeos e ouça suas músicas</summary>
-  <summary xml:lang="ru">Смотрите видео и слушайте музыку</summary>
-  <summary xml:lang="zh_CN">观看视频，聆听音乐</summary>
-  <summary xml:lang="ja">動画を見たり、音楽を聴いたり</summary>
-  <summary xml:lang="ko">동영상을 보고 음악을 들어보세요</summary>
+  <summary>Watch your videos, listen to your music and view your photos</summary>
+  <summary xml:lang="it">Guarda i tuoi video, ascolta la tua musica e visualizza le tue foto</summary>
+  <summary xml:lang="es">Mira tus vídeos, escucha tu música y ve tus fotos</summary>
+  <summary xml:lang="fr">Regardez vos vidéos, écoutez votre musique et visualisez vos photos</summary>
+  <summary xml:lang="de">Schau dir deine Videos an, höre deine Musik und betrachte deine Fotos</summary>
+  <summary xml:lang="pt_BR">Assista aos seus vídeos, ouça suas músicas e veja suas fotos</summary>
+  <summary xml:lang="ru">Смотрите видео, слушайте музыку и просматривайте фотографии</summary>
+  <summary xml:lang="zh_CN">观看视频，聆听音乐，浏览照片</summary>
+  <summary xml:lang="ja">動画を見たり、音楽を聴いたり、写真を見たり</summary>
+  <summary xml:lang="ko">동영상을 보고 음악을 듣고 사진을 감상해 보세요</summary>
 
   <developer id="io.github.franz_89">
     <name>Francesco Annunziato</name>
@@ -22,18 +22,18 @@
 
   <description>
     <p>
-      Lanterna is a video and music player that opens quickly and stays out of the way. Open a file, drop it on
+      Lanterna is a video, music and photo player that opens quickly and stays out of the way. Open a file, drop it on
       the window or pick it from the file manager, and it plays.
     </p>
-    <p xml:lang="it">Lanterna è un lettore video e musicale che si apre rapidamente e ti lascia spazio. Apri un file, trascinalo sulla finestra o selezionalo dal gestore file e la riproduzione inizia subito.</p>
-    <p xml:lang="es">Lanterna es un reproductor de vídeo y música que se abre rápidamente y no estorba. Abre un archivo, arrástralo a la ventana o selecciónalo desde el gestor de archivos y comenzará a reproducirse.</p>
-    <p xml:lang="fr">Lanterna est un lecteur vidéo et musical qui s’ouvre rapidement et se fait discret. Ouvrez un fichier, déposez-le sur la fenêtre ou sélectionnez-le dans le gestionnaire de fichiers, et la lecture commence.</p>
-    <p xml:lang="de">Lanterna ist ein Video- und Musikplayer, der schnell startet und sich im Hintergrund hält. Öffne eine Datei, ziehe sie auf das Fenster oder wähle sie im Dateimanager aus, und die Wiedergabe beginnt.</p>
-    <p xml:lang="pt_BR">Lanterna é um reprodutor de vídeos e músicas que abre rapidamente e não atrapalha. Abra um arquivo, arraste-o para a janela ou selecione-o no gerenciador de arquivos, e a reprodução começa.</p>
-    <p xml:lang="ru">Lanterna — это проигрыватель видео и музыки, который быстро открывается и не отвлекает. Откройте файл, перетащите его в окно или выберите в файловом менеджере, и воспроизведение начнётся.</p>
-    <p xml:lang="zh_CN">Lanterna 是一款视频和音乐播放器，启动迅速，简洁省心。打开文件、将文件拖到窗口中，或从文件管理器中选择文件，即可开始播放。</p>
-    <p xml:lang="ja">Lanternaは、すばやく起動して操作の邪魔をしない動画・音楽プレーヤーです。ファイルを開くか、ウィンドウにドロップするか、ファイルマネージャーから選ぶだけで再生できます。</p>
-    <p xml:lang="ko">Lanterna는 빠르게 열리고 사용을 방해하지 않는 동영상 및 음악 플레이어입니다. 파일을 열거나 창에 끌어다 놓거나 파일 관리자에서 선택하면 바로 재생됩니다.</p>
+    <p xml:lang="it">Lanterna è un lettore video, musicale e fotografico che si apre rapidamente e ti lascia spazio. Apri un file, trascinalo sulla finestra o selezionalo dal gestore file e si apre subito.</p>
+    <p xml:lang="es">Lanterna es un reproductor de vídeo, música y fotos que se abre rápidamente y no estorba. Abre un archivo, arrástralo a la ventana o selecciónalo desde el gestor de archivos y se abrirá al instante.</p>
+    <p xml:lang="fr">Lanterna est un lecteur vidéo, musical et photo qui s’ouvre rapidement et se fait discret. Ouvrez un fichier, déposez-le sur la fenêtre ou sélectionnez-le dans le gestionnaire de fichiers, et il s’ouvre aussitôt.</p>
+    <p xml:lang="de">Lanterna ist ein Player für Videos, Musik und Fotos, der schnell startet und sich im Hintergrund hält. Öffne eine Datei, ziehe sie auf das Fenster oder wähle sie im Dateimanager aus, und sie wird sofort geöffnet.</p>
+    <p xml:lang="pt_BR">Lanterna é um reprodutor de vídeos, músicas e fotos que abre rapidamente e não atrapalha. Abra um arquivo, arraste-o para a janela ou selecione-o no gerenciador de arquivos, e ele será aberto na hora.</p>
+    <p xml:lang="ru">Lanterna — это проигрыватель видео, музыки и фотографий, который быстро открывается и не отвлекает. Откройте файл, перетащите его в окно или выберите в файловом менеджере, и он сразу откроется.</p>
+    <p xml:lang="zh_CN">Lanterna 是一款视频、音乐和照片播放器，启动迅速，简洁省心。打开文件、将文件拖到窗口中，或从文件管理器中选择文件，即可立即打开。</p>
+    <p xml:lang="ja">Lanternaは、すばやく起動して操作の邪魔をしない動画・音楽・写真プレーヤーです。ファイルを開くか、ウィンドウにドロップするか、ファイルマネージャーから選ぶと、すぐに開きます。</p>
+    <p xml:lang="ko">Lanterna는 빠르게 열리고 사용을 방해하지 않는 동영상, 음악 및 사진 플레이어입니다. 파일을 열거나 창에 끌어다 놓거나 파일 관리자에서 선택하면 바로 열립니다.</p>
     <ul>
       <li>Plays almost any format, including 4K HEVC and HDR10 (shown in SDR)</li>
       <li xml:lang="it">Riproduce quasi ogni formato, compresi HEVC 4K e HDR10 (mostrato in SDR)</li>
@@ -55,6 +55,26 @@
       <li xml:lang="zh_CN">音乐文件会在小巧的播放器窗口中打开，显示封面、标题、艺术家和专辑</li>
       <li xml:lang="ja">音楽ファイルは、カバー画像、タイトル、アーティスト、アルバムを表示する小さなプレーヤーウィンドウで開きます</li>
       <li xml:lang="ko">음악 파일은 커버, 제목, 아티스트, 앨범이 표시되는 작은 플레이어 창에서 열립니다</li>
+      <li>Opens photos too, including HEIC, AVIF, camera RAW and animated GIF, with zoom and slideshow</li>
+      <li xml:lang="it">Apre anche le foto, inclusi HEIC, AVIF, RAW delle fotocamere e GIF animate, con zoom e presentazione</li>
+      <li xml:lang="es">También abre fotos, incluidos HEIC, AVIF, RAW de cámara y GIF animados, con zoom y presentación de diapositivas</li>
+      <li xml:lang="fr">Ouvre aussi les photos, notamment aux formats HEIC, AVIF, RAW d’appareil photo et GIF animé, avec zoom et diaporama</li>
+      <li xml:lang="de">Öffnet auch Fotos, darunter HEIC, AVIF, Kamera-RAW und animierte GIFs, mit Zoom und Diashow</li>
+      <li xml:lang="pt_BR">Também abre fotos, incluindo HEIC, AVIF, RAW de câmera e GIFs animados, com zoom e apresentação de slides</li>
+      <li xml:lang="ru">Также открывает фотографии, в том числе HEIC, AVIF, RAW с камер и анимированные GIF, с масштабированием и слайд-шоу</li>
+      <li xml:lang="zh_CN">也可打开照片，包括 HEIC、AVIF、相机 RAW 和动态 GIF，支持缩放和幻灯片播放</li>
+      <li xml:lang="ja">写真も開けます。HEIC、AVIF、カメラの RAW、アニメーション GIF に対応し、ズームやスライドショーも利用可能</li>
+      <li xml:lang="ko">HEIC, AVIF, 카메라 RAW, 애니메이션 GIF를 비롯한 사진도 열 수 있으며 확대/축소와 슬라이드 쇼 지원</li>
+      <li>Opens 3D models too (OBJ, STL, PLY and glTF), to turn, zoom and look around</li>
+      <li xml:lang="it">Apre anche modelli 3D (OBJ, STL, PLY e glTF) da ruotare, ingrandire ed esplorare</li>
+      <li xml:lang="es">También abre modelos 3D (OBJ, STL, PLY y glTF) para girarlos, ampliarlos y explorarlos</li>
+      <li xml:lang="fr">Ouvre aussi les modèles 3D (OBJ, STL, PLY et glTF) pour les faire pivoter, zoomer et les explorer</li>
+      <li xml:lang="de">Öffnet auch 3D-Modelle (OBJ, STL, PLY und glTF) zum Drehen, Zoomen und Betrachten</li>
+      <li xml:lang="pt_BR">Também abre modelos 3D (OBJ, STL, PLY e glTF) para girar, ampliar e explorar</li>
+      <li xml:lang="ru">Открывает также 3D-модели (OBJ, STL, PLY и glTF): их можно вращать, масштабировать и рассматривать</li>
+      <li xml:lang="zh_CN">也可打开 3D 模型（OBJ、STL、PLY 和 glTF），支持旋转、缩放和查看</li>
+      <li xml:lang="ja">3Dモデル（OBJ、STL、PLY、glTF）も開いて、回転、拡大・縮小、視点の移動ができます</li>
+      <li xml:lang="ko">3D 모델(OBJ, STL, PLY, glTF)도 열어 회전, 확대/축소하고 둘러볼 수 있습니다</li>
       <li>Subtitles and audio tracks, with the next and previous file of the same folder</li>
       <li xml:lang="it">Sottotitoli e tracce audio, con il file successivo e precedente della stessa cartella</li>
       <li xml:lang="es">Subtítulos y pistas de audio, con acceso al archivo siguiente y anterior de la misma carpeta</li>
@@ -211,6 +231,65 @@
     <mediatype>audio/webm</mediatype>
     <mediatype>audio/x-gsm</mediatype>
     <mediatype>audio/x-voc</mediatype>
+    <mediatype>image/jpeg</mediatype>
+    <mediatype>image/png</mediatype>
+    <mediatype>image/gif</mediatype>
+    <mediatype>image/webp</mediatype>
+    <mediatype>image/avif</mediatype>
+    <mediatype>image/heic</mediatype>
+    <mediatype>image/heif</mediatype>
+    <mediatype>image/bmp</mediatype>
+    <mediatype>image/tiff</mediatype>
+    <mediatype>image/vnd.microsoft.icon</mediatype>
+    <mediatype>image/x-icon</mediatype>
+    <mediatype>image/x-win-bitmap</mediatype>
+    <mediatype>image/x-tga</mediatype>
+    <mediatype>image/qoi</mediatype>
+    <mediatype>image/x-portable-bitmap</mediatype>
+    <mediatype>image/x-portable-graymap</mediatype>
+    <mediatype>image/x-portable-pixmap</mediatype>
+    <mediatype>image/x-portable-anymap</mediatype>
+    <mediatype>image/x-exr</mediatype>
+    <mediatype>image/vnd.radiance</mediatype>
+    <mediatype>image/x-dds</mediatype>
+    <mediatype>image/vnd.adobe.photoshop</mediatype>
+    <mediatype>image/x-psd</mediatype>
+    <mediatype>image/jp2</mediatype>
+    <mediatype>image/x-jp2-codestream</mediatype>
+    <mediatype>image/vnd.zbrush.pcx</mediatype>
+    <mediatype>image/x-pcx</mediatype>
+    <mediatype>image/x-sgi</mediatype>
+    <mediatype>image/x-cmu-raster</mediatype>
+    <mediatype>image/x-xbitmap</mediatype>
+    <mediatype>image/x-xwindowdump</mediatype>
+    <mediatype>image/jxl</mediatype>
+    <mediatype>image/svg+xml</mediatype>
+    <mediatype>image/svg+xml-compressed</mediatype>
+    <mediatype>image/x-canon-cr2</mediatype>
+    <mediatype>image/x-canon-cr3</mediatype>
+    <mediatype>image/x-canon-crw</mediatype>
+    <mediatype>image/x-nikon-nef</mediatype>
+    <mediatype>image/x-nikon-nrw</mediatype>
+    <mediatype>image/x-sony-arw</mediatype>
+    <mediatype>image/x-sony-srf</mediatype>
+    <mediatype>image/x-sony-sr2</mediatype>
+    <mediatype>image/x-fuji-raf</mediatype>
+    <mediatype>image/x-panasonic-rw2</mediatype>
+    <mediatype>image/x-olympus-orf</mediatype>
+    <mediatype>image/x-adobe-dng</mediatype>
+    <mediatype>image/x-pentax-pef</mediatype>
+    <mediatype>image/x-kodak-kdc</mediatype>
+    <mediatype>image/x-kodak-dcr</mediatype>
+    <mediatype>image/x-minolta-mrw</mediatype>
+    <mediatype>image/x-sigma-x3f</mediatype>
+    <mediatype>image/apng</mediatype>
+    <mediatype>image/x-rgb</mediatype>
+    <mediatype>image/x-pfm</mediatype>
+    <mediatype>model/obj</mediatype>
+    <mediatype>model/stl</mediatype>
+    <mediatype>model/gltf+json</mediatype>
+    <mediatype>model/gltf-binary</mediatype>
+    <mediatype>model/3mf</mediatype>
   </provides>
 
   <releases>

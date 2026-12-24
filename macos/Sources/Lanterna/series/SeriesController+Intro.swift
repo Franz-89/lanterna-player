@@ -30,7 +30,7 @@ extension SeriesController {
     /// The open file and its audio track when the sound can be fingerprinted: a local video with a selected audio
     /// track, played here and not being loaded.
     private var introSource: (path: String, audio: IntroAudio)? {
-        guard let info = controls.info, controls.hasMedia, info.kind == .video, !info.insta360Preview,
+        guard let info = controls.info, controls.hasMedia, controls.profile.series, !info.insta360Preview,
             info.path.hasPrefix("/"), !controls.cast.isActive, controls.state.path == info.path,
             let audio = introAudioTrack(tracks: info.tracks, audioTrack: controls.state.audioTrack)
         else { return nil }
@@ -119,7 +119,7 @@ extension SeriesController {
 
     /// ⇧X: the first press marks where the intro starts, the second where it ends.
     func markIntro() {
-        if let pending = intro.pending, pending.path == introSource?.path, controls.state.position > pending.start {
+        if let pending = intro.pending, pending.path == introSource?.path, controls.positionNow > pending.start {
             markIntroEnd()
         } else {
             markIntroStart()
@@ -128,7 +128,7 @@ extension SeriesController {
 
     func markIntroStart() {
         guard let source = introSource else { return controls.osd(Strings.text(.introUnavailable), severity: .warning) }
-        let start = max(controls.state.position, 0)
+        let start = max(controls.positionNow, 0)
         intro.pending = (source.path, start)
         controls.osd(Strings.format(.introStartSet, ["time": TimeFormat.clock(start)]))
     }
@@ -140,7 +140,7 @@ extension SeriesController {
         guard let pending = intro.pending, pending.path == source.path else {
             return controls.osd(Strings.text(.introNoStart))
         }
-        let end = controls.state.position
+        let end = controls.positionNow
         let limits = introMarkLimits()
         guard (limits[0]...limits[1]).contains(end - pending.start) else {
             return controls.osd(Strings.text(.introBadRange), severity: .warning)

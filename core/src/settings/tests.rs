@@ -249,6 +249,21 @@ fn values_an_older_version_did_not_understand_survive_a_save() {
 }
 
 #[test]
+fn a_key_only_a_newer_version_knows_survives_a_save_when_everything_else_parses() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "volume = 80\nfuture_key = \"keep\"\n\n[future_table]\nx = 1\n";
+    std::fs::write(dir.path().join(SETTINGS_FILE), text).unwrap();
+    let mut s = Settings::load(dir.path()).unwrap();
+    s.volume = 90;
+    s.save(dir.path()).unwrap();
+    let saved: toml::Table =
+        toml::from_str(&std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+    assert_eq!(saved["future_key"].as_str(), Some("keep"));
+    assert_eq!(saved["future_table"]["x"].as_integer(), Some(1));
+    assert_eq!(saved["volume"].as_integer(), Some(90));
+}
+
+#[test]
 fn a_setting_changed_in_this_session_wins_over_the_preserved_value() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -623,4 +638,100 @@ fn saving_subtitles_next_to_the_video_is_on_unless_the_user_turns_it_off() {
             .unwrap()
             .save_subtitles_next_to_video
     );
+}
+
+#[test]
+fn slideshow_interval_defaults_clamps_and_roundtrips() {
+    let dir = tempfile::tempdir().unwrap();
+    // An older file without the key gets the default of 5 s.
+    std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().slideshow_interval_secs,
+        5
+    );
+
+    // Out-of-range values are clamped to 1..=3600 on load.
+    std::fs::write(
+        dir.path().join(SETTINGS_FILE),
+        "slideshow_interval_secs = 0\n",
+    )
+    .unwrap();
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().slideshow_interval_secs,
+        1
+    );
+
+    std::fs::write(
+        dir.path().join(SETTINGS_FILE),
+        "slideshow_interval_secs = 99999\n",
+    )
+    .unwrap();
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().slideshow_interval_secs,
+        3600
+    );
+
+    // A wrong type drops only that key and keeps the rest.
+    let (s, dropped) =
+        Settings::parse_lenient("volume = 70\nslideshow_interval_secs = \"fast\"\n", None).unwrap();
+    assert_eq!(dropped, ["slideshow_interval_secs"]);
+    assert_eq!(s.volume, 70);
+    assert_eq!(s.slideshow_interval_secs, 5);
+
+    // Roundtrip of a valid value.
+    let s = Settings {
+        slideshow_interval_secs: 12,
+        ..Settings::default()
+    };
+    s.save(dir.path()).unwrap();
+    let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+    assert!(text.contains("slideshow_interval_secs = 12"));
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().slideshow_interval_secs,
+        12
+    );
+    assert_eq!(
+        Settings {
+            slideshow_interval_secs: 0,
+            ..Settings::default()
+        }
+        .slideshow_interval(),
+        std::time::Duration::from_secs(1)
+    );
+    assert_eq!(
+        Settings {
+            slideshow_interval_secs: 9999,
+            ..Settings::default()
+        }
+        .slideshow_interval(),
+        std::time::Duration::from_secs(3600)
+    );
+}
+
+#[test]
+fn loading_without_writing_creates_nothing_and_flags_an_invalid_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (settings, invalid) = Settings::load_without_writing(dir.path(), Some("it-IT"));
+    assert!(!invalid);
+    assert_eq!(settings.audio_languages, ["it", "en"]);
+    assert!(!dir.path().join("settings.toml").exists());
+
+    std::fs::write(dir.path().join("settings.toml"), "volume = 40\n").unwrap();
+    let (settings, invalid) = Settings::load_without_writing(dir.path(), None);
+    assert!(!invalid);
+    assert_eq!(settings.volume, 40);
+
+    std::fs::write(dir.path().join("settings.toml"), "not = [toml").unwrap();
+    let (settings, invalid) = Settings::load_without_writing(dir.path(), Some("it"));
+    assert!(invalid);
+    assert_eq!(settings.audio_languages, ["it", "en"]);
+    assert!(
+        dir.path().join("settings.toml").exists(),
+        "left where it is"
+    );
+    assert!(!dir.path().join("settings.toml.bad").exists());
+
+    Settings::set_aside_invalid(dir.path());
+    assert!(dir.path().join("settings.toml.bad").exists());
+    assert!(!dir.path().join("settings.toml").exists());
 }

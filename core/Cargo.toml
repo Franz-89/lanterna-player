@@ -16,33 +16,74 @@ serde_json = "1.0.157"
 thiserror = "2.0.21"
 subtle = "2.6.1"
 toml = "1.2.3"
-# Only with the `https-download` feature (Linux and macOS): the verified HTTPS download of the speech components.
+# Only with the `pinned-download` feature: the verified download of one pinned file (speech components, Windows updater).
 sha2 = { version = "0.11", optional = true }
 # TLS with `ring` and the bundled web roots: ureq's own `rustls` feature would pull aws-lc (a C++/CMake build).
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+flate2 = "1"
+jxl = "0.8"
+png = "0.18"
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+rawler = "0.8"
+# Decodes the embedded picture of a camera file, to match the tones of the developed one to it.
+image = { version = "0.25", default-features = false, features = ["jpeg", "ico"] }
+rayon = "1"
+# WebP textures of 3D models (pure Rust; the build has it already through resvg).
+image-webp = "0.2"
+# glTF JSON types and the `.glb` container only: buffers and images are resolved by core, so no `import` feature.
+gltf = { version = "1.4", default-features = false, features = ["names", "extensions", "KHR_texture_transform", "KHR_materials_unlit"] }
+# Draco meshes of glTF files (pure Rust, decoder only; the sizes it may produce are set from our own limits).
+draco-core = { version = "=2.5.1", default-features = false, features = ["decoder", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
+# The meshopt decoders of glTF files (C++, written for untrusted input); only the decoding functions are linked.
+meshopt = { version = "0.7", default-features = false }
+# KTX2 textures (Basis Universal ETC1S and UASTC, zstd) transcoded to RGBA8; pure Rust.
+basisu = "=0.1.1"
+# Blender files saved with zstd compression (a run of frames and a seek table); the decoder only, written for untrusted input.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+# FBX files (ufbx, a C library written for untrusted input, built through `cc`); reads FBX only, never other files.
+ufbx = "=0.11.7"
+# OpenGL entry points of the 3D model renderer, loaded through the host's `get_proc_address`.
+glow = { version = "0.18", default-features = false }
 
 # The free space of a volume (`statvfs`) and whether a process runs (`kill` with signal 0), through a safe wrapper.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+# The network interfaces (`getifaddrs`), which rustix does not have.
+libc = "0.2"
+
+# JPEG XR is read through the Windows imaging component (WIC).
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.101"
+features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Registry", "Win32_Security", "Win32_System_SystemInformation"]
+
+[build-dependencies]
+# Reads the sizes of the controls (`shared/theme/theme.toml`).
+toml = "1.2.3"
+# The 3D model shader is written once in WGSL and translated to GLSL and HLSL by build.rs.
+naga = { version = "31", default-features = false, features = ["wgsl-in", "glsl-out", "hlsl-out"] }
 
 [features]
-https-download = ["dep:sha2", "dep:ureq", "dep:rustls"]
+pinned-download = ["dep:sha2"]
+# The `ureq` transport of that download (Linux and macOS); Windows brings its own, over WinHTTP.
+https-download = ["pinned-download", "dep:ureq", "dep:rustls"]
 subtitle-sync = ["dep:alass-core", "dep:webrtc-vad"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# Test files of the compressed glTF formats are made by encoding small meshes of our own.
+draco-core = { version = "=2.5.1", default-features = false, features = ["encoder", "decoder", "edgebreaker_valence_encode", "edgebreaker_valence_decode"] }
 
-# The tests of the optional HTTPS download run with the plain `cargo test -p lanterna-core` on Linux
-# and macOS; Windows never builds that feature.
+# The tests of the optional download run with the plain `cargo test -p lanterna-core`: the `ureq` ones on
+# Linux and macOS, the ones with a fake transport everywhere.
 [target.'cfg(unix)'.dev-dependencies.lanterna-core]
 path = "."
 features = ["https-download"]
 
 [target.'cfg(windows)'.dev-dependencies.windows]
 version = "0.101"
-features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"]
+features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_System_LibraryLoader"]
 
 [target.'cfg(windows)'.dev-dependencies.lanterna-core]
 path = "."
-features = ["subtitle-sync"]
+features = ["subtitle-sync", "pinned-download"]

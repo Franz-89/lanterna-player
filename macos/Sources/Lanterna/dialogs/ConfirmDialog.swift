@@ -7,6 +7,8 @@ enum ConfirmButtons: Equatable {
     case download
     /// The offer to translate the subtitles: "Yes, translate" and "No".
     case translate
+    /// The offer to play an Insta360 original instead of the preview that was opened.
+    case fullResolution
 
     /// The default (first) button, the one that agrees, then the other. The words are the ones of the Windows dialog.
     var labels: (agree: String, decline: String) {
@@ -15,6 +17,7 @@ enum ConfirmButtons: Equatable {
         case .yesNo: (Strings.text(.settingYes), Strings.text(.settingNo))
         case .download: (Strings.text(.speechDownloadButton), Strings.text(.setupCancel))
         case .translate: (Strings.text(.translateAskYes), Strings.text(.translateAskNo))
+        case .fullResolution: (Strings.text(.insta360PlayFull), Strings.text(.insta360KeepPreview))
         }
     }
 }

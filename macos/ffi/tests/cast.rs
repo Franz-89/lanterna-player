@@ -34,6 +34,7 @@ struct Seen {
     snapshots: Vec<CastSnapshot>,
     notices: Vec<CastNotice>,
     left: Vec<CastLeft>,
+    new_file_plays: u32,
     known: Vec<Vec<KnownTv>>,
 }
 
@@ -68,6 +69,10 @@ impl CastObserver for Observer {
         self.seen.lock().unwrap().left.push(left);
         self.cv.notify_all();
     }
+    fn on_play_new_file(&self) {
+        self.seen.lock().unwrap().new_file_plays += 1;
+        self.cv.notify_all();
+    }
     fn on_known_tvs(&self, tvs: Vec<KnownTv>) {
         self.seen.lock().unwrap().known.push(tvs);
         self.cv.notify_all();
@@ -83,7 +88,16 @@ impl PlayerListener for Quiet {
     fn on_error(&self, _: String) {}
     fn on_address_error(&self, _: String) {}
     fn on_playback_restarted(&self) {}
+    fn on_file_skipped(&self, _: String) {}
     fn on_slow_playback(&self) {}
+    fn on_log_colors_unavailable(&self, _: String, _: String) {}
+    fn on_hdr_picture_changed(&self, _: bool) {}
+    fn on_picture_rotation_saved(&self, _: bool) {}
+    fn on_edit_ready(&self, _: Option<Arc<EditFailure>>) {}
+    fn on_edit_saved(&self, _: EditSaveEnd) {}
+    fn on_edit_ended(&self, _: EditEnd) {}
+    fn on_file_preparing(&self, _: bool) {}
+    fn on_model_refused(&self, _: Option<String>) {}
     fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
     fn on_projection_changed(&self, _: Projection) {}
 }
@@ -107,6 +121,7 @@ fn player(mpv: &str, dir: &Path) -> Arc<Player> {
         ],
         settings,
         Arc::new(Quiet),
+        None,
     )
     .unwrap()
 }
@@ -226,18 +241,35 @@ fn a_remembered_tv_is_found_cast_to_controlled_and_stopped() {
     {
         let seen = observer.seen.lock().unwrap();
         let left = &seen.left[0];
-        assert_eq!(
-            (left.resume, left.notice, left.was_paused),
-            (CastResume::Play, None, false)
-        );
-        assert!(left.position >= 0.0);
+        assert_eq!((left.notice, left.paused), (None, false));
     }
     assert!(coordinator.snapshot().session.is_none());
     in_actions(&fake, "stop sent", |a| {
         a.iter().filter(|x| *x == "Stop").count() >= 2
     });
 
-    // A new cast works after the stop.
+    // A new cast works after the stop, and another file ends it: that file plays once the TV is silent.
+    assert!(coordinator.start(player.clone(), request(device, &file)));
+    observer.wait("playing again", |s| {
+        s.snapshots
+            .last()
+            .and_then(|x| x.session.as_ref())
+            .is_some_and(|x| x.phase == CastPhase::Playing)
+    });
+    coordinator.file_loaded(file.clone());
+    assert!(
+        coordinator.snapshot().session.is_some(),
+        "the file being cast loaded again"
+    );
+    coordinator.file_loaded(sample("example.mkv"));
+    observer.wait("the new file", |s| s.new_file_plays == 1);
+    {
+        let seen = observer.seen.lock().unwrap();
+        let left = seen.left.last().unwrap();
+        assert!(left.paused, "it waits for the TV");
+    }
+    assert_eq!(fake.state.lock().unwrap().transport, "STOPPED");
+
     assert!(coordinator.start(player.clone(), request(device, &file)));
     coordinator.shutdown();
     assert!(
@@ -277,7 +309,7 @@ fn a_tv_that_refuses_the_file_ends_the_cast_with_a_notice() {
     observer.wait("left", |s| !s.left.is_empty());
     let seen = observer.seen.lock().unwrap();
     assert_eq!(seen.left[0].notice, Some(CastNotice::Failed));
-    assert!(seen.left[0].was_paused);
+    assert!(seen.left[0].paused);
     drop(seen);
     coordinator.shutdown();
     player.shutdown();

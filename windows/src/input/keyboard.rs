@@ -3,64 +3,17 @@
 use crate::app::App;
 use crate::draw::Ui;
 use crate::draw::widgets::WidgetId;
-use crate::input::{self, Command, Mods};
+use crate::input::{self, Mods};
+use lanterna_core::input::{VolumeControl, volume_key};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT,
-    VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_UP,
+    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 
-/// Whether holding the key keeps repeating the command: seeking, volume, stepping, 360 view and delays do,
-/// every other command runs once per press.
-fn repeats(cmd: Command) -> bool {
-    matches!(
-        cmd,
-        Command::SeekStep(_)
-            | Command::SeekSecs(_)
-            | Command::VolumeStep(_)
-            | Command::FrameOrMinute(_)
-            | Command::FrameStep(_)
-            | Command::LookStep { .. }
-            | Command::ZoomView(_)
-            | Command::SubtitleDelay(_)
-            | Command::AudioDelay(_)
-    )
-}
-
-/// Computes the target `(volume, unmute)` when `Mute` or `Volume` holds keyboard focus.
-fn volume_focus_key(
-    id: WidgetId,
-    vk: u16,
-    mods: Mods,
-    repeat: bool,
-    current: f64,
-    max: f64,
-) -> Option<(f64, bool)> {
-    if mods.ctrl || mods.alt || mods.shift {
-        return None;
-    }
-    if !matches!(id, WidgetId::Mute | WidgetId::Volume) {
-        return None;
-    }
-    let key = VIRTUAL_KEY(vk);
-    if id == WidgetId::Volume {
-        match key {
-            VK_HOME => return (!repeat).then_some((0.0, false)),
-            VK_END => {
-                if repeat {
-                    return None;
-                }
-                let target = if current < 100.0 { 100.0 } else { max };
-                let clamped = target.min(max);
-                return Some((clamped, clamped > 0.0));
-            }
-            VK_PRIOR => return Some((input::stepped_volume(current, 1, 10).min(max), true)),
-            VK_NEXT => return Some((input::stepped_volume(current, -1, 10).min(max), false)),
-            _ => {}
-        }
-    }
-    match key {
-        VK_LEFT | VK_DOWN => Some((input::stepped_volume(current, -1, 5).min(max), false)),
-        VK_RIGHT | VK_UP => Some((input::stepped_volume(current, 1, 5).min(max), true)),
+/// The volume control `id` is, for the keys that move it while it has the keyboard focus.
+fn volume_control(id: WidgetId) -> Option<VolumeControl> {
+    match id {
+        WidgetId::Mute => Some(VolumeControl::Mute),
+        WidgetId::Volume => Some(VolumeControl::Slider),
         _ => None,
     }
 }
@@ -101,11 +54,16 @@ impl App {
         unsafe {
             let down = |vk: VIRTUAL_KEY| GetKeyState(i32::from(vk.0)) < 0;
             Mods {
-                ctrl: down(VK_CONTROL),
+                primary: down(VK_CONTROL),
+                control: false,
                 shift: down(VK_SHIFT),
                 alt: down(VK_MENU),
             }
         }
+    }
+
+    pub(crate) fn key_scope(&self) -> input::KeyScope {
+        input::KeyScope::for_state(self.has_media, self.profile)
     }
 
     pub fn on_key_down(&mut self, vk: u16, repeat: bool) {
@@ -123,25 +81,29 @@ impl App {
         // Any key stops a coasting or returning 360 view.
         self.cancel_view_motion();
         // While speaker or volume slider has keyboard focus, arrows (and Home/End/PageUp/PageDown on the slider) step the volume.
-        if let Some(id) = self.focus {
-            let max = if self.cast_active() {
-                100.0
-            } else {
-                lanterna_core::VOLUME_MAX
-            };
+        if let Some(control) = self.focus.and_then(volume_control)
+            && let Some(key) = input::key_of(VIRTUAL_KEY(vk), mods)
+        {
+            let max = lanterna_core::volume_limit(self.cast_active());
             let current = self.playback_view().volume;
-            if let Some((v, unmute)) = volume_focus_key(id, vk, mods, repeat, current, max) {
+            let step = self.settings.volume_step;
+            if let Some((v, unmute)) = volume_key(control, key, mods, repeat, current, step, max) {
                 self.activity();
                 self.set_volume(v, unmute);
                 self.flush();
                 return;
             }
         }
-        let Some(cmd) = input::map_key(VIRTUAL_KEY(vk), mods, self.focus.is_some()) else {
+        let Some(cmd) = input::map_key(
+            VIRTUAL_KEY(vk),
+            mods,
+            self.focus.is_some(),
+            self.key_scope(),
+        ) else {
             return;
         };
         self.activity();
-        if repeat && !repeats(cmd) {
+        if repeat && !cmd.repeats() {
             return;
         }
         self.execute(cmd);
@@ -151,11 +113,11 @@ impl App {
     /// `repeat` is the auto-repeat bit of the message: a held `[` or `]` changes the speed once, like the
     /// macOS and Linux apps.
     pub fn on_char(&mut self, c: char, repeat: bool) {
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             return;
         }
-        if let Some(cmd) = input::map_char(c) {
-            if repeat && !repeats(cmd) {
+        if let Some(cmd) = input::map_char(c, self.key_scope()) {
+            if repeat && !cmd.repeats() {
                 return;
             }
             self.activity();
@@ -286,65 +248,14 @@ mod tests {
     use windows::Win32::Foundation::HWND;
 
     #[test]
-    fn only_continuous_commands_repeat() {
-        assert!(repeats(Command::SeekStep(1)));
-        assert!(repeats(Command::VolumeStep(-1)));
-        assert!(!repeats(Command::SpeedStep(1)));
-        assert!(!repeats(Command::TogglePause));
-    }
-
-    #[test]
-    fn the_speed_keys_do_not_repeat() {
-        for c in ['[', ']'] {
-            let cmd = input::map_char(c).expect("speed key is bound");
-            assert!(!repeats(cmd));
-        }
-    }
-
-    #[test]
-    fn volume_slider_keys_support_home_end_and_page_steps() {
-        let plain = Mods::default();
-        let max = lanterna_core::VOLUME_MAX;
-        assert_eq!(
-            volume_focus_key(WidgetId::Volume, VK_HOME.0, plain, false, 75.0, max),
-            Some((0.0, false))
-        );
-        assert_eq!(
-            volume_focus_key(WidgetId::Volume, VK_END.0, plain, false, 75.0, max),
-            Some((100.0, true))
-        );
-        assert_eq!(
-            volume_focus_key(WidgetId::Volume, VK_END.0, plain, false, 100.0, max),
-            Some((130.0, true))
-        );
-        assert_eq!(
-            volume_focus_key(WidgetId::Volume, VK_END.0, plain, true, 100.0, max),
-            None
-        );
-        assert_eq!(
-            volume_focus_key(WidgetId::Volume, VK_END.0, plain, false, 100.0, 100.0),
-            Some((100.0, true))
-        );
-        assert_eq!(
-            volume_focus_key(WidgetId::Volume, VK_PRIOR.0, plain, false, 95.0, max),
-            Some((105.0, true))
-        );
-        assert_eq!(
-            volume_focus_key(WidgetId::Volume, VK_NEXT.0, plain, false, 105.0, max),
-            Some((95.0, false))
-        );
-        assert_eq!(
-            volume_focus_key(WidgetId::Mute, VK_HOME.0, plain, false, 75.0, max),
-            None
-        );
-    }
-
-    #[test]
     fn disappearing_prompt_moves_focus_to_survivor_or_clears_when_hidden() {
         let mut ui = Ui::new(HWND::default(), 1.0, (800, 450)).unwrap();
         ui.apply_bar_view(
             &BarView {
-                has_media: true,
+                facts: lanterna_core::controls::BarFacts {
+                    has_media: true,
+                    ..Default::default()
+                },
                 duration: 120.0,
                 ..BarView::default()
             },

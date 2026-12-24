@@ -2,12 +2,12 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use lanterna_core::library::resume::SubtitlePrefs;
 use lanterna_core::media::tracks::sync::{
-    Correction, Progress, Refusal, SyncError, SyncRequest, Synced,
+    Correction, Refusal, SyncError, SyncRequest, Synced, spawn_worker, stepped_progress,
 };
 use lanterna_core::speech::source::{audio_stream_index, is_image_codec};
 use lanterna_core::{Player, TrackKind};
@@ -52,7 +52,7 @@ impl App {
     pub(crate) fn subtitle_menu_is_current(&self) -> bool {
         self.has_media
             && !self.loading
-            && !self.win.audio
+            && self.profile.subtitles
             && self.subtitle_load().is_some()
             && self.subtitle_load() == self.subtitle_sync.menu_file
     }
@@ -98,7 +98,7 @@ impl App {
     }
 
     fn can_sync_subtitles(&self) -> bool {
-        !self.win.audio
+        self.profile.subtitles
             && !self.loading
             && !self.cast_active()
             && self.info.as_ref().is_some_and(|info| {
@@ -172,7 +172,7 @@ impl App {
             return;
         };
         let path = info.path.clone();
-        let cache = self.speech.dirs.subtitles.join("sync");
+        let cache = self.speech.dirs().subtitles.join("sync");
         let stop = Arc::new(AtomicBool::new(false));
         self.subtitle_sync.job = Some(Job {
             stop: Arc::clone(&stop),
@@ -192,44 +192,27 @@ impl App {
                     return Ok(());
                 }
             };
+            let progress = stepped_progress(&stop, {
+                let (stop, events) = (Arc::clone(&stop), Arc::clone(&events));
+                move |percent| notify(&events, Event::Progress(Arc::clone(&stop), percent))
+            });
             let worker_events = Arc::clone(&events);
             let worker_stop = Arc::clone(&stop);
-            let worker = std::thread::Builder::new()
-                .name("lanterna-subtitle-sync".into())
-                .spawn(move || {
-                    let progress: Progress = Arc::new({
-                        let stop = Arc::clone(&worker_stop);
-                        let events = Arc::clone(&worker_events);
-                        let last = AtomicU8::new(0);
-                        move |percent| {
-                            let percent = if percent < 20 {
-                                percent / 2 * 2
-                            } else {
-                                percent / 5 * 5
-                            };
-                            if !stop.load(Ordering::Relaxed)
-                                && percent > last.fetch_max(percent, Ordering::Relaxed)
-                            {
-                                notify(&events, Event::Progress(Arc::clone(&stop), percent));
-                            }
-                        }
-                    });
-                    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        request.run(&ffmpeg, &worker_stop, &progress)
-                    }));
-                    let result =
-                        run.unwrap_or_else(|_| Err(SyncError::Failed("worker panicked".into())));
+            let worker = spawn_worker(
+                {
+                    let (request, stop) = (request.clone(), Arc::clone(&stop));
+                    move || request.run(&ffmpeg, &stop, &progress)
+                },
+                move |result| {
                     let event = match result {
                         Ok(synced) => Event::Ready(worker_stop, request, synced),
                         Err(error) => Event::Failed(worker_stop, error),
                     };
                     notify(&worker_events, event);
-                });
-            if let Err(e) = worker {
-                notify(
-                    &events,
-                    Event::Failed(stop, SyncError::Failed(e.to_string())),
-                );
+                },
+            );
+            if let Err(error) = worker {
+                notify(&events, Event::Failed(stop, error));
             }
             Ok(())
         });
@@ -245,7 +228,7 @@ impl App {
     }
 
     pub(crate) fn undo_subtitle_sync(&mut self) {
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         let Some(load) = self.subtitle_load() else {
             return;
         };
@@ -282,7 +265,7 @@ impl App {
                 self.show_sync_progress(percent);
             }
             Event::Ready(stop, request, synced) if self.active_subtitle_sync(&stop) => {
-                self.auto_user_chose_subtitle();
+                self.speech_tell(crate::speech::Input::UserChoseSubtitle);
                 let events = Arc::clone(&self.events);
                 let title = strings::text(Key::SubtitleSyncTrack).to_string();
                 self.engine.run("apply synchronized subtitles", move |p| {

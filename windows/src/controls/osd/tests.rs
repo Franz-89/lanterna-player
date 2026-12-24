@@ -49,6 +49,11 @@ fn delay_notices_use_signed_milliseconds_and_localized_units() {
         "Audio \u{2212}50 ms"
     );
     assert_eq!(Osd::Delay { audio: true, ms: 0 }.text(), "Audio 0 ms");
+    strings::set_language(Lang::En);
+    assert_eq!(
+        Osd::error(Osd::UnsupportedRaw("RED".into())).text(),
+        "RAW format of RED cameras not supported; export it to ProRes, DNxHR or H.265 from the maker's software"
+    );
     strings::set_language(Lang::Ru);
     assert_eq!(
         Osd::Delay {

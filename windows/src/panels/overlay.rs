@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::draw::anim::Target;
 use crate::draw::gfx::Result;
 use crate::draw::{SettingsUi, Ui};
-use crate::panels::settings::settings_panel::SettingsPanel;
+use crate::panels::settings::settings_panel::{PanelKind, Row, SettingsPanel, rows_panel};
 use crate::theme;
 
 /// The panel the overlay shows.
@@ -16,7 +16,9 @@ pub(crate) enum OverlayKind {
     Playlist,
     Gear,
     Statistics,
+    ImageInfo,
     PhoneRemote,
+    PhotoEdit,
 }
 
 impl SettingsUi {
@@ -28,6 +30,7 @@ impl SettingsUi {
             shortcuts: None,
             playlist: None,
             gear: None,
+            edit: None,
             t,
         }
     }
@@ -57,8 +60,13 @@ impl App {
     /// of the panel being replaced, focus, `open` (which installs the panel in the compositor), hover, tooltip,
     /// fade-in and redraw. `open` runs after the flags are set and the focus is cleared.
     pub(crate) fn show_overlay(&mut self, kind: OverlayKind, open: impl FnOnce(&mut App)) {
+        if kind != OverlayKind::PhotoEdit && self.editing() {
+            // Whoever opens another panel has asked about unsaved changes before.
+            self.end_photo_edit(true);
+        }
         self.release_gear_capture();
         self.stop_statistics_poll();
+        self.stop_image_info();
         self.remote.panel_open = kind == OverlayKind::PhoneRemote;
         self.settings_open = true;
         self.about_open = kind == OverlayKind::About;
@@ -100,5 +108,17 @@ impl App {
                 crate::a11y::uia::raise_focus_changed(self.hwnd, crate::a11y::uia::ElemId::Root)
             }
         }
+    }
+}
+
+impl App {
+    /// Puts a panel of `rows` in the overlay slot. Runs inside the `open` step of
+    /// `show_overlay`, for the panels that only list rows.
+    pub(crate) fn install_rows_panel(&mut self, kind: PanelKind, rows: Vec<Row>) {
+        self.with_ui(|ui| {
+            let height = ui.settings_rect_px().h / ui.scale;
+            let panel = rows_panel(kind, rows, height);
+            ui.replace_overlay(|_, t| SettingsUi::bare(panel, t))
+        });
     }
 }

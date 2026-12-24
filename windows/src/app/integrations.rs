@@ -13,7 +13,7 @@ use crate::app::{App, TIMER_INTEGRATE};
 use crate::app::single;
 use crate::input::Command;
 use crate::media_session::smtc::{MediaKey, Smtc, Status};
-use crate::platform::sleep_guard::{SleepGuard, hold_for};
+use crate::platform::sleep_guard::{SleepGuard, hold_for_profile};
 use crate::platform::taskbar::{self, Taskbar, ThumbState};
 use crate::window;
 
@@ -106,6 +106,13 @@ impl App {
         }
     }
 
+    /// The taskbar buttons get icons of the size of the monitor the window is on.
+    pub(crate) fn taskbar_dpi_changed(&mut self, dpi: u32) {
+        if let Some(taskbar) = self.integrations.taskbar.as_mut() {
+            taskbar.set_dpi(dpi);
+        }
+    }
+
     pub(crate) fn media_preview_allowed(&self) -> bool {
         self.info.as_ref().is_none_or(|info| {
             lanterna_core::media::address::parse(&info.path).is_err()
@@ -123,9 +130,15 @@ impl App {
         if !self.integrations.started {
             return;
         }
-        let playing = self.has_media && !self.st.paused && !self.st.eof_reached;
-        let has_video = self.info.as_ref().is_some_and(|i| i.video_width > 0);
-        let want = hold_for(playing, has_video);
+        let playing =
+            self.has_media && self.profile.play_pause && !self.st.paused && !self.st.eof_reached;
+        let want = hold_for_profile(
+            self.has_media,
+            self.profile,
+            self.st.paused,
+            self.st.eof_reached,
+            self.st.picture_in_motion(),
+        );
         if self.integrations.sleep.as_ref().map(SleepGuard::hold) != want {
             self.integrations.sleep = want.map(SleepGuard::new);
         }
@@ -133,16 +146,20 @@ impl App {
         if let Some(t) = self.integrations.taskbar.as_mut() {
             t.update(ThumbState {
                 playing,
-                has_media: self.has_media,
+                has_media: self.has_media && self.profile.play_pause,
                 can_previous,
                 can_next,
             });
             t.set_progress(taskbar::progress_for(
-                self.has_media,
+                self.has_media && self.profile.timeline,
                 self.st.paused,
                 self.st.eof_reached,
                 self.st.position,
-                if iconic { 0.0 } else { self.st.duration },
+                if iconic || !self.profile.timeline {
+                    0.0
+                } else {
+                    self.st.duration
+                },
             ));
         }
         let Some(smtc) = self.integrations.smtc.as_mut() else {
@@ -160,7 +177,7 @@ impl App {
             && let Some(info) = &self.info
         {
             smtc.set_metadata(
-                info.kind,
+                self.profile.session,
                 &self.title,
                 info.artist.as_deref(),
                 info.album.as_deref(),
@@ -170,8 +187,10 @@ impl App {
                 smtc.set_thumbnail(Some(&cover.path));
             }
         }
-        if !self.has_media {
-            self.integrations.timeline_sent = None;
+        if !self.has_media || !self.profile.timeline {
+            if self.integrations.timeline_sent.take().is_some() {
+                smtc.set_timeline(0.0, 0.0);
+            }
             return;
         }
         let now = Instant::now();
@@ -212,15 +231,22 @@ impl App {
             return;
         }
         match key {
-            MediaKey::Play => self.engine.run("play", |p| p.set_paused(false)),
-            MediaKey::Pause => self.engine.run("pause", |p| p.set_paused(true)),
-            MediaKey::Stop => self.engine.run("stop", |p| p.set_paused(true)),
+            MediaKey::Play if self.profile.play_pause => {
+                self.engine.run("play", |p| p.set_paused(false))
+            }
+            MediaKey::Pause if self.profile.play_pause => {
+                self.engine.run("pause", |p| p.set_paused(true))
+            }
+            MediaKey::Stop if self.profile.play_pause => {
+                self.engine.run("stop", |p| p.set_paused(true))
+            }
             MediaKey::Next => self.execute(Command::NextFile),
             MediaKey::Previous => self.execute(Command::PreviousFile),
-            MediaKey::Seek(secs) => {
+            MediaKey::Seek(secs) if self.profile.timeline => {
                 self.engine
                     .run_keyed("seek", move |p| p.seek_absolute(secs));
             }
+            MediaKey::Play | MediaKey::Pause | MediaKey::Stop | MediaKey::Seek(_) => {}
         }
         self.flush();
     }

@@ -23,6 +23,9 @@ impl Inner {
                 return;
             }
         }
+        if self.leave_editor_for(|i| i.open_playlist()) {
+            return;
+        }
         let Some(list) = self
             .controller
             .player()

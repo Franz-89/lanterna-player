@@ -10,28 +10,27 @@ extension PlayerWindow {
         return max(content.bounds.height - contentLayoutRect.height, 0)
     }
 
-    /// An audio file opens (or a video, or nothing, takes its place). The audio window is the content area of
-    /// 440 × 160 pt below the title bar, with a width the user can change (360 at least) and a fixed height.
+    /// A file with another layout opens (or nothing takes its place). The compact window is the content area of
+    /// 440 × 160 pt below the title bar, with a width the user can change (`Theme.audioWindowMinW` at least) and a fixed height.
     /// It stays where the window is. Not applied while the window is fullscreen or zoomed; the video window's
     /// frame is kept, to come back to it.
-    func setAudio(_ on: Bool, rememberedWidth: CGFloat? = nil) {
-        guard on != isAudio else { return }
-        if on {
-            // Leaving Picture-in-Picture without animation: the frame below is then the window's real one.
-            if isPip { leavePip(animated: false) }
+    func setLayout(_ new: WindowLayout, rememberedWidth: CGFloat? = nil) {
+        guard new != windowLayout else { return }
+        switch new {
+        case .compact:
             if sizedForVideo {
                 videoFrameBeforeAudio = AudioGeometry.videoFrameToKeep(
                     current: frame, beforeFullScreen: frameBeforeFullScreen, unzoomed: unzoomedFrame,
                     fullScreen: styleMask.contains(.fullScreen), zoomed: isZoomed, previous: videoFrameBeforeAudio)
             }
             if audioWidth == nil { audioWidth = rememberedWidth }
-            isAudio = true
+            windowLayout = .compact
             videoRestorePending = false
             deferredFit = nil
             applyAspect()
             fitToAudio()
-        } else {
-            isAudio = false
+        case .full:
+            windowLayout = .full
             audioFitPending = false
             liftAudioSizeLimits()
             // The next video is fitted again, inside the window the previous one had.
@@ -53,7 +52,7 @@ extension PlayerWindow {
     /// Puts the window back to the video frame it had (or the empty window's size) once it is neither
     /// fullscreen nor zoomed, then runs the size rule for the video that was waiting.
     func restoreVideoWindow() {
-        guard videoRestorePending, !isAudio, !styleMask.contains(.fullScreen), !isZoomed else { return }
+        guard videoRestorePending, windowLayout != .compact, !styleMask.contains(.fullScreen), !isZoomed else { return }
         videoRestorePending = false
         var target = restoredFrame
         if target == nil {
@@ -61,20 +60,20 @@ extension PlayerWindow {
             target = NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height, width: size.width, height: size.height)
         }
         if let target, target != frame { setFrame(target, display: true) }
-        if let deferred = deferredFit { fit(toVideo: deferred.size, mode: deferred.mode, isAudio: false) }
+        if let deferred = deferredFit { fit(toVideo: deferred.size, mode: deferred.mode) }
     }
 
     /// The window moved or changed size: remembers the video window's own frame, and finishes what waited
     /// for zoom to end.
     func noteFrameChanged() {
-        if !isAudio, !isPip, !styleMask.contains(.fullScreen), !isZoomed { unzoomedFrame = frame }
+        if windowLayout != .compact, !isPip, !styleMask.contains(.fullScreen), !isZoomed { unzoomedFrame = frame }
         fitToAudioIfPending()
         restoreVideoWindow()
     }
 
     /// Gives the window the compact size at its current position.
     private func fitToAudio() {
-        guard isAudio, !isPip else { return }
+        guard windowLayout == .compact, !isPip else { return }
         guard !styleMask.contains(.fullScreen), !isZoomed else {
             audioFitPending = true
             return
@@ -96,7 +95,7 @@ extension PlayerWindow {
 
     /// The user let go of a window edge: in the audio window that is the width to remember.
     func noteDidEndLiveResize() {
-        guard isAudio, let width = AudioGeometry.widthToRemember(
+        guard windowLayout == .compact, let width = AudioGeometry.widthToRemember(
             layoutWidth: contentLayoutRect.width, fullScreen: styleMask.contains(.fullScreen), zoomed: isZoomed)
         else { return }
         audioWidth = width

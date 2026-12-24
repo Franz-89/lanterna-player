@@ -26,7 +26,10 @@ impl App {
     }
 
     fn enter_pip(&mut self) {
-        if !self.has_media || self.win.audio || self.win.is_pip() {
+        if !self.has_media || !self.profile.pip || self.win.is_pip() {
+            return;
+        }
+        if self.leave_editor_for(App::enter_pip) {
             return;
         }
         if self.settings_open {

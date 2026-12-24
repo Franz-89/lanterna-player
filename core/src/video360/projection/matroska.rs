@@ -1,16 +1,11 @@
-//! Matroska / WebM: the EBML reader and the 360 metadata of the video track.
+//! Matroska / WebM: the 360 metadata of the video track.
 
 use super::*;
+use crate::common::binary::bmff::MAX_STEPS;
+use crate::common::binary::bytes::be32;
+use crate::common::binary::ebml::*;
+use crate::common::binary::read_at;
 
-pub(super) const ID_SEGMENT: u32 = 0x1853_8067;
-pub(super) const ID_SEEKHEAD: u32 = 0x114D_9B74;
-pub(super) const ID_TRACKS: u32 = 0x1654_AE6B;
-pub(super) const ID_CLUSTER: u32 = 0x1F43_B675;
-pub(super) const ID_SEEK: u32 = 0x4DBB;
-pub(super) const ID_SEEK_ID: u32 = 0x53AB;
-pub(super) const ID_SEEK_POS: u32 = 0x53AC;
-pub(super) const ID_TRACK_ENTRY: u32 = 0xAE;
-pub(super) const ID_TRACK_TYPE: u32 = 0x83;
 pub(super) const ID_VIDEO: u32 = 0xE0;
 pub(super) const ID_STEREO_MODE: u32 = 0x53B8;
 pub(super) const ID_PROJECTION: u32 = 0x7670;
@@ -20,60 +15,8 @@ pub(super) const ID_POSE_YAW: u32 = 0x7673;
 pub(super) const ID_POSE_PITCH: u32 = 0x7674;
 pub(super) const ID_POSE_ROLL: u32 = 0x7675;
 
-/// An EBML element header: id (marker bits kept), data size (`None` = unknown) and header length.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Ebml {
-    pub(super) id: u32,
-    pub(super) size: Option<u64>,
-    pub(super) hdr: u64,
-}
-
-/// Decodes an element header at the start of `b`.
-pub(super) fn ebml_header(b: &[u8]) -> Option<Ebml> {
-    let first = *b.first()?;
-    let idlen = first.leading_zeros() as usize + 1;
-    if idlen > 4 {
-        return None;
-    }
-    let id = b
-        .get(..idlen)?
-        .iter()
-        .fold(0u32, |a, v| (a << 8) | u32::from(*v));
-    let s0 = *b.get(idlen)?;
-    let slen = s0.leading_zeros() as usize + 1;
-    if slen > 8 {
-        return None;
-    }
-    let sb = b.get(idlen..idlen + slen)?;
-    let mut size = u64::from(sb[0]) & ((1u64 << (8 - slen)) - 1);
-    let mut all_ones = size == (1u64 << (8 - slen)) - 1;
-    for v in &sb[1..] {
-        size = (size << 8) | u64::from(*v);
-        all_ones &= *v == 0xFF;
-    }
-    Some(Ebml {
-        id,
-        size: (!all_ones).then_some(size),
-        hdr: (idlen + slen) as u64,
-    })
-}
-
-fn ebml_at<R: Read + Seek>(r: &mut R, pos: u64, len: u64) -> Option<Ebml> {
-    let n = 12.min(len.checked_sub(pos)?);
-    ebml_header(&read_at(r, pos, n, len)?)
-}
-
 pub(super) fn detect_matroska<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> {
-    // The EBML header, skipped by size, then the Segment.
-    let ebml = ebml_at(r, 0, len)?;
-    let mut pos = ebml.hdr + ebml.size?;
-    let mut seg = ebml_at(r, pos, len)?;
-    while seg.id != ID_SEGMENT {
-        pos = pos.checked_add(seg.hdr)?.checked_add(seg.size?)?;
-        seg = ebml_at(r, pos, len)?;
-    }
-    let data = pos + seg.hdr;
-    let end = seg.size.map_or(len, |s| data.saturating_add(s).min(len));
+    let (data, end, _) = find_segment(r, len)?;
 
     let mut pos = data;
     let mut tracks_at: Option<u64> = None;
@@ -96,7 +39,7 @@ pub(super) fn detect_matroska<R: Read + Seek>(r: &mut R, len: u64) -> Option<Pro
             ID_SEEKHEAD if size <= 16 * 1024 && tracks_at.is_none() => {
                 tracks_at = read_at(r, content, size, len)
                     .and_then(|b| tracks_seek_position(&b))
-                    .map(|p| data + p);
+                    .and_then(|p| data.checked_add(p));
             }
             _ => {}
         }
@@ -107,60 +50,9 @@ pub(super) fn detect_matroska<R: Read + Seek>(r: &mut R, len: u64) -> Option<Pro
 
 /// `SeekPosition` (relative to the segment) of the `Tracks` entry in a `SeekHead` body.
 fn tracks_seek_position(body: &[u8]) -> Option<u64> {
-    for (id, seek) in ebml_elements(body) {
-        if id != ID_SEEK {
-            continue;
-        }
-        let mut is_tracks = false;
-        let mut at = None;
-        for (id, v) in ebml_elements(seek) {
-            match id {
-                ID_SEEK_ID => {
-                    is_tracks = v.iter().fold(0u32, |a, b| (a << 8) | u32::from(*b)) == ID_TRACKS
-                }
-                ID_SEEK_POS => at = Some(uint(v)),
-                _ => {}
-            }
-        }
-        if is_tracks {
-            return at;
-        }
-    }
-    None
-}
-
-/// The elements of an in-memory EBML body, as `(id, data)`; stops at anything malformed.
-fn ebml_elements(buf: &[u8]) -> Vec<(u32, &[u8])> {
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    while pos < buf.len() && out.len() < 256 {
-        let Some(e) = ebml_header(&buf[pos..]) else {
-            break;
-        };
-        let start = pos + e.hdr as usize;
-        let end = match e.size {
-            Some(s) => usize::try_from(s).ok().and_then(|s| start.checked_add(s)),
-            None => Some(buf.len()),
-        };
-        let Some(end) = end.filter(|e| *e <= buf.len()) else {
-            break;
-        };
-        out.push((e.id, &buf[start..end]));
-        pos = end;
-    }
-    out
-}
-
-fn uint(b: &[u8]) -> u64 {
-    b.iter().take(8).fold(0u64, |a, v| (a << 8) | u64::from(*v))
-}
-
-fn float(b: &[u8]) -> Option<f64> {
-    match b.len() {
-        4 => Some(f64::from(f32::from_be_bytes(b.try_into().ok()?))),
-        8 => Some(f64::from_be_bytes(b.try_into().ok()?)),
-        _ => None,
-    }
+    seek_head_entries(body)
+        .into_iter()
+        .find_map(|(id, pos)| (id == ID_TRACKS).then_some(pos))
 }
 
 /// Body of a `Tracks` element: the first video track.
