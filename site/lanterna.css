@@ -1517,8 +1517,10 @@
   :is(.cam-card, .cast-card) { display: flex; flex-direction: column; padding: 0; overflow: hidden; align-self: stretch; }
   :is(.cam-card, .cast-card) > .panel { flex: 1; --p-h: 100%; min-height: 380px; border-radius: inherit; }
   .cam-card .dg { height: 100%; min-height: 380px; }
-  .cast-stack { display: grid; gap: 14px; width: min(400px, 86%); }
+  .cast-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; width: min(400px, 86%); }
   .cast-stack > .ui { width: 100%; max-width: none; }
+  .cast-stack .ui-slider__name { min-width: 0; }
+  .cast-stack .ui-slider__name .ui-meta { white-space: normal; }
 
   /* Compact audio window (features card): the lantern stands in for a missing cover */
   .lt-audio { display: grid; grid-template-columns: 64px minmax(0, 1fr); grid-template-rows: auto auto; gap: 12px 14px; align-items: center; width: min(380px, 90%); padding: 14px; border-radius: 14px; background: #15171e; border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 18px 40px -12px #000c; color: #f1f2f5; }
@@ -1633,7 +1635,7 @@
   @media (min-width: 1280px) { #features .panel { --p-h: 262px; } }
   @media (min-width: 1024px) {
     #controls .kbd-key { min-height: 168px; }
-    footer#contact { height: calc(var(--h, 1) * 100svh); }
+    footer#contact { min-height: calc(var(--h, 1) * 100svh); }
   }
   @media (max-width: 639px) {
     main > :is(#cameras, #subtitles, #cast, #vlc, #download) { --hm: 2; }
@@ -1676,6 +1678,13 @@
   @media (max-width: 639px) {
     .cmp-win { max-width: 100%; }
     #sources .cmp-sources { position: relative; z-index: 2; background: #12151d; border-radius: var(--r-md); padding: 4px 16px; }
+  }
+
+  /* wide windows too: a section is at least its screens and grows past them. A fixed height would lay its last
+     rows over the next section on a low window (1366 x 768) or when a list gets longer */
+  @media (min-width: 1280px) {
+    main > :is(section, .section):not(.hero, .section--hero, .fit) { display: flex; flex-direction: column; height: auto; min-height: calc(var(--h, 1) * 100svh); }
+    main > :is(section, .section):not(.hero, .section--hero, .fit) > :is(.wrap, .container) { flex: 1 0 auto; height: auto; min-height: 0; }
   }
 
   /* reference sections on formats.html and compare.html end with their content: a table or a list

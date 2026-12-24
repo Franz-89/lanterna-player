@@ -5,9 +5,9 @@ description: The static lanternaplayer.com site in site/ (published with GitHub 
 tags: [website, video, pages, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T14:44:41+01:00
+timestamp: 2026-12-24T15:13:51+01:00
 covers: [site/**, video/**, .github/workflows/pages.yml, tools/site_bundle.py, tools/site_news.py, tools/test_site_news.py, tools/site_model.py]
-src_hash: b0948f4ff2ed
+src_hash: 943e3d570363
 ---
 PURPOSE: public face of Lanterna: a landing page with the tour video, a section per strength (360° camera files, 3D models, photos, subtitles from speech, casting, startup speed, playback features, Lanterna and VLC) and download cards for Windows, macOS and Linux, plus three detail pages (formats and cameras; Lanterna and VLC; What's new, built from the release notes). The same deploy serves Lanterna's signed Flatpak repository under `/flatpak`. The video project renders the hero tour that the page plays. Not part of the player.
 ENTRY:
@@ -31,6 +31,7 @@ CONTRACT:
 - Canonical URL and social tags use `https://lanternaplayer.com/` (`formats.html`, `compare.html` for the detail pages, all with share.jpg); the domain points at GitHub Pages of the public repository Franz-89/lanterna-player.
 RULES:
 - Only what the pages load is published (`tools/site_bundle.py`; CI job `site` runs it): nothing private or large goes in `site/` all the same. A kit module loaded by a computed name needs a rule in `DYNAMIC` of that script.
+- Sections and the footer are at least one screen tall and grow with their content at every width (site/lanterna.css overrides the fixed desktop height of assets/system.css): text that gets longer never lies over the next section.
 - Copy states only facts true of the player code; benchmark claims keep their footnote (single PC, VLC version, median of 9 runs). Platform limits stay visible where they apply: HDR video output only on macOS, HDR photos (JPEG gain maps only) on Windows and macOS, subtitle generation on a Mac needs Apple Silicon, the Linux Flatpak has no translation, levelling only on Insta360 ONE X2, X3, X4, X5 and ONE RS 1-Inch (X5 fixed), DJI stitched only, GoPro MAX `.360` 5.6K only (3K mode and horizon data unsupported), D-Log M needs a user `.cube` LUT, spatial video plays its main view flat (no stereo 3D), 3D models are still (no animation, no STEP), HEIC gain maps are not read, the editor overwrites only JPEG and PNG. VLC claims come from docs/vlc-comparison.md and keep the "where VLC is ahead" side and the VLC version and check date. Demo panels and keycaps copy the app: setting labels from shared/i18n/en.toml, Material icons from shared/icons/material/, OSD wording ("Resumed from", "Volume 120 %"), real keys (PageUp/PageDown chapters, Shift+arrows and ,/. frame step while paused, wheel 360° zoom), the playlist as a plain list in playing order. Further limits shown: PiP stays on top except on Linux with Wayland, cast quality Auto up to 1080p (4K only when chosen in Settings), screenshots on macOS and Linux save unconverted frames.
 - Fonts are self-hosted (site/fonts, Instrument Sans and DM Mono, OFL); the only network call is the GitHub API request.
 - Motion respects `prefers-reduced-motion` (`motionPreference` in lanterna.js).
