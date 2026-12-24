@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use super::*;
 use crate::speech::http::test_server::{ok_json, serve_once};
 
@@ -15,7 +17,7 @@ const OLD: &str = r#"{"result":{"language":"en"},"transcription":[
 
 #[test]
 fn parses_verbose_json() {
-    let t = parse_transcript(VERBOSE.as_bytes()).unwrap();
+    let t = parse_transcript(VERBOSE.as_bytes(), None).unwrap();
     assert_eq!(t.language.as_deref(), Some("it"));
     assert_eq!(
         t.segments,
@@ -28,7 +30,7 @@ fn parses_verbose_json() {
 
 #[test]
 fn parses_the_older_transcription_shape() {
-    let t = parse_transcript(OLD.as_bytes()).unwrap();
+    let t = parse_transcript(OLD.as_bytes(), None).unwrap();
     assert_eq!(t.language.as_deref(), Some("en"));
     assert_eq!(
         t.segments,
@@ -42,16 +44,21 @@ fn parses_the_older_transcription_shape() {
 #[test]
 fn language_codes_names_and_auto() {
     let lang = |l: &str| {
-        parse_transcript(format!(r#"{{"language":"{l}","segments":[]}}"#).as_bytes())
-            .unwrap()
-            .language
+        parse_transcript(
+            format!(r#"{{"language":"{l}","segments":[]}}"#).as_bytes(),
+            None,
+        )
+        .unwrap()
+        .language
     };
     assert_eq!(lang("en").as_deref(), Some("en"));
     assert_eq!(lang("german").as_deref(), Some("de"));
     assert_eq!(lang("auto"), None);
     assert_eq!(lang(""), None);
     assert_eq!(
-        parse_transcript(br#"{"segments":[]}"#).unwrap().language,
+        parse_transcript(br#"{"segments":[]}"#, None)
+            .unwrap()
+            .language,
         None
     );
 }
@@ -79,11 +86,11 @@ fn a_language_is_trusted_only_when_whisper_is_sure_and_there_was_speech() {
     );
     let body = br#"{"language":"italian","detected_language_probability":0.55,"segments":[]}"#;
     assert_eq!(
-        parse_transcript(body).unwrap().language_probability,
+        parse_transcript(body, None).unwrap().language_probability,
         Some(0.55)
     );
     assert_eq!(
-        parse_transcript(br#"{"segments":[]}"#)
+        parse_transcript(br#"{"segments":[]}"#, None)
             .unwrap()
             .language_probability,
         None
@@ -93,15 +100,15 @@ fn a_language_is_trusted_only_when_whisper_is_sure_and_there_was_speech() {
 #[test]
 fn rejects_other_shapes() {
     assert!(matches!(
-        parse_transcript(b"not json"),
+        parse_transcript(b"not json", None),
         Err(SpeechError::Parse(_))
     ));
     assert!(matches!(
-        parse_transcript(br#"{"text":"x"}"#),
+        parse_transcript(br#"{"text":"x"}"#, None),
         Err(SpeechError::Parse(_))
     ));
     assert!(
-        parse_transcript(br#"{"segments":[{"start":"a"},{"text":1},5]}"#)
+        parse_transcript(br#"{"segments":[{"start":"a"},{"text":1},5]}"#, None)
             .unwrap()
             .segments
             .is_empty()
@@ -117,10 +124,13 @@ fn hallucination_list_matches_whole_segments_only() {
 #[test]
 fn a_thank_you_between_other_speech_is_kept_and_a_lone_one_is_dropped() {
     let said = |segments: &str| {
-        parse_transcript(format!(r#"{{"language":"en","segments":[{segments}]}}"#).as_bytes())
-            .unwrap()
-            .segments
-            .len()
+        parse_transcript(
+            format!(r#"{{"language":"en","segments":[{segments}]}}"#).as_bytes(),
+            None,
+        )
+        .unwrap()
+        .segments
+        .len()
     };
     let line = |s: u32, text: &str| format!(r#"{{"start":{s},"end":{},"text":"{text}"}}"#, s + 1);
     assert_eq!(said(&line(0, "Thank you.")), 0);
@@ -144,7 +154,10 @@ fn a_thank_you_between_other_speech_is_kept_and_a_lone_one_is_dropped() {
         line(2, "Thank you.")
     );
     assert_eq!(
-        parse_transcript(italian.as_bytes()).unwrap().segments.len(),
+        parse_transcript(italian.as_bytes(), None)
+            .unwrap()
+            .segments
+            .len(),
         1
     );
     // A line that is never speech goes even among others.
@@ -203,7 +216,7 @@ fn a_music_mark_alone_is_dropped() {
     let body = br#"{"language":"en","segments":[{"start":0,"end":1,"text":" *Music*"},
         {"start":1,"end":2,"text":" *music* playing next door"}]}"#;
     assert_eq!(
-        parse_transcript(body).unwrap().segments,
+        parse_transcript(body, None).unwrap().segments,
         vec![Cue::new(1.0, 2.0, "*music* playing next door")]
     );
 }
@@ -267,4 +280,144 @@ fn extract_chunk_reports_a_missing_ffmpeg() {
     )
     .unwrap_err();
     assert!(err.contains("cannot run"));
+}
+
+/// An answer with one segment from 0 to 10 s, whose words are `tokens`, token `i` starting at
+/// `i + 0.5` s; without them when `timed` is false.
+fn one_segment(tokens: &[&str], timed: bool) -> Vec<u8> {
+    let words: Vec<Value> = tokens
+        .iter()
+        .enumerate()
+        .map(|(i, word)| serde_json::json!({"word": word, "start": i as f64 + 0.5, "end": i + 1}))
+        .collect();
+    let mut segment = serde_json::json!({"start": 0.0, "end": 10.0, "text": tokens.concat()});
+    if timed {
+        segment["words"] = words.into();
+    }
+    serde_json::json!({"language": "ja", "segments": [segment]})
+        .to_string()
+        .into_bytes()
+}
+
+fn lines(tokens: &[&str], timed: bool, max_line: Option<u32>) -> Vec<Cue> {
+    parse_transcript(&one_segment(tokens, timed), max_line)
+        .unwrap()
+        .segments
+}
+
+/// Ten tokens of seven characters: eight of them are 56, a ninth would pass 60.
+const JAPANESE: [&str; 10] = ["こんにちは世界"; 10];
+
+#[test]
+fn a_long_line_without_spaces_is_cut_where_the_words_allow() {
+    let got = lines(&JAPANESE, true, None);
+    assert_eq!(
+        got,
+        vec![
+            Cue::new(0.0, 8.5, JAPANESE[..8].concat()),
+            Cue::new(8.5, 10.0, JAPANESE[8..].concat()),
+        ]
+    );
+    let joined: String = got.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(joined, JAPANESE.concat());
+}
+
+#[test]
+fn without_word_times_the_time_is_shared_by_characters() {
+    let whole = JAPANESE.concat();
+    let first: String = whole.chars().take(60).collect();
+    let rest: String = whole.chars().skip(60).collect();
+    let at = 10.0 * 60.0 / 70.0;
+    let want = vec![Cue::new(0.0, at, &first), Cue::new(at, 10.0, &rest)];
+    assert_eq!(lines(&JAPANESE, false, None), want);
+    // Times that do not advance say nothing, but the words still say where to cut.
+    let mut body: Value = serde_json::from_slice(&one_segment(&JAPANESE, true)).unwrap();
+    body["segments"][0]["words"][8]["start"] = 0.0.into();
+    let got = parse_transcript(body.to_string().as_bytes(), None).unwrap();
+    let by_words = vec![
+        Cue::new(0.0, 8.0, JAPANESE[..8].concat()),
+        Cue::new(8.0, 10.0, JAPANESE[8..].concat()),
+    ];
+    assert_eq!(got.segments, by_words);
+    // Words that are not the text say nothing.
+    body["segments"][0]["words"] = serde_json::json!([{"word": "x", "start": 1.0}]);
+    let got = parse_transcript(body.to_string().as_bytes(), None).unwrap();
+    assert_eq!(got.segments, want);
+}
+
+#[test]
+fn the_wrap_follows_the_limit_of_the_caller() {
+    assert_eq!(lines(&JAPANESE, true, Some(400)).len(), 1);
+    let long = ["こんにちは世界"; 60];
+    let got = lines(&long, false, Some(400));
+    let lengths: Vec<usize> = got.iter().map(|c| c.text.chars().count()).collect();
+    assert_eq!(lengths, [400, 20]);
+    let (port, _server) = serve_once(ok_json(
+        std::str::from_utf8(&one_segment(&JAPANESE, true)).unwrap(),
+    ));
+    let got = transcribe(port, b"x", None, Some(400), Duration::from_secs(5)).unwrap();
+    assert_eq!(got.segments.len(), 1);
+}
+
+#[test]
+fn a_line_the_engine_could_wrap_is_left_alone() {
+    assert_eq!(lines(&JAPANESE[..2], true, None).len(), 1);
+    // Longer than the limit because its last word is kept whole.
+    let spaced = [" Ciao", " a", " tutti", " quanti", " voi"].repeat(3);
+    assert!(spaced.concat().chars().count() > 60);
+    assert_eq!(lines(&spaced, true, None).len(), 1);
+    assert_eq!(lines(&spaced, false, Some(5)).len(), 1);
+    // A word of a script written with spaces is never parted, however long.
+    let word = [" Donaudampf"].into_iter().chain(["schifffahrt"; 6]);
+    assert_eq!(lines(&word.collect::<Vec<_>>(), true, None).len(), 1);
+}
+
+#[test]
+fn a_run_without_spaces_is_cut_also_in_a_line_that_has_some() {
+    let mut tokens = JAPANESE.to_vec();
+    tokens.extend([" John", " Smith"]);
+    let got: Vec<String> = lines(&tokens, true, None)
+        .into_iter()
+        .map(|c| c.text)
+        .collect();
+    assert_eq!(
+        got,
+        [
+            JAPANESE[..8].concat(),
+            format!("{} John Smith", JAPANESE[8..].concat())
+        ]
+    );
+    // A Latin name inside Japanese stays whole, though the engine gives it in pieces.
+    let mut tokens = vec!["こんにちは世界"; 8];
+    tokens.extend(["L", "ib", "ri", "V", "ox", "です"]);
+    let got = lines(&tokens, true, Some(58));
+    assert_eq!(got.last().unwrap().text, "LibriVoxです");
+}
+
+#[test]
+fn invented_lines_are_looked_for_in_whole_segments() {
+    let mut tokens = vec!["こんにちは世界"; 8];
+    tokens.extend(["こんにち", "(music)"]);
+    let got = lines(&tokens, true, Some(60));
+    assert_eq!(got.last().unwrap().text, "(music)");
+}
+
+#[test]
+fn a_space_the_engine_went_past_does_not_keep_a_line_long() {
+    // Two stretches under the limit and over it together: the engine meets the space too early.
+    let mut tokens = JAPANESE[..6].to_vec();
+    tokens.push(" ");
+    tokens.extend(&JAPANESE[..4]);
+    let got = lines(&tokens, true, None);
+    assert!(got.len() > 1 && got.iter().all(|c| c.text.chars().count() <= 60));
+}
+
+#[test]
+fn korean_and_typographic_marks_do_not_make_a_line_one_to_wrap() {
+    let korean = [" 안녕하세", "요"].repeat(12);
+    assert!(korean.concat().chars().count() > 60);
+    assert_eq!(lines(&korean, true, None).len(), 1);
+    let english = [" don’t", " —", " ♪", " stop"].repeat(5);
+    assert!(english.concat().chars().count() > 60);
+    assert_eq!(lines(&english, true, Some(20)).len(), 1);
 }
