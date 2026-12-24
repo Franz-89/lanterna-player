@@ -1,10 +1,14 @@
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use super::jpeg::{EXIF_HEADER, MAX_SEGMENT_LENGTH, mpf_first_size, parse};
 use super::*;
 use crate::image::hdr::find_gain_map;
 use crate::image::meta;
 use crate::image::motion::{MotionSource, find_motion};
+use crate::image::orientation::jpeg_orientation;
 
 #[allow(dead_code, clippy::duplicate_mod)]
 #[path = "../../../tests/common/ultra_hdr.rs"]
@@ -631,6 +635,7 @@ fn an_orientation_out_of_range_is_refused() {
 #[cfg(windows)]
 #[test]
 fn a_reader_that_stops_the_replacement_leaves_the_file_and_no_copy() {
+    use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
     let dir = tempfile::tempdir().unwrap();
     let bytes = picture(&[jfif()]);

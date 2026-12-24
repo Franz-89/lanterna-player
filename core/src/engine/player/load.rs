@@ -16,7 +16,8 @@ pub(super) struct LoadPlan {
     sensor: Option<(u32, u32)>,
     /// Decode in software: the file is multilayer HEVC.
     software: bool,
-    /// The file of a JPEG picture as it was before it was read: what a save of its turn checks.
+    /// The file of a picture whose turn may be saved, as it was before it was read: what a save of
+    /// its turn checks.
     rotation_identity: Option<FileIdentity>,
     /// The file is a 3D model, already parsed: mpv never loads it.
     pub(super) model: Option<LoadedModel>,
@@ -249,10 +250,9 @@ impl Shared {
     fn load_plan_for_mpv(&self, path: &Path, split: Option<(split::Recording, f64)>) -> LoadPlan {
         // A turn of this file that is not written yet is, so that what is read is what the user sees.
         self.rotation_settle(path);
-        let rotation_identity = (crate::image::format_of_path(path)
-            == Some(crate::image::ImageFormat::Jpeg))
-        .then(|| FileIdentity::of(path).ok())
-        .flatten();
+        let rotation_identity = Self::savable_name(path)
+            .then(|| FileIdentity::of(path).ok())
+            .flatten();
         if let Some(sniffed) = sniff_image(path) {
             let (sniffed, converted, sensor) = if sniffed.format.needs_conversion() {
                 let cache = self.cache_dir.join("images");

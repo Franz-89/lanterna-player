@@ -103,7 +103,7 @@ pub(crate) enum Raw {
     SlowPlayback,
     /// See [`super::Update::FileSkipped`].
     FileSkipped,
-    /// The turn of a JPEG photo could not be written to its file: it stays on the view only.
+    /// The turn of a photo could not be written to its file: it stays on the view only.
     RotationNotSaved,
     /// The player has the new horizon levelling setting.
     LevelApplied,

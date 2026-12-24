@@ -31,7 +31,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onLogColorsGone: ((String, String) -> Void)?
     /// The player swapped the picture for its HDR rendering (true) or back to the photo's own (false).
     var onHdrPicture: ((Bool) -> Void)?
-    /// The turn of a JPEG photo was written to its file (true) or could not be (false): the view stays turned.
+    /// The turn of a photo was written to its file (true) or could not be (false): the view stays turned.
     var onRotationSaved: ((Bool) -> Void)?
     /// The photo editor has the picture (nil) or could not read it: the live preview is ready or not coming.
     var onPhotoEditReady: ((EditFailure?) -> Void)?

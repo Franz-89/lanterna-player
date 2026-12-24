@@ -26,7 +26,8 @@ impl Player {
     /// Opens the photo editor on the picture on screen and returns at once with what is known. A
     /// worker then reads the picture for the histogram and the automatic values and calls
     /// `on_edit_ready`; every adjustment works before that. A turn of the viewer that is not in the
-    /// file yet is written first (JPEG) or becomes the first turn of the session (other formats).
+    /// file yet is written first (JPEG, HEIC, TIFF) or becomes the first turn of the session (other
+    /// formats).
     /// Opening it again while it is open gives the same answer.
     pub fn edit_begin(&self) -> EditResult<EditStart> {
         self.alive()?;

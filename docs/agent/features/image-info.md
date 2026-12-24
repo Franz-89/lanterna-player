@@ -5,16 +5,16 @@ description: What a picture file or a 3D model says about itself (EXIF, XMP; for
 tags: [image, exif, xmp, metadata, panel, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T08:40:27+01:00
+timestamp: 2026-12-24T21:21:07+01:00
 covers: [core/src/image/info.rs, core/src/image/meta.rs, core/src/image/meta/**, core/src/engine/player/image_info.rs, windows/src/panels/image_info.rs, windows/src/panels/image_info/**, macos/Sources/Lanterna/panels/image_info/**, macos/Tests/LanternaTests/panels/image_info/**, linux/src/panels/image_info.rs, linux/src/panels/image_info/**]
-src_hash: 40287d20ef52
+src_hash: c76ecc299512
 ---
 PURPOSE: read the metadata of a picture without decoding it (or the facts of an open 3D model), say it in rows an app only has to label, and show them in a panel.
 ENTRY: `Player::image_info` (core/src/engine/player/image_info.rs) → `Option<Vec<InfoRow>>`; it answers for an open 3D model too (the name stays: the panel, the FFI and the apps are the picture ones, reused). `image::meta::read(path)` → `ImageMeta { exif, xmp, size, content_id }` (size from JPEG and PNG headers only, `content_id` from an iPhone's MakerNote, features/motion-photos), for any code that needs the XMP packets.
 - Panel: I (`KeyScope::Image` and `KeyScope::Model`), bar button Info (picture and model bars), Video menu after Zoom (model: the model group) → `App::toggle_image_info` (Windows), `Inner::toggle_image_info` (Linux), `ImageInfoPanel.toggle` (macOS).
 FLOW:
 1. `image_info` takes identity, generation and shown size under the file lock, then reads the original file (never the converted copy) unlocked; a load that was replaced meanwhile gives `None`.
-2. `meta::blocks::read_blocks` picks the container by its first bytes: JPEG segments (extended XMP joined by GUID), PNG and WebP chunks, HEIF and AVIF items (`iinf` + `iloc`), JPEG XL, JPEG 2000 and CR3 boxes, the JPEG inside a RAF, a TIFF, JPEG XR or TIFF-based camera file read in place.
+2. `meta::blocks::read_blocks` picks the container by its first bytes: JPEG segments (extended XMP joined by GUID), PNG and WebP chunks, HEIF and AVIF items (`iinf` + `iloc`, parsed by image/heif/items.rs, shared with the save of a turn), JPEG XL, JPEG 2000 and CR3 boxes, the JPEG inside a RAF, a TIFF, JPEG XR or TIFF-based camera file read in place.
 3. `meta::exif::parse` is the one TIFF reader: IFD0, then the EXIF and GPS IFDs it points to, each followed once.
 4. `info_rows` turns the facts into rows in the order of `InfoField`; what is unknown has no row.
 5. The panel is the row model of the settings in the shared slot (as Statistics), opened empty; the read runs on the player's worker queue and replaces the rows. A new picture reads again and the old rows stay until then; anything else closes the panel.

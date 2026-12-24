@@ -265,6 +265,7 @@ impl Player {
             opt("gpu-shader-cache-dir", &shader_cache.to_string_lossy()),
             opt("volume", &config.settings.volume.to_string()),
             opt("terminal", "no"),
+            opt("screenshot-png-compression", still::PNG_COMPRESSION),
         ];
         match config.wid {
             _ if config.render_api => {
