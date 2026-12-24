@@ -164,6 +164,15 @@ pub fn coloured_heif(codec: Codec, tiles: bool, turned: Turned, colr: Option<&[u
             data: [&[0, 0, 1, 1], w.as_slice(), &h].concat(),
             properties: [vec![1], orientation].concat(),
         });
+        // The first quarter stands for the thumbnail of a phone: a picture of the same shape that mpv
+        // lists before the whole one.
+        let thumbnail = Item {
+            id: 6,
+            kind: *item_kind,
+            data: items[0].data.clone(),
+            properties: items[0].properties.clone(),
+        };
+        items.push(thumbnail);
         (items, 5u16)
     } else {
         let (config, data) = coded(names[0]);
@@ -209,12 +218,9 @@ pub fn coloured_heif(codec: Codec, tiles: bool, turned: Turned, colr: Option<&[u
         ]
         .concat();
         let iref = if tiles {
-            full(
-                b"iref",
-                0,
-                0,
-                &bx(b"dimg", &[0, 5, 0, 4, 0, 1, 0, 2, 0, 3, 0, 4]),
-            )
+            let tiles = bx(b"dimg", &[0, 5, 0, 4, 0, 1, 0, 2, 0, 3, 0, 4]);
+            let thumbnail = bx(b"thmb", &[0, 6, 0, 1, 0, 5]);
+            full(b"iref", 0, 0, &[tiles, thumbnail].concat())
         } else {
             Vec::new()
         };

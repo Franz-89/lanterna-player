@@ -131,13 +131,26 @@ pub(super) fn main_picture<R: Read + Seek>(r: &mut R, len: u64) -> Option<Main> 
     let kind = find(b"iinf")
         .and_then(|b| payload(r, b, len))
         .and_then(|b| item_kind(&b, id));
-    let properties = find(b"iprp")
-        .and_then(|b| properties_of(r, b, id, len, &mut steps))
-        .unwrap_or_default();
-    let tiled = matches!(kind.as_ref(), Some(b"grid" | b"iovl"));
+    let mut properties = |r: &mut R, id| {
+        find(b"iprp")
+            .and_then(|b| properties_of(r, b, id, len, &mut steps))
+            .unwrap_or_default()
+    };
+    let own = properties(r, id);
+    let tiles = matches!(kind.as_ref(), Some(b"grid" | b"iovl")).then(|| {
+        // Older iPhones write the profile on the tiles only.
+        let mut of_tile = |r: &mut R| {
+            let iref = payload(r, find(b"iref")?, len)?;
+            let tile = properties(r, first_tile(&iref, id)?);
+            colours(r, &tile, len)
+        };
+        colours(r, &own, len)
+            .or_else(|| of_tile(r))
+            .unwrap_or(TileColours::NOT_SAID)
+    });
     Some(Main {
-        orientation: turn_and_mirror(r, &properties, len),
-        tiles: tiled.then(|| colours(r, &properties, len)),
+        orientation: turn_and_mirror(r, &own, len),
+        tiles,
     })
 }
 
@@ -175,6 +188,24 @@ fn item_kind(iinf: &[u8], id: u32) -> Option<[u8; 4]> {
             let kind = infe.get(kind_at..kind_at + 4)?;
             (item == id).then(|| kind.try_into().ok()).flatten()
         })
+}
+
+/// The first of the items `iref` says the picture `id` is put together from.
+fn first_tile(iref: &[u8], id: u32) -> Option<u32> {
+    let wide = *iref.first()? != 0;
+    let number = |b: &[u8], at: usize| {
+        if wide {
+            be32(b, at)
+        } else {
+            be16(b, at).map(u32::from)
+        }
+    };
+    let size = if wide { 4 } else { 2 };
+    mem_boxes(iref.get(4..)?, MAX_BOXES)
+        .into_iter()
+        .filter(|(kind, _)| kind == b"dimg")
+        .filter(|(_, from)| number(from, 0) == Some(id) && be16(from, size) > Some(0))
+        .find_map(|(_, from)| number(from, size + 2))
 }
 
 /// The properties the item `id` has, in its order.
@@ -215,21 +246,21 @@ fn turn_and_mirror<R: Read + Seek>(r: &mut R, properties: &[BoxHdr], len: u64) -
     orientation(left_turns, mirror)
 }
 
-/// The colours `properties` say: a profile counts before code points.
-fn colours<R: Read + Seek>(r: &mut R, properties: &[BoxHdr], len: u64) -> TileColours {
-    let mut said = TileColours::NOT_SAID;
+/// The colours `properties` say, if they say any: a profile counts before code points.
+fn colours<R: Read + Seek>(r: &mut R, properties: &[BoxHdr], len: u64) -> Option<TileColours> {
+    let mut said = None;
     for property in properties.iter().filter(|b| &b.kind == b"colr") {
         let Some(colr) = payload(r, property, len) else {
             continue;
         };
         match colr.split_at_checked(4) {
-            Some((b"prof" | b"rICC", icc)) => return TileColours::of_profile(icc),
+            Some((b"prof" | b"rICC", icc)) => return Some(TileColours::of_profile(icc)),
             Some((b"nclx", points)) => {
                 let point = |at| be16(points, at).and_then(|p| u8::try_from(p).ok());
-                said = TileColours {
+                said = Some(TileColours {
                     primaries: point(0).unwrap_or(2),
                     transfer: point(2).unwrap_or(2),
-                };
+                });
             }
             _ => {}
         }
