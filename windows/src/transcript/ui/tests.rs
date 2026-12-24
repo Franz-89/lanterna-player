@@ -28,10 +28,10 @@ fn the_words_on_the_buttons_are_filled() {
     assert_eq!(name, text);
     let (text, _) = button_texts(
         Part::StopTranslation,
-        label("menu_translate_stop", Some(40)),
+        label("transcript_stop_translation", None),
         &words(),
     );
-    assert_eq!(text, "Stop translating (40%)");
+    assert_eq!(text, "Stop translation");
     let (text, name) = button_texts(
         Part::Language,
         label("menu_speech_language", None),

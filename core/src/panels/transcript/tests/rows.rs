@@ -340,6 +340,21 @@ fn the_focus_of_a_button_that_goes_stays_among_the_buttons() {
 }
 
 #[test]
+fn narrowing_a_failure_keeps_the_focus_among_the_buttons() {
+    let shown = translated();
+    let mut panel = footer(Status::Failed(Fail::Disk), Translation::None, &shown);
+    panel.set_size(660.0, 320.0, &mut wrapped);
+    assert!(panel.focus_part(Part::Language, &mut wrapped));
+    panel.set_size(432.0, 320.0, &mut wrapped);
+    assert!(!panel.enabled(Part::Language));
+    assert!(
+        panel.enabled(panel.focus) && !matches!(panel.focus, Part::Line(_)),
+        "{:?}",
+        panel.focus
+    );
+}
+
+#[test]
 fn the_language_button_has_room_for_its_name_and_value() {
     let now = Instant::now();
     for (width, language) in [

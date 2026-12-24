@@ -162,8 +162,8 @@ fn check(
     if expected.contains(&StopTranslation) {
         let label = if matches!(status, Status::Working { .. }) {
             Label {
-                id: "menu_translate_stop",
-                percent: Some(7),
+                id: "transcript_stop_translation",
+                percent: None,
             }
         } else {
             Label {

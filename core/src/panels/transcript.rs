@@ -202,11 +202,13 @@ impl TranscriptPanel {
         }
         let before = self.place();
         let anchor = self.anchor();
+        let was = self.footer.rect(self.focus);
         self.width = width;
         self.height = height;
         self.rows.set_width(width);
         self.footer.lay_out(width, height);
         self.restore(anchor);
+        self.mend_focus(was);
         self.settle_and_follow(before, anchor, measure);
     }
 
