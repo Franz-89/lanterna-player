@@ -21,7 +21,7 @@ fn least(mode: BarMode) -> f32 {
 
 /// Every combination of what a file and the window allow.
 fn variants(mode: BarMode) -> impl Iterator<Item = LayoutParams> {
-    (0..32u32).map(move |bits| {
+    (0..64u32).map(move |bits| {
         let on = |i: u32| bits >> i & 1 == 1;
         LayoutParams {
             mode,
@@ -30,6 +30,7 @@ fn variants(mode: BarMode) -> impl Iterator<Item = LayoutParams> {
             motion: on(2),
             play_pause: on(3),
             timeline: on(4),
+            transcript: on(5),
             ..LayoutParams::default()
         }
     })
@@ -419,4 +420,33 @@ fn the_focus_of_a_control_that_leaves_goes_to_the_nearest_one() {
     assert_eq!(near(Next, &[Mute, Fullscreen]), Some(Mute));
     assert_eq!(near(Next, &[]), None);
     assert_eq!(near(Skip, &[Mute]), None);
+}
+
+#[test]
+fn the_transcript_button_is_first_to_leave_the_compact_bar() {
+    let p = LayoutParams {
+        mode: BarMode::Compact,
+        cast: true,
+        transcript: true,
+        ..LayoutParams::default()
+    };
+    let wide = ids(&at(p, 960.0));
+    assert_eq!(wide[wide.len() - 3..], [Total, Transcript, Cast]);
+    let order: Vec<Vec<WidgetId>> = leaving(p, 960).into_iter().map(|(_, gone)| gone).collect();
+    assert_eq!(
+        order,
+        [
+            vec![Transcript],
+            vec![Cast],
+            vec![Total],
+            vec![Previous, Next],
+            vec![Elapsed],
+        ]
+    );
+    for mode in MODES {
+        if mode != BarMode::Compact {
+            let other = LayoutParams { mode, ..p };
+            assert!(!ids(&at(other, 960.0)).contains(&Transcript), "{mode:?}");
+        }
+    }
 }

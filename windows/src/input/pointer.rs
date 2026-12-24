@@ -354,6 +354,7 @@ impl App {
             WidgetId::Next => self.execute(Command::NextFile),
             WidgetId::Mute => self.execute(Command::ToggleMute),
             WidgetId::Subtitles => self.toggle_subtitles(),
+            WidgetId::Transcript => {}
             WidgetId::Zoom => self.execute(Command::ImageToggleActualSize),
             WidgetId::Rotate => self.execute(Command::RotateStep(1)),
             WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),

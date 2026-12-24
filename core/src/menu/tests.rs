@@ -1189,3 +1189,41 @@ fn menu_of_bare_model() -> Vec<Entry> {
 fn facts_of_video() -> Availability {
     can(facts(MediaKind::Video))
 }
+
+fn transcript_entry(s: &MenuState) -> Option<Entry> {
+    menu(s).into_iter().find(|entry| {
+        matches!(
+            entry,
+            Entry::Item {
+                action: Action::ToggleTranscript,
+                ..
+            }
+        )
+    })
+}
+
+#[test]
+fn the_menu_offers_the_transcript_for_audio_only() {
+    let mut audio = state(MediaKind::Audio);
+    assert_eq!(transcript_entry(&audio), None);
+    audio.facts.transcript_available = true;
+    assert_eq!(
+        transcript_entry(&audio),
+        Some(Entry::check(
+            Action::ToggleTranscript,
+            "transcript".to_owned(),
+            false,
+            true
+        ))
+    );
+    audio.facts.transcript_open = true;
+    assert!(matches!(
+        transcript_entry(&audio),
+        Some(Entry::Item { checked: true, .. })
+    ));
+    for kind in [MediaKind::Video, MediaKind::Image, MediaKind::Model] {
+        let mut other = state(kind);
+        other.facts.transcript_available = true;
+        assert_eq!(transcript_entry(&other), None, "{kind:?}");
+    }
+}

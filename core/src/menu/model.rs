@@ -118,6 +118,8 @@ pub enum Action {
     SpokenLanguage(Option<String>),
     /// Translates the selected subtitles, or stops the translation (or its download) that runs.
     TranslateToggle,
+    /// Opens or closes the transcript panel.
+    ToggleTranscript,
     /// `None` follows the default output of the system.
     OutputDevice(Option<String>),
     ToggleClearerDialogue,

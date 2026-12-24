@@ -107,6 +107,8 @@ pub struct MediaProfile {
     pub log_colors: bool,
     /// Subtitles can be generated from the speech.
     pub speech: bool,
+    /// The text of the speech can be shown in a panel.
+    pub transcript: bool,
     /// Episodes, intros and the next-episode countdown apply.
     pub series: bool,
     /// The controls hide by themselves during playback.
@@ -178,6 +180,7 @@ impl MediaProfile {
         view360: true,
         log_colors: true,
         speech: true,
+        transcript: false,
         series: true,
         auto_hide: true,
         play_pause: true,
@@ -220,6 +223,7 @@ impl MediaProfile {
         view360: false,
         log_colors: false,
         speech: false,
+        transcript: true,
         series: false,
         auto_hide: false,
         play_pause: true,
@@ -262,6 +266,7 @@ impl MediaProfile {
         view360: true,
         log_colors: false,
         speech: false,
+        transcript: false,
         series: false,
         auto_hide: true,
         play_pause: false,
@@ -306,6 +311,7 @@ impl MediaProfile {
         view360: false,
         log_colors: false,
         speech: false,
+        transcript: false,
         series: false,
         auto_hide: true,
         play_pause: false,
@@ -533,6 +539,24 @@ mod tests {
         assert!(p.play_pause && p.timeline && p.volume && p.speed && p.ab_loop && p.cast);
         assert!(!p.zoom_pan && !p.slideshow);
         assert!(p.sleep_timer && p.intro_menu);
+    }
+
+    #[test]
+    fn only_audio_has_a_transcript() {
+        for (kind, expected) in [
+            (MediaKind::Video, false),
+            (MediaKind::Audio, true),
+            (MediaKind::Image, false),
+            (MediaKind::Model, false),
+        ] {
+            assert_eq!(
+                MediaProfile::for_kind(kind).transcript,
+                expected,
+                "{kind:?}"
+            );
+        }
+        let audio = MediaProfile::for_kind(MediaKind::Audio);
+        assert!(!audio.speech && !audio.subtitles);
     }
 
     #[test]

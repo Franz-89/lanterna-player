@@ -94,6 +94,8 @@ words! {
     SpeechComponentModelAccurate => "speech_component_model_accurate",
     SpeechComponentModelFast => "speech_component_model_fast",
     SpeechConfirmDownload => "speech_confirm_download",
+    TranscriptConfirmDownload => "transcript_confirm_download",
+    TranscriptConfirmTranslation => "transcript_confirm_translation",
 }
 
 /// Gives the text of a [`Word`] in the interface language. An app builds it from its own tables.
