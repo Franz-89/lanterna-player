@@ -55,26 +55,26 @@
       <li xml:lang="zh_CN">音乐文件会在小巧的播放器窗口中打开，显示封面、标题、艺术家和专辑</li>
       <li xml:lang="ja">音楽ファイルは、カバー画像、タイトル、アーティスト、アルバムを表示する小さなプレーヤーウィンドウで開きます</li>
       <li xml:lang="ko">음악 파일은 커버, 제목, 아티스트, 앨범이 표시되는 작은 플레이어 창에서 열립니다</li>
-      <li>Opens photos too, including HEIC, AVIF, camera RAW and animated GIF, with zoom and slideshow</li>
-      <li xml:lang="it">Apre anche le foto, inclusi HEIC, AVIF, RAW delle fotocamere e GIF animate, con zoom e presentazione</li>
-      <li xml:lang="es">También abre fotos, incluidos HEIC, AVIF, RAW de cámara y GIF animados, con zoom y presentación de diapositivas</li>
-      <li xml:lang="fr">Ouvre aussi les photos, notamment aux formats HEIC, AVIF, RAW d’appareil photo et GIF animé, avec zoom et diaporama</li>
-      <li xml:lang="de">Öffnet auch Fotos, darunter HEIC, AVIF, Kamera-RAW und animierte GIFs, mit Zoom und Diashow</li>
-      <li xml:lang="pt_BR">Também abre fotos, incluindo HEIC, AVIF, RAW de câmera e GIFs animados, com zoom e apresentação de slides</li>
-      <li xml:lang="ru">Также открывает фотографии, в том числе HEIC, AVIF, RAW с камер и анимированные GIF, с масштабированием и слайд-шоу</li>
-      <li xml:lang="zh_CN">也可打开照片，包括 HEIC、AVIF、相机 RAW 和动态 GIF，支持缩放和幻灯片播放</li>
-      <li xml:lang="ja">写真も開けます。HEIC、AVIF、カメラの RAW、アニメーション GIF に対応し、ズームやスライドショーも利用可能</li>
-      <li xml:lang="ko">HEIC, AVIF, 카메라 RAW, 애니메이션 GIF를 비롯한 사진도 열 수 있으며 확대/축소와 슬라이드 쇼 지원</li>
-      <li>Opens 3D models too (OBJ, STL, PLY and glTF), to turn, zoom and look around</li>
-      <li xml:lang="it">Apre anche modelli 3D (OBJ, STL, PLY e glTF) da ruotare, ingrandire ed esplorare</li>
-      <li xml:lang="es">También abre modelos 3D (OBJ, STL, PLY y glTF) para girarlos, ampliarlos y explorarlos</li>
-      <li xml:lang="fr">Ouvre aussi les modèles 3D (OBJ, STL, PLY et glTF) pour les faire pivoter, zoomer et les explorer</li>
-      <li xml:lang="de">Öffnet auch 3D-Modelle (OBJ, STL, PLY und glTF) zum Drehen, Zoomen und Betrachten</li>
-      <li xml:lang="pt_BR">Também abre modelos 3D (OBJ, STL, PLY e glTF) para girar, ampliar e explorar</li>
-      <li xml:lang="ru">Открывает также 3D-модели (OBJ, STL, PLY и glTF): их можно вращать, масштабировать и рассматривать</li>
-      <li xml:lang="zh_CN">也可打开 3D 模型（OBJ、STL、PLY 和 glTF），支持旋转、缩放和查看</li>
-      <li xml:lang="ja">3Dモデル（OBJ、STL、PLY、glTF）も開いて、回転、拡大・縮小、視点の移動ができます</li>
-      <li xml:lang="ko">3D 모델(OBJ, STL, PLY, glTF)도 열어 회전, 확대/축소하고 둘러볼 수 있습니다</li>
+      <li>Opens photos too, including HEIC, AVIF, camera RAW and animated GIF, with zoom, slideshow and an editor</li>
+      <li xml:lang="it">Apre anche le foto, inclusi HEIC, AVIF, RAW delle fotocamere e GIF animate, con zoom, presentazione e un editor</li>
+      <li xml:lang="es">También abre fotos, incluidos HEIC, AVIF, RAW de cámara y GIF animados, con zoom, presentación de diapositivas y un editor</li>
+      <li xml:lang="fr">Ouvre aussi les photos, notamment aux formats HEIC, AVIF, RAW d’appareil photo et GIF animé, avec zoom, diaporama et un éditeur</li>
+      <li xml:lang="de">Öffnet auch Fotos, darunter HEIC, AVIF, Kamera-RAW und animierte GIFs, mit Zoom, Diashow und einem Editor</li>
+      <li xml:lang="pt_BR">Também abre fotos, incluindo HEIC, AVIF, RAW de câmera e GIFs animados, com zoom, apresentação de slides e um editor</li>
+      <li xml:lang="ru">Также открывает фотографии, в том числе HEIC, AVIF, RAW с камер и анимированные GIF, с масштабированием, слайд-шоу и редактором</li>
+      <li xml:lang="zh_CN">也可打开照片，包括 HEIC、AVIF、相机 RAW 和动态 GIF，支持缩放、幻灯片播放和编辑器</li>
+      <li xml:lang="ja">写真も開けます。HEIC、AVIF、カメラの RAW、アニメーション GIF に対応し、ズームやスライドショー、エディターも利用可能</li>
+      <li xml:lang="ko">HEIC, AVIF, 카메라 RAW, 애니메이션 GIF를 비롯한 사진도 열 수 있으며 확대/축소, 슬라이드 쇼 및 편집기 지원</li>
+      <li>Opens 3D models too (OBJ, STL, FBX, 3MF, USD, Blender, PLY and glTF), to turn, zoom and look around</li>
+      <li xml:lang="it">Apre anche modelli 3D (OBJ, STL, FBX, 3MF, USD, Blender, PLY e glTF) da ruotare, ingrandire ed esplorare</li>
+      <li xml:lang="es">También abre modelos 3D (OBJ, STL, FBX, 3MF, USD, Blender, PLY y glTF) para girarlos, ampliarlos y explorarlos</li>
+      <li xml:lang="fr">Ouvre aussi les modèles 3D (OBJ, STL, FBX, 3MF, USD, Blender, PLY et glTF) pour les faire pivoter, zoomer et les explorer</li>
+      <li xml:lang="de">Öffnet auch 3D-Modelle (OBJ, STL, FBX, 3MF, USD, Blender, PLY und glTF) zum Drehen, Zoomen und Betrachten</li>
+      <li xml:lang="pt_BR">Também abre modelos 3D (OBJ, STL, FBX, 3MF, USD, Blender, PLY e glTF) para girar, ampliar e explorar</li>
+      <li xml:lang="ru">Открывает также 3D-модели (OBJ, STL, FBX, 3MF, USD, Blender, PLY и glTF): их можно вращать, масштабировать и рассматривать</li>
+      <li xml:lang="zh_CN">也可打开 3D 模型（OBJ、STL、FBX、3MF、USD、Blender、PLY 和 glTF），支持旋转、缩放和查看</li>
+      <li xml:lang="ja">3Dモデル（OBJ、STL、FBX、3MF、USD、Blender、PLY、glTF）も開いて、回転、拡大・縮小、視点の移動ができます</li>
+      <li xml:lang="ko">3D 모델(OBJ, STL, FBX, 3MF, USD, Blender, PLY, glTF)도 열어 회전, 확대/축소하고 둘러볼 수 있습니다</li>
       <li>Subtitles and audio tracks, with the next and previous file of the same folder</li>
       <li xml:lang="it">Sottotitoli e tracce audio, con il file successivo e precedente della stessa cartella</li>
       <li xml:lang="es">Subtítulos y pistas de audio, con acceso al archivo siguiente y anterior de la misma carpeta</li>
@@ -291,6 +291,11 @@
   </provides>
 
   <releases>
+    <release version="1.0.0" date="2026-12-24">
+      <description>
+        <p>Photos with an editor, 3D models, one redesigned control bar, series playback, a second subtitle, internet streams, a phone remote and many more camera files.</p>
+      </description>
+    </release>
     <release version="0.8.1" date="2026-12-20">
       <description>
         <p>Videos with non-square pixels, such as DVD recordings in 16:9, open in a window with the right shape, and long on-screen messages wrap onto up to three lines instead of being cut off.</p>

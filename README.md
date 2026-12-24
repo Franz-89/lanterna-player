@@ -1,6 +1,6 @@
 # Lanterna
 
-A fast, beautiful desktop video player. Named after the *lanterna magica*, the projector that put moving pictures on the wall long before cinema.
+A fast, beautiful desktop player for video, music, photos and 3D models. Named after the *lanterna magica*, the projector that put moving pictures on the wall long before cinema.
 
 - Plays almost everything, through [libmpv](https://mpv.io/).
 - Opens files fast: from double click to first frame with no wait.

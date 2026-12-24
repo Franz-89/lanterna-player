@@ -1,6 +1,6 @@
 [package]
 name = "lanterna-linux"
-version = "0.8.1"
+version = "1.0.0"
 edition = "2024"
 description = "Lanterna for Linux: GTK 4 / libadwaita app around lanterna-core"
 publish = false

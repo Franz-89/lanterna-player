@@ -1202,15 +1202,15 @@ Still to do, found during this work:
 - [ ] First public Windows release
 - [ ] First public macOS release
 
-### 5.A Release 0.9.0
+### 5.A Release 1.0.0
 
 - The website is published at every merge into `initial-development` or `main`, so it already describes features that the downloadable 0.8.1 does not have (split recordings, AVCHD, GoPro MAX, log colors, wheel zoom).
-- [ ] Decide (user): publish 0.9.0 soon, or bring the website back to the 0.8.1 features until then
-- [ ] Decide which open pull requests go in, then complete `docs/release-notes/v0.9.0.md`
+- [x] Decide (user): the next release is 1.0.0; the website stays as it is until then
+- [ ] Decide which open pull requests go in, then complete `docs/release-notes/v1.0.0.md`
 - [ ] Try the release build on Windows with the user's own videos (user)
 - [ ] Retake the website tour video and stills with the new control bar (`tour-1080.mp4`, `tour-720.mp4`, `tour-poster.jpg`, `tour-thumbs.jpg`, `frame-seek.jpg`)
 - [ ] Merge the website update (#262, draft) together with the release, not before
-- [ ] Publish 0.9.0 (user's decision)
+- [ ] Set the release date in the Linux metainfo, then publish 1.0.0 (user's decision)
 - [ ] Delete the test screenshots of 2026-12-22 in `Pictures\Lanterna` on the Windows PC, after the user's OK
 
 ## Phase 6 — Linux interface (`linux/`)
@@ -1989,4 +1989,4 @@ Still to do, found during this work:
 - [x] USD files (`usdz`, `usdc`, `usda`, `usd`) open in the apps, two reviews
 - [x] `.blend`: trial of the conversion through Blender
 - [x] `.blend`: conversion through the installed Blender with a waiting notice and a cache; the starting mesh with a notice without it
-- [x] Gaussian splats: evaluation (a cheap version is not worth it; real ones need sorting by depth and about 4,000 lines, after a prototype that measures the speed; waiting for a choice)
+- [x] Gaussian splats: evaluation (a cheap version is not worth it; real ones need sorting by depth and about 4,000 lines, a prototype drew 0.56 to 5.8 M splats at 1080p at 100 to 200 fps on the desktop GPU, integrated ones not measured; the user leaves splats as a point cloud)

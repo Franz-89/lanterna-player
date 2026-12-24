@@ -1,16 +1,16 @@
 [Desktop Entry]
 Type=Application
 Name=Lanterna
-GenericName=Video Player
-GenericName[it]=Lettore video
-GenericName[es]=Reproductor de vídeo
-GenericName[fr]=Lecteur vidéo
-GenericName[de]=Videoplayer
-GenericName[pt_BR]=Reprodutor de vídeo
-GenericName[ru]=Видеопроигрыватель
-GenericName[zh_CN]=视频播放器
-GenericName[ja]=動画プレーヤー
-GenericName[ko]=동영상 플레이어
+GenericName=Media Player
+GenericName[it]=Lettore multimediale
+GenericName[es]=Reproductor multimedia
+GenericName[fr]=Lecteur multimédia
+GenericName[de]=Medienplayer
+GenericName[pt_BR]=Reprodutor multimídia
+GenericName[ru]=Медиапроигрыватель
+GenericName[zh_CN]=媒体播放器
+GenericName[ja]=メディアプレーヤー
+GenericName[ko]=미디어 플레이어
 Comment=Fast, lightweight player for videos, music and photos.
 Comment[it]=Lettore video, musicale e fotografico veloce e leggero.
 Comment[es]=Reproductor de vídeo, música y fotos rápido y ligero.
