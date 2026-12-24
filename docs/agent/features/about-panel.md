@@ -5,9 +5,9 @@ description: About overlay panel per platform: version, the list of bundled libr
 tags: [about, licences, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:22:03+01:00
+timestamp: 2026-12-23T13:11:12+01:00
 covers: [windows/src/panels/about/**, windows/src/panels/about.rs, macos/Sources/Lanterna/panels/about/**, macos/Tests/LanternaTests/panels/about/**, macos/ffi/src/about.rs, linux/src/panels/about/**, linux/src/panels/about.rs, core/src/common/components.rs]
-src_hash: c3363b688dc3
+src_hash: c77f4cac0d28
 ---
 PURPOSE: shows the lantern, app name, version and tagline, and lists every bundled third-party library with version and licence (an obligation of the open-source licences Lanterna ships with). Two buttons open the licence texts and the third-party notices file.
 ENTRY: core model `panels::about::AboutPanel` (features/panel-models), drawn by Windows `about_panel.rs` + `about_ui.rs` (opening, shell open); macOS `AboutPanelModel` / `AboutPanelView` + `SettingsController.openAbout` (`macos/Sources/Lanterna/panels/about/SettingsController+About.swift`); Linux `linux/src/panels/about/draw.rs` + `Inner::open_about` (`linux/src/panels/ui.rs`) + `about_outcome` (`panels/ui/outcomes.rs`).

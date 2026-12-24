@@ -67,6 +67,9 @@ impl Ui {
             if let Some(p) = s.playlist.as_mut() {
                 p.set_size(playlist_w, h);
             }
+            if let Some(e) = s.edit.as_mut() {
+                e.panel.set_height(h);
+            }
             if let Some(g) = s.gear.as_mut() {
                 g.width = gear_w;
                 g.set_max_height(gear_max_h);

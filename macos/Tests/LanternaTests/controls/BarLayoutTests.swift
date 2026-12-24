@@ -32,7 +32,7 @@ final class BarFramesTests: XCTestCase {
     }
 
     func testAPictureWithoutATimelineHasABarAsWideAsItsButtons() {
-        XCTAssertEqual(BarFrames(params(960, mode: .picture, flags: 0)).width, 332)
+        XCTAssertEqual(BarFrames(params(960, mode: .picture, flags: 0)).width, 370)
         XCTAssertEqual(BarFrames(params(960, mode: .picture)).width, 960)
     }
 

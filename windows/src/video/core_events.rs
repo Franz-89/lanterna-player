@@ -170,6 +170,7 @@ impl App {
                 CoreEvent::Speech(event) => self.on_speech_event(event),
                 CoreEvent::SubtitleSync(event) => self.on_subtitle_sync_event(event),
                 CoreEvent::Intro(event) => self.on_intro_event(event),
+                CoreEvent::Edit(news) => self.on_edit_news(news),
                 CoreEvent::PowerAnswer(id, answer) => self.on_power_answer(id, answer),
                 CoreEvent::CredentialsCleaned => {
                     if !self.settings.credentials_cleaned {
@@ -249,6 +250,7 @@ impl App {
         if self.gear_open {
             self.close_settings();
         }
+        self.leave_photo_edit();
         self.cancel_subtitle_sync(false);
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
@@ -463,6 +465,7 @@ impl App {
     }
 
     fn on_error(&mut self, msg: &str, notice: Key) {
+        self.leave_photo_edit();
         self.cancel_subtitle_sync(false);
         self.subtitle_sync.prefs = Default::default();
         self.record_recent_progress();

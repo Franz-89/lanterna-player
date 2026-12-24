@@ -39,6 +39,18 @@ fn every_expected_icon_exists_and_stays_within_the_24x24_box() {
         Icon::DeployedCode,
         Icon::Timer,
         Icon::View360,
+        Icon::Edit,
+        Icon::Crop,
+        Icon::Exposure,
+        Icon::Palette,
+        Icon::ShowChart,
+        Icon::FilterVintage,
+        Icon::RotateLeft,
+        Icon::Flip,
+        Icon::Undo,
+        Icon::Redo,
+        Icon::RestartAlt,
+        Icon::Compare,
     ];
     assert_eq!(Icon::COUNT, required.len());
     for icon in Icon::ALL {

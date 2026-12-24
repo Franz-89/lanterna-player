@@ -4,6 +4,12 @@ import LanternaCore
 extension AppDelegate {
     // MARK: NSWindowDelegate
 
+    /// The photo editor asks about unsaved changes first; the window then closes when the user leaves the editor.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let controls else { return true }
+        return !controls.leaveEditor(for: { [weak sender] in DispatchQueue.main.async { sender?.close() } })
+    }
+
     func windowWillEnterFullScreen(_ notification: Notification) {
         window.noteWillEnterFullScreen()
     }

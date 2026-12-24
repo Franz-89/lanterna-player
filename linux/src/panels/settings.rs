@@ -17,13 +17,8 @@ pub(crate) mod draw;
 pub(crate) mod options;
 pub(crate) mod video_ui;
 
-/// A panel whose texts are measured on `widget`, the one it is drawn on.
-pub fn rows_panel(
-    kind: PanelKind,
-    rows: Vec<Row>,
-    height: f32,
-    widget: &impl IsA<gtk::Widget>,
-) -> SettingsPanel {
+/// The texts of a panel that are measured on `widget`, the one it is drawn on.
+pub fn panel_texts(widget: &impl IsA<gtk::Widget>) -> PanelTexts {
     // The panel belongs to the widget: a strong reference would keep both alive.
     let widget: glib::WeakRef<gtk::Widget> = widget.upcast_ref().downgrade();
     let screen = widget.clone();
@@ -36,12 +31,21 @@ pub fn rows_panel(
             paint::wrapped_height(&widget, text, Font::NOTE, width)
         })
     };
-    let texts = PanelTexts {
+    PanelTexts {
         text: text_of,
         note_height: Rc::new(note_height),
         setting: Rc::new(setting),
-    };
-    SettingsPanel::new(kind, rows, height, texts)
+    }
+}
+
+/// A panel whose texts are measured on `widget`, the one it is drawn on.
+pub fn rows_panel(
+    kind: PanelKind,
+    rows: Vec<Row>,
+    height: f32,
+    widget: &impl IsA<gtk::Widget>,
+) -> SettingsPanel {
+    SettingsPanel::new(kind, rows, height, panel_texts(widget))
 }
 
 /// A panel for the tests that have no screen: its texts take a fixed height for each line.

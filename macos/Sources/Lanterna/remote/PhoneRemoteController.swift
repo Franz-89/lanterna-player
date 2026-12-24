@@ -65,6 +65,7 @@ final class PhoneRemoteController {
     /// The menu item: opens the panel, switching the remote on first when it is off.
     func open() {
         guard !finished, !controls.window.isPip else { return }
+        if controls.leaveEditor(for: { [weak self] in self?.open() }) { return }
         if session != nil { return showPanel() }
         guard !starting, !asking, controls.window.attachedSheet == nil else { return }
         // Before anything listens, each time a session starts: anyone with the link controls playback.
@@ -153,6 +154,8 @@ final class PhoneRemoteController {
 
     private func showPanel() {
         guard session != nil, !controls.window.isPip else { return }
+        // The editor can have opened while the remote was starting.
+        if controls.leaveEditor(for: { [weak self] in self?.showPanel() }) { return }
         controls.closeGear()
         controls.overlay().openRemote(rows: rows())
     }

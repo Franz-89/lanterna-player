@@ -46,7 +46,7 @@ pub struct Shape {
 
 impl Shape {
     /// Width over height.
-    fn aspect(self, turned: (u32, u32)) -> f64 {
+    pub(crate) fn aspect(self, turned: (u32, u32)) -> f64 {
         let wide = match self.ratio {
             Ratio::Original => return f64::from(turned.0) / f64::from(turned.1.max(1)),
             Ratio::Square => return 1.0,

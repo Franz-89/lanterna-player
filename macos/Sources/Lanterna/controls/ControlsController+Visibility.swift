@@ -6,6 +6,15 @@ extension ControlsController {
 
     func handle(_ event: NSEvent) -> NSEvent? {
         guard event.window === window else { return event }
+        if let editor = createdPhotoEdit, editor.isOpen {
+            switch event.type {
+            case .keyDown where editor.handleKey(event):
+                activity()
+                return nil
+            case .mouseMoved: editor.syncCursor()
+            default: break
+            }
+        }
         // While a panel is open it takes its keys, and a click outside it only closes it.
         if let gear, gear.isOpen {
             switch event.type {

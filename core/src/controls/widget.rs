@@ -19,6 +19,8 @@ pub enum WidgetId {
     Zoom,
     /// Pictures: a quarter turn clockwise.
     Rotate,
+    /// Pictures: opens or closes the photo editor.
+    Edit,
     /// Pictures: plays the clip of a motion photo, or brings the picture back.
     Motion,
     /// Pictures: starts or stops the slideshow.
@@ -53,7 +55,7 @@ pub enum WidgetId {
 
 impl WidgetId {
     /// The controls of the bar, in the order that decides which one takes the focus of a control that goes away.
-    pub const BAR: [WidgetId; 23] = [
+    pub const BAR: [WidgetId; 24] = [
         WidgetId::Previous,
         WidgetId::PlayPause,
         WidgetId::Next,
@@ -65,6 +67,7 @@ impl WidgetId {
         WidgetId::Subtitles,
         WidgetId::Zoom,
         WidgetId::Rotate,
+        WidgetId::Edit,
         WidgetId::Motion,
         WidgetId::Slideshow,
         WidgetId::ResetView,
@@ -105,6 +108,7 @@ impl WidgetId {
                 | Self::Motion
                 | Self::Slideshow
                 | Self::Info
+                | Self::Edit
                 | Self::Turntable
                 | Self::Wireframe
         )

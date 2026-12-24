@@ -1,5 +1,6 @@
 //! Setting a slider's value for a screen reader.
 
+use crate::a11y::Key;
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
 use crate::{i18n, theme};
@@ -10,10 +11,16 @@ impl Inner {
     /// A screen reader set the value of a slider (seconds for the seek bar, percent for the
     /// volume): the same as dragging it there, except that a volume above zero unmutes, as the
     /// keys do. Returns whether the value was taken.
-    pub(crate) fn a11y_value(self: &Rc<Self>, id: WidgetId, value: f64) -> bool {
+    pub(crate) fn a11y_value(self: &Rc<Self>, key: Key, value: f64) -> bool {
         if !self.s.borrow().wanted || !value.is_finite() {
             return false;
         }
+        let id = match key {
+            Key::Bar(id) => id,
+            // A slider of the photo editor.
+            Key::EditPart(id) => return self.edit_set_value(id, value),
+            _ => return false,
+        };
         match id {
             WidgetId::Seek => {
                 let duration = self.view_duration();

@@ -261,7 +261,6 @@ impl Player {
             picture: frame.pass_picture(),
             uniforms: uniforms(frame.pass_numbers(&view)),
             curves,
-            curves_revision: session.curves_revision(),
             revision: session.revision(),
         })
     }

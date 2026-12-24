@@ -60,7 +60,7 @@ fn latin_for(keycode: u32) -> Option<char> {
     input::first_latin(&chars)
 }
 
-fn mods_of(state: gdk::ModifierType) -> Mods {
+pub(crate) fn mods_of(state: gdk::ModifierType) -> Mods {
     Mods {
         primary: state.contains(gdk::ModifierType::CONTROL_MASK),
         control: false,
@@ -292,6 +292,8 @@ impl Inner {
             Command::LeaveFullscreen => {
                 if crate::pip::is_pip() {
                     self.leave_pip();
+                } else if self.editing() {
+                    self.toggle_photo_edit();
                 } else if self.s.borrow().focus.is_some() {
                     self.focus_clear();
                 } else if self.window.is_fullscreen() {
@@ -392,6 +394,7 @@ impl Inner {
             Command::ImageResetView => self.reset_image_view(),
             Command::RotateStep(steps) => self.rotate_image_step(steps),
             Command::ShowImageInfo => self.toggle_image_info(),
+            Command::EditPicture => self.toggle_photo_edit(),
             Command::ToggleMotion => self.toggle_motion(),
             Command::ModelZoom(steps) => self.model_zoom_key(steps),
             Command::ModelResetView => self.model_reset_view(),
@@ -517,6 +520,8 @@ impl Inner {
                 },
                 theme::OSD_HOLD,
             );
+        } else if self.leave_editor_for(move |i| i.step_file(forward)) {
+            // The editor closes first.
         } else if forward {
             self.clear_ab_loop();
             self.begin_loading();

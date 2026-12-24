@@ -18,6 +18,12 @@ pub const NOTICE_WARNING_MARK: Color = INK;
 /// Space kept between subtitles and the top edge of the bar while it is shown.
 pub const SUBTITLE_BAR_GAP: f32 = 8.0;
 
+// ---- photo editor
+/// The curves of the photo editor, one colour for each channel (the curve of all of them is white).
+pub const CHANNEL_RED: Color = Color::rgba(1.0, 0.42, 0.40, 1.0);
+pub const CHANNEL_GREEN: Color = Color::rgba(0.42, 0.86, 0.48, 1.0);
+pub const CHANNEL_BLUE: Color = Color::rgba(0.45, 0.66, 1.0, 1.0);
+
 // ---- OSD, glyph, tooltip, empty state
 // Windows and Mac (`Theme.osdTopBelowTitle`, same 54) only: the Linux theme has no such constant.
 pub const OSD_BELOW_TITLE_TOP: f32 = 54.0;

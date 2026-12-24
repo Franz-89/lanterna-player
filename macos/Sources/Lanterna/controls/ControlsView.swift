@@ -38,6 +38,8 @@ final class ControlsView: NSView {
     private(set) var settingsProgress: CGFloat = 0
     /// False while the wide shortcuts panel is shown: it covers the video, which keeps its width.
     private var settingsReservesSpace = true
+    /// False beside the photo editor: the bar stays in use there.
+    private var settingsDims = true
     private var layoutProgress: CGFloat { settingsReservesSpace ? settingsProgress : 0 }
 
     /// Whether the compact Picture-in-Picture layout is on: the compact bar, no title, no compass.
@@ -62,7 +64,7 @@ final class ControlsView: NSView {
     /// Width of the area left of the settings panel.
     var contentWidth: CGFloat { SettingsLayout.contentWidth(client: bounds.width, progress: layoutProgress) }
 
-    private var shownAlpha: CGFloat { isShown ? SettingsLayout.barDim(progress: settingsProgress) : 0 }
+    private var shownAlpha: CGFloat { isShown ? (settingsDims ? SettingsLayout.barDim(progress: settingsProgress) : 1) : 0 }
 
     override var isFlipped: Bool { true }
 
@@ -144,11 +146,13 @@ final class ControlsView: NSView {
         videoArea.refreshLanguage()
     }
 
-    /// The settings panel is `progress` shown: lays out in the remaining width and dims the bar.
-    func setSettingsProgress(_ progress: CGFloat, reservesSpace: Bool = true) {
+    /// The settings panel is `progress` shown: lays out in the remaining width and dims the bar, unless it stays in use
+    /// beside the panel (`dims` false).
+    func setSettingsProgress(_ progress: CGFloat, reservesSpace: Bool = true, dims: Bool = true) {
         settingsProgress = progress
         settingsReservesSpace = reservesSpace
-        audio.alphaValue = SettingsLayout.barDim(progress: progress)
+        settingsDims = dims
+        audio.alphaValue = dims ? SettingsLayout.barDim(progress: progress) : 1
         layoutChildren()
         if isShown { bottomBar.alphaValue = shownAlpha }
     }

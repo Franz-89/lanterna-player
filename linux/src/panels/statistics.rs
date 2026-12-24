@@ -54,6 +54,9 @@ impl Inner {
     }
 
     fn open_statistics(self: &Rc<Self>) {
+        if self.leave_editor_for(|i| i.open_statistics()) {
+            return;
+        }
         self.show_panel(|height| {
             let rows = statistics_rows(None, &text_of);
             let kind = PanelKind::Statistics;

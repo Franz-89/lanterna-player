@@ -96,6 +96,19 @@ final class GLVideoLayer: CAOpenGLLayer {
                 } else {
                     pass.draw(.init(player: player, projection: projection, level: renderer.levelHorizon), width: width, height: height)
                 }
+            } else if let edit = renderer.edit.prepare(player: player, width: width, height: height, float: edr) {
+                // The photo editor: mpv renders the picture into the offscreen texture, and the layer shows it with
+                // the changes. mpv redraws its last frame when there is no new one, as below.
+                let pass = renderer.edit
+                let result = try? player.renderFrame(fbo: GLint(pass.framebuffer), width: pass.size.width, height: pass.size.height, flipY: false)
+                drewFrame = result ?? false || (afterCheck && result != nil)
+                glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(framebuffer))
+                if result == nil {
+                    glClearColor(0, 0, 0, 1)
+                    glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+                } else {
+                    pass.draw(edit, width: width, height: height)
+                }
             } else {
                 // Always renders: the layer's buffer is fresh on every draw, so mpv redraws its last frame
                 // when there is no new one. This layer's framebuffer is not 0 and arrives upside down, so ask

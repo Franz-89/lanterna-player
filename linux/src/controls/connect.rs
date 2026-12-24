@@ -70,6 +70,11 @@ impl Inner {
             let weak = weak.clone();
             move || {
                 alive(&weak, |i| {
+                    // The photo editor presses the part its keyboard is on.
+                    if i.editing() {
+                        i.edit_activate_focused();
+                        return;
+                    }
                     // An open panel has the keyboard; the bar behind it is not pressed.
                     if i.layer.read(|m| m.panel_open) {
                         return;
@@ -87,6 +92,7 @@ impl Inner {
                 alive(&weak, |i| {
                     i.audio_resized();
                     i.sync_panel_geometry();
+                    i.edit_geometry_changed();
                     i.sync_subtitle_inset();
                 })
             }
@@ -286,7 +292,7 @@ impl Inner {
                 let accepted = !picked.is_empty();
                 alive(&weak, |i| {
                     if accepted {
-                        i.controller.open_paths(picked);
+                        i.after_editor(move |i| i.controller.open_paths(picked));
                     } else if count > 0 {
                         // Something was dropped but it cannot be opened: a remote file.
                         i.osd_error(|| i18n::error_open().to_owned())

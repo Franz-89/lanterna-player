@@ -44,6 +44,8 @@ struct BarModel: Equatable {
     var slideshowOn = false
     /// Picture bar: the panel with the information of the picture is open.
     var infoOpen = false
+    /// Picture bar: the photo editor is open.
+    var editOpen = false
     /// Picture bar: the picture has a clip to play (a motion photo), and the clip plays.
     var canMotion = false
     var motionOn = false
@@ -56,7 +58,7 @@ struct BarModel: Equatable {
             hasMedia: hasMedia, loading: loading, profile: profile, is360: is360, hasDuration: duration > 0, paused: paused,
             ended: ended, muted: muted, hasPrevious: hasPrevious, hasNext: hasNext, hasSubtitles: hasSubtitles,
             subtitlesOn: subtitlesOn, imageZoomed: zoomed, canSlideshow: canSlideshow, slideshow: slideshowOn,
-            canMotion: canMotion, motion: motionOn, imageInfoOpen: infoOpen, model: modelView, gearOpen: gearOpen,
-            castAvailable: castAvailable, casting: casting, fullscreen: fullscreen, showRemaining: showRemaining)
+            canMotion: canMotion, motion: motionOn, imageInfoOpen: infoOpen, editOpen: editOpen, model: modelView,
+            gearOpen: gearOpen, castAvailable: castAvailable, casting: casting, fullscreen: fullscreen, showRemaining: showRemaining)
     }
 }

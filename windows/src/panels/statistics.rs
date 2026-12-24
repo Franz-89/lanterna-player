@@ -21,6 +21,9 @@ impl App {
         if self.statistics_poll.is_some() {
             self.close_settings();
         } else if self.has_media && !self.win.is_pip() && self.ui.is_some() {
+            if self.leave_editor_for(App::toggle_statistics) {
+                return;
+            }
             self.show_overlay(OverlayKind::Statistics, |app| {
                 app.statistics_poll = Some(Arc::new(AtomicBool::new(true)));
                 app.install_rows_panel(PanelKind::Statistics, statistics_rows(None, &text_of));

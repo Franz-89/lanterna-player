@@ -26,8 +26,8 @@ extension ControlsController {
     /// The zoom button and keys: a flat picture.
     var canZoomImage: Bool { isFlatPicture }
 
-    /// The motion button, key and menu entry: a flat picture that has a clip to play.
-    var motionOffered: Bool { isFlatPicture && info?.image?.motion == true }
+    /// The motion button, key and menu entry: a flat picture that has a clip to play. Not while the picture is edited.
+    var motionOffered: Bool { isFlatPicture && !isEditing && info?.image?.motion == true }
 
     // MARK: Zoom
 
@@ -67,11 +67,13 @@ extension ControlsController {
     func panImage(dx: Double, dy: Double) {
         guard canZoomImage else { return }
         player?.panImage(dx: dx, dy: dy)
+        createdPhotoEdit?.followPicture()
     }
 
     /// The message of the new zoom, and the zoom button follows it.
     private func imageViewChanged() {
         if let view = imageViewState { osd(ImageRules.zoomText(view)) }
+        createdPhotoEdit?.followPicture()
         syncBar()
     }
 

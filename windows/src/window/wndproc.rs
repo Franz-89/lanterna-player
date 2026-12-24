@@ -5,8 +5,9 @@
 //! default procedure.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use lanterna_core::panels::photo_edit::PictureCursor;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, FillRect, GetStockObject, HBRUSH, HDC, ScreenToClient,
@@ -16,26 +17,29 @@ use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTBORDER, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW,
-    IDC_SIZEALL, LoadCursorW, MINMAXINFO, MNC_CLOSE, PBT_APMRESUMEAUTOMATIC, PostMessageW,
-    PostQuitMessage, SC_KEYMENU, SC_MAXIMIZE, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOZORDER,
-    SendMessageW, SetCursor, SetWindowPos, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
-    WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES,
-    WM_ENDSESSION, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GESTURE, WM_GETMINMAXINFO,
-    WM_GETOBJECT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MENUCHAR, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE,
-    WM_SIZING, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
+    IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW,
+    MINMAXINFO, MNC_CLOSE, PBT_APMRESUMEAUTOMATIC, PostMessageW, PostQuitMessage, SC_KEYMENU,
+    SC_MAXIMIZE, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursor,
+    SetWindowPos, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_ENTERSIZEMOVE,
+    WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GESTURE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MENUCHAR, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSCHAR,
+    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
 };
+use windows::core::PCWSTR;
 
 use crate::a11y::uia;
 use crate::app::single;
 use crate::app::{
     self, DEFER_CLOSE, DEFER_CORE, DEFER_EXTERNAL, DEFER_MODEL, DEFER_SIZE, TIMER_ANIM,
     TIMER_BAR_TOOLTIP, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK,
-    TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_REBUILD,
-    TIMER_REMOTE, TIMER_SERIES, TIMER_STATISTICS, TIMER_THUMB, TIMER_UPDATE, TIMER_VOLUME_COLLAPSE,
-    TIMER_WORKING, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_MODEL,
-    WM_RECENT_THUMBS, WM_THUMB, with_app,
+    TIMER_EDIT_FOLLOW, TIMER_EDIT_KEYS, TIMER_EDIT_TIP, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
+    TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_REBUILD, TIMER_REMOTE, TIMER_SERIES, TIMER_STATISTICS,
+    TIMER_THUMB, TIMER_UPDATE, TIMER_VOLUME_COLLAPSE, TIMER_WORKING, Unavailable,
+    WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_MODEL, WM_RECENT_THUMBS, WM_THUMB,
+    with_app,
 };
 use crate::media_session::smtc::{self, WM_SMTC, WM_SMTC_THUMBNAIL};
 use crate::menus::menu;
@@ -63,6 +67,36 @@ pub fn set_look_cursor(on: bool) {
     // SAFETY: plain cursor calls.
     unsafe {
         SetCursor(LoadCursorW(None, if on { IDC_SIZEALL } else { IDC_ARROW }).ok());
+    }
+}
+
+/// The cursor of the photo editor over the picture: 0 for none, else one more than its place in
+/// [`EDIT_CURSORS`].
+static EDIT_CURSOR: AtomicU8 = AtomicU8::new(0);
+
+const EDIT_CURSORS: [(PictureCursor, PCWSTR); 6] = [
+    (PictureCursor::Move, IDC_SIZEALL),
+    (PictureCursor::ResizeX, IDC_SIZEWE),
+    (PictureCursor::ResizeY, IDC_SIZENS),
+    (PictureCursor::ResizeFalling, IDC_SIZENWSE),
+    (PictureCursor::ResizeRising, IDC_SIZENESW),
+    (PictureCursor::Pick, IDC_CROSS),
+];
+
+fn edit_cursor(number: u8) -> Option<PCWSTR> {
+    let index = usize::from(number).checked_sub(1)?;
+    EDIT_CURSORS.get(index).map(|(_, id)| *id)
+}
+
+/// Gives the pointer the shape of what the photo editor would take hold of (takes effect at once).
+pub fn set_edit_cursor(cursor: Option<PictureCursor>) {
+    let index = cursor.and_then(|c| EDIT_CURSORS.iter().position(|(known, _)| *known == c));
+    let number = index.map_or(0, |i| i as u8 + 1);
+    if EDIT_CURSOR.swap(number, Ordering::Relaxed) != number && !cursor_hidden() {
+        // SAFETY: plain cursor calls.
+        unsafe {
+            SetCursor(LoadCursorW(None, edit_cursor(number).unwrap_or(IDC_ARROW)).ok());
+        }
     }
 }
 
@@ -347,6 +381,9 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     TIMER_THUMB => call(app::App::on_thumb_timer),
                     TIMER_VOLUME_COLLAPSE => call(app::App::on_volume_collapse_timer),
                     TIMER_BAR_TOOLTIP => call(app::App::on_bar_tooltip_timer),
+                    TIMER_EDIT_KEYS => call(app::App::on_edit_keys_timer),
+                    TIMER_EDIT_FOLLOW => call(app::App::on_edit_follow_timer),
+                    TIMER_EDIT_TIP => call(app::App::on_edit_tip_timer),
                     TIMER_INTEGRATE => call(app::App::on_integrate_timer),
                     TIMER_UPDATE => call(app::App::on_update_timer),
                     TIMER_CAST_SEARCH => call(app::App::on_cast_search_timer),
@@ -364,6 +401,12 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 }
                 if LOOK_CURSOR.load(Ordering::Relaxed) && (lp.0 & 0xFFFF) as u32 == HTCLIENT {
                     SetCursor(LoadCursorW(None, IDC_SIZEALL).ok());
+                    return LRESULT(1);
+                }
+                if (lp.0 & 0xFFFF) as u32 == HTCLIENT
+                    && let Some(id) = edit_cursor(EDIT_CURSOR.load(Ordering::Relaxed))
+                {
+                    SetCursor(LoadCursorW(None, id).ok());
                     return LRESULT(1);
                 }
                 DefWindowProcW(hwnd, msg, wp, lp)
@@ -441,6 +484,11 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             WM_SYSKEYDOWN => {
                 if wp.0 as u16 == VK_RETURN.0 && (lp.0 >> 30) & 1 == 0 {
                     call(|a| a.on_key_down(VK_RETURN.0, false));
+                    return LRESULT(0);
+                }
+                let mut handled = false;
+                call(|a| handled = a.edit_alt_key(wp.0 as u16, (lp.0 >> 30) & 1 == 1));
+                if handled {
                     return LRESULT(0);
                 }
                 DefWindowProcW(hwnd, msg, wp, lp)

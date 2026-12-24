@@ -15,6 +15,7 @@ use gtk::glib::{self, SendWeakRef};
 use gtk::prelude::*;
 use lanterna_core::{Player, RenderHost, Still};
 
+use super::edit_pass::EditPassGl;
 use super::model::{Drawn, ModelPass, Wake, keep_ticking};
 use super::still::{self, Picture, Stills};
 use super::{Hooks, VideoFrame};
@@ -37,6 +38,7 @@ struct Inner {
     gl: RefCell<Option<Gl>>,
     /// The second pass of 360 video, created with the GL entry points.
     sphere: RefCell<Option<SpherePass>>,
+    edit: RefCell<Option<EditPassGl>>,
     /// The renderer of 3D models, made when the first one is drawn.
     model: RefCell<ModelPass>,
     /// An animation of the model drives the redraws (see `keep_ticking`).
@@ -96,6 +98,7 @@ impl GlAreaView {
             player: RefCell::new(None),
             gl: RefCell::new(None),
             sphere: RefCell::new(None),
+            edit: RefCell::new(None),
             model: RefCell::new(ModelPass::new(wake)),
             ticking: Rc::new(Cell::new(false)),
             attached: Cell::new(false),
@@ -168,6 +171,7 @@ impl Inner {
             return;
         };
         *self.sphere.borrow_mut() = SpherePass::new(&loader);
+        *self.edit.borrow_mut() = EditPassGl::new(&loader);
         *self.gl.borrow_mut() = Some(Gl {
             loader,
             get_integerv,
@@ -233,6 +237,10 @@ impl Inner {
             self.area.make_current();
             pass.free();
         }
+        if let Some(mut pass) = self.edit.borrow_mut().take() {
+            self.area.make_current();
+            pass.free();
+        }
         // A model animation stops with the context (a later draw starts it again).
         self.ticking.set(false);
         if self.model.borrow().has_renderer() {
@@ -290,6 +298,22 @@ impl Inner {
                     (self.hooks.new_frame)();
                 }
             };
+            // The photo editor's preview: mpv draws the picture offscreen and the pass draws it with the
+            // adjustments into GTK's framebuffer (first row at the bottom, as GL has it).
+            if let Some(pass) = self.edit.borrow_mut().as_mut()
+                && let Some(drawn) =
+                    pass.render(player, framebuffer, (width, height), false, |fbo, w, h| {
+                        player.render_frame(fbo, w, h, false)
+                    })
+            {
+                match drawn {
+                    Ok(new_frame) => {
+                        done(new_frame);
+                        return;
+                    }
+                    Err(e) => eprintln!("lanterna: edit preview: {e}"),
+                }
+            }
             if let Some(pass) = self.sphere.borrow_mut().as_mut() {
                 pass.sync_generation(self.hooks.generation.get());
                 // A flat video has no use for the offscreen picture.

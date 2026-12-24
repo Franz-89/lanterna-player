@@ -74,7 +74,7 @@ impl Inner {
 
     /// A point of the window as the pixel of the video surface the core expects: physical pixels
     /// from its top-left corner.
-    fn image_point(&self, at: (f32, f32)) -> (f64, f64) {
+    pub(crate) fn image_point(&self, at: (f32, f32)) -> (f64, f64) {
         let scale = self.surface_scale();
         (f64::from(at.0) * scale, f64::from(at.1) * scale)
     }
@@ -99,6 +99,7 @@ impl Inner {
         if let Some(state) = player.image_view() {
             self.show_image_zoom(state);
         }
+        self.edit_follow_picture();
         self.sync_bar();
     }
 
@@ -140,6 +141,7 @@ impl Inner {
         if let Some(state) = player.image_view() {
             self.show_image_zoom(state);
         }
+        self.edit_follow_picture();
         self.sync_bar();
     }
 
@@ -166,6 +168,7 @@ impl Inner {
         if let Some(state) = player.image_view() {
             self.show_image_zoom(state);
         }
+        self.edit_follow_picture();
         self.sync_bar();
     }
 
@@ -184,6 +187,7 @@ impl Inner {
         if let Some(state) = player.image_view() {
             self.show_image_zoom(state);
         }
+        self.edit_follow_picture();
         self.sync_bar();
     }
 
@@ -213,7 +217,7 @@ impl Inner {
             let s = self.s.borrow();
             s.wanted && s.profile.image_pipeline
         };
-        picture && !self.is_360() && self.controller.has_motion()
+        picture && !self.editing() && !self.is_360() && self.controller.has_motion()
     }
 
     /// L and the bar's button: plays the clip of the photo, or brings the picture back, on the
@@ -246,7 +250,7 @@ impl Inner {
     }
 
     /// The pointer moved during the drag.
-    pub(crate) fn image_pan_move(&self, x: f32, y: f32) {
+    pub(crate) fn image_pan_move(self: &Rc<Self>, x: f32, y: f32) {
         let scale = self.surface_scale();
         let (dx, dy) = {
             let mut s = self.s.borrow_mut();
@@ -265,6 +269,7 @@ impl Inner {
         {
             eprintln!("lanterna: pan image: {e}");
         }
+        self.edit_follow_picture();
     }
 
     /// Ends the drag. True when one was running.

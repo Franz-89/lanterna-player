@@ -22,6 +22,7 @@ fn video() -> BarFacts {
         can_motion: false,
         motion: false,
         image_info_open: false,
+        edit_open: false,
         model: None,
         gear_open: true,
         cast_available: false,

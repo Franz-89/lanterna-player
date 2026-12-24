@@ -46,6 +46,9 @@ impl Inner {
         if crate::pip::is_pip() || !self.profile().gear {
             return;
         }
+        if self.leave_editor_for(|i| i.open_gear()) {
+            return;
+        }
         // The gear of a model lists its layers: a file with none has nothing to show.
         if self.model_open() && self.model_layers_available().is_empty() {
             return;

@@ -113,7 +113,7 @@ impl App {
     /// `repeat` is the auto-repeat bit of the message: a held `[` or `]` changes the speed once, like the
     /// macOS and Linux apps.
     pub fn on_char(&mut self, c: char, repeat: bool) {
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             return;
         }
         if let Some(cmd) = input::map_char(c, self.key_scope()) {

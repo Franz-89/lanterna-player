@@ -315,8 +315,45 @@ fn the_kind_of_file_decides_the_picture_commands() {
     assert!(!audio.aspect && !audio.pip && !audio.screenshot && !audio.log_colors);
     assert!(!audio.fill_screen && !audio.rotate && !audio.view360 && !audio.subtitles);
     assert!(picture.rotate && picture.zoom && picture.slideshow && picture.image_info);
+    assert!(picture.edit && !video.edit && !audio.edit);
     assert!(!picture.log_colors && !picture.sound_menus && !picture.speed && !picture.sleep_timer);
     assert!(audio.sound_menus && audio.video_menu && audio.statistics);
+}
+
+#[test]
+fn only_a_still_flat_picture_of_a_file_is_edited() {
+    let picture = facts(MediaKind::Image);
+    assert!(can(picture).edit);
+    let still = picture.profile;
+    for off in [
+        MenuFacts {
+            is_360: true,
+            ..picture
+        },
+        MenuFacts {
+            loading: true,
+            ..picture
+        },
+        MenuFacts {
+            address: true,
+            ..picture
+        },
+        MenuFacts {
+            pip: true,
+            ..picture
+        },
+        MenuFacts {
+            profile: MediaProfile {
+                edit: false,
+                ..still
+            },
+            ..picture
+        },
+        facts(MediaKind::Model),
+        MenuFacts::default(),
+    ] {
+        assert!(!can(off).edit, "{off:?}");
+    }
 }
 
 #[test]
@@ -413,6 +450,7 @@ fn an_entry_names_only_keys_that_act_on_the_open_file() {
         "I is the information"
     );
     assert_eq!(keys(&picture, Action::ShowImageInfo), "I");
+    assert_eq!(keys(&picture, Action::EditPicture), "E");
     assert_eq!(
         keys(&video, Action::DelayValue),
         "key_shift+G / key_shift+H"

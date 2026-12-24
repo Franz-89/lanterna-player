@@ -24,6 +24,8 @@ extension AppDelegate {
             if engineFailed { controls.showError(Strings.text(.errorEngine)) } else { pendingFile = request }
             return
         }
+        if controls?.leaveEditor(for: { [weak self] in self?.open(request) }) == true { return }
+        controls?.createdPhotoEdit?.cancelOpening()
         openGeneration += 1
         let generation = openGeneration
         cancelFullResolutionQuestion()

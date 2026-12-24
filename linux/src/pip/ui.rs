@@ -41,6 +41,9 @@ impl Inner {
         if !self.s.borrow().wanted || pip::is_pip() {
             return;
         }
+        if self.leave_editor_for(|i| i.enter_pip()) {
+            return;
+        }
         self.close_panel();
         self.focus_clear();
         pip::enter_pip(&self.window, &self.header, self.display_aspect());

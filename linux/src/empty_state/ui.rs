@@ -33,6 +33,7 @@ impl Inner {
 
     /// The file could not be played: back to the empty state, as when the app starts.
     pub(crate) fn reset_to_empty(self: &Rc<Self>) {
+        self.leave_photo_edit();
         self.cancel_subtitle_sync(false);
         self.speech_closed();
         self.series_closed();

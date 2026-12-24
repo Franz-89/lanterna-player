@@ -18,6 +18,7 @@ pub(crate) enum OverlayKind {
     Statistics,
     ImageInfo,
     PhoneRemote,
+    PhotoEdit,
 }
 
 impl SettingsUi {
@@ -29,6 +30,7 @@ impl SettingsUi {
             shortcuts: None,
             playlist: None,
             gear: None,
+            edit: None,
             t,
         }
     }
@@ -58,6 +60,10 @@ impl App {
     /// of the panel being replaced, focus, `open` (which installs the panel in the compositor), hover, tooltip,
     /// fade-in and redraw. `open` runs after the flags are set and the focus is cleared.
     pub(crate) fn show_overlay(&mut self, kind: OverlayKind, open: impl FnOnce(&mut App)) {
+        if kind != OverlayKind::PhotoEdit && self.editing() {
+            // Whoever opens another panel has asked about unsaved changes before.
+            self.end_photo_edit(true);
+        }
         self.release_gear_capture();
         self.stop_statistics_poll();
         self.stop_image_info();

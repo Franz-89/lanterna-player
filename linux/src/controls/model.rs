@@ -178,6 +178,10 @@ impl Bar {
             Widget::new(WidgetId::Zoom, icon(Icon::ZoomIn, PANEL_ICON_SIZE)),
             Widget::new(WidgetId::Rotate, icon(Icon::RotateRight, PANEL_ICON_SIZE)),
             Widget::new(
+                WidgetId::Edit,
+                icon(crate::panels::photo_edit::icons::BAR_ICON, PANEL_ICON_SIZE),
+            ),
+            Widget::new(
                 WidgetId::Motion,
                 icon(Icon::MotionPhotosOn, PANEL_ICON_SIZE),
             ),

@@ -25,7 +25,9 @@ fn the_bar_follows_what_the_menus_allow() {
         assert!(video.usable(id), "{id:?}");
         assert!(!BarFacts::default().usable(id), "{id:?}");
     }
-    for id in [Previous, Next, Subtitles, Zoom, Motion, Slideshow, Info] {
+    for id in [
+        Previous, Next, Subtitles, Zoom, Motion, Slideshow, Info, Edit,
+    ] {
         assert!(!video.usable(id), "{id:?}");
     }
     let more = BarFacts {
@@ -48,18 +50,22 @@ fn the_bar_follows_what_the_menus_allow() {
 #[test]
 fn a_picture_turns_and_zooms_only_while_it_is_flat_and_settled() {
     let picture = of(MediaKind::Image);
-    assert!([Zoom, Rotate, Info].iter().all(|id| picture.usable(*id)));
+    assert!(
+        [Zoom, Rotate, Edit, Info]
+            .iter()
+            .all(|id| picture.usable(*id))
+    );
     assert!(!picture.usable(Slideshow) && !picture.usable(Motion));
     let sphere = BarFacts {
         is_360: true,
         ..picture
     };
-    assert!(!sphere.usable(Zoom) && !sphere.usable(Rotate));
+    assert!(!sphere.usable(Zoom) && !sphere.usable(Rotate) && !sphere.usable(Edit));
     let loading = BarFacts {
         loading: true,
         ..picture
     };
-    assert!(loading.usable(Zoom) && !loading.usable(Rotate));
+    assert!(loading.usable(Zoom) && !loading.usable(Rotate) && !loading.usable(Edit));
     for facts in [
         BarFacts {
             can_slideshow: true,
@@ -193,6 +199,7 @@ fn a_tooltip_names_the_key_that_does_the_same() {
         (Previous, "acc_previous (\u{2190})"),
         (Zoom, "zoom_fit (z)"),
         (Rotate, "rotate_clockwise (r)"),
+        (Edit, "edit_picture (e)"),
         (Slideshow, "slideshow_start (Space)"),
     ] {
         let tip = tip(picture, id, KeyScope::Image).unwrap();

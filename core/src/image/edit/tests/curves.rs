@@ -123,3 +123,62 @@ fn the_fast_power_matches_the_exact_one() {
     assert!(super::super::power::power(0.0, 2.0) < 1e-20);
     assert!((super::super::power::power(1.0, 0.3) - 1.0).abs() < 1e-6);
 }
+
+#[test]
+fn a_point_goes_between_the_ends_and_not_on_another() {
+    let line = Curve::default();
+    let (curve, at) = line.with_point(0.4, 0.7).unwrap();
+    assert_eq!((at, curve.points[1]), (1, (0.4, 0.7)));
+    assert_eq!(curve.clamped(), curve);
+    for (x, y) in [
+        (0.4, 0.1),
+        (0.402, 0.1),
+        (0.0, 0.5),
+        (1.0, 0.5),
+        (-0.5, 0.5),
+        (1.5, 0.5),
+        (f32::NAN, 0.5),
+        (0.6, f32::NAN),
+    ] {
+        assert_eq!(curve.with_point(x, y), None, "{x} {y}");
+    }
+    let mut full = line;
+    for i in 1..=6 {
+        full = full.with_point(i as f32 / 7.0, 0.5).unwrap().0;
+    }
+    assert_eq!(full.points.len(), MAX_POINTS);
+    assert_eq!(full.with_point(0.05, 0.5), None);
+}
+
+#[test]
+fn a_moved_point_stays_between_its_neighbours_and_is_never_dropped() {
+    let curve = Curve::new(&[(0.0, 0.0), (0.3, 0.3), (0.6, 0.6), (1.0, 1.0)]);
+    for index in 0..4 {
+        for x in [-1.0, 0.0, 0.3, 0.6, 1.0, 9.0] {
+            let moved = curve.with_point_at(index, x, 2.0);
+            assert_eq!(moved.clamped(), moved, "{index} to {x}");
+            assert_eq!(moved.points.len(), 4);
+            assert_eq!(moved.points[index].1, 1.0);
+        }
+    }
+    assert_eq!(curve.with_point_at(1, f32::NAN, 0.5), curve);
+    assert_eq!(curve.with_point_at(9, 0.5, 0.5), curve);
+}
+
+#[test]
+fn only_a_point_between_the_ends_is_removed() {
+    let curve = Curve::new(&[(0.1, 0.0), (0.3, 0.9), (1.0, 1.0)]);
+    assert_eq!(curve.without_point(0), None);
+    assert_eq!(curve.without_point(2), None);
+    assert_eq!(curve.without_point(7), None);
+    let without = curve.without_point(1).unwrap();
+    assert_eq!(without.points, [(0.1, 0.0), (1.0, 1.0)]);
+}
+
+#[test]
+fn a_drawn_curve_goes_through_its_ends() {
+    let drawn = Curve::new(&[(0.0, 0.2), (0.5, 0.9), (1.0, 0.4)]).sampled(10);
+    assert_eq!(drawn.len(), 11);
+    assert_eq!((drawn[0], drawn[10]), ((0.0, 0.2), (1.0, 0.4)));
+    assert!((drawn[5].1 - 0.9).abs() < 1e-5);
+}

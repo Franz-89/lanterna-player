@@ -36,7 +36,7 @@ impl Inner {
                 || s.drag != Drag::None
                 || s.pressed.is_some()
                 || s.popover_open
-                || s.panel_open
+                || (s.panel_open && !self.editing())
                 || s.hot == Some(WidgetId::Seek)
             {
                 return None;

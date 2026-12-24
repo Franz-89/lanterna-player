@@ -225,6 +225,8 @@ pub(crate) struct Inner {
     pub(crate) series: RefCell<crate::series::Series>,
     /// The phone remote session, off until the user opens it.
     pub(crate) remote: RefCell<crate::remote::Remote>,
+    /// The photo editor, while its panel is open.
+    pub(crate) photo_edit: RefCell<crate::panels::photo_edit::PhotoEdit>,
 }
 
 pub struct Controls {
@@ -297,6 +299,7 @@ impl Controls {
             sync: RefCell::default(),
             series: RefCell::new(crate::series::Series::new()),
             remote: RefCell::new(crate::remote::Remote::new()),
+            photo_edit: RefCell::default(),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -413,6 +416,19 @@ impl Controls {
         window.connect_close_request({
             let weak = Rc::downgrade(&inner);
             move |_| {
+                // The editor asks about what would be lost first; closing goes on when it is closed.
+                let mut asking = false;
+                alive(&weak, |i| {
+                    asking = i.leave_editor_for(|i| {
+                        // An editor with nothing to lose closes at once, still inside this request: GTK takes no
+                        // second one before the first is answered.
+                        let window = i.window.clone();
+                        glib::idle_add_local_once(move || window.close());
+                    });
+                });
+                if asking {
+                    return glib::Propagation::Stop;
+                }
                 alive(&weak, |i| {
                     i.s.borrow_mut().closing = true;
                     i.withdraw_full_question();

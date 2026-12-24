@@ -103,7 +103,10 @@ final class ControlsController: NSObject {
     /// Bumped when the user changes a delay, so the stored values read after a load do not overwrite it.
     var delayEdits = 0
     /// What the kind of the open file allows (reset to default when nothing is open).
+    private(set) var fileProfile = defaultMediaProfile() { didSet { refreshProfile() } }
+    /// What the window offers for the open file now: less than the file allows while the photo editor is open.
     private(set) var profile = defaultMediaProfile()
+    func refreshProfile() { profile = isEditing ? profileWhileEditing(profile: fileProfile) : fileProfile }
     var showRemaining = false
     /// The subtitle track showing before the last switch off, brought back by the subtitles button and C.
     var lastSubtitleTrack: Int64?
@@ -126,6 +129,16 @@ final class ControlsController: NSObject {
         createdImageInfo = created
         return created
     }
+    /// The photo editor: made the first time it opens.
+    private(set) var createdPhotoEdit: PhotoEditController?
+    var photoEdit: PhotoEditController {
+        if let createdPhotoEdit { return createdPhotoEdit }
+        let created = PhotoEditController(controls: self)
+        createdPhotoEdit = created
+        return created
+    }
+    /// The view the picture is drawn in (the photo editor takes some of its room), set by the app delegate.
+    weak var pictureView: NSView?
     /// The phone remote control: made the first time the user opens it; nothing listens before.
     private(set) var createdPhoneRemote: PhoneRemoteController?
     var phoneRemote: PhoneRemoteController {
@@ -225,10 +238,11 @@ final class ControlsController: NSObject {
         player.cast = cast
         player.speech = speech
         if let ffi = player.player, let settings = player.settings { speech.connect(player: ffi, settings: settings) }
+        connectPhotoEdit(player)
         player.onTracks = { [weak self] tracks in self?.tracksChanged(tracks) }
         cast.connect(rememberedTvs: player.settings?.castKnownTvs ?? [])
         player.onProjection = { [weak self] projection in
-            guard let self, profile.view360 else { return }
+            guard let self, fileProfile.view360 else { return }
             look.projectionChanged(projection)
             // Zoom and rotation of a picture depend on it.
             syncBar()
@@ -257,6 +271,8 @@ final class ControlsController: NSObject {
             if loaded.insta360Preview { osd(Strings.insta360Preview, severity: .warning) }
             return
         }
+        // Another file is on screen: there is nothing left to edit.
+        createdPhotoEdit?.abandon()
         info = loaded
         loadCount += 1
         loadID = loadCount
@@ -277,7 +293,7 @@ final class ControlsController: NSObject {
         cast.fileLoaded(path: loaded.path)
         let wasModel = isModelScope
         hasMedia = true
-        profile = loaded.profile
+        fileProfile = loaded.profile
         // The shortcuts panel lists the keys of what is open: it closes when a model gives way to another kind or back.
         if wasModel != isModelScope, settingsPanel?.isOpen == true, settingsPanel?.content == .shortcuts {
             settingsPanel?.close()
@@ -345,6 +361,7 @@ final class ControlsController: NSObject {
 
     /// The file could not be played: back to a state without media (the empty state shows instead).
     func mediaFailed() {
+        createdPhotoEdit?.abandon()
         if isModelScope, settingsPanel?.isOpen == true, settingsPanel?.content == .shortcuts { settingsPanel?.close() }
         speech.closed()
         hasMedia = false
@@ -352,7 +369,7 @@ final class ControlsController: NSObject {
         stopSubtitleSync()
         resetSubtitlePreferences()
         closeGear()
-        profile = defaultMediaProfile()
+        fileProfile = defaultMediaProfile()
         info = nil
         folder = nil
         abLoop = .off
@@ -443,6 +460,7 @@ final class ControlsController: NSObject {
         if new.eofReached, !old.eofReached, !cast.isActive { showControls() }
         if hasMedia, old.paused != new.paused || old.eofReached != new.eofReached { series.stateChanged(old: old) }
         if let settling, abs(new.position - settling.target) < 1 || Date() > settling.until { self.settling = nil }
+        createdPhotoEdit?.followPicture()
         syncBar()
         reschedule()
     }
@@ -454,6 +472,7 @@ final class ControlsController: NSObject {
         updateTitleBar()
         syncBar()
         settingsPanel?.windowResized()
+        createdPhotoEdit?.windowResized()
         gear?.windowResized()
         subtitleLift.viewResized()
     }

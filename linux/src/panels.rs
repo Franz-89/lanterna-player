@@ -4,6 +4,7 @@ pub(crate) mod about;
 pub(crate) mod gear;
 pub(crate) mod image_info;
 pub(crate) mod panel;
+pub(crate) mod photo_edit;
 pub(crate) mod playlist;
 pub(crate) mod settings;
 pub(crate) mod shortcuts;

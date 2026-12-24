@@ -29,6 +29,8 @@ impl Inner {
     pub(crate) fn on_update(self: &Rc<Self>, update: &Update) {
         match update {
             Update::Loaded(info) => {
+                // Its picture is no longer on screen.
+                self.leave_photo_edit();
                 self.cancel_subtitle_sync(false);
                 self.s.borrow_mut().last_secondary_subtitle = None;
                 self.on_loaded(info);
@@ -49,6 +51,7 @@ impl Inner {
                 loaded_at,
                 rows,
             } => self.on_image_info(token, *loaded_at, rows.as_deref()),
+            Update::Edit(news) => self.on_edit_news(news),
             Update::SubtitlePrefs => {
                 self.refresh_gear();
             }

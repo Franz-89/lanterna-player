@@ -174,6 +174,9 @@ impl Inner {
     pub(crate) fn on_drag(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) {
         self.s.borrow_mut().mouse = Some((x, y));
         self.activity();
+        if self.edit_drag(x, y) {
+            return;
+        }
         if self.s.borrow().look.is_some() {
             self.look_move(x, y);
             return;

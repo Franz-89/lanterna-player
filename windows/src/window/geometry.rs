@@ -10,7 +10,7 @@ use lanterna_core::media::profile::SessionKind;
 use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsIconic, MoveWindow, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, SetWindowTextW,
+    IsIconic, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, SetWindowTextW,
 };
 use windows::core::PCWSTR;
 
@@ -31,11 +31,7 @@ impl App {
             {
                 self.apply_video_fit(fit);
             }
-            let (w, h) = self.client();
-            // SAFETY: moving our own child window.
-            unsafe {
-                let _ = MoveWindow(self.container, 0, 0, w, h, true);
-            }
+            self.place_container();
         }
         self.after_geometry_change();
         self.redraw_all();
@@ -97,6 +93,7 @@ impl App {
         if let Some(ui) = self.ui.as_mut() {
             ui.sync_settings_height();
         }
+        self.edit_geometry_changed();
         self.reconcile_focus();
         self.uia_sync_bar_events();
         self.dirty_bar = true;

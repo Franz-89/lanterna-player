@@ -79,7 +79,7 @@ impl App {
 
     pub(crate) fn bar_info(&self, id: WidgetId) -> Option<Info> {
         // An overlay is modal: the controls behind it are not exposed.
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             return None;
         }
         let ui = self.ui.as_ref()?;
@@ -155,7 +155,7 @@ impl App {
 
     /// The orient: a button that resets the view, with the heading as its value.
     pub(crate) fn orient_info(&self) -> Option<Info> {
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             return None;
         }
         let (heading, fov) = self.orient_state()?;
@@ -215,7 +215,7 @@ impl App {
     /// Snapshots only child ids and diffed properties for root bar/audio/orient/prompt/empty
     /// elements, skipping `ClientToScreen` and full `Info` construction.
     pub(crate) fn bar_snapshots(&self) -> Vec<Snapshot> {
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             return Vec::new();
         }
         let playback = self.playback_view();
