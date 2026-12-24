@@ -5,12 +5,13 @@ description: How core reads a picture at full resolution, runs the editor chain 
 tags: [core, image, editor, save, exif, xmp, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T15:56:09+01:00
-covers: [core/src/image/save.rs, core/src/image/save/**]
-src_hash: 12eda3a123c6
+timestamp: 2026-12-24T20:54:30+01:00
+covers: [core/src/image/save.rs, core/src/image/save/**, core/examples/picture_encoders.rs]
+src_hash: 63127ffbed82
 ---
 PURPOSE: turn a photo and its `Adjustments` into a file. The original is the user's own: every doubt ends in a refusal with the file untouched, and what the new file lacks is always reported.
 ENTRY: `save(&SaveRequest, &AtomicBool)` → `Saved` (path, format, size, `dropped`, identity); `copy_proposal(path, stays_beside)` → folder, free `-edited` name and format for a save dialog, `None` when the copy can go beside the picture; `can_edit`, `can_overwrite` → `Refusal` with the reason for the apps; `will_lack(path, &Adjustments)` → what the new file will lack, for a warning before an overwrite (save.rs, policy.rs).
+- `core/examples/picture_encoders.rs` compares picture encoders (JPEG, WebP, AVIF, PNG) on one thread: time, size at equal SSIM, alpha, odd sizes. Release build; `--long` for every picture and level, AVIF read back by `ffmpeg`, libjpeg-turbo behind `picture-trial-turbojpeg` (cmake, nasm). Its encoders are dev-dependencies or optional: none is in the product.
 FLOW: facts of the file → refusals → temporary file beside the target → source.rs reads the upright pixels, colour space and EXIF → `Chain::render` → jpeg_out.rs or png_out.rs → flush → copy under a new name, a rename onto the file the user chose (`Mode::Chosen`), or the replacement shared with the rotation (`rotate_file::install`).
 RULES:
 - JPEG gives JPEG; HEIC and camera RAW give JPEG; everything else gives PNG (16 bit stays 16 bit).

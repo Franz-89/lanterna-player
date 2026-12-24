@@ -5,9 +5,9 @@ description: Shared Rust core plus three native apps (Windows, macOS, Linux): la
 tags: [architecture, core, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T12:32:02+01:00
+timestamp: 2026-12-24T20:54:30+01:00
 covers: [core/src/lib.rs, core/src/error.rs, core/Cargo.toml, Cargo.toml, Cargo.lock]
-src_hash: add6874cf4ee
+src_hash: 92bc92ae0de2
 ---
 PURPOSE: Lanterna is a libmpv video player for Windows, macOS and Linux. Everything that is not drawing (libmpv control, playback state, track choice, resume, playlists, settings, thumbnails, casting, subtitle generation, 360 maths) lives once in `core/`; each app draws the interface and talks to the OS. Read this first to know where a change belongs.
 ENTRY: core/src/lib.rs (module list and public re-exports); windows/src/main.rs, linux/src/main.rs, macos/Sources/Lanterna/main.swift (app start-up, `--measure` prints a `LANTERNA_TIMING` line)

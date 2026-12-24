@@ -45,6 +45,8 @@ ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 ufbx = "=0.11.7"
 # OpenGL entry points of the 3D model renderer, loaded through the host's `get_proc_address`.
 glow = { version = "0.18", default-features = false }
+# libjpeg-turbo for `examples/picture_encoders.rs` only, off by default: it builds with cmake and nasm.
+turbojpeg = { version = "1.6", optional = true, default-features = false, features = ["cmake", "require-simd"] }
 
 # The free space of a volume (`statvfs`) and whether a process runs (`kill` with signal 0), through a safe wrapper.
 [target.'cfg(unix)'.dependencies]
@@ -68,11 +70,19 @@ pinned-download = ["dep:sha2"]
 # The `ureq` transport of that download (Linux and macOS); Windows brings its own, over WinHTTP.
 https-download = ["pinned-download", "dep:ureq", "dep:rustls"]
 subtitle-sync = ["dep:alass-core", "dep:webrtc-vad"]
+# Adds libjpeg-turbo to the encoder comparison example.
+picture-trial-turbojpeg = ["dep:turbojpeg"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
 # Test files of the compressed glTF formats are made by encoding small meshes of our own.
 draco-core = { version = "=2.5.1", default-features = false, features = ["encoder", "decoder", "edgebreaker_valence_encode", "edgebreaker_valence_decode"] }
+# The encoders compared by `examples/picture_encoders.rs`; none of them is in the product.
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+libwebp-sys = "0.14"
+ravif = { version = "0.13", default-features = false }
+imgref = "1"
+rgb = "0.8"
 
 # The tests of the optional download run with the plain `cargo test -p lanterna-core`: the `ureq` ones on
 # Linux and macOS, the ones with a fake transport everywhere.
