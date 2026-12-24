@@ -135,3 +135,22 @@ fn release_builds_show_conversion_only_when_asked() {
     assert!(!shown(false, None));
     assert!(!shown(false, Some(OsStr::new("0"))));
 }
+
+/// The ids are saved in the settings: one that changes loses the choice of the user.
+#[test]
+fn the_saved_ids_stay_as_they_are() {
+    let ids: Vec<&str> = [Kind::Picture, Kind::Video]
+        .into_iter()
+        .flat_map(Format::all_for)
+        .map(|format| format.id())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "aiff", "alac", "avif", "bmp", "flac", "gif", "jpg", "m4a", "mkv", "mov", "mp3", "mp4",
+            "ogg", "opus", "png", "qoi", "tga", "tiff", "wav", "webm", "webp",
+        ]
+    );
+}
