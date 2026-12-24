@@ -181,6 +181,14 @@ pub fn build(
             }
         }
     };
+    window.connect_fullscreened_notify({
+        let sizing = Rc::downgrade(&sizing);
+        move |_| {
+            if let Some(sizing) = sizing.upgrade() {
+                sizing.full_screen_changed();
+            }
+        }
+    });
     window.connect_fullscreened_notify(when_normal(&sizing));
     window.connect_maximized_notify(when_normal(&sizing));
     setup_fullscreen(&window, &header, &overlay);

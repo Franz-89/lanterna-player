@@ -62,6 +62,23 @@ pub(crate) fn normal_size(window: &adw::ApplicationWindow) -> (i32, i32) {
 /// Longest the video is kept hidden while the window takes a new size.
 pub(super) const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// The window fills a half or a quarter of the screen. The user put it there, and GTK keeps the default
+/// size of before.
+fn is_tiled(window: &adw::ApplicationWindow) -> bool {
+    use gtk::gdk::ToplevelState as State;
+    let tiled = State::TILED
+        | State::TOP_TILED
+        | State::RIGHT_TILED
+        | State::BOTTOM_TILED
+        | State::LEFT_TILED;
+    !window.is_maximized()
+        && !window.is_fullscreen()
+        && window
+            .surface()
+            .and_then(|surface| surface.downcast::<gtk::gdk::Toplevel>().ok())
+            .is_some_and(|toplevel| toplevel.state().intersects(tiled))
+}
+
 /// Whether `size` is one the user chose: neither the one of the first paint nor one the sizing
 /// asked for or asked from. A full screen or maximized window says nothing about it, and before the
 /// first paint nothing is known (the window is as it was built).
@@ -164,6 +181,7 @@ impl Sizing {
     /// Picture-in-Picture ended: a fit that waited for the normal window runs now (unless the
     /// window comes back maximized, which runs it when that ends).
     pub(crate) fn pip_left(&self, window: &adw::ApplicationWindow) {
+        self.user_shaped.set(true);
         if self.mode.get() == WindowSize::Custom {
             // Custom leaves the window as it is; judging it now would take the compact size that
             // GTK has not yet replaced for a resize by the user.
@@ -254,6 +272,13 @@ impl Sizing {
         self.request(window, target);
     }
 
+    /// The window went into full screen or out of it: from then on Custom leaves it as it is.
+    pub(crate) fn full_screen_changed(&self) {
+        if !is_compact() {
+            self.user_shaped.set(true);
+        }
+    }
+
     /// The user has resized the window, or a size saved from an earlier run is in place.
     fn shaped_by_user(&self, window: &adw::ApplicationWindow) -> bool {
         if self.user_shaped.get() || self.restored {
@@ -261,12 +286,13 @@ impl Sizing {
         }
         // The default size is the size of the normal window: right after full screen or maximized
         // end, width and height can still be those of the whole screen.
-        let resized = resized_by_user(
-            !window.is_maximized() && !window.is_fullscreen(),
-            window.default_size(),
-            self.at_first_paint.get(),
-            [self.last_asked.get(), self.asked_from.get()],
-        );
+        let resized = is_tiled(window)
+            || resized_by_user(
+                !window.is_maximized() && !window.is_fullscreen(),
+                window.default_size(),
+                self.at_first_paint.get(),
+                [self.last_asked.get(), self.asked_from.get()],
+            );
         if resized {
             self.user_shaped.set(true);
         }
