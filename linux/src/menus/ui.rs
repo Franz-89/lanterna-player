@@ -30,6 +30,9 @@ mod route;
 
 use route::{model_layer_action, route};
 
+/// How long a closing menu may still move the focus.
+const MENU_SETTLED: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Applies a choice; false when it was refused (the radio state then stays as it was).
 type Handler = Box<dyn Fn(&Rc<Inner>, &glib::Variant) -> bool>;
 
@@ -512,7 +515,19 @@ impl Inner {
             i.execute(Command::ImageZoom(-1))
         });
         plain("open", true, |i| i.open_dialog());
-        plain("open-address", true, |i| i.address_dialog());
+        // Once the menu has closed and GTK has finished moving the focus about for it: a dialog
+        // shown before that loses the focus of its box to one of its buttons.
+        plain("open-address", true, |i| {
+            let weak = Rc::downgrade(i);
+            // Longer than the slide between two pages of a menu.
+            glib::timeout_add_local_once(MENU_SETTLED, move || {
+                alive(&weak, |i| {
+                    // Or the dialog gives the focus back to a row of the menu when it closes.
+                    gtk::prelude::GtkWindowExt::set_focus(&i.window, None::<&gtk::Widget>);
+                    i.address_dialog();
+                });
+            });
+        });
         plain("statistics", true, |i| i.toggle_statistics());
         plain("image-info", true, |i| i.execute(Command::ShowImageInfo));
         plain("edit-picture", true, |i| i.execute(Command::EditPicture));
