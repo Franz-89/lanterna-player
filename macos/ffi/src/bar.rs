@@ -21,6 +21,7 @@ pub enum BarControl {
     Elapsed,
     Seek,
     Total,
+    Transcript,
     Subtitles,
     Zoom,
     Rotate,
@@ -57,9 +58,9 @@ macro_rules! bar_controls {
 }
 
 bar_controls!(
-    Previous, PlayPause, Next, Mute, Volume, Elapsed, Seek, Total, Subtitles, Zoom, Rotate, Edit,
-    Motion, Slideshow, Info, ResetView, Turntable, Wireframe, Settings, Pip, Cast, Fullscreen,
-    Restore, Close,
+    Previous, PlayPause, Next, Mute, Volume, Elapsed, Seek, Total, Transcript, Subtitles, Zoom,
+    Rotate, Edit, Motion, Slideshow, Info, ResetView, Turntable, Wireframe, Settings, Pip, Cast,
+    Fullscreen, Restore, Close,
 );
 
 /// Which bar the window shows.
@@ -113,6 +114,7 @@ pub struct BarLayoutParams {
     pub mode: BarMode,
     pub pip_allowed: bool,
     pub cast: bool,
+    pub transcript: bool,
     pub motion: bool,
     pub play_pause: bool,
     pub timeline: bool,
@@ -143,6 +145,7 @@ pub fn bar_layout(params: BarLayoutParams, volume_open: f64) -> BarLayout {
         mode: params.mode.into(),
         pip_allowed: params.pip_allowed,
         cast: params.cast,
+        transcript: params.transcript,
         motion: params.motion,
         play_pause: params.play_pause,
         timeline: params.timeline,
@@ -236,6 +239,9 @@ pub struct BarFacts {
     pub gear_open: bool,
     pub cast_available: bool,
     pub casting: bool,
+    /// The app has the transcript panel.
+    pub transcript_available: bool,
+    pub transcript_open: bool,
     pub fullscreen: bool,
     pub show_remaining: bool,
 }
@@ -266,6 +272,8 @@ impl From<BarFacts> for core::BarFacts {
             gear_open: f.gear_open,
             cast_available: f.cast_available,
             casting: f.casting,
+            transcript_available: f.transcript_available,
+            transcript_open: f.transcript_open,
             fullscreen: f.fullscreen,
             show_remaining: f.show_remaining,
         }

@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T18:56:21+01:00
+timestamp: 2026-12-24T19:21:03+01:00
 covers: [core/src/menu.rs, core/src/menu/**, macos/ffi/src/menu.rs, macos/ffi/src/menu/**, windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 8c6f5e83fd41
+src_hash: 45773a7899df
 ---
 PURPOSE: every player action reachable from a menu: tracks, subtitles, speed and repeat, picture, 360, cast, speech, recent files, settings. Core decides what the menus list, in which order, what is on, checked or greyed and which keys stand beside an entry, and it builds the pages of the gear panel from the same lists; the apps draw them with native menus and run the action that is picked.
 ENTRY:
@@ -26,6 +26,7 @@ CONTRACT:
 - An entry names a key only when the key does that for the open kind of file (I is Picture-in-Picture for a video and the information for a picture). On macOS it names one key at most, only those of the menu bar and ⇧X, so a letter never works in one menu and not in the other.
 RULES:
 - `Availability` is the one table of what can be used: the context menu, the menu bar (`MenuRules.isEnabled`, which adds only the bare-key rule) and the gear panel read it. Everything that needs a settled file (Fill screen, Rotate, Shuffle, Log colors, Playlist) is off while one loads.
+- Transcript: a check entry after the Subtitles submenu of the context menu (`Action::ToggleTranscript`), left out unless `MenuFacts::transcript_available` (the app has the panel; false in the three apps) and `profile.transcript` (`Availability::transcript`); checked by `transcript_open`.
 - A file offers what its `MediaProfile` allows. A picture has its own start of the Playback menu and no Audio or Subtitles menu, sleep timer or intro; music keeps Video for the statistics. Without a file the Audio, Subtitles and Playback menus stay on: they hold preferences, the sleep timer and the phone remote.
 - A 3D model has a short menu of its own (`model_menu`, features/model3d-app); its gear root is the list of layer check rows (`model_root`, built from `model_layer_entries` like the Layers submenu, `GearRowKey::ModelLayer`). It plays nothing, so repeat and the statistics are off too.
 - While a TV plays, speed, chapters and the A-B repeat are off, as entries and as keys: they act on the player here, which waits. Volume and mute also work with nothing open. Pictures cannot be cast. An address cannot be cast on macOS and Linux (domain/parity-matrix).

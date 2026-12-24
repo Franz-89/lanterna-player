@@ -8,7 +8,8 @@ extension MenuFacts {
         playlistCount: UInt32 = 0, passthrough: Bool = false
     ) {
         self.init(
-            hasMedia: hasMedia, loading: false, profile: profile, is360: is360, canLevel: false, pip: pip, casting: false, address: false,
+            hasMedia: hasMedia, loading: false, profile: profile, is360: is360, canLevel: false, pip: pip, casting: false,
+            transcriptAvailable: false, transcriptOpen: false, address: false,
             playlistCount: playlistCount, hasPrevious: false, hasNext: false, slideshow: false, canMotion: false, model: nil, canRepeatAb: false,
             chapterCount: 0, audioCount: 0, passthrough: passthrough, muted: false)
     }

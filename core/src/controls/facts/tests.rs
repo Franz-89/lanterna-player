@@ -277,3 +277,49 @@ fn the_gear_of_a_model_is_on_only_when_the_file_has_a_layer() {
     // Other files keep the gear whatever a model says.
     assert!(of(MediaKind::Video).enabled(Settings));
 }
+
+fn shows_transcript(facts: BarFacts) -> bool {
+    let params = facts.layout_params(BarMode::Compact, 960.0, 0.0, (48.0, 56.0));
+    crate::controls::bar_layout(&params)
+        .rect(Transcript)
+        .is_some()
+}
+
+#[test]
+fn the_transcript_button_waits_for_an_app_with_the_panel() {
+    let audio = of(MediaKind::Audio);
+    assert!(!shows_transcript(audio));
+    assert!(!audio.usable(Transcript));
+    let ready = BarFacts {
+        transcript_available: true,
+        ..audio
+    };
+    assert!(shows_transcript(ready));
+    assert!(ready.usable(Transcript));
+    assert!(!ready.active(Transcript));
+    assert!(
+        BarFacts {
+            transcript_open: true,
+            ..ready
+        }
+        .active(Transcript)
+    );
+    assert_eq!(
+        ready.name(Transcript, Platform::Windows),
+        Some("transcript")
+    );
+    assert_eq!(
+        ready.tooltip(Transcript, Platform::Windows, KeyScope::Timed, &names),
+        Some("transcript".to_owned())
+    );
+}
+
+#[test]
+fn a_video_bar_has_no_transcript_button() {
+    let video = BarFacts {
+        transcript_available: true,
+        ..of(MediaKind::Video)
+    };
+    assert!(!shows_transcript(video));
+    assert!(!video.usable(Transcript));
+}

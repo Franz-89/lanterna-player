@@ -81,6 +81,9 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
             can.sound_menus,
             tracks::subtitles_menu(c),
         ),
+    ];
+    menu.extend(transcript(c));
+    menu.extend([
         Entry::submenu(
             c.text_on("menu_playback", Some("mac_playback_menu"), None),
             can.playback_menu,
@@ -92,7 +95,7 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
             video(c),
         ),
         Entry::Separator,
-    ];
+    ]);
     menu.extend(topmost(c));
     menu.extend([
         Entry::check(
@@ -107,6 +110,18 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
     ]);
     menu.extend(app_entries(c));
     menu
+}
+
+/// The transcript panel, for the files that have a text of their speech.
+fn transcript(c: &Ctx) -> Option<Entry> {
+    c.can.transcript.then(|| {
+        Entry::check(
+            Action::ToggleTranscript,
+            c.text("transcript"),
+            c.s.facts.transcript_open,
+            true,
+        )
+    })
 }
 
 /// The window above the others. Nothing on Linux lets an app keep it there.

@@ -48,6 +48,10 @@ pub struct BarFacts {
     /// A TV is known.
     pub cast_available: bool,
     pub casting: bool,
+    /// The app has the transcript panel: without it neither the button nor the menu entry is offered.
+    pub transcript_available: bool,
+    /// The transcript panel is open.
+    pub transcript_open: bool,
     pub fullscreen: bool,
     /// The total time counts down.
     pub show_remaining: bool,
@@ -62,6 +66,7 @@ impl BarFacts {
             profile: self.profile,
             is_360: self.is_360,
             casting: self.casting,
+            transcript_available: self.transcript_available,
             has_previous: self.has_previous,
             has_next: self.has_next,
             slideshow: self.slideshow,
@@ -89,6 +94,7 @@ impl BarFacts {
             Settings => self.has_media,
             Seek => can.seek && self.has_duration,
             Subtitles => can.subtitles && self.has_subtitles,
+            Transcript => can.transcript,
             Zoom => can.zoom,
             Rotate => can.rotate,
             Edit => can.edit,
@@ -121,6 +127,7 @@ impl BarFacts {
             Turntable => self.model.is_some_and(|model| model.auto_rotate),
             Wireframe => self.model.is_some_and(|model| model.wireframe),
             Settings => self.gear_open,
+            Transcript => self.transcript_open,
             Cast => self.casting,
             _ => false,
         }
@@ -139,6 +146,7 @@ impl BarFacts {
             mode,
             pip_allowed: self.profile.pip,
             cast: self.cast_available,
+            transcript: self.transcript_available && self.profile.transcript,
             motion: self.can_motion,
             play_pause: self.profile.play_pause,
             timeline: self.profile.timeline,
@@ -169,6 +177,7 @@ impl BarFacts {
             ),
             Subtitles if !self.has_subtitles => ("subtitles_unavailable", None),
             Subtitles => ("acc_subtitles", Some(Command::ToggleSubtitles)),
+            Transcript => ("transcript", None),
             Zoom => (
                 either(self.image_zoomed, "zoom_fit", "zoom_actual"),
                 Some(Command::ImageToggleActualSize),
@@ -285,6 +294,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "slideshow_start",
         "slideshow_stop",
         "subtitles_unavailable",
+        "transcript",
         "zoom_actual",
         "zoom_fit",
     ]

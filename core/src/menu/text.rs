@@ -245,6 +245,7 @@ pub fn text_ids(platform: Platform) -> Vec<&'static str> {
         "subtitle_sync_cancel",
         "subtitle_sync_undo",
         "subtitles_none",
+        "transcript",
         "volume_passthrough",
         "intro_forget",
         "intro_mark_end",

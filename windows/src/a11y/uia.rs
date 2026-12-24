@@ -124,6 +124,7 @@ impl ElemId {
                 WidgetId::Turntable => 125,
                 WidgetId::Wireframe => 126,
                 WidgetId::Edit => 127,
+                WidgetId::Transcript => 128,
                 WidgetId::Recent(i) => 8000 + i32::from(i),
             },
             ElemId::Orient => 150,

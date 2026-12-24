@@ -8,7 +8,7 @@ final class BarFramesTests: XCTestCase {
     private func params(_ width: CGFloat, mode: BarMode = .timeline, flags: Int = 0b11001) -> BarLayoutParams {
         let on = { (bit: Int) in flags >> bit & 1 == 1 }
         return BarLayoutParams(
-            width: width, mode: mode, pipAllowed: on(0), cast: on(1), motion: on(2), playPause: on(3), timeline: on(4),
+            width: width, mode: mode, pipAllowed: on(0), cast: on(1), transcript: false, motion: on(2), playPause: on(3), timeline: on(4),
             elapsedWidth: 48, totalWidth: 56)
     }
 
