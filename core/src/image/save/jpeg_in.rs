@@ -15,10 +15,10 @@ const MAX_EXTRA: usize = 1024 * 1024;
 
 /// What the segments before the scan say.
 #[derive(Debug, Default)]
-pub(super) struct Headers {
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) components: u8,
+pub(in crate::image) struct Headers {
+    pub(in crate::image) width: u32,
+    pub(in crate::image) height: u32,
+    pub(in crate::image) components: u8,
     /// The TIFF payload of the first EXIF segment.
     pub(super) exif: Option<Vec<u8>>,
     /// The ICC profile, put together from its chunks.
@@ -36,7 +36,7 @@ fn damaged(why: &str) -> CoreError {
 }
 
 /// Walks the segments of `data` up to the scan.
-pub(super) fn headers(data: &[u8]) -> Result<Headers> {
+pub(in crate::image) fn headers(data: &[u8]) -> Result<Headers> {
     if !data.starts_with(&[0xFF, 0xD8]) {
         return Err(damaged("no start of image"));
     }

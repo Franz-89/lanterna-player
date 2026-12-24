@@ -196,6 +196,65 @@ pub(super) fn main_picture<R: Read + Seek>(r: &mut R, len: u64) -> Option<Main> 
     })
 }
 
+/// What the headers say of the main picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Shape {
+    /// Its stored size.
+    pub(super) size: Option<(u32, u32)>,
+    /// It has an alpha plane.
+    pub(super) alpha: bool,
+    /// More than 8 bits for each sample.
+    pub(super) deep: bool,
+}
+
+/// `None` when the file has no main picture that can be read.
+pub(super) fn header<R: Read + Seek>(r: &mut R, len: u64) -> Option<Shape> {
+    let items = Items::read(r, len)?;
+    let id = items.primary;
+    let own = items.of(id);
+    let size = stored_size(r, &own, len);
+    let iref = items.content(r, b"iref", len);
+    let alpha = iref.as_deref().is_some_and(|iref| {
+        auxiliaries(iref, id)
+            .into_iter()
+            .take(MAX_AUXILIARY)
+            .any(|other| {
+                items.of(other).iter().any(|p| {
+                    &p.kind == b"auxC"
+                        && payload(r, p, len).is_some_and(|b| {
+                            let name = b.get(4..).unwrap_or_default();
+                            let name = name.split(|b| *b == 0).next().unwrap_or_default();
+                            ALPHA_NAMES.contains(&name)
+                        })
+                })
+            })
+    });
+    // The configuration of the coded picture, or of the first tile of one put together.
+    let tile = iref.as_deref().and_then(|iref| first_tile(iref, id));
+    let coded = tile.map(|id| items.of(id)).unwrap_or(own);
+    let deep = coded.iter().any(|p| {
+        let Some(config) = matches!(&p.kind, b"hvcC" | b"av1C")
+            .then(|| payload(r, p, len))
+            .flatten()
+        else {
+            return false;
+        };
+        match &p.kind {
+            // The luma depth less 8.
+            b"hvcC" => config.get(17).is_some_and(|b| b & 7 > 0),
+            // `high_bitdepth`.
+            _ => config.get(2).is_some_and(|b| b & 0x40 != 0),
+        }
+    });
+    Some(Shape { size, alpha, deep })
+}
+
+/// What `auxC` calls an alpha plane.
+pub(super) const ALPHA_NAMES: [&[u8]; 2] = [
+    b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha",
+    b"urn:mpeg:hevc:2015:auxid:1",
+];
+
 /// The colours of the main picture as the file describes them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PictureColours {

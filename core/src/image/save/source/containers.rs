@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::common::binary::bmff::children;
 use crate::common::binary::bytes::{Endian, le32};
 use crate::image::format::ImageFormat;
-use crate::image::heif::APPLE_GAIN_MAP;
+use crate::image::heif::{ALPHA_NAMES, APPLE_GAIN_MAP};
 use crate::image::meta::Budget;
 
 /// Boxes deeper than this are not entered.
@@ -47,12 +47,6 @@ pub(super) fn icc_profile(path: &Path, format: ImageFormat) -> Option<Vec<u8>> {
     }
 }
 
-/// What `auxC` properties name as an alpha plane: not a picture of its own that is lost.
-const ALPHA_AUXILIARY: [&[u8]; 2] = [
-    b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha",
-    b"urn:mpeg:hevc:2015:auxid:1",
-];
-
 /// Whether the HEIF or AVIF file at `path` has an auxiliary picture that is not an alpha plane
 /// (an HDR gain map, a depth or matte picture): an `auxC` property among its item properties.
 /// `gain_map`: the gain map of the file is known and told of by itself, so it does not count.
@@ -74,7 +68,8 @@ pub(in crate::image::save) fn has_auxiliary_picture(
         budget: Budget::new(len),
         file,
     };
-    let mut known = ALPHA_AUXILIARY.to_vec();
+    // An alpha plane is not a picture of its own that is lost.
+    let mut known = ALPHA_NAMES.to_vec();
     if gain_map {
         known.push(APPLE_GAIN_MAP);
     }

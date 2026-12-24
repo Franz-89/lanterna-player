@@ -8,6 +8,7 @@
 //!   does, at its own size. The decoder gives the numbers of the file with no colour management;
 //!   the profile comes from the container.
 
+use std::cell::RefCell;
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -16,6 +17,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::Dropped;
 use super::extras::Extras;
+use super::integrity::jpeg_is_complete;
 use super::jpeg_in;
 use super::orient::upright;
 use super::png_in;
@@ -25,7 +27,7 @@ use crate::engine::mpv::MpvLib;
 use crate::error::{CoreError, Result};
 use crate::image::Sniffed;
 use crate::image::convert::{MAX_SOURCE_BYTES, check_dimensions, check_file_size};
-use crate::image::decoder::{self, Which};
+use crate::image::decoder::{self, Decoder, Which};
 use crate::image::edit::{ColorSpace, PixelBuf, Samples};
 use crate::image::format::ImageFormat;
 use crate::image::meta;
@@ -35,30 +37,35 @@ use crate::image::prepare;
 pub(super) mod containers;
 
 /// The picture and what travels with it.
-pub(super) struct Source {
-    pub(super) pixels: PixelBuf,
-    pub(super) space: ColorSpace,
-    pub(super) profile: Profile,
+pub(in crate::image) struct Source {
+    pub(in crate::image) pixels: PixelBuf,
+    pub(in crate::image) space: ColorSpace,
+    pub(in crate::image) profile: Profile,
     /// The TIFF payload of the EXIF block of the file.
-    pub(super) exif: Option<Vec<u8>>,
+    pub(in crate::image) exif: Option<Vec<u8>>,
     /// The captions, comments and texts of the file.
-    pub(super) extras: Extras,
+    pub(in crate::image) extras: Extras,
     /// A text of the user is in the file but not in `exif`.
-    pub(super) text_lost: Option<Dropped>,
+    pub(in crate::image) text_lost: Option<Dropped>,
 }
 
 /// Where the work needs to go for the formats that are converted or decoded by libmpv.
-pub(super) struct Env<'a> {
-    pub(super) cache_dir: &'a Path,
-    pub(super) mpv: Option<&'a Arc<MpvLib>>,
-    pub(super) cancel: &'a AtomicBool,
+pub(in crate::image) struct Env<'a> {
+    pub(in crate::image) cache_dir: &'a Path,
+    pub(in crate::image) mpv: Option<&'a Arc<MpvLib>>,
+    pub(in crate::image) cancel: &'a AtomicBool,
+    /// Where a libmpv is kept from one picture to the next, started when the first one needs it;
+    /// without it each picture has its own.
+    pub(in crate::image) kept: Option<&'a RefCell<Option<Decoder>>>,
+    /// A JPEG that is cut short is an error, not read as far as it goes.
+    pub(in crate::image) whole: bool,
 }
 
 /// Reads the picture of `path`, whose content `facts` describes.
-pub(super) fn read(path: &Path, facts: &Facts, env: &Env) -> Result<Source> {
+pub(in crate::image) fn read(path: &Path, facts: &Facts, env: &Env) -> Result<Source> {
     let format = facts.sniffed.format;
     let mut source = match format {
-        ImageFormat::Jpeg => read_jpeg(path),
+        ImageFormat::Jpeg => read_jpeg(path, env.whole),
         ImageFormat::Png => read_png(path),
         format if format.needs_conversion() => read_converted(path, facts, env),
         _ => read_with_mpv(path, &facts.sniffed, env),
@@ -76,7 +83,7 @@ pub(super) fn read(path: &Path, facts: &Facts, env: &Env) -> Result<Source> {
 
 /// The EXIF block `read` would find for the picture of `path` without decoding it, and what the
 /// readers of the file already know is left out.
-pub(super) fn light_exif(path: &Path, facts: &Facts) -> (Option<Vec<u8>>, Vec<Dropped>) {
+pub(in crate::image) fn light_exif(path: &Path, facts: &Facts) -> (Option<Vec<u8>>, Vec<Dropped>) {
     let format = facts.sniffed.format;
     if is_shooting_only(format) {
         return match meta::read_shooting(path) {
@@ -152,9 +159,12 @@ fn read_png(path: &Path) -> Result<Source> {
     })
 }
 
-fn read_jpeg(path: &Path) -> Result<Source> {
+fn read_jpeg(path: &Path, whole: bool) -> Result<Source> {
     check_file_size(path, MAX_SOURCE_BYTES)?;
     let data = std::fs::read(path)?;
+    if whole && !jpeg_is_complete(&data) {
+        return Err(CoreError::Io("the file is cut short".into()));
+    }
     let mut headers = jpeg_in::headers(&data)?;
     check_dimensions(headers.width, headers.height)?;
     if !matches!(headers.components, 1 | 3) {
@@ -204,7 +214,7 @@ fn read_converted(path: &Path, facts: &Facts, env: &Env) -> Result<Source> {
         head
     };
     if magic == [0xFF, 0xD8] {
-        read_jpeg(&prepared.file)
+        read_jpeg(&prepared.file, env.whole)
     } else {
         read_png(&prepared.file)
     }
@@ -220,15 +230,30 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
     })?;
     check_file_size(path, MAX_SOURCE_BYTES)?;
     std::fs::create_dir_all(env.cache_dir)?;
-    let decoded = decoder::decode(
-        lib,
-        path,
-        sniffed,
-        Which::Main,
-        true,
-        env.cache_dir,
-        env.cancel,
-    )?;
+    let decoded = match env.kept {
+        None => decoder::decode(
+            lib,
+            path,
+            sniffed,
+            Which::Main,
+            true,
+            env.cache_dir,
+            env.cancel,
+        ),
+        Some(kept) => {
+            let mut kept = kept.borrow_mut();
+            let mut decoder = match kept.take() {
+                Some(decoder) => decoder,
+                None => Decoder::start(lib, env.cache_dir)?,
+            };
+            let decoded = decoder.decode(path, sniffed, env.cancel);
+            // One that failed may still hold a picture half decoded: the next starts anew.
+            if decoded.is_ok() {
+                *kept = Some(decoder);
+            }
+            decoded
+        }
+    }?;
     check_dimensions(decoded.pixels.width(), decoded.pixels.height())?;
     let icc = containers::icc_profile(path, format);
     let (space, profile) = profile::classify(icc, decoded.cicp)?;

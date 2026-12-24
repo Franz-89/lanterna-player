@@ -14,7 +14,7 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Whether the file at `path`, of `format`, is whole. Formats other than JPEG and PNG are never
 /// overwritten, so they count as whole here.
-pub(super) fn is_complete(path: &Path, format: ImageFormat) -> bool {
+pub(in crate::image) fn is_complete(path: &Path, format: ImageFormat) -> bool {
     if !matches!(format, ImageFormat::Jpeg | ImageFormat::Png) {
         return true;
     }

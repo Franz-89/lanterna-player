@@ -3,6 +3,9 @@
 pub(crate) mod convert;
 mod decoder;
 pub mod edit;
+// Only the tests read through it yet.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod export;
 pub mod format;
 pub mod hdr;
 mod heif;

@@ -46,6 +46,15 @@ mod source;
 mod target;
 mod xmp;
 
+pub(crate) use extras::Extras;
+pub(in crate::image) use integrity::is_complete;
+pub(in crate::image) use jpeg_in::{Headers as JpegHeaders, headers as jpeg_headers};
+pub(in crate::image) use policy::Facts;
+pub(crate) use profile::Profile;
+#[cfg(test)]
+pub(in crate::image) use profile::display_p3_icc;
+pub(in crate::image) use source::{Env, Source, light_exif, read as read_source_file};
+
 #[cfg(test)]
 mod tests;
 
@@ -54,11 +63,7 @@ pub use policy::{OutputFormat, Refusal, can_edit, can_overwrite};
 
 pub use crate::image::rotate_file::FileIdentity;
 
-use extras::Extras;
 use jpeg_out::{MAX_XMP, Metadata, QUALITY, encode_jpeg};
-use policy::Facts;
-use profile::Profile;
-use source::{Env, Source};
 use target::{Temporary, free_copy_name, is_same_picture, publish_at, publish_copy, publish_over};
 
 /// Where the edited picture goes.
@@ -178,8 +183,10 @@ fn read_source(
         cache_dir,
         mpv,
         cancel,
+        kept: None,
+        whole: false,
     };
-    Ok(source::read(path, &facts, &env)?)
+    Ok(read_source_file(path, &facts, &env)?)
 }
 
 /// Writes the picture at `original` with `adjustments` to the PNG file `to` (a screenshot of the
@@ -324,6 +331,8 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
         cache_dir: request.cache_dir,
         mpv: request.mpv,
         cancel,
+        kept: None,
+        whole: false,
     };
     let Source {
         pixels,
@@ -332,7 +341,7 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
         exif,
         extras,
         text_lost,
-    } = source::read(original, &facts, &env)?;
+    } = read_source_file(original, &facts, &env)?;
     running()?;
     let chain = Chain::new(
         request.adjustments,
@@ -391,24 +400,24 @@ fn keeps_geometry(adjustments: &Adjustments, facts: &Facts) -> bool {
 }
 
 /// What the file holds besides the picture that goes into the new one.
-struct Found {
+pub(in crate::image) struct Found {
     /// The TIFF payload of the EXIF block.
-    exif: Option<Vec<u8>>,
+    pub(in crate::image) exif: Option<Vec<u8>>,
     /// What the readers of the file already know is left out.
-    lost: Vec<Dropped>,
+    pub(in crate::image) lost: Vec<Dropped>,
 }
 
 /// What goes into the new file besides the picture, and what does not.
-struct Carried {
-    dropped: Vec<Dropped>,
-    exif: Option<Vec<u8>>,
-    xmp: Option<String>,
+pub(in crate::image) struct Carried {
+    pub(in crate::image) dropped: Vec<Dropped>,
+    pub(in crate::image) exif: Option<Vec<u8>>,
+    pub(in crate::image) xmp: Option<String>,
 }
 
 /// The one place that decides what of the original the new file lacks, for a save and for the
 /// question before it. `(size, same_geometry)` are the size of the new picture and whether it
 /// has the geometry of the old one.
-fn carry(
+pub(in crate::image) fn carry(
     path: &Path,
     facts: &Facts,
     format: OutputFormat,
@@ -483,7 +492,7 @@ pub fn will_lack(path: &Path, adjustments: &Adjustments) -> Result<Vec<Dropped>,
     let format = OutputFormat::of(facts.sniffed.format);
     let source = facts.meta.size.unwrap_or((1, 1));
     let size = crate::image::edit::output_size(adjustments, source.0, source.1);
-    let (exif, mut lost) = source::light_exif(path, &facts);
+    let (exif, mut lost) = light_exif(path, &facts);
     if facts.sniffed.format == ImageFormat::Jpeg {
         lost.extend(source::light_extras(path));
     }

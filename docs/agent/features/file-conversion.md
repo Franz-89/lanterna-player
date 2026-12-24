@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T22:38:30+01:00
-covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**]
-src_hash: 17b9f04f26fd
+timestamp: 2026-12-25T00:23:01+01:00
+covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, core/src/image/export.rs, core/src/image/export/**]
+src_hash: e406a46dee45
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -20,12 +20,14 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/read.rs`: `Reader::new(lib)`, `Reader::media(path, cancel)` → `MediaFacts` (`CastMedia`, `AudioFacts` per audio track, `Cover`, chapters, bytes)
 - `convert/plan.rs` (crate only, `Loss` is public): `plan_media` → `Plan::{Work, Skip, Refuse}`; `Work` has `Lane`, `lost: Vec<Loss>`, `seconds`, `bytes` (estimate, optional), `Task::Ffmpeg` (the arguments between input and output)
 - `convert/audio.rs`: the plans of sound outputs (`wav`)
+- core/src/image/export.rs (crate only): `picture_facts(path)` → `PictureFacts` (format, upright size, alpha, 16 bit, frames, what a new file lacks, bytes) or `Refusal`; `export/read.rs`: `PictureReader::new(mpv, cache_dir)`, `read(path, cancel)` → `Picture` (upright pixels, colour space and profile, EXIF with orientation 1, XMP, `Extras`, `lost`); `export/header.rs`: size, alpha and depth from the headers of each format
 - `convert/output.rs` (crate only): `Names`, `Reservation`, `Unfinished`, `Journal`
 FLOW:
 1. `Capabilities::probe` runs `ffmpeg -encoders` and `-muxers` together; a list that cannot be read is empty. It blocks: call it off the interface thread, once, and keep the result.
 2. `Capabilities::formats(kind)` keeps the formats of `Format::all_for(kind)` that the converter writes and whose encoder and muxer the build has. Today: WAV (`pcm_s16le`, `wav`) for audio, nothing for pictures and video.
 3. Output of one batch: `Journal::open(cache_dir)` (clears dead batches, starts its own list) → `Names::reserve` per file in list order (→ `Reservation`) → `Unfinished::create` → write to `Unfinished::path` → `Unfinished::publish` → the final name; drop without publish removes the file.
 4. A worker keeps one `Reader` (a silent libmpv) for file after file. `media` refuses an address, loads the file paused with `keep-open=yes` (a short sound reaches its end even paused, and would be gone before it is read; 15 s at most, `Stalled` after that), maps `track-list` through `CastMedia::from_mpv`, then sends an asynchronous `stop` and returns only after the file's end event (which is after mpv closed it) and the reply to `stop`, with every event drained. A decoder is waited for (2 s at most) only for a real video (gamma, pixel format) and for a lossless track whose demuxer does not give the sample format (ALAC), which is selected in turn. A wait also ends when the video or audio track is deselected (it cannot be decoded). An instance that does not stop in 2 s is closed on its own thread and the next file gets a new one; until then nothing that waits for an answer is asked of it, so a file that blocks while loading holds a worker 17 s at most; one that blocks after it has loaded has no such bound, as the reads that follow wait for mpv.
+- Pictures: `PictureReader::read` = `image::save` `Facts` → refusals → `source::read` (the reader of the photo editor) → `carry` (the one place that says what is lost), all on a thread of its own, the single one of a rayon pool (`ONE_THREAD_DECODER`), so that upright turning and camera development stay on one core; `guarded` runs a converter on that thread. One libmpv (`decoder::Decoder`, one thread, uncompressed frames) is kept from picture to picture in a folder `picture-reader-<pid>-<n>` of the cache; converted files go after each read, the folder with the reader, folders of killed runs after a day. A cancel is waited for 700 ms, then the read is left to end by itself and remove what it holds.
 5. `plan_media(facts, choice, caps)` (pure) → `Plan`: a format `Capabilities::writes` refuses, or the converter cannot plan, is `Refuse(NotOffered)`; else `convert/audio.rs` gives `Refuse(NoSound)` with no audio track, `Skip(SameFormat)` for a source already in that format, else `Work`.
 6. `Batch::start` returns at once. Its thread opens one `Journal` (when that fails every file is `CannotWrite`), reserves every name in list order, starts `max(light, hardware, processor)` workers at below-normal priority, asks the writer once for its `Capabilities` and then only sends `Event::Changed`, at most 10 a second.
 7. A worker takes the next planned file that `lanes::next` lets start, else reads and plans the next file of the list (never more than `light` reading or converting sound and pictures). So a light file starts as soon as it is planned, on the first free worker to take it, as a rule the one that read it but not always (2 or 3 processors give 2 workers for 1 light file at a time); the other lanes start when every file is planned. Lanes never overlap, in the order light, copy (one at a time), graphics card (2), processor (2, one above 1080p). Light work stays within `Limits::memory` (1 GiB); a file of unknown need runs alone. Workers wait on a condition variable.
@@ -47,6 +49,8 @@ CONTRACT: `Format::all_for(Kind::Video)` ends with every audio format (they give
 - `Reader::media` errors: missing → `Missing`; no audio or video (text, subtitles, playlist, folder, empty or unreadable header) → `NotMedia`; `scheme://` → `Network`.
 - `Format::id` values never change: the settings keep them.
 RULES:
+- Pictures are refused (`Unreadable(reason)`) when they are OpenEXR, Radiance, DPX, PFM, CMYK JPEG, JPEG XR outside Windows, HDR in their transfer curve, damaged, or a JPEG, PNG or QOI cut short; a file is known by its content, not its name. An animation gives its first frame (`PictureFacts::frames` says there are more).
+- `picture_facts` reads headers only, in small bounded pieces, so that the memory of a huge picture is known before it is decoded: size `None` only for a camera file whose maker needs the sensor data to say it, and a drawing over 1 MiB. A camera file counts as 8 bit and its sensor's size, which the picture read never exceeds.
 - A source that cannot be read to its end makes no file (`Refused(Unreadable(reason))`, `Missing` when it is gone), though ffmpeg ends well; a damaged one that can be read is converted as far as it goes.
 - A full disk (`DiskFull` from the space check, a system error or ffmpeg) stops the batch: nothing more starts, what runs ends by itself. Every other failure, a panic included, is of its file alone.
 - A cancelled batch keeps the files already made; those under way leave nothing.
@@ -64,5 +68,5 @@ GOTCHAS: `core/tests/fixtures/convert/{loudfirst.mp3,loudfirst.aac,nototal.flac,
 - A journal stays when a listed file cannot be removed (still open in a program that outlived Lanterna); the next batch tries again.
 - A new journal is locked as `<pid>-<random>.new` and then renamed, never over another: under its final name an unlocked journal means a dead batch. An unlocked `.new` is removed too, so `Journal::open` retries with another name when a clearing batch got there first.
 - `core/tests/fixtures/convert/two-alac.m4a` (ALAC 16-bit `eng`, 24-bit `ita`) is committed because the bundled `ffmpeg` cannot encode ALAC.
-CHANGE: new format → `convert/format.rs` + `Capabilities::writes`/`formats` + its plan (`plan_media`, `convert/audio.rs` for sound); verify with `cargo test -p lanterna-core convert::` and `--test convert`. Batch speed against the same commands by hand: `cargo test --release -p lanterna-core --test convert speed -- --ignored --nocapture`. Reader speed: `cargo test --release -p lanterna-core --lib convert::read -- --ignored --nocapture`.
+CHANGE: new picture source format → `export/header.rs` too (`facts_come_without_decoding`); new format → `convert/format.rs` + `Capabilities::writes`/`formats` + its plan (`plan_media`, `convert/audio.rs` for sound); verify with `cargo test -p lanterna-core convert::` and `--test convert`. Batch speed against the same commands by hand: `cargo test --release -p lanterna-core --test convert speed -- --ignored --nocapture`. Reader speed: `cargo test --release -p lanterna-core --lib convert::read -- --ignored --nocapture`.
 SEE: features/cast-http-transcode (`parse_encoder_list`, `CastMedia`), integrations/libmpv-api

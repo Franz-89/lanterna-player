@@ -3,6 +3,9 @@
 //! PNG; its colours are the decoder's, with no colour management, so the numbers are those of the file
 //! (an ICC profile is read from the container). Besides the main picture it decodes the other pictures
 //! of a HEIF file, such as a gain map.
+//!
+//! [`decode`] starts a libmpv for one picture. A [`Decoder`] is kept for one picture after another,
+//! with one thread, so that several can work beside each other.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -89,19 +92,73 @@ pub(crate) fn decode(
         return Err(CoreError::Cancelled);
     }
     let folder = Work::new(work)?;
-    let text = |p: &Path| {
-        p.to_str()
-            .map(str::to_owned)
-            .ok_or_else(|| CoreError::InvalidArgument("the path is not valid UTF-8".into()))
-    };
+    let mpv = start(lib, &folder.0, upright, false)?;
+    play(&mpv, path, sniffed, which, upright, cancel)?;
+    // The frame is whole once libmpv is gone.
+    drop(mpv);
+    read_frame(&folder.0, sniffed, which, upright)
+}
+
+/// A libmpv kept for one main picture after another, upright. It decodes with one thread and
+/// writes its frame without compression, as it is read back at once. After an error it is not to
+/// be used again.
+pub(crate) struct Decoder {
+    // Before the folder, which libmpv writes in until it is gone.
+    mpv: Mpv,
+    folder: Work,
+}
+
+impl Decoder {
+    /// Starts libmpv; `work` is a folder that exists, for the frames.
+    pub(crate) fn start(lib: &Arc<MpvLib>, work: &Path) -> Result<Self> {
+        let folder = Work::new(work)?;
+        let mpv = start(lib, &folder.0, true, true)?;
+        Ok(Self { mpv, folder })
+    }
+
+    /// As [`decode`] of the main picture of `path`.
+    pub(crate) fn decode(
+        &mut self,
+        path: &Path,
+        sniffed: &Sniffed,
+        cancel: &AtomicBool,
+    ) -> Result<Decoded> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CoreError::Cancelled);
+        }
+        while !matches!(self.mpv.wait_event(Duration::ZERO), MpvEvent::None) {}
+        play(&self.mpv, path, sniffed, Which::Main, true, cancel)?;
+        // Idle, libmpv has closed its video output, so the frame is whole.
+        let began = Instant::now();
+        while !self.mpv.get_property_bool("idle-active")? {
+            if began.elapsed() > TIMEOUT {
+                return Err(CoreError::Io("decoding the picture timed out".into()));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let decoded = read_frame(&self.folder.0, sniffed, Which::Main, true);
+        for entry in std::fs::read_dir(&self.folder.0)?.flatten() {
+            std::fs::remove_file(entry.path())?;
+        }
+        decoded
+    }
+}
+
+fn text(p: &Path) -> Result<&str> {
+    p.to_str()
+        .ok_or_else(|| CoreError::InvalidArgument("the path is not valid UTF-8".into()))
+}
+
+/// A silent libmpv that writes the first frame of what it loads into `folder`.
+fn start(lib: &Arc<MpvLib>, folder: &Path, upright: bool, kept: bool) -> Result<Mpv> {
     let opt = |k: &str, v: &str| (k.to_owned(), v.to_owned());
     let mut options = vec![
         opt("vo", "image"),
         opt("vo-image-format", "png"),
-        opt("vo-image-png-compression", "1"),
+        opt("vo-image-png-compression", if kept { "0" } else { "1" }),
         opt("vo-image-png-filter", "0"),
         opt("vo-image-high-bit-depth", "yes"),
-        opt("vo-image-outdir", &text(&folder.0)?),
+        opt("vo-image-outdir", text(folder)?),
         opt("frames", "1"),
         opt("ao", "null"),
         opt("hwdec", "no"),
@@ -113,14 +170,35 @@ pub(crate) fn decode(
         opt("audio", "no"),
         opt("ytdl", "no"),
     ];
+    if kept {
+        options.push(opt("vd-lavc-threads", "1"));
+    }
     if !upright {
         options.push(opt("video-rotate", "no"));
     }
+    let mpv = Mpv::new(Arc::clone(lib), &options)?;
+    if kept {
+        // Only a build with zimg has it.
+        let _ = mpv.set_property_string("zimg-threads", "1");
+    }
+    mpv.hook_add(HOOK, 1)?;
+    Ok(mpv)
+}
+
+/// Has `mpv`, made by [`start`], write the frame of the picture `which` of `path`.
+fn play(
+    mpv: &Mpv,
+    path: &Path,
+    sniffed: &Sniffed,
+    which: Which,
+    upright: bool,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let mut filters = Vec::new();
     if which == Which::Main
         && let Some(tiles) = sniffed.tiles
     {
         // mpv shows the tiles as they are stored, without tags (engine/player/mirror.rs).
-        let mut filters = Vec::new();
         if upright && orientation::is_mirrored(sniffed.orientation) {
             filters.push("vflip".to_owned());
         }
@@ -130,13 +208,9 @@ pub(crate) fn decode(
             0
         };
         filters.push(tiles.filter(degrees));
-        options.push(opt("vf", &filters.join(",")));
     }
-    let mpv = Mpv::new(Arc::clone(lib), &options)?;
-    if which != Which::Main {
-        mpv.hook_add(HOOK, 1)?;
-    }
-    mpv.command(&["loadfile", &text(path)?, "replace"])?;
+    mpv.set_property_string("vf", &filters.join(","))?;
+    mpv.command(&["loadfile", text(path)?, "replace"])?;
     let began = Instant::now();
     loop {
         match mpv.wait_event(Duration::from_millis(50)) {
@@ -147,15 +221,17 @@ pub(crate) fn decode(
                         error.unwrap_or_default()
                     )));
                 }
-                break;
+                return Ok(());
             }
             MpvEvent::Shutdown => return Err(CoreError::Shutdown),
             MpvEvent::Hook { id, .. } => {
-                let list = mpv.get_property_node("track-list")?;
-                let track = track_of(&list, which).ok_or_else(|| {
-                    CoreError::Unsupported("the decoder does not find the picture".into())
-                })?;
-                mpv.set_property_i64("vid", track)?;
+                if which != Which::Main {
+                    let list = mpv.get_property_node("track-list")?;
+                    let track = track_of(&list, which).ok_or_else(|| {
+                        CoreError::Unsupported("the decoder does not find the picture".into())
+                    })?;
+                    mpv.set_property_i64("vid", track)?;
+                }
                 mpv.hook_continue(id)?;
             }
             _ => {}
@@ -167,8 +243,11 @@ pub(crate) fn decode(
             return Err(CoreError::Io("decoding the picture timed out".into()));
         }
     }
-    drop(mpv);
-    let frame = std::fs::read_dir(&folder.0)?
+}
+
+/// The frame libmpv wrote into `folder`.
+fn read_frame(folder: &Path, sniffed: &Sniffed, which: Which, upright: bool) -> Result<Decoded> {
+    let frame = std::fs::read_dir(folder)?
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "png"))

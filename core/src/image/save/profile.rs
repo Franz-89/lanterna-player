@@ -9,7 +9,7 @@ pub(super) const CICP_DISPLAY_P3: [u8; 4] = [12, 13, 0, 1];
 
 /// How the colours of a picture are described in its file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Profile {
+pub(crate) enum Profile {
     /// Nothing: sRGB.
     None,
     Icc(Vec<u8>),
@@ -111,7 +111,7 @@ fn adaptation() -> Vec<u8> {
 }
 
 /// A version 4 matrix profile of Display P3: D50 colorants, the sRGB curve. A few hundred bytes.
-pub(super) fn display_p3_icc() -> Vec<u8> {
+pub(in crate::image) fn display_p3_icc() -> Vec<u8> {
     let curve = srgb_curve();
     let tags: Vec<Tag> = vec![
         (b"desc", text("Display P3")),

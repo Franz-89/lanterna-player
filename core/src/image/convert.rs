@@ -22,7 +22,10 @@ pub(in crate::image) const MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
 /// Maximum input file size for SVG, both raw and decompressed (64 MiB).
 pub(super) const MAX_SVG_BYTES: u64 = 64 * 1024 * 1024;
 /// Stack of the thread a decoder runs on (macOS opens files from threads that have 512 KiB).
-const DECODER_STACK_BYTES: usize = 8 * 1024 * 1024;
+pub(in crate::image) const DECODER_STACK_BYTES: usize = 8 * 1024 * 1024;
+/// The name of the one thread of a pool that decodes and nothing else, made with
+/// [`DECODER_STACK_BYTES`] of stack: a converter runs on it, and so does what it does in parallel.
+pub(in crate::image) const ONE_THREAD_DECODER: &str = "image-decoder-single";
 /// Maximum picture width or height in pixels.
 pub(super) const MAX_SIDE: u32 = 65_535;
 /// Maximum total pixels per picture.
@@ -58,6 +61,30 @@ pub(crate) fn convert(
     })
 }
 
+/// What the header of a JPEG XL picture says.
+pub(in crate::image) struct JxlHeader {
+    pub(in crate::image) size: (u32, u32),
+    pub(in crate::image) alpha: bool,
+    pub(in crate::image) deep: bool,
+    pub(in crate::image) animated: bool,
+}
+
+/// The header of the JPEG XL file `source`, without decoding its picture.
+pub(in crate::image) fn jxl_header(source: &Path) -> Option<JxlHeader> {
+    guarded(|| jxl::header(source)).ok()
+}
+
+/// The size the drawing `source` is drawn at; `None` for one too large to read for that alone.
+pub(in crate::image) fn svg_size(source: &Path) -> Option<(u32, u32)> {
+    guarded(|| svg::size(source)).ok()
+}
+
+/// The size of the developed picture of the camera file `source`, upright, when its maker's format
+/// says it without the sensor data.
+pub(in crate::image) fn raw_size(source: &Path) -> Option<(u32, u32)> {
+    guarded(|| raw::size(source)).ok()
+}
+
 /// Writes into `out` the first picture of the camera file `source` (see [`Made`]): its embedded
 /// picture, or its development when it has none worth showing. Any decoder panic is an error.
 pub(crate) fn raw_first(source: &Path, out: &Path) -> Result<Made> {
@@ -74,6 +101,12 @@ pub(crate) fn raw_full(source: &Path, out: &Path) -> Result<()> {
 /// panic into an error. The caller's own stack can be too small: a stack overflow is not a panic, it
 /// ends the app.
 fn guarded<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    // A thread made for decoding has the stack already, and its own pool: a new thread would
+    // leave both, and use every core.
+    if std::thread::current().name() == Some(ONE_THREAD_DECODER) {
+        return std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+            .unwrap_or_else(|_| Err(CoreError::Io("image decoder panicked".into())));
+    }
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("image-decoder".into())
