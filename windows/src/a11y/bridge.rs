@@ -11,6 +11,7 @@ mod shortcuts;
 
 use self::gear::gear_elem_children;
 use self::gear::gear_elem_parent;
+pub(crate) use self::photo_edit::Heard;
 use self::settings::settings_elem_children;
 use self::settings::settings_elem_parent;
 

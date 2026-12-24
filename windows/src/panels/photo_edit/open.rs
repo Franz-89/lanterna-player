@@ -4,13 +4,15 @@ use std::sync::Arc;
 
 use lanterna_core::image::save::{EditError, Saved};
 use lanterna_core::panels::photo_edit::{
-    EditPanel, EditRequest, Page, PartId, Tab, error_id, saved_text,
+    EditAnswer, EditFlow, EditHold, EditPanel, EditRequest, EditTodo, PartId, SessionId,
+    begin_edit, error_id, saved_text,
 };
-use lanterna_core::{CoreError, EditEnd, EditStart, EditState, MediaProfile};
+use lanterna_core::{EditEnd, EditStart, EditState, MediaProfile};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, KillTimer, SW_RESTORE, ShowWindow};
 
-use super::{EditNews, Editing, Hold, Session, histogram, requests};
+use super::{EditNews, Editing};
+use crate::a11y::bridge::Heard;
 use crate::app::{App, TIMER_EDIT_FOLLOW, TIMER_EDIT_KEYS, TIMER_EDIT_TIP};
 use crate::controls::osd::Osd;
 use crate::input::text_of;
@@ -18,26 +20,6 @@ use crate::panels::overlay::OverlayKind;
 use crate::panels::settings::settings_panel::panel_texts;
 use crate::video::engine::CoreEvent;
 use crate::window::wndproc::set_edit_cursor;
-
-/// Whether what waits for the editor to close still does: a save runs, after which it may close, or the question is
-/// open.
-pub(super) fn still_leaving(page: Option<Page>, saving: bool) -> bool {
-    saving || page == Some(Page::Close)
-}
-
-/// What the viewer offers for a picture that is open in the editor: nothing that changes how the picture is shown,
-/// other than zoom and pan.
-pub(super) fn profile_while_editing(profile: MediaProfile) -> MediaProfile {
-    MediaProfile {
-        rotate: false,
-        slideshow: false,
-        view360: false,
-        fill_screen: false,
-        aspect: false,
-        cast: false,
-        ..profile
-    }
-}
 
 impl App {
     /// The photo editor is open.
@@ -48,7 +30,7 @@ impl App {
     /// What applies to the open file now.
     pub(crate) fn profile_now(&self) -> MediaProfile {
         if self.editing() {
-            profile_while_editing(self.profile)
+            self.profile.while_editing()
         } else {
             self.profile
         }
@@ -68,6 +50,16 @@ impl App {
             .or(editing.parked.as_mut())
     }
 
+    /// The flow of the open editor beside its panel.
+    pub(crate) fn edit_parts(&mut self) -> Option<(&mut EditFlow, &mut EditPanel)> {
+        let editing = self.photo_edit.open.as_mut()?;
+        let shown = self.ui.as_mut().and_then(|ui| ui.edit_mut());
+        let panel = shown
+            .map(|edit| &mut edit.panel)
+            .or(editing.parked.as_mut())?;
+        Some((&mut editing.flow, panel))
+    }
+
     /// Opens the editor, or asks it to close.
     pub(crate) fn toggle_photo_edit(&mut self) {
         if !self.edit_input(EditPanel::request_close) {
@@ -82,62 +74,34 @@ impl App {
             && !self.win.is_pip()
             && !self.cast_active()
             && self.ui.is_some();
-        if !ready || self.photo_edit.opening.is_some() {
+        if !ready {
             return;
         }
-        self.photo_edit.last_session += 1;
-        let session = self.photo_edit.last_session;
-        self.photo_edit.opening = Some(session);
+        let Some(session) = self.photo_edit.opening.ask() else {
+            return;
+        };
         let events = Arc::clone(&self.events);
         self.engine.run("open the photo editor", move |p| {
-            let begun = p.edit_begin().and_then(|start| {
-                let state = p.edit_state();
-                // Another file was opened in between.
-                let state = state.ok_or(EditError::Failed(CoreError::Cancelled))?;
-                Ok((start, state))
-            });
-            events.push(CoreEvent::Edit(EditNews::Begun(session, begun)));
+            events.push(CoreEvent::Edit(EditNews::Begun(session, begin_edit(p))));
             Ok(())
         });
     }
 
     /// Forgets an editor that was asked for and is not open yet.
     pub(crate) fn cancel_photo_edit_opening(&mut self) {
-        self.photo_edit.opening = None;
+        self.photo_edit.opening.cancel();
     }
 
     pub(crate) fn on_edit_news(&mut self, news: EditNews) {
         match news {
             EditNews::Begun(session, begun) => self.on_edit_begun(session, begun),
-            EditNews::State(session, sent, state) => self.on_edit_state(session, sent, state),
-            EditNews::Losses(session, lost) => {
-                if self.is_session(session) {
-                    self.edit_input(|panel| {
-                        panel.ask_overwrite(lost);
-                        Vec::new()
-                    });
-                }
-            }
-            EditNews::NotSaved(session, error) => {
-                if self.is_session(session) {
-                    self.edit_save_ended(Some(error));
-                }
-            }
-            EditNews::Histogram(session, histogram) => {
-                if self.is_session(session)
-                    && let Some(panel) = self.edit_panel_mut()
-                {
-                    panel.set_histogram(histogram);
-                    let shown = panel.wants_histogram();
-                    self.dirty_settings |= shown;
-                }
-            }
+            EditNews::Answer(session, answer) => self.on_edit_answer(session, answer),
             EditNews::Ready(read) => {
                 if let Err(error) = read {
                     self.osd(Osd::error(edit_message(&error)));
                 }
                 // The state says that the automatic values can be asked for.
-                self.edit_send(Vec::new());
+                self.edit_ask(EditFlow::ask_state);
             }
             EditNews::Saved(result) => self.on_edit_saved(result),
             EditNews::Ended(end) => {
@@ -162,20 +126,17 @@ impl App {
         }
     }
 
-    fn is_session(&self, session: Session) -> bool {
+    fn is_session(&self, session: SessionId) -> bool {
         let open = self.photo_edit.open.as_ref();
         open.is_some_and(|editing| editing.session == session)
     }
 
     fn on_edit_begun(
         &mut self,
-        session: Session,
+        session: SessionId,
         begun: Result<(EditStart, EditState), EditError>,
     ) {
-        let wanted = self.photo_edit.opening == Some(session);
-        if wanted {
-            self.photo_edit.opening = None;
-        }
+        let wanted = self.photo_edit.opening.answered(session);
         match begun {
             Err(error) if wanted => {
                 log::info!("the photo editor did not open: {error}");
@@ -189,7 +150,7 @@ impl App {
         }
     }
 
-    fn show_photo_edit(&mut self, session: Session, start: &EditStart, state: EditState) {
+    fn show_photo_edit(&mut self, session: SessionId, start: &EditStart, state: EditState) {
         // The compositor gives it the height of the overlay slot.
         let panel = EditPanel::new(start, state, 0.0, panel_texts());
         self.photo_edit.open = Some(Editing::new(session));
@@ -206,16 +167,14 @@ impl App {
     /// The editor is over: nothing of it is left but the panel that fades out. `tell` when the player does not know
     /// yet. Gives back what waited for it.
     pub(crate) fn end_photo_edit(&mut self, tell: bool) -> Option<super::Next> {
-        if tell {
-            self.edit_send(vec![EditRequest::Close]);
-        }
+        self.edit_ask(|flow| flow.end(tell));
         let editing = self.photo_edit.open.take()?;
         // SAFETY: plain timer calls on our own window; releasing our own capture.
         unsafe {
             for timer in [TIMER_EDIT_KEYS, TIMER_EDIT_FOLLOW, TIMER_EDIT_TIP] {
                 let _ = KillTimer(Some(self.hwnd), timer);
             }
-            if editing.hold.is_some() {
+            if editing.flow.hold().is_some() {
                 let _ = ReleaseCapture();
             }
         }
@@ -253,83 +212,79 @@ impl App {
         &mut self,
         act: impl FnOnce(&mut EditPanel) -> Vec<EditRequest>,
     ) -> bool {
-        if !self.editing() {
-            return false;
-        }
+        self.edit_step(|flow, panel| flow.input(panel, act))
+    }
+
+    /// Like [`App::edit_input`], for what goes through the flow of the editor.
+    pub(super) fn edit_step(
+        &mut self,
+        act: impl FnOnce(&mut EditFlow, &mut EditPanel) -> EditTodo,
+    ) -> bool {
         let before = self.edit_heard();
-        let Some(panel) = self.edit_panel_mut() else {
+        let Some((flow, panel)) = self.edit_parts() else {
             return false;
         };
-        let requests = act(panel);
-        self.edit_run(requests);
-        self.edit_say_changes(before);
+        let todo = act(flow, panel);
+        self.edit_apply(todo, before);
         true
     }
 
-    fn edit_run(&mut self, requests: Vec<EditRequest>) {
-        let close = requests.contains(&EditRequest::Close);
-        let requests: Vec<_> = requests
-            .into_iter()
-            .filter(|r| !matches!(r, EditRequest::Close | EditRequest::PickGray(_)))
-            .collect();
-        if let Some(editing) = &mut self.photo_edit.open {
-            editing.saving |= requests.iter().any(|r| matches!(r, EditRequest::Save(_)));
+    /// Does what the editor asks of the app, and tells a screen reader what changed since `before`.
+    pub(super) fn edit_apply(&mut self, todo: EditTodo, before: Option<Heard>) {
+        if todo.requests {
+            self.edit_run_queue();
         }
-        if !requests.is_empty() {
-            self.edit_send(requests);
-        }
-        if close {
+        if todo.closed {
             let next = self.end_photo_edit(true);
             self.close_settings();
             if let Some(next) = next {
                 next(self);
             }
         } else {
-            self.edit_changed();
+            self.edit_changed(todo);
+        }
+        self.edit_say_changes(before);
+    }
+
+    /// For what changes nothing on screen and can only ask something of the player.
+    fn edit_ask(&mut self, ask: impl FnOnce(&mut EditFlow) -> EditTodo) {
+        let editing = self.photo_edit.open.as_mut();
+        if editing.is_some_and(|editing| ask(&mut editing.flow).requests) {
+            self.edit_run_queue();
         }
     }
 
-    /// Sends `requests` to the player, or asks it for the state when there are none.
-    pub(super) fn edit_send(&mut self, requests: Vec<EditRequest>) {
-        let Some(editing) = &mut self.photo_edit.open else {
+    fn edit_run_queue(&self) {
+        let Some(editing) = &self.photo_edit.open else {
             return;
         };
-        let (sent, schedule) = editing.queue.push(requests);
-        editing.sent = sent;
-        if schedule {
-            let (queue, session) = (Arc::clone(&editing.queue), editing.session);
-            let events = Arc::clone(&self.events);
-            self.engine.run("photo editor", move |p| {
-                requests::run(p, &queue, &events, session);
-                Ok(())
+        let (queue, session) = (editing.flow.queue(), editing.session);
+        let events = Arc::clone(&self.events);
+        self.engine.run("photo editor", move |p| {
+            queue.run(p, &|answer| {
+                events.push(CoreEvent::Edit(EditNews::Answer(session, answer)));
             });
-        }
+            Ok(())
+        });
     }
 
     /// Follows the panel after any change of it: what is painted, the histogram, the pointer over the picture.
-    fn edit_changed(&mut self) {
-        let Some(panel) = self.edit_panel() else {
+    fn edit_changed(&mut self, todo: EditTodo) {
+        let Some((flow, panel)) = self.edit_parts() else {
             return;
         };
-        let (page, wants) = (panel.page(), panel.wants_histogram());
-        let on_picture = panel.tab() == Tab::Crop || panel.picking_gray();
+        let leaving = flow.leaving(panel);
         let Some(editing) = &mut self.photo_edit.open else {
             return;
         };
-        if !still_leaving(page, editing.saving) {
+        if !leaving {
             editing.next = None;
         }
-        let had = std::mem::replace(&mut editing.wants_histogram, wants);
-        let was_on_picture = std::mem::replace(&mut editing.on_picture, on_picture);
-        if wants && !had {
+        if todo.histogram {
             self.edit_ask_histogram();
         }
-        if on_picture && !was_on_picture {
+        if todo.picture {
             self.edit_follow_picture();
-        }
-        if !on_picture && let Some(panel) = self.edit_panel_mut() {
-            // Read again when it matters: with the crop tool the picture lies elsewhere.
-            panel.set_picture(None, 1.0);
         }
         self.dirty_settings = true;
         self.sync_crop_frame();
@@ -345,7 +300,7 @@ impl App {
         let Some(editing) = &mut self.photo_edit.open else {
             return;
         };
-        let framing = editing.hold == Some(Hold::Picture);
+        let framing = editing.flow.hold() == Some(EditHold::Picture);
         let shown = shown.map(|(rect, focused)| (rect, focused, framing));
         if editing.crop_shown != shown {
             editing.crop_shown = shown;
@@ -360,56 +315,33 @@ impl App {
     }
 
     fn edit_ask_histogram(&mut self) {
-        let (player, events) = (self.engine.player(), Arc::clone(&self.events));
+        let Some(player) = self.engine.player() else {
+            return;
+        };
+        let events = Arc::clone(&self.events);
         let Some(editing) = &mut self.photo_edit.open else {
             return;
         };
-        if editing.histogram.is_none()
-            && let Some(player) = player
-        {
-            match histogram::Worker::start(player, events, editing.session) {
-                Ok(worker) => editing.histogram = Some(worker),
-                Err(e) => log::warn!("cannot start the histogram thread: {e}"),
-            }
-        }
-        if let Some(worker) = &editing.histogram {
-            worker.ask();
-        }
+        let session = editing.session;
+        editing.histogram.ask(&player, move |answer| {
+            events.push(CoreEvent::Edit(EditNews::Answer(session, answer)));
+        });
     }
 
-    fn on_edit_state(&mut self, session: Session, sent: u64, state: EditState) {
+    fn on_edit_answer(&mut self, session: SessionId, answer: EditAnswer) {
         if !self.is_session(session) {
             return;
         }
-        let Some(editing) = &mut self.photo_edit.open else {
-            return;
-        };
-        let wants = editing.wants_histogram;
-        // The panel is ahead of an older state: the one after its last request is on its way.
-        if editing.sent == sent {
-            let ended = editing.save_end.take();
-            if ended.is_some() {
-                editing.saving = false;
+        // A histogram changes nothing but the graph.
+        if matches!(answer, EditAnswer::Histogram(_)) {
+            if let Some((flow, panel)) = self.edit_parts() {
+                let _ = flow.hear(panel, answer);
+                let shown = panel.wants_histogram();
+                self.dirty_settings |= shown;
             }
-            self.edit_input(|panel| match ended {
-                Some(error) => panel.save_finished(state, error.as_ref()),
-                None => {
-                    panel.set_state(state);
-                    Vec::new()
-                }
-            });
+            return;
         }
-        if wants && self.editing() {
-            self.edit_ask_histogram();
-        }
-        self.edit_follow_picture();
-    }
-
-    fn edit_save_ended(&mut self, error: Option<EditError>) {
-        if let Some(editing) = &mut self.photo_edit.open {
-            editing.save_end = Some(error);
-            self.edit_send(Vec::new());
-        }
+        self.edit_step(|flow, panel| flow.hear(panel, answer));
     }
 
     fn on_edit_saved(&mut self, result: Result<Saved, EditError>) {
@@ -419,7 +351,7 @@ impl App {
             Err(error) if !self.editing() => self.osd(Osd::error(edit_message(error))),
             Err(_) => {}
         }
-        self.edit_save_ended(result.err());
+        self.edit_ask(|flow| flow.save_ended(result.err()));
     }
 
     /// Takes the panel out of the compositor before that goes; [`App::restore_photo_edit`] puts it in the new one.

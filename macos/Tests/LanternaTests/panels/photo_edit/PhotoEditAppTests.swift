@@ -44,7 +44,7 @@ final class PhotoEditAppTests: XCTestCase {
         XCTAssertTrue(controls.profile.rotate)
         openEditor()
         XCTAssertEqual(controls.settingsPanel?.photoEditOpen, true)
-        XCTAssertEqual(picture.frame.width, PhotoEditGeometry.pictureWidth(windowWidth: whole.width))
+        XCTAssertEqual(picture.frame.width, CGFloat(editPictureWidth(windowWidth: Double(whole.width))))
         XCTAssertLessThan(picture.frame.width, whole.width)
         XCTAssertFalse(controls.profile.rotate)
         XCTAssertTrue(controls.bar.edit.isActive)

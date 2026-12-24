@@ -4,8 +4,6 @@
 use lanterna_core::panels::photo_edit::PartId;
 
 use super::EditUi;
-use super::geometry::{handle_arms, outside, whole_at_the_border};
-use crate::controls::layout::Rect;
 use crate::draw::paint::{Painter, line};
 use crate::theme::{self, Color};
 
@@ -21,29 +19,23 @@ pub fn draw_crop(p: &Painter, edit: &EditUi, size: (f32, f32)) {
     let Some(frame) = edit.panel.crop_frame() else {
         return;
     };
-    let scale = edit.scale.max(f64::MIN_POSITIVE) as f32;
-    // Whole pixels, so that nothing of the frame is blurred.
-    let dip = |v: f64| v.round() as f32 / scale;
-    let [x, y, w, h] = frame.rect();
-    let (left, top, right, bottom) = (dip(x), dip(y), dip(x + w), dip(y + h));
-    let r = Rect::new(left, top, right - left, bottom - top);
-    for part in outside(size, r) {
+    let shape = frame.shape(size, edit.scale as f32, THICK);
+    for part in shape.outside {
         p.fill_rrect(part, 0.0, OUTSIDE);
     }
     let focused = edit.panel.focus_visible && edit.panel.focus() == PartId::CropFrame;
     let color = if focused { theme::FOCUS_RING } else { LINE };
     if edit.framing || focused {
-        for [x1, y1, x2, y2] in frame.thirds() {
-            let (a, b) = ((dip(x1), dip(y1)), (dip(x2), dip(y2)));
+        for (a, b) in shape.thirds {
             line(p, a, b, 2.0 * p.hairline, EDGE.faded(0.6));
             line(p, a, b, p.hairline, LINE.faded(0.75));
         }
     }
-    let r = whole_at_the_border(r, size, THICK);
+    let r = shape.frame;
     p.stroke_rrect(r.inflate(THICK, THICK), 0.0, THICK, EDGE);
     p.stroke_rrect(r, 0.0, THICK, color);
-    for (width, stroke) in [(THICK * 2.0 + 2.5, EDGE), (THICK * 2.0, color)] {
-        for (a, b) in handle_arms(r, width) {
+    for ((width, arms), stroke) in shape.arms.into_iter().zip([EDGE, color]) {
+        for (a, b) in arms {
             line(p, a, b, width, stroke);
         }
     }

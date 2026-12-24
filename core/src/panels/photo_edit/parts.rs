@@ -94,6 +94,14 @@ impl PartId {
     pub const fn code(self) -> i32 {
         self as i32
     }
+
+    /// A text that a screen reader reads aloud when it comes or changes: the user is not on it.
+    pub const fn is_spoken(self) -> bool {
+        matches!(
+            self,
+            Self::PageText | Self::Losses | Self::Message | Self::Saving | Self::PickGrayHint
+        )
+    }
 }
 
 /// The pages of adjustments.

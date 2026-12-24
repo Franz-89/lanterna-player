@@ -15,7 +15,7 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         crate::panels::photo_edit::crop::draw_crop(
             p,
             edit,
-            (crate::panels::photo_edit::geometry::picture_width(w), h),
+            (lanterna_core::panels::photo_edit::picture_width(w, 1.0), h),
         );
         p.snap.pop();
     }

@@ -15,76 +15,13 @@ private func part(
 ) -> EditorPart {
     EditorPart(
         id: id, rect: place, visible: place, scrolls: false, kind: kind, name: name, value: value, tone: .plain, enabled: enabled,
-        focused: focused, hovered: false, pressed: false, spoken: spoken)
+        focused: focused, hovered: false, pressed: false, spoken: spoken, mayNeedTip: false)
 }
 
 private func panel(_ parts: [EditorPart], focus: Int32 = 0) -> EditorView {
     EditorView(
         parts: parts, viewport: rect(0, 60, 360, 600), footerTop: nil, scroll: 0, maxScroll: 0, focusVisible: false, focus: focus,
         crop: nil, needsPicture: false, settles: false, leaving: false, closed: false)
-}
-
-@Suite struct PhotoEditGeometryTests {
-    @Test func thePictureGetsTheRoomBesideThePanelWhenThereIsEnough() {
-        #expect(PhotoEditGeometry.pictureWidth(windowWidth: 1600) == 1600 - Theme.settingsW - 2 * Theme.settingsInset)
-        // The panel covers the picture of a narrow window.
-        #expect(PhotoEditGeometry.pictureWidth(windowWidth: 480) == 480)
-        let narrowest = Theme.settingsW + 2 * Theme.settingsInset + PhotoEditGeometry.pictureMinW
-        #expect(PhotoEditGeometry.pictureWidth(windowWidth: narrowest) == PhotoEditGeometry.pictureMinW)
-        #expect(PhotoEditGeometry.pictureWidth(windowWidth: narrowest - 1) == narrowest - 1)
-    }
-
-    @Test func whatIsCutAwayIsDarkenedOnceAndTheRestNotAtAll() {
-        let size = CGSize(width: 800, height: 600)
-        for frame in [
-            CGRect(x: 100, y: 50, width: 300, height: 200), CGRect(origin: .zero, size: size),
-            // The picture is zoomed in: the frame goes past the window.
-            CGRect(x: -200, y: 100, width: 2000, height: 100), CGRect(x: 900, y: 700, width: 50, height: 50),
-        ] {
-            let dark = PhotoEditGeometry.outside(size: size, frame: frame)
-            #expect(dark.allSatisfy { $0.width >= 0 && $0.height >= 0 }, "\(frame)")
-            for x in stride(from: 5.0, to: 800, by: 10) {
-                for y in stride(from: 5.0, to: 600, by: 10) {
-                    let point = CGPoint(x: x, y: y)
-                    #expect(dark.filter { $0.contains(point) }.count == (frame.contains(point) ? 0 : 1), "\(frame) \(point)")
-                }
-            }
-        }
-    }
-
-    @Test func theFrameOfTheWholePictureStaysInsideTheBorder() {
-        let size = CGSize(width: 800, height: 600)
-        let frame = CGRect(x: 0, y: 100, width: 800, height: 400)
-        #expect(PhotoEditGeometry.wholeAtTheBorder(frame, size: size, by: 2) == CGRect(x: 2, y: 100, width: 796, height: 400))
-        let inside = CGRect(x: 50, y: 60, width: 100, height: 90)
-        #expect(PhotoEditGeometry.wholeAtTheBorder(inside, size: size, by: 2) == inside)
-    }
-
-    @Test func theFrameHasAHandleAtEachCornerAndEdge() {
-        let frame = CGRect(x: 100, y: 100, width: 300, height: 200)
-        let arms = PhotoEditGeometry.handleArms(frame, width: 3)
-        // Two strokes at each corner, one at each edge.
-        #expect(arms.count == 12)
-        for arm in arms {
-            #expect(arm.from.x == arm.to.x || arm.from.y == arm.to.y)
-            let onEdge = [frame.minX, frame.maxX].contains(arm.from.x) || [frame.minY, frame.maxY].contains(arm.from.y)
-            #expect(onEdge)
-        }
-    }
-
-    @Test func pixelsBecomePointsOfTheScreen() {
-        #expect(PhotoEditGeometry.points(rect(10, 20, 100.4, 50), scale: 2) == CGRect(x: 5, y: 10, width: 50, height: 25))
-        #expect(PhotoEditGeometry.point(3, 4, scale: 1) == CGPoint(x: 3, y: 4))
-    }
-
-    @Test func theNameOfAnIconStaysInThePanel() {
-        let left = PhotoEditGeometry.tipRect(part: CGRect(x: 18, y: 200, width: 36, height: 36), width: 120)
-        #expect(left.minX == Theme.settingsInset && left.maxY < 200)
-        let right = PhotoEditGeometry.tipRect(part: CGRect(x: 310, y: 200, width: 36, height: 36), width: 120)
-        #expect(right.maxX == Theme.settingsW - Theme.settingsInset)
-        // No room above: below.
-        #expect(PhotoEditGeometry.tipRect(part: CGRect(x: 100, y: 10, width: 36, height: 36), width: 60).minY > 46)
-    }
 }
 
 @Suite struct PhotoEditTextTests {
@@ -103,7 +40,6 @@ private func panel(_ parts: [EditorPart], focus: Int32 = 0) -> EditorView {
         #expect(!part(1, .button(primary: false, icon: nil), "Save a copy", at: place).showsItsName(width: width))
         #expect(part(1, .segment(selected: false), "16:9", at: place).showsItsName(width: width))
         #expect(!part(1, .segment(selected: false), "Original", at: place).showsItsName(width: width))
-        #expect(!part(1, .title, "Edit picture").mayNeedTip)
     }
 
     @Test func aLongNoteTakesMoreLinesInTheSameWidth() {
@@ -204,8 +140,8 @@ private func panel(_ parts: [EditorPart], focus: Int32 = 0) -> EditorView {
 
     @Test func theCropFrameIsOneElementAndLetsThePointerThrough() {
         let frame = EditorCropFrame(
-            id: 40, rect: rect(100, 100, 400, 300), thirds: [], name: "Crop", value: "400 x 300", focused: false, dragged: false)
-        let view = CropFrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), crop: frame, focusVisible: false)
+            id: 40, rect: rect(100, 100, 400, 300), name: "Crop", value: "400 x 300", focused: false, dragged: false)
+        let view = CropFrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), crop: frame, focusVisible: false) { _, _, _ in nil }
         var asked = 0
         view.onFocus = { asked += 1 }
         #expect(view.isAccessibilityElement())
