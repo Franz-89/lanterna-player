@@ -1715,12 +1715,14 @@ Still to do, found during this work:
 
 - [x] Core: rotating a JPEG in the viewer (key, button, menu) writes the EXIF orientation in the file: no new compression, nothing else in the file changes, safe write (a failure leaves the original as it was). Several quarter turns in a row are written once
 - [x] Other formats, read-only files and files the system does not let us write: the rotation stays on the view only; a JPEG that cannot be written shows a notice
-- [ ] Choose whether TIFF (same tag, two bytes) and HEIC (`irot` box, shared by several items) get the same; PNG and WebP need a chunk with checksum or header changes
+- [x] TIFF (same tag) and HEIC (`irot` of the picture with its thumbnail and maps, or one added in a checked copy) are saved in the file too; tests on built files and on copies of the 15 phone photos
+- PNG, WebP and AVIF turn on the view only: PNG and WebP would need a chunk with checksum or header changes
 - [x] Files with a gain map, a motion clip or a Live Photo identifier keep them after the write; tests on each
 - [x] The three apps show the notice; cards. No playlist shows picture thumbnails, so there is none to refresh
 - [x] A turn left a black window on JPEG files with an index of pictures (iPhone, Ultra HDR) and on icons: fixed, with a test on every still format
 - [x] Checks in the real Windows app: an iPhone photo turned, saved and opened again; a read-only file (notice, file unchanged); four turns on JPEG, PNG, BMP, TIFF, WebP still and animated, AVIF, JPEG 2000, JPEG XL, EXR, HDR, QOI, TGA, PPM, ICO and CUR
-- [ ] The same on macOS and Linux, and a HEIC on all three
+- [x] A HEIC and a TIFF in the real Windows app: turned, saved, opened again
+- [ ] The same on macOS and Linux
 - [x] `docs/core-spec.md` says that a turned JPEG is saved in the file
 
 #### 7.M.2 Prototype and measures

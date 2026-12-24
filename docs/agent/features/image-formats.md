@@ -5,9 +5,9 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:43:37+01:00
+timestamp: 2026-12-24T21:21:07+01:00
 covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/decoder.rs, core/src/image/format.rs, core/src/image/heif/**, core/src/image/heif.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/mirror.rs, core/src/engine/player/refine.rs, core/tests/common/heif.rs, core/tests/integration/heif.rs, core/tests/integration/image.rs, core/tests/integration/orientation.rs, core/tests/fixtures/image/**]
-src_hash: ed55e5f61829
+src_hash: acb21b1b4464
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
@@ -17,7 +17,7 @@ FLOW:
 2. `load_file` sends `loadfile` with `load_options`; `FileCtx::image` keeps `Sniffed`.
 3. `on_preloaded`: `media_kind_from_tracks(tracks, sniffed)` → `MediaKind::Image`; no file preferences, resume, track choice.
 4. `MediaInfo.image` = `ImageDetails`; `duration` = one pass when `has_timeline`, else 0; `video_rotation` from EXIF orientation.
-DATA: `Sniffed { format, animated, frame_count, loop_count (0 = forever, n = passes), duration of one pass, orientation 1..=8, tiles (`TileColours`, for HEIC or AVIF joined from tiles) }`. Nothing is stored: `FileCtx::key` is None for images, so no resume, recent entry, rotation or speed is remembered (a turned JPEG is saved in the file itself: features/photo-rotation).
+DATA: `Sniffed { format, animated, frame_count, loop_count (0 = forever, n = passes), duration of one pass, orientation 1..=8, tiles (`TileColours`, for HEIC or AVIF joined from tiles) }`. Nothing is stored: `FileCtx::key` is None for images, so no resume, recent entry, rotation or speed is remembered (a turned JPEG, HEIC or TIFF is saved in the file itself: features/photo-rotation).
 CONTRACT:
 - `ImageFormat`, `ImageDetails`, `MediaKind::Image`, `IMAGE_EXTENSIONS`. `MediaProfile::for_info` (features/media-formats) says what an image offers.
 - Zoom and pan: apps send `Player::zoom_image(factor, cursor)`, `pan_image`, `toggle_image_actual_size`, `reset_image_view` and read `image_view() → ImageViewState { scale, fit, pannable }` (None for other files and in a 360 view). Units are physical pixels, cursor from viewport top left. Maths in core/src/image/view.rs (no mpv); core/src/engine/player/image_view.rs turns it into file-local `video-zoom`, `video-pan-x/y`. Viewport comes from mpv `osd-dimensions`, image size from `video-params`: apps report nothing.
