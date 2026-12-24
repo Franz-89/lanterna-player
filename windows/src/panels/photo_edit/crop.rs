@@ -12,11 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParamet
 use super::EditUi;
 use crate::draw::Ui;
 use crate::draw::gfx::{Canvas, Gfx, Panel, Result};
-use crate::platform::util::Rect;
 use crate::theme::{self, Color};
-
-/// Length of the arms of a handle, in dip.
-const ARM: f32 = 18.0;
 
 /// The colours and the thickness of the frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -127,80 +123,24 @@ impl CropLayer {
 }
 
 fn draw_frame(c: &Canvas, size: (f32, f32), frame: &CropFrame, edit: &EditUi, look: Look) {
-    // Whole pixels, so that nothing of the frame is blurred.
-    let dip = |v: f64| v.round() as f32 / c.scale;
-    let [x, y, w, h] = frame.rect();
-    let (left, top, right, bottom) = (dip(x), dip(y), dip(x + w), dip(y + h));
-    let r = Rect::new(left, top, right - left, bottom - top);
-    for part in outside(size, r) {
+    let shape = frame.shape(size, c.scale, look.thick);
+    for part in shape.outside {
         c.fill_rrect(part, 0.0, look.outside);
     }
     let focused = edit.panel.focus_visible && edit.panel.focus() == PartId::CropFrame;
     let line = if focused { look.focus } else { look.line };
     if edit.framing || focused {
-        for [x1, y1, x2, y2] in frame.thirds() {
-            let (a, b) = ((dip(x1), dip(y1)), (dip(x2), dip(y2)));
+        for (a, b) in shape.thirds {
             c.line(a, b, 2.0 * c.hairline(), look.edge.faded(0.6));
             c.line(a, b, c.hairline(), look.line.faded(0.75));
         }
     }
-    let thick = look.thick;
-    let r = whole_at_the_border(r, size, thick);
+    let (r, thick) = (shape.frame, look.thick);
     c.stroke_rrect(r.inflate(thick, thick), 0.0, thick, look.edge);
     c.stroke_rrect(r, 0.0, thick, line);
-    for (width, color) in [(thick * 2.0 + 2.5, look.edge), (thick * 2.0, line)] {
-        for (a, b) in handle_arms(r, width) {
+    for ((width, arms), color) in shape.arms.into_iter().zip([look.edge, line]) {
+        for (a, b) in arms {
             c.line(a, b, width, color);
         }
     }
-}
-
-/// The frame around the whole picture lies on the border of the window: it is drawn far enough inside for its
-/// handles to show whole.
-pub(super) fn whole_at_the_border(r: Rect, size: (f32, f32), by: f32) -> Rect {
-    let inside = |at: f32, end: f32| {
-        if at.abs() < by {
-            by
-        } else if (end - at).abs() < by {
-            end - by
-        } else {
-            at
-        }
-    };
-    let (x, right) = (inside(r.x, size.0), inside(r.right(), size.0));
-    let (y, bottom) = (inside(r.y, size.1), inside(r.bottom(), size.1));
-    Rect::new(x, y, right - x, bottom - y)
-}
-
-/// What of a surface of `size` is outside `r`: above, below, left, right.
-pub(super) fn outside(size: (f32, f32), r: Rect) -> [Rect; 4] {
-    let (w, h) = size;
-    let (x1, y1) = (r.x.clamp(0.0, w), r.y.clamp(0.0, h));
-    let (x2, y2) = (r.right().clamp(x1, w), r.bottom().clamp(y1, h));
-    [
-        Rect::new(0.0, 0.0, w, y1),
-        Rect::new(0.0, y2, w, h - y2),
-        Rect::new(0.0, y1, x1, y2 - y1),
-        Rect::new(x2, y1, w - x2, y2 - y1),
-    ]
-}
-
-/// The strokes of the handles, `width` thick: two at each corner, one in the middle of each edge.
-fn handle_arms(r: Rect, width: f32) -> Vec<((f32, f32), (f32, f32))> {
-    let arm = ARM.min(r.w / 3.0).min(r.h / 3.0);
-    // Reaches the outer side of the other arm, so that the corner is full.
-    let over = width / 2.0;
-    let (cx, cy) = r.center();
-    let mut arms = Vec::with_capacity(12);
-    for (x, dx) in [(r.x, 1.0), (r.right(), -1.0)] {
-        for (y, dy) in [(r.y, 1.0), (r.bottom(), -1.0)] {
-            arms.push(((x - dx * over, y), (x + dx * arm, y)));
-            arms.push(((x, y - dy * over), (x, y + dy * arm)));
-        }
-        arms.push(((x, cy - arm / 2.0), (x, cy + arm / 2.0)));
-    }
-    for y in [r.y, r.bottom()] {
-        arms.push(((cx - arm / 2.0, y), (cx + arm / 2.0, y)));
-    }
-    arms
 }

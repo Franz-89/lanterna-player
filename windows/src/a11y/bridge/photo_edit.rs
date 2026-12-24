@@ -13,15 +13,6 @@ pub(crate) struct Heard {
     focus: PartId,
 }
 
-/// The texts that are read aloud when they come or change: the user is not on them.
-const SPOKEN: [PartId; 5] = [
-    PartId::PageText,
-    PartId::Losses,
-    PartId::Message,
-    PartId::Saving,
-    PartId::PickGrayHint,
-];
-
 pub(crate) fn part_info(part: &PartView) -> Info {
     let mut info = Info::new(
         part.name.as_str(),
@@ -97,7 +88,7 @@ fn frame_info(panel: &EditPanel) -> Info {
 pub(crate) fn to_say(before: &[Snapshot], after: &[Snapshot]) -> Vec<String> {
     after
         .iter()
-        .filter(|now| matches!(now.id, ElemId::EditPart(id) if SPOKEN.contains(&id)))
+        .filter(|now| matches!(now.id, ElemId::EditPart(id) if id.is_spoken()))
         .filter(|now| {
             let was = before.iter().find(|was| was.id == now.id);
             was.is_none_or(|was| was.name != now.name)
@@ -171,9 +162,9 @@ impl App {
     }
 
     /// The part is there and an assistive client may use it like the pointer.
-    fn edit_part_usable(&self, id: PartId) -> bool {
-        self.edit_panel()
-            .is_some_and(|p| p.parts().iter().any(|part| part.id == id && part.enabled))
+    fn edit_part_usable(&mut self, id: PartId) -> bool {
+        self.edit_parts()
+            .is_some_and(|(flow, panel)| flow.usable_part(panel, id.code()).is_some())
     }
 
     pub(crate) fn edit_press(&mut self, id: PartId) -> bool {

@@ -1,31 +1,13 @@
 //! The picture beside the panel: the room it has in the window, and where it lies for the crop frame.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use lanterna_core::panels::photo_edit::Tab;
+use lanterna_core::panels::photo_edit::{
+    EditPanel, PICTURE_FOLLOW, PICTURE_FOLLOW_EVERY, picture_width,
+};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, MoveWindow, SetTimer};
 
 use crate::app::{App, TIMER_EDIT_FOLLOW};
-use crate::theme;
-
-/// Least width of the picture beside the panel, in dip. In a narrower window the panel covers the picture.
-const PICTURE_MIN_W: f32 = 240.0;
-/// How long after a change the place of the picture is read again, and how often: the player reports the size of its
-/// window, the zoom and the crop tool a few frames later.
-const FOLLOW: Duration = Duration::from_millis(600);
-const FOLLOW_EVERY_MS: u32 = 30;
-
-/// Width in pixels of the picture in a window `window_w` pixels wide while the editor is open.
-pub(super) fn picture_width(window_w: i32, scale: f32) -> i32 {
-    // As far from the panel as the panel is from the window, so that the frame can be taken hold of there.
-    let panel = (theme::SETTINGS_W + 2.0 * theme::SETTINGS_INSET) * scale;
-    let left = window_w as f32 - panel;
-    if left >= PICTURE_MIN_W * scale {
-        left.round() as i32
-    } else {
-        window_w
-    }
-}
 
 impl App {
     /// The window of the player fills the client area, or what the editor leaves of it: the crop frame would lie
@@ -36,7 +18,7 @@ impl App {
         }
         let (w, h) = self.client();
         let w = if self.editing() {
-            picture_width(w, self.scale)
+            picture_width(w as f32, self.scale) as i32
         } else {
             w
         };
@@ -54,31 +36,25 @@ impl App {
         }
     }
 
-    /// The crop frame is on the picture, or the next click on it picks the gray point.
-    fn edit_needs_picture(&self) -> bool {
-        self.edit_panel()
-            .is_some_and(|panel| panel.tab() == Tab::Crop || panel.picking_gray())
-    }
-
     /// The picture moves on the surface: its place is read now, and again until the player has followed.
     pub(crate) fn edit_follow_picture(&mut self) {
-        let wanted = self.edit_needs_picture();
+        let wanted = self.edit_panel().is_some_and(EditPanel::needs_picture);
         if let Some(editing) = &mut self.photo_edit.open
             && wanted
         {
-            editing.follow_until = Instant::now() + FOLLOW;
+            editing.follow_until = Instant::now() + PICTURE_FOLLOW;
             if !editing.follow_timer {
                 // SAFETY: plain timer call on our own window.
-                editing.follow_timer = unsafe {
-                    SetTimer(Some(self.hwnd), TIMER_EDIT_FOLLOW, FOLLOW_EVERY_MS, None) != 0
-                };
+                let every = PICTURE_FOLLOW_EVERY.as_millis() as u32;
+                editing.follow_timer =
+                    unsafe { SetTimer(Some(self.hwnd), TIMER_EDIT_FOLLOW, every, None) != 0 };
             }
             self.read_edit_picture();
         }
     }
 
     pub fn on_edit_follow_timer(&mut self) {
-        let wanted = self.edit_needs_picture();
+        let wanted = self.edit_panel().is_some_and(EditPanel::needs_picture);
         if wanted {
             self.read_edit_picture();
         }
