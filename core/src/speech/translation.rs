@@ -19,7 +19,7 @@ use super::generation::StartFailure;
 use super::model_policy::{CALIBRATION_LINES, CalibrationOutcome, classify};
 use super::planner::{self, PlanRequest, done_ranges, gaps, merge_ranges};
 use super::process::IDLE_STOP_SECS;
-use super::sidecar;
+use super::request::{Completed, OnComplete};
 use super::source::{CANCELLED, TrackSource, load_cues_cancellable};
 use super::srt::Cue;
 use super::translate::{
@@ -70,9 +70,8 @@ pub struct TranslationConfig<'a> {
     /// Whether the covered ranges are sent after every progress report, even when the entry has no
     /// lines yet, instead of only together with a track.
     pub covered_after_progress: bool,
-    /// Copy the finished translation next to the video (`Settings::save_subtitles_next_to_video`; a change
-    /// applies to the next run).
-    pub save_next_to_video: bool,
+    /// Told when the run completes with lines.
+    pub on_complete: Option<&'a OnComplete>,
 }
 
 /// The phases the loop itself reports.
@@ -321,12 +320,15 @@ pub fn run_translation(
                             Err(e) => {
                                 log::warn!("translate: cannot mark the translation complete: {e}");
                             }
-                            Ok(()) if !cache.cues().is_empty() => sidecar::save_complete(
-                                config.save_next_to_video,
-                                cache.srt_path(),
-                                config.media,
-                                Some(config.target),
-                            ),
+                            Ok(()) if !cache.cues().is_empty() => {
+                                if let Some(told) = config.on_complete {
+                                    told(Completed {
+                                        srt: cache.srt_path(),
+                                        media: config.media,
+                                        language: Some(config.target),
+                                    });
+                                }
+                            }
                             Ok(()) => {}
                         }
                         report(&mut emit, &cache, 100);

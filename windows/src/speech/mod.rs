@@ -13,12 +13,12 @@ pub mod platform;
 pub mod procs;
 pub mod translate;
 
-pub use lanterna_core::speech::controller::Input;
 pub use lanterna_core::speech::events::file_changed;
 pub use lanterna_core::speech::install::Part;
 pub use lanterna_core::speech::run::{
     Dirs, Fail, Phase, SpeechEvent, TFail, TPhase, TranslateEvent,
 };
+pub use lanterna_core::subtitles::controller::Input;
 
 /// `%LOCALAPPDATA%\Lanterna\models` and `...\subtitles`. A debug build started with
 /// `--profile-dir` keeps both inside it (or the models in `--models-dir`), so a test never

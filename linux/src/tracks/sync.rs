@@ -11,7 +11,8 @@ use lanterna_core::TrackKind;
 use lanterna_core::media::tracks::sync::{
     Correction, Refusal, SyncError, SyncRequest, Synced, spawn_worker, stepped_progress,
 };
-use lanterna_core::speech::source::{audio_stream_index, is_image_codec};
+use lanterna_core::speech::source::is_image_codec;
+use lanterna_core::subtitles::source::audio_stream_index;
 
 use crate::app::controller::Raw;
 use crate::app::state::Inner;

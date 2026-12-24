@@ -72,10 +72,16 @@ fn flatten(text: &str) -> String {
 }
 
 /// The user message for one batch. Everything is in one message because Gemma has no system role.
-/// Line breaks inside a cue travel as ` / `.
-pub fn build_prompt(context: &[String], lines: &[String], target_name: &str) -> String {
+/// Line breaks inside a cue travel as ` / `. `prompt_lines` is what the lines are called in the
+/// request ("subtitle lines").
+pub fn build_prompt(
+    context: &[String],
+    lines: &[String],
+    target_name: &str,
+    prompt_lines: &str,
+) -> String {
     let mut p = format!(
-        "Translate these numbered subtitle lines into {target_name}.\n\
+        "Translate these numbered {prompt_lines} into {target_name}.\n\
          Rules:\n\
          - Reply with exactly {} lines, numbered like the input (\"1. text\"), same numbers, same order.\n\
          - Translate only. No explanations, no notes, no quotation marks added.\n\
@@ -211,14 +217,22 @@ pub struct ChatClient {
     /// For example `http://127.0.0.1:8081`.
     pub base_url: String,
     pub model: String,
+    /// What the lines are called in the prompt (see [`build_prompt`]).
+    pub prompt_lines: &'static str,
     pub timeout: Duration,
     /// The key the server was started with (`--api-key`), sent as `Authorization: Bearer <key>`.
     pub api_key: Option<String>,
 }
 
 impl ChatClient {
-    pub fn new(transport: Arc<dyn HttpTransport>, base_url: &str, model: &str) -> Self {
+    pub fn new(
+        transport: Arc<dyn HttpTransport>,
+        base_url: &str,
+        model: &str,
+        prompt_lines: &'static str,
+    ) -> Self {
         Self {
+            prompt_lines,
             transport,
             base_url: base_url.to_string(),
             model: model.to_string(),
@@ -262,7 +276,7 @@ impl ChatClient {
         target_name: &str,
     ) -> Result<Vec<String>, SpeechError> {
         let reply = self.complete_reply(
-            &build_prompt(context, lines, target_name),
+            &build_prompt(context, lines, target_name, self.prompt_lines),
             max_tokens_for(lines),
         )?;
         if reply.truncated {

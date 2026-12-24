@@ -1,14 +1,11 @@
 //! The driver over a fake application: whatever is asked for is answered, whatever happens to it.
 
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::speech::CpuCheck;
-use crate::speech::model_policy::{GIB, Gpu};
-use crate::speech::platform::fake::{Behaviour, Fake, Reply, hardware};
-use crate::speech::run::{Lookup, Source, TPhase};
-use crate::speech::runtime::{Engine, Resolution};
+use crate::speech::platform::fake::{Behaviour, Fake, Reply};
+use crate::speech::request::{RecognitionRequest, TranslationLookup, TranslationRequest, Verdicts};
+use crate::speech::run::{Lookup, Outcome, Source, TOutcome, TPhase};
 
 fn driver(fake: Fake) -> (Driver<Fake>, Arc<Fake>) {
     let (dirs, fake) = (fake.dirs(), Arc::new(fake));
@@ -36,34 +33,39 @@ fn wait(fake: &Fake, matches: impl Fn(&SpeechEvent) -> bool) -> SpeechEvent {
 }
 
 fn generation(fake: &Fake, session: u64) -> Work {
-    Work::Generate(GenerationRequest {
-        session,
-        media: fake.film(),
-        duration: 60.0,
-        audio_index: 0,
-        choice: Default::default(),
-        turbo_rtf: None,
-        language: None,
+    Work::Generate {
+        request: RecognitionRequest {
+            session,
+            media: fake.film(),
+            duration: 60.0,
+            audio_index: 0,
+            choice: Default::default(),
+            turbo_rtf: None,
+            language: None,
+            max_line: None,
+        },
         save_next_to_video: false,
-    })
+    }
 }
 
 fn translation(fake: &Fake, session: u64) -> Work {
-    Work::Translate(TranslationRequest {
-        session,
-        silent: true,
-        setup_only: false,
-        force_calibration: false,
-        choice: Default::default(),
-        verdicts: Verdicts::default(),
-        media: fake.film(),
-        duration: 60.0,
-        source: Source::Generated { key: "k".into() },
-        source_tag: "k".into(),
-        target: "it".into(),
-        target_name: "Italian".into(),
+    Work::Translate {
+        request: TranslationRequest {
+            session,
+            silent: true,
+            setup_only: false,
+            force_calibration: false,
+            choice: Default::default(),
+            verdicts: Verdicts::default(),
+            media: fake.film(),
+            duration: 60.0,
+            source: Source::Generated { key: "k".into() },
+            source_tag: "k".into(),
+            target: "it".into(),
+            target_name: "Italian".into(),
+        },
         save_next_to_video: false,
-    })
+    }
 }
 
 fn finished(session: u64) -> impl Fn(&SpeechEvent) -> bool {
@@ -119,7 +121,7 @@ fn a_deletion_waits_for_the_server_that_has_the_model_open() {
         assert!(Instant::now() < deadline, "{:?}", fake.events());
         std::thread::sleep(Duration::from_millis(5));
     }
-    let slot = driver.generation.as_ref().unwrap().slot.clone();
+    let slot = driver.runner().recognition().unwrap().slot.clone();
     assert!(driver.dirs().models.is_dir());
     driver.work(Work::DeleteModels);
     let deleted = wait(&fake, |e| matches!(e, SpeechEvent::ModelsDeleted(_)));
@@ -167,40 +169,6 @@ fn lookup(path: &str) -> TranslationLookup {
         target: "it".into(),
         source_tag: "k".into(),
     }
-}
-
-#[test]
-fn what_this_computer_can_do_comes_from_its_hardware_its_engine_and_its_files() {
-    let models = PathBuf::from("/no/models");
-    let look = |fake: &Fake, verdicts: &Verdicts| {
-        local_engine(fake, &models, TranslationChoice::Auto, verdicts)
-    };
-    let fake = Fake::new(heard);
-    let local = look(&fake, &Verdicts::default());
-    assert!(!local.unavailable && !local.ready && !local.calibrates && local.definitive);
-
-    // Without a card the processor has to prove itself first.
-    let mut fake = Fake::new(heard);
-    fake.hardware = hardware(Gpu::None, 0);
-    let exe = PathBuf::from("/engine/server");
-    fake.engine = Resolution::Found(Engine { exe, gpu: false });
-    assert!(look(&fake, &Verdicts::default()).calibrates);
-    // Little free memory may pass, a slow processor does not.
-    fake.ram = 0;
-    let local = look(&fake, &Verdicts::default());
-    assert!(local.unavailable && local.passing);
-    fake.ram = 8 * GIB;
-    let slow = Verdicts {
-        saved: Some(CpuCheck {
-            cpu: "Test CPU".into(),
-            model: crate::speech::TranslationModel::Light.id().into(),
-            secs: 90.0,
-            limit: 20.0,
-        }),
-        session: None,
-    };
-    let local = look(&fake, &slow);
-    assert!(local.unavailable && !local.calibrates && !local.passing);
 }
 
 #[test]

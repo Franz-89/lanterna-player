@@ -5,11 +5,11 @@ description: The macOS side of generated and translated subtitles - the Rust Spe
 tags: [speech, macos, swift, uniffi, metal]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T02:00:46+01:00
+timestamp: 2026-12-24T17:33:28+01:00
 covers: [macos/Sources/Lanterna/speech/**, macos/Tests/LanternaTests/speech/**, macos/ffi/src/speech/**, macos/ffi/src/speech_ctl/**, macos/ffi/src/speech_ctl.rs]
-src_hash: 5256d6a0d59b
+src_hash: 47b60b2f7083
 ---
-PURPOSE: run the shared speech engine on a Mac. `SpeechController` (an exported UniFFI object) drives the shared controller of core; Swift only reports playback, draws questions with the native dialog and shows messages.
+PURPOSE: run the shared speech engine on a Mac. `SpeechController` (an exported UniFFI object) drives the shared controller of core `subtitles`; Swift only reports playback, draws questions with the native dialog and shows messages.
 ENTRY: `macos/ffi/src/speech_ctl.rs` (`SpeechController`, `SpeechHost` trait implemented by Swift), `macos/Sources/Lanterna/speech/SpeechUI.swift` (the host), `SettingsController+Speech.swift`
 - Swift → Rust: `opening`, `open_refused`, `loaded(SpeechMedia)`, `closed`, `tracks_changed`, `state_changed`, `surroundings_changed` (settings, language, cast), `user_chose_subtitle`, `translate_auto_changed` (before the setting is saved), `settings_open_changed`, `toggle_generation`, `set_spoken_language`, `toggle_translation`, `answer`, `answer_auto`, `answer_delete`, `delete_models`, `menu_state`, `translation_original` (the track the shown translation was made from, for the second subtitle's "show the original"), `space_used`, `shutdown`
 - Rust → Swift (`SpeechHost`): `message`, `ask`, `confirm_delete`, `settings_changed`, `auto_ask`, `auto_withdraw`, `working_changed`, `settings`, `update_settings`, `interface_language`, `cast_active`
@@ -32,5 +32,5 @@ GOTCHAS:
 - `SpeechHost` methods can arrive on any thread: UI code must hop to main; `castActive` is mirrored from the cast controller.
 - ffmpeg for audio chunks comes from `FfmpegLocator` (the bundled `Contents/Frameworks/ffmpeg` in release builds).
 - Anything cached for the translation (key, stamp) is the shared core cache; macOS adds nothing of its own.
-CHANGE: new menu state or message → `speech_ctl/types.rs` + `SpeechUI.swift` + i18n keys; what happens when → core `controller/`; processes, chip, words → `speech/`; the runs → core. Verify: `cargo test -p lanterna-ffi speech` (`speech_ctl/tests.rs` drives a real player), `swift test` (`SpeechSettingsMergeTests`).
+CHANGE: new menu state or message → `speech_ctl/types.rs` + `SpeechUI.swift` + i18n keys; what happens when → core `subtitles/controller/`; processes, chip, words → `speech/`; the runs → core. Verify: `cargo test -p lanterna-ffi speech` (`speech_ctl/tests.rs` drives a real player), `swift test` (`SpeechSettingsMergeTests`).
 SEE: features/speech-controller, features/speech-generation, features/speech-translation, features/speech-ui-windows, features/speech-ui-linux, integrations/uniffi-bridge, integrations/external-services, features/settings-panel-macos, features/cast-ui-macos, system/build-macos

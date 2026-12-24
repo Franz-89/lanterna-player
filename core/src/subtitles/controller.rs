@@ -15,21 +15,24 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::catalog::CpuCheck;
-use super::model_policy::Hardware;
-use super::run::{
-    Lookup, Outcome, Phase, Source, SpeechEvent, TFail, TPhase, TranslateEvent, models_busy,
-};
 use super::source::{
     TranslateAvail, audio_stream_index, follows_audio, generated_source, has_audio, shows_cached,
-    translate_avail, translation_target,
+    translate_avail,
 };
 use crate::settings::{Settings, SubtitleMode};
+use crate::speech::catalog::CpuCheck;
+use crate::speech::follow::Follow;
+use crate::speech::model_policy::Hardware;
+use crate::speech::request::{RecognitionRequest, TranslationLookup, TranslationRequest, Verdicts};
+use crate::speech::run::{
+    Lookup, Outcome, Phase, Source, SpeechEvent, TFail, TPhase, TranslateEvent, models_busy,
+};
+use crate::speech::source::translation_target;
 use crate::{Track, TrackKind};
 use automatic::Automatic;
 use generation::Generation;
 use swap::{Select, Swap, SwapFiles};
-use translation::{Follow, Translation};
+use translation::Translation;
 
 mod automatic;
 mod generation;

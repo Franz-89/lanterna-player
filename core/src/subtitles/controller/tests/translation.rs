@@ -75,7 +75,13 @@ fn a_translation_finds_its_source_starts_and_is_shown() {
             },
         )))
     };
-    let [Action::Work(Work::Translate(request))] = actions.as_slice() else {
+    let [
+        Action::Work(Work::Translate {
+            request,
+            save_next_to_video,
+        }),
+    ] = actions.as_slice()
+    else {
         panic!("{actions:?}");
     };
     assert_eq!(
@@ -84,7 +90,7 @@ fn a_translation_finds_its_source_starts_and_is_shown() {
     );
     assert_eq!(request.source_tag, "e3");
     assert_eq!(request.media, PathBuf::from(FILM));
-    assert!(!request.silent && !request.setup_only && request.save_next_to_video);
+    assert!(!request.silent && !request.setup_only && *save_next_to_video);
     b.t_phase(1, TPhase::Translating);
     assert_eq!(b.t_text(1), [format!("{ADD}, selected")]);
     assert_eq!(b.t_added(Some(8)), [""; 0]);

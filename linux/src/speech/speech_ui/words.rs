@@ -1,6 +1,6 @@
 //! The words of the generated and translated subtitles.
 
-use lanterna_core::speech::controller::{Notice, TrackTitle};
+use lanterna_core::subtitles::controller::{Notice, TrackTitle};
 
 use crate::dialogs::confirm::Buttons;
 use crate::i18n::{self, Key};

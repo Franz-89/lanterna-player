@@ -737,7 +737,7 @@ fn speech(s: &SpeechMenuState) -> core::SpeechMenu {
 }
 
 fn translate(s: &SpeechMenuState) -> core::TranslateMenu {
-    use lc::speech::source::TranslateAvail;
+    use lc::subtitles::source::TranslateAvail;
     let code = &s.translate_target;
     core::TranslateMenu {
         run: match s.translate_run {

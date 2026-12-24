@@ -3,11 +3,11 @@
 //! in short words (see [`word`]).
 
 use super::*;
-use crate::speech::auto_translate::Local;
 use crate::speech::events::ReplySender;
 use crate::speech::install::Part;
 use crate::speech::model_policy::{CpuInfo, GpuInfo};
 use crate::speech::run::{AskKind, Fail, Question, TOutcome};
+use crate::speech::runner::Local;
 use crate::speech::source::TrackSource;
 use crate::speech::{TranslationChoice, TranslationModel};
 
@@ -65,8 +65,10 @@ fn word(action: &Action) -> String {
     let file = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
     match action {
         Action::Work(work) => match work {
-            Work::Generate(r) => format!("generate {} of stream {}", r.session, r.audio_index),
-            Work::Translate(r) => format!(
+            Work::Generate { request: r, .. } => {
+                format!("generate {} of stream {}", r.session, r.audio_index)
+            }
+            Work::Translate { request: r, .. } => format!(
                 "translate {}{}{}{}",
                 r.session,
                 if r.setup_only { " setup" } else { "" },

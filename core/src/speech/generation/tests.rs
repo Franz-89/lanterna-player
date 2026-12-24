@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::*;
+use crate::speech::request::OnComplete;
 use crate::speech::srt::Cue;
+use crate::subtitles::caller;
 
 type ExtractScript<'a> = Box<dyn FnMut(f64, f64) -> Result<Vec<u8>, ExtractError> + 'a>;
 type TranscribeScript<'a> =
@@ -132,6 +134,8 @@ struct Setup {
     position: AtomicU64,
     stop: AtomicBool,
     feed: Feed,
+    /// Saves the finished text next to the video, as the film subtitles do.
+    save: OnComplete,
 }
 
 impl Setup {
@@ -147,6 +151,7 @@ impl Setup {
             position: AtomicU64::new(0f64.to_bits()),
             stop: AtomicBool::new(false),
             feed: Feed::default(),
+            save: caller(true).on_complete.unwrap(),
         }
     }
 
@@ -168,7 +173,7 @@ impl Setup {
             stop: &self.stop,
             feed: &self.feed,
             feed_run,
-            save_next_to_video: true,
+            on_complete: Some(&self.save),
         }
     }
 
@@ -267,7 +272,8 @@ fn a_complete_generation_is_saved_next_to_the_video_and_a_partial_one_is_not() {
     // With the setting off nothing is written.
     let setup = Setup::new();
     let mut config = setup.config(75.0, Some("it"), WhisperModel::Small, 0);
-    config.save_next_to_video = false;
+    let keep = caller(false).on_complete;
+    config.on_complete = keep.as_ref();
     let mut fake = Fake::new(&setup.stop);
     let (outcome, _) = setup.run(&config, &mut fake);
     assert_eq!(outcome, GenerationOutcome::Complete);

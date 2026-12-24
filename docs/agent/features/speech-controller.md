@@ -5,17 +5,19 @@ description: The pure state machine every app drives for the speech features - i
 tags: [speech, state-machine, translation, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T10:32:29+01:00
-covers: [core/src/speech/controller.rs, core/src/speech/controller/**, core/src/speech/driver.rs, core/src/speech/driver/**]
-src_hash: d8d28923edc1
+timestamp: 2026-12-24T17:32:50+01:00
+covers: [core/src/subtitles/mod.rs, core/src/subtitles/controller.rs, core/src/subtitles/controller/**, core/src/subtitles/driver.rs, core/src/subtitles/driver/**]
+src_hash: 76bb200f5ae3
 ---
-PURPOSE: decide once, for Windows, Linux and macOS, what happens when a file loads, the audio changes, a thread answers or the user presses a button. `Controller::on(Input) -> Vec<Action>` has no lock, no thread and no callback, so a test replays any order of events; the apps translate their events into inputs, carry out the actions and own words, dialogs and drawing.
-ENTRY: core/src/speech/controller.rs (`Controller::on`, file loads, deletion of the models, read-only answers for menus and settings), controller/types.rs (`Input`, `Action`, `Work`, `PlayerWork`, `Notice`, `Change`, `Media`, `Playback`, `Surroundings`, `Abilities`)
+PURPOSE: the film subtitles (`core/src/subtitles`) over the recognition and translation of `core/src/speech`: decide once, for Windows, Linux and macOS, what happens when a file loads, the audio changes, a thread answers or the user presses a button. `Controller::on(Input) -> Vec<Action>` has no lock, no thread and no callback, so a test replays any order of events; the apps translate their events into inputs, carry out the actions and own words, dialogs and drawing.
+ENTRY: core/src/subtitles/controller.rs (`Controller::on`, file loads, deletion of the models, read-only answers for menus and settings), controller/types.rs (`Input`, `Action`, `Work`, `PlayerWork`, `Notice`, `Change`, `Media`, `Playback`, `Surroundings`, `Abilities`)
 - generation: controller/generation.rs (`start_generation`, `follow_audio`, `look_up_generated`)
-- translation: controller/translation.rs (`begin_translation`, `text_grew` and `Follow`, `translate_event`)
-- automatic translation: controller/automatic.rs (`check`, `Automatic`, `Engine`, `automatic_ended`, `sync_working`); the single rules are in `auto_translate.rs`
+- translation: controller/translation.rs (`begin_translation`, `text_grew` over `speech::follow::Follow`, `translate_event`)
+- automatic translation: controller/automatic.rs (`check`, `Automatic`, `Engine`, `automatic_ended`, `sync_working`); the single rules are in `subtitles/auto_translate.rs`
 - one track in the player: controller/swap.rs (`Swap`: wanted, shown, on its way)
-- driver: driver.rs (`Driver<P>::{work, job, moved_to}`, `PlayerJob::run`), needs `pinned-download`
+- driver: driver.rs (`Driver<P>::{work, job, moved_to, runner}`, `PlayerJob::run`) over `speech::runner::Runner`, needs `pinned-download`
+- what the runs are asked with: subtitles/mod.rs `caller` (the words of the download questions, "subtitle lines" for the prompt, the copy next to the video when the run completes)
+- what the tracks of the player say: `subtitles/source.rs` (features/speech-generation)
 - apps: `speech/speech_ui.rs` (Windows `App::speech_tell`/`speech_do`, Linux `Inner::speech_tell`/`speech_do`), `macos/ffi/src/speech_ctl.rs` (`Shared::tell`/`act`)
 FLOW:
 1. The app reports `Input::Surroundings` (settings, interface language, casting, a panel open) before every other input; nothing is copied while they are the ones known. `Input::Playback` comes up to ten times a second: `Controller::notices` says whether more than the position changed, and only then the app needs its settings.
@@ -37,7 +39,7 @@ RULES:
 GOTCHAS:
 - `events::file_session` is one number for the whole process: tests with a real player run one at a time.
 - `controller/tests/random.rs` plays random orders of everything against a small world and checks what must always hold (one run of a kind, one swap at a time, no work for a dropped run, every text shown, everything ends). A failure names its seed: `LANTERNA_SPEECH_SEED=<n>` prints that one, `LANTERNA_SPEECH_SEEDS=<n>` plays more. A new input or action belongs in it.
-- `Verdicts` holds the saved and the session-only processor check; the debug overrides are applied by the driver.
+- `Verdicts` holds the saved and the session-only processor check; the debug overrides are applied by the runner.
 - Inputs that change more than one thing are fine, but an app must not call `on` for its own effect inside an action list and expect the order to hold: the Mac queues actions, the others run them on one thread.
-CHANGE: a new rule → the matching file in `controller/` with a test that replays the order of events (`controller/tests*`, words of `tests.rs::word`); a new effect → `Action` or `Work` and all three apps; a new thing the threads say → `run.rs` and `event`/`translate_event`. Verify: `cargo test -p lanterna-core speech::controller speech::driver`, `cargo test -p lanterna-ffi speech_ctl` (real player).
+CHANGE: a new rule → the matching file in `controller/` with a test that replays the order of events (`controller/tests*`, words of `tests.rs::word`); a new effect → `Action` or `Work` and all three apps; a new thing the threads say → `run.rs` and `event`/`translate_event`. Verify: `cargo test -p lanterna-core subtitles`, `cargo test -p lanterna-ffi speech_ctl` (real player).
 SEE: features/speech-generation, features/speech-translation, features/speech-ui-windows, features/speech-ui-linux, features/speech-ui-macos, domain/lifecycles

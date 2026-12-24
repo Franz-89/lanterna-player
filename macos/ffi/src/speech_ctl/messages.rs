@@ -1,6 +1,6 @@
 //! The notices of the controller as the messages Swift words.
 
-use lanterna_core::speech::controller::{Notice, Severity};
+use lanterna_core::subtitles::controller::{Notice, Severity};
 
 use super::{SpeechMessage, SpeechSeverity};
 use crate::speech::translate::failure_text;

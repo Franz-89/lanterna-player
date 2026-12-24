@@ -1,5 +1,5 @@
 //! The generated and translated subtitles of the Mac app. What to do is decided by
-//! `lanterna_core::speech::controller`, as in the other apps; here is what connects it to Swift, which
+//! `lanterna_core::subtitles::controller`, as in the other apps; here is what connects it to Swift, which
 //! only draws: Swift reports the playback (`opening`, `loaded`, `tracks_changed`, `state_changed`),
 //! reads `menu_state`, and implements [`SpeechHost`] to show messages and questions.
 //!
@@ -17,10 +17,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use lanterna_core as lc;
 use lanterna_core::speech::catalog;
-use lanterna_core::speech::controller::{
+use lanterna_core::subtitles::controller::{
     Abilities, Action, Controller, Input, Media, Playback, PlayerWork, Surroundings, TrackTitle,
 };
-use lanterna_core::speech::driver::{Driver, PlayerJob};
+use lanterna_core::subtitles::driver::{Driver, PlayerJob};
 
 mod hardware;
 mod messages;

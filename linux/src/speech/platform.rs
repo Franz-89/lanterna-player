@@ -73,12 +73,16 @@ impl Platform for LinuxPlatform {
 
     fn text(&self, sentence: Sentence) -> String {
         match sentence {
-            Sentence::ConfirmRecognition { components, folder } => {
-                texts::confirm_recognition(&i18n::word, components, folder)
-            }
-            Sentence::ConfirmTranslation { components, folder } => {
-                translate::confirm_text(components, folder)
-            }
+            Sentence::ConfirmRecognition {
+                question,
+                components,
+                folder,
+            } => texts::confirm_recognition(&i18n::word, question, components, folder),
+            Sentence::ConfirmTranslation {
+                question,
+                components,
+                folder,
+            } => translate::confirm_text(question, components, folder),
             Sentence::NoTranslationEngine => {
                 i18n::text(Key::TranslationLocalUnavailable).to_string()
             }

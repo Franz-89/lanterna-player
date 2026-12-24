@@ -7,7 +7,7 @@ use crate::input::Chord;
 use crate::media::log_video::LogColors;
 use crate::media::sleep::{SleepAction, SleepSetting};
 use crate::model3d::ModelLayer;
-use crate::speech::source::TranslateAvail;
+use crate::subtitles::source::TranslateAvail;
 use crate::{AbLoop, ImageViewState, ProjectionOverride, Repeat, StereoLayout, SubtitleSize};
 
 /// Display aspect ratios the menu offers.

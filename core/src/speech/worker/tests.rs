@@ -1,5 +1,7 @@
 //! Whole runs over a fake application (see [`super::super::platform::fake`]).
 
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -10,6 +12,7 @@ use crate::speech::catalog::{
 };
 use crate::speech::install::Part;
 use crate::speech::platform::fake::{Behaviour, Fake, Reply, hardware};
+use crate::speech::request::{Completed, OnComplete};
 use crate::speech::runtime::{Engine, Resolution};
 use crate::speech::{Cue, SubtitleCache, cache_key_for_file};
 
@@ -20,6 +23,14 @@ fn heard(_: &str) -> Reply {
         format!(r#"{{"language":"en","segments":[{segment}]}}"#),
     )
 }
+
+/// What the tests of the runs ask with: the words and the completion step of the film subtitles.
+fn caller() -> Caller {
+    crate::subtitles::caller(false)
+}
+
+/// What a caller is told: the entry, the video and the language.
+type Told = (PathBuf, PathBuf, Option<String>);
 
 fn config(fake: &Fake, handle: &Handle<<Fake as Platform>::Server>, duration: f64) -> Config<Fake> {
     let feed = Arc::new(Feed::default());
@@ -37,7 +48,7 @@ fn config(fake: &Fake, handle: &Handle<<Fake as Platform>::Server>, duration: f6
         handle: handle.clone(),
         feed_run: feed.started(),
         feed,
-        save_next_to_video: false,
+        caller: caller(),
     }
 }
 
@@ -484,4 +495,52 @@ fn every_lookup_answers_and_only_a_filled_entry_is_found() {
     // Another audio track or a fixed language is another entry.
     assert_eq!(look(1, None), (false, None));
     assert_eq!(look(0, Some("en")), (false, None));
+}
+
+/// A caller that keeps what it is told.
+fn telling() -> (Caller, Arc<Mutex<Vec<Told>>>) {
+    let told: Arc<Mutex<Vec<Told>>> = Arc::default();
+    let kept = Arc::clone(&told);
+    let on_complete: OnComplete = Arc::new(move |done: Completed<'_>| {
+        kept.lock().unwrap().push((
+            done.srt.to_path_buf(),
+            done.media.to_path_buf(),
+            done.language.map(str::to_string),
+        ));
+    });
+    let caller = Caller {
+        on_complete: Some(on_complete),
+        ..caller()
+    };
+    (caller, told)
+}
+
+#[test]
+fn a_complete_run_tells_its_caller_once() {
+    let mut fake = Fake::new(heard);
+    fake.engine = Resolution::Download(&WHISPER_RUNTIME);
+    let mut cfg = config(&fake, &Handle::new(), 60.0);
+    let (caller, told) = telling();
+    cfg.caller = caller;
+    assert_eq!(end_of(&fake, &cfg), Outcome::Complete);
+    let found = fake.events().into_iter().find_map(|e| match e {
+        SpeechEvent::Track { srt, .. } => Some(srt),
+        _ => None,
+    });
+    let expected = (found.unwrap(), fake.film(), Some("en".to_string()));
+    assert_eq!(*told.lock().unwrap(), [expected]);
+}
+
+#[test]
+fn a_stopped_run_does_not_tell_its_caller() {
+    let mut fake = Fake::new(heard);
+    fake.engine = Resolution::Download(&WHISPER_RUNTIME);
+    let handle = Handle::new();
+    // Stopped with the first half recognized and lines already saved.
+    fake.stop_at(&handle, |e| matches!(e, SpeechEvent::Track { .. }));
+    let mut cfg = config(&fake, &handle, 60.0);
+    let (caller, told) = telling();
+    cfg.caller = caller;
+    assert_eq!(end_of(&fake, &cfg), Outcome::Cancelled);
+    assert!(told.lock().unwrap().is_empty());
 }

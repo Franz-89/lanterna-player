@@ -4,7 +4,7 @@ use super::text::Ctx;
 use super::{Action, Entry, SpeechRun, TranslateRun};
 use crate::common::messages;
 use crate::media::tracks::PREFERRED_LANGUAGES;
-use crate::speech::source::TranslateAvail;
+use crate::subtitles::source::TranslateAvail;
 
 /// The entry that generates subtitles or stops that, the language of the speech, and the entry that translates the
 /// selected subtitles. Their labels say what they do now, so they carry no check.

@@ -43,16 +43,19 @@ impl Controller {
         }
         let session = self.next_session;
         self.next_session += 1;
-        a.push(Action::Work(Work::Generate(GenerationRequest {
-            session,
-            media: PathBuf::from(&media.path),
-            duration: media.duration,
-            audio_index,
-            choice: self.settings.speech_model,
-            turbo_rtf: self.settings.speech_turbo_rtf,
-            language: self.settings.speech_language.clone(),
+        a.push(Action::Work(Work::Generate {
+            request: RecognitionRequest {
+                session,
+                media: PathBuf::from(&media.path),
+                duration: media.duration,
+                audio_index,
+                choice: self.settings.speech_model,
+                turbo_rtf: self.settings.speech_turbo_rtf,
+                language: self.settings.speech_language.clone(),
+                max_line: None,
+            },
             save_next_to_video: self.settings.save_subtitles_next_to_video,
-        })));
+        }));
         a.push(Action::Notice(Notice::GenerationStarting));
         self.generation = Some(Generation {
             session,

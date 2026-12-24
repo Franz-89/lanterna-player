@@ -1,5 +1,5 @@
 //! Generated and translated subtitles on the application side. What to do is decided by
-//! [`lanterna_core::speech::controller`]: this file tells it what happens, carries out what it asks
+//! [`lanterna_core::subtitles::controller`]: this file tells it what happens, carries out what it asks
 //! for, and owns the words (`words.rs`) and the dialogs. Everything here is quick; the work runs on the
 //! threads of the core and only sends events.
 
@@ -7,11 +7,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lanterna_core::speech::catalog;
-use lanterna_core::speech::controller::{
+use lanterna_core::speech::model_policy;
+use lanterna_core::subtitles::controller::{
     Abilities, Action, Controller, Input, Media, Playback, PlayerWork, Surroundings,
 };
-use lanterna_core::speech::driver::Driver;
-use lanterna_core::speech::model_policy;
+use lanterna_core::subtitles::driver::Driver;
 use lanterna_core::{MediaInfo, MediaProfile, Track};
 use windows::Win32::Foundation::HWND;
 

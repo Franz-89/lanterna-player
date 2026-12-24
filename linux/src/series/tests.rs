@@ -90,7 +90,7 @@ fn the_intro_is_looked_up_once_the_file_can_be_fingerprinted() {
 #[test]
 fn the_intro_uses_the_selected_internal_audio_tracks_index_and_language() {
     use lanterna_core::media::tracks::{Track, TrackKind};
-    use lanterna_core::speech::source::selected_audio_stream;
+    use lanterna_core::subtitles::source::selected_audio_stream;
 
     let track = |id, kind, lang: &str, external| Track {
         id,

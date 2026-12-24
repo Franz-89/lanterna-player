@@ -10,7 +10,9 @@ use crate::library::resume::{SubtitlePrefs, SubtitleRef};
 #[cfg(feature = "subtitle-sync")]
 use crate::media::tracks::sync::{SyncRequest, Synced};
 #[cfg(feature = "subtitle-sync")]
-use crate::speech::source::{self, TrackSource};
+use crate::speech::source::TrackSource;
+#[cfg(feature = "subtitle-sync")]
+use crate::subtitles::source;
 
 pub const SECONDARY_SUBTITLE_POSITION: u8 = 82;
 pub const SECONDARY_SUBTITLE_MAX_POSITION: u8 = 87;
