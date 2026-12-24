@@ -449,7 +449,7 @@ setting_speech_space = "音声モデルの使用容量"
 speech_space_value = "{size} MB"
 speech_space_delete = "削除"
 speech_delete_confirm = "音声モデル（{size} MB）を削除しますか？生成済みの字幕は残ります。必要になるとモデルは再ダウンロードされます。"
-speech_delete_busy = "先に字幕の生成を停止してください"
+speech_delete_busy = "モデルは使用中です。現在の処理が終わってからもう一度お試しください"
 osd_speech_deleted = "音声モデルを削除しました"
 osd_speech_delete_failed = "音声モデルを削除できませんでした"
 

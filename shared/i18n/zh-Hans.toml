@@ -449,7 +449,7 @@ setting_speech_space = "语音模型占用的空间"
 speech_space_value = "{size} MB"
 speech_space_delete = "删除"
 speech_delete_confirm = "删除语音模型（{size} MB）？已生成的字幕会保留。需要时会重新下载模型。"
-speech_delete_busy = "请先停止生成字幕"
+speech_delete_busy = "模型正在使用中：请在当前工作完成后重试"
 osd_speech_deleted = "语音模型已删除"
 osd_speech_delete_failed = "无法删除语音模型"
 

@@ -449,7 +449,7 @@ setting_speech_space = "Espaço usado pelos modelos de voz"
 speech_space_value = "{size} MB"
 speech_space_delete = "Excluir"
 speech_delete_confirm = "Excluir os modelos de voz ({size} MB)? As legendas geradas são mantidas. Os modelos são baixados de novo quando necessário."
-speech_delete_busy = "Pare antes a geração de legendas"
+speech_delete_busy = "Os modelos estão em uso: tente novamente quando o trabalho atual terminar"
 osd_speech_deleted = "Modelos de voz excluídos"
 osd_speech_delete_failed = "Não foi possível excluir os modelos de voz"
 

@@ -449,7 +449,7 @@ setting_speech_space = "Место, занятое моделями речи"
 speech_space_value = "{size} МБ"
 speech_space_delete = "Удалить"
 speech_delete_confirm = "Удалить модели речи ({size} МБ)? Созданные субтитры останутся. Модели загрузятся снова, когда понадобятся."
-speech_delete_busy = "Сначала остановите создание субтитров"
+speech_delete_busy = "Модели сейчас используются: повторите попытку, когда текущая работа завершится"
 osd_speech_deleted = "Модели речи удалены"
 osd_speech_delete_failed = "Не удалось удалить модели речи"
 

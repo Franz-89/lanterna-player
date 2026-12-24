@@ -449,7 +449,7 @@ setting_speech_space = "Von Sprachmodellen belegter Speicher"
 speech_space_value = "{size} MB"
 speech_space_delete = "Löschen"
 speech_delete_confirm = "Sprachmodelle löschen ({size} MB)? Erzeugte Untertitel bleiben erhalten. Die Modelle werden bei Bedarf erneut geladen."
-speech_delete_busy = "Beende zuerst die Untertitel-Erzeugung"
+speech_delete_busy = "Die Modelle werden gerade verwendet: Versuche es erneut, wenn der laufende Vorgang abgeschlossen ist"
 osd_speech_deleted = "Sprachmodelle gelöscht"
 osd_speech_delete_failed = "Sprachmodelle konnten nicht gelöscht werden"
 

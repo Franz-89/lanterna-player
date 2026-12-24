@@ -449,7 +449,7 @@ setting_speech_space = "Espace utilisé par les modèles vocaux"
 speech_space_value = "{size} Mo"
 speech_space_delete = "Supprimer"
 speech_delete_confirm = "Supprimer les modèles vocaux ({size} Mo) ? Les sous-titres générés sont conservés. Les modèles se téléchargent de nouveau quand il le faut."
-speech_delete_busy = "Arrêtez d'abord la génération des sous-titres"
+speech_delete_busy = "Les modèles sont en cours d'utilisation : réessayez une fois le travail en cours terminé"
 osd_speech_deleted = "Modèles vocaux supprimés"
 osd_speech_delete_failed = "Impossible de supprimer les modèles vocaux"
 

@@ -449,7 +449,7 @@ setting_speech_space = "Space used by speech models"
 speech_space_value = "{size} MB"
 speech_space_delete = "Delete"
 speech_delete_confirm = "Delete the speech models ({size} MB)? Generated subtitles are kept. The models download again when needed."
-speech_delete_busy = "Stop generating subtitles first"
+speech_delete_busy = "The models are in use: try again when the current work is finished"
 osd_speech_deleted = "Speech models deleted"
 osd_speech_delete_failed = "Could not delete the speech models"
 

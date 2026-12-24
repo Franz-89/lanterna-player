@@ -449,7 +449,7 @@ setting_speech_space = "Espacio usado por los modelos de voz"
 speech_space_value = "{size} MB"
 speech_space_delete = "Eliminar"
 speech_delete_confirm = "¿Eliminar los modelos de voz ({size} MB)? Los subtítulos generados se conservan. Los modelos se descargan de nuevo cuando hacen falta."
-speech_delete_busy = "Primero detén la generación de subtítulos"
+speech_delete_busy = "Los modelos están en uso: inténtalo de nuevo cuando termine el trabajo en curso"
 osd_speech_deleted = "Modelos de voz eliminados"
 osd_speech_delete_failed = "No se pudieron eliminar los modelos de voz"
 
