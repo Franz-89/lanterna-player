@@ -124,6 +124,19 @@ fn a_line_break_inside_a_phrase_does_not_break_the_format() {
 }
 
 #[test]
+fn an_empty_part_does_not_end_a_cue_early() {
+    let lines = [
+        line(1.0, 2.0, "\n", Some("Ciao.")),
+        line(3.0, 4.0, "Bye.", Some("")),
+    ];
+    assert_eq!(
+        to_srt(&lines, true),
+        "1\n00:00:01,000 --> 00:00:02,000\nCiao.\n\n\
+         2\n00:00:03,000 --> 00:00:04,000\nBye.\n\n"
+    );
+}
+
+#[test]
 fn a_dash_is_kept() {
     let lines = join(
         &[cue(1.0, 2.0, "- Who? - Me.")],

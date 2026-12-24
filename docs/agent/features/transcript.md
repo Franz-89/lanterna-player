@@ -5,9 +5,9 @@ description: The phrases of an audio file with their translation - pairing recog
 tags: [speech, transcript, audio, srt]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T18:56:20+01:00
+timestamp: 2026-12-24T19:11:28+01:00
 covers: [core/src/transcript/**]
-src_hash: 4a705419e985
+src_hash: a3f966fbfcd4
 ---
 PURPOSE: the text of an audio file (interview, podcast, voice memo) with its translation, to read while listening, copy and save; over the recognition and translation of `core/src/speech`, the same for the three apps.
 ENTRY: core/src/transcript/lines.rs (`Line`, `join`, `line_at`, `to_txt`, `to_srt`)
@@ -18,7 +18,7 @@ RULES:
 - `line_at`: the last line that has started, also in the silence after it; `None` before the first.
 - Text is written as heard, leading dashes included; a line break inside a phrase becomes a space, so a phrase stays one line per language.
 - `to_txt`: no times, `\n` line ends, final newline when not empty; with translations, each under its phrase and an empty line between phrases.
-- `to_srt`: `speech::srt::write`; the translation is a second line of the same cue.
+- `to_srt`: `speech::srt::write`; the translation is a second line of the same cue. An empty phrase or translation is left out, so a cue is not ended early.
 - `speech` never imports `transcript` (`speech/tests.rs`).
 CHANGE: verify with `cargo test -p lanterna-core --lib transcript`
 SEE: features/speech-generation, features/speech-translation

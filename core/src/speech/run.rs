@@ -243,7 +243,8 @@ pub enum SpeechEvent {
         audio_index: u32,
         spoken: Option<String>,
         /// How much of the file the entry covers (see [`super::cache::SubtitleCache::percent`]),
-        /// and whether it is complete. 0 and false when nothing was found.
+        /// and whether it is complete. 0 and false when nothing was saved; a complete entry without
+        /// lines (no speech in the file) has no `srt` but is complete and keeps its language.
         percent: u8,
         complete: bool,
     },

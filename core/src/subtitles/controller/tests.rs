@@ -705,6 +705,27 @@ fn a_lookup_that_was_overtaken_is_made_again() {
 }
 
 #[test]
+fn a_whole_file_without_lines_is_no_generated_text() {
+    let mut b = Bench::new();
+    b.loaded(FILM);
+    b.plays_file(FILM);
+    // Recognized to the end, and nothing was said.
+    let empty = SpeechEvent::Cached {
+        srt: None,
+        language: Some("en".into()),
+        file: b.file,
+        audio_index: 0,
+        spoken: None,
+        percent: 100,
+        complete: true,
+    };
+    assert_eq!(b.event(empty), [""; 0]);
+    assert!(b.c.generated.entry().is_none());
+    // As when nothing was saved: a run can be asked for.
+    assert!(b.c.can_generate());
+}
+
+#[test]
 fn a_saved_entry_does_not_replace_the_text_of_a_run() {
     let mut b = Bench::new();
     b.loaded(FILM);

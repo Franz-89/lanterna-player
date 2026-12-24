@@ -843,7 +843,12 @@ fn the_cache_lookup_finds_only_a_filled_entry_of_the_same_track_and_language() {
     cache.add_chunk((0.0, 30.0), Vec::new()).unwrap();
     assert_eq!(
         lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0),
-        None,
+        Some(CachedGeneration {
+            srt: None,
+            language: None,
+            percent: 50,
+            complete: false,
+        }),
         "an entry without lines"
     );
     cache.lock_language("it");
@@ -852,7 +857,7 @@ fn the_cache_lookup_finds_only_a_filled_entry_of_the_same_track_and_language() {
         .unwrap();
     let found = lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0).unwrap();
     assert_eq!(found.language.as_deref(), Some("it"));
-    assert_eq!(found.srt, cache.srt_path());
+    assert_eq!(found.srt.as_deref(), Some(cache.srt_path()));
     assert_eq!(
         lookup_generation_cache(&setup.subtitles, &setup.media, 1, None, 60.0),
         None,

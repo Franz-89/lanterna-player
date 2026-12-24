@@ -68,13 +68,16 @@ fn one_line(text: &str) -> String {
 }
 
 /// The phrase and, when `translations` is true and it has one, its translation on the next line.
+/// An empty one of the two is left out: an empty line would end the phrase early.
 fn written(line: &Line, translations: bool) -> String {
-    let mut text = one_line(&line.text);
-    if let Some(translation) = line.translation.as_ref().filter(|_| translations) {
-        text.push('\n');
-        text.push_str(&one_line(translation));
-    }
-    text
+    let translation = line.translation.as_deref().filter(|_| translations);
+    let parts: Vec<String> = [Some(line.text.as_str()), translation]
+        .into_iter()
+        .flatten()
+        .map(one_line)
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts.join("\n")
 }
 
 /// The text without times, one phrase per line. With `translations` each is followed by its

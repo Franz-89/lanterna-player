@@ -311,10 +311,10 @@ pub fn look_up(subtitles: &Path, lookup: Lookup) -> SpeechEvent {
     let (percent, complete) = found
         .as_ref()
         .map_or((0, false), |found| (found.percent, found.complete));
-    let (srt, language) = found.map(|found| (found.srt, found.language)).unzip();
+    let (srt, language) = found.map_or((None, None), |found| (found.srt, found.language));
     SpeechEvent::Cached {
         srt,
-        language: language.flatten(),
+        language,
         file,
         audio_index,
         spoken,
