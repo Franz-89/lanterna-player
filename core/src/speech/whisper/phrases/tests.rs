@@ -367,6 +367,22 @@ fn a_period_that_ends_no_sentence_is_no_place_to_cut() {
 }
 
 #[test]
+fn a_word_of_one_small_letter_ends_a_sentence() {
+    let first = "Alla fine di tutto questo non lo è.";
+    let text = format!("{first} Poi nessuno, a quanto pare, ne ha parlato");
+    let cues = heard("it", &[segment(0.0, 8.0, &text)]);
+    assert_eq!(cues[0].text, first);
+    let cues = heard(
+        "it",
+        &[
+            segment(0.0, 0.8, "Non lo è."),
+            segment(0.8, 3.0, "Poi basta."),
+        ],
+    );
+    assert_eq!(texts(&cues), ["Non lo è.", "Poi basta."]);
+}
+
+#[test]
 fn arabic_and_devanagari_marks_end_sentences_and_clauses() {
     for mark in ["؟", "۔", "।", "،"] {
         let first = format!("alpha bravo charlie delta{mark}");

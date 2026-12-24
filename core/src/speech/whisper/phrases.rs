@@ -60,7 +60,7 @@ fn bare(text: &str) -> String {
         .to_lowercase()
 }
 
-/// The period that ends `left` belongs to what it follows: a short abbreviation, a single letter,
+/// The period that ends `left` belongs to what it follows: a short abbreviation, a single capital,
 /// dotted initials, or a number that `right` goes on.
 fn holds_period(left: &str, right: &str) -> bool {
     let word = left.split_whitespace().next_back().unwrap_or("");
@@ -78,7 +78,10 @@ fn holds_period(left: &str, right: &str) -> bool {
     };
     let number = word.ends_with(|c: char| c.is_ascii_digit())
         && right.starts_with(|c: char| c.is_ascii_digit());
-    number || word.split('.').all(initial) || ABBREVIATIONS.contains(&word.to_lowercase().as_str())
+    // A small letter alone is a word: "è.", "e.".
+    let initials = word.split('.').all(initial)
+        && (word.contains('.') || word.chars().all(char::is_uppercase));
+    number || initials || ABBREVIATIONS.contains(&word.to_lowercase().as_str())
 }
 
 /// How good a place to cut lies between `left` and `right`.
