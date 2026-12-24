@@ -5,14 +5,14 @@ description: How core reads a picture at full resolution, runs the editor chain 
 tags: [core, image, editor, save, exif, xmp, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T22:33:15+01:00
+timestamp: 2026-12-24T23:14:53+01:00
 covers: [core/src/image/save.rs, core/src/image/save/**, core/examples/picture_encoders.rs, core/examples/picture_encoders/**]
-src_hash: c79ea28b2bdf
+src_hash: 9f5e7e10ba33
 ---
 PURPOSE: turn a photo and its `Adjustments` into a file. The original is the user's own: every doubt ends in a refusal with the file untouched, and what the new file lacks is always reported.
 ENTRY: `save(&SaveRequest, &AtomicBool)` → `Saved` (path, format, size, `dropped`, identity); `copy_proposal(path, stays_beside)` → folder, free `-edited` name and format for a save dialog, `None` when the copy can go beside the picture; `can_edit`, `can_overwrite` → `Refusal` with the reason for the apps; `will_lack(path, &Adjustments)` → what the new file will lack, for a warning before an overwrite (save.rs, policy.rs).
 - `core/examples/picture_encoders.rs` compares picture encoders (JPEG, WebP, AVIF, PNG) on one thread: time, size at equal SSIM, alpha, odd sizes. Release build; `--long` for every picture and level, AVIF read back by `ffmpeg`, libjpeg-turbo behind `picture-trial-turbojpeg` (cmake, nasm). Its encoders are dev-dependencies or optional: none is in the product.
-- `picture_encoders/svt_avif.rs` makes AVIF through the SVT-AV1 of an `ffmpeg` with `libsvtav1`: netpbm in, a fragmented MP4 out whose `mdat` is the AV1 data (`image2pipe` wraps AV1 in AVIF, which the build cannot), `avif-serialize` around it. SVT-AV1 has 4:2:0 only, no ICC, nothing under about 3 pixels in all or over 16384×8704; its alpha is not monochrome as AVIF asks (`rav1e` makes one that is, much slower). An EXIF item in two extents, which a bare TIFF block gives the crate, stops `ffmpeg` from opening the file: pass it with the 4 byte offset in front.
+- `picture_encoders/svt_avif.rs` makes AVIF through the SVT-AV1 of an `ffmpeg` with `libsvtav1`: netpbm in, a fragmented MP4 out whose `mdat` is the AV1 data (`image2pipe` wraps AV1 in AVIF, which the build cannot), `avif-serialize` around it. SVT-AV1 has 4:2:0 only, no ICC, nothing under about 3 pixels in all or over 16384×8704; its alpha is not monochrome as AVIF asks (`rav1e` makes one that is, much slower). An EXIF item in two extents, which a bare TIFF block gives the crate (and `ravif`), stops `ffmpeg` from opening the file: pass it with the 4 byte offset in front (`tiff_item`). Neither `ravif` nor `rav1e` can stop inside a picture; only the `ffmpeg` process can be killed.
 FLOW: facts of the file → refusals → temporary file beside the target → source.rs reads the upright pixels, colour space and EXIF → `Chain::render` → jpeg_out.rs or png_out.rs → flush → copy under a new name, a rename onto the file the user chose (`Mode::Chosen`), or the replacement shared with the rotation (`rotate_file::install`).
 RULES:
 - JPEG gives JPEG; HEIC and camera RAW give JPEG; everything else gives PNG (16 bit stays 16 bit).

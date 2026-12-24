@@ -354,12 +354,14 @@ fn decode_webp(bytes: &[u8]) -> Raster {
     }
 }
 
-fn avif(p: &Raster, quality: u8, speed: u8) -> Bytes {
+/// `ravif` on one thread. `depth` is `Auto`, its default, which is 10 bit, or 8 bit.
+fn avif(p: &Raster, quality: u8, speed: u8, depth: ravif::BitDepth) -> Bytes {
     use rgb::FromSlice;
     let encoder = ravif::Encoder::new()
         .with_quality(f32::from(quality))
         .with_alpha_quality(f32::from(quality))
         .with_speed(speed)
+        .with_bit_depth(depth)
         .with_num_threads(Some(1));
     let done = if p.channels == 4 {
         encoder.encode_rgba(imgref::Img::new(p.data.as_rgba(), p.width, p.height))
@@ -757,6 +759,8 @@ fn pictures(long: bool, dirs: &[PathBuf]) -> Vec<Picture> {
 
 /// JPEG quality of `image` behind High (the one saving uses), Medium and Small file.
 const JPEG_LEVELS: [(&str, u8); 3] = [("High", 92), ("Medium", 80), ("Small", 65)];
+/// JPEG quality of `jpeg-encoder` chosen for Medium and Small file at 4:2:0, timed beside today's.
+const JPEG_RULED: [Option<u8>; 3] = [None, Some(82), Some(68)];
 const WEBP_LEVELS: [(&str, u8); 3] = [("High", 90), ("Medium", 80), ("Small", 65)];
 const AVIF_LEVELS: [(&str, u8); 3] = [("High", 80), ("Medium", 65), ("Small", 50)];
 
@@ -764,7 +768,7 @@ fn kib(bytes: f64) -> f64 {
     bytes / 1024.0
 }
 
-fn jpeg_trial(picture: &Picture, level: (&str, u8), runs: usize) {
+fn jpeg_trial(picture: &Picture, level: (&str, u8), ruled: Option<u8>, runs: usize) {
     type Encode<'a> = Box<dyn Fn(u8) -> Bytes + 'a>;
     let p = &picture.pixels.over(255);
     let mut candidates: Vec<(String, Encode)> = vec![
@@ -807,6 +811,11 @@ fn jpeg_trial(picture: &Picture, level: (&str, u8), runs: usize) {
             .iter()
             .map(|(_, encode)| size_at_quality(target, |q| measure(encode, q))),
     );
+    if let Some(quality) = ruled {
+        let encode: Encode = Box::new(|q| jpeg_encoder_crate(p, q, false, false));
+        matched.push((quality, encode(quality).len() as f64, true));
+        candidates.push((format!("jpeg-encoder 4:2:0 q{quality}, chosen"), encode));
+    }
     let timed: Vec<Candidate> = candidates
         .iter()
         .zip(&matched)
@@ -818,11 +827,13 @@ fn jpeg_trial(picture: &Picture, level: (&str, u8), runs: usize) {
     let results = race(runs, &timed);
     let base = matched[0].1;
     println!("  JPG {} (SSIM {target:.5})", level.0);
-    for (((name, _), (q, size, reached)), (time, _)) in timed.iter().zip(&matched).zip(results) {
+    for (((name, _), (q, size, reached)), (time, bytes)) in timed.iter().zip(&matched).zip(results)
+    {
         println!(
-            "    {name:30} q{q:<3} {time}  {:8.0} KiB {:+6.1}%{}",
+            "    {name:34} q{q:<3} {time}  {:8.0} KiB {:+6.1}%  SSIM {:.5}{}",
             kib(*size),
             (size / base - 1.0) * 100.0,
+            reference.ssim(&decode_jpeg(&bytes)),
             if *reached {
                 ""
             } else {
@@ -889,6 +900,9 @@ fn crf_of(quality: u8) -> u8 {
     63 - (u16::from(quality) * 62 / 100) as u8
 }
 
+/// The quantizer of the `rav1e` alpha, 0 to 255, at every level.
+const ALPHA_QUANTIZER: u8 = 56;
+
 /// What the SVT-AV1 candidates change.
 fn svt_variants(transparent: bool) -> Vec<(&'static str, svt_avif::Settings)> {
     let mut out = vec![
@@ -914,7 +928,9 @@ fn svt_variants(transparent: bool) -> Vec<(&'static str, svt_avif::Settings)> {
         out.push((
             "SVT-AV1 preset 7, rav1e alpha",
             svt_avif::Settings {
-                alpha: svt_avif::Alpha::Monochrome,
+                alpha: svt_avif::Alpha::Monochrome {
+                    quantizer: ALPHA_QUANTIZER,
+                },
                 ..svt(7, 0)
             },
         ));
@@ -933,18 +949,29 @@ fn avif_trial(picture: &Picture, level: (&str, u8), runs: usize) {
             (reference.ssim(&back.over(128)), alpha)
         })
     };
-    let Some((target, _)) = score(&avif(p, level.1, 10)) else {
+    let Some((target, _)) = score(&avif(p, level.1, 10, ravif::BitDepth::Auto)) else {
         println!("  AVIF: not decoded (no ffmpeg)");
         return;
     };
+    use ravif::BitDepth::{Auto, Eight};
     let mut timed: Vec<Candidate> = [10u8, 9]
         .into_iter()
         .map(|speed| {
-            let run: Box<dyn Fn() -> Bytes + '_> = Box::new(move || avif(p, level.1, speed));
-            (format!("ravif speed {speed}"), run)
+            let run: Box<dyn Fn() -> Bytes + '_> = Box::new(move || avif(p, level.1, speed, Auto));
+            (format!("ravif speed {speed}, 10 bit"), run)
         })
         .collect();
-    let mut settings = vec![String::new(); timed.len()];
+    let mut settings = vec![format!("q {}", level.1); timed.len()];
+    let (q, _, reached) = size_at_quality(target, |q| {
+        let bytes = avif(p, q, 10, Eight);
+        (bytes.len(), score(&bytes).expect("ffmpeg").0)
+    });
+    let missed = if reached { "" } else { " (target not reached)" };
+    settings.push(format!("q {q}{missed}"));
+    timed.push((
+        "ravif speed 10, 8 bit".into(),
+        Box::new(move || avif(p, q, 10, Eight)),
+    ));
     // An `ffmpeg` without the encoder, or a picture too large for it.
     let variants = match avif_svt(p, &svt(9, 30), None) {
         Ok(_) => svt_variants(transparent),
@@ -991,6 +1018,7 @@ fn png_trial(picture: &Picture, runs: usize) {
         ("png Fastest", Png::Named(Fastest)),
         ("png Fast (today)", Png::Named(Fast)),
         ("png deflate 1", Png::Deflate(1)),
+        ("png deflate 2", Png::Deflate(2)),
         ("png deflate 3", Png::Deflate(3)),
         ("png Balanced (default)", Png::Named(Balanced)),
     ];
@@ -1055,6 +1083,9 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if cfg!(debug_assertions) {
+        eprintln!("This is a debug build: its times mean nothing. Run it with --release.");
+    }
     let wanted = |f: &str| options.only.is_empty() || options.only.iter().any(|o| o == f);
     let pictures = pictures(options.long, &options.dirs);
     let levels = if options.long { 3 } else { 1 };
@@ -1075,7 +1106,7 @@ fn main() {
         );
         for level in 0..levels {
             if wanted("jpg") {
-                jpeg_trial(picture, JPEG_LEVELS[level], options.runs);
+                jpeg_trial(picture, JPEG_LEVELS[level], JPEG_RULED[level], options.runs);
             }
             if wanted("webp") {
                 webp_trial(picture, WEBP_LEVELS[level], options.runs);
@@ -1146,12 +1177,14 @@ mod tests {
             data,
             ..colour
         };
-        let back = decode_avif(&avif(&p, 95, 10), 65, 47, true).expect("ffmpeg");
+        let back =
+            decode_avif(&avif(&p, 95, 10, ravif::BitDepth::Auto), 65, 47, true).expect("ffmpeg");
         assert!(alpha_error(&p, &back) <= 8);
         let ssim = Reference::new(&p.over(128)).ssim(&back.over(128));
         assert!(ssim > 0.98, "{ssim}");
     }
 
+    /// Needs the `ffmpeg` of `ffmpeg_path`.
     #[test]
     fn an_avif_can_carry_exif() {
         use rgb::FromSlice;
@@ -1159,12 +1192,55 @@ mod tests {
         let exif = b"II*\0\x08\0\0\0\0\0\0\0\0\0marker";
         let file = ravif::Encoder::new()
             .with_speed(10)
-            .with_exif(exif.as_slice())
+            .with_exif(svt_avif::tiff_item(exif))
             .encode_rgb(imgref::Img::new(p.data.as_rgb(), 16, 16))
             .expect("ravif")
             .avif_file;
         assert!(file.windows(exif.len()).any(|w| w == exif));
         assert!(file.windows(4).any(|w| w == b"Exif"));
+        decode_avif(&file, 16, 16, false).expect("a file with EXIF opens");
+    }
+
+    #[test]
+    fn a_broken_run_of_obus_gives_no_header() {
+        use svt_avif::checks::sequence_headers;
+        // A size that never ends, one past the data, and one that overflows the position.
+        let endless = [
+            0x0a, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01,
+        ];
+        let short = [0x0a, 0x7f, 0x00];
+        let huge = [0x32, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f];
+        for data in [&endless[..], &short[..], &huge[..]] {
+            assert!(sequence_headers(data).is_empty());
+        }
+        assert_eq!(
+            svt_avif::media_data(&[0, 0, 0, 3, b'm', b'd', b'a', b't']),
+            None
+        );
+    }
+
+    /// Needs the `ffmpeg` of `ffmpeg_path`.
+    #[test]
+    fn the_av1c_boxes_say_what_the_sequence_headers_say() {
+        let p = holed(64, 48);
+        let file = avif_svt(&p, &svt_settings(), None).expect("SVT-AV1");
+        // The data holds the alpha and then the colours; the boxes the colours and then the alpha.
+        let data = svt_avif::media_data(&file).expect("mdat");
+        let headers = svt_avif::checks::sequence_headers(data);
+        let boxes: Vec<&[u8]> = file
+            .windows(8)
+            .enumerate()
+            .filter(|(_, w)| w.starts_with(b"av1C"))
+            .map(|(at, _)| &file[at + 4..at + 8])
+            .collect();
+        assert_eq!((headers.len(), boxes.len()), (2, 2));
+        for (header, av1c) in [&headers[1], &headers[0]].into_iter().zip(boxes) {
+            let flag = |bit: u8| av1c[2] >> bit & 1 == 1;
+            assert_eq!(av1c[1] >> 5, header.profile);
+            assert_eq!(if flag(6) { 10 } else { 8 }, header.depth);
+            assert_eq!(flag(4), header.monochrome);
+            assert_eq!((flag(3), flag(2)), header.subsampling);
+        }
     }
 
     /// A transparent picture of odd size: the left part clear, the rest opaque.
@@ -1199,7 +1275,7 @@ mod tests {
             tune: None,
             ten_bit: false,
             primaries: svt_avif::Primaries::Srgb,
-            alpha: svt_avif::Alpha::Monochrome,
+            alpha: svt_avif::Alpha::Monochrome { quantizer: 48 },
         }
     }
 
@@ -1207,7 +1283,10 @@ mod tests {
     #[test]
     fn svt_av1_keeps_odd_sizes_and_transparency() {
         let p = holed(65, 47);
-        for alpha in [svt_avif::Alpha::Monochrome, svt_avif::Alpha::Svt] {
+        for alpha in [
+            svt_avif::Alpha::Monochrome { quantizer: 48 },
+            svt_avif::Alpha::Svt,
+        ] {
             for ten_bit in [false, true] {
                 let settings = svt_avif::Settings {
                     alpha,
@@ -1237,7 +1316,7 @@ mod tests {
             };
             let file = avif_svt(&p, &settings, None).expect("SVT-AV1");
             let data = svt_avif::media_data(&file).expect("mdat");
-            let header = svt_avif::checks::sequence_header(data).expect("sequence header");
+            let header = &svt_avif::checks::sequence_headers(data)[0];
             assert_eq!(header.colour, (code, 13, 1));
             assert!(header.full_range && !header.monochrome);
             let at = file
@@ -1253,7 +1332,7 @@ mod tests {
     fn only_the_alpha_of_rav1e_is_monochrome() {
         let p = holed(64, 48);
         for (alpha, monochrome) in [
-            (svt_avif::Alpha::Monochrome, true),
+            (svt_avif::Alpha::Monochrome { quantizer: 48 }, true),
             (svt_avif::Alpha::Svt, false),
         ] {
             let settings = svt_avif::Settings {
@@ -1263,7 +1342,7 @@ mod tests {
             let file = avif_svt(&p, &settings, None).expect("SVT-AV1");
             // The alpha data comes first in `mdat`.
             let data = svt_avif::media_data(&file).expect("mdat");
-            let header = svt_avif::checks::sequence_header(data).expect("sequence header");
+            let header = &svt_avif::checks::sequence_headers(data)[0];
             assert_eq!(header.monochrome, monochrome);
             assert!(header.full_range);
         }
@@ -1277,6 +1356,14 @@ mod tests {
         let file = avif_svt(&p, &svt_settings(), Some(exif)).expect("SVT-AV1");
         assert!(file.windows(exif.len()).any(|w| w == exif));
         decode_avif(&file, 16, 16, false).expect("a file with EXIF opens");
+        for (width, height) in [
+            (svt_avif::checks::MAX_WIDTH, 8),
+            (8, svt_avif::checks::MAX_HEIGHT),
+        ] {
+            let p = photo("p", width, height, 9).pixels;
+            let file = avif_svt(&p, &svt_settings(), None).expect("at the limit");
+            decode_avif(&file, width, height, false).expect("ffmpeg");
+        }
         for (width, height) in [
             (svt_avif::checks::MAX_WIDTH + 1, 8),
             (8, svt_avif::checks::MAX_HEIGHT + 1),

@@ -22,8 +22,9 @@ pub enum Primaries {
 /// Who encodes the transparency.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Alpha {
-    /// `rav1e`, one gray plane, as the AVIF specification asks.
-    Monochrome,
+    /// `rav1e`, one gray plane, as the AVIF specification asks, at a quantizer of its own,
+    /// 0 to 255.
+    Monochrome { quantizer: u8 },
     /// SVT-AV1: a gray picture with two flat chroma planes, against the specification.
     Svt,
 }
@@ -176,18 +177,18 @@ pub fn media_data(mp4: &[u8]) -> Option<&[u8]> {
     while let Some(header) = mp4.get(at..at + 8) {
         let size = u32::from_be_bytes(header[..4].try_into().ok()?) as usize;
         if &header[4..] == b"mdat" {
-            return mp4.get(at + 8..at + size);
+            return mp4.get(at + 8..at.checked_add(size)?);
         }
         if size < 8 {
             break;
         }
-        at += size;
+        at = at.checked_add(size)?;
     }
     None
 }
 
 /// The alpha channel as one gray plane from `rav1e`, on one thread.
-fn monochrome(source: &Source, crf: u8, ten_bit: bool) -> Result<Vec<u8>, String> {
+fn monochrome(source: &Source, quantizer: u8, ten_bit: bool) -> Result<Vec<u8>, String> {
     let size = source.sample_bytes();
     let samples = source.data.chunks_exact(source.channels * size).map(|p| {
         if source.deep {
@@ -200,10 +201,10 @@ fn monochrome(source: &Source, crf: u8, ten_bit: bool) -> Result<Vec<u8>, String
         |depth: u32| samples.map(move |v| (u32::from(v) * ((1 << depth) - 1) + 32_767) / 65_535);
     if ten_bit {
         let plane: Vec<u8> = scaled(10).flat_map(|v| (v as u16).to_le_bytes()).collect();
-        gray_frame::<u16>(source, &plane, 10, crf)
+        gray_frame::<u16>(source, &plane, 10, quantizer)
     } else {
         let plane: Vec<u8> = scaled(8).map(|v| v as u8).collect();
-        gray_frame::<u8>(source, &plane, 8, crf)
+        gray_frame::<u8>(source, &plane, 8, quantizer)
     }
 }
 
@@ -211,11 +212,9 @@ fn gray_frame<T: rav1e::prelude::Pixel>(
     source: &Source,
     plane: &[u8],
     depth: usize,
-    crf: u8,
+    quantizer: u8,
 ) -> Result<Vec<u8>, String> {
     use rav1e::prelude::*;
-    // `crf` runs from 0 to 63 and the quantizer of `rav1e` from 0 to 255.
-    let quantizer = usize::from(crf) * 4;
     let config = Config::new()
         .with_threads(1)
         .with_encoder_config(EncoderConfig {
@@ -225,8 +224,8 @@ fn gray_frame<T: rav1e::prelude::Pixel>(
             chroma_sampling: ChromaSampling::Cs400,
             pixel_range: PixelRange::Full,
             still_picture: true,
-            quantizer,
-            min_quantizer: quantizer as u8,
+            quantizer: usize::from(quantizer),
+            min_quantizer: quantizer,
             speed_settings: SpeedSettings::from_preset(10),
             ..Default::default()
         });
@@ -248,6 +247,12 @@ fn gray_frame<T: rav1e::prelude::Pixel>(
     }
 }
 
+/// An EXIF block as `avif-serialize`, and so `ravif`, has to be given it: behind the offset of its
+/// TIFF header. A bare TIFF block is written as an item of two extents, which `ffmpeg` cannot open.
+pub fn tiff_item(exif: &[u8]) -> Vec<u8> {
+    [&[0; 4], exif].concat()
+}
+
 /// Encodes one picture. The colours and the alpha channel are encoded one after the other.
 pub fn encode(
     ffmpeg: &Path,
@@ -264,7 +269,7 @@ pub fn encode(
     let colour = run(false)?;
     let alpha = if source.channels == 4 {
         Some(match settings.alpha {
-            Alpha::Monochrome => monochrome(source, settings.crf, settings.ten_bit)?,
+            Alpha::Monochrome { quantizer } => monochrome(source, quantizer, settings.ten_bit)?,
             Alpha::Svt => run(true)?,
         })
     } else {
@@ -283,9 +288,7 @@ pub fn encode(
         .set_matrix_coefficients(MatrixCoefficients::Bt709)
         .set_full_color_range(true);
     if let Some(exif) = exif {
-        // With the offset of the TIFF header in front, the crate writes one extent; `ffmpeg`
-        // cannot open a file whose item has two, which is what a bare TIFF block gives.
-        container.set_exif([&[0; 4], exif].concat());
+        container.set_exif(tiff_item(exif));
     }
     let mut out = Vec::new();
     container
@@ -312,7 +315,11 @@ pub mod checks {
     #[derive(Debug, PartialEq)]
     pub struct SequenceHeader {
         pub still_picture: bool,
+        pub profile: u8,
+        pub depth: u8,
         pub monochrome: bool,
+        /// Halved horizontally, halved vertically.
+        pub subsampling: (bool, bool),
         /// Primaries, transfer characteristics, matrix coefficients.
         pub colour: (u8, u8, u8),
         pub full_range: bool,
@@ -339,28 +346,37 @@ pub mod checks {
         }
     }
 
-    /// Reads the first sequence header of a run of OBUs. Gives up on timing information, which neither
-    /// encoder writes for a still picture.
-    pub fn sequence_header(obus: &[u8]) -> Option<SequenceHeader> {
+    /// Reads the sequence headers of a run of OBUs, which may hold several pictures; it stops at
+    /// the first thing that does not fit. Gives up on timing information, which neither encoder
+    /// writes for a still picture.
+    pub fn sequence_headers(obus: &[u8]) -> Vec<SequenceHeader> {
+        let mut out = Vec::new();
         let mut at = 0;
-        loop {
-            let first = *obus.get(at)?;
-            at += 1 + usize::from(first >> 2 & 1);
-            let (mut size, mut shift) = (0usize, 0);
-            loop {
-                let byte = *obus.get(at)?;
-                at += 1;
-                size |= usize::from(byte & 0x7f) << shift;
-                shift += 7;
-                if byte & 0x80 == 0 {
-                    break;
-                }
+        while let Some((kind, payload, next)) = obu(obus, at) {
+            if kind == 1 {
+                out.extend(sequence_payload(payload));
             }
-            if first >> 3 & 0xf == 1 {
-                return sequence_payload(obus.get(at..at + size)?);
-            }
-            at += size;
+            at = next;
         }
+        out
+    }
+
+    /// The type and the payload of the unit at `at`, and where the next one begins.
+    fn obu(obus: &[u8], mut at: usize) -> Option<(u8, &[u8], usize)> {
+        let first = *obus.get(at)?;
+        at += 1 + usize::from(first >> 2 & 1);
+        // LEB128, which AV1 limits to 8 bytes.
+        let mut size = 0u64;
+        for i in 0..8 {
+            let byte = *obus.get(at)?;
+            at += 1;
+            size |= u64::from(byte & 0x7f) << (7 * i);
+            if byte & 0x80 == 0 {
+                let end = at.checked_add(usize::try_from(size).ok()?)?;
+                return Some((first >> 3 & 0xf, obus.get(at..end)?, end));
+            }
+        }
+        None
     }
 
     fn sequence_payload(data: &[u8]) -> Option<SequenceHeader> {
@@ -410,9 +426,15 @@ pub mod checks {
         }
         // Superresolution, CDEF, restoration.
         b.read(3)?;
-        if b.flag()? && profile == 2 {
-            b.read(1)?;
-        }
+        let high = b.flag()?;
+        let twelve = high && profile == 2 && b.flag()?;
+        let depth = if twelve {
+            12
+        } else if high {
+            10
+        } else {
+            8
+        };
         let monochrome = profile != 1 && b.flag()?;
         let colour = if b.flag()? {
             (b.read(8)? as u8, b.read(8)? as u8, b.read(8)? as u8)
@@ -421,9 +443,22 @@ pub mod checks {
         };
         // Identity matrix with sRGB curve has no range bit.
         let full_range = colour == (1, 13, 0) || b.flag()?;
+        let subsampling = match profile {
+            _ if monochrome => (true, true),
+            0 => (true, true),
+            1 => (false, false),
+            _ if !twelve => (true, false),
+            _ => {
+                let x = b.flag()?;
+                (x, x && b.flag()?)
+            }
+        };
         Some(SequenceHeader {
             still_picture,
+            profile: profile as u8,
+            depth,
             monochrome,
+            subsampling,
             colour,
             full_range,
         })
