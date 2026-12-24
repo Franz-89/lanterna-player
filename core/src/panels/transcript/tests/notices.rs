@@ -105,12 +105,12 @@ fn a_new_failure_takes_the_place_of_a_notice() {
 fn the_list_stays_inside_when_a_pause_and_a_notice_end_together() {
     let now = Instant::now();
     let all = lines(100);
-    // Nothing on the first row of the footer: the notice adds it.
+    // All the buttons on one row: the notice takes some of them to a second one.
     let v = View {
         translation: Translation::Ready,
         ..view(&all, Some(99))
     };
-    let mut panel = TranscriptPanel::new(432.0, 160.0);
+    let mut panel = TranscriptPanel::new(660.0, 160.0);
     panel.update(v, now, &mut wrapped);
     let height = panel.list_rect().h;
     panel.show_notice(Notice::SaveFailed, now, &mut wrapped);

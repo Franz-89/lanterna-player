@@ -1722,3 +1722,94 @@ fn choosing_the_language_that_was_stopped_or_failed_goes_on() {
         assert_eq!(kept(&again), None, "it is the choice already");
     }
 }
+
+// ----- what is said, and from where the percent starts
+
+fn said(actions: &[Action]) -> Vec<&str> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Announce(id) => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_run_that_ends_whole_says_so() {
+    let mut b = Bench::working();
+    assert_eq!(said(&b.finished(S, Outcome::Complete)), ["transcript_done"]);
+    b.translate();
+    let ended = b.translation_ends(S + 1, TOutcome::Complete);
+    assert_eq!(said(&ended), ["transcript_translation_done"]);
+}
+
+#[test]
+fn what_does_not_end_whole_or_was_only_read_says_nothing() {
+    for outcome in [
+        Outcome::Cancelled,
+        Outcome::Declined,
+        Outcome::Failed(Fail::Engine),
+    ] {
+        let mut b = Bench::working();
+        assert!(said(&b.finished(S, outcome)).is_empty(), "{outcome:?}");
+    }
+    // Nothing was said in the file: the panel says that itself.
+    let mut b = Bench::empty();
+    b.does(Input::Start);
+    assert!(said(&b.finished(S, Outcome::Complete)).is_empty());
+    for outcome in [
+        TOutcome::UpTo,
+        TOutcome::Cancelled,
+        TOutcome::Failed(TFail::Engine),
+    ] {
+        let mut b = Bench::working();
+        b.translate();
+        assert!(
+            said(&b.translation_ends(S + 1, outcome)).is_empty(),
+            "{outcome:?}"
+        );
+    }
+    let (mut b, read) = saved_translation();
+    assert!(said(&b.read(&read, &["uno", "due"])).is_empty());
+}
+
+#[test]
+fn a_run_that_goes_on_starts_from_what_is_done() {
+    let mut b = Bench::new();
+    b.load(media(SONG));
+    let read = b.found(Some(TEXT), 40, false);
+    b.read(&read, &["one"]);
+    b.does(Input::Start);
+    b.phase(S, Phase::Preparing);
+    b.phase(S, Phase::Generating);
+    assert_eq!(
+        b.c.status(),
+        Status::Working {
+            phase: Phase::Generating,
+            percent: 40
+        }
+    );
+}
+
+#[test]
+fn another_spoken_language_is_another_text_and_the_first_comes_back() {
+    let mut b = Bench::ready();
+    b.settings.speech_language = Some("it".into());
+    let asked = b.around();
+    assert!(matches!(&asked[..], [Action::LookUp(l)] if l.spoken.as_deref() == Some("it")));
+    b.found(None, 0, false);
+    assert_eq!(b.c.status(), Status::Empty);
+    assert!(b.texts().is_empty());
+    assert_eq!(
+        recognition(&b.does(Input::Start)).language.as_deref(),
+        Some("it")
+    );
+
+    b.settings.speech_language = None;
+    b.around();
+    let read = b.found(Some(TEXT), 100, true);
+    b.read(&read, &["one", "two"]);
+    assert_eq!(b.c.status(), Status::Ready);
+    assert_eq!(b.texts(), ["one", "two"]);
+}

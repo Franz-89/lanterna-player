@@ -161,6 +161,8 @@ pub enum Action {
     Ask(Question),
     /// Keep the measured speed of the turbo model in the settings.
     KeepTurboSpeed(f64),
+    /// A run ended with everything done: say these words to a screen reader. Nothing is drawn.
+    Announce(&'static str),
     /// Keep the chosen language of the transcript (`Settings::transcript_language`) in the settings.
     KeepTranscriptLanguage(String),
     /// Keep the processor check in the settings.

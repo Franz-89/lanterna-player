@@ -216,6 +216,11 @@ fn opening_the_volume_takes_nothing_away_and_moves_only_the_time_and_the_seek_ba
                     },
                     width as f32,
                 );
+                // Where mute has made room for the transcript button there is no slider.
+                if closed.rect(Mute).is_none() {
+                    assert!(p.transcript && open.rect(Volume).is_none());
+                    continue;
+                }
                 let slider = open.rect(Volume).expect("the open slider");
                 assert_eq!(slider.w, Metrics::of(mode).volume);
                 assert_eq!(closed.reading_order(), ids(&open));
@@ -423,7 +428,7 @@ fn the_focus_of_a_control_that_leaves_goes_to_the_nearest_one() {
 }
 
 #[test]
-fn the_transcript_button_is_first_to_leave_the_compact_bar() {
+fn the_transcript_button_is_last_to_leave_the_compact_bar() {
     let p = LayoutParams {
         mode: BarMode::Compact,
         cast: true,
@@ -436,13 +441,26 @@ fn the_transcript_button_is_first_to_leave_the_compact_bar() {
     assert_eq!(
         order,
         [
-            vec![Transcript],
             vec![Cast],
             vec![Total],
             vec![Previous, Next],
             vec![Elapsed],
+            vec![Mute],
         ]
     );
+    // A file of two hours at the narrowest window.
+    for cast in [false, true] {
+        let long = LayoutParams {
+            cast,
+            elapsed_w: 64.0,
+            total_w: 64.0,
+            ..p
+        };
+        let shown = ids(&at(long, 432.0));
+        for id in [PlayPause, Seek, Transcript] {
+            assert!(shown.contains(&id), "{id:?} with cast {cast}: {shown:?}");
+        }
+    }
     for mode in MODES {
         if mode != BarMode::Compact {
             let other = LayoutParams { mode, ..p };

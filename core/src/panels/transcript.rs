@@ -166,6 +166,7 @@ impl TranscriptPanel {
         let resumed = self.advance(now);
         let before = self.place();
         self.expire(now);
+        let was = self.footer.rect(self.focus);
         let current = view.current.filter(|i| *i < view.lines.len());
         let first_change = self.rows.first_change(view.lines, view.translations);
         // At the top with nothing playing yet, lines added before the first stay in sight.
@@ -186,7 +187,7 @@ impl TranscriptPanel {
             .set_notice(self.notice.map(|(notice, _)| notice));
         self.footer.lay_out(self.width, self.height);
         self.restore(anchor);
-        self.mend_focus();
+        self.mend_focus(was);
         self.settle_and_follow(before.filter(|_| !resumed), anchor, measure);
     }
 

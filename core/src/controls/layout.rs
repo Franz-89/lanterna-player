@@ -220,12 +220,15 @@ fn wanted(p: &LayoutParams) -> Vec<WidgetId> {
 const fn leaving_order(mode: BarMode) -> &'static [&'static [WidgetId]] {
     match mode {
         BarMode::Timeline => &[&[Pip], &[Cast], &[Total], &[Previous, Next], &[Elapsed]],
+        // The transcript button leaves last: nothing else on the bar closes its panel, and long
+        // recordings, with their wide times, are what it is most for.
         BarMode::Compact => &[
-            &[Transcript],
             &[Cast],
             &[Total],
             &[Previous, Next],
             &[Elapsed],
+            &[Mute, Volume],
+            &[Transcript],
         ],
         BarMode::Picture => &[
             &[Total],
@@ -287,6 +290,10 @@ pub fn bar_layout(p: &LayoutParams) -> BarLayout {
     for group in leaving_order(p.mode) {
         if row.needed(&shown) <= p.width + ROUNDING {
             break;
+        }
+        // Mute gives way only to the transcript button: without one it stays.
+        if group.contains(&Mute) && !shown.contains(&Transcript) {
+            continue;
         }
         shown.retain(|id| !group.contains(id));
     }

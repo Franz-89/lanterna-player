@@ -309,7 +309,7 @@ impl Controller {
                 Some(check) => self.session_check = Some(check),
                 None => {}
             },
-            TranslateEvent::Finished { outcome, .. } => self.translation_finished(outcome),
+            TranslateEvent::Finished { outcome, .. } => self.translation_finished(outcome, a),
             TranslateEvent::Cached {
                 request,
                 target,
@@ -351,12 +351,15 @@ impl Controller {
         }
     }
 
-    fn translation_finished(&mut self, outcome: TOutcome) {
+    fn translation_finished(&mut self, outcome: TOutcome, a: &mut Actions) {
         let Some(run) = self.translating.take() else {
             return;
         };
         match outcome {
-            TOutcome::Complete => self.translated.end = Some(End::Complete),
+            TOutcome::Complete => {
+                self.translated.end = Some(End::Complete);
+                a.push(Action::Announce("transcript_translation_done"));
+            }
             // Caught up with a text that is not growing: starts again when it does.
             TOutcome::UpTo => {
                 self.translated.percent = run.percent;

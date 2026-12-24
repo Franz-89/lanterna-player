@@ -198,7 +198,13 @@ fn nothing_saved_then_working_then_stopped() {
     });
     assert_eq!(
         app.draw(),
-        [(Start, true), (Translate, true), (Copy, true), (Save, true)]
+        [
+            (Language, true),
+            (Start, true),
+            (Translate, true),
+            (Copy, true),
+            (Save, true)
+        ]
     );
     assert_eq!(
         app.panel.label(Start).map(|l| l.id),
@@ -214,7 +220,15 @@ fn nothing_saved_then_working_then_stopped() {
 #[test]
 fn ready_with_a_translation_and_then_casting() {
     let mut app = App::new(Some((100, true)));
-    assert_eq!(app.draw(), [(Translate, true), (Copy, true), (Save, true)]);
+    assert_eq!(
+        app.draw(),
+        [
+            (Language, true),
+            (Translate, true),
+            (Copy, true),
+            (Save, true)
+        ]
+    );
     assert_eq!(app.message(), None);
 
     app.translate();
@@ -228,8 +242,9 @@ fn ready_with_a_translation_and_then_casting() {
         outcome: TOutcome::Complete,
     }));
     let whole = [
-        (ShowTranslations, true),
+        (Language, true),
         (Translate, true),
+        (ShowTranslations, true),
         (Copy, true),
         (Save, true),
     ];
@@ -243,8 +258,9 @@ fn ready_with_a_translation_and_then_casting() {
     // The whole text is there: the controller does not call it unavailable.
     app.surroundings(true);
     let casting = [
-        (ShowTranslations, true),
+        (Language, true),
         (Translate, false),
+        (ShowTranslations, true),
         (Copy, true),
         (Save, true),
     ];
@@ -256,6 +272,14 @@ fn ready_with_a_translation_and_then_casting() {
 fn casting_turns_translate_off_on_a_whole_text() {
     let mut app = App::new(Some((100, true)));
     app.surroundings(true);
-    assert_eq!(app.draw(), [(Translate, false), (Copy, true), (Save, true)]);
+    assert_eq!(
+        app.draw(),
+        [
+            (Language, true),
+            (Translate, false),
+            (Copy, true),
+            (Save, true),
+        ]
+    );
     assert_eq!(app.message(), None);
 }

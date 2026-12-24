@@ -214,6 +214,7 @@ impl World {
                 Action::Ask(_)
                 | Action::KeepTurboSpeed(_)
                 | Action::KeepCpuCheck(_)
+                | Action::Announce(_)
                 | Action::Changed => {}
             }
         }

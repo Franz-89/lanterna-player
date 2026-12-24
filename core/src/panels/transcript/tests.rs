@@ -345,19 +345,20 @@ fn keys_reach_every_button_and_line() {
         "no ring yet"
     );
     let mut seen = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..7 {
         panel.key(tab, &mut wrapped);
         assert!(panel.focus_visible);
         seen.push(panel.focus);
     }
-    use Part::{Copy, Save, ShowTranslations, Start, Translate};
+    use Part::{Copy, Language, Save, ShowTranslations, Start, Translate};
     assert_eq!(
         seen,
         [
             Part::Line(2),
-            ShowTranslations,
+            Language,
             Start,
             Translate,
+            ShowTranslations,
             Copy,
             Save
         ]
@@ -452,9 +453,9 @@ fn keys_reach_the_language_and_both_stops() {
         tour(&mut panel, 6),
         [
             Part::Line(0),
-            ShowTranslations,
             Stop,
             StopTranslation,
+            ShowTranslations,
             Copy,
             Part::Line(0)
         ]

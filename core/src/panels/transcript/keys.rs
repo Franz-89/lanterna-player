@@ -3,6 +3,7 @@
 
 use super::rows::starting_near;
 use super::{Following, Part, Pin, TranscriptPanel};
+use crate::controls::Rect;
 use crate::panels::step_stop;
 use crate::transcript::lines::Line;
 
@@ -191,8 +192,9 @@ impl TranscriptPanel {
         }
     }
 
-    /// Moves the focus off a part that is gone: to the button that took its place, else to the first stop.
-    pub(super) fn mend_focus(&mut self) {
+    /// Moves the focus off a part that is gone or off: a button's goes to the one that takes its
+    /// place, else to the button nearest to where it `was`; a line's to the line at its place.
+    pub(super) fn mend_focus(&mut self, was: Option<Rect>) {
         if self.pressed.is_some_and(|part| !self.enabled(part)) {
             self.pressed = None;
         }
@@ -202,26 +204,33 @@ impl TranscriptPanel {
         if self.enabled(self.focus) {
             return;
         }
-        const PLACES: [[Part; 3]; 2] = [
-            [Part::Start, Part::Stop, Part::Language],
-            [
-                Part::Translate,
-                Part::StopTranslation,
-                Part::ShowTranslations,
-            ],
-        ];
-        let successor = PLACES
-            .iter()
-            .find(|place| place.contains(&self.focus))
-            .and_then(|place| place.iter().find(|part| self.enabled(**part)).copied());
-        let line = match self.focus {
+        let other = match self.focus {
+            Part::Start => Some(Part::Stop),
+            Part::Stop => Some(Part::Start),
+            Part::Translate => Some(Part::StopTranslation),
+            Part::StopTranslation => Some(Part::Translate),
+            _ => None,
+        };
+        let next = match self.focus {
             Part::Line(index) => self
                 .len()
                 .checked_sub(1)
                 .map(|last| Part::Line(index.min(last))),
-            _ => None,
+            _ => other.filter(|part| self.enabled(*part)).or_else(|| {
+                let was = was?;
+                let away = |part: &Part| {
+                    let r = self.footer.rect(*part).unwrap_or(was);
+                    let dx = r.x + r.w / 2.0 - (was.x + was.w / 2.0);
+                    let dy = r.y + r.h / 2.0 - (was.y + was.h / 2.0);
+                    dx * dx + dy * dy
+                };
+                self.footer
+                    .parts()
+                    .filter(|part| self.enabled(*part))
+                    .min_by(|a, b| away(a).total_cmp(&away(b)))
+            }),
         };
-        if let Some(part) = successor.or(line).or_else(|| self.stops().first().copied()) {
+        if let Some(part) = next.or_else(|| self.stops().first().copied()) {
             self.focus = part;
         }
     }

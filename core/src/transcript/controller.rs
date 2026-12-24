@@ -617,7 +617,11 @@ impl Controller {
                 if current != Some(session) => {}
             SpeechEvent::Phase { phase, .. } => {
                 if let Some(run) = self.run.as_mut() {
-                    if restarts_percent(run.phase, phase, run.percent) {
+                    let generating = |p| matches!(p, Phase::Generating | Phase::Waiting);
+                    if phase == Phase::Generating && !generating(run.phase) {
+                        // The text goes on from what is done.
+                        run.percent = self.entry.percent;
+                    } else if restarts_percent(run.phase, phase, run.percent) {
                         run.percent = 0;
                     }
                     run.phase = phase;
@@ -651,6 +655,9 @@ impl Controller {
                     Outcome::Complete => {
                         self.entry.complete = true;
                         self.entry.percent = 100;
+                        if self.entry.text.srt.is_some() {
+                            a.push(Action::Announce("transcript_done"));
+                        }
                         // No more text is coming: what was followed is brought to its end.
                         self.text_grew(a);
                     }

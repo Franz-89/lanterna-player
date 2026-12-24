@@ -26,7 +26,7 @@ fn statuses() -> Vec<State> {
         unavailable(Unavailable::NoEngine, "transcript_unavailable"),
         (
             Status::Empty,
-            &[Language, Start],
+            &[Start],
             text("transcript_empty"),
             Some("transcript_start"),
         ),
@@ -91,18 +91,22 @@ fn check(
 
     let has_lines = !shown.is_empty();
     let translated = shown.iter().any(|line| line.translation.is_some());
-    let translate = match translation {
+    let translating_now = matches!(translation, Translation::Working { .. });
+    let language = matches!(
+        status,
+        Status::Empty
+            | Status::Ready
+            | Status::NoSpeech
+            | Status::Stopped { .. }
+            | Status::Failed(_)
+    ) && !translating_now;
+    let mut expected: Vec<Part> = language.then_some(Language).into_iter().collect();
+    expected.extend(action);
+    expected.extend(match translation {
         Translation::Working { .. } => Some(StopTranslation),
         _ => has_lines.then_some(Translate),
-    };
-    let show = translated.then_some(ShowTranslations);
-    let (first, slot) = match translate {
-        Some(part) => (show, Some(part)),
-        None => (None, show),
-    };
-    let mut expected: Vec<Part> = first.into_iter().collect();
-    expected.extend(action);
-    expected.extend(slot);
+    });
+    expected.extend(translated.then_some(ShowTranslations));
     if has_lines {
         expected.extend([Copy, Save]);
     }
