@@ -22,8 +22,8 @@ pub fn lower_child(cmd: &mut Command) {
     #[allow(unsafe_code)]
     {
         use std::os::unix::process::CommandExt;
-        // SAFETY: the closure runs between fork and exec and calls only `setpriority`, which is
-        // async-signal-safe.
+        // SAFETY: the closure runs between fork and exec; `setpriority` is a plain system call, and
+        // the closure neither allocates nor locks.
         unsafe {
             cmd.pre_exec(|| {
                 // A refusal leaves the child at the priority it has.

@@ -27,6 +27,17 @@ const LEADING: [&str; 8] = [
 /// How late a cancel or a stall may be noticed; a report or the end of the output wakes at once.
 const POLL: Duration = Duration::from_millis(20);
 
+/// A child that is ended and reaped with its owner, so that no way out of a run leaves it behind.
+struct Reaped(Child);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        // Both do nothing to a child already waited for.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// The values of `-progress` that show whether the work advances. `out_time_ms` is left out: despite
 /// its name it holds microseconds too.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -144,18 +155,17 @@ pub(crate) fn run_progress(
         .stderr(Stdio::piped());
     pdeathsig::die_with_parent(&mut cmd);
     priority::lower_child(&mut cmd);
-    let mut child =
-        spawn_adopted(&mut cmd).map_err(|e| format!("cannot run {}: {e}", program.display()))?;
-    let out = child.stdout.take().ok_or("no stdout")?;
-    let err = child.stderr.take().ok_or("no stderr")?;
+    let mut child = Reaped(
+        spawn_adopted(&mut cmd).map_err(|e| format!("cannot run {}: {e}", program.display()))?,
+    );
+    let out = child.0.stdout.take().ok_or("no stdout")?;
+    let err = child.0.stderr.take().ok_or("no stderr")?;
     let (send, reports) = mpsc::channel();
     let out_thread = thread::spawn(move || read_progress(out, &send));
     let err_thread = thread::spawn(move || read_tail(err, STDERR_LIMIT));
-    let status = watch(&mut child, &reports, stall, cancel, on_time);
-    if status.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+    let status = watch(&mut child.0, &reports, stall, cancel, on_time);
+    // Ends what `watch` left running, so that the pipes close.
+    drop(child);
     let _ = out_thread.join();
     let stderr = err_thread.join().unwrap_or_default();
     let status = status?;
@@ -186,9 +196,6 @@ fn watch(
         if cancel.load(Ordering::SeqCst) {
             return Err(CANCELLED.into());
         }
-        if moved.elapsed() >= stall {
-            return Err(STALLED.into());
-        }
         if reporting {
             match reports.recv_timeout(POLL) {
                 Ok(progress) if progress != seen => {
@@ -201,7 +208,13 @@ fn watch(
                         on_time(time);
                     }
                 }
-                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(_) => {}
+                // Judged only with no report waiting: a slow `on_time` or a thread that was not
+                // scheduled leaves newer ones queued.
+                Err(RecvTimeoutError::Timeout) if moved.elapsed() >= stall => {
+                    return Err(STALLED.into());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => reporting = false,
             }
         } else {

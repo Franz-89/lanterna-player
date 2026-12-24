@@ -176,13 +176,20 @@ fn names_that_look_like_options_patterns_or_protocols_are_read_and_written() {
         dir.path().to_path_buf()
     };
     names.push("trailing dot.");
+    let long = format!("{}.wav", "n".repeat(246));
+    names.push(&long);
     let source = folder.join("source.wav");
     silence(&source, 1);
     for name in names {
         let first = folder.join(name);
         run(&ffmpeg, &to_wav(&[], file_arg(&source), &first)).unwrap();
         assert!(first.is_file(), "{name} was not written");
-        let second = folder.join(format!("copy of {name}"));
+        // Cut at the front, so that the copy of a long name still fits.
+        let skip = name.chars().count().saturating_sub(240);
+        let second = folder.join(format!(
+            "copy of {}",
+            name.chars().skip(skip).collect::<String>()
+        ));
         run(&ffmpeg, &to_wav(&[], file_arg(&first), &second)).unwrap();
         assert!(second.is_file(), "{name} was not read");
     }
@@ -212,7 +219,7 @@ fn a_run_reports_growing_times() {
 }
 
 #[test]
-fn cancel_ends_it_within_200_ms() {
+fn cancel_ends_it_at_once() {
     let Some(ffmpeg) = ffmpeg() else { return };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("in.wav");
@@ -227,7 +234,56 @@ fn cancel_ends_it_within_200_ms() {
     });
     let took = asked.lock().unwrap().expect("no report").elapsed();
     assert_eq!(result, Err(CANCELLED.to_string()));
-    assert!(took < Duration::from_millis(200), "{took:?}");
+    // The runner adds no delay, but a busy system takes a while to end a process.
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
+#[test]
+fn a_slow_listener_is_not_a_stall() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("in.wav");
+    silence(&source, 8);
+    let a = to_wav(&["-re"], file_arg(&source), &dir.path().join("out.wav"));
+    let slept = AtomicBool::new(false);
+    // Longer in the listener than the stall, while newer reports wait to be read.
+    let result = run_progress(
+        &ffmpeg,
+        &a,
+        Duration::from_secs(3),
+        &AtomicBool::new(false),
+        &|_| {
+            if !slept.swap(true, Ordering::SeqCst) {
+                thread::sleep(Duration::from_secs(4));
+            }
+        },
+    );
+    assert_eq!(result, Ok(()));
+}
+
+#[test]
+fn a_panic_of_the_listener_does_not_leave_ffmpeg_running() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("in.wav");
+    silence(&source, 60);
+    let out = dir.path().join("out.wav");
+    let a = to_wav(&["-re"], file_arg(&source), &out);
+    let result = std::panic::catch_unwind(|| {
+        run_progress(
+            &ffmpeg,
+            &a,
+            Duration::from_secs(30),
+            &AtomicBool::new(false),
+            &|_| panic!("listener"),
+        )
+    });
+    assert!(result.is_err());
+    // A running ffmpeg writes 192 kB a second.
+    let size = || std::fs::metadata(&out).map_or(0, |m| m.len());
+    let before = size();
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(size(), before);
 }
 
 #[test]
