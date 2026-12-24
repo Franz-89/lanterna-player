@@ -252,7 +252,7 @@
       <div class="section-head">
         <h2 id="files-h">Video, audio and subtitle files</h2>
         <p>Lanterna plays through libmpv and FFmpeg, so H.264, HEVC, VP9 and AV1 decode, on your graphics card where it can. Direct HTTP and HTTPS addresses, including HLS and DASH streams, open with Ctrl+L (⌘L on a Mac) or Ctrl+V (⌘V); Settings also supports AC-3, E-AC-3, DTS, DTS-HD and TrueHD passthrough to an HDMI or S/PDIF receiver.</p>
-        <p>Footage shot in a camera log curve (Sony S-Log3 / S-Gamut3 and S-Gamut3.Cine, Panasonic V-Log, DJI D-Log, Apple Log) shows in Rec.709 when you choose it under Video, Log colors; a .cube LUT of your own works too (DJI D-Log M needs a .cube file; screenshots on macOS and Linux save the unconverted picture). Spatial (multilayer HEVC) video plays its main view as a normal flat video in software; stereo 3D viewing is not supported.</p>
+        <p>Footage shot in a camera log curve (Sony S-Log3 / S-Gamut3 and S-Gamut3.Cine, Panasonic V-Log, DJI D-Log, Apple Log) shows in Rec.709 when you choose it under Video, Log colors; a .cube LUT of your own works too (DJI D-Log M needs a .cube file). Spatial (multilayer HEVC) video plays its main view as a normal flat video in software; stereo 3D viewing is not supported.</p>
       </div>
       <div class="grid fm-stats" data-moment="counter-rolls">
         <div class="span-4"><p class="t-stat">56</p><p class="t-small muted">video file types</p></div>
@@ -342,7 +342,7 @@
             <li><span class="rows__name">360° photos</span><span class="rows__value">A photo that covers the full circle (GPano tags, or Insta360 .insp) opens as a 360° view; narrower panoramas open flat</span></li>
             <li><span class="rows__name">HDR</span><span class="rows__value">Gain map JPEGs (Ultra HDR) show in HDR on an HDR screen on Windows and macOS; Linux shows the standard picture. HDR in iPhone HEIC photos is not read</span></li>
             <li><span class="rows__name">Information</span><span class="rows__value">I shows size, date, camera, lens and exposure</span></li>
-            <li><span class="rows__name">Editor</span><span class="rows__value">E opens crop, straighten, light, colour, curves and effects. Save a copy writes <code>name-edited</code> next to the original: a JPEG for JPEG, HEIC and RAW pictures, a PNG for the rest. Overwrite is offered only for JPEG to JPEG and PNG to PNG, and always asks first. HDR photos are edited and saved in standard range. Animations, OpenEXR, Radiance HDR, DPX, PFM and 360° views cannot be edited</span></li>
+            <li><span class="rows__name">Editor</span><span class="rows__value">E opens crop, straighten, light, colour, curves and effects. Save a copy writes <code>name-edited</code> next to the original (the Linux Flatpak asks where to save): a JPEG for JPEG, HEIC and RAW pictures, a PNG for the rest. Overwrite is offered only for JPEG to JPEG and PNG to PNG, and always asks first. HDR photos are edited and saved in standard range. Animations, OpenEXR, Radiance HDR, DPX, PFM and 360° views cannot be edited</span></li>
           </ul>
         </div>
       </div>
@@ -377,7 +377,7 @@
             <li><span class="rows__name">glTF and GLB</span><span class="rows__value">Also with Draco, meshopt, WebP and KTX2 compression</span></li>
             <li><span class="rows__name">Layers</span><span class="rows__value">Colour and textures, relief, metal and roughness, glow and baked shadows switch on and off with 1 to 5; W shows the wireframe and Space turns the model by itself</span></li>
             <li><span class="rows__name">Point clouds</span><span class="rows__value">PLY, OBJ and glTF point clouds are drawn with their own colours. Gaussian splat .ply files open as a cloud of points</span></li>
-            <li><span class="rows__name">Blender files</span><span class="rows__value">.blend opens without Blender, showing the mesh before its modifiers. With Blender installed, Lanterna asks it for the finished model in the background</span></li>
+            <li><span class="rows__name">Blender files</span><span class="rows__value">.blend opens without Blender, showing the mesh before its modifiers. With Blender installed, Lanterna asks it for the finished model in the background (not in the Linux Flatpak)</span></li>
             <li><span class="rows__name">USD</span><span class="rows__value">.usd, .usda, .usdc and .usdz</span></li>
             <li><span class="rows__name">Limits</span><span class="rows__value">No animation, subdivision surfaces show their base mesh, and STEP files are not supported</span></li>
           </ul>
