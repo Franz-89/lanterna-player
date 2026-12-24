@@ -1,4 +1,5 @@
 use super::*;
+use lanterna_core::settings::Settings;
 
 #[test]
 fn a_percent_that_moves_is_said_once_and_a_notice_is_no_state() {
@@ -70,4 +71,34 @@ fn only_a_late_length_and_another_stream_are_news() {
     assert_eq!(news(&unknown, 0.0, true, Some(0), Some(1)), None);
     assert_eq!(news(&unknown, 60.0, false, Some(0), Some(1)), None);
     assert_eq!(news(&unknown, 60.0, true, Some(0), None), None);
+}
+
+#[test]
+fn another_file_is_told_apart_from_the_same_one() {
+    let mut loads = Loads::default();
+    assert!(loads.told(&Input::Opening { file: 1 }));
+    assert!(!loads.told(&Input::Loaded {
+        file: 1,
+        media: media(60.0, Some(0)),
+    }));
+    assert!(!loads.told(&Input::Start));
+    assert!(loads.told(&Input::Closed { file: 2 }));
+}
+
+#[test]
+fn the_chosen_language_is_in_the_settings_before_anything_else_is_done() {
+    let mut settings = Settings::default();
+    assert!(!keep_language(&mut settings, &[Action::Changed]));
+    let actions = [Action::Changed, Action::KeepTranscriptLanguage("fr".into())];
+    assert!(keep_language(&mut settings, &actions));
+    assert_eq!(settings.transcript_language.as_deref(), Some("fr"));
+}
+
+#[test]
+fn the_save_dialog_opens_beside_the_audio_file() {
+    assert_eq!(
+        save::folder_of(std::path::Path::new(r"C:\music\a.mp3")),
+        Some(std::path::Path::new(r"C:\music"))
+    );
+    assert_eq!(save::folder_of(std::path::Path::new("a.mp3")), None);
 }

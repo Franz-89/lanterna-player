@@ -2,6 +2,7 @@ use super::*;
 use lanterna_core::panels::transcript::Label;
 use lanterna_core::speech::run::Fail;
 use lanterna_core::transcript::controller::{Status, Translation};
+use lanterna_core::transcript::lines::Line;
 use windows::Win32::Foundation::HWND;
 
 fn words() -> Words {
@@ -92,4 +93,40 @@ fn a_new_layer_says_that_its_panel_is_new() {
     assert!(!ui.set_audio_panel(true));
     assert!(!ui.set_audio_panel(false));
     assert!(ui.set_audio_panel(true));
+}
+
+#[test]
+fn a_tv_says_why_translating_and_the_language_are_off() {
+    assert!(off_for_the_tv(Part::Translate, false, true));
+    assert!(off_for_the_tv(Part::Language, false, true));
+    assert!(!off_for_the_tv(Part::Language, true, true));
+    assert!(!off_for_the_tv(Part::Translate, false, false));
+    assert!(!off_for_the_tv(Part::Save, false, true));
+}
+
+#[test]
+fn only_a_message_that_is_cut_has_a_tooltip() {
+    strings::set_language(Lang::En);
+    let lines = [Line {
+        start: 0.0,
+        end: 1.0,
+        text: "a".into(),
+        translation: None,
+    }];
+    let status = Status::Failed(Fail::Network);
+    for (width, cut) in [(1200.0, false), (200.0, true)] {
+        let mut view = TranscriptView::new(width, 320.0).unwrap();
+        let shown = View {
+            status,
+            translation: Translation::None,
+            lines: &lines,
+            current: None,
+            translations: false,
+            can_save: true,
+            can_translate: true,
+        };
+        view.update(shown, words(), Instant::now());
+        assert!(view.message().is_some(), "{width}");
+        assert_eq!(view.message_tooltip().is_some(), cut, "{width}");
+    }
 }

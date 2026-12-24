@@ -13,6 +13,7 @@ mod ui;
 use std::time::Instant;
 
 use lanterna_core::panels::transcript::{Message, Notice, Outcome, Part, View};
+use lanterna_core::settings::Settings;
 use lanterna_core::speech::run::SpeechEvent;
 use lanterna_core::subtitles::controller::{Change, Notice as SubtitleNotice};
 use lanterna_core::subtitles::source::audio_stream_index;
@@ -23,6 +24,7 @@ use lanterna_core::{MediaInfo, MediaProfile, SeekPrecision};
 use crate::app::App;
 use crate::controls::osd::Osd;
 use crate::draw::widgets::WidgetId;
+use crate::menus::menu::MenuKind;
 use crate::speech::logic;
 use crate::speech::speech_ui::words;
 use crate::strings;
@@ -55,6 +57,8 @@ pub(crate) struct TranscriptUi {
     pub(crate) tip: Option<(Tip, bool)>,
     /// The save dialog is open.
     saving: bool,
+    /// A menu of the panel is on screen.
+    pub(crate) menu_open: bool,
 }
 
 /// What exists in the panel: a change of it is a change of the accessibility tree.
@@ -77,7 +81,12 @@ impl TranscriptUi {
             shape: None,
             tip: None,
             saving: false,
+            menu_open: false,
         }
+    }
+
+    pub(crate) fn controller(&self) -> &Controller {
+        &self.controller
     }
 
     pub(crate) fn busy(&self) -> bool {
@@ -99,7 +108,8 @@ struct Loads {
 }
 
 impl Loads {
-    fn told(&mut self, input: &Input<'_>) {
+    /// True when another file is on its way, or the open one is gone.
+    fn told(&mut self, input: &Input<'_>) -> bool {
         match *input {
             Input::Opening { file } => (self.number, self.opening) = (file, true),
             Input::OpenRefused { loading } => self.opening &= loading,
@@ -108,6 +118,7 @@ impl Loads {
             }
             _ => {}
         }
+        matches!(input, Input::Opening { .. } | Input::Closed { .. })
     }
 
     /// The number to tell the loaded file again with, for the controller to take it as the same
@@ -144,6 +155,20 @@ fn news(
         .map(News::Stream)
 }
 
+/// Writes the language chosen among `actions` into the settings; true when there was one. It comes
+/// before anything else of them: the next `Surroundings` of the controller must carry it, or the
+/// old language comes back and drops the translation just asked for.
+fn keep_language(settings: &mut Settings, actions: &[Action]) -> bool {
+    let mut kept = false;
+    for action in actions {
+        if let Action::KeepTranscriptLanguage(code) = action {
+            settings.transcript_language = Some(code.clone());
+            kept = true;
+        }
+    }
+    kept
+}
+
 /// The ids of what Copy and Save came to: they are announced when they show, not as states.
 const NOTICES: [&str; 4] = [
     "transcript_copied",
@@ -170,7 +195,10 @@ impl App {
     // ------------------------------------------------------------------ what happens
 
     pub(crate) fn transcript_tell(&mut self, input: Input<'_>) {
-        self.transcript.loads.told(&input);
+        if self.transcript.loads.told(&input) {
+            // What was to be chosen there was for the file before.
+            self.close_panel_menu();
+        }
         let actions = self.transcript.controller.on(input);
         self.transcript_do(actions);
     }
@@ -264,6 +292,7 @@ impl App {
 
     fn transcript_do(&mut self, actions: Vec<Action>) {
         let mut changed = false;
+        let kept = keep_language(&mut self.settings, &actions);
         for action in actions {
             match action {
                 Action::Recognise(request) => self
@@ -284,10 +313,7 @@ impl App {
                 // The threads show their questions themselves: a dialog runs on the thread that asks.
                 Action::Ask(question) => question.answer(false),
                 Action::Announce(id) => self.uia_announce(&message_text(Message::Text(id))),
-                Action::KeepTranscriptLanguage(code) => {
-                    self.settings.transcript_language = Some(code);
-                    self.commit_settings(true);
-                }
+                Action::KeepTranscriptLanguage(_) => {}
                 Action::KeepTurboSpeed(rtf) => {
                     Change::TurboSpeed(rtf).apply(&mut self.settings);
                     self.commit_settings(true);
@@ -299,6 +325,9 @@ impl App {
                 Action::ModelsBusy => self.osd(words::notice(SubtitleNotice::ModelsBusy)),
                 Action::Changed => changed = true,
             }
+        }
+        if kept {
+            self.commit_settings(true);
         }
         if changed {
             self.transcript_refresh();
@@ -397,13 +426,13 @@ impl App {
             Outcome::Do(part) => match part {
                 Part::Start => self.transcript_ask(Input::Start),
                 Part::Stop => self.transcript_ask(Input::Stop),
-                Part::Translate => {}
+                Part::Translate => self.request_panel_menu(part, MenuKind::TranscriptLanguage),
                 Part::StopTranslation => self.transcript_ask(Input::StopTranslation),
                 Part::ShowTranslations => {
                     let show = !self.transcript.controller.shows_translations();
                     self.transcript_ask(Input::ShowTranslations(show));
                 }
-                Part::Language => self.request_spoken_language_menu(),
+                Part::Language => self.request_panel_menu(part, MenuKind::SpokenLanguage),
                 Part::Copy => self.transcript_copy(),
                 Part::Save => self.transcript_save(),
                 Part::Line(_) => {}
@@ -412,7 +441,7 @@ impl App {
     }
 
     /// What the user asks is judged by the surroundings of now.
-    fn transcript_ask(&mut self, input: Input<'_>) {
+    pub(crate) fn transcript_ask(&mut self, input: Input<'_>) {
         self.transcript_surroundings();
         self.transcript_tell(input);
     }

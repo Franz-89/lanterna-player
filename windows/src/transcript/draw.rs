@@ -13,6 +13,26 @@ const ROW_BLEED: f32 = 6.0;
 const ROW_RADIUS: f32 = 7.0;
 /// Between the edge of a button and its words.
 const LABEL_PAD: f32 = 8.0;
+/// What `Canvas::focus` reaches beyond the rectangle it is given: its offset and half its stroke.
+const RING_REACH: f32 = 4.5;
+/// Between a row and the fill of it, above and below.
+const ROW_GAP: f32 = 1.0;
+
+/// The fill of a row.
+fn line_fill(row: Rect) -> Rect {
+    Rect::new(
+        row.x - ROW_BLEED,
+        row.y + ROW_GAP,
+        row.w + ROW_BLEED,
+        (row.h - 2.0 * ROW_GAP).max(0.0),
+    )
+}
+
+/// Where the focus ring of a row is asked for, for all of it to stay in the row: the list is cut
+/// at its first and last line.
+fn line_ring(fill: Rect) -> Rect {
+    fill.inflate(-RING_REACH, ROW_GAP - RING_REACH)
+}
 
 fn rect(r: lanterna_core::controls::Rect) -> Rect {
     Rect::new(r.x, r.y, r.w, r.h)
@@ -37,12 +57,7 @@ fn lines(view: &TranscriptView, c: &Canvas) {
     for i in model.visible_lines() {
         let Some(line) = model.line(i) else { continue };
         let row = rect(model.line_rect(i));
-        let fill = Rect::new(
-            row.x - ROW_BLEED,
-            row.y + 1.0,
-            row.w + ROW_BLEED,
-            (row.h - 2.0).max(0.0),
-        );
+        let fill = line_fill(row);
         let part = Part::Line(i);
         let current = model.current() == Some(i);
         if current {
@@ -77,7 +92,7 @@ fn lines(view: &TranscriptView, c: &Canvas) {
             c.text(translation, rect(r), &view.text, theme::TEXT_DIM);
         }
         if model.focus_visible && model.focus == part {
-            c.focus(fill, ROW_RADIUS);
+            c.focus(line_ring(fill), ROW_RADIUS - 3.0);
         }
     }
     c.pop_clip();
@@ -139,5 +154,18 @@ fn buttons(view: &TranscriptView, c: &Canvas) {
         if model.focus_visible && model.focus == part {
             c.focus(r, radius);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ring_of_a_line_stays_inside_its_row() {
+        let row = Rect::new(16.0, 0.0, 400.0, 30.0);
+        let outer = line_ring(line_fill(row)).inflate(RING_REACH, RING_REACH);
+        assert!(outer.y >= row.y && outer.y + outer.h <= row.y + row.h);
+        assert!(outer.x >= row.x - ROW_BLEED && outer.x + outer.w <= row.x + row.w);
     }
 }

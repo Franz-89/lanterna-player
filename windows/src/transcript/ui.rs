@@ -115,8 +115,16 @@ impl TranscriptView {
 
     /// Why a button cannot be used, when the words on it do not say.
     pub(crate) fn why_off(&self, part: Part) -> Option<&'static str> {
-        (part == Part::Translate && self.words.casting && !self.model.enabled(part))
+        off_for_the_tv(part, self.model.enabled(part), self.words.casting)
             .then(|| strings::text_by_id("transcript_casting").unwrap_or_default())
+    }
+
+    /// The message and where it is, when it is too long to show whole: only then does it have a
+    /// tooltip.
+    pub(crate) fn message_tooltip(&self) -> Option<(String, Rect)> {
+        // Over an empty list it wraps.
+        let (text, r) = self.message().filter(|_| !self.model.is_empty())?;
+        (self.fonts.measure(&text, &self.fonts.body_ellipsis) > r.w).then_some((text, r))
     }
 
     pub(crate) fn tooltip(&self, part: Part) -> Option<String> {
@@ -129,6 +137,11 @@ impl TranscriptView {
         let (message, r) = self.model.message()?;
         Some((message_text(message), Rect::new(r.x, r.y, r.w, r.h)))
     }
+}
+
+/// A button that is off because a TV plays the file.
+fn off_for_the_tv(part: Part, enabled: bool, casting: bool) -> bool {
+    matches!(part, Part::Translate | Part::Language) && !enabled && casting
 }
 
 fn by_id(id: &str) -> &'static str {

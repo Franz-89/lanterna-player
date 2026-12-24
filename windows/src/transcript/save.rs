@@ -15,6 +15,13 @@ use crate::platform::clipboard;
 use crate::strings;
 use crate::video::engine::CoreEvent;
 
+/// The folder of the file, where its text is offered to be saved.
+pub(super) fn folder_of(media: &Path) -> Option<&Path> {
+    media
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+}
+
 impl App {
     pub(crate) fn transcript_copy(&mut self) {
         let controller = &self.transcript.controller;
@@ -38,6 +45,7 @@ impl App {
             return;
         }
         let name = suggested_name(Path::new(&media.path), Format::Txt);
+        let folder = folder_of(Path::new(&media.path)).map(Path::to_path_buf);
         let lines = self.transcript.controller.lines().to_vec();
         let translations = self.transcript.controller.shows_translations();
         let (events, owner) = (Arc::clone(&self.events), self.hwnd.0 as isize);
@@ -45,7 +53,8 @@ impl App {
             .name("lanterna-transcript-save".into())
             .spawn(move || {
                 let filters = [("TXT", "*.txt"), (strings::subtitle_files(), "*.srt")];
-                let chosen = picker::save_file(HWND(owner as *mut _), &name, &filters);
+                let owner = HWND(owner as *mut _);
+                let chosen = picker::save_file(owner, folder.as_deref(), &name, &filters);
                 let saved = chosen.map(|path| {
                     save::save(&path, &lines, translations)
                         .inspect_err(|e| log::warn!("cannot save the transcript: {e}"))

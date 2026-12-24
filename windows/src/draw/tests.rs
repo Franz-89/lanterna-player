@@ -5,7 +5,7 @@ use crate::strings::{self, Lang};
 use lanterna_core::Settings;
 use lanterna_core::controls::BarFacts;
 use lanterna_core::media::profile::{BarSet, WindowLayout};
-use lanterna_core::panels::transcript::{Part as PanelPart, View};
+use lanterna_core::panels::transcript::{PanelKey, Part as PanelPart, View};
 use lanterna_core::speech::run::{Fail, Phase, TPhase};
 use lanterna_core::transcript::controller::{Status, Translation, Unavailable};
 use lanterna_core::transcript::lines::Line;
@@ -392,7 +392,6 @@ fn the_transcript_looks_right() {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
-    strings::set_language(Lang::En);
     // SAFETY: a window that is never shown, for the graphics device to have one.
     let hwnd = unsafe {
         CreateWindowExW(
@@ -413,85 +412,132 @@ fn the_transcript_looks_right() {
     .unwrap();
     let gfx = Gfx::new(hwnd).unwrap();
     let lines = phrases(12);
+    let plain: Vec<Line> = phrases(12)
+        .into_iter()
+        .map(|mut line| {
+            line.translation = None;
+            line
+        })
+        .collect();
     let notice = lanterna_core::panels::transcript::Notice::Saved;
     let working = Status::Working {
         phase: Phase::Generating,
         percent: 34,
     };
-    let mut translating = panel_view(working, &lines, Some(1));
-    translating.translation = Translation::Working {
-        phase: TPhase::Translating,
-        percent: 12,
-    };
-    translating.can_save = false;
-    let states = [
-        ("empty", panel_view(Status::Empty, &[], None)),
-        ("working", panel_view(working, &lines, Some(1))),
-        ("translating", translating),
-        (
-            "failed",
-            panel_view(Status::Failed(Fail::Network), &lines[..2], None),
-        ),
-        (
-            "failed_empty",
-            panel_view(Status::Failed(Fail::Network), &[], None),
-        ),
-        ("notice", panel_view(Status::Ready, &lines, Some(3))),
-        ("no_speech", panel_view(Status::NoSpeech, &[], None)),
-        (
-            "casting",
-            panel_view(Status::Unavailable(Unavailable::Casting), &lines, Some(0)),
-        ),
+    let names = [
+        "empty",
+        "working",
+        "translating",
+        "stopped",
+        "ready",
+        "ready_plain",
+        "failed",
+        "failed_empty",
+        "notice",
+        "no_speech",
+        "casting",
+        "ring_first",
+        "ring_last",
     ];
-    for (name, state) in states {
-        for scale in [1.0_f32, 1.5, 2.0] {
-            // The narrowest window and the usual one.
-            for width in [432.0_f32, 660.0] {
-                let px = |dip: f32| (dip * scale) as i32;
-                let mut ui = transcript_ui(scale, (px(width), px(480.0)));
-                let casting = name == "casting";
-                let words = crate::transcript::Words {
-                    casting,
-                    ..italian()
-                };
-                let view = ui.transcript.as_mut().unwrap();
-                let mut shown = View { ..state };
-                shown.can_translate &= !casting;
-                view.update(shown, words, Instant::now());
-                if name == "notice" {
-                    view.measured(|model, measure| {
-                        model.show_notice(notice, Instant::now(), measure)
-                    });
-                    view.model.hot = Some(PanelPart::Line(2));
+    for (lang, folder) in [(Lang::En, ""), (Lang::It, "it"), (Lang::De, "de")] {
+        strings::set_language(lang);
+        let dir = dir.join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in names {
+            for scale in [1.0_f32, 1.5, 2.0] {
+                // The narrowest window and the usual one.
+                for width in [432.0_f32, 660.0] {
+                    let px = |dip: f32| (dip * scale) as i32;
+                    let mut ui = transcript_ui(scale, (px(width), px(480.0)));
+                    let casting = name == "casting";
+                    let mut shown = match name {
+                        "empty" => panel_view(Status::Empty, &[], None),
+                        "working" | "translating" => panel_view(working, &lines, Some(1)),
+                        "stopped" => panel_view(Status::Stopped { percent: 40 }, &plain, Some(1)),
+                        "ready_plain" => panel_view(Status::Ready, &plain, Some(1)),
+                        "failed" => panel_view(Status::Failed(Fail::Network), &lines[..2], None),
+                        "failed_empty" => panel_view(Status::Failed(Fail::Network), &[], None),
+                        "no_speech" => panel_view(Status::NoSpeech, &[], None),
+                        "casting" => {
+                            panel_view(Status::Unavailable(Unavailable::Casting), &lines, Some(0))
+                        }
+                        "ring_first" => panel_view(Status::Ready, &lines, Some(0)),
+                        _ => panel_view(Status::Ready, &lines, Some(3)),
+                    };
+                    if name == "translating" {
+                        shown.translation = Translation::Working {
+                            phase: TPhase::Translating,
+                            percent: 12,
+                        };
+                        shown.can_save = false;
+                    }
+                    shown.can_translate &= !casting;
+                    let words = crate::transcript::Words {
+                        casting,
+                        ..italian()
+                    };
+                    let view = ui.transcript.as_mut().unwrap();
+                    view.update(shown, words, Instant::now());
+                    match name {
+                        "notice" => {
+                            view.measured(|model, measure| {
+                                model.show_notice(notice, Instant::now(), measure)
+                            });
+                            view.model.hot = Some(PanelPart::Line(2));
+                        }
+                        "working" => {
+                            view.measured(|model, measure| {
+                                model.focus_part(PanelPart::Line(2), measure)
+                            });
+                        }
+                        "translating" => {
+                            view.measured(|model, measure| {
+                                model.focus_part(PanelPart::StopTranslation, measure)
+                            });
+                        }
+                        "ring_first" => {
+                            view.measured(|model, measure| model.key(PanelKey::Home, measure));
+                        }
+                        "ring_last" => {
+                            view.measured(|model, measure| model.key(PanelKey::End, measure));
+                        }
+                        _ => {}
+                    }
+                    // The rows of the footer: at most two.
+                    if scale == 1.0 {
+                        let model = &view.model;
+                        let message = model.message().filter(|_| !model.is_empty());
+                        let mut rows: Vec<i32> = model
+                            .buttons()
+                            .filter_map(|part| model.part_rect(part))
+                            .chain(message.map(|(_, r)| r))
+                            .map(|r| r.y as i32)
+                            .collect();
+                        rows.sort_unstable();
+                        rows.dedup();
+                        println!("{folder} {name} {width}: {} footer rows", rows.len());
+                    }
+                    let size = (view.model.width, view.model.height);
+                    let picture = gfx
+                        .snapshot(size, scale, theme::Color::rgba(0.0, 0.0, 0.0, 1.0), |c| {
+                            crate::transcript::draw(view, c)
+                        })
+                        .unwrap();
+                    let file = dir.join(format!(
+                        "{name}_{}_{}.png",
+                        width as u32,
+                        (scale * 100.0) as u32
+                    ));
+                    let file = std::fs::File::create(file).unwrap();
+                    let mut encoder = png::Encoder::new(file, picture.width, picture.height);
+                    encoder.set_color(png::ColorType::Rgba);
+                    encoder.set_depth(png::BitDepth::Eight);
+                    encoder
+                        .write_header()
+                        .unwrap()
+                        .write_image_data(&picture.rgba)
+                        .unwrap();
                 }
-                if name == "working" {
-                    view.measured(|model, measure| model.focus_part(PanelPart::Line(2), measure));
-                }
-                if name == "translating" {
-                    view.measured(|model, measure| {
-                        model.focus_part(PanelPart::StopTranslation, measure)
-                    });
-                }
-                let size = (view.model.width, view.model.height);
-                let picture = gfx
-                    .snapshot(size, scale, theme::Color::rgba(0.0, 0.0, 0.0, 1.0), |c| {
-                        crate::transcript::draw(view, c)
-                    })
-                    .unwrap();
-                let file = dir.join(format!(
-                    "{name}_{}_{}.png",
-                    width as u32,
-                    (scale * 100.0) as u32
-                ));
-                let file = std::fs::File::create(file).unwrap();
-                let mut encoder = png::Encoder::new(file, picture.width, picture.height);
-                encoder.set_color(png::ColorType::Rgba);
-                encoder.set_depth(png::BitDepth::Eight);
-                encoder
-                    .write_header()
-                    .unwrap()
-                    .write_image_data(&picture.rgba)
-                    .unwrap();
             }
         }
     }

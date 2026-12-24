@@ -5,8 +5,8 @@ use crate::strings;
 use lanterna_core::media::formats::{SUBTITLE_EXTENSIONS, openable};
 use lanterna_kit::platform::com::Apartment;
 use std::ffi::OsString;
-use std::os::windows::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
@@ -15,7 +15,8 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
     FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST,
-    FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
+    FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
+    SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::PCWSTR;
@@ -144,11 +145,16 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Vec<PathBuf>> {
     }
 }
 
-/// The system's save dialog over `owner`, with `suggested` as the name and the filters of
+/// The system's save dialog over `owner`, in `folder`, with `suggested` as the name and the filters of
 /// `(label, pattern)`; it asks before an existing file is replaced. A file typed without extension
 /// gets the one of the filter chosen. `None` when cancelled or when the dialog cannot be shown.
 /// The call blocks until the dialog closes, so it belongs to a thread of its own.
-pub fn save_file(owner: HWND, suggested: &str, filters: &[(&str, &str)]) -> Option<PathBuf> {
+pub fn save_file(
+    owner: HWND,
+    folder: Option<&Path>,
+    suggested: &str,
+    filters: &[(&str, &str)],
+) -> Option<PathBuf> {
     // SAFETY: COM is initialised for this thread and released before returning; all strings
     // handed to the dialog outlive the calls that use them.
     unsafe {
@@ -174,6 +180,15 @@ pub fn save_file(owner: HWND, suggested: &str, filters: &[(&str, &str)]) -> Opti
             dialog.SetDefaultExtension(PCWSTR(extension.as_ptr()))?;
             let name = wide(suggested);
             dialog.SetFileName(PCWSTR(name.as_ptr()))?;
+            // In place of the folder Windows remembers. A folder it cannot read leaves that one.
+            if let Some(folder) = folder {
+                let folder: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+                if let Ok(item) =
+                    SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(folder.as_ptr()), None)
+                {
+                    dialog.SetFolder(&item)?;
+                }
+            }
             let options = dialog.GetOptions()?;
             dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT)?;
             if dialog.Show(Some(owner)).is_err() {

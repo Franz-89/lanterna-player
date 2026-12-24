@@ -5,9 +5,9 @@ description: The Win32 side of the transcript of an audio file - the window that
 tags: [speech, transcript, windows, panel, audio]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T22:12:29+01:00
+timestamp: 2026-12-24T23:55:12+01:00
 covers: [windows/src/transcript.rs, windows/src/transcript/**]
-src_hash: cc660db47788
+src_hash: 2750f04d6542
 ---
 PURPOSE: show and drive the transcript (features/transcript) on Windows, under the compact audio player (features/audio-mode).
 ENTRY: `windows/src/transcript.rs` (`TranscriptUi`: the core `Controller`; `impl App`: `transcript_loaded/closed/state/event/surroundings`, `transcript_do`, `transcript_refresh`, `transcript_changed`, `transcript_outcome`)
@@ -25,8 +25,15 @@ RULES:
 - The panel has the keys only while it shows its focus ring (`transcript_has_keys`): after a click, space and the arrows are the player's. Tab goes from the bar into the panel and out of it at its ends (`tab_leaves`); Left and Right always seek.
 - The wheel over the panel scrolls it and leaves the volume alone; a press on it neither moves the window nor fills the screen.
 - Nothing runs while the panel is still: `TIMER_TRANSCRIPT` only while the model `needs_tick`; the layer is painted only when the view is dirty.
-- Every button has its whole words as tooltip and accessible name; the message has them as tooltip.
-- The Language button says "Spoken language: value" where it fits, else the value (`drawn_text`).
+- Every button has its whole words as tooltip and accessible name; the message too when it is cut.
+- The Language button says "Spoken language: value" where it fits, else the value (`drawn_text`). Off while a TV plays, it says `transcript_casting`, like Translate.
+- Language and "Translate…" open core's menus at their button (`request_panel_menu`, `MenuKind::SpokenLanguage` / `TranscriptLanguage`); another file or none closes them (`close_panel_menu`). No menu button of the app tells UI Automation that it opens a menu.
+- `KeepTranscriptLanguage` is written into the settings before the other actions of its list are carried out.
+- Every call that can move the list goes through `TranscriptView::measured`.
+- `Action::Announce` is only said to a screen reader.
+- A line's focus ring lies inside its row (`line_ring`): the list is cut at the rows.
+- The message has a tooltip only when it is cut (`message_tooltip`).
+- The save dialog opens in the folder of the audio file.
 - UI Automation finds and invokes nothing of the panel under Settings or the playlist.
 - A file is told again for a late length only with the load number the controller counts by (`Loads`): while another opens, not at all.
 - A failure is said as `transcript_failed` and the reason in the words of the subtitles, none for an unknown one.

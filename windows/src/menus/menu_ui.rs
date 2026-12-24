@@ -2,10 +2,11 @@
 //! chosen action.
 
 use lanterna_core::panels::transcript::Part;
+use lanterna_core::transcript::controller::Input;
 use lanterna_core::{Track, TrackKind};
 use windows::Win32::Foundation::{LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::Win32::UI::WindowsAndMessaging::{EndMenu, PostMessageW};
 
 use crate::app::{App, WM_FILE_PICKED, WM_MENU_REQUEST};
 use crate::controls::osd::Osd;
@@ -67,13 +68,9 @@ impl App {
         });
     }
 
-    /// The choice of the spoken language, above the transcript panel's button for it.
-    pub(crate) fn request_spoken_language_menu(&mut self) {
-        let Some(r) = self
-            .ui
-            .as_ref()
-            .and_then(|u| u.transcript_part_px(Part::Language))
-        else {
+    /// A choice of the transcript panel, above its button.
+    pub(crate) fn request_panel_menu(&mut self, part: Part, kind: MenuKind) {
+        let Some(r) = self.ui.as_ref().and_then(|u| u.transcript_part_px(part)) else {
             return;
         };
         let mut tl = POINT {
@@ -99,8 +96,21 @@ impl App {
                 bottom: br.y,
             }),
             align_right: false,
-            kind: MenuKind::SpokenLanguage,
+            kind,
         });
+    }
+
+    /// Takes a menu of the transcript panel off the screen, or out of the queue.
+    pub(crate) fn close_panel_menu(&mut self) {
+        if self.pending_menu.is_some_and(|a| a.kind.of_panel()) {
+            self.pending_menu = None;
+        }
+        if std::mem::take(&mut self.transcript.menu_open) {
+            // SAFETY: ends the menu of this thread, the only one that shows menus.
+            unsafe {
+                let _ = EndMenu();
+            }
+        }
     }
 
     /// Menu opening above the whole bar, horizontally aligned to `id`.
@@ -300,6 +310,10 @@ impl App {
             MenuKind::SpokenLanguage => {
                 menu::build_spoken_languages(self.settings.speech_language.as_deref())
             }
+            MenuKind::TranscriptLanguage => {
+                let controller = self.transcript.controller();
+                menu::build_transcript_languages(&controller.target(), controller.audio_language())
+            }
             MenuKind::Context => {
                 self.search_before_menu(false);
                 self.subtitle_sync.menu_file = self.info.as_ref().map(|info| info.loaded_at);
@@ -310,11 +324,13 @@ impl App {
             return None;
         }
         self.menu_open = true;
+        self.transcript.menu_open = anchor.kind.of_panel();
         Some((entries, anchor))
     }
 
     pub fn menu_closed(&mut self, action: Option<Action>) {
         self.menu_open = false;
+        self.transcript.menu_open = false;
         self.sync_volume_expand();
         self.sync_bar_tooltip();
         self.activity();
@@ -413,8 +429,7 @@ impl App {
             Action::TranslateToggle => self.speech_toggle(crate::speech::Input::ToggleTranslation),
             Action::ToggleTranscript => self.toggle_audio_panel(),
             Action::SpokenLanguage(language) => self.speech_set_language(language),
-            // The transcript panel is not there yet.
-            Action::TranscriptLanguage(_) => {}
+            Action::TranscriptLanguage(code) => self.transcript_ask(Input::Translate(code)),
             Action::Repeat(mode) => self.set_repeat(mode),
             Action::PreviousFile => self.execute(Command::PreviousFile),
             Action::NextFile => self.execute(Command::NextFile),

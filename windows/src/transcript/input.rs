@@ -126,7 +126,7 @@ impl App {
         let (text, rect) = match tip {
             Tip::Button(part) => (view.tooltip(part)?, ui.transcript_part_px(part)?),
             Tip::Message => {
-                let (text, r) = view.message()?;
+                let (text, r) = view.message_tooltip()?;
                 let r = lanterna_core::controls::Rect::new(r.x, r.y, r.w, r.h);
                 (text, ui.transcript_rect_to_px(r)?)
             }

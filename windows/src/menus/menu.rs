@@ -32,6 +32,11 @@ pub fn build_spoken_languages(chosen: Option<&str>) -> Vec<Entry> {
     core::spoken_language_menu(chosen, Platform::Windows, &text_of)
 }
 
+/// The languages of the "Translate…" button of the transcript panel.
+pub fn build_transcript_languages(target: &str, audio: Option<&str>) -> Vec<Entry> {
+    core::transcript_language_menu(&text_of, target, audio)
+}
+
 /// The text of an entry, with what follows the label at the right edge: a detail, or the keys that do the same.
 pub(crate) fn entry_text(label: &str, detail: Option<&str>, keys: &[Chord]) -> String {
     let keys: Vec<String> = keys
