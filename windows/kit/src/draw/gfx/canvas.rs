@@ -475,6 +475,43 @@ impl Canvas<'_> {
         }
     }
 
+    /// Draws `bmp` (pixel size `bw` x `bh`) into `dest` with rounded corners, scaled to fill it and
+    /// centred: what does not fit is cropped, the picture is never stretched.
+    pub fn draw_bitmap_cover(
+        &self,
+        bmp: &ID2D1Bitmap,
+        bw: f32,
+        bh: f32,
+        dest: Rect,
+        radius: f32,
+    ) -> Result<()> {
+        let (scale, x, y) = cover_placement(bw, bh, dest);
+        // SAFETY: as above; the bitmap brush is dropped at the end of the call.
+        unsafe {
+            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
+                extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+            };
+            let brush = self.dc.CreateBitmapBrush(bmp, Some(&props), None)?;
+            brush.SetTransform(&Matrix3x2 {
+                m11: scale,
+                m12: 0.0,
+                m21: 0.0,
+                m22: scale,
+                m31: x,
+                m32: y,
+            });
+            let rr = D2D1_ROUNDED_RECT {
+                rect: d2d_rect(dest),
+                radiusX: radius,
+                radiusY: radius,
+            };
+            self.dc.FillRoundedRectangle(&rr, &brush);
+            Ok(())
+        }
+    }
+
     /// Draws text with the given alignment using the stock formats.
     pub fn label(&self, s: &str, r: Rect, align: Align, c: Color) {
         let f = match align {
@@ -485,3 +522,16 @@ impl Canvas<'_> {
         self.text(s, r, f, c);
     }
 }
+
+/// The scale and the top-left corner that make a `bw` x `bh` picture cover `frame` entirely, centred.
+fn cover_placement(bw: f32, bh: f32, frame: Rect) -> (f32, f32, f32) {
+    let scale = (frame.w / bw).max(frame.h / bh);
+    (
+        scale,
+        frame.x + (frame.w - bw * scale) / 2.0,
+        frame.y + (frame.h - bh * scale) / 2.0,
+    )
+}
+
+#[cfg(test)]
+mod tests;

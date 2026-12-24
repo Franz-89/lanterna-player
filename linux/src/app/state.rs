@@ -80,6 +80,9 @@ pub(crate) struct State {
     pub(crate) chapter_titles: Vec<String>,
     /// The open file, for the previews; None for a file without video.
     pub(crate) media_path: Option<std::path::PathBuf>,
+    /// Title of the open file (what a screenshot is named after). An original that takes over from
+    /// its preview keeps the title of the request.
+    pub(crate) media_title: String,
     pub(crate) has_video: bool,
     /// The layout the controls and the window were set up for (`profile.layout` of the loaded file;
     /// Full while empty). Set when the window enters or leaves the compact player.
@@ -154,7 +157,7 @@ pub(crate) struct State {
     /// Counts the files that have loaded: a gear panel or a chapter pick belongs to one of them.
     pub(crate) load_serial: u64,
     /// What the open gear panel was last built from, to rebuild it only when that changes.
-    pub(crate) gear_status: Option<crate::panels::gear::ui::GearStatus>,
+    pub(crate) gear_status: Option<lanterna_core::menu::GearDeps>,
     /// The bar button the pointer rests on and the one whose tooltip is showing (it shows after
     /// `BAR_TOOLTIP_DELAY`).
     pub(crate) bar_tooltip_candidate: Option<WidgetId>,
@@ -194,7 +197,7 @@ pub(crate) struct State {
     pub(crate) video_size: (u32, u32),
     /// mpv's own subtitles are hidden and the layer draws them (a 360 video).
     pub(crate) sub_hidden: bool,
-    /// The timer that reads the subtitle text of a 360 video, while one runs.
+    /// The timer that reads the subtitles of a 360 video, while one runs.
     pub(crate) sub_poll: Option<glib::SourceId>,
     /// A read of that text is on its way.
     pub(crate) sub_read: bool,
@@ -322,6 +325,7 @@ impl Controls {
                 chapters: Vec::new(),
                 chapter_titles: Vec::new(),
                 media_path: None,
+                media_title: String::new(),
                 has_video: false,
                 layout: WindowLayout::Full,
                 profile: MediaProfile::default(),

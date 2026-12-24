@@ -32,7 +32,8 @@ final class SubtitleSyncUI: @unchecked Sendable {
 
     /// Whether the subtitle shown can be synchronized now.
     var isAvailable: Bool {
-        guard let info = controls.info, controls.hasMedia, controls.profile.subtitles, !controls.cast.isActive else { return false }
+        guard let info = controls.info, controls.hasMedia, controls.profile.subtitles, !controls.cast.isActive,
+            controls.player?.loading != true else { return false }
         return subtitleSyncAvailable(
             path: info.path, tracks: info.tracks, audioTrack: controls.state.audioTrack,
             subtitleTrack: controls.state.subtitleTrack, insta360Preview: info.insta360Preview)

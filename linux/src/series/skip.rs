@@ -117,7 +117,9 @@ impl Inner {
     /// The skip key, or a click on the button: skip the chapter being played, or undo an automatic
     /// skip.
     pub(crate) fn skip_now(self: &Rc<Self>) {
+        // Nothing is skipped while a TV plays.
         if self.cast_active() {
+            self.osd(|| i18n::text(Key::SkipNothing).to_owned(), theme::OSD_HOLD);
             return;
         }
         if matches!(self.series.borrow().skip_shown, SkipShown::Undo(_)) {
