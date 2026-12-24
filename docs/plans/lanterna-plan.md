@@ -1175,19 +1175,27 @@
 Still to do, found during this work:
 
 - [x] macOS and Linux: camera RAW pictures checked in the running apps
-- [ ] macOS and Linux: check the new icons in the running apps, once that change is merged
+- [x] Linux: the new icons in the running app and in the file manager (virtual machine); the start screen fits in small windows too
+- [ ] macOS: the new icons in the Finder and the Dock (the files in the bundle and the start screen are checked)
 - [x] Linux: the open dialog takes one file only; Windows and macOS take several and make a playlist (`linux/src/dialogs/ui.rs` `pick_file` → `open_multiple`)
 - [x] macOS: `Lanterna a.mkv b.mkv` on the command line plays only the first file; Windows and Linux make a playlist (`macos/Sources/Lanterna/app/CommandArguments.swift`)
 - [x] Sleep timer fade: on Linux a volume the user changes during the fade becomes the new base (`fade_step`). Check whether Windows (`apply_fade`) and macOS (`fadeBase`) overwrite it, and put one rule in core
 - [x] Shortcuts panel: same order of the rows on the three apps (Windows is the reference)
 - [x] To confirm in the apps, seen only by reading the code: Linux translation-model hint empty while the hardware is read (Windows shows a fixed text); macOS asks Yes/No before deleting the translation model where the others ask Delete/Keep; number-pad keys on Linux Checked in the code: the hint and the number pad are right on Linux, and the question before deleting the model is Yes/No on all three apps.
-- [ ] Photo editor: rules written once per app to move to core (approved by the user on 2026-12-24; starts once #318 is merged). The course of a session (what waits for it to close, saving, late answers), the queue of requests, the keys the panel takes, what is off while editing, the room for the picture beside the panel and the shape of the crop frame
+- [x] Photo editor: rules written once per app moved to core (#327). The course of a session (what waits for it to close, saving, late answers), the queue of requests, the keys the panel takes, what is off while editing, the room for the picture beside the panel and the shape of the crop frame
 - [x] Bar layout in core: the same computation is written in Windows (`controls/bottom_bar.rs`), Linux (`controls/layout.rs` and `layout/image.rs`) and macOS (`BarLayout.swift`), photo bar included. A change of its own, it touches Windows a lot
 - [x] Other logic written in more than one app, to move to core one piece at a time: skip and next-episode decisions, sleep timer steps, intro scan worker, statistics rows, audio window geometry, values offered in the settings, words and colours of the phone remote page, movement of the 360° view. Larger: gear panel, menu entries, key table, speech worker Done by the code audit series: the rules moved into core; what is still written twice is toolkit code (panel layouts of Windows and Linux, the UniFFI mirrors on macOS).
 - [x] Source files still over about 600 lines, tests excluded. Core: `cast/hls/mp4.rs`, `engine/player/load.rs`, `image/sniff.rs`, `cast/plan.rs`, `engine/mpv.rs`, `engine/player/image_view.rs`, `media/intro.rs`, `engine/player/events.rs`, `library/playlist.rs`, `media/thumbnails.rs`. Linux: `series/intro.rs`, `app/controller.rs`, `media_session/dbus.rs`. macOS bridge: `speech_ctl/auto_flow.rs`. Windows files were not looked at in this round Reviewed by the code audit series: files above 600 lines are listed in the pull request of its last step; no further split was made.
 - [ ] Decide what a screenshot of a transparent picture saves: macOS and Linux keep the transparency, Windows saves the checkerboard. The same on all three, or a difference by design in the parity matrix
-- [ ] macOS: applying log colours on the last frame of an HDR file can show a half-converted picture for up to about half a second
+- [x] macOS: applying log colours on a paused video showed a half-converted picture for up to about half a second (#330)
+- [ ] Linux: see whether the same happens there; the app draws video in a similar way
 - [x] Tests that can fail by timing: `load_notification_is_prompt_and_ordered` (50 ms limit) and `a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load` (failed once in an interrupted Linux run, passed in the next) The core tests were run three times in a row at the end of the code audit series.
+- [x] Linux: every 1.0.0 feature tried in the running app (pictures, editor, 3D models, series, two subtitles, small window), in the virtual machine
+- [x] Linux: the Flatpak could not save an edited picture; a copy now goes through the system's save dialog (#331)
+- [x] Linux: the keyboard was dead after a submenu of the context menu (#335)
+- [x] Linux: the file manager offers Lanterna for PLY, FBX, USD and the rarer picture files
+- [ ] macOS: the photo editor, the 3D viewer, menus and keys tried with mouse and keyboard in the running app (their drawing and saving are checked off screen)
+- [ ] Linux: a Flatpak built from the manifest, saving a picture from an ordinary desktop session
 - The checks that need real hardware (Linux graphics card, HDR screen) are in `docs/user-checks.md`. Lanterna as an app for pictures ("Open with") is in 7.L.
 
 ## Phase 5 — Release
@@ -1377,7 +1385,7 @@ Still to do, found during this work:
 - [ ] Test Linux casting (DLNA) on a real TV: VA-API/NVENC conversion not tested; on distributions with a closed firewall UDP 1900 and the app's HTTP port must be open (docs/linux-app-spec.md)
 - [ ] Linux generated subtitles and translation on real hardware: system keyring (libsecret), Whisper on GPU (Vulkan) with the automatic CPU retry, x86_64 downloads, llama-server
 - [ ] Insta360/DJI with real camera files: motion data for horizon leveling and a real `.osv`
-- [ ] macOS: wrap long notices onto up to 3 lines like Windows and Linux (`OSDView` still truncates on one line); needs the Mac to build and check on screen
+- [x] macOS: long notices wrap onto up to 3 lines like Windows and Linux
 - Decision (2026-12-20): Flatpak keeps LGPL FFmpeg without x264; casting with conversion needs VA-API there. Native builds use the system ffmpeg.
 - Decision (2026-12-20): Linux panels stay drawn (no rewrite with GTK widgets): keyboard and Orca work, only the AT-SPI «click» action is missing (docs/agent/features/accessibility.md).
 - Windows Whisper runtime stays on `whisper-runtime-2`: runtime 3 and 4 contain the same whisper.cpp v1.9.6 build for Windows (rebuilt, different hashes, no functional change).
@@ -1639,7 +1647,8 @@ Still to do, found during this work:
 
 - [x] `image_mode/` and `BarMode::Image` with the same layout, pointer, keys, slideshow, open filter, accessibility; both render paths (GtkGLArea and dmabuf)
 - [x] Tests of the Linux app, CI green, merged
-- [ ] The same checks as 7.D in the VM; real PC by the user
+- [x] The same checks as 7.D in the VM
+- [ ] The same on a real PC, by the user
   - Checked in a container with software graphics: zoom at the pointer, pan, rotation, EXIF, slideshow, GIF, broken PNG, JPEG XL, SVG and CUR, image → video → audio → image. Missing: Wayland, a real graphics card, the other formats. Thin line grids on zoomed pictures appear there with plain mpv too.
 
 ### 7.G Formats outside libmpv
