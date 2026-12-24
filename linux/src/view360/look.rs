@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use lanterna_core::{Projection, ProjectionOverride, StereoLayout, ViewState};
+use lanterna_core::{HostSubtitles, Projection, ProjectionOverride, StereoLayout, ViewState};
 
 use crate::app::state::{Inner, alive};
 use crate::controls::layout;
@@ -241,12 +241,11 @@ impl Inner {
         self.video.set_video_size(crop.unwrap_or((w, h)));
         let was_hidden = std::mem::replace(&mut self.s.borrow_mut().sub_hidden, is_360);
         if is_360 != was_hidden {
-            self.controller
-                .set_mpv_option("sub-visibility", if is_360 { "no" } else { "yes" }.into());
+            self.controller.set_subtitles_on_host(is_360);
             if is_360 {
                 self.poll_subtitle();
             } else {
-                self.layer.with(|m| m.subtitle.clear());
+                self.layer.with(|m| m.subtitle = HostSubtitles::default());
                 self.layer.queue_draw();
             }
         }
@@ -271,10 +270,9 @@ impl Inner {
                     return;
                 }
                 let weak = Rc::downgrade(i);
-                i.controller.read_properties(&["sub-text"], move |values| {
+                i.controller.read_host_subtitles(move |text| {
                     alive(&weak, |i| {
                         i.s.borrow_mut().sub_read = false;
-                        let text = values.into_iter().next().flatten().unwrap_or_default();
                         if i.s.borrow().sub_hidden && i.layer.read(|m| m.subtitle != text) {
                             i.layer.with(|m| m.subtitle = text);
                             i.layer.queue_draw();
@@ -306,8 +304,6 @@ impl Inner {
             s.projection = projection;
             // A sphere is never cropped: fill screen is off until the next toggle.
             s.fill_screen &= !projection.is_360();
-            // Opening a file turns mpv's subtitles on again: `sync_render` hides them again for a sphere.
-            s.sub_hidden &= !projection.is_360();
         }
         self.sync_orient();
         self.sync_render();

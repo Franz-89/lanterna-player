@@ -203,7 +203,7 @@ final class ControlsController: NSObject {
         super.init()
         window.acceptsMouseMovedEvents = true
         look.on360Changed = { [weak window] sphere in window?.setAspectLocked(!sphere) }
-        look.subtitleText = { [weak self] text in self?.view.sphereSubtitles.text = text }
+        look.subtitles360 = { [weak self] in self?.view.sphereSubtitles.subtitles = $0 }
         subtitleLift.onProgress = { [weak self] progress in self?.view.sphereSubtitles.progress = progress }
         wireBar()
         let center = NotificationCenter.default

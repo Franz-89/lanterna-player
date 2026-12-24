@@ -1,6 +1,7 @@
 //! What the layer shows: the tooltip, the audio view and the model the controller fills in.
 
 use super::*;
+use lanterna_core::HostSubtitles;
 
 /// The seek tooltip: the time (and chapter) under the pointer, with a picture of that moment.
 #[derive(Clone)]
@@ -89,9 +90,9 @@ pub struct Model {
     pub orient: Option<OrientView>,
     /// The pointer is over the orientation sphere.
     pub orient_hot: bool,
-    /// The subtitle text drawn by the layer while a 360 video plays (mpv's own would be projected
+    /// The subtitles drawn by the layer while a 360 video plays (mpv's own would be projected
     /// onto the sphere); empty otherwise.
-    pub subtitle: String,
+    pub subtitle: HostSubtitles,
     /// An audio file is open: its cover and texts are drawn, and the compact window has its own bar.
     pub audio: Option<AudioView>,
     /// The "translating subtitles" indicator, while an automatic translation is awaited.
@@ -262,7 +263,7 @@ impl Default for Model {
             pip: false,
             orient: None,
             orient_hot: false,
-            subtitle: String::new(),
+            subtitle: HostSubtitles::default(),
             audio: None,
             working: None,
         }

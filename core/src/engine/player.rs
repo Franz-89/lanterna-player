@@ -42,11 +42,14 @@ use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
 pub use device_watch::{DeviceStep, DeviceWatch};
 pub use edit::{EditEnd, EditSave, EditStart, EditState};
+use host_subtitles::SubtitleShow;
+pub use host_subtitles::{HostSubtitleLine, HostSubtitles};
 pub use model_view::{AUTO_ROTATE_DEG_PER_SEC, ModelView, ModelViewState};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
 pub use still::Still;
 pub use subtitle_style::subtitle_pos_for_inset;
+use subtitles::SECONDARY_SCALE;
 pub use subtitles::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
 pub use transport::{
     VOLUME_MAX, VOLUME_NORMAL, VolumeChange, check_open, check_open_files, mute_locked,
@@ -73,6 +76,7 @@ mod events;
 mod give_way;
 mod hand_over;
 mod hdr;
+mod host_subtitles;
 mod image_info;
 mod image_view;
 mod level;
@@ -356,6 +360,7 @@ impl Player {
             volume: Mutex::new(VolumeFade::new(f64::from(volume))),
             state: Mutex::new(state),
             subtitle_bottom: AtomicI64::new(-1),
+            subtitle_show: Mutex::new(SubtitleShow::default()),
             bitstream_declined: AtomicBool::new(false),
             output_is_bitstream: AtomicBool::new(false),
             file: Mutex::new(FileCtx::default()),

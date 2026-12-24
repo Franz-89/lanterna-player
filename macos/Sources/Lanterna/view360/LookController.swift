@@ -20,13 +20,13 @@ final class LookController: NSObject {
     /// video's aspect ratio, as on Windows where only the first size follows the video.
     var on360Changed: ((Bool) -> Void)?
 
-    /// Receives the text of the subtitle a 360 video shows (empty: none); the host draws it flat.
-    var subtitleText: (String) -> Void = { _ in }
+    /// Receives the subtitles a 360 video shows (`nil`: none); the window draws them flat.
+    var subtitles360: (HostSubtitles?) -> Void = { _ in }
 
     /// A message with a severity icon (the plain `osd` is for changes).
     var notice: (String, NoticeSeverity) -> Void = { _, _ in }
 
-    private lazy var subtitles = SphereSubtitles(player: player, hasMedia: hasMedia, show: { [weak self] in self?.subtitleText($0) })
+    private lazy var subtitles = SphereSubtitles(player: player, hasMedia: hasMedia, show: { [weak self] in self?.subtitles360($0) })
 
     /// The projection the player reported for the current file.
     private(set) var projection = Look360Defaults.flat
@@ -79,7 +79,7 @@ final class LookController: NSObject {
             ])
         let allows360 = info.profile.view360
         apply(allows360 ? info.projection : Look360Defaults.flat)
-        subtitles.sync(is360: is360, force: true)
+        subtitles.sync(is360: is360)
         if allows360, info.projection.kind == .cubemap || info.projection.kind == .mesh { notice(Strings.osd360Unsupported, .warning) }
     }
 
@@ -87,7 +87,7 @@ final class LookController: NSObject {
     /// only the picture changes size.
     func previewReplaced(_ info: MediaInfo) {
         apply(info.projection, resetMotion: false)
-        subtitles.sync(is360: is360, force: true)
+        subtitles.sync(is360: is360)
         NotificationCenter.default.post(
             name: .lanternaSphereChanged, object: nil,
             userInfo: ["videoSize": CGSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight))])

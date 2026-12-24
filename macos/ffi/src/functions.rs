@@ -275,6 +275,47 @@ pub struct SubtitlePick {
     pub secondary: Option<i64>,
 }
 
+/// The subtitles of this moment for the window to draw (a 360 video), empty where there are none.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HostSubtitles {
+    pub primary: String,
+    pub secondary: String,
+    pub secondary_position: u8,
+}
+
+/// A line of them placed over the view: `top` counts from the upper edge.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct HostSubtitleLine {
+    pub text: String,
+    pub size: f64,
+    pub top: f64,
+    pub height: f64,
+}
+
+/// Where the lines go in a view `height` tall whose bar takes `strip` and is `shown` (0 to 1).
+#[uniffi::export]
+pub fn host_subtitle_lines(
+    subtitles: HostSubtitles,
+    height: f64,
+    strip: f64,
+    shown: f64,
+) -> Vec<HostSubtitleLine> {
+    lc::HostSubtitles {
+        primary: subtitles.primary,
+        secondary: subtitles.secondary,
+        secondary_position: subtitles.secondary_position,
+    }
+    .lines(height, strip, shown)
+    .into_iter()
+    .map(|line| HostSubtitleLine {
+        text: line.text,
+        size: line.size,
+        top: line.top,
+        height: line.height,
+    })
+    .collect()
+}
+
 /// The largest volume the controls reach in percent: 130 while playing here, 100 while the window controls a TV.
 #[uniffi::export]
 pub fn volume_limit(casting: bool) -> f64 {

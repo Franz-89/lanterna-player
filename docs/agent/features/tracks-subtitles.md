@@ -49,6 +49,6 @@ GOTCHAS:
 - mpv emits no `sid`/`aid` change when the value equals the previous file's: state is set from the choice at FILE_LOADED (features/playback-engine).
 - `replace_external_subtitle` blocks on the player: call from a worker thread.
 - A language the apps have no interface name for shows its code in capitals.
-- `sub-visibility` is set to yes at every load (translation can hide it temporarily).
+- `sub-visibility` and `secondary-sub-visibility` are written in one place, `Shared::show_subtitles_as` (`engine/player/host_subtitles.rs`): on at every load, the primary one off while a translation hides it, both off while the host draws the subtitles (a 360 video on macOS and Linux, features/video-360).
 CHANGE: new language → `LANGUAGES` (matching) and, if offered by name, `TrackLanguage` + each app's strings; new choice rule → `choose_tracks_with_file_prefs` + tests in core/src/media/tracks/tests.rs; new cycle behaviour → `next_track_id`; new toggle behaviour → `pick_toggle_subtitles` (all three apps call them). Verify: `cargo test -p lanterna-core tracks`; `swift test --filter SubtitleLiftTests`.
 SEE: features/playback-engine, features/media-formats, features/settings-core, features/resume-recent, features/speech-generation, features/speech-translation, features/menus, features/controls-bottom-bar, features/i18n, features/audio-mode
