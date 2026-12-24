@@ -7,7 +7,7 @@ pub mod lines;
 pub mod save;
 
 use crate::common::messages::Word;
-use crate::speech::request::Caller;
+use crate::speech::request::{Caller, Phrases};
 
 /// What a run for the transcript of an audio file is asked with: nothing is saved anywhere when it
 /// completes.
@@ -16,6 +16,10 @@ pub fn caller() -> Caller {
         confirm_recognition: Word::TranscriptConfirmDownload,
         confirm_translation: Word::TranscriptConfirmTranslation,
         prompt_lines: "lines of a transcript",
+        phrases: Some(Phrases {
+            max_width: 120,
+            max_secs: 12.0,
+        }),
         on_complete: None,
     }
 }

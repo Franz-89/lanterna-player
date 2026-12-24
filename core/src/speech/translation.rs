@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::SpeechError;
-use super::cache::{SubtitleCache, cache_key_for_file, subtract, translation_cache_tag};
+use super::cache::{SubtitleCache, cache_key_for_file, starts_in, subtract, translation_cache_tag};
 use super::coord::{Claim, Feed};
 use super::generation::StartFailure;
 use super::model_policy::{CALIBRATION_LINES, CalibrationOutcome, classify};
@@ -375,7 +375,7 @@ pub fn run_translation(
         let inside: Vec<Cue> = text
             .cues
             .iter()
-            .filter(|c| c.start >= start - 0.01 && c.start < end)
+            .filter(|c| starts_in(c.start, (start, end)))
             .cloned()
             .collect();
         if inside.is_empty() {
