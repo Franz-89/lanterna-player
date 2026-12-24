@@ -15,6 +15,12 @@ fn main() {
     println!("cargo:rerun-if-changed=lanterna.rc");
     println!("cargo:rerun-if-changed=lanterna.manifest");
     println!("cargo:rerun-if-changed=assets/lanterna.ico");
+    println!("cargo:rerun-if-changed=assets/file-video.ico");
+    println!("cargo:rerun-if-changed=assets/file-audio.ico");
+    println!("cargo:rerun-if-changed=assets/file-video-360.ico");
+    println!("cargo:rerun-if-changed=assets/file-image.ico");
+    println!("cargo:rerun-if-changed=assets/file-model.ico");
+    println!("cargo:rerun-if-changed=assets/file-image-360.ico");
     println!("cargo:rerun-if-changed=../core/shaders/model.wgsl");
     println!("cargo:rerun-if-changed=../shared/build/model_shader.rs");
     let rc = write_version_rc();
@@ -178,6 +184,16 @@ fn write_version_rc() -> PathBuf {
         "\"assets/lanterna.ico\"",
         &format!("\"{dir}/assets/lanterna.ico\""),
     );
+    // Every icon of the script, whatever its name: a list here would be forgotten for the next one.
+    let base = base
+        .split('"')
+        .enumerate()
+        .map(|(i, part)| match part.strip_prefix("assets/") {
+            Some(name) if i % 2 == 1 && name.ends_with(".ico") => format!("{dir}/{part}"),
+            _ => part.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\"");
     let text = format!(
         r#"{base}
 1 VERSIONINFO

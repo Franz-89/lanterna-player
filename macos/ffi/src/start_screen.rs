@@ -3,7 +3,8 @@
 
 use lanterna_core::common::start_screen as core;
 
-/// The fixed distances of the start screen's block, in points from its top.
+/// The fixed distances of the start screen's block, in points from its top (the other distances start
+/// under `lantern_slot`).
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct StartScreenMetrics {
     pub title_h: f32,
@@ -13,6 +14,7 @@ pub struct StartScreenMetrics {
     pub heading_h: f32,
     pub rows_y: f32,
     pub row_pitch: f32,
+    pub lantern_slot: f32,
 }
 
 #[uniffi::export]
@@ -25,6 +27,7 @@ pub fn start_screen_metrics() -> StartScreenMetrics {
         heading_h: core::HEADING_H,
         rows_y: core::ROWS_Y,
         row_pitch: core::ROW_PITCH,
+        lantern_slot: core::lantern_slot(),
     }
 }
 

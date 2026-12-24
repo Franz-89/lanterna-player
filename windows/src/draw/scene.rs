@@ -388,30 +388,29 @@ impl Scene {
             0.0
         };
         self.empty.set_opacity(opacity)?;
-        self.lantern.set_opacity(if ui.shown_recent().is_empty() {
-            opacity
-        } else {
-            0.0
-        })?;
+        self.lantern.set_opacity(opacity)?;
         if ui.empty_visible && ui.empty_dirty.get() {
             let r = ui.empty_rect_px();
             let (w, h, y) = (r.w / s, r.h / s, r.y / s);
             self.empty.set_offset(r.x, r.y)?;
-            // Keep the lens above the wordmark, leaving room for error feedback
-            // even in a minimum-height window. The button never moves independently.
-            if ui.shown_recent().is_empty() {
-                let g = theme::LANTERN_SIZE;
+            let g = theme::LANTERN_SIZE;
+            let (k, top) = if ui.shown_recent().is_empty() {
+                // Keep the lens above the wordmark, leaving room for error feedback
+                // even in a minimum-height window. The button never moves independently.
                 let base = theme::LANTERN_BASE;
                 let k = ((y + base - theme::OSD_PILL_H - 16.0) / (base - theme::LANTERN_TOP))
                     .clamp(0.55, 1.0);
-                self.lantern
-                    .paint(&self.gfx, (g, g), s, false, empty::lantern)?;
-                self.lantern.set_scale_about_center(k, g * s, g * s)?;
-                self.lantern.set_offset(
-                    (ui.client_px.0 as f32 - g * s) / 2.0,
-                    (y + (base - g / 2.0) * (1.0 - k)) * s,
-                )?;
-            }
+                (k, y + (base - g / 2.0) * (1.0 - k))
+            } else {
+                // Small lantern at the top of the block, centred above the title.
+                let k = theme::LANTERN_COMPACT;
+                (k, empty::lantern_offset_y(y, theme::LANTERN_TOP, k))
+            };
+            self.lantern
+                .paint(&self.gfx, (g, g), s, false, empty::lantern)?;
+            self.lantern.set_scale_about_center(k, g * s, g * s)?;
+            self.lantern
+                .set_offset((ui.client_px.0 as f32 - g * s) / 2.0, top * s)?;
             let widgets = &ui.empty_widgets;
             let language = strings::language();
             let changed = self.empty_widgets.changed(widgets)
@@ -696,8 +695,12 @@ impl Scene {
             let h = notice::pill_height(lines);
             let x = (cw - width) / 2.0;
             let y = if ui.empty_visible {
-                theme::OSD_TOP
-                    .min(((ch - theme::EMPTY_H) / 2.0 + theme::LANTERN_TOP - h - 8.0).max(6.0))
+                let above = if ui.shown_recent().is_empty() {
+                    (ch - theme::EMPTY_H) / 2.0 + theme::LANTERN_TOP
+                } else {
+                    ui.empty_rect_px().y / ui.scale
+                };
+                theme::OSD_TOP.min((above - h - 8.0).max(6.0))
             } else if ui.bar.mode == BarMode::Pip {
                 8.0
             } else if ui.audio.is_none()

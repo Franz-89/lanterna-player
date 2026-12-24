@@ -149,6 +149,8 @@ fn the_shared_values_are_the_pinned_ones() {
     assert_eq!(LANTERN_SIZE, 224.0);
     assert_eq!(LANTERN_TOP, 49.0);
     assert_eq!(LANTERN_BASE, 130.0);
+    assert_eq!(LANTERN_COMPACT, 0.58);
+    assert_eq!(LANTERN_COMPACT_GAP, 10.0);
     assert_eq!(EMPTY_W, 448.0);
     assert_eq!(EMPTY_H, 320.0);
     assert_eq!(EMPTY_BUTTON_W, 154.0);

@@ -1213,6 +1213,20 @@ Still to do, found during this work:
 - [ ] Publish 0.9.0 (user's decision)
 - [ ] Delete the test screenshots of 2026-12-22 in `Pictures\Lanterna` on the Windows PC, after the user's OK
 
+### 5.B Brand icons and file icons
+
+- Request: the app icon and the file icons must use the lantern drawn inside the app (`draw_lantern`), not the old placeholder; the lantern on the start screen must always show, also with "Continua a guardare" rows; file icons tell the type apart by shape, in Lanterna colours only: film strip (video), photo print (image), record in its sleeve (audio), solid cube (3D model); 360 files get a "360" badge in the bottom-right corner.
+- Decision: SVG sources in `shared/brand/`, one generator for every platform output (`.ico`, `.icns`, hicolor PNGs). Image and 3D model icons are wired on Windows and macOS; the 360 picture icon is wired to `.insp` (Windows `Lanterna.Image360File`, macOS own document type).
+- Decision: a different icon per file content (a 360 `.mp4` or `.jpg`) needs a thumbnail provider per platform: later, separate step. Now only the extensions that are 360 by themselves get the badge (`.insv`, `.osv`; `.insp` with the image viewer).
+- [x] SVG sources in `shared/brand/` (app, video, video 360, audio, image, image 360, 3D) and generator for all platform icons (`tools/make-icons.py`)
+- [x] Windows: new app icon, video/audio/360 file icons in the exe, ProgID `Lanterna.Video360File` for `.insv`/`.osv` in the installer and in the language refresh
+- [x] Start screen on Windows: the lantern always shows, smaller above the "Continua a guardare" rows (checked with captures at three window heights)
+- Start screen on Linux and macOS: same layout and numbers (`lantern_compact`, `lantern_compact_gap`), written but not built on this PC.
+- [x] Image and 3D model icons: Windows exe resources 5 and 6 with `DefaultIcon` of `Lanterna.ImageFile`/`Lanterna.ModelFile`, macOS `FileImage.icns`/`FileModel.icns` in Info.plist
+- [ ] macOS: build, run the tests and check the start screen with rows and the document icons in Finder (`.mp4`, `.mp3`, `.insv`, `.jpg`, `.glb`)
+- [ ] Linux: build, run the tests and check the start screen with rows and the 360 icon on `.insv`/`.osv` (MIME types `video/x-insta360-insv`, `video/x-dji-osv`)
+- [ ] Check on Windows: Explorer icons for video, audio, `.insv`, pictures and 3D models, start screen with and without rows
+
 ## Phase 6 — Linux interface (`linux/`)
 
 - Specification in [docs/linux-app-spec.md](../linux-app-spec.md): Rust + GTK4 + libadwaita, core used directly; GNOME window frame and menus, Windows graphics inside the window. Wayland first, working X11.

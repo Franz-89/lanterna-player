@@ -1085,6 +1085,68 @@ fn an_older_setup_does_not_replace_a_newer_install_unless_allowed() {
 }
 
 #[test]
+fn upgrading_an_older_install_moves_the_360_extensions_to_their_progid() {
+    let (sandbox, _paths, engine) = shared_sandbox();
+    let insv = r"Software\Classes\.insv\OpenWithProgids";
+    sandbox.set(insv, "Lanterna.VideoFile", Value::String(String::new()));
+    sandbox.set(insv, "Foreign.Insv", Value::String(String::new()));
+    engine.install_silent(FIXTURE, None).unwrap();
+    let get = |name| sandbox.registry.get(insv, name).unwrap();
+    assert!(get("Lanterna.VideoFile").is_none());
+    assert!(get("Lanterna.Video360File").is_some());
+    assert!(get("Foreign.Insv").is_some());
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert!(get("Lanterna.Video360File").is_none());
+    assert!(get("Foreign.Insv").is_some());
+    assert!(
+        !sandbox
+            .registry
+            .key_exists(r"Software\Classes\Lanterna.Video360File")
+            .unwrap()
+    );
+}
+
+#[test]
+fn upgrading_an_older_install_gives_pictures_models_and_360_pictures_their_own_icons() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    let exe = paths.install_dir.join("lanterna.exe").display().to_string();
+    let old = Value::String(format!(r#""{exe}",0"#));
+    for class in ["Lanterna.ImageFile", "Lanterna.ModelFile"] {
+        sandbox.set(
+            &format!(r"Software\Classes\{class}\DefaultIcon"),
+            "",
+            old.clone(),
+        );
+    }
+    let insp = r"Software\Classes\.insp\OpenWithProgids";
+    sandbox.set(insp, "Lanterna.ImageFile", Value::String(String::new()));
+    sandbox.set(insp, "Foreign.Insp", Value::String(String::new()));
+    engine.install_silent(FIXTURE, None).unwrap();
+    let names = |name| sandbox.registry.get(insp, name).unwrap();
+    assert!(names("Lanterna.ImageFile").is_none());
+    assert!(names("Lanterna.Image360File").is_some());
+    assert!(names("Foreign.Insp").is_some());
+    let icon = |class: &str| {
+        sandbox
+            .registry
+            .get(&format!(r"Software\Classes\{class}\DefaultIcon"), "")
+            .unwrap()
+    };
+    assert_eq!(
+        icon("Lanterna.Image360File"),
+        Some(Value::String(format!(r#""{exe}",-7"#)))
+    );
+    assert_eq!(
+        icon("Lanterna.ImageFile"),
+        Some(Value::String(format!(r#""{exe}",-5"#)))
+    );
+    assert_eq!(
+        icon("Lanterna.ModelFile"),
+        Some(Value::String(format!(r#""{exe}",-6"#)))
+    );
+}
+
+#[test]
 fn uninstall_leaves_no_empty_extension_keys_behind() {
     let (sandbox, _paths, engine) = shared_sandbox();
     // `.mkv` belongs to another program and must stay; `.avi` did not exist before the install.

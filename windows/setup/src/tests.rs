@@ -310,6 +310,7 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
         file_type_video: "Video".into(),
         file_type_audio: "Audio".into(),
         file_type_image: "Image".into(),
+        file_type_image_360: "Image 360".into(),
         file_type_model: "Model".into(),
         app_description: "Player".into(),
         ..InstallOptions::default()
@@ -328,6 +329,15 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
             // The new engine quotes icon paths as specified for paths that may contain commas.
             let (exe, index) = data.rsplit_once(',').unwrap();
             data = format!(r#""{exe}",{index}"#);
+            // File types have their own icons, by resource id in lanterna.exe.
+            let id = if key.contains("Lanterna.VideoFile") {
+                "-2"
+            } else if key.contains("Lanterna.AudioFile") {
+                "-3"
+            } else {
+                "0"
+            };
+            data = format!("{},{id}", data.rsplit_once(',').unwrap().0);
         }
         let value = match field(line, "ValueType").unwrap() {
             "string" => Value::String(data),
@@ -345,6 +355,42 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
         name: "Language".into(),
         value: Value::String("ja".into()),
     });
+    // The 360 containers have their own ProgID, with the video ProgID's open command and verbs.
+    let video_class = r"Software\Classes\Lanterna.VideoFile";
+    let class_360 = r"Software\Classes\Lanterna.Video360File";
+    let mut moved = BTreeSet::new();
+    for entry in expected.clone() {
+        let is_360_ext = |ext: &str| {
+            entry.key == format!(r"Software\Classes\{ext}\OpenWithProgids")
+                || (entry.key == r"Software\Lanterna\Capabilities\FileAssociations"
+                    && entry.name == ext)
+        };
+        if entry.key.starts_with(video_class) {
+            let mut copy = entry.clone();
+            copy.key = copy.key.replace(video_class, class_360);
+            if copy.key.ends_with(r"\DefaultIcon") {
+                copy.value = Value::String(format!(r#""{}\lanterna.exe",-4"#, dir.display()));
+            } else if copy.key == class_360 {
+                copy.value = Value::String(options.file_type_video_360.clone());
+            }
+            moved.insert((entry, copy));
+        } else if is_360_ext(".insv") || is_360_ext(".osv") {
+            let mut copy = entry.clone();
+            if entry.name == "Lanterna.VideoFile" {
+                copy.name = "Lanterna.Video360File".into();
+            } else {
+                copy.value = Value::String("Lanterna.Video360File".into());
+            }
+            moved.insert((entry, copy));
+        }
+    }
+    for (old, new) in moved {
+        let is_class = old.key.starts_with(video_class);
+        if !is_class {
+            expected.remove(&old);
+        }
+        expected.insert(new);
+    }
     // The picture and 3D model classes are newer than the frozen Inno script, so its entries are listed here.
     let string = |key: String, name: &str, data: &str| Entry {
         key,
@@ -352,12 +398,18 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
         value: Value::String(data.into()),
     };
     let command = format!(r#""{}\lanterna.exe" "%1""#, dir.display());
-    let icon = format!(r#""{}\lanterna.exe",0"#, dir.display());
+    let pictures: Vec<&str> = IMAGE_EXTENSIONS
+        .iter()
+        .copied()
+        .filter(|ext| *ext != "insp")
+        .collect();
     let newer = [
-        ("Lanterna.ImageFile", "Image", IMAGE_EXTENSIONS),
-        ("Lanterna.ModelFile", "Model", MODEL_EXTENSIONS),
+        ("Lanterna.ImageFile", "Image", &pictures[..], 5),
+        ("Lanterna.Image360File", "Image 360", &["insp"][..], 7),
+        ("Lanterna.ModelFile", "Model", MODEL_EXTENSIONS, 6),
     ];
-    for (id, label, extensions) in newer {
+    for (id, label, extensions, icon_id) in newer {
+        let icon = format!(r#""{}\lanterna.exe",-{icon_id}"#, dir.display());
         let class = &format!(r"Software\Classes\{id}");
         for (key, name, data) in [
             (class, "", label),
@@ -426,6 +478,65 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
 }
 
 #[test]
+fn the_360_containers_move_from_the_video_progid_to_their_own() {
+    let dir = Path::new(r"C:\Test\Lanterna");
+    let plan = registry::install_plan(dir, &InstallOptions::default(), "1.0.0", 1);
+    for ext in ["insv", "osv"] {
+        let key = format!(r"Software\Classes\.{ext}\OpenWithProgids");
+        let names: Vec<_> = plan
+            .iter()
+            .filter(|e| e.key == key)
+            .map(|e| &*e.name)
+            .collect();
+        assert_eq!(names, ["Lanterna.Video360File"]);
+        assert!(
+            registry::stale_values().contains(&Removal::Value(key, "Lanterna.VideoFile".into()))
+        );
+    }
+    let icon = |class: &str| {
+        plan.iter()
+            .find(|e| e.key == format!(r"Software\Classes\{class}\DefaultIcon"))
+            .map(|e| e.value.clone())
+    };
+    let exe = dir.join("lanterna.exe").display().to_string();
+    assert_eq!(
+        icon("Lanterna.VideoFile"),
+        Some(Value::String(format!(r#""{exe}",-2"#)))
+    );
+    assert_eq!(
+        icon("Lanterna.AudioFile"),
+        Some(Value::String(format!(r#""{exe}",-3"#)))
+    );
+    assert_eq!(
+        icon("Lanterna.Video360File"),
+        Some(Value::String(format!(r#""{exe}",-4"#)))
+    );
+    assert_eq!(
+        icon("Lanterna.ImageFile"),
+        Some(Value::String(format!(r#""{exe}",-5"#)))
+    );
+    assert_eq!(
+        icon("Lanterna.ModelFile"),
+        Some(Value::String(format!(r#""{exe}",-6"#)))
+    );
+    assert_eq!(
+        icon("Lanterna.Image360File"),
+        Some(Value::String(format!(r#""{exe}",-7"#)))
+    );
+    let insp = r"Software\Classes\.insp\OpenWithProgids";
+    let names: Vec<_> = plan
+        .iter()
+        .filter(|e| e.key == insp)
+        .map(|e| &*e.name)
+        .collect();
+    assert_eq!(names, ["Lanterna.Image360File"]);
+    assert!(
+        registry::stale_values()
+            .contains(&Removal::Value(insp.into(), "Lanterna.ImageFile".into()))
+    );
+}
+
+#[test]
 fn uninstall_plan_matches_inno_ownership_flags() {
     let options = InstallOptions::default();
     let dir = Path::new(r"C:\Test\Lanterna");
@@ -443,10 +554,25 @@ fn uninstall_plan_matches_inno_ownership_flags() {
         };
         expected.insert(removal);
     }
+    // The 360 containers list their own ProgID instead of the video one.
+    for ext in ["insv", "osv"] {
+        let key = format!(r"Software\Classes\.{ext}\OpenWithProgids");
+        assert!(expected.remove(&Removal::Value(key.clone(), "Lanterna.VideoFile".into())));
+        expected.insert(Removal::Value(key, "Lanterna.Video360File".into()));
+    }
+    expected.insert(Removal::Tree(
+        r"Software\Classes\Lanterna.Video360File".into(),
+    ));
     expected.insert(Removal::Value(PRODUCT_KEY.into(), "Language".into()));
     expected.insert(Removal::Tree(UNINSTALL_KEY.into()));
+    let pictures: Vec<&str> = IMAGE_EXTENSIONS
+        .iter()
+        .copied()
+        .filter(|ext| *ext != "insp")
+        .collect();
     for (id, extensions) in [
-        ("Lanterna.ImageFile", IMAGE_EXTENSIONS),
+        ("Lanterna.ImageFile", &pictures[..]),
+        ("Lanterna.Image360File", &["insp"][..]),
         ("Lanterna.ModelFile", MODEL_EXTENSIONS),
     ] {
         expected.insert(Removal::Tree(format!(r"Software\Classes\{id}")));
