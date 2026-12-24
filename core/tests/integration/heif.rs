@@ -72,6 +72,16 @@ fn heif_pictures_are_shown_and_saved_as_their_file_turns_them() {
                 };
 
                 open(&f, &path);
+                let (w, h) = expected.dimensions();
+                let info = f.rec.loaded.lock().unwrap().last().unwrap().clone();
+                let told = (info.video_width, info.video_height);
+                let whole = |size| size == (w, h) || size == (h, w);
+                check("size of the file", whole(told), format!("{told:?}"));
+                let fit = (1000.0 / f64::from(w)).min(800.0 / f64::from(h)).min(1.0);
+                let view = f.player.image_view().unwrap();
+                let fits = (view.scale - fit).abs() < 1e-6;
+                check("fitted view", fits, format!("{view:?}, not {fit}"));
+
                 let shot = dir.path().join("shot.png");
                 f.player.screenshot(&shot).unwrap();
                 let seen = off(&shot, &expected);

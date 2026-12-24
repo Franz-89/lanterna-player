@@ -5,9 +5,9 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T14:18:39+01:00
+timestamp: 2026-12-24T16:25:25+01:00
 covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/format.rs, core/src/image/heif/**, core/src/image/heif.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/mirror.rs, core/src/engine/player/refine.rs, core/tests/common/heif.rs, core/tests/integration/heif.rs, core/tests/integration/image.rs, core/tests/integration/orientation.rs, core/tests/fixtures/image/**]
-src_hash: 2a5e228801d5
+src_hash: 95ffda336a97
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
@@ -47,7 +47,7 @@ RULES:
 - `speed=1` and `hwdec=no` are per-file options: the user's values return with the next video.
 - mpv makes the turn of the orientation itself: `video_rotation` serves window geometry only, never `video-rotate`.
 - Exception, `Sniffed.tiles` (HEIC of phones): mpv turns the tiles before it joins them ∴ the file's turn and `video-rotate` are both lost. The filter `@lanterna-turn:format:rotate=` in the global `vf` says the whole turn, 0 included: the join also drops the profile and the colour tags, which the filter names (`TileColours::filter`), or fills in with the defaults a whole picture gets. Whatever turns the picture or asks how it is turned goes through engine/player/mirror.rs (`set_turn`, `added_turn`, `file_turn`, `shown_turn`), never through mpv's properties. The clip of a motion photo gets `video-rotate` instead (`swap_turn`).
-- Colours of a picture in tiles (image/heif.rs) = `colr` of the main item: an ICC profile that is sRGB or Display P3, else the code points (`nclx`). mpv's filter takes names only ∴ a profile of any other space is shown as sRGB.
+- Colours of a picture in tiles (image/heif.rs) = `colr` of the main item, else of its first tile (older iPhones write it there only): an ICC profile that is sRGB or Display P3, else the code points (`nclx`). mpv's filter takes names only ∴ a profile of any other space is shown as sRGB.
 - Orientation of HEIF and AVIF (image/heif.rs) = `irot`, then `imir`, of the main item; EXIF in these files only informs.
 - The mirror of orientations 2, 4, 5 and 7 is not left to mpv: `flip_rows` (engine/player/mirror.rs) puts `vflip` in mpv's global `vf` in the preload hook and takes it out for the next file and for the clip of a motion photo. `gpu-next` would make the mirror last, on the visible part of the picture ∴ a wrong part when zoomed, captures without it, the photo editor's hooks one too many. Never in `load_options`: at the end of the file a list of its own would bring the old log filter back.
 - Casting an image is `CoreError::Unsupported`.

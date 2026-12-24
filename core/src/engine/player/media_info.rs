@@ -206,14 +206,24 @@ fn find_tag<'a>(tags: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
         .map(|(_, value)| *value)
 }
 
-/// The size of the first video track that is not a cover, as shown.
+/// The video tracks that are not a cover, the ones mpv would choose first (the choice is not made yet
+/// in the preload hook): a phone lists the thumbnail of a photo before the photo.
+fn video_tracks(list: &MpvNode) -> impl Iterator<Item = &MpvNode> {
+    let is = |t: &MpvNode, name: &str| t.get(name).and_then(MpvNode::as_bool) == Some(true);
+    let of = move |default: bool| {
+        let tracks = list.as_array().unwrap_or(&[]).iter();
+        tracks.filter(move |t| {
+            t.get("type").and_then(MpvNode::as_str) == Some("video")
+                && !is(t, "albumart")
+                && is(t, "default") == default
+        })
+    };
+    of(true).chain(of(false))
+}
+
+/// The size of the video track mpv shows, before rotation.
 pub(super) fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
     let size_of = |t: &MpvNode| -> Option<(u32, u32)> {
-        if t.get("type").and_then(MpvNode::as_str) != Some("video")
-            || t.get("albumart").and_then(MpvNode::as_bool) == Some(true)
-        {
-            return None;
-        }
         let w = t
             .get("demux-w")
             .and_then(MpvNode::as_i64)
@@ -231,11 +241,7 @@ pub(super) fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
             None
         }
     };
-    list.as_array()
-        .unwrap_or(&[])
-        .iter()
-        .find_map(size_of)
-        .unwrap_or((0, 0))
+    video_tracks(list).find_map(size_of).unwrap_or((0, 0))
 }
 
 /// The size the picture is shown at before rotation: the height is kept and the width is scaled by
@@ -254,15 +260,10 @@ pub(super) fn display_size(w: u32, h: u32, par: Option<f64>) -> (u32, u32) {
     }
 }
 
-/// Clockwise rotation from the container metadata of the first real video track.
+/// Clockwise rotation from the container metadata of the video track mpv shows.
 pub(super) fn rotation_from_tracks(list: &MpvNode) -> u32 {
-    list.as_array()
-        .unwrap_or(&[])
-        .iter()
-        .find(|t| {
-            t.get("type").and_then(MpvNode::as_str) == Some("video")
-                && t.get("albumart").and_then(MpvNode::as_bool) != Some(true)
-        })
+    video_tracks(list)
+        .next()
         .and_then(|t| t.get("demux-rotation").and_then(MpvNode::as_i64))
         .map_or(0, |degrees| degrees.rem_euclid(360) as u32)
 }
