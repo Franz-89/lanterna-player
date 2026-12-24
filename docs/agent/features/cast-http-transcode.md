@@ -5,9 +5,9 @@ description: The cast compatibility decision (direct, remux, convert), the ffmpe
 tags: [cast, http, ffmpeg, transcode, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T20:55:41+01:00
+timestamp: 2026-12-24T18:10:19+01:00
 covers: [core/src/cast/http.rs, core/src/cast/http/server.rs, core/src/cast/http/request.rs, core/src/cast/http/helpers.rs, core/src/cast/http/range.rs, core/src/cast/http/shared.rs, core/src/cast/http/tests.rs, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
-src_hash: 85c94e0acec6
+src_hash: edfb8cd68054
 ---
 PURPOSE: a DLNA TV does not receive the video, it fetches it by URL. This card owns what is served (the file, or a live MPEG-TS made by ffmpeg), the decision of how to serve it for a given TV, and the small HTTP server that only that TV may reach.
 ENTRY: core/src/cast/mod.rs re-exports
@@ -40,4 +40,4 @@ GOTCHAS:
 - A paused TV stops reading: writes time out (5 s) and retry up to `WRITE_STALL_LIMIT` (1 h) before the connection is given up.
 - The token is not a password: the firewall rule and the peer allow-list are the real boundary.
 CHANGE: new codec/container rule → `plan.rs` + `plan/tests.rs`; ffmpeg command line → `transcode/args.rs` + `transcode/tests.rs`; server behaviour → `http/server.rs`/`request.rs`/`range.rs`; verify: `cargo test -p lanterna-core cast`, `core/tests/cast_http.rs`, `core/tests/cast_transcode.rs`; manual: `cargo run -p lanterna-core --example cast_serve`.
-SEE: features/phone-remote, features/cast-session, features/cast-hls, features/cast-discovery (`DeviceProfile`), integrations/dlna-upnp, features/media-formats, features/cast-ui-windows (firewall rule), features/cast-ui-linux (ffmpeg lookup, Flatpak encoders), features/cast-ui-macos (bundled ffmpeg, VideoToolbox)
+SEE: features/phone-remote, features/cast-session, features/cast-hls, features/cast-discovery (`DeviceProfile`), integrations/dlna-upnp, features/media-formats, features/cast-ui-windows (firewall rule), features/cast-ui-linux (ffmpeg lookup, Flatpak encoders), features/cast-ui-macos (bundled ffmpeg, VideoToolbox), features/file-conversion (uses `parse_encoder_list`)

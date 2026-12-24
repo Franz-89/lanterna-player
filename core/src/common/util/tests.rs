@@ -66,7 +66,6 @@ fn a_busy_target_is_waited_for() {
     assert!(leftovers(dir.path()).is_empty());
 }
 
-#[cfg(unix)]
 #[test]
 fn free_space_is_found_for_a_folder_that_does_not_exist_yet() {
     let dir = tempfile::tempdir().unwrap();

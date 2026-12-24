@@ -95,7 +95,7 @@ features = ["https-download"]
 
 [target.'cfg(windows)'.dev-dependencies.windows]
 version = "0.101"
-features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_System_LibraryLoader"]
+features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_System_LibraryLoader", "Win32_System_Pipes"]
 
 [target.'cfg(windows)'.dev-dependencies.lanterna-core]
 path = "."

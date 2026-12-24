@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 pub mod children;
 pub(crate) mod pcm;
 pub(crate) mod pdeathsig;
+mod progress;
+pub(crate) use progress::{file_arg, run_progress};
 
 pub(crate) const STDERR_LIMIT: u64 = 64 * 1024;
 pub(crate) const PROBE_STDERR_LIMIT: u64 = 1024 * 1024;
@@ -28,6 +30,16 @@ pub(crate) fn run_capture(
 
 /// What [`run_capture_cancellable`] says when `cancel` ended the run.
 pub(crate) const CANCELLED: &str = "cancelled";
+
+/// What [`run_progress`] says when the work stopped advancing.
+pub(crate) const STALLED: &str = "stalled";
+
+/// What [`run_progress`] says when a volume it was writing to has no room left.
+pub(crate) const DISK_FULL: &str = "disk full";
+
+/// What the error of [`run_progress`] starts with when an input could not be read to its end; the
+/// reason follows.
+pub(crate) const UNREADABLE: &str = "unreadable: ";
 
 /// Like [`run_capture`], and the process is killed as soon as `cancel` is set: the error is then [`CANCELLED`].
 pub(crate) fn run_capture_cancellable(
