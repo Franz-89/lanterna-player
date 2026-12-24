@@ -5,9 +5,9 @@ description: The pure state machine every app drives for the speech features - i
 tags: [speech, state-machine, translation, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:51:30+01:00
+timestamp: 2026-12-24T20:36:06+01:00
 covers: [core/src/subtitles/mod.rs, core/src/subtitles/controller.rs, core/src/subtitles/controller/**, core/src/subtitles/driver.rs, core/src/subtitles/driver/**]
-src_hash: 2dddf3f63ecb
+src_hash: 9748fd2db2f4
 ---
 PURPOSE: the film subtitles (`core/src/subtitles`) over the recognition and translation of `core/src/speech`: decide once, for Windows, Linux and macOS, what happens when a file loads, the audio changes, a thread answers or the user presses a button. `Controller::on(Input) -> Vec<Action>` has no lock, no thread and no callback, so a test replays any order of events; the apps translate their events into inputs, carry out the actions and own words, dialogs and drawing.
 ENTRY: core/src/subtitles/controller.rs (`Controller::on`, file loads, deletion of the models, read-only answers for menus and settings), controller/types.rs (`Input`, `Action`, `Work`, `PlayerWork`, `Notice`, `Change`, `Media`, `Playback`, `Surroundings`, `Abilities`)
@@ -32,9 +32,11 @@ RULES:
 - Audio switch: generated subtitles that are shown and say what the audio said follow it (`source::follows_audio`, `generated_source`: a run that already moved counts, whatever is on screen); what is saved for the new audio shows while the run gets ready (`shows_cached`). An external audio file is no switch. Any other subtitles stay, and so does the run.
 - Track: one swap at a time; the text that grew meanwhile makes one more. Language, stream and key are those of the entry the player shows, taken over only when it answered with a track id. `Select` says whether an add selects: the first text of a run the user asked for always, any other only when the player has no such track yet, never against a later choice of the user (`UserChose` is read when the command runs). A swap that fails is tried again with the next text, or at once when one came meanwhile.
 - Translation: the latest start wins. A run that ends `UpTo` waits in `Follow` for its generated entry to grow; a run by hand keeps it over a reload of the file, an automatic one does not.
+- A new translation model or a processor check made elsewhere (`Settings` changed under the controller) looks at the engine again.
 - Automatic: `check` asks for the saved translation first, then the engine (`Work::ProbeEngine`, once until something changes), then decides. No probe when only an offer is left and none may be made. With the option off it offers once per file; with it on it starts when the engine is ready. An opt-in (`opt_in` number) is decided only by a run started under it: refusal, failed download or too slow turn the option off; `NotReady` looks again once; a card not known for sure is read again and never turns the option off. A run with a processor to measure is not silent. When only little free memory stands in the way (`Local::passing`, or a silent start that ends `NotReady`), the engine is looked at again after every 5 s of playback.
 - `Input::AutomaticOption` is reported before the surroundings with the changed setting; a run that starts first is not one of the opt-in, and stopping it would leave the option on.
-- A cast ends both runs when it begins and nothing comes back by itself. Nothing starts while the models may be deleted; a deletion is refused while a run uses the models or another feature does (`Surroundings::models_in_use`, the transcript's `busy`), also when that began under the open question.
+- A cast ends both runs when it begins and nothing comes back by itself. Nothing starts while the models may be deleted; a deletion is refused while a run uses the models or another feature does (`Surroundings::models_in_use`, the transcript's `busy`), also when that began under the open question. `Controller::deleting` tells that feature to start nothing meanwhile.
+- While `models_in_use`, `check` does nothing and `check_processor` answers `ModelsBusy`: the runner keeps one run of a kind, so a run started here would end the other feature's. The surroundings that free the models call `check` again, and a pending setup goes on. The app reports the new value right after carrying out the transcript's actions, before the next event.
 - `Input::Shutdown` ends everything; later inputs give no action.
 - A command made for another file load than the current one does nothing, nor does a question about a track when the player went to another file by itself (`Player::plays`); one the player drops is still answered (`Drop for PlayerJob`).
 GOTCHAS:

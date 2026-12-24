@@ -63,24 +63,40 @@ impl Controller {
             .is_some_and(|spoken| lang::is_same_language(spoken, target))
     }
 
-    pub(super) fn translate(&mut self, a: &mut Actions) {
+    /// Translate would do something: start a translation, or say that the models are being
+    /// deleted. False with no text, while one runs, when it is done, for audio in the target
+    /// language, while casting and while another file is being opened.
+    pub fn can_translate(&self) -> bool {
         let done = matches!(self.translated.end, Some(End::Complete));
-        if self.translating.is_some() || done {
-            return;
-        }
-        if let Some(key) = self.entry.text.key() {
-            self.start_translation(key, a);
-        }
+        let target = self.target();
+        self.translating.is_none()
+            && !done
+            && !self.loading
+            && !self.casting
+            && self.entry.text.srt.is_some()
+            && lang::english_name(&target).is_some()
+            && !self.same_language(&target)
     }
 
+    /// The button.
+    pub(super) fn translate(&mut self, a: &mut Actions) {
+        let Some(key) = self.entry.text.key().filter(|_| self.can_translate()) else {
+            return;
+        };
+        if self.models_deleting {
+            a.push(Action::ModelsBusy);
+            return;
+        }
+        self.start_translation(key, a);
+        self.show_translations = true;
+    }
+
+    /// Starts the translation of the entry `key`; the caller has seen that it can.
     fn start_translation(&mut self, key: String, a: &mut Actions) {
         let target = self.target();
         let (Some(media), Some(target_name)) = (&self.media, lang::english_name(&target)) else {
             return;
         };
-        if self.loading || self.casting || self.same_language(&target) {
-            return;
-        }
         let session = self.next_session;
         self.next_session += 1;
         a.push(Action::Translate(TranslationRequest {
@@ -110,7 +126,6 @@ impl Controller {
         self.translated.looked = true;
         self.translated.looking_up = None;
         self.follow = None;
-        self.show_translations = true;
     }
 
     pub(super) fn stop_translation(&mut self, a: &mut Actions) {
@@ -152,9 +167,18 @@ impl Controller {
         self.translated.looking_up = Some(request);
     }
 
-    /// The recognition added text: a translation that had caught up with it goes on.
+    /// The language heard is the target after all: the translation under way is of no use.
+    pub(super) fn drop_needless_translation(&mut self, a: &mut Actions) {
+        let same = |run: &Run| self.same_language(&run.target);
+        if self.translating.as_ref().is_some_and(same) {
+            self.drop_translation(a);
+        }
+    }
+
+    /// The recognition added text: a translation that had caught up with it goes on. One that
+    /// cannot start now waits for the next text.
     pub(super) fn text_grew(&mut self, a: &mut Actions) {
-        if self.translating.is_some() || self.casting || self.loading {
+        if !self.can_translate() || self.models_deleting {
             return;
         }
         let key = self.entry.text.key();

@@ -1,9 +1,10 @@
 //! Random orders of inputs and answers, each from a fixed seed. The application's side is played here:
 //! it remembers what the controller asked for, and answers with those events, late and more than once.
+//! Every run it starts must have been asked for, and every line must be of what is open.
 
 use super::*;
 
-const SEEDS: u64 = 400;
+const SEEDS: u64 = 1000;
 const STEPS: usize = 300;
 
 /// Xorshift: the same seed gives the same order.
@@ -26,43 +27,107 @@ impl Random {
     }
 }
 
+/// What kind of input the actions answer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Start,
+    Translate,
+    /// New text of the recognition at work.
+    Text,
+    Show,
+    Other,
+}
+
 #[derive(Default)]
 struct World {
     file: u64,
     /// The number of the file whose lines may be shown.
     loaded: Option<u64>,
+    /// What was last loaded, while something is.
+    media: Option<Media>,
+    /// The audio stream of the entry.
+    stream: Option<u32>,
     settings: Settings,
     casting: bool,
+    deleting: bool,
     shut: bool,
+    /// A translation the user asked for may go on when its text grows.
+    caught_up: bool,
+    /// The whole text of the entry was recognized here.
+    complete: bool,
     /// The runs asked for and neither stopped nor over, with the phase last told.
     recognising: Option<(u64, Phase)>,
     translating: Option<(u64, TPhase)>,
     sessions: Vec<u64>,
     lookups: Vec<Lookup>,
     saved: Vec<(u64, String)>,
-    /// The reads, with the file each was asked for.
-    reads: Vec<(u64, PathBuf, u64)>,
+    /// The reads, with the entry each was asked for.
+    reads: Vec<(u64, PathBuf, String)>,
+}
+
+/// Two names only, so that the reads of different entries ask for the same file; mostly one, so that
+/// a text often grows where a translation caught up with it.
+fn srt(random: &mut Random) -> PathBuf {
+    format!("/s/{}.srt", random.below(8) / 7).into()
 }
 
 impl World {
-    fn srt(&self, random: &mut Random) -> PathBuf {
-        let file = self.loaded.unwrap_or(0);
-        format!("/s/{file}-{}.srt", random.below(2)).into()
+    /// The load, the spoken language and the audio stream of what is open: its lines say them.
+    fn entry(&self) -> Option<String> {
+        let load = self.loaded?;
+        let spoken = &self.settings.speech_language;
+        Some(format!("load {load} {spoken:?} stream {:?}", self.stream))
+    }
+
+    fn new_entry(&mut self) {
+        self.complete = false;
+    }
+
+    fn load(&mut self, media: Media) -> Input<'static> {
+        self.file += 1;
+        if self.media.as_ref().is_none_or(|m| m.path != media.path) {
+            self.caught_up = false;
+        }
+        self.loaded = Some(self.file);
+        self.stream = media.audio_index;
+        self.media = Some(media.clone());
+        self.new_entry();
+        Input::Loaded {
+            file: self.file,
+            media,
+        }
+    }
+
+    fn audio_stream(&mut self, stream: Option<u32>) {
+        if stream.is_some() && self.media.is_some() && stream != self.stream {
+            self.stream = stream;
+            self.new_entry();
+        }
     }
 
     /// Takes what was asked for, checking that it can be.
-    fn carry_out(&mut self, actions: &[Action], seed: u64) {
+    fn carry_out(&mut self, actions: &[Action], kind: Kind, seed: u64) {
         for action in actions {
             let open = self.loaded.is_some();
             match action {
                 Action::Recognise(request) => {
                     assert!(open && !self.casting && !self.shut, "seed {seed}");
+                    assert_eq!(kind, Kind::Start, "seed {seed}: unasked recognition");
+                    assert!(!self.deleting && !self.complete, "seed {seed}");
+                    assert_eq!(Some(request.audio_index), self.stream, "seed {seed}");
+                    assert_eq!(request.language, self.settings.speech_language);
                     assert_eq!(self.recognising, None, "seed {seed}: two recognitions");
                     self.recognising = Some((request.session, Phase::Preparing));
                     self.sessions.push(request.session);
                 }
                 Action::Translate(request) => {
                     assert!(open && !self.casting && !self.shut, "seed {seed}");
+                    let followed = kind == Kind::Text && std::mem::take(&mut self.caught_up);
+                    assert!(
+                        kind == Kind::Translate || followed,
+                        "seed {seed}: unasked translation"
+                    );
+                    assert!(!self.deleting, "seed {seed}");
                     assert_eq!(self.translating, None, "seed {seed}: two translations");
                     self.translating = Some((request.session, TPhase::Preparing));
                     self.sessions.push(request.session);
@@ -84,8 +149,12 @@ impl World {
                 }
                 Action::ReadCues { request, srt } => {
                     assert!(open && !self.shut, "seed {seed}");
-                    let file = self.loaded.unwrap_or(0);
-                    self.reads.push((*request, srt.clone(), file));
+                    let entry = self.entry().unwrap_or_default();
+                    self.reads.push((*request, srt.clone(), entry));
+                }
+                Action::ModelsBusy => {
+                    assert!(self.deleting, "seed {seed}");
+                    assert!(matches!(kind, Kind::Start | Kind::Translate), "seed {seed}");
                 }
                 Action::Ask(_)
                 | Action::KeepTurboSpeed(_)
@@ -96,15 +165,17 @@ impl World {
     }
 
     /// An event of a run, or an answer to something asked, maybe long ago.
-    fn event(&mut self, random: &mut Random) -> Option<SpeechEvent> {
+    fn event(&mut self, random: &mut Random) -> Option<(SpeechEvent, Kind)> {
         // Mostly of a run at work, sometimes of one that is gone.
         let running = [self.recognising.map(|r| r.0), self.translating.map(|t| t.0)];
         let session = match random.below(4) {
             0 => random.pick(&self.sessions)?,
             _ => random.pick(&running.into_iter().flatten().collect::<Vec<_>>())?,
         };
-        let translation = |event| Some(SpeechEvent::Translate(event));
-        Some(match random.below(9) {
+        let translation = |event| Some((SpeechEvent::Translate(event), Kind::Other));
+        let of_recognition = self.recognising.is_some_and(|r| r.0 == session);
+        let of_translation = self.translating.is_some_and(|t| t.0 == session);
+        let event = match random.below(11) {
             0 => {
                 let phase = random.pick(&[
                     Phase::Preparing,
@@ -112,7 +183,7 @@ impl World {
                     Phase::Waiting,
                     Phase::Downloading(crate::speech::install::Part::Model),
                 ])?;
-                if let Some(run) = self.recognising.as_mut().filter(|r| r.0 == session) {
+                if let Some(run) = self.recognising.as_mut().filter(|_| of_recognition) {
                     run.1 = phase;
                 }
                 SpeechEvent::Phase { session, phase }
@@ -121,57 +192,90 @@ impl World {
                 session,
                 percent: random.below(101) as u8,
             },
-            2 => SpeechEvent::Track {
-                session,
-                srt: self.srt(random),
-                language: random.pick(&[None, Some("en".into()), Some("it".into())])?,
-            },
+            2 => {
+                let kind = match of_recognition {
+                    true => Kind::Text,
+                    false => Kind::Other,
+                };
+                let track = SpeechEvent::Track {
+                    session,
+                    srt: srt(random),
+                    language: random.pick(&[None, Some("en".into()), Some("it".into())])?,
+                };
+                return Some((track, kind));
+            }
             3 => {
-                if self.recognising.is_some_and(|r| r.0 == session) {
-                    self.recognising = None;
-                }
                 let outcome = random.pick(&[
                     Outcome::Complete,
                     Outcome::Cancelled,
                     Outcome::Declined,
                     Outcome::Failed(Fail::Engine),
                 ])?;
+                if of_recognition {
+                    self.recognising = None;
+                    self.complete |= outcome == Outcome::Complete;
+                }
                 SpeechEvent::Finished { session, outcome }
             }
             4 => SpeechEvent::Ask {
                 session,
                 question: question(random.chance()),
             },
-            5 => {
+            5 => SpeechEvent::Measured {
+                session,
+                rtf: random.below(50) as f64 / 10.0,
+            },
+            6 => {
                 let phase = random.pick(&[
                     TPhase::Preparing,
                     TPhase::Downloading,
                     TPhase::Translating,
                     TPhase::Waiting,
                 ])?;
-                if let Some(run) = self.translating.as_mut().filter(|t| t.0 == session) {
+                if let Some(run) = self.translating.as_mut().filter(|_| of_translation) {
                     run.1 = phase;
                 }
                 return translation(TranslateEvent::Phase { session, phase });
             }
-            6 => {
-                let srt = format!("/s/tr-{}.srt", self.loaded.unwrap_or(0)).into();
+            7 => {
+                let srt = format!("/s/tr-{}.srt", random.below(2)).into();
                 return translation(TranslateEvent::Track { session, srt });
             }
+            8 => {
+                let check = random.chance().then(|| CpuCheck {
+                    cpu: "cpu".into(),
+                    model: "light".into(),
+                    secs: 4.0,
+                    limit: 10.0,
+                });
+                let persist = random.chance();
+                return translation(TranslateEvent::Calibrated {
+                    session,
+                    check,
+                    persist,
+                });
+            }
             _ => {
-                if self.translating.is_some_and(|t| t.0 == session) {
-                    self.translating = None;
-                }
                 let outcome = random.pick(&[
                     TOutcome::Complete,
                     TOutcome::UpTo,
+                    TOutcome::UpTo,
+                    TOutcome::UpTo,
+                    TOutcome::UpTo,
                     TOutcome::Cancelled,
                     TOutcome::Declined,
+                    TOutcome::NotReady,
+                    TOutcome::TooSlow,
                     TOutcome::Failed(TFail::Engine),
                 ])?;
+                if of_translation {
+                    self.translating = None;
+                    self.caught_up |= outcome == TOutcome::UpTo;
+                }
                 return translation(TranslateEvent::Finished { session, outcome });
             }
-        })
+        };
+        Some((event, Kind::Other))
     }
 
     fn answer(&mut self, random: &mut Random) -> Option<SpeechEvent> {
@@ -180,7 +284,7 @@ impl World {
                 let lookup = random.pick(&self.lookups)?;
                 let percent = random.below(101) as u8;
                 Some(SpeechEvent::Cached {
-                    srt: random.chance().then(|| self.srt(random)),
+                    srt: random.chance().then(|| srt(random)),
                     language: random.pick(&[None, Some("en".into())])?,
                     file: lookup.file,
                     audio_index: lookup.audio_index,
@@ -191,7 +295,7 @@ impl World {
             }
             1 => {
                 let (request, target) = random.pick(&self.saved)?;
-                let srt = format!("/s/tr-{}.srt", self.loaded.unwrap_or(0));
+                let srt = format!("/s/tr-{}.srt", random.below(2));
                 Some(SpeechEvent::Translate(TranslateEvent::Cached {
                     request,
                     target,
@@ -200,10 +304,10 @@ impl World {
                 }))
             }
             _ => {
-                let (request, srt, file) = random.pick(&self.reads)?;
+                let (request, srt, entry) = random.pick(&self.reads)?;
                 let line = match srt.to_string_lossy().contains("/tr-") {
-                    true => format!("tr file {file}"),
-                    false => format!("file {file}"),
+                    true => format!("tr {entry}"),
+                    false => entry,
                 };
                 Some(SpeechEvent::Cues {
                     request,
@@ -224,77 +328,144 @@ fn any_order_of_inputs_keeps_the_rules() {
         for step in 0..STEPS {
             let event;
             let settings;
-            let input = match random.below(24) {
+            let mut kind = Kind::Other;
+            // Every other seed is calm: what ends a run is rare, so that a run gets far.
+            let calm = seed % 2 == 0;
+            let mut choice = random.below(28);
+            if calm && step == 0 {
+                choice = 0;
+            } else if calm && matches!(choice, 0..=5 | 9 | 12 | 14..=16) && random.below(8) != 0 {
+                choice = 17 + random.below(11);
+            }
+            let input = match choice {
                 0 => {
-                    world.file += 1;
+                    let path = format!("/music/{}.mp3", world.file + 1);
                     let media = Media {
                         duration: if random.below(8) == 0 { 0.0 } else { 100.0 },
                         local: random.below(8) != 0,
                         transcript: random.below(8) != 0,
                         audio_index: random.pick(&[None, Some(0), Some(0), Some(1)]).flatten(),
-                        ..media(&format!("/music/{}.mp3", world.file))
+                        ..media(&path)
                     };
-                    world.loaded = Some(world.file);
-                    Input::Loaded {
-                        file: world.file,
-                        media,
-                    }
+                    world.load(media)
                 }
                 1 if random.chance() => {
                     world.file += 1;
                     world.loaded = None;
+                    world.media = None;
+                    world.caught_up = false;
+                    world.new_entry();
                     Input::Closed { file: world.file }
                 }
                 2 if random.chance() => {
                     world.file += 1;
                     Input::Opening { file: world.file }
                 }
-                3 => Input::OpenRefused,
+                3 => Input::OpenRefused {
+                    loading: random.below(4) == 0,
+                },
                 4 => {
-                    world.settings.speech_language =
-                        random.pick(&[None, None, Some("en".into())]).flatten();
-                    world.settings.subtitle_languages =
-                        vec![random.pick(&["it".to_string(), "en".to_string()]).unwrap()];
-                    world.casting = random.below(4) == 0;
+                    let spoken = random
+                        .pick(&[None, None, None, Some("en".into())])
+                        .flatten();
+                    if spoken != world.settings.speech_language {
+                        world.new_entry();
+                    }
+                    world.settings.speech_language = spoken;
+                    world.settings.subtitle_languages = vec![
+                        random
+                            .pick(&["it".to_string(), "it".into(), "en".into()])
+                            .unwrap(),
+                    ];
+                    world.casting = random.below(6) == 0;
+                    world.caught_up &= !world.casting;
+                    world.deleting = random.below(6) == 0;
                     settings = world.settings.clone();
                     Input::Surroundings {
                         settings: &settings,
                         interface: "en",
                         casting: world.casting,
+                        models_deleting: world.deleting,
                     }
                 }
-                5 => Input::AudioStream(random.pick(&[None, Some(0), Some(1)]).flatten()),
+                5 => {
+                    let stream = random.pick(&[None, Some(0), Some(0), Some(1)]).flatten();
+                    world.audio_stream(stream);
+                    Input::AudioStream(stream)
+                }
                 6 => Input::Playback {
                     position: random.below(30) as f64,
                 },
-                7 | 8 => Input::Start,
+                7 | 8 => {
+                    kind = Kind::Start;
+                    Input::Start
+                }
                 9 => Input::Stop,
-                10 | 11 => Input::Translate,
-                12 => Input::StopTranslation,
-                13 => Input::ShowTranslations(random.chance()),
+                10 | 11 => {
+                    kind = Kind::Translate;
+                    Input::Translate
+                }
+                12 if random.chance() => {
+                    world.caught_up = false;
+                    Input::StopTranslation
+                }
+                13 => {
+                    kind = Kind::Show;
+                    Input::ShowTranslations(random.chance())
+                }
                 14 if random.below(40) == 0 => {
                     world.shut = true;
                     Input::Shutdown
                 }
+                // The same load says more, or less, about itself.
+                15 => {
+                    let current = world.loaded == Some(world.file);
+                    let Some(mut media) = world.media.clone().filter(|_| current) else {
+                        continue;
+                    };
+                    media.duration = random.pick(&[0.0, 100.0]).unwrap();
+                    let stream = random.pick(&[None, Some(0), Some(0), Some(1)]).flatten();
+                    world.audio_stream(stream);
+                    let known = world.media.as_mut().unwrap();
+                    if media.duration > 0.0 {
+                        known.duration = media.duration;
+                    }
+                    media.audio_index = stream;
+                    Input::Loaded {
+                        file: world.file,
+                        media,
+                    }
+                }
+                // The same file is loaded again.
+                16 => {
+                    let Some(media) = world.media.clone() else {
+                        continue;
+                    };
+                    world.load(media)
+                }
                 n => {
-                    let next = match n < 20 {
+                    let next = match n < 24 {
                         true => world.event(&mut random),
-                        false => world.answer(&mut random),
+                        false => world.answer(&mut random).map(|e| (e, Kind::Other)),
                     };
                     let Some(next) = next else { continue };
-                    event = next;
+                    (event, kind) = next;
                     Input::Event(event)
                 }
             };
+            let shown = c.shows_translations();
             let actions = c.on(input);
-            world.carry_out(&actions, seed);
+            world.carry_out(&actions, kind, seed);
             let at = format!("seed {seed} step {step}");
+            match kind {
+                Kind::Show => {}
+                Kind::Translate => assert!(c.shows_translations() || !shown, "{at}"),
+                _ => assert_eq!(c.shows_translations(), shown, "{at}"),
+            }
             assert_eq!(
                 c.busy(),
-                crate::speech::run::models_busy(
-                    world.recognising.map(|r| r.1),
-                    world.translating.map(|t| t.1)
-                ),
+                world.translating.is_some()
+                    || crate::speech::run::models_busy(world.recognising.map(|r| r.1), None),
                 "{at}"
             );
             assert_eq!(
@@ -307,19 +478,29 @@ fn any_order_of_inputs_keeps_the_rules() {
                 world.translating.is_some(),
                 "{at}"
             );
-            let own = world.loaded.map(|file| format!("file {file}"));
-            let translated = world.loaded.map(|file| format!("tr file {file}"));
+            if world.complete {
+                assert!(
+                    matches!(
+                        c.status(),
+                        Status::Ready | Status::NoSpeech | Status::Unavailable(_)
+                    ),
+                    "{at}: a whole text undone, {:?}",
+                    c.status()
+                );
+            }
+            let own = world.entry();
+            let translated = own.as_ref().map(|entry| format!("tr {entry}"));
             for line in c.lines() {
                 assert_eq!(
                     Some(&line.text),
                     own.as_ref(),
-                    "{at}: lines of another file"
+                    "{at}: lines of another entry"
                 );
                 if let Some(translation) = &line.translation {
                     assert_eq!(
                         Some(translation),
                         translated.as_ref(),
-                        "{at}: of another file"
+                        "{at}: of another entry"
                     );
                 }
             }

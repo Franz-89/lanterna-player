@@ -81,6 +81,10 @@ impl Controller {
         if self.translation.is_some() {
             return;
         }
+        if self.models_in_use {
+            a.push(Action::Notice(Notice::ModelsBusy));
+            return;
+        }
         let how = Start {
             source: None,
             silent: false,
