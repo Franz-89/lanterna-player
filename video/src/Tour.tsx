@@ -3,69 +3,68 @@ import { AbsoluteFill, Audio, interpolate, Sequence, staticFile, useCurrentFrame
 import { Scene01Intro } from './scenes/Scene01Intro';
 import { Scene02Speed } from './scenes/Scene02Speed';
 import { Scene03Tracks } from './scenes/Scene03Tracks';
-import { Scene04Resume } from './scenes/Scene04Resume';
-import { Scene05Playlist } from './scenes/Scene05Playlist';
-import { Scene06Seek } from './scenes/Scene06Seek';
-import { Scene07KeysPip } from './scenes/Scene07KeysPip';
-import { Scene08EndCard } from './scenes/Scene08EndCard';
+import { Scene04Video360 } from './scenes/Scene04Video360';
+import { Scene05Series } from './scenes/Scene05Series';
+import { Scene06Photos } from './scenes/Scene06Photos';
+import { Scene07Model3D } from './scenes/Scene07Model3D';
+import { Scene08Cast } from './scenes/Scene08Cast';
+import { Scene09EndCard } from './scenes/Scene09EndCard';
 import { COLORS } from './theme';
 
 export const TOUR_DURATION_FRAMES = 1260; // 42.0 s @ 30 fps
+
+/** Start frame and length of every scene; each one fades in over the end of the one before. */
+export const SCENES = {
+  intro: { from: 0, frames: 111 }, // 0.0-3.7 s
+  speed: { from: 105, frames: 165 }, // 3.5-9.0 s
+  tracks: { from: 264, frames: 126 }, // 8.8-13.0 s
+  video360: { from: 384, frames: 102 }, // 12.8-16.2 s
+  series: { from: 480, frames: 132 }, // 16.0-20.4 s (the lift of the music)
+  photos: { from: 606, frames: 174 }, // 20.2-26.0 s
+  model3d: { from: 774, frames: 198 }, // 25.8-32.4 s
+  cast: { from: 966, frames: 120 }, // 32.2-36.2 s
+  end: { from: 1080, frames: 180 }, // 36.0-42.0 s
+} as const;
 
 export const Tour: React.FC = () => {
   const frame = useCurrentFrame();
 
   // Gentle tail fade in the final 15 frames so audio ends cleanly at 42.0 s
-  const audioVolume = interpolate(
-    frame,
-    [TOUR_DURATION_FRAMES - 15, TOUR_DURATION_FRAMES],
-    [1, 0],
-    { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' },
-  );
+  const audioVolume = interpolate(frame, [TOUR_DURATION_FRAMES - 15, TOUR_DURATION_FRAMES], [1, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
 
   return (
     <AbsoluteFill style={{ backgroundColor: COLORS.ink }}>
-      {/* Music only — no voice */}
       <Audio src={staticFile('music.mp3')} volume={audioVolume} />
 
-      {/* 1. 0.0–4.3 s: Lantern beam, dust, wordmark, tagline */}
-      <Sequence from={0} durationInFrames={128}>
-        <Scene01Intro durationInFrames={128} />
+      <Sequence from={SCENES.intro.from} durationInFrames={SCENES.intro.frames}>
+        <Scene01Intro durationInFrames={SCENES.intro.frames} />
       </Sequence>
-
-      {/* 2. 4.0–10.7 s: Double-click -> instant train playback -> speed comparison */}
-      <Sequence from={120} durationInFrames={202}>
-        <Scene02Speed durationInFrames={202} />
+      <Sequence from={SCENES.speed.from} durationInFrames={SCENES.speed.frames}>
+        <Scene02Speed durationInFrames={SCENES.speed.frames} />
       </Sequence>
-
-      {/* 3. 10.4–16.3 s: Auto audio & subtitle track menu + bottom-centre subtitle */}
-      <Sequence from={312} durationInFrames={176}>
-        <Scene03Tracks durationInFrames={176} />
+      <Sequence from={SCENES.tracks.from} durationInFrames={SCENES.tracks.frames}>
+        <Scene03Tracks durationInFrames={SCENES.tracks.frames} />
       </Sequence>
-
-      {/* 4. 16.0–20.7 s (musical lift): Resumed at 41:18 OSD + timecode jump */}
-      <Sequence from={480} durationInFrames={142}>
-        <Scene04Resume durationInFrames={142} />
+      <Sequence from={SCENES.video360.from} durationInFrames={SCENES.video360.frames}>
+        <Scene04Video360 durationInFrames={SCENES.video360.frames} />
       </Sequence>
-
-      {/* 5. 20.4–25.7 s: Folder playlist thumbnail row + cut to next film */}
-      <Sequence from={612} durationInFrames={160}>
-        <Scene05Playlist durationInFrames={160} />
+      <Sequence from={SCENES.series.from} durationInFrames={SCENES.series.frames}>
+        <Scene05Series durationInFrames={SCENES.series.frames} />
       </Sequence>
-
-      {/* 6. 25.5–30.7 s: Seek bar with chapters & live hover preview */}
-      <Sequence from={764} durationInFrames={158}>
-        <Scene06Seek durationInFrames={158} />
+      <Sequence from={SCENES.photos.from} durationInFrames={SCENES.photos.frames}>
+        <Scene06Photos durationInFrames={SCENES.photos.frames} />
       </Sequence>
-
-      {/* 7. 30.5–36.3 s: Keyboard keycaps + OSD rhythm, then PiP mini window & return */}
-      <Sequence from={914} durationInFrames={176}>
-        <Scene07KeysPip durationInFrames={176} />
+      <Sequence from={SCENES.model3d.from} durationInFrames={SCENES.model3d.frames}>
+        <Scene07Model3D durationInFrames={SCENES.model3d.frames} />
       </Sequence>
-
-      {/* 8. 36.0–42.0 s: End card on ink, glow, fade to black */}
-      <Sequence from={1080} durationInFrames={180}>
-        <Scene08EndCard durationInFrames={180} />
+      <Sequence from={SCENES.cast.from} durationInFrames={SCENES.cast.frames}>
+        <Scene08Cast durationInFrames={SCENES.cast.frames} />
+      </Sequence>
+      <Sequence from={SCENES.end.from} durationInFrames={SCENES.end.frames}>
+        <Scene09EndCard durationInFrames={SCENES.end.frames} />
       </Sequence>
     </AbsoluteFill>
   );

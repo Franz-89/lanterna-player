@@ -9,13 +9,14 @@ const THUMB_H = 90;
 const THUMB_COUNT = 42;
 const CHAPTERS = [
   { time: 0.0, code: 'CH 01', name: 'Intro' },
-  { time: 4.0, code: 'CH 02', name: 'Fast Start' },
-  { time: 10.4, code: 'CH 03', name: 'Audio & Subtitles' },
-  { time: 16.0, code: 'CH 04', name: 'Resume' },
-  { time: 20.4, code: 'CH 05', name: 'Folder Playlist' },
-  { time: 764 / 30, code: 'CH 06', name: 'Seek Previews' },
-  { time: 914 / 30, code: 'CH 07', name: 'Keys & PiP' },
-  { time: 36.0, code: 'CH 08', name: 'Free for Windows' },
+  { time: 3.5, code: 'CH 02', name: 'Fast Start' },
+  { time: 8.8, code: 'CH 03', name: 'Audio & Subtitles' },
+  { time: 12.8, code: 'CH 04', name: '360° Video' },
+  { time: 16.0, code: 'CH 05', name: 'Series' },
+  { time: 20.2, code: 'CH 06', name: 'Photos' },
+  { time: 25.8, code: 'CH 07', name: '3D Models' },
+  { time: 32.2, code: 'CH 08', name: 'TV & Phone' },
+  { time: 36.0, code: 'CH 09', name: 'Download' },
 ];
 
 function fmtTime(sec) {

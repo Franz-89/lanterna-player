@@ -76,12 +76,13 @@
           <div class="wrap grid">
             <div class="menu-col span-3">
               <p class="t-label">Playback</p>
-              <a href="index.html#playlist">Folder playlists<span>Next and previous with N and P</span></a>
+              <a href="index.html#playlist">Folder playlists<span>Next and previous with N and P; arrows for photos and 3D</span></a>
               <a href="index.html#settings">Settings panel<span>Languages, subtitles, hardware decode</span></a>
               <a href="index.html#speed">Startup speed<span>First frames against VLC</span></a>
             </div>
             <div class="menu-col span-3">
               <p class="t-label">Beyond playback</p>
+              <a href="index.html#photos">Photos and 3D models<span>Viewer, editor, RAW, Blender files</span></a>
               <a href="index.html#cameras">360° cameras<span>Insta360, DJI and GoPro MAX files</span></a>
               <a href="index.html#subtitles">Subtitles from speech<span>Generated, synced and translated locally</span></a>
               <a href="index.html#cast">Cast to a TV<span>DLNA smart TVs at home</span></a>
@@ -95,6 +96,7 @@
           </div>
         </div>
       </div>
+      <div class="nav__item"><a class="nav__link" href="index.html#photos">Photos</a></div>
       <div class="nav__item"><a class="nav__link" href="index.html#cameras">Cameras</a></div>
       <div class="nav__item"><a class="nav__link" href="index.html#features">Features</a></div>
       <div class="nav__item"><a class="nav__link" href="formats.html">Formats</a></div>
@@ -114,7 +116,7 @@
     <div class="wrap"><div class="hero-text grid hero__grid">
       <div class="hero__text span-5">
         <h1 id="hero-h">Lanterna and VLC media player compared</h1>
-        <p class="hero__lead">What each player does that the other does not, feature by feature. Checked against VLC 3.0.24 and the VLC 4 test builds on 19 December 2026.</p>
+        <p class="hero__lead">What each player does that the other does not, feature by feature, for video and music. Lanterna also opens photos and 3D models; this page makes no claim about what VLC does with them. Checked against VLC 3.0.24 and the VLC 4 test builds on 19 December 2026.</p>
         <div class="btn-row"><a class="btn btn--primary" href="index.html#download" data-download-btn>Download Lanterna</a><a class="btn btn--secondary" href="#vlc-ahead">See where VLC is ahead</a></div>
         <p class="hero__proof">Every VLC claim has a source at the end of this page.</p>
       </div>
@@ -169,7 +171,7 @@
             <li><span class="rows__name">Network</span><span class="rows__value">Web-page streams and non-HTTP protocols, NAS and UPnP sources, and Chromecast.</span></li>
             <li><span class="rows__name">Conversion and streaming</span><span class="rows__value">Remuxing, converting to files and streaming out.</span></li>
             <li><span class="rows__name">Queue and navigation</span><span class="rows__value">Playlist files, editable and saved queues, bookmarks, jump to a time, codec details.</span></li>
-            <li><span class="rows__name">Sound and picture</span><span class="rows__value">A 10-band equalizer, spatializer, any rotation angle and more picture filters.</span></li>
+            <li><span class="rows__name">Sound and picture</span><span class="rows__value">A 10-band equalizer, spatializer, any video rotation angle and more video picture filters.</span></li>
             <li><span class="rows__name">Add-ons and control</span><span class="rows__value">Lua extensions, skins, custom keys, mouse gestures and a web interface.</span></li>
             <li><span class="rows__name">Platforms</span><span class="rows__value">Windows on x86, x64 and ARM64, plus phones and tablets.</span></li>
           </ul>
@@ -233,6 +235,7 @@
       <div class="section-head">
         <h2 id="more-h">Video, window, network and TV</h2>
         <p>VLC 4 will add a second subtitle, TV output and native Picture-in-Picture on Mac. It has no release date yet.</p>
+        <p>Lanterna also opens 72 photo types (three more on Windows), with an editor, and 12 3D model types. They are not in this table because this page makes no claim about VLC there.</p>
       </div>
       <div class="fm-table-wrap" role="region" aria-labelledby="more-h" tabindex="0">
         <table class="fm-table cmp-table">
@@ -240,7 +243,7 @@
           <tbody>
             <tr class="cmp-group"><th scope="rowgroup" colspan="3">Video</th></tr>
             <tr><th scope="row">Fill, rotation, deinterlacing</th><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Picture filters and effects</th><td>Yes</td><td class="is-no">No (Log colours + .cube LUTs only)</td></tr>
+            <tr><th scope="row">Video picture filters and effects</th><td>Yes</td><td class="is-no">No for video (Log colours and .cube LUTs only); the photo editor has its own light, colour, curves and effects</td></tr>
             <tr><th scope="row">360° and 180° video</th><td>Viewpoint controls</td><td>Inertia, wheel zoom and orientation widget</td></tr>
             <tr><th scope="row">Raw Insta360, DJI and GoPro MAX files</th><td>Separate stitching tools</td><td>Stitched as they play (5.6K for GoPro MAX); spatial video played flat</td></tr>
             <tr><th scope="row">Seek bar previews</th><td>Time and chapter titles</td><td>Frame thumbnails and chapter names</td></tr>
@@ -313,7 +316,7 @@
     <div class="closing__cta close--word">
       <div class="section-head--split">
         <div>
-          <h2 id="close-h">Play your next video or album</h2>
+          <h2 id="close-h">Open your next video, song, photo or 3D model</h2>
           <p class="t-lead">Free for Windows 10 and 11, macOS 14 or later and Linux.</p>
         </div>
         <a class="btn btn--primary" href="index.html#download" data-download-btn>Download Lanterna<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
@@ -325,7 +328,7 @@
       <div class="grid">
         <div class="span-4 footer__col">
           <h3>Player</h3>
-          <ul><li><a href="index.html#cameras">360° cameras</a></li><li><a href="index.html#subtitles">Subtitles from speech</a></li><li><a href="index.html#cast">Cast to a TV</a></li></ul>
+          <ul><li><a href="index.html#photos">Photos and 3D models</a></li><li><a href="index.html#cameras">360° cameras</a></li><li><a href="index.html#subtitles">Subtitles from speech</a></li><li><a href="index.html#cast">Cast to a TV</a></li></ul>
         </div>
         <div class="span-4 footer__col">
           <h3>Guides</h3>

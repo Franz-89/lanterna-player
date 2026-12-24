@@ -3,71 +3,129 @@ import { interpolate, useCurrentFrame } from 'remotion';
 import { COLORS, FONTS, glassPanelStyle } from '../theme';
 
 /**
- * Faithful SVG recreation of Lanterna's lantern mark (from states/empty.png)
+ * The Lanterna icon (shared/brand/app.svg): the lantern on a dark rounded tile, or the bare
+ * lantern with its glow when `tile` is false.
  */
 export const LanternMark: React.FC<{
   size?: number;
-  glowOpacity?: number;
-}> = ({ size = 96, glowOpacity = 0.9 }) => {
+  tile?: boolean;
+}> = ({ size = 96, tile = true }) => {
+  const id = tile ? 'lm-t' : 'lm-b';
   return (
-    <div
-      style={{
-        position: 'relative',
-        width: size,
-        height: size,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      {/* Warm ambient glow */}
-      <div
-        style={{
-          position: 'absolute',
-          width: size * 2.8,
-          height: size * 2.8,
-          borderRadius: '50%',
-          background:
-            'radial-gradient(circle, rgba(255,194,99,0.42) 0%, rgba(255,135,32,0.22) 32%, rgba(250,151,48,0.06) 58%, rgba(11,13,19,0) 76%)',
-          opacity: glowOpacity,
-          pointerEvents: 'none',
-        }}
-      />
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 120 120"
-        fill="none"
-        style={{ position: 'relative', filter: 'drop-shadow(0 0 16px rgba(255, 194, 99, 0.38))' }}
-      >
-        {/* Top bail ring */}
-        <path
-          d="M46 28 C46 15, 74 15, 74 28"
-          stroke={COLORS.amber}
-          strokeWidth="4.2"
-          strokeLinecap="round"
-        />
-        {/* Cap */}
-        <rect x="33" y="27" width="54" height="9.5" rx="4.75" fill={COLORS.amber} />
-        {/* Cage body outline */}
-        <rect
-          x="39"
-          y="36.5"
-          width="42"
-          height="54"
-          rx="8"
-          fill="rgba(255, 194, 99, 0.14)"
-          stroke={COLORS.amber}
-          strokeWidth="4.5"
-        />
-        {/* Glowing inner flame capsule */}
-        <rect x="54.5" y="49" width="11" height="29" rx="5.5" fill={COLORS.cream} />
-        {/* Base */}
-        <rect x="33" y="90.5" width="54" height="10" rx="5" fill={COLORS.amber} />
-      </svg>
-    </div>
+    <svg width={size} height={size} viewBox="0 0 256 256" fill="none" style={{ display: 'block', overflow: 'visible' }}>
+      <defs>
+        <radialGradient id={`${id}-g1`} cx="0" cy="111" r="110" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="rgb(255,135,31)" stopOpacity="0.24" />
+          <stop offset="1" stopColor="rgb(255,135,31)" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${id}-g2`} cx="0" cy="99" r="50" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="rgb(255,194,99)" stopOpacity="0.26" />
+          <stop offset="1" stopColor="rgb(255,194,99)" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${id}-g3`} cx="0" cy="101" r="31" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="rgb(255,194,99)" stopOpacity="0.85" />
+          <stop offset="1" stopColor="rgb(255,194,99)" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={`${id}-lens`} x1="0" y1="73" x2="0" y2="126" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="rgb(250,150,48)" stopOpacity="0.5" />
+          <stop offset="0.24" stopColor="rgb(255,194,99)" stopOpacity="0.15" />
+          <stop offset="0.68" stopColor="rgb(255,194,99)" stopOpacity="0.4" />
+          <stop offset="1" stopColor="rgb(250,150,48)" stopOpacity="0.8" />
+        </linearGradient>
+        <linearGradient id={`${id}-cap`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="rgb(255,235,189)" />
+          <stop offset="0.24" stopColor="rgb(255,194,99)" />
+          <stop offset="0.68" stopColor="rgb(255,194,99)" />
+          <stop offset="1" stopColor="rgb(250,150,48)" />
+        </linearGradient>
+        <linearGradient id={`${id}-rim`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fff" stopOpacity="0.61" />
+          <stop offset="0.24" stopColor="#fff" stopOpacity="0.26" />
+          <stop offset="0.68" stopColor="#fff" stopOpacity="0.11" />
+          <stop offset="1" stopColor="#fff" stopOpacity="0.3" />
+        </linearGradient>
+        <linearGradient id={`${id}-tile`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#2b2622" />
+          <stop offset="1" stopColor="#15120f" />
+        </linearGradient>
+        <clipPath id={`${id}-clip`}>
+          <rect x="8" y="8" width="240" height="240" rx="52" />
+        </clipPath>
+      </defs>
+      {tile && <rect x="8" y="8" width="240" height="240" rx="52" fill={`url(#${id}-tile)`} />}
+      <g clipPath={tile ? `url(#${id}-clip)` : undefined}>
+        <g transform="translate(128,128) scale(2.25) translate(0,-89.5)">
+          <circle cx="0" cy="111" r="110" fill={`url(#${id}-g1)`} />
+          <circle cx="0" cy="99" r="50" fill={`url(#${id}-g2)`} />
+          <rect x="-11" y="49" width="22" height="26" rx="11" fill="none" stroke="rgb(255,194,99)" strokeWidth="2.6" />
+          <rect x="-21" y="73" width="42" height="53" rx="10" fill={`url(#${id}-lens)`} />
+          <rect x="-21" y="73" width="42" height="53" rx="10" fill="none" stroke="rgb(255,194,99)" strokeWidth="2" />
+          <rect x="-16" y="82" width="2" height="23" rx="1" fill="rgb(255,235,189)" fillOpacity="0.6" />
+          <circle cx="0" cy="101" r="31" fill={`url(#${id}-g3)`} />
+          <rect x="-5.5" y="87" width="11" height="25" rx="5.5" fill="rgb(255,235,189)" />
+          <rect x="-2.5" y="92" width="5" height="18" rx="2.5" fill="#fff" fillOpacity="0.98" />
+          <rect x="-25" y="67" width="50" height="9" rx="4.5" fill={`url(#${id}-cap)`} />
+          <rect x="-24.6" y="67.4" width="49.2" height="8.2" rx="4.1" fill="none" stroke={`url(#${id}-rim)`} strokeWidth="0.8" />
+          <rect x="-25" y="121" width="50" height="9" rx="4.5" fill={`url(#${id}-cap)`} />
+          <rect x="-24.6" y="121.4" width="49.2" height="8.2" rx="4.1" fill="none" stroke={`url(#${id}-rim)`} strokeWidth="0.8" />
+        </g>
+      </g>
+    </svg>
   );
 };
+
+/** Mouse pointer; `press` 0..1 squeezes it for a click. */
+export const Cursor: React.FC<{ x: number; y: number; press?: number; opacity?: number }> = ({
+  x,
+  y,
+  press = 0,
+  opacity = 1,
+}) => (
+  <svg
+    width="46"
+    height="46"
+    viewBox="0 0 28 28"
+    style={{
+      position: 'absolute',
+      left: x - 6,
+      top: y - 3,
+      opacity,
+      zIndex: 90,
+      transform: `scale(${1 - 0.14 * press})`,
+      transformOrigin: '6px 3px',
+      filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.6))',
+      pointerEvents: 'none',
+    }}
+  >
+    <path
+      d="M4 2 L4 22 L9.8 16.8 L14 25 L17.2 23.4 L13 15.2 L20.5 15.2 Z"
+      fill="#FFFFFF"
+      stroke="#0B0D13"
+      strokeWidth="1.6"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+/** Expanding ring under a click. `t` is 0..1 over the ring's life. */
+export const ClickRing: React.FC<{ x: number; y: number; t: number }> = ({ x, y, t }) =>
+  t <= 0 || t >= 1 ? null : (
+    <div
+      style={{
+        position: 'absolute',
+        left: x - 36,
+        top: y - 36,
+        width: 72,
+        height: 72,
+        borderRadius: '50%',
+        border: `3px solid ${COLORS.amberFocus}`,
+        transform: `scale(${0.35 + t * 1.2})`,
+        opacity: 1 - t,
+        zIndex: 89,
+        pointerEvents: 'none',
+      }}
+    />
+  );
 
 /**
  * Faithful recreation of Lanterna's top-center OSD pill (from 3b/12-speed-osd.png)
@@ -77,23 +135,24 @@ export const OsdPill: React.FC<{
   opacity: number;
   translateY?: number;
   icon?: React.ReactNode;
-}> = ({ text, opacity, translateY = 0, icon }) => {
+  centerX?: number;
+}> = ({ text, opacity, translateY = 0, icon, centerX = 960 }) => {
   if (opacity <= 0.005) return null;
   return (
     <div
       style={{
         position: 'absolute',
-        top: 30,
-        left: '50%',
+        top: 44,
+        left: centerX,
         transform: `translate(-50%, ${translateY}px)`,
         opacity,
         ...glassPanelStyle(0.76, 999),
-        height: 52,
-        padding: '0 28px',
+        height: 68,
+        padding: '0 40px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 10,
+        gap: 14,
         zIndex: 40,
         whiteSpace: 'nowrap',
       }}
@@ -102,7 +161,7 @@ export const OsdPill: React.FC<{
       <span
         style={{
           fontFamily: FONTS.sans,
-          fontSize: 21,
+          fontSize: 30,
           fontWeight: 600,
           letterSpacing: '-0.01em',
           color: COLORS.text,
@@ -128,10 +187,10 @@ export const SceneHeadline: React.FC<{
 
   const posStyle: React.CSSProperties =
     position === 'top-center'
-      ? { top: 96, left: '50%', transform: `translate(-50%, ${translateY}px)`, textAlign: 'center' }
+      ? { top: 110, left: '50%', transform: `translate(-50%, ${translateY}px)`, textAlign: 'center' }
       : position === 'bottom-left'
-        ? { bottom: 132, left: 72, transform: `translateY(${translateY}px)`, textAlign: 'left' }
-        : { top: 68, left: 72, transform: `translateY(${translateY}px)`, textAlign: 'left' };
+        ? { bottom: 150, left: 96, transform: `translateY(${translateY}px)`, textAlign: 'left' }
+          : { top: 84, left: 96, transform: `translateY(${translateY}px)`, textAlign: 'left' };
 
   return (
     <div
@@ -140,17 +199,30 @@ export const SceneHeadline: React.FC<{
         ...posStyle,
         opacity,
         zIndex: 30,
-        maxWidth: 960,
+        maxWidth: 1240,
         pointerEvents: 'none',
       }}
     >
       <div
         style={{
+          position: 'absolute',
+          left: -140,
+          top: -110,
+          width: 1560,
+          height: 400,
+          background:
+            'radial-gradient(ellipse 62% 56% at 32% 38%, rgba(5,7,11,0.62) 0%, rgba(5,7,11,0.3) 55%, rgba(5,7,11,0) 100%)',
+          zIndex: -1,
+        }}
+      />
+      <div
+        style={{
           fontFamily: FONTS.sans,
-          fontSize: 44,
+          fontSize: 66,
           fontWeight: 600,
-          letterSpacing: '-0.025em',
-          lineHeight: 1.12,
+          letterSpacing: '-0.022em',
+          lineHeight: 1.1,
+          whiteSpace: 'pre-line',
           color: COLORS.text,
           textShadow: '0 4px 28px rgba(0,0,0,0.72), 0 1px 4px rgba(0,0,0,0.8)',
         }}
@@ -160,9 +232,9 @@ export const SceneHeadline: React.FC<{
       {subtext && (
         <div
           style={{
-            marginTop: 10,
+            marginTop: 14,
             fontFamily: FONTS.sans,
-            fontSize: 23,
+            fontSize: 32,
             fontWeight: 400,
             letterSpacing: '-0.01em',
             color: COLORS.textDim,
