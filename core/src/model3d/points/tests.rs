@@ -193,11 +193,7 @@ fn copies_of_one_point_do_not_make_the_size_huge_or_slow() {
     let started = std::time::Instant::now();
     let size = size::point_size(&cloud, &Bounds::from_points(&cloud));
     // Comparing every copy with every other takes billions of steps; a busy machine must still pass.
-    assert!(
-        started.elapsed().as_secs() < 5,
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     assert!(size > 0.0 && size < 3.0, "{size}");
 }
 
