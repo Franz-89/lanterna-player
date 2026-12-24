@@ -423,6 +423,7 @@ fn when_the_file_changes_the_old_run_ends_and_writes_nothing_more() {
     let look = |film: &Path| {
         let lookup = Lookup {
             path: film.to_string_lossy().into_owned(),
+            duration: 60.0,
             file: 1,
             audio_index: 0,
             spoken: None,
@@ -465,6 +466,7 @@ fn every_lookup_answers_and_only_a_filled_entry_is_found() {
     let look = |audio_index, spoken: Option<&str>| {
         let lookup = Lookup {
             path: media.to_string_lossy().into_owned(),
+            duration: 60.0,
             file: 7,
             audio_index,
             spoken: spoken.map(str::to_string),
@@ -476,15 +478,18 @@ fn every_lookup_answers_and_only_a_filled_entry_is_found() {
                 file: 7,
                 audio_index: index,
                 spoken: s,
+                percent,
+                complete,
             } => {
                 assert_eq!(index, audio_index);
                 assert_eq!(s.as_deref(), spoken);
-                (srt.is_some(), language)
+                (srt.is_some(), language, percent, complete)
             }
             other => panic!("{other:?}"),
         }
     };
-    assert_eq!(look(0, None), (false, None), "no folder yet");
+    let nothing = (false, None, 0, false);
+    assert_eq!(look(0, None), nothing, "no folder yet");
     let key = cache_key_for_file(&media, 0, "auto").unwrap();
     std::fs::create_dir_all(&subtitles).unwrap();
     let mut cache = SubtitleCache::open(&subtitles, &key, &media);
@@ -492,10 +497,18 @@ fn every_lookup_answers_and_only_a_filled_entry_is_found() {
     cache
         .add_chunk((0.0, 30.0), vec![Cue::new(1.0, 2.0, "Ciao")])
         .unwrap();
-    assert_eq!(look(0, None), (true, Some("it".into())));
+    assert_eq!(look(0, None), (true, Some("it".into()), 50, false));
     // Another audio track or a fixed language is another entry.
-    assert_eq!(look(1, None), (false, None));
-    assert_eq!(look(0, Some("en")), (false, None));
+    assert_eq!(look(1, None), nothing);
+    assert_eq!(look(0, Some("en")), nothing);
+    // A file without speech: done in part it is not found, done whole there is nothing left to do.
+    let key = cache_key_for_file(&media, 1, "auto").unwrap();
+    let mut cache = SubtitleCache::open(&subtitles, &key, &media);
+    cache.lock_language("it");
+    cache.add_chunk((0.0, 30.0), Vec::new()).unwrap();
+    assert_eq!(look(1, None), (false, None, 50, false));
+    cache.add_chunk((30.0, 60.0), Vec::new()).unwrap();
+    assert_eq!(look(1, None), (false, Some("it".into()), 100, true));
 }
 
 /// A caller that keeps what it is told.

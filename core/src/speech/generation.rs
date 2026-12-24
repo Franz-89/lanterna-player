@@ -451,28 +451,43 @@ pub fn run_generation(
 /// A generated subtitle of a file, found in the cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedGeneration {
-    pub srt: std::path::PathBuf,
+    /// `None` when the entry has no lines: nothing was said in what it covers.
+    pub srt: Option<std::path::PathBuf>,
     pub language: Option<String>,
+    /// See [`SubtitleCache::percent`] and [`SubtitleCache::is_complete`].
+    pub percent: u8,
+    pub complete: bool,
 }
 
 /// Looks in the cache for the subtitles generated before for the audio stream `audio_index` of `media`
 /// in the spoken `language` (`None` is detection). `None` when the folder does not exist yet (the
-/// feature was never used), when the file has no cache key, or when the entry has no lines.
+/// feature was never used), when the file has no cache key, or when the entry covers nothing. An
+/// entry without lines has no SRT and, until it is complete, no language.
 pub fn lookup_generation_cache(
     subtitles_dir: &Path,
     media: &Path,
     audio_index: u32,
     language: Option<&str>,
+    duration: f64,
 ) -> Option<CachedGeneration> {
     subtitles_dir
         .is_dir()
         .then(|| cache_key_for_file(media, i64::from(audio_index), &spoken_tag(language)))
         .and_then(Result::ok)
         .map(|key| SubtitleCache::open(subtitles_dir, &key, media))
-        .filter(|cache| !cache.cues().is_empty())
-        .map(|cache| CachedGeneration {
-            srt: cache.srt_path().to_path_buf(),
-            language: cache.language().map(str::to_string),
+        .and_then(|cache| {
+            let complete = cache.is_complete(duration);
+            let percent = cache.percent(duration);
+            let lines = !cache.cues().is_empty();
+            (lines || complete || percent > 0).then(|| CachedGeneration {
+                srt: lines.then(|| cache.srt_path().to_path_buf()),
+                language: cache
+                    .language()
+                    .filter(|_| lines || complete)
+                    .map(str::to_string),
+                percent,
+                complete,
+            })
         })
 }
 

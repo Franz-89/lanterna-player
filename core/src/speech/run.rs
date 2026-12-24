@@ -15,6 +15,7 @@ use super::model_policy::Hardware;
 use super::process::{ManagedChild, ServerSlot};
 use super::runner::Local;
 use super::source::TrackSource;
+use super::srt::Cue;
 use super::translate::TranslateFail;
 use super::translation::{TranslationFailure, TranslationOutcome};
 
@@ -241,6 +242,17 @@ pub enum SpeechEvent {
         file: u64,
         audio_index: u32,
         spoken: Option<String>,
+        /// How much of the file the entry covers (see [`super::cache::SubtitleCache::percent`]),
+        /// and whether it is complete. 0 and false when nothing was saved; a complete entry without
+        /// lines (no speech in the file) has no `srt` but is complete and keeps its language.
+        percent: u8,
+        complete: bool,
+    },
+    /// The lines of the SRT asked for with `request`; none when the file cannot be read.
+    Cues {
+        request: u64,
+        srt: PathBuf,
+        cues: Vec<Cue>,
     },
     /// The swap of the generated track asked for in the file load `file` ran; `id` is the track it got.
     TrackAdded {
@@ -259,6 +271,50 @@ pub enum SpeechEvent {
     ModelsDeleted(bool),
     /// The translation reports.
     Translate(TranslateEvent),
+}
+
+impl SpeechEvent {
+    /// The run the event belongs to, a translation run included; `None` for what answers a lookup, a
+    /// player swap or a question of the window.
+    pub fn session(&self) -> Option<u64> {
+        match self {
+            SpeechEvent::Phase { session, .. }
+            | SpeechEvent::Progress { session, .. }
+            | SpeechEvent::Track { session, .. }
+            | SpeechEvent::Measured { session, .. }
+            | SpeechEvent::Finished { session, .. }
+            | SpeechEvent::Ask { session, .. } => Some(*session),
+            SpeechEvent::Translate(event) => event.session(),
+            SpeechEvent::Cached { .. }
+            | SpeechEvent::Cues { .. }
+            | SpeechEvent::TrackAdded { .. }
+            | SpeechEvent::DeleteAnswer(_)
+            | SpeechEvent::ModelsDeleted(_) => None,
+        }
+    }
+}
+
+impl TranslateEvent {
+    fn session(&self) -> Option<u64> {
+        match self {
+            TranslateEvent::Phase { session, .. }
+            | TranslateEvent::Progress { session, .. }
+            | TranslateEvent::Calibrating { session }
+            | TranslateEvent::Calibrated { session, .. }
+            | TranslateEvent::Covered { session, .. }
+            | TranslateEvent::Track { session, .. }
+            | TranslateEvent::Finished { session, .. }
+            | TranslateEvent::Source { session, .. } => Some(*session),
+            TranslateEvent::ModelsChanged
+            | TranslateEvent::TrackAdded { .. }
+            | TranslateEvent::Cached { .. }
+            | TranslateEvent::LookupAbandoned { .. }
+            | TranslateEvent::Hardware { .. }
+            | TranslateEvent::Local { .. }
+            | TranslateEvent::Answered { .. }
+            | TranslateEvent::CredentialsCleaned => None,
+        }
+    }
 }
 
 /// What the threads of the translation tell the window. `session` identifies a run; events of an old
@@ -359,10 +415,12 @@ pub enum Source {
 }
 
 /// A lookup for generated subtitles of the file that was just opened.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Lookup {
     /// The file as the player names it.
     pub path: String,
+    /// How long the file is, in seconds; 0 when unknown.
+    pub duration: f64,
     /// The number of the file load the lookup is for.
     pub file: u64,
     pub audio_index: u32,

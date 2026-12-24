@@ -5,13 +5,14 @@ description: The pure state machine every app drives for the speech features - i
 tags: [speech, state-machine, translation, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T17:32:50+01:00
+timestamp: 2026-12-24T19:11:28+01:00
 covers: [core/src/subtitles/mod.rs, core/src/subtitles/controller.rs, core/src/subtitles/controller/**, core/src/subtitles/driver.rs, core/src/subtitles/driver/**]
-src_hash: 76bb200f5ae3
+src_hash: ad80a06e4c57
 ---
 PURPOSE: the film subtitles (`core/src/subtitles`) over the recognition and translation of `core/src/speech`: decide once, for Windows, Linux and macOS, what happens when a file loads, the audio changes, a thread answers or the user presses a button. `Controller::on(Input) -> Vec<Action>` has no lock, no thread and no callback, so a test replays any order of events; the apps translate their events into inputs, carry out the actions and own words, dialogs and drawing.
 ENTRY: core/src/subtitles/controller.rs (`Controller::on`, file loads, deletion of the models, read-only answers for menus and settings), controller/types.rs (`Input`, `Action`, `Work`, `PlayerWork`, `Notice`, `Change`, `Media`, `Playback`, `Surroundings`, `Abilities`)
 - generation: controller/generation.rs (`start_generation`, `follow_audio`, `look_up_generated`)
+- not used by subtitles: `SpeechEvent::Cues` and `percent`, `complete` of `Cached`
 - translation: controller/translation.rs (`begin_translation`, `text_grew` over `speech::follow::Follow`, `translate_event`)
 - automatic translation: controller/automatic.rs (`check`, `Automatic`, `Engine`, `automatic_ended`, `sync_working`); the single rules are in `subtitles/auto_translate.rs`
 - one track in the player: controller/swap.rs (`Swap`: wanted, shown, on its way)

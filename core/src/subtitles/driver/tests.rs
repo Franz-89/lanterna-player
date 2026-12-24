@@ -137,6 +137,7 @@ fn lookups_answer_also_when_nothing_is_saved() {
     let path = fake.film().to_string_lossy().into_owned();
     driver.work(Work::LookUp(Lookup {
         path: path.clone(),
+        duration: 60.0,
         file: 3,
         audio_index: 1,
         spoken: None,
@@ -148,6 +149,8 @@ fn lookups_answer_also_when_nothing_is_saved() {
         file: 3,
         audio_index: 1,
         spoken: None,
+        percent: 0,
+        complete: false,
     };
     assert_eq!(found, nothing);
     driver.work(Work::LookUpTranslation(lookup(&path)));

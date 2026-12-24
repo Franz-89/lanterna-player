@@ -464,6 +464,8 @@ impl Controller {
                     self.show_generated(srt, Generated { language, stream }, select, a);
                 }
             }
+            // The subtitles are tracks of the player: nothing here reads their lines.
+            SpeechEvent::Cues { .. } => return Told::Progress,
             SpeechEvent::TrackAdded { id, .. } => {
                 if let Some(files) = self.generated.answered(id) {
                     self.swap_generated(files, a);

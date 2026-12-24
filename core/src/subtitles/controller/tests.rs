@@ -247,6 +247,8 @@ impl Bench {
             file: self.file,
             audio_index: stream,
             spoken: None,
+            percent: 100,
+            complete: true,
         };
         self.event(event)
     }
@@ -689,8 +691,38 @@ fn a_lookup_that_was_overtaken_is_made_again() {
         file: b.file - 1,
         audio_index: 0,
         spoken: Some("en".into()),
+        percent: 0,
+        complete: false,
     };
     assert_eq!(b.event(late), [""; 0]);
+    // The lines of a file are not the business of the subtitles.
+    let cues = SpeechEvent::Cues {
+        request: 1,
+        srt: "/s/g0.srt".into(),
+        cues: Vec::new(),
+    };
+    assert_eq!(b.event(cues), [""; 0]);
+}
+
+#[test]
+fn a_whole_file_without_lines_is_no_generated_text() {
+    let mut b = Bench::new();
+    b.loaded(FILM);
+    b.plays_file(FILM);
+    // Recognized to the end, and nothing was said.
+    let empty = SpeechEvent::Cached {
+        srt: None,
+        language: Some("en".into()),
+        file: b.file,
+        audio_index: 0,
+        spoken: None,
+        percent: 100,
+        complete: true,
+    };
+    assert_eq!(b.event(empty), [""; 0]);
+    assert!(b.c.generated.entry().is_none());
+    // As when nothing was saved: a run can be asked for.
+    assert!(b.c.can_generate());
 }
 
 #[test]

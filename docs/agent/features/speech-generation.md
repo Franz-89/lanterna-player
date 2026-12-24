@@ -5,9 +5,9 @@ description: The shared engine of the Generate subtitles feature - whisper-serve
 tags: [speech, whisper, subtitles, cache]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T18:51:11+01:00
+timestamp: 2026-12-24T19:19:17+01:00
 covers: [core/src/speech/whisper.rs, core/src/speech/whisper/**, core/src/speech/process.rs, core/src/speech/process/**, core/src/speech/runtime.rs, core/src/speech/runtime/**, core/src/speech/generation.rs, core/src/speech/generation/**, core/src/speech/planner.rs, core/src/speech/planner/**, core/src/speech/srt.rs, core/src/speech/srt/**, core/src/speech/cache.rs, core/src/speech/cache/**, core/src/subtitles/sidecar.rs, core/src/subtitles/sidecar/**, core/src/speech/coord.rs, core/src/speech/coord/**, core/src/speech/events.rs, core/src/speech/events/**, core/src/speech/source.rs, core/src/speech/source/**, core/src/subtitles/source.rs, core/src/subtitles/source/**, core/src/speech/lang.rs, core/src/speech/lang/**, core/src/speech/mod.rs, core/src/speech/run.rs, core/src/speech/run/**, core/src/speech/platform.rs, core/src/speech/platform/**, core/src/speech/server.rs, core/src/speech/worker.rs, core/src/speech/worker/**, core/src/speech/request.rs, core/src/speech/runner.rs, core/src/speech/runner/**, core/src/speech/tests.rs]
-src_hash: 0ce0d2bed9e1
+src_hash: 777a78970128
 ---
 PURPOSE: turn the audio of a local video into subtitles on the user's PC (whisper.cpp), ahead of the playback position, so a film with no subtitles can be watched. Core holds the whole run, thread included; each app gives it a `Platform` (start a tied process, hardware facts, words, a question, a download), draws what the events say and adds the track to mpv.
 ENTRY: core/src/speech/mod.rs (module list, `SpeechError`, re-exports `SubtitleCache`, `cache_key`, `Cue`, `Transcript`); the types every run and window share are in `run.rs`
@@ -15,7 +15,8 @@ ENTRY: core/src/speech/mod.rs (module list, `SpeechError`, re-exports `SubtitleC
 - app side: `platform::Platform`, implemented by `WindowsPlatform`, `LinuxPlatform`, `MacPlatform` (`speech/platform.rs` of each app); only `send`, `text`, `start_server`, `start_tool`, `hardware`, `ffmpeg`, `available_ram`, `fetch` and `TRANSLATION_POLICY` have no default. The modules need the `pinned-download` feature
 - vocabulary (`run.rs`): `Phase`, `TPhase`, `Fail`, `TFail`, `Outcome`, `TOutcome`, `SpeechEvent` (with `Translate(TranslateEvent)` inside), `Question`, `AskKind`, `Handle`, `Dirs`, `models_busy`
 - loop: `generation::run_generation(config, runtime, emit)`, driven by `worker.rs` through `GenerationRuntime`
-- cache lookup on file open: `worker::look_up(subtitles, Lookup)` always answers, with `SpeechEvent::Cached`
+- cache lookup on file open: `worker::look_up(subtitles, Lookup)` always answers, with `SpeechEvent::Cached`: `percent` (`SubtitleCache::percent` over `Lookup::duration`: rounded down, 100 only when complete, 0 for an unknown duration) and `complete`; an entry without lines has no `srt`: partial, it is not found (its `percent`, no language); complete (no speech in the file), 100 and complete with its language, which tells it from nothing saved
+- lines of a saved text: `Runner::read_cues(request, srt)` → `SpeechEvent::Cues`, empty when the file cannot be read; `SpeechEvent::session()` names the run of an event (`None` for lookups, swaps and window questions)
 - start and stop without a window: `runner::Runner<P>` (`recognise`, `translate`, `look_up`, `read_hardware`, `probe_engine`, `delete_models`); what is asked is `request::{RecognitionRequest, TranslationRequest, TranslationLookup, Verdicts}` with a `request::Caller`
 - copy next to the video (film subtitles): `subtitles::sidecar::save_complete(on, srt, media, language)`, called by the `on_complete` of `subtitles::caller`
 FLOW:
