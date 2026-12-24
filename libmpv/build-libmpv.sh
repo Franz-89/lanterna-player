@@ -162,8 +162,10 @@ fetch() {
   file="$src_dir/$1-$2.tar.${url##*.tar.}"
   if [ ! -f "$file" ]; then
     log "download $1 $2"
-    curl -fsSL --retry 3 -o "$file.part" "$url"
-    mv "$file.part" "$file"
+    # (Said and ended here: fetch runs in $(...), where set -e does not act.)
+    curl -fsSL --connect-timeout 30 --retry 5 --retry-all-errors --retry-delay 5 -o "$file.part" "$url" \
+      || { rm -f "$file.part"; fail "cannot download $url"; }
+    mv "$file.part" "$file" || fail "cannot move $file.part"
   fi
   echo "$sha  $file" | sha256sum -c - >/dev/null 2>&1 \
     || fail "SHA-256 mismatch for $file (expected $sha); delete it to download again"
@@ -174,7 +176,7 @@ fetch() {
 unpack() { rm -rf "${2:?}"; mkdir -p "$2"; tar -xf "$1" -C "$2" --strip-components 1; }
 
 # fetch_unpack SPEC_ARRAY_NAME DEST
-fetch_unpack() { local -n spec="$1"; unpack "$(fetch "${spec[@]}")" "$2"; }
+fetch_unpack() { local -n spec="$1"; local a; a="$(fetch "${spec[@]}")"; unpack "$a" "$2"; }
 
 # run_logged NAME CMD...: runs with its output in $work/NAME.log; on failure shows the tail of it.
 run_logged() {
@@ -236,14 +238,28 @@ cmake_pkg() {
 
 # SVT-AV1 compiles in code of others that its own licence files do not name. Their notices, taken from its sources:
 # svtav1_notices SVT_SRC_DIR DEST_FILE
+# Callers test its status, which switches set -e off in here: every way to an incomplete notice fails by hand.
 svtav1_notices() (
-  set -euo pipefail
-  cd "$1"
+  set -uo pipefail
+  cd "$1" || exit 1
   # The distinct copyright lines of the files, without the comment marks.
   holders() { grep -ah 'Copyright' "$@" | sed 's/^[ *;#\/]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u; }
   dav1d=(Source/Lib/ASM_AVX2/{itx_avx2.asm,itx16_avx2.asm,mc_avx2.asm,mc16_avx2.asm,itx_hbd.h,itx_lbd.h}
     Source/Lib/ASM_NEON/{dav1d_asm.S,dav1d_util.S,itx.S,itx_lbd_neon.h})
   x86inc=(Source/Lib/ASM_AVX2/dav1d_x86inc.asm Source/Lib/ASM_SSE2/x86inc.asm)
+  # holds TEXT FILE...: each file is there and still names that holder.
+  holds() {
+    local text="$1" f; shift
+    for f in "$@"; do grep -q "$text" "$f" || { echo "svtav1_notices: $f is missing or does not say $text" >&2; exit 1; }; done
+  }
+  holds 'VideoLAN and dav1d authors' "${dav1d[@]}"
+  holds 'x264 project' "${x86inc[@]}"
+  holds 'Peter Goldsborough' Source/Lib/Codec/vector.c Source/Lib/Codec/vector.h
+  holds 'Permission is hereby granted' third_party/safestringlib/LICENSE
+  holds 'Copyright' third_party/safestringlib/*.[ch]
+  others="$(grep -rl 'Patent License' Source/API Source/Lib | LC_ALL=C sort \
+    | while IFS= read -r f; do grep -ah 'Copyright' "$f"; done | sed 's/^[ *;#\/]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u)"
+  [ -n "$others" ] || { echo "svtav1_notices: no file under SVT-AV1's own licences names a holder" >&2; exit 1; }
   {
     printf 'Code of other authors compiled into SVT-AV1.\n\n== Taken from dav1d (BSD-2-Clause)\n\n'
     holders "${dav1d[@]}"
@@ -258,9 +274,8 @@ svtav1_notices() (
     echo
     cat third_party/safestringlib/LICENSE
     printf '\n== Other holders named by files under the licences of SVT-AV1 (SVT-AV1-LICENSE*.md, PATENTS)\n\n'
-    grep -rl 'Patent License' Source/API Source/Lib | LC_ALL=C sort | while IFS= read -r f; do grep -ah 'Copyright' "$f"; done \
-      | sed 's/^[ *;#\/]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u
-  } > "$2"
+    printf '%s\n' "$others"
+  } > "$2" || exit 1
   # A source that moved its headers must not leave a notice without its text.
   grep -q 'Redistributions in binary form must reproduce' "$2" && grep -q 'Permission to use, copy, modify' "$2" \
     && grep -q 'Peter Goldsborough' "$2" && grep -q 'VideoLAN and dav1d authors' "$2"
@@ -490,7 +505,8 @@ build_libplacebo() {
   fetch_unpack LIBPLACEBO "$src"
   for sub in PL_FAST_FLOAT PL_VULKAN_HEADERS; do
     local -n spec_ref="$sub"
-    unpack "$(fetch "${spec_ref[@]}")" "$src/3rdparty/${spec_ref[0]}"
+    a="$(fetch "${spec_ref[@]}")"
+    unpack "$a" "$src/3rdparty/${spec_ref[0]}"
   done
   meson_pkg libplacebo "$src" "$work/native.ini" "${LIBPLACEBO_OPTS[@]}"
 }
