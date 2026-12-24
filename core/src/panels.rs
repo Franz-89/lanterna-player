@@ -1,6 +1,6 @@
 //! The panels over the video as models: what they list, where every part sits, what is under the pointer, how the
 //! keyboard walks through them and how they scroll. One module for each panel ([`about`], [`shortcuts`],
-//! [`playlist`], [`gear`]); [`settings`] is also the model of the panels that list rows, whose rows come from
+//! [`playlist`], [`gear`], [`convert`]); [`settings`] is also the model of the panels that list rows, whose rows come from
 //! [`statistics`], [`image_info`] and [`remote`].
 //!
 //! Everything is in panel coordinates (origin at the top left, device-independent pixels) and nothing here draws or
@@ -11,6 +11,7 @@ use crate::controls::Rect;
 use crate::theme::{SETTINGS_HEADER_H, SETTINGS_PAD, SETTINGS_W};
 
 pub mod about;
+pub mod convert;
 pub mod gear;
 pub mod image_info;
 pub mod photo_edit;

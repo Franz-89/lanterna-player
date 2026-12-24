@@ -2,6 +2,7 @@
 
 use crate::common::messages::{self, Lookup, Word};
 use crate::common::text::{TemplateMode, format_template};
+use crate::convert::{Failure, Loss, Refusal};
 use crate::input::Texts;
 
 /// The text of the row that saves subtitles beside the video where the app may not write there. Only the Linux app
@@ -15,6 +16,32 @@ pub(super) fn fill(text: Texts, id: &'static str, values: &[(&str, &str)]) -> St
 /// Calls a function of the shared messages.
 pub(super) fn say<R>(text: Texts, message: impl FnOnce(Lookup) -> R) -> R {
     message(&|word: Word| text(word.id()))
+}
+
+/// Why a file was not converted. A reason with no words of its own is only said not to have
+/// succeeded.
+pub(super) fn failure_id(failure: &Failure) -> &'static str {
+    match failure {
+        Failure::Refused(refusal) => match refusal {
+            Refusal::NotMedia | Refusal::Unreadable(_) => "convert_unreadable",
+            Refusal::NoSound => "convert_no_sound",
+            Refusal::Protected => "convert_protected",
+            Refusal::Network => "convert_local_only",
+            Refusal::NotOffered(_) => "convert_error",
+        },
+        Failure::Missing => "convert_file_missing",
+        Failure::DiskFull => "convert_disk_full",
+        Failure::CannotWrite => "convert_cannot_write",
+        Failure::Stalled | Failure::Tool(_) | Failure::Cancelled => "convert_error",
+    }
+}
+
+/// The text that counts the new files that will not have something of their originals.
+pub(super) fn loss_id(loss: Loss) -> &'static str {
+    match loss {
+        Loss::Cover => "convert_lost_cover",
+        Loss::Chapters => "convert_lost_chapters",
+    }
 }
 
 pub(super) fn yes_no(text: Texts, value: bool) -> &'static str {
@@ -41,6 +68,42 @@ pub fn text_ids() -> &'static [&'static str] {
         "cast_quality_720",
         "cast_quality_auto",
         "clearer_dialogue",
+        "convert_add_files",
+        "convert_add_folder",
+        "convert_again",
+        "convert_audio",
+        "convert_beside",
+        "convert_cannot_write",
+        "convert_choose_folder",
+        "convert_disk_full",
+        "convert_done",
+        "convert_empty",
+        "convert_error",
+        "convert_failed",
+        "convert_file_missing",
+        "convert_high",
+        "convert_left",
+        "convert_local_only",
+        "convert_lost_chapters",
+        "convert_lost_cover",
+        "convert_medium",
+        "convert_more",
+        "convert_no_sound",
+        "convert_not_smaller",
+        "convert_pictures",
+        "convert_preparing",
+        "convert_progress",
+        "convert_protected",
+        "convert_quality",
+        "convert_save_in",
+        "convert_show_folder",
+        "convert_skipped",
+        "convert_small",
+        "convert_sound_only",
+        "convert_start",
+        "convert_title",
+        "convert_unreadable",
+        "convert_videos",
         "edit_auto_white",
         "edit_black",
         "edit_channel_all",

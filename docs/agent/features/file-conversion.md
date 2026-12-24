@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T23:39:43+01:00
-covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**]
-src_hash: 9bd330766f4d
+timestamp: 2026-12-25T00:07:10+01:00
+covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**]
+src_hash: 3e506c8beaa4
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -23,6 +23,7 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/plan.rs` (crate only, `Loss` is public): `plan_media` → `Plan::{Work, Skip, Refuse}`; `Work` has `Lane`, `lost: Vec<Loss>`, `seconds`, `bytes` (estimate, optional), `Task::Ffmpeg` (the arguments between input and output)
 - `convert/audio.rs`: the plans of sound outputs (`wav`)
 - `convert/output.rs` (crate only): `Names`, `Reservation`, `Unfinished`, `Journal`
+- `core/src/panels/convert.rs` (`panels::convert::ConvertPanel`): the panel model - `new(view, width, height, PanelTexts)`, `update`, `set_size`, `title`, `parts` → `PartView` (Tab order), `blocks` → `Block` (what is only shown), `hit`, `click`/`key` → `Outcome`, `scroll_by`, `scroll_key`
 FLOW:
 1. `Capabilities::probe` runs `ffmpeg -encoders` and `-muxers` together; a list that cannot be read is empty. It blocks: call it off the interface thread, once, and keep the result.
 2. `Capabilities::formats(kind)` keeps the formats of `Format::all_for(kind)` that the converter writes and whose encoder and muxer the build has. Today: WAV (`pcm_s16le`, `wav`) for audio, nothing for pictures and video.
@@ -35,6 +36,7 @@ FLOW:
 9. `Event::Finished(Summary)` is sent once, last, however the batch ends. `Batch::cancel` returns at once; dropping a `Batch` cancels it and waits at most 1 s for the files being written to be removed, never for a worker that is only reading.
 10. `Session` holds the list, the choices and the destination while the panel is open or closed, for the interface thread: no method reads a file or lists a folder (`add` resolves each parent folder once, `start` asks once whether each source folder can be written). `Capabilities` are asked on a thread when it is made (`View::ready`), folders are listed on a thread each, headers read on one thread (what was found stays with its entry; a file whose header arrives twice, being read when the looking stopped and started again, counts once); each result goes to an inbox, then `Event::Changed` wakes the application, which calls `poll` (for a header only when some choice offered for the file loses something). A thread that cannot start leaves nothing waiting: no capabilities is nothing offered. `Batch` shares the same `EventQueue` and gets a writer that already knows the capabilities.
 11. `Session` states: choosing → running (`start`) → done (the `Event::Finished` taken by `poll`, which returns `Notice::Finished`). `add` with something accepted, `add_folder` or `clear` after the end begin a new list; while running, nothing changes the list, the choices or the destination.
+12. The panel: the app hands each `View` to `ConvertPanel::update`, paints `parts` and `blocks`, and applies each `Outcome` to the session (`Choose`, `Quality`, `Convert`, `Cancel`; `AddFiles`, `AddFolder`, `ChooseFolder` open a picker; `Beside` sets the destination; `Again` is `Session::clear`; `ShowFolder` carries the first new file, to be selected in its folder). Choosing: add buttons, one section for each kind (format buttons in a grid, those of a video that give only sound apart, quality unless the format is lossless), destination, losses, Convert. Running: count, bar, one name, Cancel. Done: counts, buttons, then at most 100 failed files.
 DATA: `Format::id` and `Quality::id` are the names saved in the settings (`Settings::convert_saved` and `keep_convert`, features/settings-core; the module knows nothing of them); `Format::extension` is the output's (ALAC and M4A share `m4a`); `Format::label` is not translated; `Destination::{Beside, Folder}`.
 - WAV: 16-bit PCM of the default audio track, else the first (`-map 0:<ff_index>`), RF64 past 4 GiB; a video gives its sound and its picture is no loss; a cover and chapters are `Loss`. A source whose container is WAV is skipped, whatever its samples. Lane `Light`.
 - `Work::bytes` is a best guess, only to refuse early when there is surely no room; a full disk is still handled during the run. WAV: seconds × rate × channels × 2 + 64 KiB, `None` with no duration or rate and for MP3 and ADTS AAC, whose duration may be made up from the bit rate (`seconds` too: progress must not rely on it). A WebM with a wrong short duration keeps its low figure.
@@ -58,6 +60,9 @@ CONTRACT: `Format::all_for(Kind::Video)` ends with every audio format (they give
 - Warnings are the losses of the chosen format and quality, for the files whose headers have been read; they are counted as results arrive and again when a choice or the list changes or the capabilities arrive, from what was read. Reading stops at `start`.
 - The waker given to `set_waker` only posts to the application's loop: it runs on any thread and inside calls of the session, so it never waits for that loop.
 RULES:
+- The panel model keeps nothing of the session: focus, hover and scroll are its own and stay across `update` unless the phase changes or a folder is asked for (focus to Choose a folder). It never puts the focus on Cancel by itself. An equal view lays nothing out again, and texts are measured once (`NoteHeights`).
+- Left and right choose the format or quality beside the focused one, without wrapping; up, down and Tab walk the parts, disabled ones skipped.
+- Each `Failure` and `Loss` has its text in `panels/text.rs` (`failure_id`, `loss_id`), with exhaustive matches; a full disk is said once, not for each file.
 - A source that cannot be read to its end makes no file (`Refused(Unreadable(reason))`, `Missing` when it is gone), though ffmpeg ends well; a damaged one that can be read is converted as far as it goes.
 - A full disk (`DiskFull` from the space check, a system error or ffmpeg) stops the batch: nothing more starts, what runs ends by itself. Every other failure, a panic included, is of its file alone.
 - A cancelled batch keeps the files already made; those under way leave nothing.
@@ -75,5 +80,5 @@ GOTCHAS: `core/tests/fixtures/convert/{loudfirst.mp3,loudfirst.aac,nototal.flac,
 - A journal stays when a listed file cannot be removed (still open in a program that outlived Lanterna); the next batch tries again.
 - A new journal is locked as `<pid>-<random>.new` and then renamed, never over another: under its final name an unlocked journal means a dead batch. An unlocked `.new` is removed too, so `Journal::open` retries with another name when a clearing batch got there first.
 - `core/tests/fixtures/convert/two-alac.m4a` (ALAC 16-bit `eng`, 24-bit `ita`) is committed because the bundled `ffmpeg` cannot encode ALAC.
-CHANGE: new format → `convert/format.rs` + `Capabilities::writes`/`formats` + its plan (`plan_media`, `convert/audio.rs` for sound); verify with `cargo test -p lanterna-core convert::` and `--test convert`. session → `convert/session.rs` (its tests replace the writer through `Session::new_with`). Batch speed against the same commands by hand: `cargo test --release -p lanterna-core --test convert speed -- --ignored --nocapture`. Reader speed: `cargo test --release -p lanterna-core --lib convert::read -- --ignored --nocapture`.
-SEE: features/cast-http-transcode (`parse_encoder_list`, `CastMedia`), features/menus, features/settings-core, integrations/libmpv-api
+CHANGE: panel → `panels/convert.rs` (and its ids in `panels/text.rs`); verify with `cargo test -p lanterna-core panels::convert`. new format → `convert/format.rs` + `Capabilities::writes`/`formats` + its plan (`plan_media`, `convert/audio.rs` for sound); verify with `cargo test -p lanterna-core convert::` and `--test convert`. session → `convert/session.rs` (its tests replace the writer through `Session::new_with`). Batch speed against the same commands by hand: `cargo test --release -p lanterna-core --test convert speed -- --ignored --nocapture`. Reader speed: `cargo test --release -p lanterna-core --lib convert::read -- --ignored --nocapture`.
+SEE: features/panel-models, features/cast-http-transcode (`parse_encoder_list`, `CastMedia`), features/menus, features/settings-core, integrations/libmpv-api

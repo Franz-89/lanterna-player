@@ -1,0 +1,722 @@
+//! The panel that converts files. It draws a [`View`] of the conversion session and reports what
+//! the user asks as an [`Outcome`]; it changes nothing by itself, so the app applies the outcome
+//! to the session and hands the new view to [`ConvertPanel::update`].
+//!
+//! What can be used is in [`ConvertPanel::parts`], what is only shown in
+//! [`ConvertPanel::blocks`]; the [title](ConvertPanel::title) stands in the header beside the
+//! close button. Names are whole: the app cuts a line that does not fit.
+
+use std::mem::discriminant;
+use std::path::{Path, PathBuf};
+
+use super::settings::{NoteHeights, NoteSetting, PanelTexts};
+use super::text::{failure_id, fill, loss_id};
+use super::{BOTTOM_GAP, PanelKey, Scroll, WHEEL_STEP};
+use super::{clamp_scroll, close_rect, in_viewport, scroll_key_offset, step_stop, viewport_height};
+use crate::controls::Rect;
+use crate::convert::{
+    Destination, Failure, Format, Group, Kind, Phase, Progress, Quality, Summary, View,
+};
+use crate::theme::{SETTINGS_CONTROL_H, SETTINGS_HEADER_H, SETTINGS_PAD};
+
+#[cfg(test)]
+mod tests;
+
+/// Height of a format button and the space between two.
+const FORMAT_H: f32 = 32.0;
+const GAP: f32 = 6.0;
+/// The narrowest a format button is, when the panel has room for more than one.
+const FORMAT_MIN_W: f32 = 92.0;
+/// Below this width the two buttons that add files stand one over the other.
+const PAIR_MIN_W: f32 = 260.0;
+const HEADING_H: f32 = 28.0;
+const LINE_H: f32 = 21.0;
+/// Least height of a note.
+const NOTE_MIN_H: f32 = 18.0;
+const BAR_H: f32 = 8.0;
+/// Space between the sections.
+const SECTION_GAP: f32 = 14.0;
+/// The most failed files listed.
+const FAILURES_SHOWN: usize = 100;
+const QUALITIES: [(Quality, &str); 3] = [
+    (Quality::High, "convert_high"),
+    (Quality::Medium, "convert_medium"),
+    (Quality::Small, "convert_small"),
+];
+
+/// A part of the panel that takes the pointer or the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Close,
+    AddFiles,
+    AddFolder,
+    /// Format `.1` of the group of this kind.
+    Format(Kind, usize),
+    /// Quality `.1` of the group of this kind, from high to small.
+    Quality(Kind, usize),
+    Beside,
+    ChooseFolder,
+    Convert,
+    Cancel,
+    ShowFolder,
+    Again,
+    /// A file that was not converted: it only takes the focus, so that the list can be read.
+    Failure(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    None,
+    Close,
+    AddFiles,
+    AddFolder,
+    Choose(Kind, Format),
+    Quality(Kind, Quality),
+    Beside,
+    ChooseFolder,
+    Convert,
+    Cancel,
+    /// One of the new files: the app shows its folder with the file selected.
+    ShowFolder(PathBuf),
+    Again,
+}
+
+/// A part as it is drawn and as a screen reader is told of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartView {
+    pub part: Part,
+    pub rect: Rect,
+    /// What is written on it; the file name of a failure.
+    pub text: String,
+    /// Why a failed file was not converted, written under its name; else empty.
+    pub detail: String,
+    /// The name for screen readers, which says the group of a choice.
+    pub name: String,
+    /// For one choice of several, whether it is the chosen one; `None` for a button.
+    pub selected: Option<bool>,
+    pub enabled: bool,
+    /// The button the panel is waiting for.
+    pub primary: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BlockKind {
+    /// The title of a section.
+    Heading,
+    /// A line of plain text, or a name the app cuts when it does not fit.
+    Line,
+    /// Text in the small font, wrapped.
+    Note,
+    /// A note the user should not miss.
+    Warning,
+    /// The bar of the whole batch, filled this far from 0 to 1; its text is its spoken name.
+    Progress(f32),
+}
+
+/// Something that is only shown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    pub kind: BlockKind,
+    pub rect: Rect,
+    pub text: String,
+}
+
+pub struct ConvertPanel {
+    view: View,
+    texts: PanelTexts,
+    heights: NoteHeights,
+    /// What the texts were measured in.
+    laid_in: NoteSetting,
+    width: f32,
+    pub height: f32,
+    /// Both before scrolling.
+    parts: Vec<PartView>,
+    blocks: Vec<Block>,
+    content_h: f32,
+    pub scroll: f32,
+    pub hot: Option<Part>,
+    pub pressed: Option<Part>,
+    pub focus: Part,
+    /// The focus ring only shows once the keyboard has been used.
+    pub focus_visible: bool,
+}
+
+impl ConvertPanel {
+    pub fn new(view: View, width: f32, height: f32, texts: PanelTexts) -> Self {
+        let laid_in = (texts.setting)();
+        let mut panel = ConvertPanel {
+            view,
+            texts,
+            heights: NoteHeights::default(),
+            laid_in,
+            width,
+            height,
+            parts: Vec::new(),
+            blocks: Vec::new(),
+            content_h: 0.0,
+            scroll: 0.0,
+            hot: None,
+            pressed: None,
+            focus: Part::Close,
+            focus_visible: false,
+        };
+        panel.relayout();
+        panel.focus = panel.first_focus();
+        if panel.view.needs_folder {
+            panel.scroll_to_focus();
+        }
+        panel
+    }
+
+    /// Takes a new view of the session. The focus and the scroll stay, unless the phase changes
+    /// or a folder is asked for, which takes the focus to the button that chooses it.
+    pub fn update(&mut self, view: View) {
+        if view == self.view && (self.texts.setting)() == self.laid_in {
+            return;
+        }
+        let new_phase = discriminant(&view.phase) != discriminant(&self.view.phase);
+        let asked = view.needs_folder && !self.view.needs_folder;
+        let at = self.stops().iter().position(|p| *p == self.focus);
+        self.view = view;
+        self.relayout();
+        if new_phase {
+            self.scroll = 0.0;
+            self.hot = None;
+            self.pressed = None;
+            self.focus = self.first_focus();
+        } else {
+            let there = |part: &Part| self.parts.iter().any(|p| p.part == *part);
+            self.hot = self.hot.filter(there);
+            self.pressed = self.pressed.filter(there);
+            let stops = self.stops();
+            if !stops.contains(&self.focus) {
+                let near = at.unwrap_or(0).min(stops.len().saturating_sub(1));
+                self.focus = stops.get(near).copied().unwrap_or(Part::Close);
+            }
+        }
+        if asked {
+            self.focus = Part::ChooseFolder;
+            self.scroll_to_focus();
+        }
+        self.scroll_by(0.0);
+    }
+
+    pub fn set_size(&mut self, width: f32, height: f32) {
+        self.height = height;
+        if width != self.width {
+            self.width = width;
+            self.relayout();
+        }
+        self.scroll_by(0.0);
+    }
+
+    pub fn title(&self) -> &'static str {
+        (self.texts.text)("convert_title")
+    }
+
+    /// Every part in Tab order, scrolled; the close button is fixed.
+    pub fn parts(&self) -> Vec<PartView> {
+        let mut parts = self.parts.clone();
+        for p in &mut parts {
+            if p.part != Part::Close {
+                p.rect.y -= self.scroll;
+            }
+        }
+        parts
+    }
+
+    /// What is only shown, from the top, scrolled.
+    pub fn blocks(&self) -> Vec<Block> {
+        let mut blocks = self.blocks.clone();
+        for b in &mut blocks {
+            b.rect.y -= self.scroll;
+        }
+        blocks
+    }
+
+    /// The part under a point that takes a click there.
+    pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
+        let in_content = in_viewport(y, self.height);
+        self.parts
+            .iter()
+            .filter(|p| p.enabled)
+            .find(|p| match p.part {
+                Part::Close => p.rect.contains(x, y),
+                _ => in_content && p.rect.contains(x, y + self.scroll),
+            })
+            .map(|p| p.part)
+    }
+
+    pub fn max_scroll(&self) -> f32 {
+        (self.content_h - self.height).max(0.0)
+    }
+
+    pub fn scroll_by(&mut self, delta: f32) {
+        self.scroll = clamp_scroll(self.scroll, delta, self.max_scroll());
+    }
+
+    /// Page Up, Page Down, Home and End.
+    pub fn scroll_key(&mut self, key: Scroll) {
+        let view = viewport_height(self.height);
+        self.scroll = scroll_key_offset(self.scroll, key, view, self.max_scroll(), WHEEL_STEP);
+    }
+
+    /// Activates a part with the pointer. A part that cannot be used now does nothing.
+    pub fn click(&mut self, part: Part) -> Outcome {
+        if !self.parts.iter().any(|p| p.part == part && p.enabled) {
+            return Outcome::None;
+        }
+        self.focus = part;
+        self.focus_visible = false;
+        match part {
+            Part::Close => Outcome::Close,
+            Part::AddFiles => Outcome::AddFiles,
+            Part::AddFolder => Outcome::AddFolder,
+            Part::Format(kind, i) => self
+                .group(kind)
+                .and_then(|group| group.formats.get(i))
+                .map_or(Outcome::None, |&format| Outcome::Choose(kind, format)),
+            Part::Quality(kind, i) => QUALITIES.get(i).map_or(Outcome::None, |&(quality, _)| {
+                Outcome::Quality(kind, quality)
+            }),
+            Part::Beside => Outcome::Beside,
+            Part::ChooseFolder => Outcome::ChooseFolder,
+            Part::Convert => Outcome::Convert,
+            Part::Cancel => Outcome::Cancel,
+            Part::ShowFolder => match &self.view.phase {
+                Phase::Done(summary) => summary
+                    .made
+                    .first()
+                    .map_or(Outcome::None, |made| Outcome::ShowFolder(made.clone())),
+                Phase::Choosing | Phase::Running(_) => Outcome::None,
+            },
+            Part::Again => Outcome::Again,
+            Part::Failure(_) => Outcome::None,
+        }
+    }
+
+    /// Up, down and Tab walk through the parts; left and right choose the format or the quality
+    /// beside the focused one.
+    pub fn key(&mut self, key: PanelKey) -> Outcome {
+        match key {
+            PanelKey::Tab { backwards: true } | PanelKey::Up => self.move_focus(-1),
+            PanelKey::Tab { .. } | PanelKey::Down => self.move_focus(1),
+            PanelKey::Left | PanelKey::Right => {
+                self.focus_visible = true;
+                let step = |i: usize| match key {
+                    PanelKey::Left => i.checked_sub(1),
+                    _ => i.checked_add(1),
+                };
+                let next = match self.focus {
+                    Part::Format(kind, i) => step(i).map(|i| Part::Format(kind, i)),
+                    Part::Quality(kind, i) => step(i).map(|i| Part::Quality(kind, i)),
+                    _ => None,
+                };
+                if let Some(next) = next {
+                    let outcome = self.click(next);
+                    self.focus_visible = true;
+                    self.scroll_to_focus();
+                    return outcome;
+                }
+            }
+            PanelKey::Activate => {
+                let outcome = self.click(self.focus);
+                self.focus_visible = true;
+                return outcome;
+            }
+        }
+        Outcome::None
+    }
+
+    fn group(&self, kind: Kind) -> Option<&Group> {
+        self.view.groups.iter().find(|group| group.kind == kind)
+    }
+
+    fn stops(&self) -> Vec<Part> {
+        let usable = self.parts.iter().filter(|p| p.enabled);
+        usable.map(|p| p.part).collect()
+    }
+
+    /// Never on Cancel: Enter pressed twice on Convert would stop the batch it started.
+    fn first_focus(&self) -> Part {
+        let wanted: &[Part] = match self.view.phase {
+            _ if self.view.needs_folder => &[Part::ChooseFolder],
+            Phase::Choosing => &[Part::AddFiles],
+            Phase::Running(_) => &[],
+            Phase::Done(_) => &[Part::ShowFolder, Part::Again],
+        };
+        let there = |part: &&Part| self.parts.iter().any(|p| p.part == **part);
+        wanted.iter().find(there).copied().unwrap_or(Part::Close)
+    }
+
+    fn move_focus(&mut self, delta: i32) {
+        if let Some(next) = step_stop(&self.stops(), self.focus, delta) {
+            self.focus = next;
+        }
+        self.focus_visible = true;
+        self.scroll_to_focus();
+    }
+
+    fn scroll_to_focus(&mut self) {
+        let stops = self.stops();
+        let Some(p) = self.parts.iter().find(|p| p.part == self.focus) else {
+            return;
+        };
+        let (top, bottom) = (p.rect.y, p.rect.bottom());
+        if p.part == Part::Close {
+            return;
+        }
+        // At the first and the last part, what is only shown before and after them comes too.
+        let max = self.max_scroll();
+        if stops.get(1) == Some(&p.part) && bottom <= self.height - BOTTOM_GAP {
+            self.scroll = 0.0;
+        } else if stops.last() == Some(&p.part) && top - max >= SETTINGS_HEADER_H {
+            self.scroll = max;
+        } else if top - self.scroll < SETTINGS_HEADER_H {
+            self.scroll = top - SETTINGS_HEADER_H;
+        } else if bottom - self.scroll > self.height - BOTTOM_GAP {
+            self.scroll = bottom - self.height + BOTTOM_GAP;
+        }
+        self.scroll_by(0.0);
+    }
+
+    fn relayout(&mut self) {
+        self.laid_in = (self.texts.setting)();
+        let mut page = Page {
+            texts: &self.texts,
+            heights: &mut self.heights,
+            setting: self.laid_in,
+            width: (self.width - 2.0 * SETTINGS_PAD).max(0.0),
+            y: SETTINGS_HEADER_H,
+            parts: Vec::new(),
+            blocks: Vec::new(),
+        };
+        let close = page.text("pip_close");
+        page.push(Part::Close, close_rect(self.width), close.clone(), close);
+        match &self.view.phase {
+            Phase::Choosing => page.choosing(&self.view),
+            Phase::Running(progress) => page.running(progress),
+            Phase::Done(summary) => page.done(summary, self.view.needs_folder),
+        }
+        self.content_h = page.y + BOTTOM_GAP;
+        self.parts = page.parts;
+        self.blocks = page.blocks;
+    }
+}
+
+/// The panel being laid out, from the top.
+struct Page<'a> {
+    texts: &'a PanelTexts,
+    heights: &'a mut NoteHeights,
+    setting: NoteSetting,
+    /// Width of the content.
+    width: f32,
+    y: f32,
+    parts: Vec<PartView>,
+    blocks: Vec<Block>,
+}
+
+impl Page<'_> {
+    fn text(&self, id: &'static str) -> String {
+        (self.texts.text)(id).to_owned()
+    }
+
+    fn counted(&self, id: &'static str, count: usize) -> String {
+        fill(&self.texts.text, id, &[("count", &count.to_string())])
+    }
+
+    /// The spoken names of the groups a part is in, then its own.
+    fn spoken(&self, names: &[&str]) -> String {
+        names.join((self.texts.text)("about_spoken_separator"))
+    }
+
+    /// The next rectangle `h` tall, as wide as the content.
+    fn take(&mut self, h: f32) -> Rect {
+        let rect = Rect::new(SETTINGS_PAD, self.y, self.width, h);
+        self.y += h;
+        rect
+    }
+
+    /// Adds a button and gives it back to be changed.
+    fn push(
+        &mut self,
+        part: Part,
+        rect: Rect,
+        text: String,
+        name: String,
+    ) -> Option<&mut PartView> {
+        self.parts.push(PartView {
+            part,
+            rect,
+            text,
+            detail: String::new(),
+            name,
+            selected: None,
+            enabled: true,
+            primary: false,
+        });
+        self.parts.last_mut()
+    }
+
+    /// A button as wide as the content, with the space that follows it.
+    fn button(&mut self, part: Part, id: &'static str) -> Option<&mut PartView> {
+        let rect = self.take(SETTINGS_CONTROL_H);
+        self.y += GAP;
+        let text = self.text(id);
+        self.push(part, rect, text.clone(), text)
+    }
+
+    fn block(&mut self, kind: BlockKind, h: f32, text: String) {
+        let rect = self.take(h);
+        self.blocks.push(Block { kind, rect, text });
+    }
+
+    fn measure(&mut self, text: &str) -> f32 {
+        let (width, note_height) = (self.width, &self.texts.note_height);
+        let height = self
+            .heights
+            .get(text, width, self.setting, || note_height(text, width));
+        (height + 2.0).max(NOTE_MIN_H)
+    }
+
+    fn note(&mut self, kind: BlockKind, text: String) {
+        let h = self.measure(&text);
+        self.block(kind, h, text);
+    }
+
+    fn choosing(&mut self, view: &View) {
+        let add = [
+            (Part::AddFiles, self.text("convert_add_files")),
+            (Part::AddFolder, self.text("convert_add_folder")),
+        ];
+        let columns = if self.width >= PAIR_MIN_W { 2 } else { 1 };
+        self.grid(SETTINGS_CONTROL_H, columns, add.len(), |page, i, rect| {
+            let (part, text) = add[i].clone();
+            page.push(part, rect, text.clone(), text);
+        });
+        self.y += SECTION_GAP;
+        if view.groups.is_empty() {
+            let empty = self.text("convert_empty");
+            self.note(BlockKind::Note, empty);
+            self.y += SECTION_GAP;
+        }
+        for group in &view.groups {
+            self.group(group, view.ready);
+            self.y += SECTION_GAP;
+        }
+        self.destination(&view.destination, view.needs_folder);
+        for warning in &view.warnings {
+            let text = self.counted(loss_id(warning.loss), warning.files);
+            self.note(BlockKind::Warning, text);
+        }
+        self.y += SECTION_GAP;
+        if let Some(convert) = self.button(Part::Convert, "convert_start") {
+            convert.enabled = view.ready && view.can_start;
+            convert.primary = !view.needs_folder;
+        }
+    }
+
+    /// `count` cells `h` tall, `columns` to a line.
+    fn grid(
+        &mut self,
+        h: f32,
+        columns: usize,
+        count: usize,
+        mut cell: impl FnMut(&mut Self, usize, Rect),
+    ) {
+        let w = ((self.width - GAP * (columns - 1) as f32) / columns as f32).max(0.0);
+        for i in 0..count {
+            let (line, column) = (i / columns, i % columns);
+            let rect = Rect::new(
+                SETTINGS_PAD + column as f32 * (w + GAP),
+                self.y + line as f32 * (h + GAP),
+                w,
+                h,
+            );
+            cell(self, i, rect);
+        }
+        self.y += count.div_ceil(columns) as f32 * (h + GAP);
+    }
+
+    fn group(&mut self, group: &Group, ready: bool) {
+        let id = match group.kind {
+            Kind::Audio => "convert_audio",
+            Kind::Picture => "convert_pictures",
+            Kind::Video => "convert_videos",
+        };
+        let heading = self.counted(id, group.count);
+        self.block(BlockKind::Heading, HEADING_H, heading.clone());
+        if !ready {
+            let text = self.text("convert_preparing");
+            self.note(BlockKind::Note, text);
+            return;
+        }
+        // The audio formats of a video give only its sound.
+        let audio = Format::all_for(Kind::Audio);
+        let sound = |format: &Format| group.kind == Kind::Video && audio.contains(format);
+        let (only_sound, rest): (Vec<_>, Vec<_>) = group
+            .formats
+            .iter()
+            .copied()
+            .enumerate()
+            .partition(|(_, format)| sound(format));
+        self.formats(group, &rest, &[&heading]);
+        if !only_sound.is_empty() {
+            let label = self.text("convert_sound_only");
+            self.block(BlockKind::Line, LINE_H, label.clone());
+            self.formats(group, &only_sound, &[&heading, &label]);
+        }
+        if group.formats.is_empty() || group.choice.format.lossless() {
+            return;
+        }
+        let label = self.text("convert_quality");
+        self.block(BlockKind::Line, LINE_H, label.clone());
+        let rect = self.take(SETTINGS_CONTROL_H);
+        let w = rect.w / QUALITIES.len() as f32;
+        for (i, (quality, id)) in QUALITIES.into_iter().enumerate() {
+            let text = self.text(id);
+            let name = self.spoken(&[&heading, &label, &text]);
+            let r = Rect::new(rect.x + w * i as f32, rect.y, w, rect.h);
+            if let Some(part) = self.push(Part::Quality(group.kind, i), r, text, name) {
+                part.selected = Some(group.choice.quality == quality);
+            }
+        }
+    }
+
+    /// The buttons of some formats of a group, each with its place in the group.
+    fn formats(&mut self, group: &Group, formats: &[(usize, Format)], groups: &[&str]) {
+        let columns = ((self.width + GAP) / (FORMAT_MIN_W + GAP)).max(1.0) as usize;
+        self.grid(FORMAT_H, columns, formats.len(), |page, at, rect| {
+            let (i, format) = formats[at];
+            let name = page.spoken(&[groups, &[format.label()]].concat());
+            let part = Part::Format(group.kind, i);
+            if let Some(part) = page.push(part, rect, format.label().to_owned(), name) {
+                part.selected = Some(group.choice.format == format);
+            }
+        });
+    }
+
+    fn destination(&mut self, destination: &Destination, needs_folder: bool) {
+        let label = self.text("convert_save_in");
+        self.block(BlockKind::Heading, HEADING_H, label.clone());
+        let folder = match destination {
+            Destination::Beside => None,
+            Destination::Folder(folder) => Some(folder.display().to_string()),
+        };
+        let beside = self.text("convert_beside");
+        let name = self.spoken(&[&label, &beside]);
+        let rect = self.take(SETTINGS_CONTROL_H);
+        if let Some(part) = self.push(Part::Beside, rect, beside, name) {
+            part.selected = Some(folder.is_none());
+        }
+        self.y += GAP;
+        let choose = self.text("convert_choose_folder");
+        let mut names = vec![label.as_str(), choose.as_str()];
+        names.extend(folder.as_deref());
+        let name = self.spoken(&names);
+        let rect = self.take(SETTINGS_CONTROL_H);
+        if let Some(part) = self.push(Part::ChooseFolder, rect, choose, name) {
+            part.selected = Some(folder.is_some());
+            part.primary = needs_folder;
+        }
+        self.y += GAP;
+        if let Some(folder) = folder {
+            self.block(BlockKind::Line, NOTE_MIN_H, folder);
+        }
+        if needs_folder {
+            let text = self.text("convert_cannot_write");
+            self.note(BlockKind::Warning, text);
+        }
+    }
+
+    fn running(&mut self, progress: &Progress) {
+        let values = [
+            ("done", progress.done.to_string()),
+            ("total", progress.total.to_string()),
+        ];
+        let values = values.each_ref().map(|(k, v)| (*k, v.as_str()));
+        let text = fill(&self.texts.text, "convert_progress", &values);
+        self.block(BlockKind::Line, LINE_H, text.clone());
+        self.y += GAP;
+        self.block(BlockKind::Progress(progress.share), BAR_H, text);
+        self.y += GAP;
+        let current = progress
+            .current
+            .as_deref()
+            .map_or_else(String::new, name_of);
+        self.block(BlockKind::Line, NOTE_MIN_H, current);
+        self.y += SECTION_GAP;
+        self.button(Part::Cancel, "setup_cancel");
+    }
+
+    /// The buttons come before the list of failures, which may be long.
+    fn done(&mut self, summary: &Summary, needs_folder: bool) {
+        let full = summary.failed.iter().any(|(_, f)| *f == Failure::DiskFull);
+        if full {
+            let text = self.text("convert_disk_full");
+            self.note(BlockKind::Warning, text);
+        }
+        let made = self.counted("convert_done", summary.made.len());
+        self.note(BlockKind::Note, made);
+        for (id, count) in [
+            ("convert_skipped", summary.skipped),
+            ("convert_not_smaller", summary.not_smaller),
+            ("convert_left", summary.left),
+        ] {
+            if count > 0 {
+                let text = self.counted(id, count);
+                self.note(BlockKind::Note, text);
+            }
+        }
+        self.y += SECTION_GAP;
+        if needs_folder {
+            let text = self.text("convert_cannot_write");
+            self.note(BlockKind::Warning, text);
+            if let Some(choose) = self.button(Part::ChooseFolder, "convert_choose_folder") {
+                choose.primary = true;
+            }
+        }
+        if !summary.made.is_empty()
+            && let Some(show) = self.button(Part::ShowFolder, "convert_show_folder")
+        {
+            show.primary = !needs_folder;
+        }
+        self.button(Part::Again, "convert_again");
+        if summary.failed.is_empty() {
+            return;
+        }
+        self.y += SECTION_GAP;
+        let heading = self.counted("convert_failed", summary.failed.len());
+        self.block(BlockKind::Heading, HEADING_H, heading);
+        for (i, (path, failure)) in summary.failed.iter().take(FAILURES_SHOWN).enumerate() {
+            let file = name_of(path);
+            // A full disk has been said once, above.
+            let reason = match failure {
+                Failure::DiskFull => String::new(),
+                _ => self.text(failure_id(failure)),
+            };
+            let (h, name) = if reason.is_empty() {
+                (LINE_H, file.clone())
+            } else {
+                let h = LINE_H + self.measure(&reason);
+                (h, self.spoken(&[&file, &reason]))
+            };
+            let rect = self.take(h);
+            if let Some(part) = self.push(Part::Failure(i), rect, file, name) {
+                part.detail = reason;
+            }
+            self.y += GAP;
+        }
+        if let Some(more) = summary.failed.len().checked_sub(FAILURES_SHOWN)
+            && more > 0
+        {
+            let text = self.counted("convert_more", more);
+            self.note(BlockKind::Note, text);
+        }
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
+}

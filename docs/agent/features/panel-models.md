@@ -5,12 +5,12 @@ description: Core's models of the panels over the video (settings, statistics, p
 tags: [panels, settings, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:29:56+01:00
+timestamp: 2026-12-25T00:07:10+01:00
 covers: [core/src/panels.rs, core/src/panels/about.rs, core/src/panels/gear.rs, core/src/panels/image_info.rs, core/src/panels/playlist.rs, core/src/panels/remote.rs, core/src/panels/scroll.rs, core/src/panels/settings.rs, core/src/panels/shortcuts.rs, core/src/panels/statistics.rs, core/src/panels/tests.rs, core/src/panels/text.rs, core/src/panels/about/**, core/src/panels/gear/**, core/src/panels/image_info/**, core/src/panels/playlist/**, core/src/panels/remote/**, core/src/panels/settings/**, core/src/panels/shortcuts/**, core/src/panels/statistics/**, macos/ffi/src/panel_rows.rs, macos/ffi/src/panel_rows/**]
-src_hash: 00f7d42252d8
+src_hash: 6e58c4a014e9
 ---
 PURPOSE: what a panel lists, where every part sits, what is under the pointer, how the keyboard walks through it and how it scrolls are one model in core. Windows and Linux only measure texts, paint and act on the outcomes; the Mac takes the rows from here and keeps its own Swift panels.
-ENTRY: `core/src/panels.rs` (`Scroll`, `PanelKey`, `close_rect`, `viewport_height`, `scroll_thumb`, `text_ids`) and one module for each panel: `about::AboutPanel`, `shortcuts::ShortcutsPanel`, `playlist::PlaylistPanel`, `gear::GearPanel`, `settings::SettingsPanel`. Rows: `settings::settings_rows`, `statistics::statistics_rows`, `image_info::image_info_rows`, `remote::remote_rows`. Bridge: `macos/ffi/src/panel_rows.rs`.
+ENTRY: `core/src/panels.rs` (`Scroll`, `PanelKey`, `close_rect`, `viewport_height`, `scroll_thumb`, `text_ids`) and one module for each panel: `about::AboutPanel`, `shortcuts::ShortcutsPanel`, `playlist::PlaylistPanel`, `gear::GearPanel`, `settings::SettingsPanel`; the panel of file conversion is `convert::ConvertPanel` (features/file-conversion). Rows: `settings::settings_rows`, `statistics::statistics_rows`, `image_info::image_info_rows`, `remote::remote_rows`. Bridge: `macos/ffi/src/panel_rows.rs`.
 FLOW:
 1. The app builds the rows in the interface language: `settings_rows(&Settings, &SettingsFacts, text)`; `SettingsFacts` carries the disk space of the speech models, the `ModelFacts` (on Windows and Linux from `ModelsView::from_hardware(..).facts(text)`, on the Mac from its `HardwareState`), the update rows (`None` when the system updates the app) and whether files can be written beside the videos.
 2. `SettingsPanel::new(PanelKind, rows, height, PanelTexts)` measures the wrapped hints, values and the footnote with `PanelTexts::note_height`; `set_rows` measures only the texts it has not seen (`NoteHeights` keeps up to 512 heights by text, width, language and scale while the panel is open), keeps the scroll, and keeps the focus, the hover and a held press on the same `RowId`.
@@ -29,4 +29,4 @@ GOTCHAS:
 - Windows wraps the gear model to give its rows UI Automation ids (`windows/src/panels/gear/gear_panel.rs`): what changes the page must go through the wrapper.
 - The Mac panels (`SettingsPanelModel`, `AboutPanelModel`, `ShortcutsPanelModel`, `GearPanelModel`, `PlaylistModel`) keep their own geometry with the same numbers.
 CHANGE: new settings row → `RowId` (new number) + `settings/rows.rs` (row and `apply_change`) + its texts in `text.rs` and `shared/i18n` + `settings/tests.rs`, and the name in `macos/ffi/src/panel_rows.rs`; the setting first (features/settings-core). Verify `cargo test -p lanterna-core panels::`.
-SEE: features/photo-edit-panel, features/panels-scaffold, features/settings-panel-windows, features/settings-panel-linux, features/settings-panel-macos, features/playback-statistics, features/image-info, features/phone-remote, features/about-panel, features/shortcuts-panel, features/playlist, features/menus
+SEE: features/file-conversion, features/photo-edit-panel, features/panels-scaffold, features/settings-panel-windows, features/settings-panel-linux, features/settings-panel-macos, features/playback-statistics, features/image-info, features/phone-remote, features/about-panel, features/shortcuts-panel, features/playlist, features/menus
