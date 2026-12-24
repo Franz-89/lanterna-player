@@ -18,6 +18,8 @@ pub(crate) enum Raw {
     Tracks(Vec<Track>),
     Ended(EndReason),
     Error(String),
+    /// Part of an open request was left out; what is opened goes on.
+    OpenNotice(String),
     UnsupportedCamera(String),
     /// A 3D model needs a feature Lanterna cannot read yet: its name.
     UnsupportedModel(String),
@@ -101,7 +103,7 @@ pub(crate) enum Raw {
     SlowPlayback,
     /// See [`super::Update::FileSkipped`].
     FileSkipped,
-    /// The turn of a JPEG photo could not be written to its file: it stays on the view only.
+    /// The turn of a photo could not be written to its file: it stays on the view only.
     RotationNotSaved,
     /// The player has the new horizon levelling setting.
     LevelApplied,

@@ -5,9 +5,9 @@ description: The compact, small video window (Picture-in-Picture) on each platfo
 tags: [pip, window, compact]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:36:04+01:00
+timestamp: 2026-12-24T23:12:25+01:00
 covers: [windows/src/pip/**, windows/src/pip.rs, macos/Sources/Lanterna/pip/**, macos/Tests/LanternaTests/pip/**, linux/src/pip/**, linux/src/pip.rs]
-src_hash: fd6e3d97e308
+src_hash: a676f6a5ed32
 ---
 PURPOSE: lets the user keep a small video on screen while working. It is the same main window restyled as a compact player (never a second window or the OS-native PiP), so video layer, renderer and controls are untouched and nothing draws twice. Toggle: key I / menu entry; Restore, Esc, F, double click leave.
 ENTRY: Windows windows/src/pip/app_pip.rs (App::toggle_pip, enter_pip, leave_pip, display_aspect), windows/src/pip/window.rs (enter_pip, leave_pip, refit_pip, constrain_aspect, pip_hit), windows/src/pip/ui_pip.rs (Ui::set_pip → BarMode::Pip); macOS macos/Sources/Lanterna/pip/PlayerWindow+Pip.swift (enterPip, leavePip, refitPip), PipGeometry.swift, ControlsController+Pip.swift; Linux linux/src/pip.rs (enter_pip, leave_pip, refit_pip, PipState), linux/src/pip/ui.rs (Controller toggle/enter/leave, leave_pip_for_audio).
@@ -15,10 +15,10 @@ FLOW:
 1. Enter refused when there is no media, or the open file has no `pip` in its profile (the music window; macOS `canEnterPip`: needs `videoSize` and `PlayerWindow.pipAllowed`, set from the profile when a file loads, and a file without `pip` leaves PiP; the bar's PiP button follows `BarModel.canPip`).
 2. Leave fullscreen first (Windows toggles it off; macOS waits for `windowDidExitFullScreen`, then enters and remembers `pipReturnsToFullScreen`; Linux `unfullscreen` + `unmaximize`). Settings panel / panels close.
 3. Save the normal window (Windows `PipSaved`: style, WINDOWPLACEMENT, topmost; macOS `PipSaved`: frame, styleMask, level, collectionBehavior, minSize; Linux `PipSaved`: size, maximized).
-4. Size: core `pip_aspect(aspect)` shapes the window, `pip_size` (Windows, Linux) gives width x height from `PipLimits`; width starts at theme PIP_W (400), min PIP_MIN_W (240); a tall video is capped at 80% of the monitor height by narrowing the width.
+4. Size: the aspect is the one forced from the aspect menu, else the video's (16:9 for a 360 video; macOS `PipGeometry.aspect`, Windows/Linux `display_aspect`); core `pip_aspect(aspect)` shapes the window, `pip_size` (Windows, Linux) gives width x height from `PipLimits`; width starts at theme PIP_W (400), min PIP_MIN_W (240); a tall video is capped at 80% of the monitor height by narrowing the width.
 5. Controls switch to the compact bar (`BarMode.pip`: Restore, play/pause, Close; 48 high, max 240 wide).
-6. New file while compact: the window keeps its width and follows the new shape (`refit_pip`/`refitPip`), anchored at the bottom right on Windows/macOS; Linux only when the aspect changed by more than 0.001.
-7. Leave: previous style/placement/level restored; Linux keeps the sizing deferred until the normal window is back (`Sizing::pip_left`).
+6. New file or another forced aspect while compact: the window keeps its width and follows the new shape (`refit_pip`/`refitPip`), anchored at the bottom right on Windows/macOS; Linux only when the aspect changed by more than 0.001. The forced aspect (macOS `PlayerWindow.forcedAspect`) stays across files.
+7. Leave: previous style/placement/level restored; Linux keeps the sizing deferred until the normal window is back (`Sizing::pip_left`), Windows keeps `video_fit_pending` until `on_size` sees a normal window, macOS keeps `deferredFit` and runs it in `leavePip`.
 CONTRACT: core `window_geometry::{pip_aspect, pip_size, pip_size_exact, PipLimits, bottom_right_origin, pip_max_height, PIP_MAX_SCREEN_FRACTION, pip_corner_frame, pip_refit_frame, Placed}` (see features/window-management for the file); theme tokens pip_w, pip_min_w, pip_margin, pip_bar_h, pip_edge, pip_corner in shared/theme/theme.toml.
 RULES:
 - Aspect: non-finite or ≤ 0 (no picture yet, 360 video) ⇒ 16:9; otherwise clamped to 1:4..4:1 so the window is never a sliver. Same on every platform.

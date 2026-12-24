@@ -310,6 +310,8 @@ impl Inner {
         let Some(menus) = self.menus.get() else {
             return;
         };
+        // The gear panel does not stay open under the menu.
+        self.close_gear();
         self.search_before_menu(false);
         self.refresh_menu_now();
         menus

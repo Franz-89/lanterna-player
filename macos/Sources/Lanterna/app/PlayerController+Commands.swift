@@ -64,6 +64,19 @@ extension PlayerController {
         }
     }
 
+    /// Reads the subtitles the window draws at this moment (`nil` when there are none); `done` runs on the main thread.
+    func readHostSubtitles(done: @escaping (HostSubtitles?) -> Void) {
+        run("read subtitle text") { player in
+            let text = try? player.hostSubtitles()
+            DispatchQueue.main.async { done(text) }
+        }
+    }
+
+    /// The window draws the subtitles (flat, over a 360 video), or mpv does.
+    func setSubtitlesOnHost(_ on: Bool) {
+        run("subtitle visibility") { try $0.setSubtitlesOnHost(on: on) }
+    }
+
     func readFilePreferences(path: String, done: @escaping (FilePrefs) -> Void) {
         run("read preferences") { player in
             guard player.state().path == path else { return }

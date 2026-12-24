@@ -418,3 +418,62 @@ fn a_stale_current_track_starts_at_the_first() {
     assert_eq!(next_track_id(&[], Some(1), true), None);
     assert_eq!(next_track_id(&[], None, false), None);
 }
+
+#[test]
+fn toggle_subtitles_remembers_last_used_and_falls_back_to_first() {
+    assert_eq!(
+        pick_toggle_subtitles(&[], None, None, None, None),
+        (None, None)
+    );
+    assert_eq!(
+        pick_toggle_subtitles(&[10, 20], None, None, None, None),
+        (Some(10), None)
+    );
+    assert_eq!(
+        pick_toggle_subtitles(&[10, 20], Some(20), None, Some(10), None),
+        (None, None)
+    );
+    assert_eq!(
+        pick_toggle_subtitles(&[10, 20], None, None, Some(20), None),
+        (Some(20), None)
+    );
+    // Vanished track falls back to the first available track.
+    assert_eq!(
+        pick_toggle_subtitles(&[10, 20], None, None, Some(99), None),
+        (Some(10), None)
+    );
+}
+
+#[test]
+fn toggle_subtitles_hides_and_restores_primary_and_secondary() {
+    // Active secondary (with or without primary) turns both off.
+    assert_eq!(
+        pick_toggle_subtitles(&[10, 20, 30], Some(10), Some(20), None, None),
+        (None, None)
+    );
+    assert_eq!(
+        pick_toggle_subtitles(&[10, 20, 30], None, Some(20), Some(10), None),
+        (None, None)
+    );
+    // Turning CC back on restores both when still valid and distinct.
+    assert_eq!(
+        pick_toggle_subtitles(&[10, 20, 30], None, None, Some(10), Some(20)),
+        (Some(10), Some(20))
+    );
+    // Vanished secondary is omitted while primary restores.
+    assert_eq!(
+        pick_toggle_subtitles(&[10, 30], None, None, Some(10), Some(20)),
+        (Some(10), None)
+    );
+    // Vanished primary keeps a valid secondary (even when it is first in the list) and picks
+    // the primary fallback among the other tracks.
+    assert_eq!(
+        pick_toggle_subtitles(&[20, 30], None, None, Some(10), Some(20)),
+        (Some(30), Some(20))
+    );
+    // Vanished primary falling back onto the only remaining track avoids selecting it twice.
+    assert_eq!(
+        pick_toggle_subtitles(&[20], None, None, Some(10), Some(20)),
+        (Some(20), None)
+    );
+}

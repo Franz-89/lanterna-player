@@ -13,7 +13,7 @@ use std::process::Command;
 /// [`super::children`], so there this does nothing.
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
-pub(crate) fn die_with_parent(cmd: &mut Command) {
+pub fn die_with_parent(cmd: &mut Command) {
     use std::io;
     use std::os::unix::process::CommandExt;
     // SAFETY: `getpid` has no preconditions; the closure runs between fork and exec and calls only

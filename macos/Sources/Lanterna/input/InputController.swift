@@ -41,7 +41,7 @@ final class InputController {
 
     private var isFullScreen: Bool { window.styleMask.contains(.fullScreen) }
     private var seekStep: Double { Double(player()?.settings?.seekStepSecs ?? 5) }
-    private var volumeStep: Double { Double(player()?.settings?.volumeStep ?? 5) }
+    private var volumeStep: UInt32 { player()?.settings?.volumeStep ?? 5 }
 
     // MARK: Keyboard
 
@@ -110,11 +110,7 @@ final class InputController {
         case .seekStep(let direction): seek(Double(direction) * seekStep)
         case .seekSecs(let seconds): seek(seconds)
         case .volumeStep(let steps): stepVolume(by: Int(steps))
-        case .toggleMute:
-            if controls.passthroughBlocksMute() || !controls.cast.commandsWork { break }
-            let muted = !controls.state.muted
-            player.setMuted(muted)
-            controls.osd(muted ? Strings.muted : Strings.unmuted)
+        case .toggleMute: controls.toggleMute()
         case .cycleSubtitles: cycleSubtitles(player)
         case .toggleSubtitles: controls.toggleSubtitles()
         case .seekPercent(let digit): seekPercent(digit, player)
@@ -179,18 +175,12 @@ final class InputController {
         controls.osd(Strings.seekPercent(percent: Int(digit) * 10, time: TimeFormat.clock(target)))
     }
 
-    /// The volume after `steps` steps of `step` percent, kept between 0 and the limit of the target.
-    static func steppedVolume(from base: Double, steps: Int, step: Double, casting: Bool = false) -> Double {
-        min(max(base + Double(steps) * step, 0), volumeLimit(casting: casting))
-    }
-
     private func stepVolume(by steps: Int) {
         if controls.passthroughVolumeNotice() || !controls.cast.commandsWork { return }
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
-        let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep, casting: controls.cast.isActive)
-        requestedVolume = (volume, Date())
-        player()?.setVolume(volume)
-        controls.osd(Strings.volume(volume))
+        let change = volumeChange(current: base, steps: Int32(steps), step: volumeStep, casting: controls.cast.isActive)
+        requestedVolume = (change.volume, Date())
+        controls.applyVolume(change.volume, raising: change.unmute)
     }
 
     private func label(_ track: Track) -> String { Strings.trackLabel(title: track.title, lang: track.lang, id: track.id) }
@@ -304,6 +294,7 @@ final class InputController {
             cancelPendingPause()
             controls.beginModelDrag()
             modelDrag = (kind, press.locationInWindow)
+            controls.videoDragging = true
             stepModelDrag(to: event.locationInWindow)
             return
         }
@@ -325,6 +316,7 @@ final class InputController {
         guard !isFullScreen else { return }
         dragged = true
         cancelPendingPause()
+        window.noteUserMove()
         window.performDrag(with: press)
     }
 
@@ -387,6 +379,7 @@ final class InputController {
 
     private func beginPan(from location: NSPoint) {
         panLast = location
+        controls.videoDragging = true
         NSCursor.closedHand.push()
     }
 
@@ -424,10 +417,10 @@ final class InputController {
         if modelDrag != nil {
             modelDrag = nil
             controls.endModelDrag()
-            return
+            return dragEnded()
         }
-        if endPan() { return }
-        if controls.look.endDrag(coast: true) { return }
+        if endPan() { return dragEnded() }
+        if controls.look.endDrag(coast: true) { return dragEnded() }
         // A click on a file without click-to-pause pauses nothing.
         guard !dragged, pressEvent?.clickCount == 1, event.clickCount == 1, controls.hasMedia, controls.profile.clickToPause else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -436,6 +429,12 @@ final class InputController {
         }
         pendingPause = work
         DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+    }
+
+    /// A drag on the video ended: it held the controls, so the idle countdown starts again.
+    private func dragEnded() {
+        controls.videoDragging = false
+        controls.reschedule()
     }
 
     private func cancelPendingPause() {
@@ -448,7 +447,6 @@ final class InputController {
     /// Wheel: one volume step (zoom step on a 360 video) per notch. Trackpad: vertical changes the volume or zooms, horizontal seeks in
     /// proportion to the distance (keyframes while the fingers move, an exact seek when they lift).
     func scrollWheel(_ event: NSEvent) {
-        guard controls.hasMedia else { return }
         let inverted = event.isDirectionInvertedFromDevice
         let up = inverted ? -event.scrollingDeltaY : event.scrollingDeltaY
         let forward = inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
@@ -456,6 +454,8 @@ final class InputController {
         let target = wheelTarget(
             model: controls.isModelScope, is360: controls.look.is360, imageZoom: controls.isImageScope && !controls.look.is360,
             command: event.modifierFlags.contains(.command), overVolumeControl: isOverVolumeControl(event))
+        // With no file open only the volume answers.
+        guard controls.hasMedia || target == .volume else { return }
         if target == .imageZoom {
             scrollImage(event, up: up)
             return
@@ -472,7 +472,7 @@ final class InputController {
         if event.phase.contains(.began) || event.phase.contains(.mayBegin) { finishScroll(); scroll.reset() }
         let steps = scroll.add(forward: forward, up: up)
         if steps != 0 { applyWheel(target, steps: steps) }
-        if scroll.axis == .horizontal { seekWithScroll() }
+        if scroll.axis == .horizontal, controls.hasMedia { seekWithScroll() }
         if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
             finishScroll()
         } else {

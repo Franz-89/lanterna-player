@@ -1,7 +1,7 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
 use lanterna_core::library::playlist::{
-    OpenSelection, OpenSelectionPolicy, OpenTarget, prepare_open, split_addresses,
+    OpenNotice, OpenSelection, OpenSelectionPolicy, OpenTarget, prepare_open, split_addresses,
 };
 use lanterna_core::video360::insta360::full_resolution_offer;
 
@@ -93,7 +93,7 @@ impl Controller {
         self.run("open", None, move |p| {
             let (target, notice) = split_addresses(paths);
             if let Some(notice) = notice {
-                bridge.push(Raw::Error(notice.to_string()));
+                bridge.push(open_notice(notice));
             }
             let paths = match target {
                 OpenTarget::Nothing => return Ok(()),
@@ -310,6 +310,13 @@ impl Controller {
         });
     }
 
+    /// The window draws the subtitles (a 360 video), or mpv does.
+    pub fn set_subtitles_on_host(&self, on: bool) {
+        self.run("subtitles on the window", None, move |p| {
+            p.set_subtitles_on_host(on)
+        });
+    }
+
     /// Adds an external subtitle file and selects it; the result comes back as
     /// [`Update::SubtitlesLoaded`].
     pub fn add_subtitle_file(&self, path: PathBuf) {
@@ -521,4 +528,9 @@ impl Controller {
             switched(&bridge, p.previous_in_folder())
         });
     }
+}
+
+/// The report of a left-out part of an open request: it only informs, unlike a failed open.
+pub(super) fn open_notice(notice: OpenNotice) -> Raw {
+    Raw::OpenNotice(notice.to_string())
 }
