@@ -3,7 +3,7 @@ import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from 'remotion';
 import { DustParticles, LanternMark } from '../components/LanternaUI';
 import { COLORS, FONTS } from '../theme';
 
-export const Scene08EndCard: React.FC<{ durationInFrames: number }> = ({ durationInFrames }) => {
+export const Scene09EndCard: React.FC<{ durationInFrames: number }> = ({ durationInFrames }) => {
   const frame = useCurrentFrame();
 
   const sceneIn = interpolate(frame, [0, 14], [0, 1], {
@@ -96,16 +96,16 @@ export const Scene08EndCard: React.FC<{ durationInFrames: number }> = ({ duratio
             transform: `translateY(${(1 - markReveal) * 14}px) scale(${0.92 + markReveal * 0.08})`,
           }}
         >
-          <LanternMark size={112} glowOpacity={glowBreathe} />
+          <LanternMark size={190} />
         </div>
 
         <div
           style={{
-            marginTop: 26,
+            marginTop: 30,
             opacity: titleReveal,
             transform: `translateY(${(1 - titleReveal) * 14}px)`,
             fontFamily: FONTS.sans,
-            fontSize: 92,
+            fontSize: 120,
             fontWeight: 500,
             letterSpacing: '-0.025em',
             lineHeight: 1.05,
@@ -122,13 +122,13 @@ export const Scene08EndCard: React.FC<{ durationInFrames: number }> = ({ duratio
             opacity: subReveal,
             transform: `translateY(${(1 - subReveal) * 10}px)`,
             fontFamily: FONTS.sans,
-            fontSize: 30,
+            fontSize: 42,
             fontWeight: 400,
             letterSpacing: '-0.01em',
-            color: 'rgba(255, 255, 255, 0.84)',
+            color: 'rgba(255, 255, 255, 0.88)',
           }}
         >
-          Free for Windows 10 and 11
+          Free for Windows, macOS and Linux
         </div>
 
         <div
@@ -137,17 +137,17 @@ export const Scene08EndCard: React.FC<{ durationInFrames: number }> = ({ duratio
             opacity: urlReveal,
             transform: `translateY(${(1 - urlReveal) * 10}px)`,
             fontFamily: FONTS.mono,
-            fontSize: 22,
+            fontSize: 34,
             fontWeight: 500,
             letterSpacing: '0.01em',
             color: COLORS.amber,
-            padding: '10px 24px',
+            padding: '14px 34px',
             borderRadius: 999,
             backgroundColor: 'rgba(255, 194, 99, 0.08)',
             border: '1px solid rgba(255, 194, 99, 0.28)',
           }}
         >
-          franz-89.github.io/lanterna-player
+          lanternaplayer.com
         </div>
       </div>
 

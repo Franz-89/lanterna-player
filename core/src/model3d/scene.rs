@@ -389,6 +389,9 @@ pub enum Warning {
     /// A Blender file that Blender was asked to make the model of and could not: it shows as the
     /// starting mesh the file holds, without its modifiers.
     BlenderFailed,
+    /// A Blender file opened where Blender cannot be started (inside the Flatpak sandbox): it shows
+    /// as the starting mesh.
+    BlenderUnreachable,
     /// A Blender file that names network addresses: Blender is not given it (opening it could reach the
     /// servers it names), so it shows as the starting mesh the file holds.
     BlendNetworkPaths,

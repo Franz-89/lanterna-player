@@ -10,6 +10,8 @@ const NAMES_SHOWN: usize = 5;
 pub enum NoticeReason {
     /// Blender is not installed.
     NoBlender,
+    /// Lanterna cannot start programs of the system, so whether Blender is there does not count.
+    Unreachable,
     /// Blender is installed but could not make the model.
     BlenderFailed,
     /// The file names network addresses, so Blender was not given it.
@@ -47,6 +49,8 @@ pub fn modifier_notice(warnings: &[Warning]) -> Option<ModifierNotice> {
         NoticeReason::NetworkPaths
     } else if has(|w| matches!(w, Warning::BlenderFailed)) {
         NoticeReason::BlenderFailed
+    } else if has(|w| matches!(w, Warning::BlenderUnreachable)) {
+        NoticeReason::Unreachable
     } else {
         NoticeReason::NoBlender
     };
@@ -92,5 +96,8 @@ mod tests {
         let n = modifier_notice(&[Warning::BlendNetworkPaths, missing(&["Bevel"])]).unwrap();
         assert_eq!(n.reason, NoticeReason::NetworkPaths);
         assert_eq!(modifier_notice(&[Warning::BlendNetworkPaths]), None);
+        let n = modifier_notice(&[Warning::BlenderUnreachable, missing(&["Bevel"])]).unwrap();
+        assert_eq!(n.reason, NoticeReason::Unreachable);
+        assert_eq!(modifier_notice(&[Warning::BlenderUnreachable]), None);
     }
 }

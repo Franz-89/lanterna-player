@@ -18,6 +18,9 @@ use lanterna_core::{
 
 mod common;
 #[allow(dead_code)]
+#[path = "common/heif.rs"]
+mod heif_files;
+#[allow(dead_code)]
 #[path = "common/icc.rs"]
 mod icc;
 #[allow(dead_code)]
@@ -25,6 +28,7 @@ mod icc;
 mod window;
 use common::mpv::run_mpv;
 use common::poll::poll_until;
+use heif_files::{Codec, Turned, coloured_heif, heif};
 use window::{TestWindow, pump};
 
 const WINDOW: (i32, i32) = (640, 360);
@@ -488,7 +492,56 @@ fn orientation_edits() -> [(&'static str, Adjustments); 2] {
     ]
 }
 
-/// The screen itself is read: mpv's own capture of the window leaves out what it does last.
+/// The colours at the [`spots`] of every way to look at a picture, with what it was. The screen itself
+/// is read: mpv's own capture of the window leaves out what it does last.
+fn look(rig: &Rig, dir: &Path, path: &Path) -> Vec<(String, Vec<[u8; 3]>)> {
+    let screen = |view: &str| -> Vec<[u8; 3]> {
+        set_view(&rig.player, view);
+        rig.settle(400);
+        spots().map(|(x, y)| rig.window.on_screen(x, y)).collect()
+    };
+    rig.open(path);
+    let mut seen: Vec<(String, Vec<[u8; 3]>)> = Vec::new();
+    for view in VIEWS {
+        seen.push((format!("viewer, {view}"), screen(view)));
+    }
+    let shot = dir.join("shot.png");
+    rig.player.screenshot(&shot).unwrap();
+    seen.push(("screenshot".into(), read_png(&shot).rgb));
+    rig.begin();
+    for (what, adjustments) in orientation_edits() {
+        rig.player.edit_set(adjustments).unwrap();
+        for view in VIEWS {
+            seen.push((format!("editor, {what}, {view}"), screen(view)));
+        }
+    }
+    rig.player.edit_end().unwrap();
+    seen.push(("viewer after the editor".into(), screen("fit")));
+    seen
+}
+
+/// Where `seen` is further than `most` from `expected`.
+fn differences(
+    name: &str,
+    seen: &[(String, Vec<[u8; 3]>)],
+    expected: &[(String, Vec<[u8; 3]>)],
+    most: f64,
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for ((what, seen), (_, expected)) in seen.iter().zip(expected) {
+        let off = if seen.len() == expected.len() {
+            spot_difference(seen, expected)
+        } else {
+            f64::INFINITY
+        };
+        eprintln!("{name}, {what}: {off:.2}");
+        if off > most {
+            wrong.push(format!("{name}, {what}: {off:.1}"));
+        }
+    }
+    wrong
+}
+
 #[test]
 #[ignore = "opens a window; run by hand"]
 fn every_orientation_looks_the_same_on_screen() {
@@ -496,42 +549,48 @@ fn every_orientation_looks_the_same_on_screen() {
         let dir = tempfile::tempdir().unwrap();
         let rig = Rig::new(&dll);
         rig.window.raise();
-        let screen = |view: &str| -> Vec<[u8; 3]> {
-            set_view(&rig.player, view);
-            rig.settle(400);
-            spots().map(|(x, y)| rig.window.on_screen(x, y)).collect()
-        };
         let look = |orientation: u8| {
             let path = dir.path().join(format!("{orientation}.jpg"));
             write_seen_the_same(&path, orientation);
-            rig.open(&path);
-            let mut seen: Vec<(String, Vec<[u8; 3]>)> = Vec::new();
-            for view in VIEWS {
-                seen.push((format!("viewer, {view}"), screen(view)));
-            }
-            let shot = dir.path().join("shot.png");
-            rig.player.screenshot(&shot).unwrap();
-            seen.push(("screenshot".into(), read_png(&shot).rgb));
-            rig.begin();
-            for (what, adjustments) in orientation_edits() {
-                rig.player.edit_set(adjustments).unwrap();
-                for view in VIEWS {
-                    seen.push((format!("editor, {what}, {view}"), screen(view)));
-                }
-            }
-            rig.player.edit_end().unwrap();
-            seen.push(("viewer after the editor".into(), screen("fit")));
-            seen
+            look(&rig, dir.path(), &path)
         };
         let upright = look(1);
+        let wrong: Vec<String> = (2..=8)
+            .flat_map(|o| differences(&format!("orientation {o}"), &look(o), &upright, 1.5))
+            .collect();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        rig.finish();
+    });
+}
+
+/// HEIC and AVIF pictures, whole and in tiles, beside a PNG of what they must show.
+#[test]
+#[ignore = "opens a window; run by hand"]
+fn heif_pictures_look_on_screen_as_their_file_turns_them() {
+    run_mpv(1200, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = Rig::new(&dll);
+        rig.window.raise();
         let mut wrong = Vec::new();
-        for orientation in 2..=8 {
-            for ((what, seen), (_, expected)) in look(orientation).iter().zip(&upright) {
-                let off = spot_difference(seen, expected);
-                eprintln!("orientation {orientation}, {what}: {off:.2}");
-                if off > 1.5 {
-                    wrong.push(format!("{orientation}, {what}: {off:.1}"));
+        for turned in Turned::all() {
+            let path = dir.path().join("expected.png");
+            turned.seen().save(&path).unwrap();
+            let expected = look(&rig, dir.path(), &path);
+            for (codec, tiles, extension) in [
+                (Codec::Hevc, true, "heic"),
+                (Codec::Av1, true, "avif"),
+                (Codec::Hevc, false, "heic"),
+            ] {
+                // The kinds differ in how mpv decodes and joins them, not in how they are turned.
+                if turned.left_turns != 1 && (codec, tiles) != (Codec::Hevc, true) {
+                    continue;
                 }
+                let path = dir.path().join(format!("{tiles}.{extension}"));
+                std::fs::write(&path, heif(codec, tiles, turned)).unwrap();
+                let name = format!("{codec:?}, tiles {tiles}, {turned:?}");
+                let seen = look(&rig, dir.path(), &path);
+                // The pictures are coded with a loss.
+                wrong.extend(differences(&name, &seen, &expected, 5.0));
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -660,6 +719,61 @@ fn times_of_opening_and_of_a_change() {
                 rig.settle(300);
             }
         }
+        rig.finish();
+    });
+}
+
+/// The picture, whose numbers are Display P3, in sRGB; colours outside are clipped.
+fn p3_in_srgb(picture: &image::RgbImage) -> image::RgbImage {
+    let p3 = lanterna_core::image::edit::ColorSpace::display_p3();
+    let (to_srgb, curve) = (p3.to_srgb(), p3.transfer());
+    let mut out = picture.clone();
+    for pixel in out.pixels_mut() {
+        let light = pixel.0.map(|v| curve.decode(f32::from(v) / 255.0));
+        pixel.0 = to_srgb.map(|row| {
+            let v: f32 = row.iter().zip(light).map(|(m, l)| m * l).sum();
+            (curve.encode(v).min(1.0) * 255.0).round() as u8
+        });
+    }
+    out
+}
+
+/// Display P3 in a profile, as phones write it, beside a PNG with the same colours worked out here.
+#[test]
+#[ignore = "opens a window; run by hand"]
+fn a_wide_picture_in_tiles_has_its_colours_on_screen() {
+    run_mpv(600, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = Rig::new(&dll);
+        rig.window.raise();
+        rig.player
+            .set_mpv_property("gamut-mapping-mode", "clip")
+            .unwrap();
+        let p3 = icc::matrix_profile(icc::P3, &icc::srgb_parametric());
+        let colr = [b"prof", p3.as_slice()].concat();
+        let turned = Turned {
+            left_turns: 3,
+            mirror: None,
+        };
+        let png = dir.path().join("expected.png");
+        p3_in_srgb(&turned.seen()).save(&png).unwrap();
+        let expected = look(&rig, dir.path(), &png);
+        let mut wrong = Vec::new();
+        for (codec, extension) in [(Codec::Hevc, "heic"), (Codec::Av1, "avif")] {
+            let look = |colr: Option<&[u8]>| {
+                let path = dir.path().join(format!("{}.{extension}", colr.is_some()));
+                std::fs::write(&path, coloured_heif(codec, true, turned, colr)).unwrap();
+                look(&rig, dir.path(), &path)
+            };
+            let name = format!("{codec:?}");
+            let seen = look(Some(&colr));
+            // Enlarged, the noise of the compression counts too; shrunk, the colours alone do.
+            wrong.extend(differences(&name, &seen, &expected, 7.0));
+            wrong.extend(differences(&name, &seen[..1], &expected[..1], 1.5));
+            let lost = spot_difference(&look(None)[0].1, &expected[0].1);
+            assert!(lost > 3.0, "the check does not see a lost profile: {lost}");
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         rig.finish();
     });
 }

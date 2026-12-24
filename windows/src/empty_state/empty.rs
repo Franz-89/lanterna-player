@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use lanterna_core::RecentEntry;
 use lanterna_core::common::start_screen::{
-    self, BUTTON_H, BUTTON_Y, HEADING_H, HEADING_Y, ROW_PITCH, ROWS_Y, TITLE_H,
+    self, BUTTON_H, BUTTON_Y, HEADING_H, HEADING_Y, ROW_PITCH, ROWS_Y, TITLE_H, lantern_slot,
 };
 use lanterna_core::library::recent::{ContinuePolicy, continue_position};
 
@@ -78,7 +78,8 @@ pub fn layout_recent(widgets: &mut Vec<Widget>, entries: &[RecentEntry], client:
     if !entries.is_empty() {
         let (w, _) = size(client, entries.len());
         let button_w = theme::EMPTY_BUTTON_W.min(w);
-        next[0].rect = Rect::new((w - button_w) / 2.0, BUTTON_Y, button_w, BUTTON_H);
+        let top = lantern_slot();
+        next[0].rect = Rect::new((w - button_w) / 2.0, top + BUTTON_Y, button_w, BUTTON_H);
         for (i, entry) in entries.iter().enumerate() {
             let mut row = Widget::new(
                 WidgetId::Recent(i as u8),
@@ -90,7 +91,7 @@ pub fn layout_recent(widgets: &mut Vec<Widget>, entries: &[RecentEntry], client:
             row.clickable = true;
             row.rect = Rect::new(
                 8.0,
-                ROWS_Y + i as f32 * ROW_PITCH,
+                top + ROWS_Y + i as f32 * ROW_PITCH,
                 (w - 16.0).max(1.0),
                 ROW_PITCH - 4.0,
             );
@@ -110,6 +111,13 @@ pub fn layout_recent(widgets: &mut Vec<Widget>, entries: &[RecentEntry], client:
 
 pub fn lantern(c: &Canvas) -> Result<()> {
     draw_lantern(c, theme::LANTERN_SIZE / 2.0, 90.0, 1.0)
+}
+
+/// Top of the lantern layer (a `LANTERN_SIZE` square scaled by `k` about its centre) that puts the
+/// art row `art_y` of the unscaled square at `y` on screen.
+pub fn lantern_offset_y(y: f32, art_y: f32, k: f32) -> f32 {
+    let c = theme::LANTERN_SIZE / 2.0;
+    y - c - (art_y - c) * k
 }
 
 pub fn draw(c: &Canvas, widgets: &[Widget]) -> Result<()> {
@@ -141,13 +149,13 @@ pub fn draw_recent(
 ) -> Result<()> {
     c.text(
         strings::app_name(),
-        Rect::new(0.0, 0.0, w, TITLE_H),
+        Rect::new(0.0, lantern_slot(), w, TITLE_H),
         &c.fonts.empty_name,
         theme::TEXT,
     );
     c.text(
         strings::text(strings::Key::ContinueWatching),
-        Rect::new(12.0, HEADING_Y, w - 24.0, HEADING_H),
+        Rect::new(12.0, lantern_slot() + HEADING_Y, w - 24.0, HEADING_H),
         &c.fonts.body,
         theme::TEXT_DIM,
     );

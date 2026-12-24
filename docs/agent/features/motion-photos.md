@@ -5,9 +5,9 @@ description: The short clip of a photo (Google, Samsung, HEIF, iPhone) - how it 
 tags: [core, windows, macos, linux, image, playback, playlist]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T10:18:06+01:00
+timestamp: 2026-12-24T14:16:39+01:00
 covers: [core/src/image/motion.rs, core/src/image/motion/**, core/src/common/xmp.rs, core/src/engine/player/motion.rs, core/src/engine/player/clip_steps.rs, core/tests/integration/motion.rs]
-src_hash: 1252b2c76492
+src_hash: b0c1a19d28c3
 ---
 PURPOSE: play the clip that a phone stores with a photo, once and with sound, then show the photo again as it was.
 ENTRY: `find_motion(path, &ImageMeta)` (core/src/image/motion.rs); `Player::toggle_motion`, `play_motion`, `stop_motion`, `motion_available` (engine/player/motion.rs); `Shared::step_playlist` (engine/player/clip_steps.rs).
@@ -20,7 +20,7 @@ DATA: `MotionSource::Embedded { offset, len } | Sidecar(PathBuf)`; `PlaybackStat
 - Google: XMP `Container:Directory` lengths, or `MicroVideoOffset`, both counted from the end of the file. HEIF/AVIF: top-level `mpvd` box. Samsung JPEG: `MotionPhoto_Data` in the `SEFH` trailer. iPhone: MakerNote tag 0x0011 (image/meta/apple.rs) equal to `com.apple.quicktime.content.identifier` of the `.mov` with the same name.
 RULES:
 - A clip is believed only when it lies inside the file and starts with an `ftyp` box; a `.mov` only when the identifiers match, never by name alone.
-- The mirror of a mirrored photo is taken off while its clip plays (`flip_rows`, features/image-formats).
+- The mirror of a mirrored photo and the turn of one in tiles are taken off while its clip plays (`flip_rows`, `swap_turn`, features/image-formats).
 - While the clip plays apps hear only `PlaybackState.motion`: no end, pause, track, size or restart (`motion_event`, `ImageViewCtrl::motion_active`, `visible_tracks`).
 - Zoom, pan and the user's rotation stay: mpv applies them to the clip relative to its own size and rotation.
 - A better rendering that is ready while the clip plays waits for the picture (`swap_in`, features/image-formats).

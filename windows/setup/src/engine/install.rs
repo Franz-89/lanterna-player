@@ -193,6 +193,11 @@ impl Engine {
             ownership::prune_empty(dir, old_known);
         }
 
+        for stale in registry::stale_values() {
+            if let Err(error) = self.registry.remove(&stale) {
+                log::warn!("Could not remove an outdated file association: {error}");
+            }
+        }
         if retire_inno && let Err(error) = self.registry.remove(&Removal::Tree(INNO_KEY.into())) {
             log::warn!("Could not remove the previous Inno Setup uninstall entry: {error}");
         }

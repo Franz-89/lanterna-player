@@ -609,7 +609,7 @@ impl Shared {
             }
         }
         if let Some(degrees) = prefs.rotation
-            && let Err(e) = apply_rotation(&self.mpv, degrees)
+            && let Err(e) = self.set_turn(degrees)
         {
             log::warn!("cannot restore video rotation: {e}");
         }
@@ -798,6 +798,7 @@ impl Shared {
                 .source_path()
                 .unwrap_or_else(|| self.mpv.get_property_string("path").unwrap_or_default()),
         };
+        self.begin_turn(f.tiles().filter(|_| is_image));
         let (key, prefs, choice) = if is_image {
             (
                 None,

@@ -150,9 +150,11 @@ extension PlayerController {
 
     /// Converts the log recording of the load `generation` with `id` and remembers it; a file that is gone
     /// by then ignores it. `done` runs on the main thread with the reason it could not be applied (nothing
-    /// changed then), or `nil`, and the conversion now in place.
-    func setLogColors(_ id: String, generation: UInt64, done: @escaping (String?, String) -> Void) {
+    /// changed then), or `nil`, and the conversion now in place. `finished` runs on the main thread after it,
+    /// also when the choice was dropped.
+    func setLogColors(_ id: String, generation: UInt64, finished: @escaping () -> Void, done: @escaping (String?, String) -> Void) {
         run("log colors") { player in
+            defer { DispatchQueue.main.async { finished() } }
             guard player.fileGeneration() == generation else { return }
             let reason = player.setLogColors(generation: generation, id: id)
             let now = player.logColors()

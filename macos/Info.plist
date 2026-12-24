@@ -32,7 +32,7 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>Lanterna looks for TVs on your home network and sends them the video you choose to watch, and lets a phone on the same network control playback when you switch on the phone remote control.</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.8.1</string>
+    <string>1.0.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>CFBundleDocumentTypes</key>
@@ -45,7 +45,7 @@
             <key>LSHandlerRank</key>
             <string>Alternate</string>
             <key>CFBundleTypeIconFile</key>
-            <string>Lanterna</string>
+            <string>FileVideo</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.movie</string>
@@ -80,9 +80,7 @@
                 <string>io.github.franz-89.lanterna.evo</string>
                 <string>org.videolan.gxf</string>
                 <string>io.github.franz-89.lanterna.ivf</string>
-                <string>io.github.franz-89.lanterna.insv</string>
                 <string>io.github.franz-89.lanterna.lrv</string>
-                <string>io.github.franz-89.lanterna.osv</string>
                 <string>io.github.franz-89.lanterna.gopro360</string>
                 <string>io.github.franz-89.lanterna.m1v</string>
                 <string>io.github.franz-89.lanterna.mj2</string>
@@ -99,13 +97,42 @@
         </dict>
         <dict>
             <key>CFBundleTypeName</key>
+            <string>360 video</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>FileVideo360</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>io.github.franz-89.lanterna.insv</string>
+                <string>io.github.franz-89.lanterna.osv</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>360 picture</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>FileImage360</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>io.github.franz-89.lanterna.insp</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
             <string>Audio</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>LSHandlerRank</key>
             <string>Alternate</string>
             <key>CFBundleTypeIconFile</key>
-            <string>Lanterna</string>
+            <string>FileAudio</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.audio</string>
@@ -160,7 +187,7 @@
             <key>LSHandlerRank</key>
             <string>Alternate</string>
             <key>CFBundleTypeIconFile</key>
-            <string>Lanterna</string>
+            <string>FileImage</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.image</string>
@@ -210,7 +237,7 @@
             <key>LSHandlerRank</key>
             <string>Alternate</string>
             <key>CFBundleTypeIconFile</key>
-            <string>Lanterna</string>
+            <string>FileModel</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.3d-content</string>
@@ -475,6 +502,8 @@
         <dict>
             <key>UTTypeIdentifier</key>
             <string>io.github.franz-89.lanterna.insv</string>
+            <key>UTTypeIconFile</key>
+            <string>FileVideo360</string>
             <key>UTTypeDescription</key>
             <string>Insta360 video</string>
             <key>UTTypeConformsTo</key>
@@ -486,6 +515,25 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>insv</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.insp</string>
+            <key>UTTypeIconFile</key>
+            <string>FileImage360</string>
+            <key>UTTypeDescription</key>
+            <string>Insta360 picture</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.jpeg</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>insp</string>
                 </array>
             </dict>
         </dict>
@@ -509,6 +557,8 @@
         <dict>
             <key>UTTypeIdentifier</key>
             <string>io.github.franz-89.lanterna.osv</string>
+            <key>UTTypeIconFile</key>
+            <string>FileVideo360</string>
             <key>UTTypeDescription</key>
             <string>DJI Osmo 360 video</string>
             <key>UTTypeConformsTo</key>
@@ -1099,7 +1149,6 @@
                 <array>
                     <string>jps</string>
                     <string>mpo</string>
-                    <string>insp</string>
                     <string>jfif</string>
                 </array>
             </dict>

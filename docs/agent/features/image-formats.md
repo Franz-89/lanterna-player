@@ -5,9 +5,9 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T10:18:06+01:00
-covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/format.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/mirror.rs, core/src/engine/player/refine.rs, core/tests/integration/image.rs, core/tests/integration/orientation.rs, core/tests/fixtures/image/**]
-src_hash: 6005c61bd0df
+timestamp: 2026-12-24T14:18:39+01:00
+covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/format.rs, core/src/image/heif/**, core/src/image/heif.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/mirror.rs, core/src/engine/player/refine.rs, core/tests/common/heif.rs, core/tests/integration/heif.rs, core/tests/integration/image.rs, core/tests/integration/orientation.rs, core/tests/fixtures/image/**]
+src_hash: 2a5e228801d5
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
@@ -17,7 +17,7 @@ FLOW:
 2. `load_file` sends `loadfile` with `load_options`; `FileCtx::image` keeps `Sniffed`.
 3. `on_preloaded`: `media_kind_from_tracks(tracks, sniffed)` → `MediaKind::Image`; no file preferences, resume, track choice.
 4. `MediaInfo.image` = `ImageDetails`; `duration` = one pass when `has_timeline`, else 0; `video_rotation` from EXIF orientation.
-DATA: `Sniffed { format, animated, frame_count, loop_count (0 = forever, n = passes), duration of one pass, orientation 1..=8 }`. Nothing is stored: `FileCtx::key` is None for images, so no resume, recent entry, rotation or speed is remembered (a turned JPEG is saved in the file itself: features/photo-rotation).
+DATA: `Sniffed { format, animated, frame_count, loop_count (0 = forever, n = passes), duration of one pass, orientation 1..=8, tiles (`TileColours`, for HEIC or AVIF joined from tiles) }`. Nothing is stored: `FileCtx::key` is None for images, so no resume, recent entry, rotation or speed is remembered (a turned JPEG is saved in the file itself: features/photo-rotation).
 CONTRACT:
 - `ImageFormat`, `ImageDetails`, `MediaKind::Image`, `IMAGE_EXTENSIONS`. `MediaProfile::for_info` (features/media-formats) says what an image offers.
 - Zoom and pan: apps send `Player::zoom_image(factor, cursor)`, `pan_image`, `toggle_image_actual_size`, `reset_image_view` and read `image_view() → ImageViewState { scale, fit, pannable }` (None for other files and in a 360 view). Units are physical pixels, cursor from viewport top left. Maths in core/src/image/view.rs (no mpv); core/src/engine/player/image_view.rs turns it into file-local `video-zoom`, `video-pan-x/y`. Viewport comes from mpv `osd-dimensions`, image size from `video-params`: apps report nothing.
@@ -45,15 +45,21 @@ RULES:
 - Without timeline `PlaybackState` position and duration stay 0: mpv's grow over the loops.
 - Finite animation rests on last frame; `on_end_of_file(Eof)` is not sent, or apps would open the next file.
 - `speed=1` and `hwdec=no` are per-file options: the user's values return with the next video.
-- mpv makes the turn of the EXIF orientation itself: `video_rotation` serves window geometry only, never `video-rotate`.
+- mpv makes the turn of the orientation itself: `video_rotation` serves window geometry only, never `video-rotate`.
+- Exception, `Sniffed.tiles` (HEIC of phones): mpv turns the tiles before it joins them ∴ the file's turn and `video-rotate` are both lost. The filter `@lanterna-turn:format:rotate=` in the global `vf` says the whole turn, 0 included: the join also drops the profile and the colour tags, which the filter names (`TileColours::filter`), or fills in with the defaults a whole picture gets. Whatever turns the picture or asks how it is turned goes through engine/player/mirror.rs (`set_turn`, `added_turn`, `file_turn`, `shown_turn`), never through mpv's properties. The clip of a motion photo gets `video-rotate` instead (`swap_turn`).
+- Colours of a picture in tiles (image/heif.rs) = `colr` of the main item: an ICC profile that is sRGB or Display P3, else the code points (`nclx`). mpv's filter takes names only ∴ a profile of any other space is shown as sRGB.
+- Orientation of HEIF and AVIF (image/heif.rs) = `irot`, then `imir`, of the main item; EXIF in these files only informs.
 - The mirror of orientations 2, 4, 5 and 7 is not left to mpv: `flip_rows` (engine/player/mirror.rs) puts `vflip` in mpv's global `vf` in the preload hook and takes it out for the next file and for the clip of a motion photo. `gpu-next` would make the mirror last, on the visible part of the picture ∴ a wrong part when zoomed, captures without it, the photo editor's hooks one too many. Never in `load_options`: at the end of the file a list of its own would bring the old log filter back.
 - Casting an image is `CoreError::Unsupported`.
 - The HDR rendering of a photo with a gain map takes the picture's place the same way, but only while the host reports an HDR screen, and can be taken away again (`Sharper.original`, features/hdr-photos).
 GOTCHAS:
-- `sniff` reads the orientation of JPEG, PNG, WebP and TIFF. A mirror in a HEIF or AVIF (`imir` box) is not known to core: mpv makes it, with the faults above on `gpu-next`.
-- mpv shows no property that says a picture is mirrored, and its `window` capture on `gpu-next` leaves the mirror out: check with pixels of the screen (`edit_preview.rs`, `every_orientation_looks_the_same_on_screen`).
+- Whole HEIC with a profile whose stream says BT.709's curve: mpv draws it a little too light in the shadows (about 2 of 255). Tiles do not ∴ compare them with colours worked out (`a_wide_picture_in_tiles_has_its_colours_on_screen`), not with the whole picture.
+- `sniff` reads the orientation of JPEG, PNG, WebP, TIFF, HEIF and still AVIF.
+- A picture of exactly two tiles sometimes never shows (about 1 load in 10): mpv takes the second tile for the enhancement layer of a video and two decoders read one stream. Any other number of tiles is safe ∴ the test files have four.
+- mpv shows no property that says a picture is mirrored, and its `window` capture on `gpu-next` leaves the mirror out: check with pixels of the screen (`edit_preview.rs`, `every_orientation_looks_the_same_on_screen`, `heif_pictures_look_on_screen_as_their_file_turns_them`).
 - A turn (`video-rotate`) makes mpv seek in the still: a demuxer that cannot seek ends playback and leaves a black window. ∴ JPEG loads with `demuxer-lavf-format=jpeg_pipe` (`seek_options`; FFmpeg would pick `jpeg_mpf` for a photo with an index of pictures) and icons are converted. File-local options also reach what `video-add` opens: `free_demuxer_choice` clears the name first. A new format goes in core/tests/integration/rotation_seek.rs.
-- `video-params/rotate` holds EXIF plus the user's rotation, `dw`/`dh` are before rotation: swap once.
+- `video-params/rotate` holds the file's turn plus the user's (0 for tiles), `dw`/`dh` are before rotation: swap once.
+- Picture in tiles: `video-params` (before the filters) says `auto` for its colours, `video-out-params` the filter's ∴ nothing waits for the two to agree (`is_in_tiles` in `wait_for_log_colors`).
 - `vo=null` reports `osd-dimensions` 0x0: headless tests set the viewport with `Player::simulate_viewport`.
 - Lock order: `file` → `v360_apply` → `image_view`; nothing locks `file` while holding `v360_apply`. `sharper` and `prefetch` are leaf locks.
 - Picture workers hold the player weakly and are never joined: shutdown does not wait for them.

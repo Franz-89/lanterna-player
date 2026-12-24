@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) use lanterna_core::common::start_screen::{
-    BUTTON_H, BUTTON_Y, HEADING_H, HEADING_Y, ROW_PITCH, ROWS_Y, TITLE_H,
+    BUTTON_H, BUTTON_Y, HEADING_H, HEADING_Y, ROW_PITCH, ROWS_Y, TITLE_H, lantern_slot,
 };
 
 /// The focused part (0 is the button, `n` is row `n - 1`) kept inside the `rows` shown now: a
@@ -12,7 +12,8 @@ pub fn clamp_focus(item: usize, rows: usize) -> usize {
     item.min(rows)
 }
 
-/// How many of `entries` rows fit in a window of this size; 0 shows the plain start screen.
+/// How many of `entries` rows fit under the small lantern in a window of this size; 0 shows the
+/// plain start screen.
 pub fn visible_rows(client: (f32, f32), entries: usize) -> usize {
     lanterna_core::common::start_screen::visible_rows(client.1, entries)
 }
@@ -21,6 +22,10 @@ pub fn visible_rows(client: (f32, f32), entries: usize) -> usize {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecentLayout {
     pub block: Rect,
+    /// Top left of the small lantern picture (a `LANTERN_SIZE` square scaled by `lantern_scale`
+    /// about its centre); its art starts at the top of the block.
+    pub lantern: (f32, f32),
+    pub lantern_scale: f32,
     pub name: Rect,
     pub heading: Rect,
     pub button: Rect,
@@ -34,10 +39,18 @@ pub fn recent_layout(w: f32, h: f32, entries: usize) -> Option<RecentLayout> {
     }
     let width = theme::EMPTY_W.min((w - 20.0).max(1.0));
     let height = lanterna_core::common::start_screen::block_height(entries);
-    let (x, y) = (((w - width) / 2.0).round(), ((h - height) / 2.0).round());
+    let (x, block_y) = (((w - width) / 2.0).round(), ((h - height) / 2.0).round());
+    // Everything below the lantern keeps the offsets of the block that starts under it.
+    let y = block_y + lantern_slot();
     let button_w = theme::EMPTY_BUTTON_W.min(width);
+    let (g, k) = (theme::LANTERN_SIZE, theme::LANTERN_COMPACT);
     Some(RecentLayout {
-        block: Rect::new(x, y, width, height),
+        block: Rect::new(x, block_y, width, height),
+        lantern: (
+            ((w - g) / 2.0).round(),
+            (block_y - g / 2.0 - (theme::LANTERN_TOP - g / 2.0) * k).round(),
+        ),
+        lantern_scale: k,
         name: Rect::new(x, y, width, TITLE_H),
         heading: Rect::new(x + 12.0, y + HEADING_Y, width - 24.0, HEADING_H),
         button: Rect::new(
@@ -98,7 +111,7 @@ pub fn layout(w: f32, h: f32) -> Layout {
 }
 
 /// Top of the message pill while the empty state shows: above the lantern, even in a short window;
-/// above the title when `rows` rows of Continue watching take the lantern's place.
+/// above the small lantern when `rows` rows of Continue watching show.
 pub fn osd_top(h: f32, header_visible: bool, rows: usize) -> f32 {
     let normal = if header_visible {
         layer::OSD_TOP_UNDER_HEADER

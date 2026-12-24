@@ -153,18 +153,13 @@ impl Shared {
         if written.is_some_and(|w| w.identity != facts.identity) {
             return Err(EditError::Changed);
         }
-        let turns_of = |degrees: i64| degrees.rem_euclid(360) as u32 / 90;
         // Not known for a moment while mpv changes the track.
         let turned = self
-            .mpv
-            .get_property_i64("video-dec-params/rotate")
-            .map_or_else(|_| lock(&self.image_view).source_rotation / 90, turns_of);
-        let view_turns = self
-            .mpv
-            .get_property_i64("video-rotate")
-            .map_or(0, turns_of);
-        let primaries = self.mpv.get_property_string("video-params/primaries");
-        let converted = primaries.is_ok_and(|p| {
+            .file_turn()
+            .unwrap_or_else(|_| lock(&self.image_view).source_rotation)
+            / 90;
+        let view_turns = self.added_turn() / 90;
+        let converted = self.shown_primaries().is_some_and(|p| {
             !matches!(
                 p.as_str(),
                 "" | "auto" | "bt.709" | "bt.601-525" | "bt.601-625"

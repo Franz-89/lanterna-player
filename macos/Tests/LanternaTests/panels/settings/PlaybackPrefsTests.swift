@@ -96,14 +96,20 @@ import Testing
 
     @Test func rowsThatFitInTheWindow() {
         let client = CGSize(width: 683, height: 330)
-        #expect(RecentRules.visibleRows(client: client, entries: 5) == 3)
+        #expect(RecentRules.visibleRows(client: client, entries: 5) == 2)
         #expect(RecentRules.visibleRows(client: CGSize(width: 683, height: 120), entries: 5) == 0)
         #expect(RecentRules.visibleRows(client: client, entries: 2) == 2)
-        let size = RecentRules.size(client: client, rows: 3)
+        let size = RecentRules.size(client: client, rows: 2)
         #expect(size.height <= client.height - 16)
         #expect(size.width == Theme.emptyW)
         #expect(RecentRules.size(client: CGSize(width: 300, height: 600), rows: 2).width == 280)
         #expect(RecentRules.size(client: client, rows: 0) == CGSize(width: Theme.emptyW, height: Theme.emptyH))
+        // The small lantern has priority: more height shows more rows, up to the five of the list.
+        #expect(RecentRules.visibleRows(client: CGSize(width: 683, height: 900), entries: 5) == 5)
+        #expect(RecentRules.visibleRows(client: CGSize(width: 683, height: 200), entries: 5) == 0)
+        // The core adds up in 32-bit floats, so the sum here differs in the last digits.
+        let block = RecentRules.lanternSlot + RecentRules.rowsY + 2 * RecentRules.rowPitch + 6
+        #expect(abs(size.height - block) < 0.001)
     }
 
     @Test func menuListIsLimitedToTen() {

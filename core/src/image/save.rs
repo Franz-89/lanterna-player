@@ -12,12 +12,16 @@
 //! - A copy is `<stem>-edited.<ext>` beside the original, then `-edited-2`...; an existing file is
 //!   never replaced. Overwriting is the checked copy of the rotation code, and only where
 //!   [`can_overwrite`] says so.
+//! - A copy can also go to a file the user chose ([`Mode::Chosen`]), for a picture whose folder
+//!   cannot be written: never the original, and only under a name that says the format.
 //! - On a cancel or an error no partial or temporary file stays.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::common::util::{folder, is_writable};
 use crate::engine::mpv::MpvLib;
 use crate::image::edit::{Adjustments, Chain, ColorSpace, PixelBuf};
 use crate::image::format::ImageFormat;
@@ -55,15 +59,17 @@ use jpeg_out::{MAX_XMP, Metadata, QUALITY, encode_jpeg};
 use policy::Facts;
 use profile::Profile;
 use source::{Env, Source};
-use target::{Temporary, publish_copy, publish_over};
+use target::{Temporary, free_copy_name, is_same_picture, publish_at, publish_copy, publish_over};
 
 /// Where the edited picture goes.
 #[derive(Clone, Copy, Debug)]
-pub enum Mode {
+pub enum Mode<'a> {
     /// A new file beside the original.
     Copy,
     /// The place of the original, which must still be the file `expected` describes.
     Overwrite { expected: FileIdentity },
+    /// A copy in the file the user chose, which replaces what has that name.
+    Chosen { target: &'a Path },
 }
 
 /// What to save.
@@ -73,7 +79,7 @@ pub struct SaveRequest<'a> {
     /// Where its original pixels and metadata are read from when `source` was overwritten already.
     pub original: Option<&'a Path>,
     pub adjustments: &'a Adjustments,
-    pub mode: Mode,
+    pub mode: Mode<'a>,
     /// A folder for what converted formats and libmpv need while the picture is read.
     pub cache_dir: &'a Path,
     /// The libmpv that decodes the formats core cannot (WebP, AVIF, HEIC, TIFF, BMP...); without
@@ -224,6 +230,58 @@ fn lost(path: &Path, facts: &Facts) -> Vec<Dropped> {
     lost
 }
 
+/// What a save dialog offers for a copy of a picture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopyProposal {
+    /// The folder of the picture, where the dialog starts; `None` when what is put beside the
+    /// picture does not stay there, so that the folder is not a place to offer.
+    pub folder: Option<PathBuf>,
+    /// The name the copy would get there, `<stem>-edited.<ext>`.
+    pub name: OsString,
+    pub format: OutputFormat,
+}
+
+/// What to ask when a copy of the picture at `path` cannot be written beside it; `None` when it
+/// can, or when the file is no picture. `stays_beside` is false for a path whose folder is only a
+/// view of one file, where a new file would be written and never reach the user.
+pub fn copy_proposal(path: &Path, stays_beside: bool) -> Option<CopyProposal> {
+    if stays_beside && is_writable(folder(path)) {
+        return None;
+    }
+    let format = OutputFormat::of(Facts::read(path)?.sniffed.format);
+    Some(CopyProposal {
+        folder: stays_beside.then(|| folder(path).to_path_buf()),
+        name: free_copy_name(path, &policy::copy_extension(path, format)),
+        format,
+    })
+}
+
+/// Whether the file the user chose can take a copy of `source` in `format`.
+fn check_chosen(target: &Path, source: &Path, format: OutputFormat) -> Result<(), EditError> {
+    if is_same_picture(target, source) {
+        return Err(EditError::BadTarget(Refusal::Original));
+    }
+    // The format is the one of the picture, never that of the name. The name cannot be mended
+    // here: a path of the document portal can only be written under the name the dialog gave.
+    if !format.names(target) {
+        return Err(EditError::BadTarget(match format {
+            OutputFormat::Jpeg => Refusal::JpegName,
+            OutputFormat::Png => Refusal::PngName,
+        }));
+    }
+    if std::fs::metadata(target).is_ok_and(|m| m.permissions().readonly()) {
+        return Err(EditError::NotWritable);
+    }
+    Ok(())
+}
+
+/// Where the finished file goes.
+enum Publish<'a> {
+    Beside,
+    Over(PathBuf, FileIdentity),
+    At(&'a Path),
+}
+
 /// Saves the picture of `request`. Stops with [`EditError::Cancelled`] soon after `cancel` is set.
 pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditError> {
     let path = request.source;
@@ -238,8 +296,13 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
     running()?;
     let facts = Facts::read(original).ok_or(EditError::NotEditable(Refusal::NotAPicture))?;
     facts.editable(original).map_err(EditError::NotEditable)?;
-    let (real, temporary) = match request.mode {
-        Mode::Copy => (None, Temporary::create(path)?),
+    let format = OutputFormat::of(facts.sniffed.format);
+    let (publish, temporary) = match request.mode {
+        Mode::Copy => (Publish::Beside, Temporary::create(path)?),
+        Mode::Chosen { target } => {
+            check_chosen(target, path, format)?;
+            (Publish::At(target), Temporary::create(target)?)
+        }
         Mode::Overwrite { expected } => {
             facts
                 .overwritable(path)
@@ -253,7 +316,7 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
                 return Err(EditError::NotWritable);
             }
             let temporary = Temporary::create(&real)?;
-            (Some((real, expected)), temporary)
+            (Publish::Over(real, expected), temporary)
         }
     };
     let env = Env {
@@ -278,7 +341,6 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
     let edited = chain.render(&pixels, cancel)?;
     drop(pixels);
     running()?;
-    let format = OutputFormat::of(facts.sniffed.format);
     let size = (edited.width(), edited.height());
     let same_geometry = keeps_geometry(request.adjustments, &facts);
     let mut found = Found {
@@ -296,13 +358,17 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
     };
     write(&edited, format, parts, temporary.path())?;
     running()?;
-    let (path, identity) = match real {
-        None => {
+    let (path, identity) = match publish {
+        Publish::Beside => {
             let named = publish_copy(temporary, path, &policy::copy_extension(path, format))?;
             let identity = FileIdentity::of(&named)?;
             (named, identity)
         }
-        Some((real, expected)) => {
+        Publish::At(target) => {
+            publish_at(temporary, target)?;
+            (target.to_path_buf(), FileIdentity::of(target)?)
+        }
+        Publish::Over(real, expected) => {
             let identity = publish_over(temporary, &real, expected)?;
             (real, identity)
         }

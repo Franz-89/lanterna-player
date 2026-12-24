@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::format::{ImageFormat, format_of_path};
+use super::heif::TileColours;
 use super::orientation::{
     MAX_EXIF_BYTES, jpeg_orientation, parse_tiff_orientation, tiff_file_orientation,
 };
@@ -29,8 +30,12 @@ pub struct Sniffed {
     pub loop_count: Option<u32>,
     /// Single-pass duration in seconds.
     pub duration: Option<f64>,
-    /// EXIF orientation (`1..=8`), `1` when absent or invalid.
+    /// EXIF orientation (`1..=8`), `1` when absent or invalid. HEIC and AVIF say it in their own way.
     pub orientation: u8,
+    /// The colours of a picture put together from tiles inside the file (HEIC and AVIF), `None` for any
+    /// other. mpv joins the tiles but loses the colours and `orientation`: nothing of them is made
+    /// unless the caller asks for it.
+    pub tiles: Option<TileColours>,
 }
 
 impl Sniffed {
@@ -42,6 +47,7 @@ impl Sniffed {
             loop_count: None,
             duration: None,
             orientation,
+            tiles: None,
         }
     }
 }
@@ -383,14 +389,26 @@ fn sniff_ftyp<R: BufRead + Seek>(reader: &mut R, head: &[u8]) -> Option<Sniffed>
             loop_count: None,
             duration: None,
             orientation: 1,
+            tiles: None,
         })
     } else if is_avif {
-        Some(Sniffed::still(ImageFormat::Avif, 1))
+        Some(sniff_items(reader, ImageFormat::Avif))
     } else if is_heif {
-        Some(Sniffed::still(ImageFormat::Heif, 1))
+        Some(sniff_items(reader, ImageFormat::Heif))
     } else {
         None
     }
+}
+
+fn sniff_items<R: BufRead + Seek>(reader: &mut R, format: ImageFormat) -> Sniffed {
+    let main = reader
+        .seek(SeekFrom::End(0))
+        .ok()
+        .and_then(|len| super::heif::main_picture(reader, len));
+    main.map_or(Sniffed::still(format, 1), |main| Sniffed {
+        tiles: main.tiles,
+        ..Sniffed::still(format, main.orientation)
+    })
 }
 
 fn skip_gif_subblocks<R: BufRead + Seek>(reader: &mut R, budget: &mut u64) -> bool {
@@ -563,6 +581,7 @@ fn sniff_gif<R: BufRead + Seek>(reader: &mut R) -> Sniffed {
             loop_count: Some(netscape_loop.unwrap_or(1)),
             duration: (whole && total_delay_cs > 0).then(|| total_delay_cs as f64 / 100.0),
             orientation: 1,
+            tiles: None,
         }
     } else {
         Sniffed::still(ImageFormat::Gif, 1)
@@ -657,6 +676,7 @@ fn sniff_png<R: BufRead + Seek>(reader: &mut R) -> Sniffed {
             loop_count: Some(num_plays),
             duration: (fctl_count > 0 && total_duration > 0.0).then_some(total_duration),
             orientation,
+            tiles: None,
         }
     } else {
         Sniffed::still(ImageFormat::Png, orientation)
@@ -757,6 +777,7 @@ fn sniff_webp<R: BufRead + Seek>(reader: &mut R, riff_size: u32) -> Sniffed {
             loop_count: anim_loops,
             duration: (total_ms > 0).then(|| total_ms as f64 / 1000.0),
             orientation,
+            tiles: None,
         }
     } else {
         Sniffed::still(ImageFormat::Webp, orientation)

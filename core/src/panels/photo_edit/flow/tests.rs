@@ -3,6 +3,7 @@ use std::rc::Rc;
 use super::*;
 use crate::engine::player::{EditSave, EditStart};
 use crate::image::edit::Adjustments;
+use crate::image::save::{CopyProposal, OutputFormat};
 use crate::panels::photo_edit::{PartKind, Tab};
 use crate::panels::settings::PanelTexts;
 use crate::panels::tests::{setting, t};
@@ -344,4 +345,60 @@ fn a_part_that_cannot_be_used_is_not_there_for_assistive_clients() {
     e.press(PartId::TabCrop);
     e.panel.set_picture(Some([100.0, 50.0, 800.0, 600.0]), 1.0);
     assert!(e.flow.focus_part(&mut e.panel, frame));
+}
+
+fn proposal() -> CopyProposal {
+    CopyProposal {
+        folder: Some("/photos".into()),
+        name: "a-edited.jpg".into(),
+        format: OutputFormat::Jpeg,
+    }
+}
+
+/// A desk whose Save a copy was answered with the question about the place.
+fn asked_place() -> Desk {
+    let mut d = desk(true);
+    d.press(PartId::SaveCopy);
+    let (_, sent) = d.flow.queue().take();
+    d.hear(EditAnswer::ChoosePlace(proposal()));
+    // The state the player says right after: nothing runs yet, the panel waits all the same.
+    d.hear(EditAnswer::State(sent, state(true)));
+    d
+}
+
+#[test]
+fn a_save_waits_while_the_user_chooses_the_file() {
+    let mut d = asked_place();
+    assert!(d.leaving() && d.panel.state.saving);
+    d.flow.save_to("/elsewhere/a.jpg".into());
+    assert_eq!(
+        d.waiting(),
+        [EditRequest::SaveTo("/elsewhere/a.jpg".into())]
+    );
+}
+
+#[test]
+fn a_cancelled_dialog_keeps_the_edits_and_forgets_the_way_out() {
+    let mut d = asked_place();
+    // Something asks to leave while the dialog is open: no question, it waits for the save.
+    d.input(EditPanel::request_close);
+    assert!(d.panel.page().is_none() && d.leaving());
+    d.flow.save_dropped(&mut d.panel);
+    assert!(!d.leaving() && !d.panel.state.saving);
+    assert!(d.panel.state.dirty && d.panel.message.is_none() && !d.flow.closed());
+    // The next save that ends does not close the editor by itself.
+    let todo = d.flow.save_ended(None);
+    assert!(todo.requests && !d.answer(state(false)).closed);
+}
+
+#[test]
+fn a_cancelled_dialog_from_the_close_question_stays_in_the_editor() {
+    let mut d = desk(true);
+    d.input(EditPanel::request_close);
+    d.press(PartId::PageSaveCopy);
+    d.flow.queue().take();
+    d.hear(EditAnswer::ChoosePlace(proposal()));
+    d.flow.save_dropped(&mut d.panel);
+    assert!(!d.flow.closed() && !d.leaving() && d.panel.state.dirty);
+    assert!(d.waiting().is_empty());
 }

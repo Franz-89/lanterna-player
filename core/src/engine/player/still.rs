@@ -50,6 +50,9 @@ const PICTURE_PLACE: [(&str, &str); 3] = [
 /// frame again, which takes some tenths of a second.
 const LOG_COLORS_PATIENCE: Duration = Duration::from_secs(2);
 
+/// The tags the retagging filter of the log colours sets (`log_colors::FILTER`), as mpv reports them.
+const LOG_COLORS_TAGS: [(&str, &str); 2] = [("gamma", "bt.1886"), ("primaries", "bt.709")];
+
 /// Whether a still gives this mpv option another value for a moment ([`Player::render_still`]): whoever sets
 /// one holds [`Shared::still_options`].
 pub(super) fn is_still_option(name: &str) -> bool {
@@ -187,19 +190,30 @@ impl Shared {
     /// filter that retags the picture only with the next frame it passes; between the two the colours are
     /// neither the old nor the new ones. Never on the GL thread, nor with the file lock held.
     pub(super) fn wait_for_log_colors(&self) {
+        // A picture has no log colours, and one in tiles is always tagged by a filter: what the decoder
+        // says and what is shown never agree.
+        if self.is_in_tiles() {
+            return;
+        }
         let began = Instant::now();
-        let read = |name: &str| self.mpv.get_property_string(name).ok();
+        let read = |name: String| self.mpv.get_property_string(&name).ok();
         while began.elapsed() < LOG_COLORS_PATIENCE && !self.stop.load(Ordering::SeqCst) {
             let filter = lock(&self.log).has_filter();
-            let Some(shown) = read("video-out-params/gamma") else {
-                return;
-            };
-            let wanted = if filter {
-                Some("bt.1886".to_owned())
-            } else {
-                read("video-params/gamma")
-            };
-            if wanted.is_none_or(|wanted| wanted == shown) {
+            // Both: a wide-gamut recording may already have the curve the filter gives, and differ only in
+            // its primaries.
+            let mut in_place = true;
+            for (tag, retagged) in LOG_COLORS_TAGS {
+                let Some(shown) = read(format!("video-out-params/{tag}")) else {
+                    return;
+                };
+                let wanted = if filter {
+                    Some(retagged.to_owned())
+                } else {
+                    read(format!("video-params/{tag}"))
+                };
+                in_place &= wanted.is_none_or(|wanted| wanted == shown);
+            }
+            if in_place {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));

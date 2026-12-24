@@ -4,6 +4,11 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/heif.rs"]
+mod heif_files;
+#[allow(dead_code)]
+#[path = "../common/icc.rs"]
+mod icc;
 // The builder is shared with the unit tests, which use more of it than this target.
 #[allow(dead_code)]
 #[path = "../common/ultra_hdr.rs"]
@@ -13,6 +18,7 @@ mod blend;
 mod edit;
 mod gopro_max;
 mod hdr;
+mod heif;
 mod image;
 mod insta360;
 mod model;

@@ -63,8 +63,9 @@ impl Shared {
         };
         // With `keep-open=no` the file would end with the clip and the playlist would go on.
         mpv.set_property_string("file-local-options/keep-open", "yes")?;
-        // The mirror is the picture's, not the clip's.
+        // The mirror and the turn are the picture's, not the clip's.
         self.flip_rows(false);
+        self.swap_turn(None);
         let tracks = match f.motion_tracks {
             Some(tracks) => self.select_clip(tracks, true),
             None => self.add_clip(&source),
@@ -74,6 +75,7 @@ impl Shared {
             Err(e) => {
                 self.restore_playing(&playing);
                 self.flip_rows(f.is_mirrored());
+                self.swap_turn(f.tiles());
                 return Err(e);
             }
         };
@@ -145,6 +147,7 @@ impl Shared {
             let _apply = lock(&self.v360_apply);
             self.restore_playing(&playing);
             self.flip_rows(f.is_mirrored());
+            self.swap_turn(f.tiles());
             lock(&self.image_view).motion_active = false;
             lock(&self.state).motion = false;
         }

@@ -84,6 +84,7 @@ mod tests {
             loop_count,
             duration,
             orientation: 1,
+            tiles: None,
         }
     }
 

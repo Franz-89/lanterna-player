@@ -100,7 +100,7 @@ impl Bench {
                 EditRequest::Reset => self.history.reset(),
                 EditRequest::Compare(on) => self.comparing = *on,
                 EditRequest::CropTool(on) => self.crop_tool = *on,
-                EditRequest::Save(_) => self.saving = true,
+                EditRequest::Save(_) | EditRequest::SaveTo(_) => self.saving = true,
                 EditRequest::Close => self.closed = true,
                 EditRequest::AutoWhite
                 | EditRequest::Enhance

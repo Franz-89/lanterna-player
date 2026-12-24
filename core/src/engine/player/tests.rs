@@ -510,6 +510,7 @@ fn image_kind_follows_sniffed_and_track_image_flag() {
         loop_count: Some(0),
         duration: Some(0.4),
         orientation: 1,
+        tiles: None,
     };
     assert_eq!(
         media_kind_from_tracks(&anim_tracks, Some(&sniffed)),
@@ -533,6 +534,7 @@ fn loadfile_options_leaves_ordinary_video_and_audio_unchanged() {
         loop_count: None,
         duration: None,
         orientation: 1,
+        tiles: None,
     };
     assert_eq!(
         loadfile_options(None, Some(&sniffed), None, false).as_deref(),

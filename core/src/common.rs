@@ -24,7 +24,7 @@ pub mod start_screen;
 pub mod text;
 pub mod time_format;
 pub(crate) mod util;
-pub use util::{sweep_stale_tmp, write_atomic};
+pub use util::{is_writable, sweep_stale_tmp, write_atomic};
 pub mod window_fit;
 pub mod window_geometry;
 pub(crate) mod xmp;

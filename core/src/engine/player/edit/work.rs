@@ -36,6 +36,8 @@ pub(super) struct Job {
     pub(super) adjustments: Adjustments,
     /// Set for an overwrite: what the file must still be.
     pub(super) expected: Option<FileIdentity>,
+    /// Set for a copy in a file the user chose.
+    pub(super) chosen: Option<PathBuf>,
     /// The original kept before an earlier overwrite.
     pub(super) backup: Option<PathBuf>,
     pub(super) folder: Arc<Folder>,
@@ -63,7 +65,10 @@ impl Job {
     fn run(&self, tools: &Tools, cancel: &AtomicBool) -> EditResult<(Saved, Option<PathBuf>)> {
         let mut backup = self.backup.clone();
         let mode = match self.expected {
-            None => Mode::Copy,
+            None => match &self.chosen {
+                Some(target) => Mode::Chosen { target },
+                None => Mode::Copy,
+            },
             Some(expected) => {
                 if backup.is_none() {
                     let mut kept = self.folder.file("original");

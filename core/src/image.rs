@@ -4,6 +4,7 @@ pub(crate) mod convert;
 pub mod edit;
 pub mod format;
 pub mod hdr;
+mod heif;
 pub mod info;
 pub(crate) mod matrix;
 pub mod meta;
@@ -22,6 +23,7 @@ pub mod view;
 
 pub use format::{ImageFormat, format_of_path};
 pub use hdr::{GainMapSource, HdrScreen, find_gain_map};
+pub use heif::TileColours;
 pub(crate) use info::file_size_text;
 pub use info::{InfoFacts, InfoField, InfoRow, InfoValue, info_rows};
 pub use meta::{Exif, ImageMeta, Taken};

@@ -15,7 +15,7 @@ use crate::common::mpv::run_mpv;
 use crate::common::paths::sample_or_skip;
 use crate::orientation;
 use crate::support::*;
-use lanterna_core::media::log_video::LogColors;
+use lanterna_core::media::log_video::{LogColors, LogProfile};
 use lanterna_core::{Player, ProjectionOverride, RenderHost, StereoLayout, Still};
 
 #[link(name = "OpenGL", kind = "framework")]
@@ -445,6 +445,42 @@ fn a_still_has_no_subtitles_and_the_window_keeps_them() {
         stage.run(Duration::from_millis(300));
         let off = difference(&with_track, &draw(&stage));
         assert!(off < 0.01, "the subtitle is in the file: {off:.3}");
+        stage.close();
+    });
+}
+
+/// A recording with wide primaries and the ordinary curve has the curve the retagging filter gives
+/// before the filter is there: only its primaries tell when the conversion is complete.
+#[test]
+fn waiting_for_log_colors_waits_for_the_primaries_too() {
+    let clip = "wide-gamut-bt709.mp4";
+    if !sample_or_skip(clip, true) {
+        return;
+    }
+    run_mpv(120, |dll| {
+        let Some(_gl) = Context::new() else { return };
+        let stage = Stage::new(&dll);
+        stage.open_paused(clip, 3.0);
+        let primaries = |s: &Stage| {
+            s.player()
+                .mpv_property("video-out-params/primaries")
+                .unwrap()
+        };
+        assert_eq!(primaries(&stage), "bt.2020");
+        for (choice, expected) in [
+            (LogColors::Profile(LogProfile::SLog3), "bt.709"),
+            (LogColors::Off, "bt.2020"),
+        ] {
+            stage.player().set_log_colors(choice).unwrap();
+            // The window goes on drawing, as in the app: mpv's video thread waits for it.
+            let player = stage.player().clone();
+            let wait = std::thread::spawn(move || player.wait_for_log_colors());
+            while !wait.is_finished() {
+                stage.run(Duration::from_millis(5));
+            }
+            wait.join().unwrap();
+            assert_eq!(primaries(&stage), expected);
+        }
         stage.close();
     });
 }

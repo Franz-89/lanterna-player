@@ -2,7 +2,8 @@ use super::*;
 
 #[test]
 fn rows_that_fit_follow_the_height() {
-    assert_eq!(visible_rows(330.0, 5), 3);
+    // 330 dip leaves room for two rows under the small lantern.
+    assert_eq!(visible_rows(330.0, 5), 2);
     assert_eq!(visible_rows(330.0, 2), 2);
     assert_eq!(visible_rows(120.0, 5), 0);
     assert_eq!(visible_rows(800.0, 5), 5);
@@ -16,5 +17,5 @@ fn the_block_always_fits_the_window_it_was_limited_for() {
             assert!(block_height(rows) <= height - WINDOW_MARGIN);
         }
     }
-    assert_eq!(block_height(3), 134.0 + 3.0 * 46.0 + 6.0);
+    assert_eq!(block_height(3), lantern_slot() + 134.0 + 3.0 * 46.0 + 6.0);
 }

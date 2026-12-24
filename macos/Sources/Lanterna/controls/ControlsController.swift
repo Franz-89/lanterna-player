@@ -77,6 +77,9 @@ final class ControlsController: NSObject {
     var onRotated: ((MediaInfo) -> Void)?
     /// The log colour conversion of the open file changed: the output colours are decided again.
     var onLogColorsChanged: (() -> Void)?
+    /// Keeps the picture on screen while a conversion is put in place, and lets it go (`VideoRenderer`).
+    var onHoldPicture: (() -> UInt64?)?
+    var onReleasePicture: ((UInt64) -> Void)?
     /// Delays of the current file in seconds, as the core remembers them.
     var subtitleDelay = 0.0
     var audioDelay = 0.0

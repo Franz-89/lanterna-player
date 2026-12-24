@@ -13,7 +13,6 @@ fs.mkdirSync(mediaDir, { recursive: true });
 fs.mkdirSync(outDir, { recursive: true });
 
 const renderGlFlags = process.platform === 'win32' ? ['--gl=angle', '--concurrency=8'] : [];
-const stillGlFlags = process.platform === 'win32' ? ['--gl=angle'] : [];
 
 const run = (cmd, args) => {
   console.log(`\n> ${cmd} ${args.join(' ')}`);
@@ -61,7 +60,7 @@ run('ffmpeg', [
   '-color_trc',
   'bt709',
   '-crf',
-  '24',
+  '26',
   '-preset',
   'medium',
   '-c:a',
@@ -91,7 +90,7 @@ run('ffmpeg', [
   '-color_trc',
   'bt709',
   '-crf',
-  '25',
+  '27',
   '-preset',
   'medium',
   '-c:a',
@@ -103,19 +102,9 @@ run('ffmpeg', [
   final720,
 ]);
 
-// 3. Render 1920x1080 poster frame (Scene 3: lighthouse + Lanterna glass tracks overlay + subtitle)
-run(process.execPath, [
-  remotionCli,
-  'still',
-  'src/index.ts',
-  'Tour',
-  finalPoster,
-  '--frame=412',
-  ...stillGlFlags,
-  '--image-format=jpeg',
-  '--jpeg-quality=82',
-  '--overwrite',
-]);
+// 3. Poster and page stills, then the seek preview sprite from the 720p file
+run(process.execPath, ['scripts/page-stills.mjs']);
+run(process.execPath, ['scripts/thumbs.mjs']);
 
 for (const file of [final1080, final720, finalPoster]) {
   const bytes = fs.statSync(file).size;
