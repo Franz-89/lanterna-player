@@ -1,6 +1,7 @@
 //! HEIC and AVIF pictures that their file turns and mirrors (`irot`, `imir`), against the real libmpv.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::common::mpv::run_mpv;
@@ -32,9 +33,14 @@ fn off(path: &Path, expected: &image::RgbImage) -> Option<f64> {
 
 fn open(f: &Fixture, path: &Path) {
     let before = f.rec.loaded.lock().unwrap().len();
+    let restarts = f.rec.restarts.load(Ordering::SeqCst);
     f.player.open(path).unwrap();
     wait_for(20, "file loaded", || {
         f.rec.loaded.lock().unwrap().len() > before
+    });
+    // Until then mpv shows the picture before, and says its turn.
+    wait_for(20, "a frame of this file", || {
+        f.rec.restarts.load(Ordering::SeqCst) > restarts
     });
     wait_for(20, "the first frame", || {
         !prop(f, "video-out-params/rotate").is_empty()
@@ -145,6 +151,10 @@ fn a_picture_in_tiles_is_turned_by_the_user_and_leaves_nothing_behind() {
         let bytes = [&heif(Codec::Hevc, true, turned), &size[..], b"mpvd", CLIP].concat();
         let path = dir.path().join("tiles.heic");
         std::fs::write(&path, bytes).unwrap();
+        // The turn of a file that cannot be written stays one of the view.
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
         open(&f, &path);
         assert_eq!(f.player.source_rotation().unwrap(), 90);
 
@@ -236,11 +246,15 @@ fn a_picture_in_tiles_keeps_its_colours() {
                 path
             };
 
+            // For a moment after a file opens mpv still says some colours of the one before.
+            let wait_for_colours = |what: &str, primaries: &str, gamma: &str| {
+                wait_for(10, what, || {
+                    (shown("primaries"), shown("gamma")) == (primaries.into(), gamma.into())
+                });
+            };
+
             open(&f, &write("hdr", true, &pq));
-            assert_eq!(
-                (shown("primaries"), shown("gamma")),
-                ("bt.2020".into(), "pq".into())
-            );
+            wait_for_colours("the colours of HDR", "bt.2020", "pq");
 
             let ready = f.rec.edit_ready.lock().unwrap().len();
             f.player.edit_begin().unwrap();
@@ -263,14 +277,11 @@ fn a_picture_in_tiles_keeps_its_colours() {
                     &write(if tiles { "tiles" } else { "whole" }, tiles, &p3),
                 );
                 if tiles {
-                    let colours = || (shown("primaries"), shown("gamma"));
-                    assert_eq!(colours(), ("display-p3".into(), "srgb".into()));
+                    wait_for_colours("the colours of the tiles", "display-p3", "srgb");
                     f.player.set_rotation(180).unwrap();
                     wait_for(10, "the turn", || prop(&f, "vf").contains("rotate=270"));
                     // Not known for a moment while mpv changes the filter.
-                    wait_for(10, "the colours after the turn", || {
-                        colours() == ("display-p3".into(), "srgb".into())
-                    });
+                    wait_for_colours("the colours after the turn", "display-p3", "srgb");
                     f.player.set_rotation(0).unwrap();
                 }
                 let ready = f.rec.edit_ready.lock().unwrap().len();
