@@ -127,7 +127,7 @@ Who owns what in a run (call):
 │        In una cittadina sul mare.         │
 ├───────────────────────────────────────────┤
 │ Transcribing 34%                   [Stop] │
-│ [Translate]  [Copy]  [Save…]              │
+│ [Translate…]  [Copy]  [Save…]             │
 └───────────────────────────────────────────┘
 ```
 
@@ -142,17 +142,18 @@ Who owns what in a run (call):
 ### First use: download
 
 - Owner: the first time, the same notice as for subtitles says that the model will be downloaded, with names, sizes, total and folder. Nothing downloads without a yes. Refusing goes back to the empty panel.
-- The same applies to the translation model, the first time Translate is used.
+- The same applies to the translation model, the first time a language is chosen.
 - Models are shared with film subtitles: whatever is already on the PC is not downloaded again.
 - The words fit audio: "To transcribe audio, Lanterna downloads on this PC: …". The subtitle notice keeps its words.
 
 ### Translation
 
-- Translate uses the target language film subtitles use: the first preferred language, else the interface language. The button names it.
+- The user chooses the language (owner request): "Translate…" opens a menu of the languages the translation model supports, and choosing one translates into it. The choice is remembered for all files in its own setting; film subtitles do not read it. Until there is one, the checked language is the first preferred subtitle language, else the interface language.
+- The button is there whenever there is text and no translation runs, also over a complete one. Another language replaces the lines of the one before; what is saved for it is shown without a second run.
 - It can start while the transcription is still running, and follows it.
 - Each translation is under its phrase, matched by time. A phrase that could not be translated shows only the original.
 - Once there is a translation the button shows or hides it.
-- When the audio is already in the target language the button is off and says why.
+- The language of the audio is in the menu but off, and says why.
 - Call: translation never starts by itself for audio. The automatic option remains for film subtitles.
 
 ### Copy and Save

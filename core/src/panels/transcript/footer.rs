@@ -1,6 +1,6 @@
 //! The footer of the panel: which buttons and which message exist in each state, and where they sit. A button
-//! that cannot be used is absent; only Translate, when it would do nothing now (audio already in the language,
-//! a TV playing, a file being opened), and Save, while the text is being made, stay and are off.
+//! that cannot be used is absent; only Translate, when it would do nothing now (a TV playing, a file being
+//! opened), and Save, while the text is being made, stay and are off.
 //!
 //! The first row has the message, then the second button of the translation when there are two, then what starts
 //! or stops the transcription. The second row has the button of the translation, Copy and Save. A failure that
@@ -190,12 +190,12 @@ impl Footer {
                 }
                 Some(stop)
             }
-            Translation::Ready => None,
             _ if !has_lines => None,
-            Translation::SameLanguage => {
-                Some(button(Part::Translate, false, "transcript_same_language"))
-            }
-            Translation::None | Translation::Partial | Translation::Failed(_) => Some(button(
+            // Also over a complete translation: another language can be chosen.
+            Translation::None
+            | Translation::Partial
+            | Translation::Ready
+            | Translation::Failed(_) => Some(button(
                 Part::Translate,
                 view.can_translate,
                 "transcript_translate",

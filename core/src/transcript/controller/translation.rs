@@ -2,7 +2,6 @@
 //! for, and the one that goes on by itself when the text it had caught up with grows.
 
 use super::*;
-use crate::speech::lang;
 use crate::speech::request::{TranslationLookup, TranslationRequest, Verdicts};
 use crate::speech::run::{Source, TFail, TOutcome, TPhase, TranslateEvent};
 
@@ -27,6 +26,8 @@ pub(super) struct Translated {
     looking_up: Option<u64>,
     /// How far the run that caught up with the text had got.
     percent: u8,
+    /// A language was chosen and waits for the lookup of what is saved for it.
+    wanted: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -46,8 +47,11 @@ impl Controller {
                 percent: run.percent,
             };
         }
-        if self.same_language(&self.target()) {
-            return Translation::SameLanguage;
+        if self.translated.wanted {
+            return Translation::Working {
+                phase: TPhase::Preparing,
+                percent: 0,
+            };
         }
         if self.following() {
             return Translation::Working {
@@ -65,9 +69,7 @@ impl Controller {
 
     /// The audio is in `target` already, by what the user fixed or what was heard.
     pub(super) fn same_language(&self, target: &str) -> bool {
-        let spoken = self.settings.speech_language.as_deref();
-        spoken
-            .or(self.entry.language.as_deref())
+        self.audio_language()
             .is_some_and(|spoken| lang::is_same_language(spoken, target))
     }
 
@@ -76,21 +78,24 @@ impl Controller {
         let key = self.entry.text.key();
         self.run.is_some()
             && !matches!(self.translated.end, Some(End::Complete))
-            && self
-                .follow
-                .as_ref()
-                .is_some_and(|f| key.is_none_or(|key| key == f.key))
+            && self.follow.as_ref().is_some_and(|f| {
+                !self.same_language(&f.target) && key.is_none_or(|key| key == f.key)
+            })
     }
 
-    /// Translate would do something: start a translation, or say that the models are being
-    /// deleted. False with no text, while one runs, when it is done, for audio in the target
-    /// language, while casting, while another file is being opened and while a translation that
-    /// caught up waits for more text.
+    /// The button that opens the languages would do something: there is a text, no translation is
+    /// at work or waited for, and neither a cast nor another file being opened holds it back.
     pub fn can_translate(&self) -> bool {
-        !self.following() && self.could_translate()
+        self.translating.is_none()
+            && !self.translated.wanted
+            && !self.following()
+            && !self.loading
+            && !self.casting
+            && self.media.is_some()
+            && self.entry.text.srt.is_some()
     }
 
-    /// A translation of the text can start.
+    /// A run into the current target can start.
     fn could_translate(&self) -> bool {
         let done = matches!(self.translated.end, Some(End::Complete));
         let target = self.target();
@@ -103,17 +108,53 @@ impl Controller {
             && !self.same_language(&target)
     }
 
-    /// The button.
-    pub(super) fn translate(&mut self, a: &mut Actions) {
-        let Some(key) = self.entry.text.key().filter(|_| self.can_translate()) else {
+    /// A language of the menu. Another one than the current drops its lines; what is saved for it is
+    /// shown first, and a run starts only for what is missing.
+    pub(super) fn translate(&mut self, code: &str, a: &mut Actions) {
+        let Some(target) = lang::transcript_target(code)
+            .filter(|target| self.can_translate() && !self.same_language(target))
+        else {
             return;
         };
         if self.models_deleting {
             a.push(Action::ModelsBusy);
             return;
         }
-        self.start_translation(key, a);
+        if target != self.target() {
+            self.drop_translation(a);
+        }
+        if self.settings.transcript_language.as_deref() != Some(target) {
+            self.settings.transcript_language = Some(target.to_string());
+            a.push(Action::KeepTranscriptLanguage(target.to_string()));
+        }
         self.show_translations = true;
+        self.follow = None;
+        if !self.translated.looked || self.translated.looking_up.is_some() {
+            self.translated.wanted = true;
+        } else {
+            self.start_asked(a);
+        }
+    }
+
+    /// The run the user asked for, unless it is complete already. For audio that seems to be in the
+    /// target by now it waits for the language to change.
+    fn start_asked(&mut self, a: &mut Actions) {
+        self.translated.wanted = false;
+        let target = self.target();
+        if self.same_language(&target) {
+            self.follow = self.followed(target);
+        } else if let Some(key) = self.entry.text.key()
+            && self.could_translate()
+            && !self.models_deleting
+        {
+            self.start_translation(key, a);
+        }
+    }
+
+    /// Nothing that was asked for starts any more.
+    pub(super) fn forget_asked(&mut self) {
+        self.follow = None;
+        self.translated.wanted = false;
     }
 
     /// Starts the translation of the entry `key`; the caller has seen that it can.
@@ -150,7 +191,7 @@ impl Controller {
         self.translated.end = None;
         self.translated.looked = true;
         self.translated.looking_up = None;
-        self.follow = None;
+        self.forget_asked();
     }
 
     /// A saved translation that gives no line is forgotten, so that Translate is offered: the run
@@ -202,14 +243,12 @@ impl Controller {
         self.translated.looking_up = Some(request);
     }
 
-    /// The audio turned out to be in the target of the run: it is dropped, and waits for the
-    /// language to change, since the user asked for it.
+    /// The audio turned out to be in the target of the run, or of the language just chosen: it is
+    /// dropped, and waits for the language to change, since the user asked for it.
     pub(super) fn drop_needless_translation(&mut self, a: &mut Actions) {
-        let running = self.translating.as_ref();
-        let Some(target) = running
-            .filter(|run| self.same_language(&run.target))
-            .map(|run| run.target.clone())
-        else {
+        let running = self.translating.as_ref().map(|run| run.target.clone());
+        let asked = running.or_else(|| self.translated.wanted.then(|| self.target()));
+        let Some(target) = asked.filter(|target| self.same_language(target)) else {
             return;
         };
         self.drop_translation(a);
@@ -286,11 +325,18 @@ impl Controller {
                     self.translated.text.srt = Some(srt);
                     self.translated.end = complete.then_some(End::Complete);
                 }
+                if self.translated.wanted {
+                    self.start_asked(a);
+                }
             }
             TranslateEvent::LookupAbandoned { request } => {
-                self.translated
+                let lost = self
+                    .translated
                     .looking_up
                     .take_if(|asked| *asked == request);
+                if lost.is_some() && self.translated.wanted {
+                    self.start_asked(a);
+                }
             }
             // Of the settings, of the subtitles and of the application.
             TranslateEvent::Calibrating { .. }

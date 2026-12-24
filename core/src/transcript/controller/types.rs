@@ -84,8 +84,6 @@ pub enum Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Translation {
     None,
-    /// The audio is in the language translations go into.
-    SameLanguage,
     Working {
         phase: TPhase,
         percent: u8,
@@ -135,7 +133,8 @@ pub enum Input<'a> {
     /// "Transcribe", "Continue" or "Try again".
     Start,
     Stop,
-    Translate,
+    /// A language of the translation menu was chosen (`menu::transcript_language_menu`).
+    Translate(String),
     StopTranslation,
     ShowTranslations(bool),
     /// Something a thread of a run says.
@@ -162,6 +161,8 @@ pub enum Action {
     Ask(Question),
     /// Keep the measured speed of the turbo model in the settings.
     KeepTurboSpeed(f64),
+    /// Keep the chosen language of the transcript (`Settings::transcript_language`) in the settings.
+    KeepTranscriptLanguage(String),
     /// Keep the processor check in the settings.
     KeepCpuCheck(CpuCheck),
     /// What was asked for cannot start while the models are deleted: say it as the subtitles do

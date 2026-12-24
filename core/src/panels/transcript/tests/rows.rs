@@ -102,12 +102,6 @@ fn every_part_sits_in_its_row() {
         (Ready, T::None, plain(), vec![vec![Translate, Copy, Save]]),
         (
             Ready,
-            T::SameLanguage,
-            plain(),
-            vec![vec![Translate, Copy, Save]],
-        ),
-        (
-            Ready,
             translating(),
             plain(),
             vec![vec![StopTranslation, Copy, Save]],
@@ -116,9 +110,9 @@ fn every_part_sits_in_its_row() {
             Ready,
             T::Ready,
             translated(),
-            vec![vec![ShowTranslations, Copy, Save]],
+            vec![vec![ShowTranslations], vec![Translate, Copy, Save]],
         ),
-        (Ready, T::Ready, plain(), vec![vec![Copy, Save]]),
+        (Ready, T::Ready, plain(), vec![vec![Translate, Copy, Save]]),
         (
             Ready,
             T::Failed(TFail::Engine),
@@ -138,7 +132,7 @@ fn every_part_sits_in_its_row() {
             casting,
             T::Ready,
             translated(),
-            vec![vec![ShowTranslations, Copy, Save]],
+            vec![vec![ShowTranslations], vec![Translate, Copy, Save]],
         ),
     ];
     for (status, translation, shown, expected) in cases {

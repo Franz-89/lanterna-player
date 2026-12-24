@@ -106,6 +106,8 @@ pub enum MenuAction {
     SpeechToggle,
     /// The language of the speech to recognize; `None` detects it.
     SpokenLanguage(Option<String>),
+    /// The language to translate the transcript into.
+    TranscriptLanguage(String),
     /// Translates the selected subtitles, or stops the translation (or its download) that runs.
     TranslateToggle,
     /// Opens or closes the transcript panel.
@@ -196,6 +198,7 @@ impl From<core::Action> for MenuAction {
             A::ToggleKeepSubStyle => MenuAction::ToggleKeepSubStyle,
             A::SpeechToggle => MenuAction::SpeechToggle,
             A::SpokenLanguage(v) => MenuAction::SpokenLanguage(v),
+            A::TranscriptLanguage(v) => MenuAction::TranscriptLanguage(v),
             A::TranslateToggle => MenuAction::TranslateToggle,
             A::ToggleTranscript => MenuAction::ToggleTranscript,
             A::OutputDevice(v) => MenuAction::OutputDevice(v),

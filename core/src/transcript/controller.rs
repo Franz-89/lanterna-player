@@ -25,6 +25,7 @@ use crate::settings::Settings;
 use crate::speech::catalog::CpuCheck;
 use crate::speech::events::question_open;
 use crate::speech::follow::Follow;
+use crate::speech::lang;
 use crate::speech::request::RecognitionRequest;
 use crate::speech::run::{
     Fail, Lookup, Outcome, Phase, SpeechEvent, models_busy, restarts_percent, rounded_speed,
@@ -232,9 +233,9 @@ impl Controller {
                 }
                 self.stop_recognition(a);
             }
-            Input::Translate => self.translate(a),
+            Input::Translate(code) => self.translate(&code, a),
             Input::StopTranslation => {
-                self.follow = None;
+                self.forget_asked();
                 self.stop_translation(a);
             }
             Input::ShowTranslations(show) => self.show_translations = show,
@@ -307,9 +308,21 @@ impl Controller {
         self.show_translations
     }
 
-    /// The language the text is translated into.
+    /// The language of the audio, fixed by the user or heard, while it is known.
+    pub fn audio_language(&self) -> Option<&str> {
+        let fixed = self.settings.speech_language.as_deref();
+        fixed.or(self.entry.language.as_deref())
+    }
+
+    /// The language the text is translated into: the one chosen for the transcripts, else the one the
+    /// subtitles would be translated into.
     pub fn target(&self) -> String {
-        translation_target(&self.settings.subtitle_languages, &self.interface)
+        let chosen = self.settings.transcript_language.as_deref();
+        if let Some(chosen) = chosen.and_then(lang::transcript_target) {
+            return chosen.to_string();
+        }
+        let default = translation_target(&self.settings.subtitle_languages, &self.interface);
+        lang::transcript_target(&default).map_or(default, str::to_string)
     }
 
     /// There is some text and nothing is running.
@@ -539,7 +552,7 @@ impl Controller {
 
     fn stop_all(&mut self, a: &mut Actions) {
         self.stop_recognition(a);
-        self.follow = None;
+        self.forget_asked();
         self.stop_translation(a);
     }
 

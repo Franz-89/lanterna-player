@@ -7,6 +7,25 @@ pub const UI_LANGUAGES: [&str; 10] = [
     "it", "en", "es", "fr", "de", "pt-BR", "ru", "zh-Hans", "ja", "ko",
 ];
 
+/// The languages a transcript can be translated into, in the order of the spoken-language menu:
+/// those of [`crate::media::tracks::PREFERRED_LANGUAGES`] that the translation model supports. Its
+/// model cards (huggingface.co/tencent/Hy-MT3-1.8B and -7B, read on 2026-12-24) list all of them.
+/// Portuguese and Chinese are the variants of the interface.
+pub const TRANSCRIPT_TARGETS: [&str; 10] = [
+    "it", "en", "fr", "de", "es", "pt-BR", "ja", "ko", "zh-Hans", "ru",
+];
+
+/// The entry of [`TRANSCRIPT_TARGETS`] that `tag` names: itself, or a tag without a region or a
+/// script (`pt`, `por`, `zh`). `zh-Hant` and `pt-PT` are not among them.
+pub fn transcript_target(tag: &str) -> Option<&'static str> {
+    let tag = tag.trim();
+    let bare = !tag.contains(['-', '_']);
+    TRANSCRIPT_TARGETS.into_iter().find(|target| {
+        target.eq_ignore_ascii_case(tag)
+            || (bare && canonical_language(target) == canonical_language(tag))
+    })
+}
+
 /// English names of whisper's languages, by ISO 639-1 code.
 const NAMES: &[(&str, &str)] = &[
     ("it", "Italian"),

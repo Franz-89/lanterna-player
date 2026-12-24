@@ -3,6 +3,7 @@
 //! Every run it starts must have been asked for, and every line must be of what is open.
 
 use super::*;
+use crate::speech::lang::transcript_target;
 use crate::speech::source::translation_target;
 
 const SEEDS: u64 = 1000;
@@ -37,6 +38,8 @@ enum Kind {
     Text,
     /// The recognition at work ends with the whole text done.
     Done,
+    /// The lookup of a saved translation is answered, or lost.
+    Looked,
     Show,
     Other,
 }
@@ -59,6 +62,8 @@ struct World {
     told: bool,
     /// The same for one dropped because the audio seemed to be in its target; a Stop ends this wait.
     dropped: bool,
+    /// A language was chosen and may start once what is saved for it is known.
+    asked: bool,
     /// The whole text of the entry was recognized here.
     complete: bool,
     /// A read of the saved text of the entry gave no line: it may count as not saved.
@@ -91,6 +96,15 @@ impl World {
     fn forget(&mut self) {
         self.caught_up = false;
         self.dropped = false;
+        self.asked = false;
+    }
+
+    fn target(&self, interface: &str) -> String {
+        let chosen = self.settings.transcript_language.as_deref();
+        if let Some(chosen) = chosen.and_then(transcript_target) {
+            return chosen.to_string();
+        }
+        translation_target(&self.settings.subtitle_languages, interface)
     }
 
     fn new_entry(&mut self) {
@@ -143,15 +157,16 @@ impl World {
                 }
                 Action::Translate(request) => {
                     assert!(open && !self.casting && !self.shut, "seed {seed}");
-                    let followed =
-                        matches!(kind, Kind::Text | Kind::Done) && (self.caught_up || self.dropped);
+                    let waited = self.caught_up || self.dropped || self.asked;
+                    let followed = matches!(kind, Kind::Text | Kind::Done) && waited;
+                    let answered = kind == Kind::Looked && self.asked;
                     self.forget();
                     // Before the first news of its surroundings it has no interface language.
                     let interface = if self.told { "en" } else { "" };
-                    let target = translation_target(&self.settings.subtitle_languages, interface);
+                    let target = self.target(interface);
                     assert_eq!(request.target, target, "seed {seed}");
                     assert!(
-                        kind == Kind::Translate || followed,
+                        kind == Kind::Translate || followed || answered,
                         "seed {seed}: unasked translation"
                     );
                     assert!(!self.deleting, "seed {seed}");
@@ -184,6 +199,17 @@ impl World {
                 Action::ModelsBusy => {
                     assert!(self.deleting, "seed {seed}");
                     assert!(matches!(kind, Kind::Start | Kind::Translate), "seed {seed}");
+                }
+                // The app writes it down; another target drops what was asked for.
+                Action::KeepTranscriptLanguage(code) => {
+                    assert_eq!(kind, Kind::Translate, "seed {seed}");
+                    let interface = if self.told { "en" } else { "" };
+                    let before = self.target(interface);
+                    self.settings.transcript_language = Some(code.clone());
+                    if self.target(interface) != before {
+                        self.caught_up = false;
+                        self.dropped = false;
+                    }
                 }
                 Action::Ask(_)
                 | Action::KeepTurboSpeed(_)
@@ -328,6 +354,10 @@ impl World {
             }
             1 => {
                 let (request, target) = random.pick(&self.saved)?;
+                if random.below(8) == 0 {
+                    let lost = TranslateEvent::LookupAbandoned { request };
+                    return Some(SpeechEvent::Translate(lost));
+                }
                 let srt = format!("/s/tr-{}.srt", random.below(2));
                 Some(SpeechEvent::Translate(TranslateEvent::Cached {
                     request,
@@ -414,10 +444,12 @@ fn any_order_of_inputs_keeps_the_rules() {
                             .pick(&["it".to_string(), "it".into(), "en".into()])
                             .unwrap(),
                     ];
-                    if target != world.settings.subtitle_languages {
+                    let before = world.target("en");
+                    world.settings.subtitle_languages = target;
+                    // A chosen language is above the preference.
+                    if world.target("en") != before {
                         world.forget();
                     }
-                    world.settings.subtitle_languages = target;
                     world.casting = random.below(6) == 0;
                     if world.casting {
                         world.forget();
@@ -450,7 +482,9 @@ fn any_order_of_inputs_keeps_the_rules() {
                 }
                 10 | 11 => {
                     kind = Kind::Translate;
-                    Input::Translate
+                    world.asked = true;
+                    let code = random.pick(&["it", "it", "en", "fr", "nl"]).unwrap();
+                    Input::Translate(code.into())
                 }
                 12 if random.chance() => {
                     world.forget();
@@ -493,7 +527,13 @@ fn any_order_of_inputs_keeps_the_rules() {
                 n => {
                     let next = match n < 24 {
                         true => world.event(&mut random),
-                        false => world.answer(&mut random).map(|e| (e, Kind::Other)),
+                        false => world.answer(&mut random).map(|event| {
+                            let kind = match event {
+                                SpeechEvent::Translate(_) => Kind::Looked,
+                                _ => Kind::Other,
+                            };
+                            (event, kind)
+                        }),
                     };
                     let Some(next) = next else { continue };
                     (event, kind) = next;
@@ -526,7 +566,8 @@ fn any_order_of_inputs_keeps_the_rules() {
                 assert!(working, "{at}");
             } else if working {
                 assert!(
-                    world.recognising.is_some() && (world.caught_up || world.dropped),
+                    world.asked
+                        || world.recognising.is_some() && (world.caught_up || world.dropped),
                     "{at}: at work with nothing"
                 );
             }

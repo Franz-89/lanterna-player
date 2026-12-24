@@ -55,11 +55,10 @@ fn statuses() -> Vec<State> {
     ]
 }
 
-fn translations() -> [Translation; 7] {
+fn translations() -> [Translation; 6] {
     let working = |phase| Translation::Working { phase, percent: 7 };
     [
         Translation::None,
-        Translation::SameLanguage,
         working(TPhase::Translating),
         working(TPhase::Downloading),
         Translation::Partial,
@@ -94,7 +93,6 @@ fn check(
     let translated = shown.iter().any(|line| line.translation.is_some());
     let translate = match translation {
         Translation::Working { .. } => Some(StopTranslation),
-        Translation::Ready => None,
         _ => has_lines.then_some(Translate),
     };
     let show = translated.then_some(ShowTranslations);
@@ -121,8 +119,7 @@ fn check(
         Save,
     ] {
         let there = expected.contains(&part);
-        let same = translation == Translation::SameLanguage;
-        let off = (part == Translate && (same || !can_translate)) || (part == Save && !can_save);
+        let off = (part == Translate && !can_translate) || (part == Save && !can_save);
         assert_eq!(panel.part_rect(part).is_some(), there, "{case} {part:?}");
         assert_eq!(panel.label(part).is_some(), there, "{case} {part:?}");
         assert_eq!(panel.enabled(part), there && !off, "{case} {part:?}");
@@ -143,12 +140,11 @@ fn check(
     let start = start_label.filter(|_| expected.contains(&Start));
     assert_eq!(panel.label(Start).map(|l| l.id), start, "{case}");
     if expected.contains(&Translate) {
-        let label = if translation == Translation::SameLanguage {
-            "transcript_same_language"
-        } else {
-            "transcript_translate"
-        };
-        assert_eq!(panel.label(Translate).map(|l| l.id), Some(label), "{case}");
+        assert_eq!(
+            panel.label(Translate).map(|l| l.id),
+            Some("transcript_translate"),
+            "{case}"
+        );
     }
     if expected.contains(&StopTranslation) {
         let label = if matches!(status, Status::Working { .. }) {
