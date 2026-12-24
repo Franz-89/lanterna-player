@@ -5,9 +5,9 @@ description: How core reads a picture at full resolution, runs the editor chain 
 tags: [core, image, editor, save, exif, xmp, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T13:28:17+01:00
+timestamp: 2026-12-24T14:16:39+01:00
 covers: [core/src/image/save.rs, core/src/image/save/**]
-src_hash: 8ef6b7fb5b42
+src_hash: 75550bccd884
 ---
 PURPOSE: turn a photo and its `Adjustments` into a file. The original is the user's own: every doubt ends in a refusal with the file untouched, and what the new file lacks is always reported.
 ENTRY: `save(&SaveRequest, &AtomicBool)` → `Saved` (path, format, size, `dropped`, identity); `can_edit`, `can_overwrite` → `Refusal` with the reason for the apps; `will_lack(path, &Adjustments)` → what the new file will lack, for a warning before an overwrite (save.rs, policy.rs).
@@ -16,7 +16,7 @@ RULES:
 - JPEG gives JPEG; HEIC and camera RAW give JPEG; everything else gives PNG (16 bit stays 16 bit).
 - A copy is `<stem>-edited.<ext>`, then `-edited-2`; it is made with a link or `create_new`, never over an existing file.
 - Overwriting is refused for RAW, gain map, motion photo, Live Photo, a JPEG with other pictures in its MPF index (depth map, second view), a damaged file, another output format or a wrong extension, a read-only file and a file changed since it was read.
-- Sources: JPEG and PNG in core; JPEG XL, SVG, ICO, JPEG XR, JP2 and RAW through prepare.rs; the rest through a headless libmpv (`vo=image`), which turns the picture upright (one in tiles with filters, as features/image-formats says) but does not apply the profile ∴ containers.rs reads the ICC of WebP, AVIF, HEIF and TIFF. EXR, Radiance, DPX, PFM and HDR video colours are not editable.
+- Sources: JPEG and PNG in core; JPEG XL, SVG, ICO, JPEG XR, JP2 and RAW through prepare.rs; the rest through a headless libmpv (`vo=image`), which turns the picture upright (one in tiles with a filter that also names its colours, as features/image-formats says ∴ HDR in tiles is refused like any other) but does not apply the profile ∴ containers.rs reads the ICC of WebP, AVIF, HEIF and TIFF. EXR, Radiance, DPX, PFM and HDR video colours are not editable.
 - EXIF is changed in place so that maker note offsets stay valid: orientation 1, new sizes, no thumbnail, no Live Photo identifier. RAW, TIFF, JPEG XL, JPEG XR and JP2 get a small new block from an allow-list (meta/exif/shooting.rs). GPS stays.
 - XMP (xmp.rs) is edited by name in plain well-formed XML: orientation, sizes, no `crs:`. A packet about a gain map, a clip or an extended part, or one the parser does not take, is left out whole.
 - IPTC captions, comments and PNG texts stay. What is left out is in `Saved::dropped`; `carry` in save.rs decides it for `save` and `will_lack` alike.

@@ -159,8 +159,7 @@ impl Shared {
             .unwrap_or_else(|_| lock(&self.image_view).source_rotation)
             / 90;
         let view_turns = self.added_turn() / 90;
-        let primaries = self.mpv.get_property_string("video-params/primaries");
-        let converted = primaries.is_ok_and(|p| {
+        let converted = self.shown_primaries().is_some_and(|p| {
             !matches!(
                 p.as_str(),
                 "" | "auto" | "bt.709" | "bt.601-525" | "bt.601-625"

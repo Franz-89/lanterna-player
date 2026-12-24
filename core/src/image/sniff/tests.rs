@@ -111,7 +111,7 @@ fn gif_animation_delays_and_loop_counts() {
             loop_count: Some(1),
             duration: Some(0.45),
             orientation: 1,
-            tiled: false,
+            tiles: None,
         })
     );
 
@@ -255,7 +255,7 @@ fn avif_and_heif_brand_precedence() {
             loop_count: None,
             duration: None,
             orientation: 1,
-            tiled: false,
+            tiles: None,
         })
     );
 

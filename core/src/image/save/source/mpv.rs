@@ -73,14 +73,14 @@ pub(super) fn decode(
         opt("audio", "no"),
         opt("ytdl", "no"),
     ];
-    if sniffed.tiled {
-        // mpv shows the tiles as they are stored (engine/player/mirror.rs).
+    if let Some(tiles) = sniffed.tiles {
+        // mpv shows the tiles as they are stored, without tags (engine/player/mirror.rs).
         let mut filters = Vec::new();
         if orientation::is_mirrored(sniffed.orientation) {
             filters.push("vflip".to_owned());
         }
         let degrees = orientation::rotation(sniffed.orientation);
-        filters.push(format!("format:rotate={degrees}"));
+        filters.push(tiles.filter(degrees));
         options.push(opt("vf", &filters.join(",")));
     }
     let mpv = Mpv::new(Arc::clone(lib), &options)?;

@@ -1,24 +1,112 @@
-//! The turn and the mirror of the main picture of a HEIC or AVIF file: the item properties `irot` and
-//! `imir`. The orientation in the EXIF block of such a file only informs and is not read.
+//! What mpv does not get from a HEIC or AVIF file: the turn and the mirror of the main picture (the item
+//! properties `irot` and `imir`; the orientation in the EXIF block only informs and is not read) and,
+//! for one in tiles, its colours (`colr`).
 
 use std::io::{Read, Seek};
 
 use crate::common::binary::bmff::{BoxHdr, children, mem_boxes};
 use crate::common::binary::bytes::{be16, be32};
 use crate::common::binary::read_at;
+use crate::image::edit::{ColorSpace, Transfer};
 
 /// Boxes looked at in one list.
 const MAX_BOXES: usize = 4096;
 /// A list of items or of their properties is never read past this size.
 const MAX_LIST: u64 = 1024 * 1024;
 
+/// How far a number of a profile's matrix may be from the one of the space it is taken for.
+const SAME_MATRIX: f32 = 0.01;
+
+/// The colours of a picture in tiles, as the code points of ITU-T H.273; 2 is "not said".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileColours {
+    pub primaries: u8,
+    pub transfer: u8,
+}
+
+impl TileColours {
+    const NOT_SAID: Self = Self {
+        primaries: 2,
+        transfer: 2,
+    };
+
+    /// The code points of an ICC profile that is one of sRGB or Display P3; mpv's filter can name no
+    /// other space a profile may describe.
+    fn of_profile(icc: &[u8]) -> Self {
+        let Ok(space) = ColorSpace::from_icc(icc) else {
+            return Self::NOT_SAID;
+        };
+        if space.transfer() != Transfer::Srgb {
+            return Self::NOT_SAID;
+        }
+        let is = |known: ColorSpace| {
+            let (a, b) = (space.to_srgb(), known.to_srgb());
+            let mut pairs = a.as_flattened().iter().zip(b.as_flattened());
+            pairs.all(|(a, b)| (a - b).abs() < SAME_MATRIX)
+        };
+        let primaries = if is(ColorSpace::srgb()) {
+            1
+        } else if is(ColorSpace::display_p3()) {
+            12
+        } else {
+            return Self::NOT_SAID;
+        };
+        Self {
+            primaries,
+            transfer: 13,
+        }
+    }
+
+    /// mpv's name of the primaries.
+    pub(crate) const fn primaries_name(self) -> Option<&'static str> {
+        Some(match self.primaries {
+            1 => "bt.709",
+            5 => "bt.601-625",
+            6 | 7 => "bt.601-525",
+            9 => "bt.2020",
+            11 => "dci-p3",
+            12 => "display-p3",
+            _ => return None,
+        })
+    }
+
+    /// mpv's name of the transfer curve.
+    const fn gamma_name(self) -> Option<&'static str> {
+        Some(match self.transfer {
+            1 | 6 | 14 | 15 => "bt.1886",
+            4 => "gamma2.2",
+            5 => "gamma2.8",
+            8 => "linear",
+            13 => "srgb",
+            16 => "pq",
+            18 => "hlg",
+            _ => return None,
+        })
+    }
+
+    /// mpv's filter that says the turn of the picture, in degrees, and its colours. What is not said
+    /// gets the defaults a whole picture without tags gets.
+    pub(crate) fn filter(self, degrees: u32) -> String {
+        let mut filter = format!("format:rotate={degrees}");
+        for (option, name) in [
+            ("primaries", self.primaries_name()),
+            ("gamma", self.gamma_name()),
+        ] {
+            if let Some(name) = name {
+                filter.extend([":", option, "=", name]);
+            }
+        }
+        filter
+    }
+}
+
 /// What the file says of its main picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Main {
     /// The turn and the mirror as an EXIF orientation.
     pub(super) orientation: u8,
-    /// The picture is put together from others (`grid`, `iovl`).
-    pub(super) tiled: bool,
+    /// The colours of a picture put together from others (`grid`, `iovl`).
+    pub(super) tiles: Option<TileColours>,
 }
 
 /// `None` when the file has no main picture that can be read.
@@ -43,12 +131,13 @@ pub(super) fn main_picture<R: Read + Seek>(r: &mut R, len: u64) -> Option<Main> 
     let kind = find(b"iinf")
         .and_then(|b| payload(r, b, len))
         .and_then(|b| item_kind(&b, id));
-    let orientation = find(b"iprp")
-        .and_then(|b| turn_and_mirror(r, b, id, len, &mut steps))
-        .unwrap_or(1);
+    let properties = find(b"iprp")
+        .and_then(|b| properties_of(r, b, id, len, &mut steps))
+        .unwrap_or_default();
+    let tiled = matches!(kind.as_ref(), Some(b"grid" | b"iovl"));
     Some(Main {
-        orientation,
-        tiled: matches!(kind.as_ref(), Some(b"grid" | b"iovl")),
+        orientation: turn_and_mirror(r, &properties, len),
+        tiles: tiled.then(|| colours(r, &properties, len)),
     })
 }
 
@@ -88,24 +177,29 @@ fn item_kind(iinf: &[u8], id: u32) -> Option<[u8; 4]> {
         })
 }
 
-fn turn_and_mirror<R: Read + Seek>(
+/// The properties the item `id` has, in its order.
+fn properties_of<R: Read + Seek>(
     r: &mut R,
     iprp: &BoxHdr,
     id: u32,
     len: u64,
     steps: &mut usize,
-) -> Option<u8> {
+) -> Option<Vec<BoxHdr>> {
     let parts = children(r, iprp.content(), iprp.end(), len, steps, 16);
     let part = |kind: &[u8; 4]| parts.iter().find(|b| &b.kind == kind);
     let ipma = payload(r, part(b"ipma")?, len)?;
     let ipco = part(b"ipco")?;
     let properties = children(r, ipco.content(), ipco.end(), len, steps, MAX_BOXES);
+    // Numbers start at 1; 0 stands for none.
+    let property = |number: usize| properties.get(number.checked_sub(1)?).copied();
+    let numbers = numbers_of(&ipma, id)?;
+    Some(numbers.into_iter().filter_map(property).collect())
+}
+
+/// The turn and the mirror `properties` ask for, as an EXIF orientation.
+fn turn_and_mirror<R: Read + Seek>(r: &mut R, properties: &[BoxHdr], len: u64) -> u8 {
     let (mut left_turns, mut mirror) = (0, None);
-    for number in properties_of(&ipma, id)? {
-        // Numbers start at 1; 0 stands for none.
-        let Some(property) = number.checked_sub(1).and_then(|n| properties.get(n)) else {
-            continue;
-        };
+    for property in properties {
         if !matches!(&property.kind, b"irot" | b"imir") {
             continue;
         }
@@ -118,11 +212,33 @@ fn turn_and_mirror<R: Read + Seek>(
             mirror = Some(value[0] & 1);
         }
     }
-    Some(orientation(left_turns, mirror))
+    orientation(left_turns, mirror)
+}
+
+/// The colours `properties` say: a profile counts before code points.
+fn colours<R: Read + Seek>(r: &mut R, properties: &[BoxHdr], len: u64) -> TileColours {
+    let mut said = TileColours::NOT_SAID;
+    for property in properties.iter().filter(|b| &b.kind == b"colr") {
+        let Some(colr) = payload(r, property, len) else {
+            continue;
+        };
+        match colr.split_at_checked(4) {
+            Some((b"prof" | b"rICC", icc)) => return TileColours::of_profile(icc),
+            Some((b"nclx", points)) => {
+                let point = |at| be16(points, at).and_then(|p| u8::try_from(p).ok());
+                said = TileColours {
+                    primaries: point(0).unwrap_or(2),
+                    transfer: point(2).unwrap_or(2),
+                };
+            }
+            _ => {}
+        }
+    }
+    said
 }
 
 /// The numbers of the properties `ipma` gives the item `id`.
-fn properties_of(ipma: &[u8], id: u32) -> Option<Vec<usize>> {
+fn numbers_of(ipma: &[u8], id: u32) -> Option<Vec<usize>> {
     let (version, wide) = (*ipma.first()?, ipma.get(3)? & 1 == 1);
     let entries = be32(ipma, 4)?;
     let mut at = 8;
