@@ -7,6 +7,7 @@ use lanterna_core::media::formats::{
 use super::*;
 
 const DESKTOP: &str = include_str!("../../../data/io.github.franz_89.lanterna-player.desktop");
+const PACKAGE: &str = include_str!("../../../data/io.github.franz_89.lanterna-player.xml");
 const METAINFO: &str =
     include_str!("../../../data/io.github.franz_89.lanterna-player.metainfo.xml");
 
@@ -121,4 +122,30 @@ fn the_desktop_file_only_offers_lanterna() {
     for ext in ["insp", "jxl", "avif", "heic", "cr2", "dng"] {
         assert!(MIME_BY_EXTENSION.iter().any(|(e, _)| *e == ext), "{ext}");
     }
+}
+
+/// The quoted value after `key` on each line of the package file that has it.
+fn package_values(key: &str) -> impl Iterator<Item = &'static str> {
+    PACKAGE
+        .lines()
+        .filter_map(move |l| l.trim().strip_prefix(key)?.split('"').next())
+}
+
+#[test]
+fn the_types_the_app_declares_are_the_ones_its_extensions_map_to() {
+    let declared: Vec<_> = package_values("<mime-type type=\"").collect();
+    let patterns: Vec<_> = package_values("<glob pattern=\"*.").collect();
+    assert_eq!(declared.len(), patterns.len(), "one pattern for each type");
+    for (name, ext) in declared.iter().zip(patterns) {
+        let types = MIME_BY_EXTENSION.iter().find(|(e, _)| *e == ext);
+        assert_eq!(types.map(|(_, t)| t[0]), Some(*name), "{ext}");
+    }
+}
+
+#[test]
+fn the_360_types_name_their_icon_as_the_generic_one_too() {
+    let icons: Vec<_> = package_values("<icon name=\"").collect();
+    assert_eq!(icons.len(), 2);
+    let generic = package_values("<generic-icon name=\"");
+    assert_eq!(generic.filter(|g| icons.contains(g)).count(), 2);
 }
