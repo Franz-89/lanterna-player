@@ -1,6 +1,10 @@
 use std::io::Cursor;
 
-use super::{Main, main_picture};
+use super::{Main, TileColours, main_picture};
+
+#[allow(dead_code, clippy::duplicate_mod)]
+#[path = "../../../tests/common/icc.rs"]
+mod icc;
 
 fn bx(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     let size = (payload.len() as u32 + 8).to_be_bytes();
@@ -63,7 +67,7 @@ fn the_turn_and_the_mirror_of_the_main_picture_are_found() {
         let of = |boxes: &[Vec<u8>], numbers: &[u8]| {
             let boxes = [&[turn(2)], boxes].concat();
             let main = read(&file(7, b"hvc1", &boxes, numbers, wide)).unwrap();
-            assert!(!main.tiled);
+            assert_eq!(main.tiles, None);
             main.orientation
         };
         assert_eq!(of(&[], &[]), 1);
@@ -84,10 +88,61 @@ fn a_picture_made_of_others_is_known() {
         let bytes = file(3, kind, &[bx(b"irot", &[3])], &[1], false);
         let expected = Main {
             orientation: 6,
-            tiled,
+            tiles: tiled.then_some(TileColours::NOT_SAID),
         };
         assert_eq!(read(&bytes), Some(expected));
     }
+}
+
+/// The colours of a picture in tiles whose properties are `boxes`.
+fn colours(boxes: &[Vec<u8>]) -> (u8, u8) {
+    let numbers: Vec<u8> = (1..).take(boxes.len()).collect();
+    let main = read(&file(3, b"grid", boxes, &numbers, false)).unwrap();
+    let colours = main.tiles.unwrap();
+    (colours.primaries, colours.transfer)
+}
+
+#[test]
+fn the_colours_of_tiles_come_from_the_profile_and_else_from_the_code_points() {
+    let points = |primaries: u8, transfer: u8| {
+        bx(
+            b"colr",
+            &[&b"nclx"[..], &[0, primaries, 0, transfer, 0, 9, 0]].concat(),
+        )
+    };
+    let profile = |icc: &[u8]| bx(b"colr", &[b"prof", icc].concat());
+    let p3 = profile(&icc::matrix_profile(icc::P3, &icc::srgb_parametric()));
+    assert_eq!(colours(&[]), (2, 2));
+    assert_eq!(colours(&[points(9, 16)]), (9, 16));
+    assert_eq!(colours(std::slice::from_ref(&p3)), (12, 13));
+    assert_eq!(colours(&[p3.clone(), points(9, 16)]), (12, 13));
+    assert_eq!(colours(&[points(9, 16), p3]), (12, 13));
+    // A space mpv's filter has no name for, and no profile at all.
+    let adobe = icc::matrix_profile(icc::ADOBE, &icc::gamma_curve(2.199_218_8));
+    assert_eq!(colours(&[profile(&adobe)]), (2, 2));
+    assert_eq!(colours(&[profile(b"nothing")]), (2, 2));
+    assert_eq!(colours(&[bx(b"colr", b"nclx\0")]), (2, 2));
+}
+
+#[test]
+fn the_filter_names_only_what_the_file_says() {
+    let filter = |primaries, transfer, degrees| {
+        TileColours {
+            primaries,
+            transfer,
+        }
+        .filter(degrees)
+    };
+    assert_eq!(filter(2, 2, 0), "format:rotate=0");
+    assert_eq!(
+        filter(12, 13, 90),
+        "format:rotate=90:primaries=display-p3:gamma=srgb"
+    );
+    assert_eq!(
+        filter(9, 18, 270),
+        "format:rotate=270:primaries=bt.2020:gamma=hlg"
+    );
+    assert_eq!(filter(200, 16, 0), "format:rotate=0:gamma=pq");
 }
 
 #[test]
