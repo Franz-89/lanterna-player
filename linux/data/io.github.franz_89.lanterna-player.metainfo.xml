@@ -5,16 +5,16 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Lanterna</name>
-  <summary>Watch your videos, listen to your music and view your photos</summary>
-  <summary xml:lang="it">Guarda i tuoi video, ascolta la tua musica e visualizza le tue foto</summary>
-  <summary xml:lang="es">Mira tus vídeos, escucha tu música y ve tus fotos</summary>
-  <summary xml:lang="fr">Regardez vos vidéos, écoutez votre musique et visualisez vos photos</summary>
-  <summary xml:lang="de">Schau dir deine Videos an, höre deine Musik und betrachte deine Fotos</summary>
-  <summary xml:lang="pt_BR">Assista aos seus vídeos, ouça suas músicas e veja suas fotos</summary>
-  <summary xml:lang="ru">Смотрите видео, слушайте музыку и просматривайте фотографии</summary>
-  <summary xml:lang="zh_CN">观看视频，聆听音乐，浏览照片</summary>
-  <summary xml:lang="ja">動画を見たり、音楽を聴いたり、写真を見たり</summary>
-  <summary xml:lang="ko">동영상을 보고 음악을 듣고 사진을 감상해 보세요</summary>
+  <summary>Watch videos, listen to music, view photos and 3D models</summary>
+  <summary xml:lang="it">Guarda i tuoi video, ascolta la tua musica, visualizza foto e modelli 3D</summary>
+  <summary xml:lang="es">Mira tus vídeos, escucha tu música y ve fotos y modelos 3D</summary>
+  <summary xml:lang="fr">Regardez vos vidéos, écoutez votre musique, affichez vos photos et modèles 3D</summary>
+  <summary xml:lang="de">Schau dir Videos an, höre Musik und betrachte Fotos und 3D-Modelle</summary>
+  <summary xml:lang="pt_BR">Assista aos seus vídeos, ouça suas músicas e veja fotos e modelos 3D</summary>
+  <summary xml:lang="ru">Смотрите видео, слушайте музыку, просматривайте фотографии и 3D-модели</summary>
+  <summary xml:lang="zh_CN">观看视频，聆听音乐，浏览照片和 3D 模型</summary>
+  <summary xml:lang="ja">動画や音楽を再生し、写真や3Dモデルを表示</summary>
+  <summary xml:lang="ko">동영상과 음악을 재생하고 사진과 3D 모델을 감상해 보세요</summary>
 
   <developer id="io.github.franz_89">
     <name>Francesco Annunziato</name>
@@ -22,18 +22,18 @@
 
   <description>
     <p>
-      Lanterna is a video, music and photo player that opens quickly and stays out of the way. Open a file, drop it on
+      Lanterna is a player for video, music, photos and 3D models that opens quickly and stays out of the way. Open a file, drop it on
       the window or pick it from the file manager, and it plays.
     </p>
-    <p xml:lang="it">Lanterna è un lettore video, musicale e fotografico che si apre rapidamente e ti lascia spazio. Apri un file, trascinalo sulla finestra o selezionalo dal gestore file e si apre subito.</p>
-    <p xml:lang="es">Lanterna es un reproductor de vídeo, música y fotos que se abre rápidamente y no estorba. Abre un archivo, arrástralo a la ventana o selecciónalo desde el gestor de archivos y se abrirá al instante.</p>
-    <p xml:lang="fr">Lanterna est un lecteur vidéo, musical et photo qui s’ouvre rapidement et se fait discret. Ouvrez un fichier, déposez-le sur la fenêtre ou sélectionnez-le dans le gestionnaire de fichiers, et il s’ouvre aussitôt.</p>
-    <p xml:lang="de">Lanterna ist ein Player für Videos, Musik und Fotos, der schnell startet und sich im Hintergrund hält. Öffne eine Datei, ziehe sie auf das Fenster oder wähle sie im Dateimanager aus, und sie wird sofort geöffnet.</p>
-    <p xml:lang="pt_BR">Lanterna é um reprodutor de vídeos, músicas e fotos que abre rapidamente e não atrapalha. Abra um arquivo, arraste-o para a janela ou selecione-o no gerenciador de arquivos, e ele será aberto na hora.</p>
-    <p xml:lang="ru">Lanterna — это проигрыватель видео, музыки и фотографий, который быстро открывается и не отвлекает. Откройте файл, перетащите его в окно или выберите в файловом менеджере, и он сразу откроется.</p>
-    <p xml:lang="zh_CN">Lanterna 是一款视频、音乐和照片播放器，启动迅速，简洁省心。打开文件、将文件拖到窗口中，或从文件管理器中选择文件，即可立即打开。</p>
-    <p xml:lang="ja">Lanternaは、すばやく起動して操作の邪魔をしない動画・音楽・写真プレーヤーです。ファイルを開くか、ウィンドウにドロップするか、ファイルマネージャーから選ぶと、すぐに開きます。</p>
-    <p xml:lang="ko">Lanterna는 빠르게 열리고 사용을 방해하지 않는 동영상, 음악 및 사진 플레이어입니다. 파일을 열거나 창에 끌어다 놓거나 파일 관리자에서 선택하면 바로 열립니다.</p>
+    <p xml:lang="it">Lanterna è un lettore per video, musica, foto e modelli 3D che si apre rapidamente e ti lascia spazio. Apri un file, trascinalo sulla finestra o selezionalo dal gestore file e si apre subito.</p>
+    <p xml:lang="es">Lanterna es un reproductor de vídeo, música, fotos y modelos 3D que se abre rápidamente y no estorba. Abre un archivo, arrástralo a la ventana o selecciónalo desde el gestor de archivos y se abrirá al instante.</p>
+    <p xml:lang="fr">Lanterna est un lecteur pour vidéos, musique, photos et modèles 3D qui s’ouvre rapidement et se fait discret. Ouvrez un fichier, déposez-le sur la fenêtre ou sélectionnez-le dans le gestionnaire de fichiers, et il s’ouvre aussitôt.</p>
+    <p xml:lang="de">Lanterna ist ein Player für Videos, Musik, Fotos und 3D-Modelle, der schnell startet und sich im Hintergrund hält. Öffne eine Datei, ziehe sie auf das Fenster oder wähle sie im Dateimanager aus, und sie wird sofort geöffnet.</p>
+    <p xml:lang="pt_BR">Lanterna é um reprodutor de vídeos, músicas, fotos e modelos 3D que abre rapidamente e não atrapalha. Abra um arquivo, arraste-o para a janela ou selecione-o no gerenciador de arquivos, e ele será aberto na hora.</p>
+    <p xml:lang="ru">Lanterna — это проигрыватель видео, музыки, фотографий и 3D-моделей, который быстро открывается и не отвлекает. Откройте файл, перетащите его в окно или выберите в файловом менеджере, и он сразу откроется.</p>
+    <p xml:lang="zh_CN">Lanterna 是一款视频、音乐、照片和 3D 模型播放器，启动迅速，简洁省心。打开文件、将文件拖到窗口中，或从文件管理器中选择文件，即可立即打开。</p>
+    <p xml:lang="ja">Lanternaは、すばやく起動して操作の邪魔をしない動画・音楽・写真・3Dモデル対応プレーヤーです。ファイルを開くか、ウィンドウにドロップするか、ファイルマネージャーから選ぶと、すぐに開きます。</p>
+    <p xml:lang="ko">Lanterna는 빠르게 열리고 사용을 방해하지 않는 동영상, 음악, 사진 및 3D 모델 플레이어입니다. 파일을 열거나 창에 끌어다 놓거나 파일 관리자에서 선택하면 바로 열립니다.</p>
     <ul>
       <li>Plays almost any format, including 4K HEVC and HDR10 (shown in SDR)</li>
       <li xml:lang="it">Riproduce quasi ogni formato, compresi HEVC 4K e HDR10 (mostrato in SDR)</li>
