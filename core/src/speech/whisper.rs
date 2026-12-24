@@ -53,6 +53,7 @@ pub const HALLUCINATIONS: &[&str] = &[
     "Sottotitoli a cura di QTSS",
     "[Musica]",
     "(music)",
+    "*music*",
 ];
 
 fn is_hallucination(text: &str) -> bool {
@@ -123,14 +124,17 @@ pub fn parse_transcript(body: &[u8]) -> Result<Transcript, SpeechError> {
 }
 
 /// Recognizes one WAV chunk (16 kHz mono) on `whisper-server` at `127.0.0.1:<port>`. `language`
-/// is an ISO 639-1 code, or `None` to detect it.
+/// is an ISO 639-1 code, or `None` to detect it. A line ends between words only; `max_line` asks for
+/// lines up to that many characters, `None` leaves their length to the server.
 pub fn transcribe(
     port: u16,
     wav: &[u8],
     language: Option<&str>,
+    max_line: Option<u32>,
     timeout: Duration,
 ) -> Result<Transcript, SpeechError> {
-    let fields = [
+    let limit = max_line.map(|n| n.to_string());
+    let mut fields = vec![
         Field {
             name: "file",
             filename: Some("chunk.wav"),
@@ -143,7 +147,9 @@ pub fn transcribe(
             "language",
             language.filter(|l| !l.is_empty()).unwrap_or("auto"),
         ),
+        Field::text("split_on_word", "true"),
     ];
+    fields.extend(limit.as_deref().map(|n| Field::text("max_len", n)));
     let response =
         http_post_multipart(port, "/inference", &[], &fields, timeout)?.error_for_status()?;
     parse_transcript(&response.body)

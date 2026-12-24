@@ -154,7 +154,7 @@ fn a_thank_you_between_other_speech_is_kept_and_a_lone_one_is_dropped() {
 #[test]
 fn transcribe_posts_the_chunk_and_reads_the_answer() {
     let (port, server) = serve_once(ok_json(VERBOSE));
-    let t = transcribe(port, b"RIFFxxxx", None, Duration::from_secs(5)).unwrap();
+    let t = transcribe(port, b"RIFFxxxx", None, None, Duration::from_secs(5)).unwrap();
     assert_eq!(t.segments.len(), 2);
     let req = String::from_utf8_lossy(&server.join().unwrap()).into_owned();
     assert!(req.starts_with("POST /inference HTTP/1.1"));
@@ -168,9 +168,43 @@ fn transcribe_posts_the_chunk_and_reads_the_answer() {
     assert!(req.contains("name=\"language\"\r\n\r\nauto"));
 
     let (port, server) = serve_once(ok_json(OLD));
-    transcribe(port, b"x", Some("it"), Duration::from_secs(5)).unwrap();
+    transcribe(port, b"x", Some("it"), None, Duration::from_secs(5)).unwrap();
     assert!(
         String::from_utf8_lossy(&server.join().unwrap()).contains("name=\"language\"\r\n\r\nit")
+    );
+}
+
+/// The request the server receives for a chunk of lines at most `max_line` long.
+fn sent(max_line: Option<u32>) -> String {
+    let (port, server) = serve_once(ok_json(OLD));
+    transcribe(port, b"x", None, max_line, Duration::from_secs(5)).unwrap();
+    String::from_utf8_lossy(&server.join().unwrap()).into_owned()
+}
+
+#[test]
+fn words_are_never_split() {
+    for max_line in [None, Some(400)] {
+        assert!(sent(max_line).contains("name=\"split_on_word\"\r\n\r\ntrue\r\n"));
+    }
+}
+
+#[test]
+fn subtitles_send_no_line_limit() {
+    assert!(!sent(None).contains("name=\"max_len\""));
+}
+
+#[test]
+fn a_caller_can_ask_for_longer_lines() {
+    assert!(sent(Some(400)).contains("name=\"max_len\"\r\n\r\n400\r\n"));
+}
+
+#[test]
+fn a_music_mark_alone_is_dropped() {
+    let body = br#"{"language":"en","segments":[{"start":0,"end":1,"text":" *Music*"},
+        {"start":1,"end":2,"text":" *music* playing next door"}]}"#;
+    assert_eq!(
+        parse_transcript(body).unwrap().segments,
+        vec![Cue::new(1.0, 2.0, "*music* playing next door")]
     );
 }
 
@@ -178,7 +212,7 @@ fn transcribe_posts_the_chunk_and_reads_the_answer() {
 fn transcribe_reports_server_errors() {
     let (port, _s) = serve_once(b"HTTP/1.1 500 Oops\r\nContent-Length: 4\r\n\r\nboom".to_vec());
     assert_eq!(
-        transcribe(port, b"x", None, Duration::from_secs(5)).unwrap_err(),
+        transcribe(port, b"x", None, None, Duration::from_secs(5)).unwrap_err(),
         SpeechError::Status {
             code: 500,
             body: "boom".into()

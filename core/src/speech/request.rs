@@ -23,7 +23,6 @@ pub struct RecognitionRequest {
     /// ISO 639-1 code the user fixed, or `None` to detect.
     pub language: Option<String>,
     /// The longest line wanted, in characters; `None` leaves the lines as the recognizer cuts them.
-    /// It is not sent to the recognizer.
     pub max_line: Option<u32>,
 }
 
