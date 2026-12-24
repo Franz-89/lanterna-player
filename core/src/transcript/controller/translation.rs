@@ -153,6 +153,16 @@ impl Controller {
         self.follow = None;
     }
 
+    /// A saved translation that gives no line is forgotten, so that Translate is offered: the run
+    /// serves the saved copy again or redoes it. It is not looked for again, and a run at work may
+    /// still bring the lines.
+    pub(super) fn forget_lost_translation(&mut self) {
+        if self.translating.is_none() && self.translated.text.lost() {
+            self.translated.text = Text::default();
+            self.translated.end = None;
+        }
+    }
+
     pub(super) fn stop_translation(&mut self, a: &mut Actions) {
         if self.translating.take().is_some() {
             a.push(Action::StopTranslation);
@@ -251,7 +261,7 @@ impl Controller {
                 }
             }
             TranslateEvent::Track { srt, .. } => {
-                self.read(srt.clone(), a);
+                self.translated.text.asked = Some(self.read(srt.clone(), a));
                 self.translated.text.srt = Some(srt);
             }
             // A verdict measured under a debug override counts for this session only.
@@ -272,7 +282,7 @@ impl Controller {
                 }
                 self.translated.looking_up = None;
                 if let Some(srt) = srt {
-                    self.read(srt.clone(), a);
+                    self.translated.text.asked = Some(self.read(srt.clone(), a));
                     self.translated.text.srt = Some(srt);
                     self.translated.end = complete.then_some(End::Complete);
                 }
