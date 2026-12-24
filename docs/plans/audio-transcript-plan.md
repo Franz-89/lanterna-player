@@ -96,18 +96,18 @@ impl<P: Platform> Driver<P> { pub fn runner(&mut self) -> &mut Runner<P>; /* new
 - `build_prompt(context, lines, target_name, prompt_lines)`. Subtitles pass `"subtitle lines"`.
 - `max_line` is carried but not sent yet: subtitles pass `None`.
 
-- [ ] Run the baseline and keep the output: `cargo test --locked -p lanterna-core --lib -- --test-threads=1` and `cargo test --locked -p lanterna -p lanterna-kit`
-- [ ] Add to `translate/tests.rs` a test `the_subtitle_prompt_is_unchanged` that compares `build_prompt` with the full text it gives today for one context line, two lines and "Italian"; it passes before the move
-- [ ] Add `speech/tests.rs::speech_knows_no_feature`: reads every non-test `.rs` under `core/src/speech` and fails on `crate::` followed by `subtitles`, `transcript`, `engine`, `menu`, `panels`, `settings`, `Player` or `Track`, also inside `use crate::{…}`; run it and see it fail
-- [ ] Create `request.rs`, `follow.rs` and `runner.rs`, and make `Driver` use `Runner`; core tests pass
-- [ ] Replace the three `sidecar::save_complete` calls with `on_complete`; add `worker/tests.rs::a_complete_run_tells_its_caller_once` and `a_stopped_run_does_not_tell_its_caller`
-- [ ] Pass wording and prompt words through `Caller`
-- [ ] Move the subtitle files and split `source.rs`; `speech_knows_no_feature` passes
-- [ ] Update the imports of the three apps
-- [ ] Run both baseline commands again: same tests, all passing, only paths changed
-- [ ] Run the random-order test on more seeds: `LANTERNA_SPEECH_SEEDS=2000 cargo test -p lanterna-core --lib subtitles::controller -- --test-threads=1`
-- [ ] Cards: new `covers` for `speech-generation`, `speech-translation`, `speech-controller`; `system/architecture` and the core line in `AGENTS.md` name the two modules
-- [ ] Commit `Core: recognition and translation in a module of their own`
+- [x] Run the baseline and keep the output: `cargo test --locked -p lanterna-core --lib -- --test-threads=1` and `cargo test --locked -p lanterna -p lanterna-kit`
+- [x] Add to `translate/tests.rs` a test `the_subtitle_prompt_is_unchanged` that compares `build_prompt` with the full text it gives today for one context line, two lines and "Italian"; it passes before the move
+- [x] Add `speech/tests.rs::speech_knows_no_feature`: reads every non-test `.rs` under `core/src/speech` and fails on `crate::` followed by `subtitles`, `transcript`, `engine`, `menu`, `panels`, `settings`, `Player` or `Track`, also inside `use crate::{…}`; run it and see it fail
+- [x] Create `request.rs`, `follow.rs` and `runner.rs`, and make `Driver` use `Runner`; core tests pass
+- [x] Replace the three `sidecar::save_complete` calls with `on_complete`; add `worker/tests.rs::a_complete_run_tells_its_caller_once` and `a_stopped_run_does_not_tell_its_caller`
+- [x] Pass wording and prompt words through `Caller`
+- [x] Move the subtitle files and split `source.rs`; `speech_knows_no_feature` passes
+- [x] Update the imports of the three apps
+- [x] Run both baseline commands again: same tests, all passing, only paths changed
+- [x] Run the random-order test on more seeds: `LANTERNA_SPEECH_SEEDS=2000 cargo test -p lanterna-core --lib subtitles::controller -- --test-threads=1`
+- [x] Cards: new `covers` for `speech-generation`, `speech-translation`, `speech-controller`; `system/architecture` and the core line in `AGENTS.md` name the two modules
+- [x] Commit `Core: recognition and translation in a module of their own`
 - [ ] Push and check that the macOS and Linux jobs of CI pass
 
 ## Phase 2: Split-word fix
@@ -118,11 +118,11 @@ impl<P: Platform> Driver<P> { pub fn runner(&mut self) -> &mut Runner<P>; /* new
 
 **Interfaces produced:** `transcribe(port: u16, wav: &[u8], language: Option<&str>, max_line: Option<u32>, timeout: Duration) -> Result<Transcript, SpeechError>`
 
-- [ ] Tests in `whisper/tests.rs`, on the body the fake server receives: `words_are_never_split` (field `split_on_word` is `true`), `subtitles_send_no_line_limit` (no `max_len` for `None`), `a_caller_can_ask_for_longer_lines` (`max_len` is `400` for `Some(400)`); see them fail
-- [ ] Send the fields and carry `max_line` from the request to `transcribe`; tests pass
-- [ ] Try it with the real engine on a file with speech: no line starts in the middle of a word
-- [ ] Add `*music*` to `HALLUCINATIONS` in `whisper.rs`, with a test: the engine gives it on music and the filter lets it through today. It applies to films too
-- [ ] Update the `speech-generation` card and commit `Generated subtitles: never cut a line inside a word`
+- [x] Tests in `whisper/tests.rs`, on the body the fake server receives: `words_are_never_split` (field `split_on_word` is `true`), `subtitles_send_no_line_limit` (no `max_len` for `None`), `a_caller_can_ask_for_longer_lines` (`max_len` is `400` for `Some(400)`); see them fail
+- [x] Send the fields and carry `max_line` from the request to `transcribe`; tests pass
+- [x] Try it with the real engine on a file with speech: no line starts in the middle of a word
+- [x] Add `*music*` to `HALLUCINATIONS` in `whisper.rs`, with a test: the engine gives it on music and the filter lets it through today. It applies to films too
+- [x] Update the `speech-generation` card and commit `Generated subtitles: never cut a line inside a word`
 
 ## Phase 3: The transcript in core
 
@@ -140,9 +140,9 @@ impl<P: Platform> Runner<P> { pub fn read_cues(&self, request: u64, srt: PathBuf
 impl SubtitleCache { pub fn percent(&self, duration: f64) -> u8; }
 ```
 
-- [ ] Tests: `a_partial_entry_is_found_with_its_percent` (100 s covered of 400 gives 25 and `complete: false`), `overlapping_ranges_count_once`, `cues_are_read_off_the_calling_thread`, `an_unreadable_file_gives_no_cues`
-- [ ] Implement; the subtitle controller ignores `Cues` and the two new fields
-- [ ] Update the card and commit `Speech: tell how much of a file is recognised and read its lines`
+- [x] Tests: `a_partial_entry_is_found_with_its_percent` (100 s covered of 400 gives 25 and `complete: false`), `overlapping_ranges_count_once`, `cues_are_read_off_the_calling_thread`, `an_unreadable_file_gives_no_cues`
+- [x] Implement; the subtitle controller ignores `Cues` and the two new fields
+- [x] Update the card and commit `Speech: tell how much of a file is recognised and read its lines`
 
 ### Task 4: Lines, copy and save text
 
@@ -161,9 +161,9 @@ pub fn to_srt(lines: &[Line], translations: bool) -> String;
 - Lines match when start and end are within 1 ms. A translation equal to its original counts as missing.
 - `line_at` gives the last line that has started, also in the silence after it; `None` before the first.
 
-- [ ] Tests: `a_translation_goes_under_its_line`, `a_line_without_translation_stays_alone`, `an_untranslated_copy_is_not_shown_twice`, `the_line_stays_current_in_a_silence`, `nothing_is_current_before_the_first_line`, `text_has_no_times`, `srt_carries_the_translation_as_a_second_line`, `a_dash_is_kept`
-- [ ] Implement and pass: `cargo test -p lanterna-core --lib transcript`
-- [ ] Create the card `features/transcript`, covering `core/src/transcript/**`, and commit `Transcript: lines with their translation, as text and as SRT`
+- [x] Tests: `a_translation_goes_under_its_line`, `a_line_without_translation_stays_alone`, `an_untranslated_copy_is_not_shown_twice`, `the_line_stays_current_in_a_silence`, `nothing_is_current_before_the_first_line`, `text_has_no_times`, `srt_carries_the_translation_as_a_second_line`, `a_dash_is_kept`
+- [x] Implement and pass: `cargo test -p lanterna-core --lib transcript`
+- [x] Create the card `features/transcript`, covering `core/src/transcript/**`, and commit `Transcript: lines with their translation, as text and as SRT`
 
 ### Task 5: State machine
 
@@ -220,13 +220,13 @@ pub fn caller() -> Caller;              // the transcript's words, no completion
 - A translation that ends with `UpTo` waits in `Follow` and starts again when the text grows.
 - `caller()` uses `"lines of a transcript"` for the prompt and the words of Task 8.
 
-- [ ] Add the two `Word`s `TranscriptConfirmDownload` and `TranscriptConfirmTranslation`, with their English and Italian text from Task 8
-- [ ] Tests for starting and stopping: `nothing_starts_by_itself`, `saved_text_is_shown_on_load`, `a_partial_text_is_stopped_with_its_percent`, `start_after_stop_asks_for_the_same_entry`, `refusing_the_download_goes_back_to_empty`, `no_speech_is_said`, `a_new_spoken_language_looks_up_its_own_entry`
-- [ ] Tests for the file and the TV: `another_file_stops_the_run_and_drops_its_lines`, `a_late_yes_starts_nothing_for_the_new_file`, `a_cast_stops_the_run_and_keeps_the_text`, `a_video_makes_it_unavailable`, `late_events_of_an_old_run_are_ignored`
-- [ ] Tests for translation: `translation_follows_a_growing_text`, `translation_starts_again_after_it_caught_up`, `the_same_language_cannot_be_translated`, `the_automatic_option_of_subtitles_does_nothing_here`, `a_processor_check_is_kept`
-- [ ] Test the shared parts: `events_reach_their_owner` for each `SpeechEvent` variant, and in the subtitle tests `models_used_by_a_transcript_are_not_deleted`
-- [ ] Implement and pass: `cargo test -p lanterna-core --lib transcript`, then the whole core suite
-- [ ] Update the cards `features/transcript`, `speech-controller` and `media-formats`, and commit `Transcript: the state of the text of an audio file`
+- [x] Add the two `Word`s `TranscriptConfirmDownload` and `TranscriptConfirmTranslation`, with their English and Italian text from Task 8
+- [x] Tests for starting and stopping: `nothing_starts_by_itself`, `saved_text_is_shown_on_load`, `a_partial_text_is_stopped_with_its_percent`, `start_after_stop_asks_for_the_same_entry`, `refusing_the_download_goes_back_to_empty`, `no_speech_is_said`, `a_new_spoken_language_looks_up_its_own_entry`
+- [x] Tests for the file and the TV: `another_file_stops_the_run_and_drops_its_lines`, `a_late_yes_starts_nothing_for_the_new_file`, `a_cast_stops_the_run_and_keeps_the_text`, `a_video_makes_it_unavailable`, `late_events_of_an_old_run_are_ignored`
+- [x] Tests for translation: `translation_follows_a_growing_text`, `translation_starts_again_after_it_caught_up`, `the_same_language_cannot_be_translated`, `the_automatic_option_of_subtitles_does_nothing_here`, `a_processor_check_is_kept`
+- [x] Test the shared parts: `events_reach_their_owner` for each `SpeechEvent` variant, and in the subtitle tests `models_used_by_a_transcript_are_not_deleted`
+- [x] Implement and pass: `cargo test -p lanterna-core --lib transcript`, then the whole core suite
+- [x] Update the cards `features/transcript`, `speech-controller` and `media-formats`, and commit `Transcript: the state of the text of an audio file`
 
 ### Task 14: The audio window in one place
 
@@ -248,10 +248,10 @@ pub fn place(current: Rect, size: (f32, f32), area: Rect) -> Rect;
 
 - The calls that resize the window, the drawing and the measuring of text stay in the apps.
 
-- [ ] Core tests with the numbers of today, taken from the tests of the three apps: compact and full screen, with and without details, at 432, 660 and 1920
-- [ ] Implement, switch the three apps, remove their copies and the tests that only repeated them
+- [x] Core tests with the numbers of today, taken from the tests of the three apps: compact and full screen, with and without details, at 432, 660 and 1920
+- [x] Implement, switch the three apps, remove their copies and the tests that only repeated them
 - [ ] Windows looks the same at 100% and 200%; CI passes on the three systems
-- [ ] Update the card `audio-mode` and commit `Audio window: positions and limits live once in core`
+- [x] Update the card `audio-mode` and commit `Audio window: positions and limits live once in core`
 
 ### Task 6: Window height and saving
 
@@ -274,8 +274,8 @@ pub fn save(path: &Path, lines: &[Line], translations: bool) -> std::io::Result<
 
 - Theme: `audio_panel_default_h = 320`, `audio_panel_min_h = 160`.
 
-- [ ] Tests: `the_panel_height_is_remembered`, `the_panel_never_exceeds_the_screen`, `the_extension_picks_the_format`, `a_failed_save_leaves_the_old_file`
-- [ ] Implement with `write_atomic`, pass, update the cards `audio-mode`, `theme` and `transcript`, and commit `Transcript: height of the panel and saved files`
+- [x] Tests: `the_panel_height_is_remembered`, `the_panel_never_exceeds_the_screen`, `the_extension_picks_the_format`, `a_failed_save_leaves_the_old_file`
+- [x] Implement with `write_atomic`, pass, update the cards `audio-mode`, `theme` and `transcript`, and commit `Transcript: height of the panel and saved files`
 
 ### Task 7: Panel model
 
@@ -309,10 +309,10 @@ impl TranscriptPanel {
 - While following is off, a change in the lines keeps the first visible line where it is, matched by its start time.
 - Escape gives `Close`; Enter on a line gives `Seek` to its start.
 
-- [ ] Layout tests: `rows_have_the_height_of_their_text`, `a_translation_makes_its_row_taller`, `the_footer_fits_at_the_minimum_width` (432), `a_very_long_word_stays_inside`
-- [ ] Behaviour tests: `a_click_seeks_to_the_start_of_the_line`, `the_current_line_is_kept_in_view`, `scrolling_pauses_following_for_five_seconds`, `redone_lines_do_not_move_what_is_read`, `keys_reach_every_button_and_line`
-- [ ] Test `ten_thousand_lines_are_measured_once`: 10,000 lines, 100 updates of the current line, `measure` called at most once per text
-- [ ] Implement, pass, add the file to the card `features/transcript`, and commit `Transcript: the model of the panel`
+- [x] Layout tests: `rows_have_the_height_of_their_text`, `a_translation_makes_its_row_taller`, `the_footer_fits_at_the_minimum_width` (432), `a_very_long_word_stays_inside`
+- [x] Behaviour tests: `a_click_seeks_to_the_start_of_the_line`, `the_current_line_is_kept_in_view`, `scrolling_pauses_following_for_five_seconds`, `redone_lines_do_not_move_what_is_read`, `keys_reach_every_button_and_line`
+- [x] Test `ten_thousand_lines_are_measured_once`: 10,000 lines, 100 updates of the current line, `measure` called at most once per text
+- [x] Implement, pass, add the file to the card `features/transcript`, and commit `Transcript: the model of the panel`
 
 ### Task 8: Button, menu and words
 
@@ -358,11 +358,11 @@ English text:
 - Copy uses `statistics_copy` and `statistics_copy_failed`. Failures with a known reason use the `speech_error_*` and `translation_error_*` texts that do not mention subtitles.
 - Italian for the two that matter most: `transcript_confirm_download` starts "Per trascrivere l'audio, Lanterna scarica su questo PC:", and `setting_speech_model` is "Modello di riconoscimento vocale".
 
-- [ ] Tests: `the_transcript_button_is_first_to_leave_the_compact_bar`, `a_video_bar_has_no_transcript_button`, `the_menu_offers_the_transcript_for_audio_only`
-- [ ] Implement the button, the menu entry and the English and Italian texts
-- [ ] Get the other 8 languages from Codex, as the owner's rules ask, with `{…}` and `\n` left as they are; do not translate by hand if it is not available: ask
-- [ ] Run the i18n checks: `cargo build -p lanterna` and `python macos/tools/test_gen_strings.py`
-- [ ] Update the cards `controls-bottom-bar`, `menus`, `i18n`, and commit `Transcript: button, menu entry and words`
+- [x] Tests: `the_transcript_button_is_first_to_leave_the_compact_bar`, `a_video_bar_has_no_transcript_button`, `the_menu_offers_the_transcript_for_audio_only`
+- [x] Implement the button, the menu entry and the English and Italian texts
+- [x] Write the other 8 languages, with `{…}` and `\n` left as they are: by the main model, as the owner allowed on 2026-12-24 while Codex had no quota
+- [x] Run the i18n checks: `cargo build -p lanterna` and `python macos/tools/test_gen_strings.py`
+- [x] Update the cards `controls-bottom-bar`, `menus`, `i18n`, and commit `Transcript: button, menu entry and words`
 
 ## Phase 4: Windows
 
