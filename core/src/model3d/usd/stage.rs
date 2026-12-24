@@ -22,6 +22,8 @@ const MAX_SUBLAYER_DEPTH: usize = 8;
 const MAX_COMPOSE_DEPTH: usize = 48;
 /// Sources all the prims of a stage may have together.
 const MAX_TOTAL_SOURCES: usize = 1 << 21;
+/// The longest scene path in bytes.
+const MAX_PATH: usize = 1 << 16;
 
 /// One place a prim is described: a prim or variant body of a layer, and how paths written in
 /// that layer map to the scene (`NONE`: the same).
@@ -37,6 +39,9 @@ pub(super) struct Source {
 struct Map {
     from: String,
     to: String,
+    /// Paths outside `from` stay as they are: true for the arcs inside one layer stack (classes and
+    /// references without a file), whose targets are at the same places for both ends.
+    open: bool,
     parent: u32,
 }
 
@@ -221,8 +226,11 @@ impl<'a> Stage<'a> {
         let mut p = path.to_string();
         while map != NONE {
             let m = &self.maps[map as usize];
-            let rest = strip_prefix(&p, &m.from)?;
-            p = format!("{}{rest}", m.to);
+            match strip_prefix(&p, &m.from) {
+                Some(rest) => p = format!("{}{rest}", m.to),
+                None if m.open => {}
+                None => return None,
+            }
             map = m.parent;
         }
         Some(p)
@@ -268,13 +276,20 @@ impl<'a> Stage<'a> {
         let mut at = own;
         while at != NONE && chain.len() < 64 {
             let m = &self.maps[at as usize];
-            chain.push((m.from.clone(), m.to.clone()));
+            chain.push((m.from.clone(), m.to.clone(), m.open));
             at = m.parent;
         }
-        chain.push((class.to_string(), instance.to_string()));
+        chain.push((class.to_string(), instance.to_string(), true));
+        // The maps are paid from the budget of the sources too.
+        self.sources_left = self.sources_left.saturating_sub(chain.len());
         let mut parent = NONE;
-        for (from, to) in chain.into_iter().rev() {
-            self.maps.push(Map { from, to, parent });
+        for (from, to, open) in chain.into_iter().rev() {
+            self.maps.push(Map {
+                from,
+                to,
+                open,
+                parent,
+            });
             parent = self.maps.len() as u32 - 1;
         }
         parent
@@ -410,6 +425,7 @@ impl<'a> Stage<'a> {
         self.maps.push(Map {
             from: path.clone(),
             to,
+            open: r.asset.is_empty(),
             parent: s.map,
         });
         let map = self.maps.len() as u32 - 1;
@@ -442,7 +458,7 @@ impl<'a> Stage<'a> {
         if let Some(&id) = self.by_path.get(&path) {
             return Some(id);
         }
-        if self.prims.len() >= MAX_PRIMS {
+        if self.prims.len() >= MAX_PRIMS || path.len() > MAX_PATH {
             self.notes.over_budget = true;
             return None;
         }
@@ -490,6 +506,7 @@ impl<'a> Stage<'a> {
         self.depth = 0;
         self.sources_left = MAX_TOTAL_SOURCES;
         self.first_variants = true;
+        self.notes = Notes::default();
     }
 
     /// The prims below `prim`, composed the first time.

@@ -168,7 +168,8 @@ pub struct TextureRef {
     pub transform: Option<TextureTransform>,
 }
 
-/// `KHR_texture_transform`: `uv' = offset + rotate(rotation, uv * scale)`.
+/// `KHR_texture_transform`: `uv' = offset + rotate(rotation, uv * scale)`. The turn is
+/// counter-clockwise as seen on the picture, whose v runs downwards: `[cos sin; -sin cos]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextureTransform {
     pub offset: [f32; 2],

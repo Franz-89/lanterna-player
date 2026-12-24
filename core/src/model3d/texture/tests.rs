@@ -348,6 +348,19 @@ mod combined {
     }
 
     #[test]
+    fn a_broken_image_leaves_the_others_and_full_channels() {
+        let good = embedded(png(png::ColorType::Grayscale, 1, 1, &[100]), None);
+        let d = decode_texture(&combined([
+            Fill::channel(embedded(b"nope".to_vec(), None), 0),
+            Fill::channel(good, 0),
+            Fill::Value(0),
+            Fill::Value(9),
+        ]))
+        .unwrap();
+        assert_eq!(d.rgba, [255, 100, 0, 9]);
+    }
+
+    #[test]
     fn constants_only_make_one_pixel_and_a_broken_part_is_an_error() {
         let d = decode_texture(&combined([
             Fill::Value(1),

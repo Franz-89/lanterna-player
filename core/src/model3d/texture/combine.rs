@@ -49,7 +49,9 @@ fn plane_of(image: &DecodedTexture, channel: u8, scale: f32, bias: f32) -> Vec<u
 }
 
 /// Decodes each distinct image of `combine` once with `load` and keeps what is used of it. The
-/// images are decoded one after the other, so only one of them is whole in memory.
+/// images are decoded one after the other, so only one of them is whole in memory. An image that
+/// cannot be read leaves its channels at the full value, which changes nothing of the material's
+/// own numbers, as long as another one can.
 pub(super) fn gather(
     combine: &Combine,
     mut load: impl FnMut(&TextureSource) -> Result<DecodedTexture, ModelError>,
@@ -62,14 +64,26 @@ pub(super) fn gather(
             seen.push(source);
         }
     }
-    let mut planes: [Plane; 4] = std::array::from_fn(|_| Plane::Value(0));
+    let mut planes: [Plane; 4] = std::array::from_fn(|_| Plane::Value(255));
+    let (mut failed, mut decoded) = (None, false);
     for source in seen {
-        let image = load(source)?;
-        if image.rgba.len() != image.width as usize * image.height as usize * 4
-            || image.rgba.is_empty()
-        {
-            return Err(bad_texture("an image of a combined texture is empty"));
-        }
+        let image = match load(source) {
+            Ok(image)
+                if !image.rgba.is_empty()
+                    && image.rgba.len() == image.width as usize * image.height as usize * 4 =>
+            {
+                image
+            }
+            Ok(_) => {
+                failed.get_or_insert(bad_texture("an image of a combined texture is empty"));
+                continue;
+            }
+            Err(e) => {
+                failed.get_or_insert(e);
+                continue;
+            }
+        };
+        decoded = true;
         for (k, fill) in combine.rgba.iter().enumerate() {
             if let Fill::Channel {
                 source: s,
@@ -86,6 +100,9 @@ pub(super) fn gather(
                 };
             }
         }
+    }
+    if let (Some(error), false) = (failed, decoded) {
+        return Err(error);
     }
     for (k, fill) in combine.rgba.iter().enumerate() {
         if let Fill::Value(v) = fill {

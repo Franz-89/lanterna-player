@@ -678,7 +678,7 @@ fn a_transform2d_turns_the_coordinates() {
     let (x, y) = (t.scale[0] * su, t.scale[1] * sv);
     let (sin, cos) = t.rotation.sin_cos();
     let got = [
-        t.offset[0] + cos * x + sin * y,
+        t.offset[0] + cos * x + sin * y, // the same turn as `MaterialUniforms`
         t.offset[1] - sin * x + cos * y,
     ];
     let (qx, qy) = (2.0 * u, 3.0 * v);
@@ -687,4 +687,22 @@ fn a_transform2d_turns_the_coordinates() {
         near(got[0], want[0]) && near(got[1], 1.0 - want[1]),
         "{got:?} {want:?}"
     );
+}
+
+/// A class, and a reference without a file, keep the targets outside of them.
+#[test]
+fn a_material_outside_an_inherited_class_is_kept() {
+    for arc in ["inherits", "specializes", "references"] {
+        let layer = format!(
+            "#usda 1.0
+             def \"Looks\" {{ def Material \"Red\" {{ token outputs:surface.connect = </Looks/Red/S.outputs:surface>
+               def Shader \"S\" {{ uniform token info:id = \"UsdPreviewSurface\"
+                 color3f inputs:diffuseColor = (1, 0, 0) token outputs:surface }} }} }}
+             class \"_C\" {{ rel material:binding = </Looks/Red> }}
+             def Mesh \"X\" ({arc} = </_C>) {{ {TRI} }}\n"
+        );
+        let s = load(layer.as_bytes(), None).unwrap();
+        assert_eq!(s.materials.len(), 1, "{arc}");
+        assert!(near(s.materials[0].base_color[0], 1.0), "{arc}");
+    }
 }
