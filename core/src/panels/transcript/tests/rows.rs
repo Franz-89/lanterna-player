@@ -355,6 +355,14 @@ fn narrowing_a_failure_keeps_the_focus_among_the_buttons() {
 }
 
 #[test]
+fn the_stop_that_names_the_translation_has_room_for_it() {
+    let shown = translated();
+    let panel = footer(working(), translating(), &shown);
+    let stop = panel.part_rect(Part::StopTranslation).unwrap();
+    assert!(stop.w >= 152.0, "{}", stop.w);
+}
+
+#[test]
 fn the_language_button_has_room_for_its_name_and_value() {
     let now = Instant::now();
     for (width, language) in [
