@@ -42,6 +42,21 @@ pub(crate) fn folder(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+/// Whether this process may write `path`: change the file, or make files in the folder. `access` also
+/// says no on a read-only mount, which is how the Flatpak shows the user's folders. On Windows the
+/// answer is always yes: a save that cannot be written says so when it fails.
+pub fn is_writable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        rustix::fs::access(path, rustix::fs::Access::WRITE_OK).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        true
+    }
+}
+
 /// What reading one of the app's state files found.
 pub(crate) enum StateFile {
     Missing,

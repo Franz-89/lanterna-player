@@ -13,6 +13,10 @@ pub enum EditError {
     /// The file may not be replaced by its edited picture.
     #[error("the file cannot be overwritten: {0}")]
     NotOverwritable(Refusal),
+    /// The file the user chose to save to is not taken: it is the original, or its name says another
+    /// format than the picture is saved in.
+    #[error("the chosen file cannot be used: {0}")]
+    BadTarget(Refusal),
     /// The file is not the one that was opened: someone else changed it.
     #[error("the file changed since it was opened")]
     Changed,
@@ -41,7 +45,11 @@ impl From<std::io::Error> for EditError {
         // Windows says "in use" when another program holds the file and cannot be replaced.
         const SHARING_VIOLATION: i32 = 32;
         let in_use = cfg!(windows) && error.raw_os_error() == Some(SHARING_VIOLATION);
-        if error.kind() == std::io::ErrorKind::PermissionDenied || in_use {
+        let denied = matches!(
+            error.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+        );
+        if denied || in_use {
             Self::NotWritable
         } else {
             Self::Failed(CoreError::from(error))
@@ -65,7 +73,7 @@ impl From<EditError> for CoreError {
         match error {
             EditError::Cancelled => CoreError::Cancelled,
             EditError::Failed(e) => e,
-            EditError::NotEditable(_) | EditError::NotOverwritable(_) => {
+            EditError::NotEditable(_) | EditError::NotOverwritable(_) | EditError::BadTarget(_) => {
                 CoreError::Unsupported(error.to_string())
             }
             other => CoreError::Io(other.to_string()),

@@ -21,6 +21,10 @@ pub const fn refusal_id(why: Refusal) -> &'static str {
         Refusal::System => "edit_refusal_system",
         Refusal::Damaged => "edit_refusal_damaged",
         Refusal::NotAPicture => "edit_refusal_not_a_picture",
+        Refusal::ReadOnly => "edit_refusal_read_only",
+        Refusal::Original => "edit_refusal_original",
+        Refusal::JpegName => "edit_refusal_jpeg_name",
+        Refusal::PngName => "edit_refusal_png_name",
         Refusal::SphereView => "edit_refusal_sphere",
         Refusal::ClipPlaying => "edit_refusal_clip",
     }
@@ -46,7 +50,9 @@ pub const fn dropped_id(what: Dropped) -> &'static str {
 /// The name of the text of an error of the editor, whether it did not open or did not save.
 pub const fn error_id(error: &EditError) -> &'static str {
     match error {
-        EditError::NotEditable(why) | EditError::NotOverwritable(why) => refusal_id(*why),
+        EditError::NotEditable(why)
+        | EditError::NotOverwritable(why)
+        | EditError::BadTarget(why) => refusal_id(*why),
         EditError::Changed => "edit_error_changed",
         EditError::NotWritable => "edit_error_not_writable",
         EditError::Cancelled => "edit_error_cancelled",

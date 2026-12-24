@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use super::integrity;
+use crate::common::util::{folder, is_writable};
 use crate::image::format::ImageFormat;
 use crate::image::hdr::{find_gain_map, has_other_pictures};
 use crate::image::meta::{self, ImageMeta};
@@ -25,6 +26,19 @@ impl OutputFormat {
             ImageFormat::Jpeg | ImageFormat::Heif | ImageFormat::Raw => Self::Jpeg,
             _ => Self::Png,
         }
+    }
+
+    /// The extensions a file of this format may be named with.
+    pub const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Jpeg => &JPEG_EXTENSIONS,
+            Self::Png => &["png"],
+        }
+    }
+
+    /// Whether the name of `path` says this format.
+    pub(super) fn names(self, path: &Path) -> bool {
+        has_extension(path, self.extensions())
     }
 
     /// The extension a new file of this format gets.
@@ -70,6 +84,18 @@ pub enum Refusal {
     /// The file is cut short or damaged: what could be read is saved as a copy, never over it.
     #[error("a damaged file is never overwritten")]
     Damaged,
+    /// The file or its folder cannot be written.
+    #[error("the file or its folder is read-only")]
+    ReadOnly,
+    /// The file chosen for a copy is the original.
+    #[error("the original is not replaced by a copy")]
+    Original,
+    /// A copy saved as JPEG was given a name of something else.
+    #[error("the name of a JPEG must end in .jpg")]
+    JpegName,
+    /// A copy saved as PNG was given a name of something else.
+    #[error("the name of a PNG must end in .png")]
+    PngName,
     /// The file is no picture.
     #[error("the file is not a picture")]
     NotAPicture,
@@ -168,10 +194,16 @@ impl Facts {
         if !same_container {
             return Err(Refusal::OtherFormat);
         }
-        if integrity::is_complete(path, format) {
+        if !integrity::is_complete(path, format) {
+            return Err(Refusal::Damaged);
+        }
+        // Last, so that a reason which holds in any folder is the one that is told. A link is
+        // followed: the file that would be replaced is the one it leads to.
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if is_writable(&real) && is_writable(folder(&real)) {
             Ok(())
         } else {
-            Err(Refusal::Damaged)
+            Err(Refusal::ReadOnly)
         }
     }
 }

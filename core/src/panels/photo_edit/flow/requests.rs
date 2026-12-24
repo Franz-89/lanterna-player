@@ -9,7 +9,7 @@ use crate::common::util::lock;
 use crate::engine::player::{EditSave, EditState, Player};
 use crate::error::Result;
 use crate::image::edit::Histogram;
-use crate::image::save::{Dropped, EditError};
+use crate::image::save::{CopyProposal, Dropped, EditError};
 
 /// Something the player answered, for [`EditFlow::hear`](super::EditFlow::hear).
 #[derive(Debug, Clone)]
@@ -20,6 +20,11 @@ pub enum EditAnswer {
     /// A save did not start.
     NotSaved(EditError),
     Histogram(Option<Arc<Histogram>>),
+    /// A copy cannot be written beside the picture: the app asks the user where, then
+    /// [`EditFlow::save_to`](super::EditFlow::save_to) or
+    /// [`EditFlow::save_dropped`](super::EditFlow::save_dropped). Only after
+    /// [`EditQueue::run_asking_place`].
+    ChoosePlace(CopyProposal),
 }
 
 #[derive(Debug, Default)]
@@ -63,8 +68,25 @@ impl EditQueue {
 
     /// Runs what waits, in its order, then says how the session is. Not on the main thread.
     pub fn run(&self, player: &Player, say: &dyn Fn(EditAnswer)) {
+        self.run_requests(player, say, false);
+    }
+
+    /// [`Self::run`] for an app with a save dialog: a copy that cannot be written beside the picture
+    /// is asked about with [`EditAnswer::ChoosePlace`] instead of failing.
+    pub fn run_asking_place(&self, player: &Player, say: &dyn Fn(EditAnswer)) {
+        self.run_requests(player, say, true);
+    }
+
+    fn run_requests(&self, player: &Player, say: &dyn Fn(EditAnswer), ask_place: bool) {
         let (requests, sent) = self.take();
         for request in requests {
+            if ask_place
+                && request == EditRequest::Save(EditSave::Copy)
+                && let Some(proposal) = player.edit_copy_proposal()
+            {
+                say(EditAnswer::ChoosePlace(proposal));
+                continue;
+            }
             if let Err(e) = run_one(player, request, say) {
                 log::warn!("photo editor: {e}");
             }
@@ -89,7 +111,8 @@ fn run_one(player: &Player, request: EditRequest, say: &dyn Fn(EditAnswer)) -> R
         EditRequest::CropTool(open) => player.edit_crop_tool(open)?,
         EditRequest::WhiteAt(x, y) => drop(player.edit_white_at(x, y)?),
         EditRequest::AskLosses => say(EditAnswer::Losses(player.edit_will_lack())),
-        EditRequest::Save(to) => save(player, to, say),
+        EditRequest::Save(to) => started(player.edit_save(to), say),
+        EditRequest::SaveTo(target) => started(player.edit_save_to(&target), say),
         EditRequest::CancelSave => player.edit_cancel_save(),
         EditRequest::Close => player.edit_end()?,
         // The pointer over the picture, which the app looks after.
@@ -98,8 +121,8 @@ fn run_one(player: &Player, request: EditRequest, say: &dyn Fn(EditAnswer)) -> R
     Ok(())
 }
 
-fn save(player: &Player, to: EditSave, say: &dyn Fn(EditAnswer)) {
-    if let Err(e) = player.edit_save(to) {
+fn started(save: std::result::Result<(), EditError>, say: &dyn Fn(EditAnswer)) {
+    if let Err(e) = save {
         log::warn!("photo editor: the save did not start: {e}");
         say(EditAnswer::NotSaved(e));
     }

@@ -1,8 +1,5 @@
 //! What the Flatpak sandbox lets the app write: whether subtitles can be saved beside a video.
 
-use std::ffi::CString;
-use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
 use std::sync::OnceLock;
 
 /// Whether the sandbox this process runs in has a grant that can reach the user's videos for
@@ -51,15 +48,9 @@ fn reaches_files(name: &str) -> bool {
     ) && name != "xdg-pictures/Lanterna"
 }
 
-/// Whether files can be created in `dir` by this process (`access` with `W_OK`: it also says no on
-/// a read-only mount, which is how the Flatpak shows the user's folders).
-pub fn folder_is_writable(dir: &Path) -> bool {
-    let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // SAFETY: `path` is a valid NUL-terminated string that outlives the call.
-    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
-}
+/// Whether files can be created in `dir`: it also says no on a read-only mount, which is how the
+/// Flatpak shows the user's folders.
+pub use lanterna_core::common::is_writable as folder_is_writable;
 
 #[cfg(test)]
 mod tests;
