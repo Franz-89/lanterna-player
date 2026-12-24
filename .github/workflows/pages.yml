@@ -10,12 +10,16 @@ name: Deploy site to GitHub Pages
 # the draft with the owner's token, which fires the release event). A latest
 # release without Linux bundles deploys the site without the repository.
 #
+# A push to main does not deploy: Pages names a deployment after its commit and
+# reports success without replacing anything when that commit was deployed before,
+# so the release event, which runs on the same commit, would publish nothing.
+#
 # Dry run from any branch: Actions > Deploy site > Run workflow with the id of a
 # Release workflow run: its linux-flatpak-* artifacts are used instead of the
 # latest release, nothing is deployed and the built site is kept as an artifact.
 on:
   push:
-    branches: [main, initial-development]
+    branches: [initial-development]
     paths:
       - "site/**"
       - "tools/site_bundle.py"
