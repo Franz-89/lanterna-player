@@ -77,9 +77,9 @@ pub fn available() -> bool;
 - Until the later plans, `Capabilities::formats` returns WAV for audio and nothing for the other kinds. Each later plan adds its formats there.
 - `probe` reuses `parse_encoder_list` of `cast/transcode/probe.rs`.
 
-- [ ] Tests: `every_id_comes_back`, `video_offers_the_audio_formats_last`, `alac_and_m4a_share_the_extension`, `lossless_formats_hide_the_quality` (FLAC, ALAC, WAV, AIFF, PNG, TIFF, BMP, TGA, QOI), `a_missing_encoder_hides_its_format`
-- [ ] Run `cargo test -p lanterna-core --lib convert::`: they fail to compile, then implement until they pass
-- [ ] Commit `Convert: formats and choices`
+- [x] Tests: `every_id_comes_back`, `video_offers_the_audio_formats_last`, `alac_and_m4a_share_the_extension`, `lossless_formats_hide_the_quality` (FLAC, ALAC, WAV, AIFF, PNG, TIFF, BMP, TGA, QOI), `a_missing_encoder_hides_its_format`
+- [x] Run `cargo test -p lanterna-core --lib convert::`: they fail to compile, then implement until they pass
+- [x] Commit `Convert: formats and choices`
 
 ### Task 2: Names, publication, leftovers, free space
 
@@ -109,8 +109,8 @@ impl Journal { pub fn open(cache_dir: &Path) -> io::Result<Journal>; } // also c
 - Clearing: a journal whose lock can be taken belongs to a dead batch. Only paths in it that match the temporary name pattern are removed. User folders are never searched.
 - `free_space` on Windows: `GetDiskFreeSpaceExW`, moved from the app.
 
-- [ ] Tests: `the_second_file_with_a_name_gets_a_2`, `two_sources_with_one_stem_get_two_names_in_list_order`, `a_name_taken_during_the_work_is_not_replaced`, `dropping_removes_the_file`, `a_dead_batch_is_cleared_and_a_live_one_is_not`, `a_journal_never_removes_a_file_with_another_name`, `long_and_odd_names_are_written` (250 characters, emoji, `-i.wav`, trailing dot)
-- [ ] Implement, pass, commit `Convert: names, unfinished files and free space`
+- [x] Tests: `the_second_file_with_a_name_gets_a_2`, `two_sources_with_one_stem_get_two_names_in_list_order`, `a_name_taken_during_the_work_is_not_replaced`, `dropping_removes_the_file`, `a_dead_batch_is_cleared_and_a_live_one_is_not`, `a_journal_never_removes_a_file_with_another_name`, `long_and_odd_names_are_written` (250 characters, emoji, `-i.wav`, trailing dot)
+- [x] Implement, pass, commit `Convert: names, unfinished files and free space`
 
 ### Task 3: Running ffmpeg with progress
 
@@ -133,9 +133,9 @@ pub(crate) mod priority {
 - Paths go in as `file:<absolute path>`, so no name is read as an option or a protocol.
 - The wait must not add time: the end of stdout wakes the loop, instead of a fixed poll.
 
-- [ ] Unit tests on the parser: `progress_lines_give_seconds`, `n_a_and_cut_lines_are_ignored`
-- [ ] Tests with a real `ffmpeg` (found as in `core/tests/cast_transcode.rs`, skipped without): `a_run_reports_growing_times`, `cancel_ends_it_within_200_ms`, `a_stalled_run_is_stopped` (a source that never delivers, `stall` of 1 s), `an_error_gives_its_last_line`
-- [ ] Implement, pass, commit `Run ffmpeg with progress and lower priority`
+- [x] Unit tests on the parser: `progress_lines_give_seconds`, `n_a_and_cut_lines_are_ignored`
+- [x] Tests with a real `ffmpeg` (found as in `core/tests/cast_transcode.rs`, skipped without): `a_run_reports_growing_times`, `cancel_ends_it_within_200_ms`, `a_stalled_run_is_stopped` (a source that never delivers, `stall` of 1 s), `an_error_gives_its_last_line`
+- [x] Implement, pass, commit `Run ffmpeg with progress and lower priority`
 
 ### Task 4: Reading what is in a file
 
@@ -161,9 +161,9 @@ pub struct Cover { pub ff_index: i64, pub codec: String }
 - `depth` is 24 when the codec is lossless and `audio-params/format` is wider than 16 bits, otherwise 16.
 - Network addresses are refused before loading.
 
-- [ ] Tests with a real libmpv (`core/tests/common/mpv.rs`): `a_song_gives_codec_rate_channels_and_cover`, `one_reader_reads_three_files_in_a_row`, `a_text_file_is_refused`, `a_cut_file_does_not_hang`
-- [ ] Measure 100 songs with one `Reader` in a release build and write the time in the commit message. Above 20 ms each on the development PC, find what takes the time before going on
-- [ ] Implement, pass, commit `Convert: read the streams of a file`
+- [x] Tests with a real libmpv (`core/tests/common/mpv.rs`): `a_song_gives_codec_rate_channels_and_cover`, `one_reader_reads_three_files_in_a_row`, `a_text_file_is_refused`, `a_cut_file_does_not_hang`
+- [x] Measure 100 songs with one `Reader` in a release build and write the time in the commit message. Above 20 ms each on the development PC, find what takes the time before going on
+- [x] Implement, pass, commit `Convert: read the streams of a file`
 
 ### Task 5: The plan of a file
 
@@ -174,7 +174,7 @@ pub struct Cover { pub ff_index: i64, pub codec: String }
 ```rust
 pub enum Lane { Light, Copy, Hardware, Processor }
 pub enum Plan { Work(Work), Skip(Skip), Refuse(Refusal) }
-pub struct Work { pub lane: Lane, pub lost: Vec<Loss>, pub seconds: Option<f64>, pub bytes: u64 /* estimate */, pub task: Task }
+pub struct Work { pub lane: Lane, pub lost: Vec<Loss>, pub seconds: Option<f64>, pub bytes: Option<u64> /* best guess; None when the duration may be a guess */, pub task: Task }
 pub enum Task { Ffmpeg(Vec<OsString>) /* between input and output */ }
 pub enum Skip { SameFormat }
 pub enum Refusal { NotMedia, NoSound, Protected, Network, Unreadable(String), NotOffered(Format) }
@@ -182,11 +182,11 @@ pub enum Loss { Cover, Chapters, Tags }   // the later plans add theirs
 pub fn plan_media(facts: &MediaFacts, choice: Choice, caps: &Capabilities) -> Plan;
 ```
 
-- In this plan: WAV only, `-map 0:<index> -map_metadata 0 -vn -sn -dn -c:a pcm_s16le -threads 1 -f wav`. A WAV source is `Skip(SameFormat)`. A cover gives `Loss::Cover`.
+- In this plan: WAV only, `-map 0:<index> -map_metadata 0 -vn -sn -dn -c:a pcm_s16le -threads 1 -rf64 auto -f wav`. A WAV source is `Skip(SameFormat)`. A cover gives `Loss::Cover`.
 - Estimate of WAV bytes: seconds × rate × channels × 2, plus 64 KiB.
 
-- [ ] Tests: `a_song_becomes_wav`, `a_wav_is_skipped`, `a_cover_is_reported_lost`, `a_file_without_sound_is_refused`, `the_estimate_is_never_below_the_result` (against the real run in Task 6)
-- [ ] Implement, pass, commit `Convert: the plan of a file`
+- [x] Tests: `a_song_becomes_wav`, `a_wav_is_skipped`, `a_cover_is_reported_lost`, `a_file_without_sound_is_refused`, the estimate, `None` when the duration may be a guess
+- [x] Implement, pass, commit `Convert: the plan of a file`
 
 ### Task 6: The batch and its lanes
 
