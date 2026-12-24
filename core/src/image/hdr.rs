@@ -1,7 +1,7 @@
-//! HDR photos: a JPEG that holds a second, small JPEG (the gain map) saying how much brighter each
-//! pixel is on an HDR screen. Neither mpv nor FFmpeg applies it; core does, on the CPU, only when
-//! the host says the screen shows HDR, and the rendering takes the place of the picture once it is
-//! made (see `engine/player/hdr.rs`).
+//! HDR photos: a JPEG or a HEIC that holds a second, small picture (the gain map) saying how much
+//! brighter each pixel is on an HDR screen. Neither mpv nor FFmpeg applies it; core does, on the
+//! CPU, only when the host says the screen shows HDR, and the rendering takes the place of the
+//! picture once it is made (see `engine/player/hdr.rs`).
 
 use std::path::PathBuf;
 
@@ -14,7 +14,7 @@ mod params;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use apply::render;
+pub(crate) use apply::{Decoder, render};
 pub use find::{find_gain_map, has_other_pictures};
 pub use params::{GainForm, GainMapParams};
 
@@ -63,14 +63,26 @@ impl HdrScreen {
     }
 }
 
+/// Where the gain map is in the photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapPlace {
+    /// A JPEG inside the JPEG of the photo.
+    Jpeg { offset: u64, len: u64 },
+    /// An auxiliary picture of a HEIC: its item and its stored size. `coded` is false for one that
+    /// is itself put together from tiles.
+    Heif {
+        item: u32,
+        size: (u32, u32),
+        coded: bool,
+    },
+}
+
 /// The gain map of a photo and what it is applied with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GainMapSource {
-    /// The photo (the base picture is its first JPEG).
+    /// The photo (the base picture is its first JPEG, or the main item of a HEIC).
     pub path: PathBuf,
-    /// Where the gain map JPEG is in the file.
-    pub offset: u64,
-    pub len: u64,
+    pub place: MapPlace,
     pub params: GainMapParams,
     /// Linear RGB of the base picture to linear BT.2020.
     pub to_bt2020: [[f32; 3]; 3],

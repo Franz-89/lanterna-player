@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::common::binary::bmff::children;
 use crate::common::binary::bytes::{Endian, le32};
 use crate::image::format::ImageFormat;
+use crate::image::heif::APPLE_GAIN_MAP;
 use crate::image::meta::Budget;
 
 /// Boxes deeper than this are not entered.
@@ -54,7 +55,12 @@ const ALPHA_AUXILIARY: [&[u8]; 2] = [
 
 /// Whether the HEIF or AVIF file at `path` has an auxiliary picture that is not an alpha plane
 /// (an HDR gain map, a depth or matte picture): an `auxC` property among its item properties.
-pub(in crate::image::save) fn has_auxiliary_picture(path: &Path, format: ImageFormat) -> bool {
+/// `gain_map`: the gain map of the file is known and told of by itself, so it does not count.
+pub(in crate::image::save) fn has_auxiliary_picture(
+    path: &Path,
+    format: ImageFormat,
+    gain_map: bool,
+) -> bool {
     if !matches!(format, ImageFormat::Avif | ImageFormat::Heif) {
         return false;
     }
@@ -68,21 +74,32 @@ pub(in crate::image::save) fn has_auxiliary_picture(path: &Path, format: ImageFo
         budget: Budget::new(len),
         file,
     };
-    auxiliary(&mut reader, 0, len, 0, &mut 0)
+    let mut known = ALPHA_AUXILIARY.to_vec();
+    if gain_map {
+        known.push(APPLE_GAIN_MAP);
+    }
+    auxiliary(&mut reader, &known, 0, len, 0, &mut 0)
 }
 
-fn auxiliary(r: &mut Reader, start: u64, end: u64, depth: usize, steps: &mut usize) -> bool {
+fn auxiliary(
+    r: &mut Reader,
+    known: &[&[u8]],
+    start: u64,
+    end: u64,
+    depth: usize,
+    steps: &mut usize,
+) -> bool {
     let len = r.budget.len();
     for b in children(&mut r.file, start, end, len, steps, MAX_ITEMS) {
         let (body, box_end) = (b.content(), b.end());
         match &b.kind {
             b"meta" if depth < MAX_DEPTH => {
-                if auxiliary(r, body + 4, box_end, depth + 1, steps) {
+                if auxiliary(r, known, body + 4, box_end, depth + 1, steps) {
                     return true;
                 }
             }
             b"iprp" | b"ipco" if depth < MAX_DEPTH => {
-                if auxiliary(r, body, box_end, depth + 1, steps) {
+                if auxiliary(r, known, body, box_end, depth + 1, steps) {
                     return true;
                 }
             }
@@ -91,7 +108,7 @@ fn auxiliary(r: &mut Reader, start: u64, end: u64, depth: usize, steps: &mut usi
                 let size = box_end.saturating_sub(body + 4).min(256);
                 let name = r.read(body + 4, size).unwrap_or_default();
                 let name = name.split(|b| *b == 0).next().unwrap_or_default();
-                if !ALPHA_AUXILIARY.contains(&name) {
+                if !known.contains(&name) {
                     return true;
                 }
             }
