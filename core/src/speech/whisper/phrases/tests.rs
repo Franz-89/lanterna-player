@@ -192,28 +192,59 @@ fn text_without_spaces_counts_twice_and_is_cut_at_its_punctuation() {
     assert_eq!(format!("{}{}", cues[0].text, cues[1].text), text);
 }
 
+/// Segments of one text, back to back, each lasting what is given.
+fn repeated(text: &str, lasting: &[f64]) -> Vec<Value> {
+    let mut at = 0.0;
+    lasting
+        .iter()
+        .map(|&secs| {
+            let start = at;
+            at += secs;
+            segment(start, at, text)
+        })
+        .collect()
+}
+
 #[test]
-fn three_or_more_identical_lines_in_a_row_are_one() {
-    let cues = heard(
-        "it",
-        &[
-            segment(0.0, 2.0, "Italiani"),
-            segment(2.0, 4.0, "italiani."),
-            segment(4.0, 6.0, "Italiani"),
-            segment(6.0, 8.0, "Con la valigia."),
-            segment(8.0, 10.0, "No."),
-            segment(10.0, 12.0, "No."),
-        ],
-    );
+fn a_long_run_of_identical_lines_of_one_length_is_a_loop() {
+    let mut segments = repeated("Italiani", &[2.0, 2.0, 2.0, 2.0, 2.0]);
+    segments.push(segment(10.0, 12.0, "Con la valigia."));
+    let cues = heard("it", &segments);
     assert_eq!(
         cues,
         vec![
-            Cue::new(0.0, 6.0, "Italiani"),
-            Cue::new(6.0, 8.0, "Con la valigia."),
-            Cue::new(8.0, 10.0, "No."),
-            Cue::new(10.0, 12.0, "No."),
+            Cue::new(0.0, 10.0, "Italiani"),
+            Cue::new(10.0, 12.0, "Con la valigia."),
         ]
     );
+    // A first line of another length leaves the loop after it a loop.
+    let cues = heard("it", &repeated("Italiani", &[3.0, 2.0, 2.0, 2.0, 2.0, 2.0]));
+    assert_eq!(
+        cues,
+        vec![
+            Cue::new(0.0, 3.0, "Italiani"),
+            Cue::new(3.0, 13.0, "Italiani")
+        ]
+    );
+}
+
+#[test]
+fn a_refrain_stays_whole() {
+    // Three times, even of one length.
+    let cues = heard("en", &repeated("Stay with me.", &[2.0, 2.0, 2.0]));
+    assert_eq!(cues.len(), 3);
+    // Six times, never twice as long.
+    let lasting = [2.0, 2.4, 1.8, 2.6, 2.2, 3.0];
+    let cues = heard("en", &repeated("Stay with me.", &lasting));
+    assert_eq!(cues.len(), 6);
+    // Five of one length with a breath between them.
+    let segments: Vec<Value> = (0..5)
+        .map(|i| {
+            let at = f64::from(i) * 2.5;
+            segment(at, at + 2.0, "Stay with me.")
+        })
+        .collect();
+    assert_eq!(heard("en", &segments).len(), 5);
 }
 
 #[test]

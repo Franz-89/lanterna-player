@@ -27,10 +27,13 @@ const MIN_PIECE: usize = 20;
 const FRAGMENT_SECS: f64 = 1.5;
 /// The longest pause inside a phrase a fragment is joined across.
 const JOIN_PAUSE: f64 = 0.3;
-/// Identical lines in a row from this many on are a loop of the recognizer.
-const LOOP_LINES: usize = 3;
-/// The longest pause between two lines of a loop.
-const LOOP_PAUSE: f64 = 1.0;
+/// Identical lines in a row are a loop of the recognizer from this many on, when they also follow
+/// each other without a pause and last the same: a refrain sung or said over is not that regular.
+const LOOP_LINES: usize = 5;
+/// The longest gap between two lines of a loop.
+const LOOP_PAUSE: f64 = 0.1;
+/// How much the length of a line of a loop may differ from that of its first.
+const LOOP_SPREAD: f64 = 0.1;
 
 /// The width of a line: a character of a script written without spaces takes the room of two.
 fn width(text: &str) -> usize {
@@ -130,22 +133,23 @@ fn without_loops(lines: Vec<Cue>) -> Vec<Cue> {
     let mut rest = lines.as_slice();
     while let Some(first) = rest.first() {
         let said = bare(&first.text);
+        let lasting = first.end - first.start;
         let count = 1 + rest
             .windows(2)
             .take_while(|pair| {
-                pair[1].start - pair[0].end <= LOOP_PAUSE && bare(&pair[1].text) == said
+                pair[1].start - pair[0].end <= LOOP_PAUSE
+                    && (pair[1].end - pair[1].start - lasting).abs() <= LOOP_SPREAD
+                    && bare(&pair[1].text) == said
             })
             .count();
-        if count >= LOOP_LINES {
-            out.push(Cue::new(
-                first.start,
-                rest[count - 1].end,
-                first.text.clone(),
-            ));
-        } else {
-            out.extend_from_slice(&rest[..count]);
-        }
-        rest = &rest[count..];
+        // A run too short to be a loop may still hold the start of one.
+        let taken = if count >= LOOP_LINES { count } else { 1 };
+        out.push(Cue::new(
+            first.start,
+            rest[taken - 1].end,
+            first.text.clone(),
+        ));
+        rest = &rest[taken..];
     }
     out
 }
