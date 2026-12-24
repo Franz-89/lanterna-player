@@ -36,9 +36,9 @@
 
 **Interfaces produced:** in `media::encoders`: `HwEncoder`, `HwSupport`, `EncoderCaps`, `OutVideo`, `Host`, `pixel_format`, `VAAPI_DEVICE`, `decode_args`, moved with their names; `pub fn shared_caps(ffmpeg: &Path) -> &'static EncoderCaps`, probed once for each run of Lanterna and used by casting too. `cast` re-exports what it exported.
 
-- [ ] Move without changing any behaviour; `cast/transcode/tests.rs` and `cast/plan/tests.rs` pass with only their imports changed
+- [x] Move without changing any behaviour; `cast/transcode/tests.rs` and `cast/plan/tests.rs` pass with only their imports changed
 - [ ] `shared_caps` starts when the panel opens, in the background, so that Convert does not wait for it
-- [ ] Commit `Encoders in a module of their own`
+- [x] Commit `Encoders in a module of their own`
 
 ### Task 2: Quality of each encoder
 
