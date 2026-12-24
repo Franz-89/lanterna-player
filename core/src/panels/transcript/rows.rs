@@ -1,5 +1,7 @@
-//! The phrases of the panel with their measured heights. Heights are kept by text while the width stays the
-//! same, and the tops are cumulative, so that what shows is found by binary search.
+//! The phrases of the panel with their heights. Measuring text is slow in the apps, so a row is measured only
+//! when it comes near the view ([`Rows::cover`]); until then its height is estimated from the length of its
+//! words. Measured heights are kept by text while the width stays the same, and the tops are cumulative, so
+//! that what shows is found by binary search.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -16,6 +18,11 @@ const TRANSLATION_GAP: f32 = 2.0;
 const MIN_TEXT_H: f32 = 18.0;
 /// No phrase wraps to more than this.
 const MAX_TEXT_H: f32 = 4000.0;
+/// How wide a character is taken to be when a height is estimated; one of a wide script counts as two.
+const ESTIMATED_CHAR_W: f32 = 6.5;
+/// Rows are measured this far above and below the view, and never less than the height of the view: a
+/// scroll of one page or less moves only among measured rows.
+const MARGIN: f32 = 200.0;
 /// Heights of texts that are gone are dropped once they are this many more than the others.
 const SPARE_HEIGHTS: usize = 64;
 
@@ -23,6 +30,8 @@ const SPARE_HEIGHTS: usize = 64;
 struct Heights {
     text: f32,
     translation: Option<f32>,
+    /// Measured at the present width and fonts, not estimated.
+    measured: bool,
 }
 
 impl Heights {
@@ -41,11 +50,18 @@ pub(super) struct Rows {
     /// The width of the words, and the heights measured at it.
     text_w: f32,
     measured: HashMap<String, f32>,
-    /// The rows are not measured at the present width and fonts.
-    stale: bool,
-    /// The lines measured again, or looked up again, since the start.
+    /// The lines whose height was estimated or looked up again, since the start.
     #[cfg(test)]
     pub(super) touched: usize,
+}
+
+/// `y`, where a row `height` tall starts over the view, kept so that the view starts inside the row.
+pub(super) fn inside(y: f32, height: f32) -> f32 {
+    if y > -height {
+        y
+    } else {
+        (1.0 - height).min(0.0)
+    }
 }
 
 /// The line whose start is closest to `time`, the earlier of two as close. `lines` are ordered by start.
@@ -66,6 +82,28 @@ fn text_width(panel_w: f32) -> f32 {
 
 pub(super) fn time_in(row: Rect) -> Rect {
     Rect::new(row.x, row.y + ROW_PAD, TIME_W.min(row.w), MIN_TEXT_H)
+}
+
+/// The scripts whose characters are about as wide as they are tall.
+fn is_wide(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x20000..=0x3FFFD
+    )
+}
+
+fn estimate(text: &str, width: f32) -> f32 {
+    let units: usize = text.chars().map(|c| 1 + usize::from(is_wide(c))).sum();
+    let per_line = (width / ESTIMATED_CHAR_W).max(1.0);
+    let lines = (units as f32 / per_line).ceil().max(1.0);
+    (lines * MIN_TEXT_H).min(MAX_TEXT_H)
 }
 
 fn height_of(
@@ -96,7 +134,6 @@ impl Rows {
             translations: false,
             text_w: text_width(panel_w),
             measured: HashMap::new(),
-            stale: false,
             #[cfg(test)]
             touched: 0,
         }
@@ -118,10 +155,6 @@ impl Rows {
         self.translations
     }
 
-    pub(super) fn is_stale(&self) -> bool {
-        self.stale
-    }
-
     pub(super) fn total(&self) -> f64 {
         self.tops.last().copied().unwrap_or(0.0)
     }
@@ -139,7 +172,7 @@ impl Rows {
 
     /// The first row that differs from what `lines` would give; `None` when nothing does.
     pub(super) fn first_change(&self, lines: &[Line], translations: bool) -> Option<usize> {
-        if self.stale || translations != self.translations {
+        if translations != self.translations {
             return Some(0);
         }
         let same = self
@@ -152,16 +185,10 @@ impl Rows {
         })
     }
 
-    /// Takes `lines`, which are the ones held up to `from`. After it only the lines that differ are measured,
-    /// unless the translations or the fonts changed.
-    pub(super) fn replace(
-        &mut self,
-        lines: &[Line],
-        translations: bool,
-        from: usize,
-        measure: &mut dyn FnMut(&str, f32) -> f32,
-    ) {
-        let all = self.stale || translations != self.translations;
+    /// Takes `lines`, which are the ones held up to `from`. Nothing is measured: the rows that differ, or all
+    /// of them when the translations change, get a height that is known or estimated.
+    pub(super) fn replace(&mut self, lines: &[Line], translations: bool, from: usize) {
+        let all = translations != self.translations;
         self.translations = translations;
         let held = self.lines.len().min(lines.len());
         let from = if all { 0 } else { from.min(held) };
@@ -170,43 +197,69 @@ impl Rows {
         for (index, line) in lines.iter().enumerate().take(held).skip(from) {
             if all || self.lines[index] != *line {
                 self.lines[index].clone_from(line);
-                self.heights[index] = self.measure_line(index, measure);
+                self.heights[index] = self.known_or_estimated(index);
             }
         }
         for line in &lines[held..] {
             self.lines.push(line.clone());
-            let heights = self.measure_line(self.lines.len() - 1, measure);
+            let heights = self.known_or_estimated(self.lines.len() - 1);
             self.heights.push(heights);
         }
         self.add_up(from);
-        self.stale = false;
         self.prune();
     }
 
-    pub(super) fn set_width(&mut self, panel_w: f32, measure: &mut dyn FnMut(&str, f32) -> f32) {
+    pub(super) fn set_width(&mut self, panel_w: f32) {
         let text_w = text_width(panel_w);
         if text_w != self.text_w {
             self.text_w = text_w;
-            self.forget();
-        }
-        if self.stale {
+            self.measured.clear();
             for index in 0..self.heights.len() {
-                self.heights[index] = self.measure_line(index, measure);
+                self.heights[index] = self.known_or_estimated(index);
             }
             self.add_up(0);
-            self.stale = false;
         }
     }
 
+    /// The fonts changed: what was measured stays as an estimate.
     pub(super) fn forget(&mut self) {
         self.measured.clear();
-        self.stale = true;
+        for heights in &mut self.heights {
+            heights.measured = false;
+        }
     }
 
-    fn measure_line(&mut self, index: usize, measure: &mut dyn FnMut(&str, f32) -> f32) -> Heights {
+    fn known_or_estimated(&mut self, index: usize) -> Heights {
         #[cfg(test)]
         {
             self.touched += 1;
+        }
+        let line = &self.lines[index];
+        let mut measured = true;
+        let mut height = |text: &str| match self.measured.get(text) {
+            Some(height) => *height,
+            None => {
+                measured = false;
+                estimate(text, self.text_w)
+            }
+        };
+        let text = height(&line.text);
+        let translation = line
+            .translation
+            .as_deref()
+            .filter(|_| self.translations)
+            .map(height);
+        Heights {
+            text,
+            translation,
+            measured,
+        }
+    }
+
+    /// True when the row had an estimated height.
+    fn measure_row(&mut self, index: usize, measure: &mut dyn FnMut(&str, f32) -> f32) -> bool {
+        if self.heights[index].measured {
+            return false;
         }
         let line = &self.lines[index];
         let text = height_of(&mut self.measured, &line.text, self.text_w, measure);
@@ -215,7 +268,67 @@ impl Rows {
             .as_deref()
             .filter(|_| self.translations)
             .map(|t| height_of(&mut self.measured, t, self.text_w, measure));
-        Heights { text, translation }
+        self.heights[index] = Heights {
+            text,
+            translation,
+            measured: true,
+        };
+        true
+    }
+
+    /// Measures the rows of a view `view` high in which the row `anchor` starts at `y`, and those a margin
+    /// around it. Gives where `anchor` starts, which changes only to keep the view inside a row that turned out
+    /// shorter, and whether anything was measured.
+    pub(super) fn cover(
+        &mut self,
+        anchor: usize,
+        y: f32,
+        view: f32,
+        measure: &mut dyn FnMut(&str, f32) -> f32,
+    ) -> (f32, bool) {
+        if anchor >= self.len() {
+            return (y, false);
+        }
+        let mut first_measured = self.len();
+        if self.measure_row(anchor, measure) {
+            first_measured = anchor;
+        }
+        let y = inside(y, self.height(anchor));
+        let margin = view.max(MARGIN);
+        let mut bottom = y + self.height(anchor);
+        let mut index = anchor + 1;
+        while index < self.len() && bottom < view + margin {
+            if self.measure_row(index, measure) {
+                first_measured = first_measured.min(index);
+            }
+            bottom += self.height(index);
+            index += 1;
+        }
+        let mut top = y;
+        let mut index = anchor;
+        while index > 0 && top > -margin {
+            index -= 1;
+            if self.measure_row(index, measure) {
+                first_measured = first_measured.min(index);
+            }
+            top -= self.height(index);
+        }
+        let changed = first_measured < self.len();
+        if changed {
+            self.add_up(first_measured);
+        }
+        (y, changed)
+    }
+
+    /// The place of `y` of the scrolled content counted in rows, with the part of the row above it.
+    pub(super) fn rows_above(&self, y: f64) -> f64 {
+        match self.at(y) {
+            Some(index) => {
+                index as f64 + (y - self.top(index)) / f64::from(self.height(index).max(1.0))
+            }
+            None if y < 0.0 => 0.0,
+            None => self.len() as f64,
+        }
     }
 
     /// Adds up the tops again from the row `from`.

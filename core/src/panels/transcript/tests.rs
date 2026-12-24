@@ -6,7 +6,9 @@ use crate::speech::run::{Fail, Phase, TFail, TPhase};
 use crate::transcript::controller::Unavailable;
 
 mod controller;
+mod estimates;
 mod notices;
+mod random;
 mod rows;
 mod states;
 
@@ -562,7 +564,7 @@ fn ten_thousand_lines_are_measured_once() {
     // A line that changes in the middle costs only its own text.
     all[20].text = "Changed".into();
     panel.update(view(&all, Some(5)), now, &mut count);
-    assert_eq!(measured.len(), 10_011);
+    assert!(measured.len() < 5_000, "only what was near the view");
     assert!(measured.values().all(|times| *times == 1));
 }
 

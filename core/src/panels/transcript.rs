@@ -9,7 +9,7 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use super::{clamp_scroll, scroll_thumb};
+use super::clamp_scroll;
 use crate::controls::Rect;
 use crate::theme::AUDIO_PAD;
 use crate::transcript::controller::{Controller, Status, Translation};
@@ -93,6 +93,20 @@ enum Following {
     Paused(Option<Instant>),
 }
 
+/// What the list was last brought to show, to be done again once the rows around it are measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Pin {
+    Start,
+    End,
+    /// The line with the keyboard, moved to as little as needed.
+    Focus(usize),
+    /// The playing line.
+    Current,
+}
+
+/// The line that stays put through a change: its start time and how far under the top of the list it starts.
+type Anchor = (f64, f32);
+
 /// Where the playing line shows: its start, its place under the top of the list, its height and the list's.
 type Place = (f64, f64, f32, f32);
 
@@ -109,7 +123,9 @@ pub struct TranscriptPanel {
     notice: Option<(Notice, Instant)>,
     current: Option<usize>,
     following: Following,
+    /// In the coordinates of the rows as they are, measured or estimated.
     scroll: f32,
+    pin: Option<Pin>,
 }
 
 fn size(value: f32) -> f32 {
@@ -136,11 +152,12 @@ impl TranscriptPanel {
             current: None,
             following: Following::On,
             scroll: 0.0,
+            pin: None,
         }
     }
 
-    /// Takes what there is to show. `measure(text, width)` gives the height of wrapped text; it is asked once
-    /// for each text while the width stays the same.
+    /// Takes what there is to show. `measure(text, width)` gives the height of wrapped text; it is asked only
+    /// for the lines near the view, and once for each text while the width stays the same.
     pub fn update(
         &mut self,
         view: View<'_>,
@@ -157,8 +174,7 @@ impl TranscriptPanel {
         let anchor = first_change.filter(|_| keep).and_then(|_| self.anchor());
         if let Some(from) = first_change {
             self.follow_lines(view.lines, from);
-            self.rows
-                .replace(view.lines, view.translations, from, measure);
+            self.rows.replace(view.lines, view.translations, from);
         }
         self.current = current;
         let footer = Footer::new(&view);
@@ -173,25 +189,36 @@ impl TranscriptPanel {
         self.restore(anchor);
         self.mend_focus();
         self.follow(before.filter(|_| !resumed));
+        self.settle(anchor, measure);
     }
 
     /// The panel changed size.
     pub fn set_size(&mut self, width: f32, height: f32, measure: &mut dyn FnMut(&str, f32) -> f32) {
         let (width, height) = (size(width), size(height));
-        if width == self.width && height == self.height && !self.rows.is_stale() {
+        if width == self.width && height == self.height {
+            self.measure_shown(measure);
             return;
         }
         let before = self.place();
         let anchor = self.anchor();
         self.width = width;
         self.height = height;
-        self.rows.set_width(width, measure);
+        self.rows.set_width(width);
         self.footer.lay_out(width, height);
         self.restore(anchor);
         self.follow(before);
+        self.settle(anchor, measure);
     }
 
-    /// The fonts or the scale changed: every height is measured again at the next `update` or `set_size`.
+    /// Measures the lines that have come near the view; call it after anything that moves the list (a scroll,
+    /// a key, a focus, a tick) and before drawing or reading rectangles. Nothing on screen moves for it. True
+    /// when anything was measured or moved.
+    pub fn measure_shown(&mut self, measure: &mut dyn FnMut(&str, f32) -> f32) -> bool {
+        self.settle(None, measure)
+    }
+
+    /// The fonts or the scale changed: heights are measured again from the next `update`, `set_size` or
+    /// `measure_shown` on.
     pub fn forget_heights(&mut self) {
         self.rows.forget();
     }
@@ -386,13 +413,23 @@ impl TranscriptPanel {
         self.rows.touched
     }
 
-    /// The thumb of the scroll bar, when the lines do not fit.
+    /// The thumb of the scroll bar, when the lines do not fit. It goes by the lines, not by their heights: where
+    /// it starts is the share of lines above the view, so estimates that are refined never move it against a
+    /// scroll.
     pub fn thumb(&self) -> Option<Rect> {
         let list = self.list_rect();
-        if list.h <= 0.0 {
+        if list.h <= 0.0 || self.max_scroll() <= 0.0 {
             return None;
         }
-        let (y, h) = scroll_thumb(list.y, list.h, self.scroll, self.max_scroll(), THUMB_MIN_H)?;
+        let top = f64::from(self.scroll);
+        let above = self.rows.rows_above(top);
+        let through = self.rows.rows_above(top + f64::from(list.h));
+        let len = self.rows.len() as f64;
+        let h = (f64::from(list.h) * (through - above) / len) as f32;
+        let h = h.clamp(THUMB_MIN_H.min(list.h), list.h);
+        let beside = above + (len - through).max(0.0);
+        let share = if beside > 0.0 { above / beside } else { 0.0 };
+        let y = list.y + (list.h - h) * share as f32;
         Some(Rect::new(self.width - THUMB_INSET, y, THUMB_W, h))
     }
 
@@ -403,6 +440,14 @@ impl TranscriptPanel {
             return;
         }
         self.scroll = clamp_scroll(self.scroll, delta, max);
+        // An end that is reached stays reached when the rows there turn out taller.
+        self.pin = if delta > 0.0 && self.scroll >= max {
+            Some(Pin::End)
+        } else if delta < 0.0 && self.scroll <= 0.0 {
+            Some(Pin::Start)
+        } else {
+            None
+        };
         self.following = Following::Paused(Some(resume_time(now)));
     }
 
@@ -480,6 +525,7 @@ impl TranscriptPanel {
         let Some(index) = self.current.filter(|i| *i < self.rows.len()) else {
             return;
         };
+        self.pin = Some(Pin::Current);
         let view = self.list_rect().h;
         let top = self.rows.top(index) as f32;
         let height = self.rows.height(index);
@@ -490,22 +536,90 @@ impl TranscriptPanel {
         self.scroll = (top - above).clamp(0.0, self.max_scroll());
     }
 
-    /// The start of the first line that shows and how far the list is into it.
-    fn anchor(&self) -> Option<(f64, f32)> {
-        let index = self.rows.at(f64::from(self.scroll))?;
-        let into = (f64::from(self.scroll) - self.rows.top(index)) as f32;
-        Some((self.rows.line(index)?.start, into))
+    /// The line that is to stay put: the playing one while it is followed and shows, else the first that
+    /// shows.
+    fn anchor(&self) -> Option<Anchor> {
+        let index = self.anchor_row()?;
+        let y = (self.rows.top(index) - f64::from(self.scroll)) as f32;
+        Some((self.rows.line(index)?.start, y))
     }
 
-    fn restore(&mut self, anchor: Option<(f64, f32)>) {
-        if let Some((start, into)) = anchor
+    fn anchor_row(&self) -> Option<usize> {
+        let playing = self
+            .current
+            .filter(|i| self.following == Following::On && self.visible_lines().contains(i));
+        playing.or_else(|| self.rows.at(f64::from(self.scroll)))
+    }
+
+    fn restore(&mut self, anchor: Option<Anchor>) {
+        if let Some((start, y)) = anchor
             && let Some(index) = rows::starting_near(self.rows.lines(), start)
         {
             // The row may have shrunk: the list stays inside it.
-            let into = into.min((self.rows.height(index) - 1.0).max(0.0));
-            self.scroll = (self.rows.top(index) + f64::from(into)) as f32;
+            let y = rows::inside(y, self.rows.height(index));
+            self.scroll = (self.rows.top(index) - f64::from(y)) as f32;
         }
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    }
+
+    /// Measures around the view, keeping in place what was asked to be in sight, else `anchor`, else the line
+    /// the list is at.
+    fn settle(
+        &mut self,
+        anchor: Option<Anchor>,
+        measure: &mut dyn FnMut(&str, f32) -> f32,
+    ) -> bool {
+        let len = self.rows.len();
+        let Some(last) = len.checked_sub(1) else {
+            self.pin = None;
+            return false;
+        };
+        let view = self.list_rect().h;
+        let before = self.scroll;
+        let pin = self.pin.take();
+        let under_top =
+            |panel: &Self, index: usize| (panel.rows.top(index) - f64::from(panel.scroll)) as f32;
+        let pinned = match pin {
+            Some(Pin::Start) => Some((0, 0.0)),
+            Some(Pin::End) => Some((last, view - self.rows.height(last))),
+            Some(Pin::Focus(index)) => Some((index.min(last), under_top(self, index.min(last)))),
+            Some(Pin::Current) => self
+                .current
+                .filter(|i| *i < len)
+                .map(|i| (i, under_top(self, i))),
+            None => anchor.and_then(|(start, y)| {
+                rows::starting_near(self.rows.lines(), start).map(|i| (i, y))
+            }),
+        };
+        let mut at = pinned.or_else(|| self.anchor_row().map(|i| (i, under_top(self, i))));
+        let mut changed = false;
+        // A second turn only when an end of the list moved the view over rows not measured yet.
+        while let Some((index, y)) = at {
+            let (y, measured) = self.rows.cover(index, y, view, measure);
+            changed |= measured;
+            self.scroll =
+                ((self.rows.top(index) - f64::from(y)) as f32).clamp(0.0, self.max_scroll());
+            match pin {
+                Some(Pin::Start) => self.scroll = 0.0,
+                Some(Pin::End) => self.scroll = self.max_scroll(),
+                Some(Pin::Focus(line)) => self.show_line(line.min(last)),
+                Some(Pin::Current) => self.reveal_current(),
+                None => {}
+            }
+            self.pin = None;
+            at = self
+                .anchor_row()
+                .filter(|_| measured)
+                .map(|i| (i, under_top(self, i)));
+        }
+        changed || self.scroll != before
+    }
+
+    /// The least movement that shows the line, its top before its end.
+    fn show_line(&mut self, index: usize) {
+        let top = self.rows.top(index) as f32;
+        let first = (top + self.rows.height(index) - self.list_rect().h).min(top);
+        self.scroll = self.scroll.clamp(first, top).clamp(0.0, self.max_scroll());
     }
 }
 

@@ -2,7 +2,7 @@
 //! and End move among the lines, and moving there pauses the following as a scroll does.
 
 use super::rows::starting_near;
-use super::{Following, Part, TranscriptPanel};
+use super::{Following, Part, Pin, TranscriptPanel};
 use crate::panels::step_stop;
 use crate::transcript::lines::Line;
 
@@ -96,13 +96,11 @@ impl TranscriptPanel {
         true
     }
 
-    /// The least movement that shows the line, its top before its end.
     fn reveal_focus(&mut self, index: usize) {
-        let top = self.rows.top(index) as f32;
-        let first = (top + self.rows.height(index) - self.list_rect().h).min(top);
-        let scroll = self.scroll.clamp(first, top).clamp(0.0, self.max_scroll());
-        if scroll != self.scroll {
-            self.scroll = scroll;
+        let before = self.scroll;
+        self.show_line(index);
+        self.pin = Some(Pin::Focus(index));
+        if before != self.scroll {
             self.following = Following::Paused(None);
         } else if self.current != Some(index) && self.max_scroll() > 0.0 {
             // The playing line must not take the list away from the one being read.

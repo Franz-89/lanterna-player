@@ -189,3 +189,31 @@ fn a_failure_beside_two_buttons_gets_a_row_of_its_own() {
         assert!(message.right() <= button.x);
     }
 }
+
+#[test]
+fn the_language_button_has_room_for_its_name_and_value() {
+    let now = Instant::now();
+    for (width, language) in [
+        (432.0, 225.0),
+        (660.0, 225.0),
+        (360.0, 208.0),
+        (320.0, 168.0),
+    ] {
+        let mut panel = TranscriptPanel::new(width, 160.0);
+        let empty = View {
+            status: Status::Empty,
+            ..view(&[], None)
+        };
+        panel.update(empty, now, &mut wrapped);
+        let chosen = panel.part_rect(Part::Language).unwrap();
+        let start = panel.part_rect(Part::Start).unwrap();
+        assert_eq!(chosen.w, language, "at {width}");
+        assert_eq!(
+            (start.w, start.right()),
+            (112.0, width - 16.0),
+            "at {width}"
+        );
+        assert_eq!(chosen.y, start.y);
+        assert!(chosen.x >= 16.0 && chosen.right() + 8.0 <= start.x);
+    }
+}
