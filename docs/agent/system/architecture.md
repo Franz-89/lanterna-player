@@ -5,9 +5,9 @@ description: Shared Rust core plus three native apps (Windows, macOS, Linux): la
 tags: [architecture, core, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T12:32:02+01:00
+timestamp: 2026-12-24T18:10:19+01:00
 covers: [core/src/lib.rs, core/src/error.rs, core/Cargo.toml, Cargo.toml, Cargo.lock]
-src_hash: add6874cf4ee
+src_hash: 4a52f1591874
 ---
 PURPOSE: Lanterna is a libmpv video player for Windows, macOS and Linux. Everything that is not drawing (libmpv control, playback state, track choice, resume, playlists, settings, thumbnails, casting, subtitle generation, 360 maths) lives once in `core/`; each app draws the interface and talks to the OS. Read this first to know where a change belongs.
 ENTRY: core/src/lib.rs (module list and public re-exports); windows/src/main.rs, linux/src/main.rs, macos/Sources/Lanterna/main.swift (app start-up, `--measure` prints a `LANTERNA_TIMING` line)
@@ -17,7 +17,7 @@ FLOW:
 3. core → UI: listener callbacks on the core's own threads; each app hops to its UI thread (see system/threading).
 4. Video: Windows hands mpv a child window (`wid`); macOS and Linux draw through the render API into a GL surface the app owns (see integrations/libmpv-render).
 DATA:
-- Core modules (`core/src/`): `engine` (mpv wrapper, player), `media` (formats, tracks, thumbnails), `library` (playlist, recent, resume), `settings`, `input` (commands, the keyboard table and the rules of when a command runs; features/input-shortcuts), `menu` (what the menus and the gear panel list and what is on; features/menus), `controls` (the auto-hide rule; features/controls-bottom-bar), `cast` (DLNA, HTTP server, transcode plan), `speech` (whisper, translation, model catalog), `model3d` (3D model loading: STL, PLY, OBJ, glTF, FBX, 3MF → one GPU-ready scene), `video360` (projection, view, Insta360/DJI metadata), `common` (atomic file writes, downloads, text, time).
+- Core modules (`core/src/`): `engine` (mpv wrapper, player), `media` (formats, tracks, thumbnails), `library` (playlist, recent, resume), `settings`, `input` (commands, the keyboard table and the rules of when a command runs; features/input-shortcuts), `menu` (what the menus and the gear panel list and what is on; features/menus), `controls` (the auto-hide rule; features/controls-bottom-bar), `cast` (DLNA, HTTP server, transcode plan), `convert` (file conversion; features/file-conversion), `speech` (whisper, translation, model catalog), `model3d` (3D model loading: STL, PLY, OBJ, glTF, FBX, 3MF → one GPU-ready scene), `video360` (projection, view, Insta360/DJI metadata), `common` (atomic file writes, downloads, text, time).
 - Crates: root workspace = `core`, `windows` (`lanterna`), `windows/kit` (`lanterna-kit`), `windows/setup` (`lanterna-setup`); `macos/ffi` (`lanterna-ffi`) and `linux` (`lanterna-linux`) are separate workspaces with their own `Cargo.lock` and target dir, depending on core by path.
 - Persisted state (JSON/TOML under `default_dirs()`: config dir + data dir `Lanterna`): settings, `resume.json`, `recent.json`, shader cache, speech models under `models/`.
 CONTRACT:

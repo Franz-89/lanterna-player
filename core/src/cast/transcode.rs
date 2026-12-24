@@ -74,6 +74,7 @@ mod source;
 
 pub use args::*;
 pub use estimate::*;
+pub(crate) use probe::parse_encoder_list;
 use probe::*;
 pub use source::*;
 
