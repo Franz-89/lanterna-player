@@ -48,7 +48,7 @@ impl Writer for Fake {
     fn capabilities(&self) -> Result<Capabilities, Failure> {
         assert!(!self.broken, "the capabilities are broken");
         Ok(Capabilities::from_lists(
-            " A....D pcm_s16le x\n",
+            " A....D pcm_s16le x\n A....D pcm_s24le x\n",
             "  E  wav x\n",
         ))
     }

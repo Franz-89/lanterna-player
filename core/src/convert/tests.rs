@@ -12,6 +12,7 @@ Encoders:
  V....D h264_amf             AMD AMF H.264 Encoder (codec h264)
  A....D aac                  AAC (Advanced Audio Coding)
  A....D pcm_s16le            PCM signed 16-bit little-endian
+ A....D pcm_s24le            PCM signed 24-bit little-endian
 ";
 
 const MUXERS: &str = "\
@@ -82,7 +83,7 @@ fn the_first_choices_are_mp3_jpg_and_mp4_at_high_quality() {
 }
 
 #[test]
-fn only_wav_is_offered_for_audio() {
+fn a_format_is_offered_with_its_encoder_and_muxer() {
     let caps = Capabilities::from_lists(ENCODERS, MUXERS);
     assert_eq!(caps.formats(Kind::Audio), [Format::Wav]);
     assert_eq!(caps.formats(Kind::Picture), []);
@@ -91,7 +92,7 @@ fn only_wav_is_offered_for_audio() {
 
 #[test]
 fn a_missing_encoder_hides_its_format() {
-    let without = ENCODERS.replace("pcm_s16le", "pcm_s24le");
+    let without = ENCODERS.replace("pcm_s16le", "pcm_s8");
     let caps = Capabilities::from_lists(&without, MUXERS);
     assert_eq!(caps.formats(Kind::Audio), []);
 }
@@ -153,4 +154,21 @@ fn the_saved_ids_stay_as_they_are() {
             "ogg", "opus", "png", "qoi", "tga", "tiff", "wav", "webm", "webp",
         ]
     );
+}
+
+/// Every format of sound, each with the encoder and the muxer it needs.
+#[test]
+fn every_sound_format_is_offered_by_a_build_that_has_it_all() {
+    let encoders = "libmp3lame aac libopus libvorbis flac alac pcm_s16le pcm_s24le \
+                    pcm_s16be pcm_s24be";
+    let encoders: String = encoders
+        .split_whitespace()
+        .map(|name| format!(" A....D {name} name\n"))
+        .collect();
+    let muxers: String = "mp3 ipod opus ogg flac wav aiff"
+        .split_whitespace()
+        .map(|name| format!("  E  {name} name\n"))
+        .collect();
+    let caps = Capabilities::from_lists(&encoders, &muxers);
+    assert_eq!(caps.formats(Kind::Audio), Format::all_for(Kind::Audio));
 }

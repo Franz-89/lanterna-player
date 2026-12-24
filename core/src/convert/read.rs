@@ -74,6 +74,8 @@ pub struct MediaFacts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioFacts {
     pub ff_index: i64,
+    /// The name of the decoder, which tells one kind of PCM from another.
+    pub codec_name: String,
     pub sample_rate: u32,
     /// Bits per sample worth writing: 24 for lossless sound wider than 16, else 16.
     pub depth: u8,
@@ -267,6 +269,7 @@ impl Load<'_> {
                 .ok_or_else(not_media)?;
             audio.push(AudioFacts {
                 ff_index: ff_index(track)?,
+                codec_name: text(track, "codec").unwrap_or_default().to_string(),
                 sample_rate: track
                     .get("demux-samplerate")
                     .and_then(MpvNode::as_i64)

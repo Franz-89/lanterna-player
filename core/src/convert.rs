@@ -96,11 +96,19 @@ impl Capabilities {
 
     /// Whether `format` can be written: the converter knows how, and the build has what it takes.
     fn writes(&self, format: Format) -> bool {
-        let (encoder, muxer) = match format {
-            Format::Wav => ("pcm_s16le", "wav"),
+        let (encoders, muxer): (&[&str], _) = match format {
+            Format::Mp3 => (&["libmp3lame"], "mp3"),
+            Format::M4a => (&["aac"], "ipod"),
+            Format::Flac => (&["flac"], "flac"),
+            Format::Alac => (&["alac"], "ipod"),
+            Format::Opus => (&["libopus"], "opus"),
+            Format::Ogg => (&["libvorbis"], "ogg"),
+            // Both depths, which of the two depending on the source.
+            Format::Wav => (&["pcm_s16le", "pcm_s24le"], "wav"),
+            Format::Aiff => (&["pcm_s16be", "pcm_s24be"], "aiff"),
             _ => return false,
         };
-        self.encoders.contains(encoder) && self.muxers.contains(muxer)
+        encoders.iter().all(|&name| self.encoders.contains(name)) && self.muxers.contains(muxer)
     }
 }
 

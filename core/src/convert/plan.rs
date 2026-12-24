@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 
 use super::read::MediaFacts;
-use super::{Capabilities, Choice, Format, Refusal, audio};
+use super::{Capabilities, Choice, Refusal, audio};
 
 #[cfg(test)]
 mod tests;
@@ -60,12 +60,16 @@ pub enum Skip {
 pub enum Loss {
     Cover,
     Chapters,
+    /// There are more channels than the new file can hold.
+    Channels,
 }
 
 /// The plan for a file holding `facts`. A format the build cannot write is refused.
 pub fn plan_media(facts: &MediaFacts, choice: Choice, caps: &Capabilities) -> Plan {
-    match choice.format {
-        Format::Wav if caps.writes(choice.format) => audio::wav(facts),
-        format => Plan::Refuse(Refusal::NotOffered(format)),
+    // Only the formats of sound can be written yet.
+    if caps.writes(choice.format) {
+        audio::plan(facts, choice)
+    } else {
+        Plan::Refuse(Refusal::NotOffered(choice.format))
     }
 }

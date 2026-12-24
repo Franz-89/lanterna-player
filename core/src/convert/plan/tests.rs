@@ -5,15 +5,30 @@ use crate::cast::media::{
     AudioCodec, AudioStream, CastMedia, Container, Hdr, VideoCodec, VideoStream,
 };
 use crate::convert::read::{AudioFacts, Cover};
-use crate::convert::{Format, Quality};
+use crate::convert::{Format, Kind, Quality};
 
 /// What a WAV takes beyond its samples, at most.
 const ROOM: u64 = 64 * 1024;
 
 fn caps() -> Capabilities {
     Capabilities::from_lists(
-        " A....D pcm_s16le   PCM signed 16-bit little-endian\n",
-        "  E  wav             WAV / WAVE (Waveform Audio)\n",
+        " A....D pcm_s16le   PCM signed 16-bit little-endian\n \
+         A....D pcm_s24le   PCM signed 24-bit little-endian\n \
+         A....D pcm_s16be   PCM signed 16-bit big-endian\n \
+         A....D pcm_s24be   PCM signed 24-bit big-endian\n \
+         A....D libmp3lame  libmp3lame MP3\n \
+         A....D aac         AAC\n \
+         A....D flac        FLAC\n \
+         A....D alac        ALAC\n \
+         A....D libopus     libopus Opus\n \
+         A....D libvorbis   libvorbis\n",
+        "  E  wav             WAV / WAVE\n \
+          E  aiff            Audio IFF\n \
+          E  mp3             MP3\n \
+          E  ipod            iPod\n \
+          E  flac            raw FLAC\n \
+          E  opus            Ogg Opus\n \
+          E  ogg             Ogg\n",
     )
 }
 
@@ -28,6 +43,7 @@ fn add_track(facts: &mut MediaFacts, ff_index: i64, channels: u8, rate: u32, def
     });
     facts.audio.push(AudioFacts {
         ff_index,
+        codec_name: "flac".into(),
         sample_rate: rate,
         depth: 16,
         language: None,
@@ -158,7 +174,13 @@ fn a_cover_is_reported_lost() {
         ff_index: 1,
         codec: "mjpeg".into(),
     });
-    assert_eq!(work(&facts).lost, [Loss::Cover]);
+    for &format in Format::all_for(Kind::Audio) {
+        let Plan::Work(work) = plan_at(&facts, format, Quality::Medium) else {
+            assert_eq!(format, Format::Flac);
+            continue;
+        };
+        assert_eq!(work.lost, [Loss::Cover], "{format:?}");
+    }
 }
 
 #[test]
@@ -192,7 +214,7 @@ fn a_file_without_sound_is_refused() {
 
 #[test]
 fn a_format_that_cannot_be_written_is_refused() {
-    for format in [Format::Mp3, Format::Jpg, Format::Mp4] {
+    for format in [Format::Jpg, Format::Mp4, Format::Gif] {
         assert_eq!(
             plan_to(&song(), format),
             Plan::Refuse(Refusal::NotOffered(format))
@@ -254,4 +276,96 @@ fn an_absurd_estimate_does_not_overflow() {
     facts.media.audio[0].channels = u8::MAX;
     facts.audio[0].sample_rate = u32::MAX;
     assert_eq!(work(&facts).bytes, Some(u64::MAX));
+}
+
+/// A song of `codec` in `container`, with nothing else.
+fn song_of(container: Container, codec: AudioCodec, codec_name: &str) -> MediaFacts {
+    let mut facts = song();
+    facts.media.container = container;
+    facts.media.audio[0].codec = codec;
+    facts.audio[0].codec_name = codec_name.into();
+    facts
+}
+
+fn plan_at(facts: &MediaFacts, format: Format, quality: Quality) -> Plan {
+    plan_media(facts, Choice { format, quality }, &caps())
+}
+
+#[test]
+fn a_file_in_the_chosen_format_is_skipped_unless_a_smaller_one_is_asked() {
+    use Format::*;
+    let other = |name: &str| AudioCodec::Other(name.into());
+    let skip = Plan::Skip(Skip::SameFormat);
+    for (format, container, codec, name) in [
+        (Mp3, Container::Mp3, AudioCodec::Mp3, "mp3"),
+        (M4a, Container::Mp4, AudioCodec::Aac, "aac"),
+        (Opus, Container::Ogg, AudioCodec::Opus, "opus"),
+        (Ogg, Container::Ogg, AudioCodec::Vorbis, "vorbis"),
+        (Flac, Container::Flac, AudioCodec::Flac, "flac"),
+        (Alac, Container::Mp4, other("alac"), "alac"),
+        (
+            Aiff,
+            Container::Other("aiff".into()),
+            AudioCodec::Pcm,
+            "pcm_s16be",
+        ),
+    ] {
+        let facts = song_of(container, codec, name);
+        assert_eq!(plan_at(&facts, format, Quality::High), skip, "{format:?}");
+        for quality in [Quality::Medium, Quality::Small] {
+            let again = plan_at(&facts, format, quality);
+            assert_eq!(again == skip, format.lossless(), "{format:?} {quality:?}");
+        }
+    }
+}
+
+#[test]
+fn the_codec_and_the_container_both_count() {
+    use Format::*;
+    let other = |name: &str| AudioCodec::Other(name.into());
+    for (format, container, codec, name) in [
+        (M4a, Container::Matroska, AudioCodec::Aac, "aac"),
+        (M4a, Container::Aac, AudioCodec::Aac, "aac"),
+        (M4a, Container::Mp4, other("alac"), "alac"),
+        (Alac, Container::Mp4, AudioCodec::Aac, "aac"),
+        (Ogg, Container::Ogg, AudioCodec::Opus, "opus"),
+        (Flac, Container::Ogg, AudioCodec::Flac, "flac"),
+        (Wav, Container::Wav, AudioCodec::Mp3, "mp3"),
+    ] {
+        let facts = song_of(container.clone(), codec, name);
+        let planned = plan_at(&facts, format, Quality::High);
+        assert!(
+            matches!(planned, Plan::Work(_)),
+            "{format:?} {container:?}: {planned:?}"
+        );
+    }
+    // A video is never in the format of a sound.
+    let mut facts = song_of(Container::Mp4, AudioCodec::Aac, "aac");
+    facts.media.video = Some(picture());
+    assert!(matches!(plan_at(&facts, M4a, Quality::High), Plan::Work(_)));
+}
+
+#[test]
+fn chapters_are_kept_where_the_format_has_them() {
+    use Format::*;
+    let mut facts = song_of(Container::Matroska, AudioCodec::Wma, "wmav2");
+    facts.chapters = 2;
+    for &format in Format::all_for(Kind::Audio) {
+        let Plan::Work(work) = plan_at(&facts, format, Quality::High) else {
+            panic!("{format:?}");
+        };
+        let kept = matches!(format, Mp3 | M4a | Alac | Opus | Aiff);
+        assert_eq!(work.lost.is_empty(), kept, "{format:?}: {:?}", work.lost);
+        assert_eq!(work.lane, Lane::Light);
+    }
+}
+
+#[test]
+fn a_copy_is_no_bigger_than_its_source() {
+    let mut facts = song_of(Container::Matroska, AudioCodec::Aac, "aac");
+    facts.bytes = 1000;
+    let Plan::Work(work) = plan_at(&facts, Format::M4a, Quality::High) else {
+        panic!();
+    };
+    assert_eq!(work.bytes, Some(1000 + ROOM));
 }
