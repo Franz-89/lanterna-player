@@ -453,6 +453,9 @@ pub fn run_generation(
 pub struct CachedGeneration {
     pub srt: std::path::PathBuf,
     pub language: Option<String>,
+    /// See [`SubtitleCache::percent`] and [`SubtitleCache::is_complete`].
+    pub percent: u8,
+    pub complete: bool,
 }
 
 /// Looks in the cache for the subtitles generated before for the audio stream `audio_index` of `media`
@@ -463,6 +466,7 @@ pub fn lookup_generation_cache(
     media: &Path,
     audio_index: u32,
     language: Option<&str>,
+    duration: f64,
 ) -> Option<CachedGeneration> {
     subtitles_dir
         .is_dir()
@@ -473,6 +477,8 @@ pub fn lookup_generation_cache(
         .map(|cache| CachedGeneration {
             srt: cache.srt_path().to_path_buf(),
             language: cache.language().map(str::to_string),
+            percent: cache.percent(duration),
+            complete: cache.is_complete(duration),
         })
 }
 

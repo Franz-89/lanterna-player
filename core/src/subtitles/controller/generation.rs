@@ -148,6 +148,7 @@ impl Controller {
         };
         a.push(Action::Work(Work::LookUp(Lookup {
             path: media.path.clone(),
+            duration: media.duration,
             file: self.file,
             audio_index,
             spoken: self.settings.speech_language.clone(),

@@ -296,12 +296,21 @@ impl<P: Platform> GenerationRuntime for Runtime<'_, P> {
 pub fn look_up(subtitles: &Path, lookup: Lookup) -> SpeechEvent {
     let Lookup {
         path,
+        duration,
         file,
         audio_index,
         spoken,
     } = lookup;
-    let found =
-        lookup_generation_cache(subtitles, Path::new(&path), audio_index, spoken.as_deref());
+    let found = lookup_generation_cache(
+        subtitles,
+        Path::new(&path),
+        audio_index,
+        spoken.as_deref(),
+        duration,
+    );
+    let (percent, complete) = found
+        .as_ref()
+        .map_or((0, false), |found| (found.percent, found.complete));
     let (srt, language) = found.map(|found| (found.srt, found.language)).unzip();
     SpeechEvent::Cached {
         srt,
@@ -309,6 +318,8 @@ pub fn look_up(subtitles: &Path, lookup: Lookup) -> SpeechEvent {
         file,
         audio_index,
         spoken,
+        percent,
+        complete,
     }
 }
 

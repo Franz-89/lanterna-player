@@ -329,6 +329,25 @@ impl SubtitleCache {
                 && self.sidecar.covered.len() == 1)
     }
 
+    /// How much of a file `duration` long is covered, rounded down: 100 only when the entry is
+    /// complete ([`Self::is_complete`]). An unknown duration gives 0 unless it is.
+    pub fn percent(&self, duration: f64) -> u8 {
+        if self.is_complete(duration) {
+            return 100;
+        }
+        if !(duration.is_finite() && duration > 0.0) {
+            return 0;
+        }
+        // The ranges are merged, so a stretch counts once.
+        let seconds: f64 = self
+            .sidecar
+            .covered
+            .iter()
+            .map(|&(s, e)| (e.min(duration) - s.max(0.0)).max(0.0))
+            .sum();
+        (seconds * 100.0 / duration).floor().clamp(0.0, 99.0) as u8
+    }
+
     /// Remembers that the whole file is done; written at once.
     pub fn mark_complete(&mut self) -> Result<()> {
         self.sidecar.complete = true;

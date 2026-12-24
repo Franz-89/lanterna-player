@@ -423,6 +423,7 @@ fn when_the_file_changes_the_old_run_ends_and_writes_nothing_more() {
     let look = |film: &Path| {
         let lookup = Lookup {
             path: film.to_string_lossy().into_owned(),
+            duration: 60.0,
             file: 1,
             audio_index: 0,
             spoken: None,
@@ -465,6 +466,7 @@ fn every_lookup_answers_and_only_a_filled_entry_is_found() {
     let look = |audio_index, spoken: Option<&str>| {
         let lookup = Lookup {
             path: media.to_string_lossy().into_owned(),
+            duration: 60.0,
             file: 7,
             audio_index,
             spoken: spoken.map(str::to_string),
@@ -476,6 +478,7 @@ fn every_lookup_answers_and_only_a_filled_entry_is_found() {
                 file: 7,
                 audio_index: index,
                 spoken: s,
+                ..
             } => {
                 assert_eq!(index, audio_index);
                 assert_eq!(s.as_deref(), spoken);

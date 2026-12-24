@@ -33,6 +33,8 @@ use super::run::{
 #[cfg(feature = "pinned-download")]
 use super::runtime::RuntimeKind;
 #[cfg(feature = "pinned-download")]
+use super::srt;
+#[cfg(feature = "pinned-download")]
 use super::{translate_worker, worker};
 
 /// What the local translation engine looks like on this computer.
@@ -180,9 +182,30 @@ impl<P: Platform> Runner<P> {
             file: lookup.file,
             audio_index: lookup.audio_index,
             spoken: lookup.spoken.clone(),
+            percent: 0,
+            complete: false,
         };
         self.answer("cache", missed, move |_| {
             worker::look_up(&subtitles, lookup)
+        });
+    }
+
+    /// Reads the lines of a saved text; answered with [`SpeechEvent::Cues`].
+    pub fn read_cues(&self, request: u64, srt: PathBuf) {
+        let missed = SpeechEvent::Cues {
+            request,
+            srt: srt.clone(),
+            cues: Vec::new(),
+        };
+        self.answer("cues", missed, move |_| {
+            let cues = std::fs::read(&srt).map_or_else(
+                |e| {
+                    log::warn!("speech: cannot read {}: {e}", srt.display());
+                    Vec::new()
+                },
+                |text| srt::parse(&String::from_utf8_lossy(&text)),
+            );
+            SpeechEvent::Cues { request, srt, cues }
         });
     }
 
