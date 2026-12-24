@@ -11,8 +11,13 @@ use subtle::ConstantTimeEq;
 
 mod page;
 pub mod qr;
+mod rules;
 #[cfg(test)]
 mod tests;
+mod words;
+
+pub use rules::{FileWatch, RemoteInput, TvView};
+pub use words::{RemotePage, text_ids};
 
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_STREAMS: usize = 4;
@@ -38,6 +43,31 @@ impl RemoteNetwork {
                 address,
                 mask: u32::MAX << (32 - prefix),
             })
+    }
+
+    /// The subnet the phones are offered: the first of `subnets` (the `(address, prefix length)`
+    /// of the usable network interfaces, in the order the system lists them) that [`new`] accepts,
+    /// or this computer alone (127.0.0.1) when none is.
+    ///
+    /// [`new`]: Self::new
+    pub fn pick(subnets: impl IntoIterator<Item = (Ipv4Addr, u8)>) -> Self {
+        subnets
+            .into_iter()
+            .find_map(|(address, prefix)| Self::new(address, prefix))
+            .unwrap_or(Self {
+                address: Ipv4Addr::LOCALHOST,
+                mask: u32::MAX << 24,
+            })
+    }
+
+    /// The address phones are told to connect to.
+    pub fn address(self) -> Ipv4Addr {
+        self.address
+    }
+
+    /// No network qualified: only a browser on this computer can reach the remote.
+    pub fn is_this_computer_only(self) -> bool {
+        self.address == Ipv4Addr::LOCALHOST
     }
 
     fn allows(self, local: IpAddr, peer: IpAddr) -> bool {
@@ -152,14 +182,6 @@ impl RemoteState {
     }
 }
 
-/// Localized UI strings and theme values supplied by the host's generated catalogs.
-pub struct RemotePage {
-    pub language: String,
-    pub strings: serde_json::Value,
-    /// CSS custom properties generated from the host theme.
-    pub theme: String,
-}
-
 #[derive(Default)]
 struct View {
     state: RemoteState,
@@ -181,10 +203,13 @@ impl View {
         struct Payload<'a> {
             #[serde(flatten)]
             state: &'a RemoteState,
+            /// The file the state describes: a phone names it in the commands it sends.
+            file: u64,
             thumbnail: Option<u64>,
         }
         let payload = Payload {
             state: &self.state,
+            file: self.media_revision,
             thumbnail: self.thumbnail.as_ref().map(|_| self.media_revision),
         };
         if let Ok(json) = serde_json::to_string(&payload) {
@@ -236,7 +261,8 @@ pub(super) struct Session {
     pub cancel: Arc<AtomicBool>,
     view: Mutex<View>,
     changed: Condvar,
-    commands: Mutex<VecDeque<RemoteCommand>>,
+    /// Each command with the file the phone saw when it sent it (`None` from an older page).
+    commands: Mutex<VecDeque<(RemoteCommand, Option<u64>)>>,
     wake: Box<dyn Fn() + Send + Sync>,
     clients: Mutex<BTreeMap<u64, IpAddr>>,
     clients_changed: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -281,13 +307,13 @@ impl Session {
         self.changed.notify_all();
     }
 
-    fn enqueue(&self, command: RemoteCommand) -> bool {
+    fn enqueue(&self, command: RemoteCommand, file: Option<u64>) -> bool {
         let mut queue = lock(&self.commands);
         if self.cancel.load(Ordering::SeqCst) || queue.len() == MAX_COMMANDS {
             return false;
         }
         let wake = queue.is_empty();
-        queue.push_back(command);
+        queue.push_back((command, file));
         drop(queue);
         if wake {
             (self.wake)();
@@ -372,8 +398,16 @@ impl RemoteControl {
         *lock(&self.session.clients_changed) = Some(Arc::new(changed));
     }
 
+    /// The commands phones sent since the last call, oldest first. A command from a page that
+    /// named the file it showed is dropped when that is not the file published now, so a command
+    /// made for file A never reaches file B.
     pub fn take_commands(&self) -> Vec<RemoteCommand> {
-        lock(&self.session.commands).drain(..).collect()
+        let current = lock(&self.session.view).media_revision;
+        lock(&self.session.commands)
+            .drain(..)
+            .filter(|(_, file)| file.is_none_or(|file| file == current))
+            .map(|(command, _)| command)
+            .collect()
     }
 
     pub fn publish(&self, state: RemoteState, media_revision: u64) {

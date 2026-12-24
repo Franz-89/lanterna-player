@@ -7,16 +7,16 @@ use std::time::Instant;
 
 use adw::prelude::*;
 use gtk::gdk;
-use lanterna_core::TrackKind;
 
-use super::{GearAction, GearKey, GearPanel, GearState, Outcome, Part, RefreshResult};
+use super::{GearKey, Outcome, Part, RefreshResult, gear_panel};
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
 use crate::i18n;
-use crate::menus::{MenuState, TrackItem};
-use crate::panels::about::Scroll;
+use crate::menus::Action;
 use crate::panels::panel::Panel;
 use crate::theme;
+use lanterna_core::model3d::ModelLayers;
+use lanterna_core::panels::Scroll;
 
 /// What the open panel was last built from: it is rebuilt only when this changes (or when the
 /// track list or the language does).
@@ -28,6 +28,12 @@ pub(crate) struct GearStatus {
     secondary: Option<i64>,
     chapter: Option<usize>,
     casting: bool,
+    rotation: u32,
+    projection: Option<lanterna_core::ProjectionOverride>,
+    is_360: bool,
+    slideshow_interval_secs: u32,
+    /// The layers a model has on: they change from the keys and the menu while the panel is open.
+    model_layers: Option<ModelLayers>,
 }
 
 impl Inner {
@@ -37,7 +43,14 @@ impl Inner {
     }
 
     fn open_gear(self: &Rc<Self>) {
-        if crate::pip::is_pip() || self.is_audio() {
+        if crate::pip::is_pip() || !self.profile().gear {
+            return;
+        }
+        if self.leave_editor_for(|i| i.open_gear()) {
+            return;
+        }
+        // The gear of a model lists its layers: a file with none has nothing to show.
+        if self.model_open() && self.model_layers_available().is_empty() {
             return;
         }
         let Some(load) = self.current_gear_load() else {
@@ -45,14 +58,14 @@ impl Inner {
         };
         // Opened from the keyboard (the button has the focus ring), the rows show theirs too.
         let by_keyboard = self.s.borrow().focus == Some(WidgetId::Settings);
-        let state = self.gear_state();
+        let state = self.gear_menu_state();
         self.s.borrow_mut().gear_status = Some(self.gear_status());
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         self.show_panel(|_| {
             let room = self.layer.read(|m| {
                 crate::controls::layout::gear_max_height(h, m.bar_rect(w, h).y, self.panel_top())
             });
-            Panel::Gear(GearPanel::new(&state, room, Some(load), by_keyboard))
+            Panel::Gear(gear_panel(&state, room, load, by_keyboard))
         });
     }
 
@@ -71,76 +84,25 @@ impl Inner {
             secondary: st.secondary_subtitle_track,
             chapter: self.gear_chapter(st.position),
             casting: self.cast_active(),
+            rotation: self
+                .controller
+                .file_preferences()
+                .rotation
+                .unwrap_or_default(),
+            projection: self.s.borrow().proj_choice,
+            is_360: self.is_360(),
+            slideshow_interval_secs: self.controller.settings().slideshow_interval_secs,
+            model_layers: self
+                .controller
+                .player()
+                .and_then(|player| player.model_state())
+                .map(|state| state.layers),
         }
     }
 
     /// The chapter at `position`, when the file has any.
-    fn gear_chapter(&self, position: f64) -> Option<usize> {
-        let s = self.s.borrow();
-        if s.chapters.is_empty() {
-            return None;
-        }
-        Some(
-            s.chapters
-                .iter()
-                .rposition(|&start| start <= position + 0.05)
-                .unwrap_or(0),
-        )
-    }
-
-    /// The player's state as the panel needs it.
-    fn gear_state(self: &Rc<Self>) -> GearState {
-        let st = self.controller.state();
-        let tracks = self.controller.tracks();
-        let of = |kind: TrackKind| -> Vec<TrackItem> {
-            tracks
-                .iter()
-                .filter(|t| t.kind == kind)
-                .map(|t| TrackItem {
-                    id: t.id,
-                    label: i18n::track_label(t.title.as_deref(), t.lang.as_deref(), t.id),
-                })
-                .collect()
-        };
-        let position = self
-            .cast_bar_overrides()
-            .map_or(st.position, |tv| tv.position);
-        let chapter_current = self.gear_chapter(position);
-        let s = self.s.borrow();
-        let chapters = s
-            .chapters
-            .iter()
-            .enumerate()
-            .map(|(i, start)| {
-                (
-                    i,
-                    s.chapter_titles.get(i).cloned().unwrap_or_default(),
-                    *start,
-                )
-            })
-            .collect();
-        GearState {
-            menu: MenuState {
-                has_media: s.wanted,
-                audio: of(TrackKind::Audio),
-                audio_current: st.audio_track,
-                subtitles: of(TrackKind::Subtitle),
-                subtitle_current: st.subtitle_track,
-                secondary: self.secondary_menu_state(),
-                speed: st.speed,
-                is_360: s.projection.is_360(),
-                pip: crate::pip::is_pip(),
-                profile: s.profile,
-                loading: s.loading > 0,
-                sleep: self.sleep_menu_state(),
-                playlist_count: s.folder.map_or(0, |(_, count)| count),
-                ..MenuState::default()
-            },
-            chapters,
-            chapter_current,
-            load: s.wanted.then_some(s.load_serial),
-            casting: self.cast_active(),
-        }
+    pub(crate) fn gear_chapter(&self, position: f64) -> Option<usize> {
+        lanterna_core::media::chapters::playing_at(&self.s.borrow().chapters, position)
     }
 
     pub(crate) fn gear_showing(&self) -> bool {
@@ -181,7 +143,7 @@ impl Inner {
     }
 
     fn update_gear(self: &Rc<Self>) {
-        let state = self.gear_state();
+        let state = self.gear_menu_state();
         let result = self.layer.with(|m| match &mut m.panel {
             Some(Panel::Gear(g)) => g.refresh(&state),
             _ => RefreshResult::Unchanged,
@@ -234,6 +196,13 @@ impl Inner {
             Outcome::Close => self.close_panel(),
             // The screen reader reads the new page from the rebuilt rows.
             Outcome::Navigated => self.layer.queue_draw(),
+            // A switch of a model: the action runs, the panel stays and `sync_bar` rebuilds its rows in place (the
+            // focus stays on the row; the accessibility tree reports the new state).
+            Outcome::Switch(action) => {
+                if load.is_some() && self.current_gear_load() == load {
+                    self.gear_pick(action);
+                }
+            }
             Outcome::Pick(action) => {
                 self.close_panel();
                 if load.is_some() && self.current_gear_load() == load {
@@ -243,35 +212,42 @@ impl Inner {
         }
     }
 
-    fn gear_pick(self: &Rc<Self>, action: GearAction) {
+    fn gear_pick(self: &Rc<Self>, action: Action) {
         match action {
-            GearAction::Speed(speed) => {
+            Action::Speed(speed) => {
                 self.controller.set_speed(speed);
                 self.osd(move || i18n::speed(speed), theme::OSD_HOLD);
             }
-            GearAction::Audio(id) => {
+            Action::Audio(id) => {
                 self.pick_audio(id);
             }
-            GearAction::Subtitle(id) => {
+            Action::Subtitle(id) => {
                 self.pick_subtitle(id);
             }
-            GearAction::LoadSubtitles => self.load_subtitles_dialog(),
-            GearAction::SecondarySubtitle(id) => {
+            Action::LoadSubtitles => self.load_subtitles_dialog(),
+            Action::SecondarySubtitle(id) => {
                 self.pick_secondary(id);
             }
-            GearAction::ShowOriginal(original) => {
+            Action::ShowOriginalSubtitle(original) => {
                 if self.secondary_menu_state().original == Some(original) {
                     self.toggle_original_subtitle();
                 }
             }
-            GearAction::Chapter { index, .. } => self.seek_to_chapter(index),
-            GearAction::SleepSetting(setting) => self.set_sleep_timer(setting),
-            GearAction::SleepAction(action) => self.set_sleep_action(action),
+            Action::Chapter(index) => self.seek_to_chapter(index),
+            Action::SleepSetting(setting) => self.set_sleep_timer(setting),
+            Action::SleepAction(action) => self.set_sleep_action(action),
+            Action::Rotate(degrees) => self.rotate_video(degrees),
+            Action::Projection(choice) => self.set_projection_choice(choice),
+            Action::ResetView => self.reset_view(),
+            Action::SlideshowInterval(secs) => self.set_slideshow_interval(secs),
+            Action::ToggleModelLayer(layer) => self.model_toggle_layer(layer),
+            // No page of the panel lists the others.
+            _ => {}
         }
     }
 
     /// Jumps to the start of chapter `index` and says which one it is.
-    fn seek_to_chapter(self: &Rc<Self>, index: usize) {
+    pub(crate) fn seek_to_chapter(self: &Rc<Self>, index: usize) {
         if self.cast_active() {
             return;
         }
@@ -301,7 +277,7 @@ impl Inner {
 
     /// A click on a part of the panel.
     pub(crate) fn gear_click(self: &Rc<Self>, part: Part) {
-        let state = self.gear_state();
+        let state = self.gear_menu_state();
         let load = self.gear_load();
         let outcome = self.layer.with(|m| match &mut m.panel {
             Some(Panel::Gear(g)) => g.click(part, &state),
@@ -337,7 +313,7 @@ impl Inner {
         if !self.gear_load_is_current() {
             return false;
         }
-        let state = self.gear_state();
+        let state = self.gear_menu_state();
         let load = self.gear_load();
         let outcome = self.layer.with(|m| match &mut m.panel {
             Some(Panel::Gear(g)) => g.key(key, &state),

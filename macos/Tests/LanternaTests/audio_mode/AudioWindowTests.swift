@@ -20,25 +20,6 @@ final class AudioWindowTests: XCTestCase {
         XCTAssertEqual(single.title.minY, 16)
     }
 
-    func testBarSitsBesideTheCoverAndFitsAtTheMinimumWidth() {
-        let bar = AudioGeometry.barFrame(client: CGSize(width: Theme.audioWindowDefaultW, height: 160))
-        XCTAssertEqual(bar, CGRect(x: 160, y: 78, width: 484, height: 66))
-        XCTAssertEqual(bar.maxY, 144, "the bar's bottom lines up with the cover's")
-        let narrow = AudioGeometry.barWidth(client: CGSize(width: Theme.audioWindowMinW, height: 160))
-        for (item, r) in BarLayout.frames(width: narrow, mode: .audio) {
-            XCTAssertGreaterThanOrEqual(r.minX, 0, "\(item)")
-            XCTAssertLessThanOrEqual(r.maxX, narrow, "\(item)")
-            XCTAssertGreaterThanOrEqual(r.minY, 0, "\(item)")
-            XCTAssertLessThanOrEqual(r.maxY, Theme.audioBarH, "\(item)")
-        }
-    }
-
-    func testAudioBarHasOnlyTheAudioControls() {
-        let width = AudioGeometry.barWidth(client: CGSize(width: Theme.audioWindowDefaultW, height: 160))
-        let items = Set(BarLayout.frames(BarLayoutParams(width: width, mode: .audio, pipAllowed: false, volumeExpandT: 1)).keys)
-        XCTAssertEqual(items, [.elapsed, .seek, .total, .previous, .playPause, .next, .mute, .volume])
-    }
-
     func testFullscreenLayoutCentresALargeCoverAboveTheBar() {
         let client = CGSize(width: 1920, height: 1080)
         let layout = AudioGeometry.layout(client: client, compact: false, hasDetails: true)
@@ -94,19 +75,19 @@ final class AudioWindowTests: XCTestCase {
         XCTAssertNil(AudioGeometry.widthToRemember(layoutWidth: 100, fullScreen: false, zoomed: false))
     }
 
-    func testWidthFileRoundTripsAndRejectsJunk() throws {
+    func testWidthFileRoundTripsThroughTheCore() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lanterna-audio-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         XCTAssertNil(AudioWidthStore.load(from: dir))
+        try "100".write(to: dir.appendingPathComponent("audio-width"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(AudioWidthStore.load(from: dir), Theme.audioWindowMinW, "raised to the minimum")
         try AudioWidthStore.save(512, to: dir)
         XCTAssertEqual(AudioWidthStore.load(from: dir), 512)
         try AudioWidthStore.save(600, to: dir)
         XCTAssertEqual(AudioWidthStore.load(from: dir), 600)
-        try "abc".write(to: dir.appendingPathComponent(AudioWidthStore.fileName), atomically: true, encoding: .utf8)
+        try "abc".write(to: dir.appendingPathComponent("audio-width"), atomically: true, encoding: .utf8)
         XCTAssertNil(AudioWidthStore.load(from: dir))
-        try "100".write(to: dir.appendingPathComponent(AudioWidthStore.fileName), atomically: true, encoding: .utf8)
-        XCTAssertNil(AudioWidthStore.load(from: dir), "under the minimum")
     }
 
     // MARK: Text, controls, Now Playing
@@ -123,12 +104,14 @@ final class AudioWindowTests: XCTestCase {
     func testControlsNeverHideForAudio() {
         var s = AutoHide.Situation(controlsVisible: true, hasMedia: true, idle: 60)
         XCTAssertEqual(AutoHide.decide(s), .hide)
-        s.autoHide = mediaProfile(kind: .audio, duration: 0, image: nil).autoHide
+        s.profile = mediaProfile(kind: .audio, duration: 0, image: nil)
         XCTAssertEqual(AutoHide.decide(s), .stay)
     }
 
     func testNowPlayingReportsMusicWithArtistAndAlbum() {
-        let song = MediaSnapshot(hasMedia: true, title: "Brano", isAudio: true, artist: "Lei", album: "Disco", duration: 200)
+        let song = MediaSnapshot(
+            hasMedia: true, title: "Brano", artist: "Lei", album: "Disco", duration: 200,
+            profile: mediaProfile(kind: .audio, duration: 200, image: nil))
         let info = NowPlayingModel.info(for: song)
         XCTAssertEqual(info?[MPNowPlayingInfoPropertyMediaType] as? UInt, MPNowPlayingInfoMediaType.audio.rawValue)
         XCTAssertEqual(info?[MPMediaItemPropertyArtist] as? String, "Lei")

@@ -1,6 +1,7 @@
 //! Loading a file on the event thread: media, projection, resume, preferences and track choice.
 
 use super::*;
+use crate::image::rotate_file::FileIdentity;
 use crate::media::split;
 
 #[derive(Default)]
@@ -8,8 +9,66 @@ pub(super) struct LoadPlan {
     pub(super) insta: Option<insta360_open::OpenPlan>,
     joined: Option<Joined>,
     pub(super) image: Option<crate::image::Sniffed>,
+    /// Cached PNG/ICO path when a sniffed image needed conversion before handing it to mpv.
+    converted: Option<PathBuf>,
+    /// Size of the picture a camera file is developed to, set while a small preview of it is what
+    /// mpv gets: the logical size of the picture from the first frame.
+    sensor: Option<(u32, u32)>,
     /// Decode in software: the file is multilayer HEVC.
     software: bool,
+    /// The file of a JPEG picture as it was before it was read: what a save of its turn checks.
+    rotation_identity: Option<FileIdentity>,
+    /// The file is a 3D model, already parsed: mpv never loads it.
+    pub(super) model: Option<LoadedModel>,
+    /// The file is a Blender file that Blender has to turn into a model first: it opens in the
+    /// background (see `blend_open.rs`) and the file that is open stays so until then.
+    pub(super) blend: Option<super::blend_open::PendingBlend>,
+}
+
+/// A 3D model read from its file, ready to become the open file.
+pub(super) struct LoadedModel {
+    pub(super) view: Arc<ModelView>,
+    pub(super) details: ModelDetails,
+}
+
+/// The 3D model `path` is, parsed, when its extension says it is one; `None` for every other file
+/// (which is not read). A model that cannot be loaded is an error that names why.
+/// `layers` gives the choice of the user and is asked once the file is parsed, so a slow parse neither holds
+/// its lock nor reads the choice too early.
+pub(super) fn read_model(
+    path: &Path,
+    layers: impl FnOnce() -> ModelLayers,
+) -> Result<Option<LoadedModel>> {
+    if !crate::media::formats::is_model_file(path) || address::from_path(path).is_some() {
+        return Ok(None);
+    }
+    let file_size = std::fs::metadata(path).map_or(0, |m| m.len());
+    let scene = crate::model3d::load(path)?;
+    Ok(Some(loaded_model(scene, file_size, layers())))
+}
+
+/// A parsed `scene` of a file of `file_size` bytes, ready to become the open file.
+pub(super) fn loaded_model(
+    scene: crate::model3d::Scene,
+    file_size: u64,
+    layers: ModelLayers,
+) -> LoadedModel {
+    let details = ModelDetails::of(&scene, file_size);
+    LoadedModel {
+        view: Arc::new(ModelView::with_layers(scene, layers)),
+        details,
+    }
+}
+
+/// What `path` is when it opens as a picture: not an address, not named as a video or audio file,
+/// and its content says it is one.
+pub(super) fn sniff_image(path: &Path) -> Option<crate::image::Sniffed> {
+    if address::from_path(path).is_some()
+        || crate::media::formats::extension_rules_out_picture(path)
+    {
+        return None;
+    }
+    crate::image::sniff(path)
 }
 
 struct Joined {
@@ -19,12 +78,33 @@ struct Joined {
 }
 
 impl LoadPlan {
+    /// A model that is read already.
+    pub(super) fn of_model(model: LoadedModel) -> Self {
+        Self {
+            model: Some(model),
+            ..Self::default()
+        }
+    }
+
+    /// A Blender file that opens once Blender has made its model.
+    pub(super) fn of_blend(pending: super::blend_open::PendingBlend) -> Self {
+        Self {
+            blend: Some(pending),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn single(insta: insta360_open::OpenPlan) -> Self {
         Self {
             insta: Some(insta),
             joined: None,
             image: None,
+            converted: None,
+            sensor: None,
             software: false,
+            rotation_identity: None,
+            model: None,
+            blend: None,
         }
     }
 
@@ -43,6 +123,9 @@ impl Shared {
     pub(super) fn cast_media(&self) -> Result<crate::cast::CastMedia> {
         let (cached, loaded) = {
             let f = lock(&self.file);
+            if self.model_open() {
+                return Err(CoreError::Unsupported("casting a 3D model".into()));
+            }
             if f.is_image() {
                 return Err(CoreError::Unsupported("casting an image".into()));
             }
@@ -106,8 +189,19 @@ impl Shared {
     }
 
     pub(super) fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
-        let plan = self.load_plan(path, split::for_file(path));
+        let plan = self.load_plan(path, split::for_file(path))?;
         self.load_planned(path, playlist, plan)
+    }
+
+    /// A file that opens after the end of another (`keep-open` paused mpv there) or after a 3D model plays
+    /// from the start, not paused. A player that waits for a TV opens every file paused.
+    fn unpause_for_new_file(&self, needed: bool) {
+        if needed
+            && !self.is_waiting()
+            && let Err(e) = self.mpv.set_property_bool("pause", false)
+        {
+            log::warn!("cannot play the file opened after the end of another: {e}");
+        }
     }
 
     pub(super) fn load_planned(
@@ -133,24 +227,55 @@ impl Shared {
             .or_else(|| gopro_open::plan(path, hardware))
     }
 
-    /// Reads the files before the playback state is locked.
+    /// Reads the files before the playback state is locked. A 3D model is parsed here, on the caller's
+    /// thread; one that cannot be loaded is an error and nothing changes.
     pub(super) fn load_plan(
         &self,
         path: &Path,
         split: Option<(split::Recording, f64)>,
-    ) -> LoadPlan {
-        if address::from_path(path).is_none()
-            && !matches!(
-                crate::media::formats::kind_of_path(path),
-                Some(MediaKind::Video | MediaKind::Audio)
-            )
-            && let Some(sniffed) = crate::image::sniff(path)
-        {
+    ) -> Result<LoadPlan> {
+        if let Some(plan) = self.blend_plan(path)? {
+            return Ok(plan);
+        }
+        if let Some(model) = read_model(path, || *lock(&self.model_layers))? {
+            return Ok(LoadPlan {
+                model: Some(model),
+                ..LoadPlan::default()
+            });
+        }
+        Ok(self.load_plan_for_mpv(path, split))
+    }
+
+    fn load_plan_for_mpv(&self, path: &Path, split: Option<(split::Recording, f64)>) -> LoadPlan {
+        // A turn of this file that is not written yet is, so that what is read is what the user sees.
+        self.rotation_settle(path);
+        let rotation_identity = (crate::image::format_of_path(path)
+            == Some(crate::image::ImageFormat::Jpeg))
+        .then(|| FileIdentity::of(path).ok())
+        .flatten();
+        if let Some(sniffed) = sniff_image(path) {
+            let (sniffed, converted, sensor) = if sniffed.format.needs_conversion() {
+                let cache = self.cache_dir.join("images");
+                match crate::image::prepare::prepare(path, sniffed, &cache) {
+                    Ok(prepared) => (prepared.sniffed, Some(prepared.file), prepared.sensor),
+                    Err(e) => {
+                        log::warn!("cannot convert image: {e}");
+                        (sniffed, None, None)
+                    }
+                }
+            } else {
+                (sniffed, None, None)
+            };
             return LoadPlan {
                 insta: None,
                 joined: None,
                 image: Some(sniffed),
+                converted,
+                sensor,
                 software: false,
+                rotation_identity,
+                model: None,
+                blend: None,
             };
         }
         let hardware = lock(&self.settings).hardware_decoding;
@@ -172,7 +297,12 @@ impl Shared {
                         start: (start > 0.0).then_some(start),
                     }),
                     image: None,
+                    converted: None,
+                    sensor: None,
                     software: false,
+                    rotation_identity: None,
+                    model: None,
+                    blend: None,
                 };
             }
         }
@@ -186,7 +316,12 @@ impl Shared {
             insta,
             joined: None,
             image: None,
+            converted: None,
+            sensor: None,
             software,
+            rotation_identity: None,
+            model: None,
+            blend: None,
         }
     }
 
@@ -200,31 +335,79 @@ impl Shared {
         plan: LoadPlan,
         same_recording: bool,
     ) -> Result<()> {
+        let result = self.load_file_inner(f, path, playlist, plan, same_recording);
+        // What a job cancelled by this open held back goes with the open, or is released if it failed.
+        if result.is_ok() {
+            lock(&self.blend_carry).take();
+        } else {
+            self.release_carried();
+        }
+        result
+    }
+
+    fn load_file_inner(
+        &self,
+        f: &mut FileCtx,
+        path: &Path,
+        playlist: Option<FolderPlaylist>,
+        mut plan: LoadPlan,
+        same_recording: bool,
+    ) -> Result<()> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
+        if let Some(pending) = plan.blend.take() {
+            return self.defer_blend(f, path, playlist, pending);
+        }
+        self.cancel_blend_for_open();
+        // A clip on screen goes before the file does, and the picture is back if the load is refused.
+        f.rendering_waiting = None;
+        self.stop_motion_locked(f);
+        if let Some(model) = plan.model.take() {
+            return self.load_model(f, path, playlist, model);
+        }
         // Insta360 loads can combine two lenses. Address loads restrict FFmpeg's I/O.
+        // Converted images hand the cached file to mpv while keeping `target` as the source path.
         let target = plan.identity(path);
         let source_address = address::from_path(target);
+        let mpv_target = plan.converted.as_deref().unwrap_or(target);
         let target_str = match source_address {
             Some(url) => address::mpv_address(url),
             None => plan
                 .joined
                 .as_ref()
-                .map_or(path_str(target)?, |j| j.edl.as_str())
+                .map_or(path_str(mpv_target)?, |j| j.edl.as_str())
                 .into(),
         };
         let joined = plan.joined.as_ref();
         let image = plan.image;
+        let converted = plan.converted.is_some();
+        let sensor = plan.sensor;
         let software = plan.software;
+        let rotation_identity = plan.rotation_identity;
         let plan = &plan.insta;
         self.record_resume(f);
         // `keep-open` pauses mpv at the end of a file and the pause would outlive it.
-        let paused_by_end =
-            !same_recording && self.mpv.get_property_bool("eof-reached").unwrap_or(false);
+        // The same goes for the pause a 3D model left behind: with a model open mpv is idle, and a pause
+        // set (or kept from the end of the video before it) would hold the next file. And for the pause
+        // left by a cast that ended with its file.
+        let paused_by_end = !same_recording
+            && (f.paused_by_cast
+                || self.model_open()
+                || self.mpv.get_property_bool("eof-reached").unwrap_or(false));
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
+        let prev_iv = {
+            let mut iv = lock(&self.image_view);
+            let prev = (iv.loaded, iv.is_image, iv.dirty);
+            iv.loaded = false;
+            iv.is_image = false;
+            iv.dirty = false;
+            prev
+        };
+        // Wait for any in-flight view push for the previous image before queueing loadfile.
+        drop(lock(&self.v360_apply));
         let options = loadfile_options(source_address, image.as_ref(), plan.as_ref(), software);
         let loaded = match options.as_deref() {
             Some(options) => {
@@ -238,14 +421,29 @@ impl Shared {
         if let Err(e) = loaded {
             // The plan does not apply to a file that did not load; the one still playing keeps its state.
             f.insta = InstaFile::after_load(previous, new, false);
+            let mut iv = lock(&self.image_view);
+            (iv.loaded, iv.is_image, iv.dirty) = prev_iv;
+            drop(iv);
+            // A change of the photo editor made meanwhile is still to be shown.
+            if self.editing() {
+                self.wake_view();
+            }
             return Err(CoreError::OpenRefused(e.to_string()));
         }
-        if paused_by_end && let Err(e) = self.mpv.set_property_bool("pause", false) {
-            log::warn!("cannot play the file opened after the end of another: {e}");
+        self.edit_replaced();
+        // mpv has the new file: a model that was open is closed (a refused load leaves it open).
+        self.set_model(f, None);
+        self.hand_over_loads(f.generation + 1, same_recording);
+        if !same_recording {
+            f.opens += 1;
+            // Held back for a TV, the pause is still nobody's.
+            f.paused_by_cast = paused_by_end && self.is_waiting();
         }
+        self.unpause_for_new_file(paused_by_end);
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();
         f.generation += 1;
+        f.elsewhere = None;
         f.address = source_address.map(str::to_owned);
         f.joined_path = joined.map(|_| target.to_string_lossy().into_owned());
         f.joined_start = joined.and_then(|j| j.start);
@@ -269,11 +467,24 @@ impl Shared {
         f.loaded = false;
         f.kind = None;
         f.image = image;
+        let savable = if source_address.is_none() && joined.is_none() && !converted {
+            Self::savable_file(f.generation, target, image.as_ref(), rotation_identity)
+        } else {
+            None
+        };
+        self.rotation_begin(savable);
+        f.motion = None;
+        f.gain_map = None;
+        f.motion_tracks = None;
+        f.converted_from = converted.then(|| target.to_string_lossy().into_owned());
+        f.sensor = sensor;
+        f.develop_pending = sensor.is_some();
+        f.slideshow_shown = false;
         f.key = None;
         f.guard = None;
         f.pending = None;
         f.chosen = None;
-        f.detect = if source_address.is_none() && image.is_none() {
+        f.detect = if source_address.is_none() {
             spawn_detection(target)
         } else {
             None
@@ -283,12 +494,21 @@ impl Shared {
         f.seek_flag = false;
         f.eof_notified = false;
         f.at_end = false;
+        let stop_slideshow = playlist.is_some() || source_address.is_some();
         if let Some(mut playlist) = playlist {
             // The entry stands for the file that plays (the `_10_` file when its pair cannot be used).
             playlist.set_current_path(target);
             playlist.set_repeat(f.repeat);
             playlist.set_shuffle(f.shuffle);
             f.playlist = Some(playlist);
+            f.skipped = 0;
+        }
+        if stop_slideshow {
+            if self.stop_slideshow_locked() {
+                self.notify_state_async();
+            }
+        } else if !same_recording {
+            lock(&self.slideshow).hold();
         }
         // A manual projection choice applies to one recording only.
         let mut v = lock(&self.v360);
@@ -296,19 +516,20 @@ impl Shared {
             v.override_ = None;
         }
         v.detected = None;
+        v.picture = image.is_some();
         v.track = None;
         v.dynamic = None;
         Ok(())
     }
 
-    pub(super) fn resume_rules(&self, kind: MediaKind) -> ResumeRules {
-        match kind {
-            MediaKind::Audio => ResumeRules {
+    pub(super) fn resume_rules(&self, profile: MediaProfile) -> ResumeRules {
+        match profile.resume {
+            ResumePolicy::LongOnly => ResumeRules {
                 min_duration: AUDIO_MIN_RESUME_DURATION,
                 ..self.rules
             },
-            MediaKind::Video => self.rules,
-            MediaKind::Image => ResumeRules {
+            ResumePolicy::Rules => self.rules,
+            ResumePolicy::Never => ResumeRules {
                 min_duration: f64::INFINITY,
                 ..self.rules
             },
@@ -316,7 +537,7 @@ impl Shared {
     }
 
     fn resume_start(&self, key: Option<&str>, info: &MediaInfo) -> Option<f64> {
-        let rules = self.resume_rules(info.kind);
+        let rules = self.resume_rules(MediaProfile::for_kind(info.kind));
         if !lock(&self.settings).remember_position
             || info.duration < rules.min_duration
             || (address::parse(&info.path).is_ok() && !address::seekable(&self.mpv, info.duration))
@@ -502,6 +723,10 @@ impl Shared {
     pub(super) fn on_preloaded(&self) {
         let (generation, detect) = {
             let mut f = lock(&self.file);
+            // A 3D model is open: this hook belongs to the file it replaced.
+            if self.model_open() {
+                return;
+            }
             // A replace can remove the playing entry before its queued hook arrives.
             if self
                 .mpv
@@ -512,7 +737,7 @@ impl Shared {
             }
             (f.generation, f.detect.take())
         };
-        let detected = detect
+        let detection = detect
             .and_then(|rx| {
                 let r = rx.recv_timeout(DETECT_TIMEOUT);
                 if matches!(r, Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
@@ -522,7 +747,8 @@ impl Shared {
                 }
                 r.ok()
             })
-            .flatten();
+            .unwrap_or_default();
+        let detected = detection.projection;
         let mut f = lock(&self.file);
         if f.generation != generation {
             return;
@@ -539,10 +765,17 @@ impl Shared {
                 log::warn!("cannot set hwdec={value}: {e}");
             }
         }
-        let tracks = visible_tracks(parse_tracks(&list), insta);
+        let tracks = visible_tracks(parse_tracks(&list), insta, f.image.is_some());
         let sniffed = f.image;
+        f.motion = detection
+            .motion
+            .filter(|_| f.image.is_some_and(|s| !s.animated));
+        f.gain_map = detection.gain_map.filter(|_| {
+            f.image
+                .is_some_and(|s| !s.animated && s.format == crate::image::ImageFormat::Jpeg)
+        });
         let kind = media_kind_from_tracks(&tracks, sniffed.as_ref());
-        let is_image = kind == MediaKind::Image;
+        let is_image = MediaProfile::for_kind(kind).image_pipeline;
         f.kind = Some(kind);
         if is_image && sniffed.is_none() {
             // mpv took it for a picture from its name alone: only the rules of a still report that
@@ -565,20 +798,7 @@ impl Shared {
                 .source_path()
                 .unwrap_or_else(|| self.mpv.get_property_string("path").unwrap_or_default()),
         };
-        let mut selected_vid = None;
         let (key, prefs, choice) = if is_image {
-            if sniffed.is_some_and(|s| s.format == crate::image::ImageFormat::Ico)
-                && let Some(vid) = largest_video_track(&list)
-            {
-                if let Err(e) = self
-                    .mpv
-                    .set_property_string("file-local-options/vid", &vid.to_string())
-                {
-                    log::warn!("cannot select largest ICO track {vid}: {e}");
-                } else {
-                    selected_vid = Some(vid);
-                }
-            }
             (
                 None,
                 FilePrefs::default(),
@@ -590,8 +810,11 @@ impl Shared {
         } else {
             let key = source_key(Path::new(&path)).ok();
             let prefs = self.file_preferences(key.as_deref());
-            if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
-                log::warn!("cannot restore subtitle visibility: {e}");
+            {
+                let _options = self.lock_to_set("sub-visibility");
+                if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
+                    log::warn!("cannot restore subtitle visibility: {e}");
+                }
             }
             self.apply_file_preferences(prefs);
             if !f.carry_speed {
@@ -607,7 +830,9 @@ impl Shared {
             }
             (key, prefs, choice)
         };
-        f.log_notice = self.restore_log_colors(kind, key.as_deref());
+        self.clear_finished_edit();
+        f.log_notice = self.restore_log_colors(MediaProfile::for_kind(kind), key.as_deref());
+        self.flip_rows(is_image && f.is_mirrored());
         // The preview (or the original loaded again after its preview failed) looks the way the
         // file before it does now, from its first frame: the view and the projection choice are the
         // live ones, with any turn or choice made while it loaded.
@@ -638,6 +863,7 @@ impl Shared {
                 detected.filter(|d| d.kind != ProjectionKind::Eac)
             });
         }
+        self.clear_place_after_still(is_image);
         let projection = self.apply_projection(keeps_view);
         let mut info = read_media_info(
             &self.mpv,
@@ -648,7 +874,9 @@ impl Shared {
             InfoHints {
                 joined: f.joined_path.is_some(),
                 sniffed: sniffed.as_ref(),
-                selected_vid,
+                converted: f.converted_from.is_some(),
+                motion: f.motion.is_some(),
+                hdr: f.gain_map.is_some(),
             },
         );
         info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;
@@ -656,6 +884,36 @@ impl Shared {
         info.insta360_preview = preview.is_some();
         if let Some((w, h)) = preview.as_ref().and_then(|p| p.1).or(insta.size) {
             (info.video_width, info.video_height) = (w, h);
+        }
+        // A small preview of a camera file stands for the picture that is developed: that one's size
+        // is the logical size from the first frame, so zoom and pan do not change when it comes.
+        if let Some((w, h)) = f.sensor {
+            (info.video_width, info.video_height) = (w, h);
+        }
+        if is_image {
+            {
+                let mut iv = lock(&self.image_view);
+                if iv.viewport.is_none()
+                    && let Ok(osd) = self.mpv.get_property_node("osd-dimensions")
+                    && let (Some(w), Some(h)) = (
+                        osd.get("w").and_then(MpvNode::as_f64),
+                        osd.get("h").and_then(MpvNode::as_f64),
+                    )
+                {
+                    iv.update_viewport((w, h));
+                }
+                iv.prepare_image(
+                    f.generation,
+                    (f64::from(info.video_width), f64::from(info.video_height)),
+                    info.video_rotation,
+                    projection.is_360(),
+                );
+                iv.pinned = f.sensor.is_some();
+            }
+            let _apply = lock(&self.v360_apply);
+            self.apply_image_props_locked();
+        } else {
+            lock(&self.image_view).prepare_non_image(f.generation, projection.is_360());
         }
         // The file's own rotation metadata plus the user's override, so portrait clips fit upright.
         if !is_image {
@@ -676,7 +934,16 @@ impl Shared {
         info.resume_position = resume.and(start);
         f.key = key;
         f.guard = start.map(|s| (s, Instant::now()));
-        f.pending = Some(info);
+        let address_seekable = f.address.is_some() && address::seekable(&self.mpv, info.duration);
+        let address_preview =
+            address_seekable && address::preview_allowed(&self.mpv, info.duration);
+        // mpv reports no change when the speed is the previous file's.
+        lock(&self.state).speed = self.mpv.get_property_f64("speed").unwrap_or(1.0);
+        f.pending = Some(PendingLoad {
+            info,
+            address_seekable,
+            address_preview,
+        });
         f.chosen = Some(choice);
     }
 }

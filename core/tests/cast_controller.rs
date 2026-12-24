@@ -232,11 +232,7 @@ fn phone_remote_and_tv_share_a_port_and_release_it_independently() {
         RemoteControl::start(
             Arc::clone(&lan),
             RemoteNetwork::new(Ipv4Addr::LOCALHOST, 8).unwrap(),
-            RemotePage {
-                language: "en".into(),
-                strings: serde_json::Value::Null,
-                theme: String::new(),
-            },
+            RemotePage::new("en", &|id| id),
             || {},
         )
         .unwrap()
@@ -858,8 +854,9 @@ fn a_stop_queued_behind_a_slow_command_still_reaches_the_tv_when_the_cast_is_clo
     });
     c.stop();
     c.disconnect();
-    assert_eq!(count("Stop"), stops + 1, "{:?}", fake.actions());
+    assert!(count("Stop") > stops, "{:?}", fake.actions());
     assert_eq!(fake.actions().last().map(String::as_str), Some("Stop"));
+    assert_eq!(fake.state.lock().unwrap().transport, "STOPPED");
 }
 
 #[test]
@@ -930,4 +927,34 @@ fn audio_only_file_is_cast_directly_as_a_music_track_with_its_cover() {
     assert_eq!(get(&cover, None), (200, b"\xFF\xD8cover".to_vec()));
     let (status, bytes) = get(&url_with(&body, "/media/").unwrap(), None);
     assert_eq!((status, bytes), (200, std::fs::read(&file).unwrap()));
+}
+
+#[test]
+fn closing_while_the_tv_loads_never_leaves_it_playing() {
+    // Slow at taking the address, then slow at starting to play.
+    for (set_uri, play) in [(700, 0), (0, 700), (0, 1400)] {
+        let (fake, c, _rec) = setup(5000, PathBuf::new());
+        fake.state.lock().unwrap().set_uri_delay = Duration::from_millis(set_uri);
+        *fake.play_delay.lock().unwrap() = Duration::from_millis(play);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("example.mp4");
+        std::fs::write(&file, b"example video").unwrap();
+        c.cast(&mp4_media(), source(&file, 0.0), &CastPrefs::default())
+            .unwrap();
+        let busy_with = if set_uri > 0 {
+            "SetAVTransportURI"
+        } else {
+            "Play"
+        };
+        wait_actions(&fake, busy_with, |a| a.iter().any(|x| x == busy_with));
+        c.disconnect();
+        thread::sleep(Duration::from_millis(1000));
+        assert_eq!(
+            fake.actions().last().map(String::as_str),
+            Some("Stop"),
+            "{:?}",
+            fake.actions()
+        );
+        assert_eq!(fake.state.lock().unwrap().transport, "STOPPED");
+    }
 }

@@ -1,6 +1,8 @@
 //! Keeps the PC awake while a guard lives: the system only (casting, music) or the system and the
 //! display (video playing). Same rule as the Linux inhibitor.
 
+use lanterna_core::MediaProfile;
+use lanterna_core::media::profile::{KeepAwake, keep_awake};
 use std::cell::Cell;
 use std::marker::PhantomData;
 use windows::Win32::System::Power::{
@@ -17,14 +19,18 @@ pub enum Hold {
     Display,
 }
 
-/// What to hold while a file plays: video holds the display, audio only the system, nothing when
-/// paused, stopped or at the end.
-pub fn hold_for(playing: bool, has_video: bool) -> Option<Hold> {
-    match (playing, has_video) {
-        (false, _) => None,
-        (true, true) => Some(Hold::Display),
-        (true, false) => Some(Hold::System),
-    }
+/// What to hold for the current playback state, using the shared rule in `lanterna-core`.
+pub fn hold_for_profile(
+    has_media: bool,
+    profile: MediaProfile,
+    paused: bool,
+    eof_reached: bool,
+    slideshow: bool,
+) -> Option<Hold> {
+    keep_awake(has_media, profile, paused, eof_reached, slideshow).map(|k| match k {
+        KeepAwake::Display => Hold::Display,
+        KeepAwake::System => Hold::System,
+    })
 }
 
 thread_local! {
@@ -95,10 +101,25 @@ mod tests {
 
     #[test]
     fn video_holds_the_display_audio_only_the_system_pause_nothing() {
-        assert_eq!(hold_for(true, true), Some(Hold::Display));
-        assert_eq!(hold_for(true, false), Some(Hold::System));
-        assert_eq!(hold_for(false, true), None);
-        assert_eq!(hold_for(false, false), None);
+        use lanterna_core::MediaKind;
+        let video = MediaProfile::for_kind(MediaKind::Video);
+        let audio = MediaProfile::for_kind(MediaKind::Audio);
+        let still = MediaProfile::for_kind(MediaKind::Image);
+        assert_eq!(
+            hold_for_profile(true, video, false, false, false),
+            Some(Hold::Display)
+        );
+        assert_eq!(
+            hold_for_profile(true, audio, false, false, false),
+            Some(Hold::System)
+        );
+        assert_eq!(hold_for_profile(true, video, true, false, false), None);
+        assert_eq!(hold_for_profile(true, audio, true, false, false), None);
+        assert_eq!(hold_for_profile(true, still, false, false, false), None);
+        assert_eq!(
+            hold_for_profile(true, still, false, false, true),
+            Some(Hold::Display)
+        );
     }
 
     #[test]

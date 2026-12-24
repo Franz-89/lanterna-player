@@ -3,10 +3,15 @@
 use super::*;
 
 /// With both lenses merged the audio is the first file's; the other file's audio (an external
-/// track) is not offered.
-pub(super) fn visible_tracks(mut tracks: Vec<Track>, insta: InstaFile) -> Vec<Track> {
+/// track) is not offered. A picture has no external video or audio track of its own: those
+/// are the renderings added by the player to show the same picture sharper, and the clip of a
+/// motion photo.
+pub(super) fn visible_tracks(mut tracks: Vec<Track>, insta: InstaFile, image: bool) -> Vec<Track> {
     if insta.merged {
         tracks.retain(|t| !(t.external && t.kind == TrackKind::Audio));
+    }
+    if image {
+        tracks.retain(|t| !(t.external && matches!(t.kind, TrackKind::Video | TrackKind::Audio)));
     }
     tracks
 }
@@ -23,7 +28,11 @@ pub(super) fn track_id(v: &MpvNode) -> Option<i64> {
 pub(super) struct InfoHints<'a> {
     pub(super) joined: bool,
     pub(super) sniffed: Option<&'a crate::image::Sniffed>,
-    pub(super) selected_vid: Option<i64>,
+    pub(super) converted: bool,
+    /// The picture has a clip (set from the detection of the file).
+    pub(super) motion: bool,
+    /// The picture has a gain map (set from the detection of the file).
+    pub(super) hdr: bool,
 }
 
 pub(super) fn read_media_info(
@@ -37,7 +46,9 @@ pub(super) fn read_media_info(
     let InfoHints {
         joined,
         sniffed,
-        selected_vid,
+        converted,
+        motion,
+        hdr,
     } = hints;
     let chapters = mpv
         .get_property_node("chapter-list")
@@ -52,8 +63,12 @@ pub(super) fn read_media_info(
         _ => Vec::new(),
     };
     let (artist, album) = artist_and_album(&tags);
-    let (w, h) = video_size_for_track(list, selected_vid);
-    let title = if joined {
+    let (w, h) = video_size_from_tracks(list);
+    let title = if converted {
+        std::path::Path::new(&path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    } else if joined {
         // Without a title tag, mpv falls back to the EDL text as its filename.
         find_tag(&tags, "title")
             .filter(|value| !value.trim().is_empty())
@@ -81,12 +96,18 @@ pub(super) fn read_media_info(
                 animated: s.animated,
                 frame_count: s.frame_count,
                 loop_count: s.loop_count,
+                converted,
+                motion,
+                hdr,
             },
             None => ImageDetails {
                 format: None,
                 animated: false,
                 frame_count: None,
                 loop_count: None,
+                converted: false,
+                motion: false,
+                hdr: false,
             },
         };
         (duration, video_rotation, Some(details))
@@ -115,6 +136,32 @@ pub(super) fn read_media_info(
         insta360_missing_lens: false,
         insta360_preview: false,
         image,
+        model: None,
+        loaded_at: Instant::now(),
+    }
+}
+
+/// What the listener is told when a 3D model opens: no duration, size or tracks, only the model's facts.
+pub(super) fn model_media_info(path: String, details: ModelDetails) -> MediaInfo {
+    MediaInfo {
+        path,
+        duration: 0.0,
+        title: None,
+        kind: MediaKind::Model,
+        artist: None,
+        album: None,
+        video_width: 0,
+        video_height: 0,
+        video_rotation: 0,
+        tracks: Vec::new(),
+        chapters: Vec::new(),
+        resume_position: None,
+        projection: Projection::flat(),
+        insta360_missing_twin: false,
+        insta360_missing_lens: false,
+        insta360_preview: false,
+        image: None,
+        model: Some(details),
         loaded_at: Instant::now(),
     }
 }
@@ -159,39 +206,8 @@ fn find_tag<'a>(tags: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
         .map(|(_, value)| *value)
 }
 
-/// Picks the non-cover video track with the largest `demux-w` (breaking ties by `demux-h`).
-pub(super) fn largest_video_track(list: &MpvNode) -> Option<i64> {
-    list.as_array()
-        .unwrap_or(&[])
-        .iter()
-        .filter(|t| {
-            t.get("type").and_then(MpvNode::as_str) == Some("video")
-                && t.get("albumart").and_then(MpvNode::as_bool) != Some(true)
-        })
-        .filter_map(|t| {
-            let id = t.get("id")?.as_i64()?;
-            let w = t
-                .get("demux-w")
-                .and_then(MpvNode::as_i64)
-                .unwrap_or(0)
-                .max(0);
-            let h = t
-                .get("demux-h")
-                .and_then(MpvNode::as_i64)
-                .unwrap_or(0)
-                .max(0);
-            Some((id, w, h))
-        })
-        .max_by_key(|&(_, w, h)| (w, h))
-        .map(|(id, _, _)| id)
-}
-
-#[cfg(test)]
+/// The size of the first video track that is not a cover, as shown.
 pub(super) fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
-    video_size_for_track(list, None)
-}
-
-pub(super) fn video_size_for_track(list: &MpvNode, selected_vid: Option<i64>) -> (u32, u32) {
     let size_of = |t: &MpvNode| -> Option<(u32, u32)> {
         if t.get("type").and_then(MpvNode::as_str) != Some("video")
             || t.get("albumart").and_then(MpvNode::as_bool) == Some(true)
@@ -215,16 +231,11 @@ pub(super) fn video_size_for_track(list: &MpvNode, selected_vid: Option<i64>) ->
             None
         }
     };
-    let tracks = list.as_array().unwrap_or(&[]);
-    if let Some(vid) = selected_vid
-        && let Some(size) = tracks
-            .iter()
-            .find(|t| t.get("id").and_then(MpvNode::as_i64) == Some(vid))
-            .and_then(size_of)
-    {
-        return size;
-    }
-    tracks.iter().find_map(size_of).unwrap_or((0, 0))
+    list.as_array()
+        .unwrap_or(&[])
+        .iter()
+        .find_map(size_of)
+        .unwrap_or((0, 0))
 }
 
 /// The size the picture is shown at before rotation: the height is kept and the width is scaled by
@@ -256,6 +267,19 @@ pub(super) fn rotation_from_tracks(list: &MpvNode) -> u32 {
         .map_or(0, |degrees| degrees.rem_euclid(360) as u32)
 }
 
+/// The title of a track from a file added next to the video. mpv calls such a file by its name minus the
+/// name of the video, so `clip.srt` beside `clip.mp4` is left with "srt": the whole file name says more.
+fn added_title(title: String, file: &str) -> String {
+    let file = Path::new(file);
+    let only_extension = file
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(&title));
+    match file.file_name() {
+        Some(name) if only_extension => name.to_string_lossy().into_owned(),
+        _ => title,
+    }
+}
+
 /// Converts mpv's `track-list` into tracks, skipping unknown kinds and malformed entries.
 pub(crate) fn parse_tracks(list: &MpvNode) -> Vec<Track> {
     list.as_array()
@@ -275,10 +299,14 @@ pub(crate) fn parse_tracks(list: &MpvNode) -> Vec<Track> {
                     .map(str::to_string)
             };
             let flag = |k: &str| t.get(k).and_then(MpvNode::as_bool).unwrap_or(false);
+            let title = match text("external-filename") {
+                Some(file) if flag("external") => text("title").map(|t| added_title(t, &file)),
+                _ => text("title"),
+            };
             Some(Track {
                 id: t.get("id")?.as_i64()?,
                 kind,
-                title: text("title"),
+                title,
                 lang: text("lang"),
                 codec: text("codec"),
                 default: flag("default"),

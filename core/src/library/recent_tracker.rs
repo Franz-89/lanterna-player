@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::library::recent::same_recent_file;
 use crate::media::address;
 use crate::media::formats::MediaKind;
+use crate::media::profile::MediaProfile;
 use crate::{MediaInfo, PlaybackState};
 
 /// How often the list is saved while a file plays, so a crash does not lose the session.
@@ -131,8 +132,29 @@ impl RecentTracker {
 
     /// A file was loaded. `remember` is the "remember recent files" setting.
     pub fn loaded(&mut self, info: &MediaInfo, remember: bool, now: Duration) -> Loaded {
+        self.loaded_file(
+            &info.path,
+            info.kind,
+            info.duration,
+            info.resume_position,
+            remember,
+            now,
+        )
+    }
+
+    /// Same as [`Self::loaded`], from the few facts about the file it looks at (for shells that
+    /// hold their own copy of the media info).
+    pub fn loaded_file(
+        &mut self,
+        path: &str,
+        kind: MediaKind,
+        duration: f64,
+        resume_position: Option<f64>,
+        remember: bool,
+        now: Duration,
+    ) -> Loaded {
         let previous = self.finish();
-        if info.kind == MediaKind::Image {
+        if !MediaProfile::for_kind(kind).history {
             self.resume = None;
             return Loaded {
                 seek_to: None,
@@ -140,7 +162,7 @@ impl RecentTracker {
                 current: None,
             };
         }
-        let path = PathBuf::from(&info.path);
+        let path = PathBuf::from(path);
         let manual = self
             .resume
             .take()
@@ -149,18 +171,18 @@ impl RecentTracker {
                 None => p == &path,
             })
             .map(|(_, position)| position);
-        let seek_to = manual.filter(|pos| info.resume_position.is_none() && *pos < info.duration);
+        let seek_to = manual.filter(|pos| resume_position.is_none() && *pos < duration);
         let mut out = Loaded {
             seek_to,
             previous,
             current: None,
         };
         if remember && !path.as_os_str().is_empty() {
-            let resume = info.resume_position.or(manual);
+            let resume = resume_position.or(manual);
             let progress = Progress {
                 path,
                 position: resume.unwrap_or(0.0),
-                duration: info.duration,
+                duration,
                 resume_to: resume.filter(|p| *p > 0.0),
             };
             self.last_save = Some(now);

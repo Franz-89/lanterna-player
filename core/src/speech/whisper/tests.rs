@@ -115,6 +115,43 @@ fn hallucination_list_matches_whole_segments_only() {
 }
 
 #[test]
+fn a_thank_you_between_other_speech_is_kept_and_a_lone_one_is_dropped() {
+    let said = |segments: &str| {
+        parse_transcript(format!(r#"{{"language":"en","segments":[{segments}]}}"#).as_bytes())
+            .unwrap()
+            .segments
+            .len()
+    };
+    let line = |s: u32, text: &str| format!(r#"{{"start":{s},"end":{},"text":"{text}"}}"#, s + 1);
+    assert_eq!(said(&line(0, "Thank you.")), 0);
+    assert_eq!(
+        said(&[line(0, "Here you are."), line(2, "Thank you.")].join(",")),
+        2
+    );
+    // Invented lines alone are not speech around each other.
+    assert_eq!(
+        said(&[line(0, "Thank you."), line(2, "Thank you.")].join(",")),
+        0
+    );
+    assert_eq!(
+        said(&[line(0, "Thank you."), line(2, "[Musica]")].join(",")),
+        0
+    );
+    // The same words in a film of another language are the invention.
+    let italian = format!(
+        r#"{{"language":"it","segments":[{},{}]}}"#,
+        line(0, "Ecco."),
+        line(2, "Thank you.")
+    );
+    assert_eq!(
+        parse_transcript(italian.as_bytes()).unwrap().segments.len(),
+        1
+    );
+    // A line that is never speech goes even among others.
+    assert_eq!(said(&[line(0, "Hello."), line(2, "[Musica]")].join(",")), 1);
+}
+
+#[test]
 fn transcribe_posts_the_chunk_and_reads_the_answer() {
     let (port, server) = serve_once(ok_json(VERBOSE));
     let t = transcribe(port, b"RIFFxxxx", None, Duration::from_secs(5)).unwrap();

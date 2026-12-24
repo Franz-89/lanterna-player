@@ -2,45 +2,71 @@ import Foundation
 import LanternaCore
 import UniformTypeIdentifiers
 
+/// What the player offers for a loaded file. The kind of a loaded file is read here and nowhere else: every decision
+/// asks a field of this profile.
+extension MediaInfo {
+    var profile: MediaProfile { mediaProfile(kind: kind, duration: duration, image: image) }
+}
+
 /// Which files count as media: the open panel's filters and the choice among dropped files.
 enum MediaFiles {
-    /// The core's lists (`core/src/media/formats.rs`, also used by the folder playlist), lowercase without the dot.
-    static let videoExtensions: [String] = LanternaCore.videoExtensions()
-    static let audioExtensions: [String] = LanternaCore.audioExtensions()
-
-    /// The kind of a file by its extension; `nil` when it is neither.
+    /// The kind of a file by its extension; `nil` when it is not media.
     static func kind(of url: URL) -> MediaKind? { mediaKindOfPath(path: url.path) }
 
     static func isMedia(_ url: URL) -> Bool { kind(of: url) != nil }
 
-    /// What the open panel's file type menu offers, in this order.
-    enum Filter: CaseIterable {
-        case media, video, audio, all
+    /// One entry of the open panel's file type menu.
+    struct Filter {
+        let title: String
+        /// The types the open panel accepts. Empty means every file.
+        let contentTypes: [UTType]
+    }
 
-        var title: String {
-            switch self {
-            case .media: Strings.mediaFiles
-            case .video: Strings.videoFiles
-            case .audio: Strings.audioFiles
-            case .all: Strings.allFiles
-            }
+    /// What the open panel's file type menu offers, in this order: every media file (the union of the kinds), one
+    /// entry per kind in the core's dialog order (`openableFormats()`), then every file.
+    static func filters() -> [Filter] {
+        let formats = openableFormats()
+        let perKind = formats.map { Filter(title: title(of: $0), contentTypes: contentTypes(of: $0)) }
+        let media = Filter(title: Strings.mediaFiles, contentTypes: perKind.flatMap(\.contentTypes))
+        return [media] + perKind + [Filter(title: Strings.allFiles, contentTypes: [])]
+    }
+
+    /// The name of a kind's entry: the core names the text (`label_key`, such as `video_files`), the catalog has it
+    /// as the same key in lowerCamelCase.
+    static func title(of formats: KindFormats) -> String {
+        let name = camelCase(formats.labelKey)
+        var raw = 0
+        while let key = Key(rawValue: raw) {
+            if String(describing: key) == name { return Strings.text(key) }
+            raw += 1
         }
+        return formats.labelKey
+    }
 
-        /// The types the open panel accepts: every type of the kind that the system knows plus the listed
-        /// extensions (some, like mkv or opus, may not be registered). Empty means every file.
-        var contentTypes: [UTType] {
-            switch self {
-            case .media: MediaFiles.types(.movie, MediaFiles.videoExtensions) + MediaFiles.types(.audio, MediaFiles.audioExtensions)
-            case .video: MediaFiles.types(.movie, MediaFiles.videoExtensions)
-            case .audio: MediaFiles.types(.audio, MediaFiles.audioExtensions)
-            case .all: []
-            }
+    /// `video_files` as `videoFiles`.
+    static func camelCase(_ snake: String) -> String {
+        let parts = snake.split(separator: "_")
+        var name = String(parts.first ?? "")
+        for part in parts.dropFirst() { name += part.prefix(1).uppercased() + part.dropFirst() }
+        return name
+    }
+
+    /// The system type every file of a kind conforms to. A new kind in the core stops the build here until it is
+    /// given its type.
+    static func baseType(of media: MediaKind) -> UTType {
+        switch media {
+        case .video: .movie
+        case .audio: .audio
+        case .image: .image
+        case .model: .threeDContent
         }
     }
 
-    private static func types(_ base: UTType, _ extensions: [String]) -> [UTType] {
-        var types = [base]
-        for ext in extensions {
+    /// The types the open panel accepts for a kind: its base type plus the listed extensions (some, like mkv or
+    /// opus, may not be registered with the system).
+    static func contentTypes(of formats: KindFormats) -> [UTType] {
+        var types = [baseType(of: formats.kind)]
+        for ext in formats.extensions {
             if let type = UTType(filenameExtension: ext), !types.contains(type) { types.append(type) }
         }
         return types
@@ -62,18 +88,36 @@ enum MediaFiles {
         }
     }
 
-    /// Why a request cannot start, or `nil`. A folder (unless AVCHD), a broken alias or a path that
-    /// vanished is refused before anything changes, so the file that plays keeps playing. Reads the
-    /// file system: not for the main thread.
-    static func refusal(for request: OpenRequest) -> String? {
-        func isOpenable(_ path: String) -> Bool {
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return false }
-            return !isDirectory.boolValue || isAvchdFolder(path: path)
+    /// The request for the paths on the command line, told apart by the core as on the other apps: files win over
+    /// addresses, else the first address opens on its own. The files go through the same preparation as Finder and
+    /// drops, so unsupported ones are dropped and one file keeps its folder as the playlist.
+    static func request(fromArguments arguments: [String]) -> OpenRequest? {
+        let split = splitOpenRequest(paths: arguments)
+        if let address = split.address { return .single(address) }
+        if split.files.isEmpty { return nil }
+        switch prepareOpenFiles(paths: split.files) {
+        case .single(let path): return .single(path)
+        case .playlist(let paths): return .playlist(paths)
         }
-        switch request {
-        case .single(let path): return SourceName.isAddress(path) || isOpenable(path) ? nil : "not a file: \(path)"
-        case .playlist(let paths): return paths.contains(where: isOpenable) ? nil : "no supported media files"
+    }
+
+    /// What the core left out of the command-line request (an address among files, several addresses), or `nil`.
+    static func notice(fromArguments arguments: [String]) -> String? {
+        splitOpenRequest(paths: arguments).notice
+    }
+
+    /// Why a request cannot start, or `nil`: the core's own refusal (a folder that is not AVCHD, a path that
+    /// vanished, a RAW format that cannot play), asked before anything changes so that the file that plays keeps
+    /// playing. Reads the file system: not for the main thread.
+    static func refusal(for request: OpenRequest) -> Error? {
+        do {
+            switch request {
+            case .single(let path): try checkOpen(path: path)
+            case .playlist(let paths): try checkOpenFiles(paths: paths)
+            }
+            return nil
+        } catch {
+            return error
         }
     }
 

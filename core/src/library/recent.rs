@@ -1,6 +1,6 @@
 //! Recently opened media, stored in `<data dir>/recent.json` alongside the resume table.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -149,6 +149,41 @@ pub fn continue_entries(entries: &[RecentEntry], policy: ContinuePolicy) -> Vec<
         .collect()
 }
 
+/// An older Windows version stored a network address as a path under the folder it was started
+/// from (`C:\\work\\https:\\host\\v\\a.mp4` for `https://host/v/a.mp4`). The address is put back
+/// with the entry's position; when the rest does not make a valid address the entry is dropped.
+fn repaired_address(mut entry: RecentEntry) -> Option<RecentEntry> {
+    let Some(text) = entry.path.to_str() else {
+        return Some(entry);
+    };
+    let bytes = text.as_bytes();
+    let drive_path = bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    if !drive_path || address::from_path(&entry.path).is_some() {
+        return Some(entry);
+    }
+    let parts: Vec<&str> = text.split(['\\', '/']).collect();
+    let Some(at) = parts
+        .iter()
+        .position(|p| p.eq_ignore_ascii_case("http:") || p.eq_ignore_ascii_case("https:"))
+    else {
+        return Some(entry);
+    };
+    let rebuilt = format!(
+        "{}//{}",
+        parts[at].to_ascii_lowercase(),
+        parts[at + 1..].join("/")
+    );
+    if address::from_path(Path::new(&rebuilt)).is_none() {
+        log::warn!("recent files: dropping an address that was stored as a path: {text}");
+        return None;
+    }
+    entry.path = PathBuf::from(rebuilt);
+    Some(entry)
+}
+
 impl RecentList {
     /// Loads the list from the same profile data directory used by [`crate::ResumeStore::load`].
     /// A missing file gives an empty list; an entry that cannot be read is skipped (the whole file
@@ -175,6 +210,7 @@ impl RecentList {
         let mut seen = HashSet::new();
         let entries: Vec<RecentEntry> = entries
             .into_iter()
+            .filter_map(repaired_address)
             .filter(|entry| seen.insert(recent_key(&entry.path)))
             .take(MAX_RECENT_ENTRIES)
             .collect();
@@ -237,17 +273,19 @@ impl RecentList {
         }
         let mut merged = self.entries.clone();
         if let StateFile::Bytes(bytes) = read_state_file(&self.path) {
-            let mut have: HashSet<OsString> = merged.iter().map(|e| recent_key(&e.path)).collect();
+            // Each path is resolved once: resolving can block on a network share.
+            let mut place: HashMap<OsString, usize> = HashMap::new();
+            for (i, e) in merged.iter().enumerate() {
+                place.entry(recent_key(&e.path)).or_insert(i);
+            }
             for theirs in parse_entries(&bytes).0 {
                 let key = recent_key(&theirs.path);
-                if have.contains(&key) {
-                    if let Some(ours) = merged.iter_mut().find(|e| recent_key(&e.path) == key)
-                        && ours.opened_at < theirs.opened_at
-                    {
-                        *ours = theirs;
+                if let Some(&i) = place.get(&key) {
+                    if merged[i].opened_at < theirs.opened_at {
+                        merged[i] = theirs;
                     }
                 } else if !self.known_keys.contains(&key) {
-                    have.insert(key);
+                    place.insert(key, merged.len());
                     merged.push(theirs);
                 }
             }

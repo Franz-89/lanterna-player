@@ -330,3 +330,125 @@ fn a_long_gif_is_read_once() {
     );
     assert!(read.get() < size + size / 2, "{} of {size}", read.get());
 }
+
+#[test]
+fn camera_files_are_known_by_extension_and_start_before_the_tiff_and_ftyp_checks() {
+    let raw = |orientation| Some(Sniffed::still(orientation, 1));
+    let tiff = tiff_orientation(1);
+    for name in ["a.nef", "A.DNG", "b.cr2", "c.ARW", "d.pef", "e.3fr"] {
+        assert_eq!(sniff_bytes(&tiff, name), raw(ImageFormat::Raw), "{name}");
+    }
+    // The same bytes under a TIFF name stay a TIFF.
+    assert_eq!(sniff_bytes(&tiff, "a.tif"), raw(ImageFormat::Tiff));
+    assert_eq!(sniff_bytes(&tiff, "a.tiff"), raw(ImageFormat::Tiff));
+    for (head, name) in [
+        (&b"IIRO\x08\0\0\0"[..], "a.orf"),
+        (b"IIRS\x08\0\0\0", "a.orf"),
+        (b"MMOR\0\0\0\x08", "a.orf"),
+        (b"IIU\x00\x18\0\0\0", "a.rw2"),
+        (b"FUJIFILMCCD-RAW 0201", "a.raf"),
+        (b"\x00MRM\0\0\0\x10", "a.mrw"),
+        (b"FOVb\x00\x00\x03\x00", "a.x3f"),
+        (b"II\x1a\0\0\0HEAPCCDR\x02\x00", "a.crw"),
+        (&ftyp_box(b"crx ", &[b"crx ", b"isom"]), "a.cr3"),
+    ] {
+        assert_eq!(sniff_bytes(head, name), raw(ImageFormat::Raw), "{name}");
+    }
+    // A camera name over something else keeps the content's format.
+    assert_eq!(
+        sniff_bytes(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0], "a.nef"),
+        raw(ImageFormat::Jpeg)
+    );
+    assert_eq!(
+        sniff_bytes(&ftyp_box(b"heic", &[b"mif1"]), "a.cr3"),
+        raw(ImageFormat::Heif)
+    );
+    assert_eq!(
+        sniff_bytes(b"not a camera file at all, sorry", "a.nef"),
+        None
+    );
+    // The camera headers under another name are not claimed by the extension rule.
+    assert_eq!(sniff_bytes(b"FUJIFILMCCD-RAW 0201", "a.bin"), None);
+}
+
+#[test]
+fn jxl_cur_and_svg_signatures_and_disambiguation() {
+    // JPEG XL: naked codestream and ISO BMFF container.
+    assert_eq!(
+        sniff_bytes(&[0xFF, 0x0A, 0x00, 0x00], "pic.jxl"),
+        Some(Sniffed::still(ImageFormat::JpegXl, 1))
+    );
+    assert_eq!(
+        sniff_bytes(
+            &[
+                0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A, 0x00
+            ],
+            "box.bin"
+        ),
+        Some(Sniffed::still(ImageFormat::JpegXl, 1))
+    );
+
+    // CUR: type 2, count in 1..=256, reserved byte 9 == 0.
+    let mut cur = [0u8; 22];
+    cur[2] = 2;
+    cur[4] = 1;
+    assert_eq!(
+        sniff_bytes(&cur, "arrow.cur"),
+        Some(Sniffed::still(ImageFormat::Cur, 1))
+    );
+    // TGA with image type 2 and non-zero byte 9 (or count 0) stays TGA.
+    let mut tga = [0u8; 18];
+    tga[2] = 2;
+    tga[4] = 1;
+    tga[9] = 1;
+    assert_eq!(
+        sniff_bytes(&tga, "image.tga"),
+        Some(Sniffed::still(ImageFormat::Tga, 1))
+    );
+    let mut tga_zero_count = [0u8; 18];
+    tga_zero_count[2] = 2;
+    assert_eq!(
+        sniff_bytes(&tga_zero_count, "truecolor.tga"),
+        Some(Sniffed::still(ImageFormat::Tga, 1))
+    );
+
+    // SVG: optional BOM + whitespace, XML header, <svg> or <ns:svg>.
+    assert_eq!(
+        sniff_bytes(
+            b"\xEF\xBB\xBF  \n<?xml version=\"1.0\"?><svg width=\"1\"/>",
+            "a.bin"
+        ),
+        Some(Sniffed::still(ImageFormat::Svg, 1))
+    );
+    assert_eq!(
+        sniff_bytes(
+            b"<ns:svg xmlns:ns=\"http://www.w3.org/2000/svg\"></ns:svg>",
+            "b.svg"
+        ),
+        Some(Sniffed::still(ImageFormat::Svg, 1))
+    );
+
+    // HTML with an inline <svg> is not an image.
+    assert_eq!(
+        sniff_bytes(
+            b"<!DOCTYPE html><html><body><svg></svg></body></html>",
+            "page.html"
+        ),
+        None
+    );
+    assert_eq!(
+        sniff_bytes(b"  <html lang=\"en\"><svg></svg></html>", "page.svg"),
+        None
+    );
+
+    // Gzipped SVG only matches with .svgz or .svg extension.
+    assert_eq!(
+        sniff_bytes(&[0x1F, 0x8B, 0x08, 0x00], "vector.svgz"),
+        Some(Sniffed::still(ImageFormat::Svg, 1))
+    );
+    assert_eq!(
+        sniff_bytes(&[0x1F, 0x8B, 0x08, 0x00], "vector.svg"),
+        Some(Sniffed::still(ImageFormat::Svg, 1))
+    );
+    assert_eq!(sniff_bytes(&[0x1F, 0x8B, 0x08, 0x00], "archive.gz"), None);
+}

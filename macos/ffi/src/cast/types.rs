@@ -96,6 +96,8 @@ pub struct CastSessionInfo {
     pub muted: bool,
     /// A stop requested by the user is under way.
     pub leaving: bool,
+    /// Volume, mute and jumps reach the TV: not while connecting or leaving.
+    pub takes_commands: bool,
 }
 
 /// Everything the window needs to draw the cast button, the list and the remote-control mode.
@@ -125,28 +127,17 @@ pub enum CastNotice {
     Ended,
     StoppedOnTv,
     Lost,
+    /// The TV has not confirmed the stop.
+    MayStillPlay,
     Failed,
     NoEncoder,
 }
 
-/// What happens to the local playback when the cast mode ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum CastResume {
-    /// Continue playing from `position` (the user stopped the cast).
-    Play,
-    /// Wait there, paused (the cast ended by itself).
-    Pause,
-    /// Back to the local state from before the cast: paused or playing as it was, where it is.
-    Restore,
-}
-
-/// The cast mode ended.
+/// The cast mode ended. The file that was cast is at the position of the TV already.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct CastLeft {
-    pub resume: CastResume,
-    pub position: f64,
-    /// The local playback was paused when the cast began (for `Restore`).
-    pub was_paused: bool,
+    /// Whether the local playback is paused from here on.
+    pub paused: bool,
     pub notice: Option<CastNotice>,
     /// Same counter as `CastSnapshot::seq`: snapshots numbered below it describe the cast that just ended.
     pub seq: u64,
@@ -178,8 +169,10 @@ pub trait CastObserver: Send + Sync {
     /// Something shown changed: the list, the search, or the running cast.
     fn on_snapshot(&self, snapshot: CastSnapshot);
     fn on_notice(&self, notice: CastNotice);
-    /// The cast mode ended; the window resumes the local playback as told.
+    /// The cast mode ended; the window pauses or plays here as told.
     fn on_left(&self, left: CastLeft);
+    /// The cast was left for another file and its TV is silent now: that file plays.
+    fn on_play_new_file(&self);
     /// The list of remembered TVs changed: store it in the settings.
     fn on_known_tvs(&self, tvs: Vec<KnownTv>);
 }

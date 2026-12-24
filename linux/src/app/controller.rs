@@ -8,13 +8,9 @@
 //!
 //! It also owns the settings the window needs (volume and window size): loaded at start, saved on
 //! change (volume, a second after the last change) and on close.
-//!
-//! Commands and accessors beyond what the window uses today are for the overlay widgets of the
-//! following steps.
-#![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +22,7 @@ use gtk::glib;
 use lanterna_core::engine::player::PlaybackStatistics;
 use lanterna_core::library::resume::SubtitlePrefs;
 use lanterna_core::{
-    EndReason, FilePrefs, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
+    EndReason, FilePrefs, InfoRow, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
     ProjectionOverride, RecentEntry, Repeat, Result as CoreResult, SeekPrecision, Settings, Track,
     VOLUME_MAX, WindowGeometry, default_dirs,
 };
@@ -79,6 +75,13 @@ pub enum Update {
     Error(String),
     /// An unsupported camera RAW file was opened; the playing file stays untouched.
     UnsupportedRaw(String),
+    /// A 3D model uses a feature Lanterna cannot read yet (its name); the playing file stays untouched.
+    UnsupportedModel(String),
+    /// A 3D model is damaged or holds no triangles; the playing file stays untouched.
+    InvalidModel,
+    /// A Blender file is being made ready in the background (`true`), or no longer is: the playing file
+    /// stays open and plays meanwhile.
+    Preparing(bool),
     /// A screenshot was asked for: it was saved (true) or not.
     Screenshot(bool),
     /// A subtitle file was added: it was (true) or not.
@@ -112,8 +115,6 @@ pub enum Update {
         degrees: u32,
         effective: u32,
     },
-    /// The log conversion of the open file changed: [`Controller::log_colors`].
-    LogColors,
     /// The conversion asked for could not be applied (file name, reason).
     LogColorsFailed {
         file: String,
@@ -142,6 +143,10 @@ pub enum Update {
     },
     /// The open Insta360 file plays slowly on this computer and has no LRV preview to switch to.
     SlowPlayback,
+    /// A file of a selection could not be opened and the next one is on its way.
+    FileSkipped,
+    /// The turn of a JPEG photo could not be written to its file: it stays on the view only.
+    RotationNotSaved,
     /// The player levels the horizon (or stops) as the settings now say: the 360 picture is drawn
     /// differently.
     LevelApplied,
@@ -152,9 +157,20 @@ pub enum Update {
         loaded_at: Option<Instant>,
         snapshot: Option<Box<PlaybackStatistics>>,
     },
+    /// The rows for the open picture information panel's `token`: the load they were read for and
+    /// the rows (none when no picture was loaded, or another file loaded during the read).
+    ImageInfo {
+        token: Arc<AtomicBool>,
+        loaded_at: Option<Instant>,
+        rows: Option<Vec<InfoRow>>,
+    },
+    /// The photo editor has news.
+    Edit(crate::panels::photo_edit::EditNews),
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
+/// Waits for the values of [`Controller::read_properties`].
+type PropertyReader = Box<dyn FnOnce(Vec<Option<String>>)>;
 
 pub struct Controller {
     me: Weak<Controller>,
@@ -199,6 +215,11 @@ pub struct Controller {
     sub_prefs: RefCell<(String, SubtitlePrefs)>,
     /// The remembered output device is missing and playback runs on the default one.
     device_fallback: Cell<bool>,
+    /// The output devices of the last read, for the menus.
+    audio_devices: RefCell<Vec<(String, String)>>,
+    /// What waits for the mpv properties asked with [`Controller::read_properties`], by token.
+    property_reads: RefCell<HashMap<u64, PropertyReader>>,
+    next_property_read: Cell<u64>,
     recent: RefCell<RecentState>,
 }
 
@@ -211,55 +232,14 @@ struct RecentState {
     worker: Option<recent::Worker>,
 }
 
-/// Two-letter-ish language of the session for first-run defaults, from the usual locale variables.
-fn session_language() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .filter_map(|k| std::env::var(k).ok())
-        .find(|v| !v.is_empty())
-}
-
-/// Reads the settings without touching the disk: a missing file gives the defaults for the session
-/// language, an unreadable one too (reported by the flag, so the first save can set it aside as
-/// the core does). The file is only written by [`Controller::save_on_close`] and the volume save,
-/// so `--measure` runs and a second launch that only forwards its file never create or rewrite it.
+/// Reads the settings without touching the disk, so `--measure` runs and a second launch that only
+/// forwards its file never create or rewrite them (only the leftovers of a cut-short save are removed). The flag says the file is not valid: the first
+/// save sets it aside. The file is written by [`Controller::save_on_close`] and the volume save.
 pub fn load_settings() -> (Settings, PathBuf, bool) {
     let config_dir = default_dirs().config_dir;
-    let language = session_language();
-    let path = config_dir.join("settings.toml");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => match Settings::parse_lenient(&text, language.as_deref()) {
-            Ok((settings, dropped)) => {
-                if !dropped.is_empty() {
-                    eprintln!(
-                        "lanterna: ignored settings in {}: {}",
-                        path.display(),
-                        dropped.join(", ")
-                    );
-                }
-                // The file stays valid: a save writes the dropped values back, like the core.
-                (settings, config_dir, false)
-            }
-            Err(e) => {
-                eprintln!("lanterna: invalid settings file {}: {e}", path.display());
-                (
-                    Settings::for_language(language.as_deref()),
-                    config_dir,
-                    true,
-                )
-            }
-        },
-        Err(e) => {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("lanterna: cannot read {}: {e}", path.display());
-            }
-            (
-                Settings::for_language(language.as_deref()),
-                config_dir,
-                false,
-            )
-        }
-    }
+    Settings::sweep_stale_tmp(&config_dir);
+    let (settings, invalid_file) = Settings::load_without_writing(&config_dir, None);
+    (settings, config_dir, invalid_file)
 }
 
 impl Controller {
@@ -306,6 +286,9 @@ impl Controller {
             log_colors: RefCell::new((String::new(), Default::default())),
             sub_prefs: RefCell::new((String::new(), SubtitlePrefs::default())),
             device_fallback: Cell::new(false),
+            audio_devices: RefCell::new(Vec::new()),
+            property_reads: RefCell::new(HashMap::new()),
+            next_property_read: Cell::new(1),
             recent: RefCell::new(RecentState::default()),
         });
         CONTROLLER.with(|c| *c.borrow_mut() = Rc::downgrade(&controller));
@@ -331,6 +314,16 @@ impl Controller {
 
     pub fn media(&self) -> Option<MediaInfo> {
         self.media.borrow().clone()
+    }
+
+    /// The open picture has a clip that can play (a motion photo). Read at every redraw of the
+    /// bar, so it does not copy the file's information.
+    pub fn has_motion(&self) -> bool {
+        self.media
+            .borrow()
+            .as_ref()
+            .and_then(|m| m.image.as_ref())
+            .is_some_and(|image| image.motion)
     }
 
     /// The folder of the settings, where small state files of the app (the audio window's width)
@@ -367,10 +360,13 @@ impl Controller {
 
     /// The start-up thread made the player.
     pub fn set_player(&self, player: Arc<Player>) {
+        // Reads queued for a player that is replaced are never answered: they end empty now.
+        self.end_property_reads();
         *self.worker.borrow_mut() = Worker::start(player.clone());
         *self.player.borrow_mut() = Some(player);
         self.notify(&Update::Ready);
         self.check_audio_device();
+        self.refresh_audio_devices();
         self.refresh_recent();
     }
 
@@ -461,9 +457,14 @@ impl Controller {
                 }
                 Raw::UnsupportedCamera(_) if self.closing.get() => {}
                 Raw::UnsupportedCamera(maker) => self.notify(&Update::UnsupportedRaw(maker)),
+                Raw::UnsupportedModel(_) | Raw::InvalidModel if self.closing.get() => {}
+                Raw::UnsupportedModel(feature) => self.notify(&Update::UnsupportedModel(feature)),
+                Raw::InvalidModel => self.notify(&Update::InvalidModel),
+                Raw::Preparing(_) if self.closing.get() => {}
+                Raw::Preparing(preparing) => self.notify(&Update::Preparing(preparing)),
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
                 Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
-                Raw::Projection(p) => self.notify(&Update::Projection(p)),
+                Raw::Projection(p) => self.notify(&Update::Projection(*p)),
                 Raw::Delay { path, audio, ms } => {
                     {
                         let mut cached = self.file_prefs.borrow_mut();
@@ -481,16 +482,10 @@ impl Controller {
                     }
                 }
                 Raw::LogColors { path, choice } => {
-                    let current = {
-                        let mut cached = self.log_colors.borrow_mut();
-                        let current = cached.0 == path;
-                        if current {
-                            cached.1 = choice;
-                        }
-                        current
-                    };
-                    if current {
-                        self.notify(&Update::LogColors);
+                    // The menu reads the choice when it opens.
+                    let mut cached = self.log_colors.borrow_mut();
+                    if cached.0 == path {
+                        cached.1 = choice;
                     }
                 }
                 Raw::LogColorsFailed { file, reason } => {
@@ -520,7 +515,13 @@ impl Controller {
                 }
                 Raw::SubtitleSync(event) => self.notify(&Update::SubtitleSync(event)),
                 Raw::Intro(event) => self.notify(&Update::Intro(event)),
-                Raw::AudioDevice { name, present } => self.on_audio_device(&name, present),
+                Raw::AudioDevices(list) => self.on_audio_devices(list),
+                Raw::Properties { token, values } => {
+                    let done = self.property_reads.borrow_mut().remove(&token);
+                    if let (Some(done), false) = (done, self.closing.get()) {
+                        done(values);
+                    }
+                }
                 Raw::NotOpened => self.notify(&Update::NotOpened),
                 Raw::FullResolution {
                     serial,
@@ -561,6 +562,8 @@ impl Controller {
                 }
                 Raw::Playlist => self.notify(&Update::Playlist),
                 Raw::SlowPlayback => self.notify(&Update::SlowPlayback),
+                Raw::FileSkipped => self.notify(&Update::FileSkipped),
+                Raw::RotationNotSaved => self.notify(&Update::RotationNotSaved),
                 Raw::LevelApplied => self.notify(&Update::LevelApplied),
                 Raw::Statistics {
                     token,
@@ -572,6 +575,18 @@ impl Controller {
                     snapshot,
                 }),
                 Raw::Statistics { .. } => {}
+                Raw::ImageInfo {
+                    token,
+                    loaded_at,
+                    rows,
+                } if !self.closing.get() => self.notify(&Update::ImageInfo {
+                    token,
+                    loaded_at,
+                    rows,
+                }),
+                Raw::ImageInfo { .. } => {}
+                Raw::Edit(_) if self.closing.get() => {}
+                Raw::Edit(news) => self.notify(&Update::Edit(news)),
                 Raw::Recent {
                     generation,
                     entries,
@@ -631,9 +646,21 @@ fn switched(bridge: &Arc<Bridge>, moved: CoreResult<bool>) -> CoreResult<()> {
             Ok(())
         }
         Err(e) => {
-            bridge.push(Raw::NotOpened);
+            bridge.push(refusal_of(&e).unwrap_or(Raw::NotOpened));
             Err(e)
         }
+    }
+}
+
+/// What the interface is told when a 3D model is refused: the notice that says why. `None` for
+/// every other error.
+fn refusal_of(e: &lanterna_core::CoreError) -> Option<Raw> {
+    if let Some(feature) = e.unsupported_model_feature() {
+        Some(Raw::UnsupportedModel(feature.to_owned()))
+    } else if matches!(e, lanterna_core::CoreError::InvalidModel(_)) {
+        Some(Raw::InvalidModel)
+    } else {
+        None
     }
 }
 

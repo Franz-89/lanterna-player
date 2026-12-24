@@ -23,6 +23,8 @@ let package = Package(
                 .linkedFramework("CoreFoundation"),
                 .linkedFramework("Security"),
                 .linkedFramework("SystemConfiguration"),
+                // The meshopt decoders inside the Rust library are C++.
+                .linkedLibrary("c++"),
             ]
         ),
         .executableTarget(

@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 extension ControlsController {
     // MARK: Keyboard focus over the bar
@@ -64,27 +65,16 @@ extension ControlsController {
         clearBarFocus()
     }
 
-    /// The volume steps of the arrows while the keyboard is on the speaker or the volume slider: Left and Down
-    /// lower, Right and Up raise, by the volume step; Home, End and the page keys also work on the slider.
-    /// Returns the new volume and whether it unmutes, or `nil` when the key is not a volume key here.
+    /// The volume a key asks for while the keyboard is on the speaker or the volume slider (`volumeKey` of the core), or
+    /// `nil` when the key is not a volume key there.
     static func volumeFocusKey(
-        on control: NSView?, bar: BottomBarView, keyCode: UInt16, shift: Bool, current: Double, maximum: Double, step: Double
-    ) -> (volume: Double, unmute: Bool)? {
-        guard !shift, control === bar.mute || control === bar.volume else { return nil }
-        let clamp = { (value: Double) in min(max(value, 0), maximum) }
-        if control === bar.volume {
-            switch keyCode {
-            case 115: return (0, false)
-            case 119: let target = clamp(current < 100 ? 100 : maximum); return (target, target > 0)
-            case 116: return (clamp(current + 10), true)
-            case 121: return (clamp(current - 10), false)
-            default: break
-            }
-        }
-        switch keyCode {
-        case KeyMap.left, KeyMap.down: return (clamp(current - step), false)
-        case KeyMap.right, KeyMap.up: return (clamp(current + step), true)
-        default: return nil
-        }
+        on control: NSView?, bar: BottomBarView, event: NSEvent, current: Double, maximum: Double, step: UInt32
+    ) -> VolumeKeyChange? {
+        guard let focused: VolumeControl = control === bar.mute ? .mute : control === bar.volume ? .slider : nil,
+            let key = KeyMap.key(keyCode: event.keyCode, characters: nil)
+        else { return nil }
+        return volumeKey(
+            focused: focused, key: key, mods: KeyMap.mods(event.modifierFlags), repeating: event.isARepeat, current: current,
+            step: step, maximum: maximum)
     }
 }

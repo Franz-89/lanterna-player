@@ -1,6 +1,7 @@
-//! Where a direction lands in a GoPro MAX frame and back: the reference of the cubemap rendering
-//! (`core/shaders/equirect.glsl` and the host sphere passes), and the single source of truth for
-//! the EAC strip constants and layout.
+//! The EAC strip constants and layout of a GoPro MAX frame (the single source of truth for them),
+//! and the CPU model of where a direction lands in the frame and back. The cubemap rendering in
+//! `core/shaders/sphere.glsl` (shared by the mpv shader and the host sphere passes) is the production copy of that maths;
+//! the model is what the tests of core and of the apps check it against.
 //!
 //! The frame is the two video tracks side by side. World frame as in the 360 view: x right, y up,
 //! z forward (out of the front face).
@@ -158,9 +159,9 @@ pub struct Located {
     pub other: Option<Pixel>,
 }
 
-/// Where `d` (any non-zero direction) is read: the face it points into.
-pub fn locate(layout: &EacLayout, d: Vec3) -> Located {
-    locate_in(layout, Face::of(d), d).expect("the dominant face always sees the direction")
+/// Where `d` is read: the face it points into. `None` for a zero or not finite direction.
+pub fn locate(layout: &EacLayout, d: Vec3) -> Option<Located> {
+    locate_in(layout, Face::of(d), d)
 }
 
 /// Where `d` is read in `face`, `None` when it is outside what the face holds (more than its margin

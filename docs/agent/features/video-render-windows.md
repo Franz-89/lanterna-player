@@ -5,9 +5,9 @@ description: How the Windows app shows video: mpv draws into a child window, and
 tags: [windows, video, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T03:05:16+01:00
+timestamp: 2026-12-24T02:00:46+01:00
 covers: [windows/src/video.rs, windows/src/video/engine.rs, windows/src/video/core_events.rs, windows/src/video/engine/**, windows/src/video/core_events/**]
-src_hash: 0e5f801d8cea
+src_hash: fa84c27eefa9
 ---
 PURPOSE: Windows shows video through mpv's own window (`wid`), and keeps the UI thread free of libmpv: all player calls run on one worker thread, all core callbacks come back as queued events handled on the UI thread.
 ENTRY: windows/src/video/engine.rs `start` (worker spawn), `Engine::run`, `Engine::run_keyed`, `Engine::run_notify`, `Engine::open`; `Events::push`/`drain`; windows/src/video/core_events.rs `App::on_core_events`; window setup in windows/src/window.rs `create_windows`; boot in windows/src/main.rs `run`.
@@ -15,9 +15,9 @@ FLOW:
 1. Process start: `engine::start(libmpv, events)` spawns the worker, which maps libmpv into the process (`LIBMPV` static, ~30 ms) while the UI creates its windows.
 2. main.rs `window::create_windows` makes the main window and a child "container" (class `LanternaVideo`, black, `WS_DISABLED`). The container handle is sent as `BootParams.wid`.
 3. Worker builds `PlayerConfig` with `wid`, `gpu-api=d3d11`, `audio-fallback-to-null=yes` plus CLI `--mpv` options, creates `Player` with `UiListener`, opens the files from the command line, publishes the player and pushes `CoreEvent::Ready`. Then it pops jobs from the queue until `shutdown`, stops the player and posts `ShutdownDone`.
-4. UI thread → `Engine::run*(closure)`: job queue under a mutex + condvar. A keyed job (`run_keyed`, e.g. seek while scrubbing) replaces a not-yet-started job with the same key.
+4. UI thread → `Engine::run*(closure)`: job queue under a mutex + condvar. A keyed job (`run_keyed`, e.g. seek while scrubbing) replaces a not-yet-started job with the same key. A job that panics is logged and the worker goes on, so shutdown (which saves the resume position) still runs.
 5. Core thread → `UiListener` → `Events::push(CoreEvent)`; first push posts `WM_CORE` to the main window; wndproc calls `App::on_core_events`, which drains and dispatches (`on_state`, `on_loaded`, `on_ended`, `on_error`, ...).
-6. Explicit open that starts with an eligible Insta360 LRV → `CoreEvent::Insta360FullResolution` → UI starts the confirmation worker. The engine waits (polling the queue's `closed` flag every 50 ms) for the choice or shutdown, then opens the chosen path through the same playlist selection; on shutdown it sets the dialog's stop flag, which withdraws the dialog.
+6. Explicit open that starts with an eligible Insta360 LRV → `CoreEvent::Insta360FullResolution` → UI starts the confirmation worker. The engine waits (polling the queue's `closed` flag every 50 ms) for the choice or shutdown, then opens the chosen path through the same playlist selection (the entry and its original come from core's `full_resolution_offer`); on shutdown it sets the dialog's stop flag, which withdraws the dialog.
 DATA:
 - `CoreEvent` variants carry state, loaded `MediaInfo`, track changes, projection, notices (`Notice(Key, Severity)`), per-file preference echoes (`DelayChanged`, `Rotated`, `FilePreferences`), audio devices, recents, update, cast, speech and translate events.
 - `Events` queue: `pending` flag so one `WM_CORE` is outstanding at a time; `drain` clears the flag first so nothing pushed meanwhile is lost.
@@ -44,5 +44,6 @@ GOTCHAS:
 - Dropping `Player` must happen on the worker (`shutdown` sets the queue closed; the UI waits for `ShutdownDone`).
 - Core callbacks run on the core event thread: never touch UI from `UiListener`, only push events.
 - `CoreEvent::LogColors`, `LogColorsFailed` and `LogColorsGone` (`video/engine.rs`, handled in `video/core_events.rs`) carry the log colour state and its notices from the worker (features/log-video).
+- A 3D model opens without mpv drawing anything: the host hides the video container and draws `Player::model_frame` with its own Direct3D 11 renderer into a swap chain at the bottom of the DirectComposition tree (`windows/src/model_view/`, features/model3d-app).
 CHANGE: new player action → closure through `Engine::run*` from the App method; new core callback → `CoreEvent` variant in engine.rs, `UiListener` method, arm in `on_core_events`. Verify: `cargo test -p lanterna` (windows/src/video/engine/tests.rs covers burst/selection planning).
 SEE: features/playback-engine, features/network-playback, features/playback-statistics, features/video-render-macos, features/video-render-linux, features/video-360, features/screenshots, features/audio-mode, system/threading

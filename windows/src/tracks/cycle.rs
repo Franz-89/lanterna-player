@@ -70,7 +70,7 @@ impl App {
             self.last_subtitle_track = Some(id);
         }
         self.cancel_subtitle_sync(false);
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         self.st.subtitle_track = target;
         self.run_track_choice("subtitle track", move |p| p.select_subtitle(target));
         self.sync_bar();

@@ -26,8 +26,7 @@ final class PhoneRemoteController {
     private var generation = 0
     private var starting = false
     private var timer: Timer?
-    /// The file the phones are told about (`ControlsController.loadID`), and the revision they know it by.
-    private var shownLoad: Int?
+    /// The revision the phones know the open file by (the bridge numbers the files from `ControlsController.loadID`).
     private var revision: UInt64 = 0
     private var thumbnailRequested = false
     private var finished = false
@@ -66,6 +65,7 @@ final class PhoneRemoteController {
     /// The menu item: opens the panel, switching the remote on first when it is off.
     func open() {
         guard !finished, !controls.window.isPip else { return }
+        if controls.leaveEditor(for: { [weak self] in self?.open() }) { return }
         if session != nil { return showPanel() }
         guard !starting, !asking, controls.window.attachedSheet == nil else { return }
         // Before anything listens, each time a session starts: anyone with the link controls playback.
@@ -82,14 +82,15 @@ final class PhoneRemoteController {
     private func begin(generation mine: Int) {
         starting = true
         let remote = ensureRemote()
-        let page = PhoneRemotePage.make()
+        Strings.handOverTexts()
+        let language = Strings.language.code
         #if DEBUG
         let loopback = thisMacOnly
         #else
         let loopback = false
         #endif
         sessions.async { [weak self] in
-            let result = Result { try remote.start(page: page, thisMacOnly: loopback) }
+            let result = Result { try remote.start(language: language, thisMacOnly: loopback) }
             DispatchQueue.main.async { self?.started(result, generation: mine) }
         }
     }
@@ -111,7 +112,6 @@ final class PhoneRemoteController {
         case .success(let new):
             session = new
             clients = []
-            shownLoad = nil
             refresh()
             showPanel()
         case .failure(let error):
@@ -131,7 +131,6 @@ final class PhoneRemoteController {
         session = nil
         clients = []
         stopPolling()
-        shownLoad = nil
         thumbnailRequested = false
         // Behind any start that is still running, so a stop is never overtaken.
         sessions.async { remote.stop() }
@@ -155,6 +154,8 @@ final class PhoneRemoteController {
 
     private func showPanel() {
         guard session != nil, !controls.window.isPip else { return }
+        // The editor can have opened while the remote was starting.
+        if controls.leaveEditor(for: { [weak self] in self?.showPanel() }) { return }
         controls.closeGear()
         controls.overlay().openRemote(rows: rows())
     }
@@ -232,44 +233,39 @@ final class PhoneRemoteController {
     func refresh() {
         guard let remote, session != nil else { return }
         let media = controls.hasMedia && controls.info != nil
-        let load = media ? controls.loadID : nil
-        if load != shownLoad {
-            shownLoad = load
-            revision &+= 1
+        let next = remote.publish(input: input(), load: media ? controls.loadID.map(Int64.init) : nil)
+        if next != revision {
+            revision = next
             thumbnailRequested = false
         }
-        remote.publish(state: state(media: media), revision: revision)
         requestThumbnail(remote, media: media)
     }
 
-    func state(media: Bool) -> PhoneState {
-        let s = controls.state
+    /// What the core needs of the player to build the phones' state and to judge their commands. While casting,
+    /// `controls.state` already is the TV's.
+    func input() -> PhoneInput {
+        let media = controls.hasMedia && controls.info != nil
         let tracks = media ? controls.info?.tracks ?? [] : []
         func list(_ kind: TrackKind) -> [PhoneTrack] {
             tracks.filter { $0.kind == kind }.map {
                 PhoneTrack(id: $0.id, label: Strings.trackLabel(title: $0.title, lang: $0.lang, id: $0.id))
             }
         }
-        let casting = controls.cast.isActive
-        return PhoneState(
+        return PhoneInput(
             title: media ? WindowTitle.make(mediaTitle: controls.info?.title, path: controls.info?.path) : "",
-            media: media, canSeek: media && s.duration > 0, position: s.position, duration: s.duration, paused: s.paused,
-            volume: s.volume, muted: s.muted, volumeEnabled: !controls.passthroughActive, volumeMax: controls.volumeRange,
-            speed: s.speed, speedEnabled: !casting, fullscreen: controls.window.styleMask.contains(.fullScreen),
-            canFullscreen: media && !controls.isAudio, previous: media && controls.canStep(forward: false),
-            next: media && controls.canStep(forward: true), audio: list(.audio), subtitles: list(.subtitle),
-            audioId: s.audioTrack, subtitleId: s.subtitleTrack, skip: media ? skipOffer() : nil)
+            hasMedia: media, loading: false, profile: controls.profile, playback: controls.state,
+            casting: controls.cast.isActive, passthrough: controls.passthroughActive,
+            fullscreen: controls.window.styleMask.contains(.fullScreen),
+            canPrevious: controls.canStep(forward: false), canNext: controls.canStep(forward: true),
+            audio: list(.audio), subtitles: list(.subtitle), skip: skipShown(),
+            dialogOpen: controls.window.attachedSheet != nil)
     }
 
-    /// The skip button the player shows now, as the phones show it.
-    private func skipOffer() -> PhoneSkip? {
+    private func skipShown() -> PhoneSkipShown {
         switch controls.series.skipShown {
-        case .hidden: nil
-        case .undo: .undo
-        case .offer(.intro): .intro
-        case .offer(.recap): .recap
-        case .offer(.credits): .credits
-        case .offer(.preview): .preview
+        case .hidden: .hidden
+        case .offer(let kind): .offer(kind: kind)
+        case .undo(let kind): .undo(kind: kind)
         }
     }
 
@@ -287,10 +283,10 @@ final class PhoneRemoteController {
         thumbnailRequested = true
         let wanted = revision
         let path = info.path
-        let audio = info.kind == .audio
+        let artwork = info.profile.artwork
         let secs = max(info.duration * 0.1, 0)
         thumbnails.async { [pictures] in
-            guard remote.thumbnailWanted(revision: wanted), let image = pictures.image(of: path, audio: audio, at: secs) else { return }
+            guard remote.thumbnailWanted(revision: wanted), let image = pictures.image(of: path, artwork: artwork, at: secs) else { return }
             _ = remote.publishThumbnail(revision: wanted, path: image)
         }
     }
@@ -310,35 +306,22 @@ private final class Watcher: PhoneRemoteObserver, @unchecked Sendable {
     }
 }
 
-/// Makes the picture the phones show: the frame a tenth into a video, the cover of an audio file. Touched only from
-/// the thumbnail queue.
+/// Makes the picture the phones show: the frame a tenth into a video, the cover of an audio file (the profile's
+/// `artwork`), with the background generator of `ThumbnailService`.
 private final class PictureSource: @unchecked Sendable {
-    private var generator: ThumbnailGenerator?
-    private var failed = false
-
-    func image(of path: String, audio: Bool, at secs: Double) -> String? {
-        if failed { return nil }
-        if generator == nil {
-            do {
-                generator = try ThumbnailGenerator(libmpvPath: LibMpv.path, cacheDir: Self.cacheDir.path)
-            } catch {
-                Log.error("thumbnails unavailable for the phone remote: \(error)")
-                failed = true
-                return nil
-            }
-        }
-        guard let generator else { return nil }
+    func image(of path: String, artwork: Artwork, at secs: Double) -> String? {
         do {
-            return audio ? try generator.coverArt(path: path) : try generator.thumbnailAt(path: path, secs: secs)
+            return try ThumbnailService.shared.with(.background) {
+                switch artwork {
+                case .cover: return try $0.coverArt(path: path)
+                case .frame: return try $0.thumbnailAt(path: path, secs: secs)
+                }
+            }
+        } catch is ThumbnailService.Unavailable {
+            return nil
         } catch {
             Log.error("phone remote thumbnail: \(error)")
             return nil
         }
-    }
-
-    static var cacheDir: URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Lanterna/thumbnails", isDirectory: true)
     }
 }

@@ -1,64 +1,78 @@
 import XCTest
 @testable import Lanterna
 
+/// A store in memory: nothing is written to the user's preferences.
+private final class MemoryStore: AppLanguagePreference.Store {
+    var codes: [String]?
+    /// A value of another type under the key: not a list of languages, but there.
+    var wrongType = false
+    var writes = 0
+    func languages() -> [String]? { codes }
+    func hasValue() -> Bool { codes != nil || wrongType }
+    func setLanguages(_ codes: [String]) {
+        self.codes = codes
+        writes += 1
+    }
+    func removeLanguages() {
+        codes = nil
+        wrongType = false
+    }
+}
+
 final class AppLanguagePreferenceTests: XCTestCase {
-    private var suite = ""
-    private var defaults: UserDefaults!
+    private var store = MemoryStore()
 
-    override func setUp() {
-        suite = "lanterna-test-\(UUID())"
-        defaults = UserDefaults(suiteName: suite)
-    }
-
-    override func tearDown() {
-        defaults.removePersistentDomain(forName: suite)
-        defaults = nil
-    }
+    override func setUp() { store = MemoryStore() }
 
     func testAChosenLanguageIsWrittenAsItsCode() {
-        AppLanguagePreference.apply(setting: "ja", defaults: defaults)
-        XCTAssertEqual(defaults.stringArray(forKey: "AppleLanguages"), ["ja"])
+        AppLanguagePreference.apply(setting: "ja", store: store)
+        XCTAssertEqual(store.codes, ["ja"])
     }
 
     func testARegionalTagIsWrittenAsTheBundledCode() {
-        AppLanguagePreference.apply(setting: "pt_PT", defaults: defaults)
-        XCTAssertEqual(defaults.stringArray(forKey: "AppleLanguages"), ["pt-BR"])
+        AppLanguagePreference.apply(setting: "pt_PT", store: store)
+        XCTAssertEqual(store.codes, ["pt-BR"])
     }
 
     func testTheSameLanguageIsNotWrittenAgain() {
-        defaults.set(["de"], forKey: "AppleLanguages")
-        let before = defaults.persistentDomain(forName: suite)
-        AppLanguagePreference.apply(setting: "de", defaults: defaults)
-        XCTAssertEqual(defaults.persistentDomain(forName: suite)?["AppleLanguages"] as? [String], ["de"])
-        XCTAssertEqual(before?["AppleLanguages"] as? [String], ["de"])
+        store.codes = ["de"]
+        AppLanguagePreference.apply(setting: "de", store: store)
+        XCTAssertEqual(store.codes, ["de"])
+        XCTAssertEqual(store.writes, 0)
     }
 
     func testAnotherLanguageReplacesTheStoredOne() {
-        defaults.set(["de"], forKey: "AppleLanguages")
-        AppLanguagePreference.apply(setting: "ko", defaults: defaults)
-        XCTAssertEqual(defaults.stringArray(forKey: "AppleLanguages"), ["ko"])
+        store.codes = ["de"]
+        AppLanguagePreference.apply(setting: "ko", store: store)
+        XCTAssertEqual(store.codes, ["ko"])
     }
 
     func testAutomaticRemovesTheKey() {
-        defaults.set(["ja"], forKey: "AppleLanguages")
-        AppLanguagePreference.apply(setting: nil, defaults: defaults)
-        XCTAssertNil(defaults.persistentDomain(forName: suite)?["AppleLanguages"])
+        store.codes = ["ja"]
+        AppLanguagePreference.apply(setting: nil, store: store)
+        XCTAssertNil(store.codes)
+    }
+
+    func testAStoredValueOfTheWrongTypeIsRemovedOnAutomatic() {
+        store.wrongType = true
+        AppLanguagePreference.apply(setting: nil, store: store)
+        XCTAssertFalse(store.hasValue())
     }
 
     func testAValueThatMatchesNothingRemovesTheKey() {
-        defaults.set(["ja"], forKey: "AppleLanguages")
-        AppLanguagePreference.apply(setting: "zh-TW", defaults: defaults)
-        XCTAssertNil(defaults.persistentDomain(forName: suite)?["AppleLanguages"])
+        store.codes = ["ja"]
+        AppLanguagePreference.apply(setting: "zh-TW", store: store)
+        XCTAssertNil(store.codes)
     }
 
     func testLaunchWritesAChosenLanguage() {
-        AppLanguagePreference.syncAtLaunch(setting: "fr", defaults: defaults)
-        XCTAssertEqual(defaults.stringArray(forKey: "AppleLanguages"), ["fr"])
+        AppLanguagePreference.syncAtLaunch(setting: "fr", store: store)
+        XCTAssertEqual(store.codes, ["fr"])
     }
 
     func testLaunchOnAutomaticKeepsAPerAppLanguageFromSystemSettings() {
-        defaults.set(["es"], forKey: "AppleLanguages")
-        AppLanguagePreference.syncAtLaunch(setting: nil, defaults: defaults)
-        XCTAssertEqual(defaults.stringArray(forKey: "AppleLanguages"), ["es"])
+        store.codes = ["es"]
+        AppLanguagePreference.syncAtLaunch(setting: nil, store: store)
+        XCTAssertEqual(store.codes, ["es"])
     }
 }

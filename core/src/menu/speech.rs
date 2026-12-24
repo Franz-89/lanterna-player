@@ -1,0 +1,81 @@
+//! Generating and translating subtitles.
+
+use super::text::Ctx;
+use super::{Action, Entry, SpeechRun, TranslateRun};
+use crate::common::messages;
+use crate::media::tracks::PREFERRED_LANGUAGES;
+use crate::speech::source::TranslateAvail;
+
+/// The entry that generates subtitles or stops that, the language of the speech, and the entry that translates the
+/// selected subtitles. Their labels say what they do now, so they carry no check.
+pub(super) fn entries(c: &Ctx) -> [Entry; 3] {
+    let speech = &c.s.speech;
+    let facts = &c.s.facts;
+    let generate = match speech.run {
+        SpeechRun::Idle => Entry::plain(
+            Action::SpeechToggle,
+            c.text("menu_speech_generate"),
+            speech.can_generate && facts.has_media && facts.profile.speech,
+        ),
+        SpeechRun::Downloading(percent) => running(
+            c,
+            Action::SpeechToggle,
+            "menu_speech_cancel_download",
+            percent,
+        ),
+        SpeechRun::Generating(percent) => {
+            running(c, Action::SpeechToggle, "menu_speech_stop", percent)
+        }
+    };
+    [generate, spoken_languages(c), translate(c)]
+}
+
+fn running(c: &Ctx, action: Action, id: &'static str, percent: u8) -> Entry {
+    Entry::plain(action, c.fill(id, "percent", &percent.to_string()), true)
+}
+
+fn spoken_languages(c: &Ctx) -> Entry {
+    let chosen = c.s.speech.language.as_deref();
+    let mut items = vec![Entry::radio(
+        Action::SpokenLanguage(None),
+        c.text("speech_language_auto"),
+        chosen.is_none(),
+    )];
+    items.extend(PREFERRED_LANGUAGES.iter().map(|code| {
+        let name = c.say(|t| messages::language_name(t, code).map(str::to_string));
+        Entry::radio(
+            Action::SpokenLanguage(Some((*code).to_string())),
+            name.unwrap_or_else(|| (*code).to_string()),
+            chosen == Some(*code),
+        )
+    }));
+    Entry::submenu(c.text("menu_speech_language"), true, items)
+}
+
+/// When the subtitles cannot be translated the entry stays, greyed, and says why.
+fn translate(c: &Ctx) -> Entry {
+    let t = &c.s.translate;
+    let id = match t.run {
+        TranslateRun::Downloading(percent) => {
+            return running(
+                c,
+                Action::TranslateToggle,
+                "menu_speech_cancel_download",
+                percent,
+            );
+        }
+        TranslateRun::Translating(percent) => {
+            return running(c, Action::TranslateToggle, "menu_translate_stop", percent);
+        }
+        TranslateRun::Idle => match t.avail {
+            TranslateAvail::Ready | TranslateAvail::NoSubtitle => "menu_translate",
+            TranslateAvail::SameLanguage => "menu_translate_same",
+            TranslateAvail::Pictures => "menu_translate_pictures",
+        },
+    };
+    Entry::plain(
+        Action::TranslateToggle,
+        c.fill(id, "language", &t.language),
+        t.avail == TranslateAvail::Ready && c.can.subtitles,
+    )
+}

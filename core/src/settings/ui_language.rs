@@ -4,6 +4,20 @@
 //! The languages themselves are generated from each app's catalog, so every function takes the codes
 //! the app bundles (`"it"`, `"pt-BR"`, `"zh-Hans"`...) and returns one of them.
 
+/// The interface languages in the order the settings list them, by code, written in their own language.
+pub const UI_LANGUAGES: [(&str, &str); 10] = [
+    ("it", "Italiano"),
+    ("en", "English"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("de", "Deutsch"),
+    ("pt-BR", "Português (Brasil)"),
+    ("ru", "Русский"),
+    ("zh-Hans", "简体中文"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+];
+
 /// Where the interface language came from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LanguageSource {
@@ -69,6 +83,61 @@ pub fn choose_ui_language<'a>(
         return (code, LanguageSource::System);
     }
     (fallback, LanguageSource::Default)
+}
+
+/// The language tag of a POSIX locale value (`it_IT.UTF-8`, `sr_RS@latin`, `de`): the encoding and
+/// the modifier are dropped and `_` becomes `-`. `C`, `POSIX` and empty values give nothing. The
+/// one reader of locale values: the first-run language defaults and the interface language use it.
+pub fn locale_tag(value: &str) -> Option<String> {
+    let name = value.split(['.', '@']).next().unwrap_or_default().trim();
+    if name.is_empty() || name == "C" || name == "POSIX" {
+        return None;
+    }
+    Some(name.replace('_', "-"))
+}
+
+/// The names glibc's gettext treats as "no translation": exactly `C` or `POSIX`.
+fn is_c_locale(value: &str) -> bool {
+    matches!(value.trim(), "C" | "POSIX")
+}
+
+/// The user's languages in order of preference, from the environment values the C library and
+/// gettext use. The effective locale is the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is
+/// set. When it is `C` or `POSIX` (or nothing is set) `LANGUAGE` is ignored, as glibc does, and
+/// there is no preference. Otherwise the `LANGUAGE` list (colon-separated) comes first, up to the
+/// first `C` or `POSIX` entry, then the effective locale itself.
+pub fn system_languages_from(
+    language: Option<&str>,
+    lc_all: Option<&str>,
+    lc_messages: Option<&str>,
+    lang: Option<&str>,
+) -> Vec<String> {
+    let locale = [lc_all, lc_messages, lang]
+        .into_iter()
+        .flatten()
+        .find(|value| !value.trim().is_empty());
+    let Some(locale) = locale.filter(|value| !is_c_locale(value)) else {
+        return Vec::new();
+    };
+    let mut tags: Vec<String> = language
+        .unwrap_or_default()
+        .split(':')
+        .take_while(|entry| !is_c_locale(entry))
+        .filter_map(locale_tag)
+        .collect();
+    tags.extend(locale_tag(locale));
+    tags
+}
+
+/// [`system_languages_from`] with the values of the process environment.
+pub fn system_languages() -> Vec<String> {
+    let var = |name: &str| std::env::var(name).ok();
+    system_languages_from(
+        var("LANGUAGE").as_deref(),
+        var("LC_ALL").as_deref(),
+        var("LC_MESSAGES").as_deref(),
+        var("LANG").as_deref(),
+    )
 }
 
 #[cfg(test)]
@@ -170,5 +239,51 @@ mod tests {
             choose_ui_language(None, None, &[], BUNDLED, "ja"),
             ("ja", LanguageSource::Default)
         );
+    }
+
+    #[test]
+    fn environment_locales_become_language_tags() {
+        let from = system_languages_from;
+        assert_eq!(from(None, None, None, Some("fr_FR.UTF-8")), ["fr-FR"]);
+        assert_eq!(from(None, None, None, Some("sr_RS@latin")), ["sr-RS"]);
+        assert_eq!(from(None, None, None, Some("pt_BR.utf8@euro")), ["pt-BR"]);
+        // LANGUAGE is a colon-separated list that comes first.
+        assert_eq!(
+            from(Some("de:fr_FR.UTF-8"), None, None, Some("it_IT.UTF-8")),
+            ["de", "fr-FR", "it-IT"]
+        );
+        // LC_ALL beats LC_MESSAGES, which beats LANG; empty values are skipped.
+        assert_eq!(
+            from(None, Some("ja_JP"), Some("ko_KR"), Some("de")),
+            ["ja-JP"]
+        );
+        assert_eq!(from(None, Some(""), Some("ko_KR"), Some("de")), ["ko-KR"]);
+        assert_eq!(from(None, None, None, Some("de")), ["de"]);
+        // The C locale and an empty environment say nothing.
+        assert!(from(None, None, None, Some("C")).is_empty());
+        assert!(from(Some(""), None, None, Some("POSIX")).is_empty());
+        assert!(from(None, None, None, None).is_empty());
+    }
+
+    #[test]
+    fn language_list_follows_glibc_rules() {
+        let from = system_languages_from;
+        // A C or POSIX effective locale ignores LANGUAGE, whichever variable sets it.
+        assert!(from(Some("de"), None, None, Some("C")).is_empty());
+        assert!(from(Some("de"), None, None, Some("POSIX")).is_empty());
+        assert!(from(Some("de"), Some("C"), None, Some("it_IT.UTF-8")).is_empty());
+        assert!(from(Some("de"), None, Some("C"), Some("it_IT.UTF-8")).is_empty());
+        // Nothing set is the C locale too.
+        assert!(from(Some("de"), None, None, None).is_empty());
+        // A C.UTF-8 locale is a real one: LANGUAGE still applies.
+        assert_eq!(from(Some("de"), None, None, Some("C.UTF-8")), ["de"]);
+        // The first C or POSIX entry ends the list.
+        assert_eq!(
+            from(Some("de:C:fr"), None, None, Some("it_IT")),
+            ["de", "it-IT"]
+        );
+        assert_eq!(from(Some("POSIX:fr"), None, None, Some("it_IT")), ["it-IT"]);
+        // A later variable does not rescue an effective C locale.
+        assert!(from(Some("fr"), Some("POSIX"), None, Some("de_DE")).is_empty());
     }
 }

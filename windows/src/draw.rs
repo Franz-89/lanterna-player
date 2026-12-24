@@ -13,20 +13,20 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use lanterna_core::RecentEntry;
+use lanterna_core::controls::Working;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 use self::gfx::{Gfx, Result};
 use self::scene::Scene;
 use self::widgets::{Kind, Widget, WidgetId};
-use crate::audio_mode::layout as audio;
 use crate::audio_mode::ui_audio::AudioView;
-use crate::controls::bottom_bar::{BarMode, BarView, BottomBar, bar_width};
+use crate::controls::bottom_bar::{BarMode, BarView, BottomBar};
 use crate::controls::thumb::Image;
-use crate::controls::ui_bar::Working;
 use crate::empty_state::empty;
 use crate::panels::about::about_panel::AboutPanel;
 use crate::panels::gear::gear_panel::GearPanel;
+use crate::panels::photo_edit::EditUi;
 use crate::panels::playlist::playlist_panel::PlaylistPanel;
 use crate::panels::settings::settings_panel::{Row, SettingsPanel};
 use crate::panels::shortcuts::shortcuts_panel::ShortcutsPanel;
@@ -34,7 +34,8 @@ use crate::platform::util::Rect;
 use crate::series::prompts::{PromptButton, Prompts};
 use crate::theme;
 use crate::view360::orient_sphere::OrientView;
-use lanterna_kit::notice::Severity;
+use lanterna_core::controls::notice::Severity;
+use lanterna_core::controls::{BarSpace, time_width, widest_times};
 
 /// Content of the seek tooltip.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +81,7 @@ pub struct SettingsUi {
     pub shortcuts: Option<ShortcutsPanel>,
     pub playlist: Option<PlaylistPanel>,
     pub gear: Option<GearPanel>,
+    pub edit: Option<EditUi>,
     /// 0 hidden, 1 fully shown.
     pub(crate) t: f32,
 }
@@ -114,70 +116,31 @@ impl TimeShape {
             Self::Hours(digits)
         }
     }
-
-    fn probe_elapsed(self, dur: f64) -> String {
-        if self == Self::None {
-            return "0:00".to_string();
-        }
-        let total = crate::platform::util::fmt_bar_time(dur);
-        total
-            .chars()
-            .map(|c| if c.is_ascii_digit() { '0' } else { c })
-            .collect()
-    }
-
-    fn probe_total(self, dur: f64) -> String {
-        if self == Self::None {
-            return "0:00".to_string();
-        }
-        let zeros = self.probe_elapsed(dur);
-        crate::strings::text_with(crate::strings::Key::RemainingTime, &[("time", &zeros)])
-    }
 }
 
+/// The widths of the elapsed and the total time, measured again when what they depend on changes.
 #[derive(Default)]
 pub(crate) struct BarWidthCache {
-    elapsed: Option<(TimeShape, u64, u32, f32)>,
-    total: Option<(TimeShape, u64, u32, f32)>,
+    key: Option<(TimeShape, u64, u32)>,
+    widths: (f32, f32),
 }
 
 impl BarWidthCache {
-    pub(crate) fn elapsed_width(
+    pub(crate) fn widths(
         &mut self,
         dur: f64,
         fonts_gen: u64,
         scale: f32,
-        measure: impl FnOnce(&str) -> f32,
-    ) -> f32 {
-        let shape = TimeShape::for_duration(dur);
-        let key = (shape, fonts_gen, scale.to_bits());
-        if let Some((s, g, sc, w)) = self.elapsed
-            && (s, g, sc) == key
-        {
-            return w;
+        measure: impl Fn(&str) -> f32,
+    ) -> (f32, f32) {
+        let key = (TimeShape::for_duration(dur), fonts_gen, scale.to_bits());
+        if self.key != Some(key) {
+            let (elapsed, total) = widest_times(dur, &crate::input::text_of);
+            let width = |text: &str| time_width(measure(text).ceil());
+            self.widths = (width(&elapsed), width(&total));
+            self.key = Some(key);
         }
-        let w = measure(&shape.probe_elapsed(dur)).ceil() + theme::BAR_TIME_PAD;
-        self.elapsed = Some((key.0, key.1, key.2, w));
-        w
-    }
-
-    pub(crate) fn total_width(
-        &mut self,
-        dur: f64,
-        fonts_gen: u64,
-        scale: f32,
-        measure: impl FnOnce(&str) -> f32,
-    ) -> f32 {
-        let shape = TimeShape::for_duration(dur);
-        let key = (shape, fonts_gen, scale.to_bits());
-        if let Some((s, g, sc, w)) = self.total
-            && (s, g, sc) == key
-        {
-            return w;
-        }
-        let w = measure(&shape.probe_total(dur)).ceil() + theme::BAR_TIME_PAD;
-        self.total = Some((key.0, key.1, key.2, w));
-        w
+        self.widths
     }
 }
 
@@ -214,6 +177,9 @@ pub struct Ui {
     /// The 360 orient while the video is a sphere (and not in Picture-in-Picture).
     pub(crate) orient: Option<OrientView>,
     pub(crate) orient_hot: bool,
+    /// The swap chain of the 3D model on screen, with a number that changes with every chain: the
+    /// compositor shows it below every control.
+    pub(crate) model_chain: Option<(windows::Win32::Graphics::Dxgi::IDXGISwapChain1, u64)>,
     /// The skip and next-episode buttons over the video.
     pub(crate) prompts: Prompts,
     // App::flush holds a shared reference while it batches these invalidations.
@@ -255,6 +221,7 @@ impl Ui {
             settings: None,
             orient: None,
             orient_hot: false,
+            model_chain: None,
             prompts: Prompts::default(),
             orient_dirty: Cell::new(true),
             bar_dirty: Cell::new(true),
@@ -264,6 +231,15 @@ impl Ui {
         };
         ui.layout();
         Ok(ui)
+    }
+
+    /// Shows `chain` (a 3D model) below the controls, or nothing. The next commit attaches it.
+    pub fn set_model_chain(
+        &mut self,
+        chain: Option<windows::Win32::Graphics::Dxgi::IDXGISwapChain1>,
+    ) {
+        let version = self.model_chain.as_ref().map_or(0, |(_, v)| *v) + 1;
+        self.model_chain = chain.map(|c| (c, version));
     }
 
     pub fn client_dip(&self) -> (f32, f32) {
@@ -320,7 +296,7 @@ impl Ui {
     /// animating): the bar, tooltip and centred feedback lay out within it.
     pub fn content_width_px(&self) -> f32 {
         let full = self.client_px.0 as f32;
-        if matches!(self.bar.mode, BarMode::Pip | BarMode::Audio) {
+        if matches!(self.bar.mode, BarMode::Pip | BarMode::Compact) {
             return full;
         }
         // The wide shortcuts panel and the floating gear panel cover the video instead of squeezing it.
@@ -337,17 +313,17 @@ impl Ui {
         self.content_width_px() / self.scale
     }
 
-    pub(crate) fn layout(&mut self) {
-        let mut width = if self.bar.mode == BarMode::Audio {
-            let (w, h) = self.client_dip();
-            audio::bar_width(w, h)
-        } else {
-            bar_width(self.content_width_dip(), self.bar.mode)
-        };
-        if self.bar.mode == BarMode::Full && self.settings_t() > 0.0 {
-            width =
-                width.max(theme::BAR_FULL_MIN_W.min(bar_width(self.client_dip().0, self.bar.mode)));
+    /// The room of the bar, `scale` of whose units make a dip.
+    fn bar_space(&self, scale: f32) -> BarSpace {
+        BarSpace {
+            window_w: self.client_px.0 as f32 / scale,
+            window_h: self.client_px.1 as f32 / scale,
+            free_w: self.content_width_px() / scale,
         }
+    }
+
+    pub(crate) fn layout(&mut self) {
+        let width = self.bar_space(self.scale).bar_width(self.bar.mode);
         self.bar.set_width(width);
         self.layout_prompts();
         self.bar_dirty.set(true);
@@ -356,20 +332,8 @@ impl Ui {
 
     /// The shadow is outside the interactive rectangle shared with UI Automation.
     pub fn bar_rect_px(&self) -> Rect {
-        let s = self.scale;
-        let w = self.bar.width * s;
-        let x = if self.bar.mode == BarMode::Audio {
-            self.client_px.0 as f32 - theme::AUDIO_PAD * s - w
-        } else {
-            (self.content_width_px() - w) / 2.0
-        };
-        Rect::new(
-            x.round().max(0.0),
-            (self.client_px.1 as f32 - (self.bar.mode.margin() + self.bar.mode.height()) * s)
-                .round(),
-            w,
-            self.bar.mode.height() * s,
-        )
+        self.bar_space(1.0)
+            .place(self.bar.width(), self.bar.mode, self.scale)
     }
 
     pub fn client_px(&self) -> (i32, i32) {
@@ -394,6 +358,9 @@ impl Ui {
         }
         if let Some(settings) = &mut self.settings {
             settings.model.set_rows(rows);
+            if let Some(edit) = &mut settings.edit {
+                edit.panel.texts_changed();
+            }
         }
         if let Some(audio) = &self.audio {
             audio.dirty.set(true);
@@ -414,7 +381,7 @@ impl Ui {
                 .as_ref()
                 .map(|p| p.width)
                 .or_else(|| s.playlist.as_ref().map(|p| p.width))
-                .or_else(|| s.gear.as_ref().map(|_| theme::GEAR_W))
+                .or_else(|| s.gear.as_ref().map(|g| g.width))
                 .unwrap_or(theme::SETTINGS_W)
         })
     }
@@ -471,23 +438,18 @@ impl Ui {
     }
 
     pub fn apply_bar_view(&mut self, v: &BarView, measure: bool) -> bool {
-        let dur = v.duration.max(0.0);
-        let (elapsed_w, total_w) = if measure && let Some(scene) = self.scene.borrow().as_ref() {
+        let measured = if measure && let Some(scene) = self.scene.borrow().as_ref() {
             let f = &scene.gfx.fonts;
-            let ew =
-                Some(
-                    self.bar_width_cache
-                        .elapsed_width(dur, self.fonts_gen, self.scale, |s| f.measure(s, &f.time)),
-                );
-            let tw = Some(
-                self.bar_width_cache
-                    .total_width(dur, self.fonts_gen, self.scale, |s| f.measure(s, &f.time)),
-            );
-            (ew, tw)
+            Some(self.bar_width_cache.widths(
+                v.duration.max(0.0),
+                self.fonts_gen,
+                self.scale,
+                |s| f.measure(s, &f.time),
+            ))
         } else {
-            (None, None)
+            None
         };
-        self.bar.apply_view_with_widths(v, elapsed_w, total_w)
+        self.bar.apply_view_with_widths(v, measured)
             || (self.scene.borrow().is_none() && crate::platform::timing::first_frame_done())
     }
 
@@ -512,12 +474,7 @@ impl Ui {
         }
         if empty_active {
             let r = self.empty_rect_px();
-            return widgets::hit_test(
-                &self.empty_widgets,
-                (x - r.x) / s,
-                (y - r.y) / s,
-                theme::SLIDER_HIT_H,
-            );
+            return widgets::hit_test(&self.empty_widgets, (x - r.x) / s, (y - r.y) / s);
         }
         None
     }

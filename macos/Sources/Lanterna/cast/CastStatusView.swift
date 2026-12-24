@@ -45,7 +45,10 @@ final class CastStatusView: NSView {
             text = ""
             return changed
         }
-        let width = Self.pillWidth(textWidth: { field.stringValue = new; return ceil(field.attributedStringValue.size().width) }(), maxWidth: maxWidth)
+        let width = Self.pillWidth(textWidth: { field.stringValue = new; let bare = ceil(field.attributedStringValue.size().width)
+                // The label's cell needs more than the bare text: size the capsule for the cell.
+                let cell = ceil(field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 100_000, height: 100)).width ?? 0)
+                return max(bare, cell - NoticeLayout.cellInset) }(), maxWidth: maxWidth)
         guard new != text || width != pillWidth else { return false }
         text = new
         pillWidth = width
@@ -59,14 +62,14 @@ final class CastStatusView: NSView {
 
     /// The capsule's width for a text `textWidth` wide: the message capsule's, in the same room.
     static func pillWidth(textWidth: CGFloat, maxWidth: CGFloat) -> CGFloat {
-        max(min(textWidth + 2 * Theme.osdPadX + 4, Theme.osdW, maxWidth), 1)
+        max(min(textWidth + 2 * Theme.osdPadX + Theme.osdPillSlack, Theme.osdW, maxWidth), 1)
     }
 
     /// Where the capsule's top edge sits in a video area `height` tall: centred, but below the message line where
-    /// that is taken (the audio window, a small window), and below the compact window's own message line.
-    static func top(areaHeight: CGFloat, pip: Bool, audio: Bool) -> CGFloat {
+    /// that is taken (the compact layout, a small window), and below the compact window's own message line.
+    static func top(areaHeight: CGFloat, pip: Bool, compact: Bool) -> CGFloat {
         if pip { return Theme.pipOsdTop + Theme.osdPillH + 8 }
-        if audio { return Theme.osdTop + Theme.osdPillH + 8 }
+        if compact { return Theme.osdTop + Theme.osdPillH + 8 }
         return max((areaHeight - Theme.osdPillH) / 2, Theme.osdTop + Theme.osdPillH + 8)
     }
 }

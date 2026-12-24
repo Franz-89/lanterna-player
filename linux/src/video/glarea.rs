@@ -13,9 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gtk::glib::{self, SendWeakRef};
 use gtk::prelude::*;
-use lanterna_core::{Player, RenderHost};
+use lanterna_core::{Player, RenderHost, Still};
 
-use super::Hooks;
+use super::edit_pass::EditPassGl;
+use super::model::{Drawn, ModelPass, Wake, keep_ticking};
+use super::still::{self, Picture, Stills};
+use super::{Hooks, VideoFrame};
 use crate::video::gl;
 use crate::video::gl::{Clear, ClearColor, GetIntegerv, GlLoader};
 use crate::view360::sphere;
@@ -29,12 +32,22 @@ pub struct GlAreaView {
 
 struct Inner {
     area: gtk::GLArea,
+    frame: glib::WeakRef<VideoFrame>,
     player: RefCell<Option<Arc<Player>>>,
     /// GL entry points, resolved when the area is realized.
     gl: RefCell<Option<Gl>>,
     /// The second pass of 360 video, created with the GL entry points.
     sphere: RefCell<Option<SpherePass>>,
+    edit: RefCell<Option<EditPassGl>>,
+    /// The renderer of 3D models, made when the first one is drawn.
+    model: RefCell<ModelPass>,
+    /// An animation of the model drives the redraws (see `keep_ticking`).
+    ticking: Rc<Cell<bool>>,
     attached: Cell<bool>,
+    /// Set when the renderer goes away, for a thread that waits for a still.
+    closed: RefCell<Arc<AtomicBool>>,
+    /// The size GTK's buffer had at the last draw, in device pixels.
+    surface: Cell<(i32, i32)>,
     /// A redraw has been requested and not rendered yet: further frame signals need not queue another.
     redraw_pending: Arc<AtomicBool>,
     /// New frame, renderer attached, video impossible (no GL context, renderer not attached).
@@ -48,9 +61,24 @@ struct Gl {
     clear: Clear,
 }
 
+/// mpv options for a CPU rasterizer (llvmpipe), applied only there; a real graphics card keeps mpv's
+/// defaults. The 16-bit float intermediate buffer sometimes comes out black for good (about one
+/// start in 25), and 8 bits per channel is all such a renderer is used for. The default downscaler
+/// draws dark grid lines on pictures of about 2400x1600 or more, and the default chroma scaler
+/// sometimes leaves a 360 photo green with a per-pixel hatch, so both use plain bilinear filtering.
+/// The default upscaler (a wide windowed filter) draws dark lines across a picture or video that is
+/// enlarged a lot, from about 300% up, so it is plain bilinear too.
+const SOFTWARE_RENDERER_OPTIONS: [(&str, &str); 4] = [
+    ("fbo-format", "rgba8"),
+    ("dscale", "bilinear"),
+    ("cscale", "bilinear"),
+    ("scale", "bilinear"),
+];
+
 impl GlAreaView {
-    /// Creates the area; `hooks` says when frames are drawn and whether the renderer attached.
-    pub fn new(hooks: Hooks) -> GlAreaView {
+    /// Creates the area for `frame`; `hooks` says when frames are drawn and whether the renderer
+    /// attached.
+    pub fn new(frame: &VideoFrame, hooks: Hooks) -> GlAreaView {
         let area = gtk::GLArea::builder()
             .auto_render(false)
             .has_depth_buffer(false)
@@ -62,15 +90,29 @@ impl GlAreaView {
             .build();
         // Black until the first frame, so nothing flashes.
         area.add_css_class("lanterna-surface");
+        let redraw_pending = Arc::new(AtomicBool::new(false));
+        let wake = wake_redraw(area.downgrade().into(), redraw_pending.clone());
         let inner = Rc::new(Inner {
             area,
+            frame: frame.downgrade(),
             player: RefCell::new(None),
             gl: RefCell::new(None),
             sphere: RefCell::new(None),
+            edit: RefCell::new(None),
+            model: RefCell::new(ModelPass::new(wake)),
+            ticking: Rc::new(Cell::new(false)),
             attached: Cell::new(false),
-            redraw_pending: Arc::new(AtomicBool::new(false)),
+            closed: RefCell::default(),
+            surface: Cell::new((0, 0)),
+            redraw_pending,
             hooks,
         });
+        let weak = Rc::downgrade(&inner);
+        frame.set_still_handler(Some(Rc::new(move |still| {
+            weak.upgrade()
+                .ok_or_else(|| "the video area is gone".to_owned())
+                .and_then(|inner| inner.draw_still(still))
+        })));
         let view = GlAreaView { inner };
         view.connect_signals();
         view
@@ -129,6 +171,7 @@ impl Inner {
             return;
         };
         *self.sphere.borrow_mut() = SpherePass::new(&loader);
+        *self.edit.borrow_mut() = EditPassGl::new(&loader);
         *self.gl.borrow_mut() = Some(Gl {
             loader,
             get_integerv,
@@ -149,17 +192,20 @@ impl Inner {
             return;
         };
         self.area.make_current();
-        // On a CPU rasterizer mpv's 16-bit float intermediate buffer sometimes comes out black for
-        // good (about one start in 25 under llvmpipe), whatever is redrawn afterwards. 8 bits per
-        // channel is all such a renderer is used for, and the option must be set before the
-        // renderer is attached.
-        if gl::renderer_name(&loader).is_some_and(|name| gl::is_software_renderer(&name))
-            && let Err(e) = player.set_mpv_property("fbo-format", "rgba8")
-        {
-            eprintln!("lanterna: cannot choose the video buffer format: {e}");
+        // On a CPU rasterizer (llvmpipe) mpv's default shaders misrender, so mpv is given simpler
+        // options before the renderer is attached; a real graphics card keeps mpv's defaults.
+        if gl::renderer_name(&loader).is_some_and(|name| gl::is_software_renderer(&name)) {
+            for (name, value) in SOFTWARE_RENDERER_OPTIONS {
+                if let Err(e) = player.set_mpv_property(name, value) {
+                    eprintln!("lanterna: cannot set the mpv option {name}: {e}");
+                }
+            }
         }
+        let closed = Arc::new(AtomicBool::new(false));
+        *self.closed.borrow_mut() = closed.clone();
         let host = Arc::new(Host {
             loader,
+            stills: Stills::new(self.frame.clone().into(), closed),
             area: self.area.downgrade().into(),
             redraw_pending: self.redraw_pending.clone(),
         });
@@ -179,6 +225,7 @@ impl Inner {
     }
 
     fn release(&self) {
+        self.closed.borrow().store(true, Ordering::Release);
         if self.attached.replace(false)
             && let Some(player) = self.player.borrow().as_ref()
         {
@@ -190,7 +237,33 @@ impl Inner {
             self.area.make_current();
             pass.free();
         }
+        if let Some(mut pass) = self.edit.borrow_mut().take() {
+            self.area.make_current();
+            pass.free();
+        }
+        // A model animation stops with the context (a later draw starts it again).
+        self.ticking.set(false);
+        if self.model.borrow().has_renderer() {
+            self.area.make_current();
+            self.model.borrow_mut().free();
+        }
         *self.gl.borrow_mut() = None;
+    }
+
+    /// Draws a still for a screenshot, outside GTK's frame cycle; the area then draws again.
+    fn draw_still(&self, still: Still) -> Result<Picture, String> {
+        let gl = self.gl.borrow();
+        let player = self.player.borrow();
+        let (Some(gl), Some(player), true) = (gl.as_ref(), player.as_ref(), self.attached.get())
+        else {
+            return Err("the video is not drawn".into());
+        };
+        self.area.make_current();
+        let mut pass = self.sphere.borrow_mut();
+        let (surface, video) = (self.surface.get(), self.hooks.video_size.get());
+        let picture = still::draw(&gl.loader, player, pass.as_mut(), still, surface, video);
+        self.area.queue_render();
+        picture
     }
 
     fn render(&self) {
@@ -212,12 +285,35 @@ impl Inner {
                 (gl.get_integerv)(gl::VIEWPORT, viewport.as_mut_ptr());
             }
             let (width, height) = (viewport[2], viewport[3]);
+            self.surface.set((width, height));
+            // A 3D model is drawn by the core's own renderer: mpv holds no file.
+            if let Some(model) = player.model() {
+                self.render_model(gl, player, &model, framebuffer, (width, height));
+                return;
+            }
+            self.model.borrow_mut().clear_scene();
             let done = |new_frame: bool| {
                 if new_frame {
                     player.report_swap();
                     (self.hooks.new_frame)();
                 }
             };
+            // The photo editor's preview: mpv draws the picture offscreen and the pass draws it with the
+            // adjustments into GTK's framebuffer (first row at the bottom, as GL has it).
+            if let Some(pass) = self.edit.borrow_mut().as_mut()
+                && let Some(drawn) =
+                    pass.render(player, framebuffer, (width, height), false, |fbo, w, h| {
+                        player.render_frame(fbo, w, h, false)
+                    })
+            {
+                match drawn {
+                    Ok(new_frame) => {
+                        done(new_frame);
+                        return;
+                    }
+                    Err(e) => eprintln!("lanterna: edit preview: {e}"),
+                }
+            }
             if let Some(pass) = self.sphere.borrow_mut().as_mut() {
                 pass.sync_generation(self.hooks.generation.get());
                 // A flat video has no use for the offscreen picture.
@@ -232,7 +328,14 @@ impl Inner {
                 && !pass.is_broken()
             {
                 let video = self.hooks.video_size.get();
-                match pass.render(player, view, video, framebuffer, (width, height), false) {
+                match pass.render(
+                    view,
+                    video,
+                    framebuffer,
+                    (width, height),
+                    false,
+                    |fbo, w, h| player.render_frame(fbo, w, h, false),
+                ) {
                     Ok(new_frame) => {
                         done(new_frame);
                         return;
@@ -250,17 +353,72 @@ impl Inner {
                 Err(e) => eprintln!("lanterna: cannot draw the video: {e}"),
             }
         }
+        Self::clear(gl);
+    }
+
+    fn clear(gl: &Gl) {
         // SAFETY: the area's context is current; both calls take plain values.
         unsafe {
             (gl.clear_color)(0.0, 0.0, 0.0, 1.0);
             (gl.clear)(gl::COLOR_BUFFER_BIT);
         }
     }
+
+    /// Draws the open 3D model into GTK's framebuffer, which has its origin at the bottom left.
+    fn render_model(
+        &self,
+        gl: &Gl,
+        player: &Arc<Player>,
+        model: &lanterna_core::ModelView,
+        framebuffer: i32,
+        size: (i32, i32),
+    ) {
+        let drawn = self.model.borrow_mut().draw(
+            &gl.loader,
+            model,
+            u32::try_from(framebuffer).unwrap_or(0),
+            size,
+            false,
+        );
+        match drawn {
+            Drawn::Drew { first } => {
+                if first {
+                    (self.hooks.new_frame)();
+                }
+                keep_ticking(&self.area, &self.ticking, player, |area| {
+                    area.queue_render()
+                });
+            }
+            Drawn::Skipped => Self::clear(gl),
+            Drawn::Failed(message) => {
+                Self::clear(gl);
+                if let Some(message) = message {
+                    (self.hooks.model_error)(message);
+                }
+            }
+        }
+    }
+}
+
+/// A redraw request that any thread may make: a texture of a model was decoded.
+fn wake_redraw(area: SendWeakRef<gtk::GLArea>, redraw_pending: Arc<AtomicBool>) -> Wake {
+    Arc::new(move || {
+        if redraw_pending.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let area = area.clone();
+        glib::MainContext::default().invoke(move || {
+            if let Some(area) = area.upgrade() {
+                area.queue_render();
+            }
+        });
+    })
 }
 
 /// What mpv needs from GTK: GL function addresses, and a way to ask for a redraw.
 struct Host {
     loader: Arc<GlLoader>,
+    stills: Stills,
     area: SendWeakRef<gtk::GLArea>,
     redraw_pending: Arc<AtomicBool>,
 }
@@ -268,6 +426,10 @@ struct Host {
 impl RenderHost for Host {
     fn get_proc_address(&self, name: String) -> u64 {
         self.loader.address(&name) as u64
+    }
+
+    fn save_still(&self, still: Still, path: String) -> bool {
+        self.stills.save(still, &path)
     }
 
     fn on_frame_ready(&self) {

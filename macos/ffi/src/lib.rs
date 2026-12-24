@@ -6,41 +6,71 @@
 //! Swift-facing API (names are the Swift names):
 //!
 //! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `ImageFormat`, `ImageDetails`,
-//!   `MediaProfile`, `CommandContext`,
-//!   `CommandCapabilities`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
+//!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `WindowLayout`, `BarSet`, `Renderer`, `Artwork`, `SessionKind`,
+//!   `ResumePolicy`, `KindFormats`, `MenuState`, `MenuFacts`,
+//!   `MenuAvailability`, `MenuEntry`, `MenuAction`, `GearRow`, `Command`, `CommandSituation`, `ShortcutKey`, `KeyMods`, `KeyChord`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
 //!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
 //!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
 //!   `ViewState`, and for two-lens cameras `DualFisheye`, `FisheyeLens`.
 //! - Error: `LanternaError` (thrown by every fallible call).
-//! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:)` plus every
+//! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:cacheDir:)` plus every
 //!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
 //!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
 //! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`, `coverArt(path:)`.
-//! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
+//! - 3D models: `ModelDetails`, `ModelFormat`, `ModelWarning`, `ModelLayer`, `ModelViewState`, `ModelFrame`, `DepthRange`, and the object
+//!   `ModelRenderer`: `ModelRenderer(host:)` (context current), `draw(player:fbo:width:height:now:)` draws the open 3D
+//!   model into a framebuffer, `clearScene()`, `release()`.
+//! - The photo editor: `Player.beginPhotoEdit()` gives a `BegunEdit`, from which the object `PhotoEditor` makes its panel
+//!   (`view()`, the pointer, the keys, `runRequests()`, `takeNews()`); `EditPassSource` and `editPassShader()` for the
+//!   preview.
+//! - Callback interfaces implemented in Swift: `PlayerListener`, `RenderHost` and `PhotoEditorHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `imageExtensions()`, `mediaKindOfPath(path:)`,
-//!   `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `commandCapabilities(context:)`,
+//!   `mediaKinds()`, `openableFormats()`, `barMode(bar:framed:)`, `barLayout(params:volumeOpen:)`, `barControls(facts:)`,
+//!   `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `keyScopeForState(hasMedia:profile:)`,
+//!   `keepAwake(hasMedia:profile:paused:eofReached:slideshow:)`,
+//!   `commandForKey(key:mods:scope:)`, `resolveCommand(command:situation:)`,
+//!   `menuBarChord(command:)`, `shortcutGroups(modelOpen:)`, `contextMenuEntries(state:)`, `menuPartEntries(part:state:)`,
+//!   `menuAvailability(facts:)`, `gearContent(page:state:)`,
 //!   `isMediaFile(path:)`, `insta360TwinOf(path:)`, `nextTrackId(ids:current:allowOff:)`, `preferredLanguages()`,
 //!   `preferredLanguageOptions(current:)`, `applyPreferredLanguage(list:index:)`, `screenshotFileName(title:fallback:timestamp:)`.
 
 mod about;
 mod address;
+mod audio_width;
+mod bar;
+mod chapters;
+mod controls;
 mod error;
 mod functions;
+mod image_rules;
+mod input;
 mod intro;
 mod listener;
+mod look;
 mod media;
+mod menu;
+mod messages;
 mod mirror;
+mod model;
+mod model_render;
+mod panel_rows;
 mod phone_remote;
+mod photo_edit;
 mod playback;
 mod player;
 mod recent;
+mod recent_tracking;
 mod series;
 mod settings;
+mod start_screen;
+mod still;
 mod sync;
 mod thumbnail;
 mod ui_language;
 mod view360;
+mod window_fit;
+mod window_frames;
 mod window_rules;
 
 pub mod cast;
@@ -51,23 +81,37 @@ mod subtitles;
 
 pub use about::*;
 pub use address::*;
+pub use audio_width::*;
+pub use bar::*;
 pub use cast::*;
+pub use controls::*;
 pub use error::*;
 pub use functions::*;
+pub use image_rules::*;
+pub use input::*;
 pub use intro::*;
 pub use listener::*;
 pub use media::*;
+pub use menu::*;
+pub use messages::*;
+pub use model::*;
+pub use model_render::*;
 pub use phone_remote::*;
+pub use photo_edit::*;
 pub use playback::*;
 pub use player::*;
 pub use recent::*;
+pub use recent_tracking::*;
 pub use series::*;
 pub use settings::*;
 pub use speech_ctl::*;
+pub use start_screen::*;
+pub use still::*;
 pub use subtitles::*;
 pub use thumbnail::*;
 pub use ui_language::*;
 pub use view360::*;
+pub use window_fit::*;
 pub use window_rules::*;
 
 uniffi::setup_scaffolding!();

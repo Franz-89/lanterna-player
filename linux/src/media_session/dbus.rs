@@ -23,12 +23,14 @@ pub(super) struct Inner {
     track_rev: Cell<u64>,
     next_track: Cell<u64>,
     art_gen: Cell<u64>,
+    /// Runs the picture jobs, one at a time.
+    art: Arc<ArtGate>,
     /// The picture of the current file (the one `Metadata` should name).
     art_file: RefCell<Option<PathBuf>>,
-    /// The picture the last `Metadata` signal named; its folder is deleted once a signal has moved on.
-    announced_art: RefCell<Option<PathBuf>>,
     /// A file is being opened: Play and Pause already apply to it.
     opening: Cell<bool>,
+    /// What the kind of the current file allows: a still picture has no play, pause or time.
+    profile: Cell<MediaProfile>,
     /// Path of the current file, to tell its position from the previous file's.
     track_path: RefCell<Option<String>>,
     sent: Cell<Option<Snapshot>>,
@@ -56,9 +58,10 @@ impl Mpris {
             track_rev: Cell::new(0),
             next_track: Cell::new(1),
             art_gen: Cell::new(0),
+            art: ArtGate::new(),
             art_file: RefCell::new(None),
-            announced_art: RefCell::new(None),
             opening: Cell::new(false),
+            profile: Cell::new(MediaProfile::default()),
             track_path: RefCell::new(None),
             sent: Cell::new(None),
             flush: RefCell::new(None),
@@ -103,7 +106,7 @@ impl Mpris {
         if let Some(source) = inner.flush.borrow_mut().take() {
             source.remove();
         }
-        inner.art_gen.set(inner.art_gen.get() + 1);
+        inner.next_art_generation();
         if let Some(connection) = inner.connection.borrow_mut().take() {
             for id in inner.registrations.borrow_mut().drain(..) {
                 let _ = connection.unregister_object(id);
@@ -172,10 +175,13 @@ impl Inner {
         } else {
             (false, false)
         };
+        let profile = self.profile.get();
         Snapshot {
-            status: Status::of(has_media, st.paused, st.eof_reached),
+            status: Status::of(has_media, st.paused || !profile.play_pause, st.eof_reached),
             track_rev: self.track_rev.get(),
             has_media,
+            can_pause: has_media && profile.play_pause,
+            can_seek: has_media && profile.timeline,
             volume: st.volume.round() as i32,
             rate: (st.speed * 1000.0).round() as i32,
             can_previous,
@@ -198,7 +204,7 @@ impl Inner {
                 *self.art_file.borrow_mut() = None;
                 self.opening.set(true);
                 self.touch_track();
-                self.art_gen.set(self.art_gen.get() + 1);
+                self.next_art_generation();
                 *self.timeline.borrow_mut() = None;
                 self.schedule_flush();
             }
@@ -208,7 +214,7 @@ impl Inner {
             }
             Update::Error(_) | Update::Failed(_) => self.opening.set(false),
             // The refused file never replaced the playing one: its track comes back.
-            Update::UnsupportedRaw(_) => {
+            Update::UnsupportedRaw(_) | Update::UnsupportedModel(_) | Update::InvalidModel => {
                 self.opening.set(false);
                 if let Some(info) = self.controller.media() {
                     self.on_loaded(&info);
@@ -226,6 +232,8 @@ impl Inner {
     }
 
     fn on_loaded(self: &Rc<Self>, info: &MediaInfo) {
+        let profile = MediaProfile::for_info(info);
+        self.profile.set(profile);
         let n = self.next_track.get();
         self.next_track.set(n + 1);
         let path = PathBuf::from(&info.path);
@@ -237,7 +245,11 @@ impl Inner {
                 || gio::File::for_path(&path).uri().to_string(),
                 address::log_label,
             ),
-            length_us: to_micros(info.duration),
+            length_us: if profile.timeline {
+                to_micros(info.duration)
+            } else {
+                0
+            },
             art_url: None,
             artist: info
                 .artist
@@ -316,22 +328,6 @@ impl Inner {
             return;
         }
         self.send_changes();
-        self.sweep_art();
-    }
-
-    /// Deletes the picture the previous `Metadata` named, now that a signal has moved on from it.
-    fn sweep_art(&self) {
-        let current = self.art_file.borrow().clone();
-        let old = {
-            let mut announced = self.announced_art.borrow_mut();
-            if *announced == current {
-                return;
-            }
-            std::mem::replace(&mut *announced, current.clone())
-        };
-        if let Some(old) = old {
-            remove_art(&old, current.as_deref());
-        }
     }
 
     fn send_changes(&self) {
@@ -368,6 +364,7 @@ impl Inner {
     fn property(&self, iface: &str, name: &str) -> Option<glib::Variant> {
         let st = self.controller.state();
         let has_media = self.has_media();
+        let profile = self.profile.get();
         let value = match (iface, name) {
             (ROOT_IFACE, "CanQuit" | "CanRaise") => true.to_variant(),
             (ROOT_IFACE, "HasTrackList") => false.to_variant(),
@@ -375,15 +372,20 @@ impl Inner {
             (ROOT_IFACE, "DesktopEntry") => APP_ID.to_variant(),
             (ROOT_IFACE, "SupportedUriSchemes") => vec!["file".to_owned()].to_variant(),
             (ROOT_IFACE, "SupportedMimeTypes") => self.mimes.to_variant(),
-            (PLAYER_IFACE, "PlaybackStatus") => Status::of(has_media, st.paused, st.eof_reached)
-                .as_str()
-                .to_variant(),
+            (PLAYER_IFACE, "PlaybackStatus") => {
+                Status::of(has_media, st.paused || !profile.play_pause, st.eof_reached)
+                    .as_str()
+                    .to_variant()
+            }
             (PLAYER_IFACE, "Rate") => st.speed.to_variant(),
             (PLAYER_IFACE, "Metadata") => metadata(self.track.borrow().as_ref()).to_variant(),
             (PLAYER_IFACE, "Volume") => (st.volume / 100.0).to_variant(),
-            (PLAYER_IFACE, "Position") => {
-                to_micros(if has_media { st.position } else { 0.0 }).to_variant()
-            }
+            (PLAYER_IFACE, "Position") => to_micros(if has_media && profile.timeline {
+                st.position
+            } else {
+                0.0
+            })
+            .to_variant(),
             (PLAYER_IFACE, "MinimumRate") => MIN_RATE.to_variant(),
             (PLAYER_IFACE, "MaximumRate") => MAX_RATE.to_variant(),
             (PLAYER_IFACE, "CanGoNext" | "CanGoPrevious") => {
@@ -395,7 +397,10 @@ impl Inner {
                 };
                 (if name == "CanGoNext" { next } else { previous }).to_variant()
             }
-            (PLAYER_IFACE, "CanPlay" | "CanPause" | "CanSeek") => has_media.to_variant(),
+            (PLAYER_IFACE, "CanPlay" | "CanPause") => {
+                (has_media && profile.play_pause).to_variant()
+            }
+            (PLAYER_IFACE, "CanSeek") => (has_media && profile.timeline).to_variant(),
             (PLAYER_IFACE, "CanControl") => true.to_variant(),
             _ => return None,
         };
@@ -430,8 +435,10 @@ impl Inner {
     ) {
         let controller = &self.controller;
         let has_media = self.has_media();
+        let profile = self.profile.get();
         // Between the request for a file and its load, Play and Pause apply to the file being opened.
-        let can_toggle = has_media || self.opening.get();
+        let can_toggle = (has_media && profile.play_pause) || self.opening.get();
+        let can_seek = has_media && profile.timeline;
         // While casting, the TV is the player: the keys go there.
         let key = match (iface, method) {
             (PLAYER_IFACE, "Play") => Some(MediaKey::Play),
@@ -463,14 +470,14 @@ impl Inner {
             // Windows' meaning of Stop: the file stays open, paused where it is.
             (PLAYER_IFACE, "Stop") if can_toggle => controller.set_paused(true),
             (PLAYER_IFACE, "PlayPause") if can_toggle => controller.toggle_pause(),
-            (PLAYER_IFACE, "Next") => controller.next_in_folder(),
-            (PLAYER_IFACE, "Previous") => controller.previous_in_folder(),
-            (PLAYER_IFACE, "Seek") if has_media => {
+            (PLAYER_IFACE, "Next") => photo_edit::step_from_desktop(controller, true),
+            (PLAYER_IFACE, "Previous") => photo_edit::step_from_desktop(controller, false),
+            (PLAYER_IFACE, "Seek") if can_seek => {
                 if let Some((offset,)) = params.get::<(i64,)>() {
                     controller.seek_relative(from_micros(offset));
                 }
             }
-            (PLAYER_IFACE, "SetPosition") if has_media => {
+            (PLAYER_IFACE, "SetPosition") if can_seek => {
                 if let Some((id, position)) = params.get::<(glib::variant::ObjectPath, i64)>() {
                     let current = self
                         .track
@@ -494,7 +501,7 @@ impl Inner {
                     if file.uri_scheme().as_deref() == Some("file")
                         && let Some(path) = file.path()
                     {
-                        controller.open(path);
+                        photo_edit::open_from_desktop(controller, vec![path]);
                     }
                 }
             }
@@ -505,11 +512,19 @@ impl Inner {
 
     // ---- artwork
 
-    fn request_art(self: &Rc<Self>, info: &MediaInfo) {
+    /// A new request for a picture: the ones before it are no longer wanted.
+    fn next_art_generation(&self) -> u64 {
         let generation = self.art_gen.get() + 1;
         self.art_gen.set(generation);
+        self.art.supersede(generation);
+        generation
+    }
+
+    fn request_art(self: &Rc<Self>, info: &MediaInfo) {
+        let generation = self.next_art_generation();
         let is_address = address::from_path(Path::new(&info.path)).is_some();
-        if info.kind == MediaKind::Audio {
+        let artwork = MediaProfile::for_info(info).artwork;
+        if artwork == Artwork::Cover {
             if !is_address {
                 self.request_cover(generation, info);
             }
@@ -519,7 +534,13 @@ impl Inner {
         if is_address {
             return;
         }
-        let Some(secs) = art_seconds(info.duration).filter(|_| info.video_width > 0) else {
+        // A 3D model has no timeline: its one still is made at 0.
+        let secs = if MediaProfile::for_info(info).renderer == Renderer::Model {
+            Some(0.0)
+        } else {
+            art_seconds(info.duration).filter(|_| info.video_width > 0)
+        };
+        let Some(secs) = secs else {
             return;
         };
         let (libmpv, dir, file) = (
@@ -527,15 +548,19 @@ impl Inner {
             cache_dir(),
             PathBuf::from(&info.path),
         );
-        let weak = Rc::downgrade(self);
+        let (weak, gate) = (Rc::downgrade(self), Arc::clone(&self.art));
         glib::spawn_future_local(async move {
-            let made =
-                gio::spawn_blocking(move || make_art(&libmpv, &dir, &file, secs, generation)).await;
+            let made = gio::spawn_blocking(move || {
+                gate.picture(generation, &file, &format!("frame-{secs}"), |key| {
+                    make_art(&libmpv, &dir, &file, secs, key).map(Some)
+                })
+            })
+            .await;
             let Some(inner) = weak.upgrade() else { return };
             match made {
-                Ok(Ok(picture)) => inner.art_ready(generation, picture),
+                Ok(Ok(Some(picture))) => inner.art_ready(generation, picture),
+                Ok(Ok(None)) | Err(_) => {}
                 Ok(Err(e)) => eprintln!("lanterna: media controls: no picture: {e}"),
-                Err(_) => {}
             }
         });
     }
@@ -547,10 +572,14 @@ impl Inner {
             cache_dir(),
             PathBuf::from(&info.path),
         );
-        let weak = Rc::downgrade(self);
+        let (weak, gate) = (Rc::downgrade(self), Arc::clone(&self.art));
         glib::spawn_future_local(async move {
-            let made =
-                gio::spawn_blocking(move || make_cover(&libmpv, &dir, &file, generation)).await;
+            let made = gio::spawn_blocking(move || {
+                gate.picture(generation, &file, "cover", |key| {
+                    make_cover(&libmpv, &dir, &file, key)
+                })
+            })
+            .await;
             let Some(inner) = weak.upgrade() else { return };
             match made {
                 Ok(Ok(Some(picture))) => inner.art_ready(generation, picture),
@@ -561,32 +590,15 @@ impl Inner {
         });
     }
 
-    /// Deletes a picture nobody will use, unless it is the one the controls show or announced.
-    fn drop_stale_art(&self, picture: &Path) {
-        let announced = self.announced_art.borrow().clone();
-        let current = self.art_file.borrow().clone();
-        // Every request has its own file, so only the very file in use must stay.
-        if [announced, current]
-            .iter()
-            .flatten()
-            .any(|keep| keep == picture)
-        {
-            return;
-        }
-        remove_art(picture, None);
-    }
-
     fn art_ready(self: &Rc<Self>, generation: u64, picture: PathBuf) {
         if self.closed.get() || generation != self.art_gen.get() {
-            // Superseded (or too late): nothing will announce this picture.
-            self.drop_stale_art(&picture);
+            // Superseded (or too late): nothing will announce this picture; it stays cached.
             return;
         }
         let url = gio::File::for_path(&picture).uri().to_string();
         if let Some(track) = self.track.borrow_mut().as_mut() {
             track.art_url = Some(url);
         } else {
-            self.drop_stale_art(&picture);
             return;
         }
         self.touch_track();

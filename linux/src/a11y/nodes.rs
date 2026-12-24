@@ -5,7 +5,7 @@ use super::*;
 // ---------------------------------------------------------------------------- the GTK objects
 
 /// Told when a screen reader sets a slider's value; returns whether the value was taken.
-pub type ValueFn = Rc<dyn Fn(WidgetId, f64) -> bool>;
+pub type ValueFn = Rc<dyn Fn(Key, f64) -> bool>;
 pub(super) type SetFn = Rc<dyn Fn(f64) -> bool>;
 
 /// What every exposed object keeps: GTK asks for it through the `GtkAccessible` vfuncs, which may

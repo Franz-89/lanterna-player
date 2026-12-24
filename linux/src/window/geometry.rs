@@ -1,7 +1,7 @@
 //! The size the window opens with and the geometry it remembers.
 
 use super::*;
-use crate::audio_mode::{AUDIO, is_audio};
+use crate::audio_mode::{AUDIO, is_compact};
 use crate::pip::PIP;
 use lanterna_core::common::window_geometry::{
     self, ModeMemory, RestorePolicy, Visibility, WindowMode,
@@ -96,7 +96,7 @@ pub fn capture_geometry(window: &adw::ApplicationWindow) -> Option<WindowGeometr
             before: remembered(Some(saved)),
         });
     }
-    if is_audio() {
+    if is_compact() {
         active.push(ModeMemory {
             mode: WindowMode::Audio,
             before: remembered(AUDIO.with(|a| a.borrow().video.map(|v| (v.size, v.maximized)))),

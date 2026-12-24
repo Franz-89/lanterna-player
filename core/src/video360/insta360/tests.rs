@@ -26,7 +26,7 @@ const X2: &str = "2_1482.470_1513.140_1518.280_0.492_-1.413_-178.142_1482.010_45
 const X2_V3: &str = "2_1.728590_2321.880_2321.940_1512.330_1519.220_0.490_-1.578_-178.365_0.000000_0.000000_0.000000_0.23391263_-0.15899757_-0.96212435_-0.00025045_-0.00007145_6080_3040_41_1.728590_2320.510_2320.900_4550.470_1514.220_-0.548_-2.069_0.039_0.000217_-0.000584_-0.019881_0.25523773_-0.30717510_-0.71009547_0.00047156_0.00009364_6080_3040_41_199680";
 const X5: &str = "2_2646.039_2688.390_2703.290_0.372_-0.441_90.142_2651.758_8078.340_2692.770_-0.361_-0.363_89.439_10752_5376_113";
 const ONE_RS: &str = "2_1632.300_1605.970_1629.610_-0.045_-0.138_179.385_1629.170_4870.500_1627.020_0.150_-0.366_0.672_6528_3264_3134";
-const X3: &str = "2_2886.200_2971.070_3001.140_0.050_-0.146_90.082_2896.550_8929.650_2980.540_-0.056_-0.187_90.277_11904_5952_2887";
+pub(crate) const X3: &str = "2_2886.200_2971.070_3001.140_0.050_-0.146_90.082_2896.550_8929.650_2980.540_-0.056_-0.187_90.277_11904_5952_2887";
 const X4: &str = "2_2899.550_4000.090_2998.810_-0.589_0.120_89.441_2893.330_12000.570_3004.390_0.499_0.036_90.032_16000_6000_1095";
 
 fn bytes_field(out: &mut Vec<u8>, number: u8, data: &[u8]) {
@@ -45,7 +45,7 @@ fn varint_field(out: &mut Vec<u8>, number: u8, val: u64) {
 }
 
 /// Metadata protobuf: serial (1), model (2), firmware (3), calibration (5).
-fn metadata(model: &str, calib: &str) -> Vec<u8> {
+pub(crate) fn metadata(model: &str, calib: &str) -> Vec<u8> {
     let mut m = Vec::new();
     field(&mut m, 1, "IAQEB2309WADYA");
     field(&mut m, 2, model);
@@ -55,7 +55,7 @@ fn metadata(model: &str, calib: &str) -> Vec<u8> {
 }
 
 /// One record: data then its descriptor (`format`, `id`, `size` u32 LE).
-fn record(id: u8, format: u8, data: &[u8]) -> Vec<u8> {
+pub(crate) fn record(id: u8, format: u8, data: &[u8]) -> Vec<u8> {
     let mut v = data.to_vec();
     v.extend_from_slice(&[format, id]);
     v.extend_from_slice(&(data.len() as u32).to_le_bytes());
@@ -71,7 +71,7 @@ fn footer(body_len: usize, version: u32) -> Vec<u8> {
 }
 
 /// `prefix` bytes standing for the MP4, then the records, then the footer.
-fn with_trailer(prefix: &[u8], records: &[Vec<u8>], version: u32) -> Vec<u8> {
+pub(crate) fn with_trailer(prefix: &[u8], records: &[Vec<u8>], version: u32) -> Vec<u8> {
     let body: Vec<u8> = records.concat();
     [prefix.to_vec(), body.clone(), footer(body.len(), version)].concat()
 }
@@ -532,6 +532,17 @@ fn mp4_without_audio_and_truncated_mp4_do_not_panic() {
         let _ = tracks_of(&b[..cut]);
     }
     assert!(tracks_of(&[0xffu8; 300]).is_none());
+}
+
+#[test]
+fn a_sample_entry_that_runs_past_its_stsd_gives_no_picture_size() {
+    let mut b = mp4(&[trak(b"vide", b"avc1", 736, 368)]);
+    // The entry sits right after the `stsd` header (size, type, version, count): its size claims
+    // far more than the `stsd` holds, so the width and height it carries are not read.
+    let stsd = b.windows(4).position(|w| w == b"stsd").unwrap() - 4;
+    b[stsd + 16..stsd + 20].copy_from_slice(&5000u32.to_be_bytes());
+    let t = tracks_of(&b).expect("tracks");
+    assert!(t.video.is_empty());
 }
 
 #[test]
@@ -1300,4 +1311,45 @@ fn real_insta360_files_give_the_up_direction_of_their_motion_data() {
             "{file}: {up:?}"
         );
     }
+}
+
+#[test]
+fn the_full_resolution_question_is_about_the_entry_that_starts_playing() {
+    let dir = tempfile::tempdir().unwrap();
+    let preview = dir.path().join("LRV_20220625_140410_11_008.lrv");
+    let primary = dir.path().join("VID_20220625_140410_00_008.insv");
+    let twin = dir.path().join("VID_20220625_140410_10_008.insv");
+    let note = dir.path().join("notes.txt");
+    std::fs::write(&preview, []).unwrap();
+    std::fs::write(&note, []).unwrap();
+    let other = dir.path().join("other.mp4");
+
+    // Names only: an LRV that starts the open qualifies, whatever the disk holds.
+    assert_eq!(preview_entry(std::slice::from_ref(&preview)), Some(0));
+    assert_eq!(
+        preview_entry(&[note.clone(), preview.clone(), other.clone()]),
+        Some(1)
+    );
+    // A preview after another media file is not the one that starts playing.
+    assert_eq!(preview_entry(&[other.clone(), preview.clone()]), None);
+    assert_eq!(preview_entry(std::slice::from_ref(&primary)), None);
+    assert_eq!(preview_entry(&[dir.path().join("LRV_clip.mp4")]), None);
+    assert_eq!(
+        preview_entry(&[PathBuf::from("http://host/LRV_20220625_140410_11_008.lrv")]),
+        None
+    );
+    assert_eq!(preview_entry(&[]), None);
+
+    // With the disk: the original has to be there and complete.
+    assert_eq!(full_resolution_offer(std::slice::from_ref(&preview)), None);
+    std::fs::write(&twin, []).unwrap();
+    std::fs::write(&primary, mp4(&[trak(b"vide", b"hvc1", 2880, 2880)])).unwrap();
+    assert_eq!(
+        full_resolution_offer(std::slice::from_ref(&preview)),
+        Some((0, primary.clone()))
+    );
+    assert_eq!(
+        full_resolution_offer(&[note, preview, other]),
+        Some((1, primary))
+    );
 }

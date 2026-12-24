@@ -3,8 +3,8 @@ import LanternaCore
 
 /// Interaction with 360 video: drag to look around (with inertia), zoom, keyboard turns, the animated
 /// reset, the 360 mode chosen from the menu, and what the compass shows. Everything runs on the main
-/// thread and talks to the player through its cheap view setters. The maths is in `Look360`; the
-/// behaviour follows `windows/src/view360/look_ui.rs`.
+/// thread and talks to the player through its cheap view setters. The maths (drag to angles, inertia,
+/// the animated return) is the core's, shared with Windows and Linux.
 ///
 /// Nothing runs while the view is still: a display link exists only during inertia and the reset
 /// animation.
@@ -28,17 +28,15 @@ final class LookController: NSObject {
     /// The manual choice from the menu for the current file (`nil`: the file decides).
     private(set) var choice: ProjectionOverride?
 
-    private struct Drag {
-        var last: CGPoint
-        var samples: [Look360.Sample] = []
-    }
-    private var drag: Drag?
-    private var inertia: Look360.Inertia?
+    /// The drag running now: the core keeps its last point and the samples that become inertia.
+    private var drag: LookDrag?
+    private var inertia: LookInertia?
+    private static let constants = lookConstants()
     private var reset: (from: ViewState, to: ViewState, start: CFTimeInterval)?
     private var displayLink: CADisplayLink?
     private var lastTick: CFTimeInterval = 0
     private var cursorPushed = false
-    /// Origin of `Look360.Sample.t`: seconds since the process clock at creation.
+    /// Origin of the drag's sample times: seconds since the process clock at creation.
     private let epoch = ProcessInfo.processInfo.systemUptime
 
     init(
@@ -74,7 +72,7 @@ final class LookController: NSObject {
                 "videoSize": CGSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)),
                 "levelHorizon": player()?.settings?.levelHorizon ?? true,
             ])
-        let allows360 = mediaProfile(kind: info.kind, duration: info.duration, image: info.image).view360
+        let allows360 = info.profile.view360
         apply(allows360 ? info.projection : Look360Defaults.flat)
         if allows360, info.projection.kind == .cubemap || info.projection.kind == .mesh { notice(Strings.osd360Unsupported, .warning) }
     }
@@ -144,12 +142,12 @@ final class LookController: NSObject {
     /// The arrow keys: turn by 15 degrees, `yaw` to the right (+) and `pitch` up (+).
     func lookStep(yaw: Int, pitch: Int) {
         cancelMotion()
-        rotate(Double(yaw) * Look360.keyStepDeg, Double(pitch) * Look360.keyStepDeg)
+        rotate(Double(yaw) * Self.constants.keyStepDeg, Double(pitch) * Self.constants.keyStepDeg)
     }
 
     /// Zooms by `notches` (positive: narrower field of view) and shows the new field.
     func zoom(notches: Double) {
-        zoom(factor: pow(Look360.zoomStep, notches))
+        zoom(factor: pow(Self.constants.zoomStep, notches))
     }
 
     func zoom(factor: Double) {
@@ -157,7 +155,7 @@ final class LookController: NSObject {
         guard let player = player() else { return }
         player.zoomView(by: factor)
         syncCompass()
-        if let fov = player.currentView()?.fov { osd(Strings.fieldOfView(Look360.fovDegrees(fov))) }
+        if let fov = player.currentView()?.fov { osd(Strings.fieldOfView(Int(lookFovDegrees(fov: fov)))) }
     }
 
     /// Back to the initial direction and field of view, animated over 250 ms.
@@ -176,28 +174,23 @@ final class LookController: NSObject {
     /// (window coordinates).
     func beginDrag(from point: CGPoint) {
         cancelMotion()
-        drag = Drag(last: point)
+        drag = LookDrag.begin(x: Double(point.x), y: Double(-point.y))
         if !cursorPushed {
             NSCursor.closedHand.push()
             cursorPushed = true
         }
     }
 
-    /// The pointer moved during a drag (window coordinates, y up).
+    /// The pointer moved during a drag (window coordinates, y up; the core counts y downwards).
     func dragMoved(to point: CGPoint) {
-        guard var current = drag, let fov = player()?.currentView()?.fov else { return }
-        let dx = Double(point.x - current.last.x)
-        let dy = Double(current.last.y - point.y)
-        guard dx != 0 || dy != 0 else { return }
-        current.last = point
+        guard let drag, let fov = player()?.currentView()?.fov else { return }
         let size = contentSize()
-        let (dyaw, dpitch) = Look360.dragToAngles(
-            dx: dx, dy: dy, fovH: fov, width: Double(size.width), height: Double(size.height))
         let now = ProcessInfo.processInfo.systemUptime - epoch
-        current.samples.append(.init(t: now, dyaw: dyaw, dpitch: dpitch))
-        current.samples.removeAll { now - $0.t > Look360.sampleKeep }
-        drag = current
-        rotate(dyaw, dpitch)
+        guard
+            let angles = drag.moved(
+                x: Double(point.x), y: Double(-point.y), now: now, fov: fov, width: Double(size.width), height: Double(size.height))
+        else { return }
+        rotate(angles.dyaw, angles.dpitch)
     }
 
     /// Ends a drag. With `coast` the release speed becomes inertia. True when a drag was running.
@@ -210,7 +203,7 @@ final class LookController: NSObject {
             cursorPushed = false
         }
         let now = ProcessInfo.processInfo.systemUptime - epoch
-        if coast, let v = Look360.Inertia.fromRelease(finished.samples, now: now) {
+        if coast, let v = finished.release(now: now) {
             inertia = v
             startLink()
         }
@@ -235,19 +228,19 @@ final class LookController: NSObject {
         let dt = lastTick == 0 ? link.duration : link.timestamp - lastTick
         lastTick = link.timestamp
         if let active = reset {
-            let progress = (CACurrentMediaTime() - active.start) / Look360.resetDuration
+            let progress = (CACurrentMediaTime() - active.start) / Self.constants.resetSeconds
             if progress >= 1 {
                 reset = nil
                 player()?.resetViewNow()
             } else {
-                player()?.setView(Look360.lerp(active.from, active.to, Motion.easeOutCubic(progress)))
+                player()?.setView(lookLerpView(from: active.from, to: active.to, t: Motion.easeOutCubic(progress)))
             }
             syncCompass()
         }
-        if var v = inertia {
-            let (dyaw, dpitch) = v.step(dt)
-            rotate(dyaw, dpitch)
-            inertia = v.isMoving ? v : nil
+        if let v = inertia {
+            let step = lookInertiaStep(inertia: v, dt: dt)
+            rotate(step.travelled.dyaw, step.travelled.dpitch)
+            inertia = step.next
         }
         if reset == nil, inertia == nil { stopLink() }
     }
@@ -256,5 +249,6 @@ final class LookController: NSObject {
 /// Values the 360 code starts from.
 enum Look360Defaults {
     static let flat = Projection(
-        kind: .flat, stereo: .mono, yaw: 0, pitch: 0, roll: 0, coverageH: 360, coverageV: 180, source: .none, lenses: nil, eac: nil)
+        kind: .flat, stereo: .mono, yaw: 0, pitch: 0, roll: 0, centerH: 0, centerV: 0, coverageH: 360, coverageV: 180, source: .none, lenses: nil,
+        eac: nil, level: nil)
 }

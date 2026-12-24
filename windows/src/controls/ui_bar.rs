@@ -8,34 +8,9 @@ use crate::draw::scene::Scene;
 use crate::draw::{ThumbBitmap, TooltipView};
 use crate::platform::util::Rect;
 use crate::theme;
-use lanterna_kit::notice::Severity;
+use lanterna_core::controls::Working;
+use lanterna_core::controls::notice::Severity;
 use std::time::Instant;
-
-pub(crate) struct Working {
-    pub(crate) text: String,
-    pub(crate) shown_at: Instant,
-    pub(crate) frame_at: Instant,
-    pub(crate) fade_in_at: Instant,
-    pub(crate) fade_out_at: Option<Instant>,
-}
-
-impl Working {
-    pub(crate) fn opacity(&self) -> f32 {
-        let progress = |start| {
-            (self.frame_at.saturating_duration_since(start).as_secs_f32()
-                / theme::WORKING_FADE.as_secs_f32())
-            .min(1.0)
-        };
-        self.fade_out_at
-            .map_or(1.0, |at| 1.0 - progress(at))
-            .min(progress(self.fade_in_at))
-    }
-
-    pub(crate) fn expired(&self, now: Instant) -> bool {
-        self.fade_out_at
-            .is_some_and(|at| now >= at + theme::WORKING_FADE)
-    }
-}
 
 impl Ui {
     pub fn set_controls(&mut self, t: f32) -> Result<()> {
@@ -90,44 +65,7 @@ impl Ui {
 
     /// Sets the translation indicator, allowing a brief hold and fade when cleared.
     pub fn set_working(&mut self, text: Option<&str>) -> bool {
-        let now = Instant::now();
-        if self.working.as_ref().is_some_and(|w| w.expired(now)) {
-            self.working = None;
-            if text.is_none() {
-                return true;
-            }
-        }
-        match (&mut self.working, text) {
-            (None, None) => false,
-            (None, Some(text)) => {
-                self.working = Some(Working {
-                    text: text.into(),
-                    shown_at: now,
-                    frame_at: now,
-                    fade_in_at: now,
-                    fade_out_at: None,
-                });
-                true
-            }
-            (Some(w), Some(text)) => {
-                let changed = w.text != text || w.fade_out_at.is_some();
-                if w.fade_out_at.is_some_and(|at| w.frame_at >= at) {
-                    w.fade_in_at = w.frame_at - theme::WORKING_FADE.mul_f32(w.opacity());
-                }
-                w.fade_out_at = None;
-                if w.text != text {
-                    text.clone_into(&mut w.text);
-                }
-                changed
-            }
-            (Some(w), None) => {
-                if w.fade_out_at.is_some() {
-                    return false;
-                }
-                w.fade_out_at = Some(now.max(w.fade_in_at + theme::WORKING_MIN_SHOW));
-                true
-            }
-        }
+        Working::set(&mut self.working, text, Instant::now())
     }
 
     pub fn working_visible(&self) -> bool {
@@ -141,7 +79,7 @@ impl Ui {
     }
 
     pub(crate) fn working_area(&self) -> Option<Rect> {
-        if self.empty_visible || self.audio.is_some() || self.bar.mode != BarMode::Full {
+        if self.empty_visible || self.audio.is_some() || self.bar.mode != BarMode::Timeline {
             return None;
         }
         let width = self.content_width_dip() - 2.0 * theme::SUBTITLE_BAR_GAP;

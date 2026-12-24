@@ -236,7 +236,9 @@ impl Ui {
                 if let Some(installed) = self.setup.downgrade_from()
                     && !self.confirm_downgrade(installed)
                 {
-                    return Ok(());
+                    // The box runs inside the borrow of the window state, so paint, size and DPI
+                    // messages that arrived while it was open were skipped: lay the page out again.
+                    return self.build_scene(false);
                 }
                 let Some(operation) = self.setup.begin() else {
                     return Ok(());

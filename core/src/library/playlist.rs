@@ -1,14 +1,17 @@
 //! Playlists from a folder's media files or an explicit selection.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::series;
 use crate::common::util::{canonical_media_path, folder};
 use crate::media::avchd;
-use crate::media::formats::{MediaKind, is_accepted_media_file, is_media_file, kind_of_path};
 pub use crate::media::formats::{VIDEO_EXTENSIONS, is_video_file};
+use crate::media::formats::{
+    album_cover_filter, is_accepted_media_file, is_media_file, kind_of_path, playback_kind_of_path,
+};
 use crate::media::split;
 use crate::video360::insta360::{file_ignoring_case, lrv_original_of, primary_of};
 
@@ -185,17 +188,6 @@ pub struct OpenSelectionPolicy {
     pub skip_directories: bool,
 }
 
-/// Whether `candidate` belongs in the folder playlist of an `opened` file:
-/// opening an image includes photos and videos of the folder, opening a video keeps videos only,
-/// and opening an audio file keeps audio only.
-pub fn same_group(opened: MediaKind, candidate: MediaKind) -> bool {
-    match opened {
-        MediaKind::Image => matches!(candidate, MediaKind::Image | MediaKind::Video),
-        MediaKind::Video => candidate == MediaKind::Video,
-        MediaKind::Audio => candidate == MediaKind::Audio,
-    }
-}
-
 /// Decides what to open from `paths`, keeping their order: first the directories (with
 /// `skip_directories`) and (with `media_first`) the files without a media extension are left out,
 /// then (with `prune_missing`) the missing ones. It only stats paths and never reads a file or a
@@ -213,12 +205,8 @@ pub fn prepare_open(paths: Vec<PathBuf>, policy: OpenSelectionPolicy) -> OpenSel
             .filter(|p| is_media_file(p) || p.is_dir())
             .cloned()
             .collect();
-        if media
-            .iter()
-            .any(|p| kind_of_path(p) == Some(MediaKind::Audio))
-        {
-            media.retain(|p| kind_of_path(p) != Some(MediaKind::Image));
-        }
+        let is_cover = album_cover_filter(&media);
+        media.retain(|p| !is_cover(p));
         paths = if media.is_empty() {
             paths.into_iter().take(1).collect()
         } else {
@@ -232,6 +220,44 @@ pub fn prepare_open(paths: Vec<PathBuf>, policy: OpenSelectionPolicy) -> OpenSel
         }
     }
     OpenSelection::from_paths(paths)
+}
+
+/// What an open request is for once network addresses and files are told apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenTarget {
+    /// Nothing to open.
+    Nothing,
+    /// The one address that plays; it is not a file on disk and joins no playlist.
+    Address(PathBuf),
+    /// The files of the request, in the order received.
+    Files(Vec<PathBuf>),
+}
+
+/// Why part of an open request was left out. The text is what the person is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum OpenNotice {
+    #[error("cannot open more than one address at a time")]
+    SeveralAddresses,
+    #[error("cannot open an address together with files")]
+    AddressWithFiles,
+}
+
+/// The one rule for a request that may hold addresses and files: files win over addresses (an
+/// address cannot join a playlist of files, and pruning missing files would drop it), several
+/// addresses open the first, and what is left out comes back as a notice.
+pub fn split_addresses(paths: Vec<PathBuf>) -> (OpenTarget, Option<OpenNotice>) {
+    let (addresses, files): (Vec<_>, Vec<_>) = paths
+        .into_iter()
+        .partition(|path| crate::media::address::from_path(path).is_some());
+    if !files.is_empty() {
+        let notice = (!addresses.is_empty()).then_some(OpenNotice::AddressWithFiles);
+        return (OpenTarget::Files(files), notice);
+    }
+    let notice = (addresses.len() > 1).then_some(OpenNotice::SeveralAddresses);
+    match addresses.into_iter().next() {
+        Some(first) => (OpenTarget::Address(first), notice),
+        None => (OpenTarget::Nothing, None),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -271,6 +297,14 @@ pub struct FolderPlaylist {
     index: usize,
     repeat: Repeat,
     shuffle: Option<Shuffle>,
+    /// Made from two or more files handed over together, not from a folder.
+    selection: bool,
+    /// The current entry was reached by going on, or by opening the playlist: not by going back and
+    /// not by picking it.
+    going_on: bool,
+    /// Whether an entry is the clip of the photo beside it, for the entries that were looked at.
+    /// It lives with the playlist: a new folder or selection reads the files again.
+    clips: HashMap<PathBuf, bool>,
 }
 
 // Directory aliases can name the same recording. The part names still belong to that directory
@@ -289,6 +323,9 @@ impl FolderPlaylist {
             index,
             repeat: Repeat::Off,
             shuffle: None,
+            selection: false,
+            going_on: true,
+            clips: HashMap::new(),
         }
     }
 
@@ -337,13 +374,13 @@ impl FolderPlaylist {
             return (Self::new(items, index), opened);
         }
         let path = &primary_of(path);
-        let kind = kind_of_path(path).unwrap_or(MediaKind::Video);
+        let kind = playback_kind_of_path(path);
         let mut items: Vec<PathBuf> = std::fs::read_dir(folder(path))
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .map(|e| e.path())
                     .filter(|p| {
-                        kind_of_path(p).is_some_and(|c| same_group(kind, c))
+                        kind_of_path(p).is_some_and(|c| kind.queues_with(c))
                             && p.is_file()
                             && is_accepted_media_file(p)
                             && !is_hidden_insta360(p)
@@ -404,6 +441,7 @@ impl FolderPlaylist {
     }
 
     /// Builds a playlist in input order, keeping only supported media and one entry per recording.
+    /// Two or more paths that give an entry make it a selection (see [`is_selection`](Self::is_selection)).
     pub fn from_files(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Self {
         Self::for_selected_open(paths).0
     }
@@ -416,20 +454,20 @@ impl FolderPlaylist {
             .into_iter()
             .map(|p| p.as_ref().to_path_buf())
             .collect();
-        let has_audio = collected
-            .iter()
-            .any(|p| kind_of_path(p) == Some(MediaKind::Audio));
+        let is_cover = album_cover_filter(&collected);
         let mut items: Vec<PathBuf> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut first_selected = None;
         // `resolved`: the path is already one entry per recording (an AVCHD folder's clip).
+        // Whether the path gave an entry of its own.
         let mut push_path = |path: &Path, resolved: bool| {
             if resolved {
                 first_selected.get_or_insert_with(|| path.to_path_buf());
-                if seen.insert(recording_entry_key(path)) {
+                let new = seen.insert(recording_entry_key(path));
+                if new {
                     items.push(path.to_path_buf());
                 }
-                return;
+                return new;
             }
             let primary = primary_of(path);
             first_selected.get_or_insert_with(|| primary.clone());
@@ -439,27 +477,35 @@ impl FolderPlaylist {
                 .map_or(primary.as_path(), |(run, _)| run.first());
             let deduplicate =
                 recording.is_some() || crate::video360::insta360::is_insta360_name(entry);
-            if !deduplicate || seen.insert(recording_entry_key(entry)) {
+            let new = !deduplicate || seen.insert(recording_entry_key(entry));
+            if new {
                 items.push(entry.to_path_buf());
             }
+            new
         };
+        let mut files = 0;
         for path in &collected {
             if path.is_dir()
                 && let Some(avchd) = avchd::resolve_folder(path)
             {
                 // The folder was just resolved: its entries are already one per recording.
+                let mut new = false;
                 for entry in &avchd.entries {
-                    push_path(entry, true);
+                    new |= push_path(entry, true);
                 }
+                files += usize::from(new);
                 continue;
             }
-            let queued_cover = has_audio && kind_of_path(path) == Some(MediaKind::Image);
-            if queued_cover || !is_accepted_media_file(path) {
+            if is_cover(path) || !is_accepted_media_file(path) {
                 continue;
             }
-            push_path(path, false);
+            files += usize::from(push_path(path, false));
         }
-        (Self::new(items, 0), first_selected)
+        let playlist = Self {
+            selection: files > 1,
+            ..Self::new(items, 0)
+        };
+        (playlist, first_selected)
     }
 
     /// Builds a playlist from an already ordered selection (supported extensions only). `current`
@@ -489,6 +535,20 @@ impl FolderPlaylist {
                 .unwrap_or(0);
         }
         playlist
+    }
+
+    /// Whether the files were handed over together, two or more in one go: they play one after another.
+    /// The parts of one recording are one file, and so is a video with files that are not media
+    /// (see [`decide_file_end`](crate::media::file_end::decide_file_end)). The playlist of a single
+    /// file is its folder, which does not. It stays so wherever the user moves in the playlist.
+    pub fn is_selection(&self) -> bool {
+        self.selection
+    }
+
+    /// Whether the entry after the current one takes its place when the current one cannot be opened:
+    /// in a selection, unless the user went back to it or picked it.
+    pub(crate) fn gives_way(&self) -> bool {
+        self.selection && self.going_on
     }
 
     pub fn repeat(&self) -> Repeat {
@@ -562,6 +622,17 @@ impl FolderPlaylist {
         &self.items
     }
 
+    /// Whether `entry` was found to be the clip of a Live Photo (`Some(true)`) or not (`Some(false)`);
+    /// `None` before it was looked at.
+    pub fn remembered_clip(&self, entry: &Path) -> Option<bool> {
+        self.clips.get(entry).copied()
+    }
+
+    /// Remembers what was found for `entry` for as long as this playlist lives.
+    pub fn remember_clip(&mut self, entry: PathBuf, is_clip: bool) {
+        self.clips.insert(entry, is_clip);
+    }
+
     pub fn index(&self) -> usize {
         self.index
     }
@@ -569,6 +640,7 @@ impl FolderPlaylist {
     pub(crate) fn select(&mut self, index: usize) {
         debug_assert!(index < self.items.len());
         self.index = index;
+        self.going_on = false;
     }
 
     pub fn current(&self) -> Option<&Path> {
@@ -578,6 +650,7 @@ impl FolderPlaylist {
     /// Moves to the next file, wrapping at the end in [`Repeat::Folder`] mode.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<&Path> {
+        self.going_on = true;
         if self.index + 1 < self.items.len() {
             self.index += 1;
             self.current()
@@ -586,8 +659,22 @@ impl FolderPlaylist {
         }
     }
 
+    /// The entry [`next`](Self::next) moves to, without moving. `None` where `next` stops, and
+    /// where a shuffled folder wraps: it draws a new order only when it gets there.
+    pub fn peek_next(&self) -> Option<&Path> {
+        let index = if self.index + 1 < self.items.len() {
+            self.index + 1
+        } else if self.repeat == Repeat::Folder && self.shuffle.is_none() {
+            0
+        } else {
+            return None;
+        };
+        self.items.get(index).map(PathBuf::as_path)
+    }
+
     /// Moves to the previous file, wrapping at the start in [`Repeat::Folder`] mode.
     pub fn previous(&mut self) -> Option<&Path> {
+        self.going_on = false;
         if self.index > 0 {
             self.index -= 1;
             self.current()

@@ -7,6 +7,8 @@ use crate::draw::Ui;
 use crate::panels::settings::preferences::AbLoop;
 use crate::strings::{self, Key};
 use lanterna_core::TrackKind;
+use lanterna_core::cast::machine::Phase;
+use lanterna_core::controls::BarFacts;
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, KillTimer, SetTimer};
 
 /// What the bar shows of the playback: the local player, or the TV while casting. The bar and
@@ -22,71 +24,80 @@ pub(crate) struct Playback {
 impl App {
     pub(crate) fn playback_view(&self) -> Playback {
         // While casting the bar shows the TV: its position, state and volume.
-        let tv = self.cast.active.as_ref();
+        let tv = self.cast.mode.view();
         let local_pos = self
             .scrub
             .or_else(|| self.seek_shown.map(|(t, _)| t))
             .unwrap_or(self.st.position);
         let position = match tv {
-            Some(a) => self.scrub.unwrap_or(a.machine.position()),
+            Some(a) => self.scrub.unwrap_or(a.position),
             None => local_pos,
         };
         Playback {
             position,
             duration: self.view_duration(),
-            paused: tv.map_or(self.st.paused, |a| {
-                a.machine.phase() == crate::cast::Phase::Paused
-            }),
+            paused: tv.map_or(self.st.paused, |a| a.phase == Phase::Paused),
             volume: tv.map_or(self.st.volume, |a| a.volume),
-            muted: tv.map_or(self.st.muted, |a| a.muted_from.is_some()),
+            muted: tv.map_or(self.st.muted, |a| a.muted),
         }
     }
 
     pub(crate) fn current_chapter_index(&self, pos: f64) -> Option<usize> {
         let chapters = &self.info.as_ref()?.chapters;
-        if chapters.is_empty() {
-            return None;
-        }
-        Some(
-            chapters
-                .iter()
-                .rposition(|c| c.start <= pos + 0.05)
-                .unwrap_or(0),
-        )
+        let starts: Vec<f64> = chapters.iter().map(|c| c.start).collect();
+        lanterna_core::media::chapters::playing_at(&starts, pos)
     }
 
-    fn bar_view(&self) -> BarView {
-        let tv = self.cast.active.as_ref();
-        let playback = self.playback_view();
-        let has_subtitles = self
-            .info
-            .as_ref()
-            .is_some_and(|i| i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle));
-        BarView {
+    /// What the controls of the bar, their names and their tooltips depend on.
+    pub(crate) fn bar_facts(&self, playback: &Playback) -> BarFacts {
+        let casting = self.cast_active();
+        BarFacts {
             has_media: self.has_media,
-            profile: self.profile,
-            position: playback.position,
-            duration: playback.duration,
-            buffered: if tv.is_some() { 0.0 } else { self.st.buffered },
+            loading: self.loading,
+            profile: self.profile_now(),
+            is_360: self.is_360(),
+            has_duration: playback.duration > 0.0,
             paused: playback.paused,
-            ended: self.st.eof_reached && tv.is_none(),
-            volume: playback.volume,
+            ended: self.st.eof_reached && !casting,
             muted: playback.muted,
             has_previous: self.can_step_file(false),
             has_next: self.can_step_file(true),
-            has_subtitles,
+            has_subtitles: self
+                .info
+                .as_ref()
+                .is_some_and(|i| i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle)),
             subtitles_on: self.st.subtitle_track.is_some()
                 || self.st.secondary_subtitle_track.is_some(),
+            image_zoomed: self.image_view_state().is_some_and(|s| !s.fit),
+            can_slideshow: self.folder.is_some_and(|(_, count)| count > 1),
+            slideshow: self.st.slideshow,
+            can_motion: self.motion_offered(),
+            motion: self.st.motion,
+            image_info_open: self.image_info_poll.is_some(),
+            edit_open: self.editing(),
+            model: self.model_state(),
             gear_open: self.gear_open,
             cast_available: self.cast_available(),
-            casting: tv.is_some(),
+            casting,
             fullscreen: self.win.fullscreen,
             show_remaining: self.show_remaining,
+        }
+    }
+
+    fn bar_view(&self) -> BarView {
+        let playback = self.playback_view();
+        let facts = self.bar_facts(&playback);
+        BarView {
+            facts,
+            position: playback.position,
+            duration: playback.duration,
+            buffered: if facts.casting { 0.0 } else { self.st.buffered },
+            volume: playback.volume,
             chapters: self
                 .info
                 .as_ref()
                 .map_or_else(Vec::new, |i| i.chapters.iter().map(|c| c.start).collect()),
-            ab_loop: if tv.is_some() {
+            ab_loop: if facts.casting {
                 AbLoop::Off
             } else {
                 self.ab_loop
@@ -121,7 +132,8 @@ impl App {
         let text =
             if self.has_media && !self.loading && self.profile.subtitles && !self.win.is_pip() {
                 syncing.as_deref().or_else(|| {
-                    self.auto_working()
+                    self.speech
+                        .working()
                         .then(|| strings::text(Key::TranslateWorking))
                 })
             } else {

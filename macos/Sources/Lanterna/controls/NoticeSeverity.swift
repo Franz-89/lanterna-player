@@ -1,7 +1,7 @@
 import AppKit
 
 /// How serious an on-screen notice is: the icon beside it, the room the icon takes, how long it stays
-/// (`windows/kit/src/theme/notice.rs`). `info` keeps the plain look; the others carry an icon.
+/// (`core/src/controls/notice.rs`). `info` keeps the plain look; the others carry an icon.
 enum NoticeSeverity: Equatable {
     /// A setting changed or an action succeeded.
     case info
@@ -20,7 +20,7 @@ enum NoticeSeverity: Equatable {
 
     /// Width of the notice pill for a text `textWidth` wide, never wider than `Theme.osdW` or `maxWidth`.
     func pillWidth(text textWidth: CGFloat, maxWidth: CGFloat = Theme.osdW) -> CGFloat {
-        max(min(textWidth + 2 * Theme.osdPadX + 12 + iconExtent, Theme.osdW, maxWidth), 1)
+        max(min(textWidth + 2 * Theme.osdPadX + Theme.osdPillSlack + iconExtent, Theme.osdW, maxWidth), 1)
     }
 
     /// Room left for the text inside a pill `width` wide.
@@ -28,7 +28,7 @@ enum NoticeSeverity: Equatable {
 }
 
 /// How a notice wider than its room wraps: onto up to `maxLines` lines, the pill growing by one line height for each
-/// further line (`windows/kit/src/theme/notice.rs`, `linux/src/controls/notice.rs`).
+/// further line (`core/src/controls/notice.rs`).
 enum NoticeLayout {
     /// Most lines a notice wraps onto; the text past them ends in an ellipsis.
     static let maxLines = 3

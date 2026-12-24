@@ -13,7 +13,7 @@ The macOS player: a native Swift + AppKit app (`macos/`) built on `lanterna-core
 
 - **Video through the libmpv render API into a `CAOpenGLLayer`.** mpv on macOS does not draw into a view we hand it (`wid` is not honoured there), so the app owns an OpenGL layer and asks the core's render context to draw each frame into it. This is the one place the core had to change for the Mac (a platform-neutral render context in `core/src/engine/mpv/render.rs`). Input stays with the app: `VideoView` and `VideoAreaView` return `nil` from `hitTest(_:)`. Details: `docs/agent/features/video-render-macos.md`, `docs/agent/integrations/libmpv-render.md`.
 - **HDR through an EDR layer.** An HDR file on a screen with EDR headroom switches the layer to a 16-bit float `displayP3_PQ` layer and sets mpv's target options; otherwise the 8-bit SDR path is unchanged and mpv tone-maps. The decision waits for the first decoded frame so there is no SDR flash before an HDR picture (`macos/Sources/Lanterna/video/HDR.swift`).
-- **360 video is projected by the app.** The render API uses mpv's old renderer, which rejects the core's shader, so `SpherePass.swift` renders the flat picture offscreen and projects it with a GLSL port of `core/shaders/equirect.glsl` (`docs/agent/features/video-360.md`).
+- **360 video is projected by the app.** The render API uses mpv's old renderer, which rejects the core's shader, so `SpherePass.swift` renders the flat picture offscreen and projects it with the shared projection shader of core (`core/shaders/sphere.glsl`, handed over by the FFI) (`docs/agent/features/video-360.md`).
 - **Rust side in its own crate.** `macos/ffi` (`lanterna-ffi`) has its own `[workspace]` and `Cargo.lock` and wraps the core with UniFFI, so the root `Cargo.toml`, `Cargo.lock` and `core/` stay untouched by Mac needs. `uniffi` is pinned to one exact version because the Swift bindings must come from that same version (`docs/agent/integrations/uniffi-bridge.md`). Generated files (bindings, `ThemeValues.swift`, `StringTables.swift`) are not versioned.
 - **SwiftPM, not an Xcode project.** A binary Xcode project cannot be merged or built from the command line. `macos/build.sh [debug|release] [--bundle|--no-bundle]` builds the FFI library, the Swift package and the `.app`; release is universal and bundles libmpv (`docs/agent/system/build-macos.md`).
 - **Own libmpv build, LGPL.** Homebrew's mpv and FFmpeg are GPL and arm64 only. `macos/tools/build-deps.sh` builds libmpv and its libraries from pinned, checksummed sources for both architectures (mpv with `-Dgpl=false`, FFmpeg without `--enable-gpl`, `--enable-version3` or `--enable-nonfree`; network input is limited to http, https, tcp, tls and crypto, TLS through macOS Secure Transport and DASH through the system libxml2, so no TLS or XML library is bundled; the S/PDIF muxer is there for audio passthrough), and `tools/bundle-libmpv.py` copies them into `Contents/Frameworks` with `@rpath` install names. A debug build may fall back to Homebrew's libmpv. The app loads libmpv from `LANTERNA_MPV_DLL` if set, else from `Contents/Frameworks`.
@@ -32,6 +32,21 @@ The macOS player: a native Swift + AppKit app (`macos/`) built on `lanterna-core
 - **Long notices** wrap onto up to three lines like Windows and Linux (ellipsis after the third; the cast line below moves down); VoiceOver reads the whole text.
 - **Context menu from the keyboard.** ⇧F10 (fn on a laptop), the Menu key of a PC keyboard and ⌃↩ open the right-click menu by the focused control or in the middle of the video.
 - **Statistics** (Video ▸ Statistics, ⌘I): the settings glass panel reused with read-only rows in the Windows order, refreshed once a second only while it is open, with a copy button; it stays open when the file changes and closes when opening fails.
+
+## Pictures
+
+The picture rules are shared (`docs/core-spec.md`). On the Mac:
+
+- Pinch with the trackpad zooms at the pointer. Menu items show no key for Space, Z and R: they would clash with menu key equivalents.
+- HDR photos use the EDR layer: a gain-map photo is rendered for the headroom of the screen it is on, and goes back to SDR for captures.
+- `Info.plist` lists an `Image` document type (viewer, rank `Alternate`) with `public.image`, `public.camera-raw-image`, the system's types for the common pictures and a type declared here for each extension of `IMAGE_EXTENSIONS` the system lacks. System RAW types such as DNG are not named: the general RAW type covers them, and naming one would take the default from Preview; Lanterna is offered in Open With and never becomes the default. The test in `EmptyOpenMenuTests.swift` keeps it in step with the core list.
+
+## 3D models
+
+The 3D model rules are shared (`docs/core-spec.md`). On the Mac:
+
+- Drawn with OpenGL, in the layer that shows the video.
+- `Info.plist` lists a `3D model` document type (viewer, rank `Alternate`) with the general 3D type, the two glTF types, FBX (`com.autodesk.fbx`), 3MF (`org.3mf.model`), USD (`com.pixar.universal-scene-description`, `com.pixar.universal-scene-description-mobile`, both declared as imported types) and Blender (`org.blenderfoundation.blender.file`, declared as an imported type). The exact OBJ, STL and PLY types are not named, because on macOS 15 and older that would take the default from Preview. Lanterna is offered in Open With and never becomes the default; it is also listed for Alembic files, which it cannot open. Preview keeps the default for USDZ.
 
 ## Rejected approaches
 

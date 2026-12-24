@@ -4,8 +4,7 @@ import LanternaCore
 /// Generated and translated subtitles on the window side: the words of the messages, the questions the runs ask
 /// (the confirmation of a download, why the translation cannot run on this Mac) and the deletion of the models.
 /// The work itself (the engines, the track in the player, what the menu shows)
-/// is in the core's `SpeechController`; this class is its `SpeechHost`. Port of `windows/src/speech/speech_ui.rs` and
-/// `translate_ui.rs`. The core calls the host from its own threads, so every method that touches the window hops
+/// is in the core's `SpeechController`; this class is its `SpeechHost`. The core calls the host from its own threads, so every method that touches the window hops
 /// to the main thread; `settings()` and the other reads answer from a copy kept under a lock.
 final class SpeechUI: SpeechHost, @unchecked Sendable {
     private unowned let controls: ControlsController
@@ -19,30 +18,8 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         self.controls = controls
     }
 
-    /// The shared texts the worker threads put into questions (name in the translation files, text).
-    static var coreTexts: [String: String] {
-        let keys: [(String, Key)] = [
-            ("speech_component_engine", .speechComponentEngine),
-            ("speech_component_model_accurate", .speechComponentModelAccurate),
-            ("speech_component_model_fast", .speechComponentModelFast),
-            ("speech_confirm_download", .speechConfirmDownload),
-            ("speech_download_item", .speechDownloadItem),
-            ("translation_component_engine", .translationComponentEngine),
-            ("translation_component_model_light", .translationComponentModelLight),
-            ("translation_confirm_download", .translationConfirmDownload),
-            ("translation_component_model_accurate", .translationComponentModelAccurate),
-            ("translation_confirm_delete_old", .translationConfirmDeleteOld),
-            ("mac_translation_needs_apple_chip", .macTranslationNeedsAppleChip),
-            ("translation_needs_gpu", .translationNeedsGpu),
-            ("translation_unavailable", .translationUnavailable),
-            ("translation_reason_network", .translationReasonNetwork),
-            ("translation_reason_other", .translationReasonOther),
-            ("translation_reason_server", .translationReasonServer),
-            ("translation_reason_timeout", .translationReasonTimeout),
-            ("speech_error_unavailable", .speechErrorUnavailable),
-        ]
-        return Dictionary(uniqueKeysWithValues: keys.map { ($0.0, Strings.text($0.1)) })
-    }
+    /// The texts the worker threads put into questions: every text of the active language by its key name.
+    static var coreTexts: [String: String] { Strings.allTexts }
 
     // MARK: Connecting
 
@@ -59,6 +36,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     /// The settings changed (main thread): the copy the core reads follows.
     func settingsChanged(_ settings: Settings) {
         lock.withLock { settingsCopy = settings }
+        controller?.surroundingsChanged()
     }
 
     func languageChanged() {
@@ -72,10 +50,16 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     func opening() { controller?.opening() }
 
+    /// A file that was asked for did not open; `loading`: another one is still on its way.
+    func openRefused(loading: Bool) { controller?.openRefused(loading: loading) }
+
+    /// The file that played is gone and none took its place.
+    func closed() { controller?.closed() }
+
     func loaded(_ info: MediaInfo) {
         controller?.loaded(media: SpeechMedia(
             path: info.path, duration: info.duration,
-            speech: mediaProfile(kind: info.kind, duration: info.duration, image: info.image).speech, tracks: info.tracks))
+            speech: info.profile.speech, tracks: info.tracks))
     }
 
     func tracksChanged(_ tracks: [Track]) { controller?.tracksChanged(tracks: tracks) }
@@ -83,6 +67,9 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     func stateChanged() { controller?.stateChanged() }
 
     // MARK: Commands (main thread)
+
+    /// A question about the open file waits for its answer.
+    var asks: Bool { controller?.asks() ?? false }
 
     var menuState: SpeechMenuState {
         controller?.menuState()
@@ -97,11 +84,8 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     /// The user picked a subtitle track by hand (called before the choice is made).
     func userChoseSubtitle() { controller?.userChoseSubtitle() }
-    func subtitleModeChanged() { controller?.subtitleModeChanged() }
     /// The switch of the settings was turned on (translation starts as soon as it can) or off.
     func translateAutoChanged(_ on: Bool) { controller?.translateAutoChanged(on: on) }
-    /// The translation model setting changed.
-    func translationChoiceChanged() { controller?.translationChoiceChanged() }
     func settingsOpenChanged(_ open: Bool) { controller?.settingsOpenChanged(open: open) }
 
     func toggleGeneration() { controller?.toggleGeneration() }
@@ -147,16 +131,17 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     private var castFlag = false
     private var languageCode = "en"
     /// The cast state is read from the main thread and copied here for the core.
-    func castChanged(active: Bool) { lock.withLock { castFlag = active } }
+    func castChanged(active: Bool) {
+        let changed = lock.withLock {
+            defer { castFlag = active }
+            return castFlag != active
+        }
+        if changed { controller?.surroundingsChanged() }
+    }
 
     func message(message: SpeechMessage, severity: SpeechSeverity) {
         DispatchQueue.main.async { [self] in
-            if case .translateUnavailable(let reason) = message {
-                // Why this Mac cannot translate is read, not glanced at: a dialog, as on Windows.
-                Self.explain(reason)
-            } else {
-                controls.osd(Self.text(message), severity: Self.severity(severity))
-            }
+            controls.osd(Self.text(message), severity: Self.severity(severity))
         }
     }
 
@@ -175,22 +160,20 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         }
     }
 
-    func menuChanged() {}
-
     func settingsChanged() {
         DispatchQueue.main.async { [self] in onRowsChanged?() }
     }
 
     /// The question about translating the subtitles that are shown. The alert is the native one; the text and
     /// the words of the buttons and the box are those of the Windows window. A question the core withdraws
-    /// closes and is answered as withdrawn.
+    /// closes, and its answer counts for nothing.
     func autoAsk(id: UInt64, source: String, target: String) {
         DispatchQueue.main.async { [self] in
             #if DEBUG
             // `LANTERNA_DEBUG_SPEECH=1`: the question is answered No without a dialog (checks with nobody at the keyboard).
             if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] != nil {
                 print("auto translation question (answered no): \(source) -> \(target)")
-                controller?.answerAuto(id: id, yes: false, never: false, withdrawn: false)
+                controller?.answerAuto(id: id, yes: false, never: false)
                 return
             }
             #endif
@@ -199,15 +182,13 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
             controls.dismissTransient()
             let answer = ConfirmDialog.askWithCheck(alert)
             openQuestions[id] = nil
-            let withdrawn = withdrawnQuestions.remove(id) != nil
-            controller?.answerAuto(id: id, yes: answer.agreed, never: answer.checked, withdrawn: withdrawn)
+            controller?.answerAuto(id: id, yes: answer.agreed, never: answer.checked)
         }
     }
 
     func autoWithdraw(id: UInt64) {
         DispatchQueue.main.async { [self] in
             guard openQuestions[id] != nil else { return }
-            withdrawnQuestions.insert(id)
             NSApp.abortModal()
         }
     }
@@ -216,9 +197,8 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         DispatchQueue.main.async { [self] in controls.setWorking(visible) }
     }
 
-    /// The questions that are on screen (main thread), and those the core has taken back.
+    /// The questions that are on screen (main thread).
     private var openQuestions: [UInt64: NSAlert] = [:]
-    private var withdrawnQuestions: Set<UInt64> = []
 
     /// The alert of the offer: "The subtitles of this video are in {source}. ... {target} ...", with the box.
     @MainActor
@@ -286,20 +266,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         case .translateSourceFailed: Strings.text(.translationErrorSource)
         case .translateUnknown: Strings.text(.translationErrorUnknown)
         case .missingFfmpeg: Strings.text(.speechErrorFfmpeg)
-        case .translateUnavailable(let reason): reason
         }
-    }
-
-    /// Tells the user why local translation cannot run on this Mac.
-    @MainActor
-    static func explain(_ reason: String) {
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] != nil {
-            print("translation unavailable: \(reason)")
-            return
-        }
-        #endif
-        _ = ConfirmDialog.ask(reason, buttons: .okCancel)
     }
 
     /// Shows a question of a run and returns the answer. The buttons are the ones of the Windows dialog.

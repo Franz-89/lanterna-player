@@ -11,15 +11,6 @@ use crate::video::engine::CoreEvent;
 
 pub(crate) use lanterna_core::library::playlist::AbLoop;
 
-/// The label of the A-B menu entry: what the next press does.
-pub(crate) fn ab_menu_key(ab: AbLoop) -> Key {
-    match ab {
-        AbLoop::Off => Key::MenuRepeatAb,
-        AbLoop::Point(_) => Key::MenuSetPointB,
-        AbLoop::Range(_, _) => Key::MenuClearAb,
-    }
-}
-
 /// Audio-device bookkeeping. The list is read from the player's own mpv on the engine thread (it asks the
 /// audio driver, which can be slow) and kept here for the menu.
 #[derive(Default)]
@@ -32,7 +23,11 @@ pub(crate) struct Devices {
 
 impl App {
     pub(crate) fn can_repeat_ab(&self) -> bool {
-        self.has_media && !self.loading && !self.cast_active() && self.view_duration() > 0.0
+        self.has_media
+            && self.profile.ab_loop
+            && !self.loading
+            && !self.cast_active()
+            && self.view_duration() > 0.0
     }
 
     /// Forgets the loop (and its marks on the bar) as soon as another file is about to start.
@@ -51,7 +46,7 @@ impl App {
         let path = info.path.clone();
         let pos = self
             .seek_shown
-            .map_or(self.st.position, |(target, _)| target)
+            .map_or_else(|| self.position_now(), |(target, _)| target)
             .clamp(0.0, self.view_duration());
         let old = self.ab_loop;
         self.ab_loop = old.advance(pos);
@@ -84,18 +79,19 @@ impl App {
         });
     }
 
-    pub(crate) fn rotate_video(&self, degrees: u32) {
+    pub(crate) fn rotate_video(&mut self, degrees: u32) {
         if !self.profile.rotate || self.is_360() || self.loading {
             return;
         }
+        if self.file_prefs.rotation.unwrap_or_default() == degrees {
+            return;
+        }
         let Some(info) = &self.info else { return };
+        self.file_prefs.rotation = (degrees != 0).then_some(degrees);
         let path = info.path.clone();
         let events = Arc::clone(&self.events);
         self.engine.run("video rotation", move |p| {
-            if p.state().path.as_deref() == Some(&path)
-                && !p.projection().is_360()
-                && p.file_preferences().rotation.unwrap_or_default() != degrees
-            {
+            if p.state().path.as_deref() == Some(&path) && !p.projection().is_360() {
                 p.set_rotation(degrees)?;
                 let effective = (p.source_rotation()? + degrees) % 360;
                 events.push(CoreEvent::Rotated {
@@ -115,11 +111,14 @@ impl App {
         info.video_rotation = effective;
         let size = crate::app::video_dimensions(info);
         self.file_prefs.rotation = (degrees != 0).then_some(degrees);
-        self.refit_current_video();
+        if !self.profile.image_pipeline {
+            self.refit_current_video();
+        }
         self.with_ui(|ui| {
             ui.set_thumb_aspect(size.0, size.1);
             Ok(())
         });
+        self.sync_bar();
         self.osd(crate::controls::osd::Osd::Rotation(degrees));
     }
 
@@ -340,6 +339,3 @@ impl App {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

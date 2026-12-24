@@ -1,6 +1,6 @@
 use super::*;
-use crate::controls::layout;
-use lanterna_core::MediaKind;
+use crate::theme;
+use lanterna_core::{MediaKind, MediaProfile};
 
 #[test]
 fn the_cast_button_shows_only_with_a_tv_and_lights_up_while_casting() {
@@ -8,16 +8,20 @@ fn the_cast_button_shows_only_with_a_tv_and_lights_up_while_casting() {
     bar.set_width(900.0);
     assert!(!bar.widget(WidgetId::Cast).unwrap().visible, "no TV known");
     let mut v = BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            cast_available: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 60.0,
-        cast_available: true,
         ..BarView::default()
     };
     assert!(bar.apply_view(&v));
     assert!(bar.widget(WidgetId::Cast).unwrap().visible);
     assert!(!bar.widget(WidgetId::Cast).unwrap().active);
     assert!(bar.focus_order().contains(&WidgetId::Cast));
-    v.casting = true;
+    v.facts.casting = true;
     assert!(bar.apply_view(&v));
     assert!(bar.widget(WidgetId::Cast).unwrap().active);
     bar.set_width(840.0);
@@ -25,8 +29,8 @@ fn the_cast_button_shows_only_with_a_tv_and_lights_up_while_casting() {
         bar.widget(WidgetId::Cast).unwrap().visible,
         "a resize keeps it"
     );
-    v.cast_available = false;
-    v.casting = false;
+    v.facts.cast_available = false;
+    v.facts.casting = false;
     assert!(bar.apply_view(&v));
     assert!(!bar.widget(WidgetId::Cast).unwrap().visible);
     assert!(!bar.focus_order().contains(&WidgetId::Cast));
@@ -37,7 +41,11 @@ fn volume_slider_collapses_until_expanded_and_a11y_keeps_it() {
     let mut bar = Bar::new();
     bar.set_width(900.0);
     bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 60.0,
         ..BarView::default()
     });
@@ -62,59 +70,15 @@ fn volume_slider_collapses_until_expanded_and_a11y_keeps_it() {
 }
 
 #[test]
-fn the_volume_zone_is_the_speaker_the_slider_and_the_gap_between_while_open() {
-    let mut bar = Bar::new();
-    bar.set_width(900.0);
-    let mute = bar.widget(WidgetId::Mute).unwrap().rect;
-    let (mx, my) = mute.center();
-    assert!(bar.is_in_volume_zone(mx, my));
-    // Closed: right of the speaker is not the zone.
-    assert!(!bar.is_in_volume_zone(mute.right() + 3.0, my));
-    bar.set_volume_expand(1.0);
-    let volume = bar.widget(WidgetId::Volume).unwrap().rect;
-    assert!(bar.is_in_volume_zone(mute.right() + 2.0, my));
-    assert!(bar.is_in_volume_zone(volume.center().0, volume.center().1));
-    assert!(!bar.is_in_volume_zone(volume.right() + 30.0, my));
-}
-
-#[test]
-fn previous_and_next_are_always_shown_and_reflect_enablement() {
-    let mut bar = Bar::new();
-    bar.set_width(900.0);
-    let mut v = BarView {
-        has_media: true,
-        duration: 120.0,
-        ..BarView::default()
-    };
-    bar.apply_view(&v);
-    let prev = bar.widget(WidgetId::Previous).unwrap();
-    let next = bar.widget(WidgetId::Next).unwrap();
-    assert!(prev.visible && !prev.enabled);
-    assert!(next.visible && !next.enabled);
-    assert_eq!(
-        prev.kind,
-        Kind::Icon {
-            icon: Icon::SkipPrevious,
-            size: theme::PANEL_ICON_SIZE
-        }
-    );
-    assert!(matches!(
-        bar.widget(WidgetId::PlayPause).unwrap().kind,
-        Kind::Icon { size, .. } if size == theme::BAR_ICON_SIZE
-    ));
-    v.has_previous = true;
-    v.has_next = true;
-    bar.apply_view(&v);
-    assert!(bar.widget(WidgetId::Previous).unwrap().enabled);
-    assert!(bar.widget(WidgetId::Next).unwrap().enabled);
-}
-
-#[test]
 fn subtitles_button_reflects_track_presence_and_active_state() {
     let mut bar = Bar::new();
     bar.set_width(900.0);
     let mut v = BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 60.0,
         ..BarView::default()
     };
@@ -128,8 +92,8 @@ fn subtitles_button_reflects_track_presence_and_active_state() {
             ..
         }
     ));
-    v.has_subtitles = true;
-    v.subtitles_on = true;
+    v.facts.has_subtitles = true;
+    v.facts.subtitles_on = true;
     bar.apply_view(&v);
     let cc = bar.widget(WidgetId::Subtitles).unwrap();
     assert!(cc.enabled && cc.active);
@@ -147,50 +111,22 @@ fn the_gear_and_the_pip_button_follow_the_view() {
     let mut bar = Bar::new();
     bar.set_width(900.0);
     let mut v = BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            gear_open: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 60.0,
-        gear_open: true,
         ..BarView::default()
     };
     bar.apply_view(&v);
     assert!(bar.widget(WidgetId::Settings).unwrap().active);
     assert!(bar.widget(WidgetId::Pip).unwrap().enabled);
     // An audio file has no Picture-in-Picture.
-    v.profile = MediaProfile::for_kind(MediaKind::Audio);
+    v.facts.profile = MediaProfile::for_kind(MediaKind::Audio);
     bar.apply_view(&v);
     assert!(!bar.widget(WidgetId::Pip).unwrap().visible);
-}
-
-#[test]
-fn focus_order_follows_visual_reading_order() {
-    let mut bar = Bar::new();
-    bar.set_width(900.0);
-    bar.apply_view(&BarView {
-        has_media: true,
-        duration: 120.0,
-        has_previous: true,
-        has_next: true,
-        has_subtitles: true,
-        cast_available: true,
-        ..BarView::default()
-    });
-    assert_eq!(
-        bar.focus_order(),
-        vec![
-            WidgetId::Previous,
-            WidgetId::PlayPause,
-            WidgetId::Next,
-            WidgetId::Mute,
-            WidgetId::Elapsed,
-            WidgetId::Seek,
-            WidgetId::Total,
-            WidgetId::Subtitles,
-            WidgetId::Settings,
-            WidgetId::Pip,
-            WidgetId::Cast,
-            WidgetId::Fullscreen,
-        ]
-    );
 }
 
 #[test]
@@ -198,11 +134,15 @@ fn nearest_interactive_reconciles_a_hidden_focused_control() {
     let mut bar = Bar::new();
     bar.set_width(900.0);
     bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_previous: true,
+            has_next: true,
+            cast_available: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 120.0,
-        has_previous: true,
-        has_next: true,
-        cast_available: true,
         ..BarView::default()
     });
     assert_eq!(bar.nearest_interactive(WidgetId::Pip), Some(WidgetId::Pip));
@@ -219,7 +159,10 @@ fn nearest_interactive_reconciles_a_hidden_focused_control() {
 fn the_times_are_clickable_only_with_a_duration() {
     let mut bar = Bar::new();
     bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            ..BarFacts::default()
+        },
         duration: 0.0,
         ..BarView::default()
     });
@@ -227,7 +170,11 @@ fn the_times_are_clickable_only_with_a_duration() {
     assert!(!bar.widget(WidgetId::Elapsed).unwrap().clickable);
     assert!(!bar.widget(WidgetId::Total).unwrap().clickable);
     bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 60.0,
         ..BarView::default()
     });
@@ -243,7 +190,11 @@ fn the_bar_formats_times_without_a_leading_zero_on_the_largest_unit() {
         k => panic!("unexpected {k:?}"),
     };
     let mut v = BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         position: 7.0,
         duration: 50.0,
         ..BarView::default()
@@ -253,7 +204,7 @@ fn the_bar_formats_times_without_a_leading_zero_on_the_largest_unit() {
     assert_eq!(text(&bar, WidgetId::Total), "0:50");
     v.position = 3725.0;
     v.duration = 7325.0;
-    v.show_remaining = true;
+    v.facts.show_remaining = true;
     bar.apply_view(&v);
     assert_eq!(text(&bar, WidgetId::Elapsed), "1:02:05");
     assert_eq!(text(&bar, WidgetId::Total), "\u{2212}1:00:00");
@@ -263,10 +214,14 @@ fn the_bar_formats_times_without_a_leading_zero_on_the_largest_unit() {
 fn the_play_button_offers_replay_at_the_end() {
     let mut bar = Bar::new();
     bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            paused: true,
+            ended: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 60.0,
-        paused: true,
-        ended: true,
         ..BarView::default()
     });
     assert!(matches!(
@@ -282,7 +237,11 @@ fn the_play_button_offers_replay_at_the_end() {
 fn the_volume_slider_has_a_boost_mark_and_a_tv_one_is_linear() {
     let mut bar = Bar::new();
     let mut v = BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 60.0,
         volume: 130.0,
         ..BarView::default()
@@ -296,64 +255,12 @@ fn the_volume_slider_has_a_boost_mark_and_a_tv_one_is_linear() {
         .clone();
     assert_eq!(slider.value, 1.0);
     assert_eq!(slider.ticks, vec![NORMAL_FRACTION]);
-    v.casting = true;
+    v.facts.casting = true;
     v.volume = 50.0;
     bar.apply_view(&v);
     let slider = bar.widget(WidgetId::Volume).unwrap().slider().unwrap();
     assert_eq!(slider.value, 0.5);
     assert!(slider.ticks.is_empty());
-}
-
-#[test]
-fn a_padded_slider_hit_cannot_take_a_visible_neighbours_click() {
-    let mut bar = Bar::new();
-    let place = |bar: &mut Bar, id, rect| {
-        let w = bar.widget_mut(id).unwrap();
-        w.rect = rect;
-        w.visible = true;
-        w.enabled = true;
-    };
-    for neighbour in [WidgetId::Mute, WidgetId::Volume] {
-        bar.widgets.iter_mut().for_each(|w| w.visible = false);
-        place(&mut bar, neighbour, Rect::new(0.0, 20.0, 30.0, 4.0));
-        place(&mut bar, WidgetId::Seek, Rect::new(34.0, 20.0, 96.0, 4.0));
-        assert_eq!(bar.hit(29.0, 22.0), Some(neighbour));
-        bar.widget_mut(neighbour).unwrap().enabled = false;
-        assert_eq!(bar.hit(29.0, 22.0), None);
-        assert_eq!(bar.hit(42.0, 22.0), Some(WidgetId::Seek));
-    }
-}
-
-#[test]
-fn the_seek_knob_clears_its_neighbours_at_both_extremes() {
-    let audio_min = layout::audio_bar_width(
-        theme::AUDIO_WINDOW_MIN_W as f32,
-        theme::AUDIO_CLIENT_H as f32,
-    );
-    for (mode, min, pad) in [
-        (BarMode::Full, theme::BAR_FULL_MIN_W, theme::BAR_PAD),
-        (BarMode::Audio, audio_min, 6.0),
-    ] {
-        for width in min as u32..=theme::BAR_MAX_W as u32 {
-            for expand in [0.0, 0.1, 0.5, 1.0] {
-                let mut l = compute_layout_params(&LayoutParams {
-                    mode,
-                    width: width as f32,
-                    cast: true,
-                    volume_expand_t: expand,
-                    ..LayoutParams::default()
-                });
-                l.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
-                let i = l.iter().position(|(id, _)| *id == WidgetId::Seek).unwrap();
-                let seek = l[i].1;
-                let before = l[i - 1].1.right();
-                let after = l.get(i + 1).map_or(width as f32, |(_, r)| r.x);
-                assert!(seek.x - theme::BAR_KNOB_HOVER_R >= before + pad - 0.01);
-                assert!(seek.right() + theme::BAR_KNOB_HOVER_R <= after - pad + 0.01);
-                assert!(seek.w >= theme::SEEK_MIN_W - 0.01);
-            }
-        }
-    }
 }
 
 #[test]
@@ -379,19 +286,15 @@ fn pip_bar_shows_only_restore_play_and_close() {
 }
 
 #[test]
-fn ab_menu_label_follows_the_next_press() {
-    use crate::i18n::Key;
-    assert_eq!(ab_menu_key(AbLoop::Off), Key::MenuRepeatAb);
-    assert_eq!(ab_menu_key(AbLoop::Point(1.0)), Key::MenuSetPointB);
-    assert_eq!(ab_menu_key(AbLoop::Range(1.0, 2.0)), Key::MenuClearAb);
-}
-
-#[test]
 fn seek_track_shows_the_pending_marker_and_the_completed_range() {
     let mut bar = Bar::new();
     let mut view = BarView {
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 100.0,
-        has_media: true,
         ab_loop: AbLoop::Point(25.0),
         ..BarView::default()
     };
@@ -416,13 +319,17 @@ fn seek_track_shows_the_pending_marker_and_the_completed_range() {
 fn view_drives_widgets_and_reports_changes() {
     let mut bar = Bar::new();
     let mut v = BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            paused: false,
+            has_next: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         position: 30.0,
         duration: 120.0,
         buffered: 60.0,
-        paused: false,
         volume: 100.0,
-        has_next: true,
         chapters: vec![0.0, 60.0],
         ..BarView::default()
     };
@@ -440,8 +347,8 @@ fn view_drives_widgets_and_reports_changes() {
             size: theme::BAR_ICON_SIZE
         }
     );
-    v.paused = true;
-    v.show_remaining = true;
+    v.facts.paused = true;
+    v.facts.show_remaining = true;
     assert!(bar.apply_view(&v));
     assert_eq!(
         bar.widget(WidgetId::PlayPause).unwrap().kind,
@@ -454,7 +361,7 @@ fn view_drives_widgets_and_reports_changes() {
         Kind::Label { text, .. } => assert_eq!(text, "\u{2212}1:30"),
         k => panic!("unexpected {k:?}"),
     }
-    v.muted = true;
+    v.facts.muted = true;
     bar.apply_view(&v);
     assert_eq!(
         bar.widget(WidgetId::Mute).unwrap().kind,
@@ -477,9 +384,13 @@ fn view_drives_widgets_and_reports_changes() {
 fn hit_testing_picks_enabled_interactive_widgets_only() {
     let mut bar = Bar::new();
     bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_next: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 100.0,
-        has_next: true,
         ..BarView::default()
     });
     let play = bar.widget(WidgetId::PlayPause).unwrap().rect;
@@ -507,11 +418,8 @@ fn hit_testing_picks_enabled_interactive_widgets_only() {
 #[test]
 fn audio_bar_shows_the_player_controls_only() {
     let mut bar = Bar::new();
-    bar.set_audio(true);
-    bar.set_width(layout::audio_bar_width(
-        theme::AUDIO_WINDOW_DEFAULT_W as f32,
-        theme::AUDIO_CLIENT_H as f32,
-    ));
+    bar.set_bar(BarSet::Compact);
+    bar.set_width(484.0);
     for id in [
         WidgetId::Previous,
         WidgetId::PlayPause,
@@ -537,7 +445,7 @@ fn audio_bar_shows_the_player_controls_only() {
     ] {
         assert!(!bar.widget(id).unwrap().visible, "{id:?}");
     }
-    bar.set_audio(false);
+    bar.set_bar(BarSet::Timeline);
     bar.set_width(900.0);
     assert!(bar.widget(WidgetId::Fullscreen).unwrap().visible);
 }
@@ -546,13 +454,205 @@ fn audio_bar_shows_the_player_controls_only() {
 fn a_focused_control_that_becomes_disabled_cannot_be_focused() {
     let mut bar = Bar::new();
     let mut v = BarView {
-        has_media: true,
-        has_next: true,
+        facts: BarFacts {
+            has_media: true,
+            has_next: true,
+            ..BarFacts::default()
+        },
+
         ..BarView::default()
     };
     bar.apply_view(&v);
     assert!(bar.can_focus(WidgetId::Next));
-    v.has_next = false;
+    v.facts.has_next = false;
     bar.apply_view(&v);
     assert!(!bar.can_focus(WidgetId::Next));
+}
+
+#[test]
+fn the_information_button_is_for_pictures_and_lit_while_its_panel_is_open() {
+    let mut bar = Bar::new();
+    bar.set_width(900.0);
+    bar.set_bar(BarSet::Picture);
+    let mut v = BarView {
+        facts: BarFacts {
+            has_media: true,
+            profile: MediaProfile::for_kind(MediaKind::Image),
+            ..BarFacts::default()
+        },
+
+        ..BarView::default()
+    };
+    bar.apply_view(&v);
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(info.visible && info.enabled && !info.active);
+    assert!(matches!(
+        info.kind,
+        Kind::Icon {
+            icon: Icon::Info,
+            ..
+        }
+    ));
+    v.facts.image_info_open = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Info).unwrap().active);
+    // A video has no information button, and it would be off there anyway.
+    bar.set_bar(BarSet::Timeline);
+    v.facts.profile = MediaProfile::for_kind(MediaKind::Video);
+    bar.apply_view(&v);
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(!info.visible && !info.enabled);
+}
+
+#[test]
+fn the_motion_button_shows_only_with_a_clip_before_the_slideshow_and_is_lit_while_it_plays() {
+    let mut bar = Bar::new();
+    bar.set_width(900.0);
+    bar.set_bar(BarSet::Picture);
+    let mut v = BarView {
+        facts: BarFacts {
+            has_media: true,
+            profile: MediaProfile::for_kind(MediaKind::Image),
+            ..BarFacts::default()
+        },
+
+        ..BarView::default()
+    };
+    bar.apply_view(&v);
+    assert!(!bar.widget(WidgetId::Motion).unwrap().visible);
+    let without = bar.width();
+
+    v.facts.can_motion = true;
+    bar.apply_view(&v);
+    let motion = bar.widget(WidgetId::Motion).unwrap();
+    assert!(motion.visible && motion.enabled && !motion.active);
+    assert!(matches!(
+        motion.kind,
+        Kind::Icon {
+            icon: Icon::MotionPhotosOn,
+            ..
+        }
+    ));
+    let x = |id| bar.widget(id).unwrap().rect.x;
+    assert!(x(WidgetId::Rotate) < x(WidgetId::Motion));
+    assert!(x(WidgetId::Motion) < x(WidgetId::Slideshow));
+    // A still picture has no timeline, so the bar is as wide as its content.
+    assert!(bar.width() > without);
+
+    v.facts.motion = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Motion).unwrap().active);
+
+    // Offered no more (another picture, a sphere): the button and its room go.
+    v.facts.can_motion = false;
+    v.facts.motion = false;
+    bar.apply_view(&v);
+    assert!(!bar.widget(WidgetId::Motion).unwrap().visible);
+    assert_eq!(bar.width(), without);
+    assert!(!bar.can_focus(WidgetId::Motion));
+}
+
+#[test]
+fn the_bar_takes_the_set_of_the_file_and_picture_in_picture_goes_over_it() {
+    let mut bar = Bar::new();
+    assert_eq!(bar.mode(), BarMode::Timeline);
+    assert!(bar.set_bar(BarSet::Compact));
+    assert!(!bar.set_bar(BarSet::Compact));
+    assert_eq!(bar.mode(), BarMode::Compact);
+    bar.set_pip(true);
+    assert_eq!(bar.mode(), BarMode::Pip);
+    bar.set_pip(false);
+    assert!(bar.set_bar(BarSet::Picture));
+    assert_eq!(bar.mode(), BarMode::Picture);
+    assert!(bar.set_bar(BarSet::Model));
+    assert_eq!(bar.mode(), BarMode::Model);
+}
+
+#[test]
+fn the_model_buttons_show_the_switches_of_the_open_model() {
+    let mut bar = Bar::new();
+    bar.set_bar(BarSet::Model);
+    bar.set_width(900.0);
+    let mut v = BarView {
+        facts: BarFacts {
+            has_media: true,
+            profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Model),
+            model: Some(lanterna_core::ModelViewState {
+                triangles: true,
+                wireframe: false,
+                auto_rotate: true,
+                layers: lanterna_core::model3d::ModelLayers::NONE,
+                available: lanterna_core::model3d::ModelLayers::NONE,
+            }),
+            ..BarFacts::default()
+        },
+        ..BarView::default()
+    };
+    bar.apply_view(&v);
+    // A model with no layer has nothing for the gear to list.
+    let gear = bar.widget(WidgetId::Settings).unwrap();
+    assert!(gear.visible && !gear.enabled && !gear.active);
+    for id in [
+        WidgetId::ResetView,
+        WidgetId::Turntable,
+        WidgetId::Wireframe,
+    ] {
+        let w = bar.widget(id).unwrap();
+        assert!(w.visible && w.enabled, "{id:?}");
+        assert!(bar.focus_order().contains(&id), "{id:?}");
+    }
+    assert!(bar.widget(WidgetId::Turntable).unwrap().active);
+    assert!(!bar.widget(WidgetId::Wireframe).unwrap().active);
+    // The switches are the model's: the buttons follow them.
+    v.facts.model = Some(lanterna_core::ModelViewState {
+        triangles: true,
+        wireframe: true,
+        auto_rotate: false,
+        layers: lanterna_core::model3d::ModelLayers::NONE,
+        available: lanterna_core::model3d::ModelLayers::NONE,
+    });
+    bar.apply_view(&v);
+    assert!(!bar.widget(WidgetId::Turntable).unwrap().active);
+    assert!(bar.widget(WidgetId::Wireframe).unwrap().active);
+    // With layers the gear opens, and it is lit while its panel is open.
+    v.facts.model = Some(lanterna_core::ModelViewState {
+        triangles: true,
+        wireframe: true,
+        auto_rotate: false,
+        layers: lanterna_core::model3d::ModelLayers::ALL,
+        available: lanterna_core::model3d::ModelLayers::ALL,
+    });
+    bar.apply_view(&v);
+    let gear = bar.widget(WidgetId::Settings).unwrap();
+    assert!(gear.enabled && !gear.active);
+    assert!(bar.focus_order().contains(&WidgetId::Settings));
+    v.facts.gear_open = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Settings).unwrap().active);
+    v.facts.gear_open = false;
+    // Without a model open the buttons are off.
+    v.facts.model = None;
+    bar.apply_view(&v);
+    assert!(!bar.widget(WidgetId::Wireframe).unwrap().enabled);
+    // The information button is the model's too: lit while its panel is open.
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(info.visible && info.enabled && !info.active);
+    assert!(bar.focus_order().contains(&WidgetId::Info));
+    v.facts.model = Some(lanterna_core::ModelViewState {
+        triangles: true,
+        wireframe: true,
+        auto_rotate: false,
+        layers: lanterna_core::model3d::ModelLayers::NONE,
+        available: lanterna_core::model3d::ModelLayers::NONE,
+    });
+    v.facts.image_info_open = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Info).unwrap().active);
+    v.facts.image_info_open = false;
+    // No other bar has them.
+    v.facts.model = None;
+    bar.apply_view(&v);
+    bar.set_bar(BarSet::Picture);
+    bar.apply_view(&v);
+    assert!(!bar.widget(WidgetId::Wireframe).unwrap().visible);
 }

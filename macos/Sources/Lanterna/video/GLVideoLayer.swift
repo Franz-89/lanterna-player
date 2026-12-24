@@ -63,7 +63,16 @@ final class GLVideoLayer: CAOpenGLLayer {
         if let player = renderer.player, width > 0, height > 0, !renderer.awaitsOutput {
             var framebuffer: GLint = 0
             glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
-            let projection = player.shownProjection()
+            if renderer.drawModel(player: player, framebuffer: framebuffer, width: width, height: height) {
+                // A 3D model: no mpv frame, no colour check, no 360 pass. The renderer leaves its own state saved.
+                glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(framebuffer))
+                glFlush()
+                super.draw(inCGLContext: ctx, pixelFormat: pf, forLayerTime: t, displayTime: ts)
+                onDraw?(false)
+                return
+            }
+            // Only a sphere comes back as a record: a flat video is a plain "nothing".
+            let projection = player.shownSphere()
             let newFrame = renderer.takeFrameReady()
             // A new file's colours are being checked, or its output is switching.
             let pending = renderer.colourPending
@@ -71,7 +80,7 @@ final class GLVideoLayer: CAOpenGLLayer {
             let afterCheck = !pending && renderer.renderAfterCheck
             if !pending { renderer.renderAfterCheck = false }
             let fallbackSize = renderer.videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : renderer.videoSize
-            if projection.isSphere, renderer.sphere.prepare(video: SpherePass.sourceSize(projection: projection, fallback: fallbackSize), float: edr) {
+            if let projection, projection.isSphere, renderer.sphere.prepare(video: SpherePass.sourceSize(projection: projection, fallback: fallbackSize), float: edr) {
                 // 360: mpv renders the flat picture into the offscreen texture (only when it has a new
                 // frame), then the layer shows the perspective view of it.
                 let pass = renderer.sphere
@@ -85,11 +94,20 @@ final class GLVideoLayer: CAOpenGLLayer {
                     glClearColor(0, 0, 0, 1)
                     glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
                 } else {
-                    pass.draw(
-                        .init(
-                            view: player.view(), stereo: projection.stereo, coverageH: projection.coverageH, coverageV: projection.coverageV,
-                            lenses: projection.lenses, eac: projection.eac, level: renderer.levelHorizon),
-                        width: width, height: height)
+                    pass.draw(.init(player: player, projection: projection, level: renderer.levelHorizon), width: width, height: height)
+                }
+            } else if let edit = renderer.edit.prepare(player: player, width: width, height: height, float: edr) {
+                // The photo editor: mpv renders the picture into the offscreen texture, and the layer shows it with
+                // the changes. mpv redraws its last frame when there is no new one, as below.
+                let pass = renderer.edit
+                let result = try? player.renderFrame(fbo: GLint(pass.framebuffer), width: pass.size.width, height: pass.size.height, flipY: false)
+                drewFrame = result ?? false || (afterCheck && result != nil)
+                glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(framebuffer))
+                if result == nil {
+                    glClearColor(0, 0, 0, 1)
+                    glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+                } else {
+                    pass.draw(edit, width: width, height: height)
                 }
             } else {
                 // Always renders: the layer's buffer is fresh on every draw, so mpv redraws its last frame

@@ -3,7 +3,7 @@
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,49 @@ pub enum SyncError {
 }
 
 pub type Progress = Arc<dyn Fn(u8) + Send + Sync>;
+
+/// Steps the progress is reported in: 2 below 20 and 5 above.
+fn progress_step(percent: u8) -> u8 {
+    if percent < 20 {
+        percent / 2 * 2
+    } else {
+        percent / 5 * 5
+    }
+}
+
+/// The progress callback an app gives a run: `report` hears each step once, never going back, and
+/// nothing once `stop` is set.
+pub fn stepped_progress(
+    stop: &Arc<AtomicBool>,
+    report: impl Fn(u8) + Send + Sync + 'static,
+) -> Progress {
+    let stop = Arc::clone(stop);
+    let last = AtomicU8::new(0);
+    Arc::new(move |percent| {
+        let percent = progress_step(percent);
+        if !stop.load(Ordering::Relaxed) && percent > last.fetch_max(percent, Ordering::Relaxed) {
+            report(percent);
+        }
+    })
+}
+
+/// Runs `work` on a thread of its own and hands its result to `done` there. A panic in `work`
+/// reaches `done` as an error instead of ending the thread unheard. An error is returned when the
+/// thread cannot start; `done` is not called then.
+pub fn spawn_worker<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, SyncError> + Send + 'static,
+    done: impl FnOnce(Result<T, SyncError>) + Send + 'static,
+) -> Result<(), SyncError> {
+    std::thread::Builder::new()
+        .name("lanterna-subtitle-sync".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                .unwrap_or_else(|_| Err(SyncError::Failed("worker panicked".into())));
+            done(result);
+        })
+        .map(drop)
+        .map_err(|e| SyncError::Failed(e.to_string()))
+}
 
 impl SyncRequest {
     /// Blocks on ffmpeg and alignment. The callback runs on worker threads and receives 0–100.

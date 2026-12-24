@@ -1,8 +1,10 @@
 use super::*;
 use crate::controls::model::BarView;
+use crate::input::text_of;
 use crate::panels::about::{AboutPanel, Component};
-use crate::panels::settings::{Row, RowId, SettingsPanel};
+use crate::panels::settings::{PanelKind, Row, RowId, test_panel};
 use crate::view360::orient_sphere::OrientView;
+use lanterna_core::controls::BarFacts;
 
 fn playing() -> Model {
     let mut m = Model {
@@ -10,12 +12,16 @@ fn playing() -> Model {
         empty: false,
         ..Model::default()
     };
-    m.bar.set_width(layout::bar_width(1280.0, false));
+    m.bar.set_width(960.0);
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            paused: false,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         position: 83.0,
         duration: 600.0,
-        paused: false,
         volume: 40.0,
         ..BarView::default()
     });
@@ -43,23 +49,27 @@ fn bar_controls_have_the_windows_names_roles_and_values() {
     let mut m = playing();
     let specs = describe(&m, 1280.0, 720.0);
     let table: Vec<(WidgetId, Role, &str)> = vec![
-        (WidgetId::Previous, Role::Button, i18n::acc_previous()),
-        (WidgetId::PlayPause, Role::Button, i18n::acc_pause()),
-        (WidgetId::Next, Role::Button, i18n::acc_next()),
-        (WidgetId::Mute, Role::Button, i18n::acc_mute()),
+        (WidgetId::Previous, Role::Button, text_of("acc_previous")),
+        (WidgetId::PlayPause, Role::Button, text_of("acc_pause")),
+        (WidgetId::Next, Role::Button, text_of("acc_next")),
+        (WidgetId::Mute, Role::Button, text_of("acc_mute")),
         // Closed, but still there for a screen reader.
-        (WidgetId::Volume, Role::Slider, i18n::acc_volume()),
+        (WidgetId::Volume, Role::Slider, text_of("acc_volume")),
         (WidgetId::Elapsed, Role::Button, "Tempo trascorso: 1:23"),
-        (WidgetId::Seek, Role::Slider, i18n::acc_seek()),
+        (WidgetId::Seek, Role::Slider, text_of("acc_seek")),
         (WidgetId::Total, Role::Button, "Durata: 10:00"),
         (
             WidgetId::Subtitles,
             Role::Button,
-            i18n::subtitles_unavailable(),
+            text_of("subtitles_unavailable"),
         ),
         (WidgetId::Settings, Role::Button, i18n::settings_title()),
-        (WidgetId::Pip, Role::Button, i18n::picture_in_picture()),
-        (WidgetId::Fullscreen, Role::Button, i18n::acc_fullscreen()),
+        (WidgetId::Pip, Role::Button, text_of("picture_in_picture")),
+        (
+            WidgetId::Fullscreen,
+            Role::Button,
+            text_of("acc_fullscreen"),
+        ),
     ];
     assert_eq!(
         specs.len(),
@@ -97,26 +107,30 @@ fn bar_controls_have_the_windows_names_roles_and_values() {
 
     // Paused, muted, full screen: the names say what a press does.
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            paused: true,
+            muted: true,
+            fullscreen: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 600.0,
-        paused: true,
-        muted: true,
         volume: 40.0,
-        fullscreen: true,
         ..BarView::default()
     });
     let specs = describe(&m, 1280.0, 720.0);
     assert_eq!(
         find(&specs, Key::Bar(WidgetId::PlayPause)).name,
-        i18n::acc_play()
+        text_of("acc_play")
     );
     assert_eq!(
         find(&specs, Key::Bar(WidgetId::Mute)).name,
-        i18n::acc_unmute()
+        text_of("acc_unmute")
     );
     assert_eq!(
         find(&specs, Key::Bar(WidgetId::Fullscreen)).name,
-        i18n::acc_windowed()
+        text_of("acc_windowed")
     );
     assert_eq!(
         find(&specs, Key::Bar(WidgetId::Volume))
@@ -137,10 +151,14 @@ fn a_playing_seek_bar_holds_its_value_between_seeks() {
     let seek = |specs: &[Spec]| find(specs, Key::Bar(WidgetId::Seek)).clone();
     let at = |m: &mut Model, position: f64, paused: bool| {
         m.bar.apply_view(&BarView {
-            has_media: true,
+            facts: BarFacts {
+                has_media: true,
+                paused,
+                has_duration: true,
+                ..BarFacts::default()
+            },
             position,
             duration: 600.0,
-            paused,
             volume: 40.0,
             ..BarView::default()
         });
@@ -183,7 +201,7 @@ fn a_playing_seek_bar_holds_its_value_between_seeks() {
 fn bounds_follow_the_drawn_bar() {
     let m = playing();
     let specs = describe(&m, 1280.0, 720.0);
-    let bar = layout::bar_rect(1280.0, 720.0, 0.0, false);
+    let bar = m.bar_rect(1280.0, 720.0);
     let play = m.bar.widget(WidgetId::PlayPause).unwrap().rect;
     let b = find(&specs, Key::Bar(WidgetId::PlayPause)).bounds;
     assert_eq!(
@@ -202,7 +220,11 @@ fn the_focus_ring_is_the_focused_control_unless_a_panel_has_the_keyboard() {
         .map(|s| s.key)
         .collect();
     assert_eq!(focused, vec![Key::Bar(WidgetId::Volume)]);
-    m.panel = Some(Panel::Settings(SettingsPanel::new(Vec::new(), 600.0)));
+    m.panel = Some(Panel::Settings(test_panel(
+        PanelKind::Settings,
+        Vec::new(),
+        600.0,
+    )));
     m.panel_open = true;
     let specs = describe(&m, 1280.0, 720.0);
     assert!(!find(&specs, Key::Bar(WidgetId::Volume)).focused);
@@ -218,7 +240,11 @@ fn pip_bar_has_restore_play_and_close() {
     // In the order of the bar's widgets, as on Windows (and as Tab goes).
     assert_eq!(
         names,
-        vec![i18n::pip_restore(), i18n::acc_pause(), i18n::pip_close()]
+        vec![
+            text_of("pip_restore"),
+            text_of("acc_pause"),
+            text_of("pip_close")
+        ]
     );
     assert!(specs.iter().all(|s| s.role == Role::Button));
 }
@@ -233,8 +259,9 @@ fn the_audio_window_names_its_title_details_and_player_controls() {
         details: "Artist \u{b7} Album".into(),
         cover: None,
     });
-    m.bar.set_audio(true);
-    m.bar.set_width(layout::audio_bar_width(440.0, 160.0));
+    m.bar
+        .set_bar(lanterna_core::media::profile::BarSet::Compact);
+    m.bar.set_width(264.0);
     let specs = describe(&m, 440.0, 207.0);
     let title = find(&specs, Key::AudioTitle);
     assert_eq!((title.role, title.name.as_str()), (Role::Label, "Song"));
@@ -283,7 +310,6 @@ fn rows() -> Vec<Row> {
         Row {
             id: RowId::AudioLanguage,
             detail: None,
-            disabled: Vec::new(),
             label: "Lingua audio",
             hint: None,
             control: Control::Stepper {
@@ -294,18 +320,18 @@ fn rows() -> Vec<Row> {
         Row {
             id: RowId::SubtitleMode,
             detail: None,
-            disabled: Vec::new(),
             label: "Sottotitoli",
             hint: None,
             control: Control::Segmented {
                 options: vec!["Auto".into(), "Sempre".into(), "Mai".into()],
                 selected: 2,
+                disabled: Vec::new(),
+                stored: None,
             },
         },
         Row {
             id: RowId::RememberPosition,
             detail: None,
-            disabled: Vec::new(),
             label: "Riprendi",
             hint: Some("Dal punto lasciato"),
             control: Control::Switch { on: true },
@@ -316,7 +342,7 @@ fn rows() -> Vec<Row> {
 #[test]
 fn settings_rows_mirror_the_windows_controls() {
     let mut m = Model::default();
-    let mut p = SettingsPanel::new(rows(), 600.0);
+    let mut p = test_panel(PanelKind::Settings, rows(), 600.0);
     p.focus = Stop::Row(1);
     m.panel = Some(Panel::Settings(p));
     m.panel_open = true;
@@ -431,15 +457,15 @@ fn an_action_row_is_a_button_that_says_its_value() {
     let row = Row {
         id: RowId::SpeechSpace,
         detail: None,
-        disabled: Vec::new(),
         label: "Spazio",
         hint: None,
         control: Control::Action {
             value: "190 MB".into(),
             button: "Elimina",
+            enabled: true,
         },
     };
-    let mut p = SettingsPanel::new(vec![row], 600.0);
+    let mut p = test_panel(PanelKind::Settings, vec![row], 600.0);
     p.focus = Stop::Row(0);
     m.panel = Some(Panel::Settings(p));
     m.panel_open = true;
@@ -458,7 +484,7 @@ fn about_panel_lists_buttons_version_and_components() {
         version: "0.40".into(),
         licence: "LGPL".into(),
     }];
-    let mut a = AboutPanel::new(components, true, false, 600.0);
+    let mut a = AboutPanel::new("1.0", components, true, false, 600.0);
     a.focus = AboutPart::Licences;
     let version = format!("{} {}", i18n::about_version(), a.version);
     m.panel = Some(Panel::About(a));
@@ -489,7 +515,12 @@ fn about_panel_lists_buttons_version_and_components() {
 fn shortcuts_panel_lists_the_close_button_then_headings_and_shortcuts() {
     i18n::set_language(i18n::Lang::En);
     let mut m = Model::default();
-    let panel = ShortcutsPanel::new(700.0, 600.0, &|t: &str, _| t.len() as f32 * 7.0);
+    let groups = lanterna_core::input::shortcut_groups(
+        lanterna_core::input::Platform::Linux,
+        &text_of,
+        false,
+    );
+    let panel = ShortcutsPanel::new(groups, 700.0, 600.0, &|t: &str, _| t.len() as f32 * 7.0);
     let spoken = panel.items();
     m.panel = Some(Panel::Shortcuts(panel));
     m.panel_open = true;
@@ -569,31 +600,31 @@ fn playlist_panel_lists_the_close_button_the_list_and_its_rows() {
 
 #[test]
 fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
-    use crate::menus::{MenuState, TrackItem};
-    use crate::panels::gear::{GearPanel, GearState, GearView};
+    use crate::menus::{MenuFacts, MenuState, TrackItem};
+    use crate::panels::gear::{GearPage, gear_panel};
     i18n::set_language(i18n::Lang::En);
-    let state = GearState {
-        menu: MenuState {
+    let state = MenuState {
+        facts: MenuFacts {
             has_media: true,
-            audio: vec![
-                TrackItem {
-                    id: 1,
-                    label: "English".into(),
-                },
-                TrackItem {
-                    id: 2,
-                    label: "Italian".into(),
-                },
-            ],
-            audio_current: Some(2),
-            speed: 1.5,
-            ..MenuState::default()
+            ..MenuFacts::default()
         },
-        ..GearState::default()
+        audio: vec![
+            TrackItem {
+                id: 1,
+                label: "English".into(),
+            },
+            TrackItem {
+                id: 2,
+                label: "Italian".into(),
+            },
+        ],
+        audio_current: Some(2),
+        speed: 1.5,
+        ..MenuState::default()
     };
     let mut m = playing();
     m.panel_open = true;
-    m.panel = Some(Panel::Gear(GearPanel::new(&state, 500.0, Some(1), true)));
+    m.panel = Some(Panel::Gear(gear_panel(&state, 500.0, 1, true)));
     let specs = describe(&m, 1280.0, 720.0);
     let gear: Vec<_> = specs
         .iter()
@@ -613,8 +644,8 @@ fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
     assert!(find(&specs, Key::GearItem(0)).focused);
 
     // A sub-page has a Back button that names the page, and its choices are radio buttons.
-    let mut panel = GearPanel::new(&state, 500.0, Some(1), true);
-    panel.open_subpanel(GearView::Audio, &state);
+    let mut panel = gear_panel(&state, 500.0, 1, true);
+    panel.open_subpanel(GearPage::Audio, &state);
     m.panel = Some(Panel::Gear(panel));
     let specs = describe(&m, 1280.0, 720.0);
     let back = find(&specs, Key::GearBack);
@@ -632,10 +663,64 @@ fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
 }
 
 #[test]
+fn the_layers_of_a_model_gear_are_switches_that_follow_their_state() {
+    use crate::menus::{MenuFacts, MenuState};
+    use crate::panels::gear::gear_panel;
+    use lanterna_core::ModelViewState;
+    use lanterna_core::model3d::{ModelLayer, ModelLayers};
+    i18n::set_language(i18n::Lang::En);
+    let state = |layers| MenuState {
+        facts: MenuFacts {
+            has_media: true,
+            profile: lanterna_core::MediaProfile::for_kind(
+                lanterna_core::media::formats::MediaKind::Model,
+            ),
+            model: Some(ModelViewState {
+                triangles: true,
+                wireframe: false,
+                auto_rotate: false,
+                layers,
+                available: ModelLayers::only(ModelLayer::Color).with(ModelLayer::Glow),
+            }),
+            ..MenuFacts::default()
+        },
+        ..MenuState::default()
+    };
+    let mut m = playing();
+    m.panel_open = true;
+    let panel = gear_panel(&state(ModelLayers::only(ModelLayer::Color)), 500.0, 1, true);
+    m.panel = Some(Panel::Gear(panel));
+    let specs = describe(&m, 1280.0, 720.0);
+    let rows: Vec<_> = specs
+        .iter()
+        .filter(|s| matches!(s.key, Key::GearItem(_)))
+        .map(|s| (s.role, s.checked, s.focusable))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Role::Switch, Some(true), true),
+            (Role::Switch, Some(false), true)
+        ]
+    );
+    // The panel is rebuilt in place when a key or the menu switches a layer; the row keeps its place.
+    if let Some(Panel::Gear(g)) = m.panel.as_mut() {
+        g.refresh(&state(ModelLayers::ALL));
+    }
+    let specs = describe(&m, 1280.0, 720.0);
+    assert_eq!(find(&specs, Key::GearItem(1)).checked, Some(true));
+    assert!(find(&specs, Key::GearItem(0)).focused);
+}
+
+#[test]
 fn volume_slider_reaches_130_locally_and_100_while_casting() {
     let mut m = playing();
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 600.0,
         volume: 125.0,
         ..BarView::default()
@@ -647,10 +732,14 @@ fn volume_slider_reaches_130_locally_and_100_while_casting() {
         .unwrap();
     assert_eq!((r.max, r.now), (130.0, 125.0));
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            casting: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 600.0,
         volume: 80.0,
-        casting: true,
         ..BarView::default()
     });
     let specs = describe(&m, 1280.0, 720.0);
@@ -659,7 +748,6 @@ fn volume_slider_reaches_130_locally_and_100_while_casting() {
         .clone()
         .unwrap();
     assert_eq!((r.max, r.now), (100.0, 80.0));
-    assert_eq!((volume_max(false), volume_max(true)), (130.0, 100.0));
 }
 
 #[test]
@@ -701,7 +789,11 @@ fn the_speaker_and_the_slider_are_off_and_say_why_while_the_receiver_sets_the_vo
         assert_eq!(s.description, None);
     }
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 600.0,
         volume: 40.0,
         passthrough: true,
@@ -720,10 +812,14 @@ fn the_speaker_and_the_slider_are_off_and_say_why_while_the_receiver_sets_the_vo
     assert!(find(&specs, Key::Bar(WidgetId::PlayPause)).enabled);
     // A mute that was set before still comes off: the speaker stays usable, the slider does not.
     m.bar.apply_view(&BarView {
-        has_media: true,
+        facts: BarFacts {
+            has_media: true,
+            muted: true,
+            has_duration: true,
+            ..BarFacts::default()
+        },
         duration: 600.0,
         volume: 40.0,
-        muted: true,
         passthrough: true,
         ..BarView::default()
     });
@@ -735,8 +831,9 @@ fn the_speaker_and_the_slider_are_off_and_say_why_while_the_receiver_sets_the_vo
 #[test]
 fn the_statistics_panel_is_named_and_its_facts_read_as_label_and_value() {
     let mut m = playing();
-    m.panel = Some(Panel::Settings(SettingsPanel::statistics(
-        crate::panels::statistics::statistics_rows(None),
+    m.panel = Some(Panel::Settings(test_panel(
+        PanelKind::Statistics,
+        lanterna_core::panels::statistics::statistics_rows(None, &text_of),
         600.0,
     )));
     m.panel_open = true;
@@ -757,10 +854,10 @@ fn the_statistics_panel_is_named_and_its_facts_read_as_label_and_value() {
 fn the_phone_remote_panel_describes_its_qr_code_with_the_link() {
     let mut m = playing();
     let link = "http://192.168.1.5:4000/r/abc/";
-    m.panel = Some(Panel::Settings(SettingsPanel::remote(
-        crate::remote::panel::remote_rows(link, "abc", &["192.168.1.9".into()]),
+    m.panel = Some(Panel::Settings(test_panel(
+        PanelKind::Remote,
+        lanterna_core::panels::remote::remote_rows(link, "abc", &["192.168.1.9".into()], &text_of),
         600.0,
-        None,
     )));
     m.panel_open = true;
     let specs = describe(&m, 1280.0, 720.0);
@@ -780,4 +877,68 @@ fn the_phone_remote_panel_describes_its_qr_code_with_the_link() {
         find(&specs, Key::Row(3)).description.as_deref(),
         Some("192.168.1.9")
     );
+}
+
+#[test]
+fn the_information_button_is_a_switch_named_after_its_panel_and_on_while_it_is_open() {
+    let mut m = playing();
+    m.bar
+        .set_bar(lanterna_core::media::profile::BarSet::Picture);
+    let mut view = BarView {
+        facts: BarFacts {
+            has_media: true,
+            profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
+            ..BarFacts::default()
+        },
+
+        ..BarView::default()
+    };
+    m.bar.apply_view(&view);
+    let specs = describe(&m, 1280.0, 720.0);
+    let info = find(&specs, Key::Bar(WidgetId::Info));
+    assert_eq!(info.role, Role::Switch);
+    assert_eq!(info.name, i18n::text(i18n::Key::ImageInfo));
+    assert_eq!(info.checked, Some(false));
+    assert!(info.enabled && info.focusable);
+    view.facts.image_info_open = true;
+    m.bar.apply_view(&view);
+    let specs = describe(&m, 1280.0, 720.0);
+    assert_eq!(find(&specs, Key::Bar(WidgetId::Info)).checked, Some(true));
+}
+
+#[test]
+fn the_motion_button_is_a_switch_named_after_what_it_does_and_on_while_the_clip_plays() {
+    i18n::set_language(i18n::Lang::En);
+    let mut m = playing();
+    m.bar
+        .set_bar(lanterna_core::media::profile::BarSet::Picture);
+    let mut view = BarView {
+        facts: BarFacts {
+            has_media: true,
+            profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
+            ..BarFacts::default()
+        },
+
+        ..BarView::default()
+    };
+    m.bar.apply_view(&view);
+    let specs = describe(&m, 1280.0, 720.0);
+    assert!(
+        specs.iter().all(|s| s.key != Key::Bar(WidgetId::Motion)),
+        "a picture without a clip has no motion button"
+    );
+    view.facts.can_motion = true;
+    m.bar.apply_view(&view);
+    let specs = describe(&m, 1280.0, 720.0);
+    let motion = find(&specs, Key::Bar(WidgetId::Motion));
+    assert_eq!(motion.role, Role::Switch);
+    assert_eq!(motion.name, i18n::text(i18n::Key::MotionPlay));
+    assert_eq!(motion.checked, Some(false));
+    assert!(motion.enabled && motion.focusable);
+    view.facts.motion = true;
+    m.bar.apply_view(&view);
+    let specs = describe(&m, 1280.0, 720.0);
+    let motion = find(&specs, Key::Bar(WidgetId::Motion));
+    assert_eq!(motion.name, i18n::text(i18n::Key::MotionStop));
+    assert_eq!(motion.checked, Some(true));
 }

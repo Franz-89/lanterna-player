@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// The gear panel: the glass layer with the rows drawn on top. Paints `GearPanelModel`; the model decides everything
 /// else. Port of `GearPanel::draw` in `windows/src/panels/gear/gear_panel.rs`. Built on first open, never at launch.
@@ -52,13 +53,15 @@ final class GearPanelView: GlassPanelView {
         setAccessibilityLabel(Strings.settingsTitle)
         if result != .unchanged {
             content.needsDisplay = true
-            if result == .structureChanged { content.refreshAccessibility() }
+            // A switch that flipped is an `.updated` refresh: its value is read again too.
+            content.refreshAccessibility()
         }
         return result
     }
 
-    func setMaxHeight(_ height: CGFloat) {
-        content.model.setMaxHeight(height)
+    func setSize(width: CGFloat, maxHeight: CGFloat) {
+        content.model.width = width
+        content.model.setMaxHeight(maxHeight)
         content.needsDisplay = true
     }
 }
@@ -101,11 +104,14 @@ final class GearContentView: PaintedPanelContentView<GearPanelModel> {
         for (i, item) in model.items.enumerated() where !item.isDivider {
             let visible = model.visibleItemRect(i)
             let label = item.valueText.map { Strings.format(.accTime, ["label": item.label, "time": $0]) } ?? item.label
+            // A switch says on or off, like the toggles of the bar; a choice among others says it is selected.
+            var value: Any? = item.valueText
+            if item.isSwitch { value = item.checkedState == true ? 1 : 0 }
             let row = panelElement(
-                role: .menuItem, label: label, rect: visible ?? model.itemRect(i), value: item.valueText, enabled: item.enabled,
-                press: item.isInteractive ? { [weak self] in self?.activate(.item(i)) } : nil)
-            if let checked = item.checkedState { row.setAccessibilitySelected(checked) }
-            if item.subpanelTarget != nil { row.setAccessibilityExpanded(false) }
+                role: item.isSwitch ? .checkBox : .menuItem, label: label, rect: visible ?? model.itemRect(i), value: value,
+                enabled: item.enabled, press: item.isInteractive ? { [weak self] in self?.activate(.item(i)) } : nil)
+            if !item.isSwitch, let checked = item.checkedState { row.setAccessibilitySelected(checked) }
+            if item.target != nil { row.setAccessibilityExpanded(false) }
             if visible == nil { row.setAccessibilityFrame(.zero) }
             out.append(row)
         }
@@ -135,15 +141,15 @@ final class GearContentView: PaintedPanelContentView<GearPanelModel> {
                     font: titleFont, color: Theme.text, alignment: .left)
             }
             if model.focusVisible, model.focus == .back { PanelPaint.focus(ctx, back, radius: radius) }
-            PanelPaint.fill(ctx, CGRect(x: 0, y: back.maxY, width: Theme.gearW, height: hairline), radius: 0, Theme.buttonBorder)
+            PanelPaint.fill(ctx, CGRect(x: 0, y: back.maxY, width: model.width, height: hairline), radius: 0, Theme.buttonBorder)
         }
         ctx.saveGState()
-        ctx.clip(to: CGRect(x: 0, y: model.viewTop, width: Theme.gearW, height: model.viewportHeight))
+        ctx.clip(to: CGRect(x: 0, y: model.viewTop, width: model.width, height: model.viewportHeight))
         drawItems(ctx, radius: radius, hairline: hairline)
         ctx.restoreGState()
         if model.maxScroll > 0, model.viewportHeight > 0 {
             PanelPaint.scrollThumb(
-                ctx, x: Theme.gearW - 6, top: model.viewTop, viewport: model.viewportHeight, offset: model.scroll,
+                ctx, x: model.width - 6, top: model.viewTop, viewport: model.viewportHeight, offset: model.scroll,
                 maximum: model.maxScroll, minimumHeight: min(12, model.viewportHeight))
         }
     }
@@ -160,9 +166,9 @@ final class GearContentView: PaintedPanelContentView<GearPanelModel> {
             let textColor = item.enabled ? Theme.text : Theme.iconDisabled
             let iconColor = item.enabled ? Theme.icon : Theme.iconDisabled
             switch item.kind {
-            case .subpanel(_, let icon, let value):
+            case .page(let target, let value):
                 let labelX: CGFloat
-                if let icon {
+                if let icon = target.icon {
                     drawIcon(icon, size: Theme.barIconSize, in: CGRect(x: r.minX + 10, y: r.minY, width: Theme.barIconSize, height: r.height), color: iconColor)
                     labelX = r.minX + 44
                 } else {

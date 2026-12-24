@@ -1,36 +1,14 @@
 //! MP4 / MOV boxes: the generic box walker and the 360 metadata boxes.
 
 use super::*;
+use crate::common::binary::bmff::{
+    BoxHdr, VISUAL_ENTRY_FIELDS, Walk, children, find_moov, mem_boxes, track_entry,
+};
+use crate::common::binary::bytes::{be_i32, be32};
+use crate::common::binary::read_at;
 
-/// Movie duration from `mvhd`, skipping the media data even when the box follows it.
-pub(crate) fn movie_duration(path: &Path) -> Option<f64> {
-    let mut file = File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    let mut steps = 0;
-    let moov = find_moov(&mut file, len, &mut steps)?;
-    let header = children(&mut file, moov.content(), moov.end(), len, &mut steps, 64)
-        .into_iter()
-        .find(|h| &h.kind == b"mvhd")?;
-    let pos = header.content();
-    let version = read_at(&mut file, pos, 1, header.end())?[0];
-    let (scale, duration) = match version {
-        0 => {
-            let data = read_at(&mut file, pos + 12, 8, header.end())?;
-            let duration = be32(&data, 4)?;
-            (
-                be32(&data, 0)?,
-                (duration != u32::MAX).then_some(u64::from(duration))?,
-            )
-        }
-        1 => {
-            let data = read_at(&mut file, pos + 20, 12, header.end())?;
-            let duration = u64::from_be_bytes(data[4..].try_into().ok()?);
-            (be32(&data, 0)?, (duration != u64::MAX).then_some(duration)?)
-        }
-        _ => return None,
-    };
-    (scale > 0 && duration > 0).then(|| duration as f64 / f64::from(scale))
-}
+/// Most boxes read from the in-memory `sv3d` and `proj` lists.
+const MEM_BOXES: usize = 64;
 
 /// Whether an MP4 or MOV file holds multilayer HEVC (MV-HEVC, iPhone spatial video): a video sample
 /// entry that carries an `lhvC` box next to the `hvcC` one. Only boxes are read, with the same bounds as
@@ -65,124 +43,16 @@ pub(super) fn multilayer_in<R: Read + Seek>(r: &mut R, len: u64) -> bool {
 }
 
 fn trak_has_lhvc<R: Read + Seek>(r: &mut R, trak: &BoxHdr, len: u64, steps: &mut usize) -> bool {
-    let find = |r: &mut R, parent: &BoxHdr, kind: &[u8; 4], steps: &mut usize| {
-        children(r, parent.content(), parent.end(), len, steps, 32)
-            .into_iter()
-            .find(|k| &k.kind == kind)
-    };
-    let Some(mdia) = find(r, trak, b"mdia", steps) else {
+    let Some(entry) = track_entry(r, trak, len, steps, Walk::Lenient).and_then(|t| t.entry) else {
         return false;
     };
-    let Some(minf) = find(r, &mdia, b"minf", steps) else {
-        return false;
-    };
-    let Some(stbl) = find(r, &minf, b"stbl", steps) else {
-        return false;
-    };
-    let Some(stsd) = find(r, &stbl, b"stsd", steps) else {
-        return false;
-    };
-    // full box (4) + entry count (4), then the first sample entry (78 bytes of fields, then boxes).
-    let Some(entry) = box_header(r, stsd.content() + 8, stsd.end(), len) else {
-        return false;
-    };
-    let first = entry.content() + 78;
-    if entry.end() > stsd.end() || first > entry.end() {
+    let first = entry.content() + VISUAL_ENTRY_FIELDS;
+    if first > entry.end() {
         return false;
     }
     children(r, first, entry.end(), len, steps, 32)
         .iter()
         .any(|k| &k.kind == b"lhvC")
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct BoxHdr {
-    pub(crate) pos: u64,
-    /// Whole box, header included.
-    pub(crate) size: u64,
-    pub(crate) kind: [u8; 4],
-    pub(crate) hdr: u64,
-}
-
-impl BoxHdr {
-    pub(crate) fn end(&self) -> u64 {
-        self.pos + self.size
-    }
-    pub(crate) fn content(&self) -> u64 {
-        self.pos + self.hdr
-    }
-}
-
-/// Reads the header of the box at `pos` inside a parent ending at `end`.
-pub(crate) fn box_header<R: Read + Seek>(
-    r: &mut R,
-    pos: u64,
-    end: u64,
-    len: u64,
-) -> Option<BoxHdr> {
-    if pos.checked_add(8)? > end {
-        return None;
-    }
-    let b = read_at(r, pos, 8, len)?;
-    let size32 = u64::from(be32(&b, 0)?);
-    let kind: [u8; 4] = b[4..8].try_into().ok()?;
-    let (size, hdr) = match size32 {
-        0 => (end - pos, 8),
-        1 => {
-            let e = read_at(r, pos + 8, 8, len)?;
-            (u64::from_be_bytes(e.try_into().ok()?), 16)
-        }
-        n => (n, 8),
-    };
-    // `end()` is `pos + size`: a size that overflows it would panic in debug builds.
-    if size < hdr || pos.checked_add(size).is_none() {
-        return None;
-    }
-    Some(BoxHdr {
-        pos,
-        size,
-        kind,
-        hdr,
-    })
-}
-
-/// Direct children of `parent` (a box whose content is a plain list of boxes), at most `max` of them.
-pub(crate) fn children<R: Read + Seek>(
-    r: &mut R,
-    content: u64,
-    end: u64,
-    len: u64,
-    steps: &mut usize,
-    max: usize,
-) -> Vec<BoxHdr> {
-    let mut out = Vec::new();
-    let mut pos = content;
-    while out.len() < max && *steps < MAX_STEPS {
-        *steps += 1;
-        let Some(h) = box_header(r, pos, end, len) else {
-            break;
-        };
-        if h.end() > end {
-            break;
-        }
-        pos = h.end();
-        out.push(h);
-    }
-    out
-}
-
-/// Finds a complete top-level `moov` box by skipping media data.
-pub(crate) fn find_moov<R: Read + Seek>(r: &mut R, len: u64, steps: &mut usize) -> Option<BoxHdr> {
-    let mut pos = 0u64;
-    while *steps < MAX_STEPS {
-        *steps += 1;
-        let h = box_header(r, pos, len, len)?;
-        if &h.kind == b"moov" {
-            return (h.end() <= len).then_some(h);
-        }
-        pos = h.end();
-    }
-    None
 }
 
 pub(super) fn detect_mp4<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> {
@@ -234,38 +104,26 @@ fn parse_trak<R: Read + Seek>(
     for k in &kids {
         match &k.kind {
             b"uuid" if v1.is_none() => v1 = read_xmp(r, k, len),
-            b"mdia" if v2.is_none() => v2 = parse_mdia(r, k, len, steps),
+            b"mdia" if v2.is_none() => v2 = parse_video_entry(r, trak, len, steps),
             _ => {}
         }
     }
     v2.or(v1)
 }
 
-fn parse_mdia<R: Read + Seek>(
+/// The `st3d` and `sv3d` boxes of the first sample entry of a video track.
+fn parse_video_entry<R: Read + Seek>(
     r: &mut R,
-    mdia: &BoxHdr,
+    trak: &BoxHdr,
     len: u64,
     steps: &mut usize,
 ) -> Option<Projection> {
-    let kids = children(r, mdia.content(), mdia.end(), len, steps, 16);
-    let hdlr = kids.iter().find(|k| &k.kind == b"hdlr")?;
-    // full box (4) + pre_defined (4) + handler_type (4)
-    let h = read_at(r, hdlr.content(), 12, len)?;
-    if &h[8..12] != b"vide" {
+    let track = track_entry(r, trak, len, steps, Walk::Lenient)?;
+    if track.handler? != *b"vide" {
         return None;
     }
-    let minf = kids.iter().find(|k| &k.kind == b"minf")?;
-    let kids = children(r, minf.content(), minf.end(), len, steps, 16);
-    let stbl = kids.iter().find(|k| &k.kind == b"stbl")?;
-    let kids = children(r, stbl.content(), stbl.end(), len, steps, 32);
-    let stsd = kids.iter().find(|k| &k.kind == b"stsd")?;
-    // full box (4) + entry count (4), then the first sample entry.
-    let entry = box_header(r, stsd.content() + 8, stsd.end(), len)?;
-    if entry.end() > stsd.end() {
-        return None;
-    }
-    // A visual sample entry has 78 bytes of fields after its header; the extension boxes follow.
-    let first = entry.content() + 78;
+    let entry = track.entry?;
+    let first = entry.content() + VISUAL_ENTRY_FIELDS;
     if first > entry.end() {
         return None;
     }
@@ -291,39 +149,6 @@ fn parse_mdia<R: Read + Seek>(
     Some(p)
 }
 
-/// Iterates the boxes of an in-memory box list as `(type, payload)`.
-fn mem_boxes(buf: &[u8]) -> Vec<([u8; 4], &[u8])> {
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    while pos + 8 <= buf.len() && out.len() < 64 {
-        let Some(size) = be32(buf, pos) else { break };
-        let kind: [u8; 4] = match buf[pos + 4..pos + 8].try_into() {
-            Ok(k) => k,
-            Err(_) => break,
-        };
-        let (size, hdr) = match size {
-            0 => (buf.len() - pos, 8),
-            1 => match buf
-                .get(pos + 8..pos + 16)
-                .and_then(|b| <[u8; 8]>::try_from(b).ok())
-            {
-                Some(b) => (
-                    usize::try_from(u64::from_be_bytes(b)).unwrap_or(usize::MAX),
-                    16,
-                ),
-                None => break,
-            },
-            n => (n as usize, 8),
-        };
-        if size < hdr || pos.checked_add(size).is_none_or(|e| e > buf.len()) {
-            break;
-        }
-        out.push((kind, &buf[pos + hdr..pos + size]));
-        pos += size;
-    }
-    out
-}
-
 /// Payload of an `st3d` box (after its header).
 pub(crate) fn parse_st3d(payload: &[u8]) -> Option<StereoLayout> {
     Some(match *payload.get(4)? {
@@ -335,14 +160,14 @@ pub(crate) fn parse_st3d(payload: &[u8]) -> Option<StereoLayout> {
 
 /// Payload of an `sv3d` box (after its header): `svhd`, then `proj` with `prhd` and the projection box.
 pub(crate) fn parse_sv3d(payload: &[u8]) -> Option<Projection> {
-    let proj = mem_boxes(payload)
+    let proj = mem_boxes(payload, MEM_BOXES)
         .into_iter()
         .find(|(k, _)| k == b"proj")?
         .1;
     let mut pose = (0.0, 0.0, 0.0);
     let mut kind = None;
     let mut coverage = (360.0, 180.0);
-    for (k, p) in mem_boxes(proj) {
+    for (k, p) in mem_boxes(proj, MEM_BOXES) {
         match &k {
             b"prhd" => {
                 // version/flags (4) + yaw, pitch, roll as 16.16 fixed point
@@ -380,31 +205,18 @@ pub(crate) fn parse_xmp_uuid(payload: &[u8]) -> Option<Projection> {
     parse_xmp(&String::from_utf8_lossy(&payload[16..]))
 }
 
-/// Value of an XMP property written either as `<name>value</name>` or `name="value"`.
-fn xmp_value<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
-    let open = format!("<{name}>");
-    if let Some(i) = xml.find(&open) {
-        let rest = &xml[i + open.len()..];
-        return Some(rest[..rest.find('<')?].trim());
-    }
-    let attr = format!("{name}=\"");
-    let i = xml.find(&attr)?;
-    let rest = &xml[i + attr.len()..];
-    Some(rest[..rest.find('"')?].trim())
-}
-
 /// Parses a Google Spherical Video V1 XMP packet.
 pub(crate) fn parse_xmp(xml: &str) -> Option<Projection> {
-    if !xmp_value(xml, "GSpherical:Spherical")?.eq_ignore_ascii_case("true") {
+    if !crate::common::xmp::value(xml, "GSpherical:Spherical")?.eq_ignore_ascii_case("true") {
         return None;
     }
-    let kind = match xmp_value(xml, "GSpherical:ProjectionType") {
+    let kind = match crate::common::xmp::value(xml, "GSpherical:ProjectionType") {
         Some(t) if t.eq_ignore_ascii_case("equirectangular") => ProjectionKind::Equirectangular,
         Some(t) if t.eq_ignore_ascii_case("cubemap") => ProjectionKind::Cubemap,
         Some(_) => ProjectionKind::Mesh,
         None => ProjectionKind::Equirectangular, // V1 files are equirectangular
     };
-    let stereo = match xmp_value(xml, "GSpherical:StereoMode")
+    let stereo = match crate::common::xmp::value(xml, "GSpherical:StereoMode")
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
@@ -412,7 +224,7 @@ pub(crate) fn parse_xmp(xml: &str) -> Option<Projection> {
         Some("left-right") => StereoLayout::LeftRight,
         _ => StereoLayout::Mono,
     };
-    let num = |name: &str| xmp_value(xml, name).and_then(|v| v.parse::<f64>().ok());
+    let num = |name: &str| crate::common::xmp::value(xml, name).and_then(|v| v.parse::<f64>().ok());
     let pose = (
         num("GSpherical:InitialViewHeadingDegrees").unwrap_or(0.0),
         num("GSpherical:InitialViewPitchDegrees").unwrap_or(0.0),

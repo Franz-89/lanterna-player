@@ -1,56 +1,40 @@
-//! What the controls show: the bar's widgets and how a playback view fills them (mirrors
-//! windows/src/controls/bottom_bar.rs `BarView` / `apply_view`). No GTK in here.
+//! What the controls show: the bar's widgets and how a playback view fills them. Their layout is
+//! core's. No GTK in here.
 
-use super::layout::{
-    BarMode, LayoutParams, Rect, Shape, WidgetId, compute_layout_params, shape_of,
-};
-use super::volume::{NORMAL_FRACTION, NORMAL_VOLUME};
+use super::layout::{BarMode, Rect, WidgetId};
 use crate::draw::icons::Icon;
+use crate::i18n;
+use crate::input::text_of;
 use crate::platform::util::fmt_bar_time;
 use crate::series::prompts::Prompt;
-use crate::{i18n, theme};
-use lanterna_core::{MediaProfile, VOLUME_MAX};
+use lanterna_core::controls::{
+    BarFacts, BarLayout, LayoutParams, bar_layout, nearest_usable, place_prompts, rough_time_width,
+    time_width, widest_times,
+};
+use lanterna_core::media::profile::BarSet;
+use lanterna_core::{VOLUME_MAX, VOLUME_NORMAL};
 
 pub use lanterna_core::library::playlist::AbLoop;
 
-/// The label of the A-B menu entry: what the next press does.
-pub fn ab_menu_key(ab: AbLoop) -> crate::i18n::Key {
-    match ab {
-        AbLoop::Off => crate::i18n::Key::MenuRepeatAb,
-        AbLoop::Point(_) => crate::i18n::Key::MenuSetPointB,
-        AbLoop::Range(_, _) => crate::i18n::Key::MenuClearAb,
-    }
-}
+mod view;
+
+/// Where 100 % is on the local volume slider: the mark that splits its track.
+const NORMAL_FRACTION: f32 = (VOLUME_NORMAL / VOLUME_MAX) as f32;
+
+/// The buttons above the bar, in the order they are visited.
+const PROMPTS: [WidgetId; 2] = [WidgetId::Skip, WidgetId::NextPlay];
 
 /// What the bar shows; built by the controls from the playback state.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BarView {
-    pub has_media: bool,
-    /// What the kind of the open file allows.
-    pub profile: MediaProfile,
+    /// What the controls depend on.
+    pub facts: BarFacts,
     pub position: f64,
     pub duration: f64,
     pub buffered: f64,
-    pub paused: bool,
-    /// Playback reached the end: play / pause offers to start again.
-    pub ended: bool,
     pub volume: f64,
-    pub muted: bool,
-    pub has_previous: bool,
-    pub has_next: bool,
-    /// The file has at least one subtitle track.
-    pub has_subtitles: bool,
-    pub subtitles_on: bool,
-    /// The settings are open: the gear shows it.
-    pub gear_open: bool,
-    /// A TV is known and a file is open: the cast button is shown.
-    pub cast_available: bool,
-    /// The window is a remote control for a TV.
-    pub casting: bool,
     /// The sound goes undecoded to a receiver: only it sets the volume.
     pub passthrough: bool,
-    pub fullscreen: bool,
-    pub show_remaining: bool,
     /// Chapter start times in seconds.
     pub chapters: Vec<f64>,
     /// The A-B repeat, drawn on the seek bar.
@@ -122,7 +106,7 @@ impl Widget {
     }
 
     pub fn is_interactive(&self) -> bool {
-        self.visible && self.enabled && (shape_of(self.id) != Shape::Label || self.clickable)
+        self.visible && self.enabled && (!self.id.is_time() || self.clickable)
     }
 
     pub fn slider(&self) -> Option<&Slider> {
@@ -131,29 +115,18 @@ impl Widget {
             _ => None,
         }
     }
-
-    fn slider_mut(&mut self) -> Option<&mut Slider> {
-        match &mut self.kind {
-            Kind::Slider(s) => Some(s),
-            _ => None,
-        }
-    }
 }
 
 pub struct Bar {
     pub widgets: Vec<Widget>,
-    pub width: f32,
     /// Picture-in-Picture: the compact bar with restore, play / pause and close.
     pub pip: bool,
-    /// The compact audio window: one row of controls beside the cover.
-    pub audio: bool,
-    /// The Picture-in-Picture button may be shown (not for audio files).
-    pip_allowed: bool,
-    /// The cast button takes part in the layout.
-    pub cast: bool,
-    volume_expand_t: f32,
-    elapsed_w: f32,
-    total_w: f32,
+    /// Which set of controls the bar shows when it is not the Picture-in-Picture one: the `bar` of the
+    /// profile of the open file, as far as the window is that layout.
+    set: BarSet,
+    /// Where the shown controls are, and what that was computed from.
+    layout: BarLayout,
+    params: LayoutParams,
     /// The playback view last applied (read by the accessibility tree).
     pub view: BarView,
 }
@@ -169,20 +142,13 @@ fn slider(track_h: f32, hover_h: f32) -> Kind {
     })
 }
 
-/// Width of a time text before the real font is known: a digit is about 7.4 px, a wide character 13.
-fn estimate_text_width(text: &str) -> f32 {
-    text.chars()
-        .map(|c| if c.len_utf8() >= 3 { 13.0 } else { 7.4 })
-        .sum()
-}
-
 impl Bar {
     pub fn new() -> Bar {
         use crate::theme::*;
         let icon = |icon: Icon, size: f32| Kind::Icon { icon, size };
-        let label = |right_aligned: bool| Kind::Label {
+        let label = || Kind::Label {
             text: String::new(),
-            right_aligned,
+            right_aligned: false,
         };
         let widgets = vec![
             Widget::new(
@@ -198,16 +164,37 @@ impl Bar {
             ),
             Widget {
                 clickable: true,
-                ..Widget::new(WidgetId::Elapsed, label(true))
+                ..Widget::new(WidgetId::Elapsed, label())
             },
             Widget::new(WidgetId::Seek, slider(SEEK_TRACK_H, SEEK_TRACK_HOVER_H)),
             Widget {
                 clickable: true,
-                ..Widget::new(WidgetId::Total, label(false))
+                ..Widget::new(WidgetId::Total, label())
             },
             Widget::new(
                 WidgetId::Subtitles,
                 icon(Icon::ClosedCaption, PANEL_ICON_SIZE),
+            ),
+            Widget::new(WidgetId::Zoom, icon(Icon::ZoomIn, PANEL_ICON_SIZE)),
+            Widget::new(WidgetId::Rotate, icon(Icon::RotateRight, PANEL_ICON_SIZE)),
+            Widget::new(
+                WidgetId::Edit,
+                icon(crate::panels::photo_edit::icons::BAR_ICON, PANEL_ICON_SIZE),
+            ),
+            Widget::new(
+                WidgetId::Motion,
+                icon(Icon::MotionPhotosOn, PANEL_ICON_SIZE),
+            ),
+            Widget::new(WidgetId::Slideshow, icon(Icon::Slideshow, PANEL_ICON_SIZE)),
+            Widget::new(WidgetId::Info, icon(Icon::Info, PANEL_ICON_SIZE)),
+            Widget::new(
+                WidgetId::ResetView,
+                icon(Icon::CenterFocusStrong, PANEL_ICON_SIZE),
+            ),
+            Widget::new(WidgetId::Turntable, icon(Icon::Rotation3d, PANEL_ICON_SIZE)),
+            Widget::new(
+                WidgetId::Wireframe,
+                icon(Icon::DeployedCode, PANEL_ICON_SIZE),
             ),
             Widget::new(WidgetId::Settings, icon(Icon::Settings, PANEL_ICON_SIZE)),
             Widget::new(
@@ -229,18 +216,20 @@ impl Bar {
         ];
         let mut bar = Bar {
             widgets,
-            width: 0.0,
             pip: false,
-            audio: false,
-            pip_allowed: true,
-            cast: false,
-            volume_expand_t: 0.0,
-            elapsed_w: 48.0,
-            total_w: 56.0,
+            set: BarSet::Timeline,
+            layout: BarLayout::default(),
+            params: LayoutParams::default(),
             view: BarView::default(),
         };
-        bar.set_width(BAR_MAX_W);
+        bar.relayout();
         bar
+    }
+
+    /// The width the bar has: all it may take, except for the picture bar without a timeline, which
+    /// is as wide as its controls.
+    pub fn width(&self) -> f32 {
+        self.layout.width
     }
 
     pub fn widget(&self, id: WidgetId) -> Option<&Widget> {
@@ -251,13 +240,12 @@ impl Bar {
         self.widgets.iter_mut().find(|w| w.id == id)
     }
 
-    fn mode(&self) -> BarMode {
+    /// The mode the bar is laid out in: Picture-in-Picture, or the set of the open file.
+    pub fn mode(&self) -> BarMode {
         if self.pip {
             BarMode::Pip
-        } else if self.audio {
-            BarMode::Audio
         } else {
-            BarMode::Full
+            BarMode::of(self.set, true)
         }
     }
 
@@ -269,58 +257,67 @@ impl Bar {
         }
     }
 
-    /// Switches between the full bar and the one of the compact audio window.
-    pub fn set_audio(&mut self, audio: bool) {
-        if self.audio != audio {
-            self.audio = audio;
-            self.relayout();
+    /// Switches to the set of controls of the open file (the timeline bar, the compact window's bar
+    /// or the picture bar). Returns true when it changed.
+    pub fn set_bar(&mut self, set: BarSet) -> bool {
+        if self.set == set {
+            return false;
         }
+        self.set = set;
+        self.relayout();
+        true
     }
 
     /// How far the volume slider has opened, 0..1.
     pub fn volume_expand_t(&self) -> f32 {
-        self.volume_expand_t
+        self.params.volume_open
     }
 
     /// Opens the volume slider to `t` (0..1). Returns true when the layout changed.
     pub fn set_volume_expand(&mut self, t: f32) -> bool {
         let t = t.clamp(0.0, 1.0);
-        let endpoint = (t == 0.0 || t == 1.0) && self.volume_expand_t != t;
-        if !endpoint && (self.volume_expand_t - t).abs() < 1e-4 {
+        let shown = self.params.volume_open;
+        let endpoint = (t == 0.0 || t == 1.0) && shown != t;
+        if !endpoint && (shown - t).abs() < 1e-4 {
             return false;
         }
-        self.volume_expand_t = t;
+        self.params.volume_open = t;
         self.relayout();
         true
     }
 
-    /// Re-lays out the widgets for a bar `width` wide.
+    /// Re-lays out the widgets for a bar that may be `width` wide.
     pub fn set_width(&mut self, width: f32) {
-        self.width = width;
+        self.params.width = width;
         self.relayout();
     }
 
+    /// The most the bar may take, whatever width its controls leave it.
+    pub fn max_width(&self) -> f32 {
+        self.params.width
+    }
+
+    /// What the row is computed from, with the facts of the view and the present mode.
+    fn wanted_params(&self) -> LayoutParams {
+        let p = &self.params;
+        self.view.facts.layout_params(
+            self.mode(),
+            p.width,
+            p.volume_open,
+            (p.elapsed_w, p.total_w),
+        )
+    }
+
     fn relayout(&mut self) {
-        let layout = compute_layout_params(&LayoutParams {
-            width: self.width,
-            mode: self.mode(),
-            pip_allowed: self.pip_allowed,
-            cast: self.cast,
-            volume_expand_t: self.volume_expand_t,
-            elapsed_w: self.elapsed_w,
-            total_w: self.total_w,
-        });
+        self.params = self.wanted_params();
+        self.layout = bar_layout(&self.params);
         for w in &mut self.widgets {
             if matches!(w.kind, Kind::Prompt(_)) {
                 continue;
             }
-            match layout.iter().find(|(id, _)| *id == w.id) {
-                Some((_, r)) => {
-                    w.rect = *r;
-                    w.visible = true;
-                }
-                None => w.visible = false,
-            }
+            let rect = self.layout.rect(w.id);
+            w.visible = rect.is_some();
+            w.rect = rect.unwrap_or(w.rect);
         }
         self.place_prompts();
     }
@@ -366,28 +363,20 @@ impl Bar {
             .is_some_and(|c| c.animating(now))
     }
 
-    /// Puts the buttons above the bar: skip at the left or right end, next episode at the right.
-    /// The skip button gives way when it would touch the next-episode one.
+    /// Puts the buttons that are offered above the bar.
     fn place_prompts(&mut self) {
-        let width = self.width;
-        let fixed = |p: &Option<Prompt>| {
-            p.as_ref()
-                .filter(|p| p.fits(width))
-                .map(|p| (p.place(width), p.end))
-        };
-        let get = |bar: &Bar, id| match bar.widget(id).map(|w| &w.kind) {
-            Some(Kind::Prompt(p)) => p.clone(),
-            _ => None,
-        };
-        let next = fixed(&get(self, WidgetId::NextPlay));
-        let skip = fixed(&get(self, WidgetId::Skip))
-            .filter(|(r, end)| next.is_none_or(|(n, _)| !end && r.right() + 10.0 <= n.x));
-        for (id, placed) in [(WidgetId::NextPlay, next), (WidgetId::Skip, skip)] {
+        let bar = Rect::new(0.0, 0.0, self.width(), self.mode().height());
+        // The window is never so low that they would not fit above the bar.
+        let (skip, next) = place_prompts(
+            self.prompt(WidgetId::Skip).map(Prompt::text),
+            self.prompt(WidgetId::NextPlay).map(Prompt::text),
+            bar,
+            f32::INFINITY,
+        );
+        for (id, placed) in [(WidgetId::Skip, skip), (WidgetId::NextPlay, next)] {
             if let Some(w) = self.widget_mut(id) {
-                w.visible = placed.is_some();
-                if let Some((r, _)) = placed {
-                    w.rect = r;
-                }
+                w.visible = placed.is_some_and(|p| p.shown);
+                w.rect = placed.map_or(w.rect, |p| p.rect);
             }
         }
     }
@@ -402,74 +391,31 @@ impl Bar {
             .map(|w| w.id)
     }
 
-    /// Topmost enabled interactive widget under the point (bar-local). A control drawn under the
-    /// point wins over the padded target of a slider next to it.
+    /// The control or the button above the bar that takes a click at the point (bar-local).
     pub fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
-        if let Some(w) = self
-            .widgets
-            .iter()
-            .find(|w| w.visible && w.rect.contains(x, y))
-        {
-            return w.is_interactive().then_some(w.id);
-        }
-        self.widgets
-            .iter()
-            .rev()
-            .find(|w| w.is_interactive() && super::layout::hit_rect(w.id, w.rect).contains(x, y))
-            .map(|w| w.id)
+        self.prompt_hit(x, y)
+            .or_else(|| self.layout.hit(x, y, |id| self.can_focus(id)))
     }
 
     /// A shown control that is disabled under the point (bar-local): it has a tooltip too, which
     /// says why it does nothing.
     pub fn disabled_hit(&self, x: f32, y: f32) -> Option<WidgetId> {
-        self.widgets
-            .iter()
-            .rev()
-            .find(|w| {
-                w.visible && !w.enabled && super::layout::hit_rect(w.id, w.rect).contains(x, y)
-            })
-            .map(|w| w.id)
+        self.layout
+            .hit_disabled(x, y, |id| self.widget(id).is_some_and(|w| !w.enabled))
     }
 
     /// True when the pointer sits on the speaker button, the open slider, or the gap between them
     /// while the volume slider is open.
     pub fn is_in_volume_zone(&self, x: f32, y: f32) -> bool {
-        let Some(mute) = self.widget(WidgetId::Mute).filter(|w| w.visible) else {
-            return false;
-        };
-        if mute.rect.contains(x, y) {
-            return true;
-        }
-        if self.volume_expand_t <= 0.0 {
-            return false;
-        }
-        let Some(vol) = self.widget(WidgetId::Volume).filter(|w| w.visible) else {
-            return false;
-        };
-        let hr = super::layout::hit_rect(vol.id, vol.rect);
-        let bridge = Rect::new(
-            mute.rect.right(),
-            mute.rect.y.min(hr.y),
-            (hr.right() - mute.rect.right()).max(0.0),
-            mute.rect.h.max(hr.h),
-        );
-        hr.contains(x, y) || bridge.contains(x, y)
+        self.layout.on_volume(x, y)
     }
 
-    /// Ids of the widgets Tab can reach, in visual order.
+    /// Ids of the widgets Tab can reach, in visual order. The buttons above the bar come after the
+    /// bar itself: skip first, then next episode.
     pub fn focus_order(&self) -> Vec<WidgetId> {
-        let mut items: Vec<&Widget> = self
-            .widgets
-            .iter()
-            .filter(|w| w.is_interactive() && !matches!(w.kind, Kind::Prompt(_)))
-            .collect();
-        items.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
-        // The buttons above the bar come after the bar itself: skip first, then next episode.
-        let prompts = self
-            .widgets
-            .iter()
-            .filter(|w| w.is_interactive() && matches!(w.kind, Kind::Prompt(_)));
-        items.into_iter().chain(prompts).map(|w| w.id).collect()
+        let mut order = self.layout.focus_order(|id| self.can_focus(id));
+        order.extend(PROMPTS.into_iter().filter(|id| self.can_focus(*id)));
+        order
     }
 
     /// Whether Tab can reach `id` now: it is shown and enabled.
@@ -480,224 +426,30 @@ impl Bar {
     /// `id` if it can be reached now, otherwise the nearest control that can, in the bar's order
     /// (the one before it on a tie).
     pub fn nearest_interactive(&self, id: WidgetId) -> Option<WidgetId> {
-        if self.can_focus(id) {
-            return Some(id);
-        }
-        let origin = self.widgets.iter().position(|w| w.id == id)?;
-        self.widgets
-            .iter()
-            .enumerate()
-            .filter(|(_, w)| w.is_interactive())
-            .min_by_key(|&(i, _)| (i.abs_diff(origin), usize::from(i > origin)))
-            .map(|(_, w)| w.id)
+        let order: Vec<WidgetId> = self.widgets.iter().map(|w| w.id).collect();
+        nearest_usable(&order, id, |other| self.can_focus(other))
     }
 
-    /// The widgets screen readers list, in visual order. The volume slider is always among them,
-    /// right after the speaker, even while it is closed (then it has no width).
+    /// The widgets screen readers list: the bar in visual order, then the buttons above it. The
+    /// volume slider is always among them, right after the speaker, even while it is closed (then it
+    /// has no width).
     pub fn a11y_widgets(&self) -> Vec<Widget> {
-        let mut items: Vec<&Widget> = self.widgets.iter().filter(|w| w.visible).collect();
-        items.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
-        let mut out = Vec::with_capacity(items.len() + 1);
-        let mut has_volume = items.iter().any(|w| w.id == WidgetId::Volume);
-        for w in items {
-            out.push(w.clone());
-            if w.id == WidgetId::Mute && !has_volume && !self.pip {
-                has_volume = true;
-                if let Some(volume) = self.widget(WidgetId::Volume) {
-                    let mut closed = volume.clone();
-                    closed.visible = true;
-                    closed.rect = Rect::new(w.rect.right(), w.rect.center().1 - 2.0, 0.0, 4.0);
-                    out.push(closed);
+        let speaker = self.layout.rect(WidgetId::Mute).unwrap_or_default();
+        let mut order = self.layout.reading_order();
+        order.extend(PROMPTS);
+        order
+            .into_iter()
+            .filter_map(|id| self.widget(id))
+            .filter(|w| w.visible || w.id == WidgetId::Volume)
+            .map(|w| {
+                let mut w = w.clone();
+                if !w.visible {
+                    w.visible = true;
+                    w.rect = Rect::new(speaker.right(), speaker.center().1 - 2.0, 0.0, 4.0);
                 }
-            }
-        }
-        out
-    }
-
-    /// Copies the playback view into the widgets. Returns true when anything visible changed.
-    pub fn apply_view(&mut self, v: &BarView) -> bool {
-        let before = self.widgets.clone();
-        let dur = v.duration.max(0.0);
-        let zeros = if dur > 0.0 {
-            fmt_bar_time(dur)
-                .chars()
-                .map(|c| if c.is_ascii_digit() { '0' } else { c })
-                .collect::<String>()
-        } else {
-            "0:00".to_string()
-        };
-        let next_elapsed_w = estimate_text_width(&zeros) + theme::BAR_TIME_PAD;
-        let next_total_w = estimate_text_width(&if dur > 0.0 {
-            i18n::remaining_time_text(&zeros)
-        } else {
-            "0:00".to_string()
-        }) + theme::BAR_TIME_PAD;
-        if self.cast != v.cast_available
-            || self.pip_allowed != v.profile.pip
-            || (self.elapsed_w - next_elapsed_w).abs() > 0.5
-            || (self.total_w - next_total_w).abs() > 0.5
-        {
-            self.cast = v.cast_available;
-            self.pip_allowed = v.profile.pip;
-            self.elapsed_w = next_elapsed_w;
-            self.total_w = next_total_w;
-            self.relayout();
-        }
-        if self.view != *v {
-            self.view = v.clone();
-        }
-        let frac = |t: f64| {
-            if dur > 0.0 {
-                (t / dur).clamp(0.0, 1.0) as f32
-            } else {
-                0.0
-            }
-        };
-        let set = |bar: &mut Bar, id: WidgetId, f: &dyn Fn(&mut Widget)| {
-            if let Some(w) = bar.widget_mut(id) {
-                f(w);
-            }
-        };
-        let (play_icon_s, icon_s) = if self.audio {
-            (20.0, 18.0)
-        } else {
-            (theme::BAR_ICON_SIZE, theme::PANEL_ICON_SIZE)
-        };
-        set(self, WidgetId::Previous, &|w| {
-            w.enabled = v.has_previous;
-            w.kind = Kind::Icon {
-                icon: Icon::SkipPrevious,
-                size: icon_s,
-            };
-        });
-        set(self, WidgetId::PlayPause, &|w| {
-            w.enabled = v.has_media;
-            w.kind = Kind::Icon {
-                icon: if v.has_media && v.ended {
-                    Icon::Replay
-                } else if !v.has_media || v.paused {
-                    Icon::PlayArrow
-                } else {
-                    Icon::Pause
-                },
-                size: play_icon_s,
-            };
-        });
-        set(self, WidgetId::Next, &|w| {
-            w.enabled = v.has_next;
-            w.kind = Kind::Icon {
-                icon: Icon::SkipNext,
-                size: icon_s,
-            };
-        });
-        let clickable_time = v.has_media && dur > 0.0;
-        set(self, WidgetId::Elapsed, &|w| {
-            w.enabled = v.has_media;
-            w.clickable = clickable_time;
-            w.kind = Kind::Label {
-                text: fmt_bar_time(v.position),
-                right_aligned: false,
-            };
-        });
-        let total_text = if v.show_remaining && dur > 0.0 {
-            i18n::remaining_time(dur - v.position)
-        } else {
-            fmt_bar_time(dur)
-        };
-        set(self, WidgetId::Total, &|w| {
-            w.enabled = v.has_media;
-            w.clickable = clickable_time;
-            w.kind = Kind::Label {
-                text: total_text.clone(),
-                right_aligned: false,
-            };
-        });
-        set(self, WidgetId::Seek, &|w| {
-            w.enabled = v.has_media && dur > 0.0;
-            if let Some(s) = w.slider_mut() {
-                s.value = frac(v.position);
-                s.buffered = frac(v.buffered).max(s.value);
-                s.ticks = v.chapters.iter().map(|c| frac(*c)).collect();
-                s.loop_points = match v.ab_loop {
-                    AbLoop::Off => None,
-                    AbLoop::Point(a) => Some((frac(a), None)),
-                    AbLoop::Range(a, b) => Some((frac(a), Some(frac(b)))),
-                };
-            }
-        });
-        let silent = v.muted || v.volume <= 0.5;
-        set(self, WidgetId::Mute, &|w| {
-            w.kind = Kind::Icon {
-                icon: if silent {
-                    Icon::VolumeOff
-                } else if v.volume < 50.0 {
-                    Icon::VolumeDown
-                } else {
-                    Icon::VolumeUp
-                },
-                size: icon_s,
-            };
-        });
-        set(self, WidgetId::Volume, &|w| {
-            if let Some(s) = w.slider_mut() {
-                let max = if v.casting {
-                    f64::from(NORMAL_VOLUME)
-                } else {
-                    VOLUME_MAX
-                };
-                s.value = if v.muted {
-                    0.0
-                } else {
-                    (v.volume / max).clamp(0.0, 1.0) as f32
-                };
-                // The tick is the 100 % mark: it splits the track into the normal and boost parts.
-                s.ticks.clear();
-                if !v.casting {
-                    s.ticks.push(NORMAL_FRACTION);
-                }
-            }
-        });
-        set(self, WidgetId::Subtitles, &|w| {
-            w.enabled = v.has_media && v.has_subtitles;
-            w.active = v.has_subtitles && v.subtitles_on;
-            w.kind = Kind::Icon {
-                icon: if v.has_subtitles {
-                    Icon::ClosedCaption
-                } else {
-                    Icon::ClosedCaptionDisabled
-                },
-                size: icon_s,
-            };
-        });
-        set(self, WidgetId::Settings, &|w| {
-            w.enabled = v.has_media;
-            w.active = v.gear_open;
-        });
-        set(self, WidgetId::Pip, &|w| {
-            w.enabled = v.has_media && v.profile.pip;
-        });
-        set(self, WidgetId::Cast, &|w| {
-            w.active = v.casting;
-            w.kind = Kind::Icon {
-                icon: if v.casting {
-                    Icon::CastConnected
-                } else {
-                    Icon::Cast
-                },
-                size: icon_s,
-            };
-        });
-        set(self, WidgetId::Fullscreen, &|w| {
-            w.kind = Kind::Icon {
-                icon: if v.fullscreen {
-                    Icon::FullscreenExit
-                } else {
-                    Icon::Fullscreen
-                },
-                size: icon_s,
-            };
-        });
-        before != self.widgets
+                w
+            })
+            .collect()
     }
 }
 

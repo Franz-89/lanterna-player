@@ -75,10 +75,6 @@ pub enum SpeechMessage {
     TranslateSourceFailed,
     TranslateUnknown,
     MissingFfmpeg,
-    /// Local translation cannot run on this Mac; `reason` is already in words.
-    TranslateUnavailable {
-        reason: String,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -100,7 +96,8 @@ impl From<AskKind> for SpeechAnswers {
     fn from(k: AskKind) -> Self {
         match k {
             AskKind::Download => SpeechAnswers::Download,
-            AskKind::Ok => SpeechAnswers::Ok,
+            // The Mac never asks to delete a slow model: it has no processor check.
+            AskKind::Ok | AskKind::DeleteKeep => SpeechAnswers::Ok,
         }
     }
 }
@@ -120,8 +117,6 @@ pub trait SpeechHost: Send + Sync {
     fn ask(&self, id: u64, answers: SpeechAnswers, text: String, link: Option<String>);
     /// The user asked to delete the models (`megabytes` of them): ask, then call `answer_delete`.
     fn confirm_delete(&self, megabytes: u64);
-    /// The menu entries changed (a run started, progressed or ended; a track was added).
-    fn menu_changed(&self);
     /// The rows of the settings (space used) changed.
     fn settings_changed(&self);
     /// The title of the subtitle track this controller adds: `Generated (Italian)` when `translated`
@@ -130,7 +125,7 @@ pub trait SpeechHost: Send + Sync {
     /// The subtitles shown are in another language than the one wanted: ask whether to translate them
     /// (`source` and `target` are language codes) and call `SpeechController::answer_auto(id, ...)`.
     fn auto_ask(&self, id: u64, source: String, target: String);
-    /// The question `id` no longer applies: close it. It is still answered (with `withdrawn` set).
+    /// The question `id` no longer applies: close it. It is still answered, with "no".
     fn auto_withdraw(&self, id: u64);
     /// Whether the position being watched has no translation yet while an automatic translation runs:
     /// the indicator "Translating subtitles..." shows exactly then.

@@ -32,7 +32,7 @@ impl Inner {
             return;
         }
         self.cancel_subtitle_sync(false);
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         let ids: Vec<i64> = tracks.iter().map(|t| t.id).collect();
         let st = self.controller.state();
         let (last, last_secondary) = {

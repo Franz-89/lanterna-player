@@ -76,6 +76,9 @@ impl App {
         if (self.settings_open && self.about_open) || self.win.is_pip() || self.ui.is_none() {
             return;
         }
+        if self.leave_editor_for(App::open_about) {
+            return;
+        }
         let dir = exe_dir().unwrap_or_default();
         let components = read_components(&dir);
         let has_licences = dir.join("licenses").is_dir();
@@ -163,7 +166,7 @@ impl App {
                 self.close_settings();
                 return true;
             }
-            v if v == VK_OEM_COMMA.0 && mods.ctrl => {
+            v if v == VK_OEM_COMMA.0 && mods.primary => {
                 // The settings take the overlay over.
                 self.open_settings();
                 return true;
@@ -182,7 +185,7 @@ impl App {
                 }
             }
         };
-        if mods.ctrl || mods.alt {
+        if mods.primary || mods.alt {
             return false;
         }
         if let Some(outcome) = self.about_model().map(|m| m.key(key)) {

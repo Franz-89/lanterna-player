@@ -133,11 +133,10 @@ impl Setup {
         if matches!(self.page, Page::Welcome { .. }) {
             let current = UI_LANGUAGES
                 .iter()
-                .position(|(lang, _)| *lang == self.lang)
+                .position(|(code, _)| *code == self.lang.code())
                 .unwrap_or(0);
-            self.lang = UI_LANGUAGES
-                [(current as i32 + step).rem_euclid(UI_LANGUAGES.len() as i32) as usize]
-                .0;
+            let next = (current as i32 + step).rem_euclid(UI_LANGUAGES.len() as i32) as usize;
+            self.lang = Lang::from_code(UI_LANGUAGES[next].0).unwrap_or(self.lang);
         }
     }
 

@@ -5,16 +5,18 @@
 use std::io;
 use std::process::Command;
 
-use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
+use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::PCWSTR;
 
+use lanterna_kit::platform::system::{FIREWALL_RULE_NAME, system_tool, system32};
+
 use crate::win::wide;
 
-/// Name of the rule. Must stay equal to `RULE_NAME` in `windows/src/cast/firewall.rs`.
-const RULE_NAME: &str = "Lanterna (trasmissione alla TV)";
+/// Name of the rule the app adds, shared with it through the kit.
+const RULE_NAME: &str = FIREWALL_RULE_NAME;
 
 /// What the uninstall does about the rule.
 #[derive(Debug, PartialEq, Eq)]
@@ -65,7 +67,7 @@ fn delete_parameters() -> String {
 }
 
 fn netsh(args: &[String]) -> io::Result<bool> {
-    let mut command = Command::new("netsh");
+    let mut command = Command::new(system_tool("netsh.exe"));
     command.args(args);
     {
         use std::os::windows::process::CommandExt;
@@ -80,7 +82,7 @@ fn rule_exists() -> bool {
 
 fn is_admin() -> bool {
     // `net session` needs administrator rights and succeeds only then.
-    let mut command = Command::new("net");
+    let mut command = Command::new(system_tool("net.exe"));
     command.arg("session");
     {
         use std::os::windows::process::CommandExt;
@@ -91,7 +93,9 @@ fn is_admin() -> bool {
 
 fn delete_elevated() -> io::Result<bool> {
     let verb = wide("runas")?;
-    let file = wide("netsh.exe")?;
+    // By full path and from System32: a bare name is looked up in the current folder first.
+    let file = wide(system_tool("netsh.exe").to_string_lossy().as_ref())?;
+    let dir = wide(system32().to_string_lossy().as_ref())?;
     let params = wide(delete_parameters())?;
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -99,22 +103,43 @@ fn delete_elevated() -> io::Result<bool> {
         lpVerb: PCWSTR(verb.as_ptr()),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(params.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
         nShow: SW_HIDE.0,
         ..Default::default()
     };
     // SAFETY: `info` and the wide strings it points to outlive the call.
-    if unsafe { ShellExecuteExW(&mut info) }.is_err() {
-        // The user declined the prompt.
-        return Ok(false);
+    if let Err(error) = unsafe { ShellExecuteExW(&mut info) } {
+        return if error.code() == ERROR_CANCELLED.to_hresult() {
+            // The user declined the prompt.
+            Ok(false)
+        } else {
+            Err(io::Error::other(error.to_string()))
+        };
     }
     let process = info.hProcess;
     if process.is_invalid() {
-        return Ok(false);
+        return Err(io::Error::other("no process handle from ShellExecuteEx"));
     }
     // SAFETY: `process` is the handle ShellExecuteExW returned for us to close.
-    let waited = unsafe { WaitForSingleObject(process, INFINITE) };
-    let _ = unsafe { CloseHandle(process) };
-    Ok(waited == WAIT_OBJECT_0)
+    let (waited, code) = unsafe {
+        let waited = WaitForSingleObject(process, INFINITE);
+        let mut code = 1u32;
+        let read = GetExitCodeProcess(process, &mut code).is_ok();
+        let _ = CloseHandle(process);
+        (waited, read.then_some(code))
+    };
+    elevated_outcome(waited == WAIT_OBJECT_0, code)
+}
+
+/// What the elevated `netsh` did: removed the rule (exit code 0), or failed.
+fn elevated_outcome(finished: bool, exit_code: Option<u32>) -> io::Result<bool> {
+    match (finished, exit_code) {
+        (true, Some(0)) => Ok(true),
+        (true, Some(code)) => Err(io::Error::other(format!("netsh exited with code {code}"))),
+        _ => Err(io::Error::other(
+            "the elevated netsh did not report a result",
+        )),
+    }
 }
 
 /// Removes the rule when there is one. Never fails the uninstall: a rule that stays is only
@@ -130,7 +155,7 @@ pub(crate) fn remove(may_prompt: bool) {
     match result {
         Ok(true) => log::info!("Removed the firewall rule {RULE_NAME:?}"),
         Ok(false) => {
-            log::warn!("Left the firewall rule {RULE_NAME:?} in place (no administrator rights)")
+            log::warn!("Left the firewall rule {RULE_NAME:?} in place (the prompt was declined)")
         }
         Err(error) => log::warn!("Could not remove the firewall rule {RULE_NAME:?}: {error}"),
     }
@@ -159,6 +184,14 @@ mod tests {
     fn interactive_users_get_one_prompt_and_silent_runs_none() {
         assert_eq!(decide(true, false, true), Action::DeleteElevated);
         assert_eq!(decide(true, false, false), Action::Delete);
+    }
+
+    #[test]
+    fn the_elevated_run_counts_only_with_exit_code_zero() {
+        assert!(elevated_outcome(true, Some(0)).unwrap());
+        assert!(elevated_outcome(true, Some(1)).is_err());
+        assert!(elevated_outcome(true, None).is_err());
+        assert!(elevated_outcome(false, Some(0)).is_err());
     }
 
     #[test]

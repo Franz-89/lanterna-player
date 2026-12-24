@@ -18,9 +18,12 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use gtk::gdk;
 use gtk::glib::{self, SendWeakRef};
 use gtk::prelude::*;
-use lanterna_core::{Player, RenderHost};
+use lanterna_core::{Player, RenderHost, Still};
 
 use super::dmabuf::{FOURCC_XRGB8888, Memory, Targets};
+use super::edit_pass::EditPassGl;
+use super::model::{Drawn, ModelPass, Wake, keep_ticking};
+use super::still::{self, Picture, Stills};
 use super::{Hooks, VideoFrame};
 use crate::video::gl::GlLoader;
 use crate::view360::sphere;
@@ -51,9 +54,16 @@ struct Inner {
     loader: RefCell<Option<Arc<GlLoader>>>,
     /// The second pass of 360 video, in our context.
     sphere: RefCell<Option<SpherePass>>,
+    edit: RefCell<Option<EditPassGl>>,
+    /// The renderer of 3D models, in our context, made when the first one is drawn.
+    model: RefCell<ModelPass>,
+    /// An animation of the model drives the redraws (see `keep_ticking`).
+    ticking: Rc<Cell<bool>>,
     targets: RefCell<Option<Targets>>,
     player: RefCell<Option<Arc<Player>>>,
     attached: Cell<bool>,
+    /// Set when the renderer goes away, for a thread that waits for a still.
+    closed: RefCell<Arc<AtomicBool>>,
     /// A redraw is scheduled and not done yet: mpv's further frame signals need not schedule another.
     redraw_pending: Arc<AtomicBool>,
     /// The last redraw found every buffer in use; the next release asks for it again.
@@ -98,6 +108,8 @@ impl OffloadView {
             Ok("frame") => FailTest::Frame,
             _ => FailTest::None,
         };
+        let redraw_pending = Arc::new(AtomicBool::new(false));
+        let wake = wake_redraw(frame.downgrade().into(), redraw_pending.clone());
         let inner = Rc::new(Inner {
             frame: frame.downgrade(),
             picture,
@@ -105,10 +117,14 @@ impl OffloadView {
             context: RefCell::new(None),
             loader: RefCell::new(None),
             sphere: RefCell::new(None),
+            edit: RefCell::new(None),
+            model: RefCell::new(ModelPass::new(wake)),
+            ticking: Rc::new(Cell::new(false)),
             targets: RefCell::new(None),
             player: RefCell::new(None),
             attached: Cell::new(false),
-            redraw_pending: Arc::new(AtomicBool::new(false)),
+            closed: RefCell::default(),
+            redraw_pending,
             starved: Arc::new(AtomicBool::new(false)),
             rendering: Cell::new(false),
             failed: Cell::new(false),
@@ -176,6 +192,12 @@ impl Inner {
                 }
             })),
         );
+        let weak = Rc::downgrade(self);
+        frame.set_still_handler(Some(Rc::new(move |still| {
+            weak.upgrade()
+                .ok_or_else(|| "the video path is gone".to_owned())
+                .and_then(|inner| inner.draw_still(still))
+        })));
     }
 
     fn realized(self: &Rc<Self>) {
@@ -224,6 +246,7 @@ impl Inner {
             .collect();
         let targets = Targets::new(&loader, &formats)?;
         *self.sphere.borrow_mut() = SpherePass::new(&loader);
+        *self.edit.borrow_mut() = EditPassGl::new(&loader);
         *self.loader.borrow_mut() = Some(loader);
         let mut slot = self.targets.borrow_mut();
         let targets = slot.insert(targets);
@@ -254,8 +277,11 @@ impl Inner {
         if let Some(context) = self.context.borrow().as_ref() {
             context.make_current();
         }
+        let closed = Arc::new(AtomicBool::new(false));
+        *self.closed.borrow_mut() = closed.clone();
         let host = Arc::new(Host {
             loader,
+            stills: Stills::new(self.frame.clone().into(), closed),
             frame: self.frame.clone().into(),
             redraw_pending: self.redraw_pending.clone(),
         });
@@ -299,6 +325,28 @@ impl Inner {
         (px(self.picture.width()), px(self.picture.height()))
     }
 
+    /// Draws a still for a screenshot into a framebuffer of its own, then the window's picture again.
+    fn draw_still(self: &Rc<Self>, still: Still) -> Result<Picture, String> {
+        let context = self.context.borrow();
+        let loader = self.loader.borrow();
+        let player = self.player.borrow();
+        let (Some(context), Some(loader), Some(player), true) = (
+            context.as_ref(),
+            loader.as_ref(),
+            player.as_ref(),
+            self.attached.get() && !self.failed.get(),
+        ) else {
+            return Err("the video is not drawn".into());
+        };
+        context.make_current();
+        let (width, height) = self.target_size();
+        let mut pass = self.sphere.borrow_mut();
+        let (surface, video) = ((width as i32, height as i32), self.hooks.video_size.get());
+        let picture = still::draw(loader, player, pass.as_mut(), still, surface, video);
+        self.schedule_render();
+        picture
+    }
+
     fn render(self: &Rc<Self>) {
         self.redraw_pending.store(false, Ordering::Release);
         if self.failed.get() || !self.attached.get() || self.rendering.replace(true) {
@@ -309,8 +357,18 @@ impl Inner {
         match result {
             Ok(Some((texture, new_frame))) => {
                 self.picture.set_paintable(Some(&texture));
-                if new_frame && let Some(player) = self.player.borrow().as_ref() {
-                    player.report_swap();
+                let player = self.player.borrow().clone();
+                if let Some(player) = &player {
+                    if player.model().is_some() {
+                        // The model is redrawn only as it changes or animates.
+                        if let Some(frame) = self.frame.upgrade() {
+                            keep_ticking(&frame, &self.ticking, player, |frame: &VideoFrame| {
+                                frame.request_redraw();
+                            });
+                        }
+                    } else if new_frame {
+                        player.report_swap();
+                    }
                 }
                 if new_frame {
                     (self.hooks.new_frame)();
@@ -357,30 +415,12 @@ impl Inner {
         // Not flipped, unlike the GLArea path: GTK shows the area's GL texture bottom row first,
         // but reads a dmabuf top row first, which is how mpv draws into a framebuffer of its own.
         let size = (width as i32, height as i32);
-        let mut sphere = self.sphere.borrow_mut();
-        let active = sphere::active(&player);
-        if let Some(pass) = sphere.as_mut() {
-            pass.sync_generation(self.hooks.generation.get());
-            // A flat video has no use for the offscreen picture.
-            if pass.has_target() && active.is_none() {
-                pass.release_target();
+        let new_frame = match player.model() {
+            Some(model) => self.draw_model(&model, targets, index, size),
+            None => {
+                self.model.borrow_mut().clear_scene();
+                self.draw_video(&player, fbo, size)?
             }
-        }
-        // A 360 video goes through the second pass, whose target (a dmabuf) has the top row first.
-        let projected = match (active, sphere.as_mut()) {
-            (Some(view), Some(pass)) if !pass.is_broken() => {
-                let video = self.hooks.video_size.get();
-                pass.render(&player, view, video, fbo, size, true)
-                    .map_err(|e| eprintln!("lanterna: 360 view: {e}"))
-                    .ok()
-            }
-            _ => None,
-        };
-        let new_frame = match projected {
-            Some(new_frame) => new_frame,
-            None => player
-                .render_frame(fbo, size.0, size.1, false)
-                .map_err(|e| format!("cannot draw the video: {e}"))?,
         };
         targets.finish(index);
 
@@ -414,6 +454,80 @@ impl Inner {
         Ok(Some((texture, new_frame)))
     }
 
+    /// Draws mpv's current frame, or the 360 view of it, into the buffer `fbo`.
+    fn draw_video(&self, player: &Player, fbo: i32, size: (i32, i32)) -> Result<bool, String> {
+        // The photo editor's preview; a dmabuf has its first row at the top.
+        if let Some(pass) = self.edit.borrow_mut().as_mut()
+            && let Some(drawn) = pass.render(player, fbo, size, true, |fbo, w, h| {
+                player.render_frame(fbo, w, h, false)
+            })
+        {
+            return drawn;
+        }
+        let mut sphere = self.sphere.borrow_mut();
+        let active = sphere::active(player);
+        if let Some(pass) = sphere.as_mut() {
+            pass.sync_generation(self.hooks.generation.get());
+            // A flat video has no use for the offscreen picture.
+            if pass.has_target() && active.is_none() {
+                pass.release_target();
+            }
+        }
+        // A 360 video goes through the second pass, whose target (a dmabuf) has the top row first.
+        let projected = match (active, sphere.as_mut()) {
+            (Some(view), Some(pass)) if !pass.is_broken() => {
+                let video = self.hooks.video_size.get();
+                pass.render(view, video, fbo, size, true, |fbo, w, h| {
+                    player.render_frame(fbo, w, h, false)
+                })
+                .map_err(|e| eprintln!("lanterna: 360 view: {e}"))
+                .ok()
+            }
+            _ => None,
+        };
+        let new_frame = match projected {
+            Some(new_frame) => new_frame,
+            None => player
+                .render_frame(fbo, size.0, size.1, false)
+                .map_err(|e| format!("cannot draw the video: {e}"))?,
+        };
+        Ok(new_frame)
+    }
+
+    /// Draws the open 3D model into the buffer `index` (its first row is the top); a model that
+    /// cannot be drawn leaves the buffer black and is reported once. True for the first draw.
+    fn draw_model(
+        &self,
+        model: &lanterna_core::ModelView,
+        targets: &Targets,
+        index: usize,
+        size: (i32, i32),
+    ) -> bool {
+        let buffer = targets.buffer(index);
+        let loader = self.loader.borrow();
+        let drawn = match loader.as_ref() {
+            Some(loader) => self
+                .model
+                .borrow_mut()
+                .draw(loader, model, buffer.fbo, size, true),
+            None => Drawn::Skipped,
+        };
+        match drawn {
+            Drawn::Drew { first } => first,
+            Drawn::Skipped => {
+                targets.clear(buffer);
+                false
+            }
+            Drawn::Failed(message) => {
+                targets.clear(buffer);
+                if let Some(message) = message {
+                    (self.hooks.model_error)(message);
+                }
+                false
+            }
+        }
+    }
+
     fn fail(&self, reason: String) {
         if self.failed.replace(true) {
             return;
@@ -426,6 +540,7 @@ impl Inner {
         // The idle draw that would have cleared it may never run now (its handler is gone): a
         // flag left set would make every later `schedule_render` return at once.
         self.redraw_pending.store(false, Ordering::Release);
+        self.closed.borrow().store(true, Ordering::Release);
         self.picture.set_paintable(None::<&gdk::Paintable>);
         let context = self.context.borrow_mut().take();
         let Some(context) = context else { return };
@@ -447,6 +562,11 @@ impl Inner {
         if let Some(mut pass) = self.sphere.borrow_mut().take() {
             pass.free();
         }
+        if let Some(mut pass) = self.edit.borrow_mut().take() {
+            pass.free();
+        }
+        self.ticking.set(false);
+        self.model.borrow_mut().free();
         if let Some(targets) = self.targets.borrow_mut().take() {
             targets.release();
         }
@@ -518,9 +638,20 @@ fn redraw_later(frame: SendWeakRef<VideoFrame>) {
     });
 }
 
+/// A redraw request that any thread may make: a texture of a model was decoded.
+fn wake_redraw(frame: SendWeakRef<VideoFrame>, redraw_pending: Arc<AtomicBool>) -> Wake {
+    Arc::new(move || {
+        if redraw_pending.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        redraw_later(frame.clone());
+    })
+}
+
 /// What mpv needs from GTK: GL function addresses, and a way to ask for a redraw.
 struct Host {
     loader: Arc<GlLoader>,
+    stills: Stills,
     frame: SendWeakRef<VideoFrame>,
     redraw_pending: Arc<AtomicBool>,
 }
@@ -528,6 +659,10 @@ struct Host {
 impl RenderHost for Host {
     fn get_proc_address(&self, name: String) -> u64 {
         self.loader.address(&name) as u64
+    }
+
+    fn save_still(&self, still: Still, path: String) -> bool {
+        self.stills.save(still, &path)
     }
 
     fn on_frame_ready(&self) {

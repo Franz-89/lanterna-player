@@ -32,7 +32,10 @@ impl Inner {
             let s = self.s.borrow();
             s.wanted && s.loading == 0
         };
-        ready && !self.cast_active() && self.controller.state().duration > 0.0
+        ready
+            && self.profile().ab_loop
+            && !self.cast_active()
+            && self.controller.state().duration > 0.0
     }
 
     /// Another file was asked for: the gate stays closed until each request has loaded or failed.
@@ -43,12 +46,16 @@ impl Inner {
         self.forget_phone_commands();
         let mut s = self.s.borrow_mut();
         s.loading = s.loading.saturating_add(1);
+        drop(s);
+        self.speech_opening();
     }
 
     /// A request for another file came to nothing.
-    pub(crate) fn end_loading_request(&self) {
+    pub(crate) fn end_loading_request(self: &Rc<Self>) {
         let mut s = self.s.borrow_mut();
         s.loading = s.loading.saturating_sub(1);
+        drop(s);
+        self.speech_open_refused();
     }
 
     /// Forgets the loop (and its marks on the bar) as another file is about to start.

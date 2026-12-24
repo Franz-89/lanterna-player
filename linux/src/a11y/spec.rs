@@ -1,6 +1,10 @@
 //! What the screen reader is told: the names, roles, values and positions of the controls, as plain data (no GTK).
 
 use super::*;
+use crate::input::text_of;
+use crate::panels::gear::GearRowKind;
+use lanterna_core::input::Platform;
+use lanterna_core::menu::ItemKind;
 
 // ---------------------------------------------------------------------------- what is exposed
 
@@ -38,6 +42,10 @@ pub enum Key {
     GearBack,
     /// Row `.0` of the gear panel.
     GearItem(usize),
+    /// The panel of the photo editor.
+    EditPane,
+    /// A part of it; `PartId::CropFrame` is the frame over the picture.
+    EditPart(PartId),
 }
 
 /// The roles in use, with their UI Automation counterpart on Windows.
@@ -59,6 +67,8 @@ pub enum Role {
     List,
     /// ListItem (SelectionItem).
     ListItem,
+    /// TabItem (SelectionItem).
+    Tab,
 }
 
 impl Role {
@@ -72,6 +82,7 @@ impl Role {
             Role::Group => gtk::AccessibleRole::Group,
             Role::List => gtk::AccessibleRole::List,
             Role::ListItem => gtk::AccessibleRole::ListItem,
+            Role::Tab => gtk::AccessibleRole::Tab,
         }
     }
 }
@@ -110,7 +121,7 @@ pub struct Spec {
 }
 
 impl Spec {
-    fn new(
+    pub(super) fn new(
         key: Key,
         parent: Option<Key>,
         role: Role,
@@ -135,7 +146,7 @@ impl Spec {
     }
 
     /// A button the keyboard can reach; `focused` when it has the keyboard focus.
-    fn button(
+    pub(super) fn button(
         key: Key,
         parent: Option<Key>,
         name: impl Into<String>,
@@ -206,61 +217,19 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
         Some(Panel::Shortcuts(s)) => shortcuts_specs(s, at, &mut out),
         Some(Panel::Playlist(l)) => playlist_specs(l, at, &mut out),
         Some(Panel::Gear(g)) => gear_specs(g, at, &mut out),
+        Some(Panel::Edit(e)) => edit::edit_specs(e, at, &mut out),
         None => {}
     }
     out
 }
 
-pub(super) fn bar_name(m: &Model, w: &Widget) -> String {
-    let v = &m.bar.view;
-    match w.id {
-        WidgetId::PlayPause => if v.has_media && v.ended {
-            i18n::acc_replay()
-        } else if v.paused {
-            i18n::acc_play()
-        } else {
-            i18n::acc_pause()
-        }
-        .to_string(),
-        WidgetId::Previous => i18n::acc_previous().to_string(),
-        WidgetId::Next => i18n::acc_next().to_string(),
-        WidgetId::Elapsed | WidgetId::Total => {
-            let text = match &w.kind {
-                Kind::Label { text, .. } => text.as_str(),
-                _ => "",
-            };
-            let what = if w.id == WidgetId::Elapsed {
-                i18n::acc_elapsed()
-            } else {
-                i18n::acc_total()
-            };
-            i18n::accessibility_time(what, text)
-        }
-        WidgetId::Seek => i18n::acc_seek().to_string(),
-        WidgetId::Mute => if v.muted {
-            i18n::acc_unmute()
-        } else {
-            i18n::acc_mute()
-        }
-        .to_string(),
-        WidgetId::Volume => i18n::acc_volume().to_string(),
-        WidgetId::Subtitles if !v.has_subtitles => i18n::subtitles_unavailable().to_string(),
-        WidgetId::Subtitles => i18n::acc_subtitles().to_string(),
-        WidgetId::Settings => i18n::settings_title().to_string(),
-        WidgetId::Pip => i18n::picture_in_picture().to_string(),
-        WidgetId::Cast => i18n::acc_cast().to_string(),
-        WidgetId::Fullscreen => if v.fullscreen {
-            i18n::acc_windowed()
-        } else {
-            i18n::acc_fullscreen()
-        }
-        .to_string(),
-        WidgetId::Skip | WidgetId::NextPlay => match &w.kind {
-            Kind::Prompt(Some(prompt)) => prompt.label.clone(),
-            _ => String::new(),
-        },
-        WidgetId::Restore => i18n::pip_restore().to_string(),
-        WidgetId::Close => i18n::pip_close().to_string(),
+fn bar_name(m: &Model, w: &Widget) -> String {
+    let name = m.bar.view.facts.name(w.id, Platform::Linux).map(text_of);
+    match (name, &w.kind) {
+        (Some(name), Kind::Label { text, .. }) => i18n::accessibility_time(name, text),
+        (Some(name), _) => name.to_string(),
+        (None, Kind::Prompt(Some(prompt))) => prompt.label.clone(),
+        (None, _) => String::new(),
     }
 }
 
@@ -271,14 +240,21 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
         _ => Role::Button,
     };
     let at = Rect::new(bar.x + w.rect.x, bar.y + w.rect.y, w.rect.w, w.rect.h);
+    // The slideshow is a switch: on while it runs. The information button is one too: on while
+    // its panel is open, and the motion one while the clip plays.
+    let toggle = w.id.is_toggle() && w.id != WidgetId::Subtitles;
+    let role = if toggle { Role::Switch } else { role };
     let mut s = Spec::new(Key::Bar(w.id), None, role, bar_name(m, w), at);
+    if toggle {
+        s.checked = Some(w.active);
+    }
     s.enabled = w.enabled;
     s.focusable = w.is_interactive();
     // The receiver sets the volume: the speaker and the slider are off, and say why.
     // A mute that is on can still be turned off.
     let locked = match w.id {
         WidgetId::Volume => m.bar.view.passthrough,
-        WidgetId::Mute => m.bar.view.passthrough && !m.bar.view.muted,
+        WidgetId::Mute => m.bar.view.passthrough && !m.bar.view.facts.muted,
         _ => false,
     };
     if locked {
@@ -293,7 +269,7 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
     }
     s.range = match w.id {
         WidgetId::Seek => {
-            s.ticking = v.has_media && !v.paused;
+            s.ticking = v.facts.has_media && !v.facts.paused;
             let max = v.duration.max(0.0);
             // Whole seconds, like the text: the value then changes once a second while the
             // video plays, not on every frame.
@@ -306,15 +282,16 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
             })
         }
         WidgetId::Volume => {
-            let now = if v.muted {
+            let now = if v.facts.muted {
                 0.0
             } else {
-                v.volume.clamp(0.0, volume_max(v.casting))
+                v.volume
+                    .clamp(0.0, lanterna_core::volume_limit(v.facts.casting))
             };
             // No text: Orca already says the number as a percentage.
             Some(Range {
                 min: 0.0,
-                max: volume_max(v.casting),
+                max: lanterna_core::volume_limit(v.facts.casting),
                 now,
                 text: None,
             })
@@ -329,7 +306,7 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
         Key::Settings,
         None,
         Role::Group,
-        p.kind.title(),
+        text_of(p.kind.title()),
         at,
     ));
     let parent = Some(Key::Settings);
@@ -340,8 +317,7 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
         SettingsPanel::close_rect(),
         p.focus == Stop::Close,
     ));
-    let parts = p.parts();
-    for (i, row) in p.rows.iter().enumerate() {
+    for (i, row) in p.rows().iter().enumerate() {
         let control = p.control_rect(i);
         let focused = p.focus == Stop::Row(i);
         let mut s = Spec::new(Key::Row(i), parent, Role::Group, row.label, control);
@@ -351,7 +327,7 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
                 // Read-only: the label with the value as its description. The QR code has no
                 // value: it is described by the link it holds, from the link row.
                 s.description = Some(if row.id == RowId::RemoteQr {
-                    p.rows
+                    p.rows()
                         .iter()
                         .find(|r| r.id == RowId::RemoteAddress)
                         .and_then(|r| r.detail.clone())
@@ -363,13 +339,13 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
             Control::Switch { on } => {
                 s.role = Role::Switch;
                 s.checked = Some(*on);
-                s.description = row.hint.map(str::to_string);
+                s.description = row.hint_text().map(str::to_string);
                 s.focused = focused;
             }
             Control::Stepper { .. } => {
                 // Windows: a button that moves to the next choice, the choice as its value.
                 s.role = Role::Button;
-                s.description = Some(row.selected_label());
+                s.description = Some(row.selected_label(&text_of));
                 s.focused = focused;
             }
             Control::Action { value, .. } => {
@@ -383,15 +359,18 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
                 });
                 s.focused = focused;
             }
-            Control::Segmented { .. } => {}
+            // The choices follow as nodes of their own; the row says what they are for.
+            Control::Segmented { .. } => {
+                s.description = row.hint_text().map(str::to_string);
+            }
         }
         out.push(s);
-        if let Control::Segmented { options, selected } = &row.control {
+        if let Control::Segmented {
+            options, selected, ..
+        } = &row.control
+        {
             for (j, option) in options.iter().enumerate() {
-                let r = parts
-                    .iter()
-                    .find(|(part, _)| *part == SettingsPart::Segment(i, j))
-                    .map_or(control, |(_, r)| *r);
+                let r = p.segment_rect(i, j).unwrap_or(control);
                 let mut c = Spec::new(
                     Key::Segment(i, j),
                     Some(Key::Row(i)),
@@ -448,7 +427,7 @@ pub(super) fn about_specs(a: &AboutPanel, at: Rect, out: &mut Vec<Spec>) {
             i18n::about_open_notices(),
         ));
     }
-    for (n, text) in a.item_texts().into_iter().enumerate() {
+    for (n, text) in a.item_texts(&text_of).into_iter().enumerate() {
         out.push(Spec::new(
             Key::AboutItem(n),
             parent,
@@ -569,12 +548,20 @@ pub(super) fn gear_specs(g: &GearPanel, at: Rect, out: &mut Vec<Spec>) {
         s.enabled = item.enabled;
         s.focusable = item.enabled;
         s.focused = item.enabled && g.focus_visible && g.focus == GearStop::Item(i);
-        match item.checked_state() {
+        match item.checked() {
+            // A layer of a model is a switch; a choice among others is a radio button.
             Some(checked) => {
-                s.role = Role::Radio;
+                let switch = matches!(
+                    item.kind,
+                    GearRowKind::Action {
+                        kind: ItemKind::Check,
+                        ..
+                    }
+                );
+                s.role = if switch { Role::Switch } else { Role::Radio };
                 s.checked = Some(checked);
             }
-            None => s.description = item.value_text().map(str::to_string),
+            None => s.description = item.value().map(str::to_string),
         }
         out.push(s);
     }

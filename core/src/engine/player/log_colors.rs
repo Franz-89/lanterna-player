@@ -13,8 +13,12 @@ use std::time::Instant;
 /// Label of the video filter that retags the picture.
 const FILTER_LABEL: &str = "@lanterna-log";
 /// The retagging filter: after the hook the picture is a Rec.709 signal. mpv shows it the way it shows
-/// any Rec.709 video.
-const FILTER: &str = "@lanterna-log:format=primaries=bt.709:gamma=bt.1886";
+/// any Rec.709 video. mpv 0.41 keeps the light and the peak of a file tagged HLG or PQ when only the
+/// curve changes, and tone-maps the converted picture once more: both are named here.
+const FILTER: &str = "@lanterna-log:format=primaries=bt.709:gamma=bt.1886:light=display:sig-peak=1";
+/// The same for an mpv without `sig-peak`, which later versions replace by the peak in nits.
+const FILTER_MAX_LUMA: &str =
+    "@lanterna-log:format=primaries=bt.709:gamma=bt.1886:light=display:max-luma=203";
 
 /// What is in mpv's lists now.
 #[derive(Debug)]
@@ -29,6 +33,13 @@ pub(super) struct LogApplied {
     /// How the built-in hook in `shader` reads the samples. Starts as what mpv assumes for a file that
     /// says nothing; the first video parameters of the load correct it.
     pub(super) range: SourceRange,
+}
+
+impl LogApplied {
+    /// The picture is retagged as Rec.709 on its way to the screen.
+    pub(super) fn has_filter(&self) -> bool {
+        self.filter
+    }
 }
 
 impl Default for LogApplied {
@@ -77,16 +88,6 @@ fn is_hardware_format(name: &str) -> bool {
 }
 
 impl Shared {
-    /// Changes mpv's `glsl-shaders` as one list, under one lock: the log hook and the 360 shader both
-    /// edit it, and each must keep the other's entry. The list is set as an array, so a path keeps
-    /// every character it has.
-    pub(super) fn edit_shader_list(&self, edit: impl FnOnce(&mut Vec<String>)) -> Result<()> {
-        let _guard = lock(&self.shader_list);
-        let mut list = self.mpv.get_property_string_list("glsl-shaders")?;
-        edit(&mut list);
-        self.mpv.set_property_string_list("glsl-shaders", &list)
-    }
-
     /// What the picture of the loaded file declares: the range when it says one, the sample depth when
     /// the decoder reports it. `None` for what is not known yet.
     fn source_range(&self, known: SourceRange) -> SourceRange {
@@ -151,7 +152,9 @@ impl Shared {
         }
         if want_filter != before.1 {
             let result = if want_filter {
-                self.mpv.command(&["vf", "add", FILTER])
+                self.mpv
+                    .command(&["vf", "add", FILTER])
+                    .or_else(|_| self.mpv.command(&["vf", "add", FILTER_MAX_LUMA]))
             } else {
                 self.mpv.command(&["vf", "remove", FILTER_LABEL])
             };
@@ -188,10 +191,10 @@ impl Shared {
     /// table cannot be used: the file plays without it.
     pub(super) fn restore_log_colors(
         &self,
-        kind: MediaKind,
+        profile: MediaProfile,
         key: Option<&str>,
     ) -> Option<(String, String)> {
-        let stored = if kind == MediaKind::Video {
+        let stored = if profile.log_colors {
             key.and_then(|k| lock(&self.resume).log_colors(k))
                 .and_then(|id| LogColors::from_id(&id))
         } else {
@@ -251,7 +254,7 @@ impl Player {
             return LogColors::Off;
         };
         let f = lock(&s.file);
-        if !f.loaded || f.kind != Some(MediaKind::Video) {
+        if !f.loaded || !f.profile().is_some_and(|p| p.log_colors) {
             return LogColors::Off;
         }
         lock(&s.log).choice.clone()
@@ -277,13 +280,22 @@ impl Player {
         self.set_log_colors_for(Load::Generation(generation), choice)
     }
 
+    /// Returns once the picture on screen has the log colours that are set, for a host that then reads what
+    /// mpv puts out (at the end of a file a change takes some tenths of a second), or after 2 s. Not on the
+    /// GL thread.
+    pub fn wait_for_log_colors(&self) {
+        if let Ok(s) = self.alive() {
+            s.wait_for_log_colors();
+        }
+    }
+
     fn set_log_colors_for(&self, load: Load, choice: LogColors) -> Result<()> {
         let s = self.alive()?;
         let f = lock(&s.file);
         if s.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
-        if !f.loaded || f.kind != Some(MediaKind::Video) {
+        if !f.loaded || !f.profile().is_some_and(|p| p.log_colors) {
             return Ok(());
         }
         let current = match load {

@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// Where the gear panel gets what it lists and how a choice is run: the menu bar owns both (the same entries and
 /// actions as its menus).
@@ -22,6 +23,13 @@ final class GearController: NSObject {
     private(set) var isOpen = false
     /// What the panel showed last, to rebuild it only when something it lists changed.
     private var status: Status?
+    /// When the state was last read for `status`. The state is a long list to build (the labelled tracks, the chapters,
+    /// the cast, sleep and intro states) and the player reports many times a second, so a plain refresh reads it at most
+    /// every `minInterval`; the timer of the series refreshes the panel every quarter second, so a change shows at once
+    /// enough.
+    private var lastRead: CFTimeInterval = 0
+    private var trailing: DispatchWorkItem?
+    private static let minInterval: CFTimeInterval = 0.2
 
     /// Called when the panel opens (`true`) or starts to close (`false`); on closing, whether the keyboard
     /// ring was showing.
@@ -33,9 +41,16 @@ final class GearController: NSObject {
         var subtitle: Int64?
         var secondary: Int64?
         var original: Int64?
-        var chapter: Int?
+        var chapter: UInt32?
         var casting: Bool
-        var tracks: Int
+        /// The ids of the audio and subtitle tracks: a track replaced by another keeps the count.
+        var tracks: [Int64]
+        var rotation: UInt32
+        var projection: ProjectionOverride?
+        var slideshowInterval: UInt32
+        /// The layers of a 3D model that are on: they change from the keys and the menu while the panel is open.
+        var modelLayers: [ModelLayer]
+        var loading: Bool
     }
 
     init(window: PlayerWindow, source: @escaping () -> GearSource?, barFrame: @escaping () -> CGRect, loadID: @escaping () -> Int?) {
@@ -57,8 +72,10 @@ final class GearController: NSObject {
     func open(byKeyboard: Bool) {
         guard !isOpen, let host, let source = source(), loadID() != nil else { return }
         let state = source.state()
-        let model = GearPanelModel(state: state, maxHeight: maxHeight(in: host), focusVisible: byKeyboard)
+        var model = GearPanelModel(state: state, maxHeight: maxHeight(in: host), focusVisible: byKeyboard)
+        model.width = width(in: host)
         status = makeStatus(state)
+        lastRead = CACurrentMediaTime()
         if let panel {
             panel.reset(model: model)
         } else {
@@ -92,7 +109,8 @@ final class GearController: NSObject {
         Status(
             speed: s.speed, audio: s.audioCurrent, subtitle: s.subtitleCurrent, secondary: s.secondary.current,
             original: s.secondary.original, chapter: s.chapterCurrent, casting: s.cast.casting,
-            tracks: s.audio.count + s.subtitles.count)
+            tracks: s.audio.map(\.id) + s.subtitles.map(\.id), rotation: s.rotation, projection: s.projection,
+            slideshowInterval: s.slideshowIntervalSecs, modelLayers: s.model?.layers ?? [], loading: s.loading)
     }
 
     /// Something the panel lists may have changed (the player's state or the track list): the rows are rebuilt when
@@ -100,6 +118,14 @@ final class GearController: NSObject {
     func refresh(force: Bool = false) {
         guard isOpen, let panel, let source = source() else { return }
         if panel.model.isStale(current: loadID()) { return close() }
+        let clock = CACurrentMediaTime()
+        guard force || clock - lastRead >= Self.minInterval else {
+            scheduleTrailingRefresh(after: Self.minInterval - (clock - lastRead))
+            return
+        }
+        trailing?.cancel()
+        trailing = nil
+        lastRead = clock
         let state = source.state()
         let now = makeStatus(state)
         guard force || now != status else { return }
@@ -109,12 +135,24 @@ final class GearController: NSObject {
         place(panel)
     }
 
+    /// The refresh that was held back runs once the interval is over, so the last change of a burst is shown even when
+    /// nothing else reports (a paused video, two key presses close together).
+    private func scheduleTrailingRefresh(after delay: CFTimeInterval) {
+        guard trailing == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            self?.trailing = nil
+            self?.refresh()
+        }
+        trailing = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.01, execute: item)
+    }
+
     func languageChanged() { refresh(force: true) }
 
     /// The window changed size: the panel keeps its place above the bar and the room above it.
     func windowResized() {
         guard let panel, let host else { return }
-        panel.setMaxHeight(maxHeight(in: host))
+        panel.setSize(width: width(in: host), maxHeight: maxHeight(in: host))
         place(panel)
     }
 
@@ -126,6 +164,13 @@ final class GearController: NSObject {
             guard let panel, !panel.model.isStale(current: loadID()) else { return close() }
             close()
             source()?.run(action)
+        case .switch(let action):
+            // The panel stays: the action runs, then the rows are listed again in place (the keyboard stays on the row) and
+            // a screen reader is told the new state.
+            guard let panel, !panel.model.isStale(current: loadID()) else { return close() }
+            source()?.run(action)
+            refresh(force: true)
+            panel.content.refreshAccessibility()
         }
     }
 
@@ -133,7 +178,7 @@ final class GearController: NSObject {
         guard let view = view as? GearPanelView, let host else { return }
         let bar = barFrame()
         let inset = Theme.settingsInset
-        let width = Theme.gearW
+        let width = view.model.width
         let height = view.model.height
         let x = min(max(bar.maxX - width, inset), max(host.bounds.width - inset - width, inset)).rounded()
         var y = max(bar.minY - Theme.gearGap - height, inset).rounded()
@@ -141,6 +186,8 @@ final class GearController: NSObject {
         view.frame = CGRect(x: x, y: y, width: width, height: height.rounded())
         view.alphaValue = CGFloat(progress)
     }
+
+    private func width(in host: NSView) -> CGFloat { CGFloat(gearWidth(clientW: Float(host.bounds.width))) }
 
     /// The tallest the panel gets: 70 % of the window, and never above the top margin.
     private func maxHeight(in host: NSView?) -> CGFloat {

@@ -1,40 +1,14 @@
 import AppKit
 import LanternaCore
 
+/// The rows the panels can list, by the name the core gives them.
+typealias SettingsRowID = RowId
 
-/// The settings the panel edits, in the order of the rows.
-enum SettingsRowID: CaseIterable {
-    case uiLanguage, audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep, castQuality
-    case skipIntro, autoNextEpisode
-    case subtitleSize, subtitleBackground, rememberRecent, clearerDialogue
-    case speechModel, graphicsCard, translationModel, translateAuto, saveSubtitles, speechSpace
-    case audioPassthrough
-    /// The rows of the Statistics panel, which uses the same panel as the settings: the copy button, then the readings.
-    case statisticsCopy, statisticsSource, statisticsContainer, statisticsVideoCodec, statisticsAudioCodec
-    case statisticsResolution, statisticsFps, statisticsHdr, statisticsDolbyVision, statisticsBitrate
-    case statisticsHwdec, statisticsDecoderDropped, statisticsOutputDropped, statisticsAvSync, statisticsAudioOutput
-
-    /// The rows of the phone remote panel: the QR code, the pairing link, the code and the turn-off button.
-    case remoteQr, remoteAddress, remoteCode, remoteStop
-
-    /// The rows of the settings, which the Statistics and phone remote panels do not show.
-    static var settingsRows: [SettingsRowID] { allCases.filter { !$0.isStatistics && !$0.isRemote } }
-
+extension RowId {
     var isRemote: Bool {
         switch self {
         case .remoteQr, .remoteAddress, .remoteCode, .remoteStop: true
         default: false
-        }
-    }
-
-    var isStatistics: Bool {
-        switch self {
-        case .statisticsCopy, .statisticsSource, .statisticsContainer, .statisticsVideoCodec, .statisticsAudioCodec,
-             .statisticsResolution, .statisticsFps, .statisticsHdr, .statisticsDolbyVision, .statisticsBitrate,
-             .statisticsHwdec, .statisticsDecoderDropped, .statisticsOutputDropped, .statisticsAvSync, .statisticsAudioOutput:
-            true
-        default:
-            false
         }
     }
 
@@ -80,6 +54,9 @@ struct SettingsRow: Equatable {
     var control: SettingsControl
     /// The choices of a segmented row that cannot be picked (shown dimmed, the reason is in the hint).
     var disabled: [Bool] = []
+    /// The saved choice when it differs from the one shown (a saved model this Mac cannot run shows as Automatic):
+    /// choosing the shown one is then a change too, so the user can replace the saved value.
+    var stored: Int?
     /// Text under the label that wraps to the panel's width and replaces the hint (the pairing link, the phones).
     var detail: String?
     /// The picture of the phone remote's QR row.
@@ -155,6 +132,29 @@ struct SettingsRow: Equatable {
     var hintHeight: CGFloat {
         if let detail, !detail.isEmpty { return TextMeasure.height(detail, width: Theme.settingsW - 2 * Theme.settingsPad) }
         return hint.map { 18 * CGFloat($0.split(separator: "\n", omittingEmptySubsequences: false).count) } ?? 0
+    }
+}
+
+extension SettingsRow {
+    /// A row of the core, with the picture of the QR row.
+    init(_ row: PanelRow, qr: QRCode? = nil) {
+        id = row.id
+        label = row.label
+        hint = row.hint
+        detail = row.detail
+        self.qr = qr
+        switch row.control {
+        case .stepper(let options, let selected): control = .stepper(options: options, selected: Int(selected))
+        case .segmented(let options, let selected, let disabled, let stored):
+            control = .segmented(options: options, selected: Int(selected))
+            self.disabled = disabled
+            self.stored = stored.map(Int.init)
+        case .toggle(let on): control = .toggle(on: on)
+        case .action(let value, let button, let enabled):
+            control = .action(value: value, button: button)
+            disabled = [!enabled]
+        case .info(let value): control = .info(value: value)
+        }
     }
 }
 

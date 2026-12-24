@@ -17,11 +17,10 @@ fn remote(lan: Arc<LanHttp>) -> (RemoteControl, Receiver<()>) {
     let remote = RemoteControl::start(
         lan,
         RemoteNetwork::new(Ipv4Addr::LOCALHOST, 8).unwrap(),
-        RemotePage {
-            language: "it".into(),
-            strings: serde_json::json!({"title":"Telecomando"}),
-            theme: String::new(),
-        },
+        RemotePage::new("it", &|id| match id {
+            "remote_title" => "Telecomando",
+            other => other,
+        }),
         move || {
             let _ = wake.send(());
         },
@@ -134,7 +133,13 @@ fn starts_with_a_new_code_and_refuses_other_local_destinations() {
     let (address, path) = host_port(&second.address());
     let wrong_address = address.replace("127.0.0.1", "127.0.0.2");
     // The alternate loopback destination reaches the wildcard socket but is outside the route scope.
-    assert!(read(get(&wrong_address, &path, &wrong_address)).starts_with("HTTP/1.1 403"));
+    // macOS has no 127.0.0.2, so there the same refusal is checked through the Host header only.
+    let connect_to = if cfg!(target_os = "macos") {
+        &address
+    } else {
+        &wrong_address
+    };
+    assert!(read(get(connect_to, &path, &wrong_address)).starts_with("HTTP/1.1 403"));
     assert!(read(get(&address, &format!("/r/{old}/"), &address)).starts_with("HTTP/1.1 404"));
 }
 
@@ -204,4 +209,26 @@ fn phones_connecting_and_leaving_are_reported_without_polling() {
     drop(events);
     seen.recv_timeout(Duration::from_secs(5)).unwrap();
     wait_for(5, "the phone to leave", || remote.clients().is_empty());
+}
+
+#[test]
+fn a_command_made_for_an_earlier_file_never_reaches_the_next() {
+    let (remote, _) = remote(Arc::new(LanHttp::default()));
+    let (address, target) = host_port(&remote.address());
+    remote.publish(RemoteState::default(), 1);
+    let mut events = BufReader::new(get(&address, &format!("{target}events"), &address));
+    assert_eq!(sse(&mut events)["file"], 1);
+    let for_file = |file: &str| format!(r#"{{"command":"mute","file":{file}}}"#);
+    assert!(post(&address, &target, &for_file("1"), "").starts_with("HTTP/1.1 204"));
+    assert_eq!(remote.take_commands(), vec![RemoteCommand::Mute]);
+    // The phone sent it before it heard of the next file.
+    assert!(post(&address, &target, &for_file("1"), "").starts_with("HTTP/1.1 204"));
+    remote.publish(RemoteState::default(), 2);
+    assert!(remote.take_commands().is_empty());
+    assert_eq!(sse(&mut events)["file"], 2);
+    // An old page that does not name a file keeps working, and a bad name is refused.
+    let old = r#"{"command":"mute"}"#;
+    assert!(post(&address, &target, old, "").starts_with("HTTP/1.1 204"));
+    assert_eq!(remote.take_commands(), vec![RemoteCommand::Mute]);
+    assert!(post(&address, &target, &for_file(r#""2""#), "").starts_with("HTTP/1.1 400"));
 }

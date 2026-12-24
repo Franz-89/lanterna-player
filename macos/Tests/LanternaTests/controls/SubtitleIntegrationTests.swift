@@ -49,7 +49,7 @@ final class SubtitleIntegrationTests: XCTestCase {
     private func state() -> MenuState {
         var s = MenuState()
         s.hasMedia = true
-        s.loadID = controls.loadID
+        s.loadId = controls.loadID.map(Int64.init)
         s.subtitles = [TrackItem(id: 11, label: "English"), TrackItem(id: 12, label: "Italian")]
         s.subtitleCurrent = 11
         s.secondary = SecondaryMenuState(current: secondary, original: nil, delay: 0, position: nil)
@@ -78,7 +78,7 @@ final class SubtitleIntegrationTests: XCTestCase {
         let panel = try XCTUnwrap(controls.gear?.panel)
         clickRow(1, in: panel)  // Subtitles
         XCTAssertEqual(panel.model.view, .subtitles)
-        let second = panel.model.items.firstIndex { $0.subpanelTarget == .secondarySubtitles }
+        let second = panel.model.items.firstIndex { $0.target == .secondarySubtitles }
         clickRow(try XCTUnwrap(second), in: panel)
         XCTAssertEqual(panel.model.view, .secondarySubtitles)
         // Off and the track that is not the first one.
@@ -95,7 +95,7 @@ final class SubtitleIntegrationTests: XCTestCase {
         controls.bar.settings.onClick?()
         let panel = try XCTUnwrap(controls.gear?.panel)
         clickRow(1, in: panel)
-        clickRow(panel.model.items.firstIndex { $0.subpanelTarget == .secondarySubtitles }!, in: panel)
+        clickRow(panel.model.items.firstIndex { $0.target == .secondarySubtitles }!, in: panel)
         XCTAssertEqual(panel.model.view, .secondarySubtitles)
         // The file's other track goes away while the page is open.
         secondary = nil
@@ -121,7 +121,7 @@ final class SubtitleIntegrationTests: XCTestCase {
         XCTAssertEqual(sync.progress, 40)
         XCTAssertEqual(controls.syncWorkingText, Strings.format(.subtitleSyncProgress, ["percent": "40"]))
         // The entry of the menu turns into the way to cancel it.
-        let entries = MenuModel.subtitles({ var s = state(); s.subtitleSync = controls.syncMenuState; return s }())
+        let entries = MenuModel.part(.subtitles, { var s = state(); s.subtitleSync = controls.syncMenuState; return s }())
         XCTAssertTrue(entries.contains { $0.title == Strings.format(.subtitleSyncCancel, ["percent": "40"]) })
         sync.finished(outcome: .refused(reason: .noSpeech))
         settle()

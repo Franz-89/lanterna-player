@@ -34,44 +34,52 @@ fn remote() -> (Arc<PhoneRemote>, Receiver<()>, Receiver<()>) {
     (PhoneRemote::new(watcher), commands_rx, clients_rx)
 }
 
-fn page() -> PhonePage {
-    PhonePage {
-        language: "en".into(),
-        words: vec![PhoneWord {
-            name: "title".into(),
-            text: "Phone remote control".into(),
-        }],
-        theme: "--text:rgba(1,2,3,1);".into(),
-    }
-}
-
-fn state() -> PhoneState {
-    PhoneState {
+fn input() -> PhoneInput {
+    PhoneInput {
         title: "Episode".into(),
-        media: true,
-        can_seek: true,
-        position: 12.0,
-        duration: 600.0,
-        paused: true,
-        volume: 80.0,
-        muted: false,
-        volume_enabled: true,
-        volume_max: 130.0,
-        speed: 1.0,
-        speed_enabled: true,
+        has_media: true,
+        loading: false,
+        profile: default_media_profile_for_tests(),
+        playback: PlaybackState {
+            path: None,
+            position: 12.0,
+            duration: 600.0,
+            paused: true,
+            volume: 80.0,
+            muted: false,
+            speed: 1.0,
+            audio_passthrough: false,
+            address_seekable: false,
+            address_preview: false,
+            audio_track: Some(1),
+            subtitle_track: None,
+            secondary_subtitle_track: None,
+            eof_reached: false,
+            buffering: false,
+            buffered: 0.0,
+            slideshow: false,
+            motion: false,
+        },
+        casting: false,
+        passthrough: false,
         fullscreen: false,
-        can_fullscreen: true,
-        previous: false,
-        next: true,
+        can_previous: false,
+        can_next: true,
         audio: vec![PhoneTrack {
             id: 1,
             label: "English".into(),
         }],
         subtitles: Vec::new(),
-        audio_id: Some(1),
-        subtitle_id: None,
-        skip: Some(PhoneSkip::Intro),
+        skip: PhoneSkipShown::Offer {
+            kind: ChapterKind::Intro,
+        },
+        dialog_open: false,
     }
+}
+
+/// What a video offers.
+fn default_media_profile_for_tests() -> MediaProfile {
+    lc::MediaProfile::for_kind(lc::MediaKind::Video).into()
 }
 
 /// `host:port` and `/r/<code>/` of a pairing link.
@@ -145,7 +153,7 @@ fn a_session_serves_the_page_refuses_a_wrong_code_and_closes_on_stop() {
     let _serial = serial();
     let (remote, _, _) = remote();
     assert!(!remote.is_on());
-    let session = remote.start(page(), true).unwrap();
+    let session = remote.start("en".into(), true).unwrap();
     assert!(remote.is_on());
     assert!(session.this_mac_only);
     let (host, target) = split(&session.address);
@@ -156,12 +164,15 @@ fn a_session_serves_the_page_refuses_a_wrong_code_and_closes_on_stop() {
     assert!(config.contains("Phone remote control"));
     let wrong = "/r/00000000000000000000000000000000/";
     assert!(read_all(get(&host, wrong)).starts_with("HTTP/1.1 404"));
-    assert!(remote.start(page(), true).is_err(), "one session at a time");
+    assert!(
+        remote.start("en".into(), true).is_err(),
+        "one session at a time"
+    );
     remote.stop();
     assert!(!remote.is_on());
     assert_port_closes(&host, &target);
     // A new session has a new code.
-    let again = remote.start(page(), true).unwrap();
+    let again = remote.start("en".into(), true).unwrap();
     assert_ne!(again.code, session.code);
     remote.stop();
 }
@@ -170,7 +181,7 @@ fn a_session_serves_the_page_refuses_a_wrong_code_and_closes_on_stop() {
 fn the_qr_code_is_the_one_of_the_shown_address() {
     let _serial = serial();
     let (remote, _, _) = remote();
-    let session = remote.start(page(), true).unwrap();
+    let session = remote.start("en".into(), true).unwrap();
     let qr = session.qr.unwrap();
     let expected = qr::encode(&session.address).unwrap();
     assert_eq!(qr.size as usize, qr::SIZE);
@@ -188,9 +199,9 @@ fn the_qr_code_is_the_one_of_the_shown_address() {
 fn state_reaches_the_phone_and_commands_reach_the_app() {
     let _serial = serial();
     let (remote, commands, clients) = remote();
-    let session = remote.start(page(), true).unwrap();
+    let session = remote.start("en".into(), true).unwrap();
     let (host, target) = split(&session.address);
-    remote.publish(state(), 1);
+    remote.publish(input(), Some(1));
     let mut events = BufReader::new(get(&host, &format!("{target}events")));
     let first = event(&mut events);
     assert_eq!(first["title"], "Episode");
@@ -198,10 +209,10 @@ fn state_reaches_the_phone_and_commands_reach_the_app() {
     assert_eq!(first["volume_max"], 130.0);
     clients.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(remote.clients(), vec!["127.0.0.1".to_owned()]);
-    let mut moved = state();
-    moved.position = 40.0;
-    moved.paused = false;
-    remote.publish(moved, 1);
+    let mut moved = input();
+    moved.playback.position = 40.0;
+    moved.playback.paused = false;
+    remote.publish(moved, Some(1));
     let update = event(&mut events);
     assert_eq!(update["position"], 40.0);
     assert_eq!(update["paused"], false);
@@ -241,8 +252,11 @@ fn a_thumbnail_is_wanted_only_for_the_current_file_and_session() {
     let _serial = serial();
     let (remote, _, _) = remote();
     assert!(!remote.thumbnail_wanted(1));
-    remote.start(page(), true).unwrap();
-    remote.publish(state(), 3);
+    remote.start("en".into(), true).unwrap();
+    assert_eq!(remote.publish(input(), Some(30)), 1);
+    assert_eq!(remote.publish(input(), Some(30)), 1);
+    assert_eq!(remote.publish(input(), Some(31)), 2);
+    assert_eq!(remote.publish(input(), Some(32)), 3);
     assert!(remote.thumbnail_wanted(3));
     assert!(!remote.thumbnail_wanted(2));
     let png = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
@@ -254,9 +268,35 @@ fn a_thumbnail_is_wanted_only_for_the_current_file_and_session() {
 }
 
 #[test]
-fn this_mac_lists_its_subnets_without_failing() {
-    for (address, prefix) in local_subnets() {
-        assert!(address.is_private());
-        assert!((1..=32).contains(&prefix), "{address}/{prefix}");
-    }
+fn commands_are_judged_by_the_core_for_the_file_the_phones_saw() {
+    let (remote, _, _) = remote();
+    remote.publish(input(), Some(7));
+    let mute = PhoneCommand::Mute;
+    assert_eq!(remote.allow(mute, input(), Some(7)), Some(mute));
+    assert_eq!(
+        remote.allow(mute, input(), Some(8)),
+        None,
+        "another file is open now"
+    );
+    assert_eq!(remote.allow(mute, input(), None), None);
+    assert_eq!(
+        remote.allow(PhoneCommand::Volume { percent: 500.0 }, input(), Some(7)),
+        Some(PhoneCommand::Volume { percent: 130.0 })
+    );
+    let mut sheet = input();
+    sheet.dialog_open = true;
+    assert_eq!(
+        remote.allow(PhoneCommand::Next, sheet.clone(), Some(7)),
+        None
+    );
+    assert_eq!(remote.allow(mute, sheet, Some(7)), Some(mute));
+    let mut loading = input();
+    loading.loading = true;
+    assert_eq!(remote.allow(mute, loading, Some(7)), None);
+    remote.stop();
+    assert_eq!(
+        remote.allow(mute, input(), Some(7)),
+        None,
+        "a new session shows nothing yet"
+    );
 }

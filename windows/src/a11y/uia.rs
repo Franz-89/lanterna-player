@@ -6,6 +6,7 @@
 
 use std::ffi::c_void;
 
+use lanterna_core::panels::photo_edit::PartId;
 use lanterna_kit::uia::{null, options, unavailable};
 
 use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL, HWND, LPARAM, LRESULT, WPARAM};
@@ -35,11 +36,11 @@ use windows::Win32::UI::Accessibility::{
     UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId, UIA_PATTERN_ID,
     UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
     UIA_RangeValueValuePropertyId, UIA_SelectionItemIsSelectedPropertyId,
-    UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TextControlTypeId,
-    UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId,
-    UIA_ValueValuePropertyId, UiaDisconnectAllProviders, UiaHostProviderFromHwnd,
-    UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent, UiaRaiseNotificationEvent,
-    UiaRaiseStructureChangedEvent, UiaRect, UiaReturnRawElementProvider,
+    UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TabItemControlTypeId,
+    UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
+    UIA_ValuePatternId, UIA_ValueValuePropertyId, UiaDisconnectAllProviders,
+    UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent,
+    UiaRaiseNotificationEvent, UiaRaiseStructureChangedEvent, UiaRect, UiaReturnRawElementProvider,
 };
 use windows::core::{
     BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement,
@@ -84,7 +85,10 @@ pub enum ElemId {
     PlaylistItem(usize),
     GearPane,
     GearBack(i32),
-    GearItem(i32),
+    GearRow(i32),
+    EditPane,
+    /// A part of the photo editor, or its crop frame over the picture.
+    EditPart(PartId),
 }
 
 impl ElemId {
@@ -111,6 +115,15 @@ impl ElemId {
                 WidgetId::NextPlay => 115,
                 WidgetId::Settings => 117,
                 WidgetId::Pip => 118,
+                WidgetId::Zoom => 119,
+                WidgetId::Rotate => 120,
+                WidgetId::Slideshow => 121,
+                WidgetId::Info => 122,
+                WidgetId::Motion => 123,
+                WidgetId::ResetView => 124,
+                WidgetId::Turntable => 125,
+                WidgetId::Wireframe => 126,
+                WidgetId::Edit => 127,
                 WidgetId::Recent(i) => 8000 + i32::from(i),
             },
             ElemId::Orient => 150,
@@ -134,7 +147,9 @@ impl ElemId {
             ElemId::PlaylistList => 232,
             ElemId::PlaylistItem(i) => i32::MIN + i as i32,
             ElemId::GearPane => 240,
-            ElemId::GearBack(id) | ElemId::GearItem(id) => id,
+            ElemId::EditPane => 250,
+            ElemId::EditPart(part) => 10_000 + part.code(),
+            ElemId::GearBack(id) | ElemId::GearRow(id) => id,
         }
     }
 }
@@ -146,6 +161,7 @@ pub enum Role {
     Text,
     CheckBox,
     RadioButton,
+    TabItem,
     Group,
     Pane,
     List,
@@ -296,10 +312,14 @@ fn navigate_from(
 
 // ---------------------------------------------------------------------------- the root
 
+// The providers read state that lives on the UI thread, so they are not agile: COM then calls them
+// through the single-threaded apartment of the window, which `options()` asks for.
+
 #[implement(
     IRawElementProviderSimple,
     IRawElementProviderFragment,
-    IRawElementProviderFragmentRoot
+    IRawElementProviderFragmentRoot,
+    Agile = false
 )]
 struct RootProvider {
     hwnd: isize,
@@ -381,7 +401,8 @@ impl IRawElementProviderFragmentRoot_Impl for RootProvider_Impl {
     IToggleProvider,
     ISelectionItemProvider,
     IValueProvider,
-    IExpandCollapseProvider
+    IExpandCollapseProvider,
+    Agile = false
 )]
 struct ElementProvider {
     hwnd: isize,
@@ -424,6 +445,7 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
                     Role::Text => UIA_TextControlTypeId,
                     Role::CheckBox => UIA_CheckBoxControlTypeId,
                     Role::RadioButton => UIA_RadioButtonControlTypeId,
+                    Role::TabItem => UIA_TabItemControlTypeId,
                     Role::Group => UIA_GroupControlTypeId,
                     Role::Pane => UIA_PaneControlTypeId,
                     Role::List => UIA_ListControlTypeId,
@@ -495,8 +517,14 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
                 }
                 Ok(())
             }
-            ElemId::GearBack(_) | ElemId::GearItem(_) => {
+            ElemId::GearBack(_) | ElemId::GearRow(_) => {
                 if !query(|a| a.uia_focus_gear(self.id))? {
+                    return Err(unavailable());
+                }
+                Ok(())
+            }
+            ElemId::EditPart(part) => {
+                if !query(|a| a.uia_focus_edit(part))? {
                     return Err(unavailable());
                 }
                 Ok(())
@@ -617,7 +645,7 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
         if matches!(self.id, ElemId::PlaylistItem(_)) {
             info_of(self.id)?;
             Ok(element(self.hwnd, ElemId::PlaylistList))
-        } else if matches!(self.id, ElemId::GearItem(_)) {
+        } else if matches!(self.id, ElemId::GearRow(_) | ElemId::EditPart(_)) {
             info_of(self.id)?;
             let parent = query(|app| app.uia_parent(self.id))?.ok_or_else(unavailable)?;
             Ok(element(self.hwnd, parent))
@@ -746,6 +774,22 @@ pub fn raise_gear_changed(hwnd: HWND) {
         } {
             log::debug!("cannot raise the gear change event: {e}");
         }
+    }
+}
+
+/// Tells listening clients that the parts of the photo editor are other ones now.
+pub fn raise_edit_changed(hwnd: HWND) {
+    let provider = element(hwnd.0 as isize, ElemId::EditPane);
+    // SAFETY: the provider outlives the event; invalidating all children needs no child runtime id.
+    if let Err(e) = unsafe {
+        UiaRaiseStructureChangedEvent(
+            &provider,
+            StructureChangeType_ChildrenInvalidated,
+            std::ptr::null_mut(),
+            0,
+        )
+    } {
+        log::debug!("cannot raise the photo editor change event: {e}");
     }
 }
 

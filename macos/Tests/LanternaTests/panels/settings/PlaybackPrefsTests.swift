@@ -8,9 +8,6 @@ import Testing
     @Test func delaysAreSignedWholeMilliseconds() {
         #expect(DelayFormat.millis(0.30000000000000004) == 300)
         #expect(DelayFormat.millis(-0.05) == -50)
-        #expect(DelayFormat.signed(300) == "+300")
-        #expect(DelayFormat.signed(-50) == "\u{2212}50")
-        #expect(DelayFormat.signed(0) == "0")
         #expect(DelayFormat.text(300) == "+300 ms")
         #expect(DelayFormat.menuLabel(-0.05) == "Ritardo: \u{2212}50 ms")
         #expect(DelayFormat.message(audio: false, ms: 300) == "Sottotitoli +300 ms")
@@ -24,36 +21,29 @@ import Testing
         #expect(RepeatModes.message(.folder) == "Ripetizione: Cartella")
     }
 
-    @Test func subtitleSizesAreTheFourOfWindows() {
-        #expect(SubtitleSizes.all.map(\.size) == [.small, .normal, .large, .extraLarge])
-        #expect(SubtitleSizes.label(.large) == "Grande")
-    }
-
     // MARK: Keys
 
     @Test func delayAndDialogueKeys() {
-        func action(_ key: String, _ mods: NSEvent.ModifierFlags = []) -> KeyAction? {
-            KeyMap.action(keyCode: 255, characters: key, modifiers: mods)
+        func action(_ key: String, _ mods: NSEvent.ModifierFlags = []) -> Command? {
+            KeyMap.command(keyCode: 255, characters: key, modifiers: mods)
         }
-        #expect(action("g") == .subtitleDelay(step: -100))
-        #expect(action("h") == .subtitleDelay(step: 100))
-        #expect(action("g", .shift) == .audioDelay(step: -50))
-        #expect(action("H", .shift) == .audioDelay(step: 50))
+        #expect(action("g") == .subtitleDelay(-100))
+        #expect(action("h") == .subtitleDelay(100))
+        #expect(action("g", .shift) == .audioDelay(-50))
+        #expect(action("H", .shift) == .audioDelay(50))
         #expect(action("d") == .toggleClearerDialogue)
-        // Other shifted letters and command chords stay untouched.
-        #expect(action("d", .shift) == nil)
         #expect(action("g", .command) == nil)
-        #expect(action("g")?.repeats == true, "Windows repeats the delay keys on hold")
+        #expect(action("g").map { commandRepeats(command: $0) } == true, "a held delay key repeats")
     }
 
     @Test func theShortcutsPanelListsTheNewKeys() {
-        let groups = ShortcutGroups.from(KeyBindings.all)
+        let groups = ShortcutGroups.current()
         func entry(_ key: Key) -> ShortcutEntry? { groups.flatMap(\.entries).first { $0.description == Strings.text(key) } }
         #expect(entry(.shortcutSubDelay)?.alternatives == [["G"], ["H"]])
         #expect(entry(.shortcutAudioDelay)?.alternatives == [["⇧", "G"], ["⇧", "H"]])
         #expect(entry(.clearerDialogue)?.alternatives == [["D"]])
         #expect(entry(.shortcutRepeat)?.alternatives == [["⌘", "R"]])
-        #expect(MenuKey.of(.cycleRepeat) == MenuKey(KeyChord.char("r", .command)))
+        #expect(MenuKey.of(.cycleRepeat) == MenuKey(key: "r", modifiers: .command))
     }
 
     // MARK: Opening files
@@ -99,7 +89,7 @@ import Testing
     @Test func continueListSkipsFinishedFilesAndStopsAtFive() {
         let all = (0..<8).map { entry("\($0).mkv", $0 == 1 ? 3590 : 100, 3600) }
         let rows = RecentRules.continueEntries(all, endMargin: 30)
-        #expect(rows.count == RecentRules.continueLimit)
+        #expect(rows.count == 5, "the core's limit of continue rows")
         #expect(!rows.contains { $0.path == "/v/1.mkv" })
         #expect(rows.first?.path == "/v/0.mkv")
     }

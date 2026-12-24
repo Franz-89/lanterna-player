@@ -56,7 +56,7 @@ fn the_centre_of_each_face_is_where_the_layout_says() {
         (Face::Up, [0.0, 1.0, 0.0], 1, 3408.0 - 32.0),
     ];
     for (face, d, strip, col) in want {
-        let at = locate(&l, d);
+        let at = locate(&l, d).expect("a face sees it");
         assert_eq!(at.face, face);
         assert_eq!(at.pixel.strip, strip);
         assert!(
@@ -79,7 +79,7 @@ fn the_centre_of_each_face_is_where_the_layout_says() {
 fn the_picture_directions_follow_the_world_axes() {
     let l = layout();
     // Moving right in the front face (column up) turns towards +x; up in the picture is +y.
-    let c = locate(&l, [0.0, 0.0, 1.0]).pixel;
+    let c = locate(&l, [0.0, 0.0, 1.0]).unwrap().pixel;
     let right = direction(
         &l,
         Pixel {
@@ -100,7 +100,7 @@ fn the_picture_directions_follow_the_world_axes() {
     assert!(above[1] > 0.0 && above[0].abs() < 1e-9);
     // Along the second strip the column grows from the nadir over the back to the zenith, and the
     // row decreases towards +x.
-    let b = locate(&l, [0.0, 0.0, -1.0]).pixel;
+    let b = locate(&l, [0.0, 0.0, -1.0]).unwrap().pixel;
     let towards_up = direction(
         &l,
         Pixel {
@@ -125,7 +125,7 @@ fn the_picture_directions_follow_the_world_axes() {
 fn every_direction_round_trips_through_its_pixel() {
     let l = layout();
     for d in directions(20_000) {
-        let at = locate(&l, d);
+        let at = locate(&l, d).expect("a face sees it");
         for pixel in [Some(at.pixel), at.other].into_iter().flatten() {
             assert!((0.0..4096.0).contains(&pixel.col), "{d:?} {pixel:?}");
             assert!((0.0..1344.0).contains(&pixel.row), "{d:?} {pixel:?}");
@@ -143,7 +143,7 @@ fn the_two_halves_of_a_stitched_face_hold_the_same_picture() {
     let l = layout();
     let mut seen = 0;
     for d in directions(20_000) {
-        let at = locate(&l, d);
+        let at = locate(&l, d).expect("a face sees it");
         if let Some(other) = at.other {
             seen += 1;
             assert_eq!(other.strip, at.pixel.strip);
@@ -532,28 +532,24 @@ fn a_sample_entry_too_short_for_its_fields_is_not_read_past() {
 }
 
 #[test]
-fn equirect_shader_literals_match_gopro_geometry() {
-    let shader = crate::video360::view360::SHADER_SOURCE;
+fn shared_shader_literals_match_gopro_geometry() {
+    let shader = crate::video360::shader::MPV;
     let l = layout();
-    let double_margin = format!("{:.1}", f64::from(l.margin * 2));
-    let overlap = format!("{:.1}", f64::from(l.overlap));
     let block = shader
         .split("EacFace eac_face(")
         .nth(1)
-        .and_then(|s| s.split("vec4 hook()").next())
-        .expect("eac section in equirect.glsl");
-    assert!(block.contains(&format!("HOOKED_size.y - {double_margin}")));
-    assert!(block.contains(&format!("core + {overlap}")));
-    assert!(block.contains(&format!("core + {double_margin}")));
-    // Specifically check the smoothstep half-overlap (32.0) and right-half shift (64.0).
-    let half_overlap = format!("{:.1}", f64::from(l.overlap / 2));
-    assert!(block.contains(&format!(
-        "smoothstep(core * 0.5 - {half_overlap}, core * 0.5 + {half_overlap}, u)"
-    )));
-    assert!(block.contains(&format!("f.x0 + u + {overlap}")));
+        .and_then(|s| s.split("vec4 sphere_pixel(").next())
+        .expect("eac section in the shared shader");
+    // The layout's own sums, from the margin and the overlap the target hands in.
+    assert!(block.contains("outer = core + overlap"));
+    assert!(block.contains("centre = core + 2.0 * margin"));
+    assert!(block.contains("float half_ov = overlap * 0.5;"));
+    assert!(block.contains("smoothstep(core * 0.5 - half_ov, core * 0.5 + half_ov, u)"));
+    assert!(block.contains("f.x0 + u + overlap"));
+    assert_eq!(l.overlap, 64, "the mpv target hands in 64");
 
     let face_fn = block.split("vec4 eac_tap(").next().expect("eac_face body");
-    let vec_lit = |v: [f64; 3]| format!("vec3({}, {}, {})", v[0] as i32, v[1] as i32, v[2] as i32);
+    let vec_lit = |v: [f64; 3]| format!("vec3({:.1}, {:.1}, {:.1})", v[0], v[1], v[2]);
     for face in Face::ALL {
         let (a, r, u) = face.frame();
         let (x0, w, seam) = face.slot(&l);
@@ -581,4 +577,11 @@ fn equirect_shader_literals_match_gopro_geometry() {
             "missing {expected} in eac_face:\n{face_fn}"
         );
     }
+}
+
+#[test]
+fn a_zero_or_not_finite_direction_is_not_located() {
+    let l = EacLayout::max_5k();
+    assert!(locate(&l, [0.0; 3]).is_none());
+    assert!(locate(&l, [f64::NAN, 0.0, 1.0]).is_none());
 }

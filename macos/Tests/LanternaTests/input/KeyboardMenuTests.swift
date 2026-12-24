@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 import XCTest
 
 @testable import Lanterna
@@ -6,30 +7,28 @@ import XCTest
 /// The context menu from the keyboard: ⇧F10 (with fn on a laptop), the Menu key of a PC keyboard and ⌃↩.
 @MainActor
 final class KeyboardMenuTests: XCTestCase {
-    private func action(_ code: UInt16, _ mods: NSEvent.ModifierFlags = []) -> KeyAction? {
-        KeyMap.action(keyCode: code, characters: nil, modifiers: mods)
+    private func action(_ code: UInt16, _ mods: NSEvent.ModifierFlags = []) -> Command? {
+        KeyMap.command(keyCode: code, characters: nil, modifiers: mods)
     }
 
     func testTheKeysThatOpenTheMenu() {
-        XCTAssertEqual(action(109, .shift), .showContextMenu, "⇧F10")
-        XCTAssertEqual(action(109, [.shift, .function]), .showContextMenu, "fn⇧F10 on a laptop")
-        XCTAssertEqual(action(110), .showContextMenu, "the Menu key of a PC keyboard")
-        XCTAssertEqual(action(KeyMap.returnKey, .control), .showContextMenu, "⌃↩")
-        XCTAssertEqual(action(KeyMap.keypadEnter, .control), .showContextMenu)
+        XCTAssertEqual(action(109, .shift), .showMenu, "⇧F10")
+        XCTAssertEqual(action(109, [.shift, .function]), .showMenu, "fn⇧F10 on a laptop")
+        XCTAssertEqual(action(110), .showMenu, "the Menu key of a PC keyboard")
+        XCTAssertEqual(action(KeyMap.returnKey, .control), .showMenu, "⌃↩")
+        XCTAssertEqual(action(KeyMap.keypadEnter, .control), .showMenu)
     }
 
     func testOtherCombinationsKeepTheirOwnMeaning() {
         XCTAssertNil(action(109), "F10 alone")
-        XCTAssertNil(action(110, .shift))
         XCTAssertEqual(action(KeyMap.returnKey), .toggleFullscreen)
-        XCTAssertNil(action(KeyMap.returnKey, [.control, .shift]))
         XCTAssertNil(action(KeyMap.returnKey, [.command]))
         XCTAssertNil(action(109, [.shift, .command]))
     }
 
     func testThePanelListsTheThreeKeysOnOneLineInMacNotation() {
-        let line = ShortcutGroups.from(KeyBindings.all).flatMap(\.entries).first { $0.description == Strings.text(.shortcutContextMenu) }
-        XCTAssertEqual(line?.alternatives, [["⇧", "F10"], [Strings.text(.keyMenu)], ["⌃", "↩"]])
+        let line = ShortcutGroups.current().flatMap(\.entries).first { $0.description == Strings.text(.shortcutContextMenu) }
+        XCTAssertEqual(line?.alternatives, [[Strings.text(.keyMenu)], ["⇧", "F10"], ["⌃", "↩"]])
     }
 
     // MARK: On the real window
@@ -79,6 +78,14 @@ final class KeyboardMenuTests: XCTestCase {
         app.controls.clearBarFocus()
         XCTAssertTrue(press(110))
         XCTAssertEqual(shown.last?.point, NSPoint(x: content.bounds.midX, y: content.bounds.midY))
+    }
+
+    func testTheVolumeKeysWorkOnTheStartScreenAndTheKeysOfAFileDoNot() throws {
+        XCTAssertFalse(app.controls.hasMedia)
+        XCTAssertTrue(AppFixture.wait(timeout: 15) { self.app.controls.player != nil })
+        XCTAssertEqual(app.window.input?.perform(.volumeStep(-1)), true)
+        XCTAssertEqual(app.window.input?.perform(.seekStep(1)), false)
+        XCTAssertEqual(app.window.input?.perform(.togglePip), false)
     }
 
     func testNotWhileATextFieldAsksASheetIsUpOrAMenuIsOpen() throws {

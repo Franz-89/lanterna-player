@@ -182,8 +182,16 @@ impl PlayerListener for Quiet {
     fn on_error(&self, _: String) {}
     fn on_address_error(&self, _: String) {}
     fn on_playback_restarted(&self) {}
+    fn on_file_skipped(&self, _: String) {}
     fn on_slow_playback(&self) {}
     fn on_log_colors_unavailable(&self, _: String, _: String) {}
+    fn on_hdr_picture_changed(&self, _: bool) {}
+    fn on_picture_rotation_saved(&self, _: bool) {}
+    fn on_edit_ready(&self, _: Option<Arc<EditFailure>>) {}
+    fn on_edit_saved(&self, _: EditSaveEnd) {}
+    fn on_edit_ended(&self, _: EditEnd) {}
+    fn on_file_preparing(&self, _: bool) {}
+    fn on_model_refused(&self, _: Option<String>) {}
     fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
     fn on_projection_changed(&self, _: Projection) {}
 }
@@ -257,6 +265,7 @@ fn spoken_clip_with_late_subtitle_is_synchronized_and_undone() {
             .to_vec(),
         settings,
         listener.clone(),
+        None,
     )
     .unwrap();
     let path = clip.to_string_lossy().into_owned();
@@ -342,6 +351,7 @@ fn without_ffmpeg_the_run_is_refused_at_once() {
         vec![],
         settings,
         listener,
+        None,
     )
     .unwrap();
     let watch = Arc::new(Watch::default());

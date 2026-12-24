@@ -1,8 +1,10 @@
 //! Sizing of the window around the video: scale, fit to the screen and the hold of the chosen size.
 
 use super::*;
-use crate::audio_mode::is_audio;
+use crate::audio_mode::is_compact;
+use lanterna_core::common::window_fit::should_fit_window;
 use lanterna_core::common::window_geometry::{self, DeviceSnap};
+use lanterna_core::media::profile::WindowLayout;
 
 /// Scale of a window-size choice in logical pixels per video pixel, or `None` for Custom (the window
 /// stays as the user left it). Original is one video pixel per physical screen pixel, so it is
@@ -68,6 +70,9 @@ pub struct Sizing {
     pub(crate) restored: bool,
     /// The size last asked by the sizing itself.
     pub(crate) last_asked: Cell<Option<(i32, i32)>>,
+    /// The size the window had when the sizing last asked for another one: until GTK applies the
+    /// request that is still the window's size, and it is not the user's doing.
+    pub(crate) asked_from: Cell<Option<(i32, i32)>>,
     /// The user has given the window a shape of their own: Custom leaves it.
     pub(crate) user_shaped: Cell<bool>,
     /// What the open file shows, as the displayed picture (aspect and rotation applied).
@@ -80,15 +85,51 @@ pub struct Sizing {
     pub(crate) widget: gtk::Widget,
     /// Counts the holds of the video: a late release belongs to its own.
     pub(crate) hold: Rc<Cell<u32>>,
+    /// What the open file allows (the layout and the picture pipeline are read from it).
+    pub(crate) profile: Cell<MediaProfile>,
+    /// The open file is a picture that followed a picture: the window stays as it is.
+    pub(crate) keep_window: Cell<bool>,
+    /// The open file came after a file of the compact layout: the window is sized whatever the user
+    /// shaped.
+    pub(crate) from_compact: Cell<bool>,
+    /// The fit that is waiting for the normal window was forced (the file came after a compact-layout one).
+    pub(crate) forced_pending: Cell<bool>,
+}
+
+/// Whether a fit is forced: it was asked so now, or it waited for the normal window with that ask.
+pub(super) fn forced_fit(forced_now: bool, pending: bool) -> bool {
+    forced_now || pending
 }
 
 impl Sizing {
+    /// A new file is about to be sized (once per file, before its first `load`): says whether it
+    /// is a picture or has the compact layout, and so whether the window stays as it is or is sized
+    /// again.
+    pub fn begin_file(&self, profile: MediaProfile) {
+        let was = self.profile.replace(profile);
+        self.keep_window
+            .set(profile.image_pipeline && was.image_pipeline);
+        self.from_compact.set(was.layout == WindowLayout::Compact);
+    }
+
     /// A file loaded: sizes the window for it. `video` is the displayed size in pixels (0 for a
     /// file without video).
     pub fn load(&self, window: &adw::ApplicationWindow, video: (u32, u32), mode: WindowSize) {
         self.video.set(Some(video).filter(|v| v.0 > 0 && v.1 > 0));
         self.mode.set(mode);
-        self.apply(window);
+        if self.keep_window.get() {
+            self.deferred.set(false);
+            return;
+        }
+        // After the compact layout the window was the compact one: a shape the user gave a window of
+        // their own before it does not count, and a stale judgement of it must not stick.
+        let from_compact = self.from_compact.get();
+        let user_shaped = !from_compact && self.shaped_by_user(window);
+        if should_fit_window(false, false, from_compact, mode, user_shaped) {
+            self.apply_forced(window, from_compact);
+        } else {
+            self.deferred.set(false);
+        }
     }
 
     /// The picture was turned: the open video is sized again for its new shape, as for a new file.
@@ -96,8 +137,9 @@ impl Sizing {
     pub fn rotated(&self, window: &adw::ApplicationWindow, video: (u32, u32), mode: WindowSize) {
         self.video.set(Some(video).filter(|v| v.0 > 0 && v.1 > 0));
         self.mode.set(mode);
-        if mode == WindowSize::Custom {
-            // The window stays as it is, and no earlier fit is left waiting for a normal window.
+        if mode == WindowSize::Custom || self.profile.get().image_pipeline {
+            // The window stays as it is (a picture turned fits the window like any other), and no
+            // earlier fit is left waiting for a normal window.
             self.deferred.set(false);
         } else {
             self.apply(window);
@@ -138,30 +180,43 @@ impl Sizing {
     /// GTK 4 cannot move a window, so only the size changes; the compositor decides where the
     /// window sits. Keeping the window centre would need a position the toolkit does not offer.
     pub(crate) fn apply(&self, window: &adw::ApplicationWindow) {
+        self.apply_forced(window, false);
+    }
+
+    /// [`Self::apply`]; `forced` sizes a Custom window even though the user has shaped it (the
+    /// file came after audio).
+    fn apply_forced(&self, window: &adw::ApplicationWindow, forced: bool) {
+        // A fit that waited for the normal window keeps the force it was asked with.
+        let forced = forced_fit(forced, self.forced_pending.get());
         let Some(video) = self.video.get() else {
             self.deferred.set(false);
+            self.forced_pending.set(false);
             return;
         };
         if is_pip() {
             // The new shape is used when the normal window is back.
             self.deferred.set(true);
+            self.forced_pending.set(forced);
             return;
         }
-        if is_audio() {
+        if is_compact() {
             self.deferred.set(false);
+            self.forced_pending.set(false);
             return;
         }
         if window.is_maximized() || window.is_fullscreen() {
             self.deferred.set(true);
+            self.forced_pending.set(forced);
             log_size(format_args!("deferred until the window is normal"));
             return;
         }
         self.deferred.set(false);
+        self.forced_pending.set(false);
         let min = (theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);
         let device_scale = sane_scale(window.surface().map_or(1.0, |s| s.scale()));
         let target = match size_scale(self.mode.get(), device_scale) {
             None => {
-                if self.shaped_by_user(window) {
+                if !forced && self.shaped_by_user(window) {
                     return;
                 }
                 let Some(area) = monitor_size(window) else {
@@ -190,7 +245,11 @@ impl Sizing {
             return true;
         }
         let current = (window.width(), window.height());
-        let ours = [self.at_first_paint.get(), self.last_asked.get()];
+        let ours = [
+            self.at_first_paint.get(),
+            self.last_asked.get(),
+            self.asked_from.get(),
+        ];
         // Before the first paint nothing is known: the window is as it was built.
         let known = ours.iter().flatten().any(|size| *size == current);
         if self.at_first_paint.get().is_some() && !known {
@@ -216,6 +275,7 @@ impl Sizing {
         if target == current {
             return;
         }
+        self.asked_from.set(Some(current));
         PENDING.set(Some((current, target)));
         let hold = self.hold.get().wrapping_add(1);
         self.hold.set(hold);

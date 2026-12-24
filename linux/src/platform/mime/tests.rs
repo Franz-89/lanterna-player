@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use lanterna_core::media::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::media::formats::{
+    AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, MODEL_EXTENSIONS, VIDEO_EXTENSIONS,
+};
 
 use super::*;
 
@@ -38,7 +40,12 @@ fn metainfo_types() -> BTreeSet<&'static str> {
 
 #[test]
 fn every_extension_of_the_core_has_a_type_or_is_named_without_one() {
-    for ext in VIDEO_EXTENSIONS.iter().chain(AUDIO_EXTENSIONS) {
+    for ext in VIDEO_EXTENSIONS
+        .iter()
+        .chain(AUDIO_EXTENSIONS)
+        .chain(IMAGE_EXTENSIONS)
+        .chain(MODEL_EXTENSIONS)
+    {
         let mapped = MIME_BY_EXTENSION.iter().filter(|(e, _)| e == ext).count();
         let unmapped = NO_MIME_TYPE.contains(ext);
         assert!(
@@ -53,6 +60,8 @@ fn the_table_names_only_extensions_the_core_plays() {
     let known: BTreeSet<&str> = VIDEO_EXTENSIONS
         .iter()
         .chain(AUDIO_EXTENSIONS)
+        .chain(IMAGE_EXTENSIONS)
+        .chain(MODEL_EXTENSIONS)
         .copied()
         .collect();
     for (ext, types) in MIME_BY_EXTENSION {
@@ -68,7 +77,10 @@ fn the_table_names_only_extensions_the_core_plays() {
 fn types_are_well_formed() {
     for t in table_types() {
         let (kind, sub) = t.split_once('/').expect(t);
-        assert!(["video", "audio", "application"].contains(&kind), "{t}");
+        assert!(
+            ["video", "audio", "application", "image", "model"].contains(&kind),
+            "{t}"
+        );
         assert!(!sub.is_empty() && !t.contains([';', ' ']), "{t}");
     }
 }
@@ -98,4 +110,15 @@ fn the_desktop_file_lists_each_type_once() {
     let all: Vec<_> = line.split(';').filter(|t| !t.is_empty()).collect();
     assert_eq!(all.len(), desktop_types().len());
     assert!(line.ends_with(';'), "a list ends with its separator");
+}
+
+#[test]
+fn the_desktop_file_only_offers_lanterna() {
+    // A MimeType entry makes Lanterna a candidate in "Open with"; the default handler is the
+    // user's choice, so the file declares no default and no mimeapps.list is shipped.
+    assert!(!DESKTOP.contains("x-scheme-handler"));
+    assert!(!DESKTOP.contains("DefaultApplication"));
+    for ext in ["insp", "jxl", "avif", "heic", "cr2", "dng"] {
+        assert!(MIME_BY_EXTENSION.iter().any(|(e, _)| *e == ext), "{ext}");
+    }
 }

@@ -8,8 +8,12 @@ use crate::draw::anim::Target;
 use crate::theme;
 use adw::prelude::*;
 use gtk::{gdk, glib};
+use lanterna_core::controls::{AutoHide, ControlsState};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+/// How often to look again while the controls are in use.
+const IN_USE_CHECK: Duration = Duration::from_millis(500);
 
 impl Inner {
     // ------------------------------------------------------------------ visibility
@@ -69,20 +73,34 @@ impl Inner {
         self.s.borrow_mut().last_activity = Instant::now();
         self.show_cursor();
         self.show_controls();
-        self.schedule_idle();
+        // A timer already armed fires no later than the new countdown needs: `on_idle` looks at
+        // `last_activity` and waits the rest, so a stream of pointer events does not re-arm it.
+        if self.s.borrow().idle_timer.is_none() {
+            self.schedule_idle();
+        }
     }
 
-    fn can_auto_hide(&self) -> bool {
+    /// What the controls do now, by the rule of the core.
+    fn auto_hide(&self) -> AutoHide {
         let st = self.controller.state();
+        let in_use = self.pointer_on_controls() || self.volume_expanded();
         let s = self.s.borrow();
-        s.controls_visible
-            && s.wanted
-            && s.profile.auto_hide
-            && !st.paused
-            && !st.eof_reached
-            && !s.popover_open
-            && !s.panel_open
-            && s.full_question.is_none()
+        ControlsState {
+            visible: s.controls_visible,
+            has_media: s.wanted,
+            profile: s.profile,
+            paused: st.paused,
+            ended: st.eof_reached,
+            something_open: s.popover_open || s.panel_open || s.full_question.is_some(),
+            screen_reader: self.screen_reader.runs(),
+            in_use: in_use
+                || s.drag != Drag::None
+                || s.pressed.is_some()
+                || s.image_pan.is_some()
+                || s.model_drag.is_some(),
+            idle: s.last_activity.elapsed(),
+        }
+        .auto_hide(theme::HIDE_AFTER)
     }
 
     /// The bar in layer coordinates, within the room the side panel leaves.
@@ -100,15 +118,12 @@ impl Inner {
     }
 
     pub(crate) fn schedule_idle(self: &Rc<Self>) {
-        let wait = if self.can_auto_hide() {
-            let idle = self.s.borrow().last_activity.elapsed();
-            Some(
-                theme::HIDE_AFTER
-                    .saturating_sub(idle)
-                    .max(Duration::from_millis(30)),
-            )
-        } else {
-            None
+        let wait = match self.auto_hide() {
+            AutoHide::Stay => None,
+            // A pointer resting on the controls keeps them; check again later.
+            AutoHide::InUse => Some(IN_USE_CHECK),
+            AutoHide::After(wait) => Some(wait),
+            AutoHide::Hide => Some(Duration::from_millis(30)),
         };
         let old = self.s.borrow_mut().idle_timer.take();
         if let Some(old) = old {
@@ -127,27 +142,8 @@ impl Inner {
 
     fn on_idle(self: &Rc<Self>) {
         self.s.borrow_mut().idle_timer = None;
-        if !self.can_auto_hide() {
-            return;
-        }
-        let (busy, idle) = {
-            let s = self.s.borrow();
-            (
-                s.drag != Drag::None || s.pressed.is_some(),
-                s.last_activity.elapsed(),
-            )
-        };
-        let busy = busy || self.pointer_on_controls() || self.volume_expanded();
-        if busy || idle < theme::HIDE_AFTER {
-            // A pointer resting on the controls keeps them; check again later.
-            let wait = if busy {
-                Duration::from_millis(500)
-            } else {
-                theme::HIDE_AFTER
-                    .saturating_sub(idle)
-                    .max(Duration::from_millis(30))
-            };
-            self.arm_idle(wait);
+        if self.auto_hide() != AutoHide::Hide {
+            self.schedule_idle();
             return;
         }
         self.hide_controls();

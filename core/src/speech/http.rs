@@ -1,37 +1,30 @@
-//! A small HTTP/1.1 client over `std::net::TcpStream`, for servers on this PC only (`whisper-server`,
-//! `llama-server`): `Connection: close`, `Content-Length` and chunked responses, bounded headers
-//! and body, one deadline for the whole exchange. No TLS: [`HttpTransport`] lets a test plug in a
-//! fake server.
+//! The HTTP side of the speech engines: requests to servers on this PC only (`whisper-server`,
+//! `llama-server`), over the shared client in `common::http` with this module's limits (a 16 KiB
+//! head, a 64 MiB body, one deadline for the whole exchange). No TLS.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::time::{Duration, Instant};
+use std::net::Ipv4Addr;
+use std::time::Duration;
 
 use super::SpeechError;
+use crate::common::http::{self, HttpError, Limits};
+
+pub use crate::common::http::{Response as HttpResponse, parse_url};
 
 pub const MAX_HEADER_BYTES: usize = 16 * 1024;
 pub const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HttpResponse {
-    pub status: u16,
-    /// Header names are lowercased.
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
+impl From<HttpError> for SpeechError {
+    fn from(e: HttpError) -> Self {
+        match e {
+            HttpError::Timeout => SpeechError::Timeout,
+            HttpError::Io(m) => SpeechError::Io(m),
+            HttpError::Protocol(m) => SpeechError::Http(m),
+            HttpError::InvalidUrl(u) => SpeechError::Unsupported(u),
+        }
+    }
 }
 
 impl HttpResponse {
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k == &name.to_ascii_lowercase())
-            .map(|(_, v)| v.as_str())
-    }
-
-    pub fn is_success(&self) -> bool {
-        (200..300).contains(&self.status)
-    }
-
     /// The body as text, cut to `max` characters, for error messages.
     pub fn body_excerpt(&self, max: usize) -> String {
         String::from_utf8_lossy(&self.body)
@@ -99,170 +92,7 @@ pub fn build_multipart(boundary: &str, fields: &[Field]) -> Vec<u8> {
     out
 }
 
-/// Remaining time of one exchange.
-#[derive(Clone, Copy)]
-struct Deadline(Instant);
-
-impl Deadline {
-    fn left(self) -> Result<Duration, SpeechError> {
-        let left = self.0.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            Err(SpeechError::Timeout)
-        } else {
-            Ok(left)
-        }
-    }
-}
-
-/// A stream whose every read and write is limited by the deadline.
-struct Limited {
-    stream: TcpStream,
-    deadline: Deadline,
-}
-
-impl Read for Limited {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let left = self
-            .deadline
-            .left()
-            .map_err(|_| std::io::ErrorKind::TimedOut)?;
-        self.stream.set_read_timeout(Some(left))?;
-        self.stream.read(buf)
-    }
-}
-
-impl Write for Limited {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let left = self
-            .deadline
-            .left()
-            .map_err(|_| std::io::ErrorKind::TimedOut)?;
-        self.stream.set_write_timeout(Some(left))?;
-        self.stream.write(buf)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.stream.flush()
-    }
-}
-
-/// Reads up to and including `\n`, failing when the line is longer than `budget`.
-fn read_line_limited<R: BufRead>(
-    reader: &mut R,
-    budget: &mut usize,
-) -> Result<Vec<u8>, SpeechError> {
-    let mut line = Vec::new();
-    let n = reader
-        .by_ref()
-        .take(*budget as u64 + 1)
-        .read_until(b'\n', &mut line)?;
-    if n > *budget {
-        return Err(SpeechError::Http("header too large".into()));
-    }
-    if n == 0 || line.last() != Some(&b'\n') {
-        return Err(SpeechError::Http("connection closed early".into()));
-    }
-    *budget -= n;
-    while matches!(line.last(), Some(b'\n' | b'\r')) {
-        line.pop();
-    }
-    Ok(line)
-}
-
-fn read_exact_capped<R: Read>(
-    reader: &mut R,
-    out: &mut Vec<u8>,
-    len: usize,
-) -> Result<(), SpeechError> {
-    if len > MAX_BODY_BYTES.saturating_sub(out.len()) {
-        return Err(SpeechError::Http("body too large".into()));
-    }
-    let start = out.len();
-    out.resize(start + len, 0);
-    reader.read_exact(&mut out[start..]).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::UnexpectedEof {
-            SpeechError::Http("connection closed early".into())
-        } else {
-            e.into()
-        }
-    })
-}
-
-fn read_response<R: BufRead>(reader: &mut R) -> Result<HttpResponse, SpeechError> {
-    let mut budget = MAX_HEADER_BYTES;
-    let status_line =
-        String::from_utf8_lossy(&read_line_limited(reader, &mut budget)?).into_owned();
-    let mut parts = status_line.split_whitespace();
-    let status = match (
-        parts.next(),
-        parts.next().and_then(|c| c.parse::<u16>().ok()),
-    ) {
-        (Some(v), Some(code)) if v.starts_with("HTTP/1.") => code,
-        _ => return Err(SpeechError::Http(format!("bad status line: {status_line}"))),
-    };
-    let mut headers = Vec::new();
-    loop {
-        let line = read_line_limited(reader, &mut budget)?;
-        if line.is_empty() {
-            break;
-        }
-        let line = String::from_utf8_lossy(&line).into_owned();
-        if let Some((k, v)) = line.split_once(':') {
-            headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
-        }
-    }
-    let header = |name: &str| {
-        headers
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-    };
-    let mut body = Vec::new();
-    if status == 204 || status == 304 || (100..200).contains(&status) {
-    } else if header("transfer-encoding")
-        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
-    {
-        loop {
-            let mut budget = 1024;
-            let line =
-                String::from_utf8_lossy(&read_line_limited(reader, &mut budget)?).into_owned();
-            let size_text = line.split(';').next().unwrap_or("").trim();
-            let size = usize::from_str_radix(size_text, 16)
-                .map_err(|_| SpeechError::Http(format!("bad chunk size: {size_text}")))?;
-            if size == 0 {
-                // Trailers, up to the blank line.
-                let mut budget = MAX_HEADER_BYTES;
-                while !read_line_limited(reader, &mut budget)?.is_empty() {}
-                break;
-            }
-            read_exact_capped(reader, &mut body, size)?;
-            let mut budget = 8;
-            if !read_line_limited(reader, &mut budget)?.is_empty() {
-                return Err(SpeechError::Http("bad chunk end".into()));
-            }
-        }
-    } else if let Some(len) = header("content-length") {
-        let len: usize = len
-            .parse()
-            .map_err(|_| SpeechError::Http(format!("bad content-length: {len}")))?;
-        read_exact_capped(reader, &mut body, len)?;
-    } else {
-        reader
-            .by_ref()
-            .take(MAX_BODY_BYTES as u64 + 1)
-            .read_to_end(&mut body)?;
-        if body.len() > MAX_BODY_BYTES {
-            return Err(SpeechError::Http("body too large".into()));
-        }
-    }
-    Ok(HttpResponse {
-        status,
-        headers,
-        body,
-    })
-}
-
-/// One request to `127.0.0.1:<port>`. `Connection: close`; the whole exchange must finish within `timeout`.
+/// One request to `127.0.0.1:<port>`; the whole exchange must finish within `timeout`.
 fn request(
     port: u16,
     method: &str,
@@ -271,31 +101,18 @@ fn request(
     body: &[u8],
     timeout: Duration,
 ) -> Result<HttpResponse, SpeechError> {
-    let deadline = Deadline(Instant::now() + timeout);
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let stream = TcpStream::connect_timeout(&addr, deadline.left()?).map_err(|e| {
-        if crate::common::util::is_timeout(e.kind()) {
-            SpeechError::Timeout
-        } else {
-            SpeechError::Io(format!("cannot connect to 127.0.0.1:{port}: {e}"))
-        }
-    })?;
-    let _ = stream.set_nodelay(true);
-    let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: */*\r\n"
-    );
-    for (k, v) in headers {
-        head.push_str(&format!("{k}: {v}\r\n"));
-    }
-    if method != "GET" || !body.is_empty() {
-        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
-    }
-    head.push_str("\r\n");
-    let mut stream = Limited { stream, deadline };
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(body)?;
-    stream.flush()?;
-    read_response(&mut BufReader::new(stream))
+    let url = http::Url {
+        https: false,
+        host: Ipv4Addr::LOCALHOST.to_string(),
+        port,
+        path: path.to_string(),
+    };
+    let mut limits = Limits::new(timeout);
+    limits.max_head = MAX_HEADER_BYTES;
+    limits.max_body = MAX_BODY_BYTES;
+    let mut all = vec![("Accept", "*/*")];
+    all.extend_from_slice(headers);
+    Ok(http::request(method, &url, &all, body, &limits)?)
 }
 
 /// `GET path`.
@@ -337,76 +154,7 @@ pub fn http_post_multipart(
     request(port, "POST", path, &all, &body, timeout)
 }
 
-/// A URL split into the parts the transports need.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedUrl {
-    pub https: bool,
-    pub host: String,
-    pub port: u16,
-    /// Path and query, at least `/`.
-    pub path: String,
-}
-
-/// Parses `http://host[:port][/path]` and `https://...`; no userinfo, no fragment.
-pub fn parse_url(url: &str) -> Option<ParsedUrl> {
-    let (https, rest) = match url.trim().split_once("://")? {
-        ("http", rest) => (false, rest),
-        ("https", rest) => (true, rest),
-        _ => return None,
-    };
-    let (authority, path) = match rest.find(['/', '?']) {
-        Some(i) if rest.as_bytes()[i] == b'/' => (&rest[..i], rest[i..].to_string()),
-        Some(i) => (&rest[..i], format!("/{}", &rest[i..])),
-        None => (rest, "/".to_string()),
-    };
-    if authority.is_empty() || authority.contains('@') {
-        return None;
-    }
-    let default_port = if https { 443 } else { 80 };
-    let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
-        let (host, after) = v6.split_once(']')?;
-        (
-            host,
-            if after.is_empty() {
-                default_port
-            } else {
-                after.strip_prefix(':')?.parse().ok()?
-            },
-        )
-    } else if let Some((host, port)) = authority.rsplit_once(':') {
-        (host, port.parse().ok()?)
-    } else {
-        (authority, default_port)
-    };
-    (!host.is_empty() && port != 0).then(|| ParsedUrl {
-        https,
-        host: host.to_string(),
-        port,
-        path: path.split('#').next().unwrap_or("/").to_string(),
-    })
-}
-
 /// True for the hosts a plain-HTTP transport may talk to.
-/// `url` as it may appear in a log or an error: without the user name and password in front of the host,
-/// the query and the fragment (a key can travel in any of them).
-pub fn safe_url(url: &str) -> String {
-    let url = url.trim();
-    let url = url.split(['?', '#']).next().unwrap_or("");
-    let (scheme, rest) = url.split_once("://").map_or(("", url), |(s, r)| (s, r));
-    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
-    let host = authority.rsplit('@').next().unwrap_or("");
-    let prefix = if scheme.is_empty() {
-        String::new()
-    } else {
-        format!("{scheme}://")
-    };
-    if path.is_empty() {
-        format!("{prefix}{host}")
-    } else {
-        format!("{prefix}{host}/{path}")
-    }
-}
-
 pub fn is_loopback_host(host: &str) -> bool {
     matches!(
         host.to_ascii_lowercase().as_str(),

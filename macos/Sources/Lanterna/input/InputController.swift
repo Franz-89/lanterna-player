@@ -20,6 +20,10 @@ final class InputController {
     private var pressEvent: NSEvent?
     private var dragged = false
     private var pendingPause: DispatchWorkItem?
+    /// Where the pointer was at the last step of a drag that pans an enlarged picture; `nil` when none does.
+    private var panLast: NSPoint?
+    /// A drag that turns or moves a 3D model, with where the pointer was at its last step; `nil` when none goes.
+    private var modelDrag: (kind: ModelRules.Drag, last: NSPoint)?
 
     // Scrolling and pinching
     private var scroll = ScrollTracker()
@@ -44,17 +48,27 @@ final class InputController {
     /// Returns whether the key was ours. Text being edited keeps its keys.
     func keyDown(_ event: NSEvent) -> Bool {
         if window.firstResponder is NSText { return false }
-        guard let action = KeyMap.action(
-            keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags)
+        guard let command = KeyMap.command(
+            keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags,
+            scope: controls.keyScope)
         else { return false }
-        if event.isARepeat && !action.repeats { return true }
-        return perform(action)
+        if event.isARepeat && !commandRepeats(command: command) { return true }
+        return perform(command)
     }
 
-    /// Whether the action applied; keys that need a video (or a fullscreen window) are left alone otherwise. The
-    /// phone remote runs its commands through here too.
-    func perform(_ action: KeyAction) -> Bool {
-        switch action {
+    /// What the player is doing, for the rules of the core.
+    private var situation: CommandSituation {
+        CommandSituation(
+            hasMedia: controls.hasMedia, profile: controls.profile, is360: controls.look.is360, paused: controls.state.paused,
+            casting: controls.cast.isActive, modelLayers: controls.modelState?.available ?? [])
+    }
+
+    /// Runs `asked`, or what it means now (`resolveCommand`). Returns whether it applied: a key that does nothing is left
+    /// alone. The menu bar and the phone remote run their commands through here too.
+    @discardableResult
+    func perform(_ asked: Command) -> Bool {
+        guard let command = resolveCommand(command: asked, situation: situation) else { return false }
+        switch command {
         case .toggleFullscreen:
             window.toggleFullScreen(nil)
             return true
@@ -66,10 +80,6 @@ final class InputController {
             guard isFullScreen else { return false }
             window.toggleFullScreen(nil)
             return true
-        case .togglePip:
-            guard controls.hasMedia, controls.profile.pip else { return false }
-            controls.togglePip()
-            return true
         // The sleep timer works without a file too.
         case .cycleSleepTimer:
             controls.series.cycleSleepTimer()
@@ -77,103 +87,105 @@ final class InputController {
         case .pasteAddress:
             onPasteAddress?()
             return true
-        case .showContextMenu:
+        case .showMenu:
             return showContextMenuFromKeyboard()
-        case .skipChapter:
-            guard controls.hasMedia else { return false }
+        case .togglePip:
+            controls.togglePip()
+            return true
+        case .skipIntro:
             controls.series.skipNow()
             return true
         case .markIntro:
-            guard controls.hasMedia else { return false }
             controls.series.markIntro()
             return true
         default: break
         }
-        guard controls.hasMedia, let player = player() else { return false }
-        if action.needs360 {
-            guard controls.look.is360 else { return false }
-            switch action {
-            case .look(let yaw, let pitch): controls.look.lookStep(yaw: yaw, pitch: pitch)
-            case .zoomView(let steps): controls.look.zoom(notches: Double(steps))
-            default: controls.look.resetView()
-            }
-            return true
-        }
-        switch action {
+        guard let player = player() else { return false }
+        switch command {
+        case .lookStep(let yaw, let pitch) where controls.isModelScope: controls.orbitModel(yaw: Int(yaw), pitch: Int(pitch))
+        case .lookStep(let yaw, let pitch): controls.look.lookStep(yaw: Int(yaw), pitch: Int(pitch))
+        case .zoomView(let steps): controls.look.zoom(notches: Double(steps))
+        case .resetView: controls.look.resetView()
         case .togglePause: player.togglePause()
         case .seekStep(let direction): seek(Double(direction) * seekStep)
-        case .seekSeconds(let seconds): seek(seconds)
-        case .frameOrMinute(let forward):
-            if controls.state.paused, controls.profile.frameStep, !controls.cast.isActive {
-                player.frameStep(forward: forward)
-                controls.osd(forward ? Strings.frameForward : Strings.frameBack)
-            } else {
-                seek(forward ? 60 : -60)
-            }
-        case .volumeStep(let direction): stepVolume(by: direction)
+        case .seekSecs(let seconds): seek(seconds)
+        case .volumeStep(let steps): stepVolume(by: Int(steps))
         case .toggleMute:
-            if controls.passthroughBlocksMute() { break }
+            if controls.passthroughBlocksMute() || !controls.cast.commandsWork { break }
             let muted = !controls.state.muted
             player.setMuted(muted)
             controls.osd(muted ? Strings.muted : Strings.unmuted)
         case .cycleSubtitles: cycleSubtitles(player)
         case .toggleSubtitles: controls.toggleSubtitles()
-        case .seekPercent(let tenth): seekPercent(tenth, player)
-        case .frameStep(let forward):
-            // Only while paused, and never on a file without frame stepping or on a TV.
-            guard controls.state.paused, controls.profile.frameStep, !controls.cast.isActive else { break }
-            player.frameStep(forward: forward)
-            controls.osd(forward ? Strings.frameForward : Strings.frameBack)
-        case .speedStep(let direction):
-            // The TV has no speed.
-            guard !controls.cast.isActive else { break }
-            let speed = Self.steppedSpeed(from: controls.state.speed, steps: direction)
-            player.setSpeed(speed)
-            controls.osd(Strings.speed(speed))
+        case .seekPercent(let digit): seekPercent(digit, player)
+        case .frameStep(let steps):
+            player.frameStep(forward: steps > 0)
+            controls.osd(steps > 0 ? Strings.frameForward : Strings.frameBack)
+        case .speedStep(let steps): setSpeed(stepSpeed(current: controls.state.speed, steps: steps), player)
+        case .speedReset: setSpeed(1, player)
+        case .nextChapter: controls.jumpChapter(forward: true)
+        case .previousChapter: controls.jumpChapter(forward: false)
         case .cycleAudio: cycleAudio(player)
-        case .subtitleDelay(let step): controls.changeDelay(audio: false, step: step)
-        case .audioDelay(let step): controls.changeDelay(audio: true, step: step)
+        case .subtitleDelay(let ms): controls.changeDelay(audio: false, step: Int(ms))
+        case .audioDelay(let ms): controls.changeDelay(audio: true, step: Int(ms))
         case .toggleClearerDialogue: controls.toggleClearerDialogue()
         case .repeatAb: controls.cycleAbLoop()
         case .toggleFillScreen: controls.toggleFillScreen()
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
-        case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .markIntro, .cycleSleepTimer, .pasteAddress, .showContextMenu, .look, .zoomView, .resetView: break
+        case .toggleSlideshow: controls.toggleSlideshow()
+        case .imageToggleActualSize: controls.toggleImageActualSize()
+        case .imageZoom(let steps): controls.zoomImage(steps: Int(steps))
+        case .imageResetView: controls.resetImageView()
+        case .rotateStep(let quarters): controls.rotateImage(by: Int(quarters))
+        case .showImageInfo: controls.toggleImageInfo()
+        case .editPicture: controls.toggleEditPicture()
+        case .toggleMotion:
+            // Not a picture with a clip: the key is not ours.
+            guard controls.motionOffered else { return false }
+            controls.toggleMotion()
+        case .modelZoom(let steps): controls.zoomModel(steps: Int(steps))
+        case .modelResetView: controls.resetModelView()
+        case .toggleTurntable: controls.toggleTurntable()
+        case .toggleWireframe: controls.toggleWireframe()
+        case .toggleModelLayer(let layer): controls.toggleModelLayer(layer)
+        // Run above, or turned into a frame or a minute by the core.
+        case .toggleFullscreen, .leaveFullscreen, .cycleSleepTimer, .pasteAddress, .showMenu, .togglePip, .skipIntro, .markIntro, .frameOrMinute:
+            return false
+        // The menu bar, the app menu and the controls have these.
+        case .cycleRepeat, .showPlaylist, .openFile, .openAddress, .showStatistics, .screenshot, .quit, .closeWindow, .openSettings,
+             .showShortcuts, .moveFocus, .activateFocused:
+            return false
         }
         return true
     }
 
+    private func setSpeed(_ speed: Double, _ player: PlayerController) {
+        player.setSpeed(speed)
+        controls.osd(Strings.speed(speed))
+    }
+
     private func seek(_ seconds: Double) {
+        guard controls.cast.commandsWork else { return }
         player()?.seekRelative(seconds)
         controls.osd(Strings.seekOffset(seconds))
     }
 
-    /// The speed after `steps` steps of a quarter, kept between 0.25 and 4.
-    static func steppedSpeed(from current: Double, steps: Int) -> Double {
-        min(max(((current * 4).rounded() + Double(steps)) / 4, 0.25), 4)
-    }
-
-    /// The time a digit key jumps to: that tenth of the file.
-    static func percentTarget(tenth: Int, duration: Double) -> Double { duration * Double(min(max(tenth, 0), 9)) / 10 }
-
-    private func seekPercent(_ tenth: Int, _ player: PlayerController) {
+    private func seekPercent(_ digit: UInt8, _ player: PlayerController) {
         let duration = controls.state.duration
-        guard duration > 0 else { return }
-        let target = Self.percentTarget(tenth: tenth, duration: duration)
+        guard duration > 0, controls.cast.commandsWork else { return }
+        let target = percentTarget(digit: digit, duration: duration)
         player.seek(to: target, precision: .exact)
-        controls.osd(Strings.seekPercent(percent: tenth * 10, time: TimeFormat.clock(target)))
+        controls.osd(Strings.seekPercent(percent: Int(digit) * 10, time: TimeFormat.clock(target)))
     }
 
-    /// Highest volume the keys reach, the same on every platform (the saved setting allows it too).
-    static let maxVolume = 130.0
-
-    /// The volume after `steps` steps of `step` percent, kept between 0 and `maxVolume`.
+    /// The volume after `steps` steps of `step` percent, kept between 0 and the limit of the target.
     static func steppedVolume(from base: Double, steps: Int, step: Double, casting: Bool = false) -> Double {
-        min(max(base + Double(steps) * step, 0), casting ? 100 : maxVolume)
+        min(max(base + Double(steps) * step, 0), volumeLimit(casting: casting))
     }
 
     private func stepVolume(by steps: Int) {
-        if controls.passthroughVolumeNotice() { return }
+        if controls.passthroughVolumeNotice() || !controls.cast.commandsWork { return }
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
         let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep, casting: controls.cast.isActive)
         requestedVolume = (volume, Date())
@@ -220,6 +232,12 @@ final class InputController {
         pressEvent = event
         dragged = false
         controls.look.cancelMotion()
+        // The photo editor takes hold of the crop frame, or picks a colour of the picture.
+        if let point = imagePoint(event.locationInWindow), controls.editorTakesPress(at: point) {
+            pressEvent = nil
+            cancelPendingPause()
+            return
+        }
         if event.clickCount == 2 {
             cancelPendingPause()
             window.toggleFullScreen(nil)
@@ -258,7 +276,20 @@ final class InputController {
     }
 
     func mouseDragged(_ event: NSEvent) {
+        if controls.editorHoldsPicture {
+            if let point = imagePoint(event.locationInWindow) { controls.photoEdit.pictureDragged(to: point) }
+            return
+        }
+        // On a 3D model the drag turns or moves the model (also in fullscreen), and never the window.
+        if modelDrag != nil {
+            stepModelDrag(to: event.locationInWindow)
+            return
+        }
         // On 360 video the drag looks around (also in fullscreen) instead of moving the window.
+        if panLast != nil {
+            panPicture(to: event.locationInWindow)
+            return
+        }
         if controls.look.isDragging {
             controls.look.dragMoved(to: event.locationInWindow)
             return
@@ -266,11 +297,29 @@ final class InputController {
         guard let press = pressEvent, !dragged, press.clickCount == 1,
             DragRule.isDrag(from: press.locationInWindow, to: event.locationInWindow)
         else { return }
+        if controls.isModelScope {
+            // The left button turns the model, Shift with it (or the middle button) moves it; any other button is not ours.
+            guard let kind = ModelRules.drag(button: press.buttonNumber, shift: press.modifierFlags.contains(.shift)) else { return }
+            dragged = true
+            cancelPendingPause()
+            controls.beginModelDrag()
+            modelDrag = (kind, press.locationInWindow)
+            stepModelDrag(to: event.locationInWindow)
+            return
+        }
         if controls.hasMedia, controls.look.is360 {
             dragged = true
             cancelPendingPause()
             controls.look.beginDrag(from: press.locationInWindow)
             controls.look.dragMoved(to: event.locationInWindow)
+            return
+        }
+        // An enlarged picture is moved inside the window; a picture that fits moves the window like any video.
+        if controls.imageViewState?.pannable == true {
+            dragged = true
+            cancelPendingPause()
+            beginPan(from: press.locationInWindow)
+            panPicture(to: event.locationInWindow)
             return
         }
         guard !isFullScreen else { return }
@@ -279,8 +328,105 @@ final class InputController {
         window.performDrag(with: press)
     }
 
+    /// The middle button: a drag moves a 3D model; on anything else the button does nothing.
+    func otherMouseDown(_ event: NSEvent) {
+        guard event.buttonNumber == 2, controls.isModelScope else { return }
+        pressEvent = event
+        dragged = false
+    }
+
+    func otherMouseDragged(_ event: NSEvent) {
+        guard event.buttonNumber == 2, controls.isModelScope else { return }
+        mouseDragged(event)
+    }
+
+    func otherMouseUp(_ event: NSEvent) {
+        guard event.buttonNumber == 2, controls.isModelScope || modelDrag != nil else { return }
+        mouseUp(event)
+    }
+
+    // MARK: 3D models
+
+    /// Turns or moves the model by what the pointer has moved since the last step.
+    private func stepModelDrag(to location: NSPoint) {
+        guard let drag = modelDrag else { return }
+        modelDrag = (drag.kind, location)
+        // `locationInWindow` has its y axis pointing up whatever the view does.
+        let move = ImageRules.physicalDelta(
+            CGSize(width: location.x - drag.last.x, height: location.y - drag.last.y),
+            flipped: false, backingScale: window.backingScaleFactor)
+        controls.dragModel(drag.kind, dx: move.dx, dy: move.dy)
+    }
+
+    /// The wheel or a smooth scroll over a model zooms towards the pointer (with Shift it moves the model). Momentum after
+    /// the fingers lift is ignored.
+    private func scrollModel(_ event: NSEvent, up: CGFloat) {
+        guard event.momentumPhase.isEmpty,
+            let result = ModelRules.scroll(
+                up: up, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas,
+                shift: event.modifierFlags.contains(.shift), backingScale: window.backingScaleFactor)
+        else { return }
+        switch result {
+        case .zoom(let steps):
+            guard let point = imagePoint(event.locationInWindow) else { return }
+            controls.zoomModel(steps: steps, at: (point.x, point.y))
+        case .pan(let dx, let dy):
+            controls.dragModel(.pan, dx: dx, dy: dy)
+        }
+    }
+
+    // MARK: Pictures
+
+    /// A point of the window (`locationInWindow`) as the core wants it: physical pixels from the top left of the video.
+    private func imagePoint(_ location: NSPoint) -> ImagePoint? {
+        guard let view = window.contentView else { return nil }
+        return ImageRules.physicalPoint(
+            view.convert(location, from: nil), height: view.bounds.height, flipped: view.isFlipped,
+            backingScale: window.backingScaleFactor)
+    }
+
+    private func beginPan(from location: NSPoint) {
+        panLast = location
+        NSCursor.closedHand.push()
+    }
+
+    /// Moves the picture by what the pointer has moved since the last step.
+    private func panPicture(to location: NSPoint) {
+        guard let last = panLast else { return }
+        panLast = location
+        // `locationInWindow` has its y axis pointing up whatever the view does.
+        let move = ImageRules.physicalDelta(
+            CGSize(width: location.x - last.x, height: location.y - last.y),
+            flipped: false, backingScale: window.backingScaleFactor)
+        controls.panImage(dx: move.dx, dy: move.dy)
+    }
+
+    /// Ends a pan; false when none was going.
+    private func endPan() -> Bool {
+        guard panLast != nil else { return false }
+        panLast = nil
+        NSCursor.pop()
+        return true
+    }
+
+    /// The wheel or a smooth scroll over a picture zooms around the pointer: a notch is one step, a smooth scroll in
+    /// proportion to how far it goes. Momentum after the fingers lift is ignored.
+    private func scrollImage(_ event: NSEvent, up: CGFloat) {
+        guard up != 0, event.momentumPhase.isEmpty else { return }
+        let factor = event.hasPreciseScrollingDeltas
+            ? ImageRules.wheelFactor(points: up) : imageWheelZoomFactor(notches: up > 0 ? 1 : -1)
+        controls.zoomImage(by: factor, at: imagePoint(event.locationInWindow))
+    }
+
     func mouseUp(_ event: NSEvent) {
         defer { pressEvent = nil }
+        if controls.editorHoldsPicture { return controls.photoEdit.pictureReleased() }
+        if modelDrag != nil {
+            modelDrag = nil
+            controls.endModelDrag()
+            return
+        }
+        if endPan() { return }
         if controls.look.endDrag(coast: true) { return }
         // A click on a file without click-to-pause pauses nothing.
         guard !dragged, pressEvent?.clickCount == 1, event.clickCount == 1, controls.hasMedia, controls.profile.clickToPause else { return }
@@ -307,10 +453,17 @@ final class InputController {
         let up = inverted ? -event.scrollingDeltaY : event.scrollingDeltaY
         let forward = inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
         // On a 360 video the scroll zooms (⌘ also over the volume controls); otherwise it is the volume.
-        let target = WheelTarget.of(
-            is360: controls.look.is360,
-            command: event.modifierFlags.contains(.command),
-            overVolumeControl: isOverVolumeControl(event))
+        let target = wheelTarget(
+            model: controls.isModelScope, is360: controls.look.is360, imageZoom: controls.isImageScope && !controls.look.is360,
+            command: event.modifierFlags.contains(.command), overVolumeControl: isOverVolumeControl(event))
+        if target == .imageZoom {
+            scrollImage(event, up: up)
+            return
+        }
+        if target == .model {
+            scrollModel(event, up: up)
+            return
+        }
         guard event.hasPreciseScrollingDeltas else {
             if up != 0 { applyWheel(target, steps: up > 0 ? 1 : -1) }
             return
@@ -336,6 +489,7 @@ final class InputController {
         switch target {
         case .zoom: controls.look.zoom(notches: Double(steps))
         case .volume: stepVolume(by: steps)
+        case .imageZoom, .model: break
         }
     }
 
@@ -349,7 +503,7 @@ final class InputController {
 
     private func seekWithScroll() {
         let duration = controls.state.duration
-        guard duration > 0, let player = player() else { return }
+        guard duration > 0, controls.cast.commandsWork, let player = player() else { return }
         let start = scrollStart ?? controls.state.position
         scrollStart = start
         let target = scroll.seekTarget(from: start, duration: duration)
@@ -373,7 +527,19 @@ final class InputController {
     // MARK: Pinch
 
     func magnify(_ event: NSEvent) {
-        // On 360 video the pinch zooms; fullscreen stays on the button, ⌃⌘F and the menu.
+        // On a 3D model the pinch zooms towards the pointer.
+        if controls.isModelScope {
+            if let point = imagePoint(event.locationInWindow) {
+                controls.zoomModel(factor: 1 + Double(event.magnification), at: (point.x, point.y))
+            }
+            return
+        }
+        // On a flat picture the pinch zooms around the pointer.
+        if controls.isFlatPicture {
+            controls.zoomImage(by: 1 + Double(event.magnification), at: imagePoint(event.locationInWindow))
+            return
+        }
+        // On a 360 video or picture the pinch zooms; fullscreen stays on the button, ⌃⌘F and the menu.
         if controls.hasMedia, controls.look.is360 {
             controls.look.zoom(factor: 1 + Double(event.magnification))
             return

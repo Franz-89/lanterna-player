@@ -360,66 +360,20 @@ fn transport_errors_stop_the_translation() {
 #[test]
 fn the_log_gets_the_status_and_a_fixed_reason_never_the_answer() {
     use super::SpeechError as E;
-    let none = |_| None;
-    // A platform may word some statuses itself.
-    let own = |code| (code == 401).then_some("key refused");
-    let text = describe_failure(
-        &E::Status {
-            code: 401,
-            body: "invalid key sk-secret-123".into(),
-        },
-        own,
-    );
-    assert_eq!(text, "status 401 (key refused)");
-    let text = describe_failure(
-        &E::Status {
-            code: 400,
-            body: "invalid key sk-secret-123".into(),
-        },
-        none,
-    );
-    assert_eq!(text, "status 400 (request refused)");
-    assert_eq!(
-        describe_failure(
-            &E::Status {
-                code: 401,
-                body: String::new()
-            },
-            none
-        ),
-        "status 401 (request refused)"
-    );
-    assert!(
-        !describe_failure(
-            &E::Status {
-                code: 400,
-                body: "the prompt was: hello".into()
-            },
-            own
-        )
-        .contains("prompt")
-    );
-    assert_eq!(
-        describe_failure(
-            &E::Status {
-                code: 307,
-                body: String::new()
-            },
-            none
-        ),
-        "status 307 (redirect not followed)"
-    );
-    assert_eq!(
-        describe_failure(
-            &E::Status {
-                code: 500,
-                body: "secret".into()
-            },
-            none
-        ),
-        "status 500 (server error)"
-    );
-    assert_eq!(describe_failure(&E::Timeout, none), "timed out");
+    let status = |code| {
+        describe_failure(&E::Status {
+            code,
+            body: "invalid key sk-secret-123, the prompt was: hello".into(),
+        })
+    };
+    assert_eq!(status(401), "status 401 (key refused)");
+    assert_eq!(status(403), "status 403 (forbidden)");
+    assert_eq!(status(404), "status 404 (model or address not found)");
+    assert_eq!(status(429), "status 429 (too many requests)");
+    assert_eq!(status(400), "status 400 (request refused)");
+    assert_eq!(status(307), "status 307 (redirect not followed)");
+    assert_eq!(status(500), "status 500 (server error)");
+    assert_eq!(describe_failure(&E::Timeout), "timed out");
     // The error itself no longer carries the body either.
     assert!(
         !E::Status {
@@ -461,18 +415,24 @@ fn failures_are_named_by_what_the_user_can_do() {
         translate_failure(&E::Unsupported("x".into())),
         TranslateFail::Other
     );
-    assert!(is_final(TranslateFail::Other, &[]) && !is_final(TranslateFail::Network, &[]));
-    assert!(!is_final(TranslateFail::Timeout, &[]) && !is_final(TranslateFail::Server(401), &[]));
-    // A platform lists the statuses whose refusal means "stop".
-    let refused = [401, 403, 404];
-    assert!(is_final(TranslateFail::Server(401), &refused));
-    assert!(is_final(TranslateFail::Server(403), &refused));
-    assert!(is_final(TranslateFail::Server(404), &refused));
-    assert!(!is_final(TranslateFail::Server(500), &refused));
-    assert!(
-        !is_final(TranslateFail::Network, &refused) && !is_final(TranslateFail::Timeout, &refused)
-    );
-    assert!(is_final(TranslateFail::Other, &refused));
+    // An answer that cannot be understood and a refusal end the translation; the rest is tried again.
+    for fail in [
+        TranslateFail::Other,
+        TranslateFail::Server(401),
+        TranslateFail::Server(403),
+        TranslateFail::Server(404),
+    ] {
+        assert!(is_final(fail), "{fail:?}");
+    }
+    for fail in [
+        TranslateFail::Network,
+        TranslateFail::Timeout,
+        TranslateFail::Server(429),
+        TranslateFail::Server(500),
+        TranslateFail::Server(503),
+    ] {
+        assert!(!is_final(fail), "{fail:?}");
+    }
 }
 
 #[test]

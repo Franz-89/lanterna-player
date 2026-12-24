@@ -677,6 +677,7 @@
   - Hardware decoders (d3d11va, d3d11va-copy, d3d12va-copy) give a mostly green, torn picture for `pico-mv-hevc.mp4` (the same size of ordinary HEVC decodes correctly in hardware; `multiview.mov` is fine in every mode). Files whose sample entry has an `lhvC` box therefore open with `hwdec=no` for that file only: measured cost about 0.25 of a core at 1080p30 and about one core at 2048x1536 at 60 fps, with no dropped frames. The rendering test compares pixels with software decoding.
 - Blackmagic `.braw` playback is excluded by choice.
 - [x] Clear notice for unsupported RAW formats (`.r3d`, `.ari`, `.crm`) instead of a generic error
+- [ ] Check with real files not found so far: a complete AVCHD card, complete split sets from DJI and Insta360, V-Log, D-Log and Apple Log clips, an iPhone spatial video, a GoPro MAX 3K recording
 
 ### 3.U Automatic subtitle translation
 
@@ -981,7 +982,8 @@
 
 - [x] Core: write a complete generated or translated subtitle next to the video (naming, no overwrite, atomic write, unwritable folder), no duplicate track when the sidecar is also loaded
 - [x] Setting in the three apps, text in the ten languages
-- [ ] Verification: tests; live on Windows with a local folder and a read-only folder; Jellyfin picks the file up (user)
+- [x] Verification: tests; live on Windows with a local folder and a read-only folder
+  - Done on 2026-12-21 with generated subtitles: file written only when complete, no duplicate track, existing file untouched, unwritable folder without a dialog, setting off. A translated subtitle was not tried live (it is in `docs/user-checks.md`). No check with Jellyfin: not needed (user, 2026-12-22).
 
 ## Phase 4 — macOS interface (`macos/`)
 
@@ -1159,6 +1161,35 @@
 - [x] Step 58: small gaps: Insta360 full-resolution prompt, long notices on up to 3 lines, context menu from the keyboard
 - [x] Step 59: final verification: universal release build, tests, on-screen walkthrough, spec and user checks
 
+### 4.H Fifth alignment: macOS and Linux with the features added after 0.8.1
+
+- Request from 2026-12-22: bring macOS and Linux level with the new Windows features only, without a general clean-up: no duplicated logic, main functions in core, files of about 600 lines, everything tested. Covers Linux too.
+- [x] Core library tests build and run on macOS, also in CI (#264)
+- [x] Picture rules (zoom, rotation, window size) once in core; 2:1 window for GoPro MAX on Linux (#266)
+- [x] Chapters in the menus, check mark on the loaded LUT, gear panel as on Windows; chapter rules in core (#267)
+- [x] macOS: pictures no longer enter the recent files, through the tracker of the core (#268)
+- [x] Linux: bar, model, commands and key table split by topic (#269)
+- [x] Screenshots save what is shown: 360° view, log colours, rotation (#271)
+- [x] Tried in the running apps: macOS on the Mac, Linux in a container (software graphics)
+
+Still to do, found during this work:
+
+- [x] macOS and Linux: camera RAW pictures checked in the running apps
+- [ ] macOS and Linux: check the new icons in the running apps, once that change is merged
+- [x] Linux: the open dialog takes one file only; Windows and macOS take several and make a playlist (`linux/src/dialogs/ui.rs` `pick_file` → `open_multiple`)
+- [x] macOS: `Lanterna a.mkv b.mkv` on the command line plays only the first file; Windows and Linux make a playlist (`macos/Sources/Lanterna/app/CommandArguments.swift`)
+- [x] Sleep timer fade: on Linux a volume the user changes during the fade becomes the new base (`fade_step`). Check whether Windows (`apply_fade`) and macOS (`fadeBase`) overwrite it, and put one rule in core
+- [x] Shortcuts panel: same order of the rows on the three apps (Windows is the reference)
+- [x] To confirm in the apps, seen only by reading the code: Linux translation-model hint empty while the hardware is read (Windows shows a fixed text); macOS asks Yes/No before deleting the translation model where the others ask Delete/Keep; number-pad keys on Linux Checked in the code: the hint and the number pad are right on Linux, and the question before deleting the model is Yes/No on all three apps.
+- [ ] Photo editor: rules written once per app to move to core (approved by the user on 2026-12-24; starts once #318 is merged). The course of a session (what waits for it to close, saving, late answers), the queue of requests, the keys the panel takes, what is off while editing, the room for the picture beside the panel and the shape of the crop frame
+- [x] Bar layout in core: the same computation is written in Windows (`controls/bottom_bar.rs`), Linux (`controls/layout.rs` and `layout/image.rs`) and macOS (`BarLayout.swift`), photo bar included. A change of its own, it touches Windows a lot
+- [x] Other logic written in more than one app, to move to core one piece at a time: skip and next-episode decisions, sleep timer steps, intro scan worker, statistics rows, audio window geometry, values offered in the settings, words and colours of the phone remote page, movement of the 360° view. Larger: gear panel, menu entries, key table, speech worker Done by the code audit series: the rules moved into core; what is still written twice is toolkit code (panel layouts of Windows and Linux, the UniFFI mirrors on macOS).
+- [x] Source files still over about 600 lines, tests excluded. Core: `cast/hls/mp4.rs`, `engine/player/load.rs`, `image/sniff.rs`, `cast/plan.rs`, `engine/mpv.rs`, `engine/player/image_view.rs`, `media/intro.rs`, `engine/player/events.rs`, `library/playlist.rs`, `media/thumbnails.rs`. Linux: `series/intro.rs`, `app/controller.rs`, `media_session/dbus.rs`. macOS bridge: `speech_ctl/auto_flow.rs`. Windows files were not looked at in this round Reviewed by the code audit series: files above 600 lines are listed in the pull request of its last step; no further split was made.
+- [ ] Decide what a screenshot of a transparent picture saves: macOS and Linux keep the transparency, Windows saves the checkerboard. The same on all three, or a difference by design in the parity matrix
+- [ ] macOS: applying log colours on the last frame of an HDR file can show a half-converted picture for up to about half a second
+- [x] Tests that can fail by timing: `load_notification_is_prompt_and_ordered` (50 ms limit) and `a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load` (failed once in an interrupted Linux run, passed in the next) The core tests were run three times in a row at the end of the code audit series.
+- The checks that need real hardware (Linux graphics card, HDR screen) are in `docs/user-checks.md`. Lanterna as an app for pictures ("Open with") is in 7.L.
+
 ## Phase 5 — Release
 
 - [x] Check the licensing obligations for libmpv (LGPL) and FFmpeg
@@ -1170,6 +1201,17 @@
 - Windows (done): LGPL libmpv built from source with `windows/tools/build-libmpv.sh` (MSYS2 UCRT64, versions pinned and verified with SHA-256; mpv 0.42 `-Dgpl=false`, FFmpeg 9.1 LGPL, libplacebo d3d11 + libdovi, libass DirectWrite, uchardet). 51.6 MB DLL instead of 123, faster startup (1080p 191 versus 205 ms, 4K HDR 194 versus 229) and less memory; 17.8 MB installer instead of 34.7, with license texts and `THIRD-PARTY-NOTICES.txt`. "Informazioni su Lanterna" panel (context menu) with version, components and licenses read from `licenses/README.txt`, buttons to open licenses and notices. Still missing, as on Mac: sources or a written offer with the binaries and a public project URL in the notices.
 - [ ] First public Windows release
 - [ ] First public macOS release
+
+### 5.A Release 0.9.0
+
+- The website is published at every merge into `initial-development` or `main`, so it already describes features that the downloadable 0.8.1 does not have (split recordings, AVCHD, GoPro MAX, log colors, wheel zoom).
+- [ ] Decide (user): publish 0.9.0 soon, or bring the website back to the 0.8.1 features until then
+- [ ] Decide which open pull requests go in, then complete `docs/release-notes/v0.9.0.md`
+- [ ] Try the release build on Windows with the user's own videos (user)
+- [ ] Retake the website tour video and stills with the new control bar (`tour-1080.mp4`, `tour-720.mp4`, `tour-poster.jpg`, `tour-thumbs.jpg`, `frame-seek.jpg`)
+- [ ] Merge the website update (#262, draft) together with the release, not before
+- [ ] Publish 0.9.0 (user's decision)
+- [ ] Delete the test screenshots of 2026-12-22 in `Pictures\Lanterna` on the Windows PC, after the user's OK
 
 ## Phase 6 — Linux interface (`linux/`)
 
@@ -1503,7 +1545,7 @@
   - The content decides the format, not the extension, except tga and pam.
   - `track-list` has `image`, `demux-w`, `demux-h` already at the preload hook. Stills and one-frame GIFs have `image` = yes, animations no. Animated AVIF has two video tracks: only the selected one tells. TGA has no size before decoding.
   - Stills report duration 0 (tga 1 s).
-  - EXIF orientation: mpv applies all eight values, for jpg, png and webp, mirrored ones included. It shows in `video-params/rotate`, only after the first frame; `video-rotate` adds to it.
+  - EXIF orientation: mpv applies all eight values, for jpg, png and webp, mirrored ones included. It shows in `video-params/rotate`, only after the first frame; `video-rotate` adds to it. On `gpu-next` the mirror is made last, on the visible part: wrong when zoomed, in captures and in the editor. Core therefore flips the rows itself (JPEG, PNG, WebP, TIFF); a mirrored HEIC or AVIF is still mpv's.
   - 6000x4000 JPEG: 0.27 s and 85 MB. 20000x10000 JPEG: 0.52 s and 315 MB.
 - mpv options per file:
   - Still: `image-display-duration=inf`, `keep-open=no`. A healthy still stays on screen, a broken one ends with an error (with `keep-open=yes` the failure is silent). A truncated JPEG shows what it has.
@@ -1531,7 +1573,7 @@
 - [x] Linux: `State.profile`, same split
 - [x] macOS: `ControlsController.profile`, same split; `MenuRules.swift` and `MenuModel.swift` ask core instead of repeating the rules
 - [x] Cards `media-formats`, `audio-mode`, `menus`, `uniffi-bridge`
-- [ ] CI green on the three platforms, merged
+- [x] CI green on the three platforms, merged
 
 ### 7.B Core: image kind, formats read by mpv, loading
 
@@ -1544,79 +1586,160 @@
 - [x] Integration tests on real files (`core/tests/integration/image.rs`), image decoders in the decoder list test
 - [x] UniFFI: `MediaKind::Image`, `ImageFormat`, `ImageDetails`, `image_extensions`, `media_profile(kind, duration, image)`
 - [x] Card `features/image-formats`; `media-formats`, `playlist`, `resume-recent`, `media-session`, `playback-engine`
-- [ ] CI green on the three platforms, merged
+- [x] CI green on the three platforms, merged
 - No image thumbnails: the playlist panel shows names only and images are not in the recent list, so nothing would use them.
 - `route` and `DecodeRoute` come with the first converted format (7.G).
 
 ### 7.C Core: image view and slideshow
 
-- [ ] `image/view.rs`: `ImageView`, `Zoom`, `zoom_at`, `pan_by`, `props`; tests `fit_is_zoom_zero`, `actual_size_on_hidpi`, `zoom_at_keeps_point_under_cursor`, `pan_clamped_to_edges`, `rotation_swaps_fit`, `exif_orientation_counted_once`
-- [ ] `Player::set_image_view(&ImageViewProps)` in `engine/player/view.rs`; reset on every load; no effect while the 360° view is on (it forces its own zoom and pan)
-- [ ] `image/slideshow.rs`: `Slideshow { interval, next_due }`, `tick(now) -> Option<SlideshowStep>`, pause on user input, stop at the end without repeat; settings key `slideshow_interval_secs` in `core/src/settings`; tests
-- [ ] UniFFI: `ImageView`, `Slideshow`, `set_image_view`; tests
-- [ ] Card `features/image-mode` (core part); commit
+- [x] `image/view.rs`: fit without enlarging, actual size, zoom at the cursor, pan kept inside the edges, values for mpv; tests
+- [x] `Player::zoom_image`, `pan_image`, `toggle_image_actual_size`, `reset_image_view`, `image_view`: core reads the viewport from mpv, resets on every load, does nothing in the 360 view
+- [x] EXIF orientation counted once; a crop or aspect chosen for a video does not reach images
+- [x] `image/slideshow.rs`, `Player::set_slideshow`, `PlaybackState.slideshow`, setting `slideshow_interval_secs`; core steps by itself, videos in the list play to their end
+- [x] UniFFI: `ImagePoint`, `ImageViewState`, the commands and the setting
+- [x] Card `features/image-formats` covers this part too
+- [x] CI green on the three platforms, merged
 
 ### 7.D Windows image mode
 
-- [ ] `windows/src/image_mode.rs` + `image_mode/`: enter and leave on `Loaded` from the profile, window size from the image with the 3.H rules, video frame kept and given back as for audio
-- [ ] `BarMode::Image` layout: previous, next, zoom (fit and 100%), rotate, slideshow, information, fullscreen; play and pause only for animations; seek bar only above the threshold
-- [ ] `KeyScope` (`Any`, `Timed`, `Image`) in core and as a column of the shortcut table; the same on macOS and Linux in 7.E and 7.F
-- [ ] Pointer and keys: drag to pan, wheel and Ctrl+wheel as decided, Z, R, arrows, Space; `KeyScope::Image` rows; tests for the table and for `image_mode` geometry
-- [ ] Slideshow timer and the start/stop message
-- [ ] Open filter "Images" from `IMAGE_EXTENSIONS`; drag and drop through `prepare_open`
-- [ ] Accessibility names and announcements for the new buttons
-- [ ] Verification: every 7.0 sample opens on screen; image → video → audio → image in a row; damaged file; huge image; time to first picture of a 24 MP JPEG and memory; video startup unchanged; commit
+- [x] `windows/src/image_mode.rs` + `image_mode/`: enter and leave on load and close; window size from the picture when it is opened, kept from image to image and on rotation
+- [x] `BarMode::Image`: previous, next, zoom, rotate, slideshow, settings, fullscreen; play and pause only for animations; seek bar only from 10 s. The information button comes with its panel (7.H)
+- [x] `KeyScope` (`Any`, `Timed`, `Image`) in core and as a column of the shortcut table
+- [x] Pointer and keys: drag to pan, wheel at the pointer, arrows, Space, Z, plus and minus, R; topic "Images" in the shortcuts panel
+- [x] Slideshow through `Player::set_slideshow`, messages, interval in the settings
+- [x] Menu, gear panel, filter "Images" in the open dialog, accessibility names, phone remote, media keys
+- [x] `keep_awake` in core: a still photo lets the screen turn off, a slideshow does not
+- [x] Strings translated in the ten languages
+- [x] Checked in the real app: 21 formats, orientations, animations, broken files, 24 MP (0.8 s to the picture) and 200 MP, zoom, pan, rotation, slideshow with a video in the folder, image → video → audio → image, 0% CPU on a still
+- [x] CI green on the three platforms, merged
+- Not checked: Ctrl and Shift shortcuts with real keys, a touchpad, a screen reader.
 
 ### 7.E macOS image mode
 
-- [ ] `image_mode/` and `BarMode.image` with the same layout, pointer, keys, slideshow, open panel types from `image_extensions`, accessibility
-- [ ] `swift test`, and on the Mac the same checks as 7.D; commit
+- [x] `image_mode/` and `BarMode.image` with the same layout, pointer, keys, slideshow, open panel types from `image_extensions`, accessibility
+- [x] `swift test`, CI green, merged
+- [ ] On the Mac, the same checks as 7.D
+  - Checked on the Mac: large, small, portrait and EXIF-rotated JPEG, HEIC, long GIF, JPEG XL, SVG, SVGZ and CUR; zoom, pan, rotation, slideshow, audio → photo. Missing: the other formats, broken files, CPU use on a still, pinch and wheel by hand.
 
 ### 7.F Linux image mode
 
-- [ ] `image_mode/` and `BarMode::Image` with the same layout, pointer, keys, slideshow, open filter, accessibility; both render paths (GtkGLArea and dmabuf)
-- [ ] `cargo test -p lanterna-linux` and the same checks as 7.D in the VM; real PC by the user; commit
+- [x] `image_mode/` and `BarMode::Image` with the same layout, pointer, keys, slideshow, open filter, accessibility; both render paths (GtkGLArea and dmabuf)
+- [x] Tests of the Linux app, CI green, merged
+- [ ] The same checks as 7.D in the VM; real PC by the user
+  - Checked in a container with software graphics: zoom at the pointer, pan, rotation, EXIF, slideshow, GIF, broken PNG, JPEG XL, SVG and CUR, image → video → audio → image. Missing: Wayland, a real graphics card, the other formats. Thin line grids on zoomed pictures appear there with plain mpv too.
 
 ### 7.G Formats outside libmpv
 
-- [ ] `image/prepare.rs`: converted file in the cache, keyed by path, size and modification time, pruned with the thumbnail cache rules (move the shared key and pruning code from `media/thumbnails/cache.rs` to `common/` rather than copying it); `MediaInfo.image.converted`
-- [ ] JPEG XL with the `jxl` crate (`convert/jxl.rs`), still and animated, 16 bit kept; CUR through the ICO reader; tests
-- [ ] SVG and SVGZ with resvg (`convert/svg.rs`), rendered at screen size and again when the zoom passes 2×; tests
-- [ ] RAW (`convert/raw.rs`): embedded preview first, full development after, with the library chosen in 7.0; tests on the brand samples
-- [ ] `ExternalDecoder`: Windows WIC for JPEG XR (`windows/src/image_mode/wic.rs`), macOS ImageIO where 7.0 chose it (`macos/Sources/Lanterna/image_mode/ImageIODecoder.swift` through a UniFFI foreign trait); Linux none unless 7.0 says so (reason in `domain/parity-matrix`)
-- [ ] Extensions of these formats added to `IMAGE_EXTENSIONS`; verification on the three platforms; commit
+- [x] `image/prepare.rs`: converted file in the cache, keyed by path, size and modification time, pruned with the thumbnail cache rules (move the shared key and pruning code from `media/thumbnails/cache.rs` to `common/` rather than copying it); `MediaInfo.image.converted`
+- [x] JPEG XL with the `jxl` crate (`convert/jxl.rs`), still and animated, 16 bit kept; CUR through the ICO reader; tests
+- [x] SVG and SVGZ with resvg (`convert/svg.rs`), rendered with the long side at 4096 pixels; references outside the file refused; tests
+- [x] Picture replaced by a better one while it is shown, zoom and pan kept (`refine.rs`); SVG drawn again when the zoom passes its pixels
+- [x] Slideshow: the next picture is converted on a worker thread before its turn, not on the event thread
+- [x] RAW with rawler (`convert/raw/`): the largest embedded JPEG is shown when its long side is at least 60% of the sensor's; else it is shown first and the developed picture, with its tones matched to it, takes its place; tests on the brand samples
+  - 11 files: first picture in at most 0.1 s, developed in at most 1.3 s (release build), tones like the camera's. The colour step is ours: rawler's makes bright saturated colours pale
+- [x] JPEG XR through WIC, in core (`convert/wic.rs`), HDR screenshots included; Windows only (reason in `domain/parity-matrix`). No `ExternalDecoder` trait: no other platform decoder is needed, so it would have one user
+- [x] Extensions of JPEG XL, SVG, CUR and RAW in `IMAGE_EXTENSIONS`
+- [x] Extensions of JPEG XR
+- [ ] Verification on the three platforms
 
 ### 7.H Metadata and information panel
 
-- [ ] `image/meta/`: EXIF (orientation, camera, lens, date, GPS present), XMP, MPF, SEFT readers over a byte reader, no extra crate unless 7.0 says so; tests with real samples and with broken segments
-- [ ] `image/info.rs`: `image_info_rows(&MediaInfo, file_size) -> Vec<InfoRow>`, labels from `shared/i18n`; tests
-- [ ] Panel `panels/image_info/` on Windows, macOS, Linux on top of the glass overlay (`features/panels-scaffold`); menu entry and key; accessibility; commit
+- [x] `image/meta/`: EXIF (camera, lens, date, exposure, GPS present) and XMP readers with bounded reads, no extra crate; tests with real samples and with broken files. MPF and SEFT come with 7.J and 7.K, which need them
+- [x] `image/info.rs`: `info_rows(&InfoFacts) -> Vec<InfoRow>`, `Player::image_info`, UniFFI; the apps add the labels; tests
+- [x] Panel `panels/image_info/` on Windows, macOS, Linux on top of the glass overlay (`features/panels-scaffold`); key I, bar button, menu entry; accessibility
 
 ### 7.I 360° photos
 
-- [ ] `video360/projection/xmp.rs`: GPano full and partial, `.insp`, DJI, GoPro, Gear 360; `detect` and `applies_to` accept image extensions; tests
-- [ ] Partial panoramas placed in the sphere (`CroppedArea*`, `FullPano*`, pose): extend `Projection` and the shader once for photos and videos
-- [ ] Manual 360° activation for 2:1 images; profile turns `zoom_pan` off and `view360` on
-- [ ] Verification with real photos on the three platforms; card `features/video-360`; commit
+- [x] `video360/projection/xmp.rs` and `picture.rs`: GPano full and partial (what DJI, GoPro, Gear 360 and Theta write), `.insp`; `detect` and `applies_to` accept image extensions; tests
+- [x] Partial panoramas placed in the sphere (`CroppedArea*`, `FullPano*`, pose): `Projection` and the three shaders extended for photos and videos
+  - Panoramas narrower than the whole circle open flat; the 360 menu places them in the sphere
+- [x] Manual 360° activation for any image from the menu; in the 360 view the picture keeps its keys and zoom acts on the view
+- [x] Checked in the Windows app with drawn panoramas: whole, band, tilted camera, zoom, drag, reset, back to a flat photo
+- [ ] Verification with real photos on the three platforms
 
 ### 7.J Motion photos and Live Photos
 
-- [ ] `image/motion/`: `MotionSource { Embedded { offset, len }, Sidecar(PathBuf) }`, `find_motion(path, &ImageMeta)` for Google, Samsung and the brands found in 7.0; Live Photo pairing by content identifier; tests
-- [ ] Playlist hides the `.MOV` of a Live Photo behind its photo (setting)
-- [ ] Motion badge, button and key on the three platforms; playback through the player and back to the photo; commit
+- [x] `image/motion/`: `MotionSource { Embedded { offset, len }, Sidecar(PathBuf) }`, `find_motion(path, &ImageMeta)` for Google, Samsung and the brands found in 7.0; Live Photo pairing by content identifier; tests
+- [x] Next, previous and slideshow skip the `.MOV` of a Live Photo; the playlist panel still lists it, so no setting is needed
+- [x] Button (its presence is the badge), key L and menu entry on the three platforms; the clip plays once with sound, then the photo comes back
+- [x] Checked in the Windows app with a photo in Google's format: play, end, stop, zoom, rotation, step to another file
+- [ ] Verification with real motion photos (Google, Samsung) and a real Live Photo, sound included
 
 ### 7.K HDR photos
 
-- [ ] `image/hdr/`: detection of Ultra HDR, ISO 21496-1 and Apple gain maps; `HdrKind` in `ImageDetails`; tests
-- [ ] Gain map applied on HDR screens with the method chosen in 7.0, SDR image otherwise, tone mapping never twice; verification on an HDR screen per platform; commit
+- Method: the gain map is applied by core on the processor, for the white and peak of the screen in use, and the result replaces the SDR picture that is shown first. Neither libplacebo nor our FFmpeg applies gain maps, and libultrahdr would be one more library.
+- [x] `image/hdr/`: JPEG with Ultra HDR, ISO 21496-1 and Apple gain maps; `ImageDetails.hdr`; tests, and one real Apple file
+- [x] Applied on HDR screens on Windows, SDR picture otherwise; screenshots stay SDR. 12 megapixels 0.9 s, 48 megapixels 2.9 s, both in the background
+- [x] The same on macOS (CI green). Linux has no HDR output yet, so it shows the SDR picture
+- [ ] HEIC gain maps (iPhone): core has no HEVC decoder; choose how to read them when a real sample is there
+- [ ] Verification on an HDR screen on Windows and macOS, with real Ultra HDR and iPhone photos
 
 ### 7.L Integration, documents and release
 
-- [ ] Windows installer: ProgID `Lanterna.ImageFile` from `IMAGE_EXTENSIONS`, "Apri con", `associations.rs` language refresh, `test-install.ps1`; default-app choice as decided in 7.0
-- [ ] macOS `Info.plist` image document types; Linux MIME table, `.desktop` `MimeType`, metainfo; their consistency tests extended to `IMAGE_EXTENSIONS`
-- [ ] Text in the ten languages (Codex), `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, `domain/parity-matrix`, `domain/glossary`, `domain/lifecycles`
+- Default app: Lanterna is offered for pictures ("Open with", default apps page) and never sets itself as default; SVG and PSD only in "Open with".
+- [x] Windows installer: ProgID `Lanterna.ImageFile` from `IMAGE_EXTENSIONS`, "Apri con", `associations.rs` language refresh, `test-install.ps1` extended
+- [ ] `test-install.ps1` run on a real installation, outside the Claude container
+- [x] macOS `Info.plist` image document types; Linux MIME table, `.desktop` `MimeType`, metainfo; their consistency tests extended to `IMAGE_EXTENSIONS`
+- [x] Text in the ten languages (Codex), `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, `domain/parity-matrix`, `domain/glossary`, `domain/lifecycles`
+- Size of `lanterna.exe`: 19.5 MB, about 6 MB before the pictures (the video libraries beside it are 58 MB). Main parts, estimated from the linker map: JPEG XL 2.2 MB, a second JPEG XL decoder that rawler requires 1.2 MB, SVG 1.5 MB, camera RAW 1.1 MB, JPEG 0.6 MB. Using only rawler's JPEG XL decoder would save 2 to 3 MB; its speed is not measured, so both stay for now.
 - [ ] Final check: tests and clippy on the three platforms, 3.O usability test, times and memory recorded here
 - [ ] Release, website (format counts, FAQ) and release notes
+
+### 7.M Basic photo editing
+
+- Requested and confirmed on 2026-12-22. It starts after 7.L, so the viewer can be released without waiting for the editor.
+- What it does: basic corrections only. Out of scope: layers, brushes, text, retouching, editing several photos at once.
+- Performance rules: nothing runs, no memory and no thread is taken until the user presses Edit. The preview runs on the graphics card from the picture already on screen; the full-resolution calculation runs only when saving, in the background.
+- Targets to measure: editor open within 100 ms, each adjustment within one frame (16 ms), a 12-megapixel photo saved within 1 s, at most 500 KB more in the app.
+- All rules, formulas and defaults live in core; the preview and the saved file must give the same picture on the three apps. mpv's renderer on macOS and Linux does not take the parameters of our shaders, so there the preview is a pass of the app, as for the 360 view.
+- Not offered for animations and in the 360 view.
+- Saving: "Save a copy" is the main choice, "Overwrite" asks first. JPEG for JPEG, HEIC and camera files, PNG for the others; the shooting data stay. Camera files are never overwritten. HDR photos and motion photos can only be saved as a copy, because the HDR part and the clip would be lost.
+
+#### 7.M.1 Rotation saved in the file, from the viewer
+
+- [x] Core: rotating a JPEG in the viewer (key, button, menu) writes the EXIF orientation in the file: no new compression, nothing else in the file changes, safe write (a failure leaves the original as it was). Several quarter turns in a row are written once
+- [x] Other formats, read-only files and files the system does not let us write: the rotation stays on the view only; a JPEG that cannot be written shows a notice
+- [ ] Choose whether TIFF (same tag, two bytes) and HEIC (`irot` box, shared by several items) get the same; PNG and WebP need a chunk with checksum or header changes
+- [x] Files with a gain map, a motion clip or a Live Photo identifier keep them after the write; tests on each
+- [x] The three apps show the notice; cards. No playlist shows picture thumbnails, so there is none to refresh
+- [x] A turn left a black window on JPEG files with an index of pictures (iPhone, Ultra HDR) and on icons: fixed, with a test on every still format
+- [x] Checks in the real Windows app: an iPhone photo turned, saved and opened again; a read-only file (notice, file unchanged); four turns on JPEG, PNG, BMP, TIFF, WebP still and animated, AVIF, JPEG 2000, JPEG XL, EXR, HDR, QOI, TGA, PPM, ICO and CUR
+- [ ] The same on macOS and Linux, and a HEIC on all three
+- [x] `docs/core-spec.md` says that a turned JPEG is saved in the file
+
+#### 7.M.2 Prototype and measures
+
+- [x] Preview shader on Windows with all adjustments at once; times of opening and of one adjustment on a 12 and a 48 megapixel photo
+- [ ] The same as an app pass on macOS and Linux
+- [x] Choice of the curve and histogram method from those measures
+- Measured on Windows (Radeon RX 6700 XT, Ryzen 5 3600, window 1280x720, synthetic photos, PC busy with other work):
+  - Opening 23 to 43 ms with the shader cached, 83 to 133 ms the first time on a PC.
+  - One adjustment: about 2 ms of graphics card at 12 megapixels, about 7 ms at 48. On screen after about 30 ms, the limit of the probe: one frame is not proven.
+  - Saving: 12 megapixels 0.9 to 1.2 s, 48 megapixels 4 to 5 s; three quarters is the JPEG encoder of the `image` crate, which uses one core. A faster one is a new dependency, to be decided.
+- Chosen: mpv OUTPUT hook (cost of the screen pixels only), levels computed exactly, curves as a texture of 1024 samples, histogram from about one million pixels, adjustments in the colour space of the file with `gamut-mapping-mode=clip` while the editor is open.
+
+#### 7.M.3 Core
+
+- [x] `core/src/image/edit/`: the list of adjustments, undo and redo, reset; tests
+- [x] Comparison with the original
+- [x] Editing session in the player with a live preview: mpv hooks on Windows, one pass of the host on macOS and Linux (12 megapixels on Windows: opens in 67 ms, 266 ms the very first time; a change is on screen in 17 to 34 ms)
+- [x] Geometry: quarter turns, mirror, straighten, crop free or with fixed shapes (original, 1:1, 4:3, 3:2, 16:9)
+- [x] White: automatic, picker on a gray point, temperature, tint
+- [x] Light and colour: exposure, contrast, highlights, shadows, saturation, automatic "Enhance"
+- [x] Levels and curves: histogram, black, gray and white points, one curve or one for red, green and blue
+- [x] Effects with an intensity: black and white, sepia, warm, cool, vintage, vignette
+- [x] Full-resolution calculation on all cores, compared by tests with the preview
+- [x] Saving with the rules above, shooting data and colour profile kept, safe write (12 megapixel JPEG: about 0.6 s on Windows)
+- [ ] Saving checked with real HEIC, JPEG XR and JPEG 2000 photos
+
+#### 7.M.4 Apps
+
+- [x] Windows: Edit button in the picture bar, menu entry, key E, panel, crop frame, curve editor, accessibility
+- [ ] macOS and Linux: the same
+- [x] Text in the ten languages (Codex), specs, cards, `docs/user-checks.md`
+- [ ] Targets measured again on the three platforms and recorded here; start-up time and memory of the viewer unchanged; checks with real photos
+- Measured on Windows (release, 12 MP photo, 10 runs each, 2026-12-23): first frame 242 ms with the editor in the app, 244.5 ms before it; private memory 375.8 MB and 375.9 MB; exe +0.8 MB. From E to the panel at most 69 ms the first time, 13 to 16 ms later. Real RAW, gain map, WebP, AVIF, TIFF and PNG files: the copy matches the preview. Open: HEIC, macOS, Linux.
+- In a window too small for picture and panel (a photo of about 400 x 500 pixels) the panel covers the picture.
 
 ## Phase 8 — Android app (`android/`)
 
@@ -1727,3 +1850,143 @@
 ### 9.E App Store (later)
 
 - [ ] App Store review: privacy labels, screenshots, description; licensing confirmed
+
+## Phase 10 — 3D model viewer
+
+- Request from 2026-12-22: open 3D model files (OBJ and the other common formats) to look at them, with orbit, zoom and pan. View only: no editing, no animation playback.
+- Goal: a model opens as fast as a picture. Speed stays Lanterna's strength: no parser or renderer may make opening a file feel slower than opening a video.
+- Open source: every new dependency has a GPL-3.0-compatible licence (MIT, Apache-2.0, BSD, Zlib) and goes in the About panel list (`core/src/common/components.rs`).
+- mpv cannot draw meshes, so a model is the first kind of file that does not go through mpv. This is the main difference from phase 7: the player must be able to hold an open file that mpv never loaded, and each app needs a surface where the model is drawn.
+- Order (agreed with the image session on 2026-12-22):
+  - 10.A, the isolated core module, starts now: it touches no shared file except `core/src/lib.rs` and `core/Cargo.toml`.
+  - 10.B (capabilities instead of "not audio means video") starts after PR 274 (images-info, images-info-panel, images-360) is merged into `initial-development`, in its own PR.
+  - 10.C and later, which change the bar, input tables, menus, i18n and the playlist, wait for 7.J (motion photos) too, to avoid conflicts.
+  - 10.H (file associations) follows 7.L and reuses its scheme: one ProgID per kind, generated from that kind's extension list in core (`Lanterna.ModelFile` from `MODEL_EXTENSIONS`).
+- Sample files: downloaded on 2026-12-22 into `samples/models/` (git-ignored), sources and licences in `samples/models/MANIFEST.md`. Khronos glTF samples (Box, BoxTextured, Duck with glTF, glb and Draco variants, DamagedHelmet, Lantern, Avocado, Sponza, MeshoptCubeTest), common OBJ test models (bunny, teapot, suzanne, armadillo, xyzrgb_dragon), Stanford PLY scans (bunny, dragon up to 871k faces), 3DBenchy (binary STL), McGuire CornellBox and Crytek Sponza (OBJ + MTL + textures). Missing: binary PLY and ASCII STL; tests generate them. Committed tests use only small fixtures built in the test code.
+
+### 10.0 Decisions
+
+- Formats in the first version: OBJ (+ MTL and textures), STL (binary and ASCII), PLY (ASCII, binary little and big endian), glTF 2.0 (`.gltf` with external or data-URI buffers, `.glb`).
+  - Later (10.J): Draco (`KHR_draco_mesh_compression`), meshopt (`EXT_meshopt_compression`), KTX2/Basis textures, WebP textures, 3MF. Until then such a file opens with a clear message naming the missing feature, never a crash or an empty view.
+  - Not planned in the first version: FBX, USDZ (see 10.J), animations and skinning (the first pose is shown), morph targets.
+- Parsers (research of 2026-12-22, Gemini, in the scratchpad; crate claims checked on crates.io before adding):
+  - STL, PLY, OBJ and MTL are hand-written in core. They are simple formats, and a parser of our own gives the speed we want: the whole file read at once, parsing split across threads with `rayon` (already a dependency), no copy between parse and GPU buffer, no new dependency. Floats use `str::parse` (Eisel-Lemire in std); a faster float crate is added only if the benchmark shows parsing floats is the bottleneck.
+  - glTF uses the `gltf` crate (MIT/Apache) with `default-features = false`, without `import`: buffers and images are resolved by our code, so a `.glb` is read once and textures decode in parallel.
+  - Textures: PNG with `png` and JPEG with `image` (both already in core).
+- Data shape: one `Scene` with one interleaved vertex buffer and one `u32` index buffer, ready to upload to the GPU as is.
+  - `Vertex` is `#[repr(C)]`: position `[f32; 3]`, normal `[f32; 3]`, uv `[f32; 2]`, colour `[u8; 4]`.
+  - `Part` is a range of indices with one material. Node transforms (glTF) are applied at load: the viewer is static.
+  - `Material`: base colour, base colour texture with optional `KHR_texture_transform`, alpha mode (opaque, mask, blend), double sided, unlit, metallic, roughness, emissive. The first renderer uses base colour, texture, alpha and a simple light; the other values are kept for later.
+  - Texture images are not decoded during `load`: the scene keeps where each one is (file path or byte range of the `.glb`), and `decode_texture` decodes it. The apps show the mesh first and add textures as they arrive.
+  - Missing normals are generated with a crease angle: smooth on curved surfaces, sharp edges stay sharp (CAD STL files).
+  - The up axis is +Y for glTF, OBJ and PLY and +Z for STL. The scene records it; the camera uses it.
+  - `bounds` (box and sphere) and counts (vertices, triangles, parts, textures) are part of the scene: the camera fit and a future information panel use them.
+  - Warnings (a missing MTL or texture, an ignored extension) are collected in the scene, not printed: the file still opens.
+- Camera: `OrbitCamera` in core, pure maths and tested. Turntable orbit around the model, zoom towards the pointer, pan, fit to the model, reset with animation, inertia after a drag. It reuses `video360::look` (`Inertia`, `Sample`, `KEY_STEP_DEG`, `ZOOM_STEP`) instead of copying it. Matrices are hand-written in `model3d/math.rs` (a few functions, column-major `f32`, as the shaders expect), like the rest of core's maths.
+- One renderer per graphics API, no copies per app:
+  - OpenGL (Linux and macOS both draw with GL 3.2 core): the renderer lives in core, behind a `gl` module that takes the platform's `get_proc_address`, and is called by the Linux app and by Swift through UniFFI. One code path for two apps.
+  - Direct3D 11 (Windows): the renderer lives in the Windows app, drawing into a DirectComposition visual below the controls, because mpv owns the `wid` child window.
+  - Shaders: one WGSL source in `core/shaders/model.wgsl`. `naga` (a build dependency only, MIT/Apache) turns it into GLSL 1.50 and HLSL at build time, so the platforms never drift apart. (`naga` cannot read the GLSL of OpenGL 3.2, so GLSL is an output.) On Windows `windows/build.rs` also compiles the HLSL to bytecode, so the first model opens without compiling shaders.
+  - OpenGL entry points come from `glow` (MIT/Apache/Zlib). The renderer saves and restores the GL state mpv relies on.
+  - A frame is drawn only when something changed (camera, size, a texture that arrived, an animation tick): no GPU use at rest.
+- Capabilities instead of kind checks (10.B). The apps ask `MediaProfile` what a file can do; they never compare `MediaKind` themselves.
+  - New profile fields for the questions the apps ask today with `kind == Audio` / `win.audio`: compact window layout, cover art instead of frames, full screen allowed, gear panel offered, media-session type (video, music, picture) for SMTC, MPRIS and Now Playing, playlist group, resume rule, and the renderer (`Mpv` or `Model`).
+  - `KeyScope::Image` stops being read from `zoom_pan`. The profile says which key scope applies, so a model gets its own keys and not the picture keys.
+  - `BarMode` comes from the profile, not from the kind.
+  - Only `formats.rs` and `profile.rs` may match on `MediaKind`, always exhaustively. A check in `tools/` (run by CI) fails on `MediaKind::` comparisons, `kind == .audio` in Swift, or `win.audio`-style kind flags anywhere else.
+  - A file with an unknown extension is handed to mpv, which plays it as video, through one named function (`playback_kind_of_path`). A known kind never gets there.
+  - Adding a kind then means: one variant, one extension list, one profile row. The compiler and the check point at anything else.
+- Loading without mpv (10.C):
+  - `load_plan` recognises a model and parses it there, like a picture that needs converting: before the lock, on the same thread. An unsupported or damaged file is an error from `Player::open`, and the file that was open stays open.
+  - `load_file` branches on `MediaProfile.renderer` (`Mpv` or `Model`): the old position is saved, mpv gets `stop`, the generation changes, the model becomes the open file. The loaded event reaches the listener on the events thread, as for any file.
+  - While a model is open the engine ignores mpv's end-file, position, duration, path and track events, and transport and track commands do nothing (a pause set then would leak into the next video).
+  - `MediaInfo.model` carries the details (format, triangles, vertices, parts, textures, warnings). `Player` owns the camera: drag, pan, zoom, keys, reset, tick, and `model_frame(w, h, depth)`, which gives a renderer all it needs. The apps hold no camera rule.
+  - Models have no timeline, so there is no resume position; the recent list still records them.
+  - Folder playlist: a model groups with models only.
+- Speed targets, measured by a benchmark over `samples/models/` on the Windows PC (Ryzen 5 3600) and recorded in the card:
+  - Binary STL or glb up to 1 M triangles: scene ready in under 100 ms.
+  - xyzrgb_dragon.obj (250 k triangles, 12 MB ASCII): under 250 ms.
+  - First frame drawn: at most 50 ms after the scene is ready. Textures come after the first frame.
+  - Memory: 36 bytes per vertex plus 4 per index, nothing kept from the parse.
+  - Measured on 2026-12-22 (release, best of the runs): 1 M-triangle binary STL 67 ms, xyzrgb_dragon.obj 31 ms, 3DBenchy.stl 26 ms, dragon_vrip.ply (871 k faces, 34 MB ASCII) 113 ms, Sponza.gltf 13 ms.
+- Cards: new `features/model3d` (core `model3d`). The app glue goes in a `features/model-mode` card in 10.D–10.F. Update `features/media-formats`, `features/audio-mode`, `features/image-mode`, `domain/parity-matrix` and `domain/glossary` in 10.B and 10.C.
+
+### 10.A Core module (isolated)
+
+- [x] `core/src/model3d.rs` + `core/src/model3d/`: `Scene`, `Vertex`, `Part`, `Material`, `TextureSource`, `Bounds`, `UpAxis`, `ModelError`, `ModelFormat` with `format_of_path` and content sniffing (glb magic, ASCII vs binary STL, `ply` header)
+- [x] Binary and ASCII STL, binary and ASCII PLY (vertex colours, faces as polygons), with crease-angle normals and bounds
+- [x] OBJ + MTL: negative indices, polygons, groups and materials, vertex colours, parallel parsing of large files, missing MTL or texture as a warning
+- [x] glTF 2.0 and glb: node transforms, indexed and non-indexed primitives, normalized integer attributes (`KHR_mesh_quantization`), sparse accessors, base colour texture and `KHR_texture_transform`, a clear error for Draco and meshopt
+- [x] `decode_texture` for PNG and JPEG (file or byte range), in parallel
+- [x] `OrbitCamera` and `math.rs`: orbit, zoom at the pointer, pan, fit, reset, inertia, view and projection matrices with near and far planes from the bounds
+- [x] Benchmark over `samples/models/` (skipped when the folder is missing) with the times above; tests with small fixtures built in code
+- [x] Card `features/model3d`, stamp, index, check; PR into `initial-development`, CI green, merged
+
+### 10.B Capabilities instead of "not audio means video" (after PR 274)
+
+- [x] Core: new `MediaProfile` fields and `KeyScope` from the profile; `BarMode` in core; no default to video for unknown files; tests per kind
+- [x] Check in `tools/` that fails on kind comparisons outside `formats.rs` and `profile.rs`, run in CI
+- [x] Windows: replace `win.audio`, `win.image` and the kind checks with profile fields
+- [x] Linux: replace `is_audio()`, `kind == Audio` and the kind checks with profile fields
+- [x] macOS: UniFFI mirror of the new fields; replace `isAudio`, `kind == .audio` and the rebuilt profiles with `controls.profile`
+- [ ] Cards and parity matrix; PR into `initial-development`, CI green, merged
+
+### 10.C Core: models as a media kind (after 7.J)
+
+- [x] `MediaKind::Model`, `MODEL_EXTENSIONS`, profile row, sniffing at load
+- [x] Loading without mpv (`renderer == Model`), loaded event, close, playlist group, recent list
+- [x] UniFFI: kind, profile, scene and camera for Swift
+
+### 10.D Linux
+
+- [x] GL renderer in core (`model3d/gl`), `core/shaders/model.wgsl`; drawn in the existing `GtkGLArea`
+- [x] Model mode: bar, keys, orbit with drag, zoom with wheel and pinch, pan, reset, wireframe, auto-rotate
+- [x] Open dialog filter, drops, i18n strings
+
+### 10.E macOS
+
+- [x] The core GL renderer in the existing `CAOpenGLLayer`; model mode, trackpad gestures, open panel types
+
+### 10.F Windows
+
+- [x] D3D11 renderer in a DirectComposition visual at the bottom of the tree (above mpv's child window, below the controls); HLSL generated from `model.wgsl` and compiled at build time
+- [x] Model mode, keys, pointer and wheel; open dialog filter
+
+### 10.G Information and thumbnails
+
+- [x] Information panel rows for models (format, triangles, vertices, parts, size, warnings), reusing the picture information panel
+- [x] Thumbnails of models for the recent list
+
+### 10.H File associations and release (after 7.L)
+
+- [x] `Lanterna.ModelFile` ProgID, `Info.plist` document types, Linux MIME types, `.desktop` and metainfo, consistency tests
+- [x] User checks in `docs/user-checks.md`
+- [ ] Release notes and website, with the release that ships the viewer
+
+### 10.I Material layers
+
+- Decisions: the viewer also draws relief (normal and bump maps), metal and roughness, glow and baked shadows; each layer the file has can be switched on and off (gear panel, menu, keys 1 to 5). The first model opens with all of them on, the next ones with the last choice while the app runs. A layer that is off is not loaded. Tangents come from the shader, so a vertex stays 36 bytes. Thumbnails do not change.
+- [x] Core: materials, texture roles, bump to normal map, texture stream by layer
+- [x] Shader and OpenGL renderer
+- [x] Commands, menu, gear panel and texts
+- [x] Windows: Direct3D renderer and controls
+- [x] Linux and macOS
+- [x] Pictures compared before and after, opening times unchanged, cards, review, PR merged
+
+### 10.J More formats
+
+- Order and measured size (Windows app, 21 MB): WebP textures (already in the app), Draco (0.4 MB), meshopt (0.02 MB), FBX (0.3 MB, `ufbx`), 3MF (own reader: the `threemf` crate needs 0.7 s for a 5 MB file), point clouds (no library), KTX2 (0.8 MB), USDZ last (own reader, about 1 MB).
+- `.blend`: the file holds the starting mesh and the list of modifiers, which Blender computes. Candidate: when Blender is installed, it converts the file in the background (no window, scripts off, temporary glb) and Lanterna shows the result; without it, the starting mesh with a notice. A small reader (`blend` crate, 0.07 MB) opened files from 2.80 to 5.2 in 4 to 7 ms. Tried with Blender 5.3.1: files from 2.80 to 5.2 convert in 1.7 to 2.7 s, of which about 1.5 s is Blender starting; a cube with bevel and array goes from 12 to 900 triangles as it should; a million triangles take 5.5 s. The result is kept in the cache, so the wait is only for the first opening.
+- STEP needs a CAD engine (Open CASCADE, about 7.6 MB as WebAssembly): only as an optional download, if it is wanted at all.
+- Gaussian splats need a renderer of their own: a separate evaluation, after the other formats.
+- [x] WebP textures
+- [x] Draco and meshopt
+- [x] FBX
+- [x] 3MF
+- [x] Point clouds
+- [x] KTX2 textures
+- [x] USDZ: trial on real files, then the decision (own reader: the `openusd` crate adds about 5 MB)
+- [x] USD files (`usdz`, `usdc`, `usda`, `usd`) open in the apps, two reviews
+- [x] `.blend`: trial of the conversion through Blender
+- [x] `.blend`: conversion through the installed Blender with a waiting notice and a cache; the starting mesh with a notice without it
+- [x] Gaussian splats: evaluation (a cheap version is not worth it; real ones need sorting by depth and about 4,000 lines, after a prototype that measures the speed; waiting for a choice)

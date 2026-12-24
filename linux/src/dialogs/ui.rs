@@ -43,13 +43,33 @@ impl Inner {
         });
     }
 
-    /// The open dialog, modal to the window; the chosen file opens through the controller.
+    /// The open dialog, modal to the window; the chosen files open through the controller, several
+    /// as one playlist in the order given. A file that is not on this computer's disk (sftp://,
+    /// trash://) shows the error; the others still open.
     pub(crate) fn open_dialog(self: &Rc<Self>) {
-        self.pick_file(
-            open::dialog(),
-            |i, path| i.controller.open(path),
-            i18n::error_open,
-        );
+        if std::mem::replace(&mut self.s.borrow_mut().dialog_open, true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        open::dialog().open_multiple(Some(&self.window), gio::Cancellable::NONE, move |result| {
+            alive(&weak, |i| {
+                i.s.borrow_mut().dialog_open = false;
+                // Cancelled.
+                let Ok(files) = result else { return };
+                let all = files.iter::<gio::File>().flatten().count();
+                let paths: Vec<PathBuf> = files
+                    .iter::<gio::File>()
+                    .flatten()
+                    .filter_map(|file| file.path())
+                    .collect();
+                if paths.len() < all || all == 0 {
+                    i.osd_error(move || i18n::error_open().to_owned());
+                }
+                if !paths.is_empty() {
+                    i.after_editor(move |i| i.controller.open_paths(paths));
+                }
+            })
+        });
     }
 
     /// The user opened an Insta360 preview that has a complete original: asks which to play.
@@ -98,7 +118,7 @@ impl Inner {
 
     /// Takes the Insta360 question back, if it is on screen: something else is being opened, or
     /// the window is closing. The request it held stops counting as loading.
-    pub(crate) fn withdraw_full_question(&self) {
+    pub(crate) fn withdraw_full_question(self: &Rc<Self>) {
         let Some(question) = self.s.borrow_mut().full_question.take() else {
             return;
         };

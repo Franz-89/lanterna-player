@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod formats;
 pub mod http;
 pub mod mpv;
 pub mod paths;
@@ -275,8 +276,9 @@ fn handle(
         "GetPositionInfo" => {
             let s = state.lock().unwrap();
             format!(
-                "<Track>1</Track><TrackDuration>0:03:00</TrackDuration><RelTime>0:00:{:02}</RelTime><AbsTime>NOT_IMPLEMENTED</AbsTime>",
-                s.rel_secs
+                "<Track>1</Track><TrackDuration>0:03:00</TrackDuration><RelTime>0:{:02}:{:02}</RelTime><AbsTime>NOT_IMPLEMENTED</AbsTime>",
+                s.rel_secs / 60,
+                s.rel_secs % 60
             )
         }
         "GetVolume" => format!(
@@ -290,7 +292,9 @@ fn handle(
         "GetMute" => "<CurrentMute>1</CurrentMute>".to_string(),
         "Play" => {
             state.lock().unwrap().transport = "LG_TRANSITIONING".into();
-            thread::sleep(*delay.lock().unwrap());
+            // Copied, so that a test can change it while this waits.
+            let d = *delay.lock().unwrap();
+            thread::sleep(d);
             state.lock().unwrap().transport = "PLAYING".into();
             String::new()
         }

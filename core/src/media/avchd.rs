@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use crate::common::binary::bytes::{be16, be32};
 use crate::library::playlist::natural_cmp;
 
 mod ts;
@@ -39,16 +40,6 @@ pub(crate) struct AvchdFolder {
     pub(crate) recordings: Vec<Vec<(PathBuf, f64)>>,
 }
 
-fn be_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    let slice = bytes.get(offset..offset.checked_add(2)?)?;
-    Some(u16::from_be_bytes([slice[0], slice[1]]))
-}
-
-fn be_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let slice = bytes.get(offset..offset.checked_add(4)?)?;
-    Some(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
-}
-
 /// Bounded parser for AVCHD `PLAYLIST/*.MPL` (MPLS binary format). Never panics on truncated,
 /// oversized, or malformed input.
 pub(crate) fn parse_mpl(bytes: &[u8]) -> Option<Vec<PlayItem>> {
@@ -58,11 +49,11 @@ pub(crate) fn parse_mpl(bytes: &[u8]) -> Option<Vec<PlayItem>> {
     if bytes.get(0..4)? != b"MPLS" || !bytes.get(4..8)?.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    let playlist_start = be_u32(bytes, 8)? as usize;
+    let playlist_start = be32(bytes, 8)? as usize;
     if playlist_start < MPLS_HEADER_SIZE {
         return None;
     }
-    let block_len = be_u32(bytes, playlist_start)? as usize;
+    let block_len = be32(bytes, playlist_start)? as usize;
     if block_len < 6 {
         return None;
     }
@@ -71,7 +62,7 @@ pub(crate) fn parse_mpl(bytes: &[u8]) -> Option<Vec<PlayItem>> {
     if block_end > bytes.len() {
         return None;
     }
-    let num_items = usize::from(be_u16(bytes, playlist_start.checked_add(6)?)?);
+    let num_items = usize::from(be16(bytes, playlist_start.checked_add(6)?)?);
     if num_items == 0 || num_items > MAX_PLAY_ITEMS {
         return None;
     }
@@ -79,7 +70,7 @@ pub(crate) fn parse_mpl(bytes: &[u8]) -> Option<Vec<PlayItem>> {
     let mut items = Vec::with_capacity(num_items.min(64));
     let mut cursor = playlist_start.checked_add(10)?;
     for _ in 0..num_items {
-        let item_len = usize::from(be_u16(bytes, cursor)?);
+        let item_len = usize::from(be16(bytes, cursor)?);
         let item_body = cursor.checked_add(2)?;
         let item_end = item_body.checked_add(item_len)?;
         if item_end > block_end || item_len < MIN_PLAY_ITEM_BODY {
@@ -96,8 +87,8 @@ pub(crate) fn parse_mpl(bytes: &[u8]) -> Option<Vec<PlayItem>> {
         if !codec.eq_ignore_ascii_case(b"M2TS") {
             return None;
         }
-        let in_time = be_u32(bytes, item_body + 12)?;
-        let out_time = be_u32(bytes, item_body + 16)?;
+        let in_time = be32(bytes, item_body + 12)?;
+        let out_time = be32(bytes, item_body + 16)?;
         let ticks = out_time.checked_sub(in_time)?;
         if ticks == 0 {
             return None;

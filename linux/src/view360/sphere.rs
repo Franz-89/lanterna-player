@@ -1,12 +1,13 @@
 //! The second pass of 360 video. The libmpv OpenGL render API uses mpv's old renderer, which cannot
-//! run the core's equirect user shader, so the host projects: mpv renders the flat picture into an
+//! run the core's mpv user shader, so the host projects: mpv renders the flat picture into an
 //! offscreen texture at the video's size, and this pass draws it into the target framebuffer through
-//! a GLSL port of `core/shaders/equirect.glsl` (same ray construction, coverage, stereo and
+//! the projection shader of core (`video360::shader`, the same maths as the Windows user shader: ray construction, coverage, stereo and
 //! filtering: Catmull-Rom when magnified, an n x n ray grid when minified; only the first eye of a
 //! stereo file is shown; a dual-fisheye picture, two lens circles side by side as Insta360 cameras
 //! record them, is blended from both lenses). Both video paths (GtkGLArea and offload) use it while the projection is
 //! 360; flat video keeps its single pass. Every method needs the GL context of the target current.
 
+use lanterna_core::video360::offscreen::texture_size;
 use lanterna_core::video360::projection::{IDENTITY, Rotation};
 use lanterna_core::{DualFisheye, EacLayout, Player, Projection, ProjectionKind, ViewState};
 
@@ -98,10 +99,10 @@ gl_functions! {
     draw_arrays = "glDrawArrays": fn(u32, i32, i32);
 }
 
-const UNIFORMS: [&std::ffi::CStr; 24] = [
+const UNIFORMS: [&std::ffi::CStr; 26] = [
     c"uTex", c"uSize", c"uTarget", c"uYaw", c"uPitch", c"uRoll", c"uFov", c"uCovH", c"uCovV",
     c"uStereo", c"uFlip", c"uMode", c"uL1Geo", c"uL1Rot", c"uL2Geo", c"uL2Rot", c"uLv0", c"uLv1",
-    c"uLv2", c"uL1Ka", c"uL1K5", c"uL2Ka", c"uL2K5", c"uEac",
+    c"uLv2", c"uL1Ka", c"uL1K5", c"uL2Ka", c"uL2K5", c"uEac", c"uOffH", c"uOffV",
 ];
 
 /// The view, the projection and the rotation that levels the picture (the identity when it is not
@@ -112,6 +113,20 @@ pub fn active(player: &Player) -> Option<(ViewState, Projection, Rotation)> {
     projection
         .is_360()
         .then(|| (view, projection, level.unwrap_or(IDENTITY)))
+}
+
+/// Where the middle of the picture lies on the sphere, (right, up) in degrees, as the core hands it
+/// to its shader: only an equirectangular picture is placed (a dual fisheye or a cubemap covers the
+/// sphere by itself), so every other kind, and a value that is not finite, gives 0.
+fn picture_offset(p: &Projection) -> (f32, f32) {
+    let place = |degrees: f64, limit: f64| {
+        if p.kind == ProjectionKind::Equirectangular && degrees.is_finite() {
+            degrees.clamp(-limit, limit) as f32
+        } else {
+            0.0
+        }
+    };
+    (place(p.center_h, 180.0), place(p.center_v, 90.0))
 }
 
 pub struct SpherePass {
@@ -194,33 +209,19 @@ impl SpherePass {
         self.texture != 0
     }
 
-    /// The texture size for a video of `video` pixels: its size, shrunk to fit `limit`.
-    fn texture_size(video: (u32, u32), limit: i32) -> (i32, i32) {
-        let (w, h) = (video.0.max(1) as i32, video.1.max(1) as i32);
-        let cap = limit.max(1);
-        if w <= cap && h <= cap {
-            return (w, h);
-        }
-        let k = f64::from(cap) / f64::from(w.max(h));
-        (
-            ((f64::from(w) * k).round() as i32).max(1),
-            ((f64::from(h) * k).round() as i32).max(1),
-        )
-    }
-
-    /// Draws the current frame of `player` into framebuffer `target` (`width` x `height` pixels) as
-    /// the perspective view. mpv draws the flat picture into the offscreen texture first. `flip` is
-    /// true for a target whose first row is the top of the picture (a dmabuf). Returns whether mpv
-    /// reported a new frame.
-    pub fn render(
+    /// Draws the current frame into framebuffer `target` (`width` x `height` pixels) as the
+    /// perspective view. `flat` has mpv draw the flat picture first, into the offscreen framebuffer it
+    /// is given with its size. `flip` is true for a target whose first row is the top of the picture
+    /// (a dmabuf). Returns what `flat` returned.
+    pub fn render<T>(
         &mut self,
-        player: &Player,
         (view, projection, level): (ViewState, Projection, Rotation),
         video: (u32, u32),
         target: i32,
         (width, height): (i32, i32),
         flip: bool,
-    ) -> Result<bool, String> {
+        flat: impl FnOnce(i32, i32, i32) -> lanterna_core::Result<T>,
+    ) -> Result<T, String> {
         if self.broken {
             return Err("the 360 pass is not available".into());
         }
@@ -239,17 +240,17 @@ impl SpherePass {
                 video
             }
         });
-        let wanted = Self::texture_size(video, limit);
+        let (w, h) = texture_size(video, limit.max(1) as u32);
+        let wanted = (w as i32, h as i32);
         if wanted != self.size || self.texture == 0 {
             self.resize(wanted)?;
         }
         // mpv draws the flat picture, not flipped (its first row is the top of the picture, which
         // is v = 0 of the texture and of the shader's coordinates).
-        let new_frame = player
-            .render_frame(self.fbo as i32, self.size.0, self.size.1, false)
+        let drawn = flat(self.fbo as i32, self.size.0, self.size.1)
             .map_err(|e| format!("cannot draw the video: {e}"))?;
         self.draw(&view, &projection, level, target, (width, height), flip);
-        Ok(new_frame)
+        Ok(drawn)
     }
 
     fn draw(
@@ -278,6 +279,7 @@ impl SpherePass {
             _ => 0,
         };
         let eac = projection.eac.unwrap_or_else(EacLayout::max_5k);
+        let offset = picture_offset(projection);
         // SAFETY: the context is current; every object is ours and every pointer valid.
         unsafe {
             (f.bind_framebuffer)(FRAMEBUFFER, target as u32);
@@ -297,6 +299,8 @@ impl SpherePass {
             (f.uniform1f)(u(6), view.fov as f32);
             (f.uniform1f)(u(7), projection.coverage_h as f32);
             (f.uniform1f)(u(8), projection.coverage_v as f32);
+            (f.uniform1f)(u(24), offset.0);
+            (f.uniform1f)(u(25), offset.1);
             (f.uniform1i)(u(9), stereo);
             (f.uniform1i)(u(10), i32::from(flip));
             (f.uniform1i)(u(11), mode);
@@ -384,8 +388,8 @@ impl SpherePass {
 
     fn build(&mut self) -> bool {
         let (vs, fs) = (
-            self.compile(VERTEX_SHADER, VERTEX_SOURCE),
-            self.compile(FRAGMENT_SHADER, FRAGMENT_SOURCE),
+            self.compile(VERTEX_SHADER, &vertex_source(self.es)),
+            self.compile(FRAGMENT_SHADER, fragment_source(self.es)),
         );
         let f = &self.f;
         let (Some(vs), Some(fs)) = (vs, fs) else {
@@ -424,13 +428,8 @@ impl SpherePass {
         true
     }
 
-    fn compile(&self, kind: u32, body: &str) -> Option<u32> {
-        let header = if self.es {
-            "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
-        } else {
-            "#version 150\n"
-        };
-        let source = std::ffi::CString::new(format!("{header}{body}")).ok()?;
+    fn compile(&self, kind: u32, text: &str) -> Option<u32> {
+        let source = std::ffi::CString::new(text).ok()?;
         let f = &self.f;
         // SAFETY: the context is current; `source` outlives the calls.
         unsafe {

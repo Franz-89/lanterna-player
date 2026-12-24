@@ -9,11 +9,10 @@
 //! pushes the player's state to the phones while any is connected and runs their commands on the
 //! main thread.
 
-mod page;
 pub(crate) mod panel;
 
 use std::cell::RefCell;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,19 +23,20 @@ use adw::prelude::*;
 use gtk::glib;
 use lanterna_core::cast::http::LanHttp;
 use lanterna_core::cast::http::remote::{
-    RemoteCommand, RemoteControl, RemoteNetwork, RemoteSkip, RemoteState, RemoteTrack, qr,
+    FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemotePage, RemoteTrack,
+    TvView, qr,
 };
-use lanterna_core::media::chapters::ChapterKind;
-use lanterna_core::{MediaInfo, MediaProfile, TrackKind};
+use lanterna_core::media::profile::Renderer;
+use lanterna_core::panels::remote::remote_rows;
+use lanterna_core::{MediaProfile, TrackKind};
 
 use crate::app::state::Inner;
-use crate::cast::{local_interfaces, usable_subnets};
+use crate::cast::local_networks;
 use crate::controls::thumb::ThumbWorker;
 use crate::i18n::{self, Key};
-use crate::input::Command;
+use crate::input::{Command, text_of};
 use crate::panels::panel::Panel;
-use crate::panels::settings::{PanelKind, SettingsPanel};
-use crate::series::SkipShown;
+use crate::panels::settings::{PanelKind, rows_panel};
 use crate::theme;
 
 /// How often the state goes to the phones while at least one is connected.
@@ -44,16 +44,14 @@ const TICK: Duration = Duration::from_millis(100);
 
 /// What the session keeps in the application.
 pub(crate) struct Remote {
-    /// The listener the phones and a TV share (see `cast::CastJob`).
+    /// The listener the phones and a TV share (see `cast_request`).
     pub(crate) lan: Arc<LanHttp>,
     control: Option<RemoteControl>,
     /// The phones that were connected at the last look.
     clients: Vec<IpAddr>,
     image: Option<Box<qr::Matrix>>,
-    /// The load the state describes, to tell another file from the same one.
-    media: Option<Instant>,
-    /// Counts the files shown to the phones: their thumbnail belongs to one of them.
-    revision: u64,
+    /// The load the phones were shown, and the number their thumbnail goes by.
+    file: FileWatch<Instant>,
     thumbnail_requested: bool,
     /// Sends the state while a phone is connected.
     timer: Option<glib::SourceId>,
@@ -72,8 +70,7 @@ impl Remote {
             control: None,
             clients: Vec::new(),
             image: None,
-            media: None,
-            revision: 0,
+            file: FileWatch::default(),
             thumbnail_requested: false,
             timer: None,
             wake: Arc::default(),
@@ -90,16 +87,6 @@ impl Remote {
 thread_local! {
     /// What the main thread does when a phone sent a command or connected or left.
     static SINK: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
-}
-
-/// The subnet the phones are offered: the first private one of a usable interface that the core
-/// accepts, or this computer alone (127.0.0.1) when there is none.
-fn pick_subnet(subnets: &[(Ipv4Addr, u8)]) -> (Ipv4Addr, u8) {
-    subnets
-        .iter()
-        .copied()
-        .find(|&(address, prefix)| RemoteNetwork::new(address, prefix).is_some())
-        .unwrap_or((Ipv4Addr::LOCALHOST, 8))
 }
 
 impl Inner {
@@ -121,7 +108,10 @@ impl Inner {
     /// first, every time: anyone with the link controls the player, and nothing listens before
     /// the user says yes. Cancel, Esc or a closed window leave nothing open.
     pub(crate) fn open_phone_remote(self: &Rc<Self>) {
-        if crate::pip::is_pip() || self.cast.borrow().closed {
+        if crate::pip::is_pip() || self.cast.borrow().mode.is_closed() {
+            return;
+        }
+        if self.leave_editor_for(|i| i.open_phone_remote()) {
             return;
         }
         if self.phone_remote_on() {
@@ -141,7 +131,7 @@ impl Inner {
                 crate::app::state::alive(&weak, |i| {
                     i.remote.borrow_mut().asking = false;
                     i.s.borrow_mut().dialog_open = false;
-                    if !accepted || crate::pip::is_pip() || i.cast.borrow().closed {
+                    if !accepted || crate::pip::is_pip() || i.cast.borrow().mode.is_closed() {
                         return;
                     }
                     if i.start_phone_remote() {
@@ -156,10 +146,7 @@ impl Inner {
 
     /// Opens the listener and the pairing. False when the system refuses.
     fn start_phone_remote(self: &Rc<Self>) -> bool {
-        let (address, prefix) = pick_subnet(&usable_subnets(&local_interfaces()));
-        let Some(network) = RemoteNetwork::new(address, prefix) else {
-            return false;
-        };
+        let network = RemoteNetwork::pick(local_networks());
         let wake = {
             let pending = Arc::clone(&self.remote.borrow().wake);
             move || {
@@ -175,7 +162,12 @@ impl Inner {
             }
         };
         let lan = Arc::clone(&self.remote.borrow().lan);
-        let control = match RemoteControl::start(lan, network, page::build(), wake.clone()) {
+        let control = match RemoteControl::start(
+            lan,
+            network,
+            RemotePage::new(i18n::language().code(), &text_of),
+            wake.clone(),
+        ) {
             Ok(control) => control,
             Err(e) => {
                 log::warn!("phone remote could not start: {e}");
@@ -199,7 +191,7 @@ impl Inner {
             let mut r = self.remote.borrow_mut();
             r.clients.clear();
             r.image = None;
-            r.media = None;
+            r.file.forget();
             r.thumbnail_requested = false;
             (r.control.take(), r.timer.take())
         };
@@ -237,31 +229,24 @@ impl Inner {
         if !self.phone_remote_on() {
             return;
         }
-        let ready = {
-            let s = self.s.borrow();
-            s.wanted && s.loading == 0
-        };
-        let media = ready.then(|| self.controller.media()).flatten();
-        let state = self.phone_state(media.as_ref());
+        let input = self.remote_input();
+        let media = input.has_media.then(|| self.controller.media()).flatten();
         let identity = media.as_ref().map(|m| m.loaded_at);
         let preview = self.media_preview_allowed();
         let (clients, thumbnail, new_file, who_changed) = {
             let mut r = self.remote.borrow_mut();
+            let new_file = r.file.observe(identity);
+            let revision = r.file.revision();
             let Some(control) = r.control.as_ref() else {
                 return;
             };
             let clients = control.clients();
-            let new_file = identity != r.media;
-            let revision = if new_file {
-                r.revision.wrapping_add(1)
-            } else {
-                r.revision
-            };
             let needs_thumbnail = new_file || !r.thumbnail_requested;
             let thumbnail = match &media {
                 Some(info) if needs_thumbnail && preview && !clients.is_empty() => {
-                    let secs = MediaProfile::for_info(info)
-                        .seek_preview
+                    // A frame of a video, the one still of a 3D model (duration 0), or the cover (audio): pictures show none.
+                    let profile = MediaProfile::for_info(info);
+                    let secs = (profile.seek_preview || profile.renderer == Renderer::Model)
                         .then(|| (info.duration * 0.1).max(0.0));
                     Some((
                         PathBuf::from(&info.path),
@@ -271,9 +256,7 @@ impl Inner {
                 }
                 _ => None,
             };
-            control.publish(state, revision);
-            r.media = identity;
-            r.revision = revision;
+            control.publish(input.state(), revision);
             if new_file || thumbnail.is_some() {
                 r.thumbnail_requested = thumbnail.is_some();
             }
@@ -331,108 +314,78 @@ impl Inner {
         }
     }
 
-    /// The state of the player as the phone page draws it. The TV's while casting.
-    fn phone_state(&self, media: Option<&MediaInfo>) -> RemoteState {
-        let st = self.controller.state();
-        let tv = self.cast_bar_overrides();
-        let casting = tv.is_some();
-        let mut state = RemoteState::from_playback(&st);
-        let shown = media.is_some();
-        state.media = shown;
-        state.title = media.map(crate::window::media_title).unwrap_or_default();
-        match &tv {
-            Some(tv) => {
-                state.position = tv.position;
-                state.duration = tv.duration.unwrap_or(st.duration);
-                state.paused = tv.paused;
-                state.volume = tv.volume;
-                state.muted = tv.muted;
-            }
-            None => {
-                state.position = st.position;
-                state.duration = st.duration;
-                state.paused = st.paused;
-                state.volume = st.volume;
-                state.muted = st.muted;
-            }
+    /// What the core needs of the player to build the phone's state and to judge its commands.
+    fn remote_input(&self) -> RemoteInput {
+        let (wanted, loading) = {
+            let s = self.s.borrow();
+            (s.wanted, s.loading > 0)
+        };
+        let media = self.controller.media();
+        let tracks = self.controller.tracks();
+        let of = |kind: TrackKind| -> Vec<RemoteTrack> {
+            tracks
+                .iter()
+                .filter(|t| t.kind == kind)
+                .map(|t| RemoteTrack {
+                    id: t.id,
+                    label: i18n::track_label(t.title.as_deref(), t.lang.as_deref(), t.id),
+                })
+                .collect()
+        };
+        RemoteInput {
+            title: media
+                .as_ref()
+                .map(crate::window::media_title)
+                .unwrap_or_default(),
+            has_media: wanted && media.is_some(),
+            loading,
+            profile: self.profile(),
+            playback: self.controller.state(),
+            tv: self.cast_bar_overrides().map(|tv| TvView {
+                position: tv.position,
+                duration: tv.duration,
+                paused: tv.paused,
+                volume: tv.volume,
+                muted: tv.muted,
+            }),
+            casting: self.cast_active(),
+            passthrough: self.passthrough_active(),
+            fullscreen: self.window.is_fullscreen(),
+            can_previous: self.can_step_file(false),
+            can_next: self.can_step_file(true),
+            audio: of(TrackKind::Audio),
+            subtitles: of(TrackKind::Subtitle),
+            skip: self.series.borrow().skip_shown,
+            dialog_open: self.dialog_blocks_keys(),
         }
-        state.can_seek = shown && state.duration > 0.0;
-        state.volume_enabled = !self.passthrough_active();
-        state.volume_max = crate::a11y::volume_max(casting);
-        state.speed_enabled = !casting;
-        state.fullscreen = self.window.is_fullscreen();
-        state.can_fullscreen = shown && !self.is_audio();
-        state.previous = shown && self.can_step_file(false);
-        state.next = shown && self.can_step_file(true);
-        if shown {
-            let tracks = self.controller.tracks();
-            let of = |kind: TrackKind| -> Vec<RemoteTrack> {
-                tracks
-                    .iter()
-                    .filter(|t| t.kind == kind)
-                    .map(|t| RemoteTrack {
-                        id: t.id,
-                        label: i18n::track_label(t.title.as_deref(), t.lang.as_deref(), t.id),
-                    })
-                    .collect()
-            };
-            state.audio = of(TrackKind::Audio);
-            state.subtitles = of(TrackKind::Subtitle);
-            state.skip = self.phone_skip();
-        }
-        state
-    }
-
-    /// The skip button of the series as the phone shows it: nothing while a TV plays, as the
-    /// button does nothing then.
-    fn phone_skip(&self) -> Option<RemoteSkip> {
-        if self.cast_active() {
-            return None;
-        }
-        phone_skip_of(self.series.borrow().skip_shown)
     }
 
     // ------------------------------------------------------------------ commands
 
     /// Runs what the phones sent, on the main thread, through the paths of the keyboard and the
-    /// bar. Nothing runs while a file loads or none is open: the phone decided for another one.
+    /// bar. The core decides which commands may act now (see `RemoteInput::allow`).
     fn run_phone_commands(self: &Rc<Self>) {
         let commands = match &self.remote.borrow().control {
             Some(control) => control.take_commands(),
             None => return,
         };
         for command in commands {
-            let ready = {
-                let s = self.s.borrow();
-                s.wanted && s.loading == 0
-            };
-            if !ready {
-                continue;
-            }
             // The phone saw the file of the last state it was sent: a command made for an earlier
             // load never acts on the next one.
-            let shown = self.remote.borrow().media;
-            if self.controller.media().map(|m| m.loaded_at) != shown {
-                continue;
+            let current = self.controller.media().map(|m| m.loaded_at);
+            let file_is_current = self.remote.borrow().file.is_current(current);
+            if let Some(command) = self.remote_input().allow(command, file_is_current) {
+                self.run_phone_command(command);
             }
-            // Behind a dialog only the transport and the sound act.
-            if self.dialog_blocks_keys() && !works_behind_a_dialog(command) {
-                continue;
-            }
-            self.run_phone_command(command);
         }
     }
 
     fn run_phone_command(self: &Rc<Self>, command: RemoteCommand) {
-        let casting = self.cast_active();
         match command {
             RemoteCommand::PlayPause => self.execute(Command::TogglePause),
             RemoteCommand::SeekRelative(secs) => self.execute(Command::SeekSecs(secs)),
             RemoteCommand::SeekTo(secs) => self.phone_seek_to(secs),
-            RemoteCommand::Volume(v) => {
-                let v = v.clamp(0.0, crate::a11y::volume_max(casting)).round();
-                self.set_volume_by_key(v, true, casting);
-            }
+            RemoteCommand::Volume(v) => self.set_volume_by_key(v, true, self.cast_active()),
             RemoteCommand::Mute => self.execute(Command::ToggleMute),
             RemoteCommand::Previous => self.execute(Command::PreviousFile),
             RemoteCommand::Next => self.execute(Command::NextFile),
@@ -444,24 +397,15 @@ impl Inner {
             RemoteCommand::Subtitle(id) => {
                 self.pick_subtitle(id);
             }
-            RemoteCommand::Speed(v) if !casting => self.set_speed(v),
-            RemoteCommand::Fullscreen if !self.is_audio() => {
-                self.execute(Command::ToggleFullscreen)
-            }
-            RemoteCommand::Skip if self.phone_skip().is_some() => self.execute(Command::SkipIntro),
-            RemoteCommand::Speed(_) | RemoteCommand::Fullscreen | RemoteCommand::Skip => {}
+            RemoteCommand::Speed(v) => self.set_speed(v),
+            RemoteCommand::Fullscreen => self.execute(Command::ToggleFullscreen),
+            RemoteCommand::Skip => self.execute(Command::SkipIntro),
         }
         self.sync_bar();
     }
 
-    /// The seek bar's way to an exact moment: the TV's while casting, kept inside the file.
-    fn phone_seek_to(self: &Rc<Self>, secs: f64) {
-        let duration = self.view_duration();
-        let target = if duration > 0.0 {
-            secs.min(duration)
-        } else {
-            secs
-        };
+    /// The seek bar's way to an exact moment: the TV's while casting.
+    fn phone_seek_to(self: &Rc<Self>, target: f64) {
         if self.cast_active() {
             self.cast_seek_to(target);
         } else {
@@ -478,13 +422,17 @@ impl Inner {
             return Vec::new();
         };
         let clients: Vec<String> = r.clients.iter().map(ToString::to_string).collect();
-        panel::remote_rows(&control.address(), control.code(), &clients)
+        remote_rows(&control.address(), control.code(), &clients, &text_of)
     }
 
     fn show_phone_remote_panel(self: &Rc<Self>) {
         let rows = self.phone_remote_rows();
         let qr = self.remote.borrow().image.clone();
-        self.show_panel(|height| Panel::Settings(SettingsPanel::remote(rows, height, qr)));
+        self.show_panel(|height| {
+            let mut panel = rows_panel(PanelKind::Remote, rows, height, &self.layer);
+            panel.remote_qr = qr;
+            Panel::Settings(panel)
+        });
     }
 
     /// The list of connected phones changed: the open panel shows it.
@@ -494,7 +442,7 @@ impl Inner {
         }
         let rows = self.phone_remote_rows();
         let changed = self.layer.with(|m| match &mut m.panel {
-            Some(Panel::Settings(s)) if s.kind == PanelKind::Remote && s.rows != rows => {
+            Some(Panel::Settings(s)) if s.kind == PanelKind::Remote && s.rows() != rows => {
                 s.set_rows(rows);
                 true
             }
@@ -527,31 +475,3 @@ impl Inner {
         self.close_panel();
     }
 }
-
-/// Commands that still act behind a dialog: the transport and the sound change nothing on screen
-/// that the dialog is about. Everything else waits for the user.
-fn works_behind_a_dialog(command: RemoteCommand) -> bool {
-    matches!(
-        command,
-        RemoteCommand::PlayPause
-            | RemoteCommand::SeekRelative(_)
-            | RemoteCommand::SeekTo(_)
-            | RemoteCommand::Volume(_)
-            | RemoteCommand::Mute
-    )
-}
-
-/// What the phone is offered for the skip button of the series.
-fn phone_skip_of(shown: SkipShown) -> Option<RemoteSkip> {
-    Some(match shown {
-        SkipShown::Hidden => return None,
-        SkipShown::Undo(_) => RemoteSkip::Undo,
-        SkipShown::Offer(ChapterKind::Intro) => RemoteSkip::Intro,
-        SkipShown::Offer(ChapterKind::Recap) => RemoteSkip::Recap,
-        SkipShown::Offer(ChapterKind::Credits) => RemoteSkip::Credits,
-        SkipShown::Offer(ChapterKind::Preview) => RemoteSkip::Preview,
-    })
-}
-
-#[cfg(test)]
-mod tests;
