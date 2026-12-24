@@ -32,7 +32,7 @@ impl Controller {
         });
         self.schedule_save();
         if device_changed {
-            self.device_fallback.set(false);
+            self.device_watch.borrow_mut().reset();
             self.check_audio_device();
         }
         if recent_changed {
@@ -116,14 +116,7 @@ impl Controller {
         if self.repeat.replace(mode) == mode {
             return;
         }
-        self.run("repeat", None, move |p| {
-            p.mpv_command(&[
-                "set",
-                "loop-file",
-                if mode == Repeat::File { "inf" } else { "no" },
-            ])?;
-            p.set_repeat(mode)
-        });
+        self.run("repeat", None, move |p| p.set_repeat(mode));
         self.notify(&Update::Repeat(mode));
     }
 
@@ -194,47 +187,39 @@ impl Controller {
             .as_deref()
             .is_some_and(|name| name != "auto");
         if !remembered {
-            self.device_fallback.set(false);
+            self.device_watch.borrow_mut().reset();
             return;
         }
         self.refresh_audio_devices();
     }
 
     /// A non-empty device list arrived: it is kept for the menus, and the remembered device is
-    /// looked for in it.
+    /// looked for in it. The remembered device stays in the settings: while it is absent playback
+    /// uses the default device, and the saved one is used again as soon as it is listed.
     pub(crate) fn on_audio_devices(&self, list: Vec<(String, String)>) {
         if self.closing.get() {
             return;
         }
-        let remembered = self.settings.borrow().audio_device.clone();
-        let present = remembered
-            .as_deref()
-            .filter(|name| *name != "auto")
-            .map(|name| list.iter().any(|(n, _)| n == name));
+        let names: Vec<String> = list.iter().map(|(name, _)| name.clone()).collect();
         *self.audio_devices.borrow_mut() = list;
-        if let (Some(name), Some(present)) = (remembered, present) {
-            self.on_audio_device(&name, present);
-        }
-    }
-
-    /// The remembered device stays in the settings: while it is absent playback uses the default
-    /// device, and the saved one is used again as soon as it is listed.
-    pub(crate) fn on_audio_device(&self, name: &str, present: bool) {
-        if self.closing.get() || self.settings.borrow().audio_device.as_deref() != Some(name) {
-            return;
-        }
-        if !present && !self.device_fallback.get() {
-            self.device_fallback.set(true);
-            self.run("audio device fallback", None, |p| {
-                p.mpv_command(&["set", "audio-device", "auto"])
-            });
-            self.notify(&Update::AudioDeviceMissing);
-        } else if present && self.device_fallback.get() {
-            self.device_fallback.set(false);
-            let name = name.to_owned();
-            self.run("audio device back", None, move |p| {
-                p.mpv_command(&["set", "audio-device", &name])
-            });
+        let remembered = self.settings.borrow().audio_device.clone();
+        let step = self
+            .device_watch
+            .borrow_mut()
+            .observe(remembered.as_deref(), &names);
+        match step {
+            Some(DeviceStep::UseAuto) => {
+                self.run("audio device fallback", None, |p| {
+                    p.mpv_command(&["set", "audio-device", "auto"])
+                });
+                self.notify(&Update::AudioDeviceMissing);
+            }
+            Some(DeviceStep::Restore(name)) => {
+                self.run("audio device back", None, move |p| {
+                    p.mpv_command(&["set", "audio-device", &name])
+                });
+            }
+            None => {}
         }
     }
 }

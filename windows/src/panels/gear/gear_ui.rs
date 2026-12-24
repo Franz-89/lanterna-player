@@ -7,7 +7,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SPACE, VK_TAB, VK_UP,
 };
 
-use lanterna_core::model3d::ModelLayers;
+use lanterna_core::menu::GearDeps;
 
 use crate::a11y::{
     events::{Snapshot, changes},
@@ -16,28 +16,9 @@ use crate::a11y::{
 use crate::app::App;
 use crate::draw::Ui;
 use crate::input::Mods;
-use crate::menus::menu::SleepMenu;
 use crate::panels::gear::gear_panel::{GearKey, GearPanel, Outcome, Part, RefreshResult};
 use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::{OverlayModel, scroll_key};
-
-#[derive(PartialEq)]
-pub(crate) struct GearStatus {
-    speed: f64,
-    audio: Option<i64>,
-    subtitle: Option<i64>,
-    secondary: Option<i64>,
-    original: Option<i64>,
-    chapter: Option<usize>,
-    sleep: SleepMenu,
-    casting: bool,
-    rotation: Option<u32>,
-    projection: Option<lanterna_core::ProjectionOverride>,
-    is_360: bool,
-    slideshow_interval_secs: u32,
-    /// The layers a model has on: they change from the keys and the menu while the panel is open.
-    model_layers: Option<ModelLayers>,
-}
 
 impl OverlayModel for GearPanel {
     type Part = Part;
@@ -100,8 +81,8 @@ impl App {
         .then_some(info.loaded_at)
     }
 
-    fn gear_status(&self) -> GearStatus {
-        GearStatus {
+    fn gear_status(&self) -> GearDeps {
+        GearDeps {
             speed: self.st.speed,
             audio: self.st.audio_track,
             subtitle: self.st.subtitle_track,
@@ -110,7 +91,7 @@ impl App {
             chapter: self.current_chapter_index(self.playback_view().position),
             sleep: self.sleep_menu_state(),
             casting: self.cast_active(),
-            rotation: self.file_prefs.rotation,
+            rotation: self.file_prefs.rotation.unwrap_or_default(),
             projection: self.proj_choice,
             is_360: self.is_360(),
             slideshow_interval_secs: self.settings.slideshow_interval_secs,

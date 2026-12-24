@@ -110,7 +110,8 @@ extension ControlsController {
         view.compass.onAccessibilityFocus = { [weak self] in self?.activity() }
     }
 
-    private func toggleMute() {
+    /// The speaker button and the mute key.
+    func toggleMute() {
         if passthroughBlocksMute() || !cast.commandsWork { return }
         let muted = !state.muted
         localState.muted = muted
@@ -127,11 +128,14 @@ extension ControlsController {
         if passthroughVolumeNotice() { return }
         // The slider goes back to the volume of the TV.
         guard cast.commandsWork else { return syncBar() }
-        let volume = (fraction * volumeRange).rounded()
+        applyVolume((fraction * volumeRange).rounded(), raising: true)
+    }
+
+    /// Sets the volume in percent from the slider, a key or the wheel; turning it up also ends a mute.
+    func applyVolume(_ volume: Double, raising: Bool) {
         localState.volume = volume
         player?.setVolume(volume)
-        // Moving the slider unmutes, like the keys and the wheel (all three apps).
-        if localState.muted && volume > 0 {
+        if volumeUnmutes(volume: volume, raising: raising) && localState.muted {
             localState.muted = false
             player?.setMuted(false)
         }

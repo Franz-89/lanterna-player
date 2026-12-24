@@ -41,7 +41,7 @@ final class InputController {
 
     private var isFullScreen: Bool { window.styleMask.contains(.fullScreen) }
     private var seekStep: Double { Double(player()?.settings?.seekStepSecs ?? 5) }
-    private var volumeStep: Double { Double(player()?.settings?.volumeStep ?? 5) }
+    private var volumeStep: UInt32 { player()?.settings?.volumeStep ?? 5 }
 
     // MARK: Keyboard
 
@@ -110,11 +110,7 @@ final class InputController {
         case .seekStep(let direction): seek(Double(direction) * seekStep)
         case .seekSecs(let seconds): seek(seconds)
         case .volumeStep(let steps): stepVolume(by: Int(steps))
-        case .toggleMute:
-            if controls.passthroughBlocksMute() || !controls.cast.commandsWork { break }
-            let muted = !controls.state.muted
-            player.setMuted(muted)
-            controls.osd(muted ? Strings.muted : Strings.unmuted)
+        case .toggleMute: controls.toggleMute()
         case .cycleSubtitles: cycleSubtitles(player)
         case .toggleSubtitles: controls.toggleSubtitles()
         case .seekPercent(let digit): seekPercent(digit, player)
@@ -179,18 +175,12 @@ final class InputController {
         controls.osd(Strings.seekPercent(percent: Int(digit) * 10, time: TimeFormat.clock(target)))
     }
 
-    /// The volume after `steps` steps of `step` percent, kept between 0 and the limit of the target.
-    static func steppedVolume(from base: Double, steps: Int, step: Double, casting: Bool = false) -> Double {
-        min(max(base + Double(steps) * step, 0), volumeLimit(casting: casting))
-    }
-
     private func stepVolume(by steps: Int) {
         if controls.passthroughVolumeNotice() || !controls.cast.commandsWork { return }
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
-        let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep, casting: controls.cast.isActive)
-        requestedVolume = (volume, Date())
-        player()?.setVolume(volume)
-        controls.osd(Strings.volume(volume))
+        let change = volumeChange(current: base, steps: Int32(steps), step: volumeStep, casting: controls.cast.isActive)
+        requestedVolume = (change.volume, Date())
+        controls.applyVolume(change.volume, raising: change.unmute)
     }
 
     private func label(_ track: Track) -> String { Strings.trackLabel(title: track.title, lang: track.lang, id: track.id) }

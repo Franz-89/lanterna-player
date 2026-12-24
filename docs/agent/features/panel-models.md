@@ -5,9 +5,9 @@ description: Core's models of the panels over the video (settings, statistics, p
 tags: [panels, settings, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T22:59:12+01:00
+timestamp: 2026-12-24T17:36:26+01:00
 covers: [core/src/panels.rs, core/src/panels/about.rs, core/src/panels/gear.rs, core/src/panels/image_info.rs, core/src/panels/playlist.rs, core/src/panels/remote.rs, core/src/panels/scroll.rs, core/src/panels/settings.rs, core/src/panels/shortcuts.rs, core/src/panels/statistics.rs, core/src/panels/tests.rs, core/src/panels/text.rs, core/src/panels/about/**, core/src/panels/gear/**, core/src/panels/image_info/**, core/src/panels/playlist/**, core/src/panels/remote/**, core/src/panels/settings/**, core/src/panels/shortcuts/**, core/src/panels/statistics/**, macos/ffi/src/panel_rows.rs, macos/ffi/src/panel_rows/**]
-src_hash: a573956768aa
+src_hash: 35884d6e4752
 ---
 PURPOSE: what a panel lists, where every part sits, what is under the pointer, how the keyboard walks through it and how it scrolls are one model in core. Windows and Linux only measure texts, paint and act on the outcomes; the Mac takes the rows from here and keeps its own Swift panels.
 ENTRY: `core/src/panels.rs` (`Scroll`, `PanelKey`, `close_rect`, `viewport_height`, `scroll_thumb`, `text_ids`) and one module for each panel: `about::AboutPanel`, `shortcuts::ShortcutsPanel`, `playlist::PlaylistPanel`, `gear::GearPanel`, `settings::SettingsPanel`. Rows: `settings::settings_rows`, `statistics::statistics_rows`, `image_info::image_info_rows`, `remote::remote_rows`. Bridge: `macos/ffi/src/panel_rows.rs`.

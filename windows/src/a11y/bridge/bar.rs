@@ -11,6 +11,16 @@ use crate::strings;
 use lanterna_core::controls::BarFacts;
 use lanterna_core::input::Platform;
 
+/// Whether the receiver sets the volume, so the speaker or the slider is off for a screen reader: the speaker still
+/// works to turn a mute off. `passthrough` is false while a TV is cast to.
+pub(crate) fn bar_locked(id: WidgetId, passthrough: bool, muted: bool) -> bool {
+    match id {
+        WidgetId::Volume => lanterna_core::volume_locked(passthrough, false),
+        WidgetId::Mute => lanterna_core::mute_locked(passthrough, false, muted),
+        _ => false,
+    }
+}
+
 /// The volume slider as a screen reader sees it: muted reads as zero, and the range ends where
 /// the player's limit does, so a volume above 100 is not reported as 100.
 pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Range {
@@ -136,7 +146,7 @@ impl App {
         if id.is_toggle() {
             info.toggle = Some(w.active);
         }
-        if matches!(id, WidgetId::Volume | WidgetId::Mute) && self.passthrough_active() {
+        if bar_locked(id, self.passthrough_active(), playback.muted) {
             info.enabled = false;
             info.help = Some(strings::text(strings::Key::VolumePassthrough).into());
         }
@@ -186,7 +196,7 @@ impl App {
         collapsed_volume: bool,
         ctx: &SnapshotContext<'_>,
     ) -> Snapshot {
-        let enabled = if matches!(id, WidgetId::Volume | WidgetId::Mute) && ctx.passthrough {
+        let enabled = if bar_locked(id, ctx.passthrough, ctx.playback.muted) {
             false
         } else {
             w.enabled

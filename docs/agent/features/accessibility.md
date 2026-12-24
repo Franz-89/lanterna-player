@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T17:16:37+01:00
+timestamp: 2026-12-24T17:36:26+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: ebe3b4b98ef6
+src_hash: bc2686f127b3
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -34,7 +34,7 @@ CONTRACT:
 RULES:
 - Windows Statistics and Phone remote share the settings pane tree with their own localized titles, row IDs and action button names. The address dialog uses a native edit control.
 - Linux volume and mute are disabled with the receiver-volume description while passthrough is negotiated, except that a mute that is on can still be turned off; the volume setter refuses the change. Linux settings rows say their state like Windows: an action row whose button is off, and a segmented choice the core cannot take (`Row::is_disabled`), are disabled (`State::Disabled`), and such a choice is neither focusable, checked nor focused; the nodes have no accessible actions, so a disabled one cannot be activated. The statistics panel is named by its title and rows read as label and value.
-- Windows volume and mute expose the receiver-volume help text while audio passthrough is active.
+- Windows volume and mute expose the receiver-volume help text and are disabled while audio passthrough is active (core `volume_locked`), except that a mute that is on stays enabled so it can be turned off (`mute_locked`).
 - Nothing raised without a listener: Windows keeps a lightweight child/property baseline (`bar_snapshots`, skipping `ClientToScreen` and full `Info` construction) independent of `clients_are_listening()` and raises events only while a client is subscribed; `uia_focus_bar` revalidates widget availability after `activity()` wakes and relayouts the bar. Linux builds nothing until AT asks for children or the focus ring first moves.
 - Language switch renames elements: `uia_names` before, `uia_announce_renames` after (i18n/language.rs).
 - Linux gear panel (`gear_specs`): group `Gear` named like the settings, `GearBack` button (description = page title) on sub-pages, `GearItem(i)` per row: a button with the current choice as description, or a radio with checked state for choices. Windows names rows "label, value" with menu roles; Linux follows its other panels.

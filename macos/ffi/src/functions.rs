@@ -248,10 +248,67 @@ pub fn next_track_id(ids: Vec<i64>, current: Option<i64>, allow_off: bool) -> Op
     lc::media::tracks::next_track_id(&ids, current, allow_off)
 }
 
+/// The `(primary, secondary)` subtitle tracks to show when the subtitles are toggled: both `None` when
+/// either is showing; else the ones shown last, as far as `ids` still has them.
+#[uniffi::export]
+pub fn pick_toggle_subtitles(
+    ids: Vec<i64>,
+    current_primary: Option<i64>,
+    current_secondary: Option<i64>,
+    last_primary: Option<i64>,
+    last_secondary: Option<i64>,
+) -> SubtitlePick {
+    let (primary, secondary) = lc::media::tracks::pick_toggle_subtitles(
+        &ids,
+        current_primary,
+        current_secondary,
+        last_primary,
+        last_secondary,
+    );
+    SubtitlePick { primary, secondary }
+}
+
+/// The tracks `pick_toggle_subtitles` chose.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SubtitlePick {
+    pub primary: Option<i64>,
+    pub secondary: Option<i64>,
+}
+
 /// The largest volume the controls reach in percent: 130 while playing here, 100 while the window controls a TV.
 #[uniffi::export]
 pub fn volume_limit(casting: bool) -> f64 {
     lc::volume_limit(casting)
+}
+
+/// A volume to set from a step of the keys or the wheel, and whether it also ends a mute.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct VolumeChange {
+    pub volume: f64,
+    pub unmute: bool,
+}
+
+/// The volume after `steps` steps of `step` percent from `current`, kept within the limit of the target.
+#[uniffi::export]
+pub fn volume_change(current: f64, steps: i32, step: u32, casting: bool) -> VolumeChange {
+    let change = lc::volume_change(current, steps, step, casting);
+    VolumeChange {
+        volume: change.volume,
+        unmute: change.unmute,
+    }
+}
+
+/// Whether setting the volume to `volume` also ends a mute: turning it up does, turning it down does not.
+#[uniffi::export]
+pub fn volume_unmutes(volume: f64, raising: bool) -> bool {
+    lc::volume_unmutes(volume, raising)
+}
+
+/// Whether the mute cannot be turned on: only the receiver sets the volume while the sound goes to it undecoded.
+/// A mute that is on can still be turned off.
+#[uniffi::export]
+pub fn mute_locked(passthrough: bool, casting: bool, muted: bool) -> bool {
+    lc::mute_locked(passthrough, casting, muted)
 }
 
 /// How many files the Recent menu lists.

@@ -57,6 +57,11 @@ impl Inner {
 
     pub(crate) fn sleep_menu_state(self: &Rc<Self>) -> SleepMenu {
         self.series_ask_power();
+        self.sleep_menu_now()
+    }
+
+    /// The sleep timer as it is now, without asking the system for its power abilities.
+    pub(crate) fn sleep_menu_now(&self) -> SleepMenu {
         let now = self.series_now_ms();
         let sr = self.series.borrow();
         SleepMenu {

@@ -342,6 +342,12 @@ Short checks on real devices. Everything below should look and behave as before.
 - [ ] Start screen on the three apps: the pictures of recent files fill their frame and are not stretched, music covers included.
 - [ ] Windows, Narrator or NVDA: the seek bar says "time of duration", and does not speak every second while the video plays.
 - [ ] Linux, Orca: a choice that is off in the settings is said to be unavailable.
+- [ ] macOS: mute, then press volume up or scroll up: the sound comes back. Volume down leaves it muted.
+- [ ] Windows, with a receiver that gets the sound undecoded: mute before opening the film, then turn the mute off with the key and with the speaker button: both work, and mute cannot be turned on again.
+- [ ] Linux: open the shortcuts panel with the mouse and press Space or Enter: it stays open. After Tab shows the focus ring, they close it.
+- [ ] Linux and macOS: with the gear panel open, change the sleep timer from the phone or a key: the row in the panel follows.
+- [ ] Repeat one file on the three apps: it starts again at the end; turned off, the next file plays.
+- [ ] Unplug the chosen audio output while playing, then plug it back: the sound moves to the default output with a message, then returns.
 
 ### Casting to a real TV (any platform)
 

@@ -154,7 +154,7 @@ pub(crate) struct State {
     /// Counts the files that have loaded: a gear panel or a chapter pick belongs to one of them.
     pub(crate) load_serial: u64,
     /// What the open gear panel was last built from, to rebuild it only when that changes.
-    pub(crate) gear_status: Option<crate::panels::gear::ui::GearStatus>,
+    pub(crate) gear_status: Option<lanterna_core::menu::GearDeps>,
     /// The bar button the pointer rests on and the one whose tooltip is showing (it shows after
     /// `BAR_TOOLTIP_DELAY`).
     pub(crate) bar_tooltip_candidate: Option<WidgetId>,

@@ -164,17 +164,7 @@ impl Player {
 
     /// Repeat mode: `File` loops the current file in mpv, `Folder` makes the folder playlist wrap.
     pub fn set_repeat(&self, repeat: Repeat) -> Res<()> {
-        let mode: lc::Repeat = repeat.into();
-        self.inner.mpv_command(&[
-            "set",
-            "loop-file",
-            if mode == lc::Repeat::File {
-                "inf"
-            } else {
-                "no"
-            },
-        ])?;
-        Ok(self.inner.set_repeat(mode)?)
+        Ok(self.inner.set_repeat(repeat.into())?)
     }
 
     /// Shuffle for the current and future playlists: random order without repeats, the current file first.
