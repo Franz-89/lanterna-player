@@ -73,6 +73,7 @@ fn a_song_gives_codec_rate_channels_and_cover() {
                 ff_index: 0,
                 codec_name: "mp3".into(),
                 sample_rate: 44_100,
+                layout: Some("mono".into()),
                 depth: 16,
                 language: None,
                 title: None,

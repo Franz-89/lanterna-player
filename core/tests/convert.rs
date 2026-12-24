@@ -92,12 +92,19 @@ fn encode(ffmpeg: &Path, input: &Path, codec: &str, title: &str, output: &Path) 
     assert!(status.success());
 }
 
-/// A PCM WAV file of two seconds of noise. With a `mask` of speakers it says where each channel
-/// goes.
-fn wave(path: &Path, rate: u32, channels: u16, bits: u16, mask: Option<u32>) {
+/// How the samples of a WAV source are written.
+#[derive(Clone, Copy, PartialEq)]
+enum Samples {
+    Int,
+    Float,
+}
+
+/// A WAV file of two seconds of noise. With a `mask` of speakers it says where each channel goes.
+fn wave(path: &Path, rate: u32, channels: u16, bits: u16, kind: Samples, mask: Option<u32>) {
     let block = channels * bits / 8;
+    let plain: u16 = if kind == Samples::Float { 3 } else { 1 };
     let mut format = Vec::new();
-    format.extend(if mask.is_some() { 0xFFFE_u16 } else { 1 }.to_le_bytes());
+    format.extend(if mask.is_some() { 0xFFFE_u16 } else { plain }.to_le_bytes());
     format.extend(channels.to_le_bytes());
     format.extend(rate.to_le_bytes());
     format.extend((rate * u32::from(block)).to_le_bytes());
@@ -107,8 +114,9 @@ fn wave(path: &Path, rate: u32, channels: u16, bits: u16, mask: Option<u32>) {
         format.extend(22u16.to_le_bytes());
         format.extend(bits.to_le_bytes());
         format.extend(mask.to_le_bytes());
-        // The GUID of integer PCM.
-        format.extend([1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
+        // The GUID of the samples.
+        format.extend(plain.to_le_bytes());
+        format.extend([0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
     }
     let data = 2 * rate * u32::from(block);
     let mut wav = Vec::new();
@@ -123,7 +131,11 @@ fn wave(path: &Path, rate: u32, channels: u16, bits: u16, mask: Option<u32>) {
     for _ in 0..data / u32::from(bits / 8) {
         state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         // The high bits of the state are the random ones.
-        let sample = (state.cast_signed() >> 4).to_le_bytes();
+        let noise = state.cast_signed() >> 4;
+        let sample = match kind {
+            Samples::Int => noise.to_le_bytes(),
+            Samples::Float => (noise as f32 / 2_147_483_648.0).to_le_bytes(),
+        };
         wav.extend(&sample[4 - usize::from(bits / 8)..]);
     }
     fs::write(path, wav).unwrap();
@@ -263,18 +275,20 @@ fn every_format_from_every_kind_of_sound() {
         let dir = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
         let formats = offered(&ffmpeg);
-        // Rate, channels, bits and, for 5.1 with its speakers at the sides as films have it, the
-        // mask.
+        // Rate, channels, bits, samples and, for 5.1 with its speakers at the sides as films
+        // have it, the mask.
         let sounds = [
-            ("song", 44_100, 2, 16, None),
-            ("memo", 8_000, 1, 16, None),
-            ("surround", 48_000, 6, 16, None),
-            ("sides", 48_000, 6, 16, Some(0x60F)),
-            ("studio", 192_000, 2, 24, None),
+            ("song", 44_100, 2, 16, Samples::Int, None),
+            ("memo", 8_000, 1, 16, Samples::Int, None),
+            ("surround", 48_000, 6, 16, Samples::Int, None),
+            ("sides", 48_000, 6, 16, Samples::Int, Some(0x60F)),
+            ("studio", 192_000, 2, 24, Samples::Int, None),
+            ("wide", 48_000, 2, 32, Samples::Int, None),
+            ("float", 48_000, 2, 32, Samples::Float, None),
         ];
-        let sources = sounds.map(|(name, rate, channels, bits, mask)| {
+        let sources = sounds.map(|(name, rate, channels, bits, kind, mask)| {
             let wav = dir.path().join(format!("{name}.wav"));
-            wave(&wav, rate, channels, bits, mask);
+            wave(&wav, rate, channels, bits, kind, mask);
             // In a MOV, which is none of the formats, so that all eight have work to do.
             let source = dir.path().join(format!("{name}.mov"));
             run(&ffmpeg, &wav, &["-c:a", "copy"], &source);
@@ -293,7 +307,7 @@ fn every_format_from_every_kind_of_sound() {
             assert_eq!(summary.failed, [], "{format:?}");
             assert_eq!(summary.made.len(), sources.len(), "{format:?}");
             for ((source, made), sound) in sources.iter().zip(&summary.made).zip(sounds) {
-                let (name, rate, channels, bits, _) = sound;
+                let (name, rate, channels, bits, ..) = sound;
                 let what = format!("{name} to {format:?}");
                 let facts = reader.media(made, &AtomicBool::new(false)).unwrap();
                 let got = facts.media.duration.unwrap();
@@ -304,7 +318,7 @@ fn every_format_from_every_kind_of_sound() {
                 let lost = summary.lost.contains(&(source.clone(), Loss::Channels));
                 assert_eq!(lost, channels < u8::try_from(sound.2).unwrap(), "{what}");
                 if format.lossless() {
-                    assert_eq!(u16::from(facts.audio[0].depth), bits, "{what}");
+                    assert_eq!(u16::from(facts.audio[0].depth), bits.min(24), "{what}");
                     let original = samples(&ffmpeg, source, &scratch);
                     assert!(samples(&ffmpeg, made, &scratch) == original, "{what}");
                 }
@@ -322,6 +336,274 @@ fn every_format_from_every_kind_of_sound() {
     });
 }
 
+/// The speakers of a WAV mask, lowest bit first: front left and right, centre, low frequencies,
+/// back left and right, front left and right of centre, back centre, side left and right.
+const SPEAKERS: usize = 11;
+
+/// The tone of the channel of one speaker. The one for low frequencies is low enough to pass.
+fn tone(speaker: usize) -> f64 {
+    match speaker {
+        3 => 60.0,
+        _ => 500.0 + 350.0 * speaker as f64,
+    }
+}
+
+fn speakers_of(mask: u32) -> Vec<usize> {
+    (0..SPEAKERS).filter(|s| mask & (1 << s) != 0).collect()
+}
+
+/// Half a second of 48 kHz 24-bit sound with the tone of each speaker of `mask` in its channel.
+/// The low bits are noise, so that a sample changed in any way shows.
+fn tones(path: &Path, mask: u32) {
+    let speakers = speakers_of(mask);
+    let channels = u16::try_from(speakers.len()).unwrap();
+    wave(path, 48_000, channels, 24, Samples::Int, Some(mask));
+    let mut wav = fs::read(path).unwrap();
+    let data = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+    wav.truncate(data);
+    let mut state = 1u32;
+    for n in 0..24_000 {
+        for &speaker in &speakers {
+            let turn = std::f64::consts::TAU * tone(speaker) * f64::from(n) / 48_000.0;
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let sample = (turn.sin() * 2_048_000.0) as i32 + (state >> 24) as i32;
+            wav.extend(&sample.to_le_bytes()[..3]);
+        }
+    }
+    let (riff, length) = (wav.len() - 8, wav.len() - data);
+    wav[4..8].copy_from_slice(&u32::try_from(riff).unwrap().to_le_bytes());
+    wav[data - 4..data].copy_from_slice(&u32::try_from(length).unwrap().to_le_bytes());
+    fs::write(path, wav).unwrap();
+}
+
+/// How strong `frequency` is in 48 kHz `samples`, as an amplitude (Goertzel).
+fn strength(samples: &[f64], frequency: f64) -> f64 {
+    let factor = 2.0 * (std::f64::consts::TAU * frequency / 48_000.0).cos();
+    let (mut a, mut b) = (0.0, 0.0);
+    for &sample in samples {
+        (a, b) = (sample + factor * a - b, a);
+    }
+    (a * a + b * b - factor * a * b).max(0.0).sqrt() / samples.len() as f64 * 2.0
+}
+
+/// One channel of a file.
+struct Channel {
+    speaker: usize,
+    /// The speakers whose tones it holds.
+    tones: Vec<usize>,
+    /// In 24 bits.
+    samples: Vec<i32>,
+}
+
+/// The channels of `path`. A file that names no speakers is taken as a player takes it: the usual
+/// ones for its number of channels.
+fn heard(ffmpeg: &Path, path: &Path, scratch: &Path) -> Vec<Channel> {
+    let args = ["-map", "0:a:0", "-c:a", "pcm_s24le", "-f", "wav"];
+    run(ffmpeg, path, &args, scratch);
+    let wav = fs::read(scratch).unwrap();
+    let chunk = |name: &[u8]| wav.windows(4).position(|w| w == name).unwrap() + 8;
+    let format = &wav[chunk(b"fmt ")..];
+    let channels = usize::from(u16::from_le_bytes([format[2], format[3]]));
+    let mut mask = if format[..2] == [0xFE, 0xFF] {
+        u32::from_le_bytes(format[20..24].try_into().unwrap())
+    } else {
+        0
+    };
+    if mask == 0 {
+        let usual = [0x4, 0x3, 0x0B, 0x107, 0x37, 0x3F, 0x70F, 0x63F];
+        mask = usual[channels - 1];
+    }
+    let speakers = speakers_of(mask);
+    assert_eq!(speakers.len(), channels, "{path:?}");
+    let samples: Vec<i32> = wav[chunk(b"data")..]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|s| i32::from_le_bytes([0, s[0], s[1], s[2]]) >> 8)
+        .collect();
+    speakers
+        .iter()
+        .enumerate()
+        .map(|(channel, &speaker)| {
+            let samples: Vec<i32> = samples[channel..]
+                .iter()
+                .step_by(channels)
+                .copied()
+                .collect();
+            // A fifth of a second past the start, clear of what an encoder does at the edges.
+            let middle: Vec<f64> = samples
+                .iter()
+                .skip(4_800)
+                .take(9_600)
+                .map(|&s| f64::from(s) / 256.0)
+                .collect();
+            let tones = (0..SPEAKERS)
+                .filter(|&other| strength(&middle, tone(other)) > 1000.0)
+                .collect();
+            Channel {
+                speaker,
+                tones,
+                samples,
+            }
+        })
+        .collect()
+}
+
+/// Where a tone of `source` belongs in an output of `speakers`: its own speaker, or the one of the
+/// other pair when the source has only one of the side and back pairs.
+fn belongs(speaker: usize, source: u32, speakers: &[usize]) -> Option<usize> {
+    if speakers.contains(&speaker) {
+        return Some(speaker);
+    }
+    let one_pair = source & 0x30 == 0 || source & 0x600 == 0;
+    let other = match speaker {
+        4 | 5 => speaker + 5,
+        9 | 10 => speaker - 5,
+        _ => return None,
+    };
+    (one_pair && speakers.contains(&other)).then_some(other)
+}
+
+/// Every channel of every layout stays at its speaker, or the batch says that it could not.
+#[test]
+fn each_channel_stays_at_its_speaker_or_is_reported() {
+    use Format::*;
+    let layouts = [
+        ("2.1", 0x0B),
+        ("3.0", 0x07),
+        ("3.1", 0x0F),
+        ("4.0", 0x107),
+        ("quad", 0x33),
+        ("5.0", 0x37),
+        ("5.0(side)", 0x607),
+        ("5.1", 0x3F),
+        ("5.1(side)", 0x60F),
+        ("6.0", 0x707),
+        ("6.1", 0x70F),
+        ("6.1(back)", 0x13F),
+        ("hexagonal", 0x137),
+        ("7.0", 0x637),
+        ("7.1", 0x63F),
+        ("7.1(wide)", 0xFF),
+        ("7.1(wide-side)", 0x6CF),
+        ("octagonal", 0x737),
+    ];
+    // What a format cannot hold without mixing it.
+    let folded = |format: Format, layout: &str| match format {
+        Mp3 => true,
+        Alac => ["7.0", "7.1", "octagonal"].contains(&layout),
+        Opus | Ogg => ["7.1(wide)", "7.1(wide-side)", "octagonal"].contains(&layout),
+        _ => false,
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let sources = layouts.map(|(name, mask)| {
+            let wav = dir.path().join(format!("{name}.wav"));
+            tones(&wav, mask);
+            let source = dir.path().join(format!("{name}.mov"));
+            run(&ffmpeg, &wav, &["-c:a", "copy"], &source);
+            source
+        });
+        let scratch = dir.path().join("decoded.wav");
+        let mut wrong = Vec::new();
+        for format in offered(&ffmpeg) {
+            let out = tempfile::tempdir().unwrap();
+            let choice = Choice {
+                format,
+                quality: Quality::High,
+            };
+            let dest = Destination::Folder(out.path().to_path_buf());
+            let (summary, _) = convert_to(choice, &ffmpeg, &lib, cache.path(), &sources, dest);
+            assert_eq!(summary.failed, [], "{format:?}");
+            for ((source, made), (name, mask)) in sources.iter().zip(&summary.made).zip(layouts) {
+                let what = format!("{name} to {format:?}");
+                let lost = summary.lost.contains(&(source.clone(), Loss::Channels));
+                if lost != folded(format, name) {
+                    wrong.push(format!("{what}: reported lost: {lost}"));
+                }
+                if lost {
+                    continue;
+                }
+                let original = heard(&ffmpeg, source, &scratch);
+                let got = heard(&ffmpeg, made, &scratch);
+                let speakers: Vec<usize> = got.iter().map(|c| c.speaker).collect();
+                let mut expected = vec![Vec::new(); got.len()];
+                let mut right = true;
+                for channel in &original {
+                    let Some(place) = belongs(channel.speaker, mask, &speakers) else {
+                        right = false;
+                        continue;
+                    };
+                    let at = speakers.iter().position(|&s| s == place).unwrap();
+                    expected[at].push(channel.speaker);
+                    if format.lossless() && got[at].samples != channel.samples {
+                        wrong.push(format!("{what}: speaker {place} changed"));
+                    }
+                }
+                let got: Vec<_> = got.into_iter().map(|c| c.tones).collect();
+                if !right || got != expected {
+                    wrong.push(format!("{what}: {speakers:?} hold {got:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// A WAV without a mask names no speakers: `ffmpeg` assumes the usual ones for the number of
+/// channels, and ten are more than any format but WAV takes as they are.
+#[test]
+fn a_sound_that_names_no_speakers_is_converted() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let sources = [3, 10].map(|channels| {
+            let wav = dir.path().join(format!("{channels}.wav"));
+            wave(&wav, 48_000, channels, 16, Samples::Int, None);
+            let source = dir.path().join(format!("{channels}.mov"));
+            run(&ffmpeg, &wav, &["-c:a", "copy"], &source);
+            source
+        });
+        let mut reader = Reader::new(&lib).unwrap();
+        for format in offered(&ffmpeg) {
+            let out = tempfile::tempdir().unwrap();
+            let choice = Choice {
+                format,
+                quality: Quality::High,
+            };
+            let dest = Destination::Folder(out.path().to_path_buf());
+            let (summary, _) = convert_to(choice, &ffmpeg, &lib, cache.path(), &sources, dest);
+            assert_eq!(summary.failed, [], "{format:?}");
+            for (made, channels) in summary.made.iter().zip([3u8, 10]) {
+                let facts = reader.media(made, &AtomicBool::new(false)).unwrap();
+                let expected = match format {
+                    Format::Mp3 => 2,
+                    Format::Wav => channels,
+                    // 2.1 has no layout of its own there: silent channels make it 5.1.
+                    Format::Opus | Format::Ogg | Format::Alac => 6,
+                    _ if channels > 8 => 6,
+                    _ => channels,
+                };
+                let got = facts.media.audio[0].channels;
+                assert_eq!(got, expected, "{channels} channels to {format:?}");
+                // Only those mixed into fewer channels are told of.
+                let told = summary
+                    .lost
+                    .iter()
+                    .filter(|l| l.1 == Loss::Channels)
+                    .count();
+                let mixed = [3, 10].into_iter().filter(|&from| match format {
+                    Format::Mp3 => true,
+                    Format::Wav => false,
+                    _ => from == 10,
+                });
+                assert_eq!(told, mixed.count(), "{format:?}");
+            }
+        }
+    });
+}
+
 /// Sound that already fits keeps its packets, so it decodes to the very same samples.
 #[test]
 fn a_sound_that_fits_is_copied() {
@@ -335,15 +617,19 @@ fn a_sound_that_fits_is_copied() {
         let pcm = dir.path().join("pcm.mov");
         run(&ffmpeg, &wav, &["-c:a", "copy"], &pcm);
         // Raw AAC has to be given the header of an MP4.
-        let mut cases = vec![(Format::M4a, fixtures.join("loudfirst.aac"))];
-        cases.push((Format::Wav, pcm));
+        let formats = offered(&ffmpeg);
+        let mut cases = vec![
+            (Format::M4a, fixtures.join("loudfirst.aac")),
+            (Format::Wav, pcm),
+        ];
+        cases.retain(|(format, _)| formats.contains(format));
         for (format, encoder) in [
             (Format::Opus, "libopus"),
             (Format::Ogg, "libvorbis"),
             (Format::Mp3, "libmp3lame"),
             (Format::Flac, "flac"),
         ] {
-            if !offered(&ffmpeg).contains(&format) {
+            if !formats.contains(&format) {
                 continue;
             }
             let source = dir.path().join(format!("{encoder}.mov"));

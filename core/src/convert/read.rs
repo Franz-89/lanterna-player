@@ -77,6 +77,9 @@ pub struct AudioFacts {
     /// The name of the decoder, which tells one kind of PCM from another.
     pub codec_name: String,
     pub sample_rate: u32,
+    /// The speakers of the channels, as mpv and `ffmpeg` name them (`5.1(side)`); `None` when the
+    /// file does not say.
+    pub layout: Option<String>,
     /// Bits per sample worth writing: 24 for lossless sound wider than 16, else 16.
     pub depth: u8,
     pub language: Option<String>,
@@ -275,6 +278,9 @@ impl Load<'_> {
                     .and_then(MpvNode::as_i64)
                     .and_then(|rate| u32::try_from(rate).ok())
                     .unwrap_or(0),
+                layout: text(track, "demux-channels")
+                    .filter(|name| !name.starts_with("unknown"))
+                    .map(str::to_string),
                 depth: self.depth(track, stream.id)?,
                 language: text(track, "lang").map(str::to_string),
                 title: text(track, "title").map(str::to_string),

@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T23:06:20+01:00
+timestamp: 2026-12-24T23:49:47+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**]
-src_hash: 690a32e0c5c3
+src_hash: a8fcaa4d1f78
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -38,9 +38,10 @@ DATA: `Format::id` is the name saved in the settings; `Format::extension` is the
 - Already in the format: codec and container together, and no video (AAC in MKV is not M4A; an M4B is). A WAV or AIFF holding PCM or ADPCM is one whatever its samples.
 - `AudioFacts::depth` 24 → 24 bits in FLAC, ALAC, WAV and AIFF; else 16 (`-sample_fmt`, or a lossy source would give FLAC 24 bits of noise).
 - Rates change only where needed, to the next one up or the highest: MP3 up to 48 kHz, AAC up to 96 kHz, Vorbis up to 192 kHz, Opus always 48 kHz; the lossless ones keep any.
-- Channels: MP3 at most 2; AAC, Opus, FLAC and ALAC at most 8 (`Loss::Channels`). Opus and ALAC are given their layout for 3 to 8 channels (`aformat`): `libopus` refuses 5.1(side), and ALAC drops channels of a layout it lacks.
+- Channels, above two (`AudioFacts::layout`, mpv's `demux-channels`; the usual layout for the number when unnamed): the target is chosen from the source's speakers, never from the count. The layout itself when the format has it; else one of as many channels, else 5.1, else the smallest larger one with every speaker, the others silent (`pan`); side and back pairs are one where a source has only one (5.1(side) is 5.1). Else folded into 5.1 (MP3: stereo) with `Loss::Channels`, as is a layout not in `LAYOUTS`.
+- Layouts a format holds: AAC, FLAC, WAV all (WAV any channel count); AIFF all but 7.1(wide-side) (written as 7.1(wide)); Opus and Vorbis only mono, stereo, 3.0, quad, 5.0, 5.1, 6.1, 7.1; ALAC only mono, stereo, 3.0, 4.0, 5.0, 5.1, 6.1(back), 7.1(wide). So 7.1 into ALAC is folded.
 - A cover is `Loss` in every format. Chapters are kept by MP3, M4A, ALAC, Opus and AIFF, `Loss` in FLAC, OGG and WAV.
-- `Work::bytes` is a best guess, only to refuse early when there is surely no room; a full disk is still handled during the run. Seconds × `Sound::bits_per_second` / 8 + 64 KiB (PCM in full, FLAC and ALAC 60% of it, a generous figure for the encoders with loss; a copy of a file's only sound no more than the file), `None` with no duration (or rate, for lossless) and for MP3 and ADTS AAC sources, whose duration may be made up from the bit rate (`seconds` too: progress must not rely on it). A WebM with a wrong short duration keeps its low figure.
+- `Work::bytes` is a best guess, only to refuse early when there is surely no room; a full disk is still handled during the run. Seconds × `Sound::bits_per_second` / 8 + 64 KiB (PCM in full, FLAC and ALAC 60% of it, a generous figure for the encoders with loss, AAC at most 6 bits × rate × channels; a copy of a file's only sound no more than the file), `None` with no duration (or rate, for lossless) and for MP3 and ADTS AAC sources, whose duration may be made up from the bit rate (`seconds` too: progress must not rely on it). A WebM with a wrong short duration keeps its low figure.
 - A W64 source has `Container::Other("w64")` (the reader overrides what casting calls WAV), so it is converted.
 - Output names `<name>.<ext>`, then `<name> (2).<ext>`; a name is taken when a file or folder has it or the batch handed it out (case ignored on Windows and macOS). A reserved name found taken at `publish` → next number of the same stem, skipping those of the batch; a number that is part of the source name is kept.
 - Temporary file `.<name>.<pid>-<n>.converting.tmp` in the destination folder; stem cut to 207 bytes, so every name fits 255.
@@ -64,13 +65,14 @@ RULES:
 - `core/src/convert` imports nothing from `engine::player`, `menu`, `panels` or `settings`; `engine::mpv` is allowed.
 - `available()` is true in debug builds; a release build needs `LANTERNA_CONVERT=1`.
 - A new output format is offered only through `Capabilities::writes`: give it its encoder and muxer there, and let `formats` list its kind.
-GOTCHAS: `core/tests/fixtures/convert/{loudfirst.mp3,loudfirst.aac,nototal.flac,nototal.webm,chapters.m4a}` were made with a desktop `ffmpeg` (the bundled one has no encoder for most): the first four have a duration that is unknown or far too short (20, 20, 10 and 10 s long). An older bundled `ffmpeg` (`libmpv-bin-3`) writes only some formats (no `ipod` muxer, no LAME): tests make their sources in `.mp4` and `.mov` and skip, with a line, the formats it lacks.
+GOTCHAS: `core/tests/fixtures/convert/{loudfirst.mp3,loudfirst.aac,nototal.flac,nototal.webm,chapters.m4a}` were made with a desktop `ffmpeg` (the bundled one of the time had no encoder for most): the first four have a duration that is unknown or far too short (20, 20, 10 and 10 s long). The bundled `ffmpeg` (`libmpv-bin-3`, pinned in `ci.yml` and `release.yml`) writes all eight; tests skip, with a line, the formats another one (the system's on Linux) lacks.
 - `track-list` `format-name` has no value for ALAC, and for video it may lack the depth: `video-params/pixelformat` is read after decoding.
 - A name that is not valid UTF-8 is `Unreadable`: mpv commands take text.
 - `ffmpeg -muxers` prints `d` in a column of its own after `E` for devices, and one line may name several muxers separated by commas.
 - A journal stays when a listed file cannot be removed (still open in a program that outlived Lanterna); the next batch tries again.
 - A new journal is locked as `<pid>-<random>.new` and then renamed, never over another: under its final name an unlocked journal means a dead batch. An unlocked `.new` is removed too, so `Journal::open` retries with another name when a clearing batch got there first.
-- `core/tests/fixtures/convert/two-alac.m4a` (ALAC 16-bit `eng`, 24-bit `ita`) is committed because an older bundled `ffmpeg` cannot encode ALAC.
-- `-af`, `-ar` and `-ac` of `sound_args` apply to every sound stream of an output: one with several tracks needs a stream number on each.
+- `core/tests/fixtures/convert/two-alac.m4a` (ALAC 16-bit `eng`, 24-bit `ita`) is committed; it was made when the bundled `ffmpeg` could not encode ALAC.
+- `Sound::args` are name, value pairs and every name ends in `:a` (`-c:a`, `-q:a`, `-b:a`, `-ar:a`, `-ac:a`, `-sample_fmt:a`, `-filter:a`, `-compression_level:a`, `-mapping_family:a`), so they apply to every sound stream of an output: one with several tracks adds `:<n>` to each name (every other element).
+- `pan` with gains of exactly 0 and 1 only renumbers channels and gets some orders backwards (as does `aformat` with a back pair into a layout with a back centre): the gains are 0.999999999. `each_channel_stays_at_its_speaker_or_is_reported` checks every layout into every format with one tone per channel.
 CHANGE: new format → `convert/format.rs` + `Capabilities::writes`/`formats` + its plan (`plan_media`, `convert/audio.rs` for sound); verify with `cargo test -p lanterna-core convert::` and `--test convert`. Batch speed against the same commands by hand (WAV from AAC, MP3 from FLAC): `cargo test --release -p lanterna-core --test convert speed -- --ignored --nocapture`. Reader speed: `cargo test --release -p lanterna-core --lib convert::read -- --ignored --nocapture`.
 SEE: features/cast-http-transcode (`parse_encoder_list`, `CastMedia`), integrations/libmpv-api

@@ -8,6 +8,7 @@ fn track(codec_name: &str, rate: u32, depth: u8) -> AudioFacts {
         ff_index: 0,
         codec_name: codec_name.into(),
         sample_rate: rate,
+        layout: None,
         depth,
         language: None,
         title: None,
@@ -67,9 +68,9 @@ fn each_format_has_its_encoder_and_muxer() {
         (
             Opus,
             [
-                "-c:a libopus -b:a 192k -ar 48000",
-                "-c:a libopus -b:a 128k -ar 48000",
-                "-c:a libopus -b:a 80k -ar 48000",
+                "-c:a libopus -b:a 192k -ar:a 48000",
+                "-c:a libopus -b:a 128k -ar:a 48000",
+                "-c:a libopus -b:a 80k -ar:a 48000",
             ],
             "-f opus",
         ),
@@ -84,12 +85,12 @@ fn each_format_has_its_encoder_and_muxer() {
         ),
         (
             Flac,
-            ["-c:a flac -compression_level 5 -sample_fmt s16"; 3],
+            ["-c:a flac -compression_level:a 5 -sample_fmt:a s16"; 3],
             "-f flac",
         ),
         (
             Alac,
-            ["-c:a alac -sample_fmt s16p"; 3],
+            ["-c:a alac -sample_fmt:a s16p"; 3],
             "-movflags +faststart -f ipod",
         ),
         (Wav, ["-c:a pcm_s16le"; 3], "-rf64 auto -f wav"),
@@ -168,7 +169,7 @@ fn a_format_that_fits_is_copied_at_high_only() {
 #[test]
 fn five_channels_become_two_in_mp3_and_it_is_said() {
     let (got, sound) = lossless(Format::Mp3, 6, 48_000);
-    assert_eq!(got, "-c:a libmp3lame -q:a 0 -ac 2");
+    assert_eq!(got, "-c:a libmp3lame -q:a 0 -ac:a 2");
     assert_eq!(sound.lost, [Loss::Channels]);
     let (got, sound) = lossless(Format::Mp3, 1, 48_000);
     assert_eq!(got, "-c:a libmp3lame -q:a 0");
@@ -189,40 +190,128 @@ fn bitrates_follow_the_channels() {
     }
 }
 
-/// `libopus` takes only its own layouts, and ALAC would drop channels of one it lacks.
+/// A 16-bit lossless track of `layout`, at High quality: its filter and its sound.
+fn laid_out(format: Format, layout: Option<&str>, channels: u8) -> (String, Sound) {
+    let mut source = track("wavpack", 48_000, 16);
+    source.layout = layout.map(str::to_string);
+    let choice = Choice {
+        format,
+        quality: Quality::High,
+    };
+    let codec = AudioCodec::Other("wavpack".into());
+    let sound = sound_args(&source, &codec, channels, choice, format);
+    let filter = sound
+        .args
+        .chunks(2)
+        .find(|pair| pair[0] == "-filter:a")
+        .map(|pair| pair[1].to_string_lossy().into_owned());
+    (filter.unwrap_or_default(), sound)
+}
+
+/// `filter` with each channel of a `pan` given the gain it is copied with.
+fn mapped(filter: &str) -> String {
+    match filter.starts_with("pan=") {
+        true => filter.replace("=c", "=0.999999999*c"),
+        false => filter.to_string(),
+    }
+}
+
+/// The target is chosen from the layout of the source, never from its number of channels.
 #[test]
-fn layouts_are_set_where_the_encoder_would_fail_or_drop_channels() {
-    for (channels, opus, alac) in [
-        (3, "3.0", "3.0"),
-        (4, "quad", "4.0"),
-        (6, "5.1", "5.1"),
-        (8, "7.1", "7.1(wide)"),
-    ] {
-        let (got, _) = lossless(Format::Opus, channels, 48_000);
-        assert!(
-            got.ends_with(&format!("-filter:a aformat=channel_layouts={opus}")),
-            "{got}"
-        );
-        let (got, _) = lossless(Format::Alac, channels, 48_000);
-        assert!(
-            got.ends_with(&format!("-filter:a aformat=channel_layouts={alac}")),
-            "{got}"
-        );
+fn channels_go_to_their_speakers_or_are_folded_and_reported() {
+    use Format::*;
+    let fold = "aformat=channel_layouts=5.1";
+    let as_is = "pan=5.1|c0=c0|c1=c1|c2=c2|c3=c3|c4=c4|c5=c5";
+    // The source, its channels, the format, the filter and whether channels are mixed.
+    let rows = [
+        ("5.1", 6, Opus, "", false),
+        ("5.1(side)", 6, Opus, as_is, false),
+        (
+            "5.0(side)",
+            5,
+            Ogg,
+            "pan=5.0|c0=c0|c1=c1|c2=c2|c3=c3|c4=c4",
+            false,
+        ),
+        ("2.1", 3, Alac, "pan=5.1|c0=c0|c1=c1|c3=c2", false),
+        ("quad", 4, Alac, "pan=5.1|c0=c0|c1=c1|c4=c2|c5=c3", false),
+        ("3.0(back)", 3, Alac, "pan=4.0|c0=c0|c1=c1|c3=c2", false),
+        ("4.0", 4, Opus, "pan=6.1|c0=c0|c1=c1|c2=c2|c4=c3", false),
+        (
+            "7.1(wide-side)",
+            8,
+            Aiff,
+            "pan=7.1(wide)|c0=c0|c1=c1|c2=c2|c3=c3|c4=c6|c5=c7|c6=c4|c7=c5",
+            false,
+        ),
+        ("7.1", 8, Alac, fold, true),
+        ("7.1(wide)", 8, Opus, fold, true),
+        ("octagonal", 8, Ogg, fold, true),
+        ("7.1", 8, Opus, "", false),
+        ("7.1(wide)", 8, Alac, "", false),
+        ("2.1", 3, M4a, "", false),
+        ("2.1", 3, Flac, "", false),
+        ("octagonal", 8, Wav, "", false),
+        // A layout this does not know.
+        ("5.1.2", 8, Flac, fold, true),
+        ("5.1.2", 8, Wav, "", false),
+    ];
+    for (layout, channels, format, filter, folded) in rows {
+        let what = format!("{layout} to {format:?}");
+        let (got, sound) = laid_out(format, Some(layout), channels);
+        assert_eq!(got, mapped(filter), "{what}");
+        assert_eq!(sound.lost == [Loss::Channels], folded, "{what}");
     }
 }
 
 #[test]
-fn more_than_eight_channels_become_eight_where_the_format_stops_there() {
+fn a_source_that_names_no_layout_has_the_usual_one() {
+    // Three channels are taken for 2.1, and six for 5.1.
+    let (got, _) = laid_out(Format::Opus, None, 3);
+    assert_eq!(got, mapped("pan=5.1|c0=c0|c1=c1|c3=c2"));
+    assert_eq!(laid_out(Format::Opus, None, 6).0, "");
     for format in [Format::M4a, Format::Opus, Format::Flac, Format::Alac] {
-        let (got, sound) = lossless(format, 10, 48_000);
-        assert!(got.contains(" -ac 8"), "{format:?}: {got}");
+        let (got, sound) = laid_out(format, None, 10);
+        assert_eq!(got, "aformat=channel_layouts=5.1", "{format:?}");
         assert_eq!(sound.lost, [Loss::Channels], "{format:?}");
     }
-    for format in [Format::Ogg, Format::Wav, Format::Aiff] {
-        let (got, sound) = lossless(format, 10, 48_000);
-        assert!(!got.contains("-ac "), "{format:?}: {got}");
-        assert_eq!(sound.lost, [], "{format:?}");
+    for format in [Format::Wav, Format::Aiff] {
+        let (got, sound) = laid_out(format, None, 10);
+        assert_eq!((got.as_str(), sound.lost.len()), ("", 0), "{format:?}");
     }
+}
+
+#[test]
+fn opus_maps_more_than_two_channels_in_the_vorbis_order() {
+    let (got, _) = lossless(Format::Opus, 6, 48_000);
+    assert!(got.contains("-mapping_family:a 1"), "{got}");
+    let (got, _) = lossless(Format::Opus, 2, 48_000);
+    assert!(!got.contains("-mapping_family"), "{got}");
+}
+
+/// A film with several tracks numbers each option without looking at it.
+#[test]
+fn every_option_can_be_given_a_track_number() {
+    for &format in Format::all_for(crate::convert::Kind::Audio) {
+        for (layout, channels) in [("2.1", 3), ("7.1", 8)] {
+            let (_, sound) = laid_out(format, Some(layout), channels);
+            assert_eq!(sound.args.len() % 2, 0);
+            for name in sound.args.iter().step_by(2) {
+                let name = name.to_string_lossy();
+                assert!(
+                    name.starts_with('-') && name.ends_with(":a"),
+                    "{format:?}: {name}"
+                );
+            }
+        }
+    }
+}
+
+/// AAC cannot fill its bit rate from few samples.
+#[test]
+fn the_estimate_of_aac_follows_a_low_rate() {
+    assert_eq!(lossless(Format::M4a, 1, 8_000).1.bits_per_second, 48_000);
+    assert_eq!(lossless(Format::M4a, 2, 48_000).1.bits_per_second, 256_000);
 }
 
 #[test]
@@ -247,13 +336,13 @@ fn high_sample_rates_are_lowered_only_where_needed() {
         for (format, rate) in [Mp3, M4a, Opus, Ogg].into_iter().zip(rates) {
             let (got, _) = lossless(format, 2, source);
             let asked = got
-                .split_once("-ar ")
+                .split_once("-ar:a ")
                 .map(|(_, rest)| rest.split(' ').next().unwrap().parse().unwrap());
             assert_eq!(asked, rate, "{format:?} from {source}");
         }
         for format in [Flac, Alac, Wav, Aiff] {
             let (got, _) = lossless(format, 2, source);
-            assert!(!got.contains("-ar "), "{format:?} from {source}: {got}");
+            assert!(!got.contains("-ar:a "), "{format:?} from {source}: {got}");
         }
     }
 }
@@ -262,15 +351,15 @@ fn high_sample_rates_are_lowered_only_where_needed() {
 #[test]
 fn an_unknown_rate_is_left_to_ffmpeg() {
     assert_eq!(lossless(Format::Mp3, 2, 0).0, "-c:a libmp3lame -q:a 0");
-    assert!(lossless(Format::Opus, 2, 0).0.contains("-ar 48000"));
+    assert!(lossless(Format::Opus, 2, 0).0.contains("-ar:a 48000"));
 }
 
 #[test]
 fn twenty_four_bits_stay_in_lossless_formats() {
     use Format::*;
     for (format, expected) in [
-        (Flac, "-c:a flac -compression_level 5 -sample_fmt s32"),
-        (Alac, "-c:a alac -sample_fmt s32p"),
+        (Flac, "-c:a flac -compression_level:a 5 -sample_fmt:a s32"),
+        (Alac, "-c:a alac -sample_fmt:a s32p"),
         (Wav, "-c:a pcm_s24le"),
         (Aiff, "-c:a pcm_s24be"),
     ] {

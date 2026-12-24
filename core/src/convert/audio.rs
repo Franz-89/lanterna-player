@@ -24,9 +24,41 @@ const AAC_RATES: &[u32] = &[
 /// `libvorbis` cannot be set up much above this.
 const VORBIS_MOST: u32 = 192_000;
 
+/// The speakers of the layouts, by the names mpv and `ffmpeg` share: one bit each as in a WAV
+/// mask, which is the order the channels are stored in. A layout comes before the larger ones.
+#[rustfmt::skip]
+const LAYOUTS: &[(&str, u16)] = &[
+    ("mono", 0x4), ("stereo", 0x3),
+    ("2.1", 0xB), ("3.0", 0x7), ("3.0(back)", 0x103),
+    ("3.1", 0xF), ("4.0", 0x107), ("quad", 0x33), ("quad(side)", 0x603),
+    ("4.1", 0x10F), ("5.0", 0x37), ("5.0(side)", 0x607),
+    ("5.1", 0x3F), ("5.1(side)", 0x60F), ("6.0", 0x707), ("hexagonal", 0x137),
+    ("6.1", 0x70F), ("6.1(back)", 0x13F), ("7.0", 0x637),
+    ("7.1", 0x63F), ("7.1(wide)", 0xFF), ("7.1(wide-side)", 0x6CF), ("octagonal", 0x737),
+];
+/// The only layouts of `libopus` and `libvorbis`; with any other they fail or move channels.
+const VORBIS_LAYOUTS: &[&str] = &["mono", "stereo", "3.0", "quad", "5.0", "5.1", "6.1", "7.1"];
+/// The only layouts of ALAC; with any other it mixes or drops channels.
+const ALAC_LAYOUTS: &[&str] = &[
+    "mono",
+    "stereo",
+    "3.0",
+    "4.0",
+    "5.0",
+    "5.1",
+    "6.1(back)",
+    "7.1(wide)",
+];
+/// A gain of one in all but name. With gains of exactly 0 and 1 `pan` only renumbers channels, and
+/// gets some orders backwards; this one is still exact for samples of up to 32 bits.
+const WHOLE: &str = "0.999999999";
+/// What the channels of a layout that no format can hold are folded into.
+const FOLDED: &str = "5.1";
+
 /// The sound of one output: what `ffmpeg` is asked for it, and what that means.
 pub(crate) struct Sound {
-    /// The options of the sound stream, for an output; no mapping and no muxer.
+    /// The options of the sound stream, for an output; no mapping and no muxer. They are names
+    /// and values in turn, and every name ends in `:a`: with `:<n>` added it applies to one track.
     pub args: Vec<OsString>,
     /// The packets are copied, not encoded.
     pub copied: bool,
@@ -57,6 +89,11 @@ pub(crate) fn sound_args(
         (_, false) => "pcm_s16le",
         (_, true) => "pcm_s24le",
     };
+    let channels = match channels {
+        0 => 2,
+        known => known,
+    };
+    let placed = place(format, track.layout.as_deref(), channels);
     let high = choice.quality == Quality::High;
     let copied = match format {
         Format::Mp3 => high && *codec == AudioCodec::Mp3,
@@ -65,26 +102,19 @@ pub(crate) fn sound_args(
         Format::Ogg => high && *codec == AudioCodec::Vorbis,
         Format::Flac => *codec == AudioCodec::Flac,
         Format::Alac => is_alac(codec),
-        Format::Wav | Format::Aiff => track.codec_name == pcm,
+        Format::Wav => track.codec_name == pcm,
+        // AIFF does not say every layout, so a copy could move channels.
+        Format::Aiff => track.codec_name == pcm && placed.filter.is_none(),
         _ => false,
     };
-
-    let channels = match channels {
-        0 => 2,
-        known => known,
-    };
-    let most = match format {
-        Format::Mp3 => 2,
-        Format::M4a | Format::Opus | Format::Flac | Format::Alac => 8,
-        _ => u8::MAX,
-    };
-    let out = if copied { channels } else { channels.min(most) };
+    let out = if copied { channels } else { placed.channels };
     let rate = if copied {
         track.sample_rate
     } else {
         output_rate(format, track.sample_rate)
     };
 
+    // Names and values in turn. Every name ends in `:a`, so that a number can be added to it.
     let mut args = Vec::new();
     let mut add = |name: &str, value: &str| args.extend([name.into(), value.into()]);
     if copied {
@@ -95,6 +125,9 @@ pub(crate) fn sound_args(
             Format::Mp3 => {
                 add("-c:a", "libmp3lame");
                 add("-q:a", ["0", "2", "5"][level]);
+                if out < channels {
+                    add("-ac:a", &out.to_string());
+                }
             }
             Format::M4a => {
                 add("-c:a", "aac");
@@ -103,6 +136,10 @@ pub(crate) fn sound_args(
             Format::Opus => {
                 add("-c:a", "libopus");
                 add("-b:a", &kilobits([192, 128, 80][level], out));
+                // Without it the channels of 5.0 and 6.1 come out in the wrong order.
+                if out > 2 {
+                    add("-mapping_family:a", "1");
+                }
             }
             Format::Ogg => {
                 add("-c:a", "libvorbis");
@@ -110,24 +147,21 @@ pub(crate) fn sound_args(
             }
             Format::Flac => {
                 add("-c:a", "flac");
-                add("-compression_level", "5");
+                add("-compression_level:a", "5");
                 // Without it a decoder of a lossy source gives 24 bits of noise to keep.
-                add("-sample_fmt", if wide { "s32" } else { "s16" });
+                add("-sample_fmt:a", if wide { "s32" } else { "s16" });
             }
             Format::Alac => {
                 add("-c:a", "alac");
-                add("-sample_fmt", if wide { "s32p" } else { "s16p" });
+                add("-sample_fmt:a", if wide { "s32p" } else { "s16p" });
             }
             _ => add("-c:a", pcm),
         }
         if rate != track.sample_rate {
-            add("-ar", &rate.to_string());
+            add("-ar:a", &rate.to_string());
         }
-        if out < channels {
-            add("-ac", &out.to_string());
-        }
-        if let Some(layout) = layout(format, out) {
-            add("-filter:a", &format!("aformat=channel_layouts={layout}"));
+        if let Some(filter) = &placed.filter {
+            add("-filter:a", filter);
         }
     }
 
@@ -141,7 +175,14 @@ pub(crate) fn sound_args(
         _ => None,
     };
     let bits_per_second = match kilobits_of_two {
-        Some(of_two) => of_two * 500 * u64::from(out),
+        Some(of_two) => {
+            let bits = of_two * 500 * u64::from(out);
+            match (format, u64::from(rate)) {
+                // AAC holds no more than 6 bits a sample.
+                (Format::M4a, 1..) => bits.min(6 * u64::from(rate) * u64::from(out)),
+                _ => bits,
+            }
+        }
         None => {
             let depth = if wide { 24 } else { 16 };
             let samples = u64::from(rate) * u64::from(out) * depth;
@@ -155,7 +196,7 @@ pub(crate) fn sound_args(
     Sound {
         args,
         copied,
-        lost: (out < channels)
+        lost: (!copied && placed.folded)
             .then_some(Loss::Channels)
             .into_iter()
             .collect(),
@@ -185,15 +226,116 @@ fn output_rate(format: Format, source: u32) -> u32 {
     }
 }
 
-/// The layout to ask for `channels` where the encoder would not take another of as many: `libopus`
-/// refuses 5.1 with the speakers at the sides, and ALAC drops channels of a layout it lacks.
-fn layout(format: Format, channels: u8) -> Option<&'static str> {
-    let layouts = match format {
-        Format::Opus => ["3.0", "quad", "5.0", "5.1", "6.1", "7.1"],
-        Format::Alac => ["3.0", "4.0", "5.0", "5.1", "6.1(back)", "7.1(wide)"],
-        _ => return None,
+/// Where the channels of a source go in the new file.
+struct Placed {
+    /// How many channels the new file has.
+    channels: u8,
+    /// What puts them there, when `ffmpeg` cannot be left to it.
+    filter: Option<String>,
+    /// Channels are mixed together.
+    folded: bool,
+}
+
+/// Where `channels` of the layout `named` go in `format`: each to its speaker, in that layout or
+/// else in a larger one with silent channels; where no layout of the format has them all, they are
+/// folded. A source that names no layout has the usual one for its number of channels.
+fn place(format: Format, named: Option<&str>, channels: u8) -> Placed {
+    let kept = Placed {
+        channels,
+        filter: None,
+        folded: false,
     };
-    layouts.get(usize::from(channels).checked_sub(3)?).copied()
+    // Mono and stereo go anywhere, and a WAV says any layout.
+    if channels <= 2 || format == Format::Wav {
+        return kept;
+    }
+    if format == Format::Mp3 {
+        return Placed {
+            channels: 2,
+            filter: None,
+            folded: true,
+        };
+    }
+    let fits = |name: &str| match format {
+        Format::Opus | Format::Ogg => VORBIS_LAYOUTS.contains(&name),
+        Format::Alac => ALAC_LAYOUTS.contains(&name),
+        // AIFF writes this one without saying which it is.
+        Format::Aiff => name != "7.1(wide-side)",
+        _ => true,
+    };
+    let count = |speakers: u16| speakers.count_ones() as u8;
+    let usual = ["2.1", "4.0", "5.0", "5.1", "6.1", "7.1"];
+    let name = named.or_else(|| usual.get(usize::from(channels) - 3).copied());
+    let source = LAYOUTS
+        .iter()
+        .find(|layout| Some(layout.0) == name && count(layout.1) == channels);
+    if let Some(&(name, speakers)) = source {
+        if fits(name) {
+            return kept;
+        }
+        // One of as many channels, then 5.1, then the smallest that has every speaker.
+        let targets = || LAYOUTS.iter().filter(|layout| fits(layout.0));
+        let preferred = targets()
+            .filter(|layout| count(layout.1) == channels)
+            .chain(targets().filter(|layout| layout.0 == FOLDED))
+            .chain(targets().filter(|layout| count(layout.1) > channels));
+        for &(target, others) in preferred {
+            if let Some(filter) = pan(speakers, target, others) {
+                return Placed {
+                    channels: count(others),
+                    filter: Some(filter),
+                    folded: false,
+                };
+            }
+        }
+    } else if named.is_none() && format == Format::Aiff {
+        // More channels than any layout, and none named: the new file names none either.
+        return kept;
+    }
+    Placed {
+        channels: 6,
+        filter: Some(format!("aformat=channel_layouts={FOLDED}")),
+        folded: true,
+    }
+}
+
+/// The filter that copies each channel of `source` to its speaker in the layout `target` of
+/// `speakers` and leaves the other channels silent; `None` when the target lacks a speaker. Side
+/// and back pairs stand for each other where the source has only one of the two.
+fn pan(source: u16, target: &str, speakers: u16) -> Option<String> {
+    const BACK: u16 = 0x30;
+    const SIDE: u16 = 0x600;
+    let one_pair = source & BACK == 0 || source & SIDE == 0;
+    let mut channels = Vec::new();
+    for (from, bit) in bits(source).enumerate() {
+        let other = match bit {
+            0x10 | 0x20 => bit << 5,
+            0x200 | 0x400 => bit >> 5,
+            _ => 0,
+        };
+        let place = if speakers & bit != 0 {
+            bit
+        } else if one_pair && speakers & other != 0 {
+            other
+        } else {
+            return None;
+        };
+        let to = bits(speakers).position(|b| b == place)?;
+        channels.push((to, from));
+    }
+    channels.sort_unstable();
+    let channels: String = channels
+        .iter()
+        .map(|(to, from)| format!("|c{to}={WHOLE}*c{from}"))
+        .collect();
+    Some(format!("pan={target}{channels}"))
+}
+
+/// The bits of `speakers`, lowest first: the order of the channels.
+fn bits(speakers: u16) -> impl Iterator<Item = u16> {
+    (0..16)
+        .map(|n| 1 << n)
+        .filter(move |bit| speakers & bit != 0)
 }
 
 fn is_alac(codec: &AudioCodec) -> bool {

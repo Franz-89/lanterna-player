@@ -45,6 +45,7 @@ fn add_track(facts: &mut MediaFacts, ff_index: i64, channels: u8, rate: u32, def
         ff_index,
         codec_name: "flac".into(),
         sample_rate: rate,
+        layout: None,
         depth: 16,
         language: None,
         title: None,
