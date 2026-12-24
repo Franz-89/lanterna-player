@@ -21,6 +21,7 @@ use crate::common::file_cache;
 use crate::common::util::{file_key, sweep_stale_tmp};
 use crate::error::{CoreError, Result};
 
+pub(crate) use find::sandboxed;
 pub(crate) use memory::default_limit as memory_limit;
 pub use notice::{ModifierNotice, NoticeReason, modifier_notice};
 pub(crate) use run::Failure;

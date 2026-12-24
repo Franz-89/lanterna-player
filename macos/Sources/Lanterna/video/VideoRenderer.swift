@@ -16,6 +16,10 @@ protocol VideoRenderer: AnyObject, Sendable {
     func fileLoaded(hasVideo: Bool, headroom: CGFloat)
     /// The log colour conversion of the open file was switched on or off. Main thread.
     func logColorsChanged()
+    /// Keeps the picture on screen until `releasePicture`; `nil` when there is none to keep. Main thread.
+    func holdPicture() -> UInt64?
+    /// Ends the hold `hold` (`nil`: any), once the output fits the colours asked for so far. Main thread.
+    func releasePicture(_ hold: UInt64?)
     /// The EDR headroom of the screen showing the video changed (1 = no EDR). Main thread.
     func screenChanged(headroom: CGFloat)
     /// Whether the layer can show EDR at all (a 16-bit float pixel format exists). Main thread.

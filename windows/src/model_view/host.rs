@@ -142,6 +142,7 @@ impl App {
         {
             let key = match notice.reason {
                 NoticeReason::NoBlender => Key::ModelBlendNoBlender,
+                NoticeReason::Unreachable => Key::ModelBlendSandbox,
                 NoticeReason::BlenderFailed => Key::ModelBlendFailed,
                 NoticeReason::NetworkPaths => Key::ModelBlendNetwork,
             };

@@ -66,9 +66,17 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      # The deploy publishes only what the three pages load: fail when a page names a file the bundle would lack.
+      # The deploy publishes only what the pages load: fail when a page names a file the bundle would lack.
       - run: |
           python3 tools/site_bundle.py build site "$RUNNER_TEMP/site"
+          python3 tools/site_bundle.py check site "$RUNNER_TEMP/site"
+      # The news page is built from the release notes on release day: a notes file that cannot be read fails the pull request, not the deploy.
+      - name: Check the release notes and build the news page
+        run: |
+          python3 tools/test_site_news.py
+          python3 tools/site_news.py check docs/release-notes site
+          echo '[{"tagName":"v0.8.1","publishedAt":"2026-12-20T10:30:05Z"},{"tagName":"v0.8.0","publishedAt":"2026-12-20T08:38:56Z"}]' > "$RUNNER_TEMP/releases.json"
+          python3 tools/site_news.py build docs/release-notes "$RUNNER_TEMP/releases.json" site "$RUNNER_TEMP/site"
           python3 tools/site_bundle.py check site "$RUNNER_TEMP/site"
 
   windows:

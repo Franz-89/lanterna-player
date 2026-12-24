@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-core"
-version = "0.8.1"
+version = "1.0.0"
 dependencies = [
  "alass-core",
  "basisu",
@@ -1307,7 +1307,7 @@ dependencies = [
 
 [[package]]
 name = "lanterna-ffi"
-version = "0.8.1"
+version = "1.0.0"
 dependencies = [
  "lanterna-core",
  "libc",

@@ -8,14 +8,14 @@ export const Scene01Intro: React.FC<{ durationInFrames: number }> = ({ durationI
   const frame = useCurrentFrame();
 
   // Darkness -> warm reveal of the magic lantern still
-  const filmOpacity = interpolate(frame, [6, 44], [0, 1], {
+  const filmOpacity = interpolate(frame, [4, 32], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.out(Easing.cubic),
   });
 
   // Sweeping warm light beam from the lantern lens across the right half
-  const beamProgress = interpolate(frame, [10, 62], [0, 1], {
+  const beamProgress = interpolate(frame, [6, 46], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.out(Easing.cubic),
@@ -24,39 +24,36 @@ export const Scene01Intro: React.FC<{ durationInFrames: number }> = ({ durationI
   const beamPulse = 0.88 + 0.12 * Math.sin(frame * 0.14);
 
   // Wordmark resolves inside the beam
-  const logoOpacity = interpolate(frame, [34, 62], [0, 1], {
+  const logoOpacity = interpolate(frame, [22, 46], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.out(Easing.cubic),
   });
-  const logoY = interpolate(frame, [34, 64], [18, 0], {
+  const logoY = interpolate(frame, [22, 48], [18, 0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.out(Easing.cubic),
   });
-  const logoTracking = interpolate(frame, [34, 72], [0.06, -0.02], {
+  const logoTracking = interpolate(frame, [22, 56], [0.06, -0.02], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.out(Easing.cubic),
   });
 
   // Tagline follows cleanly
-  const lineOpacity = interpolate(frame, [56, 82], [0, 1], {
+  const lineOpacity = interpolate(frame, [40, 64], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.out(Easing.cubic),
   });
-  const lineY = interpolate(frame, [56, 84], [14, 0], {
+  const lineY = interpolate(frame, [40, 66], [14, 0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.out(Easing.cubic),
   });
 
   // Fade out smoothly at end of scene
-  const outOpacity = interpolate(frame, [durationInFrames - 10, durationInFrames], [1, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
+  const outOpacity = 1;
 
   const beamEndX = interpolate(beamProgress, [0, 1], [820, 1980]);
 
@@ -131,9 +128,9 @@ export const Scene01Intro: React.FC<{ durationInFrames: number }> = ({ durationI
       <div
         style={{
           position: 'absolute',
-          left: 930,
-          top: 340,
-          width: 860,
+          left: 900,
+          top: 330,
+          width: 960,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'flex-start',
@@ -148,11 +145,11 @@ export const Scene01Intro: React.FC<{ durationInFrames: number }> = ({ durationI
             transform: `translateY(${logoY}px)`,
           }}
         >
-          <LanternMark size={74} glowOpacity={0.95} />
+          <LanternMark size={104} />
           <div
             style={{
               fontFamily: FONTS.sans,
-              fontSize: 96,
+              fontSize: 104,
               fontWeight: 500,
               letterSpacing: `${logoTracking}em`,
               color: COLORS.text,
@@ -172,7 +169,7 @@ export const Scene01Intro: React.FC<{ durationInFrames: number }> = ({ durationI
             opacity: lineOpacity,
             transform: `translateY(${lineY}px)`,
             fontFamily: FONTS.sans,
-            fontSize: 34,
+            fontSize: 42,
             fontWeight: 400,
             letterSpacing: '-0.015em',
             lineHeight: 1.32,
@@ -180,7 +177,7 @@ export const Scene01Intro: React.FC<{ durationInFrames: number }> = ({ durationI
             textShadow: '0 4px 24px rgba(0, 0, 0, 0.85)',
           }}
         >
-          A video player that gets out of the way.
+          Videos, music, photos and 3D models.
         </div>
       </div>
     </AbsoluteFill>

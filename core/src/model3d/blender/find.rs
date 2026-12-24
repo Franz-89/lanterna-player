@@ -19,6 +19,11 @@ pub(crate) fn find() -> Option<Command> {
     system().map(|(program, flatpak)| Command::new(program, flatpak))
 }
 
+/// Whether this is Lanterna's own Flatpak, which cannot run programs of the host and does not ask to.
+pub(crate) fn sandboxed() -> bool {
+    cfg!(target_os = "linux") && Path::new("/.flatpak-info").exists()
+}
+
 #[cfg(windows)]
 fn system() -> Option<(PathBuf, Option<String>)> {
     windows_candidates()
@@ -48,8 +53,7 @@ fn system() -> Option<(PathBuf, Option<String>)> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn system() -> Option<(PathBuf, Option<String>)> {
-    // Lanterna's own Flatpak cannot run programs of the host, and does not ask to.
-    if Path::new("/.flatpak-info").exists() {
+    if sandboxed() {
         return None;
     }
     if let Some(found) = in_path("blender").into_iter().find(|p| p.is_file()) {

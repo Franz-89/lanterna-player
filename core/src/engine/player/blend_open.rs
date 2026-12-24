@@ -36,8 +36,8 @@ enum Way {
     Cached(PathBuf, Slot),
     /// Blender has to make it.
     Convert(PendingBlend),
-    /// Without Blender; `failed` says Blender was tried and could not.
-    Reader { failed: bool },
+    /// Without Blender; `note` says why when "not installed" is not the reason.
+    Reader { note: Option<Warning> },
 }
 
 impl Shared {
@@ -57,12 +57,12 @@ impl Shared {
                     log::warn!("the converted model of {} is unusable: {e}", path.display());
                     slot.forget();
                     slot.note_failure("unusable result");
-                    self.starting_mesh(path, true).map(Some)
+                    self.starting_mesh(path, Warning::BlenderFailed).map(Some)
                 }
             },
             Way::Convert(pending) => Ok(Some(LoadPlan::of_blend(pending))),
-            Way::Reader { failed: true } => self.starting_mesh(path, true).map(Some),
-            Way::Reader { failed: false } => Ok(None),
+            Way::Reader { note: Some(note) } => self.starting_mesh(path, note).map(Some),
+            Way::Reader { note: None } => Ok(None),
         }
     }
 
@@ -72,20 +72,25 @@ impl Shared {
             None => blender::installed(),
         };
         let Some(command) = found else {
-            return Way::Reader { failed: false };
+            // A lookup of a test's own stands for another system.
+            let note = (self.blender.is_none() && blender::sandboxed())
+                .then_some(Warning::BlenderUnreachable);
+            return Way::Reader { note };
         };
         let slot = match Slot::of(&self.cache_dir, path, &command) {
             Ok(slot) => slot,
             Err(e) => {
                 log::warn!("cannot name the cache of {}: {e}", path.display());
-                return Way::Reader { failed: false };
+                return Way::Reader { note: None };
             }
         };
         if let Some(glb) = slot.cached() {
             return Way::Cached(glb, slot);
         }
         if slot.known_to_fail() {
-            return Way::Reader { failed: true };
+            return Way::Reader {
+                note: Some(Warning::BlenderFailed),
+            };
         }
         Way::Convert(PendingBlend { command, slot })
     }
@@ -96,13 +101,11 @@ impl Shared {
             .inspect(|_| log::debug!("{} opens from {}", source.display(), glb.display()))
     }
 
-    /// The starting mesh of the file, without Blender; `failed` adds the note that Blender could not.
-    fn starting_mesh(&self, path: &Path, failed: bool) -> Result<LoadPlan> {
+    /// The starting mesh of the file, without Blender; `note` says why.
+    fn starting_mesh(&self, path: &Path, note: Warning) -> Result<LoadPlan> {
         let file_size = std::fs::metadata(path).map_or(0, |m| m.len());
         let mut scene = crate::model3d::load(path)?;
-        if failed {
-            scene.warnings.push(Warning::BlenderFailed);
-        }
+        scene.warnings.push(note);
         Ok(LoadPlan::of_model(loaded_model(
             scene,
             file_size,

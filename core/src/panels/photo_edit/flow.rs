@@ -15,6 +15,7 @@ pub use histogram::HistogramThread;
 pub use opening::{EditOpening, SessionId, begin_edit};
 pub use requests::{EditAnswer, EditQueue};
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{EditKey, EditPanel, EditRequest, KeyPress, Page, PartId};
@@ -88,6 +89,8 @@ pub struct EditFlow {
     save_end: Option<Option<EditError>>,
     /// A save was asked for and has not ended.
     saving: bool,
+    /// The app's save dialog is open: the save has not started and will, or is given up.
+    choosing: bool,
     wants_histogram: bool,
     needs_picture: bool,
     hold: Option<EditHold>,
@@ -196,6 +199,25 @@ impl EditFlow {
         self.ask_state()
     }
 
+    /// The user chose `target` for the copy that was asked about ([`EditAnswer::ChoosePlace`]).
+    pub fn save_to(&mut self, target: PathBuf) -> EditTodo {
+        let choosing = std::mem::take(&mut self.choosing);
+        EditTodo {
+            requests: choosing && !self.closed && self.send(vec![EditRequest::SaveTo(target)]),
+            ..EditTodo::default()
+        }
+    }
+
+    /// The user chose no file: nothing is saved, the edits stay, and what waited for the editor to
+    /// close is forgotten.
+    pub fn save_dropped(&mut self, panel: &mut EditPanel) -> EditTodo {
+        if std::mem::take(&mut self.choosing) && !self.closed {
+            self.saving = false;
+            panel.save_dropped();
+        }
+        EditTodo::default()
+    }
+
     /// Takes in what the player answered.
     pub fn hear(&mut self, panel: &mut EditPanel, answer: EditAnswer) -> EditTodo {
         if self.closed {
@@ -208,6 +230,10 @@ impl EditFlow {
                 Vec::new()
             }),
             EditAnswer::NotSaved(error) => self.save_ended(Some(error)),
+            EditAnswer::ChoosePlace(_) => {
+                self.choosing = true;
+                EditTodo::default()
+            }
             EditAnswer::Histogram(histogram) => {
                 panel.set_histogram(histogram);
                 EditTodo::default()
@@ -215,7 +241,9 @@ impl EditFlow {
         }
     }
 
-    fn hear_state(&mut self, panel: &mut EditPanel, sent: u64, state: EditState) -> EditTodo {
+    fn hear_state(&mut self, panel: &mut EditPanel, sent: u64, mut state: EditState) -> EditTodo {
+        // Nothing runs yet while the user chooses a file, but the panel is waiting for this save.
+        state.saving |= self.choosing;
         let wants = self.wants_histogram;
         let mut todo = EditTodo::default();
         // The panel is ahead of an older state: the one after its last request is on its way.

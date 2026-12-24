@@ -5,9 +5,9 @@ description: Turning a JPEG in the viewer writes its EXIF orientation in the fil
 tags: [core, image, rotation, exif, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T10:18:06+01:00
+timestamp: 2026-12-24T13:58:05+01:00
 covers: [core/src/image/rotate_file.rs, core/src/image/rotate_file/**, core/src/engine/player/rotation_save.rs, core/src/engine/player/rotation_save/**, core/tests/integration/rotation.rs, core/tests/integration/rotation_seek.rs]
-src_hash: de761d7df8d5
+src_hash: fae6618ed77f
 ---
 PURPOSE: a turn made in the viewer stays in the photo, at once and without loss. The file is the user's own: every doubt ends in "not saved", with the file as it was and the view turned.
 ENTRY: `save_orientation(path, FileIdentity, new)`, `compose(orientation, quarter_turns)` (core/src/image/rotate_file.rs); `Shared::rotation_turned`, `check_rotation_save`, `rotation_settle`, `rotation_drain` (core/src/engine/player/rotation_save.rs); `PlayerListener::on_picture_rotation_saved(written)`.
@@ -24,7 +24,7 @@ DATA: how the bytes change, first that applies:
 RULES:
 - mpv keeps the picture it loaded: nothing reloads and the view rotation stays. Whatever is made later from the loaded file uses `FileCtx::image` (the loaded orientation), which a save never updates, or it would be turned twice.
 - Inserted bytes move the gain map and the motion clip: `rotation_moved` shifts their offsets.
-- Refused: file changed since it was read, read-only, not parsing to its end of image, two Orientation tags, full EXIF segment, over 256 MB, picture index (MPF) before the insertion, an attribute that cannot be kept.
+- Refused: file changed since it was read, read-only (also a read-only volume or mount, as the Flatpak shows the user's folders), not parsing to its end of image, two Orientation tags, full EXIF segment, over 256 MB, picture index (MPF) before the insertion, an attribute that cannot be kept.
 - Only JPEG. Other formats, converted pictures, animations and the 360 view turn on the view only, with no notice.
 GOTCHAS:
 - The clip inside a motion photo has its own rotation: opened again, a turned photo plays its clip as it was recorded.

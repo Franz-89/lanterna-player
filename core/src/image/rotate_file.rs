@@ -128,7 +128,11 @@ impl std::fmt::Display for SaveError {
 
 impl From<io::Error> for SaveError {
     fn from(e: io::Error) -> Self {
-        if e.kind() == io::ErrorKind::PermissionDenied {
+        // A read-only volume or mount is as unwritable as a file without the permission.
+        if matches!(
+            e.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+        ) {
             Self::ReadOnly
         } else {
             Self::Io(e)

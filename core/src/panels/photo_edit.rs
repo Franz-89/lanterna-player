@@ -12,6 +12,7 @@
 //!   key ([`EditPanel::settles`] says whether one is open).
 //! - Questions are pages of the panel ([`Page`]), never dialogs of the system.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,6 +90,8 @@ pub enum EditRequest {
     AskLosses,
     /// `edit_save`. The end of the save, also of one that did not start, goes to [`EditPanel::save_finished`].
     Save(EditSave),
+    /// `edit_save_to`: the file the user chose in the app's save dialog ([`EditFlow::save_to`]).
+    SaveTo(PathBuf),
     /// `edit_cancel_save`.
     CancelSave,
     /// `edit_end`, and the panel closes.
@@ -280,6 +283,14 @@ impl EditPanel {
         } else {
             Vec::new()
         }
+    }
+
+    /// The save that was asked for was given up before it began (the save dialog was cancelled): the
+    /// editor goes on as before, stays open and says nothing.
+    pub(super) fn save_dropped(&mut self) {
+        self.closing = false;
+        self.state.saving = false;
+        self.keep_valid();
     }
 
     /// Asks before the original is replaced: the answer to [`EditRequest::AskLosses`].
