@@ -142,16 +142,15 @@ fn from_the_root(code: &str) -> Vec<Vec<&str>> {
         .collect()
 }
 
-/// The paths `code` takes through a chain of `super::`, without the chain.
-fn through_super(code: &str) -> Vec<Vec<&str>> {
+/// The paths `code` takes through a chain of `super::`: how many `super`s it has, and what follows.
+fn through_super(code: &str) -> Vec<(usize, Vec<&str>)> {
     after_word(code, "super")
         .filter(|(before, _)| !before.ends_with("super::"))
         .filter_map(|(_, after)| after.strip_prefix("::"))
         .flat_map(|rest| tree(rest).0)
         .map(|path| {
-            path.into_iter()
-                .skip_while(|name| *name == "super")
-                .collect()
+            let more = path.iter().take_while(|name| **name == "super").count();
+            (1 + more, path[more..].to_vec())
         })
         .collect()
 }
@@ -178,15 +177,28 @@ fn feature_names(root: &str) -> BTreeSet<String> {
     names
 }
 
-/// What `code` takes that the module must not: one entry per offending path.
-fn breaches(code: &str, forbidden: &BTreeSet<String>) -> Vec<String> {
-    let root = from_the_root(code).into_iter().map(|path| ("crate", path));
-    let above = through_super(code).into_iter().map(|path| ("super", path));
+/// How many steps below the root of the crate the module of `file` is.
+fn depth(src: &Path, file: &Path) -> usize {
+    let path = file.strip_prefix(src).unwrap();
+    path.components().count() - usize::from(path.ends_with("mod.rs"))
+}
+
+/// What `code`, of a module `depth` steps below the root, takes that it must not: one entry per
+/// offending path.
+fn breaches(code: &str, forbidden: &BTreeSet<String>, depth: usize) -> Vec<String> {
+    // With each path, whether it starts at the root of the crate.
+    let root = from_the_root(code)
+        .into_iter()
+        .map(|path| ("crate", true, path));
+    let above = through_super(code)
+        .into_iter()
+        .map(|(supers, path)| ("super", supers >= depth, path));
     let mut found = Vec::new();
-    for (anchor, path) in root.chain(above) {
+    for (anchor, at_root, path) in root.chain(above) {
         let breach = match path[..] {
             // The root itself, whole or under another name, brings every feature with it.
-            [first @ ("*" | "self"), ..] if anchor == "crate" => first.to_string(),
+            [first @ ("*" | "self"), ..] if at_root => first.to_string(),
+            [] if at_root => "self".to_string(),
             [first, ..] if forbidden.contains(first) => first.to_string(),
             ["media", "tracks", item @ ("Track" | "TrackKind" | "*"), ..] => {
                 format!("media::tracks::{item}")
@@ -199,7 +211,9 @@ fn breaches(code: &str, forbidden: &BTreeSet<String>) -> Vec<String> {
         }
     }
     for (_, after) in after_word(code, "crate") {
-        if let Some(alias) = after.trim_start().strip_prefix("as ") {
+        let after = after.trim_start();
+        let after = after.strip_prefix("self ").unwrap_or(after).trim_start();
+        if let Some(alias) = after.strip_prefix("as ") {
             found.push(format!("crate as {}", first_name(alias)));
         }
     }
@@ -208,8 +222,30 @@ fn breaches(code: &str, forbidden: &BTreeSet<String>) -> Vec<String> {
 
 /// What the check says of `text`, against a short list of forbidden names.
 fn said(text: &str) -> Vec<String> {
+    said_at(text, 2)
+}
+
+/// The same for a file whose module is `depth` steps below the root of the crate.
+fn said_at(text: &str, depth: usize) -> Vec<String> {
     let forbidden = ["menu", "settings"].map(String::from).into();
-    breaches(&code(text), &forbidden)
+    breaches(&code(text), &forbidden, depth)
+}
+
+#[test]
+fn a_glob_that_reaches_the_root_through_super_is_a_breach() {
+    assert_eq!(said("use super::super::*;"), ["super::*"]);
+    assert_eq!(said_at("use super::*;", 1), ["super::*"]);
+    assert_eq!(said_at("use super::super::super::*;", 3), ["super::*"]);
+    assert_eq!(said("use super::super as root;"), ["super::self"]);
+    assert_eq!(said("use super::super::{self as root};"), ["super::self"]);
+    assert_eq!(said("use super::{super::*};"), ["super::*"]);
+    assert!(said("use super::*;").is_empty());
+    assert!(said_at("use super::super::*;", 3).is_empty());
+}
+
+#[test]
+fn another_name_for_the_root_through_extern_crate_is_a_breach() {
+    assert_eq!(said("extern crate self as root;"), ["crate as root"]);
 }
 
 #[test]
@@ -287,6 +323,14 @@ fn paths_from_the_root_are_read_also_inside_groups() {
 }
 
 #[test]
+fn the_depth_of_a_module_follows_its_file() {
+    let of = |file: &str| depth(Path::new("src"), &Path::new("src").join(file));
+    assert_eq!(of("speech/mod.rs"), 1);
+    assert_eq!(of("speech/whisper.rs"), 2);
+    assert_eq!(of("speech/whisper/wrap.rs"), 3);
+}
+
+#[test]
 fn speech_knows_no_feature() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let forbidden = feature_names(&std::fs::read_to_string(src.join("lib.rs")).unwrap());
@@ -297,7 +341,7 @@ fn speech_knows_no_feature() {
     let mut found = Vec::new();
     for file in files {
         let text = code(&std::fs::read_to_string(&file).unwrap());
-        for breach in breaches(&text, &forbidden) {
+        for breach in breaches(&text, &forbidden, depth(&src, &file)) {
             found.push(format!("{}: {breach}", file.display()));
         }
     }
