@@ -378,7 +378,7 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
             let associations = r"Software\Lanterna\Capabilities\FileAssociations";
             assert!(expected.insert(string(open_with, id, "")));
             assert!(expected.insert(string(supported.into(), &format!(".{ext}"), "")));
-            // Pictures another program edits are only in "Open with", not on the Default apps page.
+            // Files another program edits (pictures, Blender files) are only in "Open with", not on the Default apps page.
             if !registry::OPEN_WITH_ONLY_EXTENSIONS.contains(ext) {
                 let entry = string(associations.into(), &format!(".{ext}"), id);
                 assert!(expected.insert(entry));
@@ -488,7 +488,7 @@ fn file_classes_never_share_an_extension_and_open_with_only_formats_are_pictures
         assert!(seen.insert(*ext), "{ext} is listed in two classes");
     }
     for ext in registry::OPEN_WITH_ONLY_EXTENSIONS {
-        assert!(IMAGE_EXTENSIONS.contains(ext));
+        assert!(IMAGE_EXTENSIONS.contains(ext) || MODEL_EXTENSIONS.contains(ext));
     }
 }
 
@@ -518,9 +518,11 @@ fn picture_and_model_registration_only_offers_lanterna() {
     assert!(associations(".glb"));
     assert!(associations(".fbx"));
     assert!(associations(".3mf"));
+    assert!(!associations(".blend"));
     assert!(!associations(".svg"));
     assert!(!associations(".psd"));
     assert!(plan.iter().any(|entry| entry.name == ".svg"));
+    assert!(plan.iter().any(|entry| entry.name == ".blend"));
 }
 
 #[test]

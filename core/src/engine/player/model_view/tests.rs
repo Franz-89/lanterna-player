@@ -1,7 +1,7 @@
 use super::*;
 use crate::model3d::testing::{binary_stl, cube};
+use crate::model3d::{MIN_BUDGET, MOVING_BUDGET, ModelLayer, ModelLayers};
 use crate::model3d::{ModelFormat, load_bytes};
-use crate::model3d::{ModelLayer, ModelLayers};
 
 const VIEWPORT: (f64, f64) = (800.0, 600.0);
 
@@ -371,4 +371,199 @@ fn the_layers_a_view_starts_with_are_the_ones_it_is_given() {
     assert!(state.available.contains(ModelLayer::Glow));
     let frame = v.frame(1.0, 1.0, DepthRange::MinusOneToOne);
     assert!(!frame.layers.contains(ModelLayer::Glow) && frame.layers.contains(ModelLayer::Color));
+}
+
+fn cloud_view() -> ModelView {
+    let ply = b"ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 2 3\n";
+    ModelView::new(load_bytes(ply, ModelFormat::Ply, None).unwrap())
+}
+
+#[test]
+fn a_cloud_has_no_wireframe() {
+    let v = cloud_view();
+    assert!(!v.state().triangles);
+    v.set_wireframe(true);
+    assert!(!v.state().wireframe);
+    assert!(!v.frame(800.0, 600.0, DepthRange::MinusOneToOne).wireframe);
+    assert!(view().state().triangles);
+}
+
+/// A cloud with more points than a moving frame needs to draw whole.
+fn big_cloud_view() -> ModelView {
+    use crate::model3d::{Bounds, Point, testing::empty_scene};
+    let mut scene = empty_scene(ModelFormat::Ply);
+    scene.points = (0..MIN_BUDGET + 1000)
+        .map(|i| Point::new([(i % 500) as f32, (i / 500) as f32, 0.0], [255; 4], None))
+        .collect();
+    scene.bounds = Bounds::from_points(&scene.points);
+    ModelView::new(scene)
+}
+
+fn budget(v: &ModelView) -> usize {
+    v.frame(800.0, 600.0, DepthRange::MinusOneToOne)
+        .point_budget
+}
+
+/// The budget of a frame asked for `ms` after `start`: a busy machine cannot change the gap.
+fn budget_at(v: &ModelView, start: Instant, ms: u64) -> usize {
+    v.next_budget(&mut lock(&v.ctl), start + Duration::from_millis(ms))
+}
+
+/// The last step stays fresh, however long the test takes to look.
+fn keep_unsettled(v: &ModelView) {
+    lock(&v.ctl).moved_at = Some(Instant::now() + Duration::from_secs(3600));
+}
+
+/// The last step is longer ago than the view needs to settle.
+fn let_settle(v: &ModelView) {
+    lock(&v.ctl).moved_at = None;
+}
+
+#[test]
+fn a_drag_draws_a_prefix_and_exactly_one_whole_picture_follows_the_release() {
+    let v = big_cloud_view();
+    assert!(v.tick(0.0));
+    assert_eq!(budget(&v), usize::MAX);
+    v.begin_drag();
+    assert!(v.tick(0.1));
+    assert!(budget(&v) < usize::MAX);
+    v.release(0.2);
+    // The release itself is a change; after it nothing is drawn but the one whole picture.
+    let mut redraws = 0;
+    let mut now = 0.2;
+    for _ in 0..50 {
+        now += 0.02;
+        redraws += usize::from(v.tick(now));
+    }
+    assert_eq!(redraws, 1, "one picture, whole, and then rest");
+    assert_eq!(budget(&v), usize::MAX);
+    assert!(!v.is_animating());
+}
+
+#[test]
+fn a_zoom_step_counts_as_moving_until_the_view_has_been_still_a_moment() {
+    let v = big_cloud_view();
+    v.tick(0.0);
+    v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+    keep_unsettled(&v);
+    assert!(v.tick(0.1));
+    assert!(budget(&v) < usize::MAX);
+    assert!(v.is_animating(), "the host keeps ticking while it settles");
+    let_settle(&v);
+    assert!(v.tick(0.4), "the whole picture is drawn once");
+    assert_eq!(budget(&v), usize::MAX);
+    assert!(!v.is_animating());
+    assert!(!v.tick(0.5), "nothing is drawn at rest");
+    // A key step is the same.
+    v.key_orbit(1.0, 0.0);
+    keep_unsettled(&v);
+    assert!(budget(&v) < usize::MAX);
+}
+
+#[test]
+fn a_picture_drawn_in_part_keeps_the_host_ticking_until_the_whole_one() {
+    let v = big_cloud_view();
+    v.tick(0.0);
+    v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+    keep_unsettled(&v);
+    assert!(v.tick(0.1));
+    assert!(budget(&v) < usize::MAX);
+    // The moment to settle runs out after the frame was asked for and before the host asks whether to go on.
+    let_settle(&v);
+    assert!(v.is_animating(), "the picture on screen is a partial one");
+    assert!(v.tick(0.4));
+    assert_eq!(budget(&v), usize::MAX);
+    assert!(!v.is_animating());
+}
+
+#[test]
+fn a_drag_held_still_does_not_keep_the_host_ticking() {
+    let v = big_cloud_view();
+    v.tick(0.0);
+    v.begin_drag();
+    v.pan(5.0, 0.0, VIEWPORT);
+    let_settle(&v);
+    assert!(v.tick(0.1));
+    assert!(!v.is_animating());
+    assert!(budget(&v) < usize::MAX);
+    v.release(0.2);
+    assert!(v.tick(0.3), "a pan ends with the whole picture too");
+    assert_eq!(budget(&v), usize::MAX);
+}
+
+#[test]
+fn a_mesh_or_a_small_cloud_never_settles() {
+    for v in [view(), cloud_view()] {
+        v.tick(0.0);
+        v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+        v.key_orbit(1.0, 0.0);
+        assert!(!v.is_animating());
+        assert_eq!(budget(&v), usize::MAX);
+    }
+}
+
+#[test]
+fn the_budget_halves_on_slow_frames_and_grows_back_on_quick_ones() {
+    let v = big_cloud_view();
+    v.begin_drag();
+    let start = Instant::now();
+    let first = budget_at(&v, start, 0);
+    assert_eq!(first, MOVING_BUDGET);
+    let mut last = first;
+    for i in 1..=3 {
+        // Moves queue up (two since the last frame) and the frame comes late.
+        v.orbit(1.0, 0.0, VIEWPORT, 0.0);
+        v.orbit(1.0, 0.0, VIEWPORT, 0.0);
+        let now = budget_at(&v, start, 35 * i);
+        assert!(now <= last / 2 + 1 && now >= MIN_BUDGET, "{last} -> {now}");
+        last = now;
+    }
+    for i in 1..=5 {
+        let now = budget_at(&v, start, 105 + 10 * i);
+        assert!(now > last, "{last} -> {now}");
+        last = now;
+    }
+    assert!(last <= MOVING_BUDGET);
+}
+
+#[test]
+fn sparse_moves_never_lower_the_budget() {
+    let v = big_cloud_view();
+    v.begin_drag();
+    let start = Instant::now();
+    budget_at(&v, start, 0);
+    for i in 1..=4 {
+        // One move per frame, 40 ms apart: the gap is the user's pace.
+        v.orbit(1.0, 0.0, VIEWPORT, 0.0);
+        assert_eq!(budget_at(&v, start, 40 * i), MOVING_BUDGET);
+    }
+}
+
+#[test]
+fn a_new_movement_starts_from_the_full_budget() {
+    let v = big_cloud_view();
+    v.begin_drag();
+    let start = Instant::now();
+    budget_at(&v, start, 0);
+    for i in 1..=3 {
+        v.orbit(1.0, 0.0, VIEWPORT, 0.0);
+        v.orbit(1.0, 0.0, VIEWPORT, 0.0);
+        budget_at(&v, start, 35 * i);
+    }
+    assert!(budget_at(&v, start, 127) < MOVING_BUDGET);
+    v.release(0.0);
+    let_settle(&v);
+    assert_eq!(budget(&v), usize::MAX, "at rest");
+    v.zoom_steps(1.0, (400.0, 300.0), VIEWPORT);
+    keep_unsettled(&v);
+    assert_eq!(budget(&v), MOVING_BUDGET);
+}
+
+#[test]
+fn a_view_that_opens_during_a_drag_starts_out_moving() {
+    let v = big_cloud_view();
+    v.set_dragging(true);
+    assert!(budget(&v) < usize::MAX);
+    v.release(0.0);
+    assert_eq!(budget(&v), usize::MAX);
 }

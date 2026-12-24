@@ -23,6 +23,9 @@ pub struct PlayerConfig {
     /// host then calls [`Player::attach_gl_renderer`] and [`Player::render_frame`]. Needed on
     /// macOS, where mpv ignores `wid`. Off by default; `wid` is ignored when this is on.
     pub render_api: bool,
+    /// How Blender is looked for when a `.blend` file opens. `None` looks for the one installed on
+    /// this system; a test gives its own.
+    pub blender: Option<crate::model3d::BlenderLookup>,
 }
 
 impl PlayerConfig {
@@ -36,6 +39,7 @@ impl PlayerConfig {
             data_dir,
             resume_rules: ResumeRules::default(),
             render_api: false,
+            blender: None,
         }
     }
 }
@@ -116,6 +120,8 @@ pub struct ModelDetails {
     pub format: crate::model3d::ModelFormat,
     pub triangles: u64,
     pub vertices: u64,
+    /// Points of a cloud (0 for a mesh).
+    pub points: u64,
     /// Ranges of the index buffer drawn with one material.
     pub parts: u32,
     /// Texture images the model names (not decoded yet when the file opens).
@@ -132,6 +138,7 @@ impl ModelDetails {
             format: scene.format,
             triangles: scene.triangle_count() as u64,
             vertices: scene.vertex_count() as u64,
+            points: scene.point_count() as u64,
             parts: u32::try_from(scene.parts.len()).unwrap_or(u32::MAX),
             textures: u32::try_from(scene.textures.len()).unwrap_or(u32::MAX),
             file_size,
@@ -279,4 +286,14 @@ pub trait PlayerListener: Send + Sync {
     /// The photo editor closed without [`Player::edit_end`]: another file was opened, or the file
     /// changed on disk. Optional.
     fn on_edit_ended(&self, _reason: super::EditEnd) {}
+    /// A Blender file that opens in the background has started to be prepared (`true`) or is no longer
+    /// (`false`: it opened, failed, or another file was opened first). The file that was open stays open
+    /// and plays meanwhile; the app says that the new one is being prepared. Optional.
+    /// Called while a lock of the player is held: it must not call back into the player.
+    fn on_file_preparing(&self, _preparing: bool) {}
+    /// A 3D model that was being prepared in the background cannot be opened (see
+    /// [`on_file_preparing`](Self::on_file_preparing)): nothing changed, the file that was open stays open.
+    /// `feature` names what the model needs that is not supported, or is `None` for a damaged file.
+    /// Optional. Called while a lock of the player may be held: it must not call back into the player.
+    fn on_model_refused(&self, _feature: Option<String>) {}
 }

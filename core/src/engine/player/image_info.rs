@@ -102,8 +102,9 @@ fn model_info_rows(file_name: Option<String>, d: &ModelDetails) -> Vec<InfoRow> 
             InfoField::Format,
             Some(model_format_name(d.format).to_owned()),
         ),
-        text(InfoField::Triangles, Some(d.triangles.to_string())),
-        text(InfoField::Vertices, Some(d.vertices.to_string())),
+        text(InfoField::Triangles, count(d.triangles)),
+        text(InfoField::Vertices, count(d.vertices)),
+        text(InfoField::Points, count(d.points)),
         text(InfoField::Parts, count(u64::from(d.parts))),
         text(InfoField::Textures, count(u64::from(d.textures))),
         text(
@@ -126,6 +127,7 @@ fn model_format_name(format: ModelFormat) -> &'static str {
         ModelFormat::Glb => "glTF 2.0 binary (glb)",
         ModelFormat::Fbx => "Autodesk FBX",
         ModelFormat::ThreeMf => "3MF",
+        ModelFormat::Blend => "Blender",
     }
 }
 
@@ -165,6 +167,7 @@ mod tests {
             format,
             triangles: 12_345,
             vertices: 6_789,
+            points: 0,
             parts: 3,
             textures,
             file_size: 3_355_443,

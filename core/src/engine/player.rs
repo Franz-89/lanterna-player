@@ -62,6 +62,7 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(15);
 const RESUME_GUARD: Duration = Duration::from_secs(3);
 
 mod bitstream;
+mod blend_open;
 mod clip_steps;
 mod dialogue;
 mod edit;
@@ -373,6 +374,7 @@ impl Player {
             stop: AtomicBool::new(false),
             model: Mutex::new(None),
             model_epoch: AtomicU64::new(0),
+            model_dragging: AtomicBool::new(false),
             model_layers: Mutex::new(ModelLayers::ALL),
             waiting: AtomicBool::new(false),
             hand_over: Mutex::default(),
@@ -411,7 +413,12 @@ impl Player {
             edit: Mutex::default(),
             edit_installed: Mutex::default(),
             shader_list: Mutex::new(()),
+            me: std::sync::OnceLock::new(),
+            blender: config.blender,
+            blend_job: Mutex::new(None),
+            blend_carry: Mutex::new(None),
         });
+        let _ = shared.me.set(Arc::downgrade(&shared));
 
         // The callback holds only the wake flag and its condition variable, never the player
         // state: libmpv can run it on its own thread at the very moment the last reference to the

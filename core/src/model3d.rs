@@ -1,15 +1,17 @@
-//! 3D models: loading OBJ, STL, PLY, glTF, FBX and 3MF files into a [`Scene`] that a renderer uploads as it is.
+//! 3D models: loading OBJ, STL, PLY, glTF, FBX, 3MF and Blender files into a [`Scene`] that a renderer uploads as it is.
 //!
 //! One file per concern: `scene` (the data), `format` (extensions and sniffing), one loader per
 //! format, `normals` (missing normals), `mesh` (what the loaders of plain triangle meshes share),
 //! `texture` (decoding images after the scene is shown).
 
+pub mod blend;
 pub mod camera;
 pub mod gl;
 pub mod math;
 pub mod shader;
 pub mod slots;
 
+pub(crate) mod blender;
 mod color;
 mod error;
 mod fbx;
@@ -23,6 +25,7 @@ mod obj;
 mod place;
 mod plan;
 mod ply;
+mod points;
 mod resource;
 mod scan;
 mod scene;
@@ -34,6 +37,10 @@ mod threemf;
 
 use std::path::Path;
 
+pub use blender::{
+    BlenderCommand, BlenderLookup, ModifierNotice, NoticeReason, PREPARING_HOLD,
+    installed as installed_blender, is_blend_path, modifier_notice,
+};
 pub use camera::OrbitCamera;
 pub use error::ModelError;
 pub use format::{EXTENSIONS, ModelFormat, format_of_path, sniff};
@@ -41,6 +48,10 @@ pub use frame::{BACKGROUND, ModelFrame, light_for_view};
 pub use layers::{ModelLayer, ModelLayers};
 pub use math::{DepthRange, Mat3, Mat4};
 pub use plan::{Blended, DrawPlan, Run};
+pub use points::{
+    CloudInfo, MAX_POINTS, MIN_BUDGET, MOVING_BUDGET, Point, SPREAD_ABOVE, drawn as points_drawn,
+    ramp_level,
+};
 pub use scene::{
     AlphaMode, Bounds, Material, Part, Relief, Scene, Shadow, Slot, Texture, TextureNeed,
     TextureRef, TextureRole, TextureSource, TextureTransform, UpAxis, Vertex, Warning, Wrap,
@@ -73,6 +84,7 @@ pub fn load_bytes(
         ModelFormat::Gltf | ModelFormat::Glb => gltf::load(bytes, base_dir),
         ModelFormat::Fbx => fbx::load(bytes, base_dir),
         ModelFormat::ThreeMf => threemf::load(bytes),
+        ModelFormat::Blend => blend::load(bytes, base_dir),
     }
 }
 

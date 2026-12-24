@@ -323,6 +323,12 @@ fn compile_model_shaders() {
     for (entry, target, file) in [
         (model_shader::VERTEX_ENTRY, "vs_5_0", "model_vs.dxbc"),
         (model_shader::FRAGMENT_ENTRY, "ps_5_0", "model_ps.dxbc"),
+        (model_shader::POINT_VERTEX_ENTRY, "vs_5_0", "points_vs.dxbc"),
+        (
+            model_shader::POINT_FRAGMENT_ENTRY,
+            "ps_5_0",
+            "points_ps.dxbc",
+        ),
     ] {
         match compile_hlsl(&hlsl, entry, target) {
             Ok(bytes) => fs::write(out.join(file), bytes).expect("write the shader bytecode"),

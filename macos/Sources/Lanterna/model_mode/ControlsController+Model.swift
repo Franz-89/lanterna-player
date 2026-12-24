@@ -83,9 +83,10 @@ extension ControlsController {
         }
     }
 
-    /// The button went up: the model keeps turning when the pointer was moving.
-    func endModelDrag(_ kind: ModelRules.Drag) {
-        guard isModelScope, kind == .orbit else { return }
+    /// The button went up, after a turn or a move: the core has to know in both cases, or it takes the camera as still
+    /// held and draws a big cloud in part. A turned model keeps turning when the pointer was moving. Said also when the
+    /// file changed during the drag: the hold is over for the next one too.
+    func endModelDrag() {
         player?.modelRelease()
     }
 
@@ -107,5 +108,9 @@ extension ControlsController {
     /// colours or shapes may be wrong.
     func announceModelWarnings(_ loaded: MediaInfo) {
         if ModelRules.hasMissingFiles(loaded) { osd(Strings.text(.modelMissingFiles), severity: .warning) }
+        // A Blender file shown without the modifiers only Blender can apply says so.
+        if let notice = ModelRules.modifierNotice(loaded) {
+            osd(Strings.format(ModelRules.modifierNoticeKey(notice.reason), ["names": notice.names]), severity: .warning)
+        }
     }
 }

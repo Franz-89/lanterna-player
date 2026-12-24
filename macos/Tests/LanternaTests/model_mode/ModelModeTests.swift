@@ -148,7 +148,7 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         var bar = BarModel()
         bar.hasMedia = true
         bar.profile = modelProfile
-        bar.modelView = ModelViewState(wireframe: true, autoRotate: false, layers: [.color], available: [.color, .glow])
+        bar.modelView = ModelViewState(wireframe: true, triangles: true, autoRotate: false, layers: [.color], available: [.color, .glow])
         edit(&bar)
         return bar
     }
@@ -201,7 +201,7 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         s.profile = modelProfile
         s.hasNext = true
         s.playlistCount = 3
-        s.model = ModelViewState(wireframe: true, autoRotate: false, layers: [.color], available: [.color, .glow])
+        s.model = ModelViewState(wireframe: true, triangles: true, autoRotate: false, layers: [.color], available: [.color, .glow])
         edit(&s)
         return s
     }
@@ -251,7 +251,7 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         #expect(firstKind == .check && firstChecked && !secondChecked)
         #expect(firstKey == nil && secondKey == nil)
         // A file with no layer has no submenu.
-        let none = model { $0.model = ModelViewState(wireframe: false, autoRotate: false, layers: [], available: []) }
+        let none = model { $0.model = ModelViewState(wireframe: false, triangles: true, autoRotate: false, layers: [], available: []) }
         #expect(layers(none) == nil)
     }
 
@@ -264,13 +264,17 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         }
         #expect(!MenuRules.isEnabled(.modelLayersMenu, facts), "layers without a file")
         facts.hasMedia = true
-        facts.model = ModelViewState(wireframe: false, autoRotate: false, layers: [.color], available: [.color, .glow])
+        facts.model = ModelViewState(wireframe: false, triangles: true, autoRotate: false, layers: [.color], available: [.color, .glow])
         for command in own + [.imageInfo, .fullscreen] { #expect(MenuRules.isEnabled(command, facts), "\(command)") }
         // The Layers submenu needs a layer to list, and shows no key either.
         #expect(MenuRules.isEnabled(.modelLayersMenu, facts) && MenuKey.of(.modelLayersMenu) == nil)
         facts.model?.available = []
         #expect(!MenuRules.isEnabled(.modelLayersMenu, facts))
         facts.model?.available = [.color, .glow]
+        // Edges mean nothing for a cloud of points.
+        facts.model?.triangles = false
+        #expect(!MenuRules.isEnabled(.modelWireframe, facts) && MenuRules.isEnabled(.modelAutoRotate, facts))
+        facts.model?.triangles = true
         for command in [MenuCommand.statistics, .repeatMenu, .volumeUp, .castMenu, .screenshot, .playPause] {
             #expect(!MenuRules.isEnabled(command, facts), "\(command)")
         }
@@ -286,7 +290,7 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         s.hasMedia = true
         s.profile = modelProfile
         s.loadId = 1
-        s.model = ModelViewState(wireframe: false, autoRotate: false, layers: layers, available: available)
+        s.model = ModelViewState(wireframe: false, triangles: true, autoRotate: false, layers: layers, available: available)
         return s
     }
 

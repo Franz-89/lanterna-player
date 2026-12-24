@@ -294,6 +294,8 @@ pub(super) struct Shared {
     pub(super) model: Mutex<Option<Arc<ModelView>>>,
     /// Counts the changes of `model`: an mpv event that was being handled while it changed is repaired.
     pub(super) model_epoch: AtomicU64,
+    /// The host holds a drag of the model: a model that opens meanwhile starts out moving.
+    pub(super) model_dragging: AtomicBool,
     /// The layers of the look the user has on, kept across models (a leaf lock): the next model opens
     /// with them. Not saved: the first model of a run has every layer on.
     pub(super) model_layers: Mutex<ModelLayers>,
@@ -348,6 +350,15 @@ pub(super) struct Shared {
     /// Held while mpv's `glsl-shaders` and `glsl-shader-opts` are read and written back
     /// (`shader_lists.rs`): the log hook, the 360 shader and the photo editor share them.
     pub(super) shader_list: Mutex<()>,
+    /// This state, for the threads it starts: they hold it only weakly. Set once, right after it is made.
+    pub(super) me: std::sync::OnceLock<std::sync::Weak<Shared>>,
+    /// How Blender is looked for when a Blender file opens; `None` looks on this system.
+    pub(super) blender: Option<crate::model3d::BlenderLookup>,
+    /// The worker that makes the model of the Blender file being opened (`blend_open.rs`). A leaf lock.
+    pub(super) blend_job: Mutex<Option<super::blend_open::BlendJob>>,
+    /// What a job that another open cancelled still held back (`Some(end of file held)`), until that
+    /// open has opened its file (it is dropped) or failed (it is released). A leaf lock.
+    pub(super) blend_carry: Mutex<Option<bool>>,
 }
 
 impl FileCtx {

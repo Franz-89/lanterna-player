@@ -7,6 +7,7 @@ use rayon::prelude::*;
 
 use super::format::ModelFormat;
 use super::layers::{ModelLayer, ModelLayers};
+use super::points::{CloudInfo, Point};
 
 /// One interleaved vertex: 36 bytes, the layout of the GPU vertex buffer.
 #[repr(C)]
@@ -348,9 +349,18 @@ pub enum Warning {
     IgnoredExtension(String),
     /// Parts of the file that were left out (for example degenerate faces).
     Skipped { what: String, count: usize },
+    /// A Blender file that Blender was asked to make the model of and could not: it shows as the
+    /// starting mesh the file holds, without its modifiers.
+    BlenderFailed,
+    /// A Blender file that names network addresses: Blender is not given it (opening it could reach the
+    /// servers it names), so it shows as the starting mesh the file holds.
+    BlendNetworkPaths,
+    /// Objects of a Blender file shown without what Blender computes for them: modifiers (`names`,
+    /// at most five) and kinds of object such as curves and text.
+    MissingModifiers { objects: u32, names: Vec<String> },
 }
 
-/// A loaded model: one vertex buffer, one index buffer, and the materials and textures its parts use.
+/// A loaded model: one vertex buffer, one index buffer (maybe empty: a scan is only points), and the materials and textures its parts use.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
     pub format: ModelFormat,
@@ -365,6 +375,9 @@ pub struct Scene {
     pub warnings: Vec<Warning>,
     /// The file has colours per vertex (set by the loaders, which know it without a scan).
     pub vertex_colors: bool,
+    /// Points drawn as small quads: a scan, or the points of a glTF. They may come with triangles.
+    pub points: Vec<Point>,
+    pub cloud: CloudInfo,
 }
 
 /// When a texture has to be decoded: the layers whose slots use it, and whether its alpha is needed
@@ -415,7 +428,7 @@ impl Scene {
     /// The layers the file really has, from its materials only (cheap). A layer that is absent
     /// changes nothing when switched, so the viewer does not offer it.
     pub fn layers(&self) -> ModelLayers {
-        let mut out = if self.vertex_colors {
+        let mut out = if self.vertex_colors || self.cloud.colors {
             ModelLayers::only(ModelLayer::Color)
         } else {
             ModelLayers::NONE

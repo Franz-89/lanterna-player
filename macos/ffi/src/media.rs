@@ -361,9 +361,10 @@ pub enum ModelFormat {
     Glb,
     Fbx,
     ThreeMf,
+    Blend,
 }
 
-mirror_enum!(lc::model3d::ModelFormat, ModelFormat; Obj, Stl, Ply, Gltf, Glb, Fbx, ThreeMf);
+mirror_enum!(lc::model3d::ModelFormat, ModelFormat; Obj, Stl, Ply, Gltf, Glb, Fbx, ThreeMf, Blend);
 
 /// Something that did not stop a 3D model from opening.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -374,6 +375,12 @@ pub enum ModelWarning {
     IgnoredExtension { name: String },
     /// Parts of the file that were left out (for example degenerate faces).
     Skipped { what: String, count: u64 },
+    /// A Blender file that Blender could not make the model of: it shows as the starting mesh the file holds.
+    BlenderFailed,
+    /// A Blender file that names network addresses: Blender was not given it, so it shows as the starting mesh.
+    BlendNetworkPaths,
+    /// Objects of a Blender file shown without their modifiers and the like (`names`: at most three).
+    MissingModifiers { objects: u32, names: Vec<String> },
 }
 
 impl From<lc::model3d::Warning> for ModelWarning {
@@ -388,6 +395,11 @@ impl From<lc::model3d::Warning> for ModelWarning {
                 what,
                 count: count as u64,
             },
+            W::BlenderFailed => ModelWarning::BlenderFailed,
+            W::BlendNetworkPaths => ModelWarning::BlendNetworkPaths,
+            W::MissingModifiers { objects, names } => {
+                ModelWarning::MissingModifiers { objects, names }
+            }
         }
     }
 }

@@ -100,6 +100,8 @@ mod layers {
             up: UpAxis::Y,
             warnings: Vec::<Warning>::new(),
             vertex_colors: false,
+            points: Vec::new(),
+            cloud: Default::default(),
         }
     }
 
@@ -293,6 +295,8 @@ mod needs {
             up: UpAxis::Y,
             warnings: Vec::new(),
             vertex_colors: false,
+            points: Vec::new(),
+            cloud: Default::default(),
         }
     }
 

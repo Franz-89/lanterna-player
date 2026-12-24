@@ -96,11 +96,17 @@ fn write_model_shaders(out: &Path) {
     write("model.150.frag", &shaders.glsl150.fragment.source);
     write("model.es300.vert", &shaders.gles300.vertex.source);
     write("model.es300.frag", &shaders.gles300.fragment.source);
+    write("points.150.vert", &shaders.points150.vertex.source);
+    write("points.150.frag", &shaders.points150.fragment.source);
+    write("points.es300.vert", &shaders.points_es300.vertex.source);
+    write("points.es300.frag", &shaders.points_es300.fragment.source);
     write("model.hlsl", &shaders.hlsl);
     let reflection = format!(
-        "{}{}",
+        "{}{}{}{}",
         shaders.glsl150.rust_constants("GLSL150"),
-        shaders.gles300.rust_constants("GLSL_ES300")
+        shaders.gles300.rust_constants("GLSL_ES300"),
+        shaders.points150.rust_constants("POINTS150"),
+        shaders.points_es300.rust_constants("POINTS_ES300")
     );
     write("model_shader_layout.rs", &reflection);
 }

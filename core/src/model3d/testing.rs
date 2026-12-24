@@ -125,3 +125,21 @@ pub(crate) fn ascii_stl(triangles: &[Triangle]) -> String {
 pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
+
+/// A scene with nothing in it, to put points into.
+pub(crate) fn empty_scene(format: super::ModelFormat) -> super::Scene {
+    super::Scene {
+        format,
+        vertices: Vec::new(),
+        indices: Vec::new(),
+        parts: Vec::new(),
+        materials: Vec::new(),
+        textures: Vec::new(),
+        bounds: super::Bounds::default(),
+        up: super::UpAxis::Y,
+        warnings: Vec::new(),
+        vertex_colors: false,
+        points: Vec::new(),
+        cloud: Default::default(),
+    }
+}

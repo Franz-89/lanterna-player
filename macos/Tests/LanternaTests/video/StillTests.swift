@@ -28,6 +28,8 @@ final class StillTests: XCTestCase {
         func onLogColorsUnavailable(file: String, reason: String) {}
         func onHdrPictureChanged(shown: Bool) {}
         func onPictureRotationSaved(written: Bool) {}
+        func onFilePreparing(preparing: Bool) {}
+        func onModelRefused(feature: String?) {}
     }
 
     private static let size = (width: 640, height: 400)

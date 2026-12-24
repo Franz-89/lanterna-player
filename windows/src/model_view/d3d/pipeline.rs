@@ -7,22 +7,29 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ZERO, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COMPARISON_LESS,
     D3D11_CULL_NONE, D3D11_DEPTH_STENCIL_DESC, D3D11_DEPTH_WRITE_MASK_ALL,
     D3D11_DEPTH_WRITE_MASK_ZERO, D3D11_FILL_SOLID, D3D11_FILL_WIREFRAME, D3D11_INPUT_ELEMENT_DESC,
-    D3D11_INPUT_PER_VERTEX_DATA, D3D11_RASTERIZER_DESC, D3D11_RENDER_TARGET_BLEND_DESC,
-    ID3D11BlendState, ID3D11DepthStencilState, ID3D11Device, ID3D11InputLayout, ID3D11PixelShader,
-    ID3D11RasterizerState, ID3D11VertexShader,
+    D3D11_INPUT_PER_INSTANCE_DATA, D3D11_INPUT_PER_VERTEX_DATA, D3D11_RASTERIZER_DESC,
+    D3D11_RENDER_TARGET_BLEND_DESC, ID3D11BlendState, ID3D11DepthStencilState, ID3D11Device,
+    ID3D11InputLayout, ID3D11PixelShader, ID3D11RasterizerState, ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R32G32B32_FLOAT,
+    DXGI_FORMAT_R8G8B8A8_SNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32G32_FLOAT,
+    DXGI_FORMAT_R32G32B32_FLOAT,
 };
 use windows::core::PCSTR;
 
 static VERTEX_BYTECODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_vs.dxbc"));
 static PIXEL_BYTECODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/model_ps.dxbc"));
+static POINT_VERTEX_BYTECODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/points_vs.dxbc"));
+static POINT_PIXEL_BYTECODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/points_ps.dxbc"));
 
 pub(super) struct Pipeline {
     pub vertex_shader: ID3D11VertexShader,
     pub pixel_shader: ID3D11PixelShader,
     pub layout: ID3D11InputLayout,
+    /// The points of a cloud: a quad per instance (`point_vs` and `point_fs`).
+    pub point_vertex_shader: ID3D11VertexShader,
+    pub point_pixel_shader: ID3D11PixelShader,
+    pub point_layout: ID3D11InputLayout,
     /// Triangles, no culling (the shader lights the side that faces the eye).
     pub solid: ID3D11RasterizerState,
     /// Triangles pushed back a little: the faces of the wireframe, which only fill the depth buffer.
@@ -54,26 +61,51 @@ impl Pipeline {
             let r = device.CreatePixelShader(PIXEL_BYTECODE, None, Some(&mut ps));
             let pixel_shader = created("create the pixel shader", r, ps)?;
 
-            let element =
-                |name: &'static [u8], index: u32, format, offset: u32| D3D11_INPUT_ELEMENT_DESC {
+            let element = |name: &'static [u8], index: u32, format, offset: u32, per_instance| {
+                D3D11_INPUT_ELEMENT_DESC {
                     SemanticName: PCSTR(name.as_ptr()),
                     SemanticIndex: index,
                     Format: format,
                     InputSlot: 0,
                     AlignedByteOffset: offset,
-                    InputSlotClass: D3D11_INPUT_PER_VERTEX_DATA,
-                    InstanceDataStepRate: 0,
-                };
+                    InputSlotClass: if per_instance {
+                        D3D11_INPUT_PER_INSTANCE_DATA
+                    } else {
+                        D3D11_INPUT_PER_VERTEX_DATA
+                    },
+                    InstanceDataStepRate: u32::from(per_instance),
+                }
+            };
             // The semantic of the generated HLSL is `LOC0`..`LOC3`.
             let elements = [
-                element(b"LOC\0", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0),
-                element(b"LOC\0", 1, DXGI_FORMAT_R32G32B32_FLOAT, 12),
-                element(b"LOC\0", 2, DXGI_FORMAT_R32G32_FLOAT, 24),
-                element(b"LOC\0", 3, DXGI_FORMAT_R8G8B8A8_UNORM, 32),
+                element(b"LOC\0", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, false),
+                element(b"LOC\0", 1, DXGI_FORMAT_R32G32B32_FLOAT, 12, false),
+                element(b"LOC\0", 2, DXGI_FORMAT_R32G32_FLOAT, 24, false),
+                element(b"LOC\0", 3, DXGI_FORMAT_R8G8B8A8_UNORM, 32, false),
             ];
             let mut layout = None;
             let r = device.CreateInputLayout(&elements, VERTEX_BYTECODE, Some(&mut layout));
             let layout = created("create the input layout", r, layout)?;
+
+            // A point: position, colour, normal, one per instance (`Point` of core).
+            let point_elements = [
+                element(b"LOC\0", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, true),
+                element(b"LOC\0", 1, DXGI_FORMAT_R8G8B8A8_UNORM, 12, true),
+                element(b"LOC\0", 2, DXGI_FORMAT_R8G8B8A8_SNORM, 16, true),
+            ];
+            let mut point_layout = None;
+            let r = device.CreateInputLayout(
+                &point_elements,
+                POINT_VERTEX_BYTECODE,
+                Some(&mut point_layout),
+            );
+            let point_layout = created("create the input layout of the points", r, point_layout)?;
+            let mut pvs = None;
+            let r = device.CreateVertexShader(POINT_VERTEX_BYTECODE, None, Some(&mut pvs));
+            let point_vertex_shader = created("create the vertex shader of the points", r, pvs)?;
+            let mut pps = None;
+            let r = device.CreatePixelShader(POINT_PIXEL_BYTECODE, None, Some(&mut pps));
+            let point_pixel_shader = created("create the pixel shader of the points", r, pps)?;
 
             let raster = |fill, bias: i32, slope: f32| -> Result<ID3D11RasterizerState, D3dError> {
                 let desc = D3D11_RASTERIZER_DESC {
@@ -139,6 +171,9 @@ impl Pipeline {
                 vertex_shader,
                 pixel_shader,
                 layout,
+                point_vertex_shader,
+                point_pixel_shader,
+                point_layout,
                 solid,
                 solid_biased,
                 wire,

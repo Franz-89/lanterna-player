@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::*;
 use crate::model3d::math::{Vec3, look_at, perspective};
 use crate::model3d::{
-    AlphaMode, Bounds, DepthRange, Material, ModelFormat, ModelLayers, Part, Scene, Texture,
+    AlphaMode, Bounds, DepthRange, Material, ModelFormat, ModelLayers, Part, Point, Scene, Texture,
     TextureRef, TextureRole, TextureSource, UpAxis, Vertex, Wrap,
 };
 
@@ -39,6 +39,8 @@ fn scene_of(vertices: Vec<Vertex>, indices: Vec<u32>, materials: Vec<Material>) 
         up: UpAxis::Y,
         warnings: Vec::new(),
         vertex_colors: false,
+        points: Vec::new(),
+        cloud: Default::default(),
     }
 }
 
@@ -79,6 +81,7 @@ fn front() -> ModelFrame {
         light: light_for_view(&view),
         wireframe: false,
         layers: ModelLayers::ALL,
+        point_budget: usize::MAX,
     }
 }
 
@@ -425,4 +428,79 @@ fn many_textures_keep_the_same_memory_as_a_few() {
         assert!(texels::side_for(count) >= 8);
     }
     assert_eq!(texels::side_for(0), texels::MAX_SIDE);
+}
+
+fn cloud_of(points: Vec<Point>, size: f32) -> Scene {
+    let mut scene = scene_of(Vec::new(), Vec::new(), Vec::new());
+    scene.parts.clear();
+    scene.points = points;
+    scene.cloud = crate::model3d::CloudInfo {
+        size,
+        colors: true,
+        ..Default::default()
+    };
+    scene
+}
+
+#[test]
+fn a_cloud_is_drawn_where_its_points_are_and_the_nearer_point_wins() {
+    let at = |x: f32, z: f32, c: [u8; 4]| Point::new([x, 0.0, z], c, None);
+    // 0.4 units at 5 units away with a 45 degree view: about 10 pixels in 64.
+    let image = render_frame(
+        &cloud_of(vec![at(-1.0, 0.0, RED), at(1.0, 0.0, BLUE)], 0.4),
+        &front(),
+        SIZE,
+        SIZE,
+    );
+    assert!(!is_background(pixel(&image, 32 - 16, 32)));
+    assert!(is_background(pixel(&image, 32, 32)));
+    assert!(pixel(&image, 32 - 16, 32)[0] > 200 && pixel(&image, 32 + 16, 32)[2] > 200);
+    let both =
+        |first, second| render_frame(&cloud_of(vec![first, second], 0.4), &front(), SIZE, SIZE);
+    let (near, far) = (at(0.0, 1.0, RED), at(0.0, -1.0, BLUE));
+    let (a, b) = (both(near, far), both(far, near));
+    assert_eq!(a, b);
+    assert!(pixel(&a, 32, 32)[0] > 200 && pixel(&a, 32, 32)[2] < 60);
+}
+
+#[test]
+fn points_hide_behind_a_triangle_in_front_of_them() {
+    let (v, i) = triangle([[-3., -3., 1.], [3., -3., 1.], [0., 3., 1.]], BLUE);
+    let mut scene = scene_of(v, i, vec![unlit()]);
+    scene.points = vec![
+        Point::new([0.0, 0.0, 0.0], RED, None),
+        Point::new([0.0, 0.0, 2.0], RED, None),
+    ];
+    scene.cloud = crate::model3d::CloudInfo {
+        size: 0.3,
+        colors: true,
+        ..Default::default()
+    };
+    let image = render_frame(&scene, &front(), SIZE, SIZE);
+    // The point at z = 2 is in front of the triangle at z = 1, the one at z = 0 is behind it.
+    assert_eq!(pixel(&image, 32, 32)[0], 255);
+    scene.points.remove(1);
+    let image = render_frame(&scene, &front(), SIZE, SIZE);
+    assert_eq!(pixel(&image, 32, 32), [0, 0, 255]);
+}
+
+#[test]
+fn colour_off_ramps_a_cloud_without_normals_and_makes_clay_of_a_lit_one() {
+    use crate::model3d::{ModelLayer, ModelLayers};
+    let frame = ModelFrame {
+        layers: ModelLayers::ALL.toggled(ModelLayer::Color),
+        ..front()
+    };
+    let at = |y: f32, normal| Point::new([0.0, y, 0.0], RED, normal);
+    let mut scene = cloud_of(vec![at(-1.0, None), at(1.0, None)], 0.6);
+    scene.cloud.ramp = [0.0, 0.5, 0.0, 0.5];
+    let image = render_frame(&scene, &frame, SIZE, SIZE);
+    let (high, low) = (pixel(&image, 32, 32 - 14), pixel(&image, 32, 32 + 14));
+    assert!(high[0] > low[0] + 20, "{low:?} {high:?}");
+    assert_eq!(low[0], low[1], "grey, not red");
+    let normal = Some([0.0, 0.0, 1.0]);
+    let lit = cloud_of(vec![at(-1.0, normal), at(1.0, normal)], 0.6);
+    let image = render_frame(&lit, &frame, SIZE, SIZE);
+    let (a, b) = (pixel(&image, 32, 32 - 14), pixel(&image, 32, 32 + 14));
+    assert!(a[0].abs_diff(b[0]) <= 3 && a[0] == a[1], "{a:?} {b:?}");
 }

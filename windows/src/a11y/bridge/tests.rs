@@ -313,6 +313,7 @@ fn a_layer_row_of_a_model_gear_is_a_switch_that_a_screen_reader_hears_change() {
             profile: MediaProfile::for_kind(lanterna_core::MediaKind::Model),
             model: Some(ModelViewState {
                 wireframe: false,
+                triangles: true,
                 auto_rotate: false,
                 layers,
                 available: ModelLayers::only(ModelLayer::Color).with(ModelLayer::Glow),

@@ -24,6 +24,8 @@ pub enum InfoField {
     Triangles,
     /// A 3D model: vertices.
     Vertices,
+    /// A 3D model: the points of a cloud.
+    Points,
     /// A 3D model: parts drawn with one material each.
     Parts,
     /// A 3D model: texture images.

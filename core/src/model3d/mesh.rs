@@ -6,6 +6,7 @@ use rayon::prelude::*;
 use super::error::ModelError;
 use super::format::ModelFormat;
 use super::normals;
+use super::points::PointsBuild;
 use super::scene::{Bounds, Material, Part, Scene, Texture, UpAxis, Vertex, Warning};
 
 /// Meshes with more triangles than this are processed on all cores; below it the thread hand-off
@@ -93,6 +94,8 @@ pub(crate) struct MeshBuild {
     pub unique_positions: bool,
     /// The file has colours per vertex.
     pub vertex_colors: bool,
+    /// The points of the file (a scan has nothing else).
+    pub points: PointsBuild,
 }
 
 impl MeshBuild {
@@ -109,13 +112,21 @@ impl MeshBuild {
             has_normals: false,
             unique_positions: false,
             vertex_colors: false,
+            points: PointsBuild::default(),
         }
     }
 
     pub fn finish(mut self) -> Result<Scene, ModelError> {
         self.indices.truncate(self.indices.len() / 3 * 3);
-        if self.vertices.is_empty() || self.indices.is_empty() {
+        let has_triangles = !self.vertices.is_empty() && !self.indices.is_empty();
+        if !has_triangles && self.points.is_empty() {
             return Err(ModelError::Empty);
+        }
+        if !has_triangles {
+            self.vertices = Vec::new();
+            self.indices = Vec::new();
+            self.parts = Vec::new();
+            return self.into_scene(Bounds::default(), false);
         }
         let n = self.vertices.len();
         if self.indices.par_iter().any(|&i| i as usize >= n) {
@@ -143,7 +154,12 @@ impl MeshBuild {
             });
         }
         let bounds = Bounds::from_vertices(&self.vertices);
-        Ok(Scene {
+        self.into_scene(bounds, true)
+    }
+
+    fn into_scene(mut self, bounds: Bounds, has_triangles: bool) -> Result<Scene, ModelError> {
+        let points = std::mem::take(&mut self.points);
+        let mut scene = Scene {
             format: self.format,
             vertices: self.vertices,
             indices: self.indices,
@@ -154,6 +170,10 @@ impl MeshBuild {
             up: self.up,
             warnings: self.warnings,
             vertex_colors: self.vertex_colors,
-        })
+            points: Vec::new(),
+            cloud: Default::default(),
+        };
+        points.attach(&mut scene, has_triangles)?;
+        Ok(scene)
     }
 }

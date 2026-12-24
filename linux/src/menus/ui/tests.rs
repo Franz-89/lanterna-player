@@ -121,6 +121,7 @@ fn each_layer_of_a_model_has_its_own_check_action_and_key() {
             has_media: true,
             profile: MediaProfile::for_kind(MediaKind::Model),
             model: Some(ModelViewState {
+                triangles: true,
                 wireframe: false,
                 auto_rotate: false,
                 layers: ModelLayers::only(ModelLayer::Color),

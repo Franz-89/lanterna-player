@@ -3,8 +3,11 @@
 
 use super::load::LoadedModel;
 use super::*;
-use crate::model3d::{DepthRange, ModelFrame, ModelLayer, ModelLayers, OrbitCamera, Scene};
+use crate::model3d::{
+    DepthRange, MIN_BUDGET, MOVING_BUDGET, ModelFrame, ModelLayer, ModelLayers, OrbitCamera, Scene,
+};
 use crate::video360::look::ZOOM_STEP;
+use std::time::{Duration, Instant};
 
 /// The slow turntable, degrees per second.
 pub const AUTO_ROTATE_DEG_PER_SEC: f64 = 20.0;
@@ -23,6 +26,8 @@ pub struct ModelViewState {
     pub layers: ModelLayers,
     /// The layers the file has: only these can be switched.
     pub available: ModelLayers,
+    /// The file has triangles: only then does the wireframe mean anything (a cloud has no edges).
+    pub triangles: bool,
 }
 
 struct ViewCtl {
@@ -32,6 +37,19 @@ struct ViewCtl {
     /// The layers the user has on, for every layer (also the ones this file lacks, which keep the
     /// choice for the next file).
     layers: ModelLayers,
+    /// A drag (orbit or pan) is on.
+    dragging: bool,
+    /// The last tick found the camera moving: when it stops, the picture is drawn once more, whole.
+    was_moving: bool,
+    /// When the camera was last moved by an input that is not a drag (a wheel step, a key): a big
+    /// cloud counts as moving for `SETTLE` after it.
+    moved_at: Option<Instant>,
+    /// Points a moving frame draws of a big cloud, adapted to the time between frames.
+    budget: usize,
+    /// When the last frame of the movement under way was asked for.
+    last_frame: Option<Instant>,
+    /// Inputs that moved the camera since that frame: two or more mean the moves queued up.
+    moves: u32,
     /// Something changed that the host has not drawn yet.
     dirty: bool,
     /// When the animations were last advanced; `None` while none runs.
@@ -47,8 +65,19 @@ pub struct ModelView {
     pub scene: Arc<Scene>,
     /// The layers the file has (`Scene::layers`, worked out once).
     available: ModelLayers,
+    /// The cloud has more points than a moving frame needs to draw whole: only then do the budget
+    /// and the settling after a step matter.
+    big_cloud: bool,
     ctl: Mutex<ViewCtl>,
 }
+
+/// A big cloud is drawn whole once the camera has been still this long.
+const SETTLE: Duration = Duration::from_millis(150);
+/// Frames of a drag or an animation further apart than this are not one movement.
+const SAME_MOVEMENT: Duration = Duration::from_millis(100);
+/// Frames slower than this halve the budget, quicker than `FAST_FRAME` give it back.
+const SLOW_FRAME: Duration = Duration::from_millis(25);
+const FAST_FRAME: Duration = Duration::from_millis(20);
 
 /// A viewport the maths can use: positive and finite sides. Input in any other (a window that is being
 /// created or hidden) is ignored.
@@ -67,17 +96,35 @@ impl ModelView {
         let camera = OrbitCamera::new(&scene.bounds, scene.up, 1.0);
         Self {
             available: scene.layers(),
+            big_cloud: scene.point_count() > MIN_BUDGET,
             scene: Arc::new(scene),
             ctl: Mutex::new(ViewCtl {
                 camera,
                 wireframe: false,
                 auto_rotate: false,
                 layers,
+                dragging: false,
+                was_moving: false,
+                moved_at: None,
+                budget: MOVING_BUDGET,
+                last_frame: None,
+                moves: 0,
                 dirty: true,
                 last_tick: None,
                 fit_aspect: 1.0,
             }),
         }
+    }
+
+    /// The host holds a drag already when the model opens: the new view starts out moving.
+    pub fn set_dragging(&self, on: bool) {
+        self.change(|c| c.dragging = on);
+    }
+
+    /// An input moved the camera: it counts as moving for a moment.
+    fn moved(c: &mut ViewCtl) {
+        c.moved_at = Some(Instant::now());
+        c.moves += 1;
     }
 
     fn change(&self, f: impl FnOnce(&mut ViewCtl)) {
@@ -94,6 +141,7 @@ impl ModelView {
             auto_rotate: c.auto_rotate,
             layers: c.layers.intersection(self.available),
             available: self.available,
+            triangles: self.scene.has_triangles(),
         }
     }
 
@@ -115,6 +163,7 @@ impl ModelView {
     pub fn begin_drag(&self) {
         self.change(|c| {
             c.auto_rotate = false;
+            c.dragging = true;
             c.camera.begin_drag();
         });
     }
@@ -126,7 +175,10 @@ impl ModelView {
         let Some((w, h)) = sane_viewport(viewport) else {
             return;
         };
-        self.change(|c| c.camera.orbit_drag_at(dx, dy, w, h, now));
+        self.change(|c| {
+            Self::moved(c);
+            c.camera.orbit_drag_at(dx, dy, w, h, now);
+        });
     }
 
     /// Moves the model in the view plane so the point under the pointer follows it.
@@ -134,12 +186,18 @@ impl ModelView {
         let Some(viewport) = sane_viewport(viewport) else {
             return;
         };
-        self.change(|c| c.camera.pan_drag(dx, dy, viewport));
+        self.change(|c| {
+            Self::moved(c);
+            c.camera.pan_drag(dx, dy, viewport);
+        });
     }
 
     /// The drag ends at `now`: the model keeps turning when the pointer was moving.
     pub fn release(&self, now: f64) {
-        self.change(|c| c.camera.release(now));
+        self.change(|c| {
+            c.dragging = false;
+            c.camera.release(now);
+        });
     }
 
     /// Zooms by wheel notches (positive in) towards `pointer`, pixels from the top left of the viewport.
@@ -147,7 +205,10 @@ impl ModelView {
         let Some(viewport) = sane_viewport(viewport) else {
             return;
         };
-        self.change(|c| c.camera.zoom_at(steps, pointer, viewport));
+        self.change(|c| {
+            Self::moved(c);
+            c.camera.zoom_at(steps, pointer, viewport);
+        });
     }
 
     /// Zooms by a factor (above 1 in), as a pinch gives it, towards `pointer`. A factor that is not a
@@ -163,6 +224,7 @@ impl ModelView {
     pub fn key_orbit(&self, dyaw_steps: f64, dpitch_steps: f64) {
         self.change(|c| {
             c.auto_rotate = false;
+            Self::moved(c);
             c.camera.key_orbit(dyaw_steps, dpitch_steps);
         });
     }
@@ -172,9 +234,12 @@ impl ModelView {
         self.change(|c| c.camera.reset_animated());
     }
 
-    /// Draws the edges of the triangles instead of their faces.
+    /// Draws the edges of the triangles instead of their faces. A scene without triangles has no
+    /// edges: nothing changes.
     pub fn set_wireframe(&self, on: bool) {
-        self.change(|c| c.wireframe = on);
+        if self.scene.has_triangles() {
+            self.change(|c| c.wireframe = on);
+        }
     }
 
     /// Starts or stops the slow turntable (it also stops by itself when the user drags).
@@ -182,10 +247,23 @@ impl ModelView {
         self.change(|c| c.auto_rotate = on);
     }
 
-    /// Whether [`ModelView::tick`] has to be called again soon: a reset or coasting runs, or the turntable.
+    /// Whether [`ModelView::tick`] has to be called again soon: a reset or coasting runs, or the turntable, or the
+    /// last picture of a big cloud was drawn in part. The host asks after it has drawn, when the moment to settle may
+    /// just be over: the last tick still found the camera moving, so the whole picture is yet to come.
     pub fn is_animating(&self) -> bool {
         let c = lock(&self.ctl);
-        c.auto_rotate || c.camera.is_animating()
+        let partial = self.big_cloud && c.was_moving && !c.dragging;
+        c.auto_rotate || c.camera.is_animating() || self.settling(&c) || partial
+    }
+
+    /// A big cloud is still drawn in part: a step moved the camera less than `SETTLE` ago.
+    fn settling(&self, c: &ViewCtl) -> bool {
+        self.big_cloud && c.moved_at.is_some_and(|t| t.elapsed() < SETTLE)
+    }
+
+    /// The camera is moving: a drag, an animation, the turntable, or a step a moment ago.
+    fn moving(&self, c: &ViewCtl) -> bool {
+        c.dragging || c.auto_rotate || c.camera.is_animating() || self.settling(c)
     }
 
     /// Advances the animations to `now` seconds on the host's clock and returns whether the picture
@@ -204,6 +282,9 @@ impl ModelView {
         }
         c.last_tick =
             (now.is_finite() && (c.auto_rotate || c.camera.is_animating())).then_some(now);
+        // A picture that was drawn in part while the camera moved is drawn whole once it rests.
+        let moving = self.moving(&c);
+        changed |= std::mem::replace(&mut c.was_moving, moving) && !moving;
         std::mem::take(&mut c.dirty) | changed
     }
 
@@ -220,16 +301,59 @@ impl ModelView {
             c.camera.refit(fit);
         }
         let view = c.camera.view_matrix();
+        let budget = self.next_budget(&mut c, Instant::now());
         ModelFrame {
             view,
             projection: c.camera.projection_matrix(aspect, depth),
             eye: c.camera.eye_position(),
             light: crate::model3d::light_for_view(&view),
-            wireframe: c.wireframe,
+            wireframe: c.wireframe && self.scene.has_triangles(),
             // A layer the file lacks changes nothing when it is off, but a look "off" is not the
             // plain one (colour off is clay): the frame has it on.
             layers: c.layers.union(self.available.complement()),
+            point_budget: budget,
         }
+    }
+}
+
+impl ModelView {
+    /// The points the next frame may draw. While the camera moves continuously (a drag, an
+    /// animation, the turntable) the time since the last frame tells how fast the renderer is: a
+    /// frame that came later than `SLOW_FRAME` halves the budget when the renderer was the
+    /// bottleneck (an animation, the turntable or inertia, where frames are asked for all the time,
+    /// or a drag with two or more moves queued since the last frame); with one move per frame the
+    /// gap is the user's pace and says nothing. One sooner than `FAST_FRAME` gives a quarter back,
+    /// between `MIN_BUDGET` and `MOVING_BUDGET`. A single step (a wheel notch, a key) says nothing
+    /// about the speed either. At rest: all points.
+    fn next_budget(&self, c: &mut ViewCtl, now: Instant) -> usize {
+        if !self.big_cloud || !self.moving(c) {
+            // Every movement starts from the most: a step has no frame time to learn from, and
+            // the slow frames of an earlier drag may have been the user's pace, not the renderer's.
+            c.last_frame = None;
+            c.budget = MOVING_BUDGET;
+            return usize::MAX;
+        }
+        let animated = c.auto_rotate || c.camera.is_animating();
+        let continuous = c.dragging || animated;
+        let queued = std::mem::take(&mut c.moves) >= 2;
+        if let (true, Some(before)) = (continuous, c.last_frame.replace(now)) {
+            let dt = now.duration_since(before);
+            if dt < SAME_MOVEMENT {
+                c.budget = if dt > SLOW_FRAME {
+                    if !(animated || queued) {
+                        return c.budget;
+                    }
+                    (c.budget / 2).max(MIN_BUDGET)
+                } else if dt < FAST_FRAME {
+                    (c.budget + c.budget / 4).min(MOVING_BUDGET)
+                } else {
+                    c.budget
+                };
+            }
+        } else if !continuous {
+            c.last_frame = None;
+        }
+        c.budget
     }
 }
 
@@ -242,6 +366,9 @@ impl Shared {
     /// The one place that opens or closes the model slot. The caller holds the `file` lock (`_file`), so
     /// the slot changes together with the rest of the load.
     pub(super) fn set_model(&self, _file: &mut FileCtx, model: Option<Arc<ModelView>>) {
+        if let Some(view) = &model {
+            view.set_dragging(self.model_dragging.load(Ordering::SeqCst));
+        }
         *lock(&self.model) = model;
         self.model_epoch.fetch_add(1, Ordering::SeqCst);
     }
@@ -280,6 +407,7 @@ impl Shared {
         playlist: Option<FolderPlaylist>,
         model: LoadedModel,
     ) -> Result<()> {
+        self.cancel_blend();
         self.record_resume(f);
         let prev_iv = {
             let mut iv = lock(&self.image_view);
@@ -471,6 +599,7 @@ impl Player {
 
     /// A drag of the model starts (see [`ModelView::begin_drag`]).
     pub fn model_begin_drag(&self) {
+        self.shared.model_dragging.store(true, Ordering::SeqCst);
         self.with_model(ModelView::begin_drag);
     }
 
@@ -487,6 +616,7 @@ impl Player {
 
     /// The drag ends (see [`ModelView::release`]).
     pub fn model_release(&self, now: f64) {
+        self.shared.model_dragging.store(false, Ordering::SeqCst);
         self.with_model(|m| m.release(now));
     }
 

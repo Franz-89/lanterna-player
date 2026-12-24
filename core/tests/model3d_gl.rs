@@ -67,6 +67,8 @@ fn scene_of(vertices: Vec<Vertex>, indices: Vec<u32>, materials: Vec<Material>) 
         up: UpAxis::Y,
         warnings: vec![],
         vertex_colors: false,
+        points: Vec::new(),
+        cloud: Default::default(),
     }
 }
 
@@ -80,6 +82,7 @@ fn front_frame(aspect: f64, wireframe: bool) -> ModelFrame {
         light: [0.0, 0.0, 1.0],
         wireframe,
         layers: ModelLayers::ALL,
+        point_budget: usize::MAX,
     }
 }
 
@@ -112,6 +115,7 @@ fn orbit_frame(scene: &Scene, aspect: f64, wireframe: bool) -> ModelFrame {
         light: light_of(&view),
         wireframe,
         layers: ModelLayers::ALL,
+        point_budget: usize::MAX,
     }
 }
 
@@ -414,7 +418,7 @@ fn snapshot(gl: &glow::Context, es: bool) -> Vec<i32> {
         let mut range = [0.0f32; 2];
         gl.get_parameter_f32_slice(glow::DEPTH_RANGE, &mut range);
         v.extend(range.map(|x| (x * 1000.0) as i32));
-        for i in 0..2 {
+        for i in 0..3 {
             v.push(gl.get_parameter_indexed_i32(glow::UNIFORM_BUFFER_BINDING, i));
         }
         v
@@ -1052,6 +1056,7 @@ fn inside_frame(scene: &Scene, aspect: f64, at: ([f32; 3], [f32; 3])) -> ModelFr
         light: light_of(&view),
         wireframe: false,
         layers: ModelLayers::ALL,
+        point_budget: usize::MAX,
     }
 }
 
@@ -1263,20 +1268,21 @@ fn compressed_samples_look_like_their_plain_variants() {
     canvas.delete(gl);
 }
 
-/// Every FBX and 3MF sample drawn from the orbit view into `$LANTERNA_FORMATS_OUT`, with what the
-/// loader found; a model that loads must not come out empty.
-#[test]
-#[ignore = "writes pictures; needs samples/models/fbx, samples/models/3mf and LANTERNA_FORMATS_OUT"]
-fn fbx_and_3mf_samples_are_drawn() {
-    fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Every sample of the given folders and extensions drawn from the orbit view into
+/// `$LANTERNA_FORMATS_OUT`, with what the loader found; a model that loads must not come out empty.
+fn draw_samples(folders: &[&str], extensions: &[&str]) {
+    fn files(dir: &Path, extensions: &[&str], out: &mut Vec<PathBuf>) {
         let Ok(read) = std::fs::read_dir(dir) else {
             return;
         };
         for entry in read.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                files(&path, out);
-            } else if path.extension().is_some_and(|e| e == "fbx" || e == "3mf") {
+                files(&path, extensions, out);
+            } else if path
+                .extension()
+                .is_some_and(|e| extensions.iter().any(|x| e == *x))
+            {
                 out.push(path);
             }
         }
@@ -1286,8 +1292,9 @@ fn fbx_and_3mf_samples_are_drawn() {
         return;
     };
     let mut samples = Vec::new();
-    files(&models_dir().join("fbx"), &mut samples);
-    files(&models_dir().join("3mf"), &mut samples);
+    for folder in folders {
+        files(&models_dir().join(folder), extensions, &mut samples);
+    }
     samples.sort();
     let context = context_or_skip!();
     let gl = &context.gl;
@@ -1301,6 +1308,7 @@ fn fbx_and_3mf_samples_are_drawn() {
         for path in samples {
             let name = path.file_stem().unwrap().to_string_lossy().into_owned();
             let kind = path.extension().unwrap().to_string_lossy().into_owned();
+            let started = std::time::Instant::now();
             let scene = match model3d::load(&path) {
                 Ok(scene) => scene,
                 Err(e) => {
@@ -1308,6 +1316,7 @@ fn fbx_and_3mf_samples_are_drawn() {
                     continue;
                 }
             };
+            let loaded = started.elapsed();
             let frame = orbit_frame(&scene, aspect, false);
             let pixels = picture(&mut renderer, gl, &canvas, &scene, &frame, size);
             write_png(
@@ -1324,16 +1333,31 @@ fn fbx_and_3mf_samples_are_drawn() {
                 .filter(|p| [p[0], p[1], p[2]] != corner)
                 .count();
             eprintln!(
-                "{kind} {name}: {} triangles, {} materials, {} textures, {drawn} pixels drawn",
+                "{kind} {name}: {} triangles, {} materials, {} textures, {drawn} pixels drawn, loaded in {loaded:?}, warnings {:?}",
                 scene.triangle_count(),
                 scene.materials.len(),
-                scene.textures.len()
+                scene.textures.len(),
+                scene.warnings
             );
             assert!(drawn > 100, "{name} came out empty");
         }
         renderer.delete();
     }
     canvas.delete(gl);
+}
+
+/// Every FBX and 3MF sample drawn from the orbit view.
+#[test]
+#[ignore = "writes pictures; needs samples/models/fbx, samples/models/3mf and LANTERNA_FORMATS_OUT"]
+fn fbx_and_3mf_samples_are_drawn() {
+    draw_samples(&["fbx", "3mf"], &["fbx", "3mf"]);
+}
+
+/// Every Blender sample drawn from the orbit view.
+#[test]
+#[ignore = "writes pictures; needs samples/models/blend and LANTERNA_FORMATS_OUT"]
+fn blend_samples_are_drawn() {
+    draw_samples(&["blend"], &["blend"]);
 }
 
 /// The time of one frame at 2560 x 1440 for the biggest samples (release build advised).
