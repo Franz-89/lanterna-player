@@ -289,6 +289,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         // Turning the picture a quarter changes its shape: the window follows, as it does when a file opens.
         controls.onLogColorsChanged = { [weak self] in self?.renderer?.logColorsChanged() }
+        controls.onHoldPicture = { [weak self] in self?.renderer?.holdPicture() }
+        controls.onReleasePicture = { [weak self] hold in self?.renderer?.releasePicture(hold) }
         controls.onRotated = { [weak self] info in
             guard let self else { return }
             // A picture keeps the window the way the user has it; a video takes the new shape.
@@ -325,6 +327,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 nowPlaying?.stepsChanged(hasPrevious: self.controls.canStep(forward: false), hasNext: self.controls.canStep(forward: true))
             }
             nowPlaying?.stateChanged(state)
+            // Playing again: the picture moves at once, whatever was being put in place.
+            if !state.paused { self?.renderer?.releasePicture(nil) }
             self?.updateSleepInhibitor()
             self?.recent.stateChanged(state)
         }
