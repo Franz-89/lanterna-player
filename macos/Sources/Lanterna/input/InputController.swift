@@ -294,6 +294,7 @@ final class InputController {
             cancelPendingPause()
             controls.beginModelDrag()
             modelDrag = (kind, press.locationInWindow)
+            controls.videoDragging = true
             stepModelDrag(to: event.locationInWindow)
             return
         }
@@ -377,6 +378,7 @@ final class InputController {
 
     private func beginPan(from location: NSPoint) {
         panLast = location
+        controls.videoDragging = true
         NSCursor.closedHand.push()
     }
 
@@ -414,10 +416,10 @@ final class InputController {
         if modelDrag != nil {
             modelDrag = nil
             controls.endModelDrag()
-            return
+            return dragEnded()
         }
-        if endPan() { return }
-        if controls.look.endDrag(coast: true) { return }
+        if endPan() { return dragEnded() }
+        if controls.look.endDrag(coast: true) { return dragEnded() }
         // A click on a file without click-to-pause pauses nothing.
         guard !dragged, pressEvent?.clickCount == 1, event.clickCount == 1, controls.hasMedia, controls.profile.clickToPause else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -426,6 +428,12 @@ final class InputController {
         }
         pendingPause = work
         DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+    }
+
+    /// A drag on the video ended: it held the controls, so the idle countdown starts again.
+    private func dragEnded() {
+        controls.videoDragging = false
+        controls.reschedule()
     }
 
     private func cancelPendingPause() {
@@ -438,7 +446,6 @@ final class InputController {
     /// Wheel: one volume step (zoom step on a 360 video) per notch. Trackpad: vertical changes the volume or zooms, horizontal seeks in
     /// proportion to the distance (keyframes while the fingers move, an exact seek when they lift).
     func scrollWheel(_ event: NSEvent) {
-        guard controls.hasMedia else { return }
         let inverted = event.isDirectionInvertedFromDevice
         let up = inverted ? -event.scrollingDeltaY : event.scrollingDeltaY
         let forward = inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
@@ -446,6 +453,8 @@ final class InputController {
         let target = wheelTarget(
             model: controls.isModelScope, is360: controls.look.is360, imageZoom: controls.isImageScope && !controls.look.is360,
             command: event.modifierFlags.contains(.command), overVolumeControl: isOverVolumeControl(event))
+        // With no file open only the volume answers.
+        guard controls.hasMedia || target == .volume else { return }
         if target == .imageZoom {
             scrollImage(event, up: up)
             return
@@ -462,7 +471,7 @@ final class InputController {
         if event.phase.contains(.began) || event.phase.contains(.mayBegin) { finishScroll(); scroll.reset() }
         let steps = scroll.add(forward: forward, up: up)
         if steps != 0 { applyWheel(target, steps: steps) }
-        if scroll.axis == .horizontal { seekWithScroll() }
+        if scroll.axis == .horizontal, controls.hasMedia { seekWithScroll() }
         if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
             finishScroll()
         } else {

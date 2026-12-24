@@ -30,7 +30,7 @@ CONTRACT:
 - Language matching accepts ISO 639-1, 639-2 (B and T) and English names, strips region (`pt-BR`); the table `LANGUAGES` holds 25 languages, `TrackLanguage` 20 with interface names (`track_language_key` takes exact codes only).
 - Label: language name + title when the title adds something, language alone, title alone, or "Track N" (`TrackLabelParts`); the words come from the app's catalog through core `common::messages::track_label` (windows/kit/src/i18n/strings.rs and linux/src/i18n.rs call it; macOS `Strings.trackLabel` calls the `trackLabelText` export).
 - Subtitle extensions for pickers: `SUBTITLE_EXTENSIONS` (features/media-formats).
-- macOS exposes the helpers by UniFFI (`nextTrackId`, `preferredLanguageOptions`, `subtitleExtensions`).
+- macOS exposes the helpers by UniFFI (`nextTrackId`, `preferredLanguageOptions`, `subtitleExtensions`). macOS offers the synchronization with audio only while no file is loading (`SubtitleSyncUI.isAvailable`).
 RULES:
 - Windows queues primary, menu audio and secondary track choices with the active load timestamp and source path.
 - Initial track choice happens inside the hook before decoders exist. Restoring added tracks and changing any track preference use the file lock so a load cannot slip between mpv and the store.

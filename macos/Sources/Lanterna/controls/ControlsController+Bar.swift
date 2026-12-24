@@ -107,7 +107,14 @@ extension ControlsController {
         bar.volume.onAccessibilitySet = { [weak self] f in self?.setVolume(f) }
         bar.onAccessibilityFocus = { [weak self] in self?.activity() }
         bar.onControlHover = { [weak self] control, inside in self?.barHover(control, inside: inside) }
+        for prompt in [view.skipPrompt, view.nextPrompt] {
+            prompt.onHover = { [weak self, weak prompt] inside in
+                guard let prompt else { return }
+                self?.barHover(prompt, inside: inside)
+            }
+        }
         view.compass.onAccessibilityFocus = { [weak self] in self?.activity() }
+        view.compass.onPressEnded = { [weak self] in self?.reschedule() }
     }
 
     /// The speaker button and the mute key.
@@ -124,11 +131,12 @@ extension ControlsController {
     var volumeRange: Double { volumeLimit(casting: cast.isActive) }
 
     /// `fraction` of the slider's whole range (0...1).
-    func setVolume(_ fraction: Double) {
+    /// `raising` is off for a step down, which leaves a mute on.
+    func setVolume(_ fraction: Double, raising: Bool = true) {
         if passthroughVolumeNotice() { return }
         // The slider goes back to the volume of the TV.
         guard cast.commandsWork else { return syncBar() }
-        applyVolume((fraction * volumeRange).rounded(), raising: true)
+        applyVolume((fraction * volumeRange).rounded(), raising: raising)
     }
 
     /// Sets the volume in percent from the slider, a key or the wheel; turning it up also ends a mute.
@@ -156,7 +164,7 @@ extension ControlsController {
     /// VoiceOver's increment/decrement on the volume slider: the volume step of the settings.
     private func accessibilityVolume(_ direction: Int) {
         let step = Double(player?.settings?.volumeStep ?? 5) * Double(direction)
-        setVolume(min(max(state.volume + step, 0), volumeRange) / volumeRange)
+        setVolume(min(max(state.volume + step, 0), volumeRange) / volumeRange, raising: direction > 0)
         activity()
     }
 

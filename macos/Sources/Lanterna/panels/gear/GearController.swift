@@ -239,7 +239,7 @@ final class GearController: NSObject {
         if panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { return false }
         if SettingsController.isOnWindowButton(event.locationInWindow, in: window) { return false }
         close()
-        return event.type == .leftMouseDown
+        return SettingsController.isSpentByClosing(event)
     }
 
     // MARK: Motion

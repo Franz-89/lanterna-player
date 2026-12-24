@@ -180,6 +180,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let request = MediaFiles.request(from: urls) else { return }
         open(request)
+        // Activating the app leaves a minimised window in the Dock. Before the window exists there is nothing to raise.
+        if window?.isMiniaturized == true {
+            window.deminiaturize(nil)
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     // MARK: Window and player
@@ -286,8 +291,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 // An address that failed already said so, with its own message.
                 if addressFailed { addressFailed = false } else { openFailed(Strings.cannotOpen) }
             case .eof:
-                // The core decides whether the next file starts (or the first, when the folder repeats).
-                if controls.hasMedia, !controls.cast.isActive { controls.series.fileEnded() }
+                // The core decides whether the next file starts (or the first, when the folder repeats). The end of a file
+                // that another one is about to replace decides nothing.
+                if controls.hasMedia, controller?.loading != true, !controls.cast.isActive { controls.series.fileEnded() }
             case .quit: break
             }
         }

@@ -84,7 +84,7 @@ extension ControlsController {
                 on: bar.focused, bar: bar, event: event, current: state.volume, maximum: maximum, step: player?.settings?.volumeStep ?? 5)
             else { return false }
             activity()
-            setVolume(change.volume / volumeRange)
+            setVolume(change.volume / volumeRange, raising: change.unmute)
             return true
         }
     }
@@ -121,13 +121,15 @@ extension ControlsController {
         return content.bounds.contains(content.convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }
 
-    private func situation() -> AutoHide.Situation {
+    func situation() -> AutoHide.Situation {
         let pointer = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return AutoHide.Situation(
             controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
             settingsOpen: settingsOpen || gearOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (window.isPip || view.isOverBar(pointer) || view.isOverCompass(pointer)),
             assistiveTechnology: NSWorkspace.shared.isVoiceOverEnabled,
-            dragging: bar.seek.isDragging || bar.volume.isDragging || bar.isVolumeOpen, profile: profile,
+            dragging: bar.seek.isDragging || bar.volume.isDragging || bar.isVolumeOpen || hasKeyboardFocus || videoDragging
+                || look.isDragging || view.compass.isPressed,
+            profile: profile,
             idle: Date().timeIntervalSince(lastActivity))
     }
 

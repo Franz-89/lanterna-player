@@ -75,8 +75,21 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// entries that need a settled file, like the other apps do.
     var loading: Bool { lock.withLock { gate.isLoading } }
 
-    private func beginOpening() { changeGate { $0.began() } }
-    private func endOpening() { speech?.openRefused(loading: changeGate { $0.settled() }) }
+    private func beginOpening() {
+        changeGate { $0.began() }
+        announceLoading()
+    }
+    private func endOpening() {
+        speech?.openRefused(loading: changeGate { $0.settled() })
+        announceLoading()
+    }
+    /// Start-up opens its file off the main thread, before there are controls to tell.
+    private func announceLoading() {
+        if Thread.isMainThread { onLoadingChanged?() }
+    }
+    /// A file was asked for, or a request ended without a file (main thread). A file that loaded needs no call:
+    /// everything that depends on `loading` is set up again for it.
+    var onLoadingChanged: (() -> Void)?
     /// Whether a file is still being opened after the change.
     @discardableResult
     private func changeGate(_ change: (inout OpenGate) -> Void) -> Bool {
@@ -121,7 +134,11 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         }
         run("update settings") { try $0.updateSettings(settings: new) }
         AppSettingsFile.save(new)
+        onSettingsChanged?()
     }
+
+    /// Every change of the settings ends here, whoever made it (main thread).
+    var onSettingsChanged: (() -> Void)?
 
     /// Called when a file starts by a way other than `open(_:refused:failed:)`: a step in the folder, a playlist item,
     /// the next episode. A question about another file stops waiting then.

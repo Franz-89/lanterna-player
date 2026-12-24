@@ -36,7 +36,6 @@ extension PlayerWindow {
             // The next video is fitted again, inside the window the previous one had.
             restoredFrame = videoFrameBeforeAudio ?? restoredFrame
             sizedForVideo = false
-            userResized = false
             videoRestorePending = true
             restoreVideoWindow()
             applyAspect()

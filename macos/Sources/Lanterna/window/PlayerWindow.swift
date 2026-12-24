@@ -7,6 +7,8 @@ final class PlayerWindow: NSWindow {
     var sizedForVideo = false
     /// The frame from the last launch, when there was a usable one: the video is fitted inside it.
     var restoredFrame: NSRect?
+    /// That frame comes from an earlier run: it counts as a shape the user gave the window.
+    var restoredFromLastRun = false
     /// The frame before native fullscreen took the whole screen: what is remembered when quitting there.
     var frameBeforeFullScreen: NSRect?
     /// What Picture-in-Picture changed, kept to put back; `nil` when the window is not compact.
@@ -61,6 +63,7 @@ final class PlayerWindow: NSWindow {
             setFrame(frame, display: false)
             // The place of the next video, also when the start screen needs a larger window until then.
             restoredFrame = frame
+            restoredFromLastRun = true
             growForStart()
         }
     }
@@ -93,9 +96,10 @@ final class PlayerWindow: NSWindow {
 
     /// Fixes the window's aspect ratio to the video's and sizes the window for it. With a fixed size
     /// setting (Metà, Originale, Doppia) every video is sized and the window keeps its centre (or is centred
-    /// on the screen before any position is known); with Personalizzata only the first video fits ~70 % of the
-    /// screen's visible frame, and only if the user has not resized the window (a file that follows the compact window is
-    /// always sized, as that window was not the user's shape). Zoomed and fullscreen windows are not resized by this:
+    /// on the screen before any position is known); with Personalizzata each video fits ~70 % of the screen's visible
+    /// frame around the window's centre until the user has shaped the window. A frame restored from an earlier run is
+    /// such a shape: only the first video is fitted, inside it. A file that follows the compact window is always sized,
+    /// as that window was not the user's shape. Zoomed and fullscreen windows are not resized by this:
     /// the fit waits for them. The caller does not ask while the layout is compact.
     func fit(toVideo size: NSSize, mode: WindowSize, afterCompact: Bool = false) {
         guard size.width > 0, size.height > 0 else { return }
@@ -124,21 +128,26 @@ final class PlayerWindow: NSWindow {
             frame = WindowSizing.frame(around: center, outer: outer, in: area)
             sizedForVideo = true
         } else {
-            guard afterCompact || !sizedForVideo else { return }
+            guard afterCompact || !(userResized || (restoredFromLastRun && sizedForVideo)) else {
+                sizedForVideo = true
+                return
+            }
+            // The first video may have the frame to go back to; later ones keep the centre the window has now.
+            let box = sizedForVideo ? nil : restoredFrame
+            var center = placed ? NSPoint(x: self.frame.midX, y: self.frame.midY) : NSPoint(x: area.midX, y: area.midY)
             sizedForVideo = true
-            guard afterCompact || !userResized else { return }
-            var center = NSPoint(x: area.midX, y: area.midY)
-            if let restored = restoredFrame {
+            if let restored = box {
                 // Same place and size as last time; a video of another shape is fitted inside that size.
                 let box = contentRect(forFrameRect: restored).size
                 let content = WindowSizing.fitted(video: size, in: box, fraction: 1)
                 frame = frameRect(forContentRect: NSRect(origin: .zero, size: content))
                 center = NSPoint(x: restored.midX, y: restored.midY)
+                frame.origin = NSPoint(x: center.x - frame.width / 2, y: center.y - frame.height / 2)
             } else {
                 let content = WindowSizing.fitted(video: size, in: area.size, fraction: Theme.initialWindowFraction)
                 frame = frameRect(forContentRect: NSRect(origin: .zero, size: content))
+                frame = WindowSizing.frame(around: center, outer: frame.size, in: area)
             }
-            frame.origin = NSPoint(x: center.x - frame.width / 2, y: center.y - frame.height / 2)
         }
         guard frame != self.frame else { return }
         setFrame(frame, display: true)
@@ -180,9 +189,11 @@ final class PlayerWindow: NSWindow {
     /// box is refitted to the new shape around the same centre.
     func fitRotated(toVideo size: NSSize, mode: WindowSize) {
         guard size.width > 0, size.height > 0 else { return }
-        fit(toVideo: size, mode: mode)
         guard mode == .custom, !isPip, !isZoomed, !styleMask.contains(.fullScreen), windowLayout != .compact,
-            let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
+            let area = (screen ?? NSScreen.main)?.visibleFrame else { return fit(toVideo: size, mode: mode) }
+        videoSize = size
+        deferredFit = nil
+        applyAspect()
         let box = contentRect(forFrameRect: frame).size
         let content = WindowSizing.fitted(video: size, in: box, fraction: 1)
         let outer = frameRect(forContentRect: NSRect(origin: .zero, size: content)).size
