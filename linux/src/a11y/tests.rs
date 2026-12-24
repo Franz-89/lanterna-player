@@ -474,6 +474,58 @@ fn an_action_row_is_a_button_that_says_its_value() {
     assert_eq!((spec.role, spec.name.as_str()), (Role::Button, "Spazio"));
     assert_eq!(spec.description.as_deref(), Some("190 MB"));
     assert!(spec.focusable && spec.focused);
+    assert!(spec.enabled);
+}
+
+#[test]
+fn a_disabled_action_row_is_exposed_as_disabled() {
+    let mut m = Model::default();
+    let row = Row {
+        id: RowId::SpeechSpace,
+        detail: None,
+        label: "Spazio",
+        hint: None,
+        control: Control::Action {
+            value: "0 MB".into(),
+            button: "Elimina",
+            enabled: false,
+        },
+    };
+    m.panel = Some(Panel::Settings(test_panel(
+        PanelKind::Settings,
+        vec![row],
+        600.0,
+    )));
+    m.panel_open = true;
+    let specs = describe(&m, 1280.0, 720.0);
+    assert!(!find(&specs, Key::Row(0)).enabled);
+}
+
+#[test]
+fn a_disabled_choice_is_off_and_never_selected_or_focused() {
+    let mut m = Model::default();
+    let row = Row {
+        id: RowId::SubtitleMode,
+        detail: None,
+        label: "Sottotitoli",
+        hint: None,
+        control: Control::Segmented {
+            options: vec!["Auto".into(), "Sempre".into(), "Mai".into()],
+            selected: 1,
+            disabled: vec![false, true, false],
+            stored: None,
+        },
+    };
+    let mut p = test_panel(PanelKind::Settings, vec![row], 600.0);
+    p.focus = Stop::Row(0);
+    m.panel = Some(Panel::Settings(p));
+    m.panel_open = true;
+    let specs = describe(&m, 1280.0, 720.0);
+    let on = find(&specs, Key::Segment(0, 0));
+    assert!(on.enabled && on.focusable);
+    let off = find(&specs, Key::Segment(0, 1));
+    assert!(!off.enabled && !off.focusable);
+    assert_eq!((off.checked, off.focused), (Some(false), false));
 }
 
 #[test]

@@ -611,6 +611,61 @@ fn external_subtitle_replacement_keeps_the_selection_rules() {
     });
 }
 
+/// A host that draws the subtitles of a 360 video keeps doing so whatever else shows or hides them.
+#[test]
+fn subtitles_drawn_by_the_host_are_not_drawn_by_mpv_too() {
+    run_mpv(60, |dll| {
+        let media = "multi-audio-subs.mkv";
+        if !sample_or_skip(media, true) || !sample_or_skip("h264-1080p.mp4", true) {
+            return;
+        }
+        let f = start(&dll, |config| {
+            config.settings.subtitle_mode = SubtitleMode::Always;
+        });
+        open_and_wait(&f, media);
+        let player = &f.player;
+        let drawn = || {
+            ["sub-visibility", "secondary-sub-visibility"]
+                .map(|name| player.mpv_property(name).unwrap() == "yes")
+        };
+        assert_eq!(drawn(), [true, true]);
+        player.set_subtitles_on_host(true).unwrap();
+        assert_eq!(drawn(), [false, false]);
+
+        let extra = f.data.path().join("second.srt");
+        std::fs::write(&extra, "1\n00:00:00,000 --> 00:00:19,000\nSecondary\n").unwrap();
+        let second = player
+            .replace_external_subtitle(&[], extra.to_str().unwrap(), "Second", false)
+            .unwrap()
+            .unwrap();
+        player.select_secondary_subtitle(Some(second)).unwrap();
+        player.set_secondary_subtitle_position(72).unwrap();
+        assert_eq!(drawn(), [false, false], "a second track was chosen");
+        wait_for(10, "both texts", || {
+            let text = player.host_subtitles().unwrap();
+            !text.primary.is_empty() && text.secondary == "Secondary"
+        });
+        assert_eq!(player.host_subtitles().unwrap().secondary_position, 72);
+
+        // A translation hides the original and shows it again.
+        player.set_subtitle_visibility(false).unwrap();
+        let text = player.host_subtitles().unwrap();
+        assert_eq!(
+            (text.primary.as_str(), text.secondary.as_str()),
+            ("", "Secondary")
+        );
+        player.set_subtitle_visibility(true).unwrap();
+        assert_eq!(drawn(), [false, false], "the translation is over");
+
+        open_and_wait(&f, "h264-1080p.mp4");
+        open_and_wait(&f, media);
+        assert_eq!(drawn(), [false, false], "another file was opened");
+        player.set_subtitles_on_host(false).unwrap();
+        assert_eq!(drawn(), [true, true]);
+        player.shutdown();
+    });
+}
+
 #[test]
 fn secondary_subtitle_restores_the_external_track_and_its_timing() {
     run_mpv(90, |dll| {

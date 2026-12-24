@@ -10,7 +10,7 @@ extension ControlsController {
     /// to bring it back), so only turning mute on is blocked. Returns whether it was, with the notice shown.
     @discardableResult
     func passthroughBlocksMute() -> Bool {
-        state.muted ? false : passthroughVolumeNotice()
+        muteLocked(passthrough: passthroughActive, casting: cast.isActive, muted: state.muted) ? passthroughVolumeNotice() : false
     }
 
     /// Tells the user where the volume is when the audio goes to a receiver. Returns whether it did, in which case

@@ -351,6 +351,7 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
             Control::Action { value, .. } => {
                 // A button: its text is the label of the row, the value follows as its description.
                 s.role = Role::Button;
+                s.enabled = !row.is_disabled(0);
                 // The phone remote's rows say their content (the link, the phones) under the button.
                 s.description = Some(if value.is_empty() {
                     row.detail.clone().unwrap_or_default()
@@ -378,10 +379,13 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
                     option.clone(),
                     Rect::new(r.x - control.x, r.y - control.y, r.w, r.h),
                 );
-                c.checked = Some(*selected == j);
-                c.focusable = true;
+                // A choice that cannot be made now is off and never selected or focused.
+                let off = row.is_disabled(j);
+                c.enabled = !off;
+                c.checked = Some(!off && *selected == j);
+                c.focusable = !off;
                 // The keyboard is on the row; the choice it changes is the one that has the focus.
-                c.focused = focused && *selected == j;
+                c.focused = !off && focused && *selected == j;
                 out.push(c);
             }
         }

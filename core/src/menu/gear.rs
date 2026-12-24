@@ -1,13 +1,35 @@
 //! The pages of the gear panel, the quick settings over the bar.
 
 use super::text::Ctx;
-use super::{Action, Entry, ItemKind, MenuState, PROJECTIONS, build, tracks};
+use super::{Action, Entry, ItemKind, MenuState, PROJECTIONS, SleepMenu, build, tracks};
+use crate::ProjectionOverride;
 use crate::common::messages;
 use crate::input::{Platform, Texts};
 use crate::media::profile::BarSet;
 use crate::media::sleep::{SleepAction, SleepSetting};
-use crate::model3d::ModelLayer;
+use crate::model3d::{ModelLayer, ModelLayers};
 use crate::settings::choices::slideshow_choices;
+
+/// What the rows of the gear pages are built from, besides the track lists and the language: the open
+/// panel is rebuilt when two of these differ. The apps fill it from what they already track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GearDeps {
+    pub speed: f64,
+    pub audio: Option<i64>,
+    pub subtitle: Option<i64>,
+    pub secondary: Option<i64>,
+    /// The original of the translation on screen.
+    pub original: Option<i64>,
+    pub chapter: Option<usize>,
+    pub sleep: SleepMenu,
+    pub casting: bool,
+    pub rotation: u32,
+    pub projection: Option<ProjectionOverride>,
+    pub is_360: bool,
+    pub slideshow_interval_secs: u32,
+    /// The layers a model has on.
+    pub model_layers: Option<ModelLayers>,
+}
 
 /// A page: the root list, or one it opens in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

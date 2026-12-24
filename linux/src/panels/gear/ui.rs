@@ -15,26 +15,8 @@ use crate::i18n;
 use crate::menus::Action;
 use crate::panels::panel::Panel;
 use crate::theme;
-use lanterna_core::model3d::ModelLayers;
+use lanterna_core::menu::GearDeps;
 use lanterna_core::panels::Scroll;
-
-/// What the open panel was last built from: it is rebuilt only when this changes (or when the
-/// track list or the language does).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct GearStatus {
-    speed: f64,
-    audio: Option<i64>,
-    subtitle: Option<i64>,
-    secondary: Option<i64>,
-    chapter: Option<usize>,
-    casting: bool,
-    rotation: u32,
-    projection: Option<lanterna_core::ProjectionOverride>,
-    is_360: bool,
-    slideshow_interval_secs: u32,
-    /// The layers a model has on: they change from the keys and the menu while the panel is open.
-    model_layers: Option<ModelLayers>,
-}
 
 impl Inner {
     /// The gear button: opens the panel, or closes it when it is the panel showing.
@@ -75,14 +57,16 @@ impl Inner {
         (s.wanted && s.loading == 0).then_some(s.load_serial)
     }
 
-    fn gear_status(&self) -> GearStatus {
+    fn gear_status(&self) -> GearDeps {
         let st = self.controller.state();
-        GearStatus {
+        GearDeps {
             speed: st.speed,
             audio: st.audio_track,
             subtitle: st.subtitle_track,
             secondary: st.secondary_subtitle_track,
+            original: self.secondary_menu_state().original,
             chapter: self.gear_chapter(st.position),
+            sleep: self.sleep_menu_now(),
             casting: self.cast_active(),
             rotation: self
                 .controller

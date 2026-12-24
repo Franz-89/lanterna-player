@@ -122,16 +122,32 @@ struct SettingsRow: Equatable {
     }
 
     var height: CGFloat {
-        if case .toggle = control { return Theme.settingsSwitchRowH }
+        if case .toggle = control {
+            return hintText == nil ? Theme.settingsSwitchRowH : max(Theme.settingsSwitchRowH, 29 + hintHeight + 12)
+        }
         if isNote { return 24 + noteHeight + hintHeight + 14 }
         return Theme.settingsRowH + hintHeight
     }
 
-    /// A hint under the label of a stepper or segmented row takes a line of its own (one for each line of its
-    /// text: the reasons a choice is unavailable come one under the other).
+    /// The text under the label: the detail when there is one, else the hint.
+    var hintText: String? {
+        if let detail, !detail.isEmpty { return detail }
+        if let hint, !hint.isEmpty { return hint }
+        return nil
+    }
+
+    /// The width the text under the label wraps to: a switch leaves room for its pill.
+    var hintWidth: CGFloat {
+        let inner = Theme.settingsW - 2 * Theme.settingsPad
+        if case .toggle = control { return inner - 64 }
+        return inner
+    }
+
+    /// The text under the label is always shown whole: it wraps to `hintWidth` and the row grows (at least one
+    /// line; the reasons a choice is unavailable come one under the other as lines of the text).
     var hintHeight: CGFloat {
-        if let detail, !detail.isEmpty { return TextMeasure.height(detail, width: Theme.settingsW - 2 * Theme.settingsPad) }
-        return hint.map { 18 * CGFloat($0.split(separator: "\n", omittingEmptySubsequences: false).count) } ?? 0
+        guard let text = hintText else { return 0 }
+        return max(TextMeasure.height(text, width: hintWidth) + 2, 18)
     }
 }
 

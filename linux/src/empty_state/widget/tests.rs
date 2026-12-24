@@ -253,3 +253,19 @@ fn rows_shrink_with_the_window_and_none_fitting_shows_only_the_big_lantern() {
     }
     assert_eq!(last, 5);
 }
+
+#[test]
+fn a_thumbnail_covers_its_frame_centred_without_distortion() {
+    let frame = Rect::new(10.0, 20.0, 160.0, 90.0);
+    let near = |r: Rect, x: f32, y: f32, w: f32, h: f32| {
+        [(r.x, x), (r.y, y), (r.w, w), (r.h, h)]
+            .iter()
+            .all(|(a, b)| (a - b).abs() < 0.01)
+    };
+    // Square: as wide as the frame, cropped top and bottom.
+    assert!(near(fill(frame, 100.0, 100.0), 10.0, -15.0, 160.0, 160.0));
+    // Wider than the frame: as tall as the frame, cropped left and right.
+    assert!(near(fill(frame, 200.0, 50.0), -90.0, 20.0, 360.0, 90.0));
+    // The same proportions: the frame itself.
+    assert!(near(fill(frame, 1920.0, 1080.0), 10.0, 20.0, 160.0, 90.0));
+}
