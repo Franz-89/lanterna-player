@@ -732,3 +732,66 @@ fn a_skinned_mesh_shows_the_saved_pose() {
         );
     }
 }
+
+fn file_texture_nodes(video: i64, texture: i64, file: &'static str) -> Vec<N> {
+    let body = |id| {
+        vec![
+            n("Type", vec![P::S(id)], vec![]),
+            n("FileName", vec![P::S(file)], vec![]),
+            n("RelativeFilename", vec![P::S(file)], vec![]),
+        ]
+    };
+    vec![
+        n(
+            "Video",
+            vec![P::L(video), P::Object("tex", "Video"), P::S("Clip")],
+            body("Clip"),
+        ),
+        n(
+            "Texture",
+            vec![P::L(texture), P::Object("tex", "Texture"), P::S("")],
+            body("TextureVideoClip"),
+        ),
+    ]
+}
+
+/// A phong material with a texture on its shininess; ufbx reads that as the roughness map.
+fn roughness_map_scene() -> Scene {
+    let dir = tempfile::tempdir().unwrap();
+    let mut objects = vec![material(300, "m", "phong", vec![])];
+    objects.extend(file_texture_nodes(400, 401, "rough.png"));
+    let links = vec![
+        connect(300, 200),
+        connect(400, 401),
+        connect_prop(401, 300, "ShininessExponent"),
+    ];
+    std::fs::write(dir.path().join("rough.png"), b"png").unwrap();
+    let nodes = one_triangle(&Y_UP, vec![], objects, links);
+    load_bytes(&binary(&nodes), ModelFormat::Fbx, Some(dir.path())).unwrap()
+}
+
+#[test]
+fn a_roughness_map_alone_becomes_a_combined_texture_without_a_warning() {
+    use crate::model3d::{Combine, Fill};
+    let scene = roughness_map_scene();
+    assert!(
+        !scene
+            .warnings
+            .iter()
+            .any(|w| matches!(w, Warning::Skipped { .. })),
+        "{:?}",
+        scene.warnings
+    );
+    let m = &scene.materials[0];
+    let t = m.metal_texture.expect("a metal texture");
+    let TextureSource::Combined(c) = &scene.textures[t.texture as usize].source else {
+        panic!("{:?}", scene.textures);
+    };
+    let Combine { rgba } = &**c;
+    assert!(
+        matches!(rgba[1], Fill::Channel { channel: 0, .. }),
+        "{rgba:?}"
+    );
+    assert!(matches!(rgba[2], Fill::Value(_)));
+    assert_eq!((m.roughness, m.metallic), (1.0, 1.0));
+}

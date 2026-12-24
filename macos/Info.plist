@@ -218,6 +218,8 @@
                 <string>org.khronos.glb</string>
                 <string>com.autodesk.fbx</string>
                 <string>org.3mf.model</string>
+                <string>com.pixar.universal-scene-description</string>
+                <string>com.pixar.universal-scene-description-mobile</string>
                 <string>org.blenderfoundation.blender.file</string>
             </array>
         </dict>
@@ -1536,6 +1538,47 @@
                 <key>public.mime-type</key>
                 <array>
                     <string>application/x-blender</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.pixar.universal-scene-description</string>
+            <key>UTTypeDescription</key>
+            <string>Universal Scene Description</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.3d-content</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>usd</string>
+                    <string>usda</string>
+                    <string>usdc</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.pixar.universal-scene-description-mobile</string>
+            <key>UTTypeDescription</key>
+            <string>Universal Scene Description package</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.3d-content</string>
+                <string>public.zip-archive</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>usdz</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>model/vnd.usdz+zip</string>
                 </array>
             </dict>
         </dict>

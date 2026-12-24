@@ -17,7 +17,7 @@ mod model;
 mod shape;
 mod slicer;
 mod xml;
-mod zip;
+use super::zip;
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -37,11 +37,11 @@ use super::resource::TEXTURE_LIMIT;
 use super::scene::{
     Material, Scene, Texture, TextureRef, TextureRole, TextureSource, UpAxis, Warning, Wrap,
 };
+use super::zip::{ENTRY_LIMIT, Package, key};
 use model::{Kind, Model, parse};
 use shape::Built;
 use slicer::Filaments;
 use xml::{Event, Xml, text};
-use zip::{ENTRY_LIMIT, Package, key};
 
 /// Components nested deeper than this are refused.
 const MAX_COMPONENT_DEPTH: usize = 32;

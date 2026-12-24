@@ -393,6 +393,15 @@ fn threemf_survives_damage() {
     );
 }
 
+const USDA: &str = "#usda 1.0\n(\n    upAxis = \"Z\"\n)\n\ndef Xform \"Root\"\n{\n    double3 xformOp:translate = (1, 2, 3)\n    uniform token[] xformOpOrder = [\"xformOp:translate\"]\n\n    def Mesh \"Tri\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0)]\n    }\n}\n";
+
+#[test]
+fn usd_survives_damage() {
+    shake("usda", USDA.as_bytes(), ModelFormat::Usd, None);
+    let package = super::threemf::tests::zip(&[("scene.usda", USDA.as_bytes(), true)]);
+    shake("usdz", &package, ModelFormat::Usdz, None);
+}
+
 /// A PLY cloud with colours and normals, or a Gaussian splat when `splat` is set.
 fn ply_cloud(format: &str, splat: bool) -> Vec<u8> {
     let big = format.ends_with("big_endian");

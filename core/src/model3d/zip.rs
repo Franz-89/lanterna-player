@@ -1,5 +1,5 @@
-//! A reader for the ZIP container of a 3MF package: the central directory, stored and deflated
-//! entries. Packages come from the internet, so every size is checked while data is produced:
+//! A reader for the ZIP container of a 3MF or usdz package: the central directory, stored and
+//! deflated entries. Packages come from the internet, so every size is checked while data is produced:
 //! an entry is unpacked into a buffer that grows only with the bytes the decoder really gives,
 //! never with the size the archive declares, and the entries together are limited too.
 
@@ -8,7 +8,7 @@ use std::io::Read;
 
 use flate2::read::DeflateDecoder;
 
-use super::super::error::ModelError;
+use super::error::ModelError;
 
 /// Most bytes one entry may unpack to, and all entries read from one package together.
 pub(super) const ENTRY_LIMIT: u64 = 512 << 20;
@@ -21,7 +21,7 @@ const CENTRAL: [u8; 4] = [b'P', b'K', 1, 2];
 const LOCAL: [u8; 4] = [b'P', b'K', 3, 4];
 
 fn bad(message: &str) -> ModelError {
-    ModelError::malformed(format!("the 3MF package is damaged: {message}"))
+    ModelError::malformed(format!("the package is damaged: {message}"))
 }
 
 #[derive(Clone, Debug)]
@@ -95,7 +95,7 @@ impl<'a> Package<'a> {
                 .get(at + 46..at + 46 + name_len)
                 .ok_or_else(|| bad("truncated directory"))?;
             if flags & 1 != 0 {
-                return Err(ModelError::Unsupported("encrypted 3MF packages".into()));
+                return Err(ModelError::Unsupported("encrypted packages".into()));
             }
             let (compressed, size, local_offset) = (
                 u64::from(u32_at(head, 20).unwrap_or(0)),

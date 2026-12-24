@@ -181,7 +181,7 @@ pub const NO_MIME_TYPE: &[&str] = &[
     "rwl", // 3D models. A Blender file has a type (`application/x-blender`), but a
     // desktop file cannot say that Lanterna comes after Blender for it, and with both installed and no choice
     // of the user it must not come first: it is opened from "Open with" by name only.
-    "ply", "fbx", "blend",
+    "ply", "fbx", "blend", "usd", "usda", "usdc", "usdz",
 ];
 
 #[cfg(test)]
