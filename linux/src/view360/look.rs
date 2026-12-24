@@ -306,6 +306,8 @@ impl Inner {
             s.projection = projection;
             // A sphere is never cropped: fill screen is off until the next toggle.
             s.fill_screen &= !projection.is_360();
+            // Opening a file turns mpv's subtitles on again: `sync_render` hides them again for a sphere.
+            s.sub_hidden &= !projection.is_360();
         }
         self.sync_orient();
         self.sync_render();
