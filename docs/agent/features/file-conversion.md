@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T21:03:11+01:00
+timestamp: 2026-12-24T21:17:59+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/tests/fixtures/convert/**]
-src_hash: a498284baa28
+src_hash: 91ab1f45136c
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -23,7 +23,7 @@ FLOW:
 1. `Capabilities::probe` runs `ffmpeg -encoders` and `-muxers` together; a list that cannot be read is empty. It blocks: call it off the interface thread, once, and keep the result.
 2. `Capabilities::formats(kind)` keeps the formats of `Format::all_for(kind)` that the converter writes and whose encoder and muxer the build has. Today: WAV (`pcm_s16le`, `wav`) for audio, nothing for pictures and video.
 3. Output of one batch: `Journal::open(cache_dir)` (clears dead batches, starts its own list) → `Names::reserve` per file in list order (→ `Reservation`) → `Unfinished::create` → write to `Unfinished::path` → `Unfinished::publish` → the final name; drop without publish removes the file.
-4. A worker keeps one `Reader` (a silent libmpv) for file after file. `media` refuses an address, loads the file paused (15 s at most, `Stalled` after that), maps `track-list` through `CastMedia::from_mpv`, then sends an asynchronous `stop` and returns only after the file's end event (which is after mpv closed it) and the reply to `stop`, with every event drained. A decoder is waited for (2 s at most) only for a real video (gamma, pixel format) and for a lossless track whose demuxer does not give the sample format (ALAC), which is selected in turn. A wait also ends when the video or audio track is deselected (it cannot be decoded). An instance that does not stop in 2 s is closed on its own thread and the next file gets a new one; until then nothing that waits for an answer is asked of it, so a file that blocks while loading holds a worker 17 s at most; one that blocks after it has loaded has no such bound, as the reads that follow wait for mpv.
+4. A worker keeps one `Reader` (a silent libmpv) for file after file. `media` refuses an address, loads the file paused with `keep-open=yes` (a short sound reaches its end even paused, and would be gone before it is read; 15 s at most, `Stalled` after that), maps `track-list` through `CastMedia::from_mpv`, then sends an asynchronous `stop` and returns only after the file's end event (which is after mpv closed it) and the reply to `stop`, with every event drained. A decoder is waited for (2 s at most) only for a real video (gamma, pixel format) and for a lossless track whose demuxer does not give the sample format (ALAC), which is selected in turn. A wait also ends when the video or audio track is deselected (it cannot be decoded). An instance that does not stop in 2 s is closed on its own thread and the next file gets a new one; until then nothing that waits for an answer is asked of it, so a file that blocks while loading holds a worker 17 s at most; one that blocks after it has loaded has no such bound, as the reads that follow wait for mpv.
 5. `plan_media(facts, choice, caps)` (pure) → `Plan`: a format `Capabilities::writes` refuses, or the converter cannot plan, is `Refuse(NotOffered)`; else `convert/audio.rs` gives `Refuse(NoSound)` with no audio track, `Skip(SameFormat)` for a source already in that format, else `Work`.
 DATA: `Format::id` is the name saved in the settings; `Format::extension` is the output's (ALAC and M4A share `m4a`); `Format::label` is not translated; `Destination::{Beside, Folder}`.
 - WAV: 16-bit PCM of the default audio track, else the first (`-map 0:<ff_index>`), RF64 past 4 GiB; a video gives its sound and its picture is no loss; a cover and chapters are `Loss`. A source whose container is WAV is skipped, whatever its samples. Lane `Light`.

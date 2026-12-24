@@ -140,6 +140,41 @@ fn depth_is_24_only_for_lossless_sound_wider_than_16_bits() {
     });
 }
 
+/// A short sound or a still picture is soon at its end, paused or not, and on a busy machine its
+/// properties may be asked only then.
+#[test]
+fn a_file_read_late_is_still_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let short = dir.path().join("short.wav");
+    wav(&short, 1, 24);
+    let tracks = paths::repo_root().join("core/tests/fixtures/convert/two-alac.m4a");
+    let mut files = vec![short, tracks];
+    files.extend(
+        samples(&["audio/flac-folder/cover.jpg"])
+            .into_iter()
+            .flatten(),
+    );
+    with_reader(move |reader| {
+        let _dir = dir;
+        let mpv = reader.mpv.as_ref().unwrap();
+        for file in &files {
+            let cancel = AtomicBool::new(false);
+            let mut load = Load {
+                mpv,
+                cancel: &cancel,
+                started: false,
+                ended: false,
+            };
+            mpv.command(&["loadfile", file.to_str().unwrap()]).unwrap();
+            load.wait_loaded(Instant::now() + LOAD_LIMIT).unwrap();
+            std::thread::sleep(Duration::from_millis(1500));
+            let facts = load.facts(0);
+            assert!(load.unload(), "{file:?}");
+            assert!(facts.is_ok(), "{file:?}: {facts:?}");
+        }
+    });
+}
+
 /// The demuxer does not know the sample format of ALAC: only a decoder does, one track at a time.
 #[test]
 fn every_alac_track_gets_its_depth() {

@@ -18,10 +18,12 @@ mod tests;
 /// Nothing is shown or heard, and nothing but the file itself is opened: `access-references`
 /// covers playlists, EDL, cue sheets, segments and linked files, and the empty protocol list what
 /// FFmpeg would open on its own, as for a concat script.
-const OPTIONS: [(&str, &str); 14] = [
+const OPTIONS: [(&str, &str); 15] = [
     ("vo", "null"),
     ("ao", "null"),
     ("pause", "yes"),
+    // A short file is at its end at once, paused or not, and would be gone before it is read.
+    ("keep-open", "yes"),
     ("idle", "yes"),
     ("config", "no"),
     ("terminal", "no"),
