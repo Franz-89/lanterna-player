@@ -222,7 +222,7 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 
 ## 3D models
 
-Files to try: any `.obj`, `.stl`, `.ply`, `.gltf`, `.glb`, `.fbx` or `.3mf`, best a large one and one with textures.
+Files to try: any `.obj`, `.stl`, `.ply`, `.gltf`, `.glb`, `.fbx`, `.3mf`, `.usdz`, `.usdc` or `.usda`, best a large one and one with textures.
 
 - [ ] On Windows, with a real mouse and keyboard: drag turns the model and it slows down gently after a quick release; Shift + drag and the middle button move it; the wheel zooms where the pointer is; Ctrl + arrows turn it; W, Space, Ctrl+0, I and double click do what the shortcuts panel (F1) says.
 - [ ] On a Mac: the same with the trackpad (two-finger pinch zooms, ⌥ + arrows turn), on a Retina screen the edges are smooth, and the model stays in place while the window is resized and in full screen.
@@ -231,6 +231,7 @@ Files to try: any `.obj`, `.stl`, `.ply`, `.gltf`, `.glb`, `.fbx` or `.3mf`, bes
 - [ ] Layers, with `samples/models/gltf/DamagedHelmet` (colour, relief, metal, glow and shadows): the model first shows plain, then the textures arrive. Keys 1 to 5 switch colour, relief, metal, glow and shadows; with 1 off the helmet is grey clay, with 4 off the visor lights stop glowing. The menu (right click ▸ 3D models ▸ Layers) shows five checked entries with their keys, and they follow the keys.
 - [ ] Compressed models, with `samples/models/gltf/CarConcept/glTF-KTX-BasisU-Draco`, `BrainStem/glTF-Meshopt` and `CarConcept/glTF-WEBP`: each opens as fast as its plain variant and looks the same, textures included.
 - [ ] FBX and 3MF, with `samples/models/fbx/threejs/monkey.fbx` (its checker texture sits in `monkey.fbm/`), `samples/models/fbx/ufbx-data/blender_340_z_up_7400_binary.fbx` and `samples/models/3mf/3mf-samples/sphere_logo.3mf`: each opens upright, the monkey and the sphere show their textures, and a 3MF from your own slicer shows its colours. Double-click a `.fbx` and a `.3mf` in Explorer, Finder and a Linux file manager: Lanterna is offered in "Open with".
+- [ ] USD, with `samples/models/usd/blender/blender_suzanne_tex.usdz`, `samples/models/usd/usd-wg/CesiumMan.usdz`, `samples/models/usd/usd-wg/BrainStem.usdz` and `samples/models/usd/blender/blender_multi_instances.usdz`: each opens upright with its textures and the right shape, Information (I) says `USDZ`, and a `.usda` or `.usdc` beside its own textures shows them. Double-click a `.usdz` in Explorer and Finder: Lanterna is listed in Open With and is not the default (Preview keeps it on the Mac).
 - [ ] Click the gear (Settings) of the bar with the helmet open: five switches; click several in a row: each one changes the picture and the panel stays open. Esc or a click outside closes it.
 - [ ] Point clouds, with `samples/models/points/open3d/EaglePointCloud.ply` and `samples/models/points/synthetic/surface-5m.ply`: they open at once and show as dots in the file's colours; dragging stays smooth and the whole cloud returns when you let go; W does nothing and the wireframe button is off; Information (I) shows Points and no Triangles.
 - [ ] Open a bare model (`samples/models/stl/3DBenchy.stl`): the gear is off, keys 1 to 5 do nothing and there is no Layers submenu. With `samples/models/casual-effects/crytek_sponza/sponza.obj` (bump maps), relief shows bricks with depth.

@@ -168,7 +168,8 @@ pub struct TextureRef {
     pub transform: Option<TextureTransform>,
 }
 
-/// `KHR_texture_transform`: `uv' = offset + rotate(rotation, uv * scale)`.
+/// `KHR_texture_transform`: `uv' = offset + rotate(rotation, uv * scale)`. The turn is
+/// counter-clockwise as seen on the picture, whose v runs downwards: `[cos sin; -sin cos]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextureTransform {
     pub offset: [f32; 2],
@@ -195,6 +196,42 @@ pub enum TextureSource {
     /// Several images of one texture, best first: the first that can be decoded is used (a glTF
     /// texture in a format this build cannot read still has its plain PNG or JPEG).
     Choice(Arc<[TextureSource]>),
+    /// One image made of channels of others (roughness in green and metal in blue of a glTF
+    /// metal-roughness image, from the separate maps of a format that keeps them apart).
+    Combined(Arc<Combine>),
+}
+
+/// Where a channel of a combined texture comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fill {
+    /// The same value in every pixel.
+    Value(u8),
+    /// A channel (0 red .. 3 alpha) of an image, as `scale * value + bias` (values in 0..=1).
+    Channel {
+        source: TextureSource,
+        channel: u8,
+        scale: f32,
+        bias: f32,
+    },
+}
+
+impl Fill {
+    /// A channel of an image as it is.
+    pub fn channel(source: TextureSource, channel: u8) -> Self {
+        Fill::Channel {
+            source,
+            channel,
+            scale: 1.0,
+            bias: 0.0,
+        }
+    }
+}
+
+/// What a combined texture is made of: its red, green, blue and alpha channels. The image has the
+/// size of the biggest source; smaller ones are scaled up to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Combine {
+    pub rgba: [Fill; 4],
 }
 
 impl Wrap {

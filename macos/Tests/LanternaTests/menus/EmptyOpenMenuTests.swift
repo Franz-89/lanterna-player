@@ -295,13 +295,13 @@ import Testing
 
     /// 3D models are only offered. OBJ, STL and PLY are reached through the general `public.3d-content`: Preview
     /// names only that one up to macOS 15, so naming their exact types would take the default from it. It names
-    /// the glTF, FBX and 3MF types itself where it reads them. Blender files are only offered too: Blender owns them.
+    /// the glTF, FBX, 3MF and USD types itself where it reads them. Blender files are only offered too: Blender owns them.
     @Test func modelDocumentTypeLeavesTheDefaultToPreview() throws {
         let (_, docTypes) = try infoPlistDocumentTypes()
         let model = try #require(docTypes.first { $0["CFBundleTypeName"] as? String == "3D model" })
         #expect(model["CFBundleTypeRole"] as? String == "Viewer")
         #expect(model["LSHandlerRank"] as? String == "Alternate")
         let types = model["LSItemContentTypes"] as? [String] ?? []
-        #expect(Set(types) == [UTType.threeDContent.identifier, "org.khronos.gltf", "org.khronos.glb", "com.autodesk.fbx", "org.3mf.model", "org.blenderfoundation.blender.file"])
+        #expect(Set(types) == [UTType.threeDContent.identifier, "org.khronos.gltf", "org.khronos.glb", "com.autodesk.fbx", "org.3mf.model", "org.blenderfoundation.blender.file", "com.pixar.universal-scene-description", "com.pixar.universal-scene-description-mobile"])
     }
 }

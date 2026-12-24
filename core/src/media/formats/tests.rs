@@ -312,7 +312,9 @@ fn unknown_extensions_play_as_video_and_may_be_pictures() {
 fn model_extensions_are_the_loader_list_and_are_their_own_kind() {
     assert!(std::ptr::eq(MODEL_EXTENSIONS, crate::model3d::EXTENSIONS));
     assert_eq!(MediaKind::Model.extensions(), MODEL_EXTENSIONS);
-    for ext in ["obj", "ply", "stl", "gltf", "glb", "fbx", "3mf", "blend"] {
+    for ext in [
+        "obj", "ply", "stl", "gltf", "glb", "fbx", "3mf", "blend", "usd", "usda", "usdc", "usdz",
+    ] {
         let path = PathBuf::from(format!("part.{}", ext.to_ascii_uppercase()));
         assert_eq!(kind_of_path(&path), Some(MediaKind::Model), "{ext}");
         assert!(is_model_file(&path) && is_media_file(&path) && !is_video_file(&path));

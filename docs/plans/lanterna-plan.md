@@ -1973,7 +1973,7 @@ Still to do, found during this work:
 
 ### 10.J More formats
 
-- Order and measured size (Windows app, 21 MB): WebP textures (already in the app), Draco (0.4 MB), meshopt (0.02 MB), FBX (0.3 MB, `ufbx`), 3MF (own reader: the `threemf` crate needs 0.7 s for a 5 MB file), point clouds (no library), KTX2 (0.8 MB), USDZ last (3.3 MB, `openusd`), only if it reads real files well.
+- Order and measured size (Windows app, 21 MB): WebP textures (already in the app), Draco (0.4 MB), meshopt (0.02 MB), FBX (0.3 MB, `ufbx`), 3MF (own reader: the `threemf` crate needs 0.7 s for a 5 MB file), point clouds (no library), KTX2 (0.8 MB), USDZ last (own reader, about 1 MB).
 - `.blend`: the file holds the starting mesh and the list of modifiers, which Blender computes. Candidate: when Blender is installed, it converts the file in the background (no window, scripts off, temporary glb) and Lanterna shows the result; without it, the starting mesh with a notice. A small reader (`blend` crate, 0.07 MB) opened files from 2.80 to 5.2 in 4 to 7 ms. Tried with Blender 5.3.1: files from 2.80 to 5.2 convert in 1.7 to 2.7 s, of which about 1.5 s is Blender starting; a cube with bevel and array goes from 12 to 900 triangles as it should; a million triangles take 5.5 s. The result is kept in the cache, so the wait is only for the first opening.
 - STEP needs a CAD engine (Open CASCADE, about 7.6 MB as WebAssembly): only as an optional download, if it is wanted at all.
 - Gaussian splats need a renderer of their own: a separate evaluation, after the other formats.
@@ -1983,7 +1983,8 @@ Still to do, found during this work:
 - [x] 3MF
 - [x] Point clouds
 - [x] KTX2 textures
-- [ ] USDZ: trial on real files, then the decision
+- [x] USDZ: trial on real files, then the decision (own reader: the `openusd` crate adds about 5 MB)
+- [x] USD files (`usdz`, `usdc`, `usda`, `usd`) open in the apps, two reviews
 - [x] `.blend`: trial of the conversion through Blender
 - [x] `.blend`: conversion through the installed Blender with a waiting notice and a cache; the starting mesh with a notice without it
-- [ ] Gaussian splats: evaluation
+- [x] Gaussian splats: evaluation (a cheap version is not worth it; real ones need sorting by depth and about 4,000 lines, after a prototype that measures the speed; waiting for a choice)

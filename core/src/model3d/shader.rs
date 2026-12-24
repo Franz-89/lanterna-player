@@ -186,15 +186,15 @@ impl MaterialUniforms {
     pub const SIZE: usize = 224;
 
     pub fn new(material: &Material) -> Self {
-        // `uv' = offset + rotate(rotation, uv * scale)` as two rows of a 2x3 matrix; the rotation is
-        // the glTF extension's counter-clockwise matrix, `[cos -sin; sin cos]`.
+        // `uv' = offset + rotate(rotation, uv * scale)` as two rows of a 2x3 matrix; the turn is
+        // counter-clockwise on the picture, whose v runs downwards: `[cos sin; -sin cos]`.
         let mut uv_x = [[1.0, 0.0, 0.0, 0.0]; 5];
         let mut uv_y = [[0.0, 1.0, 0.0, 0.0]; 5];
         for (k, slot) in Slot::ALL.into_iter().enumerate() {
             if let Some(t) = material.slot_texture(slot).and_then(|t| t.transform) {
                 let (sin, cos) = t.rotation.sin_cos();
-                uv_x[k] = [cos * t.scale[0], -sin * t.scale[1], t.offset[0], 0.0];
-                uv_y[k] = [sin * t.scale[0], cos * t.scale[1], t.offset[1], 0.0];
+                uv_x[k] = [cos * t.scale[0], sin * t.scale[1], t.offset[0], 0.0];
+                uv_y[k] = [-sin * t.scale[0], cos * t.scale[1], t.offset[1], 0.0];
             }
         }
         let (cutoff, masked, blended) = match material.alpha {
@@ -383,7 +383,8 @@ mod tests {
             ..Material::default()
         };
         let u = MaterialUniforms::new(&m);
-        // uv = (1, 0): scaled to (2, 0), rotated by 90 degrees counter-clockwise to (0, 2), then moved.
+        // uv = (1, 0): scaled to (2, 0), turned by 90 degrees counter-clockwise on the
+        // picture (v runs downwards) to (0, -2), then moved.
         let apply = |uv: [f32; 2]| {
             let (x, y) = (u.uv_x[0], u.uv_y[0]);
             [
@@ -393,7 +394,7 @@ mod tests {
         };
         let out = apply([1.0, 0.0]);
         assert!(
-            (out[0] - 0.25).abs() < 1e-5 && (out[1] - 2.5).abs() < 1e-5,
+            (out[0] - 0.25).abs() < 1e-5 && (out[1] + 1.5).abs() < 1e-5,
             "{out:?}"
         );
     }

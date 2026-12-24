@@ -362,9 +362,11 @@ pub enum ModelFormat {
     Fbx,
     ThreeMf,
     Blend,
+    Usd,
+    Usdz,
 }
 
-mirror_enum!(lc::model3d::ModelFormat, ModelFormat; Obj, Stl, Ply, Gltf, Glb, Fbx, ThreeMf, Blend);
+mirror_enum!(lc::model3d::ModelFormat, ModelFormat; Obj, Stl, Ply, Gltf, Glb, Fbx, ThreeMf, Blend, Usd, Usdz);
 
 /// Something that did not stop a 3D model from opening.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]

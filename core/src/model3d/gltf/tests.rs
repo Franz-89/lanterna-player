@@ -21,7 +21,7 @@ fn embedded(source: &crate::model3d::TextureSource) -> Vec<Vec<u8>> {
     match source {
         TextureSource::Embedded { bytes, .. } => vec![bytes.to_vec()],
         TextureSource::Choice(all) => all.iter().flat_map(embedded).collect(),
-        TextureSource::File(_) => Vec::new(),
+        TextureSource::File(_) | TextureSource::Combined(_) => Vec::new(),
     }
 }
 
