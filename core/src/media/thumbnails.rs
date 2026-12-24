@@ -550,6 +550,12 @@ fn produce_model(inner: &Inner, models: &mut ModelWork, job: &Job) -> Result<Opt
     // A bug in the renderer or a loader must not take the worker (and every later picture) down.
     let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         models.run(|| -> Result<(Vec<u8>, bool)> {
+            // A Blender file carries a picture of itself: it is the thumbnail, and Blender never starts.
+            if model3d::is_blend_path(&job.source)
+                && let Some(jpeg) = blend_preview_jpeg(&job.source)
+            {
+                return Ok((jpeg, false));
+            }
             let scene = model3d::load(&job.source)?;
             if stopped() {
                 return Err(CoreError::Cancelled);
@@ -610,6 +616,48 @@ fn produce_model(inner: &Inner, models: &mut ModelWork, job: &Job) -> Result<Opt
         return Err(e.into());
     }
     Ok(Some(out))
+}
+
+/// The picture saved in a Blender file, centred on the background of the pictures of models, as a JPEG.
+/// `None` when the file has none.
+fn blend_preview_jpeg(path: &Path) -> Option<Vec<u8>> {
+    let preview = model3d::blend::preview_file(path)?;
+    let (pw, ph) = (preview.width as usize, preview.height as usize);
+    if pw == 0 || ph == 0 || preview.rgba.len() < pw * ph * 4 {
+        return None;
+    }
+    let (w, h) = (MODEL_WIDTH as usize, MODEL_HEIGHT as usize);
+    let back = model3d::BACKGROUND.map(|c| (c * 255.0).round() as u8);
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for _ in 0..w * h {
+        rgb.extend_from_slice(&back);
+    }
+    // The picture is scaled to fit the frame (never up past twice its size), the nearest pixel at a time.
+    let scale = (w as f64 / pw as f64).min(h as f64 / ph as f64).min(2.0);
+    let (dw, dh) = (
+        ((pw as f64 * scale).round() as usize).clamp(1, w),
+        ((ph as f64 * scale).round() as usize).clamp(1, h),
+    );
+    let (left, top) = ((w - dw) / 2, (h - dh) / 2);
+    for y in 0..dh {
+        let sy = (y * ph / dh).min(ph - 1);
+        for x in 0..dw {
+            let sx = (x * pw / dw).min(pw - 1);
+            let src = &preview.rgba[(sy * pw + sx) * 4..][..4];
+            let alpha = u32::from(src[3]);
+            let dst = &mut rgb[((top + y) * w + left + x) * 3..][..3];
+            for c in 0..3 {
+                dst[c] =
+                    ((u32::from(src[c]) * alpha + u32::from(dst[c]) * (255 - alpha)) / 255) as u8;
+            }
+        }
+    }
+    let image = model3d::StillImage {
+        width: MODEL_WIDTH,
+        height: MODEL_HEIGHT,
+        rgb,
+    };
+    image.encode_jpeg(JPEG_QUALITY).ok()
 }
 
 fn produce(

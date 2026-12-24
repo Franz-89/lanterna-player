@@ -6,6 +6,7 @@ use crate::app::state::Inner;
 use crate::app::state::alive;
 use crate::controls::notice::Severity;
 use crate::draw::anim::Target;
+use crate::i18n::{self, Key};
 use crate::theme;
 use adw::prelude::*;
 use gtk::glib;
@@ -39,6 +40,7 @@ impl Inner {
         render: impl Fn() -> String + 'static,
         hold: Duration,
     ) {
+        self.s.borrow_mut().osd_preparing = false;
         let text = render();
         // The picture is not enough for a screen reader user: say the message too.
         let dragged = self.s.borrow().drag != Drag::None;
@@ -61,6 +63,23 @@ impl Inner {
         });
         if let Some(old) = self.s.borrow_mut().osd_timer.replace(id) {
             old.remove();
+        }
+    }
+
+    /// A Blender file is being made ready: the message stays however long Blender takes, and goes when the
+    /// preparation ends unless another message took its place.
+    pub(crate) fn osd_preparing(self: &Rc<Self>, preparing: bool) {
+        if preparing {
+            self.osd(
+                || i18n::text(Key::ModelBlenderPreparing).to_owned(),
+                lanterna_core::model3d::PREPARING_HOLD,
+            );
+            self.s.borrow_mut().osd_preparing = true;
+        } else if std::mem::take(&mut self.s.borrow_mut().osd_preparing) {
+            if let Some(timer) = self.s.borrow_mut().osd_timer.take() {
+                timer.remove();
+            }
+            self.animate(Target::Osd, 0.0, theme::OSD_FADE_OUT);
         }
     }
 

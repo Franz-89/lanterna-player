@@ -218,6 +218,7 @@
                 <string>org.khronos.glb</string>
                 <string>com.autodesk.fbx</string>
                 <string>org.3mf.model</string>
+                <string>org.blenderfoundation.blender.file</string>
             </array>
         </dict>
     </array>
@@ -1514,6 +1515,27 @@
                 <key>public.mime-type</key>
                 <array>
                     <string>model/3mf</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.blenderfoundation.blender.file</string>
+            <key>UTTypeDescription</key>
+            <string>Blender file</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>blend</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>application/x-blender</string>
                 </array>
             </dict>
         </dict>

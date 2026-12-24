@@ -554,6 +554,11 @@ impl Shared {
         // Held before looking at the conversion of the next picture: a worker that ends meanwhile
         // releases the hold, and the step comes again.
         lock(&self.slideshow).hold();
+        // A Blender file is being made ready: another step would stop Blender. The slideshow stays held until
+        // the model shows (a model ends a slideshow) or the open is refused.
+        if self.blend_preparing() {
+            return true;
+        }
         let target = {
             let f = lock(&self.file);
             let generation = f.generation;

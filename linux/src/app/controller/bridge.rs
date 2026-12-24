@@ -19,6 +19,8 @@ pub(crate) enum Raw {
     UnsupportedModel(String),
     /// A 3D model is damaged or holds no triangles.
     InvalidModel,
+    /// A Blender file is being made ready in the background (`true`), or no longer is.
+    Preparing(bool),
     Screenshot(bool),
     SubtitlesLoaded(bool),
     Projection(Box<Projection>),
@@ -222,6 +224,17 @@ impl PlayerListener for BridgeListener {
 
     fn on_slow_playback(&self) {
         self.0.push(Raw::SlowPlayback);
+    }
+
+    fn on_file_preparing(&self, preparing: bool) {
+        self.0.push(Raw::Preparing(preparing));
+    }
+
+    fn on_model_refused(&self, feature: Option<String>) {
+        self.0.push(match feature {
+            Some(feature) => Raw::UnsupportedModel(feature),
+            None => Raw::InvalidModel,
+        });
     }
 
     fn on_picture_rotation_saved(&self, written: bool) {

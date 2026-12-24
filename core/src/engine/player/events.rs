@@ -65,6 +65,7 @@ impl Shared {
             self.record_resume(&f);
         }
         self.cancel_level_track();
+        self.cancel_blend();
         self.flush_resume();
     }
 
@@ -483,6 +484,11 @@ impl Shared {
             return;
         }
         self.flush_resume();
+        // A Blender file is being made ready: going on to the next file would stop Blender. The file
+        // that ended stays on its last frame until the model shows.
+        if self.hold_end_of_file_for_blend() {
+            return;
+        }
         if lock(&self.slideshow).is_running() && self.slideshow_step() {
             return;
         }

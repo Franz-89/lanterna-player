@@ -127,6 +127,7 @@ fn model_format_name(format: ModelFormat) -> &'static str {
         ModelFormat::Glb => "glTF 2.0 binary (glb)",
         ModelFormat::Fbx => "Autodesk FBX",
         ModelFormat::ThreeMf => "3MF",
+        ModelFormat::Blend => "Blender",
     }
 }
 

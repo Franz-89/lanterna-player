@@ -122,6 +122,18 @@ final class OSDView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + Theme.osdFadeIn + hold, execute: work)
     }
 
+    /// Takes the message away now, as if its hold had ended (what it waited for is over).
+    func dismiss() {
+        hideWork?.cancel()
+        guard isActive else { return }
+        isActive = false
+        fade(to: 0, duration: Theme.osdFadeOut) { [weak self] in
+            guard let self, !isActive, self.lines != 1 else { return }
+            self.lines = 1
+            onExtraHeightChange?()
+        }
+    }
+
     /// Fades the message and slides it by `Theme.osdSlide` on the settling curve (the opacity alone is
     /// plain ease-out).
     private func fade(to alpha: CGFloat, duration: TimeInterval, completion: (() -> Void)? = nil) {

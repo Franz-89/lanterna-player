@@ -108,5 +108,9 @@ extension ControlsController {
     /// colours or shapes may be wrong.
     func announceModelWarnings(_ loaded: MediaInfo) {
         if ModelRules.hasMissingFiles(loaded) { osd(Strings.text(.modelMissingFiles), severity: .warning) }
+        // A Blender file shown without the modifiers only Blender can apply says so.
+        if let notice = ModelRules.modifierNotice(loaded) {
+            osd(Strings.format(ModelRules.modifierNoticeKey(notice.reason), ["names": notice.names]), severity: .warning)
+        }
     }
 }

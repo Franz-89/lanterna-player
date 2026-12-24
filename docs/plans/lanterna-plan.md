@@ -1983,5 +1983,5 @@ Still to do, found during this work:
 - [x] KTX2 textures
 - [ ] USDZ: trial on real files, then the decision
 - [x] `.blend`: trial of the conversion through Blender
-- [ ] `.blend`: conversion through the installed Blender with a waiting notice and a cache; the starting mesh with a notice without it
+- [x] `.blend`: conversion through the installed Blender with a waiting notice and a cache; the starting mesh with a notice without it
 - [ ] Gaussian splats: evaluation

@@ -7,7 +7,7 @@ use crate::model3d::testing::{binary_stl, cube};
 fn extensions_are_lowercase_and_match_the_formats() {
     assert_eq!(
         EXTENSIONS,
-        ["obj", "stl", "ply", "gltf", "glb", "fbx", "3mf"]
+        ["obj", "stl", "ply", "gltf", "glb", "fbx", "3mf", "blend"]
     );
     for ext in EXTENSIONS {
         assert!(
@@ -70,6 +70,24 @@ fn sniff_finds_fbx_by_its_header_and_3mf_by_its_package() {
         Some(ModelFormat::ThreeMf)
     );
     assert_eq!(format_of_path(Path::new("a.fbx")), Some(ModelFormat::Fbx));
+}
+
+#[test]
+fn sniff_finds_a_blend_file_by_its_header_and_its_extension_names_it() {
+    assert_eq!(
+        sniff(b"BLENDER-v280REND", Some(ModelFormat::Obj)),
+        Some(ModelFormat::Blend)
+    );
+    assert_eq!(sniff(b"BLENDER17-01v0500", None), Some(ModelFormat::Blend));
+    assert_eq!(
+        format_of_path(Path::new("scene.BLEND")),
+        Some(ModelFormat::Blend)
+    );
+    // A compressed file has no header to look at: the extension decides.
+    assert_eq!(
+        sniff(&[0x1f, 0x8b, 8, 0], Some(ModelFormat::Blend)),
+        Some(ModelFormat::Blend)
+    );
 }
 
 #[test]

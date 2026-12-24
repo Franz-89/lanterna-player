@@ -16,6 +16,8 @@ final class Listener: PlayerListener, @unchecked Sendable {
     func onLogColorsUnavailable(file: String, reason: String) {}
     func onHdrPictureChanged(shown: Bool) {}
     func onPictureRotationSaved(written: Bool) {}
+    func onFilePreparing(preparing: Bool) {}
+    func onModelRefused(feature: String?) {}
 }
 
 let args = CommandLine.arguments
