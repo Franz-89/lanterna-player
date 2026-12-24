@@ -11,12 +11,12 @@ const CHAPTERS = [
   { time: 0.0, code: 'CH 01', name: 'Intro' },
   { time: 3.5, code: 'CH 02', name: 'Fast Start' },
   { time: 8.8, code: 'CH 03', name: 'Audio & Subtitles' },
-  { time: 12.8, code: 'CH 04', name: '360° Video' },
-  { time: 16.0, code: 'CH 05', name: 'Series' },
-  { time: 20.2, code: 'CH 06', name: 'Photos' },
-  { time: 25.8, code: 'CH 07', name: '3D Models' },
-  { time: 32.2, code: 'CH 08', name: 'TV & Phone' },
-  { time: 36.0, code: 'CH 09', name: 'Download' },
+  { time: 12.4, code: 'CH 04', name: '360° Video' },
+  { time: 19.0, code: 'CH 05', name: 'Series' },
+  { time: 22.8, code: 'CH 06', name: 'Photos' },
+  { time: 27.6, code: 'CH 07', name: '3D Models' },
+  { time: 33.2, code: 'CH 08', name: 'TV & Phone' },
+  { time: 37.0, code: 'CH 09', name: 'Download' },
 ];
 
 function fmtTime(sec) {

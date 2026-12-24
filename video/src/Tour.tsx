@@ -17,13 +17,13 @@ export const TOUR_DURATION_FRAMES = 1260; // 42.0 s @ 30 fps
 export const SCENES = {
   intro: { from: 0, frames: 111 }, // 0.0-3.7 s
   speed: { from: 105, frames: 165 }, // 3.5-9.0 s
-  tracks: { from: 264, frames: 126 }, // 8.8-13.0 s
-  video360: { from: 384, frames: 102 }, // 12.8-16.2 s
-  series: { from: 480, frames: 132 }, // 16.0-20.4 s (the lift of the music)
-  photos: { from: 606, frames: 174 }, // 20.2-26.0 s
-  model3d: { from: 774, frames: 198 }, // 25.8-32.4 s
-  cast: { from: 966, frames: 120 }, // 32.2-36.2 s
-  end: { from: 1080, frames: 180 }, // 36.0-42.0 s
+  tracks: { from: 264, frames: 114 }, // 8.8-12.6 s
+  video360: { from: 372, frames: 204 }, // 12.4-19.2 s (the full turn; the lift of the music at 16.0 s falls in its fastest part)
+  series: { from: 570, frames: 120 }, // 19.0-23.0 s
+  photos: { from: 684, frames: 150 }, // 22.8-27.8 s
+  model3d: { from: 828, frames: 174 }, // 27.6-33.4 s
+  cast: { from: 996, frames: 120 }, // 33.2-37.2 s
+  end: { from: 1110, frames: 150 }, // 37.0-42.0 s
 } as const;
 
 export const Tour: React.FC = () => {

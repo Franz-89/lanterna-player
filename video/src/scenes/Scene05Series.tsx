@@ -1,6 +1,6 @@
 import React from 'react';
-import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion';
-import { fmtClock, path, ramp } from '../anim';
+import { AbsoluteFill, interpolate } from 'remotion';
+import { fmtClock, path, ramp, useSceneFrame } from '../anim';
 import { FilmBackdrop } from '../components/FilmBackdrop';
 import { OsdPill, SceneHeadline } from '../components/LanternaUI';
 import { Icon, PlayerBar } from '../components/PlayerBar';
@@ -28,7 +28,7 @@ const ROW = 84;
 const TOTAL = 52 * 60 + 40;
 
 export const Scene05Series: React.FC<{ durationInFrames: number }> = ({ durationInFrames }) => {
-  const frame = useCurrentFrame();
+  const frame = useSceneFrame(132, durationInFrames);
   const sceneIn = ramp(frame, 0, 8);
 
   const panel = ramp(frame, 8, 22);

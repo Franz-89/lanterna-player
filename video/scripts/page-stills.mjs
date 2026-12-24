@@ -16,9 +16,9 @@ const mediaDir = path.resolve(root, '..', 'site', 'media');
 const outDir = path.join(root, 'out');
 fs.mkdirSync(outDir, { recursive: true });
 
-const POSTER = 344;
-const PLAYLIST = 590;
-const TRACKS = 306;
+const POSTER = 336;
+const PLAYLIST = 670;
+const TRACKS = 302;
 // The page crops 1280x604 (2.12:1) out of the 1920x1080 frame: 1920x906 starting at this row.
 const CROP_TOP = { playlist: 156, tracks: 156, seek: 174 };
 

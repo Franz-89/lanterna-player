@@ -1,6 +1,6 @@
 import React from 'react';
-import { AbsoluteFill, useCurrentFrame } from 'remotion';
-import { path, ramp, rampIO } from '../anim';
+import { AbsoluteFill } from 'remotion';
+import { path, ramp, rampIO, useSceneFrame } from '../anim';
 import { GEAR_PAD, GearRow, GearRowSpec, GlassShell, pageHeight, ROW_H } from '../components/GearPanel';
 import { LanternModel } from '../components/LanternModel';
 import { ClickRing, Cursor, SceneHeadline } from '../components/LanternaUI';
@@ -17,7 +17,7 @@ const PANEL_BOTTOM = BAR_BOTTOM + 84 + 18;
 const LAYERS = ['Color and textures', 'Relief', 'Metal and roughness', 'Glow'];
 
 export const Scene07Model3D: React.FC<{ durationInFrames: number }> = ({ durationInFrames }) => {
-  const frame = useCurrentFrame();
+  const frame = useSceneFrame(198, durationInFrames);
   const sceneIn = ramp(frame, 0, 8);
 
   // Glow layer: on, off at 92, on again at 118

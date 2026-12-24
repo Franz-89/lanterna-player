@@ -1,6 +1,6 @@
 import React from 'react';
-import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame } from 'remotion';
-import { path, ramp, rampIO } from '../anim';
+import { AbsoluteFill, Img, interpolate, staticFile } from 'remotion';
+import { path, ramp, rampIO, useSceneFrame } from '../anim';
 import { ClickRing, Cursor, SceneHeadline } from '../components/LanternaUI';
 import { barButtonX, Icon, PlayerBar } from '../components/PlayerBar';
 import { COLORS, FONTS, glassPanelStyle } from '../theme';
@@ -105,7 +105,7 @@ const fmtSigned = (v: number, d: number, unit = '') => {
 };
 
 export const Scene06Photos: React.FC<{ durationInFrames: number }> = ({ durationInFrames }) => {
-  const frame = useCurrentFrame();
+  const frame = useSceneFrame(174, durationInFrames);
   const sceneIn = ramp(frame, 0, 8);
 
   // Which photo: steps at 20-30 and 40-50

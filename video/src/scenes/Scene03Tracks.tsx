@@ -1,6 +1,6 @@
 import React from 'react';
-import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion';
-import { path, ramp } from '../anim';
+import { AbsoluteFill, interpolate } from 'remotion';
+import { path, ramp, useSceneFrame } from '../anim';
 import { FilmBackdrop } from '../components/FilmBackdrop';
 import { GEAR_PAD, GearHead, GearRow, GearRowSpec, GlassShell, HEAD_H, pageHeight, ROW_H } from '../components/GearPanel';
 import { ClickRing, Cursor, OsdPill, SceneHeadline } from '../components/LanternaUI';
@@ -60,7 +60,7 @@ const Sub: React.FC<{ text: string; opacity: number; small?: boolean }> = ({ tex
 );
 
 export const Scene03Tracks: React.FC<{ durationInFrames: number }> = ({ durationInFrames }) => {
-  const frame = useCurrentFrame();
+  const frame = useSceneFrame(126, durationInFrames);
   const sceneIn = ramp(frame, 0, 8);
 
   const panel = ramp(frame, 10, 20) * (1 - ramp(frame, 58, 66));
@@ -97,8 +97,8 @@ export const Scene03Tracks: React.FC<{ durationInFrames: number }> = ({ duration
   const enOn = ramp(frame, 62, 68);
   const itOn = ramp(frame, 66, 72);
 
-  const h1 = ramp(frame, 6, 18) * (1 - ramp(frame, 86, 94));
-  const h2 = ramp(frame, 94, 104);
+  const h1 = ramp(frame, 6, 18) * (1 - ramp(frame, 78, 86));
+  const h2 = ramp(frame, 86, 96);
 
   const osdGen = ramp(frame, 96, 102) * (1 - ramp(frame, 110, 114));
   const osdDone = ramp(frame, 112, 118);

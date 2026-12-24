@@ -14,7 +14,6 @@ const BAR_MAX = 880; // px of the longest bar
 /** Race of one benchmark row: Lanterna reaches its first frame sooner than VLC. */
 const BenchRow: React.FC<{ index: number; start: number; frame: number }> = ({ index, start, frame }) => {
   const row = speed.rows[index];
-  const maxMs = Math.max(...speed.rows.flatMap((r) => [r.lanternaMs, r.vlcMs]));
   const msPerFrame = 25; // purely visual pace
   const t = Math.max(0, frame - start) * msPerFrame;
   const lt = Math.min(1, t / row.lanternaMs);
@@ -40,7 +39,7 @@ const BenchRow: React.FC<{ index: number; start: number; frame: number }> = ({ i
       <div style={{ width: BAR_MAX, height: 18, borderRadius: 9, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
         <div
           style={{
-            width: `${frac * (ms / maxMs) * 100}%`,
+            width: `${frac * (ms / row.vlcMs) * 100}%`,
             height: '100%',
             borderRadius: 9,
             background: hot

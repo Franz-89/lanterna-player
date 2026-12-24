@@ -1,4 +1,4 @@
-import { Easing, interpolate } from 'remotion';
+import { Easing, interpolate, useCurrentFrame } from 'remotion';
 
 const cubicOut = Easing.out(Easing.cubic);
 const cubicInOut = Easing.inOut(Easing.cubic);
@@ -51,3 +51,9 @@ export const fmtClock = (sec: number): string => {
     ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
     : `${m}:${String(r).padStart(2, '0')}`;
 };
+
+/**
+ * The frame of a scene whose animation was written for `authored` frames, played over `available`
+ * frames: the whole timeline runs a little faster and nothing is cut.
+ */
+export const useSceneFrame = (authored: number, available: number): number => useCurrentFrame() * (authored / available);
