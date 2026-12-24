@@ -13,6 +13,7 @@ The checks for the features macOS and Linux got last, and for the fixes made on 
 5. **Series** (skip, mark the intro on a real series, next episode, sleep timer): [macOS](#series-on-macos-skip-next-episode-sleep-timer), [Linux](#linux-series-next-episode-and-sleep-timer).
 6. **macOS**: keyboard context menu, long notices and the Insta360 question: [Addresses, passthrough, statistics and speed](#addresses-passthrough-statistics-and-speed).
 7. **Windows and Linux**: the Insta360 question: [Interface](#interface-3o).
+8. **macOS and Linux**: the last fixes that level them with Windows: [Level with Windows after 1.0.0](#level-with-windows-after-100).
 
 ## Casting to TV (3.L)
 
@@ -329,6 +330,25 @@ Short checks on real devices. Everything below should look and behave as before.
 - [ ] In the Flatpak, open the subtitles row of the gear panel: it shows the same rows as the system build.
 - [ ] Play audio with a cover: the media panel of the desktop shows the cover picture.
 - [ ] Set the sleep timer to suspend: the countdown shows, then the PC suspends and wakes without the player running again by itself.
+
+### Level with Windows after 1.0.0
+
+macOS (none of these was tried in the running app):
+
+- [ ] With the window in the Dock, open a video from Finder: the window comes back with it.
+- [ ] Sleep timer "Sleep the Mac", window in the Dock: at the end the window comes back with the question, and Cancel keeps the Mac on.
+- [ ] Press Tab during playback: the bar stays. Click the video or press Esc: it hides again after a moment, also in full screen.
+- [ ] Window size Custom, first run: two videos of different shape one after the other both fit the window. Then drag the window by its title bar, or snap it to half of the screen: the next video leaves it alone. The green button and a display unplugged do not count as a choice.
+- [ ] Mute, then press the down arrow on the volume slider reached with Tab, or lower it with VoiceOver: it stays muted.
+- [ ] Open Settings and press D (clearer dialogue): the row changes.
+- [ ] Right-click with Settings, Playlist or Statistics open: the panel closes and the menu opens. A Control-click on a bar button only closes the panel.
+- [ ] Rest the pointer on Skip and on Next episode: the tooltip sits above the button. Let the countdown end, also in Picture-in-Picture: the next episode starts.
+- [ ] On a Mac that never searched for TVs, right-click the video: no question about the local network. Open "Cast to TV" there: now macOS asks, and the TVs appear.
+
+Linux (tried on a virtual screen, not on a real desktop):
+
+- [ ] On GNOME, window size Custom: snap the window to half of the screen and open another video: the window stays there.
+- [ ] While a video plays on the TV, press X: "Nothing to skip here". The same on Windows.
 
 ### Same behaviour on the three apps
 
