@@ -1,10 +1,10 @@
 //! The audio-mode view of the compositor: cover art, details and label.
 
-use crate::audio_mode::layout as audio;
 use crate::controls::bottom_bar::BarMode;
 use crate::controls::thumb::CoverArt;
 use crate::draw::Ui;
 use crate::platform::util::Rect;
+use lanterna_core::common::audio_window::{self, AudioLayout};
 use lanterna_core::media::profile::{BarSet, WindowLayout};
 use std::cell::Cell;
 use std::sync::Arc;
@@ -53,10 +53,12 @@ impl Ui {
         }
     }
 
-    pub(crate) fn audio_layout(&self) -> Option<audio::Layout> {
+    pub(crate) fn audio_layout(&self) -> Option<AudioLayout> {
         let audio = self.audio.as_ref()?;
-        Some(audio::Layout::new(
-            self.client_dip(),
+        let (w, h) = self.client_dip();
+        Some(audio_window::layout(
+            w,
+            h,
             self.bar.mode == BarMode::Compact,
             !audio.details.is_empty(),
         ))
