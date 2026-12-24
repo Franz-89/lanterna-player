@@ -143,9 +143,10 @@ fn says_disk_full(stderr: &[u8]) -> bool {
 }
 
 /// What ffmpeg says of an input whose content is damaged, not of one that cannot be read.
-const DAMAGED: [&str; 2] = [
+const DAMAGED: [&str; 3] = [
     "Invalid data found when processing input",
     "Cannot allocate memory",
+    "Not yet implemented in FFmpeg, patches welcome",
 ];
 
 /// Why an input could not be read, from the line ffmpeg says it with. It takes such an error for the

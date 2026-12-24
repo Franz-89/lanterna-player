@@ -1,0 +1,700 @@
+//! What the panel shows and does: the list of files, what was chosen, where the new files go and
+//! the batch. It lives while the panel is open or closed.
+//!
+//! No method waits for the work: folders are listed, headers read and `ffmpeg` asked on other
+//! threads. They wake the application, which calls [`Session::poll`]. The calls left here that
+//! touch a disk ask about folders only, once each.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::batch::{Batch, Event, Ffmpeg, Progress, Summary, Tools, Writer};
+use super::plan::{Loss, Plan, Task, plan_media};
+use super::read::{MediaFacts, is_address};
+use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
+use crate::common::util::{canonical_media_path, folder, is_writable, lock};
+use crate::media::formats::{MediaKind, kind_of_path};
+
+mod reading;
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+use reading::NO_THREADS;
+use reading::{Scan, Shared, look, spawn};
+
+/// The order of the groups.
+const KINDS: [Kind; 3] = [Kind::Audio, Kind::Picture, Kind::Video];
+
+/// What [`Session::add`] did with the paths. Those already listed are in neither count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Added {
+    pub new: usize,
+    /// Addresses, and files of a kind that is never converted.
+    pub refused: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    Started,
+    AlreadyRunning,
+    /// The new files cannot all go beside their originals: a folder is to be chosen.
+    NeedsFolder,
+    /// There is nothing to start: [`View::can_start`] was false.
+    Empty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    Finished { made: usize, failed: usize },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Phase {
+    Choosing,
+    Running(Progress),
+    Done(Summary),
+}
+
+/// What the panel draws.
+#[derive(Debug, Clone, PartialEq)]
+pub struct View {
+    pub phase: Phase,
+    /// One for each kind of file in the list.
+    pub groups: Vec<Group>,
+    pub destination: Destination,
+    /// What the new files will not have, as far as it is known.
+    pub warnings: Vec<Warning>,
+    pub can_start: bool,
+    /// What this build can write is known: before that no group has a format.
+    pub ready: bool,
+    /// The destination cannot take the new files, as [`Session::start`] or the end of a batch
+    /// found: another one is to be chosen.
+    pub needs_folder: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub kind: Kind,
+    pub count: usize,
+    pub formats: Vec<Format>,
+    pub choice: Choice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Warning {
+    pub loss: Loss,
+    pub files: usize,
+}
+
+/// What the settings keep.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Saved {
+    pub choices: Choices,
+    /// `None` when the new files go beside their originals.
+    pub folder: Option<PathBuf>,
+}
+
+pub struct Session {
+    shared: Arc<Shared>,
+    writer: Arc<dyn Writer>,
+    limits: Limits,
+    saved: Saved,
+    /// In the order they were added, so with growing `id`.
+    files: Vec<Entry>,
+    /// What makes each listed file the same as another path.
+    keys: HashSet<OsString>,
+    next_id: u64,
+    /// Grows with each [`Session::clear`], so that a folder asked for before it adds nothing.
+    list: u64,
+    /// Folders still being listed.
+    scanning: usize,
+    state: State,
+    capabilities: Option<Capabilities>,
+    /// Folders of originals nothing could be written into.
+    blocked: HashSet<PathBuf>,
+    /// The last [`Session::start`] asked for a folder.
+    asks: bool,
+    /// What the chosen formats lose, of the files read so far: counted as they arrive and again
+    /// when a choice changes, as [`Session::view`] is called at each frame.
+    warnings: Vec<Warning>,
+}
+
+enum State {
+    Choosing,
+    Running(Batch),
+    Done {
+        summary: Summary,
+        /// The originals that wait for another destination.
+        unwritten: HashSet<PathBuf>,
+    },
+}
+
+struct Entry {
+    id: u64,
+    path: PathBuf,
+    key: OsString,
+    kind: Kind,
+    /// What the reader found, once it has tried: nothing when it could not read the file.
+    read: Option<Option<MediaFacts>>,
+}
+
+impl Session {
+    pub fn new(tools: Tools, saved: Saved) -> Session {
+        let writer = Arc::new(Ffmpeg(tools.ffmpeg.clone()));
+        Session::new_with(writer, Limits::of_this_computer(), tools, saved)
+    }
+
+    pub(crate) fn new_with(
+        writer: Arc<dyn Writer>,
+        limits: Limits,
+        tools: Tools,
+        saved: Saved,
+    ) -> Session {
+        let shared = Arc::new(Shared::new(tools));
+        let asked = (Arc::clone(&shared), Arc::clone(&writer));
+        let asking = spawn("convert probe", move || {
+            let (shared, writer) = asked;
+            // Without `ffmpeg` nothing is offered.
+            let capabilities = writer.capabilities().unwrap_or_default();
+            lock(&shared.inbox).capabilities = Some(capabilities);
+            look(&shared);
+            shared.wake();
+        });
+        // With no thread to ask, nothing is offered.
+        let capabilities = (!asking).then(Capabilities::default);
+        Session {
+            shared,
+            writer,
+            limits,
+            saved,
+            files: Vec::new(),
+            keys: HashSet::new(),
+            next_id: 0,
+            list: 0,
+            scanning: 0,
+            state: State::Choosing,
+            capabilities,
+            blocked: HashSet::new(),
+            asks: false,
+            warnings: Vec::new(),
+        }
+    }
+
+    /// Calls `waker`, from any thread, when [`Session::poll`] has something to take in. It must
+    /// only post to the application's loop: it must not call the session, nor wait for that loop,
+    /// which may at that moment be waiting for the waker inside the session.
+    pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
+        self.shared.events.set_waker(waker);
+    }
+
+    /// Lists the files at `paths`, unless a batch is running. After the end of one they make a
+    /// new list.
+    pub fn add(&mut self, paths: &[PathBuf]) -> Added {
+        let mut added = Added::default();
+        if self.running() {
+            return added;
+        }
+        let accepted: Vec<(&PathBuf, Kind)> = paths
+            .iter()
+            .filter_map(|path| Some(path).zip(convertible(path).filter(|_| !is_address(path))))
+            .collect();
+        added.refused = paths.len() - accepted.len();
+        if accepted.is_empty() {
+            return added;
+        }
+        self.leave_done();
+        let mut folders = HashMap::new();
+        for (path, kind) in accepted {
+            let parent = folders
+                .entry(folder(path))
+                .or_insert_with_key(|parent| canonical(parent));
+            let key = key(parent, path);
+            added.new += usize::from(self.list_file(path.clone(), kind, key));
+        }
+        look(&self.shared);
+        added
+    }
+
+    /// Lists, once they are found, the files of `folder` whose kind is already in the list, or of
+    /// every kind when the list is empty. Subfolders are not entered.
+    pub fn add_folder(&mut self, folder: &Path) {
+        if self.running() || is_address(folder) {
+            return;
+        }
+        self.leave_done();
+        let kinds: Vec<Kind> = KINDS
+            .into_iter()
+            .filter(|&kind| self.files.is_empty() || self.count(kind) > 0)
+            .collect();
+        let (shared, list, folder) = (Arc::clone(&self.shared), self.list, folder.to_path_buf());
+        let listing = spawn("convert folder", move || {
+            let files = reading::scan(&folder, &kinds);
+            lock(&shared.inbox).scans.push(Scan { list, files });
+            shared.wake();
+        });
+        self.scanning += usize::from(listing);
+    }
+
+    /// Empties the list, unless a batch is running.
+    pub fn clear(&mut self) {
+        if self.running() {
+            return;
+        }
+        self.stop_looking();
+        self.files.clear();
+        self.keys.clear();
+        self.blocked.clear();
+        self.list += 1;
+        self.scanning = 0;
+        self.state = State::Choosing;
+        self.asks = false;
+        self.warnings.clear();
+    }
+
+    /// What the files of `kind` become, when that format is offered.
+    pub fn choose(&mut self, kind: Kind, format: Format) {
+        if !self.running() && self.offered(kind).contains(&format) {
+            choice_mut(&mut self.saved.choices, kind).format = format;
+            self.recount();
+        }
+    }
+
+    pub fn set_quality(&mut self, kind: Kind, quality: Quality) {
+        if !self.running() {
+            choice_mut(&mut self.saved.choices, kind).quality = quality;
+            self.recount();
+        }
+    }
+
+    pub fn set_destination(&mut self, dest: Destination) {
+        if self.running() {
+            return;
+        }
+        let chosen = match dest {
+            Destination::Beside => None,
+            Destination::Folder(folder) => Some(folder),
+        };
+        let before = std::mem::replace(&mut self.saved.folder, chosen);
+        self.asks = false;
+        // What was made stays, and is not made again. Beside the originals is no other
+        // destination for those that could not be written there.
+        if (before.is_some() || self.saved.folder.is_some())
+            && let State::Done { unwritten, .. } = &mut self.state
+            && !unwritten.is_empty()
+        {
+            let unwritten = std::mem::take(unwritten);
+            self.files.retain(|file| unwritten.contains(&file.path));
+            self.keys = self.files.iter().map(|file| file.key.clone()).collect();
+            self.state = State::Choosing;
+            self.look_again();
+            self.recount();
+        }
+    }
+
+    pub fn start(&mut self) -> Start {
+        if self.running() {
+            return Start::AlreadyRunning;
+        }
+        self.asks = false;
+        // The end of the last batch already asks.
+        if self.needs_folder() {
+            return Start::NeedsFolder;
+        }
+        if !self.can_start() {
+            return Start::Empty;
+        }
+        let refused = match &self.saved.folder {
+            Some(chosen) => !chosen.is_dir() || !is_writable(chosen),
+            None => {
+                let folders: HashSet<&Path> = self.files.iter().map(|f| folder(&f.path)).collect();
+                folders
+                    .into_iter()
+                    .any(|dir| self.blocked.contains(dir) || !is_writable(dir))
+            }
+        };
+        if refused {
+            self.asks = true;
+            return Start::NeedsFolder;
+        }
+        self.stop_looking();
+        let writer = Arc::new(Known {
+            writer: Arc::clone(&self.writer),
+            capabilities: self.capabilities.clone().unwrap_or_default(),
+        });
+        let files = self
+            .files
+            .iter()
+            .map(|file| (file.path.clone(), file.kind))
+            .collect();
+        let choices = self.choices();
+        self.state = State::Running(Batch::start_with(
+            writer,
+            self.limits,
+            files,
+            choices,
+            self.destination(),
+            Arc::clone(&self.shared.tools),
+            Arc::clone(&self.shared.events),
+        ));
+        Start::Started
+    }
+
+    /// Stops the batch and returns at once; its end comes through [`Session::poll`].
+    pub fn cancel(&mut self) {
+        if let State::Running(batch) = &self.state {
+            batch.cancel();
+        }
+    }
+
+    /// Takes in what the other threads have done.
+    pub fn poll(&mut self) -> Vec<Notice> {
+        let events = self.shared.events.take();
+        let (arrived, scans) = {
+            let mut inbox = lock(&self.shared.inbox);
+            let arrived = self.capabilities.is_none() && inbox.capabilities.is_some();
+            if arrived {
+                self.capabilities.clone_from(&inbox.capabilities);
+            }
+            (arrived, std::mem::take(&mut inbox.scans))
+        };
+        // A header may have been taken in before it was known what the formats lose.
+        if arrived {
+            self.recount();
+        }
+        for scan in scans {
+            if scan.list != self.list {
+                continue;
+            }
+            self.scanning -= 1;
+            for (path, kind, key) in scan.files {
+                self.list_file(path, kind, key);
+            }
+            look(&self.shared);
+        }
+        self.take_read();
+        let mut notices = Vec::new();
+        for event in events {
+            if let Event::Finished(summary) = event {
+                notices.push(Notice::Finished {
+                    made: summary.made.len(),
+                    failed: summary.failed.len(),
+                });
+                self.finish(summary);
+            }
+        }
+        notices
+    }
+
+    pub fn view(&self) -> View {
+        let phase = match &self.state {
+            State::Choosing => Phase::Choosing,
+            State::Running(batch) => Phase::Running(batch.progress()),
+            State::Done { summary, .. } => Phase::Done(summary.clone()),
+        };
+        let groups = KINDS
+            .into_iter()
+            .filter_map(|kind| {
+                let count = self.count(kind);
+                (count > 0).then(|| Group {
+                    kind,
+                    count,
+                    formats: self.offered(kind),
+                    choice: self.choice(kind),
+                })
+            })
+            .collect();
+        View {
+            phase,
+            groups,
+            destination: self.destination(),
+            warnings: match self.state {
+                State::Choosing => self.warnings.clone(),
+                State::Running(_) | State::Done { .. } => Vec::new(),
+            },
+            can_start: self.can_start(),
+            ready: self.capabilities.is_some(),
+            needs_folder: self.needs_folder(),
+        }
+    }
+
+    pub fn saved(&self) -> Saved {
+        self.saved.clone()
+    }
+
+    /// Whether a batch is under way, or has ended and [`Session::poll`] has not said so.
+    pub fn running(&self) -> bool {
+        matches!(self.state, State::Running(_))
+    }
+
+    fn finish(&mut self, summary: Summary) {
+        // A retry would leave out the files that a cancel or a full disk never let start.
+        let whole = !summary.cancelled
+            && summary.left == 0
+            && !summary.failed.iter().any(|(_, f)| *f == Failure::DiskFull);
+        let mut unwritten = HashSet::new();
+        match &self.saved.folder {
+            None => {
+                // A folder that took no file cannot be written; one that took some can.
+                let written: HashSet<&Path> =
+                    summary.made.iter().map(|made| folder(made)).collect();
+                for (source, failure) in &summary.failed {
+                    if *failure == Failure::CannotWrite && !written.contains(folder(source)) {
+                        self.blocked.insert(folder(source).to_path_buf());
+                        if whole {
+                            unwritten.insert(source.clone());
+                        }
+                    }
+                }
+            }
+            Some(chosen) if whole && summary.made.is_empty() => {
+                // A folder that is gone fails its files in other words.
+                let gone = !chosen.is_dir();
+                unwritten = summary
+                    .failed
+                    .iter()
+                    .filter(|(_, failure)| gone || *failure == Failure::CannotWrite)
+                    .map(|(source, _)| source.clone())
+                    .collect();
+            }
+            Some(_) => {}
+        }
+        self.state = State::Done { summary, unwritten };
+    }
+
+    /// A list that was converted gives way to the next.
+    fn leave_done(&mut self) {
+        if matches!(self.state, State::Done { .. }) {
+            self.clear();
+        }
+    }
+
+    /// Whether the file was not already listed.
+    fn list_file(&mut self, path: PathBuf, kind: Kind, key: OsString) -> bool {
+        if !self.keys.insert(key.clone()) {
+            return false;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        lock(&self.shared.inbox)
+            .unread
+            .push_back((id, path.clone(), kind));
+        self.files.push(Entry {
+            id,
+            path,
+            key,
+            kind,
+            read: None,
+        });
+        true
+    }
+
+    fn stop_looking(&self) {
+        let mut inbox = lock(&self.shared.inbox);
+        inbox.unread.clear();
+        if let Some(stop) = inbox.looking.take() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Reads the files that were still unread when the looking stopped.
+    fn look_again(&mut self) {
+        self.take_read();
+        let unread = self.files.iter().filter(|file| file.read.is_none());
+        lock(&self.shared.inbox)
+            .unread
+            .extend(unread.map(|file| (file.id, file.path.clone(), file.kind)));
+        look(&self.shared);
+    }
+
+    /// Keeps what the reader has found and counts what those files lose.
+    fn take_read(&mut self) {
+        let read = std::mem::take(&mut lock(&self.shared.inbox).read);
+        let choices = self.choices();
+        for (id, facts) in read {
+            // A file that is no longer listed has none. One that was being read when the looking
+            // stopped and started again is read twice, and counted once.
+            if let Ok(at) = self.files.binary_search_by_key(&id, |file| file.id)
+                && self.files[at].read.is_none()
+            {
+                self.files[at].read = Some(facts);
+                count_losses(
+                    &mut self.warnings,
+                    &self.files[at],
+                    &choices,
+                    self.capabilities.as_ref(),
+                );
+            }
+        }
+    }
+
+    /// Counts the losses again, after a change of choice or of the list. No file is read.
+    fn recount(&mut self) {
+        self.take_read();
+        self.warnings.clear();
+        let choices = self.choices();
+        for file in &self.files {
+            count_losses(
+                &mut self.warnings,
+                file,
+                &choices,
+                self.capabilities.as_ref(),
+            );
+        }
+    }
+
+    /// What each kind of file becomes.
+    fn choices(&self) -> Choices {
+        Choices {
+            audio: self.choice(Kind::Audio),
+            picture: self.choice(Kind::Picture),
+            video: self.choice(Kind::Video),
+        }
+    }
+
+    fn count(&self, kind: Kind) -> usize {
+        self.files.iter().filter(|file| file.kind == kind).count()
+    }
+
+    fn offered(&self, kind: Kind) -> Vec<Format> {
+        self.capabilities
+            .as_ref()
+            .map_or_else(Vec::new, |caps| caps.formats(kind))
+    }
+
+    /// The choice for `kind`: what was saved, with the first format offered when this build cannot
+    /// write the saved one.
+    fn choice(&self, kind: Kind) -> Choice {
+        let mut choice = match kind {
+            Kind::Audio => self.saved.choices.audio,
+            Kind::Picture => self.saved.choices.picture,
+            Kind::Video => self.saved.choices.video,
+        };
+        let offered = self.offered(kind);
+        if let Some(&first) = offered.first()
+            && !offered.contains(&choice.format)
+        {
+            choice.format = first;
+        }
+        choice
+    }
+
+    fn destination(&self) -> Destination {
+        match &self.saved.folder {
+            Some(folder) => Destination::Folder(folder.clone()),
+            None => Destination::Beside,
+        }
+    }
+
+    fn can_start(&self) -> bool {
+        matches!(self.state, State::Choosing)
+            && self.scanning == 0
+            && KINDS
+                .into_iter()
+                .any(|kind| self.count(kind) > 0 && !self.offered(kind).is_empty())
+    }
+
+    fn needs_folder(&self) -> bool {
+        self.asks || matches!(&self.state, State::Done { unwritten, .. } if !unwritten.is_empty())
+    }
+}
+
+/// Adds to `warnings` what the chosen format and quality lose of `file`, once it has been read.
+fn count_losses(
+    warnings: &mut Vec<Warning>,
+    file: &Entry,
+    choices: &Choices,
+    capabilities: Option<&Capabilities>,
+) {
+    let (Some(Some(facts)), Some(capabilities)) = (&file.read, capabilities) else {
+        return;
+    };
+    let choice = match file.kind {
+        Kind::Audio => choices.audio,
+        Kind::Picture => choices.picture,
+        Kind::Video => choices.video,
+    };
+    let Plan::Work(work) = plan_media(facts, choice, capabilities) else {
+        return;
+    };
+    for loss in work.lost {
+        match warnings.iter_mut().find(|warning| warning.loss == loss) {
+            Some(warning) => warning.files += 1,
+            None => warnings.push(Warning { loss, files: 1 }),
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // The application is not woken for a session that is gone.
+        self.shared.events.set_waker(|| {});
+        self.stop_looking();
+        // A batch that is running is dropped with the state: cancelled, and waited for briefly.
+    }
+}
+
+/// The writer of the session, which has already been asked what it can write.
+struct Known {
+    writer: Arc<dyn Writer>,
+    capabilities: Capabilities,
+}
+
+impl Writer for Known {
+    fn capabilities(&self) -> Result<Capabilities, Failure> {
+        Ok(self.capabilities.clone())
+    }
+
+    fn write(
+        &self,
+        task: &Task,
+        source: &Path,
+        output: &Path,
+        cancel: &AtomicBool,
+        on_time: &(dyn Fn(f64) + Sync),
+    ) -> Result<(), Failure> {
+        self.writer.write(task, source, output, cancel, on_time)
+    }
+
+    fn free_space(&self, dir: &Path) -> Option<u64> {
+        self.writer.free_space(dir)
+    }
+}
+
+/// The kind of a file that can be converted.
+fn convertible(path: &Path) -> Option<Kind> {
+    match kind_of_path(path)? {
+        MediaKind::Audio => Some(Kind::Audio),
+        MediaKind::Image => Some(Kind::Picture),
+        MediaKind::Video => Some(Kind::Video),
+        MediaKind::Model => None,
+    }
+}
+
+fn canonical(folder: &Path) -> PathBuf {
+    canonical_media_path(folder)
+        .or_else(|_| std::path::absolute(folder))
+        .unwrap_or_else(|_| folder.to_path_buf())
+}
+
+/// What two paths of one file have in common: the canonical folder and the name. The file itself
+/// is not asked about, which would be too slow for a long list.
+fn key(folder: &Path, path: &Path) -> OsString {
+    let path = folder.join(path.file_name().unwrap_or_default());
+    if cfg!(any(windows, target_os = "macos")) {
+        path.to_string_lossy().to_lowercase().into()
+    } else {
+        path.into()
+    }
+}
+
+fn choice_mut(choices: &mut Choices, kind: Kind) -> &mut Choice {
+    match kind {
+        Kind::Audio => &mut choices.audio,
+        Kind::Picture => &mut choices.picture,
+        Kind::Video => &mut choices.video,
+    }
+}

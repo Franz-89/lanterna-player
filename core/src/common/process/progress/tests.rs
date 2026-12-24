@@ -140,6 +140,7 @@ fn an_input_that_could_not_be_read_is_told_from_a_damaged_one() {
     for reason in [
         "Invalid data found when processing input",
         "Cannot allocate memory",
+        "Not yet implemented in FFmpeg, patches welcome",
     ] {
         assert_eq!(read_error(demuxing(reason).as_bytes()), None);
     }

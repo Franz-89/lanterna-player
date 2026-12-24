@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use lanterna_core::cast::Container;
 use lanterna_core::convert::{
     Batch, Capabilities, Choice, Choices, Destination, Event, Failure, Format, Kind, Limits, Loss,
-    Quality, Reader, Refusal, Summary, Tools,
+    Notice, Quality, Reader, Refusal, Saved, Session, Start, Summary, Tools,
 };
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::speech::events::EventQueue;
@@ -699,6 +699,40 @@ fn an_m4b_keeps_its_chapters() {
             assert_eq!(kept, if has_them { chapters } else { 0 }, "{format:?}");
             assert_eq!(lost, !has_them, "{format:?}");
         }
+    });
+}
+
+#[test]
+fn a_session_converts_with_the_real_tools() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let song = dir.path().join("song.m4a");
+        fs::write(&song, include_bytes!("fixtures/convert/chapters.m4a")).unwrap();
+        let tools = Tools {
+            ffmpeg: Some(ffmpeg),
+            mpv: Some(lib),
+            cache_dir: cache.path().to_path_buf(),
+        };
+        let mut session = Session::new(tools, Saved::default());
+        let (wake, woken) = channel();
+        session.set_waker(move || {
+            let _ = wake.send(());
+        });
+        assert_eq!(session.add(&[song]).new, 1);
+        let deadline = Instant::now() + LONGEST;
+        let mut notices = Vec::new();
+        while notices.is_empty() {
+            notices = session.poll();
+            // Nothing can start before `ffmpeg` has said what it writes.
+            if session.view().can_start {
+                assert_eq!(session.start(), Start::Started);
+            }
+            assert!(Instant::now() < deadline, "{:?}", session.view());
+            let _ = woken.recv_timeout(Duration::from_millis(20));
+        }
+        assert_eq!(notices, [Notice::Finished { made: 1, failed: 0 }]);
+        assert!(dir.path().join("song.mp3").is_file());
     });
 }
 

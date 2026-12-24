@@ -17,6 +17,7 @@ mod lanes;
 mod output;
 mod plan;
 mod read;
+mod session;
 
 pub use batch::{Batch, Event, Progress, Summary, Tools};
 pub use failure::*;
@@ -24,6 +25,7 @@ pub use format::*;
 pub use lanes::Limits;
 pub use plan::Loss;
 pub use read::{AudioFacts, Cover, MediaFacts, Reader};
+pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
 
 #[cfg(test)]
 mod tests;

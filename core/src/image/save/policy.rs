@@ -175,7 +175,8 @@ impl Facts {
         if format == ImageFormat::Raw {
             return Err(Refusal::Raw);
         }
-        if find_gain_map(path, &self.meta).is_some() {
+        // A HEIC is never overwritten whatever it holds: the reason given for it is its format.
+        if format != ImageFormat::Heif && find_gain_map(path, &self.meta).is_some() {
             return Err(Refusal::HdrPhoto);
         }
         match find_motion(path, &self.meta) {

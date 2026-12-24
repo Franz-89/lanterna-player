@@ -145,6 +145,24 @@ pub enum Quality {
     Small,
 }
 
+impl Quality {
+    /// The name saved in the settings.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Quality::High => "high",
+            Quality::Medium => "medium",
+            Quality::Small => "small",
+        }
+    }
+
+    /// The quality saved as `id`.
+    pub fn from_id(id: &str) -> Option<Quality> {
+        [Quality::High, Quality::Medium, Quality::Small]
+            .into_iter()
+            .find(|quality| quality.id() == id)
+    }
+}
+
 /// What the files of one kind become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Choice {
