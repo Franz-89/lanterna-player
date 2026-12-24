@@ -1,10 +1,14 @@
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use super::jpeg::{EXIF_HEADER, MAX_SEGMENT_LENGTH, mpf_first_size, parse};
 use super::*;
 use crate::image::hdr::find_gain_map;
 use crate::image::meta;
 use crate::image::motion::{MotionSource, find_motion};
+use crate::image::orientation::jpeg_orientation;
 
 #[allow(dead_code, clippy::duplicate_mod)]
 #[path = "../../../tests/common/ultra_hdr.rs"]
@@ -631,6 +635,7 @@ fn an_orientation_out_of_range_is_refused() {
 #[cfg(windows)]
 #[test]
 fn a_reader_that_stops_the_replacement_leaves_the_file_and_no_copy() {
+    use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
     let dir = tempfile::tempdir().unwrap();
     let bytes = picture(&[jfif()]);
@@ -1173,6 +1178,35 @@ fn a_rewrite_keeps_the_extended_attributes_and_the_creation_date_on_macos() {
     assert_eq!(after.created().unwrap(), created, "creation date");
     assert!(after.modified().unwrap() > created, "modified now");
     only_the_file(dir.path());
+}
+
+/// A file locked in Finder has ordinary permissions. Its copy would get the lock too, and could then
+/// be neither finished nor removed.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_locked_in_finder_is_refused_and_leaves_no_copy() {
+    let chflags = |flag: &str, path: &Path| {
+        let done = std::process::Command::new("/usr/bin/chflags")
+            .arg(flag)
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(done.success(), "chflags {flag}");
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = picture(&[jfif()]);
+    let path = write(dir.path(), "a.jpg", &bytes);
+    chflags("uchg", &path);
+    let saved = save(&path, 6);
+    let left: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    // Unlocked before the checks, or a failure would leave the folder of the test behind.
+    left.iter().for_each(|file| chflags("nouchg", file));
+    assert!(matches!(saved, Err(SaveError::ReadOnly)), "{saved:?}");
+    assert_eq!(left, std::slice::from_ref(&path));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
 
 /// Where the gain map JPEG of a photo is.

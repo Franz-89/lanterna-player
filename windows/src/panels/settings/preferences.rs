@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use lanterna_core::Repeat;
+use lanterna_core::{DeviceStep, DeviceWatch, Repeat};
 
 use crate::app::App;
 use crate::menus::menu::{AudioDevice, delay_millis};
@@ -17,8 +17,8 @@ pub(crate) use lanterna_core::library::playlist::AbLoop;
 pub(crate) struct Devices {
     /// The devices of the last refresh.
     list: Vec<AudioDevice>,
-    /// The remembered device is missing from a non-empty list and playback runs on the default one.
-    fallback: bool,
+    /// Moves playback to the default device while the remembered one is missing.
+    watch: DeviceWatch,
 }
 
 impl App {
@@ -240,14 +240,7 @@ impl App {
             return;
         }
         self.repeat = mode;
-        self.engine.run("repeat", move |p| {
-            p.mpv_command(&[
-                "set",
-                "loop-file",
-                if mode == Repeat::File { "inf" } else { "no" },
-            ])?;
-            p.set_repeat(mode)
-        });
+        self.engine.run("repeat", move |p| p.set_repeat(mode));
         self.series_ensure_timer();
         self.sync_bar();
         self.sync_integrations();
@@ -273,25 +266,41 @@ impl App {
         self.devices.list.clone()
     }
 
-    /// Stores the list the engine thread read.
+    /// Stores the list the engine thread read and looks for the remembered device in it. The
+    /// remembered device is kept in the settings: while it is absent playback uses the default
+    /// device, and the saved one is used again as soon as it is listed.
     pub(crate) fn on_audio_devices(&mut self, list: Vec<(String, String)>) {
+        let names: Vec<String> = list.iter().map(|(name, _)| name.clone()).collect();
         self.devices.list = list
             .into_iter()
             .map(|(name, description)| AudioDevice { name, description })
             .collect();
+        if self.shutting_down {
+            return;
+        }
+        match self
+            .devices
+            .watch
+            .observe(self.settings.audio_device.as_deref(), &names)
+        {
+            Some(DeviceStep::UseAuto) => {
+                self.engine.run("audio device fallback", |p| {
+                    p.mpv_command(&["set", "audio-device", "auto"])
+                });
+                self.osd(crate::controls::osd::Osd::warning(Key::AudioDeviceMissing));
+            }
+            Some(DeviceStep::Restore(name)) => {
+                self.engine.run("audio device back", move |p| {
+                    p.mpv_command(&["set", "audio-device", &name])
+                });
+            }
+            None => {}
+        }
     }
 
     /// Refreshes the device list off the UI thread and, when a device is remembered, checks that it is
     /// still there.
     pub(crate) fn check_remembered_device(&mut self) {
-        let name = self
-            .settings
-            .audio_device
-            .clone()
-            .filter(|name| name != "auto");
-        if name.is_none() {
-            self.devices.fallback = false;
-        }
         if self.opts.measure || self.shutting_down {
             return;
         }
@@ -301,10 +310,6 @@ impl App {
             if let Ok(list) = p.audio_devices()
                 && !list.is_empty()
             {
-                if let Some(name) = name {
-                    let present = list.iter().any(|(n, _)| *n == name);
-                    events.push(CoreEvent::AudioDevice { name, present });
-                }
                 events.push(CoreEvent::AudioDevices(list));
             }
             Ok(())
@@ -314,28 +319,8 @@ impl App {
     pub(crate) fn set_audio_device(&mut self, name: Option<String>) {
         if self.settings.audio_device != name {
             self.settings.audio_device = name;
-            self.devices.fallback = false;
+            self.devices.watch.reset();
             self.commit_settings(true);
-        }
-    }
-
-    /// The remembered device is kept in the settings: while it is absent playback uses the default
-    /// device, and the saved one is used again as soon as it is listed.
-    pub(crate) fn on_audio_device(&mut self, name: String, present: bool) {
-        if self.shutting_down || self.settings.audio_device.as_deref() != Some(name.as_str()) {
-            return;
-        }
-        if !present && !self.devices.fallback {
-            self.devices.fallback = true;
-            self.engine.run("audio device fallback", |p| {
-                p.mpv_command(&["set", "audio-device", "auto"])
-            });
-            self.osd(crate::controls::osd::Osd::warning(Key::AudioDeviceMissing));
-        } else if present && self.devices.fallback {
-            self.devices.fallback = false;
-            self.engine.run("audio device back", move |p| {
-                p.mpv_command(&["set", "audio-device", &name])
-            });
         }
     }
 }

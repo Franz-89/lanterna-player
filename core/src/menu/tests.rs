@@ -1277,3 +1277,29 @@ fn the_menu_offers_the_transcript_for_audio_only() {
         assert_eq!(transcript_entry(&other), None, "{kind:?}");
     }
 }
+
+#[test]
+fn gear_deps_differ_when_the_sleep_timer_changes() {
+    let deps = GearDeps {
+        speed: 1.0,
+        audio: Some(1),
+        subtitle: None,
+        secondary: None,
+        original: None,
+        chapter: None,
+        sleep: SleepMenu::default(),
+        casting: false,
+        rotation: 0,
+        projection: None,
+        is_360: false,
+        slideshow_interval_secs: 5,
+        model_layers: None,
+    };
+    assert_eq!(deps, deps.clone());
+    let mut timer = deps.clone();
+    timer.sleep.setting = SleepSetting::Minutes(30);
+    assert_ne!(deps, timer);
+    let mut original = deps.clone();
+    original.original = Some(3);
+    assert_ne!(deps, original);
+}

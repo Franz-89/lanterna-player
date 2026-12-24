@@ -46,12 +46,40 @@ const PICTURE_PLACE: [(&str, &str); 3] = [
     ("file-local-options/video-pan-y", "0"),
 ];
 
+/// How hard mpv tries to make the PNG small, 0 to 9. Its own choice (7) takes about eight times longer for a
+/// file a tenth to a third smaller.
+pub(super) const PNG_COMPRESSION: &str = "1";
+
 /// How long a change of the log colours may take to reach the picture: at the end of a file mpv decodes the
 /// frame again, which takes some tenths of a second.
 const LOG_COLORS_PATIENCE: Duration = Duration::from_secs(2);
 
 /// The tags the retagging filter of the log colours sets (`log_colors::FILTER`), as mpv reports them.
 const LOG_COLORS_TAGS: [(&str, &str); 2] = [("gamma", "bt.1886"), ("primaries", "bt.709")];
+
+/// Whether every sample of mpv's pixel format `name` fits in 8 bits. A format this does not know does not:
+/// then nothing is cut.
+fn is_eight_bits(name: &str) -> bool {
+    // Planes of one byte have no number at the end (`yuv420p`, `gbrap`), deeper ones do (`yuv420p10`).
+    name.ends_with('p')
+        || matches!(
+            name,
+            "nv12" | "nv21" | "nv16" | "nv24" | "gray" | "yap8" | "pal8" | "uyvy422" | "yuyv422"
+        )
+        || matches!(
+            name,
+            "rgb24"
+                | "bgr24"
+                | "rgba"
+                | "bgra"
+                | "argb"
+                | "abgr"
+                | "rgb0"
+                | "bgr0"
+                | "0rgb"
+                | "0bgr"
+        )
+}
 
 /// Whether a still gives this mpv option another value for a moment ([`Player::render_still`]): whoever sets
 /// one holds [`Shared::still_options`].
@@ -256,6 +284,23 @@ impl Shared {
         Ok(Capture::Host(Still::Frame { width, height }))
     }
 
+    /// `gpu-next` draws a capture with 16 bits and alpha unless told otherwise, whatever the source is: for
+    /// 8 bits that is three times the data and nothing more to see.
+    fn set_png_depth(&self) {
+        let format = self
+            .mpv
+            .get_property_string("video-params/hw-pixelformat")
+            .or_else(|_| self.mpv.get_property_string("video-params/pixelformat"));
+        // mpv's capture under the render API has the depth of the source by itself, and its transparency.
+        let deep = self.render_api || !format.is_ok_and(|name| is_eight_bits(&name));
+        if let Err(e) = self
+            .mpv
+            .set_property_bool("screenshot-high-bit-depth", deep)
+        {
+            log::warn!("cannot choose the depth of the screenshot: {e}");
+        }
+    }
+
     fn save_picture(&self, path: &str) -> Result<()> {
         if let Some((original, adjustments)) = self.edited_still() {
             // Drawn at full size as a save would, whoever draws the screen: mpv's captures scale the
@@ -277,6 +322,7 @@ impl Shared {
                 // The command returns when the PNG is written, which takes seconds for a large picture:
                 // nobody waits for it, so the lock is not kept.
                 let hidden = (mode == "window").then(|| self.hide_subtitles());
+                self.set_png_depth();
                 let result = self.mpv.command(&["screenshot-to-file", path, mode]);
                 if let Some(hidden) = hidden {
                     self.show_subtitles(hidden);
@@ -416,7 +462,33 @@ impl Shared {
 
 #[cfg(test)]
 mod tests {
-    use super::upright_size;
+    use super::{is_eight_bits, upright_size};
+
+    #[test]
+    fn only_known_formats_of_one_byte_are_eight_bits() {
+        for name in [
+            "yuv420p", "yuvj420p", "gbrp", "yuva444p", "nv12", "rgb24", "bgra", "gray",
+        ] {
+            assert!(is_eight_bits(name), "{name}");
+        }
+        for name in [
+            "yuv420p10",
+            "yuv422p12le",
+            "gbrp16",
+            "p010",
+            "p210",
+            "rgb48",
+            "rgba64",
+            "gray16",
+            "gbrpf32",
+            "rgb30",
+            "x2bgr10",
+            "d3d11",
+            "",
+        ] {
+            assert!(!is_eight_bits(name), "{name}");
+        }
+    }
 
     #[test]
     fn a_turned_frame_swaps_its_sides() {

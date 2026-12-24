@@ -42,6 +42,7 @@ final class GearController: NSObject {
         var secondary: Int64?
         var original: Int64?
         var chapter: UInt32?
+        var sleep: SleepMenuState
         var casting: Bool
         /// The ids of the audio and subtitle tracks: a track replaced by another keeps the count.
         var tracks: [Int64]
@@ -108,7 +109,7 @@ final class GearController: NSObject {
     private func makeStatus(_ s: MenuState) -> Status {
         Status(
             speed: s.speed, audio: s.audioCurrent, subtitle: s.subtitleCurrent, secondary: s.secondary.current,
-            original: s.secondary.original, chapter: s.chapterCurrent, casting: s.cast.casting,
+            original: s.secondary.original, chapter: s.chapterCurrent, sleep: s.sleep, casting: s.cast.casting,
             tracks: s.audio.map(\.id) + s.subtitles.map(\.id), rotation: s.rotation, projection: s.projection,
             slideshowInterval: s.slideshowIntervalSecs, modelLayers: s.model?.layers ?? [], loading: s.loading)
     }
@@ -238,7 +239,7 @@ final class GearController: NSObject {
         if panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { return false }
         if SettingsController.isOnWindowButton(event.locationInWindow, in: window) { return false }
         close()
-        return event.type == .leftMouseDown
+        return SettingsController.isSpentByClosing(event)
     }
 
     // MARK: Motion

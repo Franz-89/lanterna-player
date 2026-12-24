@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T18:57:01+01:00
+timestamp: 2026-12-25T00:30:16+01:00
 covers: [core/src/input.rs, core/src/input/**, macos/ffi/src/input.rs, macos/ffi/src/input/**, windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: 752b99e4eedc
+src_hash: 44eb03eebbf2
 ---
 PURPOSE: one player, one set of keys. Core holds what can be asked (`Command`), the rule that says what a command does now, and one keyboard table for the three platforms; the shortcuts panel, the menu key hints and the tooltips read the same rows, so they cannot name a key that does not work. An app only translates the key events of its toolkit and runs the commands.
 ENTRY:
@@ -22,7 +22,7 @@ FLOW:
 4. `execute` / `perform` runs `Command::resolve(&Situation)`: `None` when nothing is open and the command needs a file, when the `MediaProfile` lacks what it works on, or when a TV plays the file and has no speed, chapters or frame steps. It can answer with another command: Shift+arrow becomes a frame step (paused video) or a seek of ±60 s, and on a picture shown as a 360 view the zoom keys zoom the view and Z, fit and rotate go back to the first view. What depends on more (a next file, a photo with a clip, a chapter to go to) is checked by the action itself, which says so on screen.
 5. Pointer: single click on video toggles pause after the double-click interval passes without a second click; double click toggles fullscreen; drag on the bare video moves the window (not on 360 video, where it looks around). Wheel (`wheel_target`): volume step on flat video, zoom on a picture (features/image-mode), zoom on a 360 view except over the speaker button and volume slider, where it stays the volume unless Ctrl (⌘) is held. Open panels scroll first. One accumulator serves both uses.
 6. Drop: dropped files go to the open-paths path of the app (playlist/open flow); unopenable drops (remote file, only folders) show an OSD error on Linux.
-DATA: `settings.seek_step_secs`, `settings.volume_step` (core settings) set step sizes; the arrows on a focused speaker or slider move by `volume_step` too. Speed steps 0.25 in 0.25..4 (`step_speed`); volume clamped by core `step_volume` to 0..`volume_limit(casting)` (130 locally, 100 while casting).
+DATA: `settings.seek_step_secs`, `settings.volume_step` (core settings) set step sizes; the arrows on a focused speaker or slider move by `volume_step` too. Speed steps 0.25 in 0.25..4 (`step_speed`); volume clamped by core `step_volume` to 0..`volume_limit(casting)` (130 locally, 100 while casting); `volume_change` gives a key or wheel step and whether it unmutes (up unmutes, down does not; `volume_unmutes` also serves the slider), on all three apps.
 CONTRACT:
 - A row (`Row`) is chord, `when` (focus ring), `scope` (`KeyScope`: any, video and audio, picture), command, `Topic`, text id (a key of `shared/i18n`, or `mac_*` for a macOS row), `platforms`, `mac` and `listed`. The order of `ROWS` is the order of the panel, and the first key of a command is the one a menu names.
 - `MacOwner` says who acts on the key on macOS: the window, the menu bar (key equivalent of the item), both, the focused bar, or the system. The menu bar takes its key equivalents from `menuBarChord` through `MenuCommand.keyCommand`.
@@ -32,7 +32,7 @@ RULES:
 - Same keys everywhere unless the platform forbids them; a row for some platforms only says so with `on(...)`, and the reason is in domain/parity-matrix.
 - Actions that record or compare a time (A-B marks, chapter steps, intro marks) read the player's present position (`App::position_now`, `ControlsController.positionNow`, the controller's `state()` on Linux), not the last reported copy. An A-B mark set while a seek settles uses the committed target of the seek, never the pointer of a drag. Intro marks also work while a TV plays and then take the TV's position (`watched_position` on Windows and Linux; `state` holds it on macOS); one that has not started yet counts as being where the player here was. A-B marks and chapter steps are off on a TV.
 - Space and Enter activate the focused bar control after reconciling focus with visible controls (`reconcile_focus` / `is_widget_activatable`), otherwise pause/fullscreen. On a focused `Mute`/`Volume` the arrows step the volume shown (the TV's while casting); the slider also takes Home (0 %), End (100 %, then 130 %, once per press) and Page Up/Down (±10 %) (`volume_key`).
-- macOS `InputController.perform(_:)` also runs the playback items of the menu bar and the phone remote's commands, so both have the keyboard's rules. `set_volume_by_key` and `set_speed` are `pub(crate)` on Linux for the same reason.
+- macOS `InputController.perform(_:)` also runs the playback items of the menu bar and the phone remote's commands, so both have the keyboard's rules. `set_volume_by_key` and `set_speed` are `pub(crate)` on Linux for the same reason. The wheel sets the volume also with no file open; the other wheel targets and the seek gesture need one.
 - Gear restores logical bar focus to Settings on dismissal. Keyboard input controls the ring separately. Within gear, Right activates a focused category or choice.
 - 360 keys (`LookStep`, `ZoomView`, `ResetView`) apply only while the picture is a sphere; elsewhere they are not consumed on macOS and Linux.
 - Pinch: touchpad pinch zooms a 360 video; on macOS it otherwise enters/leaves fullscreen.

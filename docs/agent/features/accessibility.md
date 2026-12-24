@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T18:57:01+01:00
+timestamp: 2026-12-25T00:30:16+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: 4cb7cbc90b08
+src_hash: 45a5de41a995
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -23,7 +23,7 @@ DATA:
 - Layer rows of a model's gear are toggles (Windows UIA toggle pattern in `a11y/bridge/gear.rs`, Linux `a11y/spec.rs` check rows, macOS `checkBox` role with a 0 or 1 value); they stay in place when toggled.
 - Gear providers use a stable item identity within the view and panel instance. An expanded row remains the UIA parent of its in-place submenu, while inactive rows reject actions. Category names include their current values and accepted UIA navigation flushes immediately.
 - Windows `ElemId` (uia.rs): Root, Bar(WidgetId), Orient, AudioTitle/Details, Settings*/About*/Shortcuts*/Playlist*/Gear* panes, rows, segments, list/menu items. Bar elements cover `Previous`, `PlayPause` (relabelled `acc_replay` at EOF), `Next`, `Mute`, collapsible `Volume` (exposed in the tree with `offscreen = true` while collapsed), `Elapsed` (`acc_elapsed`), `Seek`, `Total` (`acc_total`), `Transcript` (compact bar, toggle pattern; `uia_toggle` runs nothing for it), `Subtitles` (`Toggle` pattern, disabled at 40% alpha when unavailable), `Settings` (gear menu), `Pip`, `Cast`, and `Fullscreen`. `GearPane` exposes `Role::Menu`, `GearItem` exposes `Role::MenuItem` with `Value`, `SelectionItem` and `ExpandCollapse` patterns, and `GearBack` is a `Role::Button`. `Role`: Button, Slider, Text, CheckBox, RadioButton, Group, Pane, List, ListItem, Menu, MenuItem. Linux `Key` mirrors `ElemId`; `Role` adds Switch (Orca).
-- Seek slider: 0..duration seconds, text "01:23 di 10:00"; volume 0..130 % locally on Windows/Linux and 0..100 % on macOS and while casting (muted = 0). Windows exposes both numeric RangeValue and percentage text. Orient sphere = button "Ripristina vista", value heading, help heading + field of view.
+- Seek slider: 0..duration seconds, text "01:23 di 10:00"; volume 0..130 % locally on Windows/Linux and 0..100 % on macOS and while casting (muted = 0). Windows exposes both numeric RangeValue and text (`seek_position_value`, whole seconds, for the seek bar; a percentage for the volume). Orient sphere = button "Ripristina vista", value heading, help heading + field of view.
 - Windows photo editor (a11y/bridge/photo_edit.rs): one element per part of the core panel, its id from `PartId::code()`; the crop frame is one element with name and size, without one per handle.
 - Photo editor texts read aloud when they come or change: `PartId::is_spoken()` in core, for the three apps.
 CONTRACT:
@@ -33,8 +33,8 @@ CONTRACT:
 - Windows `ElementProvider::SetFocus` routes bar elements (`ElemId::Bar`) through `App::uia_focus_bar` (same focus path as Tab, waking auto-hidden controls).
 RULES:
 - Windows Statistics and Phone remote share the settings pane tree with their own localized titles, row IDs and action button names. The address dialog uses a native edit control.
-- Linux volume and mute are disabled with the receiver-volume description while passthrough is negotiated, except that a mute that is on can still be turned off; the volume setter refuses the change. The statistics panel is named by its title and rows read as label and value.
-- Windows volume and mute expose the receiver-volume help text while audio passthrough is active.
+- Linux volume and mute are disabled with the receiver-volume description while passthrough is negotiated, except that a mute that is on can still be turned off; the volume setter refuses the change. Linux settings rows say their state like Windows: an action row whose button is off, and a segmented choice the core cannot take (`Row::is_disabled`), are disabled (`State::Disabled`), and such a choice is neither focusable, checked nor focused; the nodes have no accessible actions, so a disabled one cannot be activated. The statistics panel is named by its title and rows read as label and value.
+- Windows volume and mute expose the receiver-volume help text and are disabled while audio passthrough is active (core `volume_locked`), except that a mute that is on stays enabled so it can be turned off (`mute_locked`).
 - Nothing raised without a listener: Windows keeps a lightweight child/property baseline (`bar_snapshots`, skipping `ClientToScreen` and full `Info` construction) independent of `clients_are_listening()` and raises events only while a client is subscribed; `uia_focus_bar` revalidates widget availability after `activity()` wakes and relayouts the bar. Linux builds nothing until AT asks for children or the focus ring first moves.
 - Language switch renames elements: `uia_names` before, `uia_announce_renames` after (i18n/language.rs).
 - Linux gear panel (`gear_specs`): group `Gear` named like the settings, `GearBack` button (description = page title) on sub-pages, `GearItem(i)` per row: a button with the current choice as description, or a radio with checked state for choices. Windows names rows "label, value" with menu roles; Linux follows its other panels.
