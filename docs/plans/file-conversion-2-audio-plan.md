@@ -41,13 +41,13 @@ What all three gain:
 
 - Static libraries inside `avcodec`, so no new DLL and the import check stays as it is. SVT-AV1 with its assembly (needs `nasm`), encoder only, no apps.
 
-- [ ] Note the present size of the installer and of the installed files
-- [ ] Add the libraries; add the new encoders and muxers to the lists the script requires
-- [ ] Build; `ffmpeg -encoders` and `-muxers` list every new name; the LGPL check passes
-- [ ] Start time of the app and of `ffmpeg -version`, five runs each, before and after: no measurable change
-- [ ] Growth of the installer written in the pull request; more than 10 MB: ask
-- [ ] Publish the binaries and sources, and update the pins in `ci.yml` and `release.yml`
-- [ ] Commit `libmpv for Windows: encoders for conversion`
+- [x] Note the present size of the installer and of the installed files
+- [x] Add the libraries; add the new encoders and muxers to the lists the script requires
+- [x] Build; `ffmpeg -encoders` and `-muxers` list every new name; the LGPL check passes
+- [x] Start time of the app and of `ffmpeg -version`, five runs each, before and after: no measurable change
+- [ ] Growth of the installer written in the pull request (measured: +2,975,232 bytes); more than 10 MB: ask
+- [x] Publish the binaries and sources, and update the pins in `ci.yml` and `release.yml`
+- [x] Commit `libmpv for Windows: encoders for conversion`
 
 ### Task 2: macOS and Linux builds
 
@@ -55,10 +55,11 @@ What all three gain:
 
 - macOS: universal, both architectures with assembly. Flatpak: LAME and SVT-AV1 as modules with `archive`, `sha256` and licence, as libass; Opus, Ogg and Vorbis from the GNOME runtime when it has their headers.
 
-- [ ] Build macOS; list encoders and muxers on both architectures; package the sources
-- [ ] Build the Flatpak; same check inside the sandbox
-- [ ] Growth of the DMG and of the Flatpak written in the pull request; more than 10 MB: ask
-- [ ] Commit `macOS and Flatpak: encoders for conversion`
+- [x] Build macOS; list encoders and muxers on both architectures
+- [ ] Package the sources of the macOS build in a dry run of the Release workflow, once 1.0.0 is out
+- [x] Build the Flatpak; same check inside the sandbox
+- [ ] Growth of the DMG (same dry run) and of the Flatpak (measured: +146,350 bytes) written in the pull request; more than 10 MB: ask
+- [x] Commit `macOS and Flatpak: encoders for conversion`
 
 ## Phase 2: Audio in core
 
