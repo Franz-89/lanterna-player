@@ -12,12 +12,14 @@ APP_ID=io.github.franz_89.lanterna-player
 BIN_DIR="$HOME/.local/bin"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 APPS_DIR="$DATA_DIR/applications"
+MIME_DIR="$DATA_DIR/mime"
 ICONS_DIR="$DATA_DIR/icons/hicolor"
 SIZES=(16 24 32 48 64 128 256 512)
 
 refresh_caches() {
   # Both are optional: the desktop also finds the files without them, only a little later.
   command -v update-desktop-database >/dev/null && update-desktop-database "$APPS_DIR" || true
+  command -v update-mime-database >/dev/null && update-mime-database "$MIME_DIR" 2>/dev/null || true
   command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$ICONS_DIR" 2>/dev/null || true
 }
 
@@ -29,10 +31,15 @@ uninstall() {
   if [ -f "$BIN_DIR/lanterna" ] && [ ! -L "$BIN_DIR/lanterna" ]; then
     rm -f "$BIN_DIR/lanterna"
   fi
-  rm -f "$APPS_DIR/$APP_ID.desktop"
+  rm -f "$APPS_DIR/$APP_ID.desktop" "$MIME_DIR/packages/$APP_ID.xml"
+  # Rebuild the MIME database while the packages folder still exists, so the two types disappear from it.
+  command -v update-mime-database >/dev/null && [ -d "$MIME_DIR/packages" ] && update-mime-database "$MIME_DIR" 2>/dev/null || true
+  prune "$MIME_DIR/packages"
   for size in "${SIZES[@]}"; do
     rm -f "$ICONS_DIR/${size}x${size}/apps/$APP_ID.png"
     prune "$ICONS_DIR/${size}x${size}/apps"
+    rm -f "$ICONS_DIR/${size}x${size}/mimetypes/$APP_ID.video-360.png"
+    prune "$ICONS_DIR/${size}x${size}/mimetypes"
     prune "$ICONS_DIR/${size}x${size}"
   done
   # An icon cache this script made on a theme folder it created is removed with the folder.
@@ -68,10 +75,15 @@ install_app() {
     printf 'Exec="%s" %%U\n' "$quoted"
   } >"$APPS_DIR/$APP_ID.desktop"
   chmod 644 "$APPS_DIR/$APP_ID.desktop"
+  mkdir -p "$MIME_DIR/packages"
+  install -m 644 "$LINUX/data/$APP_ID.xml" "$MIME_DIR/packages/$APP_ID.xml"
   for size in "${SIZES[@]}"; do
     mkdir -p "$ICONS_DIR/${size}x${size}/apps"
     install -m 644 "$LINUX/data/icons/hicolor/${size}x${size}/apps/$APP_ID.png" \
       "$ICONS_DIR/${size}x${size}/apps/$APP_ID.png"
+    mkdir -p "$ICONS_DIR/${size}x${size}/mimetypes"
+    install -m 644 "$LINUX/data/icons/hicolor/${size}x${size}/mimetypes/$APP_ID.video-360.png" \
+      "$ICONS_DIR/${size}x${size}/mimetypes/$APP_ID.video-360.png"
   done
   refresh_caches
   echo "Lanterna installed in $BIN_DIR/lanterna."

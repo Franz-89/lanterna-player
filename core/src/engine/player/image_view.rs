@@ -448,6 +448,7 @@ impl Shared {
         let Some(((dw, dh), rotate)) = size_from_video_params(value) else {
             return;
         };
+        let rotate = self.shown_turn(rotate);
         let wake = {
             let mut iv = lock(&self.image_view);
             if !iv.is_image || iv.motion_active {

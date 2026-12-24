@@ -26,7 +26,7 @@ fn the_message_sits_above_the_lantern() {
 
 #[test]
 fn the_message_sits_above_the_title_when_rows_take_the_lantern_place() {
-    // Five rows are 470 dip tall: in 800 dip the block starts at 165.
+    // Five rows and the small lantern are 527 dip tall: in 800 dip the block starts at 137.
     assert_eq!(osd_top(800.0, false, 5), theme::OSD_TOP);
     assert_eq!(osd_top(330.0, true, 3), 6.0);
 }
@@ -42,7 +42,15 @@ fn the_rows_block_is_centred_in_order_and_inside_the_window() {
     let (w, h) = (683.0, 330.0);
     let rows = visible_rows((w, h), 5);
     let l = recent_layout(w, h, rows).expect("rows");
-    assert_eq!(l.rows.len(), 3);
+    assert_eq!(l.rows.len(), 2);
+    // The small lantern sits at the top of the block, centred, with its art above the title.
+    assert_eq!(l.lantern_scale, theme::LANTERN_COMPACT);
+    assert_eq!(l.lantern.0, ((w - theme::LANTERN_SIZE) / 2.0).round());
+    let art_top = l.lantern.1
+        + theme::LANTERN_SIZE / 2.0
+        + (theme::LANTERN_TOP - theme::LANTERN_SIZE / 2.0) * l.lantern_scale;
+    assert!((art_top - l.block.y).abs() <= 0.5);
+    assert!(l.block.y + lantern_slot() <= l.name.y + 0.5);
     assert_eq!(l.block.x, ((w - l.block.w) / 2.0).round());
     assert!(l.block.bottom() <= h - 16.0 + 1.0);
     // Visual order is Tab order: the button, then the rows from top to bottom, none overlapping.
@@ -223,4 +231,25 @@ fn focus_stays_on_a_row_that_is_still_shown() {
     // Row 3 had the focus, then the window shrank to two rows.
     assert_eq!(clamp_focus(3, 2), 2);
     assert_eq!(clamp_focus(3, 0), 0);
+}
+
+#[test]
+fn rows_shrink_with_the_window_and_none_fitting_shows_only_the_big_lantern() {
+    let mut last = 0;
+    for h in (100..900).step_by(20) {
+        let fit = visible_rows((683.0, h as f32), 5);
+        assert!(fit >= last);
+        last = fit;
+        match recent_layout(683.0, h as f32, fit) {
+            Some(l) => {
+                assert_eq!(l.rows.len(), fit);
+                // `visible_rows` keeps 16 px of the height free and the block is centred, so
+                // at least 8 px stay above and below it (1 px for rounding).
+                assert!(l.block.y >= 8.0 - 1.0);
+                assert!(l.block.bottom() <= h as f32 - 8.0 + 1.0);
+            }
+            None => assert_eq!(fit, 0),
+        }
+    }
+    assert_eq!(last, 5);
 }

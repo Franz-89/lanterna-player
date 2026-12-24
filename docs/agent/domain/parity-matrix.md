@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T14:26:46+01:00
+timestamp: 2026-12-24T12:19:29+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -46,6 +46,7 @@ GOTCHAS:
   - Casting an address: macOS and Linux disable the cast menu entry and button while an address plays (the TV cannot be given a stream the app does not serve, so it only fails); Windows still offers it.
   - Always on top: unavailable on Wayland, so Linux shows a hint (`pip_keep_on_top_hint`, linux/src/pip/ui.rs) and PiP is not pinned; the app cannot read or set its window position on Wayland, so Linux saves size and maximised state only, x/y stay 0 (linux/src/window/geometry.rs).
   - Window chrome: Windows uses the native caption and has no in-window top bar nor menu bar (context popup, taskbar thumbnail buttons); macOS has a custom top bar (TopBarView.swift), a full menu bar and a Dock menu; Linux has a libadwaita header bar (hidden in full screen and PiP) with a menu button and F10.
+  - File icons: Windows and macOS show Lanterna's own icons per kind: video, audio, 360 video (insv, osv), picture, 360 picture (insp) and 3D model (macOS `FileVideo`, `FileAudio`, `FileVideo360`, `FileImage`, `FileImage360`, `FileModel` in Info.plist; Windows one `DefaultIcon` per ProgID). GoPro `.360` files stay on the video icon on both. Linux can only do it for the 360 types, which are Lanterna's own MIME types (`linux/data/io.github.franz_89.lanterna-player.xml`, icon `video-360`); the icons of standard video, audio, picture and 3D model MIME types belong to the user's icon theme and an app cannot replace them. Insta360 pictures (`.insp`) get the 360 picture icon on Windows (`Lanterna.Image360File`) and macOS (`FileImage360`, own document type); on Linux `.insp` is `image/jpeg` by content and has no type of its own, so it shows the picture icon of the theme.
   - Several files picked in a file manager: Windows merges separate rapid launches into one playlist (`OpenBurst`, windows/src/video/engine.rs); the Linux `.desktop` has `Exec=lanterna %U`, so the file manager hands all selected files to one process and no merge is needed.
   - Single instance: Windows tags the window and forwards files (windows/src/app/single.rs); Linux uses GApplication; macOS relies on LaunchServices.
   - Video surface: Windows embeds mpv in a native window (`wid`), macOS and Linux use the libmpv render API; Linux can switch to dmabuf offload with `LANTERNA_VIDEO=offload` (linux/src/video.rs).

@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use crate::engine::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
 use crate::error::{CoreError, Result};
+use crate::image::Sniffed;
+use crate::image::orientation;
 use crate::image::save::png_in::{self, Decoded};
 
 /// How long one picture may take.
@@ -42,6 +44,7 @@ impl Drop for Work {
 pub(super) fn decode(
     lib: &Arc<MpvLib>,
     path: &Path,
+    sniffed: &Sniffed,
     work: &Path,
     cancel: &AtomicBool,
 ) -> Result<Decoded> {
@@ -52,7 +55,7 @@ pub(super) fn decode(
             .ok_or_else(|| CoreError::InvalidArgument("the path is not valid UTF-8".into()))
     };
     let opt = |k: &str, v: &str| (k.to_owned(), v.to_owned());
-    let options = vec![
+    let mut options = vec![
         opt("vo", "image"),
         opt("vo-image-format", "png"),
         opt("vo-image-png-compression", "1"),
@@ -70,6 +73,16 @@ pub(super) fn decode(
         opt("audio", "no"),
         opt("ytdl", "no"),
     ];
+    if sniffed.tiled {
+        // mpv shows the tiles as they are stored (engine/player/mirror.rs).
+        let mut filters = Vec::new();
+        if orientation::is_mirrored(sniffed.orientation) {
+            filters.push("vflip".to_owned());
+        }
+        let degrees = orientation::rotation(sniffed.orientation);
+        filters.push(format!("format:rotate={degrees}"));
+        options.push(opt("vf", &filters.join(",")));
+    }
     let mpv = Mpv::new(Arc::clone(lib), &options)?;
     mpv.command(&["loadfile", &text(path)?, "replace"])?;
     let began = Instant::now();

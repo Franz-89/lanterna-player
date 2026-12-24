@@ -167,6 +167,8 @@
     <mediatype>video/x-matroska</mediatype>
     <mediatype>video/matroska-3d</mediatype>
     <mediatype>video/mp4</mediatype>
+    <mediatype>video/x-insta360-insv</mediatype>
+    <mediatype>video/x-dji-osv</mediatype>
     <mediatype>video/x-m4v</mediatype>
     <mediatype>video/quicktime</mediatype>
     <mediatype>video/3gpp</mediatype>
