@@ -226,7 +226,7 @@ impl Shared {
             }
             other => other?,
         }
-        self.show_subtitles_as(|_| ())?;
+        self.show_subtitles_as(Shows::Secondary, |_| ())?;
         self.update_secondary_position(prefs, self.subtitle_bottom_position())
     }
 

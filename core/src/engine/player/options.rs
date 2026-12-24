@@ -55,7 +55,7 @@ impl Player {
         let Some(s) = self.playing()? else {
             return Ok(());
         };
-        s.show_subtitles_as(|show| show.primary = visible)
+        s.show_subtitles_as(Shows::Primary, |show| show.primary = visible)
     }
 
     /// The current file's remembered preferences, independent of the resume position setting.

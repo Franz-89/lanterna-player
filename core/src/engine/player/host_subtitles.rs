@@ -50,21 +50,33 @@ impl HostSubtitles {
         let mut lines = Vec::new();
         let top = stack(&mut lines, &self.primary, size, bottom);
         let above = height * f64::from(100u8.saturating_sub(self.secondary_position)) / 100.0;
+        // At the highest positions the text rests against the top of the view, as mpv's does.
+        let size = size * SECONDARY_SCALE;
+        let own = text_lines(&self.secondary).count() as f64 * line_height(size);
         stack(
             &mut lines,
             &self.secondary,
-            size * SECONDARY_SCALE,
-            top.min(bottom - above),
+            size,
+            (bottom - above).max(own).min(top),
         );
         lines
     }
 }
 
-/// Adds the lines of `text` upwards from `bottom`, without the empty ones; returns where they end.
+fn line_height(size: f64) -> f64 {
+    (size * LINE).round()
+}
+
+/// The lines from the last one up, without the empty ones.
+fn text_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().rev().filter(|line| !line.trim().is_empty())
+}
+
+/// Adds the lines of `text` upwards from `bottom`; returns where they end.
 fn stack(lines: &mut Vec<HostSubtitleLine>, text: &str, size: f64, bottom: f64) -> f64 {
-    let height = (size * LINE).round();
+    let height = line_height(size);
     let mut top = bottom;
-    for line in text.lines().rev().filter(|line| !line.trim().is_empty()) {
+    for line in text_lines(text) {
         top -= height;
         lines.push(HostSubtitleLine {
             text: line.to_owned(),
@@ -93,15 +105,35 @@ impl Default for SubtitleShow {
     }
 }
 
+/// The tracks a change tells mpv about. A track that is not concerned is left alone: a write in the
+/// middle of a screenshot, which hides both, would bring it into the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shows {
+    Primary,
+    Secondary,
+    Both,
+}
+
 impl Shared {
     /// Changes who draws the subtitles or whether they are wanted, and tells mpv.
-    pub(super) fn show_subtitles_as(&self, change: impl FnOnce(&mut SubtitleShow)) -> Result<()> {
+    pub(super) fn show_subtitles_as(
+        &self,
+        tracks: Shows,
+        change: impl FnOnce(&mut SubtitleShow),
+    ) -> Result<()> {
         let mut show = lock(&self.subtitle_show);
         change(&mut show);
-        for (name, visible) in [
-            ("sub-visibility", show.primary && !show.by_host),
-            ("secondary-sub-visibility", !show.by_host),
+        for (name, visible, other) in [
+            (
+                "sub-visibility",
+                show.primary && !show.by_host,
+                Shows::Secondary,
+            ),
+            ("secondary-sub-visibility", !show.by_host, Shows::Primary),
         ] {
+            if tracks == other {
+                continue;
+            }
             let _options = self.lock_to_set(name);
             self.mpv
                 .set_property_string(name, if visible { "yes" } else { "no" })?;
@@ -114,7 +146,8 @@ impl Player {
     /// The host draws the subtitles from [`Self::host_subtitles`] (`true`), or mpv does. It holds for the
     /// files opened later too.
     pub fn set_subtitles_on_host(&self, on: bool) -> Result<()> {
-        self.alive()?.show_subtitles_as(|show| show.by_host = on)
+        self.alive()?
+            .show_subtitles_as(Shows::Both, |show| show.by_host = on)
     }
 
     /// What the host has to draw now. Call it off the UI thread.
@@ -188,6 +221,10 @@ mod tests {
             subtitles("", "second").lines(1000.0, 0.0, 0.0)[0].top,
             lines[1].top
         );
+        // The highest position: the text stays whole, against the top.
+        let mut highest = subtitles("one", "a\nb");
+        highest.secondary_position = 0;
+        assert_eq!(highest.lines(660.0, 100.0, 1.0)[2].top, 0.0);
         let tall = subtitles("1\n2\n3\n4\n5", "second").lines(1000.0, 0.0, 0.0);
         assert!(tall[5].top + tall[5].height <= tall[4].top);
     }
