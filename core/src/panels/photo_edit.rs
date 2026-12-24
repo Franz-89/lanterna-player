@@ -23,6 +23,7 @@ use crate::image::edit::{Adjustments, Crop, Curve, Histogram, Ratio};
 use crate::image::save::{Dropped, EditError, Refusal};
 
 mod actions;
+mod flow;
 mod focus;
 mod frame;
 mod graph;
@@ -30,16 +31,24 @@ mod keyboard;
 mod layout;
 mod parts;
 mod picture;
+mod place;
 mod pointer;
+mod shape;
 mod sliders;
 mod view;
 mod words;
 
+pub use flow::{
+    EditAnswer, EditFlow, EditHold, EditKeyDown, EditOpening, EditQueue, EditTodo, HistogramThread,
+    KeyUse, SessionId, begin_edit,
+};
 pub use frame::{CropFrame, Grab, Handle, PictureCursor};
 pub use keyboard::{EditKey, KeyPress};
 pub use parts::{
     Channel, DrawnCurve, EditIcon, Graph, PartId, PartKind, PartView, SliderRange, Tab,
 };
+pub use place::{PICTURE_FOLLOW, PICTURE_FOLLOW_EVERY, TIP_H, TIP_PAD, picture_width, tip_rect};
+pub use shape::{CropShape, Line};
 pub use words::{dropped_id, error_id, refusal_id, saved_text};
 
 use pointer::{Click, Held};
