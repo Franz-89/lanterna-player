@@ -3,6 +3,8 @@
 //! Every run it starts must have been asked for, and every line must be of what is open.
 
 use super::*;
+use crate::speech::lang::transcript_target;
+use crate::speech::source::translation_target;
 
 const SEEDS: u64 = 1000;
 const STEPS: usize = 300;
@@ -34,6 +36,10 @@ enum Kind {
     Translate,
     /// New text of the recognition at work.
     Text,
+    /// The recognition at work ends with the whole text done.
+    Done,
+    /// The lookup of a saved translation is answered, or lost.
+    Looked,
     Show,
     Other,
 }
@@ -53,8 +59,15 @@ struct World {
     shut: bool,
     /// A translation the user asked for may go on when its text grows.
     caught_up: bool,
+    told: bool,
+    /// The same for one dropped because the audio seemed to be in its target; a Stop ends this wait.
+    dropped: bool,
+    /// A language was chosen and may start once what is saved for it is known.
+    asked: bool,
     /// The whole text of the entry was recognized here.
     complete: bool,
+    /// A read of the saved text of the entry gave no line: it may count as not saved.
+    unreadable: bool,
     /// The runs asked for and neither stopped nor over, with the phase last told.
     recognising: Option<(u64, Phase)>,
     translating: Option<(u64, TPhase)>,
@@ -79,14 +92,30 @@ impl World {
         Some(format!("load {load} {spoken:?} stream {:?}", self.stream))
     }
 
+    /// Nothing the user asked for is waited for any more.
+    fn forget(&mut self) {
+        self.caught_up = false;
+        self.dropped = false;
+        self.asked = false;
+    }
+
+    fn target(&self, interface: &str) -> String {
+        let chosen = self.settings.transcript_language.as_deref();
+        if let Some(chosen) = chosen.and_then(transcript_target) {
+            return chosen.to_string();
+        }
+        translation_target(&self.settings.subtitle_languages, interface)
+    }
+
     fn new_entry(&mut self) {
         self.complete = false;
+        self.unreadable = false;
     }
 
     fn load(&mut self, media: Media) -> Input<'static> {
         self.file += 1;
         if self.media.as_ref().is_none_or(|m| m.path != media.path) {
-            self.caught_up = false;
+            self.forget();
         }
         self.loaded = Some(self.file);
         self.stream = media.audio_index;
@@ -101,6 +130,7 @@ impl World {
     fn audio_stream(&mut self, stream: Option<u32>) {
         if stream.is_some() && self.media.is_some() && stream != self.stream {
             self.stream = stream;
+            self.forget();
             self.new_entry();
         }
     }
@@ -113,18 +143,30 @@ impl World {
                 Action::Recognise(request) => {
                     assert!(open && !self.casting && !self.shut, "seed {seed}");
                     assert_eq!(kind, Kind::Start, "seed {seed}: unasked recognition");
-                    assert!(!self.deleting && !self.complete, "seed {seed}");
+                    assert!(
+                        !self.deleting && (!self.complete || self.unreadable),
+                        "seed {seed}"
+                    );
                     assert_eq!(Some(request.audio_index), self.stream, "seed {seed}");
                     assert_eq!(request.language, self.settings.speech_language);
                     assert_eq!(self.recognising, None, "seed {seed}: two recognitions");
                     self.recognising = Some((request.session, Phase::Preparing));
+                    // A whole text that could not be read is being done again.
+                    self.complete = false;
                     self.sessions.push(request.session);
                 }
                 Action::Translate(request) => {
                     assert!(open && !self.casting && !self.shut, "seed {seed}");
-                    let followed = kind == Kind::Text && std::mem::take(&mut self.caught_up);
+                    let waited = self.caught_up || self.dropped || self.asked;
+                    let followed = matches!(kind, Kind::Text | Kind::Done) && waited;
+                    let answered = kind == Kind::Looked && self.asked;
+                    self.forget();
+                    // Before the first news of its surroundings it has no interface language.
+                    let interface = if self.told { "en" } else { "" };
+                    let target = self.target(interface);
+                    assert_eq!(request.target, target, "seed {seed}");
                     assert!(
-                        kind == Kind::Translate || followed,
+                        kind == Kind::Translate || followed || answered,
                         "seed {seed}: unasked translation"
                     );
                     assert!(!self.deleting, "seed {seed}");
@@ -137,6 +179,8 @@ impl World {
                 }
                 Action::StopTranslation => {
                     assert!(self.translating.take().is_some(), "seed {seed}");
+                    // New text stops a translation only when its language makes it needless.
+                    self.dropped |= kind == Kind::Text;
                 }
                 Action::LookUp(lookup) => {
                     assert!(open && !self.shut, "seed {seed}");
@@ -156,9 +200,21 @@ impl World {
                     assert!(self.deleting, "seed {seed}");
                     assert!(matches!(kind, Kind::Start | Kind::Translate), "seed {seed}");
                 }
+                // The app writes it down; another target drops what was asked for.
+                Action::KeepTranscriptLanguage(code) => {
+                    assert_eq!(kind, Kind::Translate, "seed {seed}");
+                    let interface = if self.told { "en" } else { "" };
+                    let before = self.target(interface);
+                    self.settings.transcript_language = Some(code.clone());
+                    if self.target(interface) != before {
+                        self.caught_up = false;
+                        self.dropped = false;
+                    }
+                }
                 Action::Ask(_)
                 | Action::KeepTurboSpeed(_)
                 | Action::KeepCpuCheck(_)
+                | Action::Announce(_)
                 | Action::Changed => {}
             }
         }
@@ -211,11 +267,15 @@ impl World {
                     Outcome::Declined,
                     Outcome::Failed(Fail::Engine),
                 ])?;
+                let mut kind = Kind::Other;
                 if of_recognition {
                     self.recognising = None;
                     self.complete |= outcome == Outcome::Complete;
+                    if outcome == Outcome::Complete {
+                        kind = Kind::Done;
+                    }
                 }
-                SpeechEvent::Finished { session, outcome }
+                return Some((SpeechEvent::Finished { session, outcome }, kind));
             }
             4 => SpeechEvent::Ask {
                 session,
@@ -295,6 +355,10 @@ impl World {
             }
             1 => {
                 let (request, target) = random.pick(&self.saved)?;
+                if random.below(8) == 0 {
+                    let lost = TranslateEvent::LookupAbandoned { request };
+                    return Some(SpeechEvent::Translate(lost));
+                }
                 let srt = format!("/s/tr-{}.srt", random.below(2));
                 Some(SpeechEvent::Translate(TranslateEvent::Cached {
                     request,
@@ -309,10 +373,13 @@ impl World {
                     true => format!("tr {entry}"),
                     false => entry,
                 };
+                let lines = random.below(3) as usize;
+                let text = !srt.to_string_lossy().contains("/tr-");
+                self.unreadable |= lines == 0 && text && self.entry().is_some_and(|e| line == e);
                 Some(SpeechEvent::Cues {
                     request,
                     srt,
-                    cues: cues(&[line.as_str(), line.as_str()][..random.below(3) as usize]),
+                    cues: cues(&[line.as_str(), line.as_str()][..lines]),
                 })
             }
         }
@@ -353,7 +420,7 @@ fn any_order_of_inputs_keeps_the_rules() {
                     world.file += 1;
                     world.loaded = None;
                     world.media = None;
-                    world.caught_up = false;
+                    world.forget();
                     world.new_entry();
                     Input::Closed { file: world.file }
                 }
@@ -369,16 +436,26 @@ fn any_order_of_inputs_keeps_the_rules() {
                         .pick(&[None, None, None, Some("en".into())])
                         .flatten();
                     if spoken != world.settings.speech_language {
+                        world.forget();
                         world.new_entry();
                     }
                     world.settings.speech_language = spoken;
-                    world.settings.subtitle_languages = vec![
+                    let target = vec![
                         random
                             .pick(&["it".to_string(), "it".into(), "en".into()])
                             .unwrap(),
                     ];
+                    let before = world.target("en");
+                    world.settings.subtitle_languages = target;
+                    // A chosen language is above the preference.
+                    if world.target("en") != before {
+                        world.forget();
+                    }
                     world.casting = random.below(6) == 0;
-                    world.caught_up &= !world.casting;
+                    if world.casting {
+                        world.forget();
+                    }
+                    world.told = true;
                     world.deleting = random.below(6) == 0;
                     settings = world.settings.clone();
                     Input::Surroundings {
@@ -400,13 +477,18 @@ fn any_order_of_inputs_keeps_the_rules() {
                     kind = Kind::Start;
                     Input::Start
                 }
-                9 => Input::Stop,
+                9 => {
+                    world.dropped = false;
+                    Input::Stop
+                }
                 10 | 11 => {
                     kind = Kind::Translate;
-                    Input::Translate
+                    world.asked = true;
+                    let code = random.pick(&["it", "it", "en", "fr", "nl"]).unwrap();
+                    Input::Translate(code.into())
                 }
                 12 if random.chance() => {
-                    world.caught_up = false;
+                    world.forget();
                     Input::StopTranslation
                 }
                 13 => {
@@ -446,7 +528,13 @@ fn any_order_of_inputs_keeps_the_rules() {
                 n => {
                     let next = match n < 24 {
                         true => world.event(&mut random),
-                        false => world.answer(&mut random).map(|e| (e, Kind::Other)),
+                        false => world.answer(&mut random).map(|event| {
+                            let kind = match event {
+                                SpeechEvent::Translate(_) => Kind::Looked,
+                                _ => Kind::Other,
+                            };
+                            (event, kind)
+                        }),
                     };
                     let Some(next) = next else { continue };
                     (event, kind) = next;
@@ -473,17 +561,23 @@ fn any_order_of_inputs_keeps_the_rules() {
                 world.recognising.is_some(),
                 "{at}"
             );
-            assert_eq!(
-                matches!(c.translation(), Translation::Working { .. }),
-                world.translating.is_some(),
-                "{at}"
-            );
+            // At work: a run, or a followed translation waiting for the recognition at work.
+            let working = matches!(c.translation(), Translation::Working { .. });
+            if world.translating.is_some() {
+                assert!(working, "{at}");
+            } else if working {
+                assert!(
+                    world.asked
+                        || world.recognising.is_some() && (world.caught_up || world.dropped),
+                    "{at}: at work with nothing"
+                );
+            }
             if world.complete {
                 assert!(
                     matches!(
                         c.status(),
-                        Status::Ready | Status::NoSpeech | Status::Unavailable(_)
-                    ),
+                        Status::Ready | Status::NoSpeech | Status::Reading | Status::Unavailable(_)
+                    ) || (world.unreadable && c.status() == Status::Empty),
                     "{at}: a whole text undone, {:?}",
                     c.status()
                 );

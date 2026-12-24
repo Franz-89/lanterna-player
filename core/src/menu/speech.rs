@@ -1,9 +1,11 @@
 //! Generating and translating subtitles.
 
-use super::text::Ctx;
-use super::{Action, Entry, SpeechRun, TranslateRun};
-use crate::common::messages;
-use crate::media::tracks::PREFERRED_LANGUAGES;
+use super::text::{Ctx, fill};
+use super::{Action, Entry, ItemKind, SpeechRun, TranslateRun};
+use crate::common::messages::{self, Word};
+use crate::input::Texts;
+use crate::media::tracks::{PREFERRED_LANGUAGES, canonical_language};
+use crate::speech::lang;
 use crate::subtitles::source::TranslateAvail;
 
 /// The entry that generates subtitles or stops that, the language of the speech, and the entry that translates the
@@ -55,6 +57,32 @@ pub(super) fn language_choices(c: &Ctx, chosen: Option<&str>) -> Vec<Entry> {
         )
     }));
     items
+}
+
+/// The languages of the "Translate…" button of the transcript panel.
+/// `target` is the controller's (`Controller::target`) and is checked; the language of the audio
+/// (`Controller::audio_language`) is there and off, with a label that says why.
+pub fn transcript_language_menu(text: Texts, target: &str, audio: Option<&str>) -> Vec<Entry> {
+    let checked = lang::transcript_target(target);
+    let entry = |code: &'static str| {
+        let language = canonical_language(code);
+        let name = messages::language_name(&|word: Word| text(word.id()), &language)
+            .map_or_else(|| code.to_string(), str::to_string);
+        let same = audio.is_some_and(|audio| lang::is_same_language(audio, code));
+        Entry::Item {
+            action: Action::TranscriptLanguage(code.to_string()),
+            label: match same {
+                true => fill(text, "transcript_same_language", "language", &name),
+                false => name,
+            },
+            detail: None,
+            keys: Vec::new(),
+            kind: ItemKind::Radio,
+            checked: checked == Some(code),
+            enabled: !same,
+        }
+    };
+    lang::TRANSCRIPT_TARGETS.into_iter().map(entry).collect()
 }
 
 /// When the subtitles cannot be translated the entry stays, greyed, and says why.

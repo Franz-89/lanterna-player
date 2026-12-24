@@ -26,7 +26,7 @@ fn statuses() -> Vec<State> {
         unavailable(Unavailable::NoEngine, "transcript_unavailable"),
         (
             Status::Empty,
-            &[Language, Start],
+            &[Start],
             text("transcript_empty"),
             Some("transcript_start"),
         ),
@@ -43,6 +43,7 @@ fn statuses() -> Vec<State> {
             percent("transcript_stopped"),
             Some("transcript_continue"),
         ),
+        (Status::Reading, &[], text("transcript_preparing"), None),
         (Status::Ready, &[], None, None),
         (Status::NoSpeech, &[], text("transcript_no_speech"), None),
         (
@@ -54,11 +55,10 @@ fn statuses() -> Vec<State> {
     ]
 }
 
-fn translations() -> [Translation; 7] {
+fn translations() -> [Translation; 6] {
     let working = |phase| Translation::Working { phase, percent: 7 };
     [
         Translation::None,
-        Translation::SameLanguage,
         working(TPhase::Translating),
         working(TPhase::Downloading),
         Translation::Partial,
@@ -91,19 +91,22 @@ fn check(
 
     let has_lines = !shown.is_empty();
     let translated = shown.iter().any(|line| line.translation.is_some());
-    let translate = match translation {
-        Translation::Working { .. } => Some(StopTranslation),
-        Translation::Ready => None,
-        _ => has_lines.then_some(Translate),
-    };
-    let show = translated.then_some(ShowTranslations);
-    let (first, slot) = match translate {
-        Some(part) => (show, Some(part)),
-        None => (None, show),
-    };
-    let mut expected: Vec<Part> = first.into_iter().collect();
+    let translating_now = matches!(translation, Translation::Working { .. });
+    let language = matches!(
+        status,
+        Status::Empty
+            | Status::Ready
+            | Status::NoSpeech
+            | Status::Stopped { .. }
+            | Status::Failed(_)
+    ) && !translating_now;
+    let mut expected: Vec<Part> = language.then_some(Language).into_iter().collect();
     expected.extend(action);
-    expected.extend(slot);
+    expected.extend(match translation {
+        Translation::Working { .. } => Some(StopTranslation),
+        _ => has_lines.then_some(Translate),
+    });
+    expected.extend(translated.then_some(ShowTranslations));
     if has_lines {
         expected.extend([Copy, Save]);
     }
@@ -120,8 +123,7 @@ fn check(
         Save,
     ] {
         let there = expected.contains(&part);
-        let same = translation == Translation::SameLanguage;
-        let off = (part == Translate && (same || !can_translate)) || (part == Save && !can_save);
+        let off = (part == Translate && !can_translate) || (part == Save && !can_save);
         assert_eq!(panel.part_rect(part).is_some(), there, "{case} {part:?}");
         assert_eq!(panel.label(part).is_some(), there, "{case} {part:?}");
         assert_eq!(panel.enabled(part), there && !off, "{case} {part:?}");
@@ -142,12 +144,11 @@ fn check(
     let start = start_label.filter(|_| expected.contains(&Start));
     assert_eq!(panel.label(Start).map(|l| l.id), start, "{case}");
     if expected.contains(&Translate) {
-        let label = if translation == Translation::SameLanguage {
-            "transcript_same_language"
-        } else {
-            "transcript_translate"
-        };
-        assert_eq!(panel.label(Translate).map(|l| l.id), Some(label), "{case}");
+        assert_eq!(
+            panel.label(Translate).map(|l| l.id),
+            Some("transcript_translate"),
+            "{case}"
+        );
     }
     if expected.contains(&StopTranslation) {
         let label = if matches!(status, Status::Working { .. }) {

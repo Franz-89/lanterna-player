@@ -6,7 +6,9 @@ use crate::speech::run::{Fail, Phase, TFail, TPhase};
 use crate::transcript::controller::Unavailable;
 
 mod controller;
+mod estimates;
 mod notices;
+mod random;
 mod rows;
 mod states;
 
@@ -212,7 +214,7 @@ fn a_click_on_a_line_resumes_following_without_jumping_back() {
     let now = Instant::now();
     let all = lines(60);
     let mut panel = panel(&all, Some(0), now);
-    panel.scroll_by(600.0, now);
+    panel.scroll_by(600.0, now, &mut wrapped);
     assert_eq!(panel.click(Part::Line(25)), Outcome::Seek(50.0));
     assert!(!panel.paused());
     update(&mut panel, &all, Some(0), now);
@@ -250,23 +252,23 @@ fn scrolling_pauses_following_for_five_seconds() {
     let now = Instant::now();
     let all = lines(100);
     let mut panel = panel(&all, Some(0), now);
-    panel.scroll_by(900.0, now);
+    panel.scroll_by(900.0, now, &mut wrapped);
     assert_eq!(panel.scroll(), 900.0);
     assert_eq!(panel.next_tick(), Some(now + secs(5)));
-    panel.scroll_by(30.0, now + secs(2));
+    panel.scroll_by(30.0, now + secs(2), &mut wrapped);
     update(&mut panel, &all, Some(1), now + secs(6));
     assert_eq!(panel.scroll(), 930.0);
-    assert!(!panel.tick(now + secs(6)));
-    assert!(panel.tick(now + secs(7)));
+    assert!(!panel.tick(now + secs(6), &mut wrapped));
+    assert!(panel.tick(now + secs(7), &mut wrapped));
     assert!(shown(&panel, 1));
-    assert!(!panel.paused() && !panel.tick(now + secs(8)));
+    assert!(!panel.paused() && !panel.tick(now + secs(8), &mut wrapped));
 
     // An update that comes after the pause follows by itself.
-    panel.scroll_by(900.0, now);
+    panel.scroll_by(900.0, now, &mut wrapped);
     update(&mut panel, &all, Some(1), now + secs(5));
     assert!(shown(&panel, 1));
 
-    panel.scroll_by(f32::NAN, now);
+    panel.scroll_by(f32::NAN, now, &mut wrapped);
     assert!(!panel.paused());
 }
 
@@ -275,7 +277,7 @@ fn redone_lines_do_not_move_what_is_read() {
     let now = Instant::now();
     let mut all = lines(100);
     let mut panel = panel(&all, Some(0), now);
-    panel.scroll_by(40.0 * 30.0 + 7.0, now);
+    panel.scroll_by(40.0 * 30.0 + 7.0, now, &mut wrapped);
     let y = panel.line_rect(40).y;
     assert_eq!(panel.visible_lines().start, 40);
 
@@ -337,57 +339,68 @@ fn keys_reach_every_button_and_line() {
     let tab = PanelKey::Tab { backwards: false };
     let back = PanelKey::Tab { backwards: true };
 
-    assert_eq!(panel.key(PanelKey::Activate), Outcome::None, "no ring yet");
+    assert_eq!(
+        panel.key(PanelKey::Activate, &mut wrapped),
+        Outcome::None,
+        "no ring yet"
+    );
     let mut seen = Vec::new();
-    for _ in 0..6 {
-        panel.key(tab);
+    for _ in 0..7 {
+        panel.key(tab, &mut wrapped);
         assert!(panel.focus_visible);
         seen.push(panel.focus);
     }
-    use Part::{Copy, Save, ShowTranslations, Start, Translate};
+    use Part::{Copy, Language, Save, ShowTranslations, Start, Translate};
     assert_eq!(
         seen,
         [
             Part::Line(2),
-            ShowTranslations,
+            Language,
             Start,
             Translate,
+            ShowTranslations,
             Copy,
             Save
         ]
     );
     for part in seen.iter().skip(1) {
-        panel.focus_part(*part);
-        assert_eq!(panel.key(PanelKey::Activate), Outcome::Do(*part));
+        panel.focus_part(*part, &mut wrapped);
+        assert_eq!(
+            panel.key(PanelKey::Activate, &mut wrapped),
+            Outcome::Do(*part)
+        );
     }
-    panel.focus_part(Part::Line(2));
-    panel.key(back);
+    panel.focus_part(Part::Line(2), &mut wrapped);
+    panel.key(back, &mut wrapped);
     assert_eq!(panel.focus, Save);
 
-    panel.key(PanelKey::Home);
+    panel.key(PanelKey::Home, &mut wrapped);
     assert_eq!(panel.focus, Part::Line(0));
     for i in 1..30 {
-        panel.key(PanelKey::Line(1));
+        panel.key(PanelKey::Line(1), &mut wrapped);
         assert_eq!(panel.focus, Part::Line(i));
         assert!(shown(&panel, i));
     }
-    panel.key(PanelKey::Line(1));
+    panel.key(PanelKey::Line(1), &mut wrapped);
     assert_eq!(panel.focus, Part::Line(29), "the end holds");
-    assert_eq!(panel.key(PanelKey::Activate), Outcome::Seek(58.0));
-    panel.key(PanelKey::Page(-1));
+    assert_eq!(
+        panel.key(PanelKey::Activate, &mut wrapped),
+        Outcome::Seek(58.0)
+    );
+    panel.key(PanelKey::Page(-1), &mut wrapped);
     let Part::Line(paged) = panel.focus else {
         panic!("{:?}", panel.focus)
     };
     assert!(paged < 29 && paged > 20, "{paged}");
-    panel.key(PanelKey::End);
+    panel.key(PanelKey::End, &mut wrapped);
     assert_eq!(panel.focus, Part::Line(29));
-    assert_eq!(panel.key(PanelKey::Escape), Outcome::Close);
+    assert_eq!(panel.key(PanelKey::Escape, &mut wrapped), Outcome::Close);
 
     // The list does not leave the line being read for the playing one until the pause ends.
     assert!(panel.paused());
     panel.update(view(&all, Some(2)), now, &mut wrapped);
     assert!(shown(&panel, 29));
-    assert!(panel.tick(now + secs(5)));
+    assert!(panel.tick(now + secs(5), &mut wrapped));
     assert!(shown(&panel, 2));
 }
 
@@ -405,12 +418,12 @@ fn tab_leaves_the_panel_after_its_last_stop_and_before_its_first() {
     let tab = PanelKey::Tab { backwards: false };
     assert!(!panel.tab_leaves(false), "Tab enters first");
     assert!(!panel.tab_leaves(true));
-    panel.key(tab);
+    panel.key(tab, &mut wrapped);
     assert_eq!(panel.focus, Part::Line(0));
     assert!(panel.tab_leaves(true));
     assert!(!panel.tab_leaves(false));
     while panel.focus != Part::Save {
-        panel.key(tab);
+        panel.key(tab, &mut wrapped);
     }
     assert!(panel.tab_leaves(false));
     assert!(!panel.tab_leaves(true));
@@ -426,12 +439,12 @@ fn keys_reach_the_language_and_both_stops() {
     let tour = |panel: &mut TranscriptPanel, steps: usize| -> Vec<Part> {
         (0..steps)
             .map(|_| {
-                panel.key(PanelKey::Tab { backwards: false });
+                panel.key(PanelKey::Tab { backwards: false }, &mut wrapped);
                 if let Part::Line(_) = panel.focus {
                     return panel.focus;
                 }
                 assert_eq!(
-                    panel.key(PanelKey::Activate),
+                    panel.key(PanelKey::Activate, &mut wrapped),
                     Outcome::Do(panel.focus),
                     "{:?}",
                     panel.focus
@@ -465,9 +478,9 @@ fn keys_reach_the_language_and_both_stops() {
         tour(&mut panel, 6),
         [
             Part::Line(0),
-            ShowTranslations,
             Stop,
             StopTranslation,
+            ShowTranslations,
             Copy,
             Part::Line(0)
         ]
@@ -479,14 +492,17 @@ fn lines_inserted_before_keep_the_focus_and_drop_a_press() {
     let now = Instant::now();
     let all = lines(30);
     let mut panel = panel(&all[3..], None, now);
-    assert!(panel.focus_part(Part::Line(10)));
+    assert!(panel.focus_part(Part::Line(10), &mut wrapped));
     panel.pressed = Some(Part::Line(10));
     panel.hot = Some(Part::Line(10));
     update(&mut panel, &all, None, now);
     assert_eq!(panel.focus, Part::Line(13), "the same phrase");
     assert_eq!(panel.pressed, None, "a release must not seek elsewhere");
     assert_eq!(panel.hot, None);
-    assert_eq!(panel.key(PanelKey::Activate), Outcome::Seek(26.0));
+    assert_eq!(
+        panel.key(PanelKey::Activate, &mut wrapped),
+        Outcome::Seek(26.0)
+    );
 
     // Lines added after it change nothing.
     let mut more = all.clone();
@@ -505,7 +521,7 @@ fn a_row_that_shrinks_stays_the_first() {
     }
     let mut panel = panel(&all, None, now);
     let row = panel.line_rect(0).h;
-    panel.scroll_by(4.0 * row - 3.0, now);
+    panel.scroll_by(4.0 * row - 3.0, now, &mut wrapped);
     assert_eq!(panel.visible_lines().start, 3);
     let hidden = View {
         translations: false,
@@ -550,7 +566,7 @@ fn the_focus_takes_the_button_that_replaces_its_own() {
         ..view(&[], None)
     };
     panel.update(empty(Status::Empty), now, &mut wrapped);
-    assert!(panel.focus_part(Part::Start));
+    assert!(panel.focus_part(Part::Start, &mut wrapped));
     panel.pressed = Some(Part::Start);
     let working = Status::Working {
         phase: Phase::Preparing,
@@ -562,8 +578,8 @@ fn the_focus_takes_the_button_that_replaces_its_own() {
         panel.pressed, None,
         "a release must not stop what it started"
     );
-    panel.key(PanelKey::Line(1));
-    panel.key(PanelKey::End);
+    panel.key(PanelKey::Line(1), &mut wrapped);
+    panel.key(PanelKey::End, &mut wrapped);
     assert_eq!(panel.focus, Part::Stop, "no lines to go to");
 }
 
@@ -587,7 +603,7 @@ fn ten_thousand_lines_are_measured_once() {
     // A line that changes in the middle costs only its own text.
     all[20].text = "Changed".into();
     panel.update(view(&all, Some(5)), now, &mut count);
-    assert_eq!(measured.len(), 10_011);
+    assert!(measured.len() < 5_000, "only what was near the view");
     assert!(measured.values().all(|times| *times == 1));
 }
 
@@ -603,9 +619,9 @@ fn another_width_or_font_measures_again() {
     let mut panel = TranscriptPanel::new(432.0, 320.0);
     panel.update(view(&all, None), now, &mut count);
     panel.set_size(660.0, 320.0, &mut count);
-    panel.forget_heights();
+    panel.forget_heights(&mut count);
     panel.update(view(&all, None), now, &mut count);
-    panel.forget_heights();
+    panel.forget_heights(&mut count);
     panel.set_size(660.0, 320.0, &mut count);
     assert_eq!(asked, 12);
 }
@@ -627,21 +643,21 @@ fn odd_sizes_and_indices_are_harmless() {
             let mut panel = TranscriptPanel::new(w, h);
             panel.update(view(&all, Some(usize::MAX)), now, &mut |_, _| height);
             panel.update(view(&all, Some(39)), now, &mut |_, _| height);
-            panel.scroll_by(f32::INFINITY, now);
-            panel.scroll_by(1e30, now);
+            panel.scroll_by(f32::INFINITY, now, &mut wrapped);
+            panel.scroll_by(1e30, now, &mut wrapped);
             panel.set_size(w, h, &mut |_, _| height);
             assert!(panel.scroll().is_finite() && panel.max_scroll().is_finite());
             assert!(panel.line_rect(39).y.is_finite());
-            panel.key(PanelKey::Page(isize::MAX / 2));
-            panel.key(PanelKey::Line(isize::MIN));
+            panel.key(PanelKey::Page(isize::MAX / 2), &mut wrapped);
+            panel.key(PanelKey::Line(isize::MIN), &mut wrapped);
             panel.hit(1.0, 1.0);
         }
     }
     let mut panel = TranscriptPanel::new(432.0, 160.0);
     assert_eq!(panel.line_rect(0).h, 0.0);
     assert_eq!(panel.click(Part::Line(0)), Outcome::None);
-    assert_eq!(panel.key(PanelKey::Page(1)), Outcome::None);
-    assert!(!panel.focus_part(Part::Line(3)));
+    assert_eq!(panel.key(PanelKey::Page(1), &mut wrapped), Outcome::None);
+    assert!(!panel.focus_part(Part::Line(3), &mut wrapped));
     assert_eq!(panel.part_rect(Part::Line(3)), None);
     assert_eq!(panel.thumb(), None);
 }
@@ -653,7 +669,7 @@ fn the_thumb_and_the_described_lines_follow_the_scroll() {
     let mut panel = panel(&all, Some(0), now);
     let top = panel.thumb().unwrap();
     assert_eq!((top.y, top.h), (0.0, 12.0));
-    panel.scroll_by(panel.max_scroll(), now);
+    panel.scroll_by(panel.max_scroll(), now, &mut wrapped);
     let end = panel.thumb().unwrap();
     assert!((end.bottom() - panel.list_rect().bottom()).abs() < 0.01);
     let described = panel.described_lines(2);

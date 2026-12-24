@@ -14,8 +14,8 @@
 use std::sync::{Condvar, Mutex};
 
 use super::*;
-use crate::image::ImageFormat;
 use crate::image::rotate_file::{FileIdentity, SaveError, Saved, compose, save_orientation};
+use crate::image::{ImageFormat, MapPlace};
 
 type SaveResult = std::result::Result<Saved, SaveError>;
 
@@ -367,8 +367,11 @@ impl Shared {
         if f.generation != shift.generation {
             return;
         }
-        if let Some(map) = f.gain_map.as_mut() {
-            map.offset = shift.apply(map.offset);
+        // Only the turn of a JPEG is saved in its file.
+        if let Some(map) = f.gain_map.as_mut()
+            && let MapPlace::Jpeg { offset, .. } = &mut map.place
+        {
+            *offset = shift.apply(*offset);
         }
         if let Some(MotionSource::Embedded { offset, .. }) = f.motion.as_mut() {
             *offset = shift.apply(*offset);

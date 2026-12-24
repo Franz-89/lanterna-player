@@ -2,7 +2,8 @@
 //! and End move among the lines, and moving there pauses the following as a scroll does.
 
 use super::rows::starting_near;
-use super::{Following, Part, TranscriptPanel};
+use super::{Following, Part, Pin, TranscriptPanel};
+use crate::controls::Rect;
 use crate::panels::step_stop;
 use crate::transcript::lines::Line;
 
@@ -56,7 +57,7 @@ impl TranscriptPanel {
     }
 
     /// A key. Space and Enter act only where the ring shows.
-    pub fn key(&mut self, key: PanelKey) -> Outcome {
+    pub fn key(&mut self, key: PanelKey, measure: &mut dyn FnMut(&str, f32) -> f32) -> Outcome {
         let last = self.len().checked_sub(1);
         let index = match key {
             PanelKey::Escape => return Outcome::Close,
@@ -68,7 +69,7 @@ impl TranscriptPanel {
                 };
             }
             PanelKey::Tab { backwards } => {
-                self.tab(backwards);
+                self.tab(backwards, measure);
                 return Outcome::None;
             }
             PanelKey::Line(step) => self.selected().saturating_add_signed(step),
@@ -77,37 +78,35 @@ impl TranscriptPanel {
             PanelKey::End => usize::MAX,
         };
         if let Some(last) = last {
-            self.focus_part(Part::Line(index.min(last)));
+            self.focus_part(Part::Line(index.min(last)), measure);
         }
         Outcome::None
     }
 
     /// Puts the keyboard focus on a part, shows the ring and brings a line into view. False when the part
     /// does not exist or cannot be used.
-    pub fn focus_part(&mut self, part: Part) -> bool {
+    pub fn focus_part(&mut self, part: Part, measure: &mut dyn FnMut(&str, f32) -> f32) -> bool {
         if !self.enabled(part) {
             return false;
         }
         self.focus = part;
         self.focus_visible = true;
         if let Part::Line(index) = part {
-            self.reveal_focus(index);
+            self.reveal_focus(index, measure);
         }
         true
     }
 
-    /// The least movement that shows the line, its top before its end.
-    fn reveal_focus(&mut self, index: usize) {
-        let top = self.rows.top(index) as f32;
-        let first = (top + self.rows.height(index) - self.list_rect().h).min(top);
-        let scroll = self.scroll.clamp(first, top).clamp(0.0, self.max_scroll());
-        if scroll != self.scroll {
-            self.scroll = scroll;
+    fn reveal_focus(&mut self, index: usize, measure: &mut dyn FnMut(&str, f32) -> f32) {
+        let before = self.scroll;
+        self.show_line(index);
+        if before != self.scroll {
             self.following = Following::Paused(None);
         } else if self.current != Some(index) && self.max_scroll() > 0.0 {
             // The playing line must not take the list away from the one being read.
             self.following = Following::Paused(None);
         }
+        self.settle(Some(Pin::Focus(index)), None, measure);
     }
 
     /// The line the keys start from: the focused one, else the playing one if it shows, else the first that
@@ -165,7 +164,7 @@ impl TranscriptPanel {
         self.focus_visible && edge == Some(&self.focus)
     }
 
-    fn tab(&mut self, backwards: bool) {
+    fn tab(&mut self, backwards: bool, measure: &mut dyn FnMut(&str, f32) -> f32) {
         let stops = self.stops();
         let delta = if backwards { -1 } else { 1 };
         let next = if self.focus_visible && stops.contains(&self.focus) {
@@ -176,7 +175,7 @@ impl TranscriptPanel {
             stops.first().copied()
         };
         if let Some(part) = next {
-            self.focus_part(part);
+            self.focus_part(part, measure);
         }
     }
 
@@ -205,8 +204,9 @@ impl TranscriptPanel {
         }
     }
 
-    /// Moves the focus off a part that is gone: to the button that took its place, else to the first stop.
-    pub(super) fn mend_focus(&mut self) {
+    /// Moves the focus off a part that is gone or off: a button's goes to the one that takes its
+    /// place, else to the button nearest to where it `was`; a line's to the line at its place.
+    pub(super) fn mend_focus(&mut self, was: Option<Rect>) {
         if self.pressed.is_some_and(|part| !self.enabled(part)) {
             self.pressed = None;
         }
@@ -216,26 +216,33 @@ impl TranscriptPanel {
         if self.enabled(self.focus) {
             return;
         }
-        const PLACES: [[Part; 3]; 2] = [
-            [Part::Start, Part::Stop, Part::Language],
-            [
-                Part::Translate,
-                Part::StopTranslation,
-                Part::ShowTranslations,
-            ],
-        ];
-        let successor = PLACES
-            .iter()
-            .find(|place| place.contains(&self.focus))
-            .and_then(|place| place.iter().find(|part| self.enabled(**part)).copied());
-        let line = match self.focus {
+        let other = match self.focus {
+            Part::Start => Some(Part::Stop),
+            Part::Stop => Some(Part::Start),
+            Part::Translate => Some(Part::StopTranslation),
+            Part::StopTranslation => Some(Part::Translate),
+            _ => None,
+        };
+        let next = match self.focus {
             Part::Line(index) => self
                 .len()
                 .checked_sub(1)
                 .map(|last| Part::Line(index.min(last))),
-            _ => None,
+            _ => other.filter(|part| self.enabled(*part)).or_else(|| {
+                let was = was?;
+                let away = |part: &Part| {
+                    let r = self.footer.rect(*part).unwrap_or(was);
+                    let dx = r.x + r.w / 2.0 - (was.x + was.w / 2.0);
+                    let dy = r.y + r.h / 2.0 - (was.y + was.h / 2.0);
+                    dx * dx + dy * dy
+                };
+                self.footer
+                    .parts()
+                    .filter(|part| self.enabled(*part))
+                    .min_by(|a, b| away(a).total_cmp(&away(b)))
+            }),
         };
-        if let Some(part) = successor.or(line).or_else(|| self.stops().first().copied()) {
+        if let Some(part) = next.or_else(|| self.stops().first().copied()) {
             self.focus = part;
         }
     }

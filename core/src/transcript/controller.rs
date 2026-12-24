@@ -25,6 +25,7 @@ use crate::settings::Settings;
 use crate::speech::catalog::CpuCheck;
 use crate::speech::events::question_open;
 use crate::speech::follow::Follow;
+use crate::speech::lang;
 use crate::speech::request::RecognitionRequest;
 use crate::speech::run::{
     Fail, Lookup, Outcome, Phase, SpeechEvent, models_busy, restarts_percent, rounded_speed,
@@ -44,12 +45,27 @@ struct Text {
     cues: Vec<Cue>,
     /// The number of the read the lines came from.
     read: u64,
+    /// The read not answered yet, when it is the last one asked for.
+    asked: Option<u64>,
 }
 
 impl Text {
+    /// Nothing is held yet and the answer of the last read is not here.
+    fn unread(&self) -> bool {
+        self.cues.is_empty() && self.asked.is_some()
+    }
+
+    /// The saved file gave no line: every read is answered and nothing is held.
+    fn lost(&self) -> bool {
+        self.srt.is_some() && self.cues.is_empty() && self.asked.is_none()
+    }
+
     /// Takes the answer of the read `request`; false when it is older than the lines held, or says
     /// nothing (the file could not be read).
     fn take(&mut self, request: u64, srt: &PathBuf, cues: &mut Vec<Cue>) -> bool {
+        if self.asked == Some(request) {
+            self.asked = None;
+        }
         let newer = self.srt.as_ref() == Some(srt) && request > self.read && !cues.is_empty();
         if newer {
             self.read = request;
@@ -208,10 +224,18 @@ impl Controller {
             Input::AudioStream(stream) => self.audio_stream(stream, a),
             Input::Playback { .. } => {}
             Input::Start => self.start(a),
-            Input::Stop => self.stop_recognition(a),
-            Input::Translate => self.translate(a),
+            Input::Stop => {
+                // A wait for the audio to turn out to be in another language ends here; a
+                // translation that caught up goes on with the next run.
+                let same = |f: &Follow| self.same_language(&f.target);
+                if self.follow.as_ref().is_some_and(same) {
+                    self.follow = None;
+                }
+                self.stop_recognition(a);
+            }
+            Input::Translate(code) => self.translate(&code, a),
             Input::StopTranslation => {
-                self.follow = None;
+                self.forget_asked();
                 self.stop_translation(a);
             }
             Input::ShowTranslations(show) => self.show_translations = show,
@@ -223,6 +247,8 @@ impl Controller {
             }
         }
         // Whatever changed may be what one of these waited for.
+        self.forget_lost_text(a);
+        self.forget_lost_translation();
         self.look_up_text(a);
         self.look_up_translation(a);
         if self.drawn() != before {
@@ -244,6 +270,9 @@ impl Controller {
             };
         }
         let entry = &self.entry;
+        if entry.text.unread() {
+            return Status::Reading;
+        }
         if entry.complete {
             return match entry.text.srt {
                 Some(_) => Status::Ready,
@@ -279,9 +308,21 @@ impl Controller {
         self.show_translations
     }
 
-    /// The language the text is translated into.
+    /// The language of the audio, fixed by the user or heard, while it is known.
+    pub fn audio_language(&self) -> Option<&str> {
+        let fixed = self.settings.speech_language.as_deref();
+        fixed.or(self.entry.language.as_deref())
+    }
+
+    /// The language the text is translated into: the one chosen for the transcripts, else the one the
+    /// subtitles would be translated into.
     pub fn target(&self) -> String {
-        translation_target(&self.settings.subtitle_languages, &self.interface)
+        let chosen = self.settings.transcript_language.as_deref();
+        if let Some(chosen) = chosen.and_then(lang::transcript_target) {
+            return chosen.to_string();
+        }
+        let default = translation_target(&self.settings.subtitle_languages, &self.interface);
+        lang::transcript_target(&default).map_or(default, str::to_string)
     }
 
     /// There is some text and nothing is running.
@@ -427,6 +468,19 @@ impl Controller {
         self.join_lines();
     }
 
+    /// A saved text that gives no line counts as nothing saved, so that Start does the work again:
+    /// a run that cannot read it either starts over. A run at work may still bring the lines.
+    fn forget_lost_text(&mut self, a: &mut Actions) {
+        if self.run.is_none() && self.entry.text.lost() {
+            self.drop_translation(a);
+            self.entry = Entry {
+                failed: self.entry.failed,
+                ..Entry::default()
+            };
+            self.join_lines();
+        }
+    }
+
     /// Looks for the text saved before, once it is known what to look for.
     fn look_up_text(&mut self, a: &mut Actions) {
         if !self.look_up || self.loading || self.unreadable().is_some() {
@@ -498,7 +552,7 @@ impl Controller {
 
     fn stop_all(&mut self, a: &mut Actions) {
         self.stop_recognition(a);
-        self.follow = None;
+        self.forget_asked();
         self.stop_translation(a);
     }
 
@@ -539,7 +593,7 @@ impl Controller {
                 self.entry.complete = complete;
                 self.entry.language = language;
                 if let Some(srt) = srt {
-                    self.read(srt.clone(), a);
+                    self.entry.text.asked = Some(self.read(srt.clone(), a));
                     self.entry.text.srt = Some(srt);
                 }
             }
@@ -563,7 +617,11 @@ impl Controller {
                 if current != Some(session) => {}
             SpeechEvent::Phase { phase, .. } => {
                 if let Some(run) = self.run.as_mut() {
-                    if restarts_percent(run.phase, phase, run.percent) {
+                    let generating = |p| matches!(p, Phase::Generating | Phase::Waiting);
+                    if phase == Phase::Generating && !generating(run.phase) {
+                        // The text goes on from what is done.
+                        run.percent = self.entry.percent;
+                    } else if restarts_percent(run.phase, phase, run.percent) {
                         run.percent = 0;
                     }
                     run.phase = phase;
@@ -580,7 +638,7 @@ impl Controller {
             }
             SpeechEvent::Track { srt, language, .. } => {
                 self.entry.language = language;
-                self.read(srt.clone(), a);
+                self.entry.text.asked = Some(self.read(srt.clone(), a));
                 self.entry.text.srt = Some(srt);
                 self.drop_needless_translation(a);
                 self.text_grew(a);
@@ -597,6 +655,11 @@ impl Controller {
                     Outcome::Complete => {
                         self.entry.complete = true;
                         self.entry.percent = 100;
+                        if self.entry.text.srt.is_some() {
+                            a.push(Action::Announce("transcript_done"));
+                        }
+                        // No more text is coming: what was followed is brought to its end.
+                        self.text_grew(a);
                     }
                     Outcome::Failed(fail) => self.entry.failed = Some(fail),
                     Outcome::Cancelled | Outcome::Declined => {}
@@ -610,9 +673,10 @@ impl Controller {
     }
 
     /// Asks for the lines of a saved text.
-    fn read(&mut self, srt: PathBuf, a: &mut Actions) {
+    fn read(&mut self, srt: PathBuf, a: &mut Actions) -> u64 {
         let request = self.request();
         a.push(Action::ReadCues { request, srt });
+        request
     }
 
     fn request(&mut self) -> u64 {

@@ -442,6 +442,32 @@ fn automatic_translation_settings_default_and_round_trip() {
 }
 
 #[test]
+fn transcript_language_is_written_only_when_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(SETTINGS_FILE);
+    std::fs::write(&file, "volume = 80\n").unwrap();
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().transcript_language,
+        None
+    );
+    let chosen = Settings {
+        transcript_language: Some("pt-BR".into()),
+        ..Settings::default()
+    };
+    chosen.save(dir.path()).unwrap();
+    assert_eq!(Settings::load(dir.path()).unwrap(), chosen);
+    Settings::default().save(dir.path()).unwrap();
+    assert!(
+        !std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("transcript_language")
+    );
+    std::fs::write(&file, "transcript_language = 5\nvolume = 80\n").unwrap();
+    let loaded = Settings::load(dir.path()).unwrap();
+    assert_eq!((loaded.transcript_language, loaded.volume), (None, 80));
+}
+
+#[test]
 fn speech_settings_default_and_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();

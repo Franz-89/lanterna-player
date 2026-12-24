@@ -184,6 +184,10 @@ pub struct Settings {
     /// ISO 639-1 code of the language the speech is in; `None` lets whisper detect it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_language: Option<String>,
+    /// The language the transcript of an audio file is translated into, one of
+    /// [`crate::speech::lang::TRANSCRIPT_TARGETS`]; `None` until the user chooses one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_language: Option<String>,
     /// Speed of the turbo model measured on this PC, in times real time (decides `Auto`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_turbo_rtf: Option<f64>,
@@ -253,6 +257,7 @@ impl Settings {
             sleep_action: SleepAction::default(),
             speech_model: ModelChoice::default(),
             speech_language: None,
+            transcript_language: None,
             speech_turbo_rtf: None,
             translate_auto: false,
             translate_never_ask: false,

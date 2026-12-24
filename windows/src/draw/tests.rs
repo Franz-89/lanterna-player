@@ -279,7 +279,6 @@ fn panel_view<'a>(status: Status, lines: &'a [Line], current: Option<usize>) -> 
 fn italian() -> crate::transcript::Words {
     crate::transcript::Words {
         spoken: None,
-        target: "Italian".into(),
         casting: false,
     }
 }
@@ -460,14 +459,18 @@ fn the_transcript_looks_right() {
                 shown.can_translate &= !casting;
                 view.update(shown, words, Instant::now());
                 if name == "notice" {
-                    view.model.show_notice(notice, Instant::now());
+                    view.measured(|model, measure| {
+                        model.show_notice(notice, Instant::now(), measure)
+                    });
                     view.model.hot = Some(PanelPart::Line(2));
                 }
                 if name == "working" {
-                    view.model.focus_part(PanelPart::Line(2));
+                    view.measured(|model, measure| model.focus_part(PanelPart::Line(2), measure));
                 }
                 if name == "translating" {
-                    view.model.focus_part(PanelPart::StopTranslation);
+                    view.measured(|model, measure| {
+                        model.focus_part(PanelPart::StopTranslation, measure)
+                    });
                 }
                 let size = (view.model.width, view.model.height);
                 let picture = gfx

@@ -14,6 +14,8 @@ const ITALIAN: &str = "/s/t0.srt";
 struct App {
     controller: Controller,
     settings: Settings,
+    /// The last lookup of a saved translation.
+    lookup: Option<u64>,
     panel: TranscriptPanel,
 }
 
@@ -37,6 +39,7 @@ impl App {
         let mut app = App {
             controller: Controller::new(true),
             settings,
+            lookup: None,
             panel: TranscriptPanel::new(432.0, 320.0),
         };
         app.surroundings(false);
@@ -63,7 +66,28 @@ impl App {
     }
 
     fn does(&mut self, input: Input<'_>) -> Vec<Action> {
-        self.controller.on(input)
+        let actions = self.controller.on(input);
+        for action in &actions {
+            if let Action::LookUpTranslation(lookup) = action {
+                self.lookup = Some(lookup.request);
+            }
+        }
+        actions
+    }
+
+    /// Chooses Italian; no saved translation is found.
+    fn translate(&mut self) {
+        let actions = self.does(Input::Translate("it".into()));
+        if actions.iter().any(|a| matches!(a, Action::Translate(_))) {
+            return;
+        }
+        let request = self.lookup.take().expect("a lookup");
+        self.event(SpeechEvent::Translate(TranslateEvent::Cached {
+            request,
+            target: "it".into(),
+            srt: None,
+            complete: false,
+        }));
     }
 
     fn event(&mut self, event: SpeechEvent) -> Vec<Action> {
@@ -124,7 +148,7 @@ use Part::{Copy, Language, Save, ShowTranslations, Start, Stop, Translate};
 #[test]
 fn a_whole_text_not_yet_read_says_it_is_preparing() {
     let (mut app, actions) = App::found(Some((100, true)));
-    assert_eq!(app.controller.status(), Status::Ready);
+    assert_eq!(app.controller.status(), Status::Reading);
     assert_eq!(app.draw(), []);
     assert_eq!(
         app.panel.message(),
@@ -174,7 +198,13 @@ fn nothing_saved_then_working_then_stopped() {
     });
     assert_eq!(
         app.draw(),
-        [(Start, true), (Translate, true), (Copy, true), (Save, true)]
+        [
+            (Language, true),
+            (Start, true),
+            (Translate, true),
+            (Copy, true),
+            (Save, true)
+        ]
     );
     assert_eq!(
         app.panel.label(Start).map(|l| l.id),
@@ -190,10 +220,18 @@ fn nothing_saved_then_working_then_stopped() {
 #[test]
 fn ready_with_a_translation_and_then_casting() {
     let mut app = App::new(Some((100, true)));
-    assert_eq!(app.draw(), [(Translate, true), (Copy, true), (Save, true)]);
+    assert_eq!(
+        app.draw(),
+        [
+            (Language, true),
+            (Translate, true),
+            (Copy, true),
+            (Save, true)
+        ]
+    );
     assert_eq!(app.message(), None);
 
-    app.does(Input::Translate);
+    app.translate();
     let actions = app.event(SpeechEvent::Translate(TranslateEvent::Track {
         session: S,
         srt: ITALIAN.into(),
@@ -203,10 +241,14 @@ fn ready_with_a_translation_and_then_casting() {
         session: S,
         outcome: TOutcome::Complete,
     }));
-    assert_eq!(
-        app.draw(),
-        [(ShowTranslations, true), (Copy, true), (Save, true)]
-    );
+    let whole = [
+        (Language, true),
+        (Translate, true),
+        (ShowTranslations, true),
+        (Copy, true),
+        (Save, true),
+    ];
+    assert_eq!(app.draw(), whole, "another language can be chosen");
     assert!(app.panel.translations_shown());
     assert!(app.panel.translation_rect(0).is_some());
     app.does(Input::ShowTranslations(false));
@@ -215,10 +257,14 @@ fn ready_with_a_translation_and_then_casting() {
 
     // The whole text is there: the controller does not call it unavailable.
     app.surroundings(true);
-    assert_eq!(
-        app.draw(),
-        [(ShowTranslations, true), (Copy, true), (Save, true)]
-    );
+    let casting = [
+        (Language, true),
+        (Translate, false),
+        (ShowTranslations, true),
+        (Copy, true),
+        (Save, true),
+    ];
+    assert_eq!(app.draw(), casting);
     assert_eq!(app.message(), None);
 }
 
@@ -226,6 +272,14 @@ fn ready_with_a_translation_and_then_casting() {
 fn casting_turns_translate_off_on_a_whole_text() {
     let mut app = App::new(Some((100, true)));
     app.surroundings(true);
-    assert_eq!(app.draw(), [(Translate, false), (Copy, true), (Save, true)]);
+    assert_eq!(
+        app.draw(),
+        [
+            (Language, true),
+            (Translate, false),
+            (Copy, true),
+            (Save, true),
+        ]
+    );
     assert_eq!(app.message(), None);
 }

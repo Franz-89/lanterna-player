@@ -283,6 +283,11 @@ impl App {
                 Action::ReadCues { request, srt } => self.speech.runner().read_cues(request, srt),
                 // The threads show their questions themselves: a dialog runs on the thread that asks.
                 Action::Ask(question) => question.answer(false),
+                Action::Announce(id) => self.uia_announce(&message_text(Message::Text(id))),
+                Action::KeepTranscriptLanguage(code) => {
+                    self.settings.transcript_language = Some(code);
+                    self.commit_settings(true);
+                }
                 Action::KeepTurboSpeed(rtf) => {
                     Change::TurboSpeed(rtf).apply(&mut self.settings);
                     self.commit_settings(true);
@@ -313,7 +318,6 @@ impl App {
         };
         let words = Words {
             spoken: self.settings.speech_language.clone(),
-            target: words::language_name(&self.transcript.controller.target()),
             casting,
         };
         view.update(View::of(&self.transcript.controller), words, Instant::now());
@@ -369,7 +373,7 @@ impl App {
             self.flush();
             return;
         };
-        view.model.show_notice(notice, Instant::now());
+        view.measured(|model, measure| model.show_notice(notice, Instant::now(), measure));
         self.uia_announce(&message_text(Message::Text(notice_id(notice))));
         self.transcript_changed();
     }
@@ -393,7 +397,7 @@ impl App {
             Outcome::Do(part) => match part {
                 Part::Start => self.transcript_ask(Input::Start),
                 Part::Stop => self.transcript_ask(Input::Stop),
-                Part::Translate => self.transcript_ask(Input::Translate),
+                Part::Translate => {}
                 Part::StopTranslation => self.transcript_ask(Input::StopTranslation),
                 Part::ShowTranslations => {
                     let show = !self.transcript.controller.shows_translations();

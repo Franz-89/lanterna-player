@@ -7,7 +7,6 @@ use windows::Win32::Foundation::HWND;
 fn words() -> Words {
     Words {
         spoken: None,
-        target: "Italian".into(),
         casting: false,
     }
 }
@@ -24,7 +23,7 @@ fn the_words_on_the_buttons_are_filled() {
         label("transcript_translate", None),
         &words(),
     );
-    assert_eq!(text, "Translate into Italian");
+    assert_eq!(text, "Translate…");
     assert_eq!(name, text);
     let (text, _) = button_texts(
         Part::StopTranslation,

@@ -413,6 +413,8 @@ impl App {
             Action::TranslateToggle => self.speech_toggle(crate::speech::Input::ToggleTranslation),
             Action::ToggleTranscript => self.toggle_audio_panel(),
             Action::SpokenLanguage(language) => self.speech_set_language(language),
+            // The transcript panel is not there yet.
+            Action::TranscriptLanguage(_) => {}
             Action::Repeat(mode) => self.set_repeat(mode),
             Action::PreviousFile => self.execute(Command::PreviousFile),
             Action::NextFile => self.execute(Command::NextFile),

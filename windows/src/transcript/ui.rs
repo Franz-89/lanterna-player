@@ -22,8 +22,6 @@ use crate::theme;
 pub(crate) struct Words {
     /// The spoken language of the settings; `None` finds it out.
     pub spoken: Option<String>,
-    /// The name of the language translations go into.
-    pub target: String,
     /// A TV plays the file.
     pub casting: bool,
 }
@@ -69,17 +67,25 @@ impl TranscriptView {
         })
     }
 
+    /// Calls the model with the measurer of the panel: all that can move the list or change its
+    /// height takes it.
+    pub(crate) fn measured<R>(
+        &mut self,
+        call: impl FnOnce(&mut TranscriptPanel, &mut dyn FnMut(&str, f32) -> f32) -> R,
+    ) -> R {
+        let mut measure = measure(&self.fonts, &self.text);
+        call(&mut self.model, &mut measure)
+    }
+
     pub(crate) fn update(&mut self, view: View<'_>, words: Words, now: Instant) {
         self.words = words;
-        let mut measure = measure(&self.fonts, &self.text);
-        self.model.update(view, now, &mut measure);
+        self.measured(|model, measure| model.update(view, now, measure));
         self.dirty.set(true);
     }
 
     fn set_size(&mut self, width: f32, height: f32) {
         let before = (self.model.width, self.model.height);
-        let mut measure = measure(&self.fonts, &self.text);
-        self.model.set_size(width, height, &mut measure);
+        self.measured(|model, measure| model.set_size(width, height, measure));
         if before != (self.model.width, self.model.height) {
             self.dirty.set(true);
         }
@@ -88,9 +94,7 @@ impl TranscriptView {
     /// The interface language or the scale changed: the fonts and every height with them.
     pub(crate) fn refresh_fonts(&mut self) -> Result<()> {
         (self.fonts, self.text, self.centred) = formats(strings::language())?;
-        self.model.forget_heights();
-        let (width, height) = (self.model.width, self.model.height);
-        self.set_size(width, height);
+        self.measured(|model, measure| model.forget_heights(measure));
         self.dirty.set(true);
         Ok(())
     }
@@ -145,7 +149,7 @@ fn button_texts(part: Part, label: Label, words: &Words) -> (String, String) {
         let name = format!("{}: {chosen}", by_id(label.id));
         return (chosen, name);
     }
-    let mut text = filled(label.id, "language", &words.target);
+    let mut text = by_id(label.id).to_string();
     if let Some(percent) = label.percent {
         text = text.replace("{percent}", &percent.to_string());
     }

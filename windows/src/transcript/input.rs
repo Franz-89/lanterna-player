@@ -15,6 +15,7 @@ use crate::app::{App, TIMER_TRANSCRIPT, TIMER_TRANSCRIPT_TIP};
 use crate::draw::TooltipView;
 use crate::input::Mods;
 use crate::theme;
+use crate::transcript::TranscriptView;
 
 /// What a tooltip of the panel names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,10 @@ pub(crate) enum Tip {
 const WHEEL_DIP: f32 = 54.0;
 
 impl App {
+    fn transcript_view(&mut self) -> Option<&mut TranscriptView> {
+        self.ui.as_mut().and_then(|u| u.transcript.as_mut())
+    }
+
     fn transcript_model(
         &mut self,
     ) -> Option<&mut lanterna_core::panels::transcript::TranscriptPanel> {
@@ -193,8 +198,9 @@ impl App {
         if !over {
             return false;
         }
-        if let Some(model) = self.transcript_model() {
-            model.scroll_by(-(delta as f32) / 120.0 * WHEEL_DIP, Instant::now());
+        if let Some(view) = self.transcript_view() {
+            let by = -(delta as f32) / 120.0 * WHEEL_DIP;
+            view.measured(|model, measure| model.scroll_by(by, Instant::now(), measure));
         }
         // What is under the pointer is another line now.
         self.transcript_hover(Some(at));
@@ -233,10 +239,10 @@ impl App {
         {
             return true;
         }
-        let Some(model) = self.transcript_model() else {
+        let Some(view) = self.transcript_view() else {
             return false;
         };
-        let outcome = model.key(key);
+        let outcome = view.measured(|model, measure| model.key(key, measure));
         let moved = !matches!(key, PanelKey::Activate | PanelKey::Escape);
         self.transcript_outcome(outcome);
         self.transcript_changed();
@@ -256,11 +262,11 @@ impl App {
             return false;
         }
         self.focus_clear();
-        let Some(model) = self.transcript_model() else {
+        let Some(view) = self.transcript_view() else {
             return false;
         };
-        model.key(PanelKey::Tab { backwards });
-        let entered = model.focus_visible;
+        view.measured(|model, measure| model.key(PanelKey::Tab { backwards }, measure));
+        let entered = view.model.focus_visible;
         if entered {
             self.transcript_changed();
             self.transcript_focus_changed();
@@ -276,8 +282,8 @@ impl App {
         }
         self.focus_clear();
         if self
-            .transcript_model()
-            .is_some_and(|model| model.focus_part(part))
+            .transcript_view()
+            .is_some_and(|view| view.measured(|model, measure| model.focus_part(part, measure)))
         {
             self.transcript_changed();
             self.transcript_focus_changed();
@@ -315,8 +321,8 @@ impl App {
 
     pub fn on_transcript_timer(&mut self) {
         if self
-            .transcript_model()
-            .is_some_and(|model| model.tick(Instant::now()))
+            .transcript_view()
+            .is_some_and(|view| view.measured(|model, measure| model.tick(Instant::now(), measure)))
         {
             self.transcript_changed();
         } else {
