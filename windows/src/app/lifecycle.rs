@@ -75,6 +75,7 @@ impl App {
             working_timer: false,
             win,
             audio_resize_start: None,
+            panel_drag: None,
             center_first_video,
             video_fit_pending: None,
             integrations: integrations::Integrations::default(),
@@ -433,6 +434,12 @@ impl App {
             let dir = self.config_dir.clone();
             self.engine.run("save audio width", move |_| {
                 lanterna_core::common::audio_window::save_width(&dir, width)
+            });
+        }
+        if let Some(height) = self.win.panel_remembered {
+            let dir = self.config_dir.clone();
+            self.engine.run("save audio panel height", move |_| {
+                lanterna_core::common::audio_window::save_panel_height(&dir, height)
             });
         }
     }

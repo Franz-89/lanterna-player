@@ -2,10 +2,11 @@
 
 use crate::app::App;
 use crate::app::{VideoFit, video_dimensions};
+use crate::audio_mode::frame::{PanelDrag, dragged_panel};
 use crate::platform::util::wide;
 use crate::strings;
-use crate::theme;
 use crate::window;
+use lanterna_core::common::audio_window::panel_share;
 use lanterna_core::media::profile::SessionKind;
 use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::RECT;
@@ -123,7 +124,12 @@ impl App {
     pub fn on_dpi_changed(&mut self, dpi: u32, suggested: RECT) {
         self.scale = self.opts.dpi_override.unwrap_or(dpi) as f32 / 96.0;
         let height = if self.win.is_compact() && !self.win.fullscreen && window::normal(self.hwnd) {
-            crate::audio_mode::frame::audio_outer_size(dpi, theme::AUDIO_WINDOW_MIN_W).1
+            let work = window::work_area(&suggested);
+            crate::audio_mode::frame::compact_height(
+                dpi,
+                work.bottom - work.top,
+                self.win.panel_height,
+            )
         } else {
             suggested.bottom - suggested.top
         };
@@ -148,6 +154,8 @@ impl App {
         if self.win.is_compact() {
             // A maximized window dragged out to restore it is not a width the user chose.
             self.audio_resize_start = window::normal(self.hwnd).then(|| self.audio_width_dip());
+            self.panel_drag = (window::normal(self.hwnd) && self.win.panel_height.is_some())
+                .then(|| PanelDrag::new(panel_share(self.audio_height_dip())));
         } else {
             self.win.user_shaped = true;
         }
@@ -162,10 +170,34 @@ impl App {
         {
             self.win.audio_width = Some(width);
         }
+        let height = self.audio_height_dip();
+        if let Some(panel) = self
+            .panel_drag
+            .take()
+            .and_then(|drag| dragged_panel(drag, height))
+        {
+            crate::audio_mode::frame::set_panel(&mut self.win, Some(panel));
+            self.win.panel_remembered = Some(panel);
+        }
+    }
+
+    /// The user is resizing the framed window from `edge`.
+    pub fn on_audio_sizing(&mut self, edge: u32) {
+        if let Some(drag) = &mut self.panel_drag {
+            drag.sizing(edge);
+        }
     }
 
     fn audio_width_dip(&self) -> u32 {
-        (self.client().0 as f32 * 96.0 / window::dpi_of(self.hwnd) as f32).round() as u32
+        self.window_dip(self.client().0)
+    }
+
+    fn audio_height_dip(&self) -> u32 {
+        self.window_dip(self.client().1)
+    }
+
+    fn window_dip(&self, px: i32) -> u32 {
+        (px as f32 * 96.0 / window::dpi_of(self.hwnd) as f32).round() as u32
     }
 
     pub fn toggle_fullscreen(&mut self) {

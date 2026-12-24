@@ -134,6 +134,28 @@ pub fn content_height(panel: Option<u32>) -> u32 {
     theme::AUDIO_CLIENT_H + panel.unwrap_or(0)
 }
 
+/// The height of the player in a compact window `height` tall: with a panel under it the player
+/// keeps its own height at the top, else it takes the whole window.
+pub fn player_height(height: f32, panel: bool) -> f32 {
+    if panel {
+        height.min(theme::AUDIO_CLIENT_H as f32)
+    } else {
+        height
+    }
+}
+
+/// The panel in a compact window `width` x `height`: what is under the player.
+pub fn panel_rect(width: f32, height: f32) -> Rect {
+    let top = theme::AUDIO_CLIENT_H as f32;
+    Rect::new(0.0, top, width, (height - top).max(0.0))
+}
+
+/// What the player leaves to the panel of a content `height`: the room for it on a screen, or the
+/// height the user dragged it to.
+pub fn panel_share(height: u32) -> u32 {
+    height.saturating_sub(theme::AUDIO_CLIENT_H)
+}
+
 /// Where the window goes when it takes `size` (width, height): the top left corner of `current`
 /// stays, and it is pushed back inside `area`. A window larger than `area` starts at its top left.
 /// `y` grows downwards; macOS converts.

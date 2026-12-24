@@ -5,9 +5,9 @@ description: How the main window is sized for a video, placed, put in fullscreen
 tags: [window, geometry, fullscreen, settings]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T13:11:12+01:00
+timestamp: 2026-12-24T20:30:45+01:00
 covers: [core/src/common/window_fit.rs, core/src/common/window_fit/**, macos/ffi/src/window_fit.rs, core/src/common/window_geometry.rs, core/src/common/window_geometry/**, macos/ffi/src/window_rules.rs, windows/src/window/**, windows/src/window.rs, macos/Sources/Lanterna/window/**, macos/Tests/LanternaTests/window/**, linux/src/window/**, linux/src/window.rs, macos/ffi/src/window_frames.rs]
-src_hash: cbe73210ffe5
+src_hash: 7c6355b5d45e
 ---
 PURPOSE: one window per app that opens at a sensible size for each video ("Window size" setting), comes back where it was last run, and switches to fullscreen / compact / audio forms without losing the normal geometry. Pure arithmetic is shared in core so the three apps decide alike; each app keeps its own units and native calls.
 ENTRY: core/src/common/window_geometry.rs (rules); Windows windows/src/window.rs (initial_placement, fit_to_video, capture_geometry, toggle_fullscreen), windows/src/window/geometry.rs (App::on_size, on_dpi_changed, set_window_title), windows/src/window/wndproc.rs (wndproc); macOS macos/Sources/Lanterna/window/PlayerWindow.swift (fit, rememberedGeometry); Linux linux/src/window.rs (build), linux/src/window/sizing.rs (Sizing), linux/src/window/geometry.rs (initial_size, capture_geometry).
@@ -28,7 +28,7 @@ RULES:
 - A 3D model never sizes the window (features/model3d-app): macOS skips `fit` and `keepSize` and sets `PlayerWindow.modelOpen`, which drops the aspect lock of a video seen before.
 - A window larger than the work area sticks to its top left on every app (on macOS the top edge stays on screen, so the title bar is reachable). macOS rounds the origin to whole points (`WholePixels::Round`).
 - A user move/resize/maximize marks the window user-shaped (Windows `WindowState.user_shaped`, macOS `userResized`, Linux `Sizing.user_shaped`): Custom then leaves it alone. A restored geometry counts as user-shaped.
-- Windows `WM_GETMINMAXINFO` min track size depends on mode: compact (PIP_MIN_W), audio framed (fixed height), else `min_outer_size`.
+- Windows `WM_GETMINMAXINFO` min track size depends on mode: compact (PIP_MIN_W), audio framed (fixed height; with the audio panel open, from its minimum up to the work area, features/audio-mode), else `min_outer_size`.
 GOTCHAS:
 - Windows `WM_TIMER` routes `TIMER_VOLUME_COLLAPSE` and `TIMER_BAR_TOOLTIP` to collapse the inline volume slider and show delayed bar button tooltips, `TIMER_STATISTICS` to the overlay poll only during a statistics session, and `TIMER_REMOTE` to phone remote publishing only while active. `after_geometry_change` reconciles keyboard focus with visible controls (`reconcile_focus`) and syncs UIA bar events.
 - Units: Windows device pixels (DPI-aware, `WM_DPICHANGED` applies the suggested rect then `on_size`), Linux logical pixels (fractional scale ⇒ `DeviceSnap::Device` keeps device sizes whole), macOS points with bottom-left origin (AppKit y up; core treats smaller y as top, orientation is the caller's).

@@ -15,8 +15,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SNAPSHOT};
 use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTBORDER, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW,
+    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTCAPTION, HTCLIENT, IDC_ARROW,
     IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW,
     MINMAXINFO, MNC_CLOSE, PBT_APMRESUMEAUTOMATIC, PostMessageW, PostQuitMessage, SC_KEYMENU,
     SC_MAXIMIZE, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursor,
@@ -216,12 +215,16 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_NCHITTEST if crate::audio_mode::frame::audio_framed() => {
                 let hit = DefWindowProcW(hwnd, msg, wp, lp);
-                match hit.0 as u32 {
-                    HTTOP | HTBOTTOM => LRESULT(HTBORDER as isize),
-                    HTTOPLEFT | HTBOTTOMLEFT => LRESULT(HTLEFT as isize),
-                    HTTOPRIGHT | HTBOTTOMRIGHT => LRESULT(HTRIGHT as isize),
-                    _ => hit,
-                }
+                let panel = crate::audio_mode::frame::audio_panel_open();
+                // Through `i32`: `HTERROR` and `HTTRANSPARENT` are negative.
+                LRESULT(crate::audio_mode::frame::audio_hit(hit.0 as u32, panel) as i32 as isize)
+            }
+            WM_SIZING
+                if crate::audio_mode::frame::audio_framed()
+                    && crate::audio_mode::frame::audio_panel_open() =>
+            {
+                call(|a| a.on_audio_sizing(wp.0 as u32));
+                DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_SYSCOMMAND
                 if crate::audio_mode::frame::audio_framed()
@@ -252,12 +255,16 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     )
                 } else if crate::audio_mode::frame::audio_framed() && window::normal(hwnd) {
                     // Not while maximized: the max track size would also clamp the maximized height.
-                    let size = crate::audio_mode::frame::audio_outer_size(
+                    let mut r = RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut r);
+                    let work = window::work_area(&r);
+                    let (min, max_h) = crate::audio_mode::frame::track_sizes(
                         window::dpi_of(hwnd),
-                        theme::AUDIO_WINDOW_MIN_W,
+                        work.bottom - work.top,
+                        crate::audio_mode::frame::audio_panel_open(),
                     );
-                    info.ptMaxTrackSize.y = size.1;
-                    size
+                    info.ptMaxTrackSize.y = max_h;
+                    min
                 } else {
                     window::min_outer_size(window::dpi_of(hwnd))
                 };

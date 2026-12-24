@@ -186,6 +186,11 @@ impl App {
                 .is_some_and(|u| self.controls_visible && self.has_media && u.over_bar(x, y))
         {
             // Padding of the bar: swallow the click.
+        } else if self
+            .audio_panel_rect()
+            .is_some_and(|r| r.contains(x as f32, y as f32))
+        {
+            // The panel is not the player: a press there neither moves the window nor fills the screen.
         } else if self.orient_hit(x, y) {
             // SAFETY: capturing the mouse for our own window.
             unsafe {
@@ -354,7 +359,7 @@ impl App {
             WidgetId::Next => self.execute(Command::NextFile),
             WidgetId::Mute => self.execute(Command::ToggleMute),
             WidgetId::Subtitles => self.toggle_subtitles(),
-            WidgetId::Transcript => {}
+            WidgetId::Transcript => self.toggle_audio_panel(),
             WidgetId::Zoom => self.execute(Command::ImageToggleActualSize),
             WidgetId::Rotate => self.execute(Command::RotateStep(1)),
             WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),

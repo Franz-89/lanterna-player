@@ -164,7 +164,7 @@ impl App {
             pip: self.win.is_pip(),
             casting: self.cast_active(),
             transcript_available: false,
-            transcript_open: false,
+            transcript_open: self.win.panel_height.is_some(),
             // Windows offers to cast an address too, so nothing here depends on it.
             address: false,
             playlist_count: self.folder.map_or(0, |(_, count)| count),
@@ -371,7 +371,7 @@ impl App {
             Action::ToggleKeepSubStyle => self.toggle_keep_sub_style(),
             Action::SpeechToggle => self.speech_toggle(crate::speech::Input::ToggleGeneration),
             Action::TranslateToggle => self.speech_toggle(crate::speech::Input::ToggleTranslation),
-            Action::ToggleTranscript => {}
+            Action::ToggleTranscript => self.toggle_audio_panel(),
             Action::SpokenLanguage(language) => self.speech_set_language(language),
             Action::Repeat(mode) => self.set_repeat(mode),
             Action::PreviousFile => self.execute(Command::PreviousFile),
