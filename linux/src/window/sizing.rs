@@ -62,6 +62,21 @@ pub(crate) fn normal_size(window: &adw::ApplicationWindow) -> (i32, i32) {
 /// Longest the video is kept hidden while the window takes a new size.
 pub(super) const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// Whether `size` is one the user chose: neither the one of the first paint nor one the sizing
+/// asked for or asked from. A full screen or maximized window says nothing about it, and before the
+/// first paint nothing is known (the window is as it was built).
+pub(super) fn resized_by_user(
+    normal: bool,
+    size: Size,
+    first_paint: Option<Size>,
+    asked: [Option<Size>; 2],
+) -> bool {
+    let Some(first_paint) = first_paint else {
+        return false;
+    };
+    normal && size != first_paint && !asked.iter().flatten().any(|a| *a == size)
+}
+
 /// Sizes the window to each video that loads, following the "Window size" setting.
 pub struct Sizing {
     /// Window size at its first paint; a different size later means the user resized it.
@@ -70,8 +85,8 @@ pub struct Sizing {
     pub(crate) restored: bool,
     /// The size last asked by the sizing itself.
     pub(crate) last_asked: Cell<Option<(i32, i32)>>,
-    /// The size the window had when the sizing last asked for another one: until GTK applies the
-    /// request that is still the window's size, and it is not the user's doing.
+    /// The default size the window had when the sizing last wanted another: not the user's doing
+    /// either.
     pub(crate) asked_from: Cell<Option<(i32, i32)>>,
     /// The user has given the window a shape of their own: Custom leaves it.
     pub(crate) user_shaped: Cell<bool>,
@@ -244,18 +259,18 @@ impl Sizing {
         if self.user_shaped.get() || self.restored {
             return true;
         }
-        let current = (window.width(), window.height());
-        let ours = [
+        // The default size is the size of the normal window: right after full screen or maximized
+        // end, width and height can still be those of the whole screen.
+        let resized = resized_by_user(
+            !window.is_maximized() && !window.is_fullscreen(),
+            window.default_size(),
             self.at_first_paint.get(),
-            self.last_asked.get(),
-            self.asked_from.get(),
-        ];
-        // Before the first paint nothing is known: the window is as it was built.
-        let known = ours.iter().flatten().any(|size| *size == current);
-        if self.at_first_paint.get().is_some() && !known {
+            [self.last_asked.get(), self.asked_from.get()],
+        );
+        if resized {
             self.user_shaped.set(true);
         }
-        self.user_shaped.get()
+        resized
     }
 
     /// Asks for `target`; the video stays hidden until the window has it (or a moment has passed),
@@ -272,10 +287,11 @@ impl Sizing {
             target.0, target.1, current.0, current.1
         ));
         self.last_asked.set(Some(target));
+        // What `shaped_by_user` compares with, which need not be the allocated size.
+        self.asked_from.set(Some(window.default_size()));
         if target == current {
             return;
         }
-        self.asked_from.set(Some(current));
         PENDING.set(Some((current, target)));
         let hold = self.hold.get().wrapping_add(1);
         self.hold.set(hold);

@@ -163,6 +163,10 @@ impl Inner {
                 self.osd_error(|| i18n::error_open().to_owned());
                 self.reset_to_empty();
             }
+            Update::OpenNotice(text) => {
+                let text = text.clone();
+                self.osd_warning(move || text.clone());
+            }
             Update::Screenshot(true) => {
                 self.osd(|| i18n::screenshot_saved().to_owned(), theme::OSD_HOLD)
             }
@@ -254,6 +258,7 @@ impl Inner {
             s.chapters = info.chapters.iter().map(|c| c.start).collect();
             s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
             s.media_path = Some(std::path::PathBuf::from(&info.path));
+            s.media_title = crate::window::media_title(info);
             s.has_video = s.profile.seek_preview && info.video_width > 0;
             let (shown_w, shown_h) = util::rotated_size(s.video_size, s.rotation);
             if shown_w > 0 && shown_h > 0 {

@@ -28,7 +28,7 @@ RULES:
 - Sizing never exceeds the work area and never goes below the minimum, aspect kept; the area wins when the minimum cannot fit.
 - A 3D model never sizes the window (features/model3d-app): macOS skips `fit` and `keepSize` and sets `PlayerWindow.modelOpen`, which drops the aspect lock of a video seen before.
 - A window larger than the work area sticks to its top left on every app (on macOS the top edge stays on screen, so the title bar is reachable). macOS rounds the origin to whole points (`WholePixels::Round`).
-- A user move/resize/maximize marks the window user-shaped (Windows `WindowState.user_shaped`, macOS `userResized`, Linux `Sizing.user_shaped`): Custom then leaves it alone. A restored geometry counts as user-shaped.
+- A user move/resize/maximize marks the window user-shaped (Windows `WindowState.user_shaped`, macOS `userResized`, Linux `Sizing.user_shaped`): Custom then leaves it alone. A restored geometry counts as user-shaped. Linux infers a resize from a size the sizing did not ask for (`resized_by_user`), only while the window is neither maximized nor full screen, and reads the window's default size (the normal one, already right when those states end, before the allocation is).
 - Windows `WM_GETMINMAXINFO` min track size depends on mode: compact (PIP_MIN_W), audio framed (fixed height), else `min_outer_size`.
 GOTCHAS:
 - Windows `WM_TIMER` routes `TIMER_VOLUME_COLLAPSE` and `TIMER_BAR_TOOLTIP` to collapse the inline volume slider and show delayed bar button tooltips, `TIMER_STATISTICS` to the overlay poll only during a statistics session, and `TIMER_REMOTE` to phone remote publishing only while active. `after_geometry_change` reconciles keyboard focus with visible controls (`reconcile_focus`) and syncs UIA bar events.

@@ -73,6 +73,9 @@ pub enum Update {
     Ended(EndReason),
     /// Something went wrong; the text is for the log (the OSD shows its own wording).
     Error(String),
+    /// Part of an open request was left out (an address among files, several addresses): said on
+    /// the screen, loading and playback untouched.
+    OpenNotice(String),
     /// An unsupported camera RAW file was opened; the playing file stays untouched.
     UnsupportedRaw(String),
     /// A 3D model uses a feature Lanterna cannot read yet (its name); the playing file stays untouched.
@@ -449,6 +452,8 @@ impl Controller {
                     }
                     self.notify(&Update::Ended(reason))
                 }
+                Raw::OpenNotice(_) if self.closing.get() => {}
+                Raw::OpenNotice(text) => self.notify(&Update::OpenNotice(text)),
                 Raw::Error(_) if self.closing.get() => {}
                 Raw::Error(message) => {
                     self.finish_recent();

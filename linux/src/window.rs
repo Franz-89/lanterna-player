@@ -212,9 +212,7 @@ pub fn build(
                 let empty = empty.clone();
                 let (window, sizing) = (window.clone(), sizing.clone());
                 glib::idle_add_local_once(move || {
-                    sizing
-                        .at_first_paint
-                        .set(Some((window.width(), window.height())));
+                    sizing.at_first_paint.set(Some(window.default_size()));
                     on_first_paint();
                     overlay.set_child(Some(&video));
                     empty.reveal();
