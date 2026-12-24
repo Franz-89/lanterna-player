@@ -49,6 +49,8 @@ pub(crate) struct Menus {
     /// The list of TVs, opened at the cast button of the bar.
     cast: gtk::PopoverMenu,
     actions: gio::SimpleActionGroup,
+    /// The title-bar button had the focus when the context or cast menu opened.
+    button_had_focus: std::cell::Cell<bool>,
 }
 
 /// `chord` in the accelerator syntax of GTK, `None` for a key a menu does not name.
@@ -522,6 +524,10 @@ impl Inner {
             // Longer than the slide between two pages of a menu.
             glib::timeout_add_local_once(MENU_SETTLED, move || {
                 alive(&weak, |i| {
+                    // Another dialog came up meanwhile: the focus is its own.
+                    if i.dialog_blocks_keys() {
+                        return;
+                    }
                     // Or the dialog gives the focus back to a row of the menu when it closes.
                     gtk::prelude::GtkWindowExt::set_focus(&i.window, None::<&gtk::Widget>);
                     i.address_dialog();
@@ -612,6 +618,7 @@ impl Inner {
         cast.set_has_arrow(true);
         cast.set_position(gtk::PositionType::Top);
         self.watch_popover(cast.upcast_ref());
+        self.guard_focus();
         self.window.connect_destroy({
             let cast = cast.clone();
             move |_| cast.unparent()
@@ -658,6 +665,7 @@ impl Inner {
             context,
             cast,
             actions,
+            button_had_focus: std::cell::Cell::new(false),
         });
         self.refresh_menu();
 
