@@ -4,6 +4,7 @@ pub mod address;
 pub mod avchd;
 pub mod chapters;
 pub mod commands;
+pub mod encoders;
 pub mod file_end;
 pub mod formats;
 pub mod intro;

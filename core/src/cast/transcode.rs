@@ -25,31 +25,29 @@
 //! pipeline takes over with the flat conversion), and the software encoders (`libx264`, `libopenh264`,
 //! H.264 only) decode on the CPU and take `yuv420p`. Auto quality stops at 720p with a software encoder.
 
-use std::collections::HashSet;
-use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use super::http::LiveSource;
 use super::media::{AudioCodec, CastMedia, Hdr, SubtitleStream, VideoCodec};
 use super::plan::{
-    AudioAction, CastError, CastPlan, EncoderCaps, HwEncoder, HwSupport, OutAudio, OutVideo,
-    SubAction, VideoAction,
+    AudioAction, CastError, CastPlan, EncoderCaps, HwEncoder, OutAudio, OutVideo, SubAction,
+    VideoAction,
 };
-use crate::common::process::run_capture;
+// The converter lists the encoders under this path.
+#[allow(unused_imports)]
+pub(crate) use crate::media::encoders::parse_encoder_list;
+use crate::media::encoders::{Host, decode_args, pixel_format};
 
 /// MIME type of a live video stream (MPEG-TS).
 pub const MIME_VIDEO: &str = "video/mpeg";
 /// MIME type of a live audio stream (AAC in ADTS).
 pub const MIME_AUDIO: &str = "audio/vnd.dlna.adts";
 
-/// Longest a probe encode may take.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Output AAC bitrate (stereo).
 const AAC_BPS: u64 = 192_000;
 /// Output AC-3 bitrate (5.1).
@@ -69,12 +67,10 @@ const UNKNOWN_COPY_BYTES_PER_SEC: f64 = 25_000_000.0 / 8.0;
 
 mod args;
 mod estimate;
-mod probe;
 mod source;
 
 pub use args::*;
 pub use estimate::*;
-use probe::*;
 pub use source::*;
 
 #[cfg(test)]

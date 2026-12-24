@@ -1,6 +1,16 @@
 //! Which encoders this machine's ffmpeg has, and which of them work.
 
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::path::Path;
+use std::thread;
+use std::time::Duration;
+
 use super::*;
+use crate::common::process::run_capture;
+
+/// Longest a probe encode may take.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One probe: a tiny encode with one encoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,20 +121,6 @@ pub(crate) fn caps_from_results(results: &[(ProbeCase, bool)]) -> EncoderCaps {
             caps.with(encoder, s)
         },
     )
-}
-
-/// The VA-API device of a probe or a conversion: the default one (the first render node), named `va`, and
-/// the device of `hwupload`.
-pub(super) const VAAPI_DEVICE: [&str; 4] =
-    ["-init_hw_device", "vaapi=va", "-filter_hw_device", "va"];
-
-/// The pixel format the encoder takes from the CPU filters (VA-API uploads it afterwards).
-pub(super) fn pixel_format(encoder: HwEncoder, ten_bit: bool) -> &'static str {
-    match (encoder.is_software(), ten_bit) {
-        (true, _) => "yuv420p",
-        (false, true) => "p010le",
-        (false, false) => "nv12",
-    }
 }
 
 impl EncoderCaps {
