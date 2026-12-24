@@ -36,9 +36,9 @@ use crate::app::{
     TIMER_BAR_TOOLTIP, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK,
     TIMER_EDIT_FOLLOW, TIMER_EDIT_KEYS, TIMER_EDIT_TIP, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
     TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_REBUILD, TIMER_REMOTE, TIMER_SERIES, TIMER_STATISTICS,
-    TIMER_THUMB, TIMER_UPDATE, TIMER_VOLUME_COLLAPSE, TIMER_WORKING, Unavailable,
-    WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_MODEL, WM_RECENT_THUMBS, WM_THUMB,
-    with_app,
+    TIMER_THUMB, TIMER_TRANSCRIPT, TIMER_TRANSCRIPT_TIP, TIMER_UPDATE, TIMER_VOLUME_COLLAPSE,
+    TIMER_WORKING, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_MODEL,
+    WM_RECENT_THUMBS, WM_THUMB, with_app,
 };
 use crate::media_session::smtc::{self, WM_SMTC, WM_SMTC_THUMBNAIL};
 use crate::menus::menu;
@@ -399,6 +399,8 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     TIMER_EDIT_KEYS => call(app::App::on_edit_keys_timer),
                     TIMER_EDIT_FOLLOW => call(app::App::on_edit_follow_timer),
                     TIMER_EDIT_TIP => call(app::App::on_edit_tip_timer),
+                    TIMER_TRANSCRIPT => call(app::App::on_transcript_timer),
+                    TIMER_TRANSCRIPT_TIP => call(app::App::on_transcript_tip_timer),
                     TIMER_INTEGRATE => call(app::App::on_integrate_timer),
                     TIMER_UPDATE => call(app::App::on_update_timer),
                     TIMER_CAST_SEARCH => call(app::App::on_cast_search_timer),

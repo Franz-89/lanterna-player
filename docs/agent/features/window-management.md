@@ -5,9 +5,9 @@ description: How the main window is sized for a video, placed, put in fullscreen
 tags: [window, geometry, fullscreen, settings]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T21:15:02+01:00
+timestamp: 2026-12-24T21:46:10+01:00
 covers: [core/src/common/window_fit.rs, core/src/common/window_fit/**, macos/ffi/src/window_fit.rs, core/src/common/window_geometry.rs, core/src/common/window_geometry/**, macos/ffi/src/window_rules.rs, windows/src/window/**, windows/src/window.rs, macos/Sources/Lanterna/window/**, macos/Tests/LanternaTests/window/**, linux/src/window/**, linux/src/window.rs, macos/ffi/src/window_frames.rs]
-src_hash: 11069382f1a3
+src_hash: fe9f4e1b2a3d
 ---
 PURPOSE: one window per app that opens at a sensible size for each video ("Window size" setting), comes back where it was last run, and switches to fullscreen / compact / audio forms without losing the normal geometry. Pure arithmetic is shared in core so the three apps decide alike; each app keeps its own units and native calls.
 ENTRY: core/src/common/window_geometry.rs (rules); Windows windows/src/window.rs (initial_placement, fit_to_video, capture_geometry, toggle_fullscreen), windows/src/window/geometry.rs (App::on_size, on_dpi_changed, set_window_title), windows/src/window/wndproc.rs (wndproc); macOS macos/Sources/Lanterna/window/PlayerWindow.swift (fit, rememberedGeometry); Linux linux/src/window.rs (build), linux/src/window/sizing.rs (Sizing), linux/src/window/geometry.rs (initial_size, capture_geometry).
@@ -38,5 +38,6 @@ GOTCHAS:
 - macOS: Custom fits only the first video and keeps the restored frame centre, a video of another shape is fitted inside the restored size; fixed modes keep the window centre.
 - Windows: `on_enter_size_move` sets user_shaped except in the compact layout (`WindowState::is_compact`; there the width is tracked in dip as `audio_width`).
 - `Precision` and `DeviceSnap` exist so each app keeps its historical rounding; do not unify without checking all three.
+- Windows `TIMER_TRANSCRIPT` and `TIMER_TRANSCRIPT_TIP` are routed there too (features/transcript-windows).
 CHANGE: shared rule ⇒ core/src/common/window_geometry.rs + tests.rs, then check all three call sites (windows/src/window.rs, macos/ffi/src/window_rules.rs + window_frames.rs + WindowMemory.swift, linux/src/window/geometry.rs) and rebuild UniFFI bindings for macOS if the ffi signature changes. Sizing ⇒ one app's sizing file; mirror behaviour in the other two (macOS: `macos/ffi/src/window_frames.rs`). Verify: `cargo test -p lanterna-core window_geometry`, windows/src/window/tests.rs, linux/src/window/tests.rs, macos WindowSizingTests.
 SEE: features/pip, features/audio-mode, features/settings-core, features/app-lifecycle, system/build-windows (windows/kit/src/window.rs: frame, DPI, outer_size_for_client, monitor_info helpers)

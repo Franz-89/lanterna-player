@@ -85,6 +85,7 @@ impl App {
             remote: crate::phone_remote::PhoneRemote::default(),
             speech,
             subtitle_sync: crate::tracks::sync::SubtitleUi::default(),
+            transcript: crate::transcript::TranscriptUi::new(),
             pending_menu: None,
             menu_open: false,
             repeat: Repeat::Off,

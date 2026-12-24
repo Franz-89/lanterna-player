@@ -4,6 +4,12 @@ use crate::panels::settings::settings_panel::{self, Part};
 use crate::strings::{self, Lang};
 use lanterna_core::Settings;
 use lanterna_core::controls::BarFacts;
+use lanterna_core::media::profile::{BarSet, WindowLayout};
+use lanterna_core::panels::transcript::{Part as PanelPart, View};
+use lanterna_core::speech::run::{Fail, Phase, TPhase};
+use lanterna_core::transcript::controller::{Status, Translation, Unavailable};
+use lanterna_core::transcript::lines::Line;
+use std::time::Instant;
 
 #[test]
 fn language_refresh_keeps_the_open_panel_and_replaces_the_button_label() {
@@ -230,4 +236,262 @@ fn any_modal_overlay_hides_series_prompts_until_closed() {
     assert_eq!(ui.prompts.visible().count(), 0);
     ui.close_settings().unwrap();
     assert_eq!(ui.prompts.visible().count(), 2);
+}
+
+/// The compact audio window with the transcript panel open, `client` in pixels.
+fn transcript_ui(scale: f32, client: (i32, i32)) -> Ui {
+    let mut ui = Ui::new(HWND::default(), scale, client).unwrap();
+    ui.set_layout(WindowLayout::Compact, BarSet::Compact, true);
+    ui.set_audio_panel(true);
+    ui
+}
+
+fn phrases(count: usize) -> Vec<Line> {
+    (0..count)
+        .map(|i| Line {
+            start: 7.0 * i as f64,
+            end: 7.0 * i as f64 + 6.0,
+            text: match i % 3 {
+                0 => "So the first thing we did was to walk down to the harbour.".into(),
+                1 => format!("Phrase number {i}, a short one."),
+                _ => "And here is one that goes on for a good while, past the end of a row, \
+                      because nobody stopped to breathe: Donaudampfschifffahrtsgesellschaftskapitänsmützenhalterungen."
+                    .into(),
+            },
+            translation: (i % 2 == 0)
+                .then(|| "Quindi la prima cosa che abbiamo fatto è stata scendere al porto.".into()),
+        })
+        .collect()
+}
+
+fn panel_view<'a>(status: Status, lines: &'a [Line], current: Option<usize>) -> View<'a> {
+    View {
+        status,
+        translation: Translation::None,
+        lines,
+        current,
+        translations: true,
+        can_save: !lines.is_empty(),
+        can_translate: !lines.is_empty(),
+    }
+}
+
+fn italian() -> crate::transcript::Words {
+    crate::transcript::Words {
+        spoken: None,
+        target: "Italian".into(),
+        casting: false,
+    }
+}
+
+#[test]
+fn the_transcript_fits_and_hits_lines_at_two_hundred_percent_scale() {
+    strings::set_language(Lang::En);
+    let mut ui = transcript_ui(2.0, (1320, 960));
+    let lines = phrases(30);
+    let view = ui.transcript.as_mut().unwrap();
+    view.update(
+        panel_view(Status::Ready, &lines, Some(1)),
+        italian(),
+        Instant::now(),
+    );
+    let area = ui.transcript_area().unwrap();
+    assert_eq!((area.x, area.y, area.w, area.h), (0.0, 160.0, 660.0, 320.0));
+    let view = ui.transcript.as_ref().unwrap();
+    assert_eq!((view.model.width, view.model.height), (660.0, 320.0));
+    for part in view.model.buttons().collect::<Vec<_>>() {
+        let r = ui.transcript_part_px(part).unwrap();
+        assert!(r.x >= 0.0 && r.right() <= 1320.0, "{part:?}");
+        assert!(r.y >= 320.0 && r.bottom() <= 960.0, "{part:?}");
+    }
+    let (x, y) = ui.transcript_part_px(PanelPart::Line(1)).unwrap().center();
+    let (px, py) = ui.transcript_point(x as i32, y as i32).unwrap();
+    assert_eq!(view.model.hit(px, py), Some(PanelPart::Line(1)));
+    assert_eq!(ui.transcript_point(20, 100), None, "over the player");
+
+    // The heights the model has are those of the text as it is drawn, a long word included.
+    for i in view.model.visible_lines() {
+        let r = view.model.text_rect(i);
+        let drawn = view
+            .fonts
+            .wrapped_height(&lines[i].text, &view.text, r.w)
+            .unwrap();
+        assert!(r.h >= drawn, "line {i}: {} < {drawn}", r.h);
+    }
+
+    ui.set_audio_panel(false);
+    assert!(ui.transcript.is_none());
+}
+
+#[test]
+fn the_playlist_opens_over_the_transcript() {
+    let mut ui = transcript_ui(1.0, (660, 480));
+    let lines = phrases(12);
+    ui.transcript.as_mut().unwrap().update(
+        panel_view(Status::Ready, &lines, None),
+        italian(),
+        Instant::now(),
+    );
+    ui.open_playlist(vec![std::path::PathBuf::from("a.mp3")], 0)
+        .unwrap();
+    ui.set_settings_t(1.0).unwrap();
+    let list = ui.settings_rect_px();
+    let panel = ui.transcript_area().unwrap();
+    assert!(
+        list.bottom() > panel.y,
+        "the playlist reaches over the panel"
+    );
+    assert_eq!(
+        (panel.w, panel.h),
+        (660.0, 320.0),
+        "and takes no room from it"
+    );
+}
+
+/// Prints how long a new width takes, every phrase measured again.
+/// `cargo test --release -p lanterna resizing_the_transcript -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn resizing_the_transcript_measures_every_phrase() {
+    for count in [700, 10_000] {
+        let mut ui = transcript_ui(1.0, (660, 480));
+        let lines: Vec<Line> = phrases(count)
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut line)| {
+                // Each text its own: heights are kept by text.
+                line.text = format!("{i} {}", line.text);
+                line.translation = line.translation.map(|t| format!("{i} {t}"));
+                line
+            })
+            .collect();
+        let opened = Instant::now();
+        ui.transcript.as_mut().unwrap().update(
+            panel_view(Status::Ready, &lines, Some(0)),
+            italian(),
+            Instant::now(),
+        );
+        let first = opened.elapsed();
+        let resized = Instant::now();
+        ui.set_geometry(1.0, (600, 480)).unwrap();
+        let again = resized.elapsed();
+        println!("{count} lines: first measure {first:?}, new width {again:?}");
+    }
+}
+
+/// Writes pictures of the panel to the folder in `LANTERNA_TRANSCRIPT_SHOTS`.
+#[test]
+#[ignore = "writes pictures"]
+fn the_transcript_looks_right() {
+    use crate::draw::gfx::Gfx;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+    };
+    use windows::core::w;
+
+    let Some(dir) = std::env::var_os("LANTERNA_TRANSCRIPT_SHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    strings::set_language(Lang::En);
+    // SAFETY: a window that is never shown, for the graphics device to have one.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("STATIC"),
+            w!(""),
+            WS_POPUP,
+            0,
+            0,
+            8,
+            8,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+    .unwrap();
+    let gfx = Gfx::new(hwnd).unwrap();
+    let lines = phrases(12);
+    let notice = lanterna_core::panels::transcript::Notice::Saved;
+    let working = Status::Working {
+        phase: Phase::Generating,
+        percent: 34,
+    };
+    let mut translating = panel_view(working, &lines, Some(1));
+    translating.translation = Translation::Working {
+        phase: TPhase::Translating,
+        percent: 12,
+    };
+    translating.can_save = false;
+    let states = [
+        ("empty", panel_view(Status::Empty, &[], None)),
+        ("working", panel_view(working, &lines, Some(1))),
+        ("translating", translating),
+        (
+            "failed",
+            panel_view(Status::Failed(Fail::Network), &lines[..2], None),
+        ),
+        (
+            "failed_empty",
+            panel_view(Status::Failed(Fail::Network), &[], None),
+        ),
+        ("notice", panel_view(Status::Ready, &lines, Some(3))),
+        ("no_speech", panel_view(Status::NoSpeech, &[], None)),
+        (
+            "casting",
+            panel_view(Status::Unavailable(Unavailable::Casting), &lines, Some(0)),
+        ),
+    ];
+    for (name, state) in states {
+        for scale in [1.0_f32, 1.5, 2.0] {
+            // The narrowest window and the usual one.
+            for width in [432.0_f32, 660.0] {
+                let px = |dip: f32| (dip * scale) as i32;
+                let mut ui = transcript_ui(scale, (px(width), px(480.0)));
+                let casting = name == "casting";
+                let words = crate::transcript::Words {
+                    casting,
+                    ..italian()
+                };
+                let view = ui.transcript.as_mut().unwrap();
+                let mut shown = View { ..state };
+                shown.can_translate &= !casting;
+                view.update(shown, words, Instant::now());
+                if name == "notice" {
+                    view.model.show_notice(notice, Instant::now());
+                    view.model.hot = Some(PanelPart::Line(2));
+                }
+                if name == "working" {
+                    view.model.focus_part(PanelPart::Line(2));
+                }
+                if name == "translating" {
+                    view.model.focus_part(PanelPart::StopTranslation);
+                }
+                let size = (view.model.width, view.model.height);
+                let picture = gfx
+                    .snapshot(size, scale, theme::Color::rgba(0.0, 0.0, 0.0, 1.0), |c| {
+                        crate::transcript::draw(view, c)
+                    })
+                    .unwrap();
+                let file = dir.join(format!(
+                    "{name}_{}_{}.png",
+                    width as u32,
+                    (scale * 100.0) as u32
+                ));
+                let file = std::fs::File::create(file).unwrap();
+                let mut encoder = png::Encoder::new(file, picture.width, picture.height);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(&picture.rgba)
+                    .unwrap();
+            }
+        }
+    }
+    // SAFETY: the window made above.
+    unsafe { DestroyWindow(hwnd) }.unwrap();
 }

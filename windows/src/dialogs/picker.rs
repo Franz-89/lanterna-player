@@ -14,8 +14,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FileOpenDialog, IFileOpenDialog,
-    SIGDN_FILESYSPATH,
+    FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST,
+    FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::PCWSTR;
@@ -141,6 +141,54 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Vec<PathBuf>> {
         })();
         drop(apartment);
         result
+    }
+}
+
+/// The system's save dialog over `owner`, with `suggested` as the name and the filters of
+/// `(label, pattern)`; it asks before an existing file is replaced. A file typed without extension
+/// gets the one of the filter chosen. `None` when cancelled or when the dialog cannot be shown.
+/// The call blocks until the dialog closes, so it belongs to a thread of its own.
+pub fn save_file(owner: HWND, suggested: &str, filters: &[(&str, &str)]) -> Option<PathBuf> {
+    // SAFETY: COM is initialised for this thread and released before returning; all strings
+    // handed to the dialog outlive the calls that use them.
+    unsafe {
+        let apartment = Apartment::enter_best_effort(COINIT_APARTMENTTHREADED);
+        let result = (|| -> windows::core::Result<Option<PathBuf>> {
+            let dialog: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+            let types: Vec<_> = filters
+                .iter()
+                .map(|(name, spec)| (wide(name), wide(spec)))
+                .collect();
+            let specs: Vec<_> = types
+                .iter()
+                .map(|(name, spec)| COMDLG_FILTERSPEC {
+                    pszName: PCWSTR(name.as_ptr()),
+                    pszSpec: PCWSTR(spec.as_ptr()),
+                })
+                .collect();
+            dialog.SetFileTypes(&specs)?;
+            dialog.SetFileTypeIndex(1)?;
+            let first = filters.first().map_or("", |(_, spec)| spec);
+            let extension = wide(first.trim_start_matches("*."));
+            dialog.SetDefaultExtension(PCWSTR(extension.as_ptr()))?;
+            let name = wide(suggested);
+            dialog.SetFileName(PCWSTR(name.as_ptr()))?;
+            let options = dialog.GetOptions()?;
+            dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT)?;
+            if dialog.Show(Some(owner)).is_err() {
+                return Ok(None); // cancelled
+            }
+            let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = path_from_wide(name.as_wide());
+            CoTaskMemFree(Some(name.0 as *const _));
+            Ok(Some(path))
+        })();
+        drop(apartment);
+        result.unwrap_or_else(|e| {
+            log::warn!("save dialog failed: {e}");
+            None
+        })
     }
 }
 

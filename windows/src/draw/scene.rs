@@ -203,6 +203,7 @@ pub(crate) struct Scene {
     next: Panel,
     next_paint: Option<PromptPaint>,
     audio: Option<AudioLayer>,
+    transcript: Option<Panel>,
     /// The 3D model: a visual under everything else that shows the swap chain of the renderer.
     model: Option<ModelLayer>,
 }
@@ -250,6 +251,7 @@ impl Scene {
             next: Panel::new(&gfx, &gfx.root)?,
             next_paint: None,
             audio: None,
+            transcript: None,
             model: None,
             gfx,
         })
@@ -261,6 +263,7 @@ impl Scene {
         if ui.audio.is_some() || self.audio.is_some() {
             self.audio(ui)?;
         }
+        self.transcript(ui)?;
         self.controls(ui)?;
         self.orient(ui)?;
         self.prompts(ui)?;
@@ -376,6 +379,41 @@ impl Scene {
                 &ui.title,
                 &view.details,
             )
+        })?;
+        view.dirty.set(false);
+        Ok(())
+    }
+
+    /// Under the compact player, at the depth of the cover: the side panels and the OSD go over it.
+    fn transcript(&mut self, ui: &Ui) -> Result<()> {
+        let Some((view, area)) = ui.transcript.as_ref().zip(ui.transcript_area()) else {
+            if let Some(panel) = self.transcript.take() {
+                // SAFETY: this visual belongs to the root.
+                unsafe { self.gfx.root.RemoveVisual(&panel.visual)? };
+            }
+            return Ok(());
+        };
+        let new = self.transcript.is_none();
+        let panel = match &mut self.transcript {
+            Some(panel) => panel,
+            None => {
+                let panel = Panel::new(&self.gfx, &self.gfx.root)?;
+                // SAFETY: the bar and this visual share the root.
+                unsafe {
+                    self.gfx.root.RemoveVisual(&panel.visual)?;
+                    self.gfx
+                        .root
+                        .AddVisual(&panel.visual, false, &self.bar.back.visual)?;
+                }
+                self.transcript.insert(panel)
+            }
+        };
+        let s = ui.scale;
+        panel.set_opacity(1.0 - 0.58 * ui.settings_t())?;
+        panel.set_offset(area.x * s, area.y * s)?;
+        let changed = new || view.dirty.get();
+        panel.paint(&self.gfx, (area.w, area.h), s, changed, |c| {
+            crate::transcript::draw(view, c)
         })?;
         view.dirty.set(false);
         Ok(())
@@ -809,7 +847,10 @@ impl Scene {
             };
             (r.center().0, r.y)
         } else {
-            (v.anchor_px / s, ui.bar_rect_px().y / s)
+            (
+                v.anchor_px / s,
+                v.above_px.unwrap_or_else(|| ui.bar_rect_px().y) / s,
+            )
         };
         let chapter = v.chapter.as_deref().filter(|c| !c.is_empty());
         let changed = ui.tooltip_dirty.get();

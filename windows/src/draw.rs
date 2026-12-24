@@ -45,6 +45,8 @@ pub struct TooltipView {
     pub chapter: Option<String>,
     /// Horizontal anchor in client pixels (the pointer position).
     pub anchor_px: f32,
+    /// The top of what it names, in client pixels, when that is not the bar.
+    pub above_px: Option<f32>,
     /// A prompt tooltip follows the button as the bar slides.
     pub prompt: Option<WidgetId>,
     /// Reserve room for a thumbnail.
@@ -165,6 +167,8 @@ pub struct Ui {
     pub(crate) audio: Option<AudioView>,
     /// The panel under the compact audio player is open: the player keeps the top of the window.
     pub(crate) audio_panel: bool,
+    /// What that panel shows.
+    pub(crate) transcript: Option<crate::transcript::TranscriptView>,
     pub(crate) osd_text: String,
     pub(crate) osd_severity: Severity,
     pub(crate) osd_alpha: f32,
@@ -212,6 +216,7 @@ impl Ui {
             title: String::new(),
             audio: None,
             audio_panel: false,
+            transcript: None,
             osd_text: String::new(),
             osd_severity: Severity::Info,
             osd_alpha: 0.0,
@@ -287,9 +292,16 @@ impl Ui {
 
     pub fn set_geometry(&mut self, scale: f32, client_px: (i32, i32)) -> Result<()> {
         if scale != self.scale || client_px != self.client_px {
+            let rescaled = scale != self.scale;
             self.scale = scale;
             self.client_px = client_px;
             self.layout();
+            if rescaled
+                && let Some(view) = &mut self.transcript
+                && let Err(e) = view.refresh_fonts()
+            {
+                log::error!("cannot measure the transcript again: {e}");
+            }
             empty::layout_recent(
                 &mut self.empty_widgets,
                 &self.recent_entries,
@@ -337,6 +349,7 @@ impl Ui {
         let width = self.bar_space(self.scale).bar_width(self.bar.mode);
         self.bar.set_width(width);
         self.layout_prompts();
+        self.size_transcript();
         self.bar_dirty.set(true);
         self.tooltip_dirty.set(true);
     }
@@ -378,6 +391,9 @@ impl Ui {
         }
         self.orient_dirty.set(true);
         self.tooltip_dirty.set(true);
+        if let Some(view) = &mut self.transcript {
+            view.refresh_fonts()?;
+        }
         self.fonts_gen = self.fonts_gen.wrapping_add(1);
         if let Some(scene) = self.scene.get_mut() {
             scene.refresh_text_formats()?;

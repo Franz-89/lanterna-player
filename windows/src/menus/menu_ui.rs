@@ -1,6 +1,7 @@
 //! The context menu on the application side: building its state, anchoring it and running the
 //! chosen action.
 
+use lanterna_core::panels::transcript::Part;
 use lanterna_core::{Track, TrackKind};
 use windows::Win32::Foundation::{LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -63,6 +64,42 @@ impl App {
             avoid: None,
             align_right: false,
             kind: MenuKind::Context,
+        });
+    }
+
+    /// The choice of the spoken language, above the transcript panel's button for it.
+    pub(crate) fn request_spoken_language_menu(&mut self) {
+        let Some(r) = self
+            .ui
+            .as_ref()
+            .and_then(|u| u.transcript_part_px(Part::Language))
+        else {
+            return;
+        };
+        let mut tl = POINT {
+            x: r.x.round() as i32,
+            y: r.y.round() as i32,
+        };
+        let mut br = POINT {
+            x: r.right().round() as i32,
+            y: r.bottom().round() as i32,
+        };
+        // SAFETY: valid points for the conversion.
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut tl);
+            let _ = ClientToScreen(self.hwnd, &mut br);
+        }
+        self.post_menu_request(Anchor {
+            x: tl.x,
+            y: tl.y,
+            avoid: Some(RECT {
+                left: tl.x,
+                top: tl.y,
+                right: br.x,
+                bottom: br.y,
+            }),
+            align_right: false,
+            kind: MenuKind::SpokenLanguage,
         });
     }
 
@@ -163,7 +200,7 @@ impl App {
             can_level: self.projection.can_level(),
             pip: self.win.is_pip(),
             casting: self.cast_active(),
-            transcript_available: false,
+            transcript_available: true,
             transcript_open: self.win.panel_height.is_some(),
             // Windows offers to cast an address too, so nothing here depends on it.
             address: false,
@@ -260,6 +297,9 @@ impl App {
         let anchor = self.pending_menu.take()?;
         let entries = match anchor.kind {
             MenuKind::Cast => menu::build_cast(&self.cast_menu_state()),
+            MenuKind::SpokenLanguage => {
+                menu::build_spoken_languages(self.settings.speech_language.as_deref())
+            }
             MenuKind::Context => {
                 self.search_before_menu(false);
                 self.subtitle_sync.menu_file = self.info.as_ref().map(|info| info.loaded_at);

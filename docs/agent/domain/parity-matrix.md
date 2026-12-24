@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:34:13+01:00
+timestamp: 2026-12-24T21:45:29+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -25,6 +25,7 @@ GOTCHAS:
   - Image mode (features/image-mode) is on all three. JPEG XR opens on Windows only: it is the format of Windows HDR screenshots and the system decodes it; elsewhere it would take one more C library (jxrlib) for files that hardly exist there. By design: macOS menu items show no key for Space, Z and R (they would clash with menu key equivalents), and pinch zooms a picture on macOS and Linux only. The zoom factors, zoom message, rotation step, actual-size step and the window-size rule (including after audio and a Custom window shaped by the user) are core's and equal on all three apps; a 360 file opens a window of its panorama's shape on all three. Checked in the running Linux and macOS apps (pinch is open). On a software renderer (llvmpipe) Linux gives mpv simpler scalers, since its default one draws black grid lines there (linux/src/video/glarea.rs).
   - Phone remote control: all three have the menu entry, panel, session and commands. macOS and Linux ask for consent before each start as Windows does, but have no public-network detection and no firewall flow. Behind a dialog or sheet macOS and Linux act only on play/pause, seek, volume and mute from the phone; Windows has no such guard.
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.
+  - Transcript of an audio file (the panel under the compact player): Windows only. macOS and Linux share the core (controller, panel model, menu entry, bar button) but have no panel; to add: features/transcript and features/transcript-windows as the model.
   - macOS has no processor-check or CPU-limit rows in Settings: translation needs an Apple chip (`NoAppleChip` in macos/ffi/src/panel_rows.rs); Windows and Linux show the processor check.
   - Saving generated subtitles next to the video: Windows and macOS write the file beside the video. The Linux Flatpak sees the user's folders read-only (`--filesystem=host:ro`), so there the Settings row is an info row saying it is unavailable and a run whose folder cannot be written tells the user once; outside the Flatpak (or with a write grant) Linux saves as the others do. By design: the sandbox is not widened to write access.
   - Saving edited pictures in the Linux Flatpak (folders read-only): "Save a copy" asks where with the system's save dialog (the portal), proposing `<stem>-edited.<ext>` in the folder of the picture; "Overwrite" is off with the reason. A turn of a JPEG made in the viewer is shown but not saved in the file, with the notice. Windows and macOS write beside the picture. By design: the sandbox is not widened to write access.

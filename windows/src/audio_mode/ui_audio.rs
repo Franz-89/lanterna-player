@@ -42,6 +42,7 @@ impl Ui {
             return;
         }
         self.audio_panel = open;
+        self.sync_transcript_view();
         if let Some(audio) = &self.audio {
             audio.dirty.set(true);
         }

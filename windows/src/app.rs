@@ -84,9 +84,13 @@ pub const TIMER_EDIT_KEYS: usize = 20;
 pub const TIMER_EDIT_FOLLOW: usize = 21;
 /// Shows the name of an icon of the photo editor.
 pub const TIMER_EDIT_TIP: usize = 22;
+/// The next time the transcript panel waits for.
+pub const TIMER_TRANSCRIPT: usize = 23;
+/// Shows the tooltip of the transcript panel.
+pub const TIMER_TRANSCRIPT_TIP: usize = 24;
 
 /// Every timer of the app, for the shutdown paths.
-pub const ALL_TIMERS: [usize; 22] = [
+pub const ALL_TIMERS: [usize; 24] = [
     TIMER_ANIM,
     TIMER_IDLE,
     TIMER_CLICK,
@@ -109,6 +113,8 @@ pub const ALL_TIMERS: [usize; 22] = [
     TIMER_EDIT_KEYS,
     TIMER_EDIT_FOLLOW,
     TIMER_EDIT_TIP,
+    TIMER_TRANSCRIPT,
+    TIMER_TRANSCRIPT_TIP,
 ];
 
 /// Frame interval while something animates.
@@ -205,6 +211,8 @@ pub struct App {
     pub(crate) remote: crate::phone_remote::PhoneRemote,
     /// Generated subtitles: the run in progress and the track it feeds.
     pub(crate) speech: speech_ui::SpeechUi,
+    /// The transcript of the open audio file.
+    pub(crate) transcript: crate::transcript::TranscriptUi,
     pub(crate) subtitle_sync: crate::tracks::sync::SubtitleUi,
 
     // context menu, overlays and window modes

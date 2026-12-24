@@ -12,11 +12,9 @@ use crate::app::{App, TIMER_CLICK, TIMER_IDLE, TIMER_THUMB};
 use crate::audio_mode::frame;
 use crate::controls::thumb::{CoverArt, ThumbRequest};
 use crate::draw::anim::Target;
-use crate::platform::util::Rect;
 use crate::strings;
 use crate::theme;
 use crate::window;
-use lanterna_core::common::audio_window::panel_rect;
 use lanterna_core::media::profile::{Artwork, WindowLayout};
 
 impl App {
@@ -102,16 +100,6 @@ impl App {
         }
     }
 
-    /// The panel in client pixels, while it is on screen.
-    pub(crate) fn audio_panel_rect(&self) -> Option<Rect> {
-        if !self.win.is_compact_framed() || self.win.panel_height.is_none() {
-            return None;
-        }
-        let ((w, h), s) = (self.client(), self.scale);
-        let r = panel_rect(w as f32 / s, h as f32 / s);
-        Some(Rect::new(r.x * s, r.y * s, r.w * s, r.h * s))
-    }
-
     /// Full screen and a window that is not normal take the new size when they end.
     fn apply_audio_panel(&mut self, panel: Option<u32>) {
         frame::set_panel(&mut self.win, panel);
@@ -121,6 +109,7 @@ impl App {
             Ok(())
         });
         if !self.win.is_compact() {
+            self.transcript_panel_toggled();
             return;
         }
         if !self.win.fullscreen {
@@ -131,6 +120,7 @@ impl App {
             }
         }
         self.after_geometry_change();
+        self.transcript_panel_toggled();
         self.redraw_all();
     }
 
