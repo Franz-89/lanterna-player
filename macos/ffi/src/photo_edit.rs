@@ -7,22 +7,27 @@
 //! [`PhotoEditor::take_news`] back on the main thread. [`PhotoEditorHost`] says when. The histogram is worked out on
 //! a thread of its own.
 
-mod editing;
-mod histogram;
 mod pass;
-mod requests;
 mod view;
 
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lanterna_core as lc;
+use lc::controls::Rect;
 use lc::image::save::{EditError, Saved};
-use lc::panels::photo_edit::{EditPanel, EditRequest, KEY_RUN, PartId, error_id, saved_text};
+use lc::input::Platform;
+use lc::panels::photo_edit::{
+    EditAnswer, EditFlow, EditKeyDown, EditPanel, EditRequest, EditTodo, HistogramThread, KEY_RUN,
+    KeyUse, PICTURE_FOLLOW, PICTURE_FOLLOW_EVERY, PartId, TIP_PAD, begin_edit, error_id,
+    picture_width, saved_text, tip_rect,
+};
 use lc::panels::settings::{NoteSetting, PanelTexts};
-use lc::{CoreError, EditStart, EditState};
+use lc::{EditStart, EditState};
 
+use crate::bar::LayoutRect;
 use crate::error::Res;
 use crate::input::{KeyMods, ShortcutKey};
 use crate::media::MediaProfile;
@@ -33,9 +38,6 @@ use crate::sync::lock_unpoisoned;
 
 pub use pass::*;
 pub use view::*;
-
-use editing::{Editing, Todo};
-use requests::Link;
 
 /// Why the editor did not open, or a picture was not saved.
 #[derive(Debug, uniffi::Object)]
@@ -113,15 +115,37 @@ pub fn edit_key_run() -> f64 {
 /// other than zoom and pan.
 #[uniffi::export]
 pub fn profile_while_editing(profile: MediaProfile) -> MediaProfile {
-    MediaProfile {
-        rotate: false,
-        slideshow: false,
-        view360: false,
-        fill_screen: false,
-        aspect: false,
-        cast: false,
-        ..profile
-    }
+    lc::MediaProfile::from(profile).while_editing().into()
+}
+
+/// Width of the picture in a window `window_width` points wide while the editor is open.
+#[uniffi::export]
+pub fn edit_picture_width(window_width: f64) -> f64 {
+    picture_width(window_width as f32, 1.0).into()
+}
+
+/// Where the tip with the name of `part` goes, `width` wide, in points of the panel.
+#[uniffi::export]
+pub fn edit_tip_rect(part: LayoutRect, width: f64) -> LayoutRect {
+    tip_rect(Rect::from(part), width as f32).into()
+}
+
+/// The padding on the sides of the tip, in points.
+#[uniffi::export]
+pub fn edit_tip_pad() -> f64 {
+    TIP_PAD.into()
+}
+
+/// How long after a change the place of the picture is read again, in seconds.
+#[uniffi::export]
+pub fn edit_picture_follow() -> f64 {
+    PICTURE_FOLLOW.as_secs_f64()
+}
+
+/// How often the place of the picture is read while it is followed, in seconds.
+#[uniffi::export]
+pub fn edit_picture_follow_every() -> f64 {
+    PICTURE_FOLLOW_EVERY.as_secs_f64()
 }
 
 /// A session the player opened, from which [`PhotoEditor`] makes its panel.
@@ -144,13 +168,7 @@ impl Player {
     /// Opens the photo editor on the picture on screen. It can wait for the player and write the file: never on the
     /// main thread.
     pub fn begin_photo_edit(&self) -> EditBegin {
-        let begun = self.inner.edit_begin().and_then(|start| {
-            // Without a state another file was opened in between.
-            let state = self.inner.edit_state();
-            let state = state.ok_or(EditError::Failed(CoreError::Cancelled))?;
-            Ok((start, state))
-        });
-        match begun {
+        match begin_edit(&self.inner) {
             Ok((start, state)) => EditBegin::Begun {
                 edit: Arc::new(BegunEdit {
                     player: Arc::clone(&self.inner),
@@ -182,6 +200,45 @@ pub trait PhotoEditorHost: Send + Sync {
     fn on_news(&self);
 }
 
+/// What the threads of an editor share: the player, the app, and the answers that wait.
+struct Link {
+    player: Arc<lc::Player>,
+    host: Arc<dyn PhotoEditorHost>,
+    answers: Mutex<Vec<EditAnswer>>,
+}
+
+impl Link {
+    fn say(&self, answer: EditAnswer) {
+        let first = {
+            let mut waiting = lock_unpoisoned(&self.answers);
+            waiting.push(answer);
+            waiting.len() == 1
+        };
+        if first {
+            self.host.on_news();
+        }
+    }
+}
+
+/// The panel and the session beside it.
+struct Editing {
+    panel: EditPanel,
+    flow: EditFlow,
+}
+
+impl Editing {
+    fn new(panel: EditPanel) -> Self {
+        Self {
+            panel,
+            flow: EditFlow::new(),
+        }
+    }
+
+    fn input(&mut self, act: impl FnOnce(&mut EditPanel) -> Vec<EditRequest>) -> EditTodo {
+        self.flow.input(&mut self.panel, act)
+    }
+}
+
 /// The panel holds the two `Rc`s that measure its texts.
 struct Owned(Editing);
 
@@ -195,8 +252,9 @@ unsafe impl Send for Owned {}
 pub struct PhotoEditor {
     editing: Mutex<Owned>,
     link: Arc<Link>,
-    /// Made when the histogram is first on screen.
-    histogram: Mutex<Option<histogram::Worker>>,
+    histogram: Mutex<HistogramThread>,
+    /// The picture has to be followed, which the app has not heard yet.
+    follow: AtomicBool,
 }
 
 impl PhotoEditor {
@@ -205,29 +263,25 @@ impl PhotoEditor {
     }
 
     /// Gives the panel to `act`, then does what it asks for with the panel free again.
-    fn act(&self, act: impl FnOnce(&mut Editing) -> Todo) {
+    fn act(&self, act: impl FnOnce(&mut Editing) -> EditTodo) {
         let todo = self.with(act);
         self.carry_out(todo);
     }
 
-    fn carry_out(&self, todo: Todo) {
+    fn carry_out(&self, todo: EditTodo) {
         if todo.requests {
             self.link.host.on_requests();
         }
-        let mut histogram = lock_unpoisoned(&self.histogram);
-        if self.with(|e| e.closed) {
+        if todo.picture {
+            self.follow.store(true, Ordering::Relaxed);
+        }
+        if todo.closed {
+            self.with(|e| e.panel.set_picture(None, 1.0));
             // Its thread ends.
-            *histogram = None;
+            *lock_unpoisoned(&self.histogram) = HistogramThread::default();
         } else if todo.histogram {
-            if histogram.is_none() {
-                match histogram::Worker::start(Arc::clone(&self.link)) {
-                    Ok(worker) => *histogram = Some(worker),
-                    Err(e) => log::warn!("cannot start the histogram thread: {e}"),
-                }
-            }
-            if let Some(worker) = &*histogram {
-                worker.ask();
-            }
+            let link = Arc::clone(&self.link);
+            lock_unpoisoned(&self.histogram).ask(&self.link.player, move |answer| link.say(answer));
         }
     }
 
@@ -238,7 +292,7 @@ impl PhotoEditor {
         act: impl FnOnce(&mut EditPanel, PartId) -> Vec<EditRequest>,
     ) -> bool {
         let todo = self.with(|e| {
-            let id = e.usable_part(part)?;
+            let id = e.flow.usable_part(&e.panel, part)?;
             Some(e.input(|p| act(p, id)))
         });
         let there = todo.is_some();
@@ -265,12 +319,16 @@ impl PhotoEditor {
             }),
         };
         let panel = EditPanel::new(&begun.start, begun.state.clone(), height as f32, texts);
-        let editing = Editing::new(panel);
-        let link = Link::new(Arc::clone(&begun.player), host, editing.queue());
+        let link = Link {
+            player: Arc::clone(&begun.player),
+            host,
+            answers: Mutex::default(),
+        };
         Arc::new(Self {
-            editing: Mutex::new(Owned(editing)),
+            editing: Mutex::new(Owned(Editing::new(panel))),
             link: Arc::new(link),
-            histogram: Mutex::new(None),
+            histogram: Mutex::default(),
+            follow: AtomicBool::new(false),
         })
     }
 
@@ -283,24 +341,26 @@ impl PhotoEditor {
 
     /// Runs what waits, in its order. Not on the main thread.
     pub fn run_requests(&self) {
-        self.link.run_requests();
+        let queue = self.with(|e| e.flow.queue());
+        queue.run(&self.link.player, &|answer| self.link.say(answer));
     }
 
     /// Takes in what the player answered.
     pub fn take_news(&self) {
-        for news in self.link.take_news() {
-            self.act(|e| e.hear(news));
+        let answers = std::mem::take(&mut *lock_unpoisoned(&self.link.answers));
+        for answer in answers {
+            self.act(|e| e.flow.hear(&mut e.panel, answer));
         }
     }
 
     /// The player read the picture (`PlayerListener::on_edit_ready`).
     pub fn picture_read(&self) {
-        self.act(Editing::ask_state);
+        self.act(|e| e.flow.ask_state());
     }
 
     /// A save ended (`PlayerListener::on_edit_saved`), with `failure` when the picture was not saved.
     pub fn save_ended(&self, failure: Option<Arc<EditFailure>>) {
-        self.act(|e| e.save_ended(failure.map(|f| f.0.clone())));
+        self.act(|e| e.flow.save_ended(failure.map(|f| f.0.clone())));
     }
 
     // Opening and closing.
@@ -312,7 +372,7 @@ impl PhotoEditor {
 
     /// Closes the editor without a question. `tell` is false when the player ended the session itself.
     pub fn end(&self, tell: bool) {
-        self.act(|e| e.end(tell));
+        self.act(|e| e.flow.end(tell));
     }
 
     pub fn set_height(&self, height: f64) {
@@ -328,24 +388,30 @@ impl PhotoEditor {
 
     /// The button went down on the panel, for the second time when `double_click`.
     pub fn pointer_down(&self, x: f64, y: f64, double_click: bool) {
-        self.act(|e| e.pointer_down(x as f32, y as f32, double_click));
+        self.act(|e| {
+            e.flow
+                .pointer_down(&mut e.panel, x as f32, y as f32, double_click)
+        });
     }
 
     /// The pointer moved; `inside` when it is on the panel. Whether something of the panel changed.
     pub fn pointer_move(&self, x: f64, y: f64, inside: bool) -> bool {
-        let (changed, todo) = self.with(|e| e.pointer_move(x as f32, y as f32, inside));
+        let (changed, todo) = self.with(|e| {
+            e.flow
+                .pointer_move(&mut e.panel, x as f32, y as f32, inside)
+        });
         self.carry_out(todo);
         changed
     }
 
     /// The button that had gone down on the panel or on the picture went up.
     pub fn pointer_up(&self, x: f64, y: f64) {
-        self.act(|e| e.pointer_up(x as f32, y as f32));
+        self.act(|e| e.flow.pointer_up(&mut e.panel, x as f32, y as f32));
     }
 
     /// The pointer was taken away while it held something.
     pub fn pointer_cancel(&self) {
-        self.act(Editing::pointer_cancel);
+        self.act(|e| e.flow.pointer_cancel(&mut e.panel));
     }
 
     /// Scrolls the panel down by `delta` points.
@@ -360,9 +426,14 @@ impl PhotoEditor {
 
     // The pointer over the picture, in pixels from its top left corner.
 
+    /// Whether the picture has to be followed since the last call ([`PhotoEditor::follow_picture`]).
+    pub fn take_follow(&self) -> bool {
+        self.follow.swap(false, Ordering::Relaxed)
+    }
+
     /// Reads again where the picture lies, while the editor has something on it. `scale` is the one of the screen.
     pub fn follow_picture(&self, scale: f64) {
-        if self.with(|e| e.needs_picture()) {
+        if self.with(|e| !e.flow.closed() && e.panel.needs_picture()) {
             let place = self.link.player.edit_picture_rect();
             self.with(|e| e.panel.set_picture(place, scale));
         }
@@ -370,18 +441,32 @@ impl PhotoEditor {
 
     /// The button went down on the picture. Whether the editor takes it.
     pub fn picture_down(&self, x: f64, y: f64) -> bool {
-        let (taken, todo) = self.with(|e| e.picture_down(x, y));
+        let (taken, todo) = self.with(|e| e.flow.picture_down(&mut e.panel, x, y));
         self.carry_out(todo);
         taken
     }
 
     pub fn picture_move(&self, x: f64, y: f64) {
-        self.act(|e| e.input(|p| p.picture_move(x, y).unwrap_or_default()));
+        self.act(|e| e.flow.picture_move(&mut e.panel, x, y));
     }
 
     /// The shape of the pointer over the picture, `None` for the usual one.
     pub fn picture_cursor(&self, x: f64, y: f64) -> Option<EditorCursor> {
         self.with(|e| e.panel.picture_cursor(x, y)).map(Into::into)
+    }
+
+    /// What to paint of the crop frame on a surface of `width` × `height` points on a screen of `scale`, with lines
+    /// `thick` points thick. `None` when there is no frame.
+    pub fn crop_shape(
+        &self,
+        width: f64,
+        height: f64,
+        scale: f64,
+        thick: f64,
+    ) -> Option<EditorCropShape> {
+        let frame = self.with(|e| e.panel.crop_frame())?;
+        let size = (width as f32, height as f32);
+        Some(frame.shape(size, scale as f32, thick as f32).into())
     }
 
     // The keyboard.
@@ -391,9 +476,15 @@ impl PhotoEditor {
         let Some(key) = key.to_core() else {
             return false;
         };
-        let (taken, todo) = self.with(|e| e.key(key, mods.into(), repeating));
+        let down = EditKeyDown {
+            key: Some(key),
+            delete: false,
+            mods: mods.into(),
+            repeat: repeating,
+        };
+        let (used, todo) = self.with(|e| e.flow.key(&mut e.panel, Platform::MacOs, down));
         self.carry_out(todo);
-        taken
+        used != KeyUse::Unused
     }
 
     /// Ends a run of key presses on one part, which is one step to undo ([`EditorView::settles`]).
@@ -415,7 +506,7 @@ impl PhotoEditor {
 
     /// Moves the keyboard to a part, or to the crop frame. Whether it is there.
     pub fn focus_part(&self, part: i32) -> bool {
-        self.with(|e| e.focus_part(part))
+        self.with(|e| e.flow.focus_part(&mut e.panel, part))
     }
 }
 

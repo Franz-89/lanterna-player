@@ -1,6 +1,8 @@
 //! Painting the panel of the photo editor from the parts of its model.
 
-use lanterna_core::panels::photo_edit::{Channel, EditIcon, Graph, PartId, PartKind, PartView};
+use lanterna_core::panels::photo_edit::{
+    Channel, EditIcon, Graph, PartId, PartKind, PartView, TIP_H, TIP_PAD, tip_rect,
+};
 use lanterna_kit::controls::{draw_choice_face, draw_primary_button, interaction_highlight};
 
 use super::{EditUi, icons};
@@ -18,8 +20,6 @@ const NAME_H: f32 = 22.0;
 /// Room kept between the name of a slider and its value.
 const VALUE_GAP: f32 = 10.0;
 const POINT_R: f32 = 5.0;
-const TIP_H: f32 = 28.0;
-const TIP_PAD: f32 = 10.0;
 
 pub(crate) fn draw(edit: &EditUi, c: &Canvas) -> Result<()> {
     let panel = &edit.panel;
@@ -62,17 +62,6 @@ pub(crate) fn draw(edit: &EditUi, c: &Canvas) -> Result<()> {
         draw_tip(c, &part.name, visible);
     }
     Ok(())
-}
-
-/// The part whose name may need a tip: the others always show theirs whole, or are not named by it.
-pub(super) fn may_need_tip(part: &PartView) -> bool {
-    matches!(
-        part.kind,
-        PartKind::Tab { .. }
-            | PartKind::Segment { .. }
-            | PartKind::Button { .. }
-            | PartKind::Toggle { .. }
-    )
 }
 
 fn shows_its_name(c: &Canvas, part: &PartView) -> bool {
@@ -407,16 +396,4 @@ fn draw_tip(c: &Canvas, name: &str, part: Rect) {
         &c.fonts.prompt_note,
         theme::TEXT,
     );
-}
-
-pub(super) fn tip_rect(part: Rect, w: f32) -> Rect {
-    let inset = theme::SETTINGS_INSET;
-    let x = (part.center().0 - w / 2.0).clamp(inset, (theme::SETTINGS_W - inset - w).max(inset));
-    let above = part.y - TIP_H - 6.0;
-    let y = if above >= inset {
-        above
-    } else {
-        part.bottom() + 6.0
-    };
-    Rect::new(x, y, w, TIP_H)
 }

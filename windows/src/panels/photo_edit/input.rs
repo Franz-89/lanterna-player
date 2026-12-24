@@ -1,49 +1,26 @@
 //! The pointer and the keys of the photo editor: over the panel, over the picture beside it, and the shortcuts.
 
-use lanterna_core::input::{Key, Platform};
-use lanterna_core::panels::photo_edit::{EditKey, EditPanel, KEY_RUN, KeyPress, PartId};
+use lanterna_core::input::Platform;
+use lanterna_core::panels::photo_edit::{
+    EditFlow, EditHold, EditKey, EditKeyDown, EditPanel, KEY_RUN, KeyUse, PartId,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetCapture, VIRTUAL_KEY, VK_DELETE};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
-use super::Hold;
-use super::draw::may_need_tip;
 use crate::app::{App, Drag, TIMER_EDIT_KEYS, TIMER_EDIT_TIP};
 use crate::input::{Mods, key_of};
 use crate::panels::overlay_input::wheel_offset;
 use crate::theme;
 use crate::window::wndproc::set_edit_cursor;
 
-/// The key of the panel for a key of the keyboard.
-pub(super) fn edit_key_of(vk: u16, shift: bool) -> Option<EditKey> {
-    if vk == VK_DELETE.0 {
-        return Some(EditKey::Delete);
+/// A key of the keyboard as the editor takes it.
+fn key_down(vk: u16, mods: Mods, repeat: bool) -> EditKeyDown {
+    EditKeyDown {
+        key: key_of(VIRTUAL_KEY(vk), mods),
+        delete: vk == VK_DELETE.0,
+        mods,
+        repeat,
     }
-    Some(match key_of(VIRTUAL_KEY(vk), Mods::default())? {
-        Key::Left => EditKey::Left,
-        Key::Right => EditKey::Right,
-        Key::Up => EditKey::Up,
-        Key::Down => EditKey::Down,
-        Key::Tab => EditKey::Tab { backwards: shift },
-        Key::PageUp => EditKey::PageUp,
-        Key::PageDown => EditKey::PageDown,
-        Key::Home => EditKey::Home,
-        Key::End => EditKey::End,
-        Key::Enter => EditKey::Enter,
-        Key::Space => EditKey::Space,
-        _ => return None,
-    })
-}
-
-const fn is_arrow(key: EditKey) -> bool {
-    matches!(
-        key,
-        EditKey::Left | EditKey::Right | EditKey::Up | EditKey::Down
-    )
-}
-
-/// The panel takes `key` with these modifiers. Alt resizes the crop frame and is for nothing else.
-pub(super) fn takes_key(key: EditKey, mods: Mods, on_frame: bool) -> bool {
-    !mods.primary && (!mods.alt || (on_frame && is_arrow(key)))
 }
 
 impl App {
@@ -61,17 +38,14 @@ impl App {
         over_bar || self.hit(x, y).is_some()
     }
 
-    fn edit_hold(&self) -> Option<Hold> {
-        self.photo_edit.open.as_ref().and_then(|e| e.hold)
+    fn edit_hold(&self) -> Option<EditHold> {
+        self.photo_edit.open.as_ref().and_then(|e| e.flow.hold())
     }
 
-    fn set_edit_hold(&mut self, hold: Hold) {
-        if let Some(editing) = &mut self.photo_edit.open {
-            editing.hold = Some(hold);
-            // SAFETY: capturing the mouse for our own window.
-            unsafe {
-                SetCapture(self.hwnd);
-            }
+    fn capture_for_editor(&self) {
+        // SAFETY: capturing the mouse for our own window.
+        unsafe {
+            SetCapture(self.hwnd);
         }
     }
 
@@ -79,10 +53,12 @@ impl App {
     pub(crate) fn edit_pointer_move(&mut self, x: i32, y: i32) -> bool {
         let ((px, py), on_panel) = self.edit_local(x, y);
         match self.edit_hold() {
-            Some(Hold::Panel) => return self.edit_input(|p| p.pointer_move(px, py)),
-            Some(Hold::Picture) => {
+            Some(EditHold::Panel) => {
+                return self.edit_step(|f, p| f.pointer_move(p, px, py, on_panel).1);
+            }
+            Some(EditHold::Picture) => {
                 let (x, y) = (f64::from(x), f64::from(y));
-                return self.edit_input(|p| p.picture_move(x, y).unwrap_or_default());
+                return self.edit_step(|f, p| f.picture_move(p, x, y));
             }
             None => {}
         }
@@ -103,22 +79,14 @@ impl App {
     }
 
     fn set_edit_hover(&mut self, (x, y): (f32, f32), on_panel: bool) {
-        let Some(panel) = self.edit_panel_mut() else {
+        let Some((flow, panel)) = self.edit_parts() else {
             return;
         };
-        let part = if on_panel {
-            // Nothing is held, so it asks for nothing.
-            panel.pointer_move(x, y);
-            panel.hit(x, y)
-        } else {
-            panel.pointer_leave();
-            None
-        };
-        let Some(editing) = &mut self.photo_edit.open else {
-            return;
-        };
+        // Nothing is held, so it asks for nothing.
+        let (changed, _) = flow.pointer_move(panel, x, y, on_panel);
+        let part = flow.hovered();
         // Most moves change nothing that is painted.
-        if std::mem::replace(&mut editing.hovered, part) != part {
+        if changed {
             self.dirty_settings = true;
             self.wait_for_edit_tip(part);
         }
@@ -129,50 +97,33 @@ impl App {
         self.wait_for_edit_tip(None);
         let ((px, py), on_panel) = self.edit_local(x, y);
         if on_panel {
-            self.set_edit_hold(Hold::Panel);
-            return self.edit_input(|p| {
-                p.focus_visible = false;
-                if double_click {
-                    p.double_click(px, py)
-                } else {
-                    p.pointer_down(px, py)
-                }
-            });
+            self.capture_for_editor();
+            return self.edit_step(|f, p| f.pointer_down(p, px, py, double_click));
         }
         if self.over_controls(x, y) {
             return false;
         }
         let mut taken = false;
-        self.edit_input(|p| {
-            p.focus_visible = false;
-            let requests = p.picture_down(f64::from(x), f64::from(y));
-            taken = requests.is_some();
-            requests.unwrap_or_default()
+        self.edit_step(|f, p| {
+            let (took, todo) = f.picture_down(p, f64::from(x), f64::from(y));
+            taken = took;
+            todo
         });
         if taken {
-            self.set_edit_hold(Hold::Picture);
-            self.sync_crop_frame();
+            self.capture_for_editor();
         }
         taken
-    }
-
-    fn take_edit_hold(&mut self) -> Option<Hold> {
-        self.photo_edit.open.as_mut().and_then(|e| e.hold.take())
     }
 
     /// Returns true when the button had been pressed on the editor.
     pub(crate) fn edit_button_up(&mut self, x: i32, y: i32) -> bool {
         let ((px, py), _) = self.edit_local(x, y);
-        match self.take_edit_hold() {
-            Some(Hold::Panel) => self.edit_input(|p| p.pointer_up(px, py)),
-            Some(Hold::Picture) => self.edit_input(|p| p.picture_up().unwrap_or_default()),
-            None => false,
-        }
+        self.edit_hold().is_some() && self.edit_step(|f, p| f.pointer_up(p, px, py))
     }
 
     pub(crate) fn edit_capture_lost(&mut self) {
-        if self.take_edit_hold().is_some() {
-            self.edit_input(EditPanel::pointer_cancel);
+        if self.edit_hold().is_some() {
+            self.edit_step(EditFlow::pointer_cancel);
         }
     }
 
@@ -194,47 +145,31 @@ impl App {
 
     /// The keys of the editor; everything else keeps its normal meaning.
     pub(crate) fn edit_key(&mut self, vk: u16, mods: Mods, repeat: bool) -> bool {
-        let Some(panel) = self.edit_panel() else {
+        if self.edit_panel().is_none() {
             return false;
-        };
-        let on_frame = panel.focus() == PartId::CropFrame;
-        self.wait_for_edit_tip(None);
-        if let Some(key) = key_of(VIRTUAL_KEY(vk), mods) {
-            // A held Esc leaves one thing, not everything.
-            if key == Key::Escape && repeat {
-                return true;
-            }
-            let mut taken = false;
-            self.edit_input(|p| {
-                let requests = p.editor_key(Platform::Windows, key, mods);
-                taken = requests.is_some();
-                requests.unwrap_or_default()
-            });
-            if taken {
-                return true;
-            }
         }
-        let Some(key) = edit_key_of(vk, mods.shift).filter(|key| takes_key(*key, mods, on_frame))
-        else {
+        self.wait_for_edit_tip(None);
+        let before = self.edit_heard();
+        let Some((flow, panel)) = self.edit_parts() else {
             return false;
         };
-        self.focus_clear();
-        self.edit_input(|p| {
-            p.key(KeyPress {
-                key,
-                shift: mods.shift,
-                alt: mods.alt,
-                repeat,
-            })
-        });
-        self.end_key_run_later();
-        true
+        let (used, todo) = flow.key(panel, Platform::Windows, key_down(vk, mods, repeat));
+        // Before the rest, which may open another panel with the keyboard on it.
+        if used == KeyUse::Panel {
+            self.focus_clear();
+        }
+        self.edit_apply(todo, before);
+        if used == KeyUse::Panel {
+            self.end_key_run_later();
+        }
+        used != KeyUse::Unused
     }
 
     /// Alt with an arrow key, which Windows sends apart: it resizes the crop frame.
     pub fn edit_alt_key(&mut self, vk: u16, repeat: bool) -> bool {
+        let key = EditKey::of(Platform::Windows, key_down(vk, Mods::default(), repeat));
         let taken = self.editing()
-            && edit_key_of(vk, false).is_some_and(is_arrow)
+            && key.is_some_and(EditKey::is_arrow)
             && self.edit_key(vk, Self::mods(), repeat);
         if taken {
             self.activity();
@@ -269,7 +204,7 @@ impl App {
     fn wait_for_edit_tip(&mut self, part: Option<PartId>) {
         let part = part.filter(|id| {
             self.edit_panel()
-                .is_some_and(|p| p.parts().iter().any(|v| v.id == *id && may_need_tip(v)))
+                .is_some_and(|p| p.parts().iter().any(|v| v.id == *id && v.may_need_tip()))
         });
         let Some(editing) = &mut self.photo_edit.open else {
             return;
@@ -311,8 +246,8 @@ impl App {
     pub(super) fn sync_edit_cursor(&self) {
         let (x, y) = self.mouse;
         let free = match self.edit_hold() {
-            Some(Hold::Panel) => false,
-            Some(Hold::Picture) => true,
+            Some(EditHold::Panel) => false,
+            Some(EditHold::Picture) => true,
             None => self.mouse_inside && !self.edit_local(x, y).1 && !self.over_controls(x, y),
         };
         let cursor = self

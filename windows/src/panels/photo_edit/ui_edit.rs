@@ -2,9 +2,8 @@
 
 use std::cell::Cell;
 
-use lanterna_core::panels::photo_edit::{EditPanel, PartId};
+use lanterna_core::panels::photo_edit::{EditPanel, PartId, picture_width};
 
-use super::picture::picture_width;
 use crate::draw::gfx::Result;
 use crate::draw::{SettingsUi, Ui};
 use crate::panels::settings::settings_panel::{PanelKind, rows_panel};
@@ -55,9 +54,7 @@ impl Ui {
 
     /// The surface of the picture beside the panel, in pixels.
     pub fn picture_px(&self) -> (i32, i32) {
-        (
-            picture_width(self.client_px.0, self.scale),
-            self.client_px.1,
-        )
+        let width = picture_width(self.client_px.0 as f32, self.scale);
+        (width as i32, self.client_px.1)
     }
 }

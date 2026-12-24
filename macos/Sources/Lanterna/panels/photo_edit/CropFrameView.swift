@@ -26,14 +26,17 @@ final class CropFrameView: NSView {
 
     private(set) var frameShown: EditorCropFrame
     private var focusVisible: Bool
+    /// The shapes of the frame on a surface of a size, on a screen of a scale, with lines of a thickness.
+    private let shape: (CGSize, CGFloat, CGFloat) -> EditorCropShape?
     /// Gives the keyboard to the frame.
     var onFocus: (() -> Void)?
 
     override var isFlipped: Bool { true }
 
-    init(frame: NSRect, crop: EditorCropFrame, focusVisible: Bool) {
+    init(frame: NSRect, crop: EditorCropFrame, focusVisible: Bool, shape: @escaping (CGSize, CGFloat, CGFloat) -> EditorCropShape?) {
         frameShown = crop
         self.focusVisible = focusVisible
+        self.shape = shape
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -66,7 +69,12 @@ final class CropFrameView: NSView {
     private var scale: CGFloat { window?.backingScaleFactor ?? 2 }
 
     override func accessibilityFrame() -> NSRect {
-        screenFrame(of: PhotoEditGeometry.points(frameShown.rect, scale: scale))
+        // On whole pixels, like what is painted.
+        let pixels = frameShown.rect
+        func point(_ value: Double) -> CGFloat { CGFloat(value.rounded()) / scale }
+        let x = point(pixels.x), y = point(pixels.y)
+        return screenFrame(
+            of: CGRect(x: x, y: y, width: point(pixels.x + pixels.width) - x, height: point(pixels.y + pixels.height) - y))
     }
 
     override func setAccessibilityFocused(_ accessibilityFocused: Bool) {
@@ -83,36 +91,34 @@ final class CropFrameView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let look = Look.now
+        guard let shape = shape(bounds.size, scale, look.thick) else { return }
         let hairline = Theme.hairline(scale: scale)
-        let inner = PhotoEditGeometry.points(frameShown.rect, scale: scale)
         ctx.setFillColor(look.outside.cgColor)
-        for part in PhotoEditGeometry.outside(size: bounds.size, frame: inner) where part.width > 0 && part.height > 0 { ctx.fill(part) }
+        for part in shape.outside where part.width > 0 && part.height > 0 { ctx.fill(CGRect(part)) }
 
         let focused = frameShown.focused && focusVisible
         let line = focused ? look.focus : look.line
         if frameShown.dragged || focused {
-            for third in frameShown.thirds {
-                let from = PhotoEditGeometry.point(third.x1, third.y1, scale: scale)
-                let to = PhotoEditGeometry.point(third.x2, third.y2, scale: scale)
-                stroke(ctx, from, to, width: 2 * hairline, look.edge.faded(0.6))
-                stroke(ctx, from, to, width: hairline, look.line.faded(0.75))
+            for third in shape.thirds {
+                stroke(ctx, third, width: 2 * hairline, look.edge.faded(0.6))
+                stroke(ctx, third, width: hairline, look.line.faded(0.75))
             }
         }
         let thick = look.thick
-        let whole = PhotoEditGeometry.wholeAtTheBorder(inner, size: bounds.size, by: thick)
+        let whole = CGRect(shape.frame)
         PanelPaint.stroke(ctx, whole.insetBy(dx: -thick, dy: -thick), radius: 0, width: thick, look.edge)
         PanelPaint.stroke(ctx, whole, radius: 0, width: thick, line)
-        for (width, color) in [(thick * 2 + 2.5, look.edge), (thick * 2, line)] {
-            for arm in PhotoEditGeometry.handleArms(whole, width: width) { stroke(ctx, arm.from, arm.to, width: width, color) }
+        for (arms, color) in zip(shape.arms, [look.edge, line]) {
+            for arm in arms.lines { stroke(ctx, arm, width: CGFloat(arms.width), color) }
         }
     }
 
-    private func stroke(_ ctx: CGContext, _ from: CGPoint, _ to: CGPoint, width: CGFloat, _ color: NSColor) {
+    private func stroke(_ ctx: CGContext, _ line: EditorLine, width: CGFloat, _ color: NSColor) {
         ctx.setStrokeColor(color.cgColor)
         ctx.setLineWidth(width)
         ctx.setLineCap(.butt)
-        ctx.move(to: from)
-        ctx.addLine(to: to)
+        ctx.move(to: CGPoint(x: line.x1, y: line.y1))
+        ctx.addLine(to: CGPoint(x: line.x2, y: line.y2))
         ctx.strokePath()
     }
 }

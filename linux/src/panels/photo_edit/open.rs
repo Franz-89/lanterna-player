@@ -2,32 +2,22 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use adw::prelude::*;
 use lanterna_core::image::save::{EditError, Saved};
 use lanterna_core::panels::photo_edit::{
-    EditPanel, EditRequest, PartId, Tab, error_id, saved_text,
+    EditAnswer, EditFlow, EditPanel, EditRequest, EditTodo, PartId, SessionId, begin_edit,
+    error_id, saved_text,
 };
-use lanterna_core::{CoreError, EditEnd, EditStart, EditState, MediaProfile};
+use lanterna_core::{EditEnd, EditStart, EditState, MediaProfile};
 
-use super::geometry::{profile_while_editing, still_leaving};
-use super::{EditNews, EditUi, Editing, Next, Session, histogram, requests};
+use super::{EditNews, EditUi, Editing, Next};
 use crate::app::controller::{Controller, Raw};
 use crate::app::state::{ACTIVE, Inner};
 use crate::input::text_of;
 use crate::panels::panel::Panel;
 use crate::panels::settings::panel_texts;
 use crate::theme;
-
-/// The texts that are read aloud when they come or change: the user is not on them.
-const SPOKEN: [PartId; 5] = [
-    PartId::PageText,
-    PartId::Losses,
-    PartId::Message,
-    PartId::Saving,
-    PartId::PickGrayHint,
-];
 
 /// The words of what went wrong.
 fn edit_message(error: &EditError) -> String {
@@ -44,7 +34,7 @@ impl Inner {
     pub(crate) fn profile_now(&self) -> MediaProfile {
         let profile = self.s.borrow().profile;
         if self.editing() {
-            profile_while_editing(profile)
+            profile.while_editing()
         } else {
             profile
         }
@@ -72,6 +62,19 @@ impl Inner {
         })
     }
 
+    /// Gives `f` the open session and its panel together. `None` when the editor is not open.
+    pub(super) fn with_flow<R>(
+        &self,
+        f: impl FnOnce(&mut EditFlow, &mut EditPanel) -> R,
+    ) -> Option<R> {
+        let mut edit = self.photo_edit.borrow_mut();
+        let editing = edit.open.as_mut()?;
+        self.layer.with(|m| match &mut m.panel {
+            Some(Panel::Edit(ui)) => Some(f(&mut editing.flow, &mut ui.panel)),
+            _ => None,
+        })
+    }
+
     /// Opens the editor, or asks it to close.
     pub(crate) fn toggle_photo_edit(self: &Rc<Self>) {
         if !self.edit_input(EditPanel::request_close) {
@@ -85,57 +88,28 @@ impl Inner {
             s.wanted && s.loading == 0 && s.profile.edit && !s.closing
         } && !crate::pip::is_pip()
             && !self.cast_active();
-        if !ready || self.photo_edit.borrow().opening.is_some() {
+        if !ready {
             return;
         }
-        let session = {
-            let mut edit = self.photo_edit.borrow_mut();
-            edit.last_session += 1;
-            edit.opening = Some(edit.last_session);
-            edit.last_session
+        let Some(session) = self.photo_edit.borrow_mut().opening.ask() else {
+            return;
         };
         let bridge = self.controller.bridge();
         self.controller
             .on_player("open the photo editor", move |p| {
-                let begun = p.edit_begin().and_then(|start| {
-                    // Another file was opened in between.
-                    let state = p
-                        .edit_state()
-                        .ok_or(EditError::Failed(CoreError::Cancelled))?;
-                    Ok((start, state))
-                });
-                bridge.push(Raw::Edit(EditNews::Begun(session, begun)));
+                bridge.push(Raw::Edit(EditNews::Begun(session, begin_edit(p))));
             });
     }
 
     /// Forgets an editor that was asked for and is not open yet.
     pub(crate) fn cancel_photo_edit_opening(&self) {
-        self.photo_edit.borrow_mut().opening = None;
+        self.photo_edit.borrow_mut().opening.cancel();
     }
 
     pub(crate) fn on_edit_news(self: &Rc<Self>, news: &EditNews) {
         match news.clone() {
             EditNews::Begun(session, begun) => self.on_edit_begun(session, begun),
-            EditNews::State(session, sent, state) => self.on_edit_state(session, sent, state),
-            EditNews::Losses(session, lost) => {
-                if self.is_session(session) {
-                    self.edit_input(|panel| {
-                        panel.ask_overwrite(lost);
-                        Vec::new()
-                    });
-                }
-            }
-            EditNews::NotSaved(session, error) => {
-                if self.is_session(session) {
-                    self.edit_save_ended(Some(error));
-                }
-            }
-            EditNews::Histogram(session, histogram) => {
-                if self.is_session(session) {
-                    self.with_edit(|edit| edit.panel.set_histogram(histogram));
-                    self.layer.queue_draw();
-                }
-            }
+            EditNews::Answer(session, answer) => self.on_edit_answer(session, answer),
             EditNews::Picture(session, rect) => self.on_edit_picture(session, rect),
             EditNews::Ready(read) => {
                 if let Err(error) = read {
@@ -143,7 +117,7 @@ impl Inner {
                     self.osd_error(move || text.clone());
                 }
                 // The state says that the automatic values can be asked for.
-                self.edit_send(Vec::new());
+                self.edit_ask(EditFlow::ask_state);
             }
             EditNews::Saved(result) => self.on_edit_saved(result),
             EditNews::Ended(end) => {
@@ -176,24 +150,17 @@ impl Inner {
         }
     }
 
-    pub(super) fn is_session(&self, session: Session) -> bool {
+    pub(super) fn is_session(&self, session: SessionId) -> bool {
         let edit = self.photo_edit.borrow();
         edit.open.as_ref().is_some_and(|e| e.session == session)
     }
 
     fn on_edit_begun(
         self: &Rc<Self>,
-        session: Session,
+        session: SessionId,
         begun: Result<(EditStart, EditState), EditError>,
     ) {
-        let wanted = {
-            let mut edit = self.photo_edit.borrow_mut();
-            let wanted = edit.opening == Some(session);
-            if wanted {
-                edit.opening = None;
-            }
-            wanted
-        };
+        let wanted = self.photo_edit.borrow_mut().opening.answered(session);
         match begun {
             Err(error) if wanted => {
                 log::info!("the photo editor did not open: {error}");
@@ -212,7 +179,7 @@ impl Inner {
         }
     }
 
-    fn show_photo_edit(self: &Rc<Self>, session: Session, start: &EditStart, state: EditState) {
+    fn show_photo_edit(self: &Rc<Self>, session: SessionId, start: &EditStart, state: EditState) {
         self.photo_edit.borrow_mut().open = Some(Editing::new(session));
         self.end_image_pan();
         self.close_gear();
@@ -235,9 +202,12 @@ impl Inner {
     /// The editor is over: nothing of it is left but the panel that fades out. `tell` when the player does not know
     /// yet. Gives back what waited for it.
     pub(crate) fn end_photo_edit(self: &Rc<Self>, tell: bool) -> Option<Next> {
-        if tell {
-            self.edit_send(vec![EditRequest::Close]);
-        }
+        self.edit_ask(|flow| flow.end(tell));
+        self.drop_photo_edit()
+    }
+
+    /// Takes down what the app shows of the editor, and gives back what waited for it.
+    fn drop_photo_edit(self: &Rc<Self>) -> Option<Next> {
         let editing = self.photo_edit.borrow_mut().open.take()?;
         for timer in [editing.follow_timer, editing.tip_timer, editing.keys_timer]
             .into_iter()
@@ -283,95 +253,86 @@ impl Inner {
         self: &Rc<Self>,
         act: impl FnOnce(&mut EditPanel) -> Vec<EditRequest>,
     ) -> bool {
-        let before = self.edit_heard();
-        let Some(requests) = self.with_edit(|edit| act(&mut edit.panel)) else {
-            return false;
-        };
-        self.edit_run(requests);
-        self.edit_say_changes(before);
-        true
+        self.edit_do(|flow, panel| ((), flow.input(panel, act)))
+            .is_some()
     }
 
-    fn edit_run(self: &Rc<Self>, requests: Vec<EditRequest>) {
-        let close = requests.contains(&EditRequest::Close);
-        let requests: Vec<_> = requests
-            .into_iter()
-            .filter(|r| !matches!(r, EditRequest::Close | EditRequest::PickGray(_)))
-            .collect();
-        if let Some(editing) = self.photo_edit.borrow_mut().open.as_mut() {
-            editing.saving |= requests.iter().any(|r| matches!(r, EditRequest::Save(_)));
+    /// Gives the session and its panel to `act`, then does what is left to the app. `None` when the editor is not
+    /// open.
+    pub(super) fn edit_do<R>(
+        self: &Rc<Self>,
+        act: impl FnOnce(&mut EditFlow, &mut EditPanel) -> (R, EditTodo),
+    ) -> Option<R> {
+        let before = self.edit_heard();
+        let (out, todo) = self.with_flow(act)?;
+        self.edit_carry_out(todo);
+        self.edit_say_changes(before);
+        Some(out)
+    }
+
+    fn edit_carry_out(self: &Rc<Self>, todo: EditTodo) {
+        if todo.requests {
+            self.edit_schedule();
         }
-        if !requests.is_empty() {
-            self.edit_send(requests);
-        }
-        if close {
-            let next = self.end_photo_edit(true);
+        if todo.closed {
+            let next = self.drop_photo_edit();
             self.close_edit_panel();
             if let Some(next) = next {
                 next(self);
             }
         } else {
-            self.edit_changed();
+            self.edit_changed(todo);
         }
     }
 
-    /// Sends `requests` to the player, or asks it for the state when there are none.
-    pub(super) fn edit_send(self: &Rc<Self>, requests: Vec<EditRequest>) {
-        let (queue, session, schedule) = {
+    /// For what only the session needs: the panel hears of it with the state that comes back.
+    fn edit_ask(self: &Rc<Self>, act: impl FnOnce(&mut EditFlow) -> EditTodo) {
+        let todo = {
             let mut edit = self.photo_edit.borrow_mut();
-            let Some(editing) = edit.open.as_mut() else {
-                return;
-            };
-            let (sent, schedule) = editing.queue.push(requests);
-            editing.sent = sent;
-            (Arc::clone(&editing.queue), editing.session, schedule)
+            edit.open.as_mut().map(|editing| act(&mut editing.flow))
         };
-        if schedule {
-            let bridge = self.controller.bridge();
-            self.controller.on_player("photo editor", move |p| {
-                requests::run(p, &queue, &bridge, session);
-            });
+        if todo.is_some_and(|todo| todo.requests) {
+            self.edit_schedule();
         }
+    }
+
+    /// Runs the requests that wait on the player's queue.
+    fn edit_schedule(&self) {
+        let Some((queue, session)) = self
+            .photo_edit
+            .borrow()
+            .open
+            .as_ref()
+            .map(|editing| (editing.flow.queue(), editing.session))
+        else {
+            return;
+        };
+        let bridge = self.controller.bridge();
+        self.controller.on_player("photo editor", move |p| {
+            queue.run(p, &|answer| {
+                bridge.push(Raw::Edit(EditNews::Answer(session, answer)));
+            });
+        });
     }
 
     /// Follows the panel after any change of it: what is painted, the histogram, the pointer over the picture.
-    fn edit_changed(self: &Rc<Self>) {
-        let Some((page, wants, on_picture)) = self.read_edit(|edit| {
-            let panel = &edit.panel;
-            (
-                panel.page(),
-                panel.wants_histogram(),
-                panel.tab() == Tab::Crop || panel.picking_gray(),
-            )
-        }) else {
-            return;
-        };
-        let (had, was_on_picture, forgotten) = {
+    fn edit_changed(self: &Rc<Self>, todo: EditTodo) {
+        let forgotten = {
             let mut edit = self.photo_edit.borrow_mut();
             let Some(editing) = edit.open.as_mut() else {
                 return;
             };
-            let forgotten = if still_leaving(page, editing.saving) {
-                None
-            } else {
-                editing.next.take()
-            };
-            (
-                std::mem::replace(&mut editing.wants_histogram, wants),
-                std::mem::replace(&mut editing.on_picture, on_picture),
-                forgotten,
-            )
+            let leaving = self.layer.read(
+                |m| matches!(&m.panel, Some(Panel::Edit(ui)) if editing.flow.leaving(&ui.panel)),
+            );
+            if leaving { None } else { editing.next.take() }
         };
         drop(forgotten);
-        if wants && !had {
+        if todo.histogram {
             self.edit_ask_histogram();
         }
-        if on_picture && !was_on_picture {
+        if todo.picture {
             self.edit_follow_picture();
-        }
-        if !on_picture {
-            // Read again when it matters: with the crop tool the picture lies elsewhere.
-            self.with_edit(|edit| edit.panel.set_picture(None, 1.0));
         }
         self.sync_crop_frame();
         self.sync_edit_cursor();
@@ -386,71 +347,23 @@ impl Inner {
     }
 
     fn edit_ask_histogram(&self) {
-        let player = self.controller.player();
+        let Some(player) = self.controller.player() else {
+            return;
+        };
         let bridge = self.controller.bridge();
         let mut edit = self.photo_edit.borrow_mut();
         let Some(editing) = edit.open.as_mut() else {
             return;
         };
-        if editing.histogram.is_none()
-            && let Some(player) = player
-        {
-            match histogram::Worker::start(player, bridge, editing.session) {
-                Ok(worker) => editing.histogram = Some(worker),
-                Err(e) => log::warn!("cannot start the histogram thread: {e}"),
-            }
-        }
-        if let Some(worker) = &editing.histogram {
-            worker.ask();
-        }
+        let session = editing.session;
+        editing.histogram.ask(&player, move |answer| {
+            bridge.push(Raw::Edit(EditNews::Answer(session, answer)));
+        });
     }
 
-    fn on_edit_state(self: &Rc<Self>, session: Session, sent: u64, state: EditState) {
-        if !self.is_session(session) {
-            return;
-        }
-        let (wants, current, ended) = {
-            let mut edit = self.photo_edit.borrow_mut();
-            let Some(editing) = edit.open.as_mut() else {
-                return;
-            };
-            // The panel is ahead of an older state: the one after its last request is on its way.
-            let current = editing.sent == sent;
-            let ended = if current {
-                let ended = editing.save_end.take();
-                if ended.is_some() {
-                    editing.saving = false;
-                }
-                ended
-            } else {
-                None
-            };
-            (editing.wants_histogram, current, ended)
-        };
-        if current {
-            self.edit_input(|panel| match ended {
-                Some(error) => panel.save_finished(state, error.as_ref()),
-                None => {
-                    panel.set_state(state);
-                    Vec::new()
-                }
-            });
-        }
-        if wants && self.editing() {
-            self.edit_ask_histogram();
-        }
-        self.edit_follow_picture();
-    }
-
-    fn edit_save_ended(self: &Rc<Self>, error: Option<EditError>) {
-        let open = {
-            let mut edit = self.photo_edit.borrow_mut();
-            edit.open
-                .as_mut()
-                .map(|editing| editing.save_end = Some(error))
-        };
-        if open.is_some() {
-            self.edit_send(Vec::new());
+    fn on_edit_answer(self: &Rc<Self>, session: SessionId, answer: EditAnswer) {
+        if self.is_session(session) {
+            self.edit_do(|flow, panel| ((), flow.hear(panel, answer)));
         }
     }
 
@@ -467,7 +380,7 @@ impl Inner {
             }
             Err(_) => {}
         }
-        self.edit_save_ended(result.err());
+        self.edit_ask(|flow| flow.save_ended(result.err()));
     }
 
     /// The texts of the panel that a screen reader reads aloud, as they are now.
@@ -479,7 +392,7 @@ impl Inner {
             edit.panel
                 .parts()
                 .into_iter()
-                .filter(|part| SPOKEN.contains(&part.id))
+                .filter(|part| part.id.is_spoken())
                 .map(|part| (part.id, part.name))
                 .collect()
         })

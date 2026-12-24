@@ -368,6 +368,21 @@ impl MediaProfile {
     pub fn for_info(info: &MediaInfo) -> Self {
         Self::for_parts(info.kind, info.duration, info.image.as_ref())
     }
+
+    /// What the viewer offers for a picture that is open in the photo editor: nothing that changes how the picture is
+    /// shown, other than zoom and pan.
+    #[must_use]
+    pub const fn while_editing(self) -> Self {
+        Self {
+            rotate: false,
+            slideshow: false,
+            view360: false,
+            fill_screen: false,
+            aspect: false,
+            cast: false,
+            ..self
+        }
+    }
 }
 
 /// The profile while no file is open: the kind rules nothing out, the missing file does.
@@ -838,5 +853,23 @@ mod tests {
         let model = MediaProfile::for_kind(MediaKind::Model);
         assert_eq!(KeyScope::for_state(true, model), KeyScope::Model);
         assert_eq!(KeyScope::for_state(false, model), KeyScope::Timed);
+    }
+
+    #[test]
+    fn an_open_editor_leaves_only_zoom_and_pan_of_the_viewer() {
+        let image = MediaProfile::for_kind(MediaKind::Image);
+        let editing = image.while_editing();
+        assert!(!editing.rotate && !editing.slideshow && !editing.view360);
+        assert!(!editing.fill_screen && !editing.aspect && !editing.cast);
+        let rest = MediaProfile {
+            rotate: image.rotate,
+            slideshow: image.slideshow,
+            view360: image.view360,
+            fill_screen: image.fill_screen,
+            aspect: image.aspect,
+            cast: image.cast,
+            ..editing
+        };
+        assert_eq!(rest, image, "the rest stays");
     }
 }

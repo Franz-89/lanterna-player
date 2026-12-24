@@ -2,9 +2,10 @@
 
 use gtk::gsk;
 use gtk::prelude::*;
-use lanterna_core::panels::photo_edit::{Channel, EditIcon, Graph, PartId, PartKind, PartView};
+use lanterna_core::panels::photo_edit::{
+    Channel, EditIcon, Graph, PartId, PartKind, PartView, TIP_H, TIP_PAD, tip_rect,
+};
 
-use super::geometry::{TIP_H, TIP_PAD, tip_rect};
 use super::{EditUi, icons};
 use crate::controls::layout::Rect;
 use crate::draw::paint::{Align, Font, Painter, rgba};
@@ -71,17 +72,6 @@ fn divider(p: &Painter, y: f32, w: f32, side: f32) {
         0.0,
         theme::BUTTON_BORDER,
     );
-}
-
-/// The part whose name may need a tip: the others always show theirs whole, or are not named by it.
-pub fn may_need_tip(part: &PartView) -> bool {
-    matches!(
-        part.kind,
-        PartKind::Tab { .. }
-            | PartKind::Segment { .. }
-            | PartKind::Button { .. }
-            | PartKind::Toggle { .. }
-    )
 }
 
 fn shows_its_name(p: &Painter, part: &PartView) -> bool {
