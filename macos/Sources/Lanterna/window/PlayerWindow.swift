@@ -50,10 +50,10 @@ final class PlayerWindow: NSWindow {
         backgroundColor = Theme.background
         isReleasedWhenClosed = false
         collectionBehavior.insert(.fullScreenPrimary)
-        contentMinSize = Theme.minimumContentSize
+        contentMinSize = Theme.minimumStartSize
         title = Strings.appName
         center()
-        let minimum = frameRect(forContentRect: NSRect(origin: .zero, size: Theme.minimumContentSize)).size
+        let minimum = frameRect(forContentRect: NSRect(origin: .zero, size: Theme.minimumStartSize)).size
         if let saved = WindowMemory.loadSavedFrame(),
             let frame = WindowMemory.restoredFrame(saved: saved, screens: NSScreen.screens.map(\.visibleFrame), minimum: minimum) {
             setFrame(frame, display: false)
@@ -78,6 +78,7 @@ final class PlayerWindow: NSWindow {
             refitPip()
             return
         }
+        contentMinSize = Theme.minimumContentSize
         if isZoomed || styleMask.contains(.fullScreen) { deferredFit = (size, mode) }
         guard !isZoomed, !styleMask.contains(.fullScreen), let screen = screen ?? NSScreen.main else { return }
         deferredFit = nil

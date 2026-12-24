@@ -80,6 +80,13 @@ final class WindowSizingTests: XCTestCase {
         XCTAssertEqual(frame.maxY, work.maxY)
     }
 
+    @MainActor func testTheMinimumSizeFollowsWhatTheWindowShows() {
+        let window = PlayerWindow()
+        XCTAssertEqual(window.contentMinSize, NSSize(width: 480, height: 270), "the start screen, as on the other platforms")
+        window.fit(toVideo: NSSize(width: 1080, height: 1920), mode: .custom)
+        XCTAssertEqual(window.contentMinSize, Theme.minimumContentSize, "an upright video may be narrow")
+    }
+
     @MainActor
     func testAnUnknownVideoSizeLeavesTheWindowAloneWhenTurned() {
         let window = PlayerWindow()
