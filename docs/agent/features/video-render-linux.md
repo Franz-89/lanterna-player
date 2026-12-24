@@ -5,9 +5,9 @@ description: Linux video output in GTK4: GtkGLArea default path, optional Waylan
 tags: [linux, video, gtk, wayland]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T11:06:58+01:00
+timestamp: 2026-12-23T21:08:02+01:00
 covers: [linux/src/video/**, linux/src/video.rs]
-src_hash: bf2cc1edef43
+src_hash: f440a4e4ed40
 ---
 PURPOSE: show libmpv frames in a GTK4 window with the render API, by default through a `GtkGLArea`, optionally as dmabuf textures GTK can hand to a Wayland compositor without a copy.
 ENTRY: linux/src/video.rs `VideoView::new`, `set_player`, `release`, `redraw`, `new_file`, `set_video_size`, `set_model_error_handler`; backends `glarea::GlAreaView`, `offload::OffloadView`; GL lookup linux/src/video/gl.rs; player created in linux/src/app/startup.rs `create_player` (`render_api = true`).
@@ -29,6 +29,7 @@ RULES:
 - Everything in dmabuf lives on the main thread; GTK may drop a texture on another thread, which only lowers the buffer use count, and the buffer is freed on main later.
 - A buffer is reused only after GTK released every texture made from it and the compositor finished reading (sync files in `targets.rs`).
 - The 360 sphere pass draws offscreen then to the area (view360/sphere, features/video-360).
+- Photo editor: while `Player::edit_pass` is `Some`, `EditPassGl` (edit_pass.rs) has mpv draw offscreen and draws that picture over the target with the changes, in both video paths; it saves and restores the GL state GTK relies on.
 GOTCHAS:
 - No HDR handling: mpv defaults only (macOS has EDR, Windows none).
 - Offload needs a Wayland session; on X11 it refuses and GLArea is used.

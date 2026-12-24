@@ -89,6 +89,7 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::ToggleWireframe => ("player.model-wireframe", None),
         Action::ToggleModelLayer(layer) => (model_layer_action(*layer), None),
         Action::ShowImageInfo => ("player.image-info", None),
+        Action::EditPicture => ("player.edit-picture", None),
         Action::SlideshowInterval(secs) => (
             "player.slideshow-interval",
             Some(i64::from(*secs).to_variant()),

@@ -189,6 +189,33 @@ fn opening_another_file_stops_blender_at_once_and_the_blend_file_never_opens() {
 }
 
 #[test]
+fn opening_the_photo_editor_stops_the_preparation_and_the_picture_stays() {
+    run_mpv(120, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let blend = ok_blend(dir.path(), "scene.blend", &made_glb(dir.path()), 3000);
+        let picture = dir.path().join("photo.png");
+        image::RgbImage::from_pixel(64, 48, image::Rgb([90, 120, 150]))
+            .save(&picture)
+            .unwrap();
+        let f = start(&dll, with_blender);
+        f.player.open(&picture).unwrap();
+        wait_for(20, "the picture", || loaded(&f) == 1);
+        f.player.open(&blend).unwrap();
+        wait_for(10, "the notice", || preparing(&f) == [true]);
+
+        f.player.edit_begin().unwrap();
+        wait_for(10, "the end of the waiting", || {
+            preparing(&f) == [true, false]
+        });
+        // Longer than the model would have taken.
+        std::thread::sleep(Duration::from_millis(4500));
+        assert_eq!(loaded(&f), 1, "the model took the place of the picture");
+        assert!(f.player.edit_state().is_some());
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn ending_the_player_stops_blender() {
     run_mpv(120, |dll| {
         let dir = tempfile::tempdir().unwrap();

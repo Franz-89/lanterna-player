@@ -23,6 +23,7 @@ use lanterna_core::{MediaInfo, MediaProfile, ThumbnailGenerator, engine::mpv::Mp
 use crate::app::controller::{Controller, Update};
 use crate::app::startup;
 use crate::cast::{self, MediaKey};
+use crate::panels::photo_edit;
 use crate::window;
 
 mod artwork;

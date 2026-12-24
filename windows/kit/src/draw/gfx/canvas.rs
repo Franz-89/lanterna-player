@@ -139,6 +139,30 @@ impl Canvas<'_> {
         };
     }
 
+    /// Open line through `points` (at least two).
+    pub fn polyline(&self, points: &[(f32, f32)], width: f32, c: Color) -> Result<()> {
+        let Some((first, rest)) = points.split_first().filter(|(_, rest)| !rest.is_empty()) else {
+            return Ok(());
+        };
+        // SAFETY: the geometry and its sink are used and closed within this call.
+        unsafe {
+            let geometry = self.dc.GetFactory()?.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            let start = Vector2 {
+                x: first.0,
+                y: first.1,
+            };
+            sink.BeginFigure(start, D2D1_FIGURE_BEGIN_HOLLOW);
+            for p in rest {
+                sink.AddLine(Vector2 { x: p.0, y: p.1 });
+            }
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            self.dc.DrawGeometry(&geometry, self.solid(c), width, None);
+        }
+        Ok(())
+    }
+
     /// The severity icon in the square `r`: an amber triangle for a warning, a red disc for an error.
     /// The shapes differ so that the severity does not depend on colour alone.
     pub fn notice_icon(

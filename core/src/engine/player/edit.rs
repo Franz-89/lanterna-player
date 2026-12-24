@@ -121,6 +121,9 @@ impl Shared {
         if let Some(open) = lock(&self.edit).of(now.generation) {
             return Ok(open.opened.start.clone());
         }
+        // A Blender file that is still being made ready would take the place of the picture later, and
+        // the edits with it.
+        self.cancel_blend();
         // The photo is edited as the SDR picture it is.
         self.drop_hdr_rendering(&mut f);
         let apply = lock(&self.v360_apply);

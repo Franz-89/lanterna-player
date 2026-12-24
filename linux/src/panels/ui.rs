@@ -59,7 +59,7 @@ impl Inner {
     }
 
     /// Where the panel sits when fully shown, in layer coordinates.
-    fn panel_at(&self) -> Rect {
+    pub(crate) fn panel_at(&self) -> Rect {
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         self.layer.read(|m| m.panel_rect(w, h))
     }
@@ -109,6 +109,9 @@ impl Inner {
 
     pub(crate) fn open_settings(self: &Rc<Self>) {
         if crate::pip::is_pip() {
+            return;
+        }
+        if self.leave_editor_for(|i| i.open_settings()) {
             return;
         }
         self.speech_tell(crate::speech::Input::HardwareWanted);
@@ -180,6 +183,9 @@ impl Inner {
         if crate::pip::is_pip() {
             return;
         }
+        if self.leave_editor_for(|i| i.open_shortcuts()) {
+            return;
+        }
         let width = ShortcutsPanel::width_for(self.layer.width() as f32);
         let model_open = self.model_open();
         self.show_panel(|height| {
@@ -194,6 +200,9 @@ impl Inner {
 
     pub(crate) fn open_about(self: &Rc<Self>) {
         if crate::pip::is_pip() {
+            return;
+        }
+        if self.leave_editor_for(|i| i.open_about()) {
             return;
         }
         // Looked up once: the files do not change while the app runs.

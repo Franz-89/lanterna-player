@@ -6,6 +6,8 @@ pub const MAX_POINTS: usize = 8;
 pub const MIN_POINTS: usize = 2;
 /// Closest two points may be along the input axis.
 const MIN_GAP: f32 = 0.002;
+/// Closest a point is put or moved to another one: clear of the gap where [`Curve::clamped`] drops it.
+const EDIT_GAP: f32 = 2.0 * MIN_GAP;
 
 /// The points `(input, output)` of one curve, both in 0..=1, increasing in input.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +58,69 @@ impl Curve {
     /// Every point on the diagonal: the curve changes nothing.
     pub fn is_identity(&self) -> bool {
         self.points.iter().all(|(x, y)| (x - y).abs() < 1e-6)
+    }
+
+    /// The point at `index` is one of the two ends, which move but are never removed.
+    pub fn is_end(&self, index: usize) -> bool {
+        index == 0 || index + 1 >= self.points.len()
+    }
+
+    /// The curve with one more point between its ends, and the index of that point. `None` when it is full,
+    /// when a point is there already along the input axis, and beyond the ends.
+    pub fn with_point(&self, x: f32, y: f32) -> Option<(Self, usize)> {
+        if self.points.len() >= MAX_POINTS || !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let at = self.points.partition_point(|p| p.0 < x);
+        let before = self.points.get(at.checked_sub(1)?)?;
+        let after = self.points.get(at)?;
+        if x - before.0 < EDIT_GAP || after.0 - x < EDIT_GAP {
+            return None;
+        }
+        let mut points = self.points.clone();
+        points.insert(at, (x, y.clamp(0.0, 1.0)));
+        Some((Self { points }, at))
+    }
+
+    /// The curve with the point at `index` moved, never past its neighbours.
+    pub fn with_point_at(&self, index: usize, x: f32, y: f32) -> Self {
+        let mut points = self.points.clone();
+        if index < points.len() && x.is_finite() && y.is_finite() {
+            let low = index
+                .checked_sub(1)
+                .map_or(0.0, |before| points[before].0 + EDIT_GAP);
+            let high = points
+                .get(index + 1)
+                .map_or(1.0, |after| after.0 - EDIT_GAP);
+            // Two neighbours with no room between them: the point stays where it is.
+            let x = if low <= high {
+                x.clamp(low, high)
+            } else {
+                points[index].0
+            };
+            points[index] = (x, y.clamp(0.0, 1.0));
+        }
+        Self { points }
+    }
+
+    /// The curve without the point at `index`; `None` for an end and for a point it does not have.
+    pub fn without_point(&self, index: usize) -> Option<Self> {
+        if self.is_end(index) {
+            return None;
+        }
+        let mut points = self.points.clone();
+        points.remove(index);
+        Some(Self { points })
+    }
+
+    /// The curve at `steps` + 1 even places from 0 to 1, to draw it.
+    pub fn sampled(&self, steps: usize) -> Vec<(f32, f32)> {
+        let spline = Spline::new(self);
+        let steps = steps.max(1);
+        (0..=steps)
+            .map(|i| i as f32 / steps as f32)
+            .map(|x| (x, spline.eval(x)))
+            .collect()
     }
 }
 

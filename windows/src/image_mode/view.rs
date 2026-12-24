@@ -55,6 +55,7 @@ impl App {
         if let Some(state) = p.image_view() {
             self.show_image_zoom_osd(state);
         }
+        self.edit_follow_picture();
         self.sync_bar();
     }
 
@@ -92,6 +93,7 @@ impl App {
         if let Some(state) = p.image_view() {
             self.show_image_zoom_osd(state);
         }
+        self.edit_follow_picture();
         self.sync_bar();
     }
 
@@ -118,6 +120,7 @@ impl App {
         if let Some(state) = p.image_view() {
             self.show_image_zoom_osd(state);
         }
+        self.edit_follow_picture();
         self.sync_bar();
     }
 
@@ -136,6 +139,7 @@ impl App {
         if let Some(state) = p.image_view() {
             self.show_image_zoom_osd(state);
         }
+        self.edit_follow_picture();
         self.sync_bar();
     }
 
@@ -163,6 +167,7 @@ impl App {
     /// The picture has a clip to play and nothing (the 360 view) keeps it from playing.
     pub(crate) fn motion_offered(&self) -> bool {
         self.has_media
+            && !self.editing()
             && self.profile.image_pipeline
             && !self.is_360()
             && self
@@ -203,6 +208,7 @@ impl App {
         {
             log::warn!("pan image: {e}");
         }
+        self.edit_follow_picture();
     }
 
     pub(crate) fn end_image_pan(&mut self) -> bool {

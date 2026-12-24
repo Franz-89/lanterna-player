@@ -5,7 +5,7 @@ description: How the Linux app builds, installs and ships: Cargo and GTK4 depend
 tags: [linux, build, flatpak, gtk4]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T07:49:58+01:00
+timestamp: 2026-12-24T09:16:14+01:00
 covers: [linux/Cargo.toml, linux/Cargo.lock, linux/build.rs, linux/flatpak/**, linux/data/**, linux/tools/**, linux/src/tests.rs]
 src_hash: 307877474a3d
 ---

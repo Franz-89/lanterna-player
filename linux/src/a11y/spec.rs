@@ -42,6 +42,10 @@ pub enum Key {
     GearBack,
     /// Row `.0` of the gear panel.
     GearItem(usize),
+    /// The panel of the photo editor.
+    EditPane,
+    /// A part of it; `PartId::CropFrame` is the frame over the picture.
+    EditPart(PartId),
 }
 
 /// The roles in use, with their UI Automation counterpart on Windows.
@@ -63,6 +67,8 @@ pub enum Role {
     List,
     /// ListItem (SelectionItem).
     ListItem,
+    /// TabItem (SelectionItem).
+    Tab,
 }
 
 impl Role {
@@ -76,6 +82,7 @@ impl Role {
             Role::Group => gtk::AccessibleRole::Group,
             Role::List => gtk::AccessibleRole::List,
             Role::ListItem => gtk::AccessibleRole::ListItem,
+            Role::Tab => gtk::AccessibleRole::Tab,
         }
     }
 }
@@ -114,7 +121,7 @@ pub struct Spec {
 }
 
 impl Spec {
-    fn new(
+    pub(super) fn new(
         key: Key,
         parent: Option<Key>,
         role: Role,
@@ -139,7 +146,7 @@ impl Spec {
     }
 
     /// A button the keyboard can reach; `focused` when it has the keyboard focus.
-    fn button(
+    pub(super) fn button(
         key: Key,
         parent: Option<Key>,
         name: impl Into<String>,
@@ -210,6 +217,7 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
         Some(Panel::Shortcuts(s)) => shortcuts_specs(s, at, &mut out),
         Some(Panel::Playlist(l)) => playlist_specs(l, at, &mut out),
         Some(Panel::Gear(g)) => gear_specs(g, at, &mut out),
+        Some(Panel::Edit(e)) => edit::edit_specs(e, at, &mut out),
         None => {}
     }
     out

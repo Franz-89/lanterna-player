@@ -40,6 +40,8 @@ pub struct BarFacts {
     pub can_motion: bool,
     pub motion: bool,
     pub image_info_open: bool,
+    /// The photo editor is open.
+    pub edit_open: bool,
     /// The switches of the open 3D model.
     pub model: Option<ModelViewState>,
     pub gear_open: bool,
@@ -89,6 +91,7 @@ impl BarFacts {
             Subtitles => can.subtitles && self.has_subtitles,
             Zoom => can.zoom,
             Rotate => can.rotate,
+            Edit => can.edit,
             Motion => can.motion,
             Slideshow => can.slideshow,
             Info => can.image_info,
@@ -114,6 +117,7 @@ impl BarFacts {
             Motion => self.motion,
             Slideshow => self.slideshow,
             Info => self.image_info_open,
+            Edit => self.edit_open,
             Turntable => self.model.is_some_and(|model| model.auto_rotate),
             Wireframe => self.model.is_some_and(|model| model.wireframe),
             Settings => self.gear_open,
@@ -170,6 +174,7 @@ impl BarFacts {
                 Some(Command::ImageToggleActualSize),
             ),
             Rotate => ("rotate_clockwise", Some(Command::RotateStep(1))),
+            Edit => ("edit_picture", Some(Command::EditPicture)),
             Motion => (
                 either(self.motion, "motion_stop", "motion_play"),
                 Some(Command::ToggleMotion),
@@ -261,6 +266,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "acc_volume",
         "acc_windowed",
         "bar_tooltip_with_key",
+        "edit_picture",
         "image_info",
         "model_auto_rotate",
         "model_wireframe",

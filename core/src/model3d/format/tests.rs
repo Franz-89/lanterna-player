@@ -7,7 +7,10 @@ use crate::model3d::testing::{binary_stl, cube};
 fn extensions_are_lowercase_and_match_the_formats() {
     assert_eq!(
         EXTENSIONS,
-        ["obj", "stl", "ply", "gltf", "glb", "fbx", "3mf", "blend"]
+        [
+            "obj", "stl", "ply", "gltf", "glb", "fbx", "3mf", "blend", "usd", "usda", "usdc",
+            "usdz"
+        ]
     );
     for ext in EXTENSIONS {
         assert!(
@@ -70,6 +73,28 @@ fn sniff_finds_fbx_by_its_header_and_3mf_by_its_package() {
         Some(ModelFormat::ThreeMf)
     );
     assert_eq!(format_of_path(Path::new("a.fbx")), Some(ModelFormat::Fbx));
+}
+
+#[test]
+fn sniff_finds_usd_layers_and_usdz_packages_by_content() {
+    assert_eq!(
+        sniff(b"PXR-USDC\x00\x08\0\0", Some(ModelFormat::Obj)),
+        Some(ModelFormat::Usd)
+    );
+    assert_eq!(sniff(b"#usda 1.0\n(\n)\n", None), Some(ModelFormat::Usd));
+    assert_eq!(
+        sniff(b"\xEF\xBB\xBF  #usda 1.0\n", Some(ModelFormat::Stl)),
+        Some(ModelFormat::Usd)
+    );
+    assert_eq!(sniff(b"PK\x03\x04 not a package", None), None);
+    for (name, format) in [
+        ("a.usd", ModelFormat::Usd),
+        ("a.USDA", ModelFormat::Usd),
+        ("a.usdc", ModelFormat::Usd),
+        ("a.usdz", ModelFormat::Usdz),
+    ] {
+        assert_eq!(format_of_path(Path::new(name)), Some(format), "{name}");
+    }
 }
 
 #[test]

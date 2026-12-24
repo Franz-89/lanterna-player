@@ -38,6 +38,7 @@ final class ImageInfoPanel {
         guard Self.offered(hasMedia: controls.hasMedia, profile: controls.profile), !controls.window.isPip,
             controls.player != nil
         else { return }
+        if controls.leaveEditor(for: { [weak self] in self?.toggle() }) { return }
         controls.closeGear()
         start()
     }

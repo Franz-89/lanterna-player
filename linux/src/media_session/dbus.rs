@@ -470,8 +470,8 @@ impl Inner {
             // Windows' meaning of Stop: the file stays open, paused where it is.
             (PLAYER_IFACE, "Stop") if can_toggle => controller.set_paused(true),
             (PLAYER_IFACE, "PlayPause") if can_toggle => controller.toggle_pause(),
-            (PLAYER_IFACE, "Next") => controller.next_in_folder(),
-            (PLAYER_IFACE, "Previous") => controller.previous_in_folder(),
+            (PLAYER_IFACE, "Next") => photo_edit::step_from_desktop(controller, true),
+            (PLAYER_IFACE, "Previous") => photo_edit::step_from_desktop(controller, false),
             (PLAYER_IFACE, "Seek") if can_seek => {
                 if let Some((offset,)) = params.get::<(i64,)>() {
                     controller.seek_relative(from_micros(offset));
@@ -501,7 +501,7 @@ impl Inner {
                     if file.uri_scheme().as_deref() == Some("file")
                         && let Some(path) = file.path()
                     {
-                        controller.open(path);
+                        photo_edit::open_from_desktop(controller, vec![path]);
                     }
                 }
             }

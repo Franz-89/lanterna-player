@@ -334,6 +334,7 @@ pub static ROWS: &[Row] = &[
     row(K::Space, NONE, Image, C::ToggleSlideshow, T::Images, "shortcut_slideshow").when(When::Unfocused),
     row(K::Char('z'), NONE, Image, C::ImageToggleActualSize, T::Images, "shortcut_zoom_toggle"),
     row(K::Char('i'), NONE, Image, C::ShowImageInfo, T::Images, "shortcut_image_info"),
+    row(K::Char('e'), NONE, Image, C::EditPicture, T::Images, "edit_picture"),
     row(K::Char('l'), NONE, Image, C::ToggleMotion, T::Images, "shortcut_motion"),
     row(K::Char('+'), PRIMARY, Image, C::ImageZoom(1), T::Images, "shortcut_zoom_in"),
     row(K::Char('+'), NONE, Image, C::ImageZoom(1), T::Images, "shortcut_zoom_in"),

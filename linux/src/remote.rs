@@ -111,6 +111,9 @@ impl Inner {
         if crate::pip::is_pip() || self.cast.borrow().mode.is_closed() {
             return;
         }
+        if self.leave_editor_for(|i| i.open_phone_remote()) {
+            return;
+        }
         if self.phone_remote_on() {
             self.show_phone_remote_panel();
             return;

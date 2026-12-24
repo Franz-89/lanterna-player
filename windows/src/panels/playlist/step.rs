@@ -18,6 +18,9 @@ impl App {
             });
             return;
         }
+        if self.leave_editor_for(move |app| app.step_file(forward, play)) {
+            return;
+        }
         self.clear_ab_loop();
         if self.profile.artwork == Artwork::Cover {
             self.clear_cover();

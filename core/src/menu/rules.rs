@@ -78,6 +78,8 @@ pub struct Availability {
     pub phone_remote: bool,
     pub statistics: bool,
     pub image_info: bool,
+    /// The photo editor opens: a still picture of a file, flat and settled.
+    pub edit: bool,
     /// The view of a 3D model can be turned back, turned by itself and drawn as edges.
     pub model: bool,
     /// The model has triangles: edges mean nothing for a cloud of points.
@@ -139,6 +141,7 @@ impl MenuFacts {
             phone_remote: !self.pip,
             statistics: open && !self.pip && !model,
             image_info: open && p.info && !self.pip,
+            edit: flat && p.edit && !self.address && !self.pip,
             model: open && self.model.is_some(),
             model_wireframe: open && self.model.is_some_and(|m| m.triangles),
             model_layers: open && self.model.is_some_and(|m| !m.available.is_empty()),

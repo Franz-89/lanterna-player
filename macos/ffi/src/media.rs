@@ -362,9 +362,11 @@ pub enum ModelFormat {
     Fbx,
     ThreeMf,
     Blend,
+    Usd,
+    Usdz,
 }
 
-mirror_enum!(lc::model3d::ModelFormat, ModelFormat; Obj, Stl, Ply, Gltf, Glb, Fbx, ThreeMf, Blend);
+mirror_enum!(lc::model3d::ModelFormat, ModelFormat; Obj, Stl, Ply, Gltf, Glb, Fbx, ThreeMf, Blend, Usd, Usdz);
 
 /// Something that did not stop a 3D model from opening.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -461,6 +463,7 @@ pub struct MediaProfile {
     pub picture: bool,
     pub image_pipeline: bool,
     pub info: bool,
+    pub edit: bool,
     pub layout: WindowLayout,
     pub renderer: Renderer,
     pub bar: BarSet,
@@ -504,6 +507,7 @@ impl From<lc::MediaProfile> for MediaProfile {
             picture: p.picture,
             image_pipeline: p.image_pipeline,
             info: p.info,
+            edit: p.edit,
             layout: p.layout.into(),
             renderer: p.renderer.into(),
             bar: p.bar.into(),
@@ -549,6 +553,7 @@ impl From<MediaProfile> for lc::MediaProfile {
             picture: p.picture,
             image_pipeline: p.image_pipeline,
             info: p.info,
+            edit: p.edit,
             layout: p.layout.into(),
             renderer: p.renderer.into(),
             bar: p.bar.into(),

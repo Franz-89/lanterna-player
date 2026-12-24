@@ -89,6 +89,9 @@ impl App {
         if self.settings_rows_open() || self.win.is_pip() || self.ui.is_none() {
             return;
         }
+        if self.leave_editor_for(App::open_settings) {
+            return;
+        }
         self.show_overlay(OverlayKind::Settings, |app| {
             SPACE.with(|c| c.borrow_mut().forget());
             app.speech_tell(crate::speech::Input::HardwareWanted);
@@ -100,6 +103,9 @@ impl App {
     pub(crate) fn close_settings(&mut self) {
         if !self.settings_open {
             return;
+        }
+        if self.editing() {
+            self.end_photo_edit(true);
         }
         let restore_gear_focus =
             self.gear_open && self.has_media && !self.win.is_pip() && self.profile.gear;
@@ -266,6 +272,7 @@ impl App {
             && self.statistics_poll.is_none()
             && self.image_info_poll.is_none()
             && !self.remote.panel_open
+            && !self.editing()
     }
 
     pub(crate) fn refresh_settings_rows(&mut self) {
@@ -402,6 +409,9 @@ impl App {
         }
         if self.gear_open {
             return self.gear_key(vk, mods, repeat);
+        }
+        if self.editing() {
+            return self.edit_key(vk, mods, repeat);
         }
         let key = match vk {
             v if v == VK_ESCAPE.0 => {

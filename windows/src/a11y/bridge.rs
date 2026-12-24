@@ -4,6 +4,7 @@
 mod about;
 mod bar;
 mod gear;
+mod photo_edit;
 mod playlist;
 mod settings;
 mod shortcuts;
@@ -13,6 +14,7 @@ use self::gear::gear_elem_parent;
 use self::settings::settings_elem_children;
 use self::settings::settings_elem_parent;
 
+use lanterna_core::panels::photo_edit::PartId;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 
@@ -56,7 +58,7 @@ impl App {
         match id {
             ElemId::Root => {
                 // An overlay is modal: while it is open the controls behind it are not exposed.
-                if self.settings_open {
+                if self.overlay_hides_bar() {
                     return vec![if self.about_open {
                         ElemId::AboutPane
                     } else if self.shortcuts_open {
@@ -69,7 +71,11 @@ impl App {
                         ElemId::SettingsPane
                     }];
                 }
-                let mut out = Vec::new();
+                let mut out = if self.editing() {
+                    self.edit_roots()
+                } else {
+                    Vec::new()
+                };
                 if self.has_media
                     && let Some(ui) = self.ui.as_ref()
                 {
@@ -121,6 +127,7 @@ impl App {
                     (0..p.names().len()).map(ElemId::PlaylistItem).collect()
                 })
             }
+            ElemId::EditPane => self.edit_children(),
             ElemId::GearPane | ElemId::GearRow(_) if self.gear_open => self
                 .gear_ref()
                 .map_or_else(Vec::new, |g| gear_elem_children(g, id)),
@@ -158,7 +165,7 @@ impl App {
     /// Keeps a lightweight baseline even when no client is listening; events are raised only while
     /// a client is subscribed.
     pub(crate) fn uia_sync_bar_events(&mut self) {
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             LAST_BAR.with_borrow_mut(Vec::clear);
             return;
         }
@@ -237,6 +244,8 @@ impl App {
                 self.gear_ref().and_then(|g| gear_elem_parent(g, id))
             }
             ElemId::GearBack(_) | ElemId::GearRow(_) => None,
+            ElemId::EditPart(PartId::CropFrame) => Some(ElemId::Root),
+            ElemId::EditPart(_) => Some(ElemId::EditPane),
             ElemId::Bar(_)
             | ElemId::Orient
             | ElemId::AudioTitle
@@ -245,6 +254,7 @@ impl App {
             | ElemId::AboutPane
             | ElemId::PlaylistPane
             | ElemId::GearPane
+            | ElemId::EditPane
             | ElemId::ShortcutsPane => Some(ElemId::Root),
         }
     }
@@ -269,6 +279,7 @@ impl App {
                 info.rect = self.screen_rect(r);
                 Some(info)
             }
+            ElemId::EditPane | ElemId::EditPart(_) => self.edit_info(id),
             _ if self.settings_open && self.about_open => self.about_info(id),
             _ if self.settings_open && self.shortcuts_open => self.shortcuts_info(id),
             _ if self.settings_open && self.playlist_open => self.playlist_info(id),
@@ -287,6 +298,9 @@ impl App {
         // SAFETY: valid point for the conversion.
         unsafe {
             let _ = ScreenToClient(self.hwnd, &mut p);
+        }
+        if let Some(id) = self.edit_elem_at(p.x, p.y) {
+            return Some(id);
         }
         if self.settings_open
             && self.about_open
@@ -333,6 +347,7 @@ impl App {
             && !self.shortcuts_open
             && !self.playlist_open
             && !self.gear_open
+            && !self.editing()
             && let Some(hit) = self.ui.as_ref().and_then(|u| u.settings_hit(p.x, p.y))
         {
             return Some(match hit {
@@ -357,7 +372,7 @@ impl App {
                 None => ElemId::SettingsPane,
             });
         }
-        if self.settings_open {
+        if self.overlay_hides_bar() {
             return None;
         }
         if self.orient_hit(p.x, p.y) {
@@ -403,7 +418,10 @@ impl App {
             };
             return gear::gear_part_id(g, part);
         }
-        if self.settings_open {
+        if self.editing() && self.focus.is_none() {
+            return self.edit_panel().map(|p| ElemId::EditPart(p.focus()));
+        }
+        if self.overlay_hides_bar() {
             return self
                 .ui
                 .as_ref()
@@ -451,6 +469,9 @@ impl App {
                         matches!(r.control, Control::Stepper { .. } | Control::Action { .. })
                     });
                 invokable && self.settings_click(Part::Next(i))
+            }
+            ElemId::EditPart(part) => {
+                self.edit_info(id).is_some_and(|i| i.invoke) && self.edit_press(part)
             }
             ElemId::AboutClose => self.about_click(about_panel::Part::Close),
             ElemId::AboutLicences => self.about_click(about_panel::Part::Licences),
@@ -501,6 +522,13 @@ impl App {
                 }
                 usable
             }
+            ElemId::Bar(WidgetId::Edit) => {
+                let usable = self.bar_info(WidgetId::Edit).is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::EditPicture);
+                }
+                usable
+            }
             ElemId::Bar(WidgetId::Turntable) => {
                 let usable = self
                     .bar_info(WidgetId::Turntable)
@@ -518,6 +546,9 @@ impl App {
                     self.execute(Command::ToggleWireframe);
                 }
                 usable
+            }
+            ElemId::EditPart(part) => {
+                self.edit_info(id).is_some_and(|i| i.toggle.is_some()) && self.edit_press(part)
             }
             // A layer of a model in the gear: the same as pressing its row.
             ElemId::GearRow(_) if self.gear_open => self.uia_invoke_gear(id),
@@ -539,6 +570,9 @@ impl App {
 
     pub fn uia_select(&mut self, id: ElemId) -> bool {
         let done = match id {
+            ElemId::EditPart(part) => {
+                self.edit_info(id).is_some_and(|i| i.selected.is_some()) && self.edit_press(part)
+            }
             ElemId::SettingSegment(row_id, j) => self
                 .settings_row_index(row_id)
                 .is_some_and(|i| self.settings_click(Part::Segment(i, usize::from(j)))),
@@ -612,10 +646,14 @@ impl App {
 
     pub fn uia_set_range(&mut self, id: ElemId, value: f64) -> bool {
         // A client may send NaN or infinity; neither is a position or a volume.
-        if !value.is_finite() || self.settings_open {
+        if !value.is_finite() || self.overlay_hides_bar() {
             return false;
         }
         let done = match id {
+            ElemId::EditPart(part) => {
+                self.edit_info(id).is_some_and(|i| i.range.is_some())
+                    && self.edit_set_value(part, value)
+            }
             ElemId::Bar(WidgetId::Seek) => {
                 self.seek_to(value, lanterna_core::SeekPrecision::Default)
             }

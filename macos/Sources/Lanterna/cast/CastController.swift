@@ -163,6 +163,7 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
 
     func start(deviceId: UInt64) {
         guard !isActive, controls.hasMedia, let coordinator, let info = controls.info, let player = controls.castPlayer?.player else { return }
+        if controls.leaveEditor(for: { [weak self] in self?.start(deviceId: deviceId) }) { return }
         // A file that has just loaded for the TV is told before its own state, so that one is read from the player.
         let local = coordinator.tvForNext() == nil ? controls.localState : player.state()
         let title = controls.castTitle

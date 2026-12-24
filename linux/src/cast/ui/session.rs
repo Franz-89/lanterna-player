@@ -52,6 +52,9 @@ impl Inner {
         if !self.s.borrow().wanted || self.playing_address() {
             return;
         }
+        if self.leave_editor_for(move |i| i.start_cast(device_id)) {
+            return;
+        }
         let Some(request) = self.cast_request(device_id) else {
             return;
         };

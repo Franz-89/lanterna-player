@@ -48,6 +48,9 @@ impl Inner {
     }
 
     fn open_image_info(self: &Rc<Self>) {
+        if self.leave_editor_for(|i| i.open_image_info()) {
+            return;
+        }
         // The rows come with the first read: an empty panel for a moment, not rows of dashes.
         self.show_panel(|height| {
             Panel::Settings(rows_panel(

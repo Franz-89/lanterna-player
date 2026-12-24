@@ -68,6 +68,9 @@ impl App {
         let Some(load) = self.current_gear_load() else {
             return;
         };
+        if self.leave_editor_for(move |app| app.open_gear(by_keyboard)) {
+            return;
+        }
         // The gear of a model lists its layers: a file with none has nothing to show.
         if self.model_is_open() && self.model_state().is_none_or(|s| s.available.is_empty()) {
             return;

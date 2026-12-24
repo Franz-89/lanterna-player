@@ -5,9 +5,9 @@ description: Linux GTK settings side panel (pure model drawn on a layer), its ro
 tags: [settings, linux, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T09:52:03+01:00
+timestamp: 2026-12-23T14:07:31+01:00
 covers: [linux/src/panels/settings/**, linux/src/panels/settings.rs]
-src_hash: 20e22a08b085
+src_hash: 49aeda359e71
 ---
 PURPOSE: the settings side panel of the GTK app (Ctrl+,): same rows and keyboard model as the Windows panel, drawn by the shared panel layer, with no updater rows. Changes apply to the player at once and are written to `settings.toml` after a short delay.
 ENTRY: `Inner::toggle_settings` / `open_settings` in `linux/src/panels/ui.rs`; model, rows and `apply_change` are core's (`panels::settings`, features/panel-models), re-exported by `linux/src/panels/settings.rs`, whose `rows_panel` measures the texts on the layer; outcome `Inner::settings_outcome` in `linux/src/panels/ui/outcomes.rs`.

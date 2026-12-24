@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use lanterna_core as lc;
+use lc::image::save::{EditError, Saved};
 
 use crate::*;
 
@@ -38,6 +39,12 @@ pub trait PlayerListener: Send + Sync {
     /// changed on disk or not safe to change; the view stays turned). The view never reloads for it.
     /// Never called for other formats.
     fn on_picture_rotation_saved(&self, written: bool);
+    /// The photo editor read the picture (its automatic values can be asked for from now on), or could not.
+    fn on_edit_ready(&self, failure: Option<Arc<EditFailure>>);
+    /// A save of the photo editor ended. The editor may be closed by then.
+    fn on_edit_saved(&self, end: EditSaveEnd);
+    /// The session of the photo editor ended by itself.
+    fn on_edit_ended(&self, reason: EditEnd);
     /// A Blender file is being made ready in the background (`true`), or no longer is (it opened, failed, or another file
     /// was opened first). The file that was open stays open and plays meanwhile.
     fn on_file_preparing(&self, preparing: bool);
@@ -101,6 +108,15 @@ impl lc::PlayerListener for ListenerAdapter {
     }
     fn on_picture_rotation_saved(&self, written: bool) {
         self.0.on_picture_rotation_saved(written);
+    }
+    fn on_edit_ready(&self, result: Result<(), EditError>) {
+        self.0.on_edit_ready(result.err().map(EditFailure::new));
+    }
+    fn on_edit_saved(&self, result: Result<Saved, EditError>) {
+        self.0.on_edit_saved(result.into());
+    }
+    fn on_edit_ended(&self, reason: lc::EditEnd) {
+        self.0.on_edit_ended(reason.into());
     }
     fn on_file_preparing(&self, preparing: bool) {
         self.0.on_file_preparing(preparing);

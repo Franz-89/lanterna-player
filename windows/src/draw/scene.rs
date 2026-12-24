@@ -13,6 +13,7 @@ use crate::controls::thumb::CoverArt;
 use crate::empty_state::empty;
 use crate::panels::about::about_panel;
 use crate::panels::gear::gear_panel;
+use crate::panels::photo_edit::{self, CropLayer};
 use crate::panels::playlist::playlist_panel;
 use crate::panels::settings::settings_panel;
 use crate::panels::shortcuts::shortcuts_panel;
@@ -195,6 +196,7 @@ pub(crate) struct Scene {
     /// The widths of the texts of the tooltip: the time or the name, and the chapter.
     tooltip_texts: (f32, Option<f32>),
     settings: Option<Glass>,
+    crop: Option<CropLayer>,
     orient: Glass,
     skip: Panel,
     skip_paint: Option<PromptPaint>,
@@ -241,6 +243,7 @@ impl Scene {
             tooltip: Glass::new(&gfx)?,
             tooltip_texts: (0.0, None),
             settings: None,
+            crop: None,
             orient: Glass::new(&gfx)?,
             skip: Panel::new(&gfx, &gfx.root)?,
             skip_paint: None,
@@ -265,6 +268,7 @@ impl Scene {
         self.working(ui)?;
         self.preview(ui)?;
         self.settings(ui)?;
+        CropLayer::sync(&mut self.crop, &self.gfx, &self.top.visual, ui)?;
         self.gfx.commit()
     }
 
@@ -322,7 +326,7 @@ impl Scene {
             }
             return Ok(());
         };
-        let dim = if ui.gear_ref().is_some() {
+        let dim = if ui.gear_ref().is_some() || ui.edit_ref().is_some() {
             0.0
         } else {
             ui.settings_t()
@@ -448,7 +452,7 @@ impl Scene {
         ) && ui.audio.is_none()
             && !ui.title.is_empty();
         self.top.set_opacity(if show_title { t } else { 0.0 })?;
-        let dim = if ui.gear_ref().is_some() {
+        let dim = if ui.gear_ref().is_some() || ui.edit_ref().is_some() {
             0.0
         } else {
             ui.settings_t()
@@ -901,7 +905,10 @@ impl Scene {
                 (_, Some(shortcuts), _, _) => shortcuts_panel::draw(shortcuts, c),
                 (_, _, Some(playlist), _) => playlist_panel::draw(playlist, c),
                 (_, _, _, Some(gear)) => gear_panel::draw(gear, c),
-                _ => settings_panel::draw(&settings.model, c),
+                _ => match &settings.edit {
+                    Some(edit) => photo_edit::draw(edit, c),
+                    None => settings_panel::draw(&settings.model, c),
+                },
             },
         )?;
         ui.settings_dirty.set(false);

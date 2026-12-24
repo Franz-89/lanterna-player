@@ -12,6 +12,8 @@ impl Inner {
             WidgetId::PlayPause => self.toggle_pause_or_cast(),
             // While casting, the new file ends the cast when it loads (`cast_file_loaded`); at the
             // edge of the folder nothing opens and the cast goes on.
+            WidgetId::Previous | WidgetId::Next
+                if self.leave_editor_for(move |i| i.activate(id)) => {}
             WidgetId::Previous => self.controller.previous_in_folder(),
             WidgetId::Next => self.controller.next_in_folder(),
             WidgetId::Cast => self.cast_button_pressed(),
@@ -30,6 +32,7 @@ impl Inner {
             }
             WidgetId::Zoom => self.execute(Command::ImageToggleActualSize),
             WidgetId::Rotate => self.execute(Command::RotateStep(1)),
+            WidgetId::Edit => self.execute(Command::EditPicture),
             WidgetId::Motion => self.execute(Command::ToggleMotion),
             WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),
             WidgetId::Info => self.execute(Command::ShowImageInfo),

@@ -46,3 +46,10 @@ pub fn stylesheet() -> String {
          headerbar.lanterna-header {{ background: transparent; box-shadow: none; border: none; }}\n"
     )
 }
+
+// ---- photo editor
+// Windows and Linux only: not in the Mac theme.
+/// The curves of the photo editor, one colour for each channel (the curve of all of them is white).
+pub const CHANNEL_RED: Color = Color::rgba(1.0, 0.42, 0.40, 1.0);
+pub const CHANNEL_GREEN: Color = Color::rgba(0.42, 0.86, 0.48, 1.0);
+pub const CHANNEL_BLUE: Color = Color::rgba(0.45, 0.66, 1.0, 1.0);

@@ -93,10 +93,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 _ = cleanSavedKeys(dir: defaultDirs().configDir)
             }
         }
-        sessionEnd = SessionEnd { [weak self] in
-            self?.shutdownPlayer()
-            self?.flushFiles()
-        }
+        sessionEnd = SessionEnd(
+            powerOff: { [weak self] in
+                // The photo editor asks about its changes first (`applicationShouldTerminate`); `applicationWillTerminate`
+                // saves when the app really quits.
+                guard let self, self.controls?.isEditing != true else { return }
+                self.shutdownPlayer()
+                self.flushFiles()
+            },
+            save: { [weak self] in
+                self?.shutdownPlayer()
+                self?.flushFiles()
+            })
         sessionEnd?.install()
         #if DEBUG
         // `--debug-settings`: opens the settings panel once the window is up.
@@ -138,6 +146,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// The photo editor asks about unsaved changes first; the app then quits by itself when the user leaves the editor.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // This answer has to reach AppKit before the app is asked to quit again, so the closure takes another turn.
+        guard !shutDown, controls?.leaveEditor(for: { DispatchQueue.main.async { NSApp.terminate(nil) } }) == true else {
+            return .terminateNow
+        }
+        // Nothing was unsaved: the editor has closed, and a log out must not stop for it.
+        if controls?.isEditing != true { return .terminateNow }
+        NSApp.activate()
+        return .terminateCancel
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         dropPendingOpen()
@@ -183,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         // The controls come after the window is on screen: they are not needed for the first frame.
         controls = ControlsController(window: window)
+        controls.pictureView = videoView
         controls.view.frame = root.bounds
         root.addSubview(controls.view)
         window.onAudioWidthChosen = { [audioWidth] width in audioWidth.save(width) }
@@ -405,6 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func shutdownPlayer() {
         guard !shutDown else { return }
         shutDown = true
+        controls?.createdPhotoEdit?.abandon()
         // A TV that is being cast to is stopped first (a few seconds at most).
         controls?.stopSubtitleSync()
         controls?.series.introStop()

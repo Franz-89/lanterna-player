@@ -33,6 +33,7 @@ final class StatisticsPanel {
             return
         }
         guard controls.hasMedia, !controls.window.isPip, controls.player != nil else { return }
+        if controls.leaveEditor(for: { [weak self] in self?.toggle() }) { return }
         controls.closeGear()
         start()
     }

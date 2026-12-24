@@ -6,6 +6,19 @@ use super::*;
 // Drawing
 
 pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
+    // The crop frame lies on the picture, under everything else.
+    if let Some(Panel::Edit(edit)) = &m.panel
+        && !edit.closed
+        && m.panel_t > 0.0
+    {
+        p.snap.push_opacity(f64::from(m.panel_t));
+        crate::panels::photo_edit::crop::draw_crop(
+            p,
+            edit,
+            (crate::panels::photo_edit::geometry::picture_width(w), h),
+        );
+        p.snap.pop();
+    }
     // The bar, the tooltip and the centred feedback keep to the room left of the side panel.
     let cw = m.content_width(w);
     if !m.subtitle.is_empty() {

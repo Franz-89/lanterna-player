@@ -80,7 +80,9 @@ impl App {
 
     fn open_address_input(&mut self, input: &str) {
         if let Ok(url) = address::parse(input) {
-            self.close_settings();
+            if !self.editing() {
+                self.close_settings();
+            }
             self.open_path(PathBuf::from(url));
         } else {
             self.osd(Osd::error(Key::AddressInvalid));
@@ -102,6 +104,11 @@ impl App {
     }
 
     fn open_paths_from(&mut self, paths: Vec<PathBuf>, external: bool) {
+        if self.editing() {
+            self.leave_editor_for(move |app| app.open_paths_from(paths, external));
+            return;
+        }
+        self.cancel_photo_edit_opening();
         // Whoever opens a file is awake: no suspend or shut down after it.
         self.end_countdown_cancelled("another file was requested");
         self.cancel_recent_resume();

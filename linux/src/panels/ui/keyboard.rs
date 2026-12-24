@@ -13,6 +13,9 @@ impl Inner {
         state: gdk::ModifierType,
         repeat: bool,
     ) -> bool {
+        if self.editing() {
+            return self.edit_key(key, keycode, state, repeat);
+        }
         let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
         let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
         let alt = state.contains(gdk::ModifierType::ALT_MASK);
@@ -49,7 +52,7 @@ impl Inner {
             self.layer.with(|m| match &mut m.panel {
                 Some(Panel::About(a)) => a.scroll_key(scroll),
                 Some(Panel::Shortcuts(s)) => s.scroll_key(scroll),
-                Some(Panel::Playlist(_) | Panel::Gear(_)) => {}
+                Some(Panel::Playlist(_) | Panel::Gear(_) | Panel::Edit(_)) => {}
                 Some(Panel::Settings(s)) => s.scroll_key(scroll),
                 None => {}
             });
@@ -79,7 +82,7 @@ impl Inner {
             Some(Panel::Settings(s)) => Some(Reported::Settings(s.key(key))),
             Some(Panel::About(a)) => Some(Reported::About(a.key(key))),
             Some(Panel::Shortcuts(s)) => Some(Reported::Shortcuts(s.key(key))),
-            Some(Panel::Playlist(_) | Panel::Gear(_)) | None => None,
+            Some(Panel::Playlist(_) | Panel::Gear(_) | Panel::Edit(_)) | None => None,
         });
         match reported {
             Some(Reported::Settings(outcome)) => self.settings_outcome(outcome),

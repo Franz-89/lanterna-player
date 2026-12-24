@@ -27,12 +27,14 @@ impl Inner {
             .controller
             .player()
             .and_then(|player| player.model_state());
+        let profile = self.profile();
+        let edit_open = self.editing();
         let s = self.s.borrow();
         BarFacts {
             has_media: s.wanted,
             loading: s.loading > 0,
-            profile: s.profile,
-            is_360: s.projection.is_360() && s.profile.view360,
+            profile,
+            is_360: s.projection.is_360() && profile.view360,
             has_duration: tv.as_ref().and_then(|t| t.duration).unwrap_or(st.duration) > 0.0,
             paused: tv.as_ref().map_or(st.paused, |t| t.paused),
             ended: st.eof_reached && !casting,
@@ -47,6 +49,7 @@ impl Inner {
             can_motion,
             motion: st.motion,
             image_info_open,
+            edit_open,
             model,
             gear_open,
             cast_available,

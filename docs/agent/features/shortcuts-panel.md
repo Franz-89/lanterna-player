@@ -5,9 +5,9 @@ description: The keyboard shortcuts help panel (F1) generated from the shortcut 
 tags: [panel, shortcuts, help]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T01:08:00+01:00
+timestamp: 2026-12-23T13:11:12+01:00
 covers: [windows/src/panels/shortcuts.rs, windows/src/panels/shortcuts/**, macos/Sources/Lanterna/panels/shortcuts/**, macos/Tests/LanternaTests/panels/shortcuts/**, linux/src/panels/shortcuts.rs, linux/src/panels/shortcuts/**]
-src_hash: 489d6cf2145d
+src_hash: ce6d99caac7c
 ---
 PURPOSE: show the user every keyboard shortcut, grouped by topic, in a wide overlay panel (F1 toggles it). The list is core's `input::shortcut_groups` over the keyboard table, so the panel never lists a key that does not work.
 ENTRY:

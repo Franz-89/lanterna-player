@@ -29,7 +29,7 @@ impl Inner {
 
     /// What the kind of the open file allows.
     pub(crate) fn profile(&self) -> MediaProfile {
-        self.s.borrow().profile
+        self.profile_now()
     }
 
     /// Sets the window and the layer up for the kind of the file that just loaded.

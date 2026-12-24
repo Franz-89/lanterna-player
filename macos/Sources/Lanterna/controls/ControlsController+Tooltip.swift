@@ -56,7 +56,7 @@ extension ControlsController {
     private static func isTime(_ control: BarControl) -> Bool { control == .elapsed || control == .total }
 
     private var tooltipAllowed: Bool {
-        view.isShown && hasMedia && (window.isKeyWindow || window.isPip) && !menuOpen && !settingsOpen && !gearOpen
+        view.isShown && hasMedia && (window.isKeyWindow || window.isPip) && !menuOpen && (!settingsOpen || isEditing) && !gearOpen
             && !bar.volume.isDragging && !bar.seek.isDragging
     }
 

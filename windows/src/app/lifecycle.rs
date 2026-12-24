@@ -96,6 +96,7 @@ impl App {
             settings_open: false,
             statistics_poll: None,
             image_info_poll: None,
+            photo_edit: Default::default(),
             address_dialog_open: false,
             about_open: false,
             shortcuts_open: false,
@@ -212,6 +213,7 @@ impl App {
         log::warn!("rebuilding the UI layer");
         self.rebuild_pending = false;
         self.release_gear_capture();
+        self.park_photo_edit();
         self.ui = None;
         let client = self.client();
         match Ui::new(self.hwnd, self.scale, client) {
@@ -237,7 +239,9 @@ impl App {
             }
         }
         // The new layer has no panel: close whatever the app believed was open, so both agree.
-        self.close_settings();
+        if !self.restore_photo_edit() {
+            self.close_settings();
+        }
         if std::mem::take(&mut self.volume_opening).closing {
             // SAFETY: plain timer call on our own window.
             unsafe {
@@ -324,7 +328,7 @@ impl App {
     }
 
     pub fn close_requested(&mut self) {
-        if self.shutting_down {
+        if self.shutting_down || self.leave_editor_for(App::close_requested) {
             return;
         }
         self.shutting_down = true;

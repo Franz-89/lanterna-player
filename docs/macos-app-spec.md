@@ -46,7 +46,7 @@ The picture rules are shared (`docs/core-spec.md`). On the Mac:
 The 3D model rules are shared (`docs/core-spec.md`). On the Mac:
 
 - Drawn with OpenGL, in the layer that shows the video.
-- `Info.plist` lists a `3D model` document type (viewer, rank `Alternate`) with the general 3D type, the two glTF types, FBX (`com.autodesk.fbx`), 3MF (`org.3mf.model`) and Blender (`org.blenderfoundation.blender.file`, declared as an imported type). The exact OBJ, STL and PLY types are not named, because on macOS 15 and older that would take the default from Preview. Lanterna is offered in Open With and never becomes the default; it is also listed for USDZ and Alembic files, which it cannot open.
+- `Info.plist` lists a `3D model` document type (viewer, rank `Alternate`) with the general 3D type, the two glTF types, FBX (`com.autodesk.fbx`), 3MF (`org.3mf.model`), USD (`com.pixar.universal-scene-description`, `com.pixar.universal-scene-description-mobile`, both declared as imported types) and Blender (`org.blenderfoundation.blender.file`, declared as an imported type). The exact OBJ, STL and PLY types are not named, because on macOS 15 and older that would take the default from Preview. Lanterna is offered in Open With and never becomes the default; it is also listed for Alembic files, which it cannot open. Preview keeps the default for USDZ.
 
 ## Rejected approaches
 

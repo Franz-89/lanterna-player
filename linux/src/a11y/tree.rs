@@ -58,10 +58,8 @@ impl Tree {
             let node: RangeNode = glib::Object::builder()
                 .property("accessible-role", role)
                 .build();
-            if let Key::Bar(id) = spec.key {
-                let f = self.on_value.clone();
-                *node.imp().core.on_set.borrow_mut() = Some(Rc::new(move |v| f(id, v)));
-            }
+            let (f, key) = (self.on_value.clone(), spec.key);
+            *node.imp().core.on_set.borrow_mut() = Some(Rc::new(move |v| f(key, v)));
             node.upcast()
         } else {
             glib::Object::builder::<Node>()

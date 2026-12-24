@@ -41,6 +41,8 @@ enum MenuCommand: CaseIterable {
     case slideshow, zoomMenu, zoomFit, zoomActual, zoomIn, zoomOut
     /// Video > "Information": the information panel of the picture.
     case imageInfo
+    /// Video > "Edit picture": the photo editor.
+    case editPicture
     /// Video > "3D models": back to the first view, the turntable and the wireframe.
     case modelResetView, modelAutoRotate, modelWireframe
     /// Video > 3D models > "Layers": the layers of the look the open file has.
@@ -82,6 +84,7 @@ enum MenuRules {
         case .motion: return can.motion
         case .zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut: return can.zoom
         case .imageInfo: return can.imageInfo
+        case .editPicture: return can.edit
         case .modelResetView, .modelAutoRotate: return can.model
         case .modelWireframe: return can.modelWireframe
         case .modelLayersMenu: return can.modelLayers
