@@ -139,9 +139,39 @@ fn write_png(path: &Path, profile: Option<Vec<u8>>) {
 /// A JPEG whose EXIF block says `orientation`.
 fn write_jpeg(path: &Path, orientation: u8) {
     let picture = image::RgbImage::from_fn(PICTURE.0, PICTURE.1, |x, y| image::Rgb(pixel(x, y)));
+    write_stored(path, orientation, &picture);
+}
+
+/// A JPEG stored as `orientation` says, so that it is seen the same with all of them.
+fn write_seen_the_same(path: &Path, orientation: u8) {
+    let (w, h) = if orientation >= 5 {
+        (PICTURE.1, PICTURE.0)
+    } else {
+        PICTURE
+    };
+    let mut picture = image::RgbImage::new(w, h);
+    for y in 0..PICTURE.1 {
+        for x in 0..PICTURE.0 {
+            let (sx, sy) = match orientation {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (y, h - 1 - x),
+                7 => (w - 1 - y, h - 1 - x),
+                8 => (w - 1 - y, x),
+                _ => (x, y),
+            };
+            picture.put_pixel(sx, sy, image::Rgb(pixel(x, y)));
+        }
+    }
+    write_stored(path, orientation, &picture);
+}
+
+fn write_stored(path: &Path, orientation: u8, picture: &image::RgbImage) {
     let mut plain = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut plain, 100)
-        .encode_image(&picture)
+        .encode_image(picture)
         .unwrap();
     let mut exif =
         b"\xFF\xE1\x00\x22Exif\0\0MM\0\x2A\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
@@ -409,6 +439,138 @@ fn the_preview_is_the_saved_file() {
             .set_mpv_property("gamut-mapping-mode", "clip")
             .unwrap();
         compare(&rig, dir.path(), &path, 0.8, 0.005);
+        rig.finish();
+    });
+}
+
+/// Points all over the window.
+fn spots() -> impl Iterator<Item = (i32, i32)> {
+    (1..9).flat_map(|j| (1..13).map(move |i| (50 + i * 41, j * 40)))
+}
+
+fn spot_difference(a: &[[u8; 3]], b: &[[u8; 3]]) -> f64 {
+    let sum: f64 = a
+        .iter()
+        .flatten()
+        .zip(b.iter().flatten())
+        .map(|(a, b)| f64::from(a.abs_diff(*b)))
+        .sum();
+    sum / (a.len() * 3) as f64
+}
+
+/// What the editor is looked at with: colours alone, and pixels that move.
+fn orientation_edits() -> [(&'static str, Adjustments); 2] {
+    let part = Crop {
+        x: 0.2,
+        y: 0.1,
+        width: 0.5,
+        height: 0.6,
+    };
+    [
+        (
+            "colours",
+            Adjustments {
+                exposure: 0.4,
+                vignette: 0.8,
+                ..Adjustments::default()
+            },
+        ),
+        (
+            "mirror, turn and crop",
+            Adjustments {
+                turns: 1,
+                mirror: true,
+                crop: part,
+                vignette: 0.8,
+                ..Adjustments::default()
+            },
+        ),
+    ]
+}
+
+/// The screen itself is read: mpv's own capture of the window leaves out what it does last.
+#[test]
+#[ignore = "opens a window; run by hand"]
+fn every_orientation_looks_the_same_on_screen() {
+    run_mpv(600, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = Rig::new(&dll);
+        rig.window.raise();
+        let screen = |view: &str| -> Vec<[u8; 3]> {
+            set_view(&rig.player, view);
+            rig.settle(400);
+            spots().map(|(x, y)| rig.window.on_screen(x, y)).collect()
+        };
+        let look = |orientation: u8| {
+            let path = dir.path().join(format!("{orientation}.jpg"));
+            write_seen_the_same(&path, orientation);
+            rig.open(&path);
+            let mut seen: Vec<(String, Vec<[u8; 3]>)> = Vec::new();
+            for view in VIEWS {
+                seen.push((format!("viewer, {view}"), screen(view)));
+            }
+            let shot = dir.path().join("shot.png");
+            rig.player.screenshot(&shot).unwrap();
+            seen.push(("screenshot".into(), read_png(&shot).rgb));
+            rig.begin();
+            for (what, adjustments) in orientation_edits() {
+                rig.player.edit_set(adjustments).unwrap();
+                for view in VIEWS {
+                    seen.push((format!("editor, {what}, {view}"), screen(view)));
+                }
+            }
+            rig.player.edit_end().unwrap();
+            seen.push(("viewer after the editor".into(), screen("fit")));
+            seen
+        };
+        let upright = look(1);
+        let mut wrong = Vec::new();
+        for orientation in 2..=8 {
+            for ((what, seen), (_, expected)) in look(orientation).iter().zip(&upright) {
+                let off = spot_difference(seen, expected);
+                eprintln!("orientation {orientation}, {what}: {off:.2}");
+                if off > 1.5 {
+                    wrong.push(format!("{orientation}, {what}: {off:.1}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        rig.finish();
+    });
+}
+
+/// Several quick changes of the view are drawn as one: it must be the last.
+#[test]
+#[ignore = "opens a window; run by hand"]
+fn the_last_view_is_always_the_one_on_screen() {
+    run_mpv(600, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let rig = Rig::new(&dll);
+        rig.window.raise();
+        let path = dir.path().join("plain.png");
+        write_png(&path, None);
+        rig.open(&path);
+        rig.begin();
+        let [_, (_, moved)] = orientation_edits();
+        rig.player.edit_set(moved).unwrap();
+        let screen = |view: &str| -> Vec<[u8; 3]> {
+            set_view(&rig.player, view);
+            rig.settle(250);
+            spots().map(|(x, y)| rig.window.on_screen(x, y)).collect()
+        };
+        let mut seen: Vec<[Vec<[u8; 3]>; 3]> = Vec::new();
+        for _ in 0..20 {
+            seen.push(VIEWS.map(screen));
+        }
+        // A view that was not drawn shows the one before it.
+        for (i, view) in VIEWS.into_iter().enumerate() {
+            let odd = seen.iter().filter(|s| s[i] != seen[0][i]).count();
+            assert_eq!(odd, 0, "{view}: {odd} of 20 differ from the first");
+        }
+        for [fit, actual, near] in &seen {
+            assert!(spot_difference(fit, actual) > 5.0 && spot_difference(actual, near) > 5.0);
+        }
+        rig.player.edit_end().unwrap();
         rig.finish();
     });
 }

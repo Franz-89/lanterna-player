@@ -1543,7 +1543,7 @@ Still to do, found during this work:
   - The content decides the format, not the extension, except tga and pam.
   - `track-list` has `image`, `demux-w`, `demux-h` already at the preload hook. Stills and one-frame GIFs have `image` = yes, animations no. Animated AVIF has two video tracks: only the selected one tells. TGA has no size before decoding.
   - Stills report duration 0 (tga 1 s).
-  - EXIF orientation: mpv applies all eight values, for jpg, png and webp, mirrored ones included. It shows in `video-params/rotate`, only after the first frame; `video-rotate` adds to it.
+  - EXIF orientation: mpv applies all eight values, for jpg, png and webp, mirrored ones included. It shows in `video-params/rotate`, only after the first frame; `video-rotate` adds to it. On `gpu-next` the mirror is made last, on the visible part: wrong when zoomed, in captures and in the editor. Core therefore flips the rows itself (JPEG, PNG, WebP, TIFF); a mirrored HEIC or AVIF is still mpv's.
   - 6000x4000 JPEG: 0.27 s and 85 MB. 20000x10000 JPEG: 0.52 s and 315 MB.
 - mpv options per file:
   - Still: `image-display-duration=inf`, `keep-open=no`. A healthy still stays on screen, a broken one ends with an error (with `keep-open=yes` the failure is silent). A truncated JPEG shows what it has.

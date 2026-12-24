@@ -1,6 +1,6 @@
-//! EXIF orientation parsing (JPEG APP1, PNG `eXIf`, WebP `EXIF`) and clockwise rotation mapping.
+//! EXIF orientation parsing (JPEG APP1, PNG `eXIf`, WebP `EXIF`, TIFF) and clockwise rotation mapping.
 
-use std::io::{BufRead, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 
 use crate::common::binary::bytes::Endian;
 use crate::common::binary::jpeg::{self, Marker};
@@ -28,6 +28,12 @@ pub fn rotation(orientation: u8) -> u32 {
         7 | 8 => 270,
         _ => 0,
     }
+}
+
+/// Whether a picture stored with `orientation` is a mirror image. What [`rotation`] leaves to do for
+/// it is always the same: its stored rows from the last to the first, before the turn.
+pub(crate) const fn is_mirrored(orientation: u8) -> bool {
+    matches!(orientation, 2 | 4 | 5 | 7)
 }
 
 /// The TIFF payload of an EXIF block that holds only `orientation`: what a PNG's `eXIf` chunk or a
@@ -86,6 +92,29 @@ pub(crate) fn find_tiff_orientation(raw: &[u8]) -> Option<u8> {
         }
     }
     None
+}
+
+/// Reads the orientation of the first picture of a TIFF file (`1` for a BigTIFF).
+pub(crate) fn tiff_file_orientation<R: Read + Seek>(reader: &mut R) -> u8 {
+    let mut data = vec![0; 8];
+    if reader.seek(SeekFrom::Start(0)).is_err() || reader.read_exact(&mut data).is_err() {
+        return 1;
+    }
+    let Some(order) = Endian::of_tiff(&data) else {
+        return 1;
+    };
+    let Some(directory) = order.u32(&data, 4) else {
+        return 1;
+    };
+    // The directory is often at the end of the file: it is parsed as if it came after the header.
+    data[4..].copy_from_slice(&order.u32_bytes(8));
+    let most = (2 + 12 * MAX_IFD_ENTRIES) as u64;
+    if reader.seek(SeekFrom::Start(u64::from(directory))).is_err()
+        || reader.take(most).read_to_end(&mut data).is_err()
+    {
+        return 1;
+    }
+    parse_tiff_orientation(&data)
 }
 
 /// Reads the EXIF orientation from a JPEG stream positioned at the start of the file.
@@ -231,6 +260,26 @@ mod tests {
         assert_eq!(parse_tiff_orientation(b""), 1);
         assert_eq!(parse_tiff_orientation(b"II\x2a\x00\xff\xff\xff\xff"), 1);
         assert_eq!(parse_tiff_orientation(b"ZZ\x00\x2a\x00\x00\x00\x08"), 1);
+    }
+
+    #[test]
+    fn reads_a_tiff_file_with_its_directory_anywhere() {
+        for big in [true, false] {
+            let near = tiff_with_orientation(big, 5);
+            assert_eq!(tiff_file_orientation(&mut Cursor::new(&near)), 5);
+            // The pixels between the header and the directory, more than the reader takes.
+            let order = Endian::of_tiff(&near).unwrap();
+            let gap = MAX_EXIF_BYTES * 2;
+            let mut far = near[..4].to_vec();
+            far.extend(order.u32_bytes((8 + gap) as u32));
+            far.resize(8 + gap, 0xAB);
+            far.extend(&near[8..]);
+            assert_eq!(tiff_file_orientation(&mut Cursor::new(&far)), 5);
+            // The directory is not there.
+            far.truncate(100);
+            assert_eq!(tiff_file_orientation(&mut Cursor::new(&far)), 1);
+        }
+        assert_eq!(tiff_file_orientation(&mut Cursor::new(b"II\x2A")), 1);
     }
 
     #[test]

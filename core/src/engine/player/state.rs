@@ -343,6 +343,8 @@ pub(super) struct Shared {
     pub(super) cache_dir: PathBuf,
     /// The log-colour conversion that is in mpv now.
     pub(super) log: Mutex<LogApplied>,
+    /// The filter of a mirrored picture is in mpv now (see `mirror.rs`). A leaf lock.
+    pub(super) rows_flipped: Mutex<bool>,
     /// The photo editor's session (see `edit.rs`). A leaf lock.
     pub(super) edit: Mutex<super::edit::EditSlot>,
     /// What of that session is in mpv. Taken only with `v360_apply` held.

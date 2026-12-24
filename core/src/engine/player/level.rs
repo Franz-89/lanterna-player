@@ -45,8 +45,8 @@ pub(super) struct V360 {
     /// ([`Projection::covers_sphere`]); a narrower panorama opens flat and keeps its metadata for
     /// the user's "On".
     pub(super) picture: bool,
-    /// Which of its two values `sigmoid-slope` has (see [`Shared::redraw_still`]).
-    pub(super) redraw_slope: usize,
+    /// How often a still was drawn again (see [`Shared::redraw_still`]).
+    pub(super) redraws: u32,
     /// What is in effect: the override, else the metadata, else flat.
     pub(super) projection: Projection,
     pub(super) view: ViewState,

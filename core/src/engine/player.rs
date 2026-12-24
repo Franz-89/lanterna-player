@@ -76,6 +76,7 @@ mod level;
 mod load;
 mod log_colors;
 mod media_info;
+mod mirror;
 mod model_view;
 mod motion;
 mod options;
@@ -382,7 +383,7 @@ impl Player {
                 override_: None,
                 detected: None,
                 picture: false,
-                redraw_slope: 0,
+                redraws: 0,
                 projection: Projection::flat(),
                 view: ViewState::default(),
                 active: false,
@@ -410,6 +411,7 @@ impl Player {
             data_dir: config.data_dir.clone(),
             cache_dir: config.cache_dir.clone(),
             log: Mutex::new(LogApplied::default()),
+            rows_flipped: Mutex::default(),
             edit: Mutex::default(),
             edit_installed: Mutex::default(),
             shader_list: Mutex::new(()),

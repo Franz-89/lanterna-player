@@ -5,7 +5,9 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::format::{ImageFormat, format_of_path};
-use super::orientation::{MAX_EXIF_BYTES, jpeg_orientation, parse_tiff_orientation};
+use super::orientation::{
+    MAX_EXIF_BYTES, jpeg_orientation, parse_tiff_orientation, tiff_file_orientation,
+};
 
 /// Maximum number of container blocks/chunks walked before stopping.
 const MAX_BLOCKS: usize = 65_536;
@@ -109,7 +111,8 @@ pub(crate) fn sniff_reader<R: BufRead + Seek>(
         || h.starts_with(b"II\x2B\x00")
         || h.starts_with(b"MM\x00\x2B")
     {
-        return Some(Sniffed::still(ImageFormat::Tiff, 1));
+        let orientation = tiff_file_orientation(reader);
+        return Some(Sniffed::still(ImageFormat::Tiff, orientation));
     }
     // ICO (type 1) with at least one image entry
     if h.len() >= 6 && h[0..4] == [0x00, 0x00, 0x01, 0x00] && u16::from_le_bytes([h[4], h[5]]) >= 1

@@ -17,6 +17,7 @@ mod image;
 mod insta360;
 mod model;
 mod motion;
+mod orientation;
 mod panorama;
 mod passthrough;
 mod phone_remote;

@@ -69,11 +69,10 @@ impl SavedFile {
     }
 }
 
-/// The orientation a file says after the saves of its turn.
+/// What the saves of its turn made of a file.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Written {
-    pub(super) orientation: u8,
-    /// The quarter turns from the orientation it was loaded with to this one.
+    /// The quarter turns from the orientation it was loaded with to the one it says now.
     pub(super) turns: u32,
     pub(super) identity: FileIdentity,
 }
@@ -201,7 +200,6 @@ impl RotationState {
     fn written(&self, generation: u64) -> Option<Written> {
         let file = self.files.iter().find(|f| f.generation == generation)?;
         Some(Written {
-            orientation: file.stored,
             turns: (0..4).find(|t| compose(file.loaded, *t) == file.stored)?,
             identity: file.identity,
         })
