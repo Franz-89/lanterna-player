@@ -368,8 +368,6 @@ fn a_claim_that_cannot_be_removed_stays_listed() {
     );
     // Once it can be removed, the end of the batch does.
     drop(held);
-    #[cfg(unix)]
-    allow_removal(dir.path(), true);
     drop(journal);
     assert!(!target.exists());
     assert_eq!(journals(cache.path()), 0);
@@ -388,14 +386,25 @@ fn hold(path: &Path) -> File {
 }
 
 #[cfg(unix)]
-fn hold(path: &Path) {
-    allow_removal(path.parent().unwrap(), false);
+struct Held(PathBuf);
+
+#[cfg(unix)]
+fn hold(path: &Path) -> Held {
+    let dir = path.parent().unwrap().to_path_buf();
+    set_mode(&dir, 0o555);
+    Held(dir)
 }
 
 #[cfg(unix)]
-fn allow_removal(dir: &Path, allow: bool) {
+impl Drop for Held {
+    fn drop(&mut self) {
+        set_mode(&self.0, 0o755);
+    }
+}
+
+#[cfg(unix)]
+fn set_mode(dir: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
-    let mode = if allow { 0o755 } else { 0o555 };
     fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
 }
 
