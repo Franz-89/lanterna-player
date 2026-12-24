@@ -1,10 +1,13 @@
 //! On-disk cache for images converted to a format libmpv can open.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
 
 use crate::common::file_cache;
 use crate::common::util::{file_key, sweep_stale_tmp};
+use crate::engine::mpv::MpvLib;
 use crate::error::{CoreError, Result};
 
 use super::convert;
@@ -99,12 +102,15 @@ pub(crate) fn prepare_developed(source: &Path, sniffed: Sniffed, cache: &Path) -
 
 /// Makes the HDR rendering of the photo whose gain map is `gain_map` for `screen`, into
 /// `picture-<CONVERTER_VERSION>-hdr-<white>-<peak>.png` in the folder of the photo; found again when
-/// it is already there. `sniffed` is the photo's: the rendering keeps its orientation.
+/// it is already there. `sniffed` is the photo's: the rendering keeps its orientation. `lib` decodes
+/// the pictures of a HEIC; `cancel` gives the work up.
 pub(crate) fn prepare_hdr(
     gain_map: &GainMapSource,
     sniffed: Sniffed,
     cache: &Path,
     screen: HdrScreen,
+    lib: &Arc<MpvLib>,
+    cancel: &AtomicBool,
 ) -> Result<Prepared> {
     let key = file_key(&gain_map.path)?;
     let name = hdr_name(screen, sniffed.orientation);
@@ -117,7 +123,13 @@ pub(crate) fn prepare_hdr(
             &key,
             MAX_CACHE_BYTES,
             MAX_FOLDER_AGE,
-            |tmp| hdr::render(gain_map, screen, sniffed.orientation, tmp),
+            |tmp| {
+                let decoder = hdr::Decoder {
+                    lib: Some(lib),
+                    cancel,
+                };
+                hdr::render(gain_map, screen, &sniffed, &decoder, tmp)
+            },
             |()| name.clone(),
         )?;
     }

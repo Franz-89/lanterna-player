@@ -1,0 +1,788 @@
+//! Converting a list of files: the workers, what they report and the summary at the end.
+//!
+//! One thread names the outputs, starts the workers and tells of the advance; the workers read and
+//! plan the files just ahead of the work. Nothing is waited for on the caller's thread.
+
+use std::any::Any;
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
+
+use super::lanes::{self, Limits, Need};
+use super::output::{Journal, Names, Reservation, Unfinished};
+use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
+use super::read::Reader;
+use super::{Capabilities, Choice, Choices, Destination, Failure, Kind, Quality, Refusal};
+use crate::common::priority;
+use crate::common::process::{CANCELLED, DISK_FULL, STALLED, UNREADABLE, file_arg, run_progress};
+use crate::common::util::{folder, free_space, lock};
+use crate::engine::mpv::MpvLib;
+use crate::speech::events::EventQueue;
+
+#[cfg(test)]
+mod tests;
+
+/// Room that must be free beyond the estimate of a file.
+const MARGIN: u64 = 64 * 1024 * 1024;
+/// The shortest time between two [`Event::Changed`].
+const CHANGED_EVERY: Duration = Duration::from_millis(100);
+/// Longest a dropped batch waits for the files being written to be removed.
+const DROP_LIMIT: Duration = Duration::from_secs(1);
+/// How long ffmpeg may stand still, and the slowest disk that a last pass over a whole file is
+/// allowed: some outputs are rewritten at the end without a report.
+const STALL: Duration = Duration::from_secs(60);
+const SLOWEST_BYTES: f64 = 10e6;
+/// The most a file under way counts for, as its duration is only a guess.
+const PART: f32 = 0.99;
+/// The most the whole batch counts for until it has ended.
+const NEARLY: f32 = 0.999;
+
+/// What a batch works with.
+pub struct Tools {
+    pub ffmpeg: Option<PathBuf>,
+    pub mpv: Option<Arc<MpvLib>>,
+    pub cache_dir: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// [`Batch::progress`] has something new.
+    Changed,
+    /// Sent once, after everything else.
+    Finished(Summary),
+}
+
+/// How a batch ended. Files are in the order of the list.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Summary {
+    pub made: Vec<PathBuf>,
+    pub skipped: usize,
+    /// The originals that were not converted, and why.
+    pub failed: Vec<(PathBuf, Failure)>,
+    /// What the new file of an original does not have.
+    pub lost: Vec<(PathBuf, Loss)>,
+    /// A cancel left files that were not converted.
+    pub cancelled: bool,
+    /// Files made to be smaller that are not.
+    pub not_smaller: usize,
+    /// Files that a cancel or a full disk left as they were: with `made`, `failed` and `skipped`
+    /// they are the whole list.
+    pub left: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    /// Files that have ended, whichever way.
+    pub done: usize,
+    pub total: usize,
+    /// How far the batch is, from 0 to 1; 1 only once it has ended. It never goes back.
+    pub share: f32,
+    /// The original of one of the files under way.
+    pub current: Option<PathBuf>,
+}
+
+/// What writes the new files.
+pub(crate) trait Writer: Send + Sync {
+    /// What can be written. An error fails every file.
+    fn capabilities(&self) -> Result<Capabilities, Failure>;
+
+    /// Does `task` from `source` into the file `output`, which is there and empty. `on_time` gets
+    /// the seconds written so far.
+    fn write(
+        &self,
+        task: &Task,
+        source: &Path,
+        output: &Path,
+        cancel: &AtomicBool,
+        on_time: &(dyn Fn(f64) + Sync),
+    ) -> Result<(), Failure>;
+
+    /// The room on the volume of `dir`, when the system says.
+    fn free_space(&self, dir: &Path) -> Option<u64> {
+        free_space(dir)
+    }
+}
+
+/// The writer of audio and video.
+pub(super) struct Ffmpeg(pub(super) Option<PathBuf>);
+
+impl Ffmpeg {
+    fn program(&self) -> Result<&Path, Failure> {
+        self.0
+            .as_deref()
+            .ok_or_else(|| Failure::Tool("ffmpeg is not available".into()))
+    }
+}
+
+impl Writer for Ffmpeg {
+    fn capabilities(&self) -> Result<Capabilities, Failure> {
+        self.program().map(Capabilities::probe)
+    }
+
+    fn write(
+        &self,
+        task: &Task,
+        source: &Path,
+        output: &Path,
+        cancel: &AtomicBool,
+        on_time: &(dyn Fn(f64) + Sync),
+    ) -> Result<(), Failure> {
+        let Task::Ffmpeg(between) = task;
+        let mut args = vec![OsString::from("-i"), file_arg(source)];
+        args.extend_from_slice(between);
+        args.push(file_arg(output));
+        let stall = stall_limit(fs::metadata(source).map_or(0, |m| m.len()));
+        run_progress(self.program()?, &args, stall, cancel, on_time).map_err(|error| {
+            match error.as_str() {
+                CANCELLED => Failure::Cancelled,
+                STALLED => Failure::Stalled,
+                DISK_FULL => Failure::DiskFull,
+                _ => match error.strip_prefix(UNREADABLE) {
+                    Some(reason) => Failure::Refused(Refusal::Unreadable(reason.into())),
+                    None => Failure::Tool(error),
+                },
+            }
+        })
+    }
+}
+
+fn stall_limit(source_bytes: u64) -> Duration {
+    STALL + Duration::from_secs_f64(source_bytes as f64 / SLOWEST_BYTES)
+}
+
+/// Whether a file made to be smaller than the original is not.
+fn not_smaller(choice: Choice, original: u64, made: u64) -> bool {
+    !choice.format.lossless() && choice.quality != Quality::High && made >= original
+}
+
+/// A batch under way. Dropping it cancels it.
+pub struct Batch {
+    shared: Arc<Shared>,
+}
+
+impl Batch {
+    /// Starts converting `files` and returns at once. `events` gets [`Event::Finished`] however
+    /// the batch ends.
+    pub fn start(
+        files: Vec<(PathBuf, Kind)>,
+        choices: Choices,
+        dest: Destination,
+        tools: Arc<Tools>,
+        events: Arc<EventQueue<Event>>,
+    ) -> Batch {
+        let writer = Arc::new(Ffmpeg(tools.ffmpeg.clone()));
+        let limits = Limits::of_this_computer();
+        Batch::start_with(writer, limits, files, choices, dest, tools, events)
+    }
+
+    pub(crate) fn start_with(
+        writer: Arc<dyn Writer>,
+        limits: Limits,
+        files: Vec<(PathBuf, Kind)>,
+        choices: Choices,
+        dest: Destination,
+        tools: Arc<Tools>,
+        events: Arc<EventQueue<Event>>,
+    ) -> Batch {
+        let (batch, end) = Batch::prepare(writer, limits, files, choices, dest, tools, events);
+        if let Err(e) = thread::Builder::new()
+            .name("convert".into())
+            .spawn(move || end.run())
+        {
+            log::error!("convert: cannot start a thread: {e}");
+        }
+        batch
+    }
+
+    /// The batch, and what its thread does. The summary is sent when the [`End`] is dropped, so
+    /// also when that thread cannot start.
+    fn prepare(
+        writer: Arc<dyn Writer>,
+        limits: Limits,
+        files: Vec<(PathBuf, Kind)>,
+        choices: Choices,
+        dest: Destination,
+        tools: Arc<Tools>,
+        events: Arc<EventQueue<Event>>,
+    ) -> (Batch, End) {
+        let board = Board {
+            outcomes: files.iter().map(|_| None).collect(),
+            ..Board::default()
+        };
+        let shared = Arc::new(Shared {
+            files,
+            choices,
+            dest,
+            tools,
+            writer,
+            limits,
+            capabilities: OnceLock::new(),
+            cancel: AtomicBool::new(false),
+            queue: Mutex::new(Queue::default()),
+            work: Condvar::new(),
+            board: Mutex::new(board),
+            news: Condvar::new(),
+        });
+        let end = End {
+            shared: Arc::clone(&shared),
+            events,
+        };
+        (Batch { shared }, end)
+    }
+
+    /// Stops the batch and returns at once: files already made stay, those under way leave
+    /// nothing.
+    pub fn cancel(&self) {
+        // Under the lock, so that no worker misses it between a look and its wait.
+        let _queue = lock(&self.shared.queue);
+        self.shared.cancel.store(true, Ordering::SeqCst);
+        self.shared.work.notify_all();
+    }
+
+    /// Cheap enough to be read at each frame.
+    pub fn progress(&self) -> Progress {
+        let shared = &self.shared;
+        let total = shared.files.len();
+        let board = lock(&shared.board);
+        let share = if board.finished {
+            1.0
+        } else {
+            // In `f64`, so that the order of the parts cannot make the sum any smaller.
+            let parts: f64 = board
+                .running
+                .iter()
+                .map(|running| f64::from(running.1))
+                .sum();
+            (((board.done as f64 + parts) / total.max(1) as f64) as f32).min(NEARLY)
+        };
+        Progress {
+            done: board.done,
+            total,
+            share,
+            current: board
+                .running
+                .last()
+                .map(|running| shared.files[running.0].0.clone()),
+        }
+    }
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        self.cancel();
+        // The application may be closing: what is being written is removed first. A worker that
+        // is only reading has no file, and one that is held is left behind.
+        let board = lock(&self.shared.board);
+        let _ = self
+            .shared
+            .news
+            .wait_timeout_while(board, DROP_LIMIT, |board| board.writing > 0);
+    }
+}
+
+/// What the threads of a batch share. Neither lock is held during work.
+struct Shared {
+    files: Vec<(PathBuf, Kind)>,
+    choices: Choices,
+    dest: Destination,
+    tools: Arc<Tools>,
+    writer: Arc<dyn Writer>,
+    limits: Limits,
+    capabilities: OnceLock<Result<Capabilities, Failure>>,
+    cancel: AtomicBool,
+    queue: Mutex<Queue>,
+    /// The queue has changed.
+    work: Condvar,
+    board: Mutex<Board>,
+    /// The board has changed.
+    news: Condvar,
+}
+
+/// What is left to do.
+#[derive(Default)]
+struct Queue {
+    /// Files not read yet, with the name of their output.
+    unread: VecDeque<(usize, Reservation)>,
+    /// How many are being read.
+    reading: usize,
+    /// Planned files that have not started.
+    waiting: Vec<Job>,
+    running: Vec<Need>,
+    /// The disk is full: nothing more is started.
+    stopped: bool,
+}
+
+/// A planned file.
+struct Job {
+    index: usize,
+    reservation: Reservation,
+    work: Work,
+}
+
+impl Job {
+    fn need(&self) -> Need {
+        Need {
+            lane: self.work.lane,
+            // Sound is held to no memory limit.
+            memory: Some(0),
+            above_1080p: false,
+        }
+    }
+}
+
+enum Step {
+    Read(usize, Reservation),
+    Convert(Job),
+}
+
+/// What has happened, read by the interface and by the thread that reports.
+#[derive(Default)]
+struct Board {
+    /// One for each file; `None` for those that have not ended.
+    outcomes: Vec<Option<Outcome>>,
+    done: usize,
+    /// The files under way, and how much of each is done.
+    running: Vec<(usize, f32)>,
+    /// How many workers have a file they are writing.
+    writing: usize,
+    workers: usize,
+    /// Something changed since the last [`Event::Changed`].
+    dirty: bool,
+    finished: bool,
+}
+
+enum Outcome {
+    Made {
+        path: PathBuf,
+        lost: Vec<Loss>,
+        not_smaller: bool,
+    },
+    Skipped,
+    Failed(Failure),
+}
+
+/// The thread of a batch, and the summary it owes.
+struct End {
+    shared: Arc<Shared>,
+    events: Arc<EventQueue<Event>>,
+}
+
+impl End {
+    fn run(self) {
+        let shared = &self.shared;
+        let journal = match Journal::open(&shared.tools.cache_dir) {
+            Ok(journal) => Arc::new(journal),
+            Err(e) => {
+                log::warn!("convert: cannot open a journal: {e}");
+                for index in 0..shared.files.len() {
+                    shared.end(index, Outcome::Failed(Failure::CannotWrite));
+                }
+                return;
+            }
+        };
+        let mut names = Names::default();
+        let mut unread = VecDeque::with_capacity(shared.files.len());
+        for (index, (source, kind)) in shared.files.iter().enumerate() {
+            if shared.cancelled() {
+                return;
+            }
+            let format = shared.choice(*kind).format;
+            unread.push_back((index, names.reserve(source, &shared.dest, format)));
+        }
+        lock(&shared.queue).unread = unread;
+        self.start_workers(&journal);
+        // Here, so that it goes on while the first files are read.
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let _ = shared.capabilities();
+        }));
+        self.report();
+    }
+
+    fn start_workers(&self, journal: &Arc<Journal>) {
+        let limits = &self.shared.limits;
+        let workers = limits
+            .light
+            .max(limits.hardware)
+            .max(limits.processor)
+            .min(self.shared.files.len());
+        for _ in 0..workers {
+            let leaving = Leaving::enter(&self.shared);
+            let journal = Arc::clone(journal);
+            let spawned = thread::Builder::new()
+                .name("convert worker".into())
+                .spawn(move || work(leaving, journal));
+            if let Err(e) = spawned {
+                log::error!("convert: cannot start a thread: {e}");
+            }
+        }
+        if lock(&self.shared.board).workers == 0 {
+            // No thread could be started, or all have ended already.
+            let unread = !lock(&self.shared.queue).unread.is_empty();
+            if unread {
+                work(Leaving::enter(&self.shared), Arc::clone(journal));
+            }
+        }
+    }
+
+    /// Sends [`Event::Changed`] until the last worker has left.
+    fn report(&self) {
+        let shared = &self.shared;
+        let mut board = lock(&shared.board);
+        loop {
+            board = shared
+                .news
+                .wait_while(board, |board| !board.dirty && board.workers > 0)
+                .unwrap_or_else(|e| e.into_inner());
+            if board.workers == 0 {
+                return;
+            }
+            board.dirty = false;
+            drop(board);
+            // The waker is the application's.
+            let _ = catch_unwind(AssertUnwindSafe(|| self.events.push(Event::Changed)));
+            board = shared
+                .news
+                .wait_timeout_while(lock(&shared.board), CHANGED_EVERY, |board| {
+                    board.workers > 0
+                })
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+}
+
+impl Drop for End {
+    fn drop(&mut self) {
+        let shared = &self.shared;
+        let cancelled = shared.cancelled();
+        let stopped = lock(&shared.queue).stopped;
+        let mut board = lock(&shared.board);
+        board.finished = true;
+        board.running.clear();
+        let mut summary = Summary::default();
+        for (outcome, (source, _)) in board.outcomes.iter().zip(&shared.files) {
+            match outcome {
+                Some(Outcome::Made {
+                    path,
+                    lost,
+                    not_smaller,
+                }) => {
+                    summary.made.push(path.clone());
+                    summary
+                        .lost
+                        .extend(lost.iter().map(|&loss| (source.clone(), loss)));
+                    summary.not_smaller += usize::from(*not_smaller);
+                }
+                Some(Outcome::Skipped) => summary.skipped += 1,
+                Some(Outcome::Failed(failure)) => {
+                    summary.failed.push((source.clone(), failure.clone()));
+                }
+                None if cancelled || stopped => {
+                    summary.left += 1;
+                    summary.cancelled = cancelled;
+                }
+                // Nothing stopped the batch, so it could not do its work.
+                None => summary.failed.push((
+                    source.clone(),
+                    Failure::Tool("internal error: the batch did not run".into()),
+                )),
+            }
+        }
+        drop(board);
+        // The waker is the application's.
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            self.events.push(Event::Finished(summary));
+        }));
+    }
+}
+
+/// A worker is counted from before it starts until it is dropped.
+struct Leaving(Arc<Shared>);
+
+impl Leaving {
+    fn enter(shared: &Arc<Shared>) -> Leaving {
+        lock(&shared.board).workers += 1;
+        Leaving(Arc::clone(shared))
+    }
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        lock(&self.0.board).workers -= 1;
+        self.0.news.notify_all();
+    }
+}
+
+/// Reads, plans and converts files until none is left for this worker.
+fn work(leaving: Leaving, journal: Arc<Journal>) {
+    priority::lower_thread();
+    // Declared so that the journal is let go before the worker is counted out, and the reader, which
+    // may take long to close, after.
+    let mut reader = None;
+    let leaving = leaving;
+    let journal = journal;
+    let shared = &leaving.0;
+    while let Some(step) = shared.take() {
+        match step {
+            Step::Read(index, reservation) => shared.plan(index, reservation, &mut reader),
+            Step::Convert(job) => shared.convert(job, &journal),
+        }
+    }
+}
+
+impl Shared {
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    fn choice(&self, kind: Kind) -> Choice {
+        match kind {
+            Kind::Audio => self.choices.audio,
+            Kind::Picture => self.choices.picture,
+            Kind::Video => self.choices.video,
+        }
+    }
+
+    fn capabilities(&self) -> Result<&Capabilities, Failure> {
+        let asked = self.capabilities.get_or_init(|| self.writer.capabilities());
+        asked.as_ref().map_err(Failure::clone)
+    }
+
+    /// The next thing for a worker to do, waiting until there is one; `None` when there is none
+    /// left.
+    fn take(&self) -> Option<Step> {
+        let mut queue = lock(&self.queue);
+        loop {
+            if queue.stopped || self.cancelled() {
+                return None;
+            }
+            let all_read = queue.unread.is_empty() && queue.reading == 0;
+            let needs: Vec<Need> = queue.waiting.iter().map(Job::need).collect();
+            // The other lanes wait until every file is planned.
+            if let Some(next) = lanes::next(&needs, &queue.running, &self.limits)
+                .filter(|&next| all_read || needs[next].lane == Lane::Light)
+            {
+                queue.running.push(needs[next]);
+                return Some(Step::Convert(queue.waiting.remove(next)));
+            }
+            let light = queue.running.iter().filter(|n| n.lane == Lane::Light);
+            if queue.reading + light.count() < self.limits.light
+                && let Some((index, reservation)) = queue.unread.pop_front()
+            {
+                queue.reading += 1;
+                return Some(Step::Read(index, reservation));
+            }
+            if all_read && queue.waiting.is_empty() {
+                return None;
+            }
+            queue = self.work.wait(queue).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn plan(&self, index: usize, reservation: Reservation, reader: &mut Option<Reader>) {
+        self.show(index);
+        let planned =
+            catch_unwind(AssertUnwindSafe(|| self.read(index, reader))).unwrap_or_else(|panic| {
+                *reader = None;
+                Err(panicked(&*panic))
+            });
+        let job = match planned {
+            Ok(Plan::Work(work)) => Some(Job {
+                index,
+                reservation,
+                work,
+            }),
+            Ok(Plan::Skip(_)) => {
+                self.end(index, Outcome::Skipped);
+                None
+            }
+            Ok(Plan::Refuse(refusal)) => {
+                self.end(index, Outcome::Failed(Failure::Refused(refusal)));
+                None
+            }
+            Err(failure) => {
+                self.fail(index, failure);
+                None
+            }
+        };
+        // It is under way again when its turn comes.
+        if job.as_ref().is_some_and(|job| job.work.lane != Lane::Light) {
+            self.hide(index);
+        }
+        let mut queue = lock(&self.queue);
+        queue.reading -= 1;
+        queue.waiting.extend(job);
+        self.work.notify_all();
+    }
+
+    fn read(&self, index: usize, reader: &mut Option<Reader>) -> Result<Plan, Failure> {
+        let lib = self
+            .tools
+            .mpv
+            .as_ref()
+            .ok_or_else(|| Failure::Tool("libmpv is not available".into()));
+        // The writer's own lack is told first: without it there is no point in reading.
+        if let Some(Err(failure)) = self.capabilities.get() {
+            return Err(failure.clone());
+        }
+        let (source, kind) = &self.files[index];
+        let facts = lib.and_then(|lib| {
+            let reader = match reader {
+                Some(reader) => reader,
+                None => reader.insert(Reader::new(lib)?),
+            };
+            reader.media(source, &self.cancel)
+        });
+        let capabilities = self.capabilities()?;
+        Ok(plan_media(&facts?, self.choice(*kind), capabilities))
+    }
+
+    fn convert(&self, job: Job, journal: &Journal) {
+        let index = job.index;
+        self.show(index);
+        let writing = {
+            let mut board = lock(&self.board);
+            // Looked at under the lock that a dropped batch takes after cancelling.
+            let go = !self.cancelled();
+            board.writing += usize::from(go);
+            go
+        };
+        if writing {
+            let written = catch_unwind(AssertUnwindSafe(|| self.write(&job, journal)))
+                .unwrap_or_else(|panic| Err(panicked(&*panic)));
+            lock(&self.board).writing -= 1;
+            self.news.notify_all();
+            match written {
+                Ok(path) => {
+                    let original = fs::metadata(&self.files[index].0).map_or(0, |m| m.len());
+                    let made = fs::metadata(&path).map_or(0, |m| m.len());
+                    let outcome = Outcome::Made {
+                        not_smaller: not_smaller(self.choice(self.files[index].1), original, made),
+                        lost: job.work.lost.clone(),
+                        path,
+                    };
+                    self.end(index, outcome);
+                }
+                Err(failure) => self.fail(index, failure),
+            }
+        }
+        let need = job.need();
+        let mut queue = lock(&self.queue);
+        if let Some(at) = queue.running.iter().position(|running| *running == need) {
+            queue.running.swap_remove(at);
+        }
+        self.work.notify_all();
+    }
+
+    /// Writes the new file of `job` and returns its name.
+    fn write(&self, job: &Job, journal: &Journal) -> Result<PathBuf, Failure> {
+        let source = &self.files[job.index].0;
+        let target = job.reservation.target();
+        let needed = job.work.bytes.unwrap_or(0).saturating_add(MARGIN);
+        if self
+            .writer
+            .free_space(folder(&target))
+            .is_some_and(|free| free < needed)
+        {
+            return Err(Failure::DiskFull);
+        }
+        let file = Unfinished::create(&job.reservation, journal)?;
+        let on_time = |time: f64| {
+            if let Some(seconds) = job.work.seconds.filter(|&s| s > 0.0) {
+                self.advance(job.index, (time / seconds) as f32);
+            }
+        };
+        self.writer
+            .write(&job.work.task, source, file.path(), &self.cancel, &on_time)
+            .map_err(|failure| match failure {
+                // Removed, or on a disk that was taken out: the program says it in its own way.
+                Failure::Tool(_) | Failure::Refused(Refusal::Unreadable(_)) if is_gone(source) => {
+                    Failure::Missing
+                }
+                failure => failure,
+            })?;
+        // A program that ended well may have read only a part of it.
+        if is_gone(source) {
+            return Err(Failure::Missing);
+        }
+        if self.cancelled() {
+            return Err(Failure::Cancelled);
+        }
+        file.publish()
+    }
+
+    /// Lists the file `index` as under way.
+    fn show(&self, index: usize) {
+        let mut board = lock(&self.board);
+        if !board.running.iter().any(|running| running.0 == index) {
+            board.running.push((index, 0.0));
+            self.tell(board);
+        }
+    }
+
+    fn hide(&self, index: usize) {
+        let mut board = lock(&self.board);
+        board.running.retain(|running| running.0 != index);
+        self.tell(board);
+    }
+
+    fn advance(&self, index: usize, part: f32) {
+        let mut board = lock(&self.board);
+        if let Some(running) = board.running.iter_mut().find(|running| running.0 == index)
+            && part.min(PART) > running.1
+        {
+            running.1 = part.min(PART);
+            self.tell(board);
+        }
+    }
+
+    /// A file that ended with `failure`: one that was cancelled has no outcome.
+    fn fail(&self, index: usize, failure: Failure) {
+        // It stays listed until the batch ends, or its part would be taken back from the share.
+        if failure == Failure::Cancelled {
+            return;
+        }
+        if failure == Failure::DiskFull {
+            // Before the file is counted, so that no worker starts another.
+            lock(&self.queue).stopped = true;
+            self.work.notify_all();
+        }
+        self.end(index, Outcome::Failed(failure));
+    }
+
+    fn end(&self, index: usize, outcome: Outcome) {
+        let mut board = lock(&self.board);
+        board.running.retain(|running| running.0 != index);
+        board.outcomes[index] = Some(outcome);
+        board.done += 1;
+        self.tell(board);
+    }
+
+    fn tell(&self, mut board: std::sync::MutexGuard<'_, Board>) {
+        board.dirty = true;
+        drop(board);
+        self.news.notify_all();
+    }
+}
+
+/// Whether there is surely nothing at `path`.
+fn is_gone(path: &Path) -> bool {
+    fs::metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+}
+
+fn panicked(panic: &(dyn Any + Send)) -> Failure {
+    let why = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no reason given");
+    log::error!("convert: a file panicked: {why}");
+    Failure::Tool(format!("internal error: {why}"))
+}

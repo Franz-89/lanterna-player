@@ -841,7 +841,7 @@ fn the_values_of_a_still_do_not_reach_the_next_picture() {
     });
 }
 
-/// A large PNG takes a second or more to write: the picture is zoomed and the next file opens meanwhile.
+/// A large PNG of noise takes a while to write: the picture is zoomed and the next file opens meanwhile.
 #[test]
 fn nobody_waits_for_a_large_capture_to_be_written() {
     run_mpv(120, |dll| {

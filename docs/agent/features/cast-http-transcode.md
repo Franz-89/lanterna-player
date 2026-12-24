@@ -5,7 +5,7 @@ description: The cast compatibility decision (direct, remux, convert), the ffmpe
 tags: [cast, http, ffmpeg, transcode, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:27:38+01:00
+timestamp: 2026-12-24T23:54:19+01:00
 covers: [core/src/cast/http.rs, core/src/cast/http/server.rs, core/src/cast/http/request.rs, core/src/cast/http/helpers.rs, core/src/cast/http/range.rs, core/src/cast/http/shared.rs, core/src/cast/http/tests.rs, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/media/encoders.rs, core/src/media/encoders/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
 src_hash: b97319b5c187
 ---
@@ -41,4 +41,4 @@ GOTCHAS:
 - A paused TV stops reading: writes time out (5 s) and retry up to `WRITE_STALL_LIMIT` (1 h) before the connection is given up.
 - The token is not a password: the firewall rule and the peer allow-list are the real boundary.
 CHANGE: new codec/container rule → `plan.rs` + `plan/tests.rs`; ffmpeg command line → `transcode/args.rs` + `transcode/tests.rs`; encoder probe or decoding arguments → `media/encoders.rs`, `encoders/probe.rs` + `encoders/tests.rs` (`cargo test -p lanterna-core media::encoders`); server behaviour → `http/server.rs`/`request.rs`/`range.rs`; verify: `cargo test -p lanterna-core cast`, `core/tests/cast_http.rs`, `core/tests/cast_transcode.rs`; manual: `cargo run -p lanterna-core --example cast_serve`.
-SEE: features/phone-remote, features/cast-session, features/cast-hls, features/cast-discovery (`DeviceProfile`), integrations/dlna-upnp, features/media-formats, features/cast-ui-windows (firewall rule), features/cast-ui-linux (ffmpeg lookup, Flatpak encoders), features/cast-ui-macos (bundled ffmpeg, VideoToolbox)
+SEE: features/phone-remote, features/cast-session, features/cast-hls, features/cast-discovery (`DeviceProfile`), integrations/dlna-upnp, features/media-formats, features/cast-ui-windows (firewall rule), features/cast-ui-linux (ffmpeg lookup, Flatpak encoders), features/cast-ui-macos (bundled ffmpeg, VideoToolbox), features/file-conversion (uses `parse_encoder_list`)

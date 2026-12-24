@@ -25,6 +25,7 @@ use crate::engine::mpv::MpvLib;
 use crate::error::{CoreError, Result};
 use crate::image::Sniffed;
 use crate::image::convert::{MAX_SOURCE_BYTES, check_dimensions, check_file_size};
+use crate::image::decoder::{self, Which};
 use crate::image::edit::{ColorSpace, PixelBuf, Samples};
 use crate::image::format::ImageFormat;
 use crate::image::meta;
@@ -32,7 +33,6 @@ use crate::image::orientation::find_tiff_orientation;
 use crate::image::prepare;
 
 pub(super) mod containers;
-pub(super) mod mpv;
 
 /// The picture and what travels with it.
 pub(super) struct Source {
@@ -220,7 +220,15 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
     })?;
     check_file_size(path, MAX_SOURCE_BYTES)?;
     std::fs::create_dir_all(env.cache_dir)?;
-    let decoded = mpv::decode(lib, path, sniffed, env.cache_dir, env.cancel)?;
+    let decoded = decoder::decode(
+        lib,
+        path,
+        sniffed,
+        Which::Main,
+        true,
+        env.cache_dir,
+        env.cancel,
+    )?;
     check_dimensions(decoded.pixels.width(), decoded.pixels.height())?;
     let icc = containers::icc_profile(path, format);
     let (space, profile) = profile::classify(icc, decoded.cicp)?;

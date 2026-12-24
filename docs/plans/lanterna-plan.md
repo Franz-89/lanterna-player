@@ -1194,7 +1194,7 @@ Still to do, found during this work:
 - [x] Linux: the Flatpak could not save an edited picture; a copy now goes through the system's save dialog (#331)
 - [x] Linux: the keyboard was dead after a submenu of the context menu (#335)
 - [x] Linux: the file manager offers Lanterna for PLY, FBX, USD and the rarer picture files
-- [ ] macOS: the photo editor, the 3D viewer, menus and keys tried with mouse and keyboard in the running app (their drawing and saving are checked off screen)
+- [x] macOS: the photo editor, pictures, the 3D viewer, menus, panels and keys tried in the running app (left: pinch, hover, the file panels)
 - [ ] Linux: a Flatpak built from the manifest, saving a picture from an ordinary desktop session
 - The checks that need real hardware (Linux graphics card, HDR screen) are in `docs/user-checks.md`. Lanterna as an app for pictures ("Open with") is in 7.L.
 
@@ -1641,7 +1641,7 @@ Still to do, found during this work:
 
 - [x] `image_mode/` and `BarMode.image` with the same layout, pointer, keys, slideshow, open panel types from `image_extensions`, accessibility
 - [x] `swift test`, CI green, merged
-- [ ] On the Mac, the same checks as 7.D
+- [x] On the Mac, the same checks as 7.D
   - Checked on the Mac: large, small, portrait and EXIF-rotated JPEG, HEIC, long GIF, JPEG XL, SVG, SVGZ and CUR; zoom, pan, rotation, slideshow, audio → photo. Missing: the other formats, broken files, CPU use on a still, pinch and wheel by hand.
 
 ### 7.F Linux image mode
@@ -1695,7 +1695,8 @@ Still to do, found during this work:
 - [x] `image/hdr/`: JPEG with Ultra HDR, ISO 21496-1 and Apple gain maps; `ImageDetails.hdr`; tests, and one real Apple file
 - [x] Applied on HDR screens on Windows, SDR picture otherwise; screenshots stay SDR. 12 megapixels 0.9 s, 48 megapixels 2.9 s, both in the background
 - [x] The same on macOS (CI green). Linux has no HDR output yet, so it shows the SDR picture
-- [ ] HEIC gain maps (iPhone): core has no HEVC decoder; choose how to read them when a real sample is there
+- [x] HEIC gain maps (iPhone): a headless libmpv decodes the picture and its map, the rest is shared with JPEG. 12 megapixels 1.5 to 2.1 s in the background; tried on a real iPhone 13 Pro Max photo
+- [ ] Gain maps in AVIF and in the HEIC of other phones (`tmap` item of ISO 21496-1): needs a real sample
 - [ ] Verification on an HDR screen on Windows and macOS, with real Ultra HDR and iPhone photos
 
 ### 7.L Integration, documents and release
@@ -1723,12 +1724,14 @@ Still to do, found during this work:
 
 - [x] Core: rotating a JPEG in the viewer (key, button, menu) writes the EXIF orientation in the file: no new compression, nothing else in the file changes, safe write (a failure leaves the original as it was). Several quarter turns in a row are written once
 - [x] Other formats, read-only files and files the system does not let us write: the rotation stays on the view only; a JPEG that cannot be written shows a notice
-- [ ] Choose whether TIFF (same tag, two bytes) and HEIC (`irot` box, shared by several items) get the same; PNG and WebP need a chunk with checksum or header changes
+- [x] TIFF (same tag) and HEIC (`irot` of the picture with its thumbnail and maps, or one added in a checked copy) are saved in the file too; tests on built files and on copies of the 15 phone photos
+- PNG, WebP and AVIF turn on the view only: PNG and WebP would need a chunk with checksum or header changes
 - [x] Files with a gain map, a motion clip or a Live Photo identifier keep them after the write; tests on each
 - [x] The three apps show the notice; cards. No playlist shows picture thumbnails, so there is none to refresh
 - [x] A turn left a black window on JPEG files with an index of pictures (iPhone, Ultra HDR) and on icons: fixed, with a test on every still format
 - [x] Checks in the real Windows app: an iPhone photo turned, saved and opened again; a read-only file (notice, file unchanged); four turns on JPEG, PNG, BMP, TIFF, WebP still and animated, AVIF, JPEG 2000, JPEG XL, EXR, HDR, QOI, TGA, PPM, ICO and CUR
-- [ ] The same on macOS and Linux, and a HEIC on all three
+- [x] A HEIC and a TIFF in the real Windows app: turned, saved, opened again
+- [ ] The same on macOS and Linux
 - [x] `docs/core-spec.md` says that a turned JPEG is saved in the file
 
 #### 7.M.2 Prototype and measures
@@ -1756,7 +1759,8 @@ Still to do, found during this work:
 - [x] Saving with the rules above, shooting data and colour profile kept, safe write (12 megapixel JPEG: about 0.6 s on Windows)
 - [x] Saving a copy checked with 15 real HEIC photos on Windows
 - [ ] Saving checked with real JPEG XR and JPEG 2000 photos
-- [ ] The screenshot of a large photo takes 5 to 15 s at 12 MP and over 30 s at 33 MP, whatever its format: mpv writes the PNG. Choose whether core writes it instead
+- [x] Screenshot of a large photo: 0.6 s at 12 MP on Windows instead of 6 to 14 s (fast PNG compression, 16 bits only for sources of more than 8)
+- [ ] Pictures the Linux and macOS apps draw themselves (turned photos, 360 view) go through the PNG writers of GTK and ImageIO: measure them there
 
 #### 7.M.4 Apps
 

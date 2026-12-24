@@ -61,6 +61,7 @@ extension MainMenu {
         case .openAbout: showAbout(nil)
         case .openRecent(let path): openPath(path)
         case .clearRecent: recents.clear()
+        case .convert: break  // There is no panel to open yet.
         case .markIntroStart: controls.series.markIntroStart()
         case .markIntroEnd: controls.series.markIntroEnd()
         case .clearIntro: controls.series.forgetIntro()

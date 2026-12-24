@@ -8,6 +8,7 @@
 pub mod cast;
 pub mod common;
 pub mod controls;
+pub mod convert;
 pub mod engine;
 pub mod error;
 pub mod image;

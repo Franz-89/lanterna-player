@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T17:48:08+01:00
+timestamp: 2026-12-24T23:39:43+01:00
 covers: [core/src/menu.rs, core/src/menu/**, macos/ffi/src/menu.rs, macos/ffi/src/menu/**, windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 374b0791e8dc
+src_hash: 753cbaa61bf4
 ---
 PURPOSE: every player action reachable from a menu: tracks, subtitles, speed and repeat, picture, 360, cast, speech, recent files, settings. Core decides what the menus list, in which order, what is on, checked or greyed and which keys stand beside an entry, and it builds the pages of the gear panel from the same lists; the apps draw them with native menus and run the action that is picked.
 ENTRY:
@@ -31,6 +31,7 @@ RULES:
 - While a TV plays, speed, chapters and the A-B repeat are off, as entries and as keys: they act on the player here, which waits. Volume and mute also work with nothing open. Pictures cannot be cast. An address cannot be cast on macOS and Linux (domain/parity-matrix).
 - The compact window turns off the settings, About (not the keyboard shortcuts of the Mac menu bar), the playlist, the statistics, the picture information and the phone remote: they have no room or do nothing there.
 - A label that says what the entry does now (stop generating at 40 %, pause the motion) carries no check. `Action::DelayValue` and `VolumePassthrough` are lines that only show something.
+- Every context menu ends with Open, Convert…, Open recent, Settings, About (`app_entries`). Convert… needs `MenuFacts::convert`, which each app sets from `convert::available()` (the Mac bridge sets it itself, Swift's `MenuFacts` has no such field); a 3D model never has it. No app has its panel yet: Windows and macOS ignore the action, Linux routes it to `player.disabled`. The Mac menu bar has no entry for it.
 - Playback order: (picture: previous, next, slideshow, motion), Speed, Repeat, A-B, Shuffle, Playlist, Series intro, Sleep timer, Phone remote, Chapters. Video order: Statistics, (picture: Zoom, Information, Edit), Aspect, Fill screen, Rotate, 360, Log colors, Screenshot. Subtitles order: tracks, Load, Delay (±100 ms), Appearance, Second subtitle (Delay ±50 ms, Position), Sync, Generate, Spoken language, Translate.
 - Chapters show when they start as `detail` in the menus, not in the gear panel, where there is no room.
 - Suspend and Shut down are left out when `SleepMenu.can_*` is false (Linux asks logind).
@@ -46,4 +47,4 @@ GOTCHAS:
 - `Action` is repeated in macos/ffi/src/menu.rs as `MenuAction`: a new variant does not compile until it has its line there and in the match of each app.
 - macos/Tests/LanternaTests/menus/EmptyOpenMenuTests.swift also holds `FileAssociationTests`: `Info.plist` document types must reach every video, audio and picture extension, be viewers with rank `Alternate`, name no system RAW type (it would take the default from Preview), and the Mac lists must equal the core's (system/build-macos).
 CHANGE: new entry → a variant of `Action`, the entry in core/src/menu (its text in `shared/i18n` and in `text_ids`), its rule in `Availability` if it has one, its line in macos/ffi/src/menu.rs, and the action in the three apps (Windows `on_menu_action`, Linux `route` plus the GTK action, macOS `MainMenu.perform`). For the macOS menu bar also `MainMenu.install` and `MenuCommand`. Tests: core `menu::tests`; the apps test only their drawing.
-SEE: features/model3d-app, features/log-video, features/series-playback, features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/controls-bottom-bar, features/pip, features/phone-remote
+SEE: features/file-conversion, features/model3d-app, features/log-video, features/series-playback, features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/controls-bottom-bar, features/pip, features/phone-remote

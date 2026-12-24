@@ -1,0 +1,156 @@
+use std::ffi::OsStr;
+
+use super::*;
+
+const KINDS: [Kind; 3] = [Kind::Audio, Kind::Picture, Kind::Video];
+
+const ENCODERS: &str = "\
+Encoders:
+ V..... = Video
+ A..... = Audio
+ ------
+ V....D h264_amf             AMD AMF H.264 Encoder (codec h264)
+ A....D aac                  AAC (Advanced Audio Coding)
+ A....D pcm_s16le            PCM signed 16-bit little-endian
+";
+
+const MUXERS: &str = "\
+Formats:
+ D.. = Demuxing supported
+ .E. = Muxing supported
+ ..d = Is a device
+ ---
+  E  mp4             MP4 (MPEG-4 Part 14)
+  E  wav             WAV / WAVE (Waveform Audio)
+";
+
+#[test]
+fn every_id_comes_back() {
+    for kind in KINDS {
+        for &format in Format::all_for(kind) {
+            assert_eq!(Format::from_id(format.id()), Some(format), "{format:?}");
+        }
+    }
+    assert_eq!(Format::from_id("exe"), None);
+    assert_eq!(Format::from_id("MP3"), None);
+}
+
+#[test]
+fn video_offers_the_audio_formats_last() {
+    use Format::*;
+    let audio = [Mp3, M4a, Flac, Alac, Opus, Ogg, Wav, Aiff];
+    assert_eq!(Format::all_for(Kind::Audio), audio);
+    assert_eq!(
+        Format::all_for(Kind::Picture),
+        [Jpg, Png, WebP, Avif, Tiff, Bmp, Gif, Tga, Qoi]
+    );
+    let video = Format::all_for(Kind::Video);
+    assert_eq!(video[..5], [Mp4, Mkv, Mov, WebM, Gif]);
+    assert_eq!(video[5..], audio);
+}
+
+#[test]
+fn alac_and_m4a_share_the_extension() {
+    assert_eq!(Format::Alac.extension(), "m4a");
+    assert_eq!(Format::M4a.extension(), "m4a");
+    assert_ne!(Format::Alac.id(), Format::M4a.id());
+    assert_eq!(Format::M4a.label(), "M4A (AAC)");
+    assert_eq!(Format::Alac.label(), "ALAC");
+}
+
+#[test]
+fn lossless_formats_hide_the_quality() {
+    use Format::*;
+    let lossless = [Flac, Alac, Wav, Aiff, Png, Tiff, Bmp, Tga, Qoi];
+    for kind in KINDS {
+        for &format in Format::all_for(kind) {
+            assert_eq!(format.lossless(), lossless.contains(&format), "{format:?}");
+        }
+    }
+}
+
+#[test]
+fn the_first_choices_are_mp3_jpg_and_mp4_at_high_quality() {
+    let high = |format| Choice {
+        format,
+        quality: Quality::High,
+    };
+    let choices = Choices::default();
+    assert_eq!(choices.audio, high(Format::Mp3));
+    assert_eq!(choices.picture, high(Format::Jpg));
+    assert_eq!(choices.video, high(Format::Mp4));
+}
+
+#[test]
+fn only_wav_is_offered_for_audio() {
+    let caps = Capabilities::from_lists(ENCODERS, MUXERS);
+    assert_eq!(caps.formats(Kind::Audio), [Format::Wav]);
+    assert_eq!(caps.formats(Kind::Picture), []);
+    assert_eq!(caps.formats(Kind::Video), []);
+}
+
+#[test]
+fn a_missing_encoder_hides_its_format() {
+    let without = ENCODERS.replace("pcm_s16le", "pcm_s24le");
+    let caps = Capabilities::from_lists(&without, MUXERS);
+    assert_eq!(caps.formats(Kind::Audio), []);
+}
+
+#[test]
+fn a_missing_muxer_hides_its_format() {
+    let without = MUXERS.replace(" wav ", " w64 ");
+    let caps = Capabilities::from_lists(ENCODERS, &without);
+    assert_eq!(caps.formats(Kind::Audio), []);
+}
+
+#[test]
+fn muxer_names_are_read_without_the_legend() {
+    let list = "\
+File formats:
+ D. = Demuxing supported
+ .E = Muxing supported
+ --
+  E 3g2             3GP2 (3GPP2 file format)
+  E  d sdl,sdl2     SDL2 output device
+ D   wav             WAV / WAVE (Waveform Audio)
+";
+    let names = parse_muxer_list(list);
+    let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["3g2", "sdl", "sdl2"]);
+}
+
+#[test]
+fn an_ffmpeg_that_does_not_run_offers_nothing() {
+    let caps = Capabilities::probe(Path::new("no-such-ffmpeg"));
+    for kind in KINDS {
+        assert_eq!(caps.formats(kind), []);
+    }
+}
+
+#[test]
+fn release_builds_show_conversion_only_when_asked() {
+    assert!(shown(true, None));
+    assert!(shown(false, Some(OsStr::new("1"))));
+    assert!(!shown(false, None));
+    assert!(!shown(false, Some(OsStr::new("0"))));
+}
+
+/// The ids are saved in the settings: one that changes loses the choice of the user.
+#[test]
+fn the_saved_ids_stay_as_they_are() {
+    let ids: Vec<&str> = [Kind::Picture, Kind::Video]
+        .into_iter()
+        .flat_map(Format::all_for)
+        .map(|format| format.id())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "aiff", "alac", "avif", "bmp", "flac", "gif", "jpg", "m4a", "mkv", "mov", "mp3", "mp4",
+            "ogg", "opus", "png", "qoi", "tga", "tiff", "wav", "webm", "webp",
+        ]
+    );
+}

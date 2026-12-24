@@ -182,6 +182,7 @@ fn the_list_of_texts_is_complete() {
             is_360: n == 1,
             can_motion: true,
             passthrough: true,
+            convert: true,
             casting: n == 2,
             ..s.facts
         },
@@ -1188,4 +1189,46 @@ fn menu_of_bare_model() -> Vec<Entry> {
 
 fn facts_of_video() -> Availability {
     can(facts(MediaKind::Video))
+}
+
+/// `state`, in an app that offers conversion.
+fn with_convert(kind: MediaKind) -> MenuState {
+    let mut s = state(kind);
+    s.facts.convert = true;
+    s
+}
+
+#[test]
+fn convert_stands_after_open() {
+    let mut nothing_open = MenuState::default();
+    nothing_open.facts.convert = true;
+    let states = [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
+        .map(with_convert)
+        .into_iter()
+        .chain([nothing_open]);
+    for s in states {
+        for platform in Platform::ALL {
+            let entries = context_menu(&s, platform, &names);
+            let shown = labels(&entries);
+            let open = shown.iter().position(|l| *l == "menu_open").unwrap();
+            assert_eq!(shown[open + 1], "convert", "{platform:?}");
+            assert_eq!(
+                item(&entries, &Action::Convert),
+                Some((false, true, String::new()))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_model_has_no_convert() {
+    let s = with_convert(MediaKind::Model);
+    assert_eq!(item(&menu(&s), &Action::Convert), None);
+}
+
+#[test]
+fn convert_is_absent_when_not_available() {
+    for kind in [MediaKind::Video, MediaKind::Audio, MediaKind::Image] {
+        assert_eq!(item(&menu(&state(kind)), &Action::Convert), None);
+    }
 }

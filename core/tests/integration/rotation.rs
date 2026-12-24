@@ -1,4 +1,4 @@
-//! The turn of a JPEG photo saved in its file, against the real libmpv: the view turns at once and
+//! The turn of a JPEG, HEIC or TIFF photo saved in its file, against the real libmpv: the view turns at once and
 //! never reloads, the file says the turn a moment later (at once when it is left or the player
 //! ends), and the file opened again shows the same picture with no turn of the view.
 //!
@@ -6,12 +6,14 @@
 //! or of the sample folders.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::common::mpv::run_mpv;
+use crate::heif_files::{Codec, GainMap, Turned, gain_map_heif, heif};
 use crate::support::*;
 use crate::ultra_hdr::{Announce, Numbers, Photo, build};
-use lanterna_core::{HdrScreen, ImageFormat, MediaInfo, MediaKind};
+use lanterna_core::{EditSave, HdrScreen, ImageFormat, MediaInfo, MediaKind};
 
 const CLIP: &[u8] = include_bytes!("../fixtures/image/motion-clip.mov");
 const SCREEN: HdrScreen = HdrScreen {
@@ -504,27 +506,326 @@ fn rotation_file_changed_by_someone_else_is_not_written_over() {
 #[test]
 fn rotation_of_other_formats_turns_the_view_only() {
     run_mpv(60, |dll| {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.png");
-        let mut bytes = Vec::new();
-        let mut encoder = png::Encoder::new(&mut bytes, 30, 20);
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 30, 20);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().unwrap();
         let pixels: Vec<u8> = (0..30 * 20 * 3).map(|i| (i % 251) as u8).collect();
         writer.write_image_data(&pixels).unwrap();
         writer.finish().unwrap();
-        std::fs::write(&path, &bytes).unwrap();
+        let avif = heif(Codec::Av1, false, turned_left(1));
+        // A TIFF under another name may be a camera file.
+        let other_tiff = tiff(Some(1));
+        for (name, bytes) in [("a.png", png), ("a.avif", avif), ("a.data", other_tiff)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = write(dir.path(), name, &bytes);
+            let f = start(&dll, |_| {});
+            f.player.simulate_viewport(1000.0, 800.0);
+            open_frame(&f, &path);
+            f.player.set_rotation(90).unwrap();
+            wait_for(20, "turned", || prop(&f, "video-rotate") == "90");
+            std::thread::sleep(Duration::from_millis(1500));
+            assert!(notices(&f).is_empty(), "{name}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
+            f.player.shutdown();
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
+        }
+    });
+}
+
+fn turned_left(left_turns: u8) -> Turned {
+    Turned {
+        left_turns,
+        mirror: None,
+    }
+}
+
+/// An uncompressed TIFF of a gradient, with the Orientation tag or without it.
+fn tiff(orientation: Option<u16>) -> Vec<u8> {
+    let (w, h) = (64u32, 40u32);
+    let pixels: Vec<u8> = (0..h)
+        .flat_map(|y| (0..w).flat_map(move |x| [(x * 4) as u8, (y * 6) as u8, 90]))
+        .collect();
+    let count = 9 + u16::from(orientation.is_some());
+    // The header, the directory, the bits of the channels, the pixels.
+    let bits_at = 8 + 2 + 12 * u32::from(count) + 4;
+    let mut entries = vec![
+        (0x0100u16, 3u16, 1u32, w),
+        (0x0101, 3, 1, h),
+        (0x0102, 3, 3, bits_at),
+        (0x0103, 3, 1, 1),
+        (0x0106, 3, 1, 2),
+        (0x0111, 4, 1, bits_at + 6),
+    ];
+    if let Some(o) = orientation {
+        entries.push((0x0112, 3, 1, u32::from(o)));
+    }
+    entries.extend([
+        (0x0115, 3, 1, 3),
+        (0x0116, 3, 1, h),
+        (0x0117, 4, 1, pixels.len() as u32),
+    ]);
+    let mut data = b"II\x2A\0\x08\0\0\0".to_vec();
+    data.extend(count.to_le_bytes());
+    for (tag, kind, number, value) in entries {
+        data.extend(tag.to_le_bytes());
+        data.extend(kind.to_le_bytes());
+        data.extend(number.to_le_bytes());
+        data.extend(value.to_le_bytes());
+    }
+    data.extend([0; 4]);
+    data.extend([8, 0, 8, 0, 8, 0]);
+    data.extend(pixels);
+    data
+}
+
+/// Opens `path` and waits for a frame of it: until then mpv shows the picture before.
+fn open_frame(f: &Fixture, path: &Path) {
+    let restarts = f.rec.restarts.load(Ordering::SeqCst);
+    open_wait(f, path);
+    wait_for(20, "a frame of this file", || {
+        f.rec.restarts.load(Ordering::SeqCst) > restarts
+    });
+    wait_for(20, "the first frame", || {
+        !prop(f, "video-out-params/rotate").is_empty()
+    });
+}
+
+/// The pictures of every way a HEIC or a TIFF is saved.
+fn heic_and_tiff() -> Vec<(&'static str, &'static str, Vec<u8>)> {
+    let hevc = |tiles, turned| heif(Codec::Hevc, tiles, turned);
+    let mirrored = |left_turns| Turned {
+        left_turns,
+        mirror: Some(0),
+    };
+    vec![
+        ("whole, a turn there", "a.heic", hevc(false, turned_left(1))),
+        (
+            "in tiles, a turn there",
+            "a.heic",
+            hevc(true, turned_left(3)),
+        ),
+        ("whole, no turn", "a.heic", hevc(false, turned_left(0))),
+        ("in tiles, no turn", "a.heic", hevc(true, turned_left(0))),
+        ("whole, mirrored", "a.heic", hevc(false, mirrored(2))),
+        ("in tiles, mirrored", "a.heic", hevc(true, mirrored(1))),
+        (
+            "whole, mirrored, no turn",
+            "a.heic",
+            hevc(false, mirrored(0)),
+        ),
+        ("tiff, a tag there", "a.tif", tiff(Some(6))),
+        ("tiff, no tag", "a.TIFF", tiff(None)),
+    ]
+}
+
+/// Turns the picture on screen, takes it, and waits until the turn is in its file.
+fn turn_and_save(f: &Fixture, dir: &Path, what: &str) -> (u32, u32, Vec<u8>) {
+    let unturned = shot(f, dir, "unturned.png");
+    let saved = notices(f).len() + 1;
+    f.player.set_rotation(90).unwrap();
+    let mut live = unturned.clone();
+    wait_for(20, "the turn on screen", || {
+        live = shot(f, dir, "live.png");
+        live != unturned
+    });
+    wait_for(30, "written", || notices(f).len() == saved);
+    assert_eq!(notices(f).last(), Some(&true), "{what}");
+    live
+}
+
+#[test]
+fn rotation_of_a_heic_or_a_tiff_is_saved_and_the_file_opens_as_the_view_showed_it() {
+    run_mpv(240, |dll| {
         let f = start(&dll, |_| {});
         f.player.simulate_viewport(1000.0, 800.0);
-        open_wait(&f, &path);
-        f.player.set_rotation(90).unwrap();
-        wait_for(20, "turned", || prop(&f, "video-rotate") == "90");
-        std::thread::sleep(Duration::from_millis(1500));
-        assert!(notices(&f).is_empty());
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        for (what, name, bytes) in heic_and_tiff() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = write(dir.path(), name, &bytes);
+            open_frame(&f, &path);
+            let loaded = on_disk(&path);
+            let source = f.player.source_rotation().unwrap();
+            let loads = f.rec.loaded.lock().unwrap().len();
+            let tracks = prop(&f, "track-list/count");
+            let live = turn_and_save(&f, dir.path(), what);
+            // The picture mpv holds is the one it loaded.
+            assert_eq!(f.rec.loaded.lock().unwrap().len(), loads, "{what}");
+            assert_eq!(prop(&f, "track-list/count"), tracks, "{what}");
+            assert_eq!(shot(&f, dir.path(), "after.png"), live, "{what}");
+            assert!(f.rec.errors.lock().unwrap().is_empty(), "{what}");
+            assert_ne!(on_disk(&path), loaded, "{what}");
+            for file in std::fs::read_dir(dir.path()).unwrap() {
+                let file = file.unwrap().file_name().into_string().unwrap();
+                assert!(!file.ends_with(".tmp"), "a copy was left behind: {file}");
+            }
+
+            // The same file again: turned in the file, not in the view.
+            open_frame(&f, &path);
+            assert_eq!(
+                f.player.source_rotation().unwrap(),
+                (source + 90) % 360,
+                "{what}"
+            );
+            assert_eq!(f.player.file_preferences().rotation, None);
+            let reopened = shot(&f, dir.path(), "reopened.png");
+            assert_eq!((live.0, live.1), (reopened.0, reopened.1), "{what}");
+            assert!(live.2 == reopened.2, "{what}: another picture");
+        }
         f.player.shutdown();
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    });
+}
+
+/// Mean difference per channel of two pictures of the same size.
+fn difference(a: &Path, b: &Path) -> Option<f64> {
+    let (a, b) = (
+        image::open(a).unwrap().into_rgb8(),
+        image::open(b).unwrap().into_rgb8(),
+    );
+    (a.dimensions() == b.dimensions()).then(|| {
+        let sum: u64 = a
+            .iter()
+            .zip(b.iter())
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        sum as f64 / a.len() as f64
+    })
+}
+
+#[test]
+fn rotation_saved_in_a_heic_or_a_tiff_is_made_once_by_the_editor() {
+    run_mpv(400, |dll| {
+        let f = start(&dll, |_| {});
+        f.player.simulate_viewport(1000.0, 800.0);
+        for (what, name, bytes) in heic_and_tiff() {
+            for after_the_save in [false, true] {
+                let what = format!("{what}, after the save {after_the_save}");
+                let dir = tempfile::tempdir().unwrap();
+                let path = write(dir.path(), name, &bytes);
+                open_frame(&f, &path);
+                let unturned = shot(&f, dir.path(), "unturned.png");
+                let saved = notices(&f).len() + 1;
+                f.player.set_rotation(90).unwrap();
+                wait_for(20, "the turn on screen", || {
+                    shot(&f, dir.path(), "live.png") != unturned
+                });
+                if after_the_save {
+                    wait_for(30, "written", || notices(&f).len() == saved);
+                }
+                let ready = f.rec.edit_ready.lock().unwrap().len();
+                let start = f.player.edit_begin().unwrap();
+                // The file holds the turn: the editor adds none of its own.
+                assert_eq!(start.adjustments.turns, 0, "{what}");
+                wait_for(20, "the picture read", || {
+                    f.rec.edit_ready.lock().unwrap().len() > ready
+                });
+                let copies = f.rec.edit_saved.lock().unwrap().len();
+                f.player.edit_save(EditSave::Copy).unwrap();
+                wait_for(30, "the copy", || {
+                    f.rec.edit_saved.lock().unwrap().len() > copies
+                });
+                let copy = f.rec.edit_saved.lock().unwrap().last().unwrap().clone();
+                let copy = copy.unwrap_or_else(|e| panic!("{what}: {e}")).path;
+                let off = difference(&copy, &dir.path().join("live.png"));
+                assert!(off.is_some_and(|d| d < 4.0), "{what}: {off:?}");
+                f.player.edit_end().unwrap();
+                wait_for(30, "written", || notices(&f).len() == saved);
+                assert_eq!(notices(&f).last(), Some(&true), "{what}");
+            }
+        }
+        f.player.shutdown();
+    });
+}
+
+/// The HDR rendering of a turned HEIC made after its save is the one made of the file as it was
+/// loaded: a read-only copy, which is turned on the view only, says what that looks like.
+#[test]
+fn rotation_hdr_rendering_of_a_heic_made_after_the_save_is_turned_once() {
+    run_mpv(300, |dll| {
+        for tiles in [false, true] {
+            for left_turns in [1, 0] {
+                let what = format!("tiles {tiles}, left turns {left_turns}");
+                let dir = tempfile::tempdir().unwrap();
+                let bytes = gain_map_heif(tiles, turned_left(left_turns), GainMap::default());
+                let mut rendered = Vec::new();
+                for saved in [false, true] {
+                    let path = write(dir.path(), &format!("{saved}.heic"), &bytes);
+                    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+                    permissions.set_readonly(!saved);
+                    std::fs::set_permissions(&path, permissions.clone()).unwrap();
+                    let f = start(&dll, |_| {});
+                    f.player.simulate_viewport(1000.0, 800.0);
+                    open_frame(&f, &path);
+                    wait_for(20, "the gain map", || {
+                        f.rec
+                            .loaded
+                            .lock()
+                            .unwrap()
+                            .last()
+                            .unwrap()
+                            .image
+                            .as_ref()
+                            .is_some_and(|i| i.hdr)
+                    });
+                    let unturned = shot(&f, dir.path(), "unturned.png");
+                    f.player.set_rotation(90).unwrap();
+                    wait_for(20, "the turn on screen", || {
+                        shot(&f, dir.path(), "turned.png") != unturned
+                    });
+                    wait_for(30, "told", || notices(&f) == [saved]);
+                    assert_eq!(std::fs::read(&path).unwrap() != bytes, saved, "{what}");
+                    let view = f.player.image_view();
+                    f.player.set_hdr_screen(Some(SCREEN)).unwrap();
+                    wait_for(30, "the HDR rendering", || {
+                        prop(&f, "video-params/gamma") == "pq"
+                    });
+                    assert_eq!(f.player.image_view(), view, "{what}");
+                    rendered.push(shot(&f, dir.path(), "rendered.png"));
+                    assert!(f.rec.errors.lock().unwrap().is_empty(), "{what}");
+                    f.player.shutdown();
+                    #[allow(clippy::permissions_set_readonly_false)]
+                    permissions.set_readonly(false);
+                    std::fs::set_permissions(&path, permissions).unwrap();
+                }
+                let (was, is) = (&rendered[0], &rendered[1]);
+                assert_eq!((was.0, was.1), (is.0, is.1), "{what}");
+                assert!(was.2 == is.2, "{what}: another picture");
+            }
+        }
+    });
+}
+
+#[test]
+fn rotation_motion_clip_of_a_heic_plays_after_the_save_moved_it() {
+    run_mpv(120, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let size = (CLIP.len() as u32 + 8).to_be_bytes();
+        let photo = heif(Codec::Hevc, true, turned_left(0));
+        let bytes = [&photo, &size[..], b"mpvd", CLIP].concat();
+        let path = write(dir.path(), "a.heic", &bytes);
+        let f = start(&dll, |_| {});
+        f.player.simulate_viewport(1000.0, 800.0);
+        open_frame(&f, &path);
+        wait_for(20, "the clip found", || {
+            f.rec
+                .loaded
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .image
+                .as_ref()
+                .is_some_and(|i| i.motion)
+        });
+        turn_and_save(&f, dir.path(), "a clip");
+        assert!(std::fs::metadata(&path).unwrap().len() > bytes.len() as u64);
+        for _ in 0..2 {
+            assert!(f.player.play_motion().unwrap());
+            wait_for(20, "the clip on screen", || f.player.state().motion);
+            wait_for(15, "the clip to end", || !f.player.state().motion);
+        }
+        assert!(f.rec.errors.lock().unwrap().is_empty());
+        f.player.shutdown();
     });
 }
 
