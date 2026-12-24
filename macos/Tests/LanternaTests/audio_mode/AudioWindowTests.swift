@@ -6,29 +6,14 @@ import XCTest
 final class AudioWindowTests: XCTestCase {
     // MARK: Layout
 
-    func testCompactLayoutPutsTheCoverLeftAndTheTextRight() {
-        let client = CGSize(width: 440, height: 160)
-        let layout = AudioGeometry.layout(client: client, compact: true, hasDetails: true)
+    /// The numbers are the core's; here they must arrive as AppKit rectangles.
+    func testTheCoreLayoutArrivesAsRectangles() {
+        let layout = AudioGeometry.layout(client: CGSize(width: 660, height: 160), compact: true, hasDetails: true)
+        XCTAssertEqual(layout.bounds, CGRect(x: 16, y: 16, width: 628, height: 128))
         XCTAssertEqual(layout.cover, CGRect(x: 0, y: 0, width: 128, height: 128))
-        XCTAssertEqual(layout.bounds, CGRect(x: 16, y: 16, width: 408, height: 128))
-        XCTAssertEqual(layout.title.minX, 144)
-        XCTAssertEqual(layout.details?.minY, 32)
+        XCTAssertEqual(layout.title, CGRect(x: 144, y: 6, width: 484, height: 26))
+        XCTAssertEqual(layout.details, CGRect(x: 144, y: 32, width: 484, height: 20))
         XCTAssertFalse(layout.centered)
-        // Without details the title moves down to the middle of the two lines.
-        let single = AudioGeometry.layout(client: client, compact: true, hasDetails: false)
-        XCTAssertNil(single.details)
-        XCTAssertEqual(single.title.minY, 16)
-    }
-
-    func testFullscreenLayoutCentresALargeCoverAboveTheBar() {
-        let client = CGSize(width: 1920, height: 1080)
-        let layout = AudioGeometry.layout(client: client, compact: false, hasDetails: true)
-        XCTAssertTrue(layout.centered)
-        XCTAssertEqual(layout.cover.width, 432)
-        XCTAssertEqual(layout.bounds.midX, 960, accuracy: 0.5)
-        let bottom = client.height - Theme.barH - 2 * Theme.barMargin
-        XCTAssertLessThanOrEqual(layout.bounds.maxY, bottom)
-        XCTAssertLessThanOrEqual(layout.bounds.width, 560)
     }
 
     // MARK: Window size

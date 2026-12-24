@@ -369,7 +369,8 @@ impl Scene {
         layer.panel.set_opacity(1.0 - 0.58 * dim)?;
         layer.panel.set_offset(r.x * s, r.y * s)?;
         layer.panel.paint(&self.gfx, (r.w, r.h), s, true, |c| {
-            layout.draw(
+            crate::audio_mode::layout::draw(
+                &layout,
                 c,
                 layer.art.as_ref().map(|(_, bitmap)| bitmap),
                 &ui.title,

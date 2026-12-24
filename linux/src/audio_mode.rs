@@ -5,7 +5,7 @@ use crate::theme;
 use crate::window::Initial;
 use crate::window::{monitor_size, normal_size};
 use adw::prelude::*;
-use lanterna_core::common::audio_window::{fit_width, load_width, save_width};
+use lanterna_core::common::audio_window::{content_height, fit_width, load_width, save_width};
 use lanterna_core::media::profile::WindowLayout;
 
 // ---------------------------------------------------------------------------------- audio window
@@ -70,7 +70,7 @@ pub fn audio_width(remembered: Option<u32>, max: Option<i32>) -> u32 {
 
 /// Window size of the compact window of `width`, under a header bar `top` tall.
 pub fn audio_window_size(width: u32, top: i32) -> (i32, i32) {
-    (width as i32, top + theme::AUDIO_CLIENT_H as i32)
+    (width as i32, top + content_height(None) as i32)
 }
 
 /// Tells where the compact window's width is remembered, and reads it. Called once at start.

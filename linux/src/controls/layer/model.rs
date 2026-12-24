@@ -1,6 +1,7 @@
 //! What the layer shows: the tooltip, the audio view and the model the controller fills in.
 
 use super::*;
+use lanterna_core::common::audio_window::{self, AudioLayout};
 
 /// The seek tooltip: the time (and chapter) under the pointer, with a picture of that moment.
 #[derive(Clone)]
@@ -36,8 +37,8 @@ pub struct AudioView {
 
 impl AudioView {
     /// The geometry of the cover and texts within a layer `w` x `h`.
-    pub fn geometry(&self, w: f32, h: f32) -> layout::AudioGeometry {
-        layout::audio_geometry(
+    pub fn geometry(&self, w: f32, h: f32) -> AudioLayout {
+        audio_window::layout(
             w,
             (h - self.top).max(0.0),
             self.compact,
@@ -46,7 +47,7 @@ impl AudioView {
     }
 
     /// Where the block of the cover and texts is, in layer coordinates.
-    pub fn origin(&self, g: &layout::AudioGeometry) -> (f32, f32) {
+    pub fn origin(&self, g: &AudioLayout) -> (f32, f32) {
         (g.bounds.x, g.bounds.y + self.top)
     }
 }
