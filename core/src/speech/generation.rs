@@ -17,7 +17,7 @@ use super::catalog::WhisperModel;
 use super::coord::{Claim, Feed};
 use super::planner::{self, PlanRequest};
 use super::process::{ExtractError, IDLE_STOP_SECS};
-use super::request::{Completed, OnComplete};
+use super::request::{Completed, OnComplete, Phrases};
 use super::source::spoken_tag;
 use super::whisper::{self, Transcript};
 
@@ -45,6 +45,8 @@ pub struct GenerationConfig<'a> {
     pub language: Option<&'a str>,
     /// The longest line wanted, in characters; `None` leaves it to the recognizer.
     pub max_line: Option<u32>,
+    /// Shapes the lines of a text read on its own; `None` keeps those of a subtitle.
+    pub phrases: Option<Phrases>,
     pub model: WhisperModel,
     /// The playback position, as `f64` bits, kept up to date by the window.
     pub position: &'a AtomicU64,
@@ -134,9 +136,10 @@ pub trait GenerationRuntime {
         wav: &[u8],
         language: Option<&str>,
         max_line: Option<u32>,
+        phrases: Option<Phrases>,
         timeout: Duration,
     ) -> Result<Transcript, SpeechError> {
-        whisper::transcribe(port, wav, language, max_line, timeout)
+        whisper::transcribe(port, wav, language, max_line, phrases, timeout)
     }
 
     /// The clock the loop measures idle time and recognition speed with.
@@ -362,6 +365,7 @@ pub fn run_generation(
             &wav,
             language.as_deref(),
             config.max_line,
+            config.phrases,
             TRANSCRIBE_TIMEOUT,
         ) {
             Ok(t) => t,

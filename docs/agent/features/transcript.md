@@ -5,21 +5,21 @@ description: The text of an audio file with its translation - the state machine 
 tags: [speech, transcript, audio, srt, state-machine, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T22:37:11+01:00
+timestamp: 2026-12-24T23:34:00+01:00
 covers: [core/src/transcript/**, core/src/panels/transcript.rs, core/src/panels/transcript/**]
-src_hash: 3afa49968109
+src_hash: 39e5c1c8b0e1
 ---
 PURPOSE: the text of an audio file (interview, podcast, voice memo) with its translation, to read while listening, copy and save; over the recognition and translation of `core/src/speech`, the same for the three apps.
 ENTRY: core/src/transcript/controller.rs (`Controller::on`, the entry, the recognition, `status`, `lines`, `current`, `can_save`, `busy`, `asks`), controller/types.rs (`Input`, `Action`, `Media`, `Status`, `Unavailable`, `Translation`, `FIRST_SESSION`, `Owner`, `owner`)
 - translation: controller/translation.rs (`translation`, `translate`, `look_up_translation`, `text_grew` over `speech::follow::Follow`, `translate_event`)
-- what the runs are asked with: transcript/mod.rs `caller` (the words of the download questions, "lines of a transcript" for the prompt, nothing saved on completion)
+- what the runs are asked with: transcript/mod.rs `caller` (the words of the download questions, "lines of a transcript" for the prompt, `phrases` of at most 120 wide and 12 s, nothing saved on completion)
 - phrases: core/src/transcript/lines.rs (`Line`, `join`, `line_at`, `to_txt`, `to_srt`)
 - saving: core/src/transcript/save.rs (`Format`, `format_of`, `suggested_name`, `save`)
 - panel: core/src/panels/transcript.rs (`TranscriptPanel`, `View`, `Part`, `Outcome`, `PanelKey`, `Message`, `Label`, `Notice`, `View::of`)
 FLOW:
 1. The app reports `Input::Surroundings` (settings, interface language, casting, `models_deleting`) when they change, the file (`Opening`, `Loaded`, `OpenRefused`, `Closed` with the number of `events::file_changed`), the audio stream, the position, the buttons and the events that `owner` gives to the transcript. There is no driver: the app carries `Recognise`, `Translate`, the stops, the lookups and `ReadCues` out with `speech::runner::Runner`, keeps `KeepTurboSpeed` and `KeepCpuCheck` in the settings, says `ModelsBusy` with the words of the subtitles' `Notice::ModelsBusy`, and draws the read-only answers again on `Changed`.
 2. A readable file (audio, local, with a stream and a known length) is looked up (`LookUp`); a saved text is read (`ReadCues` → `SpeechEvent::Cues`) → `join` → `Line`s; with a text, a saved translation is looked up (`LookUpTranslation`).
-3. `Start` asks for a recognition (lines of at most 400 characters); each `Track` of the run is read again. `Translate` translates the entry of the text into the language of the film subtitles, also while the recognition runs; `can_translate` says whether the button would do anything.
+3. `Start` asks for a recognition (server lines of at most 400 characters, then shaped by the caller's `phrases`, features/speech-generation); each `Track` of the run is read again. `Translate` translates the entry of the text into the language of the film subtitles, also while the recognition runs; `can_translate` says whether the button would do anything.
 4. Save: the app offers `suggested_name(media, format)` → `save(path, lines, translations)` writes what `format_of(path)` says.
 5. `View::of(&Controller)` → `TranscriptPanel::update` → the app paints `buttons`, `message`, `visible_lines`, `thumb`; pointer and keys → `hit` / `click` / `key` / `scroll_by` → `Outcome`; `tick` while `needs_tick`; Copy / Save result → `show_notice`; another file → `new_file`
 CONTRACT: the app measures wrapped text (`measure(text, width)`, passed to every call that can move the list or change its height: `update`, `set_size`, `forget_heights`, `scroll_by`, `key`, `focus_part`, `tick`, `show_notice`) and words the ids of `label` and `Message`; `Failed` and `TranslationFailed` are worded as for film subtitles. `{language}` of Translate and `{percent}` (of `Label` and `Message`) are filled by the app; `StopTranslation` reads `menu_translate_stop` while the transcription has its own Stop; the Language button reads "<menu_speech_language>: <chosen language>" when it fits, else the language alone, and says the whole as tooltip and accessible name. Panel coordinates, list on top, footer at the bottom.

@@ -17,7 +17,7 @@ const OLD: &str = r#"{"result":{"language":"en"},"transcription":[
 
 #[test]
 fn parses_verbose_json() {
-    let t = parse_transcript(VERBOSE.as_bytes(), None).unwrap();
+    let t = parse_transcript(VERBOSE.as_bytes(), None, None).unwrap();
     assert_eq!(t.language.as_deref(), Some("it"));
     assert_eq!(
         t.segments,
@@ -30,7 +30,7 @@ fn parses_verbose_json() {
 
 #[test]
 fn parses_the_older_transcription_shape() {
-    let t = parse_transcript(OLD.as_bytes(), None).unwrap();
+    let t = parse_transcript(OLD.as_bytes(), None, None).unwrap();
     assert_eq!(t.language.as_deref(), Some("en"));
     assert_eq!(
         t.segments,
@@ -47,6 +47,7 @@ fn language_codes_names_and_auto() {
         parse_transcript(
             format!(r#"{{"language":"{l}","segments":[]}}"#).as_bytes(),
             None,
+            None,
         )
         .unwrap()
         .language
@@ -56,7 +57,7 @@ fn language_codes_names_and_auto() {
     assert_eq!(lang("auto"), None);
     assert_eq!(lang(""), None);
     assert_eq!(
-        parse_transcript(br#"{"segments":[]}"#, None)
+        parse_transcript(br#"{"segments":[]}"#, None, None)
             .unwrap()
             .language,
         None
@@ -86,11 +87,13 @@ fn a_language_is_trusted_only_when_whisper_is_sure_and_there_was_speech() {
     );
     let body = br#"{"language":"italian","detected_language_probability":0.55,"segments":[]}"#;
     assert_eq!(
-        parse_transcript(body, None).unwrap().language_probability,
+        parse_transcript(body, None, None)
+            .unwrap()
+            .language_probability,
         Some(0.55)
     );
     assert_eq!(
-        parse_transcript(br#"{"segments":[]}"#, None)
+        parse_transcript(br#"{"segments":[]}"#, None, None)
             .unwrap()
             .language_probability,
         None
@@ -100,15 +103,15 @@ fn a_language_is_trusted_only_when_whisper_is_sure_and_there_was_speech() {
 #[test]
 fn rejects_other_shapes() {
     assert!(matches!(
-        parse_transcript(b"not json", None),
+        parse_transcript(b"not json", None, None),
         Err(SpeechError::Parse(_))
     ));
     assert!(matches!(
-        parse_transcript(br#"{"text":"x"}"#, None),
+        parse_transcript(br#"{"text":"x"}"#, None, None),
         Err(SpeechError::Parse(_))
     ));
     assert!(
-        parse_transcript(br#"{"segments":[{"start":"a"},{"text":1},5]}"#, None)
+        parse_transcript(br#"{"segments":[{"start":"a"},{"text":1},5]}"#, None, None)
             .unwrap()
             .segments
             .is_empty()
@@ -126,6 +129,7 @@ fn a_thank_you_between_other_speech_is_kept_and_a_lone_one_is_dropped() {
     let said = |segments: &str| {
         parse_transcript(
             format!(r#"{{"language":"en","segments":[{segments}]}}"#).as_bytes(),
+            None,
             None,
         )
         .unwrap()
@@ -154,7 +158,7 @@ fn a_thank_you_between_other_speech_is_kept_and_a_lone_one_is_dropped() {
         line(2, "Thank you.")
     );
     assert_eq!(
-        parse_transcript(italian.as_bytes(), None)
+        parse_transcript(italian.as_bytes(), None, None)
             .unwrap()
             .segments
             .len(),
@@ -167,7 +171,7 @@ fn a_thank_you_between_other_speech_is_kept_and_a_lone_one_is_dropped() {
 #[test]
 fn transcribe_posts_the_chunk_and_reads_the_answer() {
     let (port, server) = serve_once(ok_json(VERBOSE));
-    let t = transcribe(port, b"RIFFxxxx", None, None, Duration::from_secs(5)).unwrap();
+    let t = transcribe(port, b"RIFFxxxx", None, None, None, Duration::from_secs(5)).unwrap();
     assert_eq!(t.segments.len(), 2);
     let req = String::from_utf8_lossy(&server.join().unwrap()).into_owned();
     assert!(req.starts_with("POST /inference HTTP/1.1"));
@@ -181,7 +185,7 @@ fn transcribe_posts_the_chunk_and_reads_the_answer() {
     assert!(req.contains("name=\"language\"\r\n\r\nauto"));
 
     let (port, server) = serve_once(ok_json(OLD));
-    transcribe(port, b"x", Some("it"), None, Duration::from_secs(5)).unwrap();
+    transcribe(port, b"x", Some("it"), None, None, Duration::from_secs(5)).unwrap();
     assert!(
         String::from_utf8_lossy(&server.join().unwrap()).contains("name=\"language\"\r\n\r\nit")
     );
@@ -190,7 +194,7 @@ fn transcribe_posts_the_chunk_and_reads_the_answer() {
 /// The request the server receives for a chunk of lines at most `max_line` long.
 fn sent(max_line: Option<u32>) -> String {
     let (port, server) = serve_once(ok_json(OLD));
-    transcribe(port, b"x", None, max_line, Duration::from_secs(5)).unwrap();
+    transcribe(port, b"x", None, max_line, None, Duration::from_secs(5)).unwrap();
     String::from_utf8_lossy(&server.join().unwrap()).into_owned()
 }
 
@@ -216,7 +220,7 @@ fn a_music_mark_alone_is_dropped() {
     let body = br#"{"language":"en","segments":[{"start":0,"end":1,"text":" *Music*"},
         {"start":1,"end":2,"text":" *music* playing next door"}]}"#;
     assert_eq!(
-        parse_transcript(body, None).unwrap().segments,
+        parse_transcript(body, None, None).unwrap().segments,
         vec![Cue::new(1.0, 2.0, "*music* playing next door")]
     );
 }
@@ -225,7 +229,7 @@ fn a_music_mark_alone_is_dropped() {
 fn transcribe_reports_server_errors() {
     let (port, _s) = serve_once(b"HTTP/1.1 500 Oops\r\nContent-Length: 4\r\n\r\nboom".to_vec());
     assert_eq!(
-        transcribe(port, b"x", None, None, Duration::from_secs(5)).unwrap_err(),
+        transcribe(port, b"x", None, None, None, Duration::from_secs(5)).unwrap_err(),
         SpeechError::Status {
             code: 500,
             body: "boom".into()
@@ -300,7 +304,7 @@ fn one_segment(tokens: &[&str], timed: bool) -> Vec<u8> {
 }
 
 fn lines(tokens: &[&str], timed: bool, max_line: Option<u32>) -> Vec<Cue> {
-    parse_transcript(&one_segment(tokens, timed), max_line)
+    parse_transcript(&one_segment(tokens, timed), max_line, None)
         .unwrap()
         .segments
 }
@@ -333,7 +337,7 @@ fn without_word_times_the_time_is_shared_by_characters() {
     // Times that do not advance say nothing, but the words still say where to cut.
     let mut body: Value = serde_json::from_slice(&one_segment(&JAPANESE, true)).unwrap();
     body["segments"][0]["words"][8]["start"] = 0.0.into();
-    let got = parse_transcript(body.to_string().as_bytes(), None).unwrap();
+    let got = parse_transcript(body.to_string().as_bytes(), None, None).unwrap();
     let by_words = vec![
         Cue::new(0.0, 8.0, JAPANESE[..8].concat()),
         Cue::new(8.0, 10.0, JAPANESE[8..].concat()),
@@ -341,7 +345,7 @@ fn without_word_times_the_time_is_shared_by_characters() {
     assert_eq!(got.segments, by_words);
     // Words that are not the text say nothing.
     body["segments"][0]["words"] = serde_json::json!([{"word": "x", "start": 1.0}]);
-    let got = parse_transcript(body.to_string().as_bytes(), None).unwrap();
+    let got = parse_transcript(body.to_string().as_bytes(), None, None).unwrap();
     assert_eq!(got.segments, want);
 }
 
@@ -355,7 +359,7 @@ fn the_wrap_follows_the_limit_of_the_caller() {
     let (port, _server) = serve_once(ok_json(
         std::str::from_utf8(&one_segment(&JAPANESE, true)).unwrap(),
     ));
-    let got = transcribe(port, b"x", None, Some(400), Duration::from_secs(5)).unwrap();
+    let got = transcribe(port, b"x", None, Some(400), None, Duration::from_secs(5)).unwrap();
     assert_eq!(got.segments.len(), 1);
 }
 

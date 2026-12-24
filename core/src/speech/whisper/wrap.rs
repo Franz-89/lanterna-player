@@ -12,7 +12,7 @@ const DEFAULT_LINE: u32 = 60;
 
 /// A character of a script that puts no space between words: Thai, Lao, Tibetan, Myanmar, Khmer,
 /// the Japanese kana and the Chinese characters, with their punctuation. Korean puts spaces.
-fn unspaced(c: char) -> bool {
+pub(super) fn unspaced(c: char) -> bool {
     matches!(c,
         '\u{0E00}'..='\u{0FFF}'
             | '\u{1000}'..='\u{109F}'
@@ -90,7 +90,7 @@ fn timed_tokens<'a>(segment: &'a Value, text: &str) -> Option<Vec<(&'a str, Opti
 
 /// Where `text` may be cut, as byte offsets with the time of the token that starts there: at the
 /// start of a token, or of a character when the tokens are not known. The first is 0.
-fn breaks(segment: &Value, text: &str) -> Vec<(usize, Option<f64>)> {
+pub(super) fn breaks(segment: &Value, text: &str) -> Vec<(usize, Option<f64>)> {
     let tokens = timed_tokens(segment, text).unwrap_or_else(|| {
         text.char_indices()
             .map(|(at, c)| (&text[at..at + c.len_utf8()], None))
