@@ -5,13 +5,13 @@ use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use lanterna_core::input::{Key, Platform};
+use lanterna_core::input::Platform;
 use lanterna_core::panels::WHEEL_STEP;
-use lanterna_core::panels::photo_edit::{EditPanel, KEY_RUN, KeyPress, PartId};
+use lanterna_core::panels::photo_edit::{
+    EditHold, EditKeyDown, EditPanel, KEY_RUN, KeyUse, PartId,
+};
 
-use super::Hold;
-use super::draw::may_need_tip;
-use super::geometry::{cursor_name, edit_key_of, takes_key};
+use super::geometry::cursor_name;
 use crate::app::state::{Drag, Inner, alive};
 use crate::input::commands::{mods_of, to_key};
 use crate::theme;
@@ -49,19 +49,14 @@ impl Inner {
         (shown && self.bar_rect().contains(x, y)) || self.hit(x, y).is_some()
     }
 
-    pub(super) fn edit_hold(&self) -> Option<Hold> {
-        self.photo_edit.borrow().open.as_ref().and_then(|e| e.hold)
+    pub(super) fn edit_hold(&self) -> Option<EditHold> {
+        let edit = self.photo_edit.borrow();
+        edit.open.as_ref().and_then(|e| e.flow.hold())
     }
 
     /// Whether the crop frame is being dragged.
     pub(super) fn edit_framing(&self) -> bool {
-        self.edit_hold() == Some(Hold::Picture)
-    }
-
-    fn set_edit_hold(&self, hold: Option<Hold>) -> Option<Hold> {
-        let mut edit = self.photo_edit.borrow_mut();
-        let editing = edit.open.as_mut()?;
-        std::mem::replace(&mut editing.hold, hold)
+        self.edit_hold() == Some(EditHold::Picture)
     }
 
     /// Hover over the editor. Returns true while the pointer is on the panel.
@@ -69,7 +64,7 @@ impl Inner {
         let (_, on_panel) = self.edit_local(x, y);
         // A drag has its own path.
         if let Some(hold) = self.edit_hold() {
-            return hold == Hold::Panel;
+            return hold == EditHold::Panel;
         }
         let busy = {
             let s = self.s.borrow();
@@ -84,27 +79,13 @@ impl Inner {
 
     fn set_edit_hover(self: &Rc<Self>, at: (f32, f32), on_panel: bool) {
         let (local, _) = self.edit_local(at.0, at.1);
-        let part = self
-            .with_edit(|edit| {
-                if on_panel {
-                    // Nothing is held, so it asks for nothing.
-                    edit.panel.pointer_move(local.0, local.1);
-                    edit.panel.hit(local.0, local.1)
-                } else {
-                    edit.panel.pointer_leave();
-                    None
-                }
-            })
-            .flatten();
-        let changed = {
-            let mut edit = self.photo_edit.borrow_mut();
-            let Some(editing) = edit.open.as_mut() else {
-                return;
-            };
-            std::mem::replace(&mut editing.hovered, part) != part
-        };
+        let changed = self.with_flow(|flow, panel| {
+            // Nothing is held, so nothing is left to do.
+            let (changed, _) = flow.pointer_move(panel, local.0, local.1, on_panel);
+            (changed, flow.hovered())
+        });
         // Most moves change nothing that is painted.
-        if changed {
+        if let Some((true, part)) = changed {
             self.layer.queue_draw();
             self.wait_for_edit_tip(part);
         }
@@ -137,35 +118,19 @@ impl Inner {
                     .map(|l| (l.x, l.y, now.duration_since(l.at)));
                 is_double(last, x, y, Duration::from_millis(within))
             };
-            self.set_edit_hold(Some(Hold::Panel));
             gesture.set_state(gtk::EventSequenceState::Claimed);
             self.cancel_click();
-            self.edit_input(|p| {
-                p.focus_visible = false;
-                if double {
-                    p.double_click(local.0, local.1)
-                } else {
-                    p.pointer_down(local.0, local.1)
-                }
-            });
+            self.edit_do(|flow, panel| ((), flow.pointer_down(panel, local.0, local.1, double)));
             return true;
         }
         if self.on_header(f64::from(x), f64::from(y)) || self.over_controls(x, y) {
             return false;
         }
         let (px, py) = self.image_point((x, y));
-        let mut taken = false;
-        self.edit_input(|p| {
-            p.focus_visible = false;
-            let requests = p.picture_down(px, py);
-            taken = requests.is_some();
-            requests.unwrap_or_default()
-        });
+        let taken = self.edit_do(|flow, panel| flow.picture_down(panel, px, py)) == Some(true);
         if taken {
-            self.set_edit_hold(Some(Hold::Picture));
             gesture.set_state(gtk::EventSequenceState::Claimed);
             self.cancel_click();
-            self.sync_crop_frame();
         }
         taken
     }
@@ -173,14 +138,17 @@ impl Inner {
     /// The pointer moved while the button is down. Returns true when the editor holds it.
     pub(crate) fn edit_drag(self: &Rc<Self>, x: f32, y: f32) -> bool {
         match self.edit_hold() {
-            Some(Hold::Panel) => {
+            Some(EditHold::Panel) => {
                 let (local, _) = self.edit_local(x, y);
-                self.edit_input(|p| p.pointer_move(local.0, local.1));
+                self.edit_do(|flow, panel| {
+                    let (_, todo) = flow.pointer_move(panel, local.0, local.1, true);
+                    ((), todo)
+                });
                 true
             }
-            Some(Hold::Picture) => {
+            Some(EditHold::Picture) => {
                 let (px, py) = self.image_point((x, y));
-                self.edit_input(|p| p.picture_move(px, py).unwrap_or_default());
+                self.edit_do(|flow, panel| ((), flow.picture_move(panel, px, py)));
                 self.sync_edit_cursor();
                 true
             }
@@ -191,16 +159,10 @@ impl Inner {
     /// The button went up. Returns true when it had been pressed on the editor.
     pub(crate) fn edit_release(self: &Rc<Self>, x: f32, y: f32) -> bool {
         let (local, _) = self.edit_local(x, y);
-        let held = self.set_edit_hold(None);
-        match held {
-            Some(Hold::Panel) => {
-                self.edit_input(|p| p.pointer_up(local.0, local.1));
-            }
-            Some(Hold::Picture) => {
-                self.edit_input(|p| p.picture_up().unwrap_or_default());
-            }
-            None => return false,
+        if self.edit_hold().is_none() {
+            return false;
         }
+        self.edit_do(|flow, panel| ((), flow.pointer_up(panel, local.0, local.1)));
         self.sync_crop_frame();
         self.sync_edit_cursor();
         true
@@ -208,8 +170,8 @@ impl Inner {
 
     /// The gesture was cancelled.
     pub(crate) fn edit_cancel(self: &Rc<Self>) {
-        if self.set_edit_hold(None).is_some() {
-            self.edit_input(EditPanel::pointer_cancel);
+        if self.edit_hold().is_some() {
+            self.edit_do(|flow, panel| ((), flow.pointer_cancel(panel)));
             self.sync_crop_frame();
         }
     }
@@ -241,45 +203,29 @@ impl Inner {
         state: gdk::ModifierType,
         repeat: bool,
     ) -> bool {
-        let Some(on_frame) = self.read_edit(|e| e.panel.focus() == PartId::CropFrame) else {
+        if self.read_edit(|_| ()).is_none() {
             return false;
-        };
-        let mods = mods_of(state);
+        }
+        let mut mods = mods_of(state);
         self.wait_for_edit_tip(None);
         let core_key = to_key(key, keycode);
-        if let Some(k) = core_key {
-            // A held Esc leaves one thing, not everything.
-            if k == Key::Escape && repeat {
-                return true;
-            }
-            let mut taken = false;
-            self.edit_input(|p| {
-                let requests = p.editor_key(Platform::Linux, k, mods);
-                taken = requests.is_some();
-                requests.unwrap_or_default()
-            });
-            if taken {
-                return true;
-            }
-        }
-        let delete = matches!(key, gdk::Key::Delete | gdk::Key::KP_Delete);
-        let backwards = mods.shift || key == gdk::Key::ISO_Left_Tab;
-        let Some(edit_key) =
-            edit_key_of(core_key, delete, backwards).filter(|k| takes_key(*k, mods, on_frame))
-        else {
-            return false;
+        // GTK has a key of its own for Shift+Tab.
+        mods.shift |= key == gdk::Key::ISO_Left_Tab;
+        let down = EditKeyDown {
+            key: core_key,
+            delete: matches!(key, gdk::Key::Delete | gdk::Key::KP_Delete),
+            mods,
+            repeat,
         };
-        self.focus_clear();
-        self.edit_input(|p| {
-            p.key(KeyPress {
-                key: edit_key,
-                shift: mods.shift,
-                alt: mods.alt,
-                repeat,
-            })
-        });
-        self.end_key_run_later();
-        true
+        match self.edit_do(|flow, panel| flow.key(panel, Platform::Linux, down)) {
+            Some(KeyUse::Editor) => true,
+            Some(KeyUse::Panel) => {
+                self.focus_clear();
+                self.end_key_run_later();
+                true
+            }
+            Some(KeyUse::Unused) | None => false,
+        }
     }
 
     /// A run of key presses on one part is one step to undo: it ends a moment after the last key.
@@ -322,7 +268,7 @@ impl Inner {
                 e.panel
                     .parts()
                     .iter()
-                    .any(|v| v.id == *id && may_need_tip(v))
+                    .any(|v| v.id == *id && v.may_need_tip())
             })
             .unwrap_or(false)
         });
@@ -378,8 +324,8 @@ impl Inner {
     pub(crate) fn sync_edit_cursor(&self) {
         let mouse = self.s.borrow().mouse;
         let free = match self.edit_hold() {
-            Some(Hold::Panel) => false,
-            Some(Hold::Picture) => true,
+            Some(EditHold::Panel) => false,
+            Some(EditHold::Picture) => true,
             None => {
                 self.editing()
                     && mouse
@@ -431,7 +377,7 @@ impl Inner {
     /// A screen reader sets the value of a slider of the editor. Returns whether it was taken.
     pub(crate) fn edit_set_value(self: &Rc<Self>, id: PartId, value: f64) -> bool {
         let usable = self
-            .read_edit(|e| e.panel.parts().iter().any(|p| p.id == id && p.enabled))
+            .with_flow(|flow, panel| flow.usable_part(panel, id.code()).is_some())
             .unwrap_or(false);
         usable && self.edit_input(|p| p.set_value(id, value))
     }

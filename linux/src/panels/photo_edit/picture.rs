@@ -1,21 +1,16 @@
 //! The picture beside the panel: the room it has in the window, and where it lies for the crop frame.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use adw::prelude::*;
 use gtk::glib;
-use lanterna_core::panels::photo_edit::Tab;
+use lanterna_core::panels::photo_edit::{PICTURE_FOLLOW, PICTURE_FOLLOW_EVERY, SessionId};
 
+use super::EditNews;
 use super::geometry::picture_margin;
-use super::{EditNews, Session};
 use crate::app::controller::Raw;
 use crate::app::state::{Inner, alive};
-
-/// How long after a change the place of the picture is read again, and how often: the player reports the size of its
-/// surface, the zoom and the crop tool a few frames later.
-const FOLLOW: Duration = Duration::from_millis(600);
-const FOLLOW_EVERY: Duration = Duration::from_millis(30);
 
 impl Inner {
     /// Pixels of the picture surface per dip.
@@ -51,8 +46,7 @@ impl Inner {
 
     /// The crop frame is on the picture, or the next click on it picks the gray point.
     fn edit_needs_picture(&self) -> bool {
-        self.read_edit(|e| e.panel.tab() == Tab::Crop || e.panel.picking_gray())
-            .unwrap_or(false)
+        self.read_edit(|e| e.panel.needs_picture()).unwrap_or(false)
     }
 
     /// The picture moves on the surface: its place is read now, and again until the player has followed.
@@ -65,12 +59,12 @@ impl Inner {
             let Some(editing) = edit.open.as_mut() else {
                 return;
             };
-            editing.follow_until = Instant::now() + FOLLOW;
+            editing.follow_until = Instant::now() + PICTURE_FOLLOW;
             editing.follow_timer.is_none()
         };
         if start_timer {
             let weak = Rc::downgrade(self);
-            let id = glib::timeout_add_local(FOLLOW_EVERY, move || {
+            let id = glib::timeout_add_local(PICTURE_FOLLOW_EVERY, move || {
                 let mut go = glib::ControlFlow::Break;
                 alive(&weak, |i| go = i.on_edit_follow_timer());
                 go
@@ -121,7 +115,7 @@ impl Inner {
             });
     }
 
-    pub(super) fn on_edit_picture(self: &Rc<Self>, session: Session, rect: Option<[f64; 4]>) {
+    pub(super) fn on_edit_picture(self: &Rc<Self>, session: SessionId, rect: Option<[f64; 4]>) {
         if !self.is_session(session) {
             return;
         }
