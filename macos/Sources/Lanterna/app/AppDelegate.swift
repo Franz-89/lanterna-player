@@ -232,6 +232,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 systemRecents.clear()
             }
         case .clearerDialogue: controls.clearerDialogueNotice()
+        case .windowSize:
+            // The open video takes the new size; a model keeps the window as the user has it.
+            guard controls.hasMedia, let info = controls.info, info.profile.renderer != .model else { break }
+            window.refit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original)
         default: break
         }
     }
@@ -387,6 +391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     // A window the user shaped (Custom) or one picture after another keeps its size; only its shape is learned.
                     window.keepSize(forVideo: info.displaySize)
                 }
+            } else if isModel {
+                window.deferredFit = nil
             }
             let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             window.title = profile.session == .music ? Strings.audioWindowTitle(title: title, artist: info.artist) : title

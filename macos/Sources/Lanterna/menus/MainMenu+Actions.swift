@@ -150,6 +150,7 @@ extension MainMenu {
         aspect = choice
         let ratio = choice.ratio
         player()?.run("aspect ratio") { try $0.setAspectOverride(ratio: ratio) }
+        window.setForcedAspect(ratio.map { CGFloat($0) })
         controls.osd(Strings.aspectRatio(choice.label))
     }
 

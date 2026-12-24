@@ -132,6 +132,7 @@ extension AppDelegate {
         nowPlaying?.mediaCleared()
         updateSleepInhibitor()
         covers.cancel()
+        window.deferredFit = nil
         window.setLayout(.full)
         controls.mediaFailed()
         showEmptyState(true)

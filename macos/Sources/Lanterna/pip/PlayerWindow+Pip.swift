@@ -23,10 +23,10 @@ extension PlayerWindow {
     /// and a window to take it from.
     var canEnterPip: Bool { videoSize != nil && pipAllowed }
 
-    /// The shape of the compact window: the video's, or 16:9 for a 360 video (which fills any shape).
+    /// The shape of the compact window: the aspect forced from the menu, else the video's; 16:9 for a 360 video (which
+    /// fills any shape).
     private var pipAspect: CGFloat {
-        guard aspectLocked, let videoSize, videoSize.height > 0 else { return 16.0 / 9.0 }
-        return videoSize.width / videoSize.height
+        PipGeometry.aspect(forced: forcedAspect, locked: aspectLocked, video: videoSize)
     }
 
     func togglePip() {
@@ -80,7 +80,9 @@ extension PlayerWindow {
         }
         contentMinSize = saved.minSize
         applyAspect()
-        setFrame(saved.frame, display: true, animate: animated)
+        setFrame(saved.frame, display: true, animate: animated && deferredFit == nil)
+        // A video that arrived meanwhile sizes the normal window now (fullscreen comes back after it).
+        runDeferredFit()
         NotificationCenter.default.post(name: Self.pipDidChange, object: self)
         if saved.wasFullScreen, animated {
             DispatchQueue.main.async { [weak self] in self?.toggleFullScreen(nil) }
@@ -89,10 +91,12 @@ extension PlayerWindow {
 
     /// Fullscreen has ended: a Picture-in-Picture that was waiting for it starts now.
     func noteDidExitFullScreen() {
+        leavingFullScreen = false
         // After the system has put the frame back, not during the transition.
         DispatchQueue.main.async { [weak self] in
             self?.fitToAudioIfPending()
             self?.restoreVideoWindow()
+            self?.runDeferredFit()
         }
         guard pipAfterFullScreen else { return }
         pipAfterFullScreen = false

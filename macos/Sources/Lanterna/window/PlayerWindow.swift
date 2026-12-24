@@ -34,8 +34,10 @@ final class PlayerWindow: NSWindow {
     var unzoomedFrame: NSRect?
     /// Audio ended while fullscreen or zoomed: the video window's frame is put back when that ends.
     var videoRestorePending = false
-    /// The video that arrived while the window could not be resized (fullscreen, zoomed): fitted when it can.
+    /// The video that arrived while the window could not be resized (fullscreen, zoomed, compact): fitted when it can.
     var deferredFit: (size: NSSize, mode: WindowSize)?
+    /// Fullscreen is ending: the window is still animating back to its frame.
+    var leavingFullScreen = false
 
     init() {
         let screen = NSScreen.main ?? NSScreen.screens[0]
@@ -74,7 +76,8 @@ final class PlayerWindow: NSWindow {
         videoSize = size
         applyAspect()
         if pipSaved != nil {
-            // Another file while compact: same width, new shape.
+            // Another file while compact: same width, new shape; the normal window is sized when it is back.
+            deferredFit = (size, mode)
             refitPip()
             return
         }
@@ -115,10 +118,33 @@ final class PlayerWindow: NSWindow {
         setFrame(frame, display: true)
     }
 
+    /// The "Window size" setting changed: the open video is sized again. Custom leaves the window alone and drops a
+    /// fit that was waiting; the compact window is not touched. A window that cannot be resized now (fullscreen,
+    /// zoomed, Picture-in-Picture) is sized when it can.
+    func refit(toVideo size: NSSize, mode: WindowSize) {
+        switch WindowSizing.refitAction(mode: mode, compactLayout: windowLayout == .compact) {
+        case .dropPending: deferredFit = nil
+        case .none: break
+        case .fit: fit(toVideo: size, mode: mode)
+        }
+    }
+
+    /// Runs the fit that waited for the window to be normal again, once.
+    func runDeferredFit() {
+        guard let deferred = deferredFit,
+            WindowSizing.deferredFitDue(
+                compactLayout: windowLayout == .compact, pip: isPip, fullScreen: styleMask.contains(.fullScreen),
+                zoomed: isZoomed, leavingFullScreen: leavingFullScreen)
+        else { return }
+        deferredFit = nil
+        fit(toVideo: deferred.size, mode: deferred.mode)
+    }
+
     /// A picture replaces a picture, or is turned: the window keeps its size and only learns the new shape.
     func keepSize(forVideo size: NSSize) {
         guard size.width > 0, size.height > 0 else { return }
         videoSize = size
+        deferredFit = nil
         applyAspect()
         if pipSaved != nil { refitPip() }
     }
@@ -143,6 +169,8 @@ final class PlayerWindow: NSWindow {
 
     var videoSize: NSSize?
     var aspectLocked = true
+    /// The aspect ratio (width / height) forced from the menu; `nil` for Auto. It stays across files.
+    var forcedAspect: CGFloat?
     /// A 3D model is open: it has no shape of its own, so the window keeps the shape the user gave it instead of the
     /// aspect ratio of a video seen before.
     var modelOpen = false {
@@ -156,6 +184,12 @@ final class PlayerWindow: NSWindow {
         applyAspect()
     }
 
+    /// The aspect ratio menu changed: an open Picture-in-Picture window follows the new shape.
+    func setForcedAspect(_ ratio: CGFloat?) {
+        forcedAspect = ratio
+        if isPip, videoSize != nil { refitPip() }
+    }
+
     func applyAspect() {
         if aspectLocked, !modelOpen, windowLayout != .compact, let videoSize {
             contentAspectRatio = videoSize
@@ -167,6 +201,8 @@ final class PlayerWindow: NSWindow {
 
     /// Called by the delegate when the user starts dragging a window edge.
     func noteUserResize() { if windowLayout != .compact { userResized = true } }
+
+    func noteWillExitFullScreen() { leavingFullScreen = true }
 
     func noteWillEnterFullScreen() {
         frameBeforeFullScreen = frame

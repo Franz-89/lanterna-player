@@ -64,6 +64,19 @@ extension PlayerController {
         }
     }
 
+    /// Reads the subtitle text mpv has for the current moment (empty when there is none); `done` runs on the main thread.
+    func readSubtitleText(done: @escaping (String) -> Void) {
+        run("read subtitle text") { player in
+            let text = (try? player.mpvProperty(name: "sub-text")) ?? ""
+            DispatchQueue.main.async { done(text) }
+        }
+    }
+
+    /// Lets mpv draw its own subtitles or not (a 360 video has them drawn flat by the host).
+    func setSubtitlesDrawn(_ drawn: Bool) {
+        run("subtitle visibility") { try $0.setMpvProperty(name: "sub-visibility", value: drawn ? "yes" : "no") }
+    }
+
     func readFilePreferences(path: String, done: @escaping (FilePrefs) -> Void) {
         run("read preferences") { player in
             guard player.state().path == path else { return }

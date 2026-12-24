@@ -69,6 +69,7 @@ extension PlayerWindow {
         if windowLayout != .compact, !isPip, !styleMask.contains(.fullScreen), !isZoomed { unzoomedFrame = frame }
         fitToAudioIfPending()
         restoreVideoWindow()
+        runDeferredFit()
     }
 
     /// Gives the window the compact size at its current position.

@@ -203,6 +203,8 @@ final class ControlsController: NSObject {
         super.init()
         window.acceptsMouseMovedEvents = true
         look.on360Changed = { [weak window] sphere in window?.setAspectLocked(!sphere) }
+        look.subtitleText = { [weak self] text in self?.view.sphereSubtitles.text = text }
+        subtitleLift.onProgress = { [weak self] progress in self?.view.sphereSubtitles.progress = progress }
         wireBar()
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowResignedKey(_:)), name: NSWindow.didResignKeyNotification, object: window)

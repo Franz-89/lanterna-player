@@ -14,6 +14,10 @@ extension AppDelegate {
         window.noteWillEnterFullScreen()
     }
 
+    func windowWillExitFullScreen(_ notification: Notification) {
+        window.noteWillExitFullScreen()
+    }
+
     func windowDidExitFullScreen(_ notification: Notification) {
         window.noteDidExitFullScreen()
     }

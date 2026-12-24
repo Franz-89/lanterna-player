@@ -57,15 +57,10 @@ extension SettingsContentView {
         if row.isNote { return drawNote(ctx, row, r, top: top, hairline: hairline) }
         if case .toggle = row.control {} else {
             drawText(row.label, in: CGRect(x: r.minX, y: top, width: r.width, height: 21), font: body, color: Theme.text, alignment: .left)
-            if let detail = row.detail {
+            if let text = row.hintText {
                 drawText(
-                    detail, in: CGRect(x: r.minX, y: top + 21, width: r.width, height: row.hintHeight), font: small, color: Theme.textDim,
+                    text, in: CGRect(x: r.minX, y: top + 21, width: row.hintWidth, height: row.hintHeight), font: small, color: Theme.textDim,
                     alignment: .left, wrap: true)
-            } else if let hint = row.hint {
-                // One line each: the reasons a choice is unavailable come one under the other.
-                for (n, line) in hint.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-                    drawText(String(line), in: CGRect(x: r.minX, y: top + 21 + 18 * CGFloat(n), width: r.width, height: 18), font: small, color: Theme.textDim, alignment: .left)
-                }
             }
             fill(ctx, r, radius: radius, Theme.buttonBg)
             stroke(ctx, r, radius: radius, width: hairline, Theme.buttonBorder)
@@ -156,8 +151,10 @@ extension SettingsContentView {
             fill(ctx, r.insetBy(dx: -8, dy: 0), radius: Theme.controlRadius, bg.faded(0.55))
         }
         drawText(row.label, in: CGRect(x: r.minX, y: top + 8, width: r.width - 64, height: 22), font: body, color: Theme.text, alignment: .left)
-        if let hint = row.hint {
-            drawText(hint, in: CGRect(x: r.minX, y: top + 29, width: r.width - 64, height: 20), font: small, color: Theme.textDim, alignment: .left)
+        if let text = row.hintText {
+            drawText(
+                text, in: CGRect(x: r.minX, y: top + 29, width: row.hintWidth, height: row.hintHeight), font: small, color: Theme.textDim,
+                alignment: .left, wrap: true)
         }
         let pill = CGRect(x: r.maxX - Theme.switchW, y: r.midY - Theme.switchH / 2, width: Theme.switchW, height: Theme.switchH)
         let rad = pill.height / 2

@@ -218,10 +218,7 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
     func play() { coordinator?.play() }
     func pause() { coordinator?.pause() }
     func seek(to seconds: Double) { coordinator?.seek(secs: seconds) }
-    func seekRelative(_ seconds: Double) {
-        guard let session else { return }
-        coordinator?.seek(secs: session.position + seconds)
-    }
+    func seekRelative(_ seconds: Double) { coordinator?.seekBy(secs: seconds) }
     func setVolume(_ volume: Double) { coordinator?.setVolume(volume: volume) }
     func setMuted(_ muted: Bool) {
         guard let session, session.muted != muted else { return }

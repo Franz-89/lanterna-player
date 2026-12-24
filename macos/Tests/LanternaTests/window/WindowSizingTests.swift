@@ -80,6 +80,36 @@ final class WindowSizingTests: XCTestCase {
         XCTAssertEqual(frame.maxY, work.maxY)
     }
 
+    func testASizeSettingChangeFitsExceptForCustomAndTheCompactWindow() {
+        XCTAssertEqual(WindowSizing.refitAction(mode: .original, compactLayout: false), .fit)
+        XCTAssertEqual(WindowSizing.refitAction(mode: .half, compactLayout: true), .none)
+        XCTAssertEqual(WindowSizing.refitAction(mode: .custom, compactLayout: false), .dropPending)
+        XCTAssertEqual(WindowSizing.refitAction(mode: .custom, compactLayout: true), .dropPending)
+    }
+
+    func testAWaitingFitRunsOnlyInANormalWindow() {
+        func due(compact: Bool = false, pip: Bool = false, fullScreen: Bool = false, zoomed: Bool = false, leaving: Bool = false) -> Bool {
+            WindowSizing.deferredFitDue(compactLayout: compact, pip: pip, fullScreen: fullScreen, zoomed: zoomed, leavingFullScreen: leaving)
+        }
+        XCTAssertTrue(due())
+        XCTAssertFalse(due(compact: true))
+        XCTAssertFalse(due(pip: true))
+        XCTAssertFalse(due(fullScreen: true))
+        XCTAssertFalse(due(zoomed: true))
+        XCTAssertFalse(due(leaving: true))
+    }
+
+    @MainActor
+    func testACustomSettingDropsAWaitingFitAndAnotherFileReplacesIt() {
+        let window = PlayerWindow()
+        window.deferredFit = (NSSize(width: 640, height: 360), .original)
+        window.refit(toVideo: NSSize(width: 640, height: 360), mode: .custom)
+        XCTAssertNil(window.deferredFit)
+        window.deferredFit = (NSSize(width: 640, height: 360), .original)
+        window.keepSize(forVideo: NSSize(width: 100, height: 200))
+        XCTAssertNil(window.deferredFit)
+    }
+
     @MainActor
     func testAnUnknownVideoSizeLeavesTheWindowAloneWhenTurned() {
         let window = PlayerWindow()
