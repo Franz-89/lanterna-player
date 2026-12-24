@@ -126,15 +126,36 @@ fn check(state: &State, translation: Translation, shown: &[Line], can_save: bool
         };
         assert_eq!(panel.click(part), outcome, "{case} {part:?}");
     }
+    let ids: Vec<&str> = expected
+        .iter()
+        .map(|part| panel.label(*part).unwrap().id)
+        .collect();
+    for (i, id) in ids.iter().enumerate() {
+        assert!(!ids[i + 1..].contains(id), "{case}: two buttons say {id}");
+    }
     let start = start_label.filter(|_| expected.contains(&Start));
-    assert_eq!(panel.label(Start), start, "{case}");
+    assert_eq!(panel.label(Start).map(|l| l.id), start, "{case}");
     if expected.contains(&Translate) {
         let label = if translation == Translation::SameLanguage {
             "transcript_same_language"
         } else {
             "transcript_translate"
         };
-        assert_eq!(panel.label(Translate), Some(label), "{case}");
+        assert_eq!(panel.label(Translate).map(|l| l.id), Some(label), "{case}");
+    }
+    if expected.contains(&StopTranslation) {
+        let label = if matches!(status, Status::Working { .. }) {
+            Label {
+                id: "menu_translate_stop",
+                percent: Some(7),
+            }
+        } else {
+            Label {
+                id: "transcript_stop",
+                percent: None,
+            }
+        };
+        assert_eq!(panel.label(StopTranslation), Some(label), "{case}");
     }
 
     let translating = match translation {

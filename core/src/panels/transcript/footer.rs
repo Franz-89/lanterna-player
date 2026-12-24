@@ -3,10 +3,16 @@
 //! is being made, stay and are off.
 //!
 //! The first row has the message, then the second button of the translation when there are two, then what starts
-//! or stops the transcription. The second row has the button of the translation, Copy and Save.
+//! or stops the transcription. The second row has the button of the translation, Copy and Save. A failure that
+//! would share the first row with two buttons has a row of its own above them.
+//!
+//! A [`Notice`] takes the place of the message of the state for a while.
+
+use std::time::Duration;
 
 use super::{Part, View};
 use crate::controls::Rect;
+use crate::controls::notice::Severity;
 use crate::panels::BOTTOM_GAP;
 use crate::speech::run::{Fail, Phase, TFail, TPhase};
 use crate::theme::{AUDIO_BUTTON_SIZE, AUDIO_PAD};
@@ -36,11 +42,50 @@ pub enum Message {
     TranslationFailed(TFail),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Label {
+    pub id: &'static str,
+    /// What goes in the `{percent}` of the words, for the ids that have one.
+    pub percent: Option<u8>,
+}
+
+/// What Copy and Save came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    Copied,
+    CopyFailed,
+    Saved,
+    SaveFailed,
+}
+
+impl Notice {
+    fn id(self) -> &'static str {
+        match self {
+            Notice::Copied => "transcript_copied",
+            Notice::CopyFailed => "transcript_copy_failed",
+            Notice::Saved => "transcript_saved",
+            Notice::SaveFailed => "transcript_save_failed",
+        }
+    }
+
+    /// As long as the pills over the video stay: an error is read, a success glanced at.
+    pub(super) fn hold(self) -> Duration {
+        match self {
+            Notice::Copied | Notice::Saved => Severity::Info.hold(),
+            Notice::CopyFailed | Notice::SaveFailed => Severity::Error.hold(),
+        }
+    }
+
+    fn failed(self) -> bool {
+        matches!(self, Notice::CopyFailed | Notice::SaveFailed)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Button {
     part: Part,
     enabled: bool,
-    label: &'static str,
+    label: Label,
     rect: Rect,
 }
 
@@ -50,15 +95,16 @@ pub(super) struct Footer {
     buttons: Vec<Button>,
     first_row: usize,
     message: Option<Message>,
+    notice: Option<Notice>,
     has_lines: bool,
     message_rect: Option<Rect>,
 }
 
-fn button(part: Part, enabled: bool, label: &'static str) -> Button {
+fn button(part: Part, enabled: bool, id: &'static str) -> Button {
     Button {
         part,
         enabled,
-        label,
+        label: Label { id, percent: None },
         rect: Rect::new(0.0, 0.0, 0.0, 0.0),
     }
 }
@@ -117,8 +163,16 @@ impl Footer {
         let mut buttons = Vec::new();
 
         let translate = match view.translation {
-            Translation::Working { .. } => {
-                Some(button(Part::StopTranslation, true, "transcript_stop"))
+            Translation::Working { percent, .. } => {
+                let mut stop = button(Part::StopTranslation, true, "transcript_stop");
+                // Beside the Stop of the transcription it has to say which one it is.
+                if matches!(view.status, Status::Working { .. }) {
+                    stop.label = Label {
+                        id: "menu_translate_stop",
+                        percent: Some(percent),
+                    };
+                }
+                Some(stop)
             }
             Translation::Ready => None,
             _ if !has_lines || matches!(view.status, Status::Unavailable(_)) => None,
@@ -160,18 +214,38 @@ impl Footer {
             buttons,
             first_row,
             message: message(view.status, view.translation),
+            notice: None,
             has_lines,
             message_rect: None,
         }
     }
 
+    /// Takes effect at the next [`Self::lay_out`].
+    pub(super) fn set_notice(&mut self, notice: Option<Notice>) {
+        self.notice = notice;
+    }
+
+    /// True when the message has a row above the buttons: a failure beside two of them would be cut.
+    fn message_above(&self) -> bool {
+        let failed = match self.notice {
+            Some(notice) => notice.failed(),
+            None => matches!(
+                self.message,
+                Some(Message::Failed(_) | Message::TranslationFailed(_))
+            ),
+        };
+        failed && self.has_lines && self.first_row >= 2
+    }
+
     /// True when the first row is there: for its buttons, or for a message beside the lines.
     fn has_first_row(&self) -> bool {
-        self.first_row > 0 || (self.has_lines && self.message.is_some())
+        self.first_row > 0 || (self.has_lines && self.message().is_some())
     }
 
     fn rows(&self) -> u8 {
-        u8::from(self.has_first_row()) + u8::from(self.buttons.len() > self.first_row)
+        u8::from(self.message_above())
+            + u8::from(self.has_first_row())
+            + u8::from(self.buttons.len() > self.first_row)
     }
 
     /// Where the footer of a panel `height` tall starts: its bottom when there is none.
@@ -184,8 +258,11 @@ impl Footer {
 
     pub(super) fn lay_out(&mut self, width: f32, height: f32) {
         let inner = (width - 2.0 * AUDIO_PAD).max(0.0);
-        let first_y = self.top(height) + GAP;
+        let message_y = self.top(height) + GAP;
+        let above = self.message_above();
+        let first_y = message_y + if above { BUTTON_H + GAP } else { 0.0 };
         let has_first_row = self.has_first_row();
+        let has_message = self.message().is_some();
         let (first, second) = self.buttons.split_at_mut(self.first_row);
 
         // From the right: the action, then what comes before it.
@@ -195,7 +272,7 @@ impl Footer {
         };
         // They give up width together when the message would have too little.
         let sum: f32 = first.iter().map(|b| wanted(b.part)).sum();
-        let kept = if self.message.is_some() && self.has_lines {
+        let kept = if has_message && self.has_lines && !above {
             MESSAGE_MIN_W + GAP
         } else {
             0.0
@@ -208,8 +285,10 @@ impl Footer {
             b.rect = Rect::new(right - w, first_y, w, BUTTON_H);
             right -= w + GAP;
         }
-        self.message_rect = (has_first_row && self.message.is_some())
-            .then(|| Rect::new(AUDIO_PAD, first_y, (right - AUDIO_PAD).max(0.0), BUTTON_H));
+        self.message_rect = (has_first_row && has_message).then(|| {
+            let end = if above { AUDIO_PAD + inner } else { right };
+            Rect::new(AUDIO_PAD, message_y, (end - AUDIO_PAD).max(0.0), BUTTON_H)
+        });
 
         // Shares of the second row: the translation twice that of Copy and Save.
         let share = |part| match part {
@@ -246,12 +325,14 @@ impl Footer {
         self.find(part).is_some_and(|b| b.enabled)
     }
 
-    pub(super) fn label(&self, part: Part) -> Option<&'static str> {
+    pub(super) fn label(&self, part: Part) -> Option<Label> {
         self.find(part).map(|b| b.label)
     }
 
     pub(super) fn message(&self) -> Option<Message> {
-        self.message
+        self.notice
+            .map(|notice| Message::Text(notice.id()))
+            .or(self.message)
     }
 
     pub(super) fn message_rect(&self) -> Option<Rect> {

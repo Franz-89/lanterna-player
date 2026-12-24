@@ -19,7 +19,7 @@ mod footer;
 mod keys;
 mod rows;
 
-pub use footer::Message;
+pub use footer::{Label, Message, Notice};
 pub use keys::{Outcome, PanelKey};
 
 use footer::Footer;
@@ -88,6 +88,8 @@ pub struct TranscriptPanel {
     pub pressed: Option<Part>,
     rows: Rows,
     footer: Footer,
+    /// The notice that shows, and until when.
+    notice: Option<(Notice, Instant)>,
     current: Option<usize>,
     following: Following,
     scroll: f32,
@@ -113,6 +115,7 @@ impl TranscriptPanel {
             pressed: None,
             rows: Rows::new(width),
             footer: Footer::default(),
+            notice: None,
             current: None,
             following: Following::On,
             scroll: 0.0,
@@ -129,6 +132,7 @@ impl TranscriptPanel {
     ) {
         let resumed = self.advance(now);
         let before = self.place();
+        self.expire(now);
         let current = view.current.filter(|i| *i < view.lines.len());
         let first_change = self.rows.first_change(view.lines, view.translations);
         // At the top with nothing playing yet, lines added before the first stay in sight.
@@ -141,6 +145,8 @@ impl TranscriptPanel {
         }
         self.current = current;
         self.footer = Footer::new(&view);
+        self.footer
+            .set_notice(self.notice.map(|(notice, _)| notice));
         self.footer.lay_out(self.width, self.height);
         self.restore(anchor);
         self.mend_focus();
@@ -267,7 +273,7 @@ impl TranscriptPanel {
     }
 
     /// The id of the words on a button; `None` for a line and for a part that does not exist.
-    pub fn label(&self, part: Part) -> Option<&'static str> {
+    pub fn label(&self, part: Part) -> Option<Label> {
         self.footer.label(part)
     }
 
@@ -324,6 +330,40 @@ impl TranscriptPanel {
         (self.rows.total() - f64::from(self.list_rect().h)).max(0.0) as f32
     }
 
+    /// Shows what Copy or Save came to in the place of the message, until [`Self::tick`] finds its time over.
+    /// A newer one replaces it.
+    pub fn show_notice(&mut self, notice: Notice, now: Instant) {
+        let before = self.place();
+        let until = now.checked_add(notice.hold()).unwrap_or(now);
+        self.set_notice(Some((notice, until)));
+        self.follow(before);
+    }
+
+    /// Another file is open: nothing of the one before stays. [`Self::update`] gives the new one.
+    pub fn new_file(&mut self) {
+        *self = TranscriptPanel::new(self.width, self.height);
+    }
+
+    fn set_notice(&mut self, notice: Option<(Notice, Instant)>) {
+        self.notice = notice;
+        self.footer.set_notice(notice.map(|(notice, _)| notice));
+        self.footer.lay_out(self.width, self.height);
+    }
+
+    /// True when a notice was over and is gone.
+    fn expire(&mut self, now: Instant) -> bool {
+        let over = self.notice.is_some_and(|(_, until)| now >= until);
+        if over {
+            self.set_notice(None);
+        }
+        over
+    }
+
+    #[cfg(test)]
+    fn touched(&self) -> usize {
+        self.rows.touched
+    }
+
     /// The thumb of the scroll bar, when the lines do not fit.
     pub fn thumb(&self) -> Option<Rect> {
         let list = self.list_rect();
@@ -344,26 +384,38 @@ impl TranscriptPanel {
         self.following = Following::Paused(Some(resume_time(now)));
     }
 
-    /// True while a scroll by hand keeps the list from following: keep calling [`Self::tick`].
+    /// True while a scroll by hand, or the keys, keep the list from following.
     pub fn paused(&self) -> bool {
         self.following != Following::On
     }
 
-    /// When following resumes; `None` while it is on, and until a `tick` after the keys moved the list.
-    pub fn resume_at(&self) -> Option<Instant> {
+    /// True while something waits for the time to pass, a pause or a notice: keep calling [`Self::tick`].
+    pub fn needs_tick(&self) -> bool {
+        self.paused() || self.notice.is_some()
+    }
+
+    /// When [`Self::tick`] has something to do; `None` when nothing waits, and when the keys moved the list
+    /// and the pause has no time yet: tick soon.
+    pub fn next_tick(&self) -> Option<Instant> {
+        let notice = self.notice.map(|(_, until)| until);
         match self.following {
-            Following::Paused(at) => at,
-            Following::On => None,
+            Following::On => notice,
+            Following::Paused(None) => None,
+            Following::Paused(Some(at)) => Some(notice.map_or(at, |until| until.min(at))),
         }
     }
 
-    /// True when following resumed: draw again.
+    /// True when following resumed or a notice went: draw again.
     pub fn tick(&mut self, now: Instant) -> bool {
+        let before = self.place();
         let resumed = self.advance(now);
+        let expired = self.expire(now);
         if resumed {
             self.reveal_current();
+        } else if expired {
+            self.follow(before);
         }
-        resumed
+        resumed || expired
     }
 
     /// Ends a pause that is over, or dates one that began without a time.
@@ -425,7 +477,8 @@ impl TranscriptPanel {
         if let Some((start, into)) = anchor
             && let Some(index) = rows::starting_near(self.rows.lines(), start)
         {
-            let into = into.min(self.rows.height(index));
+            // The row may have shrunk: the list stays inside it.
+            let into = into.min((self.rows.height(index) - 1.0).max(0.0));
             self.scroll = (self.rows.top(index) + f64::from(into)) as f32;
         }
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());

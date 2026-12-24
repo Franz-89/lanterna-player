@@ -43,6 +43,9 @@ pub(super) struct Rows {
     measured: HashMap<String, f32>,
     /// The rows are not measured at the present width and fonts.
     stale: bool,
+    /// The lines measured again, or looked up again, since the start.
+    #[cfg(test)]
+    pub(super) touched: usize,
 }
 
 /// The line whose start is closest to `time`, the earlier of two as close. `lines` are ordered by start.
@@ -94,6 +97,8 @@ impl Rows {
             text_w: text_width(panel_w),
             measured: HashMap::new(),
             stale: false,
+            #[cfg(test)]
+            touched: 0,
         }
     }
 
@@ -147,7 +152,8 @@ impl Rows {
         })
     }
 
-    /// Takes `lines`, which are the ones held up to `from`.
+    /// Takes `lines`, which are the ones held up to `from`. After it only the lines that differ are measured,
+    /// unless the translations or the fonts changed.
     pub(super) fn replace(
         &mut self,
         lines: &[Line],
@@ -155,11 +161,26 @@ impl Rows {
         from: usize,
         measure: &mut dyn FnMut(&str, f32) -> f32,
     ) {
-        let from = from.min(self.lines.len()).min(lines.len());
-        self.lines.truncate(from);
-        self.lines.extend_from_slice(&lines[from..]);
+        let all = self.stale || translations != self.translations;
         self.translations = translations;
-        self.measure_from(from, measure);
+        let held = self.lines.len().min(lines.len());
+        let from = if all { 0 } else { from.min(held) };
+        self.lines.truncate(held);
+        self.heights.truncate(held);
+        for (index, line) in lines.iter().enumerate().take(held).skip(from) {
+            if all || self.lines[index] != *line {
+                self.lines[index].clone_from(line);
+                self.heights[index] = self.measure_line(index, measure);
+            }
+        }
+        for line in &lines[held..] {
+            self.lines.push(line.clone());
+            let heights = self.measure_line(self.lines.len() - 1, measure);
+            self.heights.push(heights);
+        }
+        self.add_up(from);
+        self.stale = false;
+        self.prune();
     }
 
     pub(super) fn set_width(&mut self, panel_w: f32, measure: &mut dyn FnMut(&str, f32) -> f32) {
@@ -169,7 +190,11 @@ impl Rows {
             self.forget();
         }
         if self.stale {
-            self.measure_from(0, measure);
+            for index in 0..self.heights.len() {
+                self.heights[index] = self.measure_line(index, measure);
+            }
+            self.add_up(0);
+            self.stale = false;
         }
     }
 
@@ -178,24 +203,29 @@ impl Rows {
         self.stale = true;
     }
 
-    fn measure_from(&mut self, from: usize, measure: &mut dyn FnMut(&str, f32) -> f32) {
-        self.heights.truncate(from);
+    fn measure_line(&mut self, index: usize, measure: &mut dyn FnMut(&str, f32) -> f32) -> Heights {
+        #[cfg(test)]
+        {
+            self.touched += 1;
+        }
+        let line = &self.lines[index];
+        let text = height_of(&mut self.measured, &line.text, self.text_w, measure);
+        let translation = line
+            .translation
+            .as_deref()
+            .filter(|_| self.translations)
+            .map(|t| height_of(&mut self.measured, t, self.text_w, measure));
+        Heights { text, translation }
+    }
+
+    /// Adds up the tops again from the row `from`.
+    fn add_up(&mut self, from: usize) {
         self.tops.truncate(from + 1);
         let mut top = self.total();
-        for line in &self.lines[from..] {
-            let text = height_of(&mut self.measured, &line.text, self.text_w, measure);
-            let translation = line
-                .translation
-                .as_deref()
-                .filter(|_| self.translations)
-                .map(|t| height_of(&mut self.measured, t, self.text_w, measure));
-            let heights = Heights { text, translation };
+        for heights in &self.heights[from..] {
             top += f64::from(heights.row());
-            self.heights.push(heights);
             self.tops.push(top);
         }
-        self.stale = false;
-        self.prune();
     }
 
     fn prune(&mut self) {

@@ -5,6 +5,8 @@ use crate::speech::install::Part as Download;
 use crate::speech::run::{Fail, Phase, TFail, TPhase};
 use crate::transcript::controller::Unavailable;
 
+mod notices;
+mod rows;
 mod states;
 
 /// A character is 7 wide and a line of text 18 tall.
@@ -109,6 +111,22 @@ fn the_footer_fits_at_the_minimum_width() {
                 &all[..],
             ),
             (Status::Empty, Translation::None, &all[..0]),
+            (
+                Status::Working {
+                    phase: Phase::Generating,
+                    percent: 34,
+                },
+                Translation::Working {
+                    phase: TPhase::Translating,
+                    percent: 100,
+                },
+                &all[..],
+            ),
+            (
+                Status::Stopped { percent: 40 },
+                Translation::Failed(TFail::Engine),
+                &all[..],
+            ),
         ] {
             let mut panel = TranscriptPanel::new(432.0, height);
             let v = View {
@@ -136,7 +154,13 @@ fn the_footer_fits_at_the_minimum_width() {
                 }
             }
             assert!(message.w >= 100.0, "{message:?}");
-            assert!(panel.list_rect().h >= 70.0);
+            // A failure with a row of its own leaves one line of list.
+            let least = if matches!(translation, Translation::Failed(_)) {
+                32.0
+            } else {
+                70.0
+            };
+            assert!(panel.list_rect().h >= least);
         }
     }
 }
@@ -226,7 +250,7 @@ fn scrolling_pauses_following_for_five_seconds() {
     let mut panel = panel(&all, Some(0), now);
     panel.scroll_by(900.0, now);
     assert_eq!(panel.scroll(), 900.0);
-    assert_eq!(panel.resume_at(), Some(now + secs(5)));
+    assert_eq!(panel.next_tick(), Some(now + secs(5)));
     panel.scroll_by(30.0, now + secs(2));
     update(&mut panel, &all, Some(1), now + secs(6));
     assert_eq!(panel.scroll(), 930.0);
@@ -363,6 +387,131 @@ fn keys_reach_every_button_and_line() {
     assert!(shown(&panel, 29));
     assert!(panel.tick(now + secs(5)));
     assert!(shown(&panel, 2));
+}
+
+#[test]
+fn keys_reach_the_language_and_both_stops() {
+    let now = Instant::now();
+    use Part::{Copy, Language, ShowTranslations, Start, Stop, StopTranslation};
+    let mut all = lines(3);
+    all[0].translation = Some("Frase".into());
+    let mut panel = TranscriptPanel::new(432.0, 160.0);
+    let tour = |panel: &mut TranscriptPanel, steps: usize| -> Vec<Part> {
+        (0..steps)
+            .map(|_| {
+                panel.key(PanelKey::Tab { backwards: false });
+                if let Part::Line(_) = panel.focus {
+                    return panel.focus;
+                }
+                assert_eq!(
+                    panel.key(PanelKey::Activate),
+                    Outcome::Do(panel.focus),
+                    "{:?}",
+                    panel.focus
+                );
+                panel.focus
+            })
+            .collect()
+    };
+    let empty = View {
+        status: Status::Empty,
+        ..view(&[], None)
+    };
+    panel.update(empty, now, &mut wrapped);
+    assert_eq!(tour(&mut panel, 3), [Language, Start, Language]);
+
+    let working = View {
+        status: Status::Working {
+            phase: Phase::Generating,
+            percent: 34,
+        },
+        translation: Translation::Working {
+            phase: TPhase::Translating,
+            percent: 7,
+        },
+        can_save: false,
+        ..view(&all, Some(0))
+    };
+    panel.new_file();
+    panel.update(working, now, &mut wrapped);
+    assert_eq!(
+        tour(&mut panel, 6),
+        [
+            Part::Line(0),
+            ShowTranslations,
+            Stop,
+            StopTranslation,
+            Copy,
+            Part::Line(0)
+        ]
+    );
+}
+
+#[test]
+fn lines_inserted_before_keep_the_focus_and_drop_a_press() {
+    let now = Instant::now();
+    let all = lines(30);
+    let mut panel = panel(&all[3..], None, now);
+    assert!(panel.focus_part(Part::Line(10)));
+    panel.pressed = Some(Part::Line(10));
+    panel.hot = Some(Part::Line(10));
+    update(&mut panel, &all, None, now);
+    assert_eq!(panel.focus, Part::Line(13), "the same phrase");
+    assert_eq!(panel.pressed, None, "a release must not seek elsewhere");
+    assert_eq!(panel.hot, None);
+    assert_eq!(panel.key(PanelKey::Activate), Outcome::Seek(26.0));
+
+    // Lines added after it change nothing.
+    let mut more = all.clone();
+    more.push(line(30));
+    panel.pressed = Some(Part::Line(13));
+    update(&mut panel, &more, None, now);
+    assert_eq!(panel.pressed, Some(Part::Line(13)));
+}
+
+#[test]
+fn a_row_that_shrinks_stays_the_first() {
+    let now = Instant::now();
+    let mut all = lines(30);
+    for l in &mut all {
+        l.translation = Some("word ".repeat(40));
+    }
+    let mut panel = panel(&all, None, now);
+    let row = panel.line_rect(0).h;
+    panel.scroll_by(4.0 * row - 3.0, now);
+    assert_eq!(panel.visible_lines().start, 3);
+    let hidden = View {
+        translations: false,
+        ..view(&all, None)
+    };
+    panel.update(hidden, now, &mut wrapped);
+    assert_eq!(panel.visible_lines().start, 3);
+}
+
+#[test]
+fn only_the_lines_that_change_are_touched() {
+    let now = Instant::now();
+    let mut all = lines(10_000);
+    let mut panel = TranscriptPanel::new(432.0, 320.0);
+    panel.update(view(&all, Some(0)), now, &mut wrapped);
+    assert_eq!(panel.touched(), 10_000);
+    for current in 0..100 {
+        panel.update(view(&all, Some(current * 100)), now, &mut wrapped);
+    }
+    assert_eq!(panel.touched(), 10_000, "no line changed");
+    all[20].translation = Some("Frase".into());
+    all[5000].text = "word ".repeat(40);
+    panel.update(view(&all, Some(5)), now, &mut wrapped);
+    assert_eq!(panel.touched(), 10_002);
+    all.extend((10_000..10_010).map(line));
+    panel.update(view(&all, Some(5)), now, &mut wrapped);
+    assert_eq!(panel.touched(), 10_012);
+    all.truncate(9_000);
+    panel.update(view(&all, Some(5)), now, &mut wrapped);
+    assert_eq!(panel.touched(), 10_012);
+    // The tops still add up.
+    let total: f32 = (0..9_000).map(|i| panel.line_rect(i).h).sum();
+    assert_eq!(panel.max_scroll(), total - panel.list_rect().h);
 }
 
 #[test]

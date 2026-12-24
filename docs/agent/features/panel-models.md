@@ -5,7 +5,7 @@ description: Core's models of the panels over the video (settings, statistics, p
 tags: [panels, settings, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:50:42+01:00
+timestamp: 2026-12-24T20:16:09+01:00
 covers: [core/src/panels.rs, core/src/panels/about.rs, core/src/panels/gear.rs, core/src/panels/image_info.rs, core/src/panels/playlist.rs, core/src/panels/remote.rs, core/src/panels/scroll.rs, core/src/panels/settings.rs, core/src/panels/shortcuts.rs, core/src/panels/statistics.rs, core/src/panels/tests.rs, core/src/panels/text.rs, core/src/panels/about/**, core/src/panels/gear/**, core/src/panels/image_info/**, core/src/panels/playlist/**, core/src/panels/remote/**, core/src/panels/settings/**, core/src/panels/shortcuts/**, core/src/panels/statistics/**, macos/ffi/src/panel_rows.rs, macos/ffi/src/panel_rows/**]
 src_hash: fc2faeb18db2
 ---
