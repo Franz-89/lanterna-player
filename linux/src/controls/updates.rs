@@ -27,6 +27,17 @@ impl Inner {
     // ------------------------------------------------------------------ controller updates
 
     pub(crate) fn on_update(self: &Rc<Self>, update: &Update) {
+        // What the inhibitor of the screen follows; the controller has the new state already.
+        if matches!(
+            update,
+            Update::Loaded(_)
+                | Update::State
+                | Update::Ended(_)
+                | Update::Failed(_)
+                | Update::Error(_)
+        ) {
+            self.convert_playing();
+        }
         match update {
             Update::Loaded(info) => {
                 // Its picture is no longer on screen.

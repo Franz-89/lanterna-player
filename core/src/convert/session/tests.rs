@@ -9,7 +9,7 @@ use crate::convert::batch::Unmade;
 use crate::convert::plan::Task;
 use crate::convert::{Format, Reader, libmpv};
 use crate::engine::mpv::MpvLib;
-use crate::media::encoders::HwSupport;
+use crate::media::encoders::{HwEncoder, HwSupport, OutVideo};
 
 /// A second of sound with two chapters, so that a WAV of it has a loss to report.
 const SONG: &[u8] = include_bytes!("../../../tests/fixtures/convert/chapters.m4a");
@@ -87,8 +87,12 @@ impl Writer for Fake {
         ))
     }
 
-    fn encoders(&self) -> EncoderCaps {
-        CARD
+    fn encoders(&self, _: &AtomicBool) -> Result<EncoderCaps, Failure> {
+        Ok(CARD)
+    }
+
+    fn encodes(&self, case: ProbeCase, _: &AtomicBool) -> Result<bool, Failure> {
+        Ok(case.ten_bit)
     }
 
     fn can_write(&self, folder: &Path, chosen: bool) -> bool {
@@ -1547,7 +1551,16 @@ fn the_batch_is_told_what_the_card_encodes_and_whether_something_plays() {
         writer: Arc::new(Fake::default()),
         capabilities: Capabilities::default(),
     };
-    assert_eq!(known.encoders(), CARD);
+    let never = AtomicBool::new(false);
+    assert_eq!(known.encoders(&never), Ok(CARD));
+    for ten_bit in [false, true] {
+        let case = ProbeCase {
+            encoder: HwEncoder::Amf,
+            codec: OutVideo::Hevc,
+            ten_bit,
+        };
+        assert_eq!(known.encodes(case, &never), Ok(ten_bit));
+    }
     with_mpv(|lib| {
         let mut bench = Bench::new(Fake::default(), Saved::default(), Some(lib));
         bench.until(|view| view.ready);

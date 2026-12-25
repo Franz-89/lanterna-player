@@ -75,6 +75,7 @@ impl Inner {
             crate::i18n::text(crate::i18n::Key::InhibitCasting),
         );
         self.cast.borrow_mut().sleep = Some(sleep);
+        self.convert_playing();
         let session = self.cast.borrow().mode.session_id();
         let weak = Rc::downgrade(self);
         glib::timeout_add_local(TICK, move || match weak.upgrade() {
@@ -162,6 +163,7 @@ impl Inner {
             let mut c = self.cast.borrow_mut();
             (c.recast_timer.take(), c.sleep.take())
         };
+        self.convert_playing();
         if let Some(timer) = timer {
             timer.remove();
         }

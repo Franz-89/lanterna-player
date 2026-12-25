@@ -202,13 +202,20 @@ impl App {
         }
     }
 
+    /// Tells the session whether a video plays or is cast, which leaves the batch less of the computer.
+    pub(crate) fn convert_playing(&mut self) {
+        let playing = self.plays_video();
+        if let Some(session) = self.convert.session.as_mut() {
+            session.set_playing(playing);
+        }
+    }
+
     /// Hands the session as it is now to the panel and to what follows it.
     fn convert_sync(&mut self) {
-        let playing = self.plays_video();
-        let Some(session) = self.convert.session.as_mut() else {
+        self.convert_playing();
+        let Some(session) = self.convert.session.as_ref() else {
             return;
         };
-        session.set_playing(playing);
         if session.running() {
             self.convert
                 .awake

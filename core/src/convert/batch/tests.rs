@@ -755,23 +755,6 @@ fn a_journal_that_cannot_be_opened_fails_every_file() {
     assert!(failed.iter().all(|(_, why)| *why == Failure::CannotWrite));
 }
 
-#[test]
-fn the_stall_limit_grows_with_the_source() {
-    assert_eq!(stall_limit(0), Duration::from_secs(60));
-    assert_eq!(stall_limit(3_000_000_000), Duration::from_secs(360));
-}
-
-#[test]
-fn the_index_moved_to_the_front_is_allowed_for() {
-    let size = 5_000_000_000;
-    let mkv = video_stall_limit(Format::Mkv, size);
-    assert_eq!(mkv, stall_limit(size));
-    assert_eq!(video_stall_limit(Format::WebM, size), mkv);
-    // The whole file read and written again at the end, at 10 MB a second each way.
-    assert!(video_stall_limit(Format::Mp4, size) >= Duration::from_secs(1500));
-    assert!(video_stall_limit(Format::Mov, size) >= Duration::from_secs(1500));
-}
-
 /// A video for WebM made with `video`, of which nothing else is kept.
 fn into_webm(video: VideoAction) -> VideoPlan {
     VideoPlan {
@@ -808,13 +791,18 @@ fn into_av1() -> VideoPlan {
     }))
 }
 
-/// What the bundled `ffmpeg` makes of `plan` and a file of the repository; `None` without it.
-fn written(plan: VideoPlan, cancel: bool) -> Option<Result<Vec<Loss>, Unmade>> {
+fn bundled() -> Option<PathBuf> {
     let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
     if !ffmpeg.is_file() {
         eprintln!("SKIPPED: the bundled ffmpeg is missing");
         return None;
     }
+    Some(ffmpeg)
+}
+
+/// What the bundled `ffmpeg` makes of `plan` and a file of the repository; `None` without it.
+fn written(plan: VideoPlan, cancel: bool) -> Option<Result<Vec<Loss>, Unmade>> {
+    let ffmpeg = bundled()?;
     // H.264, a telemetry track and a timecode.
     let source = paths::repo_root().join("core/tests/fixtures/convert/gopro.mov");
     let dir = tempfile::tempdir().unwrap();
@@ -877,6 +865,19 @@ fn an_encoder_that_cannot_be_opened_is_told_from_the_rest() {
         with(nobodys),
         None | Some(Err(Unmade::Failed(Failure::Tool(_))))
     ));
+    if let Some(ffmpeg) = bundled() {
+        let case = ProbeCase {
+            encoder: nobodys,
+            codec: OutVideo::H264,
+            ten_bit: false,
+        };
+        let ffmpeg = Ffmpeg::new(Some(ffmpeg));
+        let tried = |cancel| ffmpeg.encodes(case, &AtomicBool::new(cancel));
+        assert_eq!(tried(false), Ok(false));
+        assert_eq!(tried(true), Err(Failure::Cancelled));
+        let known = ffmpeg.encoders(&AtomicBool::new(true));
+        assert_eq!(known, Err(Failure::Cancelled));
+    }
     // This one is in the build, and opens only with a card of NVIDIA.
     if cfg!(windows) {
         let made = with(HwEncoder::Nvenc);

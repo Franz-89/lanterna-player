@@ -25,12 +25,17 @@ struct Call<'a> {
     on_time: &'a dyn Fn(f64),
 }
 
+/// Whether the card encodes a picture of its own.
+type Works = dyn Fn(&AtomicBool) -> Result<bool, Failure> + Send + Sync;
 type Script = dyn Fn(&Lab, Call) -> Result<(), Unmade> + Send + Sync;
 
 /// A computer with a card, whose writer does what `script` says.
 struct Lab {
     encoders: EncoderCaps,
     script: Box<Script>,
+    works: Box<Works>,
+    /// How many times that was asked.
+    asked: AtomicUsize,
     on_card: AtomicUsize,
     /// Every write, in the order they started, with how many there were on the card.
     calls: Mutex<Vec<(String, Way, usize)>>,
@@ -41,9 +46,20 @@ impl Lab {
         Arc::new(Lab {
             encoders: EncoderCaps::new(HwSupport::FULL, HwSupport::NONE, HwSupport::NONE),
             script: Box::new(script),
+            works: Box::new(|_| Ok(true)),
+            asked: AtomicUsize::new(0),
             on_card: AtomicUsize::new(0),
             calls: Mutex::default(),
         })
+    }
+
+    /// The same computer, whose card says `works` when it is tried.
+    fn whose_card(
+        mut lab: Arc<Lab>,
+        works: impl Fn(&AtomicBool) -> Result<bool, Failure> + Send + Sync + 'static,
+    ) -> Arc<Lab> {
+        Arc::get_mut(&mut lab).unwrap().works = Box::new(works);
+        lab
     }
 
     fn wait(&self, done: impl Fn() -> bool) {
@@ -88,8 +104,16 @@ impl Writer for Lab {
         ))
     }
 
-    fn encoders(&self) -> EncoderCaps {
-        self.encoders
+    fn encoders(&self, _: &AtomicBool) -> Result<EncoderCaps, Failure> {
+        Ok(self.encoders)
+    }
+
+    fn encodes(&self, case: ProbeCase, cancel: &AtomicBool) -> Result<bool, Failure> {
+        // What the plan of the file asks of the card.
+        assert_eq!((case.encoder, case.ten_bit), (HwEncoder::Amf, false));
+        assert_eq!(case.codec, OutVideo::H264);
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        (self.works)(cancel)
     }
 
     fn write(
@@ -271,9 +295,10 @@ fn an_encoder_that_hangs_is_not_used_again() {
     with_mpv(|mut bench| {
         for (format, made) in [(Format::Mp4, 3), (Format::Mov, 0)] {
             let lab = Lab::new(|_, call| match call.way {
-                Way::Card => Err(Failure::Stalled.into()),
+                Way::Card => Err(Unmade::Hung),
                 _ => Ok(()),
             });
+            let lab = Lab::whose_card(lab, |_| Ok(false));
             let files = films(&bench, &["a", "b", "c"], FILM);
             let mut chosen = into(format);
             // One at a time, so that the others wait while it hangs.
@@ -282,12 +307,70 @@ fn an_encoder_that_hangs_is_not_used_again() {
             let batch = start(&bench, &lab, files, chosen);
             let summary = bench.summary();
             assert_eq!(lab.on_the_card(), [1], "{format:?}");
+            assert_eq!(lab.asked.load(Ordering::SeqCst), 1);
             assert_eq!((summary.made.len(), summary.without_card), (made, made));
             assert_eq!(summary.failed.len(), 3 - made);
             let no_card = Failure::Refused(Refusal::NeedsHardware);
             assert!(summary.failed.iter().all(|(_, why)| *why == no_card));
             assert_eq!(batch.progress().done, 3);
         }
+    });
+}
+
+#[test]
+fn a_disk_that_does_not_answer_is_not_put_down_to_the_card() {
+    with_mpv(|mut bench| {
+        // The run that encodes stops, and the card works; or a run before it stops.
+        for (works, asked) in [(true, 1), (false, 0)] {
+            for format in [Format::Mp4, Format::Mov] {
+                let lab = Lab::new(move |_, call| match (call.name, works) {
+                    ("a", true) => Err(Unmade::Hung),
+                    ("a", false) => Err(Failure::Stalled.into()),
+                    _ => Ok(()),
+                });
+                let lab = Lab::whose_card(lab, move |_| Ok(works));
+                let files = films(&bench, &["a", "b", "c"], FILM);
+                let source = files[0].0.clone();
+                let mut chosen = into(format);
+                chosen.playing = true;
+                bench.seen.clear();
+                let _batch = start(&bench, &lab, files, chosen);
+                let summary = bench.summary();
+                assert_eq!(summary.failed, [(source, Failure::Stalled)], "{format:?}");
+                assert_eq!((summary.made.len(), summary.without_card), (2, 0));
+                assert_eq!(lab.ways_of("a"), [Way::Card]);
+                assert_eq!(lab.on_the_card(), [1, 1, 1]);
+                assert_eq!(lab.asked.load(Ordering::SeqCst), asked);
+            }
+        }
+    });
+}
+
+#[test]
+fn a_cancel_does_not_wait_for_the_card_to_be_tried() {
+    with_mpv(|mut bench| {
+        let (send, receive) = channel();
+        let lab = Lab::whose_card(Lab::new(|_, _| Err(Unmade::Hung)), move |cancel| {
+            send.send(()).unwrap();
+            while !cancel.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(2));
+            }
+            Err(Failure::Cancelled)
+        });
+        let files = films(&bench, &["a", "b"], FILM);
+        let mut chosen = into(Format::Mov);
+        chosen.playing = true;
+        let batch = start(&bench, &lab, files, chosen);
+        receive
+            .recv_timeout(LONGEST)
+            .expect("the card is not tried");
+        // Nothing is held meanwhile.
+        batch.set_playing(true);
+        batch.progress();
+        batch.cancel();
+        let summary = bench.summary();
+        assert!(summary.cancelled);
+        assert_eq!((summary.left, summary.failed.len()), (2, 0));
     });
 }
 
@@ -354,7 +437,7 @@ fn a_refused_copy_goes_to_the_processor_where_there_is_no_card() {
 }
 
 #[test]
-fn a_file_is_made_a_few_times_at_most() {
+fn a_file_whose_every_way_fails_ends_with_its_reason() {
     with_mpv(|mut bench| {
         // Everything that can go wrong does.
         let lab = Lab::new(|_, call| match call.way {
@@ -376,6 +459,51 @@ fn a_file_is_made_a_few_times_at_most() {
             assert!((3..=MOST_TURNS).contains(&ways.len()), "{ways:?}");
         }
         assert_eq!(bench.listing().len(), names.len());
+    });
+}
+
+#[test]
+fn a_plan_with_no_end_is_given_up() {
+    with_mpv(|bench| {
+        let lab = Lab::new(|_, _| Err(Unmade::Refused("no such tag".into())));
+        let files = films(&bench, &["a"], COPIED);
+        let (batch, _end) = Batch::prepare(
+            Arc::clone(&lab) as Arc<dyn Writer>,
+            Limits::for_processors(12),
+            files,
+            into(Format::Mkv),
+            Destination::Beside,
+            bench.tools(),
+            Arc::clone(&bench.events),
+        );
+        // Each way of making it has another after it, many more than there are turns.
+        let mut work = Work {
+            lane: Lane::Copy,
+            task: Task::Video(Box::new(into_av1())),
+            lost: Vec::new(),
+            seconds: None,
+            bytes: None,
+        };
+        for _ in 0..4 * MOST_TURNS {
+            let mut plan = into_av1();
+            plan.retry = Some(Box::new(work.clone()));
+            work.task = Task::Video(Box::new(plan));
+        }
+        let shared = &batch.shared;
+        let reservation =
+            Names::default().reserve(&shared.files[0].0, &Destination::Beside, Format::Mkv);
+        lock(&shared.queue).waiting.push(Job {
+            index: 0,
+            reservation,
+            work,
+            turns: 0,
+        });
+        let journal = Journal::open(&bench.tools().cache_dir).unwrap();
+        while let Some(Step::Convert(job)) = shared.take() {
+            shared.convert(job, &journal);
+        }
+        assert_eq!(lock(&lab.calls).len(), MOST_TURNS);
+        assert_eq!(lock(&shared.board).done, 1);
     });
 }
 

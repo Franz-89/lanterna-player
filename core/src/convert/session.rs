@@ -17,7 +17,7 @@ use super::plan::{Loss, Plan, Task, plan_media};
 use super::read::{MediaFacts, is_address};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
 use crate::common::util::{canonical_media_path, folder, lock, without_verbatim_prefix};
-use crate::media::encoders::EncoderCaps;
+use crate::media::encoders::{EncoderCaps, ProbeCase};
 use crate::media::formats::{MediaKind, SUBTITLE_EXTENSIONS, kind_of_path};
 use crate::media::profile::{BarSet, MediaProfile};
 
@@ -1038,8 +1038,12 @@ impl Writer for Known {
         self.writer.write(task, source, output, cancel, on_time)
     }
 
-    fn encoders(&self) -> EncoderCaps {
-        self.writer.encoders()
+    fn encoders(&self, cancel: &AtomicBool) -> Result<EncoderCaps, Failure> {
+        self.writer.encoders(cancel)
+    }
+
+    fn encodes(&self, case: ProbeCase, cancel: &AtomicBool) -> Result<bool, Failure> {
+        self.writer.encodes(case, cancel)
     }
 
     fn free_space(&self, dir: &Path) -> Option<u64> {

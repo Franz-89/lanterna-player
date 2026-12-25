@@ -2,21 +2,35 @@
 //! for them. Shared by everything that re-encodes video.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
 
 mod probe;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use probe::parse_encoder_list;
+pub(crate) use probe::{ProbeCase, parse_encoder_list};
 
 /// What `ffmpeg` can encode with on this computer, found out once for each path and kept until Lanterna
 /// closes, also when nothing works. Slow the first time: call it from a worker. Callers that ask while that
 /// probe runs wait for it.
 pub fn shared_caps(ffmpeg: &Path) -> &'static EncoderCaps {
-    static CACHE: CapsCache = CapsCache::new();
     CACHE.get(ffmpeg, EncoderCaps::probe)
 }
+
+/// Like [`shared_caps`], but `None` as soon as `cancel` is set. A probe under way goes on for whoever asks
+/// next.
+pub(crate) fn shared_caps_unless(
+    ffmpeg: &Path,
+    cancel: &AtomicBool,
+) -> Option<&'static EncoderCaps> {
+    CACHE.get_unless(ffmpeg, cancel, EncoderCaps::probe)
+}
+
+static CACHE: CapsCache = CapsCache::new();
 
 /// One result for each `ffmpeg`. The list is locked only to find an entry, never while probing.
 struct CapsCache(Mutex<Vec<(PathBuf, &'static OnceLock<EncoderCaps>)>>);
@@ -40,6 +54,25 @@ impl CapsCache {
             }
         };
         entry.get_or_init(|| probe(ffmpeg))
+    }
+
+    fn get_unless(
+        &'static self,
+        ffmpeg: &Path,
+        cancel: &AtomicBool,
+        probe: impl FnOnce(&Path) -> EncoderCaps + Send + 'static,
+    ) -> Option<&'static EncoderCaps> {
+        let (send, found) = mpsc::channel();
+        let path = ffmpeg.to_path_buf();
+        thread::spawn(move || send.send(self.get(&path, probe)));
+        while !cancel.load(Ordering::SeqCst) {
+            match found.recv_timeout(Duration::from_millis(20)) {
+                Ok(caps) => return Some(caps),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        None
     }
 }
 

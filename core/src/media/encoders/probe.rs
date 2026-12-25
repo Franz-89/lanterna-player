@@ -3,11 +3,10 @@
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::Path;
-use std::thread;
-use std::time::Duration;
+use std::sync::atomic::AtomicBool;
 
 use super::*;
-use crate::common::process::run_capture;
+use crate::common::process::{run_capture, run_capture_cancellable};
 
 /// Longest a probe encode may take.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -19,6 +18,15 @@ pub(crate) struct ProbeCase {
     pub codec: OutVideo,
     /// HEVC Main10 from `p010le` input.
     pub ten_bit: bool,
+}
+
+impl ProbeCase {
+    /// Makes the tiny encode, in 10 seconds at most; the error is [`CANCELLED`](crate::common::process::CANCELLED)
+    /// when `cancel` ended it.
+    pub(crate) fn run(self, ffmpeg: &Path, cancel: &AtomicBool) -> Result<(), String> {
+        let args: Vec<OsString> = probe_args(self).into_iter().map(OsString::from).collect();
+        run_capture_cancellable(ffmpeg, &args, PROBE_TIMEOUT, cancel).map(|_| ())
+    }
 }
 
 /// Encoder names from the output of `ffmpeg -encoders`.
@@ -145,9 +153,7 @@ impl EncoderCaps {
                 .iter()
                 .map(|case| {
                     scope.spawn(move || {
-                        let args: Vec<OsString> =
-                            probe_args(*case).into_iter().map(OsString::from).collect();
-                        let result = run_capture(ffmpeg, &args, PROBE_TIMEOUT);
+                        let result = case.run(ffmpeg, &AtomicBool::new(false));
                         if let Err(e) = &result {
                             log::debug!("cast: probe {:?} failed: {e}", case);
                         }

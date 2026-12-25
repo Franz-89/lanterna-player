@@ -103,7 +103,7 @@ final class ConvertController: NSObject {
     /// Hands the session as it is now to the panel and to what follows it.
     private func sync() {
         guard let converter else { return }
-        converter.setPlaying(playing: playsVideo)
+        playbackChanged()
         hold(converter.running())
         guard let panel, let scene = converter.scene() else { return }
         panel.show(scene)
@@ -251,6 +251,11 @@ final class ConvertController: NSObject {
         case .spoken: Announcer.say(notice.text, from: panel)
         case .message(let warning): controls.osd(notice.text, severity: warning ? .warning : .info)
         }
+    }
+
+    /// Tells the session whether a video plays or is cast, which leaves the batch less of the computer.
+    func playbackChanged() {
+        converter?.setPlaying(playing: playsVideo)
     }
 
     /// Whether a picture moves in the window or a file is cast to a TV.

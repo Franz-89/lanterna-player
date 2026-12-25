@@ -138,6 +138,7 @@ impl App {
     }
 
     pub(crate) fn sync_integrations(&mut self) {
+        self.convert_playing();
         let iconic = !self.media_preview_allowed();
         if self.integrations.iconic_preview != iconic {
             taskbar::set_iconic_preview(self.hwnd, iconic);

@@ -59,6 +59,33 @@ fn an_encoder_that_gives_up_is_told_from_the_rest() {
     assert_eq!(encoder_gave_up(empty), None);
 }
 
+/// What VA-API needs before its encoder, by the sources of FFmpeg but for the lines of `ffmpeg`
+/// itself, seen with another device.
+#[test]
+fn a_device_or_an_upload_that_fails_is_of_the_encoder() {
+    let device = "[AVHWDeviceContext @ 0x1] No VA display found for any default device.\n\
+        Device creation failed: -22.\n\
+        Failed to set value 'vaapi=va' for option 'init_hw_device': Invalid argument\n\
+        Error parsing global options: Invalid argument\n";
+    assert_eq!(
+        encoder_gave_up(device.as_bytes()).as_deref(),
+        Some("Device creation failed: -22.")
+    );
+    for own in [
+        "[Parsed_hwupload_1 @ 0x1] Failed to upload frame: -5.",
+        "[Parsed_hwupload_1 @ 0x1] Failed to configure output pad on Parsed_hwupload_1",
+        "[hwupload @ 0x1] A hardware device reference is required to upload frames to.",
+    ] {
+        let said = format!("{own}\n[vf#0:0 @ 0x4] Error while filtering: Input/output error\n");
+        assert_eq!(encoder_gave_up(said.as_bytes()).as_deref(), Some(own));
+    }
+    // The decoder has devices and filters too, and is done without first.
+    let decoder = "Device creation failed: -22.\n\
+        [dec:hevc @ 0x1] Hardware device setup failed for decoder: Invalid argument\n\
+        [vf#0:0 @ 0x4] Error reinitializing filters!\n";
+    assert_eq!(encoder_gave_up(decoder.as_bytes()), None);
+}
+
 /// The bundled `ffmpeg`, on Linux the one on PATH; `None` skips the test.
 fn ffmpeg() -> Option<PathBuf> {
     let found = if cfg!(windows) {
@@ -385,9 +412,8 @@ fn a_panic_of_the_listener_does_not_leave_ffmpeg_running() {
     assert_eq!(size(), before);
 }
 
-#[test]
-fn a_child_that_closes_its_output_and_hangs_is_stalled() {
-    // Any program that stays: what counts is that no report can come any more.
+/// Any program that stays for some seconds and says nothing.
+fn idle() -> Reaped {
     let mut cmd = if cfg!(windows) {
         let ping = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32\\PING.EXE");
         let mut cmd = Command::new(ping);
@@ -398,18 +424,133 @@ fn a_child_that_closes_its_output_and_hangs_is_stalled() {
         cmd.arg("8");
         cmd
     };
-    let mut child = Reaped(cmd.stdout(Stdio::null()).spawn().unwrap());
+    Reaped(cmd.stdout(Stdio::null()).spawn().unwrap())
+}
+
+#[test]
+fn a_child_that_closes_its_output_and_hangs_is_stalled() {
+    // What counts is that no report can come any more.
+    let mut child = idle();
     let (_, reports) = mpsc::channel();
     let start = Instant::now();
-    let result = watch(
-        &mut child.0,
-        &reports,
-        Duration::from_secs(1),
-        &AtomicBool::new(false),
-        &|_| {},
-    );
+    let patience = Patience {
+        stall: Duration::from_secs(1),
+        rewrites: false,
+    };
+    let never = AtomicBool::new(false);
+    let result = watch(&mut child.0, &reports, patience, &never, &|_| {});
     assert_eq!(result, Err(STALLED.to_string()));
     assert!(start.elapsed() < Duration::from_secs(4));
+}
+
+/// How long a run is watched that is given up after 300 ms, may rewrite its file or not, and
+/// reports what `say` sends; `None` when it is still there after 2 seconds.
+fn given_up_after(
+    rewrites: bool,
+    say: impl Fn(&dyn Fn(Progress)) + Send + 'static,
+) -> Option<Duration> {
+    let mut child = idle();
+    let (send, reports) = mpsc::channel();
+    let kept = send.clone();
+    let telling = thread::spawn(move || {
+        say(&|values| {
+            let at = Instant::now();
+            let _ = send.send(Report { at, values });
+        });
+    });
+    let cancel = Arc::new(AtomicBool::new(false));
+    let late = Arc::clone(&cancel);
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(2));
+        late.store(true, Ordering::SeqCst);
+    });
+    let patience = Patience {
+        stall: Duration::from_millis(300),
+        rewrites,
+    };
+    let start = Instant::now();
+    let result = watch(&mut child.0, &reports, patience, &cancel, &|_| {});
+    let took = start.elapsed();
+    drop(kept);
+    drop(reports);
+    let _ = telling.join();
+    match result.unwrap_err().as_str() {
+        STALLED => Some(took),
+        CANCELLED => None,
+        other => panic!("{other}"),
+    }
+}
+
+/// `megabytes` written in ten seconds of film.
+fn written(megabytes: u64) -> Progress {
+    Progress {
+        out_time_us: Some(10_000_000),
+        frame: Some(250),
+        total_size: Some(megabytes * 1_000_000),
+        ..Progress::default()
+    }
+}
+
+#[test]
+fn a_rewrite_is_silent_and_has_its_time() {
+    // 20 MB written are read and written again: 4 seconds at the least speed.
+    let silent = |tell: &dyn Fn(Progress)| tell(written(20));
+    assert_eq!(given_up_after(true, silent), None);
+    let took = given_up_after(false, silent).expect("no rewrite, so it hangs");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    // With nothing written there is nothing to rewrite: it hangs as it starts.
+    let took = given_up_after(true, |tell| tell(written(0))).expect("it hangs");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
+#[test]
+fn reports_that_stand_still_are_a_hang_also_where_a_rewrite_follows() {
+    let took = given_up_after(true, |tell| {
+        for _ in 0..60 {
+            tell(written(20));
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let took = took.expect("it hangs");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
+#[test]
+fn anything_that_moves_is_no_stall() {
+    let moving: [fn(&mut Progress, u64); 3] = [
+        |values, n| values.out_time_us = Some(n as i64),
+        |values, n| values.frame = Some(n),
+        |values, n| values.total_size = Some(n),
+    ];
+    for (one, step) in moving.into_iter().enumerate() {
+        let took = given_up_after(false, move |tell| {
+            let mut values = written(20);
+            for n in 0..105 {
+                step(&mut values, n);
+                tell(values);
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        assert_eq!(took, None, "{one}");
+    }
+}
+
+#[test]
+fn the_last_report_after_a_rewrite_is_no_stall() {
+    // It says what the one before the rewrite said, a long time after.
+    let took = given_up_after(true, |tell| {
+        tell(written(20));
+        thread::sleep(Duration::from_millis(1500));
+        let mut last = written(20);
+        last.read(b"progress=end\n");
+        tell(last);
+        thread::sleep(Duration::from_millis(200));
+    });
+    // Then the child itself is waited for, which hangs here.
+    assert!(
+        took.is_none_or(|took| took > Duration::from_millis(1700)),
+        "{took:?}"
+    );
 }
 
 #[test]

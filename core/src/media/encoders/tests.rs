@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::probe::*;
 use super::*;
@@ -297,6 +297,34 @@ fn a_probe_under_way_does_not_hold_back_another_ffmpeg() {
         cache.get(Path::new("other"), |_| EncoderCaps::default());
         EncoderCaps::default()
     });
+}
+
+#[test]
+fn a_cancel_does_not_wait_for_the_probe() {
+    let cache: &'static CapsCache = Box::leak(Box::new(CapsCache::new()));
+    let ffmpeg = Path::new("slow/ffmpeg");
+    let probes: &'static AtomicUsize = Box::leak(Box::default());
+    let slow = |_: &Path| {
+        probes.fetch_add(1, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(1500));
+        EncoderCaps::default().with(HwEncoder::Amf, HwSupport::FULL)
+    };
+    let cancel = AtomicBool::new(false);
+    let start = Instant::now();
+    let found = thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(100));
+            cancel.store(true, Ordering::SeqCst);
+        });
+        cache.get_unless(ffmpeg, &cancel, slow)
+    });
+    assert_eq!(found, None);
+    assert!(start.elapsed() < Duration::from_millis(900));
+    // The probe went on, for who asks next, also after a cancel.
+    let found = cache.get_unless(ffmpeg, &AtomicBool::new(false), slow);
+    assert_eq!(found.map(|caps| caps.amf), Some(HwSupport::FULL));
+    assert_eq!(probes.load(Ordering::SeqCst), 1);
+    assert_eq!(cache.get_unless(ffmpeg, &cancel, slow), None);
 }
 
 #[test]

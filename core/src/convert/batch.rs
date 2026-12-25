@@ -32,7 +32,7 @@ use crate::common::process::{
 };
 use crate::common::util::{folder, free_space, is_writable, lock};
 use crate::engine::mpv::MpvLib;
-use crate::media::encoders::{EncoderCaps, Host, shared_caps};
+use crate::media::encoders::{EncoderCaps, Host, ProbeCase, shared_caps_unless};
 use crate::speech::events::EventQueue;
 
 #[cfg(test)]
@@ -44,10 +44,8 @@ const MARGIN: u64 = 64 * 1024 * 1024;
 const CHANGED_EVERY: Duration = Duration::from_millis(100);
 /// Longest a dropped batch waits for the files being written to be removed.
 const DROP_LIMIT: Duration = Duration::from_secs(1);
-/// How long ffmpeg may stand still, and the slowest disk that a last pass over a whole file is
-/// allowed: some outputs are rewritten at the end without a report.
+/// How long ffmpeg may stand still, and take a picture out.
 const STALL: Duration = Duration::from_secs(60);
-const SLOWEST_BYTES: f64 = 10e6;
 /// The most a file under way counts for, as its duration is only a guess.
 const PART: f32 = 0.99;
 /// The most turns a file takes, each with an output of its own: a copy the muxer refuses; the encode of
@@ -116,6 +114,8 @@ pub(crate) enum Unmade {
     /// The encoder of the picture could not be opened, or gave up, in its words. They do not tell
     /// a card that is busy from one that cannot do it.
     Encoder(String),
+    /// The run that encodes stopped advancing: the encoder hangs, or a disk does not answer.
+    Hung,
 }
 
 impl From<Failure> for Unmade {
@@ -129,6 +129,7 @@ impl From<Unmade> for Failure {
         match unmade {
             Unmade::Failed(failure) => failure,
             Unmade::Refused(words) | Unmade::Encoder(words) => Failure::Tool(words),
+            Unmade::Hung => Failure::Stalled,
         }
     }
 }
@@ -150,8 +151,14 @@ pub(crate) trait Writer: Send + Sync {
     ) -> Result<Vec<Loss>, Unmade>;
 
     /// What the graphics card encodes. Slow the first time; asked only for a video.
-    fn encoders(&self) -> EncoderCaps {
-        EncoderCaps::default()
+    fn encoders(&self, _cancel: &AtomicBool) -> Result<EncoderCaps, Failure> {
+        Ok(EncoderCaps::default())
+    }
+
+    /// Whether the encoder of `case` still makes a file out of a picture of its own, found out in a
+    /// few seconds.
+    fn encodes(&self, _case: ProbeCase, _cancel: &AtomicBool) -> Result<bool, Failure> {
+        Ok(true)
     }
 
     /// Whether new files can go into `folder`; a `chosen` one has to be there.
@@ -196,10 +203,26 @@ impl Writer for Ffmpeg {
         self.program().map(Capabilities::probe)
     }
 
-    fn encoders(&self) -> EncoderCaps {
-        self.program
-            .as_deref()
-            .map_or_else(EncoderCaps::default, |program| *shared_caps(program))
+    fn encoders(&self, cancel: &AtomicBool) -> Result<EncoderCaps, Failure> {
+        let Some(program) = &self.program else {
+            return Ok(EncoderCaps::default());
+        };
+        let found = shared_caps_unless(program, cancel).copied();
+        match cancel.load(Ordering::SeqCst) {
+            true => Err(Failure::Cancelled),
+            false => Ok(found.unwrap_or_default()),
+        }
+    }
+
+    fn encodes(&self, case: ProbeCase, cancel: &AtomicBool) -> Result<bool, Failure> {
+        match case.run(self.program()?, cancel) {
+            Err(e) if e == CANCELLED => Err(Failure::Cancelled),
+            Err(e) => {
+                log::warn!("convert: {case:?} fails on a picture of its own too: {e}");
+                Ok(false)
+            }
+            Ok(()) => Ok(true),
+        }
     }
 
     fn write(
@@ -211,7 +234,6 @@ impl Writer for Ffmpeg {
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<Vec<Loss>, Unmade> {
         let program = self.program()?;
-        let stall = stall_limit(fs::metadata(source).map_or(0, |m| m.len()));
         let mut lost = Vec::new();
         let mut input: Vec<Arc<[u8]>> = Vec::new();
         let between = match task {
@@ -229,7 +251,7 @@ impl Writer for Ffmpeg {
                     Some(picture) => {
                         let (file, taken) = self
                             .pictures
-                            .metadata(program, source, picture, stall, cancel)?;
+                            .metadata(program, source, picture, STALL, cancel)?;
                         lost.extend((!taken).then_some(Loss::Cover));
                         input.push(file);
                     }
@@ -244,8 +266,8 @@ impl Writer for Ffmpeg {
         args.extend_from_slice(between);
         args.push(file_arg(output));
         let run = match input.as_slice() {
-            [] => run_progress(program, &args, stall, cancel, on_time),
-            input => run_progress_fed(program, &args, input, stall, cancel, on_time),
+            [] => run_progress(program, &args, STALL, cancel, on_time),
+            input => run_progress_fed(program, &args, input, STALL, cancel, on_time),
         };
         run.map_err(unmade)?;
         Ok(lost)
@@ -264,13 +286,12 @@ impl Ffmpeg {
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<Vec<Loss>, Unmade> {
-        let stall = video_stall_limit(plan.format, fs::metadata(source).map_or(0, |m| m.len()));
         let mut lost = Vec::new();
         // Matroska takes its pictures from files of their own.
         let mut attached: Vec<(Attached, &str)> = Vec::new();
         if plan.format == Format::Mkv {
             for (n, picture) in plan.cover.iter().chain(&plan.more_pictures).enumerate() {
-                let taken = cover::take(program, source, &picture.stream, stall, cancel)?;
+                let taken = cover::take(program, source, &picture.stream, STALL, cancel)?;
                 match taken.and_then(|image| Attached::write(&image, picture.mime, n).ok()) {
                     Some(file) => attached.push((file, picture.mime)),
                     None => lost.push(Loss::Cover),
@@ -292,9 +313,12 @@ impl Ffmpeg {
             line.extend([OsString::from("-i"), file_arg(source)]);
             line.extend(between.output);
             line.push(file_arg(output));
-            run_progress(program, &line, stall, cancel, on_time)
+            run_progress(program, &line, STALL, cancel, on_time)
         })
-        .map_err(unmade)?;
+        .map_err(|error| match error == STALLED {
+            true => Unmade::Hung,
+            false => unmade(error),
+        })?;
         Ok(lost)
     }
 }
@@ -387,20 +411,6 @@ impl Drop for Attached {
             log::warn!("convert: cannot remove a cover taken out: {e}");
         }
     }
-}
-
-/// The stall limit of a video. The pass that moves the index of an MP4 or MOV to the front reads
-/// and writes the whole new file, up to half as large again as the source, and reports nothing.
-fn video_stall_limit(format: Format, source_bytes: u64) -> Duration {
-    let passes = match format {
-        Format::Mp4 | Format::Mov => 3,
-        _ => 1,
-    };
-    stall_limit(source_bytes.saturating_mul(passes))
-}
-
-fn stall_limit(source_bytes: u64) -> Duration {
-    STALL + Duration::from_secs_f64(source_bytes as f64 / SLOWEST_BYTES)
 }
 
 /// Whether a file made to be smaller than the original is not.
@@ -997,7 +1007,7 @@ impl Shared {
         }
         let choice = self.choice(*kind);
         let encoders = match choice.format.is_video() {
-            true => self.writer.encoders(),
+            true => self.writer.encoders(&self.cancel)?,
             false => EncoderCaps::default(),
         };
         Ok(plan_media(&facts, choice, capabilities, &encoders, heard))
@@ -1101,7 +1111,13 @@ impl Shared {
                     without_card(plan)?
                 }
             }
-            Unmade::Failed(Failure::Stalled) if on_card => {
+            Unmade::Hung if on_card => {
+                // Another file may have found it out meanwhile.
+                let hangs = lock(&self.queue).card_hangs;
+                if !hangs && self.card_works(plan)? {
+                    log::warn!("convert: {name} stopped advancing, and not for the card");
+                    return Err(unmade.into());
+                }
                 log::warn!("convert: the encoder of the card hangs on {name}, it is left alone");
                 lock(&self.queue).card_hangs = true;
                 without_card(plan)?
@@ -1114,6 +1130,22 @@ impl Shared {
         }
         job.work = work;
         Ok(job)
+    }
+
+    /// Whether the encoder `plan` uses still encodes: a run that stops may have waited for a disk.
+    fn card_works(&self, plan: &VideoPlan) -> Result<bool, Failure> {
+        let Some(encode) = plan.encoded() else {
+            return Ok(true);
+        };
+        let Encoder::Hardware(encoder) = encode.encoder else {
+            return Ok(true);
+        };
+        let case = ProbeCase {
+            encoder,
+            codec: encode.codec,
+            ten_bit: encode.ten_bit,
+        };
+        self.writer.encodes(case, &self.cancel)
     }
 
     /// Puts back a file that was running, before the others of its lane.
