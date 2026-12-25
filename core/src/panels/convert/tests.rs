@@ -926,3 +926,13 @@ fn a_destination_refused_has_a_notice() {
         (said.to_string(), true)
     );
 }
+
+#[test]
+fn a_gif_of_a_picture_has_no_quality_to_choose() {
+    let mut view = choosing();
+    view.groups = vec![group(Kind::Picture, 1, Format::Gif)];
+    let gif = panel(view.clone());
+    assert!(!ids(&gif).iter().any(|p| matches!(p, Part::Quality(..))));
+    view.groups = vec![group(Kind::Picture, 1, Format::Avif)];
+    assert!(ids(&panel(view)).contains(&Part::Quality(Kind::Picture, 2)));
+}

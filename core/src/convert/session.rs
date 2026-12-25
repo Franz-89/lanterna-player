@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::batch::{Batch, Chosen, Event, Ffmpeg, Progress, Summary, Tools, Writer};
-use super::plan::{Loss, Plan, Task, plan_media};
-use super::read::{MediaFacts, is_address};
+use super::plan::{Facts, Loss, Plan, Task, plan_file};
+use super::read::is_address;
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
 use crate::common::util::{canonical_media_path, folder, lock, without_verbatim_prefix};
 use crate::media::formats::{MediaKind, SUBTITLE_EXTENSIONS, kind_of_path};
@@ -190,12 +190,12 @@ struct Entry {
     key: OsString,
     kind: Kind,
     /// What the reader found, once it has tried: nothing when it could not read the file.
-    read: Option<Option<MediaFacts>>,
+    read: Option<Option<Facts>>,
 }
 
 impl Session {
     pub fn new(tools: Tools, saved: Saved) -> Session {
-        let writer = Arc::new(Ffmpeg::new(tools.ffmpeg.clone()));
+        let writer = Arc::new(Ffmpeg::new(&tools));
         Session::new_with(writer, Limits::of_this_computer(), tools, saved)
     }
 
@@ -599,11 +599,21 @@ impl Session {
             let at = places.filter(|(_, file)| open.contains(&file.key));
             (at.map(|(at, _)| at).collect(), *stream)
         });
+        let read = self.files.iter().enumerate();
+        let read = read.filter_map(|(at, file)| match &file.read {
+            Some(Some(Facts::Picture(facts))) => Some((at, Arc::clone(facts))),
+            _ => None,
+        });
+        let read = read.collect();
         self.state = State::Running(Batch::start_with(
             writer,
             self.limits,
             files,
-            Chosen { choices, heard },
+            Chosen {
+                choices,
+                heard,
+                read,
+            },
             self.destination(),
             Arc::clone(&self.shared.tools),
             Arc::clone(&self.shared.events),
@@ -846,6 +856,7 @@ impl Session {
     fn take_read(&mut self) {
         let read = std::mem::take(&mut lock(&self.shared.inbox).read);
         let choices = self.choices();
+        let ffmpeg = self.shared.tools.ffmpeg.as_deref();
         for (id, facts) in read {
             // A file that is no longer listed has none. One that was being read when the looking
             // stopped and started again is read twice, and counted once.
@@ -859,6 +870,7 @@ impl Session {
                     &choices,
                     self.capabilities.as_ref(),
                     self.open.as_ref(),
+                    ffmpeg,
                 );
             }
         }
@@ -876,6 +888,7 @@ impl Session {
                 &choices,
                 self.capabilities.as_ref(),
                 self.open.as_ref(),
+                self.shared.tools.ffmpeg.as_deref(),
             );
         }
     }
@@ -943,6 +956,7 @@ fn count_losses(
     choices: &Choices,
     capabilities: Option<&Capabilities>,
     open: Option<&(Vec<OsString>, i64)>,
+    ffmpeg: Option<&Path>,
 ) {
     let (Some(Some(facts)), Some(capabilities)) = (&file.read, capabilities) else {
         return;
@@ -955,7 +969,7 @@ fn count_losses(
     let heard = open
         .filter(|(keys, _)| keys.contains(&file.key))
         .map(|&(_, stream)| stream);
-    let Plan::Work(work) = plan_media(facts, choice, capabilities, heard) else {
+    let Plan::Work(work) = plan_file(facts, choice, capabilities, heard, ffmpeg) else {
         return;
     };
     for loss in work.lost {
@@ -995,6 +1009,10 @@ impl Writer for Known {
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<Vec<Loss>, Failure> {
         self.writer.write(task, source, output, cancel, on_time)
+    }
+
+    fn close(&self) {
+        self.writer.close();
     }
 
     fn free_space(&self, dir: &Path) -> Option<u64> {

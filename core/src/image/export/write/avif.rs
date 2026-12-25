@@ -34,7 +34,7 @@ const ALPHA_QUANTIZER: u8 = 56;
 /// Far longer than the largest picture takes.
 const TIMEOUT: Duration = Duration::from_secs(600);
 
-fn svt_takes((width, height): (u32, u32)) -> bool {
+pub(super) fn svt_takes((width, height): (u32, u32)) -> bool {
     width.min(height) >= SVT_SMALLEST && width <= SVT_WIDEST && height <= SVT_TALLEST
 }
 

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::convert::plan::Task;
+use crate::convert::read::MediaFacts;
 use crate::convert::{Format, Reader, libmpv};
 use crate::engine::mpv::MpvLib;
 
@@ -638,7 +639,7 @@ fn read_arrives(bench: &Bench, facts: &MediaFacts) {
     let id = bench.session.files[0].id;
     lock(&bench.session.shared.inbox)
         .read
-        .push((id, Some(facts.clone())));
+        .push((id, Some(Facts::Media(Box::new(facts.clone())))));
 }
 
 const ONE_LOSS: [Warning; 1] = [Warning {
@@ -701,7 +702,10 @@ fn ten_thousand_warnings_follow_a_choice_quickly() {
         let ids: Vec<u64> = bench.session.files.iter().map(|file| file.id).collect();
         lock(&bench.session.shared.inbox)
             .read
-            .extend(ids.into_iter().map(|id| (id, Some(facts.clone()))));
+            .extend(ids.into_iter().map(|id| {
+                let facts = Facts::Media(Box::new(facts.clone()));
+                (id, Some(facts))
+            }));
         bench.session.poll();
         let all = [Warning {
             loss: Loss::Chapters,
@@ -834,8 +838,7 @@ fn a_format_gone_from_the_build_falls_back() {
             quality: Quality::Medium
         }
     );
-    // Nothing writes pictures yet.
-    assert!(view.groups[1].formats.is_empty());
+    assert_eq!(view.groups[1].formats, Format::all_for(Kind::Picture));
     assert!(bench.settle().can_start);
     bench.session.choose(Kind::Audio, Format::Mp3);
     assert_eq!(bench.session.saved(), saved, "what was saved is kept");
@@ -1486,4 +1489,52 @@ fn no_more_folders_are_asked_about_after_a_cancel() {
         thread::yield_now();
     }
     assert_eq!(lock(&held.asked).len(), 16);
+}
+
+#[test]
+fn the_clip_of_a_live_photo_is_not_a_video() {
+    const STILL: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-live.jpg");
+    const CLIP: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-clip.mov");
+    let mut bench = Bench::ready(None);
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = folder.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    };
+    file("IMG_1.jpg", STILL);
+    let clip = file("IMG_1.MOV", CLIP);
+    // A video with no photo of its name.
+    file("IMG_2.mov", CLIP);
+    bench.session.add_folder(folder.path());
+    bench.settle();
+    assert_eq!(
+        counts(&bench.session.view()),
+        [(Kind::Picture, 1), (Kind::Video, 1)]
+    );
+    // Added by hand it is converted.
+    bench.session.add(std::slice::from_ref(&clip));
+    assert_eq!(
+        counts(&bench.session.view()),
+        [(Kind::Picture, 1), (Kind::Video, 2)]
+    );
+}
+
+#[test]
+fn what_a_picture_loses_is_said_without_libmpv() {
+    let mut bench = Bench::ready(None);
+    let files = bench.files(&["clear.png"]);
+    let picture = image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 0]));
+    picture.save(&files[0]).unwrap();
+    bench.session.add(&files);
+    bench.until(|view| !view.warnings.is_empty());
+    assert_eq!(
+        bench.session.view().warnings,
+        [Warning {
+            loss: Loss::Transparency,
+            files: 1
+        }]
+    );
+    bench.session.choose(Kind::Picture, Format::Png);
+    assert_eq!(bench.session.view().warnings, []);
 }

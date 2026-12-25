@@ -17,6 +17,7 @@ mod failure;
 mod format;
 mod lanes;
 mod output;
+mod picture;
 mod plan;
 mod read;
 mod session;
@@ -101,11 +102,14 @@ impl Capabilities {
                 .copied()
                 .filter(|&format| self.writes(format))
                 .collect(),
-            Kind::Picture => Vec::new(),
+            // Core writes them; `ffmpeg`, which AVIF uses when it can, only has to be there, as
+            // for every batch.
+            Kind::Picture if self.encoders.is_empty() => Vec::new(),
+            Kind::Picture => Format::all_for(kind).to_vec(),
         }
     }
 
-    /// Whether `format` can be written: the converter knows how, and the build has what it takes.
+    /// Whether `format` of sound can be written: the converter knows how, and the build has what it takes.
     fn writes(&self, format: Format) -> bool {
         let (encoders, muxer): (&[&str], _) = match format {
             Format::Mp3 => (&["libmp3lame"], "mp3"),

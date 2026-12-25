@@ -2541,3 +2541,235 @@ fn a_late_flac_of_32_bits_is_copied() {
         assert!(samples(&ffmpeg, &made, &scratch) == samples(&ffmpeg, &wav, &scratch));
     });
 }
+
+/// A picture with soft colours and a little noise, as a photo has.
+fn photo(width: u32, height: u32, alpha: bool) -> image::RgbaImage {
+    let mut seed = 1u32;
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let noise = (seed >> 28) as u8;
+        let see_through = alpha && (x + y) % 7 == 0;
+        image::Rgba([
+            (x * 200 / width) as u8 + noise,
+            (y * 200 / height) as u8 + noise,
+            ((x + y) / 16 % 200) as u8 + noise,
+            if see_through { 0 } else { 255 },
+        ])
+    })
+}
+
+/// Converts the pictures `files` as `choice` says, and how the batch ends.
+fn convert_pictures(
+    choice: Choice,
+    tools: &(PathBuf, Arc<MpvLib>),
+    cache: &Path,
+    files: &[PathBuf],
+    dest: &Path,
+) -> Summary {
+    let events = EventQueue::new();
+    let (wake, woken) = channel();
+    events.set_waker(move || {
+        let _ = wake.send(());
+    });
+    let choices = Choices {
+        picture: choice,
+        ..Choices::default()
+    };
+    let tools = Arc::new(Tools {
+        ffmpeg: Some(tools.0.clone()),
+        mpv: Some(Arc::clone(&tools.1)),
+        cache_dir: cache.to_path_buf(),
+    });
+    fs::create_dir_all(dest).unwrap();
+    let files = files.iter().map(|f| (f.clone(), Kind::Picture)).collect();
+    let dest = Destination::Folder(dest.to_path_buf());
+    let _batch = Batch::start(files, choices, dest, tools, Arc::clone(&events));
+    let deadline = Instant::now() + Duration::from_secs(900);
+    loop {
+        for event in events.take() {
+            if let Event::Finished(summary) = event {
+                return summary;
+            }
+        }
+        assert!(Instant::now() < deadline, "the batch does not end");
+        let _ = woken.recv_timeout(Duration::from_millis(5));
+    }
+}
+
+fn starts_as(format: Format, bytes: &[u8]) -> bool {
+    let at = |from: usize, magic: &[u8]| bytes.get(from..from + magic.len()) == Some(magic);
+    match format {
+        Format::Jpg => at(0, &[0xFF, 0xD8, 0xFF]),
+        Format::Png => at(0, b"\x89PNG"),
+        Format::WebP => at(0, b"RIFF") && at(8, b"WEBP"),
+        Format::Avif => at(4, b"ftypavif"),
+        Format::Tiff => at(0, b"II*\0") || at(0, b"MM\0*"),
+        Format::Bmp => at(0, b"BM"),
+        Format::Gif => at(0, b"GIF8"),
+        // An uncompressed true colour image.
+        Format::Tga => at(2, &[2]),
+        Format::Qoi => at(0, b"qoif"),
+        _ => false,
+    }
+}
+
+#[test]
+fn thirty_mixed_pictures_go_to_every_format() {
+    with_tools(|ffmpeg, lib| {
+        let tools = (ffmpeg, lib);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let originals = dir.path().join("originals");
+        fs::create_dir_all(&originals).unwrap();
+        let sizes = [(64, 48, false), (48, 64, false), (101, 37, true)];
+        let pngs: Vec<PathBuf> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &(width, height, alpha))| {
+                let path = originals.join(format!("o{i}.png"));
+                photo(width, height, alpha).save(&path).unwrap();
+                path
+            })
+            .collect();
+        // One source of every format, of each of the three pictures.
+        let mut sources = vec![(Format::Png, pngs.clone())];
+        for &format in Format::all_for(Kind::Picture) {
+            if format != Format::Png {
+                let choice = Choice {
+                    format,
+                    quality: Quality::High,
+                };
+                let dest = originals.join(format.id());
+                let summary = convert_pictures(choice, &tools, &cache, &pngs, &dest);
+                assert_eq!(summary.failed, [], "{format:?}");
+                sources.push((format, summary.made));
+            }
+        }
+        for &target in Format::all_for(Kind::Picture) {
+            let folder = dir.path().join(format!("to-{}", target.id()));
+            fs::create_dir_all(&folder).unwrap();
+            let others: Vec<&PathBuf> = sources
+                .iter()
+                .filter(|(format, _)| *format != target)
+                .flat_map(|(_, files)| files)
+                .collect();
+            let mut files: Vec<PathBuf> = (0..29)
+                .map(|i| {
+                    let source = others[i % others.len()];
+                    let extension = source.extension().unwrap().to_str().unwrap();
+                    let path = folder.join(format!("p{i:02}.{extension}"));
+                    fs::copy(source, &path).unwrap();
+                    path
+                })
+                .collect();
+            // Cut short, and not of the format it goes to, which would be left alone.
+            let kind = if target == Format::Png {
+                Format::Jpg
+            } else {
+                Format::Png
+            };
+            let whole = &sources.iter().find(|(f, _)| *f == kind).unwrap().1[0];
+            let bytes = fs::read(whole).unwrap();
+            let damaged = folder.join(format!("damaged.{}", kind.extension()));
+            fs::write(&damaged, &bytes[..bytes.len() / 2]).unwrap();
+            files.insert(7, damaged.clone());
+
+            let choice = Choice {
+                format: target,
+                quality: Quality::High,
+            };
+            let dest = folder.join("out");
+            let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
+            let failed: Vec<&PathBuf> = summary.failed.iter().map(|(path, _)| path).collect();
+            assert_eq!(failed, [&damaged], "{target:?}: {:?}", summary.failed);
+            assert_eq!(summary.made.len(), 29, "{target:?}: {summary:?}");
+            assert_eq!(files_in(&dest), 29, "{target:?}");
+            for made in &summary.made {
+                let bytes = fs::read(made).unwrap();
+                assert!(starts_as(target, &bytes), "{}", made.display());
+            }
+        }
+        // The readers and their libmpv are gone with the batch.
+        let kept: Vec<_> = fs::read_dir(&cache)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("picture-reader-"))
+            .collect();
+        assert_eq!(kept, Vec::<String>::new());
+    });
+}
+
+/// The time 30 photos of 12 megapixels take, from JPEG (core reads it) and from WebP (libmpv).
+#[test]
+#[ignore = "measures"]
+fn time_of_thirty_pictures() {
+    with_tools(|ffmpeg, lib| {
+        let tools = (ffmpeg, lib);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let png = dir.path().join("a.png");
+        photo(4032, 3024, false).save(&png).unwrap();
+        let choice = |format| Choice {
+            format,
+            quality: Quality::High,
+        };
+        for source in [Format::Jpg, Format::WebP] {
+            let made = dir.path().join(format!("source-{}", source.id()));
+            let summary = convert_pictures(
+                choice(source),
+                &tools,
+                &cache,
+                std::slice::from_ref(&png),
+                &made,
+            );
+            let files: Vec<PathBuf> = (0..30)
+                .map(|i| {
+                    let path = made.join(format!("p{i:02}.{}", source.extension()));
+                    fs::copy(&summary.made[0], &path).unwrap();
+                    path
+                })
+                .collect();
+            for target in [Format::Jpg, Format::WebP, Format::Avif] {
+                let dest = dir.path().join(format!("{}-{}", source.id(), target.id()));
+                let quality = if source == target {
+                    Quality::Medium
+                } else {
+                    Quality::High
+                };
+                let choice = Choice {
+                    format: target,
+                    quality,
+                };
+                let started = Instant::now();
+                let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
+                let took = started.elapsed();
+                assert_eq!(summary.made.len(), 30, "{:?}", summary.failed);
+                println!("30 {source:?} to {target:?}: {took:?}");
+            }
+        }
+    });
+}
+
+/// One conversion, for a measure of its memory from outside: the file in `PEAK_SOURCE` to the
+/// format of `PEAK_FORMAT`.
+#[test]
+#[ignore = "measures"]
+fn one_picture_to_measure() {
+    let (Ok(source), Ok(format)) = (std::env::var("PEAK_SOURCE"), std::env::var("PEAK_FORMAT"))
+    else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let choice = Choice {
+            format: Format::from_id(&format).unwrap(),
+            quality: Quality::High,
+        };
+        let files = [PathBuf::from(source)];
+        // Kept there, when asked, to be the source of another measure.
+        let dest =
+            std::env::var_os("PEAK_OUT").map_or_else(|| dir.path().join("out"), PathBuf::from);
+        let summary = convert_pictures(choice, &(ffmpeg, lib), dir.path(), &files, &dest);
+        assert_eq!(summary.made.len(), 1, "{summary:?}");
+    });
+}

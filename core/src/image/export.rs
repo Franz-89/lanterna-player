@@ -21,12 +21,8 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use metadata::Held;
-#[cfg_attr(not(test), expect(unused_imports))]
-pub(crate) use metadata::will_lose;
-#[cfg_attr(not(test), expect(unused_imports))]
+pub(crate) use metadata::{Held, will_lose};
 pub(crate) use read::{Picture, PictureReader};
-#[expect(unused_imports)]
 pub(crate) use write::{Encoders, fits, write};
 
 /// What the headers of a picture file say, for warnings and for the memory its conversion needs.

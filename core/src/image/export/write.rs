@@ -28,7 +28,7 @@ mod webp;
 mod tests;
 
 /// What the writers need besides the picture.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Encoders {
     /// An `ffmpeg` that has SVT-AV1, which writes AVIF; without one `ravif` does, which is slower
     /// and stops at 24 megapixels.
@@ -43,6 +43,11 @@ impl Encoders {
                 .has_encoder("libsvtav1")
                 .then(|| ffmpeg.to_path_buf()),
         }
+    }
+
+    /// Whether an AVIF of this size goes through `ffmpeg`.
+    pub(crate) fn takes_svt(&self, size: (u32, u32)) -> bool {
+        self.svt_av1.is_some() && avif::svt_takes(size)
     }
 
     /// As [`of`](Self::of), asking `ffmpeg` now. It waits for the program.

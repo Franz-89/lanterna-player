@@ -87,7 +87,10 @@ fn the_first_choices_are_mp3_jpg_and_mp4_at_high_quality() {
 fn a_format_is_offered_with_its_encoder_and_muxer() {
     let caps = Capabilities::from_lists(ENCODERS, MUXERS);
     assert_eq!(caps.formats(Kind::Audio), [Format::Wav]);
-    assert_eq!(caps.formats(Kind::Picture), []);
+    // Core writes pictures, once `ffmpeg` has answered.
+    assert_eq!(caps.formats(Kind::Picture), Format::all_for(Kind::Picture));
+    let silent = Capabilities::from_lists("", "");
+    assert_eq!(silent.formats(Kind::Picture), []);
     // Of a video only the sound can be written yet.
     assert_eq!(caps.formats(Kind::Video), [Format::Wav]);
 }

@@ -15,10 +15,11 @@ use super::{canonical, convertible, key};
 use crate::common::priority;
 use crate::common::util::lock;
 use crate::convert::batch::{Event, Tools};
-use crate::convert::plan::{Plan, plan_media};
-use crate::convert::read::{MediaFacts, Reader};
+use crate::convert::plan::{Facts, Plan, plan_file};
+use crate::convert::read::Reader;
 use crate::convert::{Capabilities, Choice, Kind, Quality};
-use crate::engine::mpv::MpvLib;
+use crate::image::export::picture_facts;
+use crate::image::{clip_belongs_to, photos_beside};
 use crate::media::formats::is_accepted_media_file;
 use crate::speech::events::EventQueue;
 
@@ -35,7 +36,7 @@ pub(super) struct Inbox {
     pub(super) capabilities: Option<Capabilities>,
     pub(super) scans: Vec<Scan>,
     /// What was found in a file; nothing when it could not be read.
-    pub(super) read: Vec<(u64, Option<MediaFacts>)>,
+    pub(super) read: Vec<(u64, Option<Facts>)>,
     pub(super) unread: VecDeque<(u64, PathBuf, Kind)>,
     /// Ends the thread that reads them, while there is one.
     pub(super) looking: Option<Arc<AtomicBool>>,
@@ -194,9 +195,6 @@ pub(super) fn ask<T: Send + 'static>(
 /// Starts the thread that reads the headers of the unread files, when there are some and none is
 /// at it.
 pub(super) fn look(shared: &Arc<Shared>) {
-    let Some(mpv) = shared.tools.mpv.clone() else {
-        return;
-    };
     let mut inbox = lock(&shared.inbox);
     if inbox.looking.is_some() || inbox.unread.is_empty() || inbox.capabilities.is_none() {
         return;
@@ -205,26 +203,25 @@ pub(super) fn look(shared: &Arc<Shared>) {
     inbox.looking = Some(Arc::clone(&stop));
     drop(inbox);
     let theirs = Arc::clone(shared);
-    if !spawn("convert headers", move || {
-        read_headers(&theirs, &mpv, &stop)
-    }) {
+    if !spawn("convert headers", move || read_headers(&theirs, &stop)) {
         lock(&shared.inbox).looking = None;
     }
 }
 
-fn read_headers(shared: &Shared, mpv: &Arc<MpvLib>, stop: &AtomicBool) {
+fn read_headers(shared: &Shared, stop: &AtomicBool) {
     priority::lower_thread();
-    let mut reader = Reader::new(mpv).ok();
+    // Started for the first file of sound or video: pictures need none.
+    let mut reader = None;
     loop {
-        let ((id, path, kind), capabilities, reader) = {
+        let ((id, path, kind), capabilities) = {
             let mut inbox = lock(&shared.inbox);
             // Looked at under the lock that whoever stops this thread holds.
             if stop.load(Ordering::SeqCst) {
                 return;
             }
             let next = inbox.unread.pop_front();
-            match (next, inbox.capabilities.clone(), reader.as_mut()) {
-                (Some(next), Some(capabilities), Some(reader)) => (next, capabilities, reader),
+            match (next, inbox.capabilities.clone()) {
+                (Some(next), Some(capabilities)) => (next, capabilities),
                 _ => {
                     inbox.looking = None;
                     return;
@@ -235,16 +232,31 @@ fn read_headers(shared: &Shared, mpv: &Arc<MpvLib>, stop: &AtomicBool) {
         if capabilities.formats(kind).is_empty() {
             continue;
         }
-        let facts = match reader.media(&path, stop) {
-            Ok(facts) => Some(facts),
-            // Cut short, so to be read again.
-            Err(_) if stop.load(Ordering::SeqCst) => return,
-            Err(_) => None,
+        let facts = if kind == Kind::Picture {
+            picture_facts(&path)
+                .ok()
+                .map(|facts| Facts::Picture(Arc::new(facts)))
+        } else {
+            if reader.is_none() {
+                let mpv = shared.tools.mpv.as_ref();
+                reader = mpv.and_then(|mpv| Reader::new(mpv).ok());
+            }
+            // Without libmpv it stays unread.
+            let Some(reader) = reader.as_mut() else {
+                continue;
+            };
+            match reader.media(&path, stop) {
+                Ok(facts) => Some(Facts::Media(Box::new(facts))),
+                // Cut short, so to be read again.
+                Err(_) if stop.load(Ordering::SeqCst) => return,
+                Err(_) => None,
+            }
         };
         // Only a file that may lose something changes what is shown.
+        let ffmpeg = shared.tools.ffmpeg.as_deref();
         let news = facts
             .as_ref()
-            .is_some_and(|facts| may_lose(facts, kind, &capabilities));
+            .is_some_and(|facts| may_lose(facts, kind, &capabilities, ffmpeg));
         lock(&shared.inbox).read.push((id, facts));
         if news {
             shared.wake();
@@ -254,17 +266,21 @@ fn read_headers(shared: &Shared, mpv: &Arc<MpvLib>, stop: &AtomicBool) {
 
 /// Whether some choice offered for the file loses something of it, whichever of its tracks is
 /// taken.
-fn may_lose(facts: &MediaFacts, kind: Kind, capabilities: &Capabilities) -> bool {
+fn may_lose(facts: &Facts, kind: Kind, capabilities: &Capabilities, ffmpeg: Option<&Path>) -> bool {
+    let tracks = match facts {
+        Facts::Media(facts) => facts.audio.as_slice(),
+        Facts::Picture(_) => &[],
+    };
     capabilities.formats(kind).into_iter().any(|format| {
         [Quality::High, Quality::Medium, Quality::Small]
             .into_iter()
             .any(|quality| {
                 let choice = Choice { format, quality };
                 let loses = |heard| {
-                    matches!(plan_media(facts, choice, capabilities, heard),
+                    matches!(plan_file(facts, choice, capabilities, heard, ffmpeg),
                         Plan::Work(work) if !work.lost.is_empty())
                 };
-                loses(None) || facts.audio.iter().any(|track| loses(Some(track.ff_index)))
+                loses(None) || tracks.iter().any(|track| loses(Some(track.ff_index)))
             })
     })
 }
@@ -295,6 +311,18 @@ pub(super) fn scan(dir: &Path, kinds: &[Kind]) -> Vec<(PathBuf, Kind, OsString)>
     if files.iter().any(|(_, kind, _)| kinds.contains(kind)) {
         files.retain(|(_, kind, _)| kinds.contains(kind));
     }
+    // The clip of a Live Photo goes with its photo, which says it is left behind.
+    let photos: Vec<PathBuf> = files
+        .iter()
+        .filter(|(_, kind, _)| *kind == Kind::Picture)
+        .map(|(path, ..)| path.clone())
+        .collect();
+    files.retain(|(path, kind, _)| {
+        *kind != Kind::Video
+            || !photos_beside(path, &photos)
+                .iter()
+                .any(|photo| clip_belongs_to(path, photo))
+    });
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files
 }

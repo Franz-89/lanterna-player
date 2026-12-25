@@ -742,11 +742,36 @@ fn the_stall_limit_grows_with_the_source() {
 #[test]
 fn only_a_smaller_file_asked_for_can_fail_to_be_smaller() {
     let choice = |format, quality| Choice { format, quality };
-    assert!(not_smaller(choice(Format::Mp3, Quality::Small), 10, 10));
-    assert!(not_smaller(choice(Format::Mp3, Quality::Medium), 10, 11));
-    assert!(!not_smaller(choice(Format::Mp3, Quality::Small), 10, 9));
-    assert!(!not_smaller(choice(Format::Mp3, Quality::High), 10, 11));
-    assert!(!not_smaller(choice(Format::Wav, Quality::Small), 10, 11));
+    assert!(not_smaller(
+        choice(Format::Mp3, Quality::Small),
+        Kind::Audio,
+        10,
+        10
+    ));
+    assert!(not_smaller(
+        choice(Format::Mp3, Quality::Medium),
+        Kind::Audio,
+        10,
+        11
+    ));
+    assert!(!not_smaller(
+        choice(Format::Mp3, Quality::Small),
+        Kind::Audio,
+        10,
+        9
+    ));
+    assert!(!not_smaller(
+        choice(Format::Mp3, Quality::High),
+        Kind::Audio,
+        10,
+        11
+    ));
+    assert!(!not_smaller(
+        choice(Format::Wav, Quality::Small),
+        Kind::Audio,
+        10,
+        11
+    ));
 }
 
 /// A batch whose thread has not run, and the end it owes.
@@ -878,4 +903,73 @@ fn a_full_disk_lets_the_file_under_way_end() {
         assert_eq!((summary.left, summary.cancelled), (2, false));
         assert_all_counted(&summary, 4);
     });
+}
+
+/// The sources `<name>.png`, with one pixel that shows through.
+fn pictures(bench: &Bench, names: &[&str]) -> Vec<(PathBuf, Kind)> {
+    names
+        .iter()
+        .map(|name| {
+            let path = bench.path(&format!("{name}.png"));
+            let mut picture = image::RgbaImage::from_pixel(8, 8, image::Rgba([9, 9, 9, 255]));
+            picture.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+            picture.save(&path).unwrap();
+            (path, Kind::Picture)
+        })
+        .collect()
+}
+
+#[test]
+fn pictures_and_songs_share_the_workers() {
+    with_mpv(|mut bench| {
+        let busy: Arc<(AtomicUsize, AtomicUsize)> = Arc::default();
+        let mut files = bench.songs(&["a", "b", "c"]);
+        files.extend(pictures(&bench, &["d", "e", "f"]));
+        let fake = Fake {
+            busy: Some(Arc::clone(&busy)),
+            ..Fake::default()
+        };
+        let _batch = bench.start(files, fake, 2);
+        let summary = bench.summary();
+        assert_eq!(summary.made.len(), 6, "{:?}", summary.failed);
+        assert_eq!(busy.1.load(Ordering::SeqCst), 2);
+    });
+}
+
+#[test]
+fn pictures_that_do_not_fit_in_memory_together_run_one_at_a_time() {
+    let busy: Arc<(AtomicUsize, AtomicUsize)> = Arc::default();
+    let mut bench = Bench::new(None);
+    let files = pictures(&bench, &["a", "b", "c"]);
+    let fake = Fake {
+        busy: Some(Arc::clone(&busy)),
+        ..Fake::default()
+    };
+    let limits = Limits {
+        light: 3,
+        memory: 1,
+        ..Limits::for_processors(1)
+    };
+    let _batch = Batch::start_with(
+        Arc::new(fake),
+        limits,
+        files,
+        wav().into(),
+        Destination::Beside,
+        bench.tools(),
+        Arc::clone(&bench.events),
+    );
+    assert_eq!(bench.summary().made.len(), 3);
+    assert_eq!(busy.1.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn what_a_picture_lost_is_what_the_writing_found() {
+    let mut bench = Bench::new(None);
+    // To JPG, which the plan warns will lose the transparency; the writer here finds nothing.
+    let files = pictures(&bench, &["clear", "uncovered"]);
+    let _batch = bench.start(files, Fake::default(), 1);
+    let summary = bench.summary();
+    assert_eq!(summary.made.len(), 2, "{:?}", summary.failed);
+    assert_eq!(summary.lost, [(bench.path("uncovered.png"), Loss::Cover)]);
 }

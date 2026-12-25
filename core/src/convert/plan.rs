@@ -1,17 +1,20 @@
 //! How one file is converted, decided from what it holds and what was chosen.
 
 use std::ffi::OsString;
+use std::path::Path;
+use std::sync::Arc;
 
 use super::cover::Picture;
 use super::read::MediaFacts;
-use super::{Capabilities, Choice, Refusal, audio};
+use super::{Capabilities, Choice, Kind, Refusal, audio, picture};
+use crate::image::export::{Encoders, PictureFacts};
 
 #[cfg(test)]
 mod tests;
 
 /// The group of workers a file runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Only sound is planned yet.
+// Only sound and pictures are planned yet.
 #[cfg_attr(not(test), expect(dead_code))]
 pub enum Lane {
     /// Pictures and songs.
@@ -57,6 +60,39 @@ pub enum Task {
         sections: String,
         picture: Option<Picture>,
     },
+    /// A picture read and written by core.
+    Picture {
+        choice: Choice,
+        encoders: Encoders,
+        /// Bytes held at the peak; `None` when the size is not known.
+        memory: Option<u64>,
+    },
+}
+
+/// What was read of a file, as its kind needs it.
+pub(super) enum Facts {
+    Media(Box<MediaFacts>),
+    Picture(Arc<PictureFacts>),
+}
+
+/// The plan for a file of either sort of [`Facts`]. `ffmpeg` is the program `caps` were asked of.
+pub(super) fn plan_file(
+    facts: &Facts,
+    choice: Choice,
+    caps: &Capabilities,
+    heard: Option<i64>,
+    ffmpeg: Option<&Path>,
+) -> Plan {
+    match facts {
+        Facts::Media(facts) => plan_media(facts, choice, caps, heard),
+        Facts::Picture(_) if !caps.formats(Kind::Picture).contains(&choice.format) => {
+            Plan::Refuse(Refusal::NotOffered(choice.format))
+        }
+        Facts::Picture(facts) => {
+            let encoders = ffmpeg.map(|ffmpeg| Encoders::of(ffmpeg, caps));
+            picture::plan_picture(facts, choice, &encoders.unwrap_or_default())
+        }
+    }
 }
 
 /// Why a file needs no conversion.
