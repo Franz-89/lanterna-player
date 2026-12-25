@@ -1992,6 +1992,21 @@ fn a_cover_of_the_largest_size_is_kept_and_one_byte_more_is_not() {
                 assert!(picture == kept.then(|| image.clone()), "{what}");
             }
         }
+        // A picture block of FLAC is under 16 MiB, 42 bytes of which say what the picture is.
+        let most = (16 << 20) - 1 - 42;
+        for (size, kept) in [(most, true), (most + 1, false)] {
+            image.resize(size, 0);
+            fs::write(&cover, &image).unwrap();
+            let source = dir.path().join(format!("{size}.mka"));
+            attached(&ffmpeg, &sound, &[(&cover, "jpeg")], &source);
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, Format::Flac, out.path());
+            assert_eq!(summary.failed, [], "{size}");
+            let expected: &[Loss] = if kept { &[] } else { &[Loss::Cover] };
+            assert_eq!(lost(&summary), expected, "{size}");
+            let picture = picture_of(&ffmpeg, &summary.made[0]);
+            assert!(picture == kept.then(|| image.clone()), "{size}");
+        }
     });
 }
 
@@ -2559,5 +2574,100 @@ fn a_late_flac_of_32_bits_is_copied() {
         assert!(line.contains("s32") && !line.contains(" bit)"), "{line}");
         let scratch = dir.path().join("scratch.wav");
         assert!(samples(&ffmpeg, &made, &scratch) == samples(&ffmpeg, &wav, &scratch));
+    });
+}
+
+/// Writes zeros over the part of `file` between two fifths of its length.
+fn spoil(file: &Path, from: usize, to: usize) {
+    let mut bytes = fs::read(file).unwrap();
+    let length = bytes.len();
+    bytes[length * from / 5..length * to / 5].fill(0);
+    fs::write(file, bytes).unwrap();
+}
+
+#[test]
+fn a_source_damaged_in_the_middle_is_converted_and_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 10);
+        let source = dir.path().join("song.flac");
+        run(&ffmpeg, &sound, &["-c:a", "flac"], &source);
+        for format in offered(&ffmpeg) {
+            if format == Format::Flac {
+                continue;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(
+                (summary.made.len(), lost(&summary)),
+                (1, vec![]),
+                "{format:?}"
+            );
+        }
+        spoil(&source, 2, 3);
+        for format in offered(&ffmpeg) {
+            if format == Format::Flac {
+                continue;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(lost(&summary), [Loss::Damaged], "{format:?}");
+        }
+    });
+}
+
+#[test]
+fn a_copy_that_ends_early_is_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 10);
+        // Samples that a WAV takes as they are, with the table of them ahead of them.
+        let source = dir.path().join("song.mov");
+        let args = ["-c:a", "copy", "-movflags", "+faststart"];
+        run(&ffmpeg, &sound, &args, &source);
+        let out = tempfile::tempdir().unwrap();
+        let summary = made_from(&ffmpeg, &lib, &source, Format::Wav, out.path());
+        assert_eq!((summary.made.len(), lost(&summary)), (1, vec![]));
+        let bytes = fs::read(&source).unwrap();
+        fs::write(&source, &bytes[..bytes.len() / 2]).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let summary = made_from(&ffmpeg, &lib, &source, Format::Wav, out.path());
+        assert_eq!(summary.failed, []);
+        assert_eq!(lost(&summary), [Loss::Damaged]);
+    });
+}
+
+/// What stands after the sound of many a file, and a header that says more than the file holds,
+/// as a cut without encoding leaves it, are no damage.
+#[test]
+fn a_tag_after_the_sound_and_a_cut_flac_are_not_damaged() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 10);
+        let whole = dir.path().join("whole.flac");
+        run(&ffmpeg, &sound, &["-c:a", "flac"], &whole);
+        let mut tagged = fs::read(&whole).unwrap();
+        tagged.extend(b"TAG");
+        tagged.resize(tagged.len() + 125, 0);
+        let v1 = dir.path().join("v1.flac");
+        fs::write(&v1, tagged).unwrap();
+        // Its header still says ten seconds.
+        let cut = dir.path().join("cut.flac");
+        run(&ffmpeg, &whole, &["-t", "4", "-c", "copy"], &cut);
+        for source in [v1, cut] {
+            for format in [Format::Wav, Format::M4a] {
+                if !offered(&ffmpeg).contains(&format) {
+                    continue;
+                }
+                let out = tempfile::tempdir().unwrap();
+                let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+                assert_eq!(summary.failed, [], "{source:?} {format:?}");
+                assert_eq!(lost(&summary), [], "{source:?} {format:?}");
+            }
+        }
     });
 }

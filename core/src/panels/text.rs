@@ -44,6 +44,7 @@ pub(super) fn loss_id(loss: Loss) -> &'static str {
         Loss::Chapters => "convert_lost_chapters",
         Loss::Channels => "convert_lost_channels",
         Loss::Tags => "convert_lost_tags",
+        Loss::Damaged => "convert_lost_damaged",
     }
 }
 
@@ -90,6 +91,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_lost_channels",
         "convert_lost_chapters",
         "convert_lost_cover",
+        "convert_lost_damaged",
         "convert_lost_tags",
         "convert_medium",
         "convert_more",

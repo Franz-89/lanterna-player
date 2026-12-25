@@ -1107,6 +1107,10 @@ impl Writer for Known {
         self.writer.write(task, source, output, cancel, on_time)
     }
 
+    fn decoded(&self, source: &Path, stream: i64, cancel: &AtomicBool) -> Option<f64> {
+        self.writer.decoded(source, stream, cancel)
+    }
+
     fn free_space(&self, dir: &Path) -> Option<u64> {
         self.writer.free_space(dir)
     }

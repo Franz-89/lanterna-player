@@ -37,10 +37,24 @@ pub struct Work {
     /// How long it plays, when that is known. It is a guess where `bytes` is `None` for that reason,
     /// and may be wrong elsewhere too: progress must not rely on it.
     pub seconds: Option<f64>,
+    /// What tells a new file that lacks some of its source; `None` where the source does not say
+    /// its length well enough, and damage is not looked for.
+    pub whole: Option<Whole>,
     /// Best guess of the size of the new file, to refuse early when there is surely no room: a disk
     /// that fills up is still handled during the run. `None` when there is nothing to guess from.
     pub bytes: Option<u64>,
     pub task: Task,
+}
+
+/// The length of the sound of a source, to hold against what comes out of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Whole {
+    pub seconds: f64,
+    /// The `ffmpeg` number of the track.
+    pub stream: i64,
+    /// An output that ends early lacks something, whether `ffmpeg` said so or not. It is not so
+    /// where the header may say more than a sound file holds.
+    pub end_tells: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +85,9 @@ pub enum Loss {
     Channels,
     /// Some of the usual tags, such as the composer, have no place in the new file.
     Tags,
+    /// Part of the source could not be read as sound or picture, or it ends early: the new file
+    /// holds what could. Found only by the writing.
+    Damaged,
 }
 
 /// The plan for a file holding `facts`. A format the build cannot write is refused. `heard` is

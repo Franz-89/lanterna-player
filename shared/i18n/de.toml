@@ -888,6 +888,7 @@ convert_local_only = "Nur Dateien auf diesem Computer können konvertiert werden
 convert_too_long = "Die Datei ist für dieses Format zu lang"
 convert_error = "Die Konvertierung ist fehlgeschlagen"
 convert_lost_cover = "Ohne Cover: {count}"
+convert_lost_damaged = "Beschädigt, so weit wie möglich konvertiert: {count}"
 convert_lost_chapters = "Ohne Kapitel: {count}"
 convert_lost_channels = "Mit weniger Tonkanälen: {count}"
 convert_lost_tags = "Ohne einige Informationen: {count}"

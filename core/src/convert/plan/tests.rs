@@ -136,6 +136,11 @@ fn a_song_becomes_wav() {
             lane: Lane::Light,
             lost: Vec::new(),
             seconds: Some(10.0),
+            whole: Some(Whole {
+                seconds: 10.0,
+                stream: 0,
+                end_tells: false,
+            }),
             bytes: Some(10 * 44_100 * 2 * 2 + ROOM),
             task: wav_args("0:0"),
         }
@@ -697,4 +702,52 @@ fn an_aiff_that_would_pass_4_gib_is_refused_before_it_is_written() {
     // 3.5 GB.
     facts.media.duration = Some(3000.0);
     assert!(matches!(plan_to(&facts, Format::Aiff), Plan::Work(_)));
+}
+
+#[test]
+fn a_length_is_held_against_the_output_only_where_it_can_be_trusted() {
+    let whole = |facts: &MediaFacts| match plan_to(facts, Format::Mp3) {
+        Plan::Work(work) => work.whole,
+        other => panic!("{other:?}"),
+    };
+    let told = |facts: &MediaFacts| {
+        let whole = whole(facts).unwrap();
+        assert_eq!((whole.seconds, whole.stream), (10.0, 0));
+        whole.end_tells
+    };
+    let mut facts = song();
+    // Its header may count more than it holds.
+    assert!(!told(&facts));
+    for container in [
+        Container::Mp4,
+        Container::Ogg,
+        Container::Wav,
+        Container::Other("aiff".into()),
+    ] {
+        facts.media.container = container.clone();
+        assert!(told(&facts), "{container:?}");
+    }
+    facts.media.container = Container::Mp4;
+    facts.chapters = chapters(&[0.0]);
+    assert!(!told(&facts));
+    facts.chapters.clear();
+    for container in [
+        Container::Mp3,
+        Container::Aac,
+        Container::Matroska,
+        Container::WebM,
+        Container::Other("mpegts".into()),
+    ] {
+        facts.media.container = container.clone();
+        // An MP3 into MP3 would be skipped.
+        facts.media.audio[0].codec = AudioCodec::Flac;
+        assert_eq!(whole(&facts), None, "{container:?}");
+    }
+    // The sound may end before the picture, or before another track.
+    facts.media.container = Container::Mp4;
+    facts.media.video = Some(picture());
+    assert_eq!(whole(&facts), None);
+    facts.media.video = None;
+    add_track(&mut facts, 1, 2, 44_100, false);
+    assert_eq!(whole(&facts), None);
 }

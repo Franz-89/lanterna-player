@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::time::Duration;
 
 use super::cover::{self, Picture};
-use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
+use super::plan::{Lane, Loss, Plan, Skip, Task, Whole, Work};
 use super::read::{AudioFacts, Chapter, MediaFacts, USUAL_TAGS, usual_tag};
 use super::{Choice, Format, Quality, Refusal};
 use crate::cast::media::{AudioCodec, Container};
@@ -593,6 +593,7 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
         lane: Lane::Light,
         lost,
         seconds: facts.media.duration,
+        whole: whole(facts, sound_facts.ff_index),
         bytes,
         task: if fed {
             Task::FfmpegFed {
@@ -718,6 +719,30 @@ fn is_language(code: &str) -> bool {
     (2..=35).contains(&code.len())
         && code != "und"
         && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// The length of the sound of `facts` as its container says it, when that can be held against what
+/// comes out: a song of one track in a container that counts its samples. A table of an MP3 may be
+/// missing, a Matroska or WebM file lasts as long as the longest of its streams, a recording (TS)
+/// often begins in the middle of a packet, and the sound of a video may end before its picture.
+fn whole(facts: &MediaFacts, stream: i64) -> Option<Whole> {
+    // A FLAC cut without encoding keeps the count of the whole in its header, and the chapters of
+    // an MP4 may be said to go on past its sound.
+    let end_tells = match &facts.media.container {
+        Container::Flac => false,
+        Container::Mp4 => facts.chapters.is_empty(),
+        Container::Wav | Container::Ogg => true,
+        Container::Other(name) if name == "aiff" || name == "w64" => true,
+        _ => return None,
+    };
+    if facts.media.video.is_some() || facts.media.audio.len() != 1 {
+        return None;
+    }
+    Some(Whole {
+        seconds: facts.media.duration?,
+        stream,
+        end_tells,
+    })
 }
 
 /// The estimate for a file holding `sound`, from the duration; `None` without one worth trusting.

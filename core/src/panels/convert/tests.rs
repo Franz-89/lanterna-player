@@ -745,15 +745,22 @@ fn a_group_with_nothing_to_write_says_so() {
 #[test]
 fn each_loss_is_said_in_words_of_its_own() {
     let mut view = choosing();
-    view.warnings = [Loss::Cover, Loss::Chapters, Loss::Channels, Loss::Tags]
-        .map(|loss| Warning { loss, files: 2 })
-        .to_vec();
+    view.warnings = [
+        Loss::Cover,
+        Loss::Chapters,
+        Loss::Channels,
+        Loss::Tags,
+        Loss::Damaged,
+    ]
+    .map(|loss| Warning { loss, files: 2 })
+    .to_vec();
     let panel = panel(view);
     for text in [
         "Without the cover: 2",
         "Without the chapters: 2",
         "With fewer sound channels: 2",
         "Without some information: 2",
+        "Damaged, converted as far as possible: 2",
     ] {
         assert_eq!(says(&panel, text), 1, "{text}");
     }
