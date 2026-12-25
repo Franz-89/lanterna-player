@@ -463,12 +463,18 @@ impl Player {
         lock(&self.shared.state).clone()
     }
 
-    /// The open file and the `ffmpeg` stream of the sound track being heard, as
-    /// [`crate::convert::Session::set_open_file`] takes them; `None` when nothing is open. The
-    /// stream is `None` when no track is heard, or one that comes from another file.
-    pub fn heard_audio(&self) -> Option<(PathBuf, Option<i64>)> {
+    /// The files of what is open and the `ffmpeg` stream of the sound track being heard, as
+    /// [`crate::convert::Session::set_open_file`] takes them; `None` when nothing is open. A split
+    /// recording has every part, anything else one file. The stream is `None` when no track is
+    /// heard, or one that comes from another file.
+    pub fn heard_audio(&self) -> Option<(Vec<PathBuf>, Option<i64>)> {
         let shared = self.alive().ok()?;
         let path = PathBuf::from(lock(&shared.state).path.clone()?);
+        let mut paths = lock(&shared.file).joined_parts.clone();
+        // Else what was joined before is not what is open now.
+        if !paths.contains(&path) {
+            paths = vec![path];
+        }
         let tracks = shared.mpv.get_property_node("track-list").ok()?;
         let flag = |track: &MpvNode, key| track.get(key).and_then(MpvNode::as_bool) == Some(true);
         let stream = tracks
@@ -481,7 +487,7 @@ impl Player {
             })
             .filter(|track| !flag(track, "external"))
             .and_then(|track| track.get("ff-index").and_then(MpvNode::as_i64));
-        Some((path, stream))
+        Some((paths, stream))
     }
 
     /// Test hook: behaves as if the speed check had just found this PC too slow for the loaded

@@ -74,6 +74,8 @@ pub(super) fn sniff_image(path: &Path) -> Option<crate::image::Sniffed> {
 
 struct Joined {
     first: PathBuf,
+    /// Every part, in order.
+    parts: Vec<PathBuf>,
     edl: String,
     start: Option<f64>,
 }
@@ -293,6 +295,7 @@ impl Shared {
                     insta,
                     joined: Some(Joined {
                         first: first.to_path_buf(),
+                        parts: recording.paths().map(Path::to_path_buf).collect(),
                         edl,
                         start: (start > 0.0).then_some(start),
                     }),
@@ -447,6 +450,7 @@ impl Shared {
         f.address = source_address.map(str::to_owned);
         f.joined_path = joined.map(|_| target.to_string_lossy().into_owned());
         f.joined_start = joined.and_then(|j| j.start);
+        f.joined_parts = joined.map_or_else(Vec::new, |j| j.parts.clone());
         f.carry_speed = same_recording || (playlist.is_none() && source_address.is_none());
         if let Some(url) = source_address {
             log::debug!("opening address {}", address::log_label(url));

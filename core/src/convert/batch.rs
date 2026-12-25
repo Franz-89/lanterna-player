@@ -207,8 +207,8 @@ fn not_smaller(choice: Choice, original: u64, made: u64) -> bool {
 /// What was asked of the files of a batch.
 pub(crate) struct Chosen {
     pub(crate) choices: Choices,
-    /// The place in the list of the open file, and the stream of its sound being heard.
-    pub(crate) heard: Option<(usize, i64)>,
+    /// The places in the list of what is open, and the stream of its sound being heard.
+    pub(crate) heard: Option<(Vec<usize>, i64)>,
 }
 
 impl From<Choices> for Chosen {
@@ -350,8 +350,8 @@ impl Drop for Batch {
 struct Shared {
     files: Vec<(PathBuf, Kind)>,
     choices: Choices,
-    /// The place in `files` of the open file, and the stream of its sound being heard.
-    heard: Option<(usize, i64)>,
+    /// The places in `files` of what is open, and the stream of its sound being heard.
+    heard: Option<(Vec<usize>, i64)>,
     dest: Destination,
     tools: Arc<Tools>,
     writer: Arc<dyn Writer>,
@@ -702,7 +702,8 @@ impl Shared {
             reader.media(source, &self.cancel)
         });
         let capabilities = self.capabilities()?;
-        let heard = self.heard.filter(|heard| heard.0 == index).map(|h| h.1);
+        let open = self.heard.as_ref().filter(|(at, _)| at.contains(&index));
+        let heard = open.map(|&(_, stream)| stream);
         let mut facts = facts?;
         self.ask_delay(source, heard, &mut facts)?;
         Ok(plan_media(&facts, self.choice(*kind), capabilities, heard))

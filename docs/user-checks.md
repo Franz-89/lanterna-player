@@ -304,6 +304,16 @@ Work on copies of your photos.
 - [ ] Cast the first of three files chosen together to a real TV: at its end the TV plays the second, then the third, nothing is heard from the computer in between, and after the last one the cast ends with its notice. Stop the cast during the second file: it goes on in the window from there.
 - [ ] Cast one file to a real TV, let it end there, then open another file by hand: it plays at once in the window. Pause a file, cast it, pause it on the TV, stop the cast and open another file: that one opens paused.
 
+## Conversion of sound (all platforms)
+
+These need the conversion panel, which no app shows yet.
+
+- [ ] Convert an album of FLAC files with covers to MP3: every file has its title, artist, track number and cover, the album plays in order and nothing is heard wrong at the start or the end of a song.
+- [ ] Convert an audiobook with chapters to M4A: the chapters are there with their names, jumping to one starts at the right words, and the length is that of the original.
+- [ ] Convert the sound of a film with several sound tracks while one that is not the default plays: the new file has the track you were hearing, and a chapter falls where it does in the film.
+- [ ] Open some of the new files (MP3, M4A, Opus, FLAC) in Windows Media Player or Music: they play, seek, and show title and cover.
+- [ ] Copy the same files to a phone: they play, with their tags, cover and, for the audiobook, chapters.
+
 ## After the code audit: rules moved into core (all platforms)
 
 Short checks on real devices. Everything below should look and behave as before.

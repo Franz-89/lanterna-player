@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T03:19:43+01:00
+timestamp: 2026-12-25T03:23:52+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**]
-src_hash: 7c80a046ddc5
+src_hash: bdeef01f4def
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -18,7 +18,7 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/batch.rs`: `Batch::start(files, choices, destination, tools, events)`, `cancel()`, `progress()` → `Progress`; `Tools`, `Event::{Changed, Finished}`, `Summary`; `Writer` (crate only, what tests replace)
 - `convert/lanes.rs`: `Limits::{of_this_computer, for_processors}`; `next(waiting, running, limits)` (crate only, pure)
 - `convert/session.rs`: `Session::new(tools, saved)`, `set_waker`, `add` → `Added`, `add_folder`, `clear`, `choose`, `set_quality`, `set_destination`, `set_open_file`, `start` → `Start`, `cancel`, `poll` → `Notice`, `view` → `View` (`Phase`, `Group`, `Warning`, `ready`, `needs_folder`, `scanning`), `saved` → `Saved`, `running`
-- core/src/engine/player.rs `Player::heard_audio` → the open file and the stream of its sound track being heard, what `set_open_file` takes. No app calls either yet
+- core/src/engine/player.rs `Player::heard_audio` → the files of what is open (every part of a split recording) and the stream of its sound track being heard, what `set_open_file` takes. No app calls either yet
 - `convert/session/reading.rs` (private): the threads of a session (folder listing, header reading) and the inbox they fill
 - `convert/start.rs` (private): `delay(ffmpeg, source, stream, duration, cancel)` → how long after its file a sound track starts
 - `convert/read.rs`: `Reader::new(lib)`, `Reader::media(path, cancel)` → `MediaFacts` (`CastMedia`, `AudioFacts` per audio track, `Cover`, tags, chapters, bytes)
@@ -74,7 +74,7 @@ CONTRACT: `Format::all_for(Kind::Video)` ends with every audio format (they give
 - `AudioFacts::depth` is 24 for a lossless codec with samples wider than 16 bits, else 16; `audio` follows the order of `media.audio`; `cover` is the attached picture, never `media.video`.
 - `Reader::media` errors: missing → `Missing`; no audio or video (text, subtitles, playlist, folder, empty or unreadable header) → `NotMedia`; `scheme://` → `Network`.
 - `Format::id` and `Quality::id` values never change: the settings keep them.
-- The track being heard is taken at `start`, not when the file is added: the app calls `set_open_file` right before it (and when the open file or its track changes, for the losses shown). A stream the file does not have, or no stream, is the default track. Another listed file is not touched by it.
+- The track being heard is taken at `start`, not when the file is added: the app calls `set_open_file` right before it (and when the open file or its track changes, for the losses shown). A stream the file does not have, or no stream, is the default track. Every part of a split recording takes it, as the app names them all; another listed file is not touched by it.
 - Session list: a file is the same when its canonical folder and its name are (case ignored on Windows and macOS); a link and its target are two files. Addresses, 3D models, subtitles and unknown extensions are `refused`. `add_folder` takes one level, the kinds in the list or all when it is empty, no name starting with a dot, nothing hidden or system (Windows attributes, macOS `UF_HIDDEN`).
 - `can_start`: choosing, no folder still being listed, and a kind in the list has a format offered; else `start` gives `Empty`. A file of a kind with no format stays in the list and the batch refuses it (`NotOffered`).
 - `View::groups[].choice` is what is saved, with the first format offered when the build cannot write that one; `saved` keeps the stored format until `choose`.

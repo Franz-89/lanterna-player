@@ -916,8 +916,31 @@ fn the_track_being_heard_is_taken() {
         panel.session.choose(Kind::Video, Format::Wav);
         // The person changes the track after the file was added: what counts is what is heard at
         // the start. The first stream is the picture.
-        panel.session.set_open_file(Some((&file, Some(1))));
-        panel.session.set_open_file(Some((&file, Some(3))));
+        panel
+            .session
+            .set_open_file(Some((std::slice::from_ref(&file), Some(1))));
+        panel
+            .session
+            .set_open_file(Some((std::slice::from_ref(&file), Some(3))));
+        let summary = panel.convert();
+        assert_eq!(summary.failed, []);
+        assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[2]]);
+    });
+}
+
+#[test]
+fn a_later_part_of_the_open_recording_takes_the_track_heard() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let parts = ["one.mkv", "two.mkv"].map(|name| dir.path().join(name));
+        for part in &parts {
+            film(&ffmpeg, part, &TRACKS, Some(1), &[]);
+        }
+        let mut panel = Panel::new(&ffmpeg, &lib);
+        panel.session.add(&parts[1..]);
+        panel.session.choose(Kind::Video, Format::Wav);
+        // The recording is open from its first part, which is not in the list.
+        panel.session.set_open_file(Some((&parts, Some(3))));
         let summary = panel.convert();
         assert_eq!(summary.failed, []);
         assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[2]]);
@@ -936,7 +959,7 @@ fn the_default_track_is_taken_for_other_files() {
         panel.session.add(&files);
         panel.session.choose(Kind::Video, Format::Wav);
         // A stream the file does not have, as of a track that comes from another file.
-        panel.session.set_open_file(Some((&files[2], Some(9))));
+        panel.session.set_open_file(Some((&files[2..], Some(9))));
         let summary = panel.convert();
         assert_eq!(summary.failed, []);
         let tones: Vec<_> = summary.made.iter().map(|m| tone_of(&ffmpeg, m)).collect();
