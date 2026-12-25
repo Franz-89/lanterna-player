@@ -1,10 +1,12 @@
 //! The transcript of an audio file: its phrases and their translation, over what
 //! [`crate::speech`] recognizes and translates. [`controller`] is the state machine every application
-//! drives, [`lines`] the phrases, [`save`] the file they are written to.
+//! drives, [`lines`] the phrases, [`save`] the file they are written to, [`shell`] what every application does around the
+//! controller.
 
 pub mod controller;
 pub mod lines;
 pub mod save;
+pub mod shell;
 
 use crate::common::messages::Word;
 use crate::speech::request::{Caller, Phrases};

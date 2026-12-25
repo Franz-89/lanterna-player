@@ -232,3 +232,25 @@ fn a_failed_save_leaves_the_old_file() {
         assert_eq!(names(dir.path()), ["a.txt"]);
     }
 }
+
+#[test]
+fn a_save_in_place_writes_the_same_text_and_no_other_file() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["a.txt", "a.srt"] {
+        let (atomic, direct) = (dir.path().join("atomic"), dir.path().join("direct"));
+        std::fs::create_dir_all(&atomic).unwrap();
+        std::fs::create_dir_all(&direct).unwrap();
+        save(&atomic.join(name), &lines(), true).unwrap();
+        std::fs::write(
+            direct.join(name),
+            "older and much longer than what follows ".repeat(20),
+        )
+        .unwrap();
+        save_in_place(&direct.join(name), &lines(), true).unwrap();
+        assert_eq!(
+            std::fs::read(atomic.join(name)).unwrap(),
+            std::fs::read(direct.join(name)).unwrap()
+        );
+    }
+    assert_eq!(names(&dir.path().join("direct")), ["a.srt", "a.txt"]);
+}

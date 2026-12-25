@@ -134,7 +134,9 @@ impl Tree {
         // Playlist rows that scrolled away are not kept: with thousands of files the hidden objects
         // would pile up for the life of the window.
         self.nodes.retain(|(key, role), e| {
-            e.exposed || !matches!(key, Key::PlaylistItem(_)) || wanted.contains(&(*key, *role))
+            e.exposed
+                || !matches!(key, Key::PlaylistItem(_) | Key::TranscriptLine(_))
+                || wanted.contains(&(*key, *role))
         });
 
         // Links: each control's parent and next sibling, and each parent's first child.
