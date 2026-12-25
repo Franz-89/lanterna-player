@@ -155,7 +155,7 @@ pub enum CoreEvent {
     Speech(crate::speech::SpeechEvent),
     SubtitleSync(crate::tracks::sync::Event),
     /// The intro of a series was marked or searched for.
-    Intro(crate::series::intro::Event),
+    Intro(lanterna_core::media::intro::session::IntroReport),
     /// Legacy online translation keys in Windows Credential Manager were removed.
     CredentialsCleaned,
     /// The photo editor: what became of its requests, and what the player says by itself.

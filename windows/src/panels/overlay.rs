@@ -83,10 +83,7 @@ impl App {
             self.playlist_open = false;
         }
         self.focus_clear();
-        let now = self.series_now_ms();
-        self.series.skip.hold(now);
-        self.series.next.hold(now);
-        self.series_hide_prompts();
+        self.series_prompts_covered();
         open(self);
         self.set_hover(None);
         self.update_tooltip();

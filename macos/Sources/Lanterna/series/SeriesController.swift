@@ -1,15 +1,6 @@
 import AppKit
 import LanternaCore
 
-/// What the skip button shows.
-enum SkipShown: Equatable {
-    case hidden
-    /// The button for a chapter of this kind.
-    case offer(ChapterKind)
-    /// The message and the undo button after an automatic skip.
-    case undo(ChapterKind)
-}
-
 /// The things the series features ask of the app. The live ones talk to the player and the settings; the tests
 /// replace them, so that no file plays and nothing sleeps.
 struct SeriesHooks {
@@ -19,7 +10,6 @@ struct SeriesHooks {
     var settings: () -> Settings?
     var saveSettings: (Settings) -> Void
     var playlist: () -> (paths: [String], index: Int)?
-    /// Seeks to `target` seconds if the file at `path` is still the one playing.
     /// Seeks in the file loaded as this load; nothing happens if another file is open by then.
     var seek: (Double, Int?) -> Void
     var pause: () -> Void
@@ -33,10 +23,12 @@ struct SeriesHooks {
     var questionOpen: () -> Bool = { false }
     /// "Then close Lanterna": the app quits.
     var quit: () -> Void
-    /// Shows the "going to sleep" dialog; `answer` gets 0 for Cancel, 1 for "Do it now", `nil` when it closed otherwise.
+    /// The settings and the resume position are saved, as at quit: the computer is about to suspend or shut down.
+    var saveBeforePower: () -> Void = {}
     /// The `ffmpeg` that reads the audio for the intro, and where its marks are kept (`nil`: the app's data folder).
     var introFfmpeg: () -> String? = { FfmpegLocator.find() }
     var introDir: () -> String? = { nil }
+    /// Shows the "going to sleep" dialog; `answer` gets 0 for Cancel, 1 for "Do it now", `nil` when it closed otherwise.
     var presentCountdown: (_ text: String, _ answer: @escaping (Int?) -> Void) -> CountdownDialog
 }
 
@@ -47,53 +39,39 @@ protocol CountdownDialog: AnyObject {
     func close()
 }
 
-/// Follows an open file through skippable chapters, the end of the episode and the sleep timer; owns the two
-/// buttons' state. The rules are the core's (`SkipTracker`, `NextEpisode`, `SleepTimer`); this keeps the clock,
-/// shows the buttons and carries out the actions.
+/// The window's series features. The rules, the state and the order of things are the core's `SeriesSession`; this
+/// tells it what happens and what the window knows (`facts`), keeps the clock, draws the two buttons, shows the
+/// dialog and carries out the effects it returns.
 final class SeriesController {
     unowned let controls: ControlsController
     var hooks: SeriesHooks!
     var power: Power = SystemPower()
-
-    var skip = SkipTracker(segments: [], mode: .ask)
-    var next = NextEpisode(trigger: nil)
-    let sleepTimer = SleepTimer()
-
-    var skipShown = SkipShown.hidden
-    var skipMessage: String?
-    /// What an automatic skip skipped, for the undo message.
-    var autoKind: ChapterKind?
-    /// The following episode of the open file, when the next file of the playlist is one.
-    var nextLabel: String?
-    var nextShown = false
-    var nextCounting = false
-    /// The sleep timer's fade is on: the player holds the user's volume and the fade's factor.
-    var fading = false
-    var countdown: PowerCountdown?
-    /// The sleep timer ran out: playback is being paused, which takes a moment, and nothing else may start a file.
-    var sleepStopped = false
-    /// The file ended while a question was open: the next one waits for the answer.
-    var heldEnd: HeldEnd?
-    /// The intro of the series: what is known of it, and the core's object that marks and searches (made on first use).
-    var intro = IntroTracking()
-    var introFFI: SeriesIntro?
+    let session: SeriesSession
+    /// The question before suspend or shut down while it is open.
+    var openQuestion: PowerQuestion?
     /// Runs the system's sleep or shutdown request away from the main thread.
     var offMain: (@escaping () -> Void) -> Void = { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
 
     private var timer: Timer?
     private let tickInterval: TimeInterval = 0.25
+    var introAttached = false
 
-    struct PowerCountdown {
-        var action: SleepAction
-        var deadlineMs: UInt64
-        var expired = false
-        var shownSecs: UInt32
+    /// The dialog of one power question, and how it ended.
+    final class PowerQuestion {
+        let id: UInt64
         var dialog: CountdownDialog?
+        /// The app closed it at the deadline.
+        var withdrawn = false
+        var answered = false
+        init(id: UInt64) { self.id = id }
     }
 
     init(controls: ControlsController) {
         self.controls = controls
+        let forward = IntroReportsForward()
+        session = SeriesSession(observer: forward)
         hooks = .live(controls: controls)
+        forward.target = self
         controls.view.skipPrompt.onPress = { [weak self] in self?.skipNow() }
         controls.view.nextPrompt.onPress = { [weak self] in self?.nextPlayNow() }
     }
@@ -102,69 +80,43 @@ final class SeriesController {
 
     var isTicking: Bool { timer != nil }
 
+    /// What the skip button shows.
+    var skipShown: SkipShown { session.skipShown() }
+
     // MARK: Settings
 
     var skipMode: SkipMode { hooks.settings()?.skipIntro ?? .ask }
     var autoNextEnabled: Bool { hooks.settings()?.autoNextEpisode ?? true }
     var sleepAction: SleepAction { hooks.settings()?.sleepAction ?? .pause }
 
-    // MARK: A file
+    // MARK: Facts and calls
 
-    /// A new file is open: its skippable chapters, the next-episode trigger and the following episode.
-    func fileLoaded(_ info: MediaInfo) {
-        let allowsSeries = info.profile.series
-        let segments = allowsSeries ? skipSegments(chapters: info.chapters, duration: info.duration) : []
-        let trigger = allowsSeries ? nextEpisodeTrigger(segments: segments, duration: info.duration) : nil
-        skip = SkipTracker(segments: segments, mode: skipMode)
-        next = NextEpisode(trigger: trigger)
-        nextCounting = false
-        autoKind = nil
-        sleepStopped = false
-        heldEnd = nil
-        cancelCountdown()
-        hidePrompts()
-        playlistChanged()
-        if allowsSeries { introFileLoaded(info) } else { introStop() }
+    var overlayOpen: Bool { controls.settingsOpen || controls.gearOpen }
+
+    /// Whether the current file is the last one a step forward can reach.
+    var isLastFile: Bool {
+        guard let folder = controls.folder else { return true }
+        return !canStepInFolder(index: UInt32(folder.index), count: UInt32(folder.count), forward: true, repeat: .off)
     }
 
-    /// Builds the skip ranges again from the chapters alone (the intro found by sound is gone).
-    func rebuildSkip() {
-        guard let info = controls.info else { return }
-        let segments = controls.profile.series ? skipSegments(chapters: info.chapters, duration: info.duration) : []
-        skip = SkipTracker(segments: segments, mode: skipMode)
-        autoKind = nil
-        hidePrompts()
-        ensureTimer()
+    /// What the window knows now. The playback state is the player's, also while a TV plays.
+    func facts() -> SeriesFacts {
+        let state = controls.localState
+        return SeriesFacts(
+            nowMs: hooks.now(), position: state.position, paused: state.paused, eofReached: state.eofReached,
+            passthrough: controls.passthroughActive, hasMedia: controls.hasMedia, loading: controls.player?.loading ?? false,
+            seriesProfile: controls.profile.series, pip: controls.window.isPip, casting: controls.cast.isActive,
+            overlayOpen: overlayOpen, questionOpen: hooks.questionOpen(), isLast: isLastFile,
+            canStep: controls.canStep(forward: true), selection: hooks.playsSelection(), repeat: controls.repeatMode,
+            abLoop: controls.abLoop != .off, skipMode: skipMode, autoNext: autoNextEnabled, sleepAction: sleepAction)
     }
 
-    /// There is no file any more (it could not be played).
-    func mediaFailed() {
-        introStop()
-        heldEnd = nil
-        skip = SkipTracker(segments: [], mode: skipMode)
-        next = NextEpisode(trigger: nil)
-        nextLabel = nil
-        nextCounting = false
-        autoKind = nil
-        hidePrompts()
-        cancelCountdown()
-        restoreVolume()
-        ensureTimer()
-    }
-
-    /// The playlist changed (a file opened, shuffle, repeat): is the next file the following episode of this one?
-    func playlistChanged() {
-        let following = followingEpisode()
-        next.setCandidate(candidate: following != nil)
-        nextLabel = following
-        if nextShown {
-            if promptsAllowed {
-                let now = hooks.now()
-                if !tickNext(now) { tickSkip(now) }
-            } else {
-                hidePrompts()
-            }
-        }
+    /// Calls the session with the facts, then carries out what it returns (the session is not borrowed by then, so
+    /// an effect may call it again) and starts the clock if something needs it. The session words its notices from
+    /// the texts the Rust side holds.
+    func call(_ body: (SeriesSession, SeriesFacts) -> [SeriesEffect]) {
+        Strings.handOverTexts()
+        carryOut(body(session, facts()))
         ensureTimer()
     }
 
@@ -177,62 +129,75 @@ final class SeriesController {
         return episodeLabel(path: list.paths[list.index + 1])
     }
 
-    /// Whether the current file is the last one a step forward can reach.
-    var isLastFile: Bool {
-        guard let folder = controls.folder else { return true }
-        return !canStepInFolder(index: UInt32(folder.index), count: UInt32(folder.count), forward: true, repeat: .off)
+    // MARK: A file
+
+    /// A new file is open: its skippable chapters, the next-episode trigger, the following episode and its intro.
+    func fileLoaded(_ info: MediaInfo) {
+        guard let load = controls.loadID, let file = introInput else { return }
+        attachIntro()
+        let following = followingEpisode()
+        call { session, facts in
+            var facts = facts
+            facts.seriesProfile = info.profile.series
+            return session.loaded(load: Int64(load), chapters: info.chapters, file: file, following: following, facts: facts)
+        }
     }
+
+    /// The same recording loaded again as its preview: nothing of the file changes.
+    func previewLoaded() {
+        guard let load = controls.loadID else { return }
+        session.previewLoaded(load: Int64(load))
+    }
+
+    /// There is no file any more (it could not be played).
+    func mediaFailed() { call { session, _ in session.closed() } }
+
+    /// Another file was asked for, or the request ended without one: whoever did it is awake.
+    func fileRequested() { call { session, _ in session.fileRequested() } }
+
+    /// A TV plays now.
+    func castStarted() { call { session, _ in session.castStarted() } }
+
+    /// The playlist changed (a file opened, shuffle, repeat): is the next file the following episode of this one?
+    func playlistChanged() {
+        let following = followingEpisode()
+        call { $0.playlistChanged(following: following, facts: $1) }
+    }
+
+    /// The settings the buttons depend on changed (mode, automatic next episode, repeat, A-B loop).
+    func settingsChanged() { call { $0.settingsChanged(facts: $1) } }
+
+    /// The pause or the end of the file changed: the countdown follows the pause, the buttons go at the end.
+    func stateChanged() { call { $0.stateChanged(facts: $1) } }
 
     // MARK: The clock
-
-    private var needsTimer: Bool {
-        let skipping = skipMode != .never && !skip.isEmpty()
-        let nextArmed = autoNextEnabled && next.hasTrigger() && next.isCandidate() && !next.isCancelled()
-        let shown = skipShown != .hidden || nextShown
-        return (controls.hasMedia && (skipping || nextArmed || shown)) || sleepTimer.isActive() || countdown != nil
-            || fading || heldEnd != nil
-    }
 
     /// Starts the clock when something needs it: a skippable chapter, an armed next-episode button, a visible
     /// button or the sleep timer. It stops by itself when nothing is left to do.
     func ensureTimer() {
-        guard timer == nil, needsTimer else { return }
+        guard timer == nil, session.needsClock(facts: facts()) else { return }
         let created = Timer(timeInterval: tickInterval, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(created, forMode: .common)
         timer = created
     }
 
-    /// One beat of the clock: the sleep timer, then the buttons while the video is free of panels.
+    /// One beat of the clock.
     func tick() {
-        let now = hooks.now()
-        tickSleep(now)
-        switch tickPlan(sleepHolding: sleepStopped, promptsAllowed: promptsAllowed) {
-        case .prompts:
-            if !tickNext(now) { tickSkip(now) }
-        case .hold:
-            // The timer just ran out and its pause is on its way, or the buttons may not show: neither the countdown
-            // nor the automatic skip may count or act, and hidden buttons do not use them up.
-            skip.hold(nowMs: now)
-            next.hold(nowMs: now)
-            hidePrompts()
-        }
-        decideHeldEnd()
+        Strings.handOverTexts()
+        carryOut(session.tick(facts: facts()))
         // The gear panel lists the minutes left.
         controls.refreshGear()
-        if !needsTimer {
+        if !session.needsClock(facts: facts()) {
             timer?.invalidate()
             timer = nil
         }
     }
 
-    /// A panel opened or closed: the buttons hide and the countdowns hold while one is open.
+    /// A panel opened or closed, the window turned compact or a TV took over: the buttons hide and the countdowns
+    /// hold while a panel is open.
     func overlayChanged() {
         controls.view.setPromptsAvailable(!overlayOpen)
-        if controls.cast.isActive {
-            // The TV plays now: a faded volume goes back and a waiting sleep or shut-down is withdrawn.
-            cancelCountdown()
-            restoreVolume()
-        }
+        if controls.cast.isActive { castStarted() }
         tickNow()
     }
 
@@ -241,42 +206,23 @@ final class SeriesController {
 
     /// Decides about the buttons at once instead of at the next beat of the clock.
     private func tickNow() {
-        if controls.hasMedia, timer != nil || needsTimer {
+        if controls.hasMedia, timer != nil || session.needsClock(facts: facts()) {
             tick()
             ensureTimer()
         }
     }
 
-    /// The settings the buttons depend on changed (mode, automatic next episode, repeat, A-B loop).
-    func settingsChanged() {
-        skip.setMode(mode: skipMode)
-        next.setEnabled(enabled: nextAutoplaySettingsEnabled)
-        ensureTimer()
-    }
-
-    // MARK: When the buttons may show
-
-    var overlayOpen: Bool { controls.settingsOpen || controls.gearOpen }
-
-    var promptsAllowed: Bool {
-        LanternaCore.promptsAllowed(
-            facts: PromptFacts(
-                hasMedia: controls.hasMedia, loading: controls.player?.loading ?? false, seriesProfile: controls.profile.series, pip: controls.window.isPip,
-                casting: controls.cast.isActive, eofReached: controls.state.eofReached, overlayOpen: overlayOpen,
-                questionOpen: hooks.questionOpen()))
-    }
-
-    /// Removes both buttons.
-    func hidePrompts() {
-        skipShown = .hidden
-        skipMessage = nil
-        nextShown = false
-        controls.view.clearSkipPrompt()
-        controls.view.clearNextPrompt()
-        controls.promptFocusLost()
-    }
-
     func announce(_ text: String) { Announcer.say(text, from: controls.view) }
+}
+
+/// What the core's threads hold: it does not keep the series controller alive, and nothing of it is touched
+/// before the hop to the main thread.
+final class IntroReportsForward: SeriesObserver, @unchecked Sendable {
+    weak var target: SeriesController?
+
+    func reportsWaiting() {
+        DispatchQueue.main.async { [weak target] in target?.introReports() }
+    }
 }
 
 extension SeriesHooks {
@@ -307,20 +253,9 @@ extension SeriesHooks {
             playsSelection: { [weak controls] in controls?.player?.player?.playsSelection() ?? false },
             questionOpen: { [weak controls] in controls?.speech.asks ?? false },
             quit: { NSApp.terminate(nil) },
+            saveBeforePower: { [weak controls] in controls?.onPowerDown?() },
             presentCountdown: { [weak controls] text, answer in
                 SheetCountdown(window: controls?.window, text: text, answer: answer)
             })
-    }
-}
-
-extension SeriesController {
-    /// The pause or the end of the file changed: the countdown follows the pause, the buttons go at the end.
-    func stateChanged(old: PlaybackState) {
-        // The pause the timer asked for arrived, or the user resumed a file that was already paused.
-        if controls.state.paused || old.paused { sleepStopped = false }
-        if nextShown, promptsAllowed, !sleepStopped { tickNext(hooks.now()) }
-        if !promptsAllowed, skipShown != .hidden || nextShown { hidePrompts() }
-        introStateChanged()
-        ensureTimer()
     }
 }

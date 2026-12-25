@@ -100,10 +100,11 @@ final class LoadingAndParityTests: XCTestCase {
     }
 
     func testAPowerCountdownIsWithdrawnAsSoonAsAFileIsAskedFor() async throws {
-        controls.series.sleepFire()
-        XCTAssertNotNil(controls.series.countdown)
+        controls.series.setSleepTimer(.endOfFile)
+        controls.series.fileEnded()
+        XCTAssertNotNil(controls.series.openQuestion)
         openMissingFile()
-        XCTAssertNil(controls.series.countdown)
+        XCTAssertNil(controls.series.openQuestion)
         XCTAssertEqual(dialogs.first?.closedByApp, true)
         try await waitUntilSettled()
     }

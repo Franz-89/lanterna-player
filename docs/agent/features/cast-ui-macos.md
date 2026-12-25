@@ -5,9 +5,9 @@ description: The macOS side of casting to a TV - Swift CastController and status
 tags: [cast, macos, swift, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T23:07:10+01:00
+timestamp: 2026-12-25T08:30:03+01:00
 covers: [macos/Sources/Lanterna/cast/**, macos/Tests/LanternaTests/cast/**]
-src_hash: c5556b598f60
+src_hash: 77732f3bacc3
 ---
 PURPOSE: connect the shared cast core to the AppKit window. The cast mode is core's `cast::session::Cast` behind one lock (`CastCoordinator`, UniFFI object); Swift only draws, drives timers and resumes local playback.
 ENTRY: `macos/Sources/Lanterna/cast/CastController.swift` (`CastController: CastObserver`, main thread); Rust twin `macos/ffi/src/cast.rs` (`CastCoordinator`, files `macos/ffi/src/cast/{devices,machine,outbox,state,types}.rs`, owned by integrations/uniffi-bridge)
@@ -17,7 +17,7 @@ ENTRY: `macos/Sources/Lanterna/cast/CastController.swift` (`CastController: Cast
 - UI glue: `ControlsController+Cast.swift` (`castChanged`, `showCastMenu`, `rememberTvs`), `CastStatusView.swift` (the "Casting to X · state" capsule), `CastModel.swift` (texts, overlay of the TV's position on the playback state, `FfmpegLocator`)
 FLOW:
 1. `connect(rememberedTvs:)`: creates `CastCoordinator(observer: self, ffmpegPath: FfmpegLocator.find())`. First search 3 s after launch, then every 5 min while not casting; button list refreshes if the last search is older than 10 s, menus 60 s. Without a remembered TV nothing searches until the user does something for casting (the Cast button or submenu), which is when the Local Network permission prompt appears; that first search starts the 5 min timer. A right click searches at once only when a TV is remembered or a search already ran (`maySearchUnasked`), else when its Cast submenu opens (`MainMenu.menuWillOpen`).
-2. `start(deviceId:)` (also stops the intro search, `series.introStop()`): builds a `CastRequest` from the local state (path, title, position, volume, pause, quality, tracks, keep style); the coordinator runs the shared start flow; Swift pauses mpv (picture stays), takes `ProcessInfo.beginActivity(.idleSystemSleepDisabled)` for the whole cast and shows the controls.
+2. `start(deviceId:)` (also stops the intro search through `series.castStarted()`): builds a `CastRequest` from the local state (path, title, position, volume, pause, quality, tracks, keep style); the coordinator runs the shared start flow; Swift pauses mpv (picture stays), takes `ProcessInfo.beginActivity(.idleSystemSleepDisabled)` for the whole cast and shows the controls.
 3. Snapshots replace Swift state; each carries `seq` and a snapshot or leave numbered below the newest seen is dropped (observer calls come from several threads). `finish(CastLeft)` ends the activity and resumes locally: `CastLeft.paused` is the pause state from then on; the core has moved the file already. A file opened instead waits, paused, until `onPlayNewFile` says the TV is silent. The bridge calls the observer in the order things happened, one thread at a time (`macos/ffi/src/cast/outbox.rs`).
 4. Track change while casting: `tracksChanged` debounces 0.4 s then `recast`. Another file: `fileLoaded` ends the cast when it has loaded; `PlayerController` tells `openingChanged` while one is requested. Quit: `shutdown` (core waits ≤ ~3.2 s for the TV to stop).
 DATA: `CastSnapshot { devices, searching, session: CastSessionInfo?, seq }` is the only cast state Swift keeps; `keepSubStyle` is per session; remembered TVs are persisted by the app through `onKnownTvs` into settings `cast_known_tvs`.
@@ -31,6 +31,6 @@ GOTCHAS:
 - Sleep: only the cast holds an activity (the render API means mpv does not block the screensaver during normal playback).
 - Swift never keeps cast state beyond the last snapshot: a new UI element reads `snapshot`, it does not track events.
 - The Rust files of the coordinator are not in this card's `covers`; a change there still needs this card re-read (the stale check will not flag it).
-- Starting a cast calls `series.overlayChanged()`: prompts clear, the next-episode countdown is held and a faded volume is given back.
+- Starting a cast calls `series.castStarted()` (and `overlayChanged`): the intro search stops, a sleep power countdown is cancelled, prompts clear and a faded volume is given back.
 CHANGE: UI/texts → `CastController.swift`, `CastModel.swift`, `CastStatusView.swift`; new observer method → `macos/ffi/src/cast/types.rs` + regenerate bindings (system/build-macos) + Swift conformance. Verify: `swift test` in `macos/` (`CastTests.swift`), `cargo test -p lanterna-ffi cast`.
 SEE: features/cast-session, features/cast-discovery, features/cast-http-transcode, integrations/uniffi-bridge, features/cast-ui-windows, features/cast-ui-linux, features/menus (Cast submenu), features/controls-bottom-bar, features/speech-ui-macos (`castActive`)

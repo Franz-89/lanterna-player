@@ -5,9 +5,9 @@ description: Remembered playback positions and per-file preferences (resume.json
 tags: [resume, recent, library]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:52:51+01:00
+timestamp: 2026-12-25T08:30:03+01:00
 covers: [core/src/library.rs, core/src/library/resume.rs, core/src/library/resume/**, core/src/library/recent.rs, core/src/library/recent/**, core/src/library/recent_tracker.rs, core/src/library/recent_tracker/**, macos/ffi/src/recent.rs, macos/ffi/src/recent_tracking.rs, core/tests/integration/resume.rs, macos/Tests/LanternaTests/recent/**, core/src/library/recent_worker.rs, core/src/library/recent_worker/**]
-src_hash: 113b9091f55e
+src_hash: 58ff4885b4ab
 ---
 PURPOSE: playback continues where the user left off, per-file choices (delays, tracks, subtitle position and synchronization, rotation, speed) come back, and the start screen and File menu list recent files with "Continue watching" rows. Two JSON files in the data folder, shared by the three apps.
 ENTRY: core `ResumeStore` (`core/src/library/resume.rs`, owned by the `Player`), `RecentList` / `RecentTracker` (`recent.rs`, `recent_tracker.rs`) and the worker thread that owns the list (`recent_worker.rs`: `Worker`, `Request`, `now`, `absolute_media_path`); macOS FFI objects `RecentHistory` (`macos/ffi/src/recent.rs`, the stored list) and `RecentTracking` (`macos/ffi/src/recent_tracking.rs`, the core tracker); app side in `windows/src/empty_state/recent_ui.rs`, `linux/src/empty_state/recent.rs`, `macos/Sources/Lanterna/empty_state/RecentTracker.swift`.
@@ -32,6 +32,7 @@ RULES:
 - Paths that are not valid text are left out of `recent.json` instead of failing the save.
 - Comparison of recent files is canonical and case-insensitive on Windows (`same_recent_file`). Address identity is literal and case-sensitive, without filesystem lookups.
 GOTCHAS:
+- Before the PC suspends or shuts down (sleep timer) the open file's progress is saved without ending its tracking: `Player::save_resume_now` for the resume position on the three apps, and the recent list through Windows `save_recent_progress_now`, Linux `Controller::save_recent_now` and macOS `RecentTracker.saveNow` (`RecentTracking.current`).
 - macOS uses the core tracker through `RecentTracking`; `RecentTracker.swift` only owns the background queue, the 1 s wait before the first save, the quit wait and `onChange`. `RecentTracking::loaded_file` is `loaded` from the few facts the FFI passes (path, kind, duration, resume position). The system's recent documents (`noteRecent`) skip pictures by media kind and addresses.
 - A "Continue watching" open that the core did not resume must seek itself (`Loaded::seek_to`); `cancel_continue` when something else is opened.
 - Resume positions and recent progress are separate stores: resume key changes if the file's size or mtime changes.

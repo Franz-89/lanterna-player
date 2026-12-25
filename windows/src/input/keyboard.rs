@@ -307,7 +307,7 @@ mod tests {
             reconciled_focus_target(WidgetId::NextPlay, false, true, true, &ui),
             Some(WidgetId::Skip)
         );
-        ui.clear_prompts();
+        ui.prompts = crate::series::prompts::Prompts::default();
         assert_eq!(
             reconciled_focus_target(WidgetId::NextPlay, false, true, true, &ui),
             Some(WidgetId::Fullscreen)
