@@ -5,7 +5,8 @@
 //!
 //! `format` and `quality` are the ids saved in the settings (`wav`, `high`). The files of the
 //! folder, one level, that can become that format are converted into a temporary folder; the two
-//! ways alternate and the medians are compared. Files with no `ffmpeg` command, as pictures, are
+//! ways alternate and the medians are compared. Each way runs `repeats` times, 6 by default; an
+//! odd number is rounded up, so that each goes first as often as the other. Files with no `ffmpeg` command, as pictures, are
 //! only timed through the batch. `--json` adds the figures as one line of JSON, the last one.
 //!
 //! libmpv and `ffmpeg` are those of `vendor/libmpv`, or `LANTERNA_MPV_DLL` and `LANTERNA_FFMPEG`;
@@ -20,10 +21,10 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use lanterna_core::common::priority;
+use lanterna_core::common::lower_child;
 use lanterna_core::convert::{
-    Batch, Capabilities, Choice, Choices, Destination, Event, Format, Kind, Lane, Limits, Plan,
-    Quality, Reader, Task, Tools, kind_of, plan_media,
+    Batch, Capabilities, Choice, Choices, Destination, Event, Format, Kind, Lane, Limits, Quality,
+    Reader, Tools, ffmpeg_step, kind_of,
 };
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::speech::events::EventQueue;
@@ -72,12 +73,19 @@ fn run() -> Result<(), String> {
             .ok()
             .filter(|&n: &usize| n > 0)
             .ok_or(USAGE.to_string())?,
-        None => 3,
+        None => 6usize,
     };
+    // Each way goes first as often as the other.
+    let repeats = repeats.next_multiple_of(2);
     let busy = busy_before_start();
     println!("{busy}");
 
     let ffmpeg = ffmpeg().ok_or("ffmpeg not found; set LANTERNA_FFMPEG")?;
+    let mut version = Command::new(&ffmpeg);
+    version.arg("-version").stdout(Stdio::null());
+    if !version.status().is_ok_and(|status| status.success()) {
+        return Err(format!("ffmpeg cannot be run: {}", ffmpeg.display()));
+    }
     let lib = mpv::dll().ok_or("libmpv not found")?;
     let lib = MpvLib::load(&lib).map_err(|e| e.to_string())?;
     let choice = Choice { format, quality };
@@ -116,8 +124,8 @@ fn run() -> Result<(), String> {
         }
     }
 
-    let batch_median = median(&mut batch_times);
-    let hand_median = (!hand_times.is_empty()).then(|| median(&mut hand_times));
+    let batch_median = median(&batch_times);
+    let hand_median = (!hand_times.is_empty()).then(|| median(&hand_times));
     let per_second = files.len() as f64 / batch_median;
     let ratio = hand_median.map(|hand| batch_median / hand);
     match (hand_median, ratio) {
@@ -184,19 +192,15 @@ fn survey(
         let facts = reader
             .media(&path, &AtomicBool::new(false))
             .map_err(|e| format!("{}: {e:?}", path.display()))?;
-        let Plan::Work(work) = plan_media(&facts, choice, caps) else {
+        let Some((lane, args)) = ffmpeg_step(&facts, choice, caps) else {
             left += 1;
             continue;
         };
-        #[allow(unreachable_patterns)]
-        match work.task {
-            Task::Ffmpeg(args) => hand.push(Hand {
-                source: path.clone(),
-                lane: work.lane,
-                args,
-            }),
-            _ => all_by_hand = false,
-        }
+        hand.push(Hand {
+            source: path.clone(),
+            lane,
+            args,
+        });
         files.push((path, kind));
     }
     if left > 0 {
@@ -249,7 +253,7 @@ fn by_hand(
                             .stdin(Stdio::null())
                             .stdout(Stdio::null());
                         // At the priority of the batch, or a busy computer favours one side.
-                        priority::lower_child(&mut command);
+                        lower_child(&mut command);
                         // Without a console on Windows, so what it says has to be passed on.
                         match command.output() {
                             Ok(run) if run.status.success() => {}
@@ -310,7 +314,8 @@ fn batch(
     }
 }
 
-fn median(times: &mut [f64]) -> f64 {
+fn median(times: &[f64]) -> f64 {
+    let mut times = times.to_vec();
     times.sort_by(f64::total_cmp);
     let middle = times.len() / 2;
     if times.len() % 2 == 1 {

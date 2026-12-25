@@ -20,8 +20,8 @@ final class ConvertController: NSObject {
     private var fromStart = false
     /// The open panel already said that the destination cannot be written.
     private var refusedSaid = false
-    /// A picker is on screen: there is one at a time.
-    private var picking = false
+    /// The picker on screen: there is one at a time.
+    private var shownPicker: NSOpenPanel?
 
     init(controls: ControlsController) {
         self.controls = controls
@@ -106,6 +106,8 @@ final class ConvertController: NSObject {
     private func sync() {
         guard let converter else { return }
         hold(converter.running())
+        // What was agreed holds for the batch it was asked about.
+        if !converter.busy() { agreed = false }
         guard let panel, let scene = converter.scene() else { return }
         panel.show(scene)
         let refused = scene.blocks.contains { $0.id == "block CannotWrite" }
@@ -171,12 +173,13 @@ final class ConvertController: NSObject {
         }
     }
 
-    /// Shows `picker` unless one is on screen already, and runs `chosen` when the user picks something.
+    /// Shows `picker` unless one is on screen already, which comes to the front then, and runs `chosen` when the user
+    /// picks something.
     private func present(_ picker: NSOpenPanel, chosen: @escaping () -> Void) {
-        guard !picking else { return }
-        picking = true
+        if let shownPicker { return shownPicker.makeKeyAndOrderFront(nil) }
+        shownPicker = picker
         picker.begin { [weak self] response in
-            self?.picking = false
+            self?.shownPicker = nil
             if response == .OK { chosen() }
         }
     }
@@ -301,11 +304,14 @@ final class ConvertController: NSObject {
 
     /// A log out or shut down: a batch is given up without asking, so that nothing holds the session.
     func giveUp() {
-        guard converter?.busy() == true else { return }
+        // The question holds the end of the app, also when its batch has ended meanwhile.
         if asking, let sheet = window.attachedSheet { window.endSheet(sheet) }
-        // Should the session go on after all, the next opening starts over.
-        if panel != nil { controls.settingsPanel?.close() }
-        shutdown()
+        guard converter?.busy() == true else { return }
+        agreed = true
+        // The app removes the unfinished file as it ends. Should it go on after all, the batch ends as a stopped one,
+        // and says so.
+        converter?.cancel()
+        sync()
     }
 
     /// The app ends: a batch is cancelled and its unfinished file removed, and nothing is asked of the session again.

@@ -255,3 +255,19 @@ fn an_absurd_estimate_does_not_overflow() {
     facts.audio[0].sample_rate = u32::MAX;
     assert_eq!(work(&facts).bytes, Some(u64::MAX));
 }
+
+#[test]
+fn a_step_by_hand_is_what_the_batch_runs() {
+    let step = |format| {
+        let choice = Choice {
+            format,
+            quality: Quality::High,
+        };
+        crate::convert::ffmpeg_step(&song(), choice, &caps())
+    };
+    let planned = work(&song());
+    let Task::Ffmpeg(args) = planned.task;
+    assert_eq!(step(Format::Wav), Some((planned.lane, args)));
+    // What a batch does not convert has no step.
+    assert_eq!(step(Format::Mp3), None);
+}

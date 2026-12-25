@@ -136,6 +136,9 @@ final class ConvertViewTests: XCTestCase {
         }
         let elements = try XCTUnwrap(content.accessibilityChildren() as? [ConvertElement])
         XCTAssertEqual(elements.map(\.id), ["part Close", "block Progress", "failures"])
+        // The close button stands above the viewport, so its frame is not cut to it.
+        let close = content.screenFrame(of: CGRect(x: 20, y: 12, width: 320, height: 56))
+        XCTAssertEqual(elements[0].accessibilityFrame(), close)
         let bar = elements[1]
         XCTAssertEqual(bar.accessibilityRole(), .progressIndicator)
         XCTAssertEqual(bar.accessibilityValue() as? NSNumber, 25)

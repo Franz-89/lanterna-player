@@ -24,7 +24,8 @@ pub use batch::{Batch, Event, Progress, Summary, Tools};
 pub use failure::*;
 pub use format::*;
 pub use lanes::Limits;
-pub use plan::{Lane, Loss, Plan, Skip, Task, Work, plan_media};
+pub use plan::{Lane, Loss};
+use plan::{Plan, Task, plan_media};
 pub use read::{AudioFacts, Cover, MediaFacts, Reader};
 pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
 
@@ -125,6 +126,21 @@ fn parse_muxer_list(text: &str) -> HashSet<String> {
         .flat_map(|names| names.split(','))
         .map(str::to_string)
         .collect()
+}
+
+/// The lane a file with `facts` runs in and the `ffmpeg` arguments a batch puts between its input
+/// and its output; `None` when a batch does not convert it.
+pub fn ffmpeg_step(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+) -> Option<(Lane, Vec<OsString>)> {
+    match plan_media(facts, choice, caps) {
+        Plan::Work(work) => match work.task {
+            Task::Ffmpeg(args) => Some((work.lane, args)),
+        },
+        Plan::Skip(_) | Plan::Refuse(_) => None,
+    }
 }
 
 /// The files that can be converted, by kind: what a picker of files to add offers.

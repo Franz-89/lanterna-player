@@ -5,9 +5,9 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T06:49:29+01:00
+timestamp: 2026-12-25T07:52:50+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/media/profile.rs, core/src/common.rs, core/src/common/text.rs, core/src/common/motion.rs, macos/Sources/Lanterna/platform/MediaFiles.swift, tools/check_media_kinds.py, tools/test_check_media_kinds.py]
-src_hash: 23c3cd20ef41
+src_hash: 8be00c62e989
 ---
 PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
 ENTRY: core/src/media/formats.rs `MediaKind` (`ALL`, `extensions`, `queues_with`, `is_cover_beside`), `openable`, `KindFormats`, `playback_kind_of_path`, `kind_of_path`, `is_media_file`, `is_video_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/profile.rs `MediaProfile`, `BarSet::shown`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles` and `MediaInfo.profile`; tools/check_media_kinds.py (the guard).
@@ -40,6 +40,6 @@ RULES:
 GOTCHAS:
 - A new extension must also be mapped on Linux (`linux/src/platform/mime.rs`, `.desktop` MimeType, metainfo) and macOS (Info.plist `CFBundleDocumentTypes`) by hand; only Windows follows the core lists automatically. The Linux and macOS tests fail when a list drifts.
 - A file mpv cannot play but whose extension is listed opens, then fails at load (`OpenRefused`/error event); a playable file with an unlisted extension is not selectable in pickers or playlists.
-- `common.rs` re-exports helpers for several features (`write_atomic`, `sweep_stale_tmp`, download, the plain-HTTP client (`common/http.rs`, owned by dlna-upnp), resume rule, window geometry); only `text` is owned by this card.
+- `common.rs` re-exports helpers for several features (`write_atomic`, `sweep_stale_tmp`, download, the plain-HTTP client (`common/http.rs`, owned by dlna-upnp), resume rule, window geometry, `lower_child` of the priority below normal); only `text` is owned by this card.
 CHANGE: new extension → formats.rs lists (+ tests in formats/tests.rs) → Linux `.desktop`, macOS `Info.plist` if the type should be offered by the OS. New menu rule → commands.rs `CommandContext`/`CommandCapabilities`, then each app's menu build. New ability that depends on the kind → a `MediaProfile` field in every row of the table, its mirror in macos/ffi/src/media.rs (struct and both `From` impls) and a line in the per-kind test; the apps read the field, never the kind (the guard `python3 tools/check_media_kinds.py` fails on a kind comparison). New media kind → a `MediaKind` variant and its `extensions`, `queues_with`, `is_cover_beside`, `never_a_picture` and `openable` entry in formats.rs, its `MediaProfile` row in profile.rs, the detector in media_info.rs, the ffi mirror (macos/ffi/src/media.rs `mirror_enum!`), the macOS system type (`MediaFiles.baseType(of:)`, an exhaustive switch the compiler asks for; Info.plist document types by hand, `FileAssociationTests.infoPlistDecidesEveryKind` fails until it is decided), then `python3 tools/check_media_kinds.py` and `cargo test -p lanterna-core media::`. Verify: `cargo test -p lanterna-core media::`.
 SEE: features/log-video, features/network-playback, features/camera-formats, features/playlist, features/menus, features/screenshots, features/tracks-subtitles, features/i18n, integrations/uniffi-bridge, features/playback-engine
