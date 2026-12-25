@@ -2672,6 +2672,71 @@ fn a_tag_after_the_sound_and_a_cut_flac_are_not_damaged() {
     });
 }
 
+/// The length of a file may count the time before its first sample: a healthy one is not told
+/// damaged.
+#[test]
+fn an_opus_file_that_starts_late_is_not_damaged() {
+    with_tools(|ffmpeg, lib| {
+        if !offered(&ffmpeg).contains(&Format::Opus) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 4);
+        let black = dir.path().join("black.yuv");
+        fs::write(&black, vec![128; 32 * 32 * 3 / 2 * 7 * 5]).unwrap();
+        let film = dir.path().join("film.mkv");
+        let status = std::process::Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-f", "rawvideo"])
+            .args(["-pix_fmt", "yuv420p", "-s", "32x32", "-r", "5", "-i"])
+            .arg(&black)
+            .args(["-itsoffset", "3", "-i"])
+            .arg(&sound)
+            .args([
+                "-map", "0:v", "-map", "1:a", "-c:v", "mjpeg", "-c:a", "libopus",
+            ])
+            .arg(&film)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let source = dir.path().join("late.opus");
+        run(&ffmpeg, &film, &["-map", "0:a", "-c", "copy"], &source);
+        let out = tempfile::tempdir().unwrap();
+        let summary = made_from(&ffmpeg, &lib, &source, Format::Wav, out.path());
+        assert_eq!(summary.failed, []);
+        assert_eq!(lost(&summary), []);
+    });
+}
+
+/// A recording whose clock jumps says a length of hours: it is not refused for it.
+#[test]
+fn a_recording_whose_clock_jumps_becomes_a_short_aiff() {
+    with_tools(|ffmpeg, lib| {
+        if !offered(&ffmpeg).contains(&Format::Aiff) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 6);
+        let mut joined = Vec::new();
+        for (name, offset) in [("first.ts", "0"), ("then.ts", "40000")] {
+            let part = dir.path().join(name);
+            let args = ["-c:a", "aac", "-output_ts_offset", offset, "-f", "mpegts"];
+            run(&ffmpeg, &sound, &args, &part);
+            joined.extend(fs::read(part).unwrap());
+        }
+        let source = dir.path().join("recording.ts");
+        fs::write(&source, joined).unwrap();
+        let mut reader = Reader::new(&lib).unwrap();
+        let said = reader.media(&source, &AtomicBool::new(false)).unwrap();
+        assert!(said.media.duration.unwrap() > 30_000.0);
+        let out = tempfile::tempdir().unwrap();
+        let summary = made_from(&ffmpeg, &lib, &source, Format::Aiff, out.path());
+        assert_eq!(summary.failed, []);
+        assert_eq!(summary.made.len(), 1);
+    });
+}
+
 /// An ID3v2.4 text frame of UTF-8.
 fn id3_frame(id: &str, text: &str) -> Vec<u8> {
     let mut frame = id.as_bytes().to_vec();

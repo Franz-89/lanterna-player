@@ -690,10 +690,34 @@ fn an_aiff_that_would_pass_4_gib_is_refused_before_it_is_written() {
     facts.audio[0].depth = 24;
     // 4.6 GB of samples.
     facts.media.duration = Some(4000.0);
-    assert_eq!(
-        plan_to(&facts, Format::Aiff),
-        Plan::Refuse(Refusal::TooLong)
-    );
+    for container in [
+        Container::Wav,
+        Container::Mp4,
+        Container::Matroska,
+        Container::Other("aiff".into()),
+        Container::Other("w64".into()),
+    ] {
+        facts.media.container = container.clone();
+        assert_eq!(
+            plan_to(&facts, Format::Aiff),
+            Plan::Refuse(Refusal::TooLong),
+            "{container:?}"
+        );
+    }
+    // What another container says of its length may be far from it: the file is measured once
+    // written.
+    for container in [
+        Container::Flac,
+        Container::Ogg,
+        Container::Other("mpegts".into()),
+    ] {
+        facts.media.container = container.clone();
+        assert!(
+            matches!(plan_to(&facts, Format::Aiff), Plan::Work(_)),
+            "{container:?}"
+        );
+    }
+    facts.media.container = Container::Wav;
     // A WAV has a header for any size, and ALAC has that of 64 bits.
     for format in [Format::Wav, Format::Alac] {
         assert!(
@@ -722,7 +746,6 @@ fn a_length_is_held_against_the_output_only_where_it_can_be_trusted() {
     assert!(!told(&facts));
     for container in [
         Container::Mp4,
-        Container::Ogg,
         Container::Wav,
         Container::Other("aiff".into()),
     ] {
@@ -736,6 +759,8 @@ fn a_length_is_held_against_the_output_only_where_it_can_be_trusted() {
     for container in [
         Container::Mp3,
         Container::Aac,
+        // Its length may count the time before its first sample.
+        Container::Ogg,
         Container::Matroska,
         Container::WebM,
         Container::Other("mpegts".into()),
