@@ -5,7 +5,7 @@ use super::plan::Lane;
 #[cfg(test)]
 mod tests;
 
-/// The working memory the pictures being converted may take together.
+/// The working memory the pictures or the GIFs being converted may take together.
 const MEMORY: u64 = 1024 * 1024 * 1024;
 /// The most workers for pictures and songs: more is slower.
 const MOST_LIGHT: usize = 8;
@@ -19,7 +19,7 @@ pub struct Limits {
     pub hardware: usize,
     /// Videos on the processor up to 1080p; a larger one runs alone.
     pub processor: usize,
-    /// Bytes of working memory for the pictures.
+    /// Bytes of working memory for the pictures, and for the GIFs made of videos.
     pub memory: u64,
 }
 
@@ -76,15 +76,15 @@ fn fits(need: &Need, running: &[Need], limits: &Limits) -> bool {
     if running.is_empty() {
         return true;
     }
+    let memory_fits = || {
+        running
+            .iter()
+            .chain([need])
+            .try_fold(0u64, |sum, need| sum.checked_add(need.memory?))
+            .is_some_and(|sum| sum <= limits.memory)
+    };
     match need.lane {
-        Lane::Light => {
-            running.len() < limits.light
-                && running
-                    .iter()
-                    .chain([need])
-                    .try_fold(0u64, |sum, need| sum.checked_add(need.memory?))
-                    .is_some_and(|sum| sum <= limits.memory)
-        }
+        Lane::Light => running.len() < limits.light && memory_fits(),
         // The disk is the limit.
         Lane::Copy => false,
         Lane::Hardware | Lane::Processor => {
@@ -93,6 +93,7 @@ fn fits(need: &Need, running: &[Need], limits: &Limits) -> bool {
                 _ => limits.processor,
             };
             running.len() < most
+                && memory_fits()
                 && !need.above_1080p
                 && !running.iter().any(|need| need.above_1080p)
         }

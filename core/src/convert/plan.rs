@@ -4,8 +4,9 @@ use std::ffi::OsString;
 
 use super::cover::Picture;
 use super::read::MediaFacts;
+use super::video::gif::Gif;
 use super::video::{self, VideoPlan};
-use super::{Capabilities, Choice, Refusal, audio};
+use super::{Capabilities, Choice, Format, Refusal, audio};
 use crate::media::encoders::EncoderCaps;
 
 #[cfg(test)]
@@ -59,6 +60,8 @@ pub(crate) enum Task {
     },
     /// What becomes of each stream of a video.
     Video(Box<VideoPlan>),
+    /// A GIF of the picture of a video.
+    Gif(Gif),
 }
 
 /// Why a file needs no conversion.
@@ -103,7 +106,8 @@ pub fn plan_media(
     encoders: &EncoderCaps,
     heard: Option<i64>,
 ) -> Plan {
-    if choice.format.is_video() {
+    // A GIF of a song or of a picture is not made here.
+    if choice.format.is_video() || choice.format == Format::Gif {
         video::plan_video(facts, choice, caps, encoders)
     } else if caps.writes(choice.format) {
         audio::plan(facts, choice, heard)

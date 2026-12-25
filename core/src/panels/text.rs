@@ -33,6 +33,7 @@ pub(super) fn failure_id(failure: &Failure) -> &'static str {
             | Refusal::Hdr
             | Refusal::DolbyVisionOnly
             | Refusal::Camera360
+            | Refusal::TooLongForGif
             | Refusal::Colours => "convert_error",
         },
         Failure::Missing => "convert_file_missing",

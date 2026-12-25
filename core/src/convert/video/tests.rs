@@ -21,7 +21,7 @@ fn caps_without(left_out: &str) -> Capabilities {
             .map(|name| format!("{head} {name}  description\n"))
             .collect::<String>()
     };
-    let mut encoders = lines(" A....D", &["aac", "libopus", "flac"]);
+    let mut encoders = lines(" A....D", &["aac", "libopus", "flac", "gif"]);
     encoders.push_str(&lines(" V....D", &["libsvtav1"]));
     let muxers = lines("  E", &["mp4", "matroska", "mov", "webm", "gif"]);
     Capabilities::from_lists(&encoders, &muxers)
@@ -386,11 +386,6 @@ fn the_reason_is_given_for_each_refusal() {
             Some(Refusal::DolbyVisionOnly)
         );
     }
-    // Not written yet.
-    assert_eq!(
-        refusal(&old, Format::Gif, Quality::High, AMF),
-        Some(Refusal::NotOffered(Format::Gif))
-    );
     let mut sound_only = film();
     sound_only.media.video = None;
     assert_eq!(

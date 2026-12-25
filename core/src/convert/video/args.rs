@@ -81,14 +81,9 @@ pub(in crate::convert) fn args(
         }
     }
 
-    // An interlaced picture is turned by the filters, after its fields are joined: `ffmpeg` is told
-    // that it is upright, which also takes the turn out of the new header. Any other it turns by
-    // itself, mirrored too.
-    if let Some(VideoAction::Encode(encode)) = &plan.video
-        && turned_here(encode)
-    {
-        let name = format!("-display_rotation:{}", encode.stream);
-        add(&mut input, &[&name, "0"]);
+    if let Some(VideoAction::Encode(encode)) = &plan.video {
+        let unturned = unturned(encode.stream, encode.deinterlace, encode.rotation);
+        input.extend(unturned.into_iter().map(OsString::from));
     }
 
     // The mark of a sphere and the record of Dolby Vision go into MP4 only when asked.
@@ -187,9 +182,29 @@ pub(in crate::convert) fn args(
     Args { input, output }
 }
 
-/// Whether the filters turn this picture, and not `ffmpeg` before them.
-fn turned_here(encode: &VideoEncode) -> bool {
-    encode.deinterlace && encode.rotation != 0
+/// The input arguments that keep `ffmpeg` from turning a picture the filters turn. An interlaced
+/// one is turned by the filters, after its fields are joined: `ffmpeg` is told that it is upright,
+/// which also takes the turn out of the new header. Any other it turns by itself, mirrored too.
+pub(super) fn unturned(stream: i64, deinterlace: bool, rotation: u16) -> Vec<String> {
+    match turning(deinterlace, rotation) {
+        Some(_) => vec![format!("-display_rotation:{stream}"), "0".into()],
+        None => Vec::new(),
+    }
+}
+
+/// One picture for each pair of fields: the frame rate does not change.
+pub(super) fn deinterlacing(deinterlace: bool) -> Option<&'static str> {
+    deinterlace.then_some("bwdif=mode=send_frame")
+}
+
+/// The filter that turns the picture, where the filters do it and not `ffmpeg` before them.
+pub(super) fn turning(deinterlace: bool, rotation: u16) -> Option<&'static str> {
+    match rotation {
+        90 if deinterlace => Some("transpose=clock"),
+        180 if deinterlace => Some("hflip,vflip"),
+        270 if deinterlace => Some("transpose=cclock"),
+        _ => None,
+    }
 }
 
 /// The arguments of the encoded picture.
@@ -208,16 +223,8 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quick
         Some(encode.pixels_per_second),
     ));
     let mut filters = Vec::new();
-    // One picture for each pair of fields: the frame rate does not change.
-    if encode.deinterlace {
-        filters.push("bwdif=mode=send_frame".to_string());
-    }
-    match encode.rotation {
-        90 if turned_here(encode) => filters.push("transpose=clock".into()),
-        180 if turned_here(encode) => filters.push("hflip,vflip".into()),
-        270 if turned_here(encode) => filters.push("transpose=cclock".into()),
-        _ => {}
-    }
+    filters.extend(deinterlacing(encode.deinterlace).map(String::from));
+    filters.extend(turning(encode.deinterlace, encode.rotation).map(String::from));
     // A vertical flip, by these filters or by `ffmpeg` itself, hands on pictures with their lines
     // backwards, which SVT-AV1 refuses.
     // Not every mirror shows in the rotation, so any matrix of the source counts.
@@ -281,7 +288,7 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quick
 }
 
 /// The filter that says `colour` of the frames; `None` when nothing is known.
-fn set_colours(colour: Colour) -> Option<String> {
+pub(super) fn set_colours(colour: Colour) -> Option<String> {
     let said: Vec<String> = [
         ("range", colour.range),
         ("colorspace", colour.matrix),

@@ -198,7 +198,7 @@ fn arguments(facts: &MediaFacts, format: Format) -> (Vec<String>, Option<String>
     let (args, picture) = match work.task {
         Task::Ffmpeg(args) => (args, None),
         Task::FfmpegFed { args, picture, .. } => (args, picture.map(|p| p.stream)),
-        Task::Video(_) => panic!("sound only"),
+        Task::Video(_) | Task::Gif(_) => panic!("sound only"),
     };
     let args = args.into_iter().map(|a| a.into_string().unwrap()).collect();
     (args, picture, work.lost)
@@ -265,7 +265,7 @@ fn fed(facts: &MediaFacts, format: Format) -> Vec<(String, String)> {
     match work.task {
         Task::Ffmpeg(_) => Vec::new(),
         Task::FfmpegFed { tags, .. } => tags,
-        Task::Video(_) => panic!("sound only"),
+        Task::Video(_) | Task::Gif(_) => panic!("sound only"),
     }
 }
 

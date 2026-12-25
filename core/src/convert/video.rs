@@ -9,6 +9,7 @@ use crate::cast::media::{AudioCodec, Container, Hdr, VideoCodec, VideoStream};
 use crate::media::encoders::{EncoderCaps, HwEncoder, OutVideo};
 
 pub(super) mod args;
+pub(super) mod gif;
 mod subtitles;
 #[cfg(test)]
 mod tests;
@@ -174,7 +175,10 @@ pub(crate) fn plan_video(
     caps: &Capabilities,
     encoders: &EncoderCaps,
 ) -> Plan {
-    plan_on(facts, choice, caps, encoders, VIDEO_TOOLBOX_QUALITY)
+    match choice.format {
+        Format::Gif => gif::plan(facts, caps),
+        _ => plan_on(facts, choice, caps, encoders, VIDEO_TOOLBOX_QUALITY),
+    }
 }
 
 fn plan_on(
@@ -289,7 +293,6 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
         Format::Mkv => "matroska",
         Format::Mov => "mov",
         Format::WebM => "webm",
-        Format::Gif => "gif",
         _ => return not_offered,
     };
     if !caps.muxers.contains(muxer) {
@@ -297,7 +300,6 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
     }
 
     let video = match &facts.media.video {
-        None if format == Format::Gif => return not_offered,
         None => None,
         Some(picture) => {
             let Some(stream) = picture.ff_index else {
@@ -327,12 +329,6 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
                 // Under Dolby Vision over normal colours there is no HDR to keep.
                 let sdr_base = facts.video_facts.dolby_vision.is_some_and(|d| d.sdr_base);
                 let range = if sdr_base { Hdr::Sdr } else { picture.hdr };
-                if format == Format::Gif {
-                    return match range {
-                        Hdr::Sdr => not_offered,
-                        _ => Plan::Refuse(Refusal::Hdr),
-                    };
-                }
                 // 4:2:0 takes even sides only, and the limits are of what is encoded.
                 let size = (picture.width & !1, picture.height & !1);
                 if size.0 == 0 || size.1 == 0 {

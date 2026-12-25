@@ -21,6 +21,7 @@ use super::output::{Journal, Names, Reservation, Unfinished};
 use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
 use super::read::{MediaFacts, Reader};
 use super::video::args::{args, decodes_on_card};
+use super::video::gif::Gif;
 use super::video::quality::Encoder;
 use super::video::{VideoEncode, VideoPlan};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Quality, Refusal};
@@ -262,6 +263,9 @@ impl Writer for Ffmpeg {
         let mut lost = Vec::new();
         let mut input: Vec<Arc<[u8]>> = Vec::new();
         let between = match task {
+            Task::Gif(gif) => {
+                return self.gif(program, gif, source, output, cancel, on_time);
+            }
             Task::Video(plan) => {
                 return self.video(program, plan, source, output, cancel, on_time);
             }
@@ -297,6 +301,25 @@ impl Writer for Ffmpeg {
 }
 
 impl Ffmpeg {
+    fn gif(
+        &self,
+        program: &Path,
+        gif: &Gif,
+        source: &Path,
+        output: &Path,
+        cancel: &AtomicBool,
+        on_time: &(dyn Fn(f64) + Sync),
+    ) -> Result<Vec<Loss>, Unmade> {
+        let between = gif.args();
+        let mut line = between.input;
+        line.extend([OsString::from("-i"), file_arg(source)]);
+        line.extend(between.output);
+        line.push(file_arg(output));
+        let stall = stall_of_a_sound(fs::metadata(source).map_or(0, |m| m.len())) + gif.reading;
+        (self.run)(program, &line, &[], stall, cancel, on_time).map_err(unmade)?;
+        Ok(Vec::new())
+    }
+
     /// Writes the video of `plan`, trying again without the decoder of the graphics card when that
     /// run fails. The other ways of making it are for the batch, which has a lane for each.
     fn video(
@@ -445,8 +468,8 @@ impl Drop for Attached {
 }
 
 /// Whether a file made to be smaller than the original is not.
-fn not_smaller(choice: Choice, original: u64, made: u64) -> bool {
-    !choice.format.lossless() && choice.quality != Quality::High && made >= original
+fn not_smaller(choice: Choice, kind: Kind, original: u64, made: u64) -> bool {
+    choice.format.has_quality(kind) && choice.quality != Quality::High && made >= original
 }
 
 /// What was asked of the files of a batch.
@@ -676,16 +699,22 @@ struct Job {
 
 impl Job {
     fn need(&self) -> Need {
-        let above_1080p = match &self.work.task {
-            Task::Video(plan) => plan.encoded().is_some_and(VideoEncode::above_1080p),
-            _ => false,
-        };
-        Need {
-            lane: self.work.lane,
-            // Sound and video are held to no memory limit.
-            memory: Some(0),
-            above_1080p,
-        }
+        need_of(&self.work)
+    }
+}
+
+/// What `work` asks of the computer.
+fn need_of(work: &Work) -> Need {
+    let (memory, above_1080p) = match &work.task {
+        Task::Video(plan) => (0, plan.encoded().is_some_and(VideoEncode::above_1080p)),
+        Task::Gif(gif) => (gif.memory, gif.above_1080p()),
+        _ => (0, false),
+    };
+    Need {
+        lane: work.lane,
+        // Of sound and video no memory is counted: what they take is small.
+        memory: Some(memory),
+        above_1080p,
     }
 }
 
@@ -1039,8 +1068,10 @@ impl Shared {
         let open = self.heard.as_ref().filter(|(at, _)| at.contains(&index));
         let heard = open.map(|&(_, stream)| stream);
         let mut facts = facts?;
-        // A video keeps the times of its tracks, so nothing is asked about them.
-        if !self.choice(*kind).format.is_video() {
+        // A video keeps the times of its tracks and a GIF has no sound, so nothing is asked
+        // about them.
+        let format = self.choice(*kind).format;
+        if !format.is_video() && format != Format::Gif {
             self.ask_about_the_track(source, heard, &mut facts)?;
         }
         let choice = self.choice(*kind);
@@ -1100,8 +1131,9 @@ impl Shared {
                             lost.push(loss);
                         }
                     }
+                    let kind = self.files[index].1;
                     let outcome = Outcome::Made {
-                        not_smaller: not_smaller(self.choice(self.files[index].1), original, made),
+                        not_smaller: not_smaller(self.choice(kind), kind, original, made),
                         without_card: matches!(&job.work.task, Task::Video(plan) if plan.stands_in()),
                         lost,
                         path,

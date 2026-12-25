@@ -128,6 +128,12 @@ impl Format {
         )
     }
 
+    /// Whether there is a quality to choose when a file of `kind` becomes one of this format.
+    pub const fn has_quality(self, kind: Kind) -> bool {
+        // A GIF has 256 colours, whatever is asked.
+        !(self.lossless() || matches!((kind, self), (Kind::Picture | Kind::Video, Format::Gif)))
+    }
+
     /// The formats a file of `kind` can be converted to, in the order they are listed.
     pub const fn all_for(kind: Kind) -> &'static [Format] {
         use Format::*;

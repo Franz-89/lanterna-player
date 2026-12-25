@@ -81,6 +81,18 @@ fn two_videos_at_once_and_one_above_1080p() {
 }
 
 #[test]
+fn videos_that_hold_too_much_together_run_one_after_the_other() {
+    let gif = |memory| Need {
+        memory: Some(memory),
+        ..need(Lane::Processor)
+    };
+    let (half, more) = (gif(GIB / 2), gif(GIB / 2 + 1));
+    assert_eq!(next(&[half], &[half], &twelve()), Some(0));
+    assert_eq!(next(&[more], &[half], &twelve()), None);
+    assert_eq!(next(&[gif(2 * GIB)], &[], &twelve()), Some(0));
+}
+
+#[test]
 fn a_picture_over_the_memory_limit_runs_alone() {
     let (large, small) = (picture(Some(2 * GIB)), picture(Some(GIB / 4)));
     assert_eq!(next(&[large], &[], &twelve()), Some(0));

@@ -974,11 +974,43 @@ fn a_run_that_fails_with_the_cards_decoder_is_made_without_it() {
 #[test]
 fn only_a_smaller_file_asked_for_can_fail_to_be_smaller() {
     let choice = |format, quality| Choice { format, quality };
-    assert!(not_smaller(choice(Format::Mp3, Quality::Small), 10, 10));
-    assert!(not_smaller(choice(Format::Mp3, Quality::Medium), 10, 11));
-    assert!(!not_smaller(choice(Format::Mp3, Quality::Small), 10, 9));
-    assert!(!not_smaller(choice(Format::Mp3, Quality::High), 10, 11));
-    assert!(!not_smaller(choice(Format::Wav, Quality::Small), 10, 11));
+    assert!(not_smaller(
+        choice(Format::Mp3, Quality::Small),
+        Kind::Audio,
+        10,
+        10
+    ));
+    assert!(not_smaller(
+        choice(Format::Mp3, Quality::Medium),
+        Kind::Audio,
+        10,
+        11
+    ));
+    assert!(!not_smaller(
+        choice(Format::Mp3, Quality::Small),
+        Kind::Audio,
+        10,
+        9
+    ));
+    assert!(!not_smaller(
+        choice(Format::Mp3, Quality::High),
+        Kind::Audio,
+        10,
+        11
+    ));
+    assert!(!not_smaller(
+        choice(Format::Wav, Quality::Small),
+        Kind::Audio,
+        10,
+        11
+    ));
+    // A GIF is usually larger than the video, whatever was asked.
+    assert!(!not_smaller(
+        choice(Format::Gif, Quality::Small),
+        Kind::Video,
+        10,
+        11
+    ));
 }
 
 /// A batch whose thread has not run, and the end it owes.
@@ -1110,4 +1142,29 @@ fn a_full_disk_lets_the_file_under_way_end() {
         assert_eq!((summary.left, summary.cancelled), (2, false));
         assert_all_counted(&summary, 4);
     });
+}
+
+#[test]
+fn the_memory_of_a_gif_is_counted() {
+    let gif = Gif {
+        stream: 0,
+        rotation: 0,
+        deinterlace: false,
+        colour: Default::default(),
+        fast: true,
+        width: 3840,
+        height: 2160,
+        memory: 900_000_000,
+        reading: Duration::ZERO,
+    };
+    let work = Work {
+        lane: Lane::Processor,
+        lost: Vec::new(),
+        seconds: Some(60.0),
+        bytes: None,
+        task: Task::Gif(gif),
+    };
+    let need = need_of(&work);
+    assert_eq!(need.memory, Some(900_000_000));
+    assert!(need.above_1080p);
 }

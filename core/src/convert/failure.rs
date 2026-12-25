@@ -39,6 +39,8 @@ pub enum Refusal {
     DolbyVisionOnly,
     /// An original of a 360° camera.
     Camera360,
+    /// A GIF is made of a video of a minute at most, and this one is longer or does not say.
+    TooLongForGif,
 }
 
 impl From<io::Error> for Failure {

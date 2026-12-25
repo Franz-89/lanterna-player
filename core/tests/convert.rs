@@ -3784,3 +3784,304 @@ fn colours_the_scaler_cannot_carry_do_not_fail_the_encoder() {
         );
     });
 }
+
+/// What a GIF says of itself.
+struct Gif {
+    size: (u16, u16),
+    /// Of each picture, in hundredths of a second.
+    delays: Vec<u16>,
+    /// How many times it is to be played again, 0 for ever.
+    loops: Option<u16>,
+}
+
+impl Gif {
+    fn seconds(&self) -> f64 {
+        self.delays.iter().map(|&d| f64::from(d)).sum::<f64>() / 100.0
+    }
+}
+
+/// Reads the blocks of the GIF `path`, passing over its pictures.
+fn gif(path: &Path) -> Gif {
+    let bytes = fs::read(path).unwrap();
+    assert_eq!(&bytes[..6], b"GIF89a");
+    let word = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let colours = |flags: u8| match flags & 0x80 {
+        0 => 0,
+        _ => 3 << ((flags & 7) + 1),
+    };
+    // Past the sub-blocks that begin at `at`.
+    let past = |mut at: usize| {
+        while bytes[at] != 0 {
+            at += 1 + usize::from(bytes[at]);
+        }
+        at + 1
+    };
+    let mut made = Gif {
+        size: (word(6), word(8)),
+        delays: Vec::new(),
+        loops: None,
+    };
+    let mut at = 13 + colours(bytes[10]);
+    loop {
+        match bytes[at] {
+            0x21 => {
+                if bytes[at + 1] == 0xf9 {
+                    made.delays.push(word(at + 4));
+                }
+                if bytes[at + 1] == 0xff && bytes[at + 3..].starts_with(b"NETSCAPE2.0") {
+                    made.loops = Some(word(at + 16));
+                }
+                at = past(at + 2);
+            }
+            0x2c => at = past(at + 11 + colours(bytes[at + 9])),
+            0x3b => return made,
+            other => panic!("block {other:#x}"),
+        }
+    }
+}
+
+/// The first picture of `path` as red, green and blue, with its width.
+fn first_picture(ffmpeg: &Path, path: &Path) -> (usize, Vec<u8>) {
+    let made = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-pix_fmt", "rgb24", "-c:v", "png"])
+        .args(["-f", "image2pipe", "pipe:1"])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    let decoder = png::Decoder::new(std::io::Cursor::new(made.stdout));
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgb);
+    pixels.truncate(info.buffer_size());
+    (info.width as usize, pixels)
+}
+
+/// Converts `source` to a GIF in `out`, which loses nothing that is told of.
+fn made_gif(ffmpeg: &Path, lib: &Arc<MpvLib>, source: &Path, out: &Path) -> PathBuf {
+    let files = [source.to_path_buf()];
+    let summary = videos(ffmpeg, lib, &files, Format::Gif, Quality::High, out);
+    assert_eq!(summary.failed, []);
+    assert_eq!((summary.lost, summary.not_smaller), (Vec::new(), 0));
+    summary.made[0].clone()
+}
+
+/// A video at `path` made of `input` by `args`, encoded by the processor.
+fn small_video(ffmpeg: &Path, input: &[&str], source: &Path, args: &[&str], path: &Path) {
+    let mut command = Command::new(ffmpeg);
+    command.args(["-nostdin", "-v", "error"]).args(input);
+    command.arg("-i").arg(source).args(args);
+    command.args(["-c:v", "libsvtav1", "-preset", "11", "-svtav1-params"]);
+    command.args(["lp=2", "-crf", "20"]).arg(path);
+    let made = command.output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+}
+
+#[test]
+fn a_gif_of_a_video_keeps_its_length_and_loops_for_ever() {
+    let Some(sample) = sample("h264-1080p.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("film.mp4");
+        run(&ffmpeg, &sample, &["-t", "3", "-c", "copy"], &source);
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        let before = reader.media(&source, &cancel).unwrap();
+        let made = gif(&made_gif(&ffmpeg, &lib, &source, dir.path()));
+        assert_eq!(made.size, (480, 270));
+        assert_eq!(made.loops, Some(0));
+        let seconds = before.media.duration.unwrap();
+        assert!(
+            (made.seconds() - seconds).abs() < 0.1,
+            "{} {seconds}",
+            made.seconds()
+        );
+        // Twelve pictures a second.
+        assert!(made.delays.len().abs_diff((seconds * 12.0) as usize) <= 1);
+    });
+}
+
+#[test]
+fn a_gif_of_a_small_video_is_not_enlarged_and_has_square_pixels() {
+    let Some(sample) = sample("h264-1080p.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, filter, size) in [
+            ("small", "scale=200:120,setsar=1", (200, 120)),
+            // Pixels twice as wide as tall, and twice as tall as wide.
+            ("wide", "scale=160:120,setsar=2", (320, 120)),
+            ("tall", "scale=200:100,setsar=1/2", (100, 100)),
+            ("anamorphic", "scale=720:576,setsar=64/45", (480, 270)),
+        ] {
+            let source = dir.path().join(format!("{name}.mkv"));
+            let args = ["-t", "0.5", "-an", "-vf", filter];
+            small_video(&ffmpeg, &[], &sample, &args, &source);
+            let made = gif(&made_gif(&ffmpeg, &lib, &source, dir.path()));
+            assert_eq!(made.size, size, "{name}");
+        }
+    });
+}
+
+#[test]
+fn a_gif_of_an_upright_video_stays_upright() {
+    let Some(sample) = sample("rotated-90.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("phone.mp4");
+        run(&ffmpeg, &sample, &["-t", "1", "-c", "copy"], &source);
+        let made = gif(&made_gif(&ffmpeg, &lib, &source, dir.path()));
+        assert_eq!(made.size, (480, 854));
+    });
+}
+
+#[test]
+fn a_gif_of_a_flipped_video_is_flipped() {
+    let Some(sample) = sample("h264-1080p.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain.mp4");
+        run(
+            &ffmpeg,
+            &sample,
+            &["-t", "0.5", "-an", "-c", "copy"],
+            &plain,
+        );
+        let flipped = dir.path().join("flipped.mp4");
+        let status = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-display_vflip", "-i"])
+            .arg(&plain)
+            .args(["-c", "copy"])
+            .arg(&flipped)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let picture = |source: &Path| {
+            let out = dir
+                .path()
+                .join(source.file_stem().unwrap())
+                .with_extension("out");
+            fs::create_dir(&out).unwrap();
+            first_picture(&ffmpeg, &made_gif(&ffmpeg, &lib, source, &out))
+        };
+        let (width, upright) = picture(&plain);
+        let (_, turned) = picture(&flipped);
+        let rows: Vec<&[u8]> = upright.chunks(width * 3).rev().collect();
+        let apart = |other: &[u8]| {
+            let total: u64 = turned
+                .iter()
+                .zip(other)
+                .map(|(&a, &b)| u64::from(a.abs_diff(b)))
+                .sum();
+            total / turned.len() as u64
+        };
+        let (mirrored, same) = (apart(&rows.concat()), apart(&upright));
+        assert!(mirrored < 8 && same > 2 * mirrored, "{mirrored} {same}");
+    });
+}
+
+#[test]
+fn a_slow_source_is_not_filled_up_with_doubles() {
+    let Some(sample) = sample("h264-1080p.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("slow.mp4");
+        let args = ["-t", "3", "-an", "-vf", "fps=5,scale=320:180"];
+        small_video(&ffmpeg, &[], &sample, &args, &source);
+        let made = gif(&made_gif(&ffmpeg, &lib, &source, dir.path()));
+        assert_eq!(made.delays, [20; 15]);
+    });
+}
+
+/// The wide gamut of BT.2020 without HDR, and HD that says nothing of its colours: a GIF shows both
+/// as they were meant.
+#[test]
+fn the_colours_of_a_gif_are_those_of_the_video() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        // Red, green, blue, a skin and a grey, within BT.709, as each of the two writes them.
+        const EXPECTED: [[u8; 3]; 5] = [
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [199, 148, 122],
+            [125, 125, 125],
+        ];
+        // The scaler gives up some of a colour at the edge of the narrower gamut.
+        for (name, patches, tags, off) in [
+            (
+                "wide",
+                WIDE_PATCHES,
+                "setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc=bt709",
+                64,
+            ),
+            ("untagged", HD_PATCHES, "null", 8),
+        ] {
+            let raw = dir.path().join(format!("{name}.yuv"));
+            fs::write(&raw, patches_frame(&patches)).unwrap();
+            let source = dir.path().join(format!("{name}.mkv"));
+            let input = [
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "yuv420p10le",
+                "-s",
+                "1280x720",
+                "-r",
+                "12",
+            ];
+            small_video(&ffmpeg, &input, &raw, &["-vf", tags], &source);
+            let made = made_gif(&ffmpeg, &lib, &source, dir.path());
+            let (width, pixels) = first_picture(&ffmpeg, &made);
+            for (n, expected) in EXPECTED.iter().enumerate() {
+                let at = (135 * width + width / 5 * n + width / 10) * 3;
+                let found = &pixels[at..at + 3];
+                let near = found
+                    .iter()
+                    .zip(expected)
+                    .all(|(&a, &b)| a.abs_diff(b) <= off);
+                assert!(near, "{name} {n}: {found:?} {expected:?}");
+            }
+        }
+    });
+}
+
+/// Luma and the two chromas, of 10 bits and limited range.
+const WIDE_PATCHES: [[u16; 3]; 5] = [
+    [458, 384, 739],
+    [801, 284, 383],
+    [268, 856, 535],
+    [607, 453, 567],
+    [493, 512, 512],
+];
+const HD_PATCHES: [[u16; 3]; 5] = [
+    [250, 409, 960],
+    [691, 167, 105],
+    [127, 960, 471],
+    [602, 446, 606],
+    [493, 512, 512],
+];
+
+/// A frame of 1280x720 in five upright bands.
+fn patches_frame(patches: &[[u16; 3]; 5]) -> Vec<u8> {
+    let mut frame = Vec::new();
+    for (plane, width, height) in [(0, 1280, 720), (1, 640, 360), (2, 640, 360)] {
+        for _ in 0..height {
+            for x in 0..width {
+                frame.extend(patches[x * 5 / width][plane].to_le_bytes());
+            }
+        }
+    }
+    frame
+}

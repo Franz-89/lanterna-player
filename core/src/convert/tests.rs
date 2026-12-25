@@ -72,6 +72,13 @@ fn lossless_formats_hide_the_quality() {
 }
 
 #[test]
+fn a_gif_has_no_quality_to_choose() {
+    assert!(!Format::Gif.has_quality(Kind::Video));
+    assert!(!Format::Gif.has_quality(Kind::Picture));
+    assert!(Format::Mp4.has_quality(Kind::Video));
+}
+
+#[test]
 fn the_first_choices_are_mp3_jpg_and_mp4_at_high_quality() {
     let high = |format| Choice {
         format,

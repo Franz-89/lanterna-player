@@ -775,7 +775,7 @@ impl Page<'_> {
             self.block(id, BlockKind::Line, LINE_H, label.clone());
             self.formats(group, &only_sound, &[&heading, &label]);
         }
-        if group.choice.format.lossless() {
+        if !group.choice.format.has_quality(group.kind) {
             return;
         }
         let label = self.text("convert_quality");
