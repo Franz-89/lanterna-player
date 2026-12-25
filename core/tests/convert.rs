@@ -23,8 +23,11 @@ mod common;
 const LONGEST: Duration = Duration::from_secs(120);
 
 fn ffmpeg() -> Option<PathBuf> {
-    // On Linux there is no bundled ffmpeg: use the one on PATH.
-    let found = if cfg!(windows) {
+    // `LANTERNA_TEST_FFMPEG` names another one. On Linux there is no bundled ffmpeg: use the one
+    // on PATH.
+    let found = if let Some(path) = std::env::var_os("LANTERNA_TEST_FFMPEG") {
+        PathBuf::from(path)
+    } else if cfg!(windows) {
         common::paths::repo_root().join("vendor/libmpv/ffmpeg.exe")
     } else if cfg!(target_os = "macos") {
         common::paths::repo_root().join("vendor/libmpv/ffmpeg")
@@ -38,7 +41,7 @@ fn ffmpeg() -> Option<PathBuf> {
             .unwrap_or_default()
     };
     if !found.is_file() {
-        eprintln!("SKIPPED: ffmpeg is missing");
+        common::mpv::missing_tool("ffmpeg is missing");
         return None;
     }
     Some(found)
