@@ -99,7 +99,7 @@ impl BarFacts {
             Wireframe => can.model_wireframe,
             Pip => can.pip,
             Mute | Volume | Cast | Fullscreen | Restore | Close | Skip | NextPlay | OpenFile
-            | Recent(_) => true,
+            | Convert | Recent(_) => true,
         }
     }
 
@@ -204,7 +204,7 @@ impl BarFacts {
             ),
             Restore => ("pip_restore", None),
             Close => ("pip_close", None),
-            Volume | Seek | Skip | NextPlay | OpenFile | Recent(_) => return None,
+            Volume | Seek | Skip | NextPlay | OpenFile | Convert | Recent(_) => return None,
         })
     }
 

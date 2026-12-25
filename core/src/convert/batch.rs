@@ -26,7 +26,7 @@ use crate::common::priority;
 use crate::common::process::{
     CANCELLED, DISK_FULL, STALLED, UNREADABLE, file_arg, run_progress, run_progress_fed,
 };
-use crate::common::util::{folder, free_space, lock};
+use crate::common::util::{folder, free_space, is_writable, lock};
 use crate::engine::mpv::MpvLib;
 use crate::speech::events::EventQueue;
 
@@ -79,6 +79,8 @@ pub struct Summary {
     /// Files that a cancel or a full disk left as they were: with `made`, `failed` and `skipped`
     /// they are the whole list.
     pub left: usize,
+    /// Nothing was made and the chosen folder is no longer there.
+    pub folder_gone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +109,16 @@ pub(crate) trait Writer: Send + Sync {
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<Vec<Loss>, Failure>;
+
+    /// Whether new files can go into `folder`; a `chosen` one has to be there.
+    fn can_write(&self, folder: &Path, chosen: bool) -> bool {
+        (!chosen || folder.is_dir()) && is_writable(folder)
+    }
+
+    /// The one name of `folder`, whichever way it is reached.
+    fn resolve(&self, folder: &Path) -> PathBuf {
+        super::session::canonical(folder)
+    }
 
     /// The room on the volume of `dir`, when the system says.
     fn free_space(&self, dir: &Path) -> Option<u64> {
@@ -557,6 +569,11 @@ impl Drop for End {
             }
         }
         drop(board);
+        // Asked here, so that the caller's thread never waits for the disk.
+        if let Destination::Folder(folder) = &shared.dest {
+            summary.folder_gone =
+                summary.made.is_empty() && !summary.failed.is_empty() && !folder.is_dir();
+        }
         // The waker is the application's.
         let _ = catch_unwind(AssertUnwindSafe(|| {
             self.events.push(Event::Finished(summary));

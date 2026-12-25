@@ -31,6 +31,17 @@ pub(crate) fn normalize_media_separators(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// `\\?\C:\x` is `C:\x` and `\\?\UNC\server\share` is `\\server\share`; any other text has no such prefix.
+pub(crate) fn without_verbatim_prefix(path: &str) -> Option<String> {
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{unc}"));
+    }
+    let drive = path.strip_prefix(r"\\?\")?;
+    let mut chars = drive.chars();
+    (chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':'))
+        .then(|| drive.to_string())
+}
+
 pub(crate) fn canonical_media_path(path: &Path) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(path).map(|p| normalize_media_separators(&p))
 }

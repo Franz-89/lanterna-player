@@ -1,6 +1,7 @@
 use std::ffi::OsStr;
 
 use super::*;
+use crate::media::formats::MediaKind;
 
 const KINDS: [Kind; 3] = [Kind::Audio, Kind::Picture, Kind::Video];
 
@@ -172,4 +173,13 @@ fn every_sound_format_is_offered_by_a_build_that_has_it_all() {
         .collect();
     let caps = Capabilities::from_lists(&encoders, &muxers);
     assert_eq!(caps.formats(Kind::Audio), Format::all_for(Kind::Audio));
+}
+
+#[test]
+fn the_inputs_are_videos_songs_and_pictures() {
+    let kinds: Vec<_> = input_formats().iter().map(|formats| formats.kind).collect();
+    assert_eq!(
+        kinds,
+        [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
+    );
 }

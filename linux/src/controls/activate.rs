@@ -45,7 +45,7 @@ impl Inner {
             WidgetId::Close => self.window.close(),
             WidgetId::Seek | WidgetId::Volume => {}
             // The empty window has widgets of its own.
-            WidgetId::OpenFile | WidgetId::Recent(_) => {}
+            WidgetId::OpenFile | WidgetId::Convert | WidgetId::Recent(_) => {}
         }
     }
 }

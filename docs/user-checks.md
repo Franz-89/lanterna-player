@@ -15,6 +15,16 @@ The checks for the features macOS and Linux got last, and for the fixes made on 
 7. **Windows and Linux**: the Insta360 question: [Interface](#interface-3o).
 8. **macOS and Linux**: the last fixes that level them with Windows: [Level with Windows after 1.0.0](#level-with-windows-after-100).
 
+## File conversion (Windows)
+
+A release build shows the entry only when started with the environment variable `LANTERNA_CONVERT=1`.
+
+- [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected.
+- [ ] Drag files from Explorer over the panel: the pointer says they can be dropped, and during a batch, or with only subtitles or 3D models, that they cannot; the picture of the dragged files is shown. A file of an unknown kind (`.txt`) keeps the "copy" pointer, as it could be a folder, and dropping it does nothing.
+- [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends.
+- [ ] Narrator or NVDA: every choice, the progress and the list of failed files are spoken.
+- [ ] Shut Windows down during a batch: it does not wait, and no half-written file is left that looks finished.
+
 ## Casting to TV (3.L)
 
 - [ ] On Windows, macOS and Linux, cast a video to a real TV, press pause and right after it stop casting: the TV stops, it does not go on playing or stay on the paused picture. Cast to the same TV again at once: the new cast starts (it may wait a few seconds for the first one to close) and shows no error.
