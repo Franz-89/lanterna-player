@@ -78,6 +78,12 @@ impl Player {
         Ok(self.inner.set_volume(volume)?)
     }
 
+    /// Writes the position of the open file to the resume store now and keeps playing: the computer may go
+    /// down soon after.
+    pub fn save_resume_now(&self) {
+        self.inner.save_resume_now();
+    }
+
     /// The sleep timer's fade: the output plays at `gain` times the user's volume, which is kept.
     pub fn set_fade_gain(&self, gain: f64) -> Res<()> {
         Ok(self.inner.set_fade_gain(gain)?)

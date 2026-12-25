@@ -101,7 +101,7 @@ impl Inner {
             Update::Opening => {
                 self.withdraw_full_question();
                 // Whoever opens a file is awake: no suspend or shut down after it.
-                self.end_countdown_cancelled("another file was requested");
+                self.series_file_requested();
                 self.cancel_subtitle_sync(false);
                 // A TV playing the old file keeps playing until the new file has loaded
                 // (`cast_file_loaded`), so a refused open does not drop the cast.
@@ -214,7 +214,10 @@ impl Inner {
                 self.osd_warning(move || text.clone());
             }
             Update::AbLoopRefused => self.ab_loop_refused(),
-            Update::Playlist => self.sync_playlist(),
+            Update::Playlist => {
+                self.sync_playlist();
+                self.series_playlist_changed();
+            }
             Update::Settings => self.series_settings_changed(),
             Update::Ready | Update::Error(_) => {}
         }
@@ -395,10 +398,11 @@ impl Inner {
 
     fn on_state(self: &Rc<Self>) {
         let st = self.controller.state();
-        let (wanted, paused_changed, eof_started, slideshow_changed) = {
+        let (wanted, paused_changed, eof_started, eof_changed, slideshow_changed) = {
             let mut s = self.s.borrow_mut();
             let old = s.last_paused.replace(st.paused);
             let eof_started = st.eof_reached && !s.last_eof;
+            let eof_changed = st.eof_reached != s.last_eof;
             s.last_eof = st.eof_reached;
             let slideshow_changed =
                 std::mem::replace(&mut s.last_slideshow, st.slideshow) != st.slideshow;
@@ -406,9 +410,13 @@ impl Inner {
                 s.wanted,
                 old.is_some_and(|o| o != st.paused),
                 eof_started,
+                eof_changed,
                 slideshow_changed,
             )
         };
+        if paused_changed || eof_changed {
+            self.series_state_changed();
+        }
         if wanted && slideshow_changed {
             self.slideshow_changed(st.slideshow);
         }
@@ -440,7 +448,8 @@ impl Inner {
         reason: &'static str,
         render: impl Fn() -> String + 'static,
     ) {
-        self.end_countdown_cancelled(reason);
+        log::info!("{reason}");
+        self.series_file_requested();
         self.end_loading_request();
         self.osd_error(render);
         if !self.s.borrow().wanted {

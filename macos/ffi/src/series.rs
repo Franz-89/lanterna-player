@@ -1,14 +1,22 @@
-//! Series playback for the Swift app: skippable chapters, the skip and next-episode trackers and the
-//! sleep timer. The rules live in the core; these are thin handles the app drives with its own clock.
+//! Series playback for the Swift app: the skip button, the next-episode countdown, the sleep timer with its
+//! power countdown and the intro found by sound are one object, [`SeriesSession`], around the core's
+//! `SeriesSession`. Swift tells it what happens and what it knows ([`SeriesFacts`]) and runs the
+//! [`SeriesEffect`]s it returns, in order. The intro side (files, reports) is in `intro.rs`.
 
+use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use lanterna_core as lc;
-use lanterna_core::media::chapters::{self as chapters, ChapterKind as CoreKind};
-use lanterna_core::media::{file_end, next_episode, prompts, skip, sleep, volume_fade};
+use lanterna_core::controls::notice::Severity;
+use lanterna_core::media::chapters::ChapterKind as CoreKind;
+use lanterna_core::media::intro::session::IntroReport;
+use lanterna_core::media::series_session as ss;
+use lanterna_core::media::{next_episode, prompts, skip, sleep};
 
 use crate::mirror::mirror_enum;
+use crate::strings::by_id;
 use crate::sync::lock_unpoisoned;
 use crate::*;
 
@@ -22,34 +30,6 @@ pub enum ChapterKind {
 }
 
 mirror_enum!(CoreKind, ChapterKind; Intro, Recap, Credits, Preview);
-
-/// A stretch of the file that can be skipped, in seconds.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
-pub struct SkipSegment {
-    pub kind: ChapterKind,
-    pub start: f64,
-    pub end: f64,
-}
-
-impl From<chapters::SkipSegment> for SkipSegment {
-    fn from(s: chapters::SkipSegment) -> Self {
-        SkipSegment {
-            kind: s.kind.into(),
-            start: s.start,
-            end: s.end,
-        }
-    }
-}
-
-impl From<SkipSegment> for chapters::SkipSegment {
-    fn from(s: SkipSegment) -> Self {
-        chapters::SkipSegment {
-            kind: s.kind.into(),
-            start: s.start,
-            end: s.end,
-        }
-    }
-}
 
 /// What "Skip intro and credits" does in a skippable chapter: ask, skip by itself, or nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -103,29 +83,6 @@ impl From<SleepSetting> for sleep::SleepSetting {
     }
 }
 
-/// The skippable stretches of a file: its chapters named intro, recap, credits or preview.
-#[uniffi::export]
-pub fn skip_segments(chapters: Vec<Chapter>, duration: f64) -> Vec<SkipSegment> {
-    let chapters: Vec<lc::Chapter> = chapters
-        .into_iter()
-        .map(|c| lc::Chapter {
-            title: c.title,
-            start: c.start,
-        })
-        .collect();
-    chapters::skip_segments(&chapters, duration)
-        .into_iter()
-        .map(Into::into)
-        .collect()
-}
-
-/// Where the next-episode countdown starts, or `None` when the file is too short for one.
-#[uniffi::export]
-pub fn next_episode_trigger(segments: Vec<SkipSegment>, duration: f64) -> Option<f64> {
-    let segments: Vec<chapters::SkipSegment> = segments.into_iter().map(Into::into).collect();
-    next_episode::trigger_position(&segments, duration)
-}
-
 /// The length of the next-episode countdown in milliseconds.
 #[uniffi::export]
 pub fn next_episode_countdown_ms() -> u64 {
@@ -150,286 +107,10 @@ pub fn sleep_minutes() -> Vec<u32> {
     sleep::SLEEP_MINUTES.to_vec()
 }
 
-/// Seconds the Mac waits, with a way to cancel, before it sleeps or shuts down.
-#[uniffi::export]
-pub fn sleep_power_countdown_secs() -> u32 {
-    sleep::POWER_COUNTDOWN_SECS
-}
-
-/// What the skip button shows now.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
-pub struct SkipView {
-    /// The stretch being offered, if any.
-    pub offer: Option<SkipSegment>,
-    /// Milliseconds until the automatic skip, when the mode is automatic.
-    pub auto_in_ms: Option<u64>,
-    /// Where an undo goes back to, while the undo is on offer.
-    pub undo_to: Option<f64>,
-    /// A skip to carry out now.
-    pub seek_to: Option<f64>,
-}
-
-impl From<skip::SkipView> for SkipView {
-    fn from(v: skip::SkipView) -> Self {
-        SkipView {
-            offer: v.offer.map(Into::into),
-            auto_in_ms: v.auto_in_ms,
-            undo_to: v.undo_to,
-            seek_to: v.seek_to,
-        }
-    }
-}
-
-/// Follows the position through the skippable chapters of the open file.
-#[derive(uniffi::Object)]
-pub struct SkipTracker {
-    inner: Mutex<skip::SkipTracker>,
-}
-
-#[uniffi::export]
-impl SkipTracker {
-    #[uniffi::constructor]
-    pub fn new(segments: Vec<SkipSegment>, mode: SkipMode) -> Self {
-        let segments = segments.into_iter().map(Into::into).collect();
-        SkipTracker {
-            inner: Mutex::new(skip::SkipTracker::new(segments, mode.into())),
-        }
-    }
-
-    pub fn set_mode(&self, mode: SkipMode) {
-        lock_unpoisoned(&self.inner).set_mode(mode.into());
-    }
-
-    pub fn set_paused(&self, paused: bool) {
-        lock_unpoisoned(&self.inner).set_paused(paused);
-    }
-
-    /// The prompt was not shown: the automatic skip does not use up its delay.
-    pub fn hold(&self, now_ms: u64) {
-        lock_unpoisoned(&self.inner).hold(now_ms);
-    }
-
-    pub fn is_empty(&self) -> bool {
-        lock_unpoisoned(&self.inner).is_empty()
-    }
-
-    /// Adds a stretch found by sound. False when it overlaps one the tracker has (the chapters win).
-    pub fn add_segment(&self, segment: SkipSegment) -> bool {
-        lock_unpoisoned(&self.inner).add_segment(segment.into())
-    }
-
-    /// The stretches offered, in order.
-    pub fn segments(&self) -> Vec<SkipSegment> {
-        lock_unpoisoned(&self.inner)
-            .segments()
-            .iter()
-            .copied()
-            .map(Into::into)
-            .collect()
-    }
-
-    pub fn segment_at(&self, position: f64) -> Option<SkipSegment> {
-        lock_unpoisoned(&self.inner)
-            .segment_at(position)
-            .map(Into::into)
-    }
-
-    pub fn update(&self, position: f64, now_ms: u64) -> SkipView {
-        lock_unpoisoned(&self.inner).update(position, now_ms).into()
-    }
-
-    /// The skip key or button: where to seek, or `None` when there is nothing to skip.
-    pub fn skip(&self, position: f64) -> Option<f64> {
-        lock_unpoisoned(&self.inner).skip(position)
-    }
-
-    /// Takes back an automatic skip: where to seek.
-    pub fn undo(&self) -> Option<f64> {
-        lock_unpoisoned(&self.inner).undo()
-    }
-}
-
-/// What the next-episode button does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum NextView {
-    Hidden,
-    Counting { remaining_ms: u64 },
-    PlayNow,
-}
-
-impl From<next_episode::NextView> for NextView {
-    fn from(v: next_episode::NextView) -> Self {
-        match v {
-            next_episode::NextView::Hidden => NextView::Hidden,
-            next_episode::NextView::Counting { remaining_ms } => {
-                NextView::Counting { remaining_ms }
-            }
-            next_episode::NextView::PlayNow => NextView::PlayNow,
-        }
-    }
-}
-
-/// The next-episode countdown of the open file.
-#[derive(uniffi::Object)]
-pub struct NextEpisode {
-    inner: Mutex<next_episode::NextEpisode>,
-}
-
-#[uniffi::export]
-impl NextEpisode {
-    #[uniffi::constructor]
-    pub fn new(trigger: Option<f64>) -> Self {
-        NextEpisode {
-            inner: Mutex::new(next_episode::NextEpisode::new(trigger)),
-        }
-    }
-
-    pub fn set_candidate(&self, candidate: bool) {
-        lock_unpoisoned(&self.inner).set_candidate(candidate);
-    }
-
-    pub fn set_enabled(&self, enabled: bool) {
-        lock_unpoisoned(&self.inner).set_enabled(enabled);
-    }
-
-    pub fn has_trigger(&self) -> bool {
-        lock_unpoisoned(&self.inner).has_trigger()
-    }
-
-    pub fn is_candidate(&self) -> bool {
-        lock_unpoisoned(&self.inner).is_candidate()
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        lock_unpoisoned(&self.inner).is_cancelled()
-    }
-
-    pub fn update(&self, position: f64, paused: bool, now_ms: u64) -> NextView {
-        lock_unpoisoned(&self.inner)
-            .update(position, paused, now_ms)
-            .into()
-    }
-
-    pub fn hold(&self, now_ms: u64) {
-        lock_unpoisoned(&self.inner).hold(now_ms);
-    }
-
-    pub fn cancel(&self) {
-        lock_unpoisoned(&self.inner).cancel();
-    }
-
-    /// The button was pressed: whether the next episode starts now.
-    pub fn play_now(&self) -> bool {
-        lock_unpoisoned(&self.inner).play_now()
-    }
-
-    /// The file ended: whether the countdown had run out, so the next episode starts.
-    pub fn file_ended(&self) -> bool {
-        lock_unpoisoned(&self.inner).file_ended()
-    }
-}
-
-/// The sleep timer.
-#[derive(uniffi::Object)]
-pub struct SleepTimer {
-    inner: Mutex<sleep::SleepTimer>,
-}
-
-#[uniffi::export]
-impl SleepTimer {
-    #[uniffi::constructor]
-    pub fn new() -> Self {
-        SleepTimer {
-            inner: Mutex::new(sleep::SleepTimer::default()),
-        }
-    }
-
-    pub fn setting(&self) -> SleepSetting {
-        lock_unpoisoned(&self.inner).setting().into()
-    }
-
-    pub fn is_active(&self) -> bool {
-        lock_unpoisoned(&self.inner).is_active()
-    }
-
-    pub fn set(&self, setting: SleepSetting, now_ms: u64) {
-        lock_unpoisoned(&self.inner).set(setting.into(), now_ms);
-    }
-
-    pub fn clear(&self) {
-        lock_unpoisoned(&self.inner).clear();
-    }
-
-    pub fn minutes_left(&self, now_ms: u64) -> Option<u32> {
-        lock_unpoisoned(&self.inner).minutes_left(now_ms)
-    }
-
-    /// Volume factor of the fade before a minutes timer ends.
-    pub fn minutes_gain(&self, now_ms: u64) -> f64 {
-        lock_unpoisoned(&self.inner).minutes_gain(now_ms)
-    }
-
-    /// Whether a minutes timer ran out.
-    pub fn tick(&self, now_ms: u64) -> bool {
-        lock_unpoisoned(&self.inner).tick(now_ms)
-    }
-
-    /// Volume factor of the fade before the end of the file the timer waits for.
-    pub fn end_gain(&self, remaining_secs: f64, is_last_file: bool) -> f64 {
-        lock_unpoisoned(&self.inner).end_gain(remaining_secs, is_last_file)
-    }
-
-    /// Whether the timer waits for the end of this file, or of the playlist that ends with it.
-    pub fn waits_for_end(&self, is_last_file: bool) -> bool {
-        lock_unpoisoned(&self.inner).waits_for_end(is_last_file)
-    }
-
-    /// A file ended: whether the timer ran out with it.
-    pub fn file_ended(&self, is_last_file: bool) -> bool {
-        lock_unpoisoned(&self.inner).file_ended(is_last_file)
-    }
-
-    /// The timer lets the playlist play through to its last file.
-    pub fn plays_through(&self) -> bool {
-        lock_unpoisoned(&self.inner).plays_through()
-    }
-}
-
-impl Default for SleepTimer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-// MARK: Rules the three apps share
-
 /// Whether a chapter of this kind sits at the end of the video (credits, preview).
 #[uniffi::export]
 pub fn chapter_is_end(kind: ChapterKind) -> bool {
     CoreKind::from(kind).is_end()
-}
-
-/// Whether the next-episode button owns this chapter instead of the skip button.
-#[uniffi::export]
-pub fn end_skip_yields_to_next(
-    segment: SkipSegment,
-    duration: f64,
-    next_shown: bool,
-    autoplay_eligible: bool,
-) -> bool {
-    skip::end_skip_yields_to_next(segment.into(), duration, next_shown, autoplay_eligible)
-}
-
-/// Whether the undo of an automatic skip gives way to the next-episode button.
-#[uniffi::export]
-pub fn undo_yields_to_next(kind: ChapterKind, next_shown: bool) -> bool {
-    skip::undo_yields_to_next(kind.into(), next_shown)
-}
-
-/// The setting the sleep key moves to from `current`.
-#[uniffi::export]
-pub fn next_sleep_setting(current: SleepSetting) -> SleepSetting {
-    sleep::SleepSetting::from(current).next().into()
 }
 
 /// What the person did with the countdown dialog.
@@ -441,200 +122,6 @@ pub enum PowerChoice {
 }
 
 mirror_enum!(sleep::PowerChoice, PowerChoice; Now, Cancel, Closed);
-
-/// How the countdown dialog ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum PowerAnswer {
-    Now,
-    Cancelled,
-    Expired,
-}
-
-mirror_enum!(sleep::PowerAnswer, PowerAnswer; Now, Cancelled, Expired);
-
-/// Reads the dialog: `withdrawn` is whether the app closed it at the deadline.
-#[uniffi::export]
-pub fn read_power_answer(choice: PowerChoice, withdrawn: bool) -> PowerAnswer {
-    sleep::read_power_answer(choice.into(), withdrawn).into()
-}
-
-/// Whether an answer carries the power action out, given whether the deadline passed.
-#[uniffi::export]
-pub fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bool {
-    sleep::power_goes_ahead(answer.into(), deadline_passed)
-}
-
-/// What the end of a file means for the playlist.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FileEnd {
-    Advanced,
-    Stop,
-    Wait,
-    Continue,
-}
-
-mirror_enum!(file_end::FileEnd, FileEnd; Advanced, Stop, Wait, Continue);
-
-/// What the app knows at the end of a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct FileEndFacts {
-    pub sleep_stopped: bool,
-    pub overlay_held: bool,
-    pub next_finished_at_end: bool,
-    pub next_cancelled: bool,
-    pub sleep_plays_through: bool,
-    pub is_last: bool,
-    pub in_pip: bool,
-    pub autoplay_eligible: bool,
-    pub next_started: bool,
-    pub selection: bool,
-    pub repeat: Repeat,
-    pub can_step: bool,
-    pub question_open: bool,
-    pub held: bool,
-}
-
-impl From<FileEndFacts> for file_end::FileEndFacts {
-    fn from(facts: FileEndFacts) -> Self {
-        Self {
-            sleep_stopped: facts.sleep_stopped,
-            overlay_held: facts.overlay_held,
-            next_finished_at_end: facts.next_finished_at_end,
-            next_cancelled: facts.next_cancelled,
-            sleep_plays_through: facts.sleep_plays_through,
-            is_last: facts.is_last,
-            in_pip: facts.in_pip,
-            autoplay_eligible: facts.autoplay_eligible,
-            next_started: facts.next_started,
-            selection: facts.selection,
-            repeat: facts.repeat.into(),
-            can_step: facts.can_step,
-            question_open: facts.question_open,
-            held: facts.held,
-        }
-    }
-}
-
-/// What the end of a file means for the playlist, given the facts.
-#[uniffi::export]
-pub fn decide_file_end(facts: FileEndFacts) -> FileEnd {
-    file_end::decide_file_end(facts.into()).into()
-}
-
-/// The same when the file ended on a TV: only the next file of a selection follows there.
-#[uniffi::export]
-pub fn decide_tv_end(facts: FileEndFacts) -> FileEnd {
-    file_end::decide_tv_end(facts.into()).into()
-}
-
-/// Whether an open panel keeps the next episode, which is due, from starting at the end of a file.
-#[uniffi::export]
-pub fn overlay_holds_next(overlay_open: bool, next_due: bool, selection: bool) -> bool {
-    file_end::overlay_holds_next(overlay_open, next_due, selection)
-}
-
-/// An end of file that waits for the answer to a question.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum HeldEnd {
-    Here,
-    OnTv,
-}
-
-impl From<HeldEnd> for file_end::HeldEnd {
-    fn from(held: HeldEnd) -> Self {
-        match held {
-            HeldEnd::Here => Self::Here,
-            HeldEnd::OnTv => Self::OnTv,
-        }
-    }
-}
-
-/// What a beat of the clock does with a held end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum HeldEndPlan {
-    Keep,
-    Forget,
-    Decide,
-}
-
-mirror_enum!(file_end::HeldEndPlan, HeldEndPlan; Keep, Forget, Decide);
-
-/// Whether an end that waits for an answer is decided now.
-#[uniffi::export]
-pub fn held_end_plan(
-    held: HeldEnd,
-    question_open: bool,
-    at_end: bool,
-    paused: bool,
-    casting: bool,
-) -> HeldEndPlan {
-    file_end::held_end_plan(held.into(), question_open, at_end, paused, casting).into()
-}
-
-/// What the app knows when it asks whether the buttons over the video may show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct PromptFacts {
-    pub has_media: bool,
-    pub loading: bool,
-    pub series_profile: bool,
-    pub pip: bool,
-    pub casting: bool,
-    pub eof_reached: bool,
-    pub overlay_open: bool,
-    pub question_open: bool,
-}
-
-/// Whether the prompts over the video may show now.
-#[uniffi::export]
-pub fn prompts_allowed(facts: PromptFacts) -> bool {
-    prompts::prompts_allowed(prompts::PromptFacts {
-        has_media: facts.has_media,
-        loading: facts.loading,
-        series_profile: facts.series_profile,
-        pip: facts.pip,
-        casting: facts.casting,
-        eof_reached: facts.eof_reached,
-        overlay_open: facts.overlay_open,
-        question_open: facts.question_open,
-    })
-}
-
-/// What one beat of the clock does with the prompts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum TickPlan {
-    Prompts,
-    Hold,
-}
-
-mirror_enum!(prompts::TickPlan, TickPlan; Prompts, Hold);
-
-/// `sleep_holding`: the sleep timer fired in this beat or its pause is still on its way.
-#[uniffi::export]
-pub fn tick_plan(sleep_holding: bool, prompts_allowed: bool) -> TickPlan {
-    prompts::tick_plan(sleep_holding, prompts_allowed).into()
-}
-
-/// Whether "next episode automatically" is on and nothing forbids it.
-#[uniffi::export]
-pub fn autoplay_settings_enabled(
-    auto_next: bool,
-    sleep: SleepSetting,
-    repeat_file: bool,
-    ab_loop_set: bool,
-) -> bool {
-    prompts::autoplay_settings_enabled(auto_next, sleep.into(), repeat_file, ab_loop_set)
-}
-
-/// Whether the countdown may run for this file.
-#[uniffi::export]
-pub fn autoplay_eligible(
-    settings_enabled: bool,
-    has_trigger: bool,
-    candidate: bool,
-    cancelled: bool,
-) -> bool {
-    prompts::autoplay_eligible(settings_enabled, has_trigger, candidate, cancelled)
-}
 
 /// The keys that can act on the next-episode button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -673,21 +160,497 @@ pub fn next_prompt_key(
     .map(Into::into)
 }
 
-/// Whether the volume may fade: not while casting, with passthrough audio or with nothing open.
-#[uniffi::export]
-pub fn fade_allowed(casting: bool, passthrough: bool, open: bool) -> bool {
-    volume_fade::fade_allowed(casting, passthrough, open)
+// MARK: The session
+
+/// What the skip button shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SkipShown {
+    Hidden,
+    /// The button for a chapter of this kind.
+    Offer {
+        kind: ChapterKind,
+    },
+    /// The message and the undo button after an automatic skip.
+    Undo {
+        kind: ChapterKind,
+    },
 }
 
-/// The factor to ask the player for this beat: the fade's own while it may run, 1 when it may not.
+impl From<skip::SkipShown> for SkipShown {
+    fn from(s: skip::SkipShown) -> Self {
+        match s {
+            skip::SkipShown::Hidden => SkipShown::Hidden,
+            skip::SkipShown::Offer(kind) => SkipShown::Offer { kind: kind.into() },
+            skip::SkipShown::Undo(kind) => SkipShown::Undo { kind: kind.into() },
+        }
+    }
+}
+
+/// What the app knows at the moment of a call. The playback state is the player's in this window, also while
+/// a TV plays. The system can always suspend and shut down.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct SeriesFacts {
+    /// The app's monotonic clock, in milliseconds.
+    pub now_ms: u64,
+    pub position: f64,
+    pub paused: bool,
+    pub eof_reached: bool,
+    /// The sound goes to a receiver undecoded: its volume cannot fade.
+    pub passthrough: bool,
+    /// A file is open.
+    pub has_media: bool,
+    /// Another file was asked for and is not open yet.
+    pub loading: bool,
+    /// The open file has series features (its profile).
+    pub series_profile: bool,
+    pub pip: bool,
+    pub casting: bool,
+    /// A panel is open or still fading out.
+    pub overlay_open: bool,
+    /// A modal question about the open file waits for its answer.
+    pub question_open: bool,
+    /// The file is the last one a step forward can reach.
+    pub is_last: bool,
+    /// A step forward reaches a file with the repeat mode as it is.
+    pub can_step: bool,
+    /// The files of the playlist were chosen together.
+    pub selection: bool,
+    pub repeat: Repeat,
+    /// An A-B loop, or its first point, is set.
+    pub ab_loop: bool,
+    pub skip_mode: SkipMode,
+    /// The setting "next episode automatically".
+    pub auto_next: bool,
+    pub sleep_action: SleepAction,
+}
+
+impl From<SeriesFacts> for ss::Facts {
+    fn from(f: SeriesFacts) -> Self {
+        ss::Facts {
+            now_ms: f.now_ms,
+            position: f.position,
+            paused: f.paused,
+            eof_reached: f.eof_reached,
+            passthrough: f.passthrough,
+            has_media: f.has_media,
+            loading: f.loading,
+            series_profile: f.series_profile,
+            pip: f.pip,
+            casting: f.casting,
+            overlay_open: f.overlay_open,
+            question_open: f.question_open,
+            is_last: f.is_last,
+            can_step: f.can_step,
+            selection: f.selection,
+            repeat: f.repeat.into(),
+            ab_loop: f.ab_loop,
+            skip_mode: f.skip_mode.into(),
+            auto_next: f.auto_next,
+            sleep_action: f.sleep_action.into(),
+            can_suspend: true,
+            can_shutdown: true,
+        }
+    }
+}
+
+/// How serious a notice is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SeriesSeverity {
+    Info,
+    Warning,
+    Error,
+}
+
+impl From<Severity> for SeriesSeverity {
+    fn from(severity: Severity) -> Self {
+        match severity {
+            Severity::Info => SeriesSeverity::Info,
+            Severity::Warning => SeriesSeverity::Warning,
+            Severity::Error => SeriesSeverity::Error,
+        }
+    }
+}
+
+/// A message over the video, in words.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SeriesNotice {
+    pub text: String,
+    pub severity: SeriesSeverity,
+    /// How long it stays, in seconds, when not as long as others of its severity.
+    pub hold_seconds: Option<f64>,
+}
+
+impl From<ss::Notice> for SeriesNotice {
+    fn from(notice: ss::Notice) -> Self {
+        SeriesNotice {
+            text: notice.text(&by_id),
+            severity: notice.severity().into(),
+            hold_seconds: notice.hold_ms().map(|ms| ms as f64 / 1000.0),
+        }
+    }
+}
+
+/// The next-episode button while its countdown runs.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NextButton {
+    /// What was left of the countdown when the effect was made.
+    pub remaining_ms: u64,
+    /// The countdown moves; otherwise its fill stands still.
+    pub running: bool,
+    /// The label of the following episode.
+    pub episode: String,
+    /// The button was not on screen before: a screen reader hears of it.
+    pub appeared: bool,
+}
+
+impl From<ss::NextButton> for NextButton {
+    fn from(b: ss::NextButton) -> Self {
+        NextButton {
+            remaining_ms: b.remaining_ms,
+            running: b.running,
+            episode: b.episode,
+            appeared: b.appeared,
+        }
+    }
+}
+
+/// Something the app does now. `load` is the app's own number of a load of a file.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum SeriesEffect {
+    /// Shows, changes or removes the skip button.
+    Skip {
+        shown: SkipShown,
+        /// Whole seconds until the automatic skip.
+        auto_in_secs: Option<u64>,
+        /// The button was not on screen before: a screen reader hears of it.
+        appeared: bool,
+    },
+    /// Shows, changes or removes the next-episode button.
+    Next {
+        button: Option<NextButton>,
+    },
+    /// Seeks in this load; nothing happens when another file is open by then.
+    Seek {
+        load: i64,
+        target: f64,
+    },
+    /// Plays the file after this load, unless another file is open by then.
+    PlayNext {
+        load: i64,
+        at_end: bool,
+    },
+    /// The question that held the end of the file on the TV was answered: the app does what it does when a
+    /// cast file ends.
+    CastNext,
+    /// Asks the player for this fraction of the user's volume (1: the user's volume).
+    FadeGain {
+        gain: f64,
+    },
+    Pause,
+    /// Closes the player.
+    Close,
+    /// Shows the question before suspend or shutdown. Its answer comes back with this `id`, through
+    /// `power_answered`; a dialog that cannot be shown answers cancelled.
+    AskPower {
+        id: u64,
+        text: String,
+    },
+    /// The text of the open question with the seconds left.
+    PowerSeconds {
+        text: String,
+    },
+    /// Closes the question from the app: closed without a button, it reads as withdrawn.
+    ClosePower {
+        id: u64,
+    },
+    /// Saves what a computer that goes down would lose, then suspends or shuts down.
+    RunPower {
+        action: SleepAction,
+    },
+    Notice {
+        notice: SeriesNotice,
+    },
+}
+
+fn effect(effect: ss::Effect<i64>) -> SeriesEffect {
+    match effect {
+        ss::Effect::Skip {
+            shown,
+            auto_in_secs,
+            appeared,
+        } => SeriesEffect::Skip {
+            shown: shown.into(),
+            auto_in_secs,
+            appeared,
+        },
+        ss::Effect::Next(button) => SeriesEffect::Next {
+            button: button.map(Into::into),
+        },
+        ss::Effect::Seek { load, target } => SeriesEffect::Seek { load, target },
+        ss::Effect::PlayNext { load, at_end } => SeriesEffect::PlayNext { load, at_end },
+        ss::Effect::CastNext => SeriesEffect::CastNext,
+        ss::Effect::FadeGain(gain) => SeriesEffect::FadeGain { gain },
+        ss::Effect::Pause => SeriesEffect::Pause,
+        ss::Effect::Close => SeriesEffect::Close,
+        ss::Effect::AskPower {
+            id,
+            action,
+            seconds,
+        } => SeriesEffect::AskPower {
+            id,
+            text: ss::power_question(&by_id, action, seconds),
+        },
+        ss::Effect::PowerSeconds { action, seconds } => SeriesEffect::PowerSeconds {
+            text: ss::power_question(&by_id, action, seconds),
+        },
+        ss::Effect::ClosePower { id } => SeriesEffect::ClosePower { id },
+        ss::Effect::RunPower(action) => SeriesEffect::RunPower {
+            action: action.into(),
+        },
+        ss::Effect::Notice(notice) => SeriesEffect::Notice {
+            notice: notice.into(),
+        },
+    }
+}
+
+pub(crate) fn effects(list: Vec<ss::Effect<i64>>) -> Vec<SeriesEffect> {
+    list.into_iter().map(effect).collect()
+}
+
+/// Told, from a worker thread, that reports of the intro search wait: the app calls `intro_reports` on the
+/// main thread.
+#[uniffi::export(with_foreign)]
+pub trait SeriesObserver: Send + Sync {
+    fn reports_waiting(&self);
+}
+
+/// Series playback of one window.
+#[derive(uniffi::Object)]
+pub struct SeriesSession {
+    pub(crate) inner: Mutex<ss::SeriesSession<i64>>,
+    /// Reports of the intro session that were not handed to the core yet.
+    pub(crate) reports: Arc<Mutex<VecDeque<IntroReport>>>,
+    pub(crate) observer: Arc<dyn SeriesObserver>,
+    pub(crate) attached: AtomicBool,
+}
+
+impl SeriesSession {
+    /// Runs one call of the core session and turns its effects into the app's.
+    pub(crate) fn run(
+        &self,
+        call: impl FnOnce(&mut ss::SeriesSession<i64>) -> Vec<ss::Effect<i64>>,
+    ) -> Vec<SeriesEffect> {
+        let list = call(&mut lock_unpoisoned(&self.inner));
+        effects(list)
+    }
+}
+
 #[uniffi::export]
-pub fn gain_to_ask(gain: f64, allowed: bool) -> f64 {
-    volume_fade::gain_to_ask(gain, allowed)
+impl SeriesSession {
+    #[uniffi::constructor]
+    pub fn new(observer: Arc<dyn SeriesObserver>) -> Arc<SeriesSession> {
+        Arc::new(SeriesSession {
+            inner: Mutex::new(ss::SeriesSession::default()),
+            reports: Arc::default(),
+            observer,
+            attached: AtomicBool::new(false),
+        })
+    }
+
+    /// A new file is open. `following`: the label of the next file of the playlist when it is the following
+    /// episode.
+    pub fn loaded(
+        &self,
+        load: i64,
+        chapters: Vec<Chapter>,
+        file: IntroInput,
+        following: Option<String>,
+        facts: SeriesFacts,
+    ) -> Vec<SeriesEffect> {
+        let chapters: Vec<lc::Chapter> = chapters
+            .into_iter()
+            .map(|c| lc::Chapter {
+                title: c.title,
+                start: c.start,
+            })
+            .collect();
+        let intro = file.core();
+        self.run(|s| {
+            let open = ss::OpenFile {
+                load,
+                path: Path::new(&file.path),
+                series: facts.series_profile,
+                duration: file.duration,
+                chapters: &chapters,
+                intro: intro.as_ref(),
+            };
+            s.loaded(open, following, &facts.into())
+        })
+    }
+
+    /// The open file reloaded as its preview: the same file under a new load.
+    pub fn preview_loaded(&self, load: i64) {
+        lock_unpoisoned(&self.inner).preview_loaded(load);
+    }
+
+    /// The file went away: it failed, or nothing is open any more.
+    pub fn closed(&self) -> Vec<SeriesEffect> {
+        self.run(|s| s.closed())
+    }
+
+    /// Another file was asked for, or a request for one was refused or failed.
+    pub fn file_requested(&self) -> Vec<SeriesEffect> {
+        self.run(|s| s.file_requested())
+    }
+
+    /// A TV plays now.
+    pub fn cast_started(&self) -> Vec<SeriesEffect> {
+        self.run(|s| s.cast_started())
+    }
+
+    /// The playlist changed (a file opened, shuffle, repeat, rows added, removed or moved).
+    pub fn playlist_changed(
+        &self,
+        following: Option<String>,
+        facts: SeriesFacts,
+    ) -> Vec<SeriesEffect> {
+        self.run(|s| s.playlist_changed(following, &facts.into()))
+    }
+
+    /// A setting the buttons depend on changed: skip mode, automatic next episode, repeat, A-B loop.
+    pub fn settings_changed(&self, facts: SeriesFacts) -> Vec<SeriesEffect> {
+        self.run(|s| s.settings_changed(&facts.into()))
+    }
+
+    /// Playback was paused or resumed, or reached or left its end.
+    pub fn state_changed(&self, facts: SeriesFacts) -> Vec<SeriesEffect> {
+        self.run(|s| s.state_changed(&facts.into()))
+    }
+
+    /// Whether the clock has work.
+    pub fn needs_clock(&self, facts: SeriesFacts) -> bool {
+        lock_unpoisoned(&self.inner).needs_clock(&facts.into())
+    }
+
+    /// One beat of the clock.
+    pub fn tick(&self, facts: SeriesFacts) -> Vec<SeriesEffect> {
+        self.run(|s| s.tick(&facts.into()))
+    }
+
+    /// What the skip button shows.
+    pub fn skip_shown(&self) -> SkipShown {
+        lock_unpoisoned(&self.inner).skip_shown().into()
+    }
+
+    /// The skip key, or the button.
+    pub fn skip_now(&self, facts: SeriesFacts) -> Vec<SeriesEffect> {
+        self.run(|s| s.skip_now(&facts.into()))
+    }
+
+    /// The button, or Enter: starts the following episode now, after checking that it is still due.
+    pub fn next_play_now(
+        &self,
+        following: Option<String>,
+        facts: SeriesFacts,
+    ) -> Vec<SeriesEffect> {
+        self.run(|s| s.next_play_now(following, &facts.into()))
+    }
+
+    /// Escape: the file plays to its end and playback stops there.
+    pub fn next_cancel(&self, facts: SeriesFacts) -> Vec<SeriesEffect> {
+        self.run(|s| s.next_cancel(&facts.into()))
+    }
+
+    /// The open file reached its end here.
+    pub fn file_ended(&self, following: Option<String>, facts: SeriesFacts) -> Vec<SeriesEffect> {
+        self.run(|s| s.file_ended(following, &facts.into()).1)
+    }
+
+    /// The file being cast reached its end on the TV: whether the next one goes there now.
+    pub fn tv_ended(&self, facts: SeriesFacts) -> bool {
+        lock_unpoisoned(&self.inner).tv_ended(&facts.into())
+    }
+
+    pub fn sleep_setting(&self) -> SleepSetting {
+        lock_unpoisoned(&self.inner).sleep_setting().into()
+    }
+
+    /// Whole minutes left of a timer set in minutes.
+    pub fn sleep_minutes_left(&self, now_ms: u64) -> Option<u32> {
+        lock_unpoisoned(&self.inner).sleep_minutes_left(now_ms)
+    }
+
+    pub fn set_sleep(&self, setting: SleepSetting, facts: SeriesFacts) -> Vec<SeriesEffect> {
+        self.run(|s| s.set_sleep(setting.into(), &facts.into()))
+    }
+
+    /// The sleep key: the next setting of the ladder.
+    pub fn cycle_sleep(&self, facts: SeriesFacts) -> Vec<SeriesEffect> {
+        self.run(|s| s.cycle_sleep(&facts.into()))
+    }
+
+    /// The question `id` closed. `withdrawn`: the app closed it (`ClosePower`); read at the moment it closed.
+    pub fn power_answered(
+        &self,
+        id: u64,
+        choice: PowerChoice,
+        withdrawn: bool,
+    ) -> Vec<SeriesEffect> {
+        let answer = sleep::read_power_answer(choice.into(), withdrawn);
+        self.run(|s| s.power_answered(id, answer))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Quiet;
+
+    impl SeriesObserver for Quiet {
+        fn reports_waiting(&self) {}
+    }
+
+    fn session() -> Arc<SeriesSession> {
+        SeriesSession::new(Arc::new(Quiet))
+    }
+
+    fn facts() -> SeriesFacts {
+        SeriesFacts {
+            now_ms: 1_000,
+            position: 0.0,
+            paused: false,
+            eof_reached: false,
+            passthrough: false,
+            has_media: true,
+            loading: false,
+            series_profile: true,
+            pip: false,
+            casting: false,
+            overlay_open: false,
+            question_open: false,
+            is_last: false,
+            can_step: true,
+            selection: false,
+            repeat: Repeat::Off,
+            ab_loop: false,
+            skip_mode: SkipMode::Ask,
+            auto_next: true,
+            sleep_action: SleepAction::Pause,
+        }
+    }
+
+    fn file() -> IntroInput {
+        let path = std::env::temp_dir().join("Show S01E01.mkv");
+        IntroInput {
+            path: path.to_string_lossy().into_owned(),
+            duration: 600.0,
+            tracks: Vec::new(),
+            audio_track: None,
+            series_profile: true,
+            insta360_preview: false,
+        }
+    }
 
     fn chapter(title: &str, start: f64) -> Chapter {
         Chapter {
@@ -696,123 +659,102 @@ mod tests {
         }
     }
 
-    #[test]
-    fn chapters_named_intro_and_credits_become_segments() {
-        let list = vec![
-            chapter("Intro", 0.0),
-            chapter("Episode", 90.0),
-            chapter("Credits", 1300.0),
-        ];
-        let segments = skip_segments(list, 1400.0);
-        assert_eq!(segments.len(), 2);
-        assert_eq!(segments[0].kind, ChapterKind::Intro);
-        assert_eq!(segments[1].kind, ChapterKind::Credits);
-        assert_eq!(next_episode_trigger(segments, 1400.0), Some(1300.0));
+    fn open(session: &SeriesSession, f: SeriesFacts) {
+        let chapters = vec![chapter("Intro", 10.0), chapter("Episode", 100.0)];
+        session.loaded(1, chapters, file(), None, f);
     }
 
     #[test]
-    fn the_skip_tracker_offers_then_seeks_past_the_chapter() {
-        let segments = skip_segments(
-            vec![chapter("Intro", 10.0), chapter("Episode", 100.0)],
-            600.0,
-        );
-        let tracker = SkipTracker::new(segments, SkipMode::Ask);
-        assert!(!tracker.is_empty());
-        let view = tracker.update(20.0, 1000);
-        assert_eq!(view.offer.map(|s| s.kind), Some(ChapterKind::Intro));
-        assert_eq!(tracker.skip(20.0), Some(100.0));
-    }
-
-    #[test]
-    fn the_next_episode_counts_down_only_with_a_candidate() {
-        let next = NextEpisode::new(Some(100.0));
-        next.set_enabled(true);
-        assert_eq!(next.update(101.0, false, 0), NextView::Hidden);
-        next.set_candidate(true);
-        assert!(matches!(
-            next.update(101.0, false, 10),
-            NextView::Counting { .. }
-        ));
-        next.cancel();
-        assert!(next.is_cancelled());
-    }
-
-    #[test]
-    fn the_sleep_timer_round_trips_its_setting_and_ends_with_the_file() {
-        let timer = SleepTimer::new();
-        timer.set(SleepSetting::Minutes { minutes: 30 }, 0);
-        assert_eq!(timer.setting(), SleepSetting::Minutes { minutes: 30 });
-        timer.set(SleepSetting::EndOfFile, 0);
-        assert!(timer.file_ended(false));
-        assert_eq!(sleep_minutes(), vec![15, 30, 60, 90]);
-    }
-
-    #[test]
-    fn the_shared_rules_reach_swift_unchanged() {
-        assert_eq!(
-            next_sleep_setting(SleepSetting::EndOfPlaylist),
-            SleepSetting::Off
-        );
-        assert_eq!(
-            read_power_answer(PowerChoice::Closed, true),
-            PowerAnswer::Expired
-        );
-        assert!(power_goes_ahead(PowerAnswer::Expired, true));
-        assert_eq!(tick_plan(true, true), TickPlan::Hold);
-        assert_eq!(
-            next_prompt_key(Some(NextKey::Escape), false, false, true, true),
-            Some(PromptKeyAction::Cancel)
-        );
-        let facts = FileEndFacts {
-            sleep_stopped: false,
-            overlay_held: false,
-            next_finished_at_end: false,
-            next_cancelled: false,
-            sleep_plays_through: false,
-            is_last: false,
-            in_pip: true,
-            autoplay_eligible: true,
-            next_started: false,
-            selection: false,
-            repeat: Repeat::Off,
-            can_step: false,
-            question_open: false,
-            held: false,
+    fn the_skip_button_is_offered_in_a_chapter_and_the_seek_names_the_load() {
+        let session = session();
+        let at = SeriesFacts {
+            position: 20.0,
+            ..facts()
         };
-        assert_eq!(decide_file_end(facts), FileEnd::Advanced);
-        assert_eq!(decide_tv_end(facts), FileEnd::Continue);
-        let chosen = FileEndFacts {
-            autoplay_eligible: false,
-            selection: true,
-            ..facts
+        open(&session, at);
+        assert!(session.needs_clock(at));
+        let list = session.tick(at);
+        assert!(list.iter().any(|e| matches!(
+            e,
+            SeriesEffect::Skip {
+                shown: SkipShown::Offer {
+                    kind: ChapterKind::Intro
+                },
+                appeared: true,
+                ..
+            }
+        )));
+        assert_eq!(
+            session.skip_shown(),
+            SkipShown::Offer {
+                kind: ChapterKind::Intro
+            }
+        );
+        let list = session.skip_now(at);
+        assert!(list.contains(&SeriesEffect::Seek {
+            load: 1,
+            target: 100.0
+        }));
+    }
+
+    #[test]
+    fn a_timer_that_ends_the_file_asks_before_it_suspends() {
+        let session = session();
+        let f = SeriesFacts {
+            sleep_action: SleepAction::Suspend,
+            ..facts()
         };
-        assert_eq!(decide_file_end(chosen), FileEnd::Advanced);
-        assert_eq!(decide_tv_end(chosen), FileEnd::Advanced);
-        let repeats = Repeat::File;
-        assert_eq!(
-            decide_file_end(FileEndFacts {
-                repeat: repeats,
-                ..chosen
-            }),
-            FileEnd::Continue
+        open(&session, f);
+        session.set_sleep(SleepSetting::EndOfFile, f);
+        let list = session.file_ended(None, f);
+        assert!(list.contains(&SeriesEffect::Pause));
+        let id = list
+            .iter()
+            .find_map(|e| match e {
+                SeriesEffect::AskPower { id, .. } => Some(*id),
+                _ => None,
+            })
+            .expect("the question");
+        // Esc closes it without a button: nothing goes down.
+        let closed = session.power_answered(id, PowerChoice::Closed, false);
+        assert!(
+            !closed
+                .iter()
+                .any(|e| matches!(e, SeriesEffect::RunPower { .. }))
         );
-        let asked = FileEndFacts {
-            question_open: true,
-            ..chosen
-        };
-        assert_eq!(decide_file_end(asked), FileEnd::Wait);
-        assert_eq!(
-            held_end_plan(HeldEnd::Here, false, true, true, false),
-            HeldEndPlan::Decide
+        assert!(
+            closed
+                .iter()
+                .any(|e| matches!(e, SeriesEffect::Notice { .. }))
         );
-        assert_eq!(
-            held_end_plan(HeldEnd::OnTv, true, false, true, false),
-            HeldEndPlan::Keep
-        );
-        assert!(overlay_holds_next(true, true, false));
-        assert!(!overlay_holds_next(true, true, true));
-        assert_eq!(gain_to_ask(0.5, false), 1.0);
-        assert!(fade_allowed(false, false, true));
+
+        open(&session, f);
+        session.set_sleep(SleepSetting::EndOfFile, f);
+        let list = session.file_ended(None, f);
+        let id = list
+            .iter()
+            .find_map(|e| match e {
+                SeriesEffect::AskPower { id, .. } => Some(*id),
+                _ => None,
+            })
+            .expect("the question");
+        let now = session.power_answered(id, PowerChoice::Now, false);
+        assert!(now.contains(&SeriesEffect::RunPower {
+            action: SleepAction::Suspend
+        }));
+    }
+
+    #[test]
+    fn a_notice_that_counts_down_stays_a_short_while() {
+        let notice = SeriesNotice::from(ss::Notice::SleepIn {
+            action: lc::media::sleep::SleepAction::Suspend,
+            seconds: 5,
+        });
+        assert_eq!(notice.hold_seconds, Some(1.5));
+        assert_eq!(notice.severity, SeriesSeverity::Info);
+        let failed = SeriesNotice::from(ss::Notice::PowerFailed);
+        assert_eq!(failed.severity, SeriesSeverity::Error);
+        assert_eq!(failed.hold_seconds, None);
     }
 
     #[test]
@@ -830,5 +772,15 @@ mod tests {
             Some("S01E04 · Cancer Man")
         );
         assert_eq!(episode_label("/tv/holiday.mkv".into()), None);
+        assert_eq!(sleep_minutes(), vec![15, 30, 60, 90]);
+    }
+
+    #[test]
+    fn the_next_episode_key_rule_reaches_swift_unchanged() {
+        assert_eq!(
+            next_prompt_key(Some(NextKey::Escape), false, false, true, true),
+            Some(PromptKeyAction::Cancel)
+        );
+        assert_eq!(next_prompt_key(None, false, false, true, true), None);
     }
 }
