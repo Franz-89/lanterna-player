@@ -171,9 +171,10 @@ impl Writer for Ffmpeg {
             choice, encoders, ..
         } = task
         {
+            let progress = |part: f32| on_time(part.into());
             return self
                 .readers
-                .convert(source, *choice, encoders, output, cancel);
+                .convert(source, *choice, encoders, output, cancel, &progress);
         }
         let program = self.program()?;
         let stall = stall_limit(fs::metadata(source).map_or(0, |m| m.len()));

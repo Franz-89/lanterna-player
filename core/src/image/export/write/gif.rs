@@ -32,16 +32,27 @@ pub(super) struct Gif {
     pub(super) partial_alpha: bool,
 }
 
-/// The file of `raster`, which is 8 bit RGB or RGBA in sRGB.
-pub(super) fn encode(raster: &Raster, cancel: &AtomicBool) -> Result<Gif, Failure> {
+/// The pixels of a picture as indices into a palette of its own.
+pub(in crate::image::export) struct Indexed {
+    pub(in crate::image::export) indices: Vec<u8>,
+    /// RGB of each index.
+    pub(in crate::image::export) palette: Vec<u8>,
+    /// The index of the pixels that are not there.
+    pub(in crate::image::export) transparent: Option<u8>,
+    /// There were more colours than the palette holds.
+    pub(in crate::image::export) colours_lost: bool,
+}
+
+/// The pixels of `data`, 8 bit RGB or RGBA rows `width` wide in sRGB, with a palette for them.
+pub(in crate::image::export) fn index(
+    data: &[u8],
+    channels: usize,
+    width: usize,
+    cancel: &AtomicBool,
+) -> Result<Indexed, Failure> {
     running(cancel)?;
-    let (data, channels) = (raster.bytes(), raster.channels);
-    let (width, height) = (raster.width as usize, raster.height as usize);
+    let height = data.len() / (width * channels);
     let alpha = |p: &[u8]| if channels == 4 { p[3] } else { u8::MAX };
-    let partial_alpha = channels == 4
-        && data
-            .chunks_exact(channels)
-            .any(|p| !matches!(alpha(p), 0 | u8::MAX));
     // The last index, when some pixel is transparent.
     let holes = channels == 4 && data.chunks_exact(channels).any(|p| alpha(p) < SEEN);
     running(cancel)?;
@@ -80,10 +91,23 @@ pub(super) fn encode(raster: &Raster, cancel: &AtomicBool) -> Result<Gif, Failur
         palette.extend_from_slice(&[0; 3]);
     }
 
+    Ok(Indexed {
+        indices,
+        palette,
+        transparent,
+        colours_lost: !few,
+    })
+}
+
+/// The indices compressed as a GIF holds them, the size of the first code in front.
+pub(in crate::image::export) fn lzw(
+    indices: &[u8],
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, Failure> {
     // Compressed here, a piece at a time: the crate does it in one call that cannot be stopped.
     let mut buffer = vec![LZW_BITS];
     let watched = Watched {
-        inner: indices.as_slice(),
+        inner: indices,
         cancel,
     };
     let packed = weezl::encode::Encoder::new(weezl::BitOrder::Lsb, LZW_BITS)
@@ -92,6 +116,25 @@ pub(super) fn encode(raster: &Raster, cancel: &AtomicBool) -> Result<Gif, Failur
         .status;
     running(cancel)?;
     packed.map_err(|e| Failure::Tool(format!("LZW: {e}")))?;
+    Ok(buffer)
+}
+
+/// The file of `raster`, which is 8 bit RGB or RGBA in sRGB.
+pub(super) fn encode(raster: &Raster, cancel: &AtomicBool) -> Result<Gif, Failure> {
+    running(cancel)?;
+    let (data, channels) = (raster.bytes(), raster.channels);
+    let (width, height) = (raster.width as usize, raster.height as usize);
+    let partial_alpha = channels == 4
+        && data
+            .chunks_exact(channels)
+            .any(|p| !matches!(p[3], 0 | u8::MAX));
+    let Indexed {
+        indices,
+        palette,
+        transparent,
+        colours_lost,
+    } = index(data, channels, width, cancel)?;
+    let buffer = lzw(&indices, cancel)?;
     let mut bytes = Vec::new();
     let fail = |e: ::gif::EncodingError| Failure::Tool(format!("GIF encoder: {e}"));
     let (width, height) = (width as u16, height as u16);
@@ -111,7 +154,7 @@ pub(super) fn encode(raster: &Raster, cancel: &AtomicBool) -> Result<Gif, Failur
         .map_err(|e| Failure::Tool(format!("GIF encoder: {e}")))?;
     Ok(Gif {
         bytes,
-        colours_lost: !few,
+        colours_lost,
         partial_alpha,
     })
 }

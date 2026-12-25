@@ -1,13 +1,20 @@
 //! WebP by libwebp on one thread, and the container that carries its profile and metadata.
 
+use std::borrow::Cow;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::convert::{Failure, Quality};
+use crate::image::edit::Samples;
 use crate::image::save::icc_of;
 
 use super::super::Picture;
 use super::Raster;
+
+/// How hard libwebp looks for a smaller file, from 0 to 6.
+const METHOD: i32 = 4;
+/// For the frames of an animation: as faithful, in about half the time and some 6% more bytes.
+const FRAME_METHOD: i32 = 2;
 
 const HAS_ICC: u8 = 0x20;
 const HAS_ALPHA: u8 = 0x10;
@@ -21,12 +28,7 @@ pub(super) fn encode(
     quality: Quality,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, Failure> {
-    let quality = match quality {
-        Quality::High => 90.0,
-        Quality::Medium => 80.0,
-        Quality::Small => 65.0,
-    };
-    let plain = compress(raster, quality, cancel)?;
+    let plain = compress(raster, level(quality), METHOD, cancel)?;
     let icc = icc_of(&picture.profile);
     let (exif, xmp) = (picture.exif.as_deref(), picture.xmp.as_deref());
     if icc.is_none() && exif.is_none() && xmp.is_none() {
@@ -53,12 +55,17 @@ unsafe extern "C" fn keep_on(_percent: i32, picture: *const libwebp_sys::WebPPic
 }
 
 #[allow(unsafe_code)]
-fn compress(raster: &Raster, quality: f32, cancel: &AtomicBool) -> Result<Vec<u8>, Failure> {
+fn compress(
+    raster: &Raster,
+    quality: f32,
+    method: i32,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, Failure> {
     use libwebp_sys as w;
     let version = || Failure::Tool("libwebp of another version".into());
     let mut config = w::WebPConfig::new().map_err(|()| version())?;
     config.quality = quality;
-    config.method = 4;
+    config.method = method;
     config.thread_level = 0;
     let mut picture = w::WebPPicture::new().map_err(|()| version())?;
     picture.width = raster.width as i32;
@@ -104,16 +111,8 @@ fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
     }
 }
 
-/// The extended file of the simple one `plain`: its picture chunks between the profile and the
-/// metadata.
-fn contain(
-    plain: &[u8],
-    (width, height): (u32, u32),
-    alpha: bool,
-    icc: Option<&[u8]>,
-    exif: Option<&[u8]>,
-    xmp: Option<&[u8]>,
-) -> Option<Vec<u8>> {
+/// The chunks of the file `plain` that hold its picture.
+fn picture_chunks(plain: &[u8]) -> Option<Vec<u8>> {
     let mut pictures = Vec::new();
     let mut rest = plain.get(12..)?;
     while let Some(head) = rest.get(..8) {
@@ -125,6 +124,47 @@ fn contain(
         }
         rest = rest.get(8 + len + len % 2..).unwrap_or_default();
     }
+    Some(pictures)
+}
+
+/// The picture of one frame of an animation, RGBA of 8 bits: the chunks that go in it.
+pub(in crate::image::export) fn frame(
+    (width, height): (u32, u32),
+    rgba: Vec<u8>,
+    quality: Quality,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, Failure> {
+    let mut raster = Raster {
+        width,
+        height,
+        channels: 4,
+        data: Cow::Owned(Samples::Eight(rgba)),
+    };
+    raster.fill_hidden(cancel)?;
+    let plain = compress(&raster, level(quality), FRAME_METHOD, cancel)?;
+    picture_chunks(&plain)
+        .ok_or_else(|| Failure::Tool("libwebp wrote a file that cannot be followed".into()))
+}
+
+fn level(quality: Quality) -> f32 {
+    match quality {
+        Quality::High => 90.0,
+        Quality::Medium => 80.0,
+        Quality::Small => 65.0,
+    }
+}
+
+/// The extended file of the simple one `plain`: its picture chunks between the profile and the
+/// metadata.
+fn contain(
+    plain: &[u8],
+    (width, height): (u32, u32),
+    alpha: bool,
+    icc: Option<&[u8]>,
+    exif: Option<&[u8]>,
+    xmp: Option<&[u8]>,
+) -> Option<Vec<u8>> {
+    let pictures = picture_chunks(plain)?;
     let mut flags = 0;
     for (there, flag) in [
         (icc.is_some(), HAS_ICC),

@@ -22,7 +22,7 @@ fn facts_of(dir: &Path, name: &str, alpha: bool) -> PictureFacts {
     };
     let to = dir.join("made");
     readers
-        .convert(&source, choice, &Encoders::default(), &to, &cancel)
+        .convert(&source, choice, &Encoders::default(), &to, &cancel, &|_| {})
         .unwrap();
     fs::rename(to, &path).unwrap();
     picture_facts(&path).unwrap()
@@ -117,6 +117,7 @@ fn a_gone_file_is_missing_and_the_reader_stays() {
             &Encoders::default(),
             &dir.path().join("out.jpg"),
             &cancel,
+            &|_| {},
         );
         assert_eq!(done, Err(Failure::Missing));
     }
@@ -209,7 +210,7 @@ fn readers_are_kept_from_file_to_file_and_are_no_more_than_work_at_once() {
         let cancel = AtomicBool::new(false);
         let to = dir.path().join(name);
         readers
-            .convert(&source, choice, &Encoders::default(), &to, &cancel)
+            .convert(&source, choice, &Encoders::default(), &to, &cancel, &|_| {})
             .unwrap();
     };
     convert("first".into());
@@ -251,4 +252,51 @@ fn a_still_webp_takes_what_was_measured_of_it_and_an_animated_one_that_of_libmpv
     }
     facts.frames = 2;
     assert!(mib(&facts) > 900);
+}
+
+/// What is held does not grow with the number of frames, and the plan knows that they all stay.
+#[test]
+fn an_animation_is_planned_by_its_canvas() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = |frames: u32| {
+        let path = dir.path().join(format!("{frames}.gif"));
+        let mut file = Vec::new();
+        {
+            let palette = [0, 0, 0, 255, 255, 255];
+            let mut encoder = gif::Encoder::new(&mut file, 800, 600, &palette).unwrap();
+            for _ in 0..frames {
+                encoder
+                    .write_frame(&gif::Frame {
+                        width: 1,
+                        height: 1,
+                        buffer: vec![1].into(),
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }
+        }
+        fs::write(&path, file).unwrap();
+        let facts = export::picture_facts(&path).unwrap();
+        assert_eq!(facts.frames, frames);
+        let choice = Choice {
+            format: Format::WebP,
+            quality: Quality::Medium,
+        };
+        match plan_picture(&facts, choice, &Encoders::default()) {
+            Plan::Work(Work {
+                lost,
+                seconds,
+                task: Task::Picture { memory, .. },
+                ..
+            }) => {
+                assert!(!lost.contains(&Loss::Animation));
+                assert_eq!(seconds, Some(1.0));
+                memory.unwrap()
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let two = plan(2);
+    assert_eq!(plan(2000), two);
+    assert!(two < 64 << 20, "{two}");
 }

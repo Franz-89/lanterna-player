@@ -23,7 +23,7 @@ fn unsupported(why: &str) -> CoreError {
 
 /// The colour space and the description to write for a picture that came with `icc` or with
 /// `cicp` (a profile counts first).
-pub(super) fn classify(
+pub(in crate::image) fn classify(
     icc: Option<Vec<u8>>,
     cicp: Option<[u8; 4]>,
 ) -> Result<(ColorSpace, Profile)> {

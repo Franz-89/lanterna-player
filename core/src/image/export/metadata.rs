@@ -4,7 +4,7 @@ use crate::convert::{Format, Loss};
 use crate::image::convert::png_out::Ancillary;
 use crate::image::save::{Dropped, MAX_JPEG_EXIF, MAX_XMP};
 
-use super::{Picture, PictureFacts};
+use super::{Picture, PictureFacts, keeps};
 
 /// The metadata there is to write. A block is told by its length, as a JPEG limits it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -118,7 +118,7 @@ pub(crate) fn will_lose(facts: &PictureFacts, format: Format) -> Vec<Loss> {
         &Source {
             dropped: &facts.lost,
             held: facts.held,
-            animated: facts.frames > 1,
+            animated: facts.frames > 1 && !keeps(facts.format, format),
             flattened: matches!(format, Format::Jpg | Format::Bmp)
                 && facts.transparent == Some(true),
             shallower: facts.sixteen && !keeps_sixteen(format),

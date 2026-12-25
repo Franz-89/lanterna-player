@@ -354,7 +354,7 @@ fn read_picture(
 
 /// Whether a file whose decoder would give what there is as the whole picture is cut short. A JPEG
 /// is looked at where it is read.
-fn cut_short(path: &Path, format: ImageFormat) -> bool {
+pub(super) fn cut_short(path: &Path, format: ImageFormat) -> bool {
     match format {
         ImageFormat::Png => !is_complete(path, format),
         ImageFormat::Gif | ImageFormat::Psd | ImageFormat::Ico => {

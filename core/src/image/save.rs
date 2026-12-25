@@ -51,8 +51,10 @@ pub(in crate::image) use exif::MAX_JPEG_EXIF;
 pub(crate) use extras::Extras;
 pub(in crate::image) use integrity::is_complete;
 pub(in crate::image) use jpeg_in::{Headers as JpegHeaders, headers as jpeg_headers};
+pub(in crate::image) use orient::upright;
 pub(in crate::image) use policy::Facts;
 pub(crate) use profile::Profile;
+pub(in crate::image) use profile::classify;
 #[cfg(test)]
 pub(in crate::image) use profile::display_p3_icc;
 pub(in crate::image) use profile::for_jpeg as icc_of;

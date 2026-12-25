@@ -410,6 +410,72 @@ fn memory_stays_within_the_limit() {
     });
 }
 
+/// A GIF of `frames` frames of 2000x1500: a whole one, then a square of 200 that moves.
+#[cfg(windows)]
+fn animation(path: &Path, frames: u32) {
+    let palette: Vec<u8> = (0..=255u8).flat_map(|v| [v, v / 2, 255 - v]).collect();
+    let file = fs::File::create(path).unwrap();
+    let mut encoder = gif::Encoder::new(file, 2000, 1500, &palette).unwrap();
+    for i in 0..frames {
+        let (width, height) = if i == 0 { (2000, 1500) } else { (200, 200) };
+        let buffer: Vec<u8> = (0..u32::from(width) * u32::from(height))
+            .map(|at| ((at % u32::from(width) / 8 + i) % 256) as u8)
+            .collect();
+        encoder
+            .write_frame(&gif::Frame {
+                left: (i % 9) as u16 * 200,
+                top: (i / 9 % 7) as u16 * 200,
+                width,
+                height,
+                delay: 4,
+                buffer: buffer.into(),
+                ..gif::Frame::default()
+            })
+            .unwrap();
+    }
+}
+
+/// Two thousand frames take what a few do: they are converted one at a time.
+#[cfg(windows)]
+#[test]
+#[ignore = "minutes and gigabytes; run in release"]
+fn two_thousand_frames_stay_within_the_memory_limit() {
+    with_tools(|ffmpeg, mpv| {
+        let tools = (ffmpeg.as_path(), &mpv);
+        let dir = scratch();
+        let limits = Limits {
+            memory: GIB,
+            ..Limits::of_this_computer()
+        };
+        // Each target from what the one before made.
+        let mut peaks = Vec::new();
+        for frames in [20, 2000] {
+            let folder = dir.path().join(frames.to_string());
+            fs::create_dir(&folder).unwrap();
+            let gif = folder.join("a.gif");
+            animation(&gif, frames);
+            println!("{frames} frames: GIF to WebP");
+            let first = measure(tools, limits, std::slice::from_ref(&gif), Format::WebP).peak;
+            let out = folder.join("webp");
+            let files = [gif];
+            let summary = Running::start(tools, limits, &files, Format::WebP, &out).wait(|| {});
+            assert_eq!(summary.made.len(), 1);
+            println!("{frames} frames: WebP to GIF");
+            let back = measure(tools, limits, &summary.made, Format::Gif).peak;
+            peaks.push([first, back]);
+        }
+        for (few, many) in peaks[0].into_iter().zip(peaks[1]) {
+            assert!(
+                many <= few + GIB / 10,
+                "{} MiB with 2000 frames, {} MiB with 20",
+                many / MIB,
+                few / MIB
+            );
+            assert!(many <= limits.memory, "{} MiB", many / MIB);
+        }
+    });
+}
+
 #[test]
 #[ignore = "minutes and gigabytes; run in release"]
 fn a_huge_picture_runs_alone() {

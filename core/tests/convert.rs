@@ -2773,3 +2773,59 @@ fn one_picture_to_measure() {
         assert_eq!(summary.made.len(), 1, "{summary:?}");
     });
 }
+
+/// The number of frames `ffmpeg` decodes from the animation `path`, which `width` wide.
+fn frames_of(ffmpeg: &Path, path: &Path, width: u32) -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let args = [
+        "-fps_mode",
+        "passthrough",
+        "-c:v",
+        "png",
+        "-f",
+        "image2pipe",
+    ];
+    let out = dir.path().join("frames");
+    run(ffmpeg, path, &args, &out);
+    let bytes = fs::read(out).unwrap();
+    let mut sizes = bytes
+        .windows(8)
+        .enumerate()
+        .filter(|(_, w)| *w == b"\x89PNG\r\n\x1a\n")
+        .map(|(at, _)| u32::from_be_bytes(bytes[at + 16..at + 20].try_into().unwrap()));
+    assert!(sizes.clone().all(|w| w == width), "{path:?}");
+    sizes.by_ref().count()
+}
+
+#[test]
+fn an_animated_gif_becomes_a_webp_and_back() {
+    let film = common::paths::sample("h264-1080p.mp4", false);
+    if !common::paths::sample_or_skip("h264-1080p.mp4", false) {
+        return;
+    }
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let gif = dir.path().join("film.gif");
+        let filter = "fps=10,scale=160:90,split[a][b];[a]palettegen[p];[b][p]paletteuse";
+        run(&ffmpeg, &film, &["-vf", filter, "-frames:v", "20"], &gif);
+        assert_eq!(frames_of(&ffmpeg, &gif, 160), 20);
+        let tools = (ffmpeg.clone(), lib);
+        let cache = dir.path().join("cache");
+        let mut source = gif;
+        for (format, folder) in [(Format::WebP, "webp"), (Format::Gif, "gif")] {
+            let choice = Choice {
+                format,
+                quality: Quality::Medium,
+            };
+            let out = dir.path().join(folder);
+            let summary = convert_pictures(choice, &tools, &cache, &[source], &out);
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(summary.made.len(), 1);
+            source = summary.made[0].clone();
+            // Old builds of `ffmpeg` do not read an animated WebP.
+            if format == Format::Gif || cfg!(windows) {
+                assert_eq!(frames_of(&ffmpeg, &source, 160), 20, "{format:?}");
+            }
+        }
+    });
+}

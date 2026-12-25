@@ -27,6 +27,9 @@ mod webp;
 #[cfg(test)]
 mod tests;
 
+pub(super) use gif::{Indexed, index, lzw};
+pub(super) use webp::frame as webp_frame;
+
 /// What the writers need besides the picture.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Encoders {
@@ -430,7 +433,7 @@ fn same_space(a: &ColorSpace, b: &ColorSpace) -> bool {
 }
 
 /// The colours of one space turned into those of sRGB, through tables of linear light.
-struct ToSrgb {
+pub(super) struct ToSrgb {
     linear: Vec<f32>,
     matrix: [[f32; 3]; 3],
     encoded: Vec<u16>,
@@ -438,7 +441,7 @@ struct ToSrgb {
 
 impl ToSrgb {
     /// `None` when the space is sRGB already.
-    fn new(space: &ColorSpace, samples: &Samples) -> Option<Self> {
+    pub(super) fn new(space: &ColorSpace, samples: &Samples) -> Option<Self> {
         if same_space(space, &ColorSpace::srgb()) {
             return None;
         }
@@ -460,7 +463,7 @@ impl ToSrgb {
         })
     }
 
-    fn apply(&self, rgb: [u16; 3]) -> [u16; 3] {
+    pub(super) fn apply(&self, rgb: [u16; 3]) -> [u16; 3] {
         // A source of 8 bits comes scaled to 16, and has a table of 256.
         let at = |v: u16| {
             if self.linear.len() == 256 {

@@ -45,10 +45,12 @@ pub(crate) fn plan_picture(facts: &PictureFacts, choice: Choice, encoders: &Enco
         .size
         .filter(|_| matches!(format, Format::Bmp | Format::Tga))
         .map(|(width, height)| u64::from(width) * u64::from(height) * 3);
+    // An animation says how far it is, from 0 to 1.
+    let animation = facts.frames > 1 && export::keeps(facts.format, format);
     Plan::Work(Work {
         lane: Lane::Light,
         lost: export::will_lose(facts, format),
-        seconds: None,
+        seconds: animation.then_some(1.0),
         bytes,
         task: Task::Picture {
             choice,
@@ -80,6 +82,9 @@ fn format_of(source: ImageFormat) -> Option<Format> {
 fn memory(facts: &PictureFacts, format: Format, encoders: &Encoders) -> Option<u64> {
     let (width, height) = facts.size?;
     let pixels = u64::from(width) * u64::from(height);
+    if facts.frames > 1 && export::keeps(facts.format, format) {
+        return Some(animation_memory(facts, format, pixels));
+    }
     let depth = if facts.sixteen { 2 } else { 1 };
     let webp = facts.format == ImageFormat::Webp && facts.frames == 1;
     let by_core = webp || matches!(facts.format, ImageFormat::Jpeg | ImageFormat::Png);
@@ -122,6 +127,28 @@ fn memory(facts: &PictureFacts, format: Format, encoders: &Encoders) -> Option<u
     Some(base + file + pixels * reading.max(held + writing))
 }
 
+/// An animation is converted a frame at a time: whatever their number, what is held is the canvas
+/// of the source (and the one libwebp keeps to go back to), two frames, what the new file shows
+/// so far, and the writing of one frame. A WebP is read whole.
+fn animation_memory(facts: &PictureFacts, format: Format, pixels: u64) -> u64 {
+    // The canvas drawn on; two more, those libwebp keeps, or a decoded frame and the canvas as
+    // it was before it; two frames; and what the new file shows.
+    let held = 6 * 4;
+    let writing = match format {
+        // The changed part and its indices.
+        Format::Gif => 6,
+        // With transparency the colours under it are made up, and it is a plane of its own.
+        _ if facts.transparent == Some(false) => 12,
+        _ => 46,
+    };
+    let file = if facts.format == ImageFormat::Webp {
+        facts.bytes
+    } else {
+        0
+    };
+    BUFFERS + file + pixels * (held + writing)
+}
+
 /// The picture readers of a batch: each worker takes one for a file and gives it back, so that
 /// a libmpv is started once and not for each picture.
 pub(super) struct Readers {
@@ -147,7 +174,12 @@ impl Readers {
         encoders: &Encoders,
         output: &Path,
         cancel: &AtomicBool,
+        progress: &dyn Fn(f32),
     ) -> Result<Vec<Loss>, Failure> {
+        // By what the file is now, which may have changed since it was planned.
+        if export::is_kept(source, choice.format) {
+            return export::convert_animation(source, choice, output, cancel, progress);
+        }
         // The last one given back first: as few are started as work at once.
         let mut reader = lock(&self.idle)
             .pop()
