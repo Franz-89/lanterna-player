@@ -30,6 +30,16 @@ fn default_libmpv_candidates() -> Vec<PathBuf> {
     }
 }
 
+/// Prints why a test is skipped for lack of a tool. With `LANTERNA_REQUIRE_TOOLS` set, as in a CI
+/// job that provides the tools, the test fails instead.
+pub fn missing_tool(why: &str) {
+    assert!(
+        std::env::var_os("LANTERNA_REQUIRE_TOOLS").is_none(),
+        "a required tool is missing: {why}"
+    );
+    eprintln!("SKIPPED: {why}");
+}
+
 /// The libmpv to test against, or `None` (after printing why) so the test skips itself.
 pub fn dll() -> Option<PathBuf> {
     let candidates = match std::env::var_os("LANTERNA_MPV_DLL") {
@@ -38,7 +48,9 @@ pub fn dll() -> Option<PathBuf> {
     };
     let found = candidates.iter().find(|p| p.is_file()).cloned();
     if found.is_none() {
-        eprintln!("SKIPPED: libmpv not found (tried {candidates:?}); set LANTERNA_MPV_DLL");
+        missing_tool(&format!(
+            "libmpv not found (tried {candidates:?}); set LANTERNA_MPV_DLL"
+        ));
     }
     found
 }

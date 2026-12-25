@@ -150,6 +150,17 @@ jobs:
           cargo test --locked -p lanterna-core --lib --test cast_http --test cast_transcode --test dlna -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in lanterna-core"; exit 1 }
 
+      - name: Conversion tests (real libmpv and FFmpeg)
+        shell: pwsh
+        # The test target skips itself without the tools: here they are downloaded above, so a
+        # missing one is a failure.
+        env:
+          LANTERNA_REQUIRE_TOOLS: "1"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --locked -p lanterna-core --test convert -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Conversion tests failed in lanterna-core"; exit 1 }
+
   macos:
     name: macOS (FFI crate, Swift tests)
     # Apple Silicon runner on the macOS 27 image: macos/Package.swift needs swift-tools-version 6.4,
@@ -259,6 +270,16 @@ jobs:
           name: gl-parity-macos
           path: gl-parity/macos
           if-no-files-found: warn
+
+      - name: Conversion tests (real libmpv and FFmpeg)
+        # With the libmpv and FFmpeg built above; a missing one is a failure, not a skip.
+        run: |
+          deps="$HOME/Library/Caches/lanterna-deps/universal"
+          if ! LANTERNA_REQUIRE_TOOLS=1 LANTERNA_MPV_DLL="$deps/lib/libmpv.2.dylib" LANTERNA_TEST_FFMPEG="$deps/bin/ffmpeg" \
+              cargo test --locked -p lanterna-core --test convert --color never -- --test-threads=1; then
+            echo "::error::Conversion tests failed in core"
+            exit 1
+          fi
 
   linux:
     name: Linux (build, clippy, test, fmt)
