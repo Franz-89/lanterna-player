@@ -97,7 +97,7 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
         iptc,
         comments,
         texts: header.texts,
-        density: header.density,
+        density: header.density || header::print_size(path, format).is_some(),
     };
     Ok(PictureFacts {
         format,

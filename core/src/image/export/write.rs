@@ -3,11 +3,11 @@
 //! when it has no profile), the metadata it holds goes with them, and what does not is told.
 
 use std::borrow::Cow;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::convert::{Choice, Failure, Format, Loss, Quality, Refusal};
+use crate::convert::{Capabilities, Choice, Failure, Format, Loss, Quality, Refusal};
 use crate::error::CoreError;
 use crate::image::convert::png_out::{Ancillary, ColorProfile, PngSpec, PngWriter};
 use crate::image::edit::{ColorSpace, Samples, Transfer};
@@ -30,17 +30,39 @@ mod tests;
 /// What the writers need besides the picture.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Encoders {
-    /// The `ffmpeg` whose SVT-AV1 writes AVIF; without one, or without that encoder in it, `ravif`
-    /// does, which is slower and stops at 24 megapixels.
-    pub ffmpeg: Option<PathBuf>,
+    /// An `ffmpeg` that has SVT-AV1, which writes AVIF; without one `ravif` does, which is slower
+    /// and stops at 24 megapixels.
+    svt_av1: Option<PathBuf>,
+}
+
+impl Encoders {
+    /// What `ffmpeg`, whose `capabilities` were asked, does for the writers.
+    pub(crate) fn of(ffmpeg: &Path, capabilities: &Capabilities) -> Self {
+        Encoders {
+            svt_av1: capabilities
+                .has_encoder("libsvtav1")
+                .then(|| ffmpeg.to_path_buf()),
+        }
+    }
+
+    /// As [`of`](Self::of), asking `ffmpeg` now. It waits for the program.
+    pub(crate) fn probe(ffmpeg: Option<&Path>) -> Self {
+        ffmpeg
+            .map(|ffmpeg| Self::of(ffmpeg, &Capabilities::probe(ffmpeg)))
+            .unwrap_or_default()
+    }
 }
 
 /// Whether a file of `format` can hold a picture of this size.
-pub(crate) fn fits(format: Format, (width, height): (u32, u32)) -> Result<(), Refusal> {
+pub(crate) fn fits(
+    format: Format,
+    (width, height): (u32, u32),
+    encoders: &Encoders,
+) -> Result<(), Refusal> {
     let holds = match format {
         Format::WebP => width.max(height) <= 16_383,
         Format::Jpg | Format::Gif | Format::Tga => width.max(height) <= 65_535,
-        Format::Avif => avif::fits((width, height)),
+        Format::Avif => avif::fits((width, height), encoders),
         _ => true,
     };
     if holds {
@@ -62,7 +84,7 @@ pub(crate) fn write(
     let format = choice.format;
     let quality = choice.quality;
     let size = (picture.pixels.width(), picture.pixels.height());
-    fits(format, size).map_err(Failure::Refused)?;
+    fits(format, size, encoders).map_err(Failure::Refused)?;
     running(cancel)?;
     let transparent = !picture.opaque();
     let mut flattened = false;
@@ -70,15 +92,16 @@ pub(crate) fn write(
     match format {
         Format::Jpg => {
             flattened = transparent;
-            put(to, &jpeg(picture, quality)?)?;
+            put(to, &jpeg(picture, quality, cancel)?)?;
         }
-        Format::Png => png(picture, to)?,
+        Format::Png => png(picture, to, cancel)?,
         Format::WebP => {
-            let raster = Raster::of(picture, Want::default());
+            let mut raster = Raster::of(picture, Want::default());
+            raster.fill_hidden();
             put(to, &webp::encode(picture, &raster, quality, cancel)?)?;
         }
         Format::Avif => put(to, &avif::encode(picture, quality, encoders, cancel)?)?,
-        Format::Tiff => tiff::write(picture, to)?,
+        Format::Tiff => tiff::write(picture, to, cancel)?,
         Format::Bmp => {
             flattened = transparent;
             put(to, &bmp(picture)?)?;
@@ -89,7 +112,7 @@ pub(crate) fn write(
         }
         Format::Gif => {
             let raster = Raster::of(picture, Want::srgb());
-            let gif = gif::encode(&raster)?;
+            let gif = gif::encode(&raster, cancel)?;
             flattened = gif.partial_alpha;
             colours = gif.colours_lost;
             put(to, &gif.bytes)?;
@@ -105,6 +128,7 @@ pub(crate) fn write(
             animated: picture.animated,
             flattened,
             shallower: (picture.sixteen || sixteen) && !(keeps_sixteen(format) && sixteen),
+            unmanaged: picture.profile_lost,
         },
         format,
     );
@@ -124,6 +148,41 @@ fn running(cancel: &AtomicBool) -> Result<(), Failure> {
 
 fn put(to: &Path, bytes: &[u8]) -> Result<(), Failure> {
     std::fs::write(to, bytes).map_err(Failure::from)
+}
+
+/// A reader or writer of an encoder that fails once the file is cancelled.
+struct Watched<'a, T> {
+    inner: T,
+    cancel: &'a AtomicBool,
+}
+
+impl<T> Watched<'_, T> {
+    fn check(&self) -> io::Result<()> {
+        if self.cancel.load(Ordering::Relaxed) {
+            // Not `Interrupted`, which is tried again.
+            Err(io::Error::other("cancelled"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl<T: io::Write> io::Write for Watched<'_, T> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.check()?;
+        self.inner.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<T: io::Read> io::Read for Watched<'_, T> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.check()?;
+        self.inner.read(bytes)
+    }
 }
 
 /// The failure of a writer that reports the system's error as text.
@@ -183,7 +242,7 @@ impl<'a> Raster<'a> {
             .then(|| ToSrgb::new(&picture.space, pixels.samples()))
             .flatten();
         let sixteen = want.sixteen && matches!(pixels.samples(), Samples::Sixteen(_));
-        let grey = want.grey && !sixteen && picture.profile == Profile::None && is_grey(picture);
+        let grey = want.grey && picture.profile == Profile::None && is_grey(picture);
         let channels = if grey { 1 } else { 3 } + usize::from(alpha);
         let same_depth = sixteen || matches!(pixels.samples(), Samples::Eight(_));
         let flatten = want.white && !picture.opaque();
@@ -257,6 +316,27 @@ impl<'a> Raster<'a> {
         }
     }
 
+    /// Gives each transparent pixel of 8 bit RGBA the colours of its visible neighbours: a format
+    /// that shares colour between neighbours would let the hidden one show at the edges.
+    fn fill_hidden(&mut self) {
+        if self.channels == 4
+            && let Samples::Eight(data) = self.data.as_ref()
+            && data.as_chunks::<4>().0.iter().any(|p| p[3] == 0)
+        {
+            let mut data = data.clone();
+            let colours = data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| (p[3] > 0).then(|| [p[0], p[1], p[2]]));
+            let filled = spread(colours.collect(), self.width as usize);
+            for (pixel, colour) in data.as_chunks_mut::<4>().0.iter_mut().zip(filled) {
+                pixel[..3].copy_from_slice(&colour);
+            }
+            self.data = Cow::Owned(Samples::Eight(data));
+        }
+    }
+
     /// The samples of a raster that was not asked for 16 bits.
     fn bytes(&self) -> &[u8] {
         match self.data.as_ref() {
@@ -264,6 +344,35 @@ impl<'a> Raster<'a> {
             Samples::Sixteen(_) => unreachable!("16 bit samples were not asked for"),
         }
     }
+}
+
+/// The colours of a picture `width` wide with every unknown one made up: the mean of the known ones
+/// of its square of 2x2, else what the same gives for the picture at half the size.
+fn spread(colours: Vec<Option<[u8; 3]>>, width: usize) -> Vec<[u8; 3]> {
+    if colours.iter().all(Option::is_some) || colours.len() == 1 {
+        return colours.into_iter().map(Option::unwrap_or_default).collect();
+    }
+    let height = colours.len() / width;
+    let half = width.div_ceil(2);
+    let mut sums = vec![([0u32; 3], 0u32); half * height.div_ceil(2)];
+    for (i, colour) in colours.iter().enumerate() {
+        if let Some(colour) = colour {
+            let (sum, count) = &mut sums[i / width / 2 * half + i % width / 2];
+            sum.iter_mut()
+                .zip(colour)
+                .for_each(|(sum, c)| *sum += u32::from(*c));
+            *count += 1;
+        }
+    }
+    let smaller = sums
+        .into_iter()
+        .map(|(sum, count)| (count > 0).then(|| sum.map(|sum| ((sum + count / 2) / count) as u8)));
+    let smaller = spread(smaller.collect(), half);
+    colours
+        .into_iter()
+        .enumerate()
+        .map(|(i, colour)| colour.unwrap_or_else(|| smaller[i / width / 2 * half + i % width / 2]))
+        .collect()
 }
 
 /// A colour of straight alpha `a` over white.
@@ -346,7 +455,7 @@ fn within(block: &Option<Vec<u8>>, most: usize) -> Option<&[u8]> {
     block.as_deref().filter(|block| block.len() <= most)
 }
 
-fn jpeg(picture: &Picture, quality: Quality) -> Result<Vec<u8>, Failure> {
+fn jpeg(picture: &Picture, quality: Quality, cancel: &AtomicBool) -> Result<Vec<u8>, Failure> {
     use jpeg_encoder::{ColorType, Encoder, PixelDensity, PixelDensityUnit, SamplingFactor};
     let raster = Raster::of(
         picture,
@@ -361,8 +470,13 @@ fn jpeg(picture: &Picture, quality: Quality) -> Result<Vec<u8>, Failure> {
         Quality::Medium => (82, SamplingFactor::F_2_2),
         Quality::Small => (68, SamplingFactor::F_2_2),
     };
+    running(cancel)?;
     let mut out = Vec::new();
-    let mut encoder = Encoder::new(&mut out, quality);
+    let watched = Watched {
+        inner: &mut out,
+        cancel,
+    };
+    let mut encoder = Encoder::new(watched, quality);
     encoder.set_sampling_factor(sampling);
     if let Some((x, y)) = pixels_per_metre(&picture.extras.png) {
         let inch = |v: u32| ((u64::from(v) * 254 + 5000) / 10_000).clamp(1, 65_535) as u16;
@@ -382,7 +496,11 @@ fn jpeg(picture: &Picture, quality: Quality) -> Result<Vec<u8>, Failure> {
             raster.height as u16,
             colour,
         )
-        .map_err(|e| Failure::Tool(format!("JPEG encoder: {e}")))?;
+        .map_err(|e| {
+            running(cancel)
+                .err()
+                .unwrap_or_else(|| Failure::Tool(format!("JPEG encoder: {e}")))
+        })?;
     let icc = icc_of(&picture.profile);
     insert_segments(
         out,
@@ -397,7 +515,7 @@ fn jpeg(picture: &Picture, quality: Quality) -> Result<Vec<u8>, Failure> {
     .map_err(|e| Failure::Tool(e.to_string()))
 }
 
-fn png(picture: &Picture, to: &Path) -> Result<(), Failure> {
+fn png(picture: &Picture, to: &Path, cancel: &AtomicBool) -> Result<(), Failure> {
     let raster = Raster::of(
         picture,
         Want {
@@ -446,21 +564,34 @@ fn png(picture: &Picture, to: &Path) -> Result<(), Failure> {
         animation: None,
     };
     let mut writer = PngWriter::create_packed(to, spec, ancillary).map_err(written)?;
-    match raster.data.as_ref() {
-        Samples::Eight(bytes) => writer.write_frame(bytes, None),
-        Samples::Sixteen(values) => writer.write_streamed(|out| {
-            let mut bytes = Vec::new();
-            for values in values.chunks(32 * 1024) {
-                bytes.clear();
-                bytes.extend(values.iter().flat_map(|v| v.to_be_bytes()));
-                out.write_all(&bytes)?;
+    running(cancel)?;
+    // A piece at a time, so that a cancel is seen.
+    writer
+        .write_streamed(|out| {
+            let mut out = Watched { inner: out, cancel };
+            match raster.data.as_ref() {
+                Samples::Eight(bytes) => {
+                    for piece in bytes.chunks(PIECE) {
+                        out.write_all(piece)?;
+                    }
+                }
+                Samples::Sixteen(values) => {
+                    let mut bytes = Vec::new();
+                    for values in values.chunks(PIECE / 2) {
+                        bytes.clear();
+                        bytes.extend(values.iter().flat_map(|v| v.to_be_bytes()));
+                        out.write_all(&bytes)?;
+                    }
+                }
             }
             Ok(())
-        }),
-    }
-    .map_err(written)?;
+        })
+        .map_err(|e| running(cancel).err().unwrap_or_else(|| written(e)))?;
     writer.finish().map_err(written)
 }
+
+/// Bytes of pixels given to an encoder between two looks at the cancel.
+const PIECE: usize = 64 * 1024;
 
 fn encoder_error(e: image::ImageError) -> Failure {
     Failure::Tool(format!("picture encoder: {e}"))
@@ -508,9 +639,10 @@ fn plain(raster: &Raster, format: Format) -> Result<Vec<u8>, Failure> {
     let (data, width, height) = (raster.bytes(), raster.width, raster.height);
     let colour = colour_type(raster);
     match format {
-        Format::Tga => {
-            image::codecs::tga::TgaEncoder::new(&mut out).write_image(data, width, height, colour)
-        }
+        // Without packing: the packets of the crate cross the lines, which some readers refuse.
+        Format::Tga => image::codecs::tga::TgaEncoder::new(&mut out)
+            .disable_rle()
+            .write_image(data, width, height, colour),
         _ => image::codecs::qoi::QoiEncoder::new(&mut out).write_image(data, width, height, colour),
     }
     .map_err(encoder_error)?;

@@ -2,13 +2,20 @@
 //! with the differences spread over the neighbours (Floyd-Steinberg). Transparency is on or off.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use crate::convert::Failure;
 
-use super::Raster;
+use super::{Raster, Watched, running};
 
 /// Bits of each channel by which the nearest palette colour is remembered.
 const CACHE_BITS: u32 = 6;
+/// The size of a code LZW starts from, for indices of 8 bits.
+const LZW_BITS: u8 = 8;
+/// Cells of the colour cube between two looks at the cancel.
+const BINS_AT_ONCE: usize = 4096;
+/// Pixels counted between two looks at the cancel.
+const PIXELS_AT_ONCE: usize = 1 << 16;
 /// Alpha below this is transparent.
 const SEEN: u8 = 128;
 /// Most of the difference a pixel takes over from its neighbours, so that a colour the palette
@@ -26,15 +33,18 @@ pub(super) struct Gif {
 }
 
 /// The file of `raster`, which is 8 bit RGB or RGBA in sRGB.
-pub(super) fn encode(raster: &Raster) -> Result<Gif, Failure> {
+pub(super) fn encode(raster: &Raster, cancel: &AtomicBool) -> Result<Gif, Failure> {
+    running(cancel)?;
     let (data, channels) = (raster.bytes(), raster.channels);
     let (width, height) = (raster.width as usize, raster.height as usize);
     let alpha = |p: &[u8]| if channels == 4 { p[3] } else { u8::MAX };
-    let partial_alpha = data
-        .chunks_exact(channels)
-        .any(|p| !matches!(alpha(p), 0 | u8::MAX));
+    let partial_alpha = channels == 4
+        && data
+            .chunks_exact(channels)
+            .any(|p| !matches!(alpha(p), 0 | u8::MAX));
     // The last index, when some pixel is transparent.
-    let holes = data.chunks_exact(channels).any(|p| alpha(p) < SEEN);
+    let holes = channels == 4 && data.chunks_exact(channels).any(|p| alpha(p) < SEEN);
+    running(cancel)?;
     let room = if holes { 255 } else { 256 };
 
     let mut exact: HashMap<[u8; 3], u8> = HashMap::new();
@@ -62,22 +72,35 @@ pub(super) fn encode(raster: &Raster) -> Result<Gif, Failure> {
         }
     } else {
         let seen = data.chunks_exact(channels).filter(|p| alpha(p) >= SEEN);
-        palette = learnt(&histogram(seen), room);
-        dither(data, channels, width, &palette, &mut indices);
+        let histogram = histogram(seen, cancel)?;
+        palette = learnt(&histogram, room, cancel)?;
+        dither(data, channels, width, &palette, &mut indices, cancel)?;
     }
     if transparent.is_some() {
         palette.extend_from_slice(&[0; 3]);
     }
 
+    // Compressed here, a piece at a time: the crate does it in one call that cannot be stopped.
+    let mut buffer = vec![LZW_BITS];
+    let watched = Watched {
+        inner: indices.as_slice(),
+        cancel,
+    };
+    let packed = weezl::encode::Encoder::new(weezl::BitOrder::Lsb, LZW_BITS)
+        .into_stream(&mut buffer)
+        .encode_all(std::io::BufReader::with_capacity(64 * 1024, watched))
+        .status;
+    running(cancel)?;
+    packed.map_err(|e| Failure::Tool(format!("LZW: {e}")))?;
     let mut bytes = Vec::new();
     let fail = |e: ::gif::EncodingError| Failure::Tool(format!("GIF encoder: {e}"));
     let (width, height) = (width as u16, height as u16);
     let mut encoder = ::gif::Encoder::new(&mut bytes, width, height, &[]).map_err(fail)?;
     encoder
-        .write_frame(&::gif::Frame {
+        .write_lzw_pre_encoded_frame(&::gif::Frame {
             width,
             height,
-            buffer: indices.into(),
+            buffer: buffer.into(),
             palette: Some(palette),
             transparent,
             ..Default::default()
@@ -115,10 +138,16 @@ impl Bin {
 }
 
 /// The cells of the colour cube that have pixels.
-fn histogram<'a>(pixels: impl Iterator<Item = &'a [u8]>) -> Vec<Bin> {
+fn histogram<'a>(
+    pixels: impl Iterator<Item = &'a [u8]>,
+    cancel: &AtomicBool,
+) -> Result<Vec<Bin>, Failure> {
     let shift = 8 - CACHE_BITS;
     let mut cube = vec![Bin::default(); 1 << (3 * CACHE_BITS)];
-    for p in pixels {
+    for (i, p) in pixels.enumerate() {
+        if i % PIXELS_AT_ONCE == 0 {
+            running(cancel)?;
+        }
         let cell = p[..3].iter().fold(0usize, |cell, v| {
             (cell << CACHE_BITS) | usize::from(*v >> shift)
         });
@@ -128,16 +157,20 @@ fn histogram<'a>(pixels: impl Iterator<Item = &'a [u8]>) -> Vec<Bin> {
         });
     }
     cube.retain(|bin| bin.count > 0);
-    cube
+    Ok(cube)
 }
 
 /// A palette of at most `room` colours for `bins`.
-fn learnt(bins: &[Bin], room: usize) -> Vec<u8> {
-    let mut palette = cut(bins.to_vec(), room);
+fn learnt(bins: &[Bin], room: usize, cancel: &AtomicBool) -> Result<Vec<u8>, Failure> {
+    let mut palette = cut(bins.to_vec(), room, cancel)?;
     for _ in 0..REFINEMENTS {
+        running(cancel)?;
         let mut near = vec![Bin::default(); palette.len() / 3];
-        for bin in bins {
-            near[usize::from(nearest(&palette, bin.mean().map(i32::from)))].add(bin);
+        for bins in bins.chunks(BINS_AT_ONCE) {
+            running(cancel)?;
+            for bin in bins {
+                near[usize::from(nearest(&palette, bin.mean().map(i32::from)))].add(bin);
+            }
         }
         for (entry, near) in palette.as_chunks_mut::<3>().0.iter_mut().zip(&near) {
             if near.count > 0 {
@@ -145,11 +178,11 @@ fn learnt(bins: &[Bin], room: usize) -> Vec<u8> {
             }
         }
     }
-    palette
+    Ok(palette)
 }
 
 /// Median cut: the box with most pixels over its longest side is halved until there are `room`.
-fn cut(mut bins: Vec<Bin>, room: usize) -> Vec<u8> {
+fn cut(mut bins: Vec<Bin>, room: usize, cancel: &AtomicBool) -> Result<Vec<u8>, Failure> {
     // Which channel a box spans most, and how much it weighs.
     let measure = |bins: &[Bin]| {
         let side = |c: usize| {
@@ -163,6 +196,7 @@ fn cut(mut bins: Vec<Bin>, room: usize) -> Vec<u8> {
     };
     let mut boxes = vec![(measure(&bins), 0..bins.len())];
     while boxes.len() < room {
+        running(cancel)?;
         let widest = boxes
             .iter()
             .enumerate()
@@ -187,14 +221,14 @@ fn cut(mut bins: Vec<Bin>, room: usize) -> Vec<u8> {
         boxes[at] = (measure(&bins[span.start..middle]), span.start..middle);
         boxes.push((measure(&bins[middle..span.end]), middle..span.end));
     }
-    boxes
+    Ok(boxes
         .into_iter()
         .flat_map(|(_, span)| {
             let mut all = Bin::default();
             bins[span].iter().for_each(|bin| all.add(bin));
             all.mean()
         })
-        .collect()
+        .collect())
 }
 
 fn nearest(palette: &[u8], colour: [i32; 3]) -> u8 {
@@ -209,7 +243,14 @@ fn nearest(palette: &[u8], colour: [i32; 3]) -> u8 {
 }
 
 /// Fills `indices` with the palette colour of each pixel that is seen; the others stay.
-fn dither(data: &[u8], channels: usize, width: usize, palette: &[u8], indices: &mut [u8]) {
+fn dither(
+    data: &[u8],
+    channels: usize,
+    width: usize,
+    palette: &[u8],
+    indices: &mut [u8],
+    cancel: &AtomicBool,
+) -> Result<(), Failure> {
     let mut cache = vec![u16::MAX; 1 << (3 * CACHE_BITS)];
     // The error owed to the row being done and to the next, in sixteenths, with a pixel to spare
     // on each side.
@@ -220,6 +261,7 @@ fn dither(data: &[u8], channels: usize, width: usize, palette: &[u8], indices: &
         .zip(indices.chunks_exact_mut(width))
         .enumerate()
     {
+        running(cancel)?;
         // Every other row goes backwards, so that the error does not drift to one side.
         let backwards = y % 2 == 1;
         for step in 0..width {
@@ -255,4 +297,5 @@ fn dither(data: &[u8], channels: usize, width: usize, palette: &[u8], indices: &
         std::mem::swap(&mut here, &mut next);
         next.fill([0; 3]);
     }
+    Ok(())
 }

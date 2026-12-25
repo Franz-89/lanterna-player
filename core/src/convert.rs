@@ -82,6 +82,11 @@ impl Capabilities {
         }
     }
 
+    /// Whether this build has the encoder `name`.
+    pub(crate) fn has_encoder(&self, name: &str) -> bool {
+        self.encoders.contains(name)
+    }
+
     /// The formats offered for files of `kind`: only what works today.
     pub fn formats(&self, kind: Kind) -> Vec<Format> {
         match kind {

@@ -5,7 +5,7 @@ description: The one set of byte, box, EBML and JPEG readers that read untrusted
 tags: [mp4, bmff, ebml, jpeg, ffmpeg, process, priority]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T03:26:01+01:00
+timestamp: 2026-12-25T04:13:05+01:00
 covers: [core/src/common/binary.rs, core/src/common/binary/**, core/src/common/process.rs, core/src/common/process/**, core/src/common/priority.rs, core/src/common/priority/**, core/src/common/srt_file.rs, core/src/common/srt_file/**]
 src_hash: 3f18f8cdcb48
 ---

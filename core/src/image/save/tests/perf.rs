@@ -84,6 +84,7 @@ fn a_save_of_12_megapixels_by_step() {
                 cancel: &running(),
                 kept: None,
                 whole: false,
+                grey_profiles: false,
             },
         )
         .unwrap();

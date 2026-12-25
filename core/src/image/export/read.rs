@@ -56,6 +56,8 @@ pub(crate) struct Picture {
     pub sixteen: bool,
     /// The file has more pictures than this one.
     pub animated: bool,
+    /// The colour profile of the file could not be followed.
+    pub profile_lost: bool,
 }
 
 impl Picture {
@@ -281,14 +283,16 @@ fn read_picture(
         cancel,
         kept: Some(&kept.decoder),
         whole: true,
+        grey_profiles: true,
     };
     let Source {
         pixels,
         space,
         profile,
         exif,
-        extras,
+        mut extras,
         text_lost,
+        profile_lost,
     } = read_source_file(path, &facts, &env).map_err(|error| {
         let (width, height) = declared.unwrap_or((0, 0));
         let frame = u64::from(width) * u64::from(height) * 8 + SPARE;
@@ -301,6 +305,17 @@ fn read_picture(
     found.lost.extend(text_lost);
     if format == ImageFormat::Tiff && super::header::has_pages(path) {
         found.lost.push(Dropped::OtherPictures);
+    }
+    // The print size of a PNG comes with its chunks.
+    if let Some((mut x, mut y)) = super::header::print_size(path, format) {
+        if facts.sniffed.orientation >= 5 {
+            std::mem::swap(&mut x, &mut y);
+        }
+        extras.png.pixel_dims = Some(png::PixelDimensions {
+            xppu: x,
+            yppu: y,
+            unit: png::Unit::Meter,
+        });
     }
     let size = (pixels.width(), pixels.height());
     let same_geometry = facts.sniffed.orientation == 1;
@@ -324,6 +339,7 @@ fn read_picture(
         extras,
         format,
         lost: dropped,
+        profile_lost,
     })
 }
 

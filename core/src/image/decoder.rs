@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crate::engine::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib, MpvNode};
 use crate::error::{CoreError, Result};
 use crate::image::Sniffed;
+use crate::image::format::ImageFormat;
 use crate::image::orientation;
 use crate::image::save::orient;
 use crate::image::save::png_in::{self, Decoded};
@@ -275,6 +276,15 @@ fn play(
         filters.push(tiles.filter(degrees));
     }
     mpv.set_property_string("vf", &filters.join(","))?;
+    // A TGA has nothing at its start to be told by: left to guess, FFmpeg takes some for sound. It
+    // is read as the picture it was found to be, and its name as a name, not as a pattern.
+    let (demuxer, options) = if sniffed.format == ImageFormat::Tga {
+        ("image2", "pattern_type=none")
+    } else {
+        ("", "")
+    };
+    mpv.set_property_string("demuxer-lavf-format", demuxer)?;
+    mpv.set_property_string("demuxer-lavf-o", options)?;
     mpv.command(&["loadfile", text(path)?, "replace"])?;
     let began = Instant::now();
     let mut limited = None;

@@ -66,6 +66,80 @@ pub(super) fn read(path: &Path, format: ImageFormat) -> Header {
     read_of(path, format).unwrap_or_default()
 }
 
+/// The print size the headers of a JPEG (its JFIF segment) or a TIFF give, in pixels for each metre
+/// across and down the picture as it is stored.
+pub(super) fn print_size(path: &Path, format: ImageFormat) -> Option<(u32, u32)> {
+    let mut file = File::open(path).ok()?;
+    let head = read_at(&mut file, 0, HEAD)?;
+    // Dots for each inch or centimetre, as a fraction, to dots for each metre.
+    let metres = |(dots, of): (u32, u32), inches: bool| {
+        let per = if inches { 10_000.0 / 254.0 } else { 100.0 };
+        let value = (f64::from(dots) / f64::from(of) * per).round();
+        (value >= 1.0 && value <= f64::from(u32::MAX)).then_some(value as u32)
+    };
+    let (x, y, inches) = match format {
+        ImageFormat::Jpeg => jfif_density(&head)?,
+        ImageFormat::Tiff => tiff_density(&mut file, &head)?,
+        _ => return None,
+    };
+    metres(x, inches).zip(metres(y, inches))
+}
+
+/// Two densities and whether their unit is the inch, else the centimetre.
+type Density = ((u32, u32), (u32, u32), bool);
+
+fn jfif_density(h: &[u8]) -> Option<Density> {
+    let mut at = 2;
+    for _ in 0..MAX_STEPS {
+        let (&0xFF, &marker) = (h.get(at)?, h.get(at + 1)?) else {
+            return None;
+        };
+        // The scan starts.
+        if marker == 0xDA {
+            break;
+        }
+        let len = usize::from(be16(h, at + 2)?);
+        let data = h.get(at + 4..at + 2 + len)?;
+        if marker == 0xE0 && data.starts_with(b"JFIF\0") {
+            let unit = *data.get(7)?;
+            // Unit 0 gives only the shape of a pixel.
+            let dots = |at| Some((u32::from(be16(data, at)?), 1));
+            return matches!(unit, 1 | 2)
+                .then_some(())
+                .and_then(|()| Some((dots(8)?, dots(10)?, unit == 1)));
+        }
+        at = at.checked_add(2 + len)?;
+    }
+    None
+}
+
+fn tiff_density(file: &mut File, h: &[u8]) -> Option<Density> {
+    let (entries, order, big) = directory(file, h)?;
+    let (mut x, mut y, mut unit) = (None, None, 2);
+    for (tag, kind, _, value) in entries {
+        // A RATIONAL, which only the entry of a BigTIFF holds itself.
+        let mut fraction = || {
+            let bytes = if big {
+                value.clone()
+            } else {
+                read_at(file, order.u32(&value, 0)?.into(), 8)?
+            };
+            let (dots, of) = (order.u32(&bytes, 0)?, order.u32(&bytes, 4)?);
+            (kind == 5 && of > 0).then_some((dots, of))
+        };
+        match tag {
+            282 => x = fraction(),
+            283 => y = fraction(),
+            296 => unit = order.u16(&value, 0)?,
+            _ => {}
+        }
+    }
+    // Unit 1 is none.
+    matches!(unit, 2 | 3)
+        .then_some(())
+        .and_then(|()| Some((x?, y?, unit == 2)))
+}
+
 fn read_of(path: &Path, format: ImageFormat) -> Option<Header> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();

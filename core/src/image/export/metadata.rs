@@ -78,6 +78,8 @@ pub(super) struct Source<'a> {
     pub flattened: bool,
     /// More than 8 bits for each sample that the new file does not keep.
     pub shallower: bool,
+    /// The colour profile of the source was not followed.
+    pub unmanaged: bool,
 }
 
 pub(super) fn losses(source: &Source, format: Format) -> Vec<Loss> {
@@ -103,7 +105,7 @@ pub(super) fn losses(source: &Source, format: Format) -> Vec<Loss> {
             _ => Loss::Metadata,
         });
     }
-    if source.held.exceeds(format) {
+    if source.held.exceeds(format) || source.unmanaged {
         note(Loss::Metadata);
     }
     lost
@@ -120,6 +122,8 @@ pub(crate) fn will_lose(facts: &PictureFacts, format: Format) -> Vec<Loss> {
             flattened: matches!(format, Format::Jpg | Format::Bmp)
                 && facts.transparent == Some(true),
             shallower: facts.sixteen && !keeps_sixteen(format),
+            // Only reading the profile says it.
+            unmanaged: false,
         },
         format,
     )

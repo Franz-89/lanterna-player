@@ -5,6 +5,7 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use weezl::BitOrder;
 use weezl::encode::Encoder;
@@ -16,7 +17,7 @@ use crate::image::save::icc_of;
 
 use super::super::Picture;
 use super::super::metadata::pixels_per_metre;
-use super::{Raster, Want};
+use super::{Raster, Want, running};
 
 const ROWS_PER_STRIP: usize = 64;
 
@@ -68,7 +69,7 @@ fn taken(block: &[u8]) -> Option<(Endian, Vec<Entry>)> {
     Some((order, entries))
 }
 
-pub(super) fn write(picture: &Picture, to: &Path) -> Result<(), Failure> {
+pub(super) fn write(picture: &Picture, to: &Path, cancel: &AtomicBool) -> Result<(), Failure> {
     let raster = Raster::of(
         picture,
         Want {
@@ -111,6 +112,7 @@ pub(super) fn write(picture: &Picture, to: &Path) -> Result<(), Failure> {
     let (mut offsets, mut lengths) = (Vec::new(), Vec::new());
     let mut bytes = Vec::new();
     for first in (0..height).step_by(ROWS_PER_STRIP) {
+        running(cancel)?;
         let rows = ROWS_PER_STRIP.min(height - first);
         let span = first * row..(first + rows) * row;
         bytes.clear();

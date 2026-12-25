@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T03:26:01+01:00
+timestamp: 2026-12-25T04:13:05+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, core/src/image/export.rs, core/src/image/export/**]
-src_hash: b4eb6fae885b
+src_hash: c68f6e553e1b
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -21,7 +21,7 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/plan.rs` (crate only, `Loss` is public): `plan_media` → `Plan::{Work, Skip, Refuse}`; `Work` has `Lane`, `lost: Vec<Loss>`, `seconds`, `bytes` (estimate, optional), `Task::Ffmpeg` (the arguments between input and output)
 - `convert/audio.rs`: the plans of sound outputs (`wav`)
 - core/src/image/export.rs (crate only): `picture_facts(path)` → `PictureFacts` (format, upright size, alpha, 16 bit, frames, what a new file lacks, bytes) or `Refusal`; `export/read.rs`: `PictureReader::new(mpv, cache_dir)`, `read(path, cancel)` → `Picture` (upright pixels, colour space and profile, EXIF with orientation 1, XMP, `Extras`, `lost`); `Picture::opaque()` (looks at the alpha values: libmpv gives RGBA also to opaque pictures, so the number of channels does not say); `export/header.rs`: size, alpha and depth from the headers of each format, `has_pages` for the later pages of a TIFF; `export/whole.rs`: whether a GIF, PSD or ICO is cut short (an ICO directory may overstate the length of a picture that is all there; a source that cannot be read is not cut short)
-- `export/write.rs` (crate only): `write(picture, choice, &Encoders { ffmpeg }, to, cancel)` → `Vec<Loss>`; `fits(format, size)` → `Refusal::TooLarge`; one writer per format in `export/write/{avif,gif,tiff,webp}.rs`, the others there. `export/metadata.rs`: what each format holds, and `will_lose(facts, format)` for the warning before the start
+- `export/write.rs` (crate only): `write(picture, choice, &Encoders, to, cancel)` → `Vec<Loss>`; `Encoders::probe(ffmpeg)` or `Encoders::of(ffmpeg, &Capabilities)` keep the `ffmpeg` only when it has `libsvtav1`; `fits(format, size, &Encoders)` → `Refusal::TooLarge`; one writer per format in `export/write/{avif,gif,tiff,webp}.rs`, the others there. `export/metadata.rs`: what each format holds, and `will_lose(facts, format)` for the warning before the start
 - `convert/output.rs` (crate only): `Names`, `Reservation`, `Unfinished`, `Journal`
 FLOW:
 1. `Capabilities::probe` runs `ffmpeg -encoders` and `-muxers` together; a list that cannot be read is empty. It blocks: call it off the interface thread, once, and keep the result.
@@ -59,6 +59,11 @@ RULES:
 - Only what the file holds makes a picture `Unreadable` (`export/read.rs::failure_of`): libmpv timing out is `Stalled`, a panic, lack of memory or a libmpv that does not start is `Tool`, and `DiskFull` is only what writing in the cache met (`failure_after`): the system saying the volume has no room, or a broken frame of libmpv with no room for a whole one; a source that cannot be read or decoded is never taken for it.
 - `picture_facts` reads headers only, in small bounded pieces, so that the memory of a huge picture is known before it is decoded: size `None` only for a camera file whose maker needs the sensor data to say it, and a drawing over 1 MiB. A camera file counts as 8 bit and its sensor's size, which the picture read never exceeds.
 - A picture too large for the format is refused before the start (WebP 16383, JPG, GIF and TGA 65535 a side; AVIF above what SVT-AV1 takes and over 24 megapixels).
+- AVIF and WebP get the colours of visible neighbours under fully transparent pixels: they share colour between neighbours, and the hidden one would show at the edges.
+- JPG, PNG, TIFF and GIF look at the cancel as they encode (each piece, strip or line), so it is answered in well under a second.
+- TGA is written without run length packing, which some readers refuse when a packet crosses lines.
+- The print size of a JPEG (JFIF) or TIFF source (`export/header.rs::print_size`) goes with the picture like that of a PNG: written to JPG, PNG, TIFF and BMP, else `Metadata`.
+- A grey ICC profile is not refused here: its `kTRC` brings the values to sRGB grey, 8 or 16 bit; one that cannot be read is left out, told as `Metadata` by `write` only.
 - `write` replaces the file it is given, which is the temporary one: after an error it is not to be published. A full disk is `DiskFull`.
 - `will_lose` says only what happens: what the headers cannot know is left to `write`. An alpha channel in which nothing is transparent is still warned about for JPG and BMP.
 - Neither `rav1e` nor `ravif` can stop inside a picture: they run on a thread of their own that a cancel abandons.

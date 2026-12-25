@@ -29,7 +29,7 @@ use crate::error::{CoreError, Result};
 use crate::image::Sniffed;
 use crate::image::convert::{MAX_SOURCE_BYTES, check_dimensions, check_file_size};
 use crate::image::decoder::{self, Decoder, Which};
-use crate::image::edit::{ColorSpace, PixelBuf, Samples};
+use crate::image::edit::{ColorSpace, PixelBuf, Samples, grey_levels};
 use crate::image::format::ImageFormat;
 use crate::image::meta;
 use crate::image::orientation::find_tiff_orientation;
@@ -48,6 +48,75 @@ pub(in crate::image) struct Source {
     pub(in crate::image) extras: Extras,
     /// A text of the user is in the file but not in `exif`.
     pub(in crate::image) text_lost: Option<Dropped>,
+    /// The colour profile could not be followed and was left out.
+    pub(in crate::image) profile_lost: bool,
+}
+
+/// The pixels of a file with the colour space and the description to write for them.
+struct Coloured {
+    pixels: PixelBuf,
+    space: ColorSpace,
+    profile: Profile,
+    lost: bool,
+}
+
+/// What `icc` or `cicp` make of `pixels`. With `grey`, those of a grey profile are brought to sRGB
+/// instead of refusing the file; a grey profile that cannot be read is left out.
+fn described(
+    pixels: PixelBuf,
+    icc: Option<Vec<u8>>,
+    cicp: Option<[u8; 4]>,
+    grey: bool,
+) -> Result<Coloured> {
+    if grey && let Some(icc) = &icc {
+        let levels = match pixels.samples() {
+            Samples::Eight(_) => 1 << 8,
+            Samples::Sixteen(_) => 1 << 16,
+        };
+        if let Some(table) = grey_levels(icc, levels) {
+            let lost = table.is_err();
+            let pixels = match table {
+                Ok(table) => mapped(pixels, &table)?,
+                Err(_) => pixels,
+            };
+            return Ok(Coloured {
+                pixels,
+                space: ColorSpace::srgb(),
+                profile: Profile::None,
+                lost,
+            });
+        }
+    }
+    let (space, profile) = profile::classify(icc, cicp)?;
+    Ok(Coloured {
+        pixels,
+        space,
+        profile,
+        lost: false,
+    })
+}
+
+/// The colours of `pixels` through `table`, which has one entry for each level of their samples.
+fn mapped(pixels: PixelBuf, table: &[u16]) -> Result<PixelBuf> {
+    let (width, height, channels) = (pixels.width(), pixels.height(), pixels.channels());
+    let mut samples = pixels.into_samples();
+    match &mut samples {
+        Samples::Eight(v) => {
+            for pixel in v.chunks_exact_mut(channels) {
+                pixel[..3]
+                    .iter_mut()
+                    .for_each(|c| *c = table[usize::from(*c)] as u8);
+            }
+        }
+        Samples::Sixteen(v) => {
+            for pixel in v.chunks_exact_mut(channels) {
+                pixel[..3]
+                    .iter_mut()
+                    .for_each(|c| *c = table[usize::from(*c)]);
+            }
+        }
+    }
+    PixelBuf::new(width, height, channels, samples)
 }
 
 /// Where the work needs to go for the formats that are converted or decoded by libmpv.
@@ -60,14 +129,16 @@ pub(in crate::image) struct Env<'a> {
     pub(in crate::image) kept: Option<&'a RefCell<Option<Decoder>>>,
     /// A JPEG that is cut short is an error, not read as far as it goes.
     pub(in crate::image) whole: bool,
+    /// Pictures with a grey profile are brought to sRGB, not refused.
+    pub(in crate::image) grey_profiles: bool,
 }
 
 /// Reads the picture of `path`, whose content `facts` describes.
 pub(in crate::image) fn read(path: &Path, facts: &Facts, env: &Env) -> Result<Source> {
     let format = facts.sniffed.format;
     let mut source = match format {
-        ImageFormat::Jpeg => read_jpeg(path, env.whole),
-        ImageFormat::Png => read_png(path),
+        ImageFormat::Jpeg => read_jpeg(path, env),
+        ImageFormat::Png => read_png(path, env),
         format if format.needs_conversion() => read_converted(path, facts, env),
         _ => read_with_mpv(path, &facts.sniffed, env),
     }?;
@@ -128,10 +199,15 @@ fn is_shooting_only(format: ImageFormat) -> bool {
     )
 }
 
-fn read_png(path: &Path) -> Result<Source> {
+fn read_png(path: &Path, env: &Env) -> Result<Source> {
     check_file_size(path, MAX_SOURCE_BYTES)?;
     let decoded = png_in::read(path)?;
-    let (space, profile) = profile::classify(decoded.icc, decoded.cicp)?;
+    let Coloured {
+        pixels,
+        space,
+        profile,
+        lost: profile_lost,
+    } = described(decoded.pixels, decoded.icc, decoded.cicp, env.grey_profiles)?;
     let orientation = decoded
         .exif
         .as_deref()
@@ -151,19 +227,20 @@ fn read_png(path: &Path) -> Result<Source> {
         std::mem::swap(&mut dims.xppu, &mut dims.yppu);
     }
     Ok(Source {
-        pixels: upright(decoded.pixels, orientation)?,
+        pixels: upright(pixels, orientation)?,
         space,
         profile,
         exif: decoded.exif,
         extras,
         text_lost: None,
+        profile_lost,
     })
 }
 
-fn read_jpeg(path: &Path, whole: bool) -> Result<Source> {
+fn read_jpeg(path: &Path, env: &Env) -> Result<Source> {
     check_file_size(path, MAX_SOURCE_BYTES)?;
     let data = std::fs::read(path)?;
-    if whole && !jpeg_is_complete(&data) {
+    if env.whole && !jpeg_is_complete(&data) {
         return Err(CoreError::Io("the file is cut short".into()));
     }
     let mut headers = jpeg_in::headers(&data)?;
@@ -173,7 +250,7 @@ fn read_jpeg(path: &Path, whole: bool) -> Result<Source> {
             "a JPEG with four colour components (CMYK) cannot be edited".into(),
         ));
     }
-    let (space, profile) = profile::classify(headers.icc.take(), None)?;
+    let icc = headers.icc.take();
     let extras = Extras::of_jpeg(&mut headers);
     let decoded = catch_unwind(AssertUnwindSafe(|| {
         let mut reader =
@@ -187,6 +264,12 @@ fn read_jpeg(path: &Path, whole: bool) -> Result<Source> {
     let (width, height) = (decoded.width(), decoded.height());
     let rgb = decoded.into_rgb8().into_raw();
     let pixels = PixelBuf::new(width, height, 3, Samples::Eight(rgb))?;
+    let Coloured {
+        pixels,
+        space,
+        profile,
+        lost: profile_lost,
+    } = described(pixels, icc, None, env.grey_profiles)?;
     let orientation = headers
         .exif
         .as_deref()
@@ -199,6 +282,7 @@ fn read_jpeg(path: &Path, whole: bool) -> Result<Source> {
         exif: headers.exif,
         extras,
         text_lost: None,
+        profile_lost,
     })
 }
 
@@ -215,10 +299,19 @@ fn read_converted(path: &Path, facts: &Facts, env: &Env) -> Result<Source> {
         head
     };
     if magic == [0xFF, 0xD8] {
-        read_jpeg(&prepared.file, env.whole)
+        read_jpeg(&prepared.file, env)
     } else {
-        read_png(&prepared.file)
+        read_png(&prepared.file, env)
     }
+}
+
+/// The code points libmpv gives, less what it makes up: a TIFF has none, and the gamma 2.2 put on a
+/// grey one is a guess, taken for the sRGB curve as for every file that says nothing. Primaries stay.
+fn said_by_the_file(format: ImageFormat, mut cicp: [u8; 4]) -> [u8; 4] {
+    if format == ImageFormat::Tiff && cicp[1] == 4 {
+        cicp[1] = 13;
+    }
+    cicp
 }
 
 fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
@@ -263,18 +356,38 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
     }?;
     check_dimensions(decoded.pixels.width(), decoded.pixels.height())?;
     let icc = containers::icc_profile(path, format);
-    // A TIFF has no code points: the gamma 2.2 libmpv puts on a grey one is its own guess, and
-    // the file says nothing, which is read as sRGB like every other.
-    let cicp = decoded
-        .cicp
-        .filter(|cicp| !(format == ImageFormat::Tiff && cicp[1] == 4));
-    let (space, profile) = profile::classify(icc, cicp)?;
+    let cicp = decoded.cicp.map(|cicp| said_by_the_file(format, cicp));
+    let Coloured {
+        pixels,
+        space,
+        profile,
+        lost: profile_lost,
+    } = described(decoded.pixels, icc, cicp, env.grey_profiles)?;
     Ok(Source {
-        pixels: decoded.pixels,
+        pixels,
         space,
         profile,
         exif: meta::read_exif_tiff(path),
         extras: Extras::default(),
         text_lost: None,
+        profile_lost,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_made_up_gamma_of_a_tiff_is_dropped() {
+        let p3 = said_by_the_file(ImageFormat::Tiff, [12, 4, 0, 1]);
+        assert_eq!(p3, [12, 13, 0, 1]);
+        // Wide primaries that cannot be followed stay, and refuse the file.
+        let wide = said_by_the_file(ImageFormat::Tiff, [9, 4, 0, 1]);
+        assert_eq!(wide, [9, 13, 0, 1]);
+        assert!(profile::classify(None, Some(wide)).is_err());
+        // The gamma of another format is its own word.
+        let png = said_by_the_file(ImageFormat::Png, [1, 4, 0, 1]);
+        assert_eq!(png, [1, 4, 0, 1]);
+    }
 }

@@ -38,9 +38,10 @@ fn svt_takes((width, height): (u32, u32)) -> bool {
     width.min(height) >= SVT_SMALLEST && width <= SVT_WIDEST && height <= SVT_TALLEST
 }
 
-/// Whether any of the two ways can write a picture of this size.
-pub(super) fn fits((width, height): (u32, u32)) -> bool {
-    svt_takes((width, height)) || u64::from(width) * u64::from(height) <= RAVIF_PIXELS
+/// Whether a picture of this size can be written with what `encoders` has.
+pub(super) fn fits((width, height): (u32, u32), encoders: &Encoders) -> bool {
+    encoders.svt_av1.is_some() && svt_takes((width, height))
+        || u64::from(width) * u64::from(height) <= RAVIF_PIXELS
 }
 
 pub(super) fn encode(
@@ -50,16 +51,11 @@ pub(super) fn encode(
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, Failure> {
     let size = (picture.pixels.width(), picture.pixels.height());
-    if let Some(ffmpeg) = &encoders.ffmpeg
-        && svt_takes(size)
-        && let Some(file) = with_svt(picture, quality, ffmpeg, cancel)?
-    {
-        return Ok(file);
+    match &encoders.svt_av1 {
+        Some(ffmpeg) if svt_takes(size) => with_svt(picture, quality, ffmpeg, cancel),
+        // `fits` was asked: the picture is small enough.
+        _ => with_ravif(picture, quality, cancel),
     }
-    if u64::from(size.0) * u64::from(size.1) > RAVIF_PIXELS {
-        return Err(Failure::Refused(crate::convert::Refusal::TooLarge));
-    }
-    with_ravif(picture, quality, cancel)
 }
 
 /// An EXIF block as the container has to be given it: behind the offset of its TIFF header. A bare
@@ -126,13 +122,12 @@ fn media_data(mp4: &[u8]) -> Option<&[u8]> {
     None
 }
 
-/// `None` when that `ffmpeg` has no SVT-AV1.
 fn with_svt(
     picture: &Picture,
     quality: Quality,
     ffmpeg: &Path,
     cancel: &AtomicBool,
-) -> Result<Option<Vec<u8>>, Failure> {
+) -> Result<Vec<u8>, Failure> {
     let crf = match quality {
         Quality::High => 20,
         Quality::Medium => 28,
@@ -140,13 +135,14 @@ fn with_svt(
     };
     // Display P3 is marked as such; any other space becomes sRGB.
     let p3 = same_space(&picture.space, &ColorSpace::display_p3());
-    let raster = Raster::of(
+    let mut raster = Raster::of(
         picture,
         Want {
             srgb: !p3,
             ..Want::default()
         },
     );
+    raster.fill_hidden();
     let (width, height, channels) = (raster.width, raster.height, raster.channels);
     let data = raster.bytes();
     let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
@@ -168,7 +164,6 @@ fn with_svt(
     let mp4 = match run {
         Ok(mp4) => mp4,
         Err(why) if why == CANCELLED => return Err(Failure::Cancelled),
-        Err(why) if why.contains("Unknown encoder") => return Ok(None),
         Err(why) => return Err(Failure::Tool(why)),
     };
     let colour = media_data(&mp4)
@@ -200,7 +195,7 @@ fn with_svt(
     container
         .write(&mut out, &colour, alpha.as_deref(), width, height, 8)
         .map_err(|e| Failure::Tool(e.to_string()))?;
-    Ok(Some(out))
+    Ok(out)
 }
 
 /// The alpha channel as one gray plane from `rav1e`, on one thread.
@@ -251,7 +246,8 @@ fn with_ravif(
         Quality::Medium => 70.0,
         Quality::Small => 55.0,
     };
-    let raster = Raster::of(picture, Want::srgb());
+    let mut raster = Raster::of(picture, Want::srgb());
+    raster.fill_hidden();
     let (width, height) = (raster.width as usize, raster.height as usize);
     let channels = raster.channels;
     let data = raster.bytes().to_vec();

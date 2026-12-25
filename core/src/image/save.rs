@@ -189,6 +189,7 @@ fn read_source(
         cancel,
         kept: None,
         whole: false,
+        grey_profiles: false,
     };
     Ok(read_source_file(path, &facts, &env)?)
 }
@@ -337,6 +338,7 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
         cancel,
         kept: None,
         whole: false,
+        grey_profiles: false,
     };
     let Source {
         pixels,
@@ -345,6 +347,7 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
         exif,
         extras,
         text_lost,
+        profile_lost: _,
     } = read_source_file(original, &facts, &env)?;
     running()?;
     let chain = Chain::new(

@@ -48,10 +48,11 @@ fn libmpv() -> Option<Arc<MpvLib>> {
                 "libmpv.so.2"
             })
         });
-    if path.is_none() {
+    let lib = path.and_then(|path| MpvLib::load(&path).ok());
+    if lib.is_none() {
         eprintln!("SKIPPED: no libmpv (LANTERNA_MPV_DLL)");
     }
-    MpvLib::load(&path?).ok()
+    lib
 }
 
 fn ffmpeg() -> Option<PathBuf> {
@@ -67,7 +68,7 @@ fn ffmpeg() -> Option<PathBuf> {
 }
 
 fn encoders() -> Encoders {
-    Encoders { ffmpeg: ffmpeg() }
+    Encoders::probe(ffmpeg().as_deref())
 }
 
 /// A folder to write in and a reader to read back with.
@@ -141,6 +142,7 @@ fn picture_of(width: u32, height: u32, channels: usize, samples: Samples) -> Pic
         lost: Vec::new(),
         sixteen: false,
         animated: false,
+        profile_lost: false,
     }
 }
 
@@ -725,7 +727,7 @@ fn will_lose_agrees_with_write() {
         // A file that says it has alpha and uses none of it: the headers cannot tell.
         let unused_alpha = facts.transparent == Some(true) && picture.opaque();
         for format in FORMATS {
-            if fits(format, size(&picture)).is_err() {
+            if fits(format, size(&picture), &bench.encoders).is_err() {
                 continue;
             }
             let before = will_lose(&facts, format);
@@ -769,13 +771,21 @@ fn a_gif_keeps_few_colours_and_tells_of_many() {
 
 #[test]
 fn sizes_a_format_cannot_hold_are_refused_before_the_start() {
+    let svt = Encoders {
+        svt_av1: Some("ffmpeg".into()),
+    };
+    let none = Encoders::default();
     for (format, size) in [
         (Format::WebP, (16_384, 1)),
         (Format::Jpg, (65_536, 1)),
         (Format::Avif, (20_000, 2_000)),
         (Format::Avif, (3, 10_000_000)),
     ] {
-        assert_eq!(fits(format, size), Err(Refusal::TooLarge), "{format:?}");
+        assert_eq!(
+            fits(format, size, &svt),
+            Err(Refusal::TooLarge),
+            "{format:?}"
+        );
     }
     for (format, size) in [
         (Format::WebP, (16_383, 16_383)),
@@ -784,8 +794,14 @@ fn sizes_a_format_cannot_hold_are_refused_before_the_start() {
         (Format::Avif, (8_000, 6_000)),
         (Format::Png, (65_535, 6_000)),
     ] {
-        assert_eq!(fits(format, size), Ok(()), "{format:?}");
+        assert_eq!(fits(format, size, &svt), Ok(()), "{format:?}");
     }
+    // Without SVT-AV1 the 48 megapixels are beyond what writes AVIF.
+    assert_eq!(
+        fits(Format::Avif, (8_000, 6_000), &none),
+        Err(Refusal::TooLarge)
+    );
+    assert_eq!(fits(Format::Avif, (20_000, 1_000), &none), Ok(()));
     let dir = tempfile::tempdir().unwrap();
     let wide = eight(16_384, 1, 3, |_, _| [1, 2, 3, 255]);
     let to = dir.path().join("a.webp");
@@ -829,8 +845,9 @@ fn avif_works_without_ffmpeg_and_gets_smaller_with_the_level() {
 #[test]
 fn an_ffmpeg_that_cannot_run_is_a_tool_failure() {
     let dir = tempfile::tempdir().unwrap();
+    // One that was there when it was asked.
     let encoders = Encoders {
-        ffmpeg: Some(dir.path().join("no-ffmpeg")),
+        svt_av1: Some(dir.path().join("no-ffmpeg")),
     };
     let to = dir.path().join("a.avif");
     let choice = choice(Format::Avif, Quality::High);
@@ -858,7 +875,7 @@ fn a_cancel_ends_an_avif_at_once() {
         assert!(
             took < Duration::from_secs(1),
             "{:?} {took:?}",
-            encoders.ffmpeg
+            encoders.svt_av1
         );
         assert!(!to.exists());
     }
@@ -956,4 +973,415 @@ fn times() {
             }
         }
     }
+}
+
+/// An `ffmpeg` of before SVT-AV1: it lists its encoders and stops at the options of the one asked.
+fn old_ffmpeg(dir: &Path) -> PathBuf {
+    let (name, script) = if cfg!(windows) {
+        (
+            "ffmpeg.cmd",
+            "@echo off\r\n\
+             if \"%~2\"==\"-encoders\" (\r\necho  V....D libaom-av1           AV1\r\nexit /b 0\r\n)\r\n\
+             if \"%~2\"==\"-muxers\" exit /b 0\r\n\
+             echo Unrecognized option 'svtav1-params'. 1>&2\r\nexit /b 8\r\n",
+        )
+    } else {
+        (
+            "ffmpeg",
+            "#!/bin/sh\n\
+             case \"$2\" in\n\
+             -encoders) echo ' V....D libaom-av1           AV1'; exit 0 ;;\n\
+             -muxers) exit 0 ;;\n\
+             esac\n\
+             echo \"Unrecognized option 'svtav1-params'.\" >&2\nexit 8\n",
+        )
+    };
+    let path = dir.join(name);
+    std::fs::write(&path, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+#[test]
+fn an_ffmpeg_without_svt_av1_leaves_avif_to_ravif() {
+    let dir = tempfile::tempdir().unwrap();
+    let encoders = Encoders::probe(Some(&old_ffmpeg(dir.path())));
+    assert!(encoders.svt_av1.is_none());
+    // Known before the start: `ravif` stops at 24 megapixels.
+    assert_eq!(
+        fits(Format::Avif, (8_000, 6_000), &encoders),
+        Err(Refusal::TooLarge)
+    );
+    let to = dir.path().join("a.avif");
+    let choice = choice(Format::Avif, Quality::High);
+    write(&smooth(16, 16), choice, &encoders, &to, &running()).unwrap();
+    assert!(to.is_file());
+}
+
+/// A version 2 profile of grey pictures with one tone curve, of the power `gamma`; with none when
+/// `gamma` is `None`.
+fn grey_icc(gamma: Option<f64>) -> Vec<u8> {
+    let mut out = vec![0u8; 128];
+    out[8..12].copy_from_slice(&[2, 0x40, 0, 0]);
+    out[12..16].copy_from_slice(b"mntr");
+    out[16..20].copy_from_slice(b"GRAY");
+    out[20..24].copy_from_slice(b"XYZ ");
+    out[36..40].copy_from_slice(b"acsp");
+    out[68..80].copy_from_slice(&[0, 0, 0xF6, 0xD6, 0, 1, 0, 0, 0, 0, 0xD3, 0x2D]);
+    match gamma {
+        Some(gamma) => {
+            out.extend(1u32.to_be_bytes());
+            out.extend(b"kTRC");
+            out.extend(144u32.to_be_bytes());
+            out.extend(14u32.to_be_bytes());
+            out.extend(b"curv\0\0\0\0\0\0\0\x01");
+            out.extend(((gamma * 256.0).round() as u16).to_be_bytes());
+            out.extend([0, 0]);
+        }
+        None => out.extend(0u32.to_be_bytes()),
+    }
+    let len = out.len() as u32;
+    out[..4].copy_from_slice(&len.to_be_bytes());
+    out
+}
+
+fn grey_png(icc: Vec<u8>, sixteen: bool) -> Vec<u8> {
+    let mut info = png::Info::with_size(16, 16);
+    info.color_type = png::ColorType::Grayscale;
+    info.bit_depth = if sixteen {
+        png::BitDepth::Sixteen
+    } else {
+        png::BitDepth::Eight
+    };
+    info.icc_profile = Some(icc.into());
+    let mut out = Vec::new();
+    let mut writer = png::Encoder::with_info(&mut out, info)
+        .unwrap()
+        .write_header()
+        .unwrap();
+    // Half of the range in every pixel.
+    let data = if sixteen {
+        [0x80, 0x00].repeat(256)
+    } else {
+        vec![128; 256]
+    };
+    writer.write_image_data(&data).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+#[test]
+fn a_grey_profile_becomes_srgb_grey() {
+    let Some(mut bench) = Bench::new() else {
+        return;
+    };
+    // Half of the range with a gamma of 1.8 is 146 of 255 in sRGB.
+    let icc = grey_icc(Some(1.8));
+    let mut jpeg = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut jpeg, 100);
+    encoder.add_icc_profile(&icc).unwrap();
+    encoder
+        .encode(&[128; 256], 16, 16, jpeg_encoder::ColorType::Luma)
+        .unwrap();
+    let files = [
+        ("a.png", grey_png(icc.clone(), false)),
+        ("b.png", grey_png(icc.clone(), true)),
+        ("c.jpg", jpeg),
+        ("d.tif", grey_tiff(&[(34675, 7, icc.clone())], 1)),
+    ];
+    for (name, bytes) in files {
+        let path = bench.dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let got = bench.read(&path);
+        assert_eq!(got.profile, Profile::None, "{name}");
+        let pixel = at(&got, 8, 8);
+        assert!(pixel[0].abs_diff(146) <= 1, "{name}: {pixel:?}");
+        assert_eq!((pixel[0], pixel[1]), (pixel[1], pixel[2]), "{name}");
+        let sixteen = matches!(got.pixels.samples(), Samples::Sixteen(_));
+        assert_eq!(sixteen, name == "b.png", "{name}");
+        let (_, lost) = bench.write(&got, Format::Png);
+        assert_eq!(lost, [], "{name}");
+    }
+    // A profile that cannot be followed is left out, and said.
+    let path = bench.dir.path().join("e.png");
+    std::fs::write(&path, grey_png(grey_icc(None), false)).unwrap();
+    let got = bench.read(&path);
+    assert_eq!(at(&got, 8, 8), [128, 128, 128, 255]);
+    assert_eq!(bench.write(&got, Format::Png).1, [Loss::Metadata]);
+}
+
+/// A 16x16 TIFF of half grey in every sample, with 1 or 3 samples for a pixel and the tags of
+/// `extra` (tag, type, bytes).
+fn grey_tiff(extra: &[(u16, u16, Vec<u8>)], samples: u16) -> Vec<u8> {
+    let pixels = vec![128u8; 256 * usize::from(samples)];
+    let mut entries: Vec<(u16, u16, Vec<u8>)> = vec![
+        (256, 3, 16u16.to_le_bytes().to_vec()),
+        (257, 3, 16u16.to_le_bytes().to_vec()),
+        (258, 3, 8u16.to_le_bytes().repeat(samples.into())),
+        (259, 3, 1u16.to_le_bytes().to_vec()),
+        (
+            262,
+            3,
+            (if samples == 1 { 1u16 } else { 2 }).to_le_bytes().to_vec(),
+        ),
+        (273, 4, 8u32.to_le_bytes().to_vec()),
+        (277, 3, samples.to_le_bytes().to_vec()),
+        (278, 3, 16u16.to_le_bytes().to_vec()),
+        (279, 4, (pixels.len() as u32).to_le_bytes().to_vec()),
+    ];
+    entries.extend_from_slice(extra);
+    entries.sort_by_key(|e| e.0);
+    let mut out = b"II\x2a\0\0\0\0\0".to_vec();
+    out.extend(&pixels);
+    let mut table = (entries.len() as u16).to_le_bytes().to_vec();
+    for (tag, kind, value) in entries {
+        let unit = match kind {
+            3 => 2,
+            4 => 4,
+            5 => 8,
+            _ => 1,
+        };
+        table.extend(tag.to_le_bytes());
+        table.extend(kind.to_le_bytes());
+        table.extend(((value.len() / unit) as u32).to_le_bytes());
+        if value.len() <= 4 {
+            let mut held = value.clone();
+            held.resize(4, 0);
+            table.extend(held);
+        } else {
+            table.extend((out.len() as u32).to_le_bytes());
+            out.extend(&value);
+            out.resize(out.len() + out.len() % 2, 0);
+        }
+    }
+    table.extend([0; 4]);
+    let at = out.len() as u32;
+    out[4..8].copy_from_slice(&at.to_le_bytes());
+    out.extend(table);
+    out
+}
+
+fn rationals(values: &[u32], denominator: u32) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|v| [v.to_le_bytes(), denominator.to_le_bytes()].concat())
+        .collect()
+}
+
+#[test]
+fn a_tga_is_written_plain_row_after_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("a.tga");
+    // Every row is one long run: a packer would cross the lines.
+    let source = eight(5, 3, 3, |_, y| [y as u8 * 10, 20, 30, 255]);
+    let choice = choice(Format::Tga, Quality::High);
+    write(&source, choice, &Encoders::default(), &to, &running()).unwrap();
+    let file = std::fs::read(to).unwrap();
+    // True colour without compression, 5 by 3, 24 bits, the top row first.
+    assert_eq!(file[2], 2);
+    assert_eq!(file[12..18], [5, 0, 3, 0, 24, 0x20]);
+    let rows: Vec<u8> = (0..3u8).flat_map(|y| [30, 20, y * 10].repeat(5)).collect();
+    assert_eq!(file[18..18 + 45], rows);
+}
+
+#[test]
+fn a_tiff_says_its_alpha_is_not_multiplied() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("a.tif");
+    let choice = choice(Format::Tiff, Quality::High);
+    write(&drawing(), choice, &Encoders::default(), &to, &running()).unwrap();
+    let file = std::fs::read(to).unwrap();
+    let ifd = u32::from_le_bytes(file[4..8].try_into().unwrap()) as usize;
+    let count = usize::from(u16::from_le_bytes([file[ifd], file[ifd + 1]]));
+    let extra = (0..count)
+        .map(|i| &file[ifd + 2 + i * 12..][..12])
+        .find(|e| e[..2] == 338u16.to_le_bytes())
+        .unwrap();
+    assert_eq!(extra[8..10], 2u16.to_le_bytes());
+}
+
+/// The most a colour differs from the drawing it came from, both laid over white.
+fn over_white(source: &Picture, got: &Picture) -> u8 {
+    let (width, height) = size(source);
+    let mut most = 0;
+    for y in 0..height {
+        for x in 0..width {
+            let [a, b] = [source, got].map(|picture| {
+                let p = at(picture, x, y);
+                [0, 1, 2].map(|c| {
+                    let alpha = u32::from(p[3]);
+                    ((u32::from(p[c]) * alpha + 255 * (255 - alpha) + 127) / 255) as u8
+                })
+            });
+            most = (0..3).fold(most, |most, c| most.max(a[c].abs_diff(b[c])));
+        }
+    }
+    most
+}
+
+/// White shapes with edges on odd places over `hidden`, which is transparent.
+fn over_hidden(hidden: [u8; 3]) -> Picture {
+    eight(96, 64, 4, |x, y| {
+        let seen = (7..33).contains(&x) && (5..41).contains(&y) || x > 50 && x % 6 < 3 && y > 20;
+        let c = if seen { [255; 3] } else { hidden };
+        [c[0], c[1], c[2], if seen { 255 } else { 0 }]
+    })
+}
+
+#[test]
+fn a_hidden_colour_does_not_show_at_the_edges() {
+    let Some(mut bench) = Bench::new() else {
+        return;
+    };
+    let mut worst = Vec::new();
+    for hidden in [[255, 0, 0], [0, 0, 0]] {
+        let source = over_hidden(hidden);
+        for encoders in [Encoders::default(), encoders()] {
+            for (format, quality) in [
+                (Format::Avif, Quality::High),
+                (Format::Avif, Quality::Small),
+                (Format::WebP, Quality::Medium),
+                (Format::WebP, Quality::Small),
+            ] {
+                let to = bench
+                    .dir
+                    .path()
+                    .join(format!("edge.{}", format.extension()));
+                let choice = choice(format, quality);
+                write(&source, choice, &encoders, &to, &running()).unwrap();
+                let got = bench.read(&to);
+                let most = over_white(&source, &got);
+                println!(
+                    "{hidden:?} {format:?} {quality:?} svt={}: {most}",
+                    encoders.svt_av1.is_some()
+                );
+                worst.push(most);
+            }
+        }
+    }
+    assert!(worst.iter().all(|most| *most <= 12), "{worst:?}");
+}
+
+#[test]
+fn a_cancel_ends_a_long_write_soon() {
+    // Noise, so that compressing takes long.
+    let mut state = 1u32;
+    let samples: Vec<u8> = (0..4000 * 3000 * 3)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect();
+    let source = picture_of(4000, 3000, 3, Samples::Eight(samples));
+    for format in [Format::Jpg, Format::Png, Format::Tiff, Format::Gif] {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("a");
+        let cancel = AtomicBool::new(false);
+        let choice = choice(format, Quality::High);
+        let (got, took) = std::thread::scope(|scope| {
+            let write = scope.spawn(|| write(&source, choice, &Encoders::default(), &to, &cancel));
+            std::thread::sleep(Duration::from_millis(200));
+            let began = Instant::now();
+            cancel.store(true, Ordering::Relaxed);
+            (write.join().unwrap(), began.elapsed())
+        });
+        println!("{format:?}: {took:?} {:?}", got);
+        assert_eq!(got, Err(Failure::Cancelled), "{format:?}");
+        assert!(took < Duration::from_millis(900), "{format:?}: {took:?}");
+    }
+}
+
+#[test]
+fn the_print_size_of_a_jpeg_and_a_tiff_is_carried_or_told() {
+    let Some(mut bench) = Bench::new() else {
+        return;
+    };
+    let mut jpeg = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut jpeg, 90);
+    encoder.set_density(jpeg_encoder::PixelDensity {
+        density: (300, 150),
+        unit: jpeg_encoder::PixelDensityUnit::Inches,
+    });
+    encoder
+        .encode(&[90; 256 * 3], 16, 16, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    let tags = [
+        (282, 5, rationals(&[300], 1)),
+        (283, 5, rationals(&[150], 1)),
+        (296, 3, 2u16.to_le_bytes().to_vec()),
+    ];
+    for (name, bytes) in [("a.jpg", jpeg), ("a.tif", grey_tiff(&tags, 3))] {
+        let path = bench.dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let facts = picture_facts(&path).unwrap();
+        assert!(
+            !will_lose(&facts, Format::Png).contains(&Loss::Metadata),
+            "{name}"
+        );
+        assert_eq!(will_lose(&facts, Format::WebP), [Loss::Metadata], "{name}");
+        let got = bench.read(&path);
+        let dims = got
+            .extras
+            .png
+            .pixel_dims
+            .unwrap_or_else(|| panic!("{name}"));
+        assert_eq!((dims.xppu, dims.yppu), (11_811, 5_906), "{name}");
+        assert_eq!(
+            bench.write(&got, Format::WebP).1,
+            [Loss::Metadata],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn sixteen_bit_grey_stays_grey() {
+    let samples: Vec<u16> = (0..24 * 16u16).flat_map(|i| [i * 161 + 1; 3]).collect();
+    let mut source = picture_of(24, 16, 3, Samples::Sixteen(samples.clone()));
+    source.sixteen = true;
+    let dir = tempfile::tempdir().unwrap();
+    for format in [Format::Png, Format::Tiff] {
+        let path = dir.path().join(format!("grey.{}", format.extension()));
+        let choice = choice(format, Quality::High);
+        let lost = write(&source, choice, &Encoders::default(), &path, &running()).unwrap();
+        assert_eq!(lost, [], "{format:?}");
+        let file = std::fs::read(&path).unwrap();
+        if format == Format::Png {
+            // Depth and colour type of the header.
+            assert_eq!(file[24..26], [16, 0]);
+        }
+        if let Some(mut bench) = Bench::new() {
+            let got = bench.read(&path);
+            assert!(
+                got.pixels.samples() == &Samples::Sixteen(samples.clone()),
+                "{format:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_tga_that_looks_like_something_else_is_still_read() {
+    let Some(mut bench) = Bench::new() else {
+        return;
+    };
+    // FFmpeg takes the bytes of this slow gradient for sound, when left to guess.
+    let source = eight(96, 64, 3, |x, y| {
+        [
+            (60 + x * 120 / 96) as u8,
+            (50 + y * 120 / 64) as u8,
+            140,
+            255,
+        ]
+    });
+    let path = bench.dir.path().join("n%d.tga");
+    let choice = choice(Format::Tga, Quality::High);
+    write(&source, choice, &Encoders::default(), &path, &running()).unwrap();
+    assert_eq!(difference(&source, &bench.read(&path)).0, 0);
 }
