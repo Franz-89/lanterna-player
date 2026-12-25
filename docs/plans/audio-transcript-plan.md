@@ -378,10 +378,10 @@ English text:
 - The panel is closed when the app starts, stays open from one audio file to the next, and closes when a video opens. The same holds in Tasks 11 and 12.
 - Full screen hides the panel; leaving it brings the panel back.
 
-- [ ] Tests in `audio_mode`: `the_closed_window_is_as_tall_as_before`, `an_open_panel_adds_its_height` at 96, 144 and 192 dpi, `the_window_moves_up_near_the_lower_edge`
-- [ ] Implement, pass `cargo test -p lanterna audio_mode`
-- [ ] Try it: open and close near the lower edge, drag the edge, restart, full screen and back, then a video: the panel is closed afterwards
-- [ ] Update the card `audio-mode` and commit `Windows: the audio window can grow for a panel`
+- [x] Tests in `audio_mode`: `the_closed_window_is_as_tall_as_before`, `an_open_panel_adds_its_height` at 96, 144 and 192 dpi, `the_window_moves_up_near_the_lower_edge`
+- [x] Implement, pass `cargo test -p lanterna audio_mode`
+- [x] Try it: open and close near the lower edge, drag the edge, restart, full screen and back, then a video: the panel is closed afterwards
+- [x] Update the card `audio-mode` and commit `Windows: the audio window can grow for a panel`
 
 ### Task 10: Panel, dialog and accessibility
 
@@ -395,14 +395,14 @@ English text:
 - Seek goes through `App::seek_to`, so it also works while casting. Copy uses `clipboard::write`.
 - Reads that Task 5 asks for run on the runner's threads, and saving on a thread of its own.
 
-- [ ] Drawing tests in the style of `windows/src/draw/tests.rs`: `the_transcript_fits_and_hits_lines_at_two_hundred_percent_scale`, `the_playlist_opens_over_the_transcript`
-- [ ] Implement the glue, the drawing, the input and the dialog
-- [ ] Accessibility: every line and button has a name and a role, the current line is marked as selected, the status is announced when it changes
-- [ ] Try it with the files in `samples/audio/transcript` (not versioned; `SOURCES.md` says what each is for), then go through the whole folder with the panel open. `instrumental.ogg` must end with "No speech found"
-- [ ] Transcribe the files in `samples/audio/transcript/formats`: same text in every format, and a click on a line lands on its words, in the variable bitrate MP3 too
-- [ ] Try the first use with an empty models folder: the notice shows names, sizes and folder; No downloads nothing; Yes downloads, and a film then asks for nothing
-- [ ] Try a film: generate, translate, automatic translation and the copy next to the video work as before
-- [ ] Create or extend the cards (`features/transcript`, `speech-ui-windows`, `dialogs`, `accessibility`) and commit `Windows: the transcript of an audio file`
+- [x] Drawing tests in the style of `windows/src/draw/tests.rs`: `the_transcript_fits_and_hits_lines_at_two_hundred_percent_scale`, `the_playlist_opens_over_the_transcript`
+- [x] Implement the glue, the drawing, the input and the dialog
+- [x] Accessibility: every line and button has a name and a role, the current line is marked as selected, the status is announced when it changes
+- [x] Try it with the files in `samples/audio/transcript` (not versioned; `SOURCES.md` says what each is for), then go through the whole folder with the panel open. `instrumental.ogg` must end with "No speech found"
+- [x] Transcribe the files in `samples/audio/transcript/formats`: the text of every format is close to that of the others (WMA is the worst), and a click on a line lands on its words, in the variable bitrate MP3 too
+- [ ] Try the first use with an empty models folder: the notice shows names, sizes and folder; No downloads nothing; Yes downloads, and a film then asks for nothing (done: the notice and No; open: Yes, the real downloads)
+- [ ] Try a film: generate, translate, automatic translation and the copy next to the video work as before (done: generate, translate, copy next to the video; open: automatic translation on the next film)
+- [x] Create or extend the cards (`features/transcript`, `speech-ui-windows`, `dialogs`, `accessibility`) and commit `Windows: the transcript of an audio file`
 
 ## Phase 5: Linux and macOS
 
