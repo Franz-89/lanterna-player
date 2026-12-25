@@ -10,6 +10,9 @@ const MEMORY: u64 = 1024 * 1024 * 1024;
 /// The most workers for pictures and songs: more is slower.
 const MOST_LIGHT: usize = 8;
 
+/// The logical processors two videos need to be encoded by SVT-AV1 at once.
+const ENOUGH_FOR_TWO: usize = 8;
+
 /// How much of each kind of work runs at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -19,6 +22,10 @@ pub struct Limits {
     pub hardware: usize,
     /// Videos on the processor up to 1080p; a larger one runs alone.
     pub processor: usize,
+    /// Those of them that SVT-AV1 encodes.
+    pub av1: usize,
+    /// Bytes of memory for these together.
+    pub av1_memory: u64,
     /// Bytes of working memory for the pictures, and for the GIFs made of videos.
     pub memory: u64,
 }
@@ -34,6 +41,8 @@ impl Limits {
             light: (n / 2).clamp(1, MOST_LIGHT),
             hardware: 2,
             processor: 2,
+            av1: if n < ENOUGH_FOR_TWO { 1 } else { 2 },
+            av1_memory: u64::MAX,
             memory: MEMORY,
         }
     }
@@ -46,6 +55,8 @@ pub(crate) struct Need {
     /// Bytes of working memory counted against [`Limits::memory`], 0 for work that is not held to
     /// it; `None` when unknown, and the file then runs alone.
     pub memory: Option<u64>,
+    /// The bytes SVT-AV1 takes, 0 for work that is not its.
+    pub av1: u64,
     pub above_1080p: bool,
 }
 
@@ -83,6 +94,13 @@ fn fits(need: &Need, running: &[Need], limits: &Limits) -> bool {
             .try_fold(0u64, |sum, need| sum.checked_add(need.memory?))
             .is_some_and(|sum| sum <= limits.memory)
     };
+    let av1_fits = || {
+        let others = running.iter().filter(|need| need.av1 > 0);
+        let sum = others
+            .clone()
+            .fold(need.av1, |sum, need| sum.saturating_add(need.av1));
+        need.av1 == 0 || others.count() < limits.av1 && sum <= limits.av1_memory
+    };
     match need.lane {
         Lane::Light => running.len() < limits.light && memory_fits(),
         // The disk is the limit.
@@ -94,6 +112,7 @@ fn fits(need: &Need, running: &[Need], limits: &Limits) -> bool {
             };
             running.len() < most
                 && memory_fits()
+                && av1_fits()
                 && !need.above_1080p
                 && !running.iter().any(|need| need.above_1080p)
         }

@@ -96,6 +96,10 @@ pub enum Loss {
     Data,
     /// The picture is brought from HDR to normal colours.
     Hdr,
+    /// Sound tracks that can be neither copied nor decoded.
+    SoundTracks,
+    /// The picture is no longer see-through.
+    Alpha,
 }
 
 /// The plan for a file holding `facts`. A format the build cannot write is refused. `encoders` are

@@ -127,11 +127,11 @@ fn an_encoded_picture_is_made_even_and_keeps_its_times() {
         &line,
         &[
             "-c:v:0 h264_amf",
-            "-filter:v:0 crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,format=nv12",
+            "-filter:v:0 bwdif=mode=send_frame:deint=interlaced,crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,format=nv12",
             "-fps_mode:v:0 vfr -enc_time_base:v:0 demux",
         ],
     );
-    assert!(!line.contains("bwdif") && !line.contains("hvc1"), "{line}");
+    assert!(!line.contains("hvc1"), "{line}");
     facts.video_facts.interlaced = true;
     has(
         &output(&facts, Format::Mp4, Quality::High, &AMF),
@@ -141,14 +141,14 @@ fn an_encoded_picture_is_made_even_and_keeps_its_times() {
     has(
         &output(&facts, Format::Mp4, Quality::High, &MF),
         &[
-            "-filter:v:0 crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_range=limited,setparams=range=tv,format=nv12",
+            "-filter:v:0 bwdif=mode=send_frame:deint=interlaced,crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_range=limited,setparams=range=tv,format=nv12",
         ],
     );
     has(
         &output(&facts, Format::Mp4, Quality::High, &NONE),
         &[
             "-c:v:0 libsvtav1 -preset 8",
-            "-filter:v:0 crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,format=yuv420p10le",
+            "-filter:v:0 bwdif=mode=send_frame:deint=interlaced,crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,format=yuv420p10le",
             "-dolbyvision:v:0 0",
         ],
     );

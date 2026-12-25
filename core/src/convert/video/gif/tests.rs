@@ -66,7 +66,7 @@ fn the_command_reads_the_file_once_and_loops_for_ever() {
     assert_eq!(input(&gif), "-t 65");
     assert_eq!(
         said(&gif),
-        "-map 0:0 -filter:v:0 fps=12,\
+        "-map 0:0 -filter:v:0 bwdif=mode=send_frame:deint=interlaced,fps=12,\
          metadata=mode=add:key=n:value=1,metadata=mode=print:file='pipe\\:1':direct=1,\
          scale=w='min(480,round(iw*if(gt(sar,0),sar,1)))'\
          :h='max(1,round(ow*ih/(iw*if(gt(sar,0),sar,1))))':flags=lanczos,setsar=1,\
@@ -180,7 +180,7 @@ fn pictures_are_not_made_up_for_a_slow_source() {
         facts.media.video.as_mut().unwrap().fps = fps;
         let said = said(&work(&facts).1);
         assert!(
-            said.contains(&format!("-filter:v:0 {kept}metadata=")),
+            said.contains(&format!("deint=interlaced,{kept}metadata=")),
             "{fps:?}: {said}"
         );
     }

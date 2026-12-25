@@ -4627,3 +4627,125 @@ fn subtitle_lines_that_are_not_utf8_are_told() {
         }
     });
 }
+
+/// SVT-AV1 takes no more than 240 pictures a second, whatever the file has or claims.
+#[test]
+fn a_video_of_any_rate_goes_into_webm() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let made = |rate: u32, name: &str| {
+            let path = dir.path().join(name);
+            let graph = format!("testsrc2=s=160x120:r={rate}:d=1[v]");
+            let args = ["-map", "[v]", "-c:v", "mjpeg", "-f", "matroska"];
+            let status = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-filter_complex", &graph])
+                .args(args)
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            path
+        };
+        let slow = made(30, "slow.mkv");
+        let claims = dir.path().join("claims.mkv");
+        run(&ffmpeg, &slow, &["-c", "copy", "-r:v", "1000"], &claims);
+        let mut wrong = Vec::new();
+        for (source, pictures) in [
+            (made(480, "480.mkv"), 480),
+            (claims, 30),
+            // Its rate is told nowhere, and `ffmpeg` takes it for 90,000.
+            (fixture("uneven.ts"), 30),
+            (slow, 30),
+        ] {
+            let files = std::slice::from_ref(&source);
+            let out = tempfile::tempdir().unwrap();
+            let summary = videos(
+                &ffmpeg,
+                &lib,
+                files,
+                Format::WebM,
+                Quality::High,
+                out.path(),
+            );
+            let name = source.file_name().unwrap().to_owned();
+            if !summary.failed.is_empty() {
+                wrong.push(format!("{name:?}: {:?}", summary.failed));
+                continue;
+            }
+            let made = &summary.made[0];
+            let (before, after) = (
+                picture_times(&ffmpeg, &source),
+                picture_times(&ffmpeg, made),
+            );
+            assert_eq!(
+                (before.len(), after.len()),
+                (pictures, pictures),
+                "{name:?}"
+            );
+            let length = |times: &[f64]| times[times.len() - 1] - times[0];
+            let apart = (length(&before) - length(&after)).abs();
+            assert!(apart < 0.003, "{name:?}: {apart} s");
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// A recording may turn from progressive to interlaced, as television does between a film and a match.
+#[test]
+fn a_recording_that_turns_interlaced_shows_no_combs() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = dir.path().join("frame.png");
+        // A tall bar that moves: 9 pictures of 25 a second, then 10 made of 50 fields.
+        let source = fixture("turns-interlaced.ts");
+        let combs = |path: &Path| -> Vec<usize> {
+            let args = [
+                "-fps_mode",
+                "passthrough",
+                "-c:v",
+                "png",
+                "-pix_fmt",
+                "rgb24",
+            ];
+            run(
+                &ffmpeg,
+                path,
+                &[&args[..], &["-f", "image2pipe"]].concat(),
+                &scratch,
+            );
+            let all = fs::read(&scratch).unwrap();
+            let starts = (0..all.len()).filter(|&at| all[at..].starts_with(b"\x89PNG\r\n\x1a\n"));
+            starts
+                .map(|at| {
+                    let file = std::io::Cursor::new(&all[at..]);
+                    let mut reader = png::Decoder::new(file).read_info().unwrap();
+                    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+                    let row = reader.next_frame(&mut pixels).unwrap().width as usize * 3;
+                    // The bar is as high as the picture, so each row is the one above it.
+                    (row..pixels.len())
+                        .filter(|&at| pixels[at].abs_diff(pixels[at - row]) > 100)
+                        .count()
+                })
+                .collect()
+        };
+        let before = combs(&source);
+        assert!(before[..9].iter().all(|&n| n < 200), "{before:?}");
+        assert!(before[10..18].iter().all(|&n| n > 2000), "{before:?}");
+        for (format, quality) in [
+            (Format::WebM, Quality::High),
+            (Format::Mp4, Quality::Medium),
+            (Format::Gif, Quality::High),
+        ] {
+            let out = tempfile::tempdir().unwrap();
+            let files = std::slice::from_ref(&source);
+            let summary = videos(&ffmpeg, &lib, files, format, quality, out.path());
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            let after = combs(&made);
+            assert!(format == Format::Gif || after.len() == before.len());
+            // The bar jumps a little within a row where the two halves meet.
+            assert!(after.iter().all(|&n| n < 400), "{format:?}: {after:?}");
+        }
+    });
+}

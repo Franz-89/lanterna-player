@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::common::process::run_capture;
 use crate::media::encoders::{EncoderCaps, parse_encoder_list};
+use video::memory::Room;
 
 mod audio;
 mod batch;
@@ -54,11 +55,12 @@ pub enum Destination {
     Folder(PathBuf),
 }
 
-/// What this build can write, asked once and remembered.
+/// What this build can write, and what the computer has for it when it is asked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Capabilities {
     encoders: HashSet<String>,
     muxers: HashSet<String>,
+    room: Room,
 }
 
 impl Capabilities {
@@ -79,13 +81,17 @@ impl Capabilities {
             let muxers = scope.spawn(|| list("-muxers"));
             (list("-encoders"), muxers.join().unwrap_or_default())
         });
-        Capabilities::from_lists(&encoders, &muxers)
+        Capabilities {
+            room: Room::now(),
+            ..Capabilities::from_lists(&encoders, &muxers)
+        }
     }
 
     fn from_lists(encoders: &str, muxers: &str) -> Capabilities {
         Capabilities {
             encoders: parse_encoder_list(encoders),
             muxers: parse_muxer_list(muxers),
+            room: Room::default(),
         }
     }
 

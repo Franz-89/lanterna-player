@@ -10,6 +10,7 @@ use crate::media::encoders::{EncoderCaps, HwEncoder, OutVideo};
 
 pub(super) mod args;
 pub(super) mod gif;
+pub(super) mod memory;
 mod subtitles;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ pub(super) mod tonemap;
 
 pub(super) mod quality;
 
+use memory::Threads;
 use quality::Encoder;
 pub(crate) use subtitles::SubtitleAction;
 #[cfg(test)]
@@ -46,7 +48,8 @@ const MATROSKA_PCM: [&str; 3] = ["pcm_f64le", "pcm_alaw", "pcm_mulaw"];
 const NOT_IN_MATROSKA: [&str; 2] = ["pcm_f32be", "pcm_f64be"];
 /// The usual tags the muxer of MOV writes no more.
 const NOT_IN_MOV: [&str; 5] = ["album_artist", "composer", "lyrics", "track", "disc"];
-/// The most pictures a second that count for the floor of the cap: more is a mistake of the file.
+/// The most pictures a second SVT-AV1 takes, and that count for the floor of the cap: more is mostly a
+/// mistake of the file.
 const MOST_FPS: f64 = 240.0;
 /// Whether VideoToolbox takes a level of quality, which it does only on Apple silicon. An Intel Mac
 /// encodes on the processor.
@@ -123,6 +126,35 @@ impl VideoPlan {
     }
 }
 
+/// Which pictures have their two fields made into one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Deinterlace {
+    No,
+    /// Those that say to be interlaced.
+    Marked,
+    Every,
+}
+
+impl Deinterlace {
+    /// Every one where the first is interlaced. A recording that starts progressive may become so,
+    /// but not in every codec, and one that is turned is of a phone.
+    fn of(facts: &MediaFacts, codec: &VideoCodec) -> Deinterlace {
+        use VideoCodec::*;
+        let may_be = match codec {
+            Mpeg2 | H264 | Vc1 => true,
+            Other(name) => name == "dvvideo",
+            _ => false,
+        };
+        if facts.video_facts.interlaced {
+            Deinterlace::Every
+        } else if may_be && facts.video_facts.rotation == 0 {
+            Deinterlace::Marked
+        } else {
+            Deinterlace::No
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum VideoAction {
     Copy {
@@ -139,6 +171,10 @@ pub(crate) struct VideoEncode {
     pub stream: i64,
     pub source_codec: VideoCodec,
     pub encoder: Encoder,
+    /// Of SVT-AV1 only.
+    pub threads: Option<Threads>,
+    /// The pictures a second it is told, where `ffmpeg` would tell it more than it takes.
+    pub told_fps: Option<u32>,
     /// What a hardware encoder is asked for; SVT-AV1 makes AV1 whatever this says.
     pub codec: OutVideo,
     pub ten_bit: bool,
@@ -152,7 +188,7 @@ pub(crate) struct VideoEncode {
     pub height: u32,
     /// Degrees clockwise to turn the pixels by.
     pub rotation: u16,
-    pub deinterlace: bool,
+    pub deinterlace: Deinterlace,
     /// The range the new picture keeps: that of the source, or of the base under Dolby Vision.
     pub hdr: Hdr,
     /// What the new picture is to say of its colours.
@@ -359,14 +395,25 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
                     }
                     chosen => chosen,
                 };
-                match chosen {
-                    Ok(chosen) => Some(VideoAction::Encode(VideoEncode {
-                        hdr: range,
-                        colour: colour_of(facts, range),
-                        ..encode(facts, picture, stream, size, chosen, choice.quality)
-                    })),
+                let chosen = match chosen {
+                    Ok(chosen) => chosen,
                     Err(refusal) => return Plan::Refuse(refusal),
-                }
+                };
+                let threads = match chosen.encoder {
+                    Encoder::SvtAv1 => match memory::threads(size, chosen.ten_bit, caps.room) {
+                        None => return Plan::Refuse(Refusal::NoMemory),
+                        threads => threads,
+                    },
+                    Encoder::Hardware(_) => None,
+                };
+                let told_fps = told_fps(chosen.encoder, picture.fps);
+                Some(VideoAction::Encode(VideoEncode {
+                    hdr: range,
+                    colour: colour_of(facts, range),
+                    threads,
+                    told_fps,
+                    ..encode(facts, picture, stream, size, chosen, choice.quality)
+                }))
             }
         }
     };
@@ -762,21 +809,37 @@ fn encode(
 ) -> VideoEncode {
     let pixels = u64::from(picture.width) * u64::from(picture.height);
     let fps = picture.fps.unwrap_or(USUAL_FPS).min(MOST_FPS);
+    let too_fast =
+        chosen.encoder == Encoder::SvtAv1 && picture.fps.is_some_and(|fps| fps > MOST_FPS);
     VideoEncode {
         stream,
         source_codec: picture.codec.clone(),
         encoder: chosen.encoder,
+        threads: None,
+        told_fps: None,
         codec: chosen.codec,
         ten_bit: chosen.ten_bit,
         quality,
-        source_bitrate: facts.video_facts.bitrate,
+        // A cap is spread over the pictures a second the encoder is told, and a file that claims so
+        // many may have far fewer: they would get next to nothing.
+        source_bitrate: facts.video_facts.bitrate.filter(|_| !too_fast),
         pixels_per_second: (pixels as f64 * fps).round() as u64,
         width,
         height,
         rotation: facts.video_facts.rotation,
-        deinterlace: facts.video_facts.interlaced,
+        deinterlace: Deinterlace::of(facts, &picture.codec),
         hdr: picture.hdr,
         colour: Colour::default(),
+    }
+}
+
+/// See [`VideoEncode::told_fps`]. Of a file that says no rate `ffmpeg` may take the units of its times
+/// for one.
+fn told_fps(encoder: Encoder, fps: Option<f64>) -> Option<u32> {
+    match (encoder, fps) {
+        (Encoder::Hardware(_), _) => None,
+        (Encoder::SvtAv1, Some(fps)) => (fps > MOST_FPS).then_some(MOST_FPS as u32),
+        (Encoder::SvtAv1, None) => Some(USUAL_FPS as u32),
     }
 }
 

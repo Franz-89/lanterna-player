@@ -8,8 +8,9 @@ use super::*;
 use crate::cast::media::{Container, Hdr, VideoCodec};
 use crate::common::process::ENOUGH;
 use crate::convert::paths;
+use crate::convert::video::memory::Threads;
 use crate::convert::video::quality::Encoder;
-use crate::convert::video::{VideoAction, VideoEncode};
+use crate::convert::video::{Deinterlace, VideoAction, VideoEncode};
 use crate::convert::{Format, Refusal, libmpv};
 use crate::media::encoders::{HwEncoder, OutVideo};
 
@@ -796,6 +797,8 @@ fn into_av1() -> VideoPlan {
         stream: 0,
         source_codec: VideoCodec::H264,
         encoder: Encoder::SvtAv1,
+        threads: None,
+        told_fps: None,
         codec: OutVideo::H264,
         ten_bit: false,
         quality: Quality::Small,
@@ -804,7 +807,7 @@ fn into_av1() -> VideoPlan {
         width: 640,
         height: 360,
         rotation: 0,
-        deinterlace: false,
+        deinterlace: Deinterlace::No,
         hdr: Hdr::Sdr,
         colour: Default::default(),
     }))
@@ -871,7 +874,7 @@ fn a_gif() -> Task {
     Task::Gif(Gif {
         stream: 0,
         rotation: 0,
-        deinterlace: false,
+        deinterlace: Deinterlace::No,
         colour: Default::default(),
         tone: None,
         fast: true,
@@ -1244,7 +1247,7 @@ fn the_memory_of_a_gif_is_counted() {
     let gif = Gif {
         stream: 0,
         rotation: 0,
-        deinterlace: false,
+        deinterlace: Deinterlace::No,
         colour: Default::default(),
         tone: None,
         fast: true,
@@ -1293,4 +1296,39 @@ fn a_chosen_folder_that_disappears_is_not_taken_for_a_missing_original() {
             assert!(summary.folder_gone, "{name}");
         }
     });
+}
+
+#[test]
+fn svt_av1_makes_one_video_at_a_time_while_a_film_plays() {
+    let VideoAction::Encode(encode) = into_av1().video.unwrap() else {
+        panic!("not encoded");
+    };
+    let plan = into_webm(VideoAction::Encode(VideoEncode {
+        threads: Some(Threads {
+            level: None,
+            memory: 1 << 30,
+        }),
+        ..encode
+    }));
+    let work = Work {
+        lane: Lane::Processor,
+        lost: Vec::new(),
+        seconds: None,
+        bytes: None,
+        task: Task::Video(Box::new(plan)),
+    };
+    let need = need_of(&work);
+    assert_eq!(need.av1, 1 << 30);
+    let limits = Limits {
+        av1_memory: 2 << 30,
+        ..Limits::for_processors(12)
+    };
+    for (playing, second) in [(false, Some(0)), (true, None)] {
+        let queue = Queue {
+            playing,
+            ..Queue::default()
+        };
+        let found = lanes::next(&[need], &[need], &queue.limits(&limits));
+        assert_eq!(found, second, "{playing}");
+    }
 }

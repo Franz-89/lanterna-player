@@ -6,6 +6,7 @@ fn need(lane: Lane) -> Need {
     Need {
         lane,
         memory: Some(0),
+        av1: 0,
         above_1080p: false,
     }
 }
@@ -109,4 +110,24 @@ fn unknown_memory_runs_alone() {
     assert_eq!(next(&[unknown], &[], &twelve()), Some(0));
     assert_eq!(next(&[unknown], &[small], &twelve()), None);
     assert_eq!(next(&[small], &[unknown], &twelve()), None);
+}
+
+#[test]
+fn two_videos_by_svt_av1_run_together_where_the_computer_has_enough_for_both() {
+    let av1 = Need {
+        av1: 2 * GIB,
+        ..need(Lane::Processor)
+    };
+    let with = |processors, av1_memory| Limits {
+        av1_memory,
+        ..Limits::for_processors(processors)
+    };
+    assert_eq!(next(&[av1], &[av1], &with(12, 4 * GIB)), Some(0));
+    assert_eq!(next(&[av1], &[av1], &with(12, 4 * GIB - 1)), None);
+    assert_eq!(next(&[av1], &[av1], &with(8, u64::MAX)), Some(0));
+    assert_eq!(next(&[av1], &[av1], &with(7, u64::MAX)), None);
+    // Alone it always runs, and a GIF is none of it.
+    assert_eq!(next(&[av1], &[], &with(4, 0)), Some(0));
+    let gif = need(Lane::Processor);
+    assert_eq!(next(&[gif], &[gif], &with(4, 0)), Some(0));
 }

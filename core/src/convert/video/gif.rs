@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::args::{Args, deinterlacing, set_colours, turning, unturned};
-use super::{CAMERA_360, colour_of};
+use super::{CAMERA_360, Deinterlace, colour_of};
 
 use super::tonemap::{Curve, Tone, lut};
 use crate::cast::media::Hdr;
@@ -40,7 +40,7 @@ const DECODER: u64 = 50;
 pub(crate) struct Gif {
     pub stream: i64,
     pub rotation: u16,
-    pub deinterlace: bool,
+    pub deinterlace: Deinterlace,
     /// What the source is to say of its colours.
     pub colour: Colour,
     /// The HDR it is brought from.
@@ -160,7 +160,7 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
         task: Task::Gif(Gif {
             stream,
             rotation,
-            deinterlace: facts.video_facts.interlaced,
+            deinterlace: Deinterlace::of(facts, &picture.codec),
             colour,
             tone: curve.map(|curve| Tone::of(curve, facts.video_facts.peak_nits)),
             fast: picture.fps.is_some_and(|fps| fps >= RATE),

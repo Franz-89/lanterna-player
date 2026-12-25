@@ -986,7 +986,9 @@ fn next_loss(loss: Loss) -> Option<Loss> {
         Spherical => Forced,
         Forced => Data,
         Data => Hdr,
-        Hdr => return None,
+        Hdr => SoundTracks,
+        SoundTracks => Alpha,
+        Alpha => return None,
     })
 }
 
@@ -1002,7 +1004,8 @@ fn next_refusal(refusal: &Refusal) -> Option<Refusal> {
         Network => Unreadable(String::new()),
         Unreadable(_) => NotOffered(Format::Mp4),
         NotOffered(_) => NeedsHardware,
-        NeedsHardware => Hdr,
+        NeedsHardware => NoMemory,
+        NoMemory => Hdr,
         Hdr => DolbyVisionOnly,
         DolbyVisionOnly => Camera360,
         Camera360 => TooLongForGif,

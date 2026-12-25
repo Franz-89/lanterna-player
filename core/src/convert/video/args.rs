@@ -6,7 +6,7 @@ use std::path::Path;
 use super::super::Format;
 use super::super::read::Colour;
 use super::quality::{Encoder, quality_args};
-use super::{AudioAction, VideoAction, VideoEncode, VideoPlan};
+use super::{AudioAction, Deinterlace, VideoAction, VideoEncode, VideoPlan};
 use crate::cast::media::{Container, VideoCodec};
 use crate::media::encoders::{Host, HwEncoder, OutVideo, VAAPI_DEVICE, decode_args, pixel_format};
 
@@ -185,7 +185,7 @@ pub(in crate::convert) fn args(
 /// The input arguments that keep `ffmpeg` from turning a picture the filters turn. An interlaced
 /// one is turned by the filters, after its fields are joined: `ffmpeg` is told that it is upright,
 /// which also takes the turn out of the new header. Any other it turns by itself, mirrored too.
-pub(super) fn unturned(stream: i64, deinterlace: bool, rotation: u16) -> Vec<String> {
+pub(super) fn unturned(stream: i64, deinterlace: Deinterlace, rotation: u16) -> Vec<String> {
     match turning(deinterlace, rotation) {
         Some(_) => vec![format!("-display_rotation:{stream}"), "0".into()],
         None => Vec::new(),
@@ -193,16 +193,22 @@ pub(super) fn unturned(stream: i64, deinterlace: bool, rotation: u16) -> Vec<Str
 }
 
 /// One picture for each pair of fields: the frame rate does not change.
-pub(super) fn deinterlacing(deinterlace: bool) -> Option<&'static str> {
-    deinterlace.then_some("bwdif=mode=send_frame")
+pub(super) fn deinterlacing(deinterlace: Deinterlace) -> Option<&'static str> {
+    match deinterlace {
+        Deinterlace::No => None,
+        // The others go on as they are, at no cost that could be measured.
+        Deinterlace::Marked => Some("bwdif=mode=send_frame:deint=interlaced"),
+        Deinterlace::Every => Some("bwdif=mode=send_frame"),
+    }
 }
 
 /// The filter that turns the picture, where the filters do it and not `ffmpeg` before them.
-pub(super) fn turning(deinterlace: bool, rotation: u16) -> Option<&'static str> {
+pub(super) fn turning(deinterlace: Deinterlace, rotation: u16) -> Option<&'static str> {
+    let by_filters = deinterlace == Deinterlace::Every;
     match rotation {
-        90 if deinterlace => Some("transpose=clock"),
-        180 if deinterlace => Some("hflip,vflip"),
-        270 if deinterlace => Some("transpose=cclock"),
+        90 if by_filters => Some("transpose=clock"),
+        180 if by_filters => Some("hflip,vflip"),
+        270 if by_filters => Some("transpose=cclock"),
         _ => None,
     }
 }
@@ -222,6 +228,19 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quick
         encode.source_bitrate,
         Some(encode.pixels_per_second),
     ));
+    let level = encode.threads.and_then(|threads| threads.level);
+    let more: Vec<String> = [
+        level.map(|level| format!("lp={level}")),
+        encode
+            .told_fps
+            .map(|fps| format!("fps-num={fps}:fps-denom=1")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !more.is_empty() {
+        add(output, &["-svtav1-params", &more.join(":")]);
+    }
     let mut filters = Vec::new();
     filters.extend(deinterlacing(encode.deinterlace).map(String::from));
     filters.extend(turning(encode.deinterlace, encode.rotation).map(String::from));

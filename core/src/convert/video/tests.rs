@@ -6,7 +6,7 @@ use crate::cast::media::{AudioStream, CastMedia, SubtitleStream, VideoStream};
 use crate::convert::read::{AudioFacts, Cover, DolbyVision, Reader, VideoFacts};
 use crate::convert::{Capabilities, Quality, libmpv, paths};
 use crate::engine::mpv::MpvLib;
-use crate::media::encoders::HwSupport;
+use crate::media::encoders::{Host, HwSupport};
 
 pub(super) fn caps() -> Capabilities {
     caps_without("")
@@ -489,6 +489,8 @@ fn the_encoder_is_told_what_it_needs_of_the_picture() {
             stream: 0,
             source_codec: VideoCodec::Mpeg2,
             encoder: Encoder::Hardware(HwEncoder::Amf),
+            threads: None,
+            told_fps: None,
             codec: OutVideo::H264,
             ten_bit: false,
             quality: Quality::Small,
@@ -497,7 +499,7 @@ fn the_encoder_is_told_what_it_needs_of_the_picture() {
             width: 1920,
             height: 1078,
             rotation: 90,
-            deinterlace: true,
+            deinterlace: Deinterlace::Every,
             hdr: Hdr::Sdr,
             colour: Default::default(),
         }))
@@ -1261,5 +1263,96 @@ fn what_was_cut_out_is_not_copied_into_a_format_that_would_show_it() {
             panic!("{name} is copied");
         };
         assert_eq!(args[1], "flac", "{name}");
+    }
+}
+
+#[test]
+fn svt_av1_works_as_much_at_once_as_the_memory_allows() {
+    use crate::common::memory::Memory;
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let facts = of_size(3840, 2160);
+    let with = |total: u64, free: u64| Capabilities {
+        room: memory::Room {
+            processors: 12,
+            memory: Some(Memory {
+                total: total * GIB,
+                free: free * GIB,
+            }),
+        },
+        ..caps()
+    };
+    let plan = |format, encoders, caps: &Capabilities| {
+        let quality = Quality::Medium;
+        plan_video(&facts, Choice { format, quality }, caps, encoders)
+    };
+    let level = |caps: &Capabilities| match plan(Format::WebM, &NONE, caps) {
+        Plan::Work(work) => {
+            let encode = streams(&work).encoded().unwrap();
+            assert!(encode.threads.unwrap().memory > GIB);
+            let args = args::args(streams(&work), Host::Windows, false, false, &[]).output;
+            let at = args.iter().position(|arg| arg == "-svtav1-params");
+            at.map(|at| args[at + 1].to_str().unwrap().to_string())
+        }
+        other => panic!("no work: {other:?}"),
+    };
+    assert_eq!(level(&caps()), None);
+    assert_eq!(level(&with(32, 16)), None);
+    assert_eq!(level(&with(16, 4)).as_deref(), Some("lp=3"));
+    let small = with(3, 1);
+    assert_eq!(word(&plan(Format::WebM, &NONE, &small)), "NoMemory");
+    // The card needs none of it, and says so where it fails.
+    let Plan::Work(on_card) = plan(Format::Mp4, &AMF, &small) else {
+        panic!("no work");
+    };
+    let without = streams(&on_card).without_card.as_deref();
+    assert_eq!(without, Some(&Err(Refusal::NoMemory)));
+}
+
+#[test]
+fn svt_av1_is_told_no_more_pictures_a_second_than_it_takes() {
+    let encoded = |fps, encoders| {
+        let mut facts = film();
+        picture(&mut facts).fps = fps;
+        let work = work(&facts, Format::Mp4, Quality::Medium, encoders);
+        streams(&work).encoded().unwrap().clone()
+    };
+    for (fps, told, capped) in [
+        (Some(25.0), None, true),
+        (Some(240.0), None, true),
+        (Some(480.0), Some(240), false),
+        (Some(1000.0), Some(240), false),
+        (None, Some(30), true),
+    ] {
+        let by_processor = encoded(fps, &NONE);
+        assert_eq!(by_processor.told_fps, told, "{fps:?}");
+        assert_eq!(by_processor.source_bitrate.is_some(), capped, "{fps:?}");
+        let on_card = encoded(fps, &AMF);
+        assert_eq!(
+            (on_card.told_fps, on_card.source_bitrate.is_some()),
+            (None, true)
+        );
+    }
+}
+
+#[test]
+fn a_picture_that_may_turn_interlaced_is_watched_for_it() {
+    use VideoCodec::*;
+    for (codec, interlaced, rotation, expected) in [
+        (Mpeg2, true, 0, Deinterlace::Every),
+        (Hevc, true, 90, Deinterlace::Every),
+        (Mpeg2, false, 0, Deinterlace::Marked),
+        (H264, false, 0, Deinterlace::Marked),
+        (H264, false, 90, Deinterlace::No),
+        (Vc1, false, 0, Deinterlace::Marked),
+        (Other("dvvideo".into()), false, 0, Deinterlace::Marked),
+        (Hevc, false, 0, Deinterlace::No),
+        (Other("prores".into()), false, 0, Deinterlace::No),
+    ] {
+        let mut facts = of_codec(codec.clone());
+        facts.video_facts.interlaced = interlaced;
+        facts.video_facts.rotation = rotation;
+        let work = work(&facts, Format::Mp4, Quality::Small, &AMF);
+        let found = streams(&work).encoded().unwrap().deinterlace;
+        assert_eq!(found, expected, "{codec:?}");
     }
 }

@@ -35,6 +35,8 @@ pub enum Refusal {
     NotOffered(Format),
     /// The format needs a video encoder of the graphics card or the system, and there is none.
     NeedsHardware,
+    /// The computer has too little memory to encode a picture of this size.
+    NoMemory,
     /// The format cannot keep HDR here, and HDR is never turned into normal colours.
     Hdr,
     /// Dolby Vision with no base of normal colours: it can only be copied.

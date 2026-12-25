@@ -760,6 +760,7 @@ impl Queue {
         };
         Limits {
             hardware,
+            av1: if self.playing { 1 } else { limits.av1 },
             ..*limits
         }
     }
@@ -789,8 +790,15 @@ fn need_of(work: &Work) -> Need {
     };
     Need {
         lane: work.lane,
-        // Of sound and video no memory is counted: what they take is small.
+        // Of sound and of video on the card none is counted: what they take is small.
         memory: Some(memory),
+        av1: match &work.task {
+            Task::Video(plan) => plan
+                .encoded()
+                .and_then(|encode| encode.threads)
+                .map_or(0, |threads| threads.memory),
+            _ => 0,
+        },
         above_1080p,
     }
 }
@@ -1029,6 +1037,20 @@ impl Shared {
         asked.as_ref().map_err(Failure::clone)
     }
 
+    /// The limits of the batch, with the memory that was free when it started.
+    fn limits(&self) -> Limits {
+        let asked = self
+            .capabilities
+            .get()
+            .and_then(|asked| asked.as_ref().ok());
+        Limits {
+            av1_memory: asked
+                .and_then(|capabilities| capabilities.room.memory)
+                .map_or(self.limits.av1_memory, |memory| memory.free),
+            ..self.limits
+        }
+    }
+
     /// The next thing for a worker to do, waiting until there is one; `None` when there is none
     /// left.
     fn take(&self) -> Option<Step> {
@@ -1052,7 +1074,7 @@ impl Shared {
             let needs: Vec<Need> = queue.waiting.iter().map(Job::need).collect();
             let running: Vec<Need> = queue.running.iter().map(|running| running.need).collect();
             // The other lanes wait until every file is planned.
-            if let Some(next) = lanes::next(&needs, &running, &queue.limits(&self.limits))
+            if let Some(next) = lanes::next(&needs, &running, &queue.limits(&self.limits()))
                 .filter(|&next| all_read || needs[next].lane == Lane::Light)
             {
                 let mut job = queue.waiting.remove(next);
