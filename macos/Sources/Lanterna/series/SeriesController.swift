@@ -233,6 +233,14 @@ final class SeriesController {
             cancelCountdown()
             restoreVolume()
         }
+        tickNow()
+    }
+
+    /// Another file is on its way, or no longer: the buttons hide and the countdowns hold in between.
+    func loadingChanged() { tickNow() }
+
+    /// Decides about the buttons at once instead of at the next beat of the clock.
+    private func tickNow() {
         if controls.hasMedia, timer != nil || needsTimer {
             tick()
             ensureTimer()
@@ -253,7 +261,7 @@ final class SeriesController {
     var promptsAllowed: Bool {
         LanternaCore.promptsAllowed(
             facts: PromptFacts(
-                hasMedia: controls.hasMedia, loading: false, seriesProfile: controls.profile.series, pip: controls.window.isPip,
+                hasMedia: controls.hasMedia, loading: controls.player?.loading ?? false, seriesProfile: controls.profile.series, pip: controls.window.isPip,
                 casting: controls.cast.isActive, eofReached: controls.state.eofReached, overlayOpen: overlayOpen,
                 questionOpen: hooks.questionOpen()))
     }

@@ -231,6 +231,8 @@ impl Inner {
         self.focus_clear();
         self.set_hot(None);
         self.hide_tooltip();
+        // The panel is open by now: nothing of the transcript stays hot, nor its tooltip.
+        self.transcript_hover(None);
         self.s.borrow_mut().panel_pressed = None;
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         let top = self.panel_top();

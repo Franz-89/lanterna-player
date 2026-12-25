@@ -13,12 +13,12 @@ mod ui;
 use std::time::Instant;
 
 use lanterna_core::panels::transcript::{Message, Notice, Outcome, Part, View};
-use lanterna_core::settings::Settings;
 use lanterna_core::speech::run::SpeechEvent;
 use lanterna_core::subtitles::controller::{Change, Notice as SubtitleNotice};
 use lanterna_core::subtitles::source::audio_stream_index;
 use lanterna_core::transcript;
 use lanterna_core::transcript::controller::{Action, Controller, Input, Media};
+use lanterna_core::transcript::shell::{self, Loads, News};
 use lanterna_core::{MediaInfo, MediaProfile, SeekPrecision};
 
 use crate::app::{App, Drag};
@@ -99,104 +99,6 @@ impl TranscriptUi {
     }
 }
 
-/// The load the controller counts by, as it was last told, and whether another file is being
-/// opened.
-#[derive(Default)]
-struct Loads {
-    number: u64,
-    opening: bool,
-}
-
-impl Loads {
-    /// True when the panel shows, or is about to show, another file than before.
-    fn told(&mut self, input: &Input<'_>) -> bool {
-        // The next file of a list comes without having been announced.
-        let another = match *input {
-            Input::Opening { .. } | Input::Closed { .. } => true,
-            Input::Loaded { file, .. } => file != self.number,
-            _ => false,
-        };
-        match *input {
-            Input::Opening { file } => (self.number, self.opening) = (file, true),
-            Input::OpenRefused { loading } => self.opening &= loading,
-            Input::Loaded { file, .. } | Input::Closed { file } => {
-                (self.number, self.opening) = (file, false);
-            }
-            _ => {}
-        }
-        another
-    }
-
-    /// The number to tell the loaded file again with, for the controller to take it as the same
-    /// one; `None` while another file is being opened.
-    fn again(&self) -> Option<u64> {
-        (!self.opening).then_some(self.number)
-    }
-}
-
-/// What a report of the player says about the loaded file that the controller has not heard.
-#[derive(Debug, PartialEq)]
-enum News {
-    /// The length became known: the file is told again, as the load of this number.
-    Length(u64),
-    Stream(u32),
-}
-
-fn news(
-    media: &Media,
-    duration: f64,
-    same_path: bool,
-    stream: Option<u32>,
-    again: Option<u64>,
-) -> Option<News> {
-    if media.duration <= 0.0
-        && duration > 0.0
-        && same_path
-        && let Some(number) = again
-    {
-        return Some(News::Length(number));
-    }
-    stream
-        .filter(|_| stream != media.audio_index)
-        .map(News::Stream)
-}
-
-/// Writes the language chosen among `actions` into the settings; true when there was one. It comes
-/// before anything else of them: the next `Surroundings` of the controller must carry it, or the
-/// old language comes back and drops the translation just asked for.
-fn keep_language(settings: &mut Settings, actions: &[Action]) -> bool {
-    let mut kept = false;
-    for action in actions {
-        if let Action::KeepTranscriptLanguage(code) = action {
-            settings.transcript_language = Some(code.clone());
-            kept = true;
-        }
-    }
-    kept
-}
-
-/// The ids of what Copy and Save came to: they are announced when they show, not as states.
-const NOTICES: [&str; 4] = [
-    "transcript_copied",
-    "transcript_copy_failed",
-    "transcript_saved",
-    "transcript_save_failed",
-];
-
-/// What to tell a screen reader when the panel says `now` and it was last told `said`: the message
-/// to announce and what it has been told then. A percent that moves is the same message.
-fn worth_saying(said: Option<Message>, now: Option<Message>) -> (Option<Message>, Option<Message>) {
-    let same = |a: Message, b: Message| match (a, b) {
-        (Message::Percent(a, _), Message::Percent(b, _)) => a == b,
-        (a, b) => a == b,
-    };
-    match now {
-        Some(Message::Text(id)) if NOTICES.contains(&id) => (None, said),
-        Some(now) if said.is_some_and(|said| same(said, now)) => (None, Some(now)),
-        now => (now, now),
-    }
-}
-
 impl App {
     // ------------------------------------------------------------------ what happens
 
@@ -261,7 +163,7 @@ impl App {
                 .filter(|info| info.path == media.path)
                 .and_then(|info| audio_stream_index(&info.tracks, self.st.audio_track));
             let same_path = self.st.path.as_ref() == Some(&media.path);
-            match news(media, duration, same_path, stream, again) {
+            match shell::news(media, duration, same_path, stream, again) {
                 Some(News::Length(number)) => {
                     media.duration = duration;
                     media.audio_index = stream.or(media.audio_index);
@@ -298,7 +200,7 @@ impl App {
 
     fn transcript_do(&mut self, actions: Vec<Action>) {
         let mut changed = false;
-        let kept = keep_language(&mut self.settings, &actions);
+        let kept = shell::keep_language(&mut self.settings, &actions);
         for action in actions {
             match action {
                 Action::Recognise(request) => self
@@ -372,7 +274,7 @@ impl App {
             buttons: model.buttons().collect(),
             message: now.is_some(),
         };
-        let (say, said) = worth_saying(self.transcript.said, now);
+        let (say, said) = shell::worth_saying(self.transcript.said, now);
         self.transcript.said = said;
         if let Some(message) = say {
             self.uia_announce(&message_text(message));
@@ -411,13 +313,13 @@ impl App {
     fn transcript_notice(&mut self, notice: Notice) {
         let Some(view) = self.ui.as_mut().and_then(|u| u.transcript.as_mut()) else {
             // The panel was closed meanwhile: the pill over the player says it.
-            let text = message_text(Message::Text(notice_id(notice)));
+            let text = message_text(Message::Text(notice.id()));
             self.osd(Osd::Message(text));
             self.flush();
             return;
         };
         view.measured(|model, measure| model.show_notice(notice, Instant::now(), measure));
-        self.uia_announce(&message_text(Message::Text(notice_id(notice))));
+        self.uia_announce(&message_text(Message::Text(notice.id())));
         self.transcript_changed();
     }
 
@@ -458,15 +360,6 @@ impl App {
     pub(crate) fn transcript_ask(&mut self, input: Input<'_>) {
         self.transcript_surroundings();
         self.transcript_tell(input);
-    }
-}
-
-fn notice_id(notice: Notice) -> &'static str {
-    match notice {
-        Notice::Copied => NOTICES[0],
-        Notice::CopyFailed => NOTICES[1],
-        Notice::Saved => NOTICES[2],
-        Notice::SaveFailed => NOTICES[3],
     }
 }
 

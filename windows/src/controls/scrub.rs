@@ -139,7 +139,7 @@ impl App {
         let v = v.clamp(0.0, VOLUME_MAX);
         self.st.volume = v;
         self.engine.run_keyed("volume", move |p| p.set_volume(v));
-        if unmute && self.st.muted && v > 0.0 {
+        if lanterna_core::volume_unmutes(v, unmute) && self.st.muted {
             self.st.muted = false;
             self.engine.run("unmute", |p| p.set_muted(false));
         }

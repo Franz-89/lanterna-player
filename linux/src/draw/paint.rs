@@ -370,7 +370,12 @@ impl<'a> Painter<'a> {
 
     /// A picture scaled to `r` with rounded corners.
     pub fn image(&self, texture: &gdk::Texture, r: Rect, radius: f32) {
-        self.snap.push_rounded_clip(&rounded(r, radius));
+        self.image_in(texture, r, r, radius);
+    }
+
+    /// A picture scaled to `r`, shown only inside `frame` with rounded corners.
+    pub fn image_in(&self, texture: &gdk::Texture, r: Rect, frame: Rect, radius: f32) {
+        self.snap.push_rounded_clip(&rounded(frame, radius));
         self.snap.append_texture(texture, &graphene_rect(r));
         self.snap.pop();
     }

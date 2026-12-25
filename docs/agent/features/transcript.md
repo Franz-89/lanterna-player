@@ -5,16 +5,17 @@ description: The text of an audio file with its translation - the state machine 
 tags: [speech, transcript, audio, srt, state-machine, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:36:47+01:00
+timestamp: 2026-12-25T01:56:50+01:00
 covers: [core/src/transcript/**, core/src/panels/transcript.rs, core/src/panels/transcript/**]
-src_hash: 1782f6bfd6b8
+src_hash: 1f9f2077e6f1
 ---
 PURPOSE: the text of an audio file (interview, podcast, voice memo) with its translation, to read while listening, copy and save; over the recognition and translation of `core/src/speech`, the same for the three apps.
 ENTRY: core/src/transcript/controller.rs (`Controller::on`, the entry, the recognition, `status`, `lines`, `current`, `can_save`, `busy`, `asks`), controller/types.rs (`Input`, `Action`, `Media`, `Status`, `Unavailable`, `Translation`, `FIRST_SESSION`, `Owner`, `owner`)
 - translation: controller/translation.rs (`translation`, `translate`, `look_up_translation`, `text_grew` over `speech::follow::Follow`, `translate_event`)
 - what the runs are asked with: transcript/mod.rs `caller` (the words of the download questions, "lines of a transcript" for the prompt, `phrases` of at most 120 wide and 12 s, nothing saved on completion)
 - phrases: core/src/transcript/lines.rs (`Line`, `join`, `line_at`, `to_txt`, `to_srt`)
-- saving: core/src/transcript/save.rs (`Format`, `format_of`, `suggested_name`, `save`)
+- saving: core/src/transcript/save.rs (`Format`, `format_of`, `suggested_name`, `save`, `save_in_place` for a portal path)
+- around the controller: core/src/transcript/shell.rs (`Loads`, `news`, `keep_language`, `worth_saying`): used by the Windows and Linux apps
 - panel: core/src/panels/transcript.rs (`TranscriptPanel`, `View`, `Part`, `Outcome`, `PanelKey`, `Message`, `Label`, `Notice`, `View::of`)
 FLOW:
 1. The app reports `Input::Surroundings` (settings, interface language, casting, `models_deleting`) when they change, the file (`Opening`, `Loaded`, `OpenRefused`, `Closed` with the number of `events::file_changed`), the audio stream, the position, the buttons and the events that `owner` gives to the transcript. There is no driver: the app carries `Recognise`, `Translate`, the stops, the lookups and `ReadCues` out with `speech::runner::Runner`, keeps `KeepTurboSpeed` and `KeepCpuCheck` in the settings, says `ModelsBusy` with the words of the subtitles' `Notice::ModelsBusy`, and draws the read-only answers again on `Changed`.
@@ -61,4 +62,4 @@ GOTCHAS:
 - Wiring of the two machines: after carrying out the transcript's actions, and before the next event, the app reports the new `busy()` to the subtitles as `Surroundings::models_in_use`, so that no run of theirs started by itself takes the place of one of the transcript; after carrying out the subtitles' actions it reports their `deleting()` here.
 - `controller/tests/random.rs` plays random orders from fixed seeds and checks what must always hold (never two runs of a kind, no run that was not asked for, `busy` as asked for, a whole text stays whole, no lines of another file, language or stream). A new input or action belongs in it.
 CHANGE: a new rule → `controller.rs` or `controller/translation.rs` with a test that replays the order of events (`controller/tests*`); a new effect → `Action` and all three apps; a new panel state → `panels/transcript/footer.rs` and `tests/states.rs`. Verify: `cargo test -p lanterna-core --lib transcript`
-SEE: features/transcript-windows, features/transcript-macos, features/speech-generation, features/speech-translation, features/speech-controller, features/panel-models
+SEE: features/transcript-windows, features/transcript-macos, features/transcript-linux, features/speech-generation, features/speech-translation, features/speech-controller, features/panel-models

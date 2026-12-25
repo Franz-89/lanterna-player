@@ -128,11 +128,6 @@ pub enum CoreEvent {
     PlaylistChanged {
         merged: bool,
     },
-    /// The remembered audio device was looked up in a non-empty device list.
-    AudioDevice {
-        name: String,
-        present: bool,
-    },
     /// The audio devices mpv lists now, as (name, description).
     AudioDevices(Vec<(String, String)>),
     Recent {

@@ -9,6 +9,8 @@ use crate::common::binary::bytes::{be16, be32};
 use crate::common::binary::read_at;
 use crate::image::edit::{ColorSpace, Transfer};
 
+pub(super) mod items;
+
 /// Boxes looked at in one list.
 const MAX_BOXES: usize = 4096;
 /// A list of items or of their properties is never read past this size.
@@ -326,25 +328,29 @@ fn item_kind(iinf: &[u8], id: u32) -> Option<[u8; 4]> {
         })
 }
 
-/// The references of `iref` of the type `kind`: each the item it is from and the items it is to.
-fn references(iref: &[u8], kind: &[u8; 4]) -> Vec<(u32, Vec<u32>)> {
-    let wide = iref.first().is_some_and(|v| *v != 0);
-    let number = |b: &[u8], at: usize| {
+/// One entry of `iref`: the item it is from, the items it is to, and how many it says those are.
+/// `wide`: the numbers of the items take four bytes.
+pub(super) fn reference(entry: &[u8], wide: bool) -> Option<(u32, Vec<u32>, usize)> {
+    let number = |at: usize| {
         if wide {
-            be32(b, at)
+            be32(entry, at)
         } else {
-            be16(b, at).map(u32::from)
+            be16(entry, at).map(u32::from)
         }
     };
     let size = if wide { 4 } else { 2 };
+    let count = usize::from(be16(entry, size)?);
+    let to = (0..count).map_while(|i| number(size + 2 + i * size));
+    Some((number(0)?, to.collect(), count))
+}
+
+/// The references of `iref` of the type `kind`: each the item it is from and the items it is to.
+fn references(iref: &[u8], kind: &[u8; 4]) -> Vec<(u32, Vec<u32>)> {
+    let wide = iref.first().is_some_and(|v| *v != 0);
     mem_boxes(iref.get(4..).unwrap_or_default(), MAX_BOXES)
         .into_iter()
         .filter(|(k, _)| k == kind)
-        .filter_map(|(_, entry)| {
-            let count = usize::from(be16(entry, size)?);
-            let to = (0..count).map_while(|i| number(entry, size + 2 + i * size));
-            Some((number(entry, 0)?, to.collect()))
-        })
+        .filter_map(|(_, entry)| reference(entry, wide).map(|(from, to, _)| (from, to)))
         .collect()
 }
 
@@ -419,12 +425,24 @@ fn colours<R: Read + Seek>(r: &mut R, properties: &[BoxHdr], len: u64) -> Option
     said
 }
 
-/// The numbers of the properties `ipma` gives the item `id`.
-fn numbers_of(ipma: &[u8], id: u32) -> Option<Vec<usize>> {
-    let (version, wide) = (*ipma.first()?, ipma.get(3)? & 1 == 1);
-    let entries = be32(ipma, 4)?;
+/// What `ipma` says of one item.
+pub(super) struct Association {
+    pub(super) item: u32,
+    /// Where the count of its properties is written; their numbers follow it.
+    pub(super) count_at: usize,
+    /// The numbers as written: the first bit says that the property must be understood.
+    pub(super) numbers: Vec<u16>,
+    /// One past the last byte of the entry.
+    pub(super) end: usize,
+}
+
+/// The entries of `ipma`, up to the first that is damaged.
+pub(super) fn associations(ipma: &[u8]) -> impl Iterator<Item = Association> {
+    let header = ipma.first().zip(ipma.get(3)).zip(be32(ipma, 4));
+    let ((version, flags), entries) = header.map_or(((0, 0), 0), |((v, f), n)| ((*v, *f), n));
+    let wide = flags & 1 == 1;
     let mut at = 8;
-    for _ in 0..entries {
+    (0..entries).map_while(move |_| {
         let item = if version == 0 {
             at += 2;
             u32::from(be16(ipma, at - 2)?)
@@ -432,30 +450,43 @@ fn numbers_of(ipma: &[u8], id: u32) -> Option<Vec<usize>> {
             at += 4;
             be32(ipma, at - 4)?
         };
+        let count_at = at;
         let count = usize::from(*ipma.get(at)?);
         at += 1;
         let size = count * if wide { 2 } else { 1 };
-        let numbers = ipma.get(at..at + size)?;
+        let bytes = ipma.get(at..at + size)?;
         at += size;
-        if item == id {
-            // The first bit says that the property must be understood.
-            return Some(if wide {
-                let pairs = numbers.as_chunks::<2>().0;
-                pairs
-                    .iter()
-                    .map(|n| usize::from(u16::from_be_bytes(*n) & 0x7FFF))
-                    .collect()
-            } else {
-                numbers.iter().map(|n| usize::from(n & 0x7F)).collect()
-            });
-        }
-    }
-    None
+        let numbers = if wide {
+            let pairs = bytes.as_chunks::<2>().0;
+            pairs.iter().map(|n| u16::from_be_bytes(*n)).collect()
+        } else {
+            bytes.iter().map(|n| u16::from(*n)).collect()
+        };
+        Some(Association {
+            item,
+            count_at,
+            numbers,
+            end: at,
+        })
+    })
+}
+
+/// The number of a property as `ipma` writes it, without the bit before it.
+pub(super) fn property_number(written: u16, ipma: &[u8]) -> usize {
+    let wide = ipma.get(3).is_some_and(|f| f & 1 == 1);
+    usize::from(written & if wide { 0x7FFF } else { 0x7F })
+}
+
+/// The numbers of the properties `ipma` gives the item `id`.
+fn numbers_of(ipma: &[u8], id: u32) -> Option<Vec<usize>> {
+    let entry = associations(ipma).find(|e| e.item == id)?;
+    let numbers = entry.numbers.iter();
+    Some(numbers.map(|n| property_number(*n, ipma)).collect())
 }
 
 /// The EXIF orientation of a picture turned to the left `left_turns` times and then mirrored: `Some(0)`
 /// top and bottom change places, `Some(1)` left and right.
-const fn orientation(left_turns: u8, mirror: Option<u8>) -> u8 {
+pub(super) const fn orientation(left_turns: u8, mirror: Option<u8>) -> u8 {
     match (left_turns, mirror) {
         (0, None) => 1,
         (1, None) => 8,

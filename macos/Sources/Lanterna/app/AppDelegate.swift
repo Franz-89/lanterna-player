@@ -182,6 +182,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let request = MediaFiles.request(from: urls) else { return }
         open(request)
+        // Activating the app leaves a minimised window in the Dock. Before the window exists there is nothing to raise.
+        if window?.isMiniaturized == true {
+            window.deminiaturize(nil)
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     // MARK: Window and player
@@ -236,6 +241,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 systemRecents.clear()
             }
         case .clearerDialogue: controls.clearerDialogueNotice()
+        case .windowSize:
+            // The open video takes the new size; a model keeps the window as the user has it.
+            guard controls.hasMedia, let info = controls.info, info.profile.renderer != .model else { break }
+            window.refit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original)
         default: break
         }
     }
@@ -286,8 +295,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 // An address that failed already said so, with its own message.
                 if addressFailed { addressFailed = false } else { openFailed(Strings.cannotOpen) }
             case .eof:
-                // The core decides whether the next file starts (or the first, when the folder repeats).
-                if controls.hasMedia, !controls.cast.isActive { controls.series.fileEnded() }
+                // The core decides whether the next file starts (or the first, when the folder repeats). The end of a file
+                // that another one is about to replace decides nothing.
+                if controls.hasMedia, controller?.loading != true, !controls.cast.isActive { controls.series.fileEnded() }
             case .quit: break
             }
         }
@@ -379,7 +389,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // window): no size is derived from it.
             if !compact && !isModel {
                 let mode = controller?.settings?.windowSize ?? .original
-                let fromCompact = previous?.layout == .compact
+                // A fit still waiting after the compact window (fullscreen, zoomed) is owed to the next file too.
+                let fromCompact = previous?.layout == .compact || window.deferredFit?.forced == true
                 // The labels are the core's: a picture replacing a picture keeps the window, and coming out of the compact
                 // window always sizes it.
                 if shouldFitWindow(
@@ -391,6 +402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     // A window the user shaped (Custom) or one picture after another keeps its size; only its shape is learned.
                     window.keepSize(forVideo: info.displaySize)
                 }
+            } else if isModel {
+                window.deferredFit = nil
             }
             let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             window.title = profile.session == .music ? Strings.audioWindowTitle(title: title, artist: info.artist) : title

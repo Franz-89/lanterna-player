@@ -149,6 +149,9 @@ impl Inner {
         }
         if outcome.changed {
             self.sync_bar();
+            // The TV starts or ends, or has moved on.
+            self.transcript_surroundings();
+            self.transcript_position();
         }
         outcome.changed
     }

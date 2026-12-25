@@ -22,6 +22,7 @@ mod series;
 mod speech;
 mod theme;
 mod tracks;
+mod transcript;
 mod video;
 mod view360;
 mod window;

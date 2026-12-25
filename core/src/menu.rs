@@ -15,7 +15,9 @@ mod text;
 mod tracks;
 
 pub use build::{MenuPart, cast_menu, context_menu, menu_part, spoken_language_menu};
-pub use gear::{GearPage, GearRow, GearRowKey, GearRowKind, gear_page, gear_page_applies};
+pub use gear::{
+    GearDeps, GearPage, GearRow, GearRowKey, GearRowKind, gear_page, gear_page_applies,
+};
 pub use model::*;
 pub use rules::{Availability, MenuFacts};
 pub use speech::transcript_language_menu;

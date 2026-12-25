@@ -42,6 +42,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     var projectionMenu = NSMenu()
     var recentMenu = NSMenu()
     var castMenu = NSMenu()
+    var contextCastMenu: NSMenu?
     var sleepMenu = NSMenu()
     var introMenu = NSMenu()
     var modelLayersMenu = NSMenu()

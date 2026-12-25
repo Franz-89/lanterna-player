@@ -13,6 +13,7 @@ The checks for the features macOS and Linux got last, and for the fixes made on 
 5. **Series** (skip, mark the intro on a real series, next episode, sleep timer): [macOS](#series-on-macos-skip-next-episode-sleep-timer), [Linux](#linux-series-next-episode-and-sleep-timer).
 6. **macOS**: keyboard context menu, long notices and the Insta360 question: [Addresses, passthrough, statistics and speed](#addresses-passthrough-statistics-and-speed).
 7. **Windows and Linux**: the Insta360 question: [Interface](#interface-3o).
+8. **macOS and Linux**: the last fixes that level them with Windows: [Level with Windows after 1.0.0](#level-with-windows-after-100).
 
 ## Casting to TV (3.L)
 
@@ -263,7 +264,7 @@ Work on copies of your photos.
 - [ ] On a PC or Mac with an HDR screen (HDR turned on), open a phone photo with a gain map (a JPEG, and the HEIC of an iPhone): it is brighter in the highlights than on an ordinary screen. Move the window to an ordinary screen: it goes back to SDR without a flash. A screenshot of it is the SDR picture.
 - [ ] Open a Google, Samsung and iPhone motion photo (with its `.mov` beside it): the Motion button appears, the clip plays once with sound, and the photo comes back as it was. L does the same. Next and Previous do not stop on the `.mov`.
 - [ ] Open a 360 photo and an `.insp`: the picture is a 360 view; drag, keys and wheel look around, and Zoom and Rotate of the bar are off.
-- [ ] On copies: turn a JPEG with R, wait a second and open it in another program: it is turned. Do the same with a read-only copy: a notice says that the rotation was not saved and the file is unchanged. Turn an iPhone photo and a HEIC four times: the picture never disappears.
+- [ ] On copies: turn a JPEG, an iPhone HEIC and a TIFF with R, wait a second and open each in another program: it is turned, and the HEIC's thumbnail too. Do the same with a read-only copy: a notice says that the rotation was not saved and the file is unchanged. Turn an iPhone photo and a HEIC four times: the picture never disappears.
 - [ ] I opens the information panel with the format, size, camera and exposure; a photo with a place says only that it has one, never the coordinates.
 - [ ] Touch and gestures: pinch a photo on a Mac trackpad and on a Linux touch screen or touchpad: the point under the fingers stays still. On Windows a touch screen has no pinch; the wheel and the bar buttons zoom.
 
@@ -329,6 +330,44 @@ Short checks on real devices. Everything below should look and behave as before.
 - [ ] In the Flatpak, open the subtitles row of the gear panel: it shows the same rows as the system build.
 - [ ] Play audio with a cover: the media panel of the desktop shows the cover picture.
 - [ ] Set the sleep timer to suspend: the countdown shows, then the PC suspends and wakes without the player running again by itself.
+
+### Level with Windows after 1.0.0
+
+macOS (none of these was tried in the running app):
+
+- [ ] With the window in the Dock, open a video from Finder: the window comes back with it.
+- [ ] Sleep timer "Sleep the Mac", window in the Dock: at the end the window comes back with the question, and Cancel keeps the Mac on.
+- [ ] Press Tab during playback: the bar stays. Click the video or press Esc: it hides again after a moment, also in full screen.
+- [ ] Window size Custom, first run: two videos of different shape one after the other both fit the window. Then drag the window by its title bar, or snap it to half of the screen: the next video leaves it alone. The green button and a display unplugged do not count as a choice.
+- [ ] Mute, then press the down arrow on the volume slider reached with Tab, or lower it with VoiceOver: it stays muted.
+- [ ] Open Settings and press D (clearer dialogue): the row changes.
+- [ ] Right-click with Settings, Playlist or Statistics open: the panel closes and the menu opens. A Control-click on a bar button only closes the panel.
+- [ ] Rest the pointer on Skip and on Next episode: the tooltip sits above the button. Let the countdown end, also in Picture-in-Picture: the next episode starts.
+- [ ] On a Mac that never searched for TVs, right-click the video: no question about the local network. Open "Cast to TV" there: now macOS asks, and the TVs appear.
+
+Linux (tried on a virtual screen, not on a real desktop):
+
+- [ ] On GNOME, window size Custom: snap the window to half of the screen and open another video: the window stays there.
+- [ ] While a video plays on the TV, press X: "Nothing to skip here". The same on Windows.
+
+### Same behaviour on the three apps
+
+- [ ] macOS and Windows: with a video in full screen, go to one of another shape, then leave full screen: the window takes the new shape once, without a second jump. The same with a maximised (zoomed) window and with Picture in Picture.
+- [ ] macOS: change "Window size" in the settings with a video open: the window follows at once; in full screen it follows on return; Custom leaves it alone.
+- [ ] macOS: force an aspect ratio, then open Picture in Picture: the small window has that shape, and follows when the ratio changes.
+- [ ] macOS: open a 360 video with subtitles, then another one: the text is flat at the bottom, never bent with the picture, and rises with the bar. A flat video after it has its normal subtitles. Linux: the same with two 360 videos in a row. On both, choose a second subtitle: it shows flat and smaller above the first one, and Position moves it.
+- [ ] macOS: the long hints in the settings are read whole, and nothing overlaps while the panel scrolls.
+- [ ] macOS: while casting to a TV, press the right arrow three times quickly: the TV jumps three steps.
+- [ ] macOS: start the app from the terminal with `LANTERNA_LOG=debug`: the lines of the core are printed.
+- [ ] Start screen on the three apps: the pictures of recent files fill their frame and are not stretched, music covers included.
+- [ ] Windows, Narrator or NVDA: the seek bar says "time of duration", and does not speak every second while the video plays.
+- [ ] Linux, Orca: a choice that is off in the settings is said to be unavailable.
+- [ ] macOS: mute, then press volume up or scroll up: the sound comes back. Volume down leaves it muted.
+- [ ] Windows, with a receiver that gets the sound undecoded: mute before opening the film, then turn the mute off with the key and with the speaker button: both work, and mute cannot be turned on again.
+- [ ] Linux: open the shortcuts panel with the mouse and press Space or Enter: it stays open. After Tab shows the focus ring, they close it.
+- [ ] Linux and macOS: with the gear panel open, change the sleep timer from the phone or a key: the row in the panel follows.
+- [ ] Repeat one file on the three apps: it starts again at the end; turned off, the next file plays.
+- [ ] Unplug the chosen audio output while playing, then plug it back: the sound moves to the default output with a message, then returns.
 
 ### Casting to a real TV (any platform)
 

@@ -185,6 +185,8 @@ final class ControlsController: NSObject {
     var pipTracking: NSTrackingArea?
     /// The remembered output device is missing and playback runs on the default one.
     var deviceFallback = false
+    /// A drag on the video is moving an enlarged picture or a 3D model: the controls stay until it ends.
+    var videoDragging = false
     lazy var preview = SeekPreview(tooltip: view.tooltip)
     /// 360 video: looking around, zoom, the compass and the 360 mode.
     private(set) lazy var look = LookController(
@@ -206,6 +208,8 @@ final class ControlsController: NSObject {
         window.acceptsMouseMovedEvents = true
         window.onAudioPanelChanged = { [weak self] in self?.audioPanelChanged() }
         look.on360Changed = { [weak window] sphere in window?.setAspectLocked(!sphere) }
+        look.subtitles360 = { [weak self] in self?.view.sphereSubtitles.subtitles = $0 }
+        subtitleLift.onProgress = { [weak self] progress in self?.view.sphereSubtitles.progress = progress }
         wireBar()
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowResignedKey(_:)), name: NSWindow.didResignKeyNotification, object: window)
@@ -230,6 +234,8 @@ final class ControlsController: NSObject {
         self.player = player
         if let current = player.currentState() { localState = current }
         player.onState = { [weak self] new in self?.stateChanged(new) }
+        player.onLoadingChanged = { [weak self] in self?.loadingChanged() }
+        player.onSettingsChanged = { [weak self] in self?.settingsPanel?.settingsChanged() }
         player.refreshAudioDevices()
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
@@ -444,6 +450,16 @@ final class ControlsController: NSObject {
     func showError(_ text: String) {
         osd(text, severity: .error)
         showControls()
+    }
+
+    /// A file was asked for, or the request ended without one: what waits for a settled file follows.
+    func loadingChanged() {
+        // Whoever opens a file is awake: no suspend or shut down after it.
+        if player?.loading == true { series.cancelCountdown() }
+        series.loadingChanged()
+        createdPhoneRemote?.refresh()
+        syncBar()
+        refreshGear()
     }
 
     private func stateChanged(_ new: PlaybackState) {

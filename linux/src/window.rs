@@ -125,7 +125,7 @@ pub fn build(
     if audio_primed() {
         window.set_size_request(
             theme::AUDIO_WINDOW_MIN_W as i32,
-            audio_window_size(0, HEADER_MIN_H).1,
+            audio_window_size(0, HEADER_MIN_H, None).1,
         );
     } else {
         window.set_size_request(theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);
@@ -181,6 +181,14 @@ pub fn build(
             }
         }
     };
+    window.connect_fullscreened_notify({
+        let sizing = Rc::downgrade(&sizing);
+        move |_| {
+            if let Some(sizing) = sizing.upgrade() {
+                sizing.full_screen_changed();
+            }
+        }
+    });
     window.connect_fullscreened_notify(when_normal(&sizing));
     window.connect_maximized_notify(when_normal(&sizing));
     setup_fullscreen(&window, &header, &overlay);
@@ -212,9 +220,7 @@ pub fn build(
                 let empty = empty.clone();
                 let (window, sizing) = (window.clone(), sizing.clone());
                 glib::idle_add_local_once(move || {
-                    sizing
-                        .at_first_paint
-                        .set(Some((window.width(), window.height())));
+                    sizing.at_first_paint.set(Some(window.default_size()));
                     on_first_paint();
                     overlay.set_child(Some(&video));
                     empty.reveal();

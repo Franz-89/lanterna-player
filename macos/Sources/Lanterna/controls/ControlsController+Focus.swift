@@ -60,7 +60,10 @@ extension ControlsController {
     /// A button over the video went away or was hidden: its focus and pointer state go with it.
     func promptFocusLost() {
         for button in [view.skipPrompt, view.nextPrompt] where button.isHidden {
+            let focused = button.isFocused
             button.isFocused = false
+            // The focus held the controls: the idle countdown starts again.
+            if focused { reschedule() }
             button.setHot(false)
         }
         NSAccessibility.post(element: view, notification: .layoutChanged)
@@ -70,6 +73,8 @@ extension ControlsController {
     func reconcileBarFocus() {
         guard let focused = bar.focused, !bar.isFocusable(focused) || !view.isShown || !hasMedia else { return }
         clearBarFocus()
+        // The focus held the controls: the idle countdown starts again.
+        reschedule()
     }
 
     /// The volume a key asks for while the keyboard is on the speaker or the volume slider (`volumeKey` of the core), or

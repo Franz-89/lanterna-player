@@ -69,8 +69,22 @@ pub enum Notice {
     SaveFailed,
 }
 
+impl Message {
+    /// It is what Copy or Save came to, shown for a while in the place of the state.
+    pub fn is_notice(self) -> bool {
+        let notices = [
+            Notice::Copied,
+            Notice::CopyFailed,
+            Notice::Saved,
+            Notice::SaveFailed,
+        ];
+        notices.iter().any(|n| self == Message::Text(n.id()))
+    }
+}
+
 impl Notice {
-    fn id(self) -> &'static str {
+    /// The id of its words.
+    pub fn id(self) -> &'static str {
         match self {
             Notice::Copied => "transcript_copied",
             Notice::CopyFailed => "transcript_copy_failed",

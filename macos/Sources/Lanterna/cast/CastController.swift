@@ -49,9 +49,9 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
     // MARK: Search
 
     /// Makes the core and, when a TV was found before, starts looking for the TVs after a short delay and then
-    /// every few minutes. Without a remembered TV nothing touches the network until the user opens the cast list:
-    /// the first search is what makes macOS ask for permission to use the local network, and it should come
-    /// from something the user did.
+    /// every few minutes. Without a remembered TV nothing touches the network until the user does something for
+    /// casting (the Cast menu or button): the first search is what makes macOS ask for permission to use the
+    /// local network, and it should come from something the user did. The periodic search starts with it.
     func connect(rememberedTvs: [KnownTv]) {
         coordinator = CastCoordinator(observer: self, ffmpegPath: FfmpegLocator.find())
         guard !rememberedTvs.isEmpty else { return }
@@ -61,18 +61,29 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
     }
 
     private func searchTimerFired() {
+        searchPeriodically()
+        if !isActive { search() }
+    }
+
+    private func searchPeriodically() {
         searchTimer = Timer.scheduledTimer(withTimeInterval: Self.searchEvery, repeats: true) { [weak self] _ in
             guard let self, !isActive else { return }
             search()
         }
-        if !isActive { search() }
     }
 
     func search() {
         guard let coordinator else { return }
         let known = controls.rememberedTvs
         if coordinator.search(known: known) { lastSearch = Date() }
+        if searchTimer == nil { searchPeriodically() }
     }
+
+    /// Whether a search may run without the user asking for casting: one ran already, or a TV is remembered, so
+    /// macOS has asked about the local network.
+    var maySearchUnasked: Bool { lastSearch != nil || !controls.rememberedTvs.isEmpty }
+
+    var searchesPeriodically: Bool { searchTimer?.isValid == true && (searchTimer?.timeInterval ?? 0) > 0 }
 
     /// The list is about to open: search again unless the last search is recent.
     func searchBeforeMenu(fromButton: Bool) {
@@ -218,10 +229,7 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
     func play() { coordinator?.play() }
     func pause() { coordinator?.pause() }
     func seek(to seconds: Double) { coordinator?.seek(secs: seconds) }
-    func seekRelative(_ seconds: Double) {
-        guard let session else { return }
-        coordinator?.seek(secs: session.position + seconds)
-    }
+    func seekRelative(_ seconds: Double) { coordinator?.seekBy(secs: seconds) }
     func setVolume(_ volume: Double) { coordinator?.setVolume(volume: volume) }
     func setMuted(_ muted: Bool) {
         guard let session, session.muted != muted else { return }
