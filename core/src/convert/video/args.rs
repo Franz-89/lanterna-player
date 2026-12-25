@@ -45,12 +45,14 @@ fn quicker_on_card(encode: &VideoEncode) -> bool {
 }
 
 /// The arguments of `plan`. `on_card` reads the picture with the decoder of the graphics card.
+/// `matrix` says that the source turns or mirrors its picture.
 /// `attached` are the files of the pictures that Matroska takes as attachments, each with its type,
 /// its path written with `/` and its name the one the new file is to say.
 pub(in crate::convert) fn args(
     plan: &VideoPlan,
     host: Host,
     on_card: bool,
+    matrix: bool,
     attached: &[(&str, &str)],
 ) -> Args {
     let mut input = Vec::new();
@@ -134,7 +136,7 @@ pub(in crate::convert) fn args(
                 add(&mut output, &["-tag:v:0", "hvc1"]);
             }
         }
-        Some(VideoAction::Encode(encode)) => encoded(&mut output, encode, quicktime),
+        Some(VideoAction::Encode(encode)) => encoded(&mut output, encode, matrix, quicktime),
         None => {}
     }
     if cover.is_some() {
@@ -190,7 +192,7 @@ fn turned_here(encode: &VideoEncode) -> bool {
 }
 
 /// The arguments of the encoded picture.
-fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, quicktime: bool) {
+fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quicktime: bool) {
     let name = match encode.encoder {
         Encoder::Hardware(hardware) => hardware.ffmpeg_name(encode.codec),
         Encoder::SvtAv1 => "libsvtav1",
@@ -215,6 +217,12 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, quicktime: bool) {
         270 if turned_here(encode) => filters.push("transpose=cclock".into()),
         _ => {}
     }
+    // A vertical flip, by these filters or by `ffmpeg` itself, hands on pictures with their lines
+    // backwards, which SVT-AV1 refuses.
+    // Not every mirror shows in the rotation, so any matrix of the source counts.
+    if encode.encoder == Encoder::SvtAv1 && matrix {
+        filters.push("copy".into());
+    }
     // The encoders take even sides only.
     filters.push("crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0".into());
     let mut colour = encode.colour;
@@ -232,13 +240,19 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, quicktime: bool) {
         Encoder::SvtAv1 => "yuv420p",
     };
     // Media Foundation marks a full range as limited without converting it.
-    if encode.encoder == Encoder::Hardware(HwEncoder::MediaFoundation) {
-        filters.push("scale=out_range=limited".into());
+    let limited = encode.encoder == Encoder::Hardware(HwEncoder::MediaFoundation);
+    if limited {
+        if !colour.unscaled {
+            filters.push("scale=out_range=limited".into());
+        }
         colour.range = Some("tv");
     }
-    filters.push(format!("format={pixels}"));
-    // The encoders write what the frames say, and AMF makes it up when they say nothing.
+    // The encoders write what the frames say, and AMF makes it up when they say nothing. Before the
+    // change of format, so that the scaler meets no name it does not know.
     filters.extend(set_colours(colour));
+    if !colour.unscaled {
+        filters.push(format!("format={pixels}"));
+    }
     if encode.encoder == Encoder::Hardware(HwEncoder::Vaapi) {
         filters.push("hwupload".into());
     }
@@ -310,7 +324,10 @@ fn h264_colours(colour: Colour) -> Option<String> {
         "bt709" => Some(1),
         "smpte170m" => Some(6),
         "smpte240m" => Some(7),
+        "ycgco" => Some(8),
         "bt2020nc" => Some(9),
+        "bt2020c" => Some(10),
+        "ictcp" => Some(14),
         _ => None,
     });
     let range = colour.range.map(|name| u8::from(name == "pc"));

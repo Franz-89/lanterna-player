@@ -1061,6 +1061,7 @@ fn colours_are_set_only_for_sdr_without_dolby_vision() {
         primaries: Some("bt2020"),
         transfer: Some("smpte2084"),
         rgb: false,
+        unscaled: false,
     };
     let colour = |mut facts: MediaFacts| {
         facts.video_facts.colour = said;
@@ -1089,6 +1090,7 @@ fn colours_are_set_only_for_sdr_without_dolby_vision() {
         primaries: Some("bt709"),
         transfer: Some("bt709"),
         rgb: false,
+        unscaled: false,
     };
     assert_eq!(colour(over_sdr), bt709);
 }
@@ -1135,7 +1137,13 @@ fn the_second_try_leaves_the_data_tracks_out() {
         let work = work(&facts, Format::Mp4, quality, &AMF);
         let plan = streams(&work);
         assert_eq!(plan.data, [2], "{quality:?}");
-        let retry = plan.retry.as_deref().expect("a second way");
+        let mut retry = plan.retry.as_deref().expect("a second way");
+        // A copy may be refused for itself: it is encoded with the data first.
+        if quality == Quality::High {
+            assert_eq!(retry.plan.data, [2]);
+            assert!(!retry.lost.contains(&Loss::Data));
+            retry = retry.plan.retry.as_deref().expect("a third way");
+        }
         assert_eq!(retry.plan.data, [] as [i64; 0], "{quality:?}");
         assert!(retry.lost.contains(&Loss::Data), "{quality:?}");
     }

@@ -20,8 +20,9 @@ use super::lanes::{self, Limits, Need};
 use super::output::{Journal, Names, Reservation, Unfinished};
 use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
 use super::read::{MediaFacts, Reader};
-use super::video::VideoPlan;
 use super::video::args::{args, decodes_on_card};
+use super::video::quality::Encoder;
+use super::video::{VideoAction, VideoPlan};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Quality, Refusal};
 use super::{audio, start};
 use crate::common::priority;
@@ -229,12 +230,14 @@ impl Ffmpeg {
                 }
             }
         }
+        // Asked only for the encoder that needs to know.
+        let matrix = encodes_av1(plan) && start::has_display_matrix(program, source, cancel)?;
         let run = |plan: &VideoPlan, on_card: bool| {
             let files: Vec<_> = attached
                 .iter()
                 .map(|(file, mime)| (file.path.as_str(), *mime))
                 .collect();
-            let between = args(plan, Host::CURRENT, on_card, &files);
+            let between = args(plan, Host::CURRENT, on_card, matrix, &files);
             let mut line = between.input;
             line.extend([OsString::from("-i"), file_arg(source)]);
             line.extend(between.output);
@@ -244,17 +247,31 @@ impl Ffmpeg {
         let with_card = |plan: &VideoPlan| {
             without_the_card_if_it_fails(decodes_on_card(plan), |on_card| run(plan, on_card))
         };
-        let mut done = with_card(plan);
-        if let (Err(error), Some(retry)) = (&done, &plan.retry)
+        let mut tried = plan;
+        let mut done = with_card(tried);
+        while let (Err(error), Some(retry)) = (&done, &tried.retry)
             && error.starts_with(MUXER)
         {
-            log::warn!("convert: cannot copy, encoding instead: {error}");
+            log::warn!("convert: the container refuses the file, trying another way: {error}");
             lost.extend(&retry.lost);
-            done = with_card(&retry.plan);
+            tried = &retry.plan;
+            done = with_card(tried);
         }
         done.map_err(failure)?;
         Ok(lost)
     }
+}
+
+/// Whether `plan`, or a way it falls back on, encodes with SVT-AV1.
+fn encodes_av1(plan: &VideoPlan) -> bool {
+    let av1 = matches!(
+        &plan.video,
+        Some(VideoAction::Encode(encode)) if encode.encoder == Encoder::SvtAv1
+    );
+    av1 || plan
+        .retry
+        .as_ref()
+        .is_some_and(|retry| encodes_av1(&retry.plan))
 }
 
 /// `run`, given whether to read with the card's decoder, made again without it when that run fails.

@@ -75,12 +75,12 @@ pub(crate) struct VideoPlan {
     pub more_pictures: Vec<Picture>,
     /// The cover, when it is kept: Matroska takes it as an attachment, the others as a stream.
     pub cover: Option<Picture>,
-    /// What is done when the muxer refuses this plan: encoding what it copies, without data tracks;
-    /// `None` where there is neither to change, or where encoding is refused too and there is no data.
+    /// What is done when the muxer refuses this plan: encoding what it copies, and after that, or
+    /// where there is nothing to encode, leaving out the data tracks; `None` where neither changes it.
     pub retry: Option<Box<Retry>>,
 }
 
-/// The same video with every stream encoded.
+/// The same video made another way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Retry {
     pub plan: VideoPlan,
@@ -165,19 +165,32 @@ fn plan_on(
             },
             _ => None,
         };
-        // The second try is made without the data tracks, which may be what a muxer refuses.
-        let second =
-            encoded.or_else(|| (!video.data.is_empty()).then(|| ((**video).clone(), Vec::new())));
-        if let Some((mut other, mut lost)) = second {
-            if !other.data.is_empty() {
-                other.data.clear();
-                lost.push(Loss::Data);
+        // A refused plan is tried with every stream encoded, then without the data tracks, which
+        // may be what a muxer refuses.
+        let second = match encoded {
+            Some((mut other, mut lost)) => {
+                other.retry = without_data(&other);
+                lost.retain(|loss| !work.lost.contains(loss));
+                Some(Box::new(Retry { plan: other, lost }))
             }
-            lost.retain(|loss| !work.lost.contains(loss));
-            video.retry = Some(Box::new(Retry { plan: other, lost }));
-        }
+            None => without_data(video),
+        };
+        video.retry = second;
     }
     plan
+}
+
+/// `plan` without its data tracks, when it has any.
+fn without_data(plan: &VideoPlan) -> Option<Box<Retry>> {
+    (!plan.data.is_empty()).then(|| {
+        let mut plan = plan.clone();
+        plan.data.clear();
+        plan.retry = None;
+        Box::new(Retry {
+            plan,
+            lost: vec![Loss::Data],
+        })
+    })
 }
 
 fn copies_any(plan: &VideoPlan) -> bool {
@@ -264,6 +277,11 @@ fn plan_streams(
                 };
                 let deep = picture.bit_depth > 8;
                 match machine.encoder(range, deep, size, format) {
+                    Ok(chosen)
+                        if facts.video_facts.colour.unscaled && !taken_as_it_is(&chosen, facts) =>
+                    {
+                        return Plan::Refuse(Refusal::Colours);
+                    }
                     Ok(chosen) => Some(VideoAction::Encode(VideoEncode {
                         hdr: range,
                         colour: colour_of(facts, range),
@@ -414,9 +432,33 @@ fn colour_of(facts: &MediaFacts, range: Hdr) -> Colour {
             primaries: Some("bt709"),
             transfer: Some("bt709"),
             rgb: false,
+            unscaled: facts.video_facts.colour.unscaled,
         },
         None if range == Hdr::Sdr => facts.video_facts.colour,
-        _ => Colour::default(),
+        _ => Colour {
+            unscaled: facts.video_facts.colour.unscaled,
+            ..Colour::default()
+        },
+    }
+}
+
+/// Whether `chosen` is given the pixels of the source without the scaler.
+fn taken_as_it_is(chosen: &Chosen, facts: &MediaFacts) -> bool {
+    let Some(pixels) = facts.video_facts.pixel_format.as_deref() else {
+        return false;
+    };
+    let eight = matches!(pixels, "yuv420p" | "nv12");
+    match (chosen.encoder, chosen.ten_bit) {
+        (Encoder::SvtAv1, false) => pixels == "yuv420p",
+        (Encoder::SvtAv1, true) => pixels == "yuv420p10",
+        // Its frames are uploaded to the card as they come.
+        (Encoder::Hardware(HwEncoder::Vaapi), false) => pixels == "nv12",
+        // The scaler brings it to the limited range.
+        (Encoder::Hardware(HwEncoder::MediaFoundation), false) => {
+            eight && facts.video_facts.colour.range != Some("pc")
+        }
+        (Encoder::Hardware(_), false) => eight,
+        (Encoder::Hardware(_), true) => pixels == "p010",
     }
 }
 

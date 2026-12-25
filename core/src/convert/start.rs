@@ -59,6 +59,32 @@ pub(super) fn ask(
     }
 }
 
+/// Whether `source` turns or mirrors its picture by a matrix, which `ffmpeg` applies when it
+/// encodes.
+pub(super) fn has_display_matrix(
+    program: &Path,
+    source: &Path,
+    cancel: &AtomicBool,
+) -> Result<bool, Failure> {
+    let mut args: Vec<OsString> = ["-nostdin", "-hide_banner", "-i"]
+        .map(OsString::from)
+        .to_vec();
+    args.push(file_arg(source));
+    match run_stderr_cancellable(program, &args, TIMEOUT, cancel) {
+        // Older versions write the name as one word.
+        Ok(header) => {
+            let header = header.to_ascii_lowercase();
+            Ok(header.contains("display matrix") || header.contains("displaymatrix"))
+        }
+        Err(e) if e == CANCELLED => Err(Failure::Cancelled),
+        // A file that cannot be read fails in the run that converts it.
+        Err(e) => {
+            log::warn!("convert: cannot ask how a picture is turned: {e}");
+            Ok(false)
+        }
+    }
+}
+
 /// The line of `header` that describes the stream `stream`.
 fn stream_line(header: &str, stream: i64) -> Option<&str> {
     let name = format!("Stream #0:{stream}");

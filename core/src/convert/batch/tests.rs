@@ -860,6 +860,31 @@ fn a_refused_data_track_is_left_out_by_the_second_try() {
 }
 
 #[test]
+fn a_try_refused_too_is_followed_by_the_next() {
+    let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
+    if !ffmpeg.is_file() {
+        eprintln!("SKIPPED: the bundled ffmpeg is missing");
+        return;
+    }
+    let source = paths::repo_root().join("core/tests/fixtures/convert/gopro.mov");
+    // A copy that the muxer of WebM refuses, then AV1 with a data track, which it refuses too.
+    let mut plan = refused_copy();
+    let encoded = &mut plan.retry.as_mut().unwrap().plan;
+    let without = encoded.clone();
+    encoded.data = vec![1];
+    encoded.retry = Some(Box::new(Retry {
+        plan: without,
+        lost: vec![Loss::Data],
+    }));
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("out.tmp");
+    let task = Task::Video(Box::new(plan));
+    let cancel = AtomicBool::new(false);
+    let written = Ffmpeg::new(Some(ffmpeg)).write(&task, &source, &output, &cancel, &|_| {});
+    assert_eq!(written, Ok(vec![Loss::Tags, Loss::Data]));
+}
+
+#[test]
 fn a_run_that_fails_with_the_cards_decoder_is_made_without_it() {
     let failing = |on_card: bool, error: &str| {
         let mut made = Vec::new();

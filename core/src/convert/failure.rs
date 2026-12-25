@@ -23,6 +23,8 @@ pub enum Failure {
 /// Why a file is never converted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
+    /// The colours are said in a way no encoder here can be given the pixels in.
+    Colours,
     NotMedia,
     NoSound,
     Protected,

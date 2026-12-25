@@ -3399,42 +3399,38 @@ fn an_interlaced_and_turned_picture_is_made_whole_then_turned() {
         };
         let turns = [0, 90, 180, 270];
         let files: Vec<PathBuf> = turns.iter().map(|&degrees| file(degrees)).collect();
-        let out = tempfile::tempdir().unwrap();
-        let summary = videos(
-            &ffmpeg,
-            &lib,
-            &files,
-            Format::Mkv,
-            Quality::Medium,
-            out.path(),
-        );
-        if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
-            eprintln!("SKIPPED: nothing here encodes");
-            return;
-        }
-        assert_eq!(summary.failed, []);
-        let scratch = dir.path().join("frame.png");
-        let made = |degrees: u32| {
-            let path = out.path().join(format!("turn{degrees}.mkv"));
-            picture(&ffmpeg, &path, 20, &scratch)
-        };
-        let upright = made(0);
-        for degrees in [90, 180, 270] {
-            let expected = turned(upright.clone(), degrees);
-            let found = made(degrees);
-            assert_eq!((found.0, found.1), (expected.0, expected.1), "{degrees}");
-            let far = found
-                .2
-                .iter()
-                .zip(&expected.2)
-                .filter(|(a, b)| a.abs_diff(**b) > 48)
-                .count();
-            // The two were encoded apart, which changes single values here and there.
-            assert!(
-                far * 1000 < found.2.len(),
-                "{degrees}: {far} of {} values differ",
-                found.2.len()
-            );
+        // WebM takes SVT-AV1, MKV the hardware where there is some.
+        for (format, extension) in [(Format::Mkv, "mkv"), (Format::WebM, "webm")] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::Medium, out.path());
+            if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
+                eprintln!("SKIPPED: nothing here encodes");
+                continue;
+            }
+            assert_eq!(summary.failed, [], "{format:?}");
+            let scratch = dir.path().join("frame.png");
+            let made = |degrees: u32| {
+                let path = out.path().join(format!("turn{degrees}.{extension}"));
+                picture(&ffmpeg, &path, 20, &scratch)
+            };
+            let upright = made(0);
+            for degrees in [90, 180, 270] {
+                let expected = turned(upright.clone(), degrees);
+                let found = made(degrees);
+                assert_eq!((found.0, found.1), (expected.0, expected.1), "{degrees}");
+                let far = found
+                    .2
+                    .iter()
+                    .zip(&expected.2)
+                    .filter(|(a, b)| a.abs_diff(**b) > 48)
+                    .count();
+                // The two were encoded apart, which changes single values here and there.
+                assert!(
+                    far * 1000 < found.2.len(),
+                    "{degrees}: {far} of {} values differ",
+                    found.2.len()
+                );
+            }
         }
     });
 }
@@ -3667,20 +3663,17 @@ fn an_encoded_hdr_picture_keeps_its_tags() {
     });
 }
 
-/// A mirrored picture stays mirrored, however it is turned.
+/// Each of the eight ways a picture can be turned and mirrored is shown as the source is, by
+/// whatever encodes it: SVT-AV1, which WebM takes, refuses the pictures a vertical flip hands on.
 #[test]
 fn a_mirrored_picture_is_shown_as_its_source() {
     with_tools(|ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
         let flat = corner(&ffmpeg, dir.path());
-        let cases = [
-            (0, false),
-            (0, true),
-            (90, false),
-            (90, true),
-            (270, false),
-            (270, true),
-        ];
+        let cases: Vec<(u32, bool)> = [0, 90, 180, 270]
+            .into_iter()
+            .flat_map(|degrees| [(degrees, false), (degrees, true)])
+            .collect();
         let files: Vec<PathBuf> = cases
             .iter()
             .map(|&(degrees, mirrored)| {
@@ -3696,33 +3689,89 @@ fn a_mirrored_picture_is_shown_as_its_source() {
                 path
             })
             .collect();
+        let scratch = dir.path().join("frame.png");
+        let shown: Vec<_> = files
+            .iter()
+            .map(|source| red_corners(&ffmpeg, source, &scratch))
+            .collect();
+        // The mirror does move the corner.
+        assert_eq!(
+            (&shown[0], &shown[1]),
+            (&vec!["top left"], &vec!["top right"])
+        );
+
+        for (format, extension) in [(Format::Mp4, "mp4"), (Format::WebM, "webm")] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::Small, out.path());
+            if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
+                eprintln!("SKIPPED: nothing here encodes for {format:?}");
+                continue;
+            }
+            assert_eq!(summary.failed, [], "{format:?}");
+            for ((degrees, mirrored), shown) in cases.iter().zip(&shown) {
+                let name = format!("turn{degrees}-{mirrored}.{extension}");
+                let found = red_corners(&ffmpeg, &out.path().join(name), &scratch);
+                assert_eq!(&found, shown, "{format:?} {degrees}, mirrored: {mirrored}");
+            }
+        }
+    });
+}
+
+/// Sources whose tags the scaler cannot carry are encoded from their pixels as they are, and
+/// refused with a reason where the pixels have to be changed.
+#[test]
+fn colours_the_scaler_cannot_carry_do_not_fail_the_encoder() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = [
+            ("bt2020c", ["tv", "bt2020c", "bt2020", "bt709"]),
+            ("ictcp", ["tv", "ictcp", "bt709", "bt709"]),
+            ("ycgco", ["tv", "ycgco", "bt709", "bt709"]),
+            ("log100", ["tv", "bt709", "bt709", "log100"]),
+        ];
+        let files =
+            cases.map(|(name, tags)| flat(&ffmpeg, dir.path(), name, (1280, 720), Some(tags)));
+        // Ten bits become eight in H.264, which the scaler has to do.
+        let deep = dir.path().join("deep.mkv");
+        let args = [
+            "-vf",
+            "format=yuv420p10le,setparams=colorspace=ycgco",
+            "-c:v",
+            "libsvtav1",
+        ];
+        let plain = flat(&ffmpeg, dir.path(), "plain", (1280, 720), None);
+        run(&ffmpeg, &plain, &args, &deep);
+
+        for format in [Format::Mp4, Format::WebM] {
+            let out = tempfile::tempdir().unwrap();
+            let summary = videos(&ffmpeg, &lib, &files, format, Quality::Small, out.path());
+            if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
+                eprintln!("SKIPPED: nothing here encodes for {format:?}");
+                continue;
+            }
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(summary.made.len(), cases.len(), "{format:?}");
+            for (name, [_, matrix, ..]) in &cases[..3] {
+                let extension = if format == Format::Mp4 { "mp4" } else { "webm" };
+                let made = out.path().join(format!("{name}.{extension}"));
+                assert_eq!(colours(&ffmpeg, &made)[1], *matrix, "{format:?} {name}");
+            }
+        }
         let out = tempfile::tempdir().unwrap();
         let summary = videos(
             &ffmpeg,
             &lib,
-            &files,
+            std::slice::from_ref(&deep),
             Format::Mp4,
             Quality::Small,
             out.path(),
         );
-        if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
-            eprintln!("SKIPPED: nothing here encodes");
-            return;
+        // With no hardware SVT-AV1 takes the ten bits as they are.
+        if summary.made.is_empty() {
+            assert_eq!(
+                summary.failed,
+                [(deep.clone(), Failure::Refused(Refusal::Colours))]
+            );
         }
-        assert_eq!(summary.failed, []);
-        let scratch = dir.path().join("frame.png");
-        let mut seen = Vec::new();
-        for ((degrees, mirrored), source) in cases.into_iter().zip(&files) {
-            let made = out.path().join(format!("turn{degrees}-{mirrored}.mp4"));
-            let shown = red_corners(&ffmpeg, source, &scratch);
-            let found = red_corners(&ffmpeg, &made, &scratch);
-            assert_eq!(found, shown, "{degrees}, mirrored: {mirrored}");
-            seen.push(found);
-        }
-        // The mirror does move the corner.
-        assert_eq!(
-            (&seen[0], &seen[1]),
-            (&vec!["top left"], &vec!["top right"])
-        );
     });
 }

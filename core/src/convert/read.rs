@@ -138,11 +138,12 @@ pub struct Colour {
     pub transfer: Option<&'static str>,
     /// Red, green and blue, which have no matrix until they are converted.
     pub rgb: bool,
+    /// The scaler cannot carry this matrix, so the pixels reach the encoder as they are.
+    pub unscaled: bool,
 }
 
-/// [`Colour`] from the names of mpv's `video-params`, by those `setparams` takes. A matrix that the
-/// scaler cannot carry (constant luminance, ICtCp, YCgCo) and the curves and gamuts of cameras,
-/// which only newer builds name, have none here: the frames keep what they say.
+/// [`Colour`] from the names of mpv's `video-params`, by those `setparams` takes. The curves and
+/// gamuts of cameras, which only newer builds name, have none here: the frames keep what they say.
 fn colour(levels: &str, matrix: &str, primaries: &str, gamma: &str) -> Colour {
     let primaries = match primaries {
         "bt.601-525" => Some("smpte170m"),
@@ -157,19 +158,23 @@ fn colour(levels: &str, matrix: &str, primaries: &str, gamma: &str) -> Colour {
         "film-c" => Some("film"),
         _ => None,
     };
+    let matrix_name = match matrix {
+        "bt.601" => Some("smpte170m"),
+        "bt.709" => Some("bt709"),
+        "smpte-240m" => Some("smpte240m"),
+        "bt.2020-ncl" => Some("bt2020nc"),
+        "bt.2020-cl" => Some("bt2020c"),
+        "bt.2100-pq" | "bt.2100-hlg" => Some("ictcp"),
+        "ycgco" => Some("ycgco"),
+        _ => None,
+    };
     Colour {
         range: match levels {
             "limited" => Some("tv"),
             "full" => Some("pc"),
             _ => None,
         },
-        matrix: match matrix {
-            "bt.601" => Some("smpte170m"),
-            "bt.709" => Some("bt709"),
-            "smpte-240m" => Some("smpte240m"),
-            "bt.2020-ncl" => Some("bt2020nc"),
-            _ => None,
-        },
+        matrix: matrix_name,
         primaries,
         transfer: match gamma {
             // One curve on the screen for the transfers of SD and HD, told apart by the primaries.
@@ -186,6 +191,7 @@ fn colour(levels: &str, matrix: &str, primaries: &str, gamma: &str) -> Colour {
             _ => None,
         },
         rgb: matrix == "rgb",
+        unscaled: matches!(matrix_name, Some("bt2020c" | "ictcp" | "ycgco")),
     }
 }
 

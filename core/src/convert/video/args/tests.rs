@@ -13,7 +13,7 @@ fn plan(facts: &MediaFacts, format: Format, quality: Quality, encoders: &Encoder
 
 /// The arguments before and after the input, each in one line.
 fn lines(plan: &VideoPlan, host: Host, on_card: bool) -> (String, String) {
-    let args = args(plan, host, on_card, &[]);
+    let args = args(plan, host, on_card, false, &[]);
     let line = |args: Vec<OsString>| {
         let words: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
         format!(" {} ", words.join(" "))
@@ -139,7 +139,7 @@ fn an_encoded_picture_is_made_even_and_keeps_its_times() {
     has(
         &output(&facts, Format::Mp4, Quality::High, &MF),
         &[
-            "-filter:v:0 crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_range=limited,format=nv12,setparams=range=tv",
+            "-filter:v:0 crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_range=limited,setparams=range=tv,format=nv12",
         ],
     );
     has(
@@ -231,6 +231,7 @@ fn the_cover_is_a_stream_of_mp4_and_a_file_of_matroska() {
     let with = args(
         &plan,
         Host::Windows,
+        false,
         false,
         &[("C:/t/cover.jpg", "image/jpeg")],
     );

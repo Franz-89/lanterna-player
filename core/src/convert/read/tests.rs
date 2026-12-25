@@ -685,7 +685,7 @@ fn every_colour_name_of_mpv_is_one_ffmpeg_takes() {
     given.push(colour("limited", "bt.601", "bt.601-625", "bt.1886"));
     let dir = tempfile::tempdir().unwrap();
     let raw = dir.path().join("grey.raw");
-    std::fs::write(&raw, [128u8; 16 * 16 * 3 / 2]).unwrap();
+    std::fs::write(&raw, [128u8; 64 * 64 * 3 / 2]).unwrap();
     for said in given {
         let params: Vec<String> = [
             ("range", said.range),
@@ -699,14 +699,25 @@ fn every_colour_name_of_mpv_is_one_ffmpeg_takes() {
         if params.is_empty() {
             continue;
         }
-        let filter = format!("setparams={}", params.join(":"));
+        let mut filter = format!("setparams={}", params.join(":"));
+        if !said.unscaled {
+            filter.push_str(",format=nv12");
+        }
         let run = std::process::Command::new(&ffmpeg)
             .args([
                 "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p",
             ])
-            .args(["-s", "16x16", "-i"])
+            .args(["-s", "64x64", "-i"])
             .arg(&raw)
-            .args(["-vf", &filter, "-c:v", "png", "-f", "image2pipe", "pipe:1"])
+            .args([
+                "-vf",
+                &filter,
+                "-c:v",
+                "libsvtav1",
+                "-f",
+                "matroska",
+                "pipe:1",
+            ])
             .output()
             .unwrap();
         assert!(
