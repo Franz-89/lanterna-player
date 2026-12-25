@@ -91,6 +91,8 @@ impl Inner {
             if let Some(worker) = &self.s.borrow().thumbs {
                 worker.cancel_cover();
             }
+            // The panel goes with the file: no tooltip of it, nor the wait for one, outlives it.
+            self.transcript_tip_clear();
             self.layer.with(|m| {
                 m.audio = None;
                 m.transcript = None;
