@@ -764,7 +764,9 @@ fn refused_copy() -> VideoPlan {
         video: Some(video),
         audio: Vec::new(),
         subtitles: Vec::new(),
+        data: Vec::new(),
         cover: None,
+        more_pictures: Vec::new(),
         retry: None,
     };
     let encoded = plan(VideoAction::Encode(VideoEncode {
@@ -781,6 +783,7 @@ fn refused_copy() -> VideoPlan {
         rotation: 0,
         deinterlace: false,
         hdr: Hdr::Sdr,
+        colour: Default::default(),
     }));
     let mut copy = plan(VideoAction::Copy {
         stream: 0,
@@ -829,6 +832,27 @@ fn a_refused_copy_is_tried_again_by_encoding() {
         other => panic!("{other:?}"),
     }
     assert_eq!(write(refused_copy(), true), Err(Failure::Cancelled));
+}
+
+#[test]
+fn a_run_that_fails_with_the_cards_decoder_is_made_without_it() {
+    let failing = |on_card: bool, error: &str| {
+        let mut made = Vec::new();
+        let done = without_the_card_if_it_fails(on_card, |on_card| {
+            made.push(on_card);
+            if on_card {
+                Err(error.to_string())
+            } else {
+                Ok(())
+            }
+        });
+        (made, done)
+    };
+    assert_eq!(failing(true, "No decoder"), (vec![true, false], Ok(())));
+    for error in [CANCELLED, STALLED, DISK_FULL, MUXER, UNREADABLE] {
+        assert_eq!(failing(true, error), (vec![true], Err(error.to_string())));
+    }
+    assert_eq!(failing(false, "No decoder"), (vec![false], Ok(())));
 }
 
 #[test]

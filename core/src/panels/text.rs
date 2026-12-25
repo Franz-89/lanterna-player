@@ -54,7 +54,9 @@ pub(super) fn loss_id(loss: Loss) -> &'static str {
         | Loss::SubtitleStyle
         | Loss::PictureSubtitles
         | Loss::Subtitles
-        | Loss::Spherical => "convert_lost_tags",
+        | Loss::Spherical
+        | Loss::Data
+        | Loss::Forced => "convert_lost_tags",
     }
 }
 

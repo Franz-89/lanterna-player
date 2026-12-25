@@ -13,6 +13,7 @@ use crate::engine::mpv::{Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::error::CoreError;
 use crate::video360::projection;
 
+mod data;
 mod dolby;
 mod matroska;
 #[cfg(test)]
@@ -115,6 +116,73 @@ pub struct VideoFacts {
     pub extension: String,
     /// Of the main video, as mpv names it (`yuv420p10`); `None` when nothing says.
     pub pixel_format: Option<String>,
+    pub colour: Colour,
+    /// Of MP4 and MOV; other containers' are not known.
+    pub data: DataTracks,
+    /// The pictures of the file beside [`MediaFacts::cover`].
+    pub more_pictures: Vec<Cover>,
+    /// A subtitle of the file is marked as forced.
+    pub forced_subtitles: bool,
+}
+
+pub use data::DataTracks;
+
+/// How the main video says its colours, by the names of `ffmpeg`, with what a player takes from
+/// its size where the file says nothing. `None` when no decoder says, or for a name not known here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Colour {
+    /// `tv` for the limited range, `pc` for the full one.
+    pub range: Option<&'static str>,
+    pub matrix: Option<&'static str>,
+    pub primaries: Option<&'static str>,
+    pub transfer: Option<&'static str>,
+    /// Red, green and blue, which have no matrix until they are converted.
+    pub rgb: bool,
+}
+
+/// [`Colour`] from the names of mpv's `video-params`.
+fn colour(levels: &str, matrix: &str, primaries: &str, gamma: &str) -> Colour {
+    let primaries = match primaries {
+        "bt.601-525" => Some("smpte170m"),
+        "bt.601-625" => Some("bt470bg"),
+        "bt.709" => Some("bt709"),
+        "bt.2020" => Some("bt2020"),
+        "bt.470m" => Some("bt470m"),
+        "dci-p3" => Some("smpte431"),
+        "display-p3" => Some("smpte432"),
+        "film-c" => Some("film"),
+        _ => None,
+    };
+    Colour {
+        range: match levels {
+            "limited" => Some("tv"),
+            "full" => Some("pc"),
+            _ => None,
+        },
+        matrix: match matrix {
+            "bt.601" => Some("smpte170m"),
+            "bt.709" => Some("bt709"),
+            "smpte-240m" => Some("smpte240m"),
+            "bt.2020-ncl" => Some("bt2020nc"),
+            "bt.2020-cl" => Some("bt2020c"),
+            "ycgco" => Some("ycgco"),
+            _ => None,
+        },
+        primaries,
+        transfer: match gamma {
+            // One curve on the screen for the transfers of SD and HD, told apart by the primaries.
+            "bt.1886" if matches!(primaries, Some("smpte170m" | "bt470bg")) => Some("smpte170m"),
+            "bt.1886" => Some("bt709"),
+            "srgb" => Some("iec61966-2-1"),
+            "linear" => Some("linear"),
+            "gamma2.2" => Some("gamma22"),
+            "gamma2.8" => Some("gamma28"),
+            "pq" => Some("smpte2084"),
+            "hlg" => Some("arib-std-b67"),
+            _ => None,
+        },
+        rgb: matrix == "rgb",
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,7 +399,8 @@ impl Load<'_> {
         if format == "w64" {
             media.container = Container::Other(format);
         }
-        let cover = cover(tracks);
+        let mut pictures = pictures(tracks);
+        let cover = (!pictures.is_empty()).then(|| pictures.remove(0));
         if media.video.is_none() && media.audio.is_empty() {
             return Err(not_media());
         }
@@ -364,9 +433,25 @@ impl Load<'_> {
             });
         }
         let mut video_facts = self.video_facts(tracks, &media, &audio, bytes);
+        if media.video.is_some() {
+            video_facts.more_pictures = pictures;
+        }
         video_facts.pixel_format = pixel_format
             .filter(|_| media.video.is_some())
             .map(str::to_string);
+        if media.video.is_some() {
+            let param = |name: &str| {
+                self.mpv
+                    .get_property_string(&format!("video-params/{name}"))
+                    .unwrap_or_default()
+            };
+            video_facts.colour = colour(
+                &param("colorlevels"),
+                &param("colormatrix"),
+                &param("primaries"),
+                gamma.as_deref().unwrap_or_default(),
+            );
+        }
         Ok(MediaFacts {
             media,
             audio,
@@ -416,6 +501,9 @@ impl Load<'_> {
             rotation: number("demux-rotation").map_or(0, |d| d.rem_euclid(360) as u16),
             bitrate: bitrate(main).or_else(|| bitrate_left(media, audio, bytes)),
             other_videos: videos().skip(1).filter(|t| !flag(t, "image")).count(),
+            forced_subtitles: tracks
+                .iter()
+                .any(|t| text(t, "type") == Some("sub") && flag(t, "forced")),
             ..VideoFacts::default()
         }
     }
@@ -508,6 +596,12 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
         found.has_base = base != 0;
         found.sdr_base = base == 2;
     }
+    if facts.media.container == Container::Mp4 {
+        video.data = fs::File::open(path).map_or_else(
+            |_| DataTracks::default(),
+            |mut file| data::tracks(&mut file, facts.bytes),
+        );
+    }
     if facts.media.container == Container::Matroska {
         video.attachments = fs::File::open(path)
             .map_or(0, |mut file| matroska::attachments(&mut file, facts.bytes));
@@ -544,9 +638,9 @@ fn bitrate_left(media: &CastMedia, audio: &[AudioFacts], bytes: u64) -> Option<u
         .filter(|&rate| rate > 0)
 }
 
-/// The picture of `tracks` that serves as the cover: one `ffmpeg` sees, then the one [`rank`]
-/// prefers.
-fn cover(tracks: &[MpvNode]) -> Option<Cover> {
+/// The pictures of `tracks`, first the one that serves as the cover: one `ffmpeg` sees, then the
+/// one [`rank`] prefers.
+fn pictures(tracks: &[MpvNode]) -> Vec<Cover> {
     // mpv numbers no attachment, so those are counted as `ffmpeg` does.
     let mut attached = 0;
     let pictures = tracks.iter().filter(|t| flag(t, "albumart")).map(|track| {
@@ -568,9 +662,10 @@ fn cover(tracks: &[MpvNode]) -> Option<Cover> {
             },
         )
     });
-    pictures
-        .min_by_key(|(rank, cover)| (cover.stream.is_none(), *rank))
-        .map(|(_, cover)| cover)
+    let mut pictures: Vec<_> = pictures.collect();
+    // A stable sort: of two alike the first of the file.
+    pictures.sort_by_key(|(rank, cover)| (cover.stream.is_none(), *rank));
+    pictures.into_iter().map(|(_, cover)| cover).collect()
 }
 
 /// How well a picture track serves as the cover, the lowest best: one that says it is the front,

@@ -218,19 +218,23 @@ impl Ffmpeg {
     ) -> Result<Vec<Loss>, Failure> {
         let stall = video_stall_limit(plan.format, fs::metadata(source).map_or(0, |m| m.len()));
         let mut lost = Vec::new();
-        // Matroska takes its cover from a file of its own.
-        let attached = match &plan.cover {
-            Some(picture) if plan.format == Format::Mkv => {
+        // Matroska takes its pictures from files of their own.
+        let mut attached: Vec<(Attached, &str)> = Vec::new();
+        if plan.format == Format::Mkv {
+            for (n, picture) in plan.cover.iter().chain(&plan.more_pictures).enumerate() {
                 let taken = cover::take(program, source, &picture.stream, stall, cancel)?;
-                let attached = taken.and_then(|image| Attached::write(&image, picture.mime).ok());
-                lost.extend(attached.is_none().then_some(Loss::Cover));
-                attached
+                match taken.and_then(|image| Attached::write(&image, picture.mime, n).ok()) {
+                    Some(file) => attached.push((file, picture.mime)),
+                    None => lost.push(Loss::Cover),
+                }
             }
-            _ => None,
-        };
+        }
         let run = |plan: &VideoPlan, on_card: bool| {
-            let attached = attached.as_ref().map(|file| file.path.as_str());
-            let between = args(plan, Host::CURRENT, on_card, attached);
+            let files: Vec<_> = attached
+                .iter()
+                .map(|(file, mime)| (file.path.as_str(), *mime))
+                .collect();
+            let between = args(plan, Host::CURRENT, on_card, &files);
             let mut line = between.input;
             line.extend([OsString::from("-i"), file_arg(source)]);
             line.extend(between.output);
@@ -238,15 +242,7 @@ impl Ffmpeg {
             run_progress(program, &line, stall, cancel, on_time)
         };
         let with_card = |plan: &VideoPlan| {
-            let on_card = decodes_on_card(plan);
-            let done = run(plan, on_card);
-            match done {
-                Err(error) if on_card && is_of_the_tool(&error) => {
-                    log::warn!("convert: trying again without the card's decoder: {error}");
-                    run(plan, false)
-                }
-                done => done,
-            }
+            without_the_card_if_it_fails(decodes_on_card(plan), |on_card| run(plan, on_card))
         };
         let mut done = with_card(plan);
         if let (Err(error), Some(retry)) = (&done, &plan.retry)
@@ -258,6 +254,20 @@ impl Ffmpeg {
         }
         done.map_err(failure)?;
         Ok(lost)
+    }
+}
+
+/// `run`, given whether to read with the card's decoder, made again without it when that run fails.
+fn without_the_card_if_it_fails(
+    on_card: bool,
+    mut run: impl FnMut(bool) -> Result<(), String>,
+) -> Result<(), String> {
+    match run(on_card) {
+        Err(error) if on_card && is_of_the_tool(&error) => {
+            log::warn!("convert: trying again without the card's decoder: {error}");
+            run(false)
+        }
+        done => done,
     }
 }
 
@@ -293,7 +303,8 @@ struct Attached {
 }
 
 impl Attached {
-    fn write(image: &[u8], mime: &str) -> io::Result<Attached> {
+    /// The `n`-th picture of its video; the first is the cover, by name.
+    fn write(image: &[u8], mime: &str, n: usize) -> io::Result<Attached> {
         static MADE: AtomicUsize = AtomicUsize::new(0);
         let folder = std::env::temp_dir().join(format!(
             "lanterna-cover-{}-{}",
@@ -305,7 +316,11 @@ impl Attached {
             "image/jpeg" => "jpg",
             other => other.trim_start_matches("image/"),
         };
-        let file = folder.join(format!("cover.{extension}"));
+        let name = match n {
+            0 => "cover".to_string(),
+            n => format!("cover-{}", n + 1),
+        };
+        let file = folder.join(format!("{name}.{extension}"));
         let mut path = file.to_string_lossy().into_owned();
         if cfg!(windows) {
             path = path.replace('\\', "/");

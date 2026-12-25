@@ -87,6 +87,10 @@ pub enum Loss {
     Subtitles,
     /// The new file does not say that its picture is a sphere.
     Spherical,
+    /// The new file cannot say which subtitles are forced.
+    Forced,
+    /// Data tracks the new file cannot hold, such as the telemetry of a camera.
+    Data,
 }
 
 /// The plan for a file holding `facts`. A format the build cannot write is refused. `encoders` are

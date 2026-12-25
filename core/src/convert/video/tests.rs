@@ -34,11 +34,11 @@ pub(super) const AMF: EncoderCaps =
 pub(super) const MF: EncoderCaps =
     EncoderCaps::new(HwSupport::NONE, HwSupport::NONE, HwSupport::FULL);
 
-/// Ten seconds of 1080p H.264 at 24 pictures a second with AAC sound, in an AVI file.
+/// Ten seconds of 1080p H.264 at 24 pictures a second with AAC sound, in a transport stream.
 pub(super) fn film() -> MediaFacts {
     let mut facts = MediaFacts {
         media: CastMedia {
-            container: Container::Avi,
+            container: Container::MpegTs,
             duration: Some(10.0),
             video: Some(VideoStream {
                 ff_index: Some(0),
@@ -506,6 +506,7 @@ fn the_encoder_is_told_what_it_needs_of_the_picture() {
             rotation: 90,
             deinterlace: true,
             hdr: Hdr::Sdr,
+            colour: Default::default(),
         }))
     );
 }
@@ -786,7 +787,7 @@ fn the_plan_says_what_the_writer_needs_of_the_file() {
     let work = work(&facts, Format::Mkv, Quality::High, &AMF);
     let plan = streams(&work);
     assert_eq!(plan.format, Format::Mkv);
-    assert_eq!(plan.source, Container::Avi);
+    assert_eq!(plan.source, Container::MpegTs);
     assert_eq!(
         plan.video,
         Some(VideoAction::Copy {

@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use super::super::Format;
+use super::super::read::Colour;
 use super::quality::{Encoder, quality_args};
 use super::{AudioAction, VideoAction, VideoEncode, VideoPlan};
 use crate::cast::media::{Container, VideoCodec};
@@ -44,13 +45,13 @@ fn quicker_on_card(encode: &VideoEncode) -> bool {
 }
 
 /// The arguments of `plan`. `on_card` reads the picture with the decoder of the graphics card.
-/// `attached` is the file of the cover that Matroska takes as an attachment, its path written with
-/// `/` and its name the one the new file is to say.
+/// `attached` are the files of the pictures that Matroska takes as attachments, each with its type,
+/// its path written with `/` and its name the one the new file is to say.
 pub(in crate::convert) fn args(
     plan: &VideoPlan,
     host: Host,
     on_card: bool,
-    attached: Option<&str>,
+    attached: &[(&str, &str)],
 ) -> Args {
     let mut input = Vec::new();
     let mut output = Vec::new();
@@ -75,6 +76,15 @@ pub(in crate::convert) fn args(
             // The encoder needs the device whoever decodes.
             add(&mut input, &VAAPI_DEVICE);
         }
+    }
+
+    // A turn is made by the filters, so that fields are joined before it: `ffmpeg` is told that the
+    // picture is upright, which also takes the turn out of the new header.
+    if let Some(VideoAction::Encode(encode)) = &plan.video
+        && encode.rotation != 0
+    {
+        let name = format!("-display_rotation:{}", encode.stream);
+        add(&mut input, &[&name, "0"]);
     }
 
     // The mark of a sphere and the record of Dolby Vision go into MP4 only when asked.
@@ -107,6 +117,9 @@ pub(in crate::convert) fn args(
     }
     for subtitle in &plan.subtitles {
         add(&mut output, &["-map", &format!("0:{}", subtitle.stream)]);
+    }
+    for stream in &plan.data {
+        add(&mut output, &["-map", &format!("0:{stream}")]);
     }
     if format == Format::Mkv {
         // The fonts.
@@ -144,11 +157,14 @@ pub(in crate::convert) fn args(
     for (n, subtitle) in plan.subtitles.iter().enumerate() {
         add(&mut output, &[&format!("-c:s:{n}"), subtitle.to.codec()]);
     }
-    if let (Some(path), Some(cover), Format::Mkv) = (attached, &plan.cover, format) {
+    if !plan.data.is_empty() {
+        add(&mut output, &["-c:d", "copy"]);
+    }
+    for (path, mime) in attached {
         add(&mut output, &["-attach", path]);
         let name = Path::new(path).file_name().unwrap_or_default();
         let of_it = format!("-metadata:s:m:filename:{}", name.to_string_lossy());
-        add(&mut output, &[&of_it, &format!("mimetype={}", cover.mime)]);
+        add(&mut output, &[&of_it, &format!("mimetype={mime}")]);
     }
     if unofficial {
         add(&mut output, &["-strict", "unofficial"]);
@@ -187,9 +203,23 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, quicktime: bool) {
     if encode.deinterlace {
         filters.push("bwdif=mode=send_frame".to_string());
     }
-    // The encoders take even sides only. A turn is applied before this by `ffmpeg` itself, which
-    // also takes it out of the header.
+    match encode.rotation {
+        90 => filters.push("transpose=clock".into()),
+        180 => filters.push("hflip,vflip".into()),
+        270 => filters.push("transpose=cclock".into()),
+        _ => {}
+    }
+    // The encoders take even sides only.
     filters.push("crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0".into());
+    let mut colour = encode.colour;
+    // Red, green and blue become luma and chroma by the matrix a player takes for this size.
+    if colour.rgb {
+        let small = encode.width < 1280 && encode.height <= 576;
+        colour.matrix = Some(if small { "smpte170m" } else { "bt709" });
+        colour.range = Some("tv");
+        let matrix = colour.matrix.unwrap_or_default();
+        filters.push(format!("scale=out_color_matrix={matrix}:out_range=tv"));
+    }
     let pixels = match encode.encoder {
         Encoder::Hardware(hardware) => pixel_format(hardware, encode.ten_bit),
         Encoder::SvtAv1 if encode.ten_bit => "yuv420p10le",
@@ -198,8 +228,11 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, quicktime: bool) {
     // Media Foundation marks a full range as limited without converting it.
     if encode.encoder == Encoder::Hardware(HwEncoder::MediaFoundation) {
         filters.push("scale=out_range=limited".into());
+        colour.range = Some("tv");
     }
     filters.push(format!("format={pixels}"));
+    // The encoders write what the frames say, and AMF makes it up when they say nothing.
+    filters.extend(set_colours(colour));
     if encode.encoder == Encoder::Hardware(HwEncoder::Vaapi) {
         filters.push("hwupload".into());
     }
@@ -210,6 +243,13 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, quicktime: bool) {
         output,
         &["-fps_mode:v:0", "vfr", "-enc_time_base:v:0", "demux"],
     );
+    // AMF writes no matrix into H.264 whatever the frames say.
+    if encode.encoder != Encoder::SvtAv1
+        && encode.codec == OutVideo::H264
+        && let Some(filter) = h264_colours(colour)
+    {
+        add(output, &["-bsf:v:0", &filter]);
+    }
     // The Dolby Vision data is not carried over to AV1.
     if encode.encoder == Encoder::SvtAv1 {
         add(output, &["-dolbyvision:v:0", "0"]);
@@ -217,4 +257,64 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, quicktime: bool) {
     if quicktime && encode.encoder != Encoder::SvtAv1 && encode.codec == OutVideo::Hevc {
         add(output, &["-tag:v:0", "hvc1"]);
     }
+}
+
+/// The filter that says `colour` of the frames; `None` when nothing is known.
+fn set_colours(colour: Colour) -> Option<String> {
+    let said: Vec<String> = [
+        ("range", colour.range),
+        ("colorspace", colour.matrix),
+        ("color_primaries", colour.primaries),
+        ("color_trc", colour.transfer),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some(format!("{key}={}", value?)))
+    .collect();
+    (!said.is_empty()).then(|| format!("setparams={}", said.join(":")))
+}
+
+/// The bitstream filter that writes `colour` into H.264, by the numbers of ITU-T H.273.
+fn h264_colours(colour: Colour) -> Option<String> {
+    let primaries = colour.primaries.and_then(|name| match name {
+        "bt709" => Some(1),
+        "bt470m" => Some(4),
+        "bt470bg" => Some(5),
+        "smpte170m" => Some(6),
+        "film" => Some(8),
+        "bt2020" => Some(9),
+        "smpte431" => Some(11),
+        "smpte432" => Some(12),
+        _ => None,
+    });
+    let transfer = colour.transfer.and_then(|name| match name {
+        "bt709" => Some(1),
+        "gamma22" => Some(4),
+        "gamma28" => Some(5),
+        "smpte170m" => Some(6),
+        "linear" => Some(8),
+        "iec61966-2-1" => Some(13),
+        "smpte2084" => Some(16),
+        "arib-std-b67" => Some(18),
+        _ => None,
+    });
+    let matrix = colour.matrix.and_then(|name| match name {
+        "bt709" => Some(1),
+        "smpte170m" => Some(6),
+        "smpte240m" => Some(7),
+        "ycgco" => Some(8),
+        "bt2020nc" => Some(9),
+        "bt2020c" => Some(10),
+        _ => None,
+    });
+    let range = colour.range.map(|name| u8::from(name == "pc"));
+    let said: Vec<String> = [
+        ("colour_primaries", primaries),
+        ("transfer_characteristics", transfer),
+        ("matrix_coefficients", matrix),
+        ("video_full_range_flag", range),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some(format!("{key}={}", value?)))
+    .collect();
+    (!said.is_empty()).then(|| format!("h264_metadata={}", said.join(":")))
 }

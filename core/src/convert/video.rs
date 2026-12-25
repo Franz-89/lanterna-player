@@ -3,7 +3,7 @@
 use super::audio::sound_args;
 use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
-use super::read::{DolbyVision, MediaFacts, usual_tag};
+use super::read::{Colour, Cover, DolbyVision, MediaFacts, usual_tag};
 use super::{Capabilities, Choice, Format, Quality, Refusal};
 use crate::cast::media::{AudioCodec, Container, Hdr, VideoCodec, VideoStream};
 use crate::media::encoders::{EncoderCaps, HwEncoder, OutVideo};
@@ -69,6 +69,10 @@ pub(crate) struct VideoPlan {
     pub audio: Vec<AudioAction>,
     /// The subtitles that are kept, in the order of the file.
     pub subtitles: Vec<SubtitleAction>,
+    /// The stream numbers of the data tracks that are kept.
+    pub data: Vec<i64>,
+    /// The pictures attached beside the cover, which only Matroska takes.
+    pub more_pictures: Vec<Picture>,
     /// The cover, when it is kept: Matroska takes it as an attachment, the others as a stream.
     pub cover: Option<Picture>,
     /// What is done when `ffmpeg` cannot write what this plan copies; `None` when it copies
@@ -116,6 +120,8 @@ pub(crate) struct VideoEncode {
     pub deinterlace: bool,
     /// The range the new picture keeps: that of the source, or of the base under Dolby Vision.
     pub hdr: Hdr,
+    /// What the new picture is to say of its colours.
+    pub colour: Colour,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,6 +221,7 @@ fn plan_streams(
             if copy
                 && choice.quality == Quality::High
                 && copies_video(format, picture, pixels)
+                && !says_no_order(&facts.media.container, &picture.codec)
                 && !unreadable_copy
             {
                 Some(VideoAction::Copy {
@@ -282,11 +289,15 @@ fn plan_streams(
     };
     lost.extend(sound.lost);
     let subtitles = subtitles(&facts.media, format, &mut lost);
+    // The muxer of MOV writes no mark of a forced subtitle.
+    if format == Format::Mov && facts.video_facts.forced_subtitles && !subtitles.is_empty() {
+        lost.push(Loss::Forced);
+    }
     // Fonts are what gives subtitles their style, and only Matroska holds them.
     if format != Format::Mkv && facts.video_facts.attachments > 0 && !subtitles.is_empty() {
         lost.push(Loss::SubtitleStyle);
     }
-    let cover = facts.cover.as_ref().and_then(|cover| {
+    let kept = |cover: &Cover| {
         let kept = match format {
             Format::Mkv => true,
             Format::Mp4 => matches!(cover.codec.as_str(), "mjpeg" | "png"),
@@ -295,9 +306,29 @@ fn plan_streams(
         let mime = cover::mime(&cover.codec).filter(|_| kept)?;
         let stream = cover.stream.clone()?;
         Some(Picture { stream, mime })
-    });
+    };
+    let cover = facts.cover.as_ref().and_then(kept);
     if facts.cover.is_some() && cover.is_none() {
         lost.push(Loss::Cover);
+    }
+    let others = &facts.video_facts.more_pictures;
+    let more_pictures: Vec<Picture> = if format == Format::Mkv {
+        others.iter().filter_map(kept).collect()
+    } else {
+        Vec::new()
+    };
+    if more_pictures.len() < others.len() {
+        lost.push(Loss::Cover);
+    }
+    // Only MP4 and MOV take the telemetry of a camera.
+    let data = &facts.video_facts.data;
+    let telemetry = if matches!(format, Format::Mp4 | Format::Mov) {
+        data.telemetry.clone()
+    } else {
+        Vec::new()
+    };
+    if data.others > 0 || telemetry.len() < data.telemetry.len() {
+        lost.push(Loss::Data);
     }
     let mut said = Vec::new();
     lost.retain(|loss| {
@@ -349,7 +380,9 @@ fn plan_streams(
             video,
             audio: sound.actions,
             subtitles,
+            data: telemetry,
             cover,
+            more_pictures,
             retry: None,
         })),
     })
@@ -410,6 +443,12 @@ fn copies_video(format: Format, picture: &VideoStream, pixels: Option<&str>) -> 
         Format::WebM => matches!(codec, Vp8 | Vp9 | Av1),
         _ => false,
     }
+}
+
+/// AVI says no order of the pictures of H.264 and HEVC, so a copy of them would show them out of
+/// order.
+fn says_no_order(container: &Container, codec: &VideoCodec) -> bool {
+    *container == Container::Avi && matches!(codec, VideoCodec::H264 | VideoCodec::Hevc)
 }
 
 /// Whether the pixel format keeps more colour than 4:2:0: 4:2:2, 4:4:4 or red, green and blue.
@@ -563,6 +602,7 @@ fn encode(
         rotation: facts.video_facts.rotation,
         deinterlace: facts.video_facts.interlaced,
         hdr: picture.hdr,
+        colour: facts.video_facts.colour,
     }
 }
 

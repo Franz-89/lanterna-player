@@ -1,5 +1,5 @@
 use super::*;
-use crate::cast::media::{AudioCodec, Hdr, SubCodec, VideoCodec};
+use crate::cast::media::{AudioCodec, Container, Hdr, SubCodec, VideoCodec};
 use crate::convert::Quality;
 use crate::convert::read::{Cover, DolbyVision, MediaFacts};
 use crate::convert::video::tests::{
@@ -13,7 +13,7 @@ fn plan(facts: &MediaFacts, format: Format, quality: Quality, encoders: &Encoder
 
 /// The arguments before and after the input, each in one line.
 fn lines(plan: &VideoPlan, host: Host, on_card: bool) -> (String, String) {
-    let args = args(plan, host, on_card, None);
+    let args = args(plan, host, on_card, &[]);
     let line = |args: Vec<OsString>| {
         let words: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
         format!(" {} ", words.join(" "))
@@ -79,7 +79,8 @@ fn a_copy_takes_every_stream_by_its_number() {
 
 #[test]
 fn a_copy_from_avi_is_given_times() {
-    let facts = film();
+    let mut facts = of_codec(VideoCodec::Other("mpeg4".into()));
+    facts.media.container = Container::Avi;
     let (input, _) = lines(
         &plan(&facts, Format::Mkv, Quality::High, &AMF),
         Host::Windows,
@@ -137,7 +138,9 @@ fn an_encoded_picture_is_made_even_and_keeps_its_times() {
     facts.video_facts.interlaced = false;
     has(
         &output(&facts, Format::Mp4, Quality::High, &MF),
-        &["-filter:v:0 crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_range=limited,format=nv12"],
+        &[
+            "-filter:v:0 crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_range=limited,format=nv12,setparams=range=tv",
+        ],
     );
     has(
         &output(&facts, Format::Mp4, Quality::High, &NONE),
@@ -225,7 +228,12 @@ fn the_cover_is_a_stream_of_mp4_and_a_file_of_matroska() {
         !without.contains("0:3") && !without.contains("-attach"),
         "{without}"
     );
-    let with = args(&plan, Host::Windows, false, Some("C:/t/cover.jpg"));
+    let with = args(
+        &plan,
+        Host::Windows,
+        false,
+        &[("C:/t/cover.jpg", "image/jpeg")],
+    );
     let with: Vec<_> = with.output.iter().map(|a| a.to_string_lossy()).collect();
     has(
         &format!(" {} ", with.join(" ")),
