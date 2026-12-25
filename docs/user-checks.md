@@ -413,11 +413,13 @@ Short checks on real devices. Everything below should look and behave as before.
 - [ ] Start casting for the first time: the firewall question appears once and the cast works after answering it.
 - [ ] Sign out of Windows during a cast and sign in again: the TV does not keep playing from a dead session.
 - [ ] With generated subtitles on, switch the audio track twice quickly: the subtitles end up matching the final track.
+- [ ] Open a video, then press Win+K or open the volume flyout: the media panel shows its title, a picture of the video and the position. Open a picture: Play and Pause are greyed out. Set the speed to 2x: the position in the panel moves twice as fast. Open a 3D model: its still picture shows; open a song, then a video: the cover gives way to the frame, never the other way round.
 
 ### macOS
 
 - [ ] Open the menus while a file is loading: they open, and the entries that need a loaded file are off.
 - [ ] Enter picture-in-picture: the small window has the same size as on Windows and Linux and keeps it after reopening.
+- [ ] Open a network stream whose length is unknown at first, with Control Center open: once the length is known the bar in Now Playing shows it without waiting for a pause or a seek.
 - [ ] Turn on automatic translation for the first time: the model download asks first and, once done, the translated subtitles appear.
 - [ ] Run `Lanterna a.mkv b.mkv` from Terminal: both files go to the playlist and the second one starts at the end of the first.
 
@@ -426,6 +428,8 @@ Short checks on real devices. Everything below should look and behave as before.
 - [ ] With Orca on, move through the menus: each entry is read with its name and state.
 - [ ] In the Flatpak, open the subtitles row of the gear panel: it shows the same rows as the system build.
 - [ ] Play audio with a cover: the media panel of the desktop shows the cover picture.
+- [ ] Open a folder of three files and switch the repeat mode to the folder: on the last file the Next button of the desktop media panel (and the keyboard key) is available and plays the first; switch repeat off and it goes grey again. Do the same toggling shuffle.
+- [ ] Open a stream whose length is unknown at first: when the length is known the media panel shows it without seeking.
 - [ ] Set the sleep timer to suspend: the countdown shows, then the PC suspends and wakes without the player running again by itself.
 
 ### Level with Windows after 1.0.0

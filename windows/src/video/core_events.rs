@@ -271,11 +271,8 @@ impl App {
         self.speech_loaded(&info);
         self.has_media = true;
         self.loading = false;
-        self.title = info
-            .title
-            .clone()
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| lanterna_core::media::address::display_name(Path::new(&info.path)));
+        self.title =
+            lanterna_core::media::now_playing::title(info.title.as_deref(), Path::new(&info.path));
         self.sync_playlist();
         self.seek_shown = None;
         self.scrub = None;

@@ -9,7 +9,7 @@ final class NowPlaying: NSObject {
     private(set) var snapshot = MediaSnapshot()
     private weak var controller: PlayerController?
     private var started = false
-    private var lastSent: NowPlayingModel.Sent?
+    private let timeline = NowPlayingTimeline()
     private var artwork: MPMediaItemArtwork?
     private var artworkGeneration = 0
     private var currentPath: String?
@@ -30,14 +30,14 @@ final class NowPlaying: NSObject {
         let pos = controller?.folderPosition()
         snapshot = MediaSnapshot(
             hasMedia: true, title: MediaSnapshot.title(mediaTitle: info.title, path: path),
-            artist: info.artist, album: info.album,
+            artist: nowPlayingTag(tag: info.artist), album: nowPlayingTag(tag: info.album),
             duration: info.duration, position: 0, paused: snapshot.paused, ended: false,
             speed: snapshot.speed,
             hasPrevious: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: false, repeat: .off) } ?? false,
             hasNext: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: true, repeat: .off) } ?? false,
             profile: info.profile, slideshow: false)
         artwork = nil
-        lastSent = nil
+        timeline.reset()
         publish()
         pendingArtwork = info
         if started { requestArtwork(info) }
@@ -82,7 +82,7 @@ final class NowPlaying: NSObject {
         pendingArtwork = nil
         artwork = nil
         artworkGeneration += 1
-        lastSent = nil
+        timeline.reset()
         publish()
     }
 
@@ -128,7 +128,7 @@ final class NowPlaying: NSObject {
                 return .success
             }
         }
-        lastSent = nil
+        timeline.reset()
         publish()
         if let info = pendingArtwork { requestArtwork(info) }
     }
@@ -161,14 +161,15 @@ final class NowPlaying: NSObject {
         guard started else { return }
         let c = MPRemoteCommandCenter.shared()
         let s = snapshot
-        let enabled = s.hasMedia
-        let canPlay = enabled && s.profile.playPause, canSeek = enabled && s.profile.timeline
+        let facts = s.facts
+        let controls = nowPlayingControls(facts: facts)
+        let canPlay = controls.canPlay, canSeek = controls.canSeek
         for command in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand] where command.isEnabled != canPlay {
             command.isEnabled = canPlay
         }
         for command in [c.changePlaybackPositionCommand, c.skipForwardCommand, c.skipBackwardCommand]
         where command.isEnabled != canSeek { command.isEnabled = canSeek }
-        let next = s.hasMedia && s.hasNext, previous = s.hasMedia && s.hasPrevious
+        let next = controls.canNext, previous = controls.canPrevious
         if c.nextTrackCommand.isEnabled != next { c.nextTrackCommand.isEnabled = next }
         if c.previousTrackCommand.isEnabled != previous { c.previousTrackCommand.isEnabled = previous }
 
@@ -178,36 +179,31 @@ final class NowPlaying: NSObject {
             center.playbackState = .stopped
             return
         }
-        let now = Date()
-        guard force || NowPlayingModel.timelineDue(last: lastSent, now: now, state: s) else { return }
+        let due = timeline.due(facts: facts)
+        guard force || due else { return }
+        // A forced send is recorded too, so the next position update is not read as a jump.
+        if !due { timeline.record(facts: facts) }
         var info = NowPlayingModel.info(for: s) ?? [:]
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         center.nowPlayingInfo = info
-        center.playbackState = s.playing || s.slideshow ? .playing : .paused
-        lastSent = .init(at: now, position: s.position, playing: s.playing, speed: s.speed)
+        center.playbackState = controls.status == .playing || s.slideshow ? .playing : .paused
     }
 
     // MARK: Artwork
 
-    /// A thumbnail at 10 % of the duration, made off the main thread with the shared artwork
+    /// A frame of the file (the core decides which), made off the main thread with the shared artwork
     /// generator.
     private func requestArtwork(_ info: MediaInfo) {
+        let isAddress = SourceName.isAddress(info.path)
         // An address opens a connection of its own for the picture: wait until the player allows previews for it.
-        if !NowPlayingModel.wantsArtwork(path: info.path, previewAllowed: previewAllowed) { return }
+        if isAddress && !previewAllowed { return }
         pendingArtwork = nil
         // A frame of the file itself, as the seek bar's preview makes it: a cover is made elsewhere, a picture is its own.
-        let profile = info.profile
-        // A 3D model has no timeline: its one still is made at 0.
-        guard profile.artwork == .frame else { return }
-        let seconds: Double?
-        if profile.renderer == .model {
-            seconds = 0
-        } else if profile.seekPreview, info.videoWidth > 0, info.videoHeight > 0 {
-            seconds = NowPlayingModel.artworkSeconds(duration: info.duration)
-        } else {
-            seconds = nil
-        }
-        guard let secs = seconds else { return }
+        let request = nowPlayingArt(
+            profile: info.profile, duration: info.duration,
+            hasPictureSize: info.videoWidth > 0 && info.videoHeight > 0, isAddress: isAddress,
+            previewAllowed: previewAllowed)
+        guard case .frame(let secs)? = request else { return }
         artworkGeneration += 1
         let generation = artworkGeneration
         let path = info.path

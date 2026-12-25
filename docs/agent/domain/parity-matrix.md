@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T06:51:02+01:00
+timestamp: 2026-12-25T15:27:52+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -62,7 +62,7 @@ GOTCHAS:
     - Linux: a screen reader cannot press a line or a button (the AT-SPI objects offer no action, as in the rest of the app; the keys reach them), and the clipboard reports no failure, so Copy always says the text was copied.
     - Availability is that of the speech features: a Mac needs an Apple chip, and the Linux Flatpak transcribes but has no translation engine.
   - Video surface: Windows embeds mpv in a native window (`wid`), macOS and Linux use the libmpv render API; Linux can switch to dmabuf offload with `LANTERNA_VIDEO=offload` (linux/src/video.rs).
-  - Media sessions: SMTC (Windows), Now Playing (macOS), MPRIS (Linux): same feature, other OS API.
+  - Media sessions: SMTC (Windows), Now Playing (macOS), MPRIS (Linux): same feature, other OS API; status, enabled buttons, timeline moments, tags, title and the choice of picture are core's `media::now_playing` on all three. Differences: an address has a frame picture on Windows and macOS (once the player allows previews for it) and none on Linux; macOS counts a running slideshow as playing for its `playbackState`; Linux tells a seek by its own 1 s tolerance (`Seeked`), the others re-send the timeline past 1.5 s.
   - Sleep inhibition: a playing video keeps the display awake on all three (Windows `Hold::Display` in windows/src/platform/sleep_guard.rs, macOS platform/SleepInhibitor.swift, Linux idle+suspend in linux/src/platform/inhibit.rs); a playing audio file holds only the system awake (display may sleep) on all three; paused holds nothing; casting holds the system awake on all three.
   - macOS-only strings `mac_*` (menu bar, Mac wording) and Linux-only keys (`menu_button`, `pip_keep_on_top_hint`, `seek_value`, `cast_no_ffmpeg`, `output_device_*`, `translation_local_unavailable`).
   - Bottom bar: layout, hit test, volume slider, tooltip place and names are core `controls` on all three. macOS hit-tests its views, whose sliders reach 8 pt past the track instead of 6 because the view draws the grown knob, and puts the play button of the Picture-in-Picture bar on a whole point (sharp on a 1x display); its slideshow button is named start/stop because it exposes no on/off state. Linux estimates the widths of the times instead of measuring them.

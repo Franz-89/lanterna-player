@@ -8,12 +8,6 @@ final class NowPlayingTests: XCTestCase {
             ended: false, speed: 1, hasPrevious: true, hasNext: true)
     }
 
-    func testAnAddressGetsAPictureOnlyWhenThePlayerAllowsPreviews() {
-        XCTAssertTrue(NowPlayingModel.wantsArtwork(path: "/v/a.mp4", previewAllowed: false))
-        XCTAssertFalse(NowPlayingModel.wantsArtwork(path: "https://example.test/a.mp4", previewAllowed: false))
-        XCTAssertTrue(NowPlayingModel.wantsArtwork(path: "https://example.test/a.mp4", previewAllowed: true))
-    }
-
     func testTitleFallsBackToFileName() {
         XCTAssertEqual(MediaSnapshot.title(mediaTitle: "Name", path: "/a/b.mp4"), "Name")
         XCTAssertEqual(MediaSnapshot.title(mediaTitle: "", path: "/a/b.mp4"), "b.mp4")
@@ -43,6 +37,45 @@ final class NowPlayingTests: XCTestCase {
         XCTAssertEqual(NowPlayingModel.info(for: s)?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1.5)
     }
 
+    func testArtistAndAlbumAreCleanedByTheSharedRule() {
+        XCTAssertEqual(nowPlayingTag(tag: "  Lei "), "Lei")
+        XCTAssertNil(nowPlayingTag(tag: "   "))
+        XCTAssertNil(nowPlayingTag(tag: nil))
+    }
+
+    func testStatusAndButtonsComeFromTheSharedRule() {
+        var s = playing()
+        XCTAssertEqual(s.controls.status, .playing)
+        XCTAssertTrue(s.controls.canPlay && s.controls.canSeek && s.controls.canNext && s.controls.canPrevious)
+        s.ended = true
+        XCTAssertEqual(s.controls.status, .paused)
+        s.profile = mediaProfile(kind: .image, duration: 0, image: nil)
+        XCTAssertFalse(s.controls.canPlay)
+        XCTAssertFalse(s.controls.canSeek)
+        XCTAssertEqual(MediaSnapshot().controls.status, .stopped)
+    }
+
+    func testTheTimelineIsDueOnceThenOnlyWhenSomethingChanges() {
+        let timeline = NowPlayingTimeline()
+        XCTAssertTrue(timeline.due(facts: playing().facts))
+        XCTAssertFalse(timeline.due(facts: playing().facts))
+        var paused = playing()
+        paused.paused = true
+        XCTAssertTrue(timeline.due(facts: paused.facts))
+        timeline.reset()
+        XCTAssertTrue(timeline.due(facts: paused.facts))
+        XCTAssertFalse(timeline.due(facts: MediaSnapshot().facts))
+    }
+
+    func testAFrameIsAskedForAVideoAndAnAddressWaitsForPreviews() {
+        let video = mediaProfile(kind: .video, duration: 200, image: nil)
+        XCTAssertEqual(nowPlayingArt(profile: video, duration: 200, hasPictureSize: true, isAddress: false, previewAllowed: false), .frame(secs: 20))
+        XCTAssertNil(nowPlayingArt(profile: video, duration: 200, hasPictureSize: true, isAddress: true, previewAllowed: false))
+        XCTAssertNotNil(nowPlayingArt(profile: video, duration: 200, hasPictureSize: true, isAddress: true, previewAllowed: true))
+        let audio = mediaProfile(kind: .audio, duration: 200, image: nil)
+        XCTAssertEqual(nowPlayingArt(profile: audio, duration: 200, hasPictureSize: false, isAddress: false, previewAllowed: false), .cover)
+    }
+
     func testNoMediaNoInfo() {
         XCTAssertNil(NowPlayingModel.info(for: MediaSnapshot()))
     }
@@ -53,34 +86,10 @@ final class NowPlayingTests: XCTestCase {
         XCTAssertNil(NowPlayingModel.info(for: s)?[MPMediaItemPropertyPlaybackDuration])
     }
 
-    func testTimelineDue() {
-        let t0 = Date(timeIntervalSince1970: 1000)
-        let sent = NowPlayingModel.Sent(at: t0, position: 10, playing: true, speed: 1)
-        // First send.
-        XCTAssertTrue(NowPlayingModel.timelineDue(last: nil, now: t0, state: playing()))
-        // Normal progress: not due.
-        XCTAssertFalse(NowPlayingModel.timelineDue(last: sent, now: t0 + 2, state: playing(position: 12)))
-        // A jump: due.
-        XCTAssertTrue(NowPlayingModel.timelineDue(last: sent, now: t0 + 2, state: playing(position: 60)))
-        // Pause: due.
-        var paused = playing(position: 12)
-        paused.paused = true
-        XCTAssertTrue(NowPlayingModel.timelineDue(last: sent, now: t0 + 2, state: paused))
-        // Heartbeat.
-        XCTAssertTrue(NowPlayingModel.timelineDue(last: sent, now: t0 + 6, state: playing(position: 16)))
-        // Nothing playing: never.
-        XCTAssertFalse(NowPlayingModel.timelineDue(last: sent, now: t0, state: MediaSnapshot()))
-    }
-
     func testSkipTargetStaysInsideFile() {
         XCTAssertEqual(NowPlayingModel.skipTarget(from: 5, by: -10, duration: 100), 0)
         XCTAssertEqual(NowPlayingModel.skipTarget(from: 95, by: 10, duration: 100), 100)
         XCTAssertEqual(NowPlayingModel.skipTarget(from: 30, by: 10, duration: 100), 40)
-    }
-
-    func testArtworkAtTenPercent() {
-        XCTAssertEqual(NowPlayingModel.artworkSeconds(duration: 200), 20)
-        XCTAssertNil(NowPlayingModel.artworkSeconds(duration: 0))
     }
 
     func testDockMenuEmptyWithoutFile() {
