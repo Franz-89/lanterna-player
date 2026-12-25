@@ -10,7 +10,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{CANCELLED, DISK_FULL, STALLED, STDERR_LIMIT, UNREADABLE, pdeathsig, spawn_adopted};
+use super::{
+    CANCELLED, DISK_FULL, MUXER, STALLED, STDERR_LIMIT, UNREADABLE, pdeathsig, spawn_adopted,
+};
 use crate::common::priority;
 
 /// What every run starts with: never read the keyboard, say only errors on stderr, report progress
@@ -150,6 +152,34 @@ const DAMAGED: [&str; 3] = [
     "Not yet implemented in FFmpeg, patches welcome",
 ];
 
+/// What ffmpeg says when a container refuses a stream or its times.
+const REFUSED: [&str; 6] = [
+    "Could not write header",
+    "Could not find tag for codec",
+    "Error submitting a packet to the muxer",
+    "Error muxing a packet",
+    "non monotonically increasing dts",
+    "Can't write packet with unknown timestamp",
+];
+/// The same lines follow these, which are of the disk and not of the file.
+const OF_THE_DISK: [&str; 4] = [
+    "Input/output error",
+    "Permission denied",
+    "No such file or directory",
+    "Broken pipe",
+];
+
+/// The line with which a muxer refused what it was given, when the run failed for that.
+fn refused(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    if OF_THE_DISK.iter().any(|words| text.contains(words)) {
+        return None;
+    }
+    text.split(['\r', '\n'])
+        .find(|line| REFUSED.iter().any(|words| line.contains(words)))
+        .map(str::to_string)
+}
+
 /// Why an input could not be read, from the line ffmpeg says it with. It takes such an error for the
 /// end of the input and may end well.
 fn read_error(stderr: &[u8]) -> Option<String> {
@@ -167,7 +197,8 @@ fn read_error(stderr: &[u8]) -> Option<String> {
 /// `on_time` gets the seconds written so far, each time they grow, on the calling thread.
 ///
 /// `args` are the inputs, the streams and the outputs, paths as [`file_arg`]. The error of a failed
-/// run is [`DISK_FULL`] when the volume of an output filled up, else the last line of stderr. A run
+/// run is [`DISK_FULL`] when the volume of an output filled up, [`MUXER`] and its words when a muxer
+/// refused a stream or its times, else the last line of stderr. A run
 /// whose input could not be read is a failed one however it ends: [`UNREADABLE`] and the reason.
 pub(crate) fn run_progress(
     program: &Path,
@@ -234,6 +265,9 @@ pub(crate) fn run_progress_fed(
     }
     if status.success() {
         return Ok(());
+    }
+    if let Some(line) = refused(&stderr) {
+        return Err(format!("{MUXER}{line}"));
     }
     let line = last_line(&stderr);
     Err(if line.is_empty() {

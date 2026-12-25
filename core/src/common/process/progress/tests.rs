@@ -7,6 +7,24 @@ use std::thread;
 use std::time::Instant;
 
 use super::*;
+
+#[test]
+fn a_refusal_of_the_muxer_is_told_from_a_fault_of_the_disk() {
+    let refusal = "[webm @ 0x1] Only VP8 or VP9 or AV1 video is supported\n\
+        [out#0/webm @ 0x2] Could not write header (incorrect codec parameters ?): Invalid argument\n\
+        Conversion failed!\n";
+    let line = refused(refusal.as_bytes()).unwrap();
+    assert!(line.contains("Could not write header"), "{line}");
+    let times = "[matroska @ 0x1] Can't write packet with unknown timestamp\n";
+    assert!(refused(times.as_bytes()).is_some());
+    let gone = "[out#0/mp4 @ 0x2] Error muxing a packet\n\
+        [out#0/mp4 @ 0x2] Error writing trailer: Input/output error\n";
+    assert_eq!(refused(gone.as_bytes()), None);
+    assert_eq!(
+        refused(b"[libsvtav1 @ 0x1] Error setting encoder parameters"),
+        None
+    );
+}
 use crate::common::process::{CANCELLED, STALLED, file_arg, run_progress, run_progress_fed};
 
 /// The bundled `ffmpeg`, on Linux the one on PATH; `None` skips the test.
