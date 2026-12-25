@@ -27,6 +27,8 @@ const LAST_HOOK: &str = "on_unload";
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// What the error of a picture that took longer says.
 pub(crate) const TIMED_OUT: &str = "decoding the picture timed out";
+/// What the error of a frame that libmpv began to write and that cannot be read back starts with.
+pub(crate) const BROKEN_FRAME: &str = "the frame of the decoder is cut short";
 static WORK: AtomicU64 = AtomicU64::new(0);
 
 /// A folder for the frame, removed when this goes.
@@ -319,7 +321,8 @@ fn read_frame(folder: &Path, sniffed: &Sniffed, which: Which, upright: bool) -> 
         .filter(|p| p.extension().is_some_and(|e| e == "png"))
         .max()
         .ok_or_else(|| CoreError::Io("the decoder gave no picture".into()))?;
-    let mut decoded = png_in::read(&frame)?;
+    let mut decoded =
+        png_in::read(&frame).map_err(|e| CoreError::Io(format!("{BROKEN_FRAME}: {e}")))?;
     // Without the turn, libmpv still makes the flipping of the rows that is its part of a mirror: it
     // is taken back. A picture in tiles gets neither from libmpv.
     let single = matches!(which, Which::Item(_)) || which == Which::Main && sniffed.tiles.is_none();

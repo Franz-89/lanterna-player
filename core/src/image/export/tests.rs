@@ -197,7 +197,6 @@ fn inside(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The files under `dir`.
 /// The files in `dir`, but for the locks the readers hold.
 fn files(dir: &Path) -> Vec<PathBuf> {
     inside(dir)
@@ -872,6 +871,37 @@ fn ico(width: u32, height: u32) -> Vec<u8> {
     out
 }
 
+/// An icon of one 24 bit bitmap with its mask.
+fn dib_ico(width: u32, height: u32) -> Vec<u8> {
+    let mut picture = 40u32.to_le_bytes().to_vec();
+    picture.extend(width.to_le_bytes());
+    picture.extend((height * 2).to_le_bytes());
+    picture.extend([1, 0, 24, 0]);
+    picture.extend([0; 24]);
+    let rows = ((width * 24).div_ceil(32) + width.div_ceil(32)) * 4 * height;
+    picture.resize(picture.len() + rows as usize, 0);
+    let mut out = vec![
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        width as u8,
+        height as u8,
+        0,
+        0,
+        1,
+        0,
+        24,
+        0,
+    ];
+    out.extend((picture.len() as u32).to_le_bytes());
+    out.extend(22u32.to_le_bytes());
+    out.extend(picture);
+    out
+}
+
 /// The alpha of the pixel (`x`, `y`) of `picture` in 8 bits.
 fn alpha_at(picture: &Picture, x: u32, y: u32) -> i32 {
     assert_eq!(picture.pixels.channels(), 4, "no alpha channel");
@@ -1174,20 +1204,75 @@ fn the_later_pages_of_a_tiff_are_told_as_lost() {
 }
 
 #[test]
-fn a_full_cache_is_not_taken_for_a_bad_file() {
+fn a_bad_file_on_a_full_disk_is_still_the_files_fault() {
     let Some(lib) = libmpv() else { return };
     let dir = tempfile::tempdir().unwrap();
     let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
-    let path = put(dir.path(), "a.webp", &WEBP[..30]);
-    assert!(matches!(
-        reader.read(&path, &running()),
-        Err(Failure::Refused(Refusal::Unreadable(_)))
-    ));
     reader.free_space = |_| Some(0);
+    for (name, bytes) in [("a.webp", &WEBP[..30]), ("b.jpg", b"\xFF\xD8\xFF\xD9")] {
+        let path = put(dir.path(), name, bytes);
+        let got = reader.read(&path, &running()).err();
+        assert!(
+            matches!(got, Some(Failure::Refused(Refusal::Unreadable(_)))),
+            "{name}: {got:?}"
+        );
+    }
+}
+
+#[test]
+fn only_an_error_of_the_cache_is_a_full_disk() {
+    use super::read::failure_after;
+    use crate::error::CoreError;
+    let full = |code: i32| CoreError::from(std::io::Error::from_raw_os_error(code));
+    let no_room = if cfg!(windows) { 112 } else { 28 };
     assert_eq!(
-        reader.read(&path, &running()).err(),
-        Some(Failure::DiskFull)
+        failure_after(full(no_room), 100, || None),
+        Failure::DiskFull
     );
+    let broken = || CoreError::Io(format!("{}: PNG: unexpected end", decoder::BROKEN_FRAME));
+    assert_eq!(failure_after(broken(), 100, || Some(99)), Failure::DiskFull);
+    for (error, free) in [
+        (broken(), Some(100)),
+        (broken(), None),
+        (
+            CoreError::Unsupported("the picture cannot be decoded".into()),
+            Some(0),
+        ),
+        (CoreError::Io("PNG: unexpected end".into()), Some(0)),
+    ] {
+        assert!(matches!(
+            failure_after(error, 100, || free),
+            Failure::Refused(Refusal::Unreadable(_))
+        ));
+    }
+}
+
+#[test]
+fn an_icon_that_overstates_its_length_is_read_when_its_picture_is_there() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    for (name, mut bytes) in [("png.ico", ico(64, 64)), ("dib.ico", dib_ico(32, 32))] {
+        let stated = u32::from_le_bytes(bytes[14..18].try_into().unwrap());
+        bytes[14..18].copy_from_slice(&(stated + 100).to_le_bytes());
+        let path = put(dir.path(), name, &bytes);
+        let got = reader.read(&path, &running()).unwrap();
+        assert!(got.pixels.width() >= 32, "{name}");
+        let cut = put(dir.path(), name, &bytes[..bytes.len() * 2 / 3]);
+        assert!(reader.read(&cut, &running()).is_err(), "{name} cut");
+    }
+}
+
+#[test]
+fn a_read_error_of_the_source_is_not_a_cut_file() {
+    use super::whole::whole_of;
+    use std::io::{Error, ErrorKind};
+    assert!(!whole_of(Err(Error::from(ErrorKind::UnexpectedEof))));
+    assert!(!whole_of(Err(Error::from(ErrorKind::InvalidData))));
+    assert!(!whole_of(Ok(false)));
+    assert!(whole_of(Ok(true)));
+    assert!(whole_of(Err(Error::from(ErrorKind::PermissionDenied))));
+    assert!(whole_of(Err(Error::other("the device is not ready"))));
 }
 
 #[test]

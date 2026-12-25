@@ -7,7 +7,7 @@ use crate::error::{CoreError, Result};
 use super::format::ImageFormat;
 
 mod cur;
-mod ico;
+pub(in crate::image) mod ico;
 mod jxl;
 pub(in crate::image) mod png_out;
 mod raw;

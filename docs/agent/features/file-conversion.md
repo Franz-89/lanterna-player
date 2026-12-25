@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:17:40+01:00
+timestamp: 2026-12-25T01:53:14+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, core/src/image/export.rs, core/src/image/export/**]
-src_hash: c1bfa8ab50af
+src_hash: 7e6e59c2a551
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -20,7 +20,7 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/read.rs`: `Reader::new(lib)`, `Reader::media(path, cancel)` → `MediaFacts` (`CastMedia`, `AudioFacts` per audio track, `Cover`, chapters, bytes)
 - `convert/plan.rs` (crate only, `Loss` is public): `plan_media` → `Plan::{Work, Skip, Refuse}`; `Work` has `Lane`, `lost: Vec<Loss>`, `seconds`, `bytes` (estimate, optional), `Task::Ffmpeg` (the arguments between input and output)
 - `convert/audio.rs`: the plans of sound outputs (`wav`)
-- core/src/image/export.rs (crate only): `picture_facts(path)` → `PictureFacts` (format, upright size, alpha, 16 bit, frames, what a new file lacks, bytes) or `Refusal`; `export/read.rs`: `PictureReader::new(mpv, cache_dir)`, `read(path, cancel)` → `Picture` (upright pixels, colour space and profile, EXIF with orientation 1, XMP, `Extras`, `lost`); `Picture::opaque()` (looks at the alpha values: libmpv gives RGBA also to opaque pictures, so the number of channels does not say); `export/header.rs`: size, alpha and depth from the headers of each format, `has_pages` for the later pages of a TIFF; `export/whole.rs`: whether a GIF, PSD or ICO is cut short
+- core/src/image/export.rs (crate only): `picture_facts(path)` → `PictureFacts` (format, upright size, alpha, 16 bit, frames, what a new file lacks, bytes) or `Refusal`; `export/read.rs`: `PictureReader::new(mpv, cache_dir)`, `read(path, cancel)` → `Picture` (upright pixels, colour space and profile, EXIF with orientation 1, XMP, `Extras`, `lost`); `Picture::opaque()` (looks at the alpha values: libmpv gives RGBA also to opaque pictures, so the number of channels does not say); `export/header.rs`: size, alpha and depth from the headers of each format, `has_pages` for the later pages of a TIFF; `export/whole.rs`: whether a GIF, PSD or ICO is cut short (an ICO directory may overstate the length of a picture that is all there; a source that cannot be read is not cut short)
 - `convert/output.rs` (crate only): `Names`, `Reservation`, `Unfinished`, `Journal`
 FLOW:
 1. `Capabilities::probe` runs `ffmpeg -encoders` and `-muxers` together; a list that cannot be read is empty. It blocks: call it off the interface thread, once, and keep the result.
@@ -50,7 +50,7 @@ CONTRACT: `Format::all_for(Kind::Video)` ends with every audio format (they give
 - `Format::id` values never change: the settings keep them.
 RULES:
 - Pictures are refused (`Unreadable(reason)`) when they are OpenEXR, Radiance, DPX, PFM, CMYK JPEG, JPEG XR outside Windows, HDR in their transfer curve, damaged, or a JPEG, PNG, QOI, GIF, PSD or ICO cut short; a file is known by its content, not its name. An animation gives its first frame (`PictureFacts::frames` says there are more). The later pages of a TIFF are `Dropped::OtherPictures`, in the conversion only.
-- Only what the file holds makes a picture `Unreadable` (`export/read.rs::failure_of`): libmpv timing out is `Stalled`, a panic, lack of memory or a libmpv that does not start is `Tool`, a cache with no room for the frame is `DiskFull` (asked of the volume, as the system's reason is lost on the way up).
+- Only what the file holds makes a picture `Unreadable` (`export/read.rs::failure_of`): libmpv timing out is `Stalled`, a panic, lack of memory or a libmpv that does not start is `Tool`, and `DiskFull` is only what writing in the cache met (`failure_after`): the system saying the volume has no room, or a broken frame of libmpv with no room for a whole one; a source that cannot be read or decoded is never taken for it.
 - `picture_facts` reads headers only, in small bounded pieces, so that the memory of a huge picture is known before it is decoded: size `None` only for a camera file whose maker needs the sensor data to say it, and a drawing over 1 MiB. A camera file counts as 8 bit and its sensor's size, which the picture read never exceeds.
 - A source that cannot be read to its end makes no file (`Refused(Unreadable(reason))`, `Missing` when it is gone), though ffmpeg ends well; a damaged one that can be read is converted as far as it goes.
 - A full disk (`DiskFull` from the space check, a system error or ffmpeg) stops the batch: nothing more starts, what runs ends by itself. Every other failure, a panic included, is of its file alone.

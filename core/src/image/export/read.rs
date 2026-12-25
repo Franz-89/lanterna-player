@@ -17,7 +17,7 @@ use crate::convert::{Failure, Refusal};
 use crate::engine::mpv::MpvLib;
 use crate::error::CoreError;
 use crate::image::convert::{DECODER_STACK_BYTES, ONE_THREAD_DECODER, check_dimensions};
-use crate::image::decoder::{Decoder, TIMED_OUT};
+use crate::image::decoder::{BROKEN_FRAME, Decoder, TIMED_OUT};
 use crate::image::edit::{ColorSpace, PixelBuf, Samples};
 use crate::image::format::ImageFormat;
 use crate::image::save::{
@@ -286,16 +286,9 @@ fn read_picture(
         extras,
         text_lost,
     } = read_source_file(path, &facts, &env).map_err(|error| {
-        // The system's reason is lost on the way up, and a converter gives none: a volume that
-        // cannot take the frame is asked itself.
         let (width, height) = declared.unwrap_or((0, 0));
         let frame = u64::from(width) * u64::from(height) * 8 + SPARE;
-        let full = free_space(&kept.folder.0).is_some_and(|free| free < frame);
-        if full && !matches!(error, CoreError::Cancelled) {
-            Failure::DiskFull
-        } else {
-            failure_of(error)
-        }
+        failure_after(error, frame, || free_space(&kept.folder.0))
     })?;
     let mut found = Found {
         exif,
@@ -332,20 +325,50 @@ fn read_picture(
 fn cut_short(path: &Path, format: ImageFormat) -> bool {
     match format {
         ImageFormat::Png => !is_complete(path, format),
-        // Eight bytes end the pixels of a QOI file.
         ImageFormat::Gif | ImageFormat::Psd | ImageFormat::Ico => {
             !super::whole::is_whole(path, format)
         }
+        // Eight bytes end the pixels of a QOI file.
         ImageFormat::Qoi => {
             let mut end = [0; 8];
             let read = File::open(path).and_then(|mut file| {
                 file.seek(SeekFrom::End(-8))?;
                 file.read_exact(&mut end)
             });
-            read.is_err() || end != [0, 0, 0, 0, 0, 0, 0, 1]
+            !super::whole::whole_of(read.map(|()| end == [0, 0, 0, 0, 0, 0, 0, 1]))
         }
         _ => false,
     }
+}
+
+/// [`failure_of`] a read that wrote in the cache, where a full volume is not the file's fault:
+/// the system says it, or libmpv left a broken frame and there is no room for a whole one. Any
+/// other error is the file's, however full the volume is.
+pub(super) fn failure_after(
+    error: CoreError,
+    frame: u64,
+    free: impl FnOnce() -> Option<u64>,
+) -> Failure {
+    if let CoreError::Io(why) = &error {
+        let broken = why.starts_with(BROKEN_FRAME);
+        if no_room(why) || broken && free().is_some_and(|free| free < frame) {
+            return Failure::DiskFull;
+        }
+    }
+    failure_of(error)
+}
+
+/// Whether the text of a system error says that a volume had no room.
+pub(super) fn no_room(why: &str) -> bool {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    let code = why
+        .rsplit_once("(os error ")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .and_then(|(code, _)| code.parse().ok());
+    code.is_some_and(|code| {
+        let kind = std::io::Error::from_raw_os_error(code).kind();
+        matches!(kind, StorageFull | QuotaExceeded)
+    })
 }
 
 /// What a failed decode means for the file. Only what the file holds makes it unreadable.

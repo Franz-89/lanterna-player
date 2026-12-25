@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
 
+use crate::image::convert::ico;
 use crate::image::format::ImageFormat;
 
 /// Whether the GIF, PSD or icon at `path` holds all of its first picture. A file that cannot be
@@ -16,11 +17,19 @@ pub(super) fn is_whole(path: &Path, format: ImageFormat) -> bool {
         let end = match format {
             ImageFormat::Gif => gif_end(&mut r)?,
             ImageFormat::Psd => psd_end(&mut r)?,
-            _ => ico_end(&mut r)?,
+            _ => ico_end(&mut r, len)?,
         };
         Ok::<_, std::io::Error>(end.is_none_or(|end| end <= len))
     };
-    follow().unwrap_or(false)
+    whole_of(follow())
+}
+
+/// Only a file that ends too soon, or has what it cannot have, is cut short: one that cannot be
+/// read is left to its decoder, which says why.
+pub(super) fn whole_of(followed: std::io::Result<bool>) -> bool {
+    use std::io::ErrorKind::{InvalidData, InvalidInput, UnexpectedEof};
+    // `InvalidInput` is a seek to before the start.
+    followed.unwrap_or_else(|e| !matches!(e.kind(), UnexpectedEof | InvalidData | InvalidInput))
 }
 
 fn bytes<const N: usize>(r: &mut impl Read) -> std::io::Result<[u8; N]> {
@@ -114,10 +123,11 @@ fn psd_end(r: &mut BufReader<File>) -> std::io::Result<Option<u64>> {
     Ok(Some(r.stream_position()?.saturating_add(size)))
 }
 
-/// Where the last of the pictures of an icon ends.
-fn ico_end(r: &mut BufReader<File>) -> std::io::Result<Option<u64>> {
+/// Where the last of the pictures of an icon ends. A directory may say more than there is: a
+/// picture that is all there counts for what it takes.
+fn ico_end(r: &mut BufReader<File>, len: u64) -> std::io::Result<Option<u64>> {
     let head = bytes::<6>(r)?;
-    let mut end = 0;
+    let mut entries = Vec::new();
     for _ in 0..u16::from_le_bytes([head[4], head[5]]) {
         let entry = bytes::<16>(r)?;
         let number = |at: usize| {
@@ -128,7 +138,15 @@ fn ico_end(r: &mut BufReader<File>) -> std::io::Result<Option<u64>> {
                 entry[at + 3],
             ]))
         };
-        end = end.max(number(8) + number(12));
+        entries.push((number(12), number(8)));
+    }
+    let mut end = 0;
+    for (at, size) in entries {
+        end = end.max(if at + size <= len {
+            at + size
+        } else {
+            ico::picture_end(r, at)?.unwrap_or(at + size)
+        });
     }
     Ok(Some(end))
 }
