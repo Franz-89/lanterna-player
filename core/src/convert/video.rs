@@ -322,6 +322,7 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
                 && facts.video_facts.dolby_vision.is_some_and(|d| !d.has_base);
             if copy
                 && choice.quality == Quality::High
+                && !shows_what_was_cut(facts, format, stream)
                 && copies_video(format, picture, pixels)
                 && !says_no_order(&facts.media.container, &picture.codec)
                 && !unreadable_copy
@@ -599,6 +600,12 @@ fn copies_video(format: Format, picture: &VideoStream, pixels: Option<&str>) -> 
     }
 }
 
+/// Whether a copy of `stream` into `format` would show what was cut out of it: only MP4 and MOV say
+/// which part of a track is shown.
+fn shows_what_was_cut(facts: &MediaFacts, format: Format, stream: i64) -> bool {
+    !matches!(format, Format::Mp4 | Format::Mov) && facts.video_facts.cut.contains(&stream)
+}
+
 /// AVI says no order of the pictures of H.264 and HEVC, so a copy of them would show them out of
 /// order.
 fn says_no_order(container: &Container, codec: &VideoCodec) -> bool {
@@ -792,6 +799,7 @@ fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities, copy: bool) ->
     };
     for (track, stream) in facts.audio.iter().zip(&facts.media.audio) {
         let at = track.ff_index;
+        let copy = copy && !shows_what_was_cut(facts, choice.format, at);
         if copy
             && choice.quality == Quality::High
             && copies_audio(choice.format, &stream.codec, &track.codec_name)
@@ -799,11 +807,15 @@ fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities, copy: bool) ->
             sounds.actions.push(AudioAction::Copy { stream: at });
             continue;
         }
-        // At High what Matroska refuses of PCM stays without loss.
+        // At High what Matroska refuses of PCM stays without loss, as does what is not to be copied.
+        let lossless = match &stream.codec {
+            AudioCodec::Pcm => true,
+            AudioCodec::Flac => !copy,
+            AudioCodec::Other(name) => !copy && name == "alac",
+            _ => false,
+        };
         let container = match choice.format {
-            Format::Mkv if choice.quality == Quality::High && stream.codec == AudioCodec::Pcm => {
-                Format::Flac
-            }
+            Format::Mkv if choice.quality == Quality::High && lossless => Format::Flac,
             format => format,
         };
         // Of a codec no format holds, nothing is copied.

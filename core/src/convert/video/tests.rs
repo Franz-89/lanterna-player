@@ -1213,3 +1213,53 @@ fn what_the_card_encodes_can_be_made_without_it() {
     let encoded = streams(&copy).retry.as_deref().unwrap();
     assert!(streams(encoded).without_card.is_some());
 }
+
+/// MP4 and MOV hide what was cut out of a clip; another container would show it again.
+#[test]
+fn what_was_cut_out_is_not_copied_into_a_format_that_would_show_it() {
+    let mut facts = of_codec(VideoCodec::Av1);
+    facts.media.container = Container::Mp4;
+    add_sound(&mut facts, AudioCodec::Opus, "opus");
+    let of = |cut: &[i64]| {
+        let mut facts = facts.clone();
+        facts.video_facts.cut = cut.to_vec();
+        [Format::Mp4, Format::Mkv, Format::Mov, Format::WebM].map(|format| {
+            let work = work(&facts, format, Quality::High, &AMF);
+            let copied = |action: &AudioAction| matches!(action, AudioAction::Copy { .. });
+            let plan = streams(&work);
+            let sound: Vec<bool> = plan.audio.iter().map(copied).collect();
+            (word(&Plan::Work(work.clone())), sound)
+        })
+    };
+    let expect = |mkv: (&str, [bool; 2]), webm: (&str, [bool; 2])| {
+        [
+            ("copy", [true, false]),
+            mkv,
+            ("h264_amf", [true, false]),
+            webm,
+        ]
+        .map(|(picture, sound)| (picture.to_string(), sound.to_vec()))
+    };
+    let whole = expect(("copy", [true, true]), ("copy", [false, true]));
+    assert_eq!(of(&[]), whole);
+    let picture = expect(("h264_amf", [true, true]), ("svt", [false, true]));
+    assert_eq!(of(&[0]), picture);
+    let sound = expect(("copy", [true, false]), ("copy", [false, false]));
+    assert_eq!(of(&[2]), sound);
+
+    // What has no loss is given none.
+    for (codec, name) in [
+        (AudioCodec::Pcm, "pcm_s16le"),
+        (AudioCodec::Flac, "flac"),
+        (AudioCodec::Other("alac".into()), "alac"),
+    ] {
+        let mut facts = of_codec(VideoCodec::H264);
+        add_sound(&mut facts, codec, name);
+        facts.video_facts.cut = vec![2];
+        let work = work(&facts, Format::Mkv, Quality::High, &AMF);
+        let AudioAction::Encode { args, .. } = &streams(&work).audio[1] else {
+            panic!("{name} is copied");
+        };
+        assert_eq!(args[1], "flac", "{name}");
+    }
+}

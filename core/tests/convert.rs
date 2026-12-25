@@ -4455,3 +4455,117 @@ fn a_video_file_with_only_sound_goes_into_video_formats_but_not_gif() {
         }
     });
 }
+
+/// How many values of `found` are far from those of `expected`, of a thousand, both of one size.
+fn far_apart(found: &(usize, usize, Vec<u8>), expected: &(usize, usize, Vec<u8>)) -> usize {
+    assert_eq!((found.0, found.1), (expected.0, expected.1));
+    let pairs = found.2.iter().zip(&expected.2);
+    pairs.filter(|(a, b)| a.abs_diff(**b) > 48).count() * 1000 / found.2.len()
+}
+
+/// A moving picture of three seconds with one key picture, in AV1 with sound of `codec`.
+fn moving(ffmpeg: &Path, dir: &Path, codec: &str) -> PathBuf {
+    let wav = dir.join("tone.wav");
+    noise(&wav, 3);
+    let path = dir.join(format!("moving-{codec}.mp4"));
+    let args = [
+        "-filter_complex",
+        "testsrc2=s=320x240:r=25:d=3,format=yuv420p[v]",
+        "-map",
+        "[v]",
+        "-map",
+        "0:a",
+        "-c:v",
+        "libsvtav1",
+        "-crf",
+        "30",
+        "-g",
+        "75",
+        "-c:a",
+        codec,
+    ];
+    run(ffmpeg, &wav, &args, &path);
+    path
+}
+
+/// A clip cut on a phone keeps what was cut out, and says by its edit list what it shows. Only MP4 and
+/// MOV have one, so the others are made of what is shown alone.
+#[test]
+fn what_was_cut_out_of_a_clip_does_not_come_back() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = dir.path().join("frame.png");
+        let upright = fixture("upright-bframes.mov");
+        let moving = [("aac", Format::Mkv), ("libopus", Format::WebM)]
+            .map(|(codec, format)| (moving(&ffmpeg, dir.path(), codec), format));
+        let mut wrong = Vec::new();
+        for (whole, format) in [
+            (&upright, Format::Mkv),
+            (&moving[0].0, moving[0].1),
+            (&moving[1].0, moving[1].1),
+        ] {
+            let name = whole.file_stem().unwrap().to_string_lossy().into_owned();
+            let extension = whole.extension().unwrap().to_string_lossy().into_owned();
+            let start = dir.path().join(format!("{name}-start.{extension}"));
+            let status = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-ss", "1.2", "-i"])
+                .arg(whole)
+                .args(["-c", "copy"])
+                .arg(&start)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{name}");
+            // Cut at the end as a phone does it: only the list is another.
+            let end = dir.path().join(format!("{name}-end.{extension}"));
+            let mut bytes = fs::read(whole).unwrap();
+            let lists: Vec<usize> = (0..bytes.len() - 16)
+                .filter(|&at| &bytes[at..at + 4] == b"elst")
+                .collect();
+            assert_eq!(lists.len(), 2, "{name}");
+            for at in lists {
+                let length = &mut bytes[at + 12..at + 16];
+                let half = u32::from_be_bytes((&*length).try_into().unwrap()) / 2;
+                length.copy_from_slice(&half.to_be_bytes());
+            }
+            fs::write(&end, bytes).unwrap();
+
+            for (source, copied) in [(whole, true), (&start, false), (&end, false)] {
+                let files = std::slice::from_ref(source);
+                let out = tempfile::tempdir().unwrap();
+                let summary = videos(&ffmpeg, &lib, files, format, Quality::High, out.path());
+                let Some(made) = only_made(&summary, format) else {
+                    continue;
+                };
+                let what = format!("{:?} to {format:?}", source.file_name().unwrap());
+                assert_eq!(lost(&summary), [], "{what}");
+                let (before, after) = (
+                    picture_times(&ffmpeg, source),
+                    picture_times(&ffmpeg, &made),
+                );
+                if before.len() != after.len() {
+                    wrong.push(format!(
+                        "{what}: {} pictures of {}",
+                        after.len(),
+                        before.len()
+                    ));
+                    continue;
+                }
+                let first = picture(&ffmpeg, &made, 0, &scratch);
+                let far = far_apart(&first, &picture(&ffmpeg, source, 0, &scratch));
+                let sound = (
+                    length_and_onset(&ffmpeg, source).0,
+                    length_and_onset(&ffmpeg, &made).0,
+                );
+                if far > 20 || (sound.0 - sound.1).abs() > 0.1 {
+                    wrong.push(format!("{what}: {far} far, sound of {sound:?}"));
+                }
+                // One that is whole goes as it is, so not a pixel changes.
+                if copied {
+                    let shown = picture(&ffmpeg, source, 40, &scratch);
+                    assert!(picture(&ffmpeg, &made, 40, &scratch) == shown, "{what}");
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}

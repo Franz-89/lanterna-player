@@ -15,6 +15,7 @@ use crate::video360::projection;
 
 mod data;
 mod dolby;
+mod edits;
 mod matroska;
 #[cfg(test)]
 mod tests;
@@ -124,6 +125,9 @@ pub struct VideoFacts {
     pub colour: Colour,
     /// Of MP4 and MOV; other containers' are not known.
     pub data: DataTracks,
+    /// The stream numbers of the videos and sound tracks of which the file holds more than it shows, as
+    /// a clip cut on a phone does. MP4 and MOV only.
+    pub cut: Vec<i64>,
     /// The pictures of the file beside [`MediaFacts::cover`].
     pub more_pictures: Vec<Cover>,
     /// The stream numbers of the subtitles marked as forced.
@@ -625,11 +629,11 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
         found.sdr_base = base == 2;
         found.compatibility = Some(base);
     }
-    if facts.media.container == Container::Mp4 {
-        video.data = fs::File::open(path).map_or_else(
-            |_| DataTracks::default(),
-            |mut file| data::tracks(&mut file, facts.bytes),
-        );
+    if facts.media.container == Container::Mp4
+        && let Ok(mut file) = fs::File::open(path)
+    {
+        video.data = data::tracks(&mut file, facts.bytes);
+        video.cut = edits::cut(&mut file, facts.bytes);
     }
     if facts.media.container == Container::Matroska {
         video.attachments = fs::File::open(path)
