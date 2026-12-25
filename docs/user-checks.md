@@ -22,6 +22,10 @@ A release build shows the entry only when started with the environment variable 
 - [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected.
 - [ ] Drag files from Explorer over the panel: the pointer says they can be dropped, and during a batch, or with only subtitles or 3D models, that they cannot; the picture of the dragged files is shown. A file of an unknown kind (`.txt`) keeps the "copy" pointer, as it could be a folder, and dropping it does nothing.
 - [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends.
+- [ ] A file that fails: add two songs, delete one in Explorer, press "Convert". The other one is converted, the deleted one is listed as failed with its reason.
+- [ ] Add songs from a USB stick and pull it out during a long batch: those files fail with a reason, the others go on, and no half-written file is left that looks finished.
+- [ ] A release build started from Explorer: no console window flashes during a batch, and it takes about as long as `convert_bench` measures (see `docs/agent/features/file-conversion.md`).
+- [ ] With the interface in Spanish, Brazilian Portuguese or Russian: the three quality buttons show whole words.
 - [ ] Narrator or NVDA: every choice, the progress and the list of failed files are spoken.
 - [ ] Shut Windows down during a batch: it does not wait, and no half-written file is left that looks finished.
 
@@ -33,6 +37,7 @@ Nothing of the Linux panel has been run on a screen. A release build shows the e
 - [ ] Add songs with "Add files" and "Add a folder", convert to WAV beside them and into a chosen folder, then "Show in folder": the file manager opens with the first new file selected.
 - [ ] Drag files over the panel (added, or refused by the pointer during a batch and for subtitles only) and over the film (opened).
 - [ ] During a long batch: the PC does not suspend; with the panel closed a notice appears at the end; closing the window asks, "No" keeps the batch and "Yes" closes leaving no half-written file.
+- [ ] A file that fails: add two songs, delete one in the file manager, press Convert. The other one is converted, the deleted one is listed as failed with its reason.
 - [ ] Orca: every choice, the progress bar and the list of failed files are spoken.
 - [ ] Log out during a batch: the session does not hang on Lanterna, and no half-written file is left that looks finished.
 - [ ] Flatpak: add files with the picker and by drag, press Convert with "beside the originals": it asks for a folder; choose one and check the new files are there on the host. Repeat with a chosen folder kept from an earlier start.

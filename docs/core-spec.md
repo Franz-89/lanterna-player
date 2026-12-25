@@ -13,6 +13,18 @@ Two or more files opened in one go (Open dialog, drop, file manager, command lin
 - A question about the open file (translate it, download what it needs, delete the models) holds the next file until it is answered. An open side panel does not.
 - One file opened alone has its folder as playlist and stays on its last frame, as before: the folder goes on only with Repeat folder, the next episode of a series, the sleep timer "end of the playlist" or a slideshow.
 
+## File conversion
+
+"Convert…" (menus and a button of the start screen) opens a panel that turns many files at once into another format. **Today it converts songs to WAV** (16-bit); pictures and videos can be listed, but no format is offered for them yet. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+
+- **The list.** It starts with the open file, or empty. Files are added with the file picker, by folder (its own files, not those of its subfolders) or by dropping them on the panel; a file added twice is listed once. Only files on this computer: web addresses, subtitles and 3D models are refused.
+- **What a song becomes.** The sound of its default track. A song already in WAV is skipped. The cover and chapters are lost, and the panel says for how many files before the start. Title, artist, album, date, genre, track and comment are kept; album artist, composer, disc, lyrics, performer and publisher have no place in a WAV file, and the tags of Ogg and Opus files are not carried over: neither is warned about. A video gives nothing yet.
+- **Where.** Beside each original, or in a folder the user chooses. A new file never replaces one: a name already taken gets " (2)", " (3)" and so on. Originals are only read. When a folder cannot be written the panel asks for another one.
+- **The batch.** Several files at once (half of the logical processors, at most 8), at a priority a little below normal; the computer does not sleep by itself. A file that fails is listed with its reason and the others go on; a full disk stops the batch. Cancel keeps the files already made and removes the unfinished ones, and so does the next batch after a crash.
+- **The panel is not needed** while the batch runs: closed, the result is announced on screen. Closing the window asks first; the end of the session (log out, shutdown) stops the batch without asking.
+- **Remembered:** the format and quality of each kind, and the chosen folder.
+- **Speed.** A batch may take at most 10% longer than the same `ffmpeg` commands run by hand, as many at once.
+
 ## Pictures
 
 The image viewer opens still pictures and animations in the player window, with the controls of a photo instead of those of a video. The format list is `IMAGE_EXTENSIONS` in `core/src/media/formats.rs`; content decides the format, the extension only when a format has no signature.

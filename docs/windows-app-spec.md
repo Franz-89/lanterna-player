@@ -94,7 +94,7 @@ The 3D model rules are shared (`docs/core-spec.md`). On Windows:
 
 ## File conversion
 
-Offered by "Convert…" (menus, after "Open…", and a button of the start screen), for video, audio and picture files on this computer. The rules are shared (`docs/agent/features/file-conversion.md`). On Windows:
+Offered by "Convert…" (menus, after "Open…", and a button of the start screen), for video, audio and picture files on this computer; today only songs can be converted, to WAV. The rules are in [core-spec.md](core-spec.md#file-conversion). On Windows:
 
 - A panel on the right, like the settings. It starts with the open file, or empty; files and folders dropped on it join the list (the pointer shows when a drop would do nothing, as during a batch), files dropped elsewhere open as usual. A folder gives the kinds already in the list, or everything that can be converted when it has none of those.
 - Opened with the pointer, the panel leaves Space and Enter to the player until Tab or an arrow shows its focus.
