@@ -252,10 +252,31 @@ fn n_a_and_cut_lines_are_ignored() {
 fn the_error_is_the_last_line_with_text_even_after_a_long_output() {
     let mut text = "noise\n".repeat(STDERR_LIMIT as usize / 2);
     text.push_str("C:\\a folder\\ x .wav: broken\r\n\n  \n");
-    let tail = read_tail(text.as_bytes(), STDERR_LIMIT);
+    let tail = read_tail(text.as_bytes(), STDERR_LIMIT, &mut Ended::default());
     assert_eq!(tail.len() as u64, STDERR_LIMIT);
     assert_eq!(last_line(&tail), "C:\\a folder\\ x .wav: broken");
     assert_eq!(last_line(b""), "");
+}
+
+#[test]
+fn a_line_of_subtitles_left_out_is_noticed_wherever_it_is_said() {
+    let line = "[sist#0:1/subrip @ 02] [dec:srt @ 03] Error decoding subtitles: Invalid data\n";
+    let noise = "noise\n".repeat(STDERR_LIMIT as usize / 2);
+    for before in [0, 4060, 4096, 50_000] {
+        for (said, lost) in [
+            (line, true),
+            (
+                "[srt @ 02] Invalid UTF-8 in decoded subtitles text; maybe\n",
+                true,
+            ),
+            ("Error decoding\n", false),
+        ] {
+            let text = format!("{}{said}{noise}", "x".repeat(before));
+            let mut ended = Ended::default();
+            read_tail(text.as_bytes(), STDERR_LIMIT, &mut ended);
+            assert_eq!(ended.subtitles_lost, lost, "{before}");
+        }
+    }
 }
 
 #[test]
@@ -919,7 +940,7 @@ fn the_pictures_of_a_run_are_told_and_may_end_it() {
         (told.into_inner().unwrap(), done)
     };
     let (told, done) = run(f64::INFINITY);
-    assert_eq!(done, Ok(()));
+    assert_eq!(done, Ok(Ended::default()));
     assert_eq!(told.len(), 25, "{told:?}");
     assert!(told.windows(2).all(|pair| pair[0] < pair[1]), "{told:?}");
     let (told, done) = run(0.5);

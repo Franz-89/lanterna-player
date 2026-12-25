@@ -205,15 +205,39 @@ fn read_progress(out: ChildStdout, reports: &Sender<Report>) {
     }
 }
 
-/// The last `limit` bytes of `err`, read to its end: the reason of a failure comes last.
-fn read_tail(mut err: impl Read, limit: u64) -> Vec<u8> {
+/// What ffmpeg says of a line of subtitles it leaves out: one that is not UTF-8, in the words of every
+/// version, and any other in those of the newer ones. The run ends well all the same.
+const LINE_LEFT_OUT: [&[u8]; 2] = [
+    b"Invalid UTF-8 in decoded subtitles",
+    b"Error decoding subtitles",
+];
+
+/// What a run that ended well did not do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Ended {
+    /// Lines of subtitles were left out.
+    pub subtitles_lost: bool,
+}
+
+/// The last `limit` bytes of `err`, read to its end: the reason of a failure comes last. `ended` is told
+/// what is said on the way.
+fn read_tail(mut err: impl Read, limit: u64, ended: &mut Ended) -> Vec<u8> {
     let limit = limit as usize;
     let mut tail = Vec::new();
     let mut chunk = [0; 4096];
     loop {
         match err.read(&mut chunk) {
             Ok(0) => break,
-            Ok(read) => tail.extend_from_slice(&chunk[..read]),
+            Ok(read) => {
+                // The words may be in two chunks.
+                let before = tail.len();
+                tail.extend_from_slice(&chunk[..read]);
+                ended.subtitles_lost |= LINE_LEFT_OUT.iter().any(|&words| {
+                    tail[before.saturating_sub(words.len())..]
+                        .windows(words.len())
+                        .any(|said| said == words)
+                });
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
@@ -383,7 +407,7 @@ pub(crate) fn run_progress_seen(
     cancel: &AtomicBool,
     on_picture: &dyn Fn(f64) -> Option<Duration>,
     on_time: &(dyn Fn(f64) + Sync),
-) -> Result<(), String> {
+) -> Result<Ended, String> {
     run_ended_by(
         Ending::KILL,
         program,
@@ -416,6 +440,7 @@ pub(crate) fn run_progress_fed(
         &|_| Some(stall),
         on_time,
     )
+    .map(|_| ())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -428,7 +453,7 @@ fn run_ended_by(
     cancel: &AtomicBool,
     on_picture: &dyn Fn(f64) -> Option<Duration>,
     on_time: &(dyn Fn(f64) + Sync),
-) -> Result<(), String> {
+) -> Result<Ended, String> {
     if cancel.load(Ordering::SeqCst) {
         return Err(CANCELLED.into());
     }
@@ -457,7 +482,10 @@ fn run_ended_by(
     });
     let (send, reports) = mpsc::channel();
     let out_thread = thread::spawn(move || read_progress(out, &send));
-    let err_thread = thread::spawn(move || read_tail(err, STDERR_LIMIT));
+    let err_thread = thread::spawn(move || {
+        let mut ended = Ended::default();
+        (read_tail(err, STDERR_LIMIT, &mut ended), ended)
+    });
     let patience = Patience {
         stall,
         rewrites: args.iter().any(|arg| arg == "+faststart"),
@@ -482,7 +510,7 @@ fn run_ended_by(
     if let Some(feeding) = feeding {
         let _ = feeding.join();
     }
-    let stderr = err_thread.join().unwrap_or_default();
+    let (stderr, ended) = err_thread.join().unwrap_or_default();
     let status = status?;
     if says_disk_full(&stderr) {
         return Err(DISK_FULL.into());
@@ -491,7 +519,7 @@ fn run_ended_by(
         return Err(format!("{UNREADABLE}{reason}"));
     }
     if status.success() {
-        return Ok(());
+        return Ok(ended);
     }
     if let Some(words) = encoder_gave_up(&stderr) {
         return Err(format!("{ENCODER}{words}"));

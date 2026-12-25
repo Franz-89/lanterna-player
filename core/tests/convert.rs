@@ -4569,3 +4569,61 @@ fn what_was_cut_out_of_a_clip_does_not_come_back() {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     });
 }
+
+/// Lines of subtitles in another encoding are dropped by `ffmpeg`, which ends well all the same.
+#[test]
+fn subtitle_lines_that_are_not_utf8_are_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let film = fixture("webvtt.webm");
+        let source = |name: &str, lines: &[&[u8]]| {
+            let srt = dir.path().join("lines.srt");
+            let mut text = Vec::new();
+            for (n, line) in lines.iter().enumerate() {
+                let time = format!("{}\n00:00:00,{n}00 --> 00:00:00,{n}90\n", n + 1);
+                text.extend([time.as_bytes(), line, b"\n\n"].concat());
+            }
+            fs::write(&srt, text).unwrap();
+            let path = dir.path().join(name);
+            let status = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(&film)
+                .arg("-i")
+                .arg(&srt)
+                .args(["-map", "0:v", "-map", "1", "-c", "copy"])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            path
+        };
+        // Windows-1252, with two lines that are the same in UTF-8.
+        let western: [&[u8]; 4] = [b"one", b"caff\xe8", b"perch\xe9", b"four"];
+        let files = [
+            source("western.mkv", &western),
+            source("utf8.mkv", &["caff\u{e8}".as_bytes(), b"two"]),
+        ];
+        for (format, told) in [
+            (Format::Mp4, true),
+            (Format::WebM, true),
+            (Format::Mkv, false),
+        ] {
+            let out = tempfile::tempdir().unwrap();
+            let quality = Quality::High;
+            // A file of the asked format would be skipped.
+            let files = files.clone().map(|file| match format {
+                Format::Mkv => {
+                    let other = file.with_extension("mk3d");
+                    fs::copy(&file, &other).unwrap();
+                    other
+                }
+                _ => file,
+            });
+            let summary = videos(&ffmpeg, &lib, &files, format, quality, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(summary.made.len(), 2, "{format:?}");
+            let expected = told.then(|| (files[0].clone(), Loss::Subtitles));
+            assert_eq!(summary.lost, Vec::from_iter(expected), "{format:?}");
+        }
+    });
+}

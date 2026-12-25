@@ -29,8 +29,8 @@ use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Q
 use super::{audio, start};
 use crate::common::priority;
 use crate::common::process::{
-    CANCELLED, DISK_FULL, ENCODER, ENOUGH, MUXER, STALLED, STUCK, UNREADABLE, WORDLESS, file_arg,
-    run_progress_seen, time_to_read,
+    CANCELLED, DISK_FULL, ENCODER, ENOUGH, Ended, MUXER, STALLED, STUCK, UNREADABLE, WORDLESS,
+    file_arg, run_progress_seen, time_to_read,
 };
 use crate::common::util::{folder, free_space, is_writable, lock};
 use crate::engine::mpv::MpvLib;
@@ -198,7 +198,7 @@ type Run = dyn Fn(
         &AtomicBool,
         &dyn Fn(f64) -> Option<Duration>,
         &(dyn Fn(f64) + Sync),
-    ) -> Result<(), String>
+    ) -> Result<Ended, String>
     + Send
     + Sync;
 
@@ -391,7 +391,7 @@ impl Ffmpeg {
             .map(|(file, mime)| (file.path.as_str(), *mime))
             .collect();
         let mut decoding = false;
-        without_the_card_if_it_fails(decodes_on_card(plan), |on_card| {
+        let ended = without_the_card_if_it_fails(decodes_on_card(plan), |on_card| {
             decoding = on_card;
             let between = args(plan, Host::CURRENT, on_card, matrix, &files);
             let mut line = between.input;
@@ -413,6 +413,7 @@ impl Ffmpeg {
             STUCK => Unmade::Stuck,
             _ => unmade(error),
         })?;
+        lost.extend(ended.subtitles_lost.then_some(Loss::Subtitles));
         Ok(lost)
     }
 }
@@ -424,10 +425,10 @@ fn stall_of_a_sound(bytes: u64) -> Duration {
 }
 
 /// `run`, given whether to read with the card's decoder, made again without it when that run fails.
-fn without_the_card_if_it_fails(
+fn without_the_card_if_it_fails<T>(
     on_card: bool,
-    mut run: impl FnMut(bool) -> Result<(), String>,
-) -> Result<(), String> {
+    mut run: impl FnMut(bool) -> Result<T, String>,
+) -> Result<T, String> {
     match run(on_card) {
         Err(error) if on_card && is_of_the_tool(&error) => {
             log::warn!("convert: trying again without the card's decoder: {error}");

@@ -845,7 +845,7 @@ fn ending_with(ending: Result<(), &'static str>) -> (Ffmpeg, Arc<Mutex<Vec<Durat
     let mut ffmpeg = Ffmpeg::new(Some(PathBuf::from("ffmpeg")));
     ffmpeg.run = Box::new(move |_, _, _, stall, _, _, _| {
         lock(&given).push(stall);
-        ending.map_err(str::to_string)
+        ending.map(|()| Ended::default()).map_err(str::to_string)
     });
     (ffmpeg, limits)
 }
@@ -898,7 +898,7 @@ fn once_the_last_picture_is_in_a_gif_is_given_the_time_to_choose_its_colours() {
         assert_eq!(on_picture(0.0), Some(STALL));
         assert_eq!(on_picture(8.9), Some(STALL));
         assert_eq!(on_picture(9.5), Some(STALL + Duration::from_secs(20)));
-        Ok(())
+        Ok(Ended::default())
     });
     ran(&ffmpeg, &a_gif(), 0).unwrap();
 }
@@ -911,7 +911,7 @@ fn the_pictures_read_are_the_first_part_of_the_bar_of_a_gif() {
         assert_eq!(on_picture(2.0), Some(STALL));
         assert_eq!(on_picture(7.0), Some(STALL));
         on_time(4.0);
-        Ok(())
+        Ok(Ended::default())
     });
     let told = Mutex::new(Vec::new());
     let dir = tempfile::tempdir().unwrap();
@@ -935,7 +935,7 @@ fn a_picture_past_a_minute_ends_a_gif_without_a_file() {
         assert_eq!(on_picture(2.0), Some(STALL));
         assert!(on_picture(62.0).is_some());
         match on_picture(62.2) {
-            Some(_) => Ok(()),
+            Some(_) => Ok(Ended::default()),
             None => Err(ENOUGH.to_string()),
         }
     });
