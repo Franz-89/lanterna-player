@@ -124,6 +124,15 @@ fn leading(votes: &[(&str, usize)]) -> Option<String> {
     (n >= 2 && votes.get(1).is_none_or(|v| v.1 < n)).then(|| language.to_string())
 }
 
+/// Times in an SRT are rounded to the millisecond, the borders of the stretches are not.
+const BORDER_SLACK: f64 = 0.01;
+
+/// The line that starts at `start` belongs to the stretch `range`. Of two stretches that touch, one
+/// only takes a line: the one that begins at its start.
+pub(super) fn starts_in(start: f64, range: (f64, f64)) -> bool {
+    start >= range.0 - BORDER_SLACK && start < range.1 - BORDER_SLACK
+}
+
 /// `ranges` without `cut`.
 pub(super) fn subtract(ranges: &[(f64, f64)], cut: (f64, f64)) -> Vec<(f64, f64)> {
     let mut out = Vec::with_capacity(ranges.len() + 1);
@@ -298,11 +307,10 @@ impl SubtitleCache {
         self.save()
     }
 
-    /// Forgets the cues that start inside `[range.0, range.1)`: a chunk done again replaces them. The change
-    /// is written with the next chunk.
+    /// Forgets the cues that start inside `range` (see [`starts_in`]): a chunk done again replaces them.
+    /// The change is written with the next chunk.
     pub fn remove_cues_in(&mut self, range: (f64, f64)) {
-        self.cues
-            .retain(|c| !(c.start >= range.0 && c.start < range.1));
+        self.cues.retain(|c| !starts_in(c.start, range));
     }
 
     /// Forgets the cues and the done ranges inside `ranges` (the text they translate was redone), so that
@@ -327,6 +335,25 @@ impl SubtitleCache {
                     .first()
                     .is_some_and(|r| r.0 <= GAP_EPS && r.1 >= duration - GAP_EPS)
                 && self.sidecar.covered.len() == 1)
+    }
+
+    /// How much of a file `duration` long is covered, rounded down: 100 only when the entry is
+    /// complete ([`Self::is_complete`]). An unknown duration gives 0 unless it is.
+    pub fn percent(&self, duration: f64) -> u8 {
+        if self.is_complete(duration) {
+            return 100;
+        }
+        if !(duration.is_finite() && duration > 0.0) {
+            return 0;
+        }
+        // The ranges are merged, so a stretch counts once.
+        let seconds: f64 = self
+            .sidecar
+            .covered
+            .iter()
+            .map(|&(s, e)| (e.min(duration) - s.max(0.0)).max(0.0))
+            .sum();
+        (seconds * 100.0 / duration).floor().clamp(0.0, 99.0) as u8
     }
 
     /// Remembers that the whole file is done; written at once.

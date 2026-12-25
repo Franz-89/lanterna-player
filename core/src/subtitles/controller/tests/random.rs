@@ -228,6 +228,8 @@ impl World {
                     file: l.file,
                     audio_index: l.audio_index,
                     spoken: l.spoken,
+                    percent: 0,
+                    complete: false,
                 });
             }
             Work::LookUpTranslation(l) => self.looked_up(l),

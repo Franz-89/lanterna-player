@@ -170,6 +170,7 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
         audio_index: cfg.audio_index,
         language: cfg.language.as_deref(),
         max_line: cfg.max_line,
+        phrases: cfg.caller.phrases,
         model,
         position: &cfg.position,
         stop: &cfg.handle.stop,
@@ -296,19 +297,30 @@ impl<P: Platform> GenerationRuntime for Runtime<'_, P> {
 pub fn look_up(subtitles: &Path, lookup: Lookup) -> SpeechEvent {
     let Lookup {
         path,
+        duration,
         file,
         audio_index,
         spoken,
     } = lookup;
-    let found =
-        lookup_generation_cache(subtitles, Path::new(&path), audio_index, spoken.as_deref());
-    let (srt, language) = found.map(|found| (found.srt, found.language)).unzip();
+    let found = lookup_generation_cache(
+        subtitles,
+        Path::new(&path),
+        audio_index,
+        spoken.as_deref(),
+        duration,
+    );
+    let (percent, complete) = found
+        .as_ref()
+        .map_or((0, false), |found| (found.percent, found.complete));
+    let (srt, language) = found.map_or((None, None), |found| (found.srt, found.language));
     SpeechEvent::Cached {
         srt,
-        language: language.flatten(),
+        language,
         file,
         audio_index,
         spoken,
+        percent,
+        complete,
     }
 }
 

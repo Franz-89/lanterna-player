@@ -252,6 +252,18 @@ fn a_translation_that_waited_for_text_when_a_cast_began_does_not_go_on_after_it(
 }
 
 #[test]
+fn the_processor_is_not_measured_while_another_feature_uses_the_models() {
+    let mut b = Bench::new();
+    b.models_in_use = true;
+    assert_eq!(b.does(Input::CheckProcessor), ["ModelsBusy"]);
+    b.models_in_use = false;
+    assert_eq!(
+        b.does(Input::CheckProcessor),
+        ["translate 1 setup measuring"]
+    );
+}
+
+#[test]
 fn the_processor_is_measured_without_a_file_and_only_its_own_run_brings_the_verdict() {
     let mut b = Bench::new();
     assert_eq!(

@@ -21,6 +21,7 @@ pub mod settings;
 pub mod speech;
 pub mod subtitles;
 pub mod theme;
+pub mod transcript;
 pub mod video360;
 
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};

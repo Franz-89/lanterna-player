@@ -54,6 +54,8 @@ impl Inner {
             gear_open,
             cast_available,
             casting,
+            transcript_available: false,
+            transcript_open: false,
             fullscreen: self.window.is_fullscreen(),
             show_remaining: s.show_remaining,
         }

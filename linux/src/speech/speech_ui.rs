@@ -144,6 +144,7 @@ impl Inner {
             interface: i18n::language().code(),
             casting: self.cast_active(),
             panel_open: self.panel_open(),
+            models_in_use: false,
         };
         self.speech
             .borrow_mut()

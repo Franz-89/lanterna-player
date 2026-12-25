@@ -62,6 +62,10 @@ translation_unavailable = "Локальный перевод недоступе�
 translation_needs_gpu = "нужен Mac с {size} ГБ памяти"
 graphics_card_none = "Нет чипа Apple: перевод недоступен на этом Mac"
 translation_confirm_download = "Чтобы переводить субтитры на этом Mac, Lanterna загрузит:\n{items}\nВсего {total} МБ, сохранится в\n{folder}\nСубтитры не покидают этот Mac."
+transcript_empty = "Получите текст этой аудиозаписи. Всё остаётся на этом Mac."
+transcript_not_local = "Расшифровать можно только файлы на этом Mac"
+transcript_confirm_download = "Чтобы расшифровать аудио, Lanterna загрузит на этот Mac:\n{items}\nВсего {total} МБ, сохранится в\n{folder}\nЗвук не покидает этот Mac."
+transcript_confirm_translation = "Чтобы перевести текст на этом Mac, Lanterna загрузит:\n{items}\nВсего {total} МБ, сохранится в\n{folder}\nТекст не покидает этот Mac."
 setting_translate_auto_hint = "Всё остаётся на этом Mac."
 mac_translation_needs_apple_chip = "нужен Mac с чипом Apple"
 

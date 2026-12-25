@@ -148,6 +148,7 @@ impl Controller {
         };
         a.push(Action::Work(Work::LookUp(Lookup {
             path: media.path.clone(),
+            duration: media.duration,
             file: self.file,
             audio_index,
             spoken: self.settings.speech_language.clone(),
@@ -195,13 +196,10 @@ impl Controller {
         };
         let was_generating = matches!(run.phase, Phase::Generating | Phase::Waiting);
         let begins = phase == Phase::Generating && !was_generating;
-        run.phase = phase;
-        // The percent of a download that is over is not the one of the text.
-        if matches!(phase, Phase::Preparing | Phase::Downloading(_))
-            || (begins && run.percent == 100)
-        {
+        if restarts_percent(run.phase, phase, run.percent) {
             run.percent = 0;
         }
+        run.phase = phase;
         if begins {
             a.push(Action::Notice(Notice::GenerationStarting));
         }

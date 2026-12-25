@@ -79,6 +79,8 @@ impl App {
             gear_open: self.gear_open,
             cast_available: self.cast_available(),
             casting,
+            transcript_available: false,
+            transcript_open: false,
             fullscreen: self.win.fullscreen,
             show_remaining: self.show_remaining,
         }

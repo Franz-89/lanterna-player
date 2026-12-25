@@ -87,6 +87,10 @@ impl BottomBar {
                 ..Widget::new(WidgetId::Total, label())
             },
             Widget::new(
+                WidgetId::Transcript,
+                icon(Icon::Transcript, theme::PANEL_ICON_SIZE),
+            ),
+            Widget::new(
                 WidgetId::Subtitles,
                 icon(Icon::ClosedCaption, theme::PANEL_ICON_SIZE),
             ),

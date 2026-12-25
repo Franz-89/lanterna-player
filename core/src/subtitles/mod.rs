@@ -24,6 +24,7 @@ pub fn caller(save_next_to_video: bool) -> Caller {
     Caller {
         confirm_recognition: Word::SpeechConfirmDownload,
         confirm_translation: Word::TranslationConfirmDownload,
+        phrases: None,
         prompt_lines: "subtitle lines",
         on_complete: Some(save),
     }

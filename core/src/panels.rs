@@ -1,7 +1,7 @@
 //! The panels over the video as models: what they list, where every part sits, what is under the pointer, how the
 //! keyboard walks through them and how they scroll. One module for each panel ([`about`], [`shortcuts`],
 //! [`playlist`], [`gear`]); [`settings`] is also the model of the panels that list rows, whose rows come from
-//! [`statistics`], [`image_info`] and [`remote`].
+//! [`statistics`], [`image_info`] and [`remote`]. [`transcript`] is the panel under the compact audio player.
 //!
 //! Everything is in panel coordinates (origin at the top left, device-independent pixels) and nothing here draws or
 //! knows a toolkit: the apps hand over the texts and the widths of the texts, paint the models and act on the
@@ -21,6 +21,7 @@ pub mod settings;
 pub mod shortcuts;
 pub mod statistics;
 mod text;
+pub mod transcript;
 
 pub use scroll::{Scroll, WHEEL_STEP, clamp_scroll, scroll_key_offset, scroll_thumb};
 pub use text::{SANDBOXED_ID, text_ids};

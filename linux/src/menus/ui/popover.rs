@@ -107,6 +107,8 @@ impl Inner {
             can_level: s.projection.can_level(),
             pip: crate::pip::is_pip(),
             casting: self.cast_active(),
+            transcript_available: false,
+            transcript_open: false,
             address: self.playing_address(),
             playlist_count: s.folder.map_or(0, |(_, count)| count),
             has_previous: self.can_step_file(false),

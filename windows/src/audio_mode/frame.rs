@@ -2,7 +2,8 @@
 
 use crate::theme;
 use crate::window::{MAIN_STYLE, WindowState, normal, work_area};
-use lanterna_core::common::audio_window::{fit_width, load_width};
+use lanterna_core::common::audio_window::{content_height, fit_width, load_width, place};
+use lanterna_core::controls::Rect;
 use lanterna_core::media::profile::WindowLayout;
 use lanterna_kit::window::dpi_of;
 use lanterna_kit::window::outer_size_for_client;
@@ -29,7 +30,7 @@ pub fn audio_framed() -> bool {
 
 pub fn audio_outer_size(dpi: u32, width: u32) -> (i32, i32) {
     let px = |dip: u32| (f64::from(dip) * f64::from(dpi) / 96.0).round() as i32;
-    let client = (px(width), px(theme::AUDIO_CLIENT_H));
+    let client = (px(width), px(content_height(None)));
     // The maximize box has no bearing on the frame thickness.
     outer_size_for_client(client, MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or(client)
 }
@@ -73,6 +74,16 @@ fn set_maximize_box(hwnd: HWND, enabled: bool) {
     }
 }
 
+/// Screen pixels as core places the window with: whole numbers, exact in `f32`.
+fn rect(r: RECT) -> Rect {
+    Rect::new(
+        r.left as f32,
+        r.top as f32,
+        (r.right - r.left) as f32,
+        (r.bottom - r.top) as f32,
+    )
+}
+
 /// Adjusts the framed window at its current position, keeping it inside the work area.
 pub fn fit_to_audio(hwnd: HWND, state: &mut WindowState) {
     if state.fullscreen || !normal(hwnd) {
@@ -100,13 +111,12 @@ pub fn fit_to_audio(hwnd: HWND, state: &mut WindowState) {
         );
         let (w, h) = audio_outer_size(dpi, width);
         let w = w.min(work_width.max(min));
-        let x = r.left.clamp(work.left, (work.right - w).max(work.left));
-        let y = r.top.clamp(work.top, (work.bottom - h).max(work.top));
+        let to = place(rect(r), (w as f32, h as f32), rect(work));
         let _ = SetWindowPos(
             hwnd,
             None,
-            x,
-            y,
+            to.x as i32,
+            to.y as i32,
             w,
             h,
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,

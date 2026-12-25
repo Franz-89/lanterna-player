@@ -20,6 +20,7 @@ pub use gear::{
 };
 pub use model::*;
 pub use rules::{Availability, MenuFacts};
+pub use speech::transcript_language_menu;
 pub use text::{ab_menu_id, sleep_menu_title, sleep_state, text_ids};
 
 #[cfg(test)]

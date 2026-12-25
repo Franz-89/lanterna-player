@@ -73,6 +73,7 @@ impl App {
             interface: strings::language().code(),
             casting: self.cast_active(),
             panel_open: self.settings_open,
+            models_in_use: false,
         };
         let actions = self.speech.controller.on(Input::Surroundings(around));
         self.speech_do(actions);

@@ -26,6 +26,7 @@ use crate::speech::model_policy::Hardware;
 use crate::speech::request::{RecognitionRequest, TranslationLookup, TranslationRequest, Verdicts};
 use crate::speech::run::{
     Lookup, Outcome, Phase, Source, SpeechEvent, TFail, TPhase, TranslateEvent, models_busy,
+    restarts_percent, rounded_speed,
 };
 use crate::speech::source::translation_target;
 use crate::{Track, TrackKind};
@@ -97,6 +98,8 @@ pub struct Controller {
     interface: String,
     casting: bool,
     panel_open: bool,
+    /// Another feature is using the models.
+    models_in_use: bool,
     shutting_down: bool,
     /// The number of the file load that is current.
     file: u64,
@@ -138,6 +141,7 @@ impl Controller {
             interface: String::new(),
             casting: false,
             panel_open: false,
+            models_in_use: false,
             shutting_down: false,
             file: 0,
             loading: false,
@@ -261,17 +265,21 @@ impl Controller {
         let same = self.interface == around.interface
             && self.casting == around.casting
             && self.panel_open == around.panel_open
+            && self.models_in_use == around.models_in_use
             && self.settings == *settings;
         if same {
             return false;
         }
-        let model = self.settings.translation_choice != settings.translation_choice;
+        // Another model, or a processor check made elsewhere: the engine is another one.
+        let engine = self.settings.translation_choice != settings.translation_choice
+            || self.settings.translation_cpu_check != settings.translation_cpu_check;
         let mode = self.settings.subtitle_mode != settings.subtitle_mode;
         self.settings = settings.clone();
         self.interface = around.interface.to_string();
         self.casting = around.casting;
         self.panel_open = around.panel_open;
-        if model {
+        self.models_in_use = around.models_in_use;
+        if engine {
             self.auto.engine.refresh();
         }
         if mode {
@@ -371,11 +379,17 @@ impl Controller {
         }
     }
 
+    /// The models are being deleted, or the question before it is open: no feature may start a run.
+    pub fn deleting(&self) -> bool {
+        self.deleting != Deleting::No
+    }
+
     fn models_busy(&self) -> bool {
-        models_busy(
-            self.generation.as_ref().map(|r| r.phase),
-            self.translation.as_ref().map(|t| t.phase),
-        )
+        self.models_in_use
+            || models_busy(
+                self.generation.as_ref().map(|r| r.phase),
+                self.translation.as_ref().map(|t| t.phase),
+            )
     }
 
     /// The user answered. Only now do the runs stop, the ones that only wait (for the playback, for
@@ -464,6 +478,8 @@ impl Controller {
                     self.show_generated(srt, Generated { language, stream }, select, a);
                 }
             }
+            // The subtitles are tracks of the player: nothing here reads their lines.
+            SpeechEvent::Cues { .. } => return Told::Progress,
             SpeechEvent::TrackAdded { id, .. } => {
                 if let Some(files) = self.generated.answered(id) {
                     self.swap_generated(files, a);
@@ -495,7 +511,7 @@ impl Controller {
             }
             SpeechEvent::Measured { rtf, .. } => {
                 log::info!("speech: the turbo model runs at {rtf:.1}x real time");
-                self.save(Change::TurboSpeed((rtf * 10.0).round() / 10.0), a);
+                self.save(Change::TurboSpeed(rounded_speed(rtf)), a);
             }
             SpeechEvent::Finished { outcome, .. } => {
                 self.generation = None;

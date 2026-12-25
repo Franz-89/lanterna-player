@@ -408,7 +408,10 @@ impl Controller {
     /// start. Called after every change; the cheap answers come first.
     pub(super) fn check(&mut self, a: &mut Actions) {
         // The player can select the new track before it is known as the generated one.
+        // A run of this feature would end the one of another that is using the models. The
+        // surroundings that free them call this again.
         if self.abilities.measuring
+            || self.models_in_use
             || self.loading
             || self.now.choosing
             || self.translation.is_some()

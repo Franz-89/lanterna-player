@@ -117,6 +117,7 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::CastSearch => ("player.cast-search", None),
         Action::SpeechToggle => ("player.speech-toggle", None),
         Action::TranslateToggle => ("player.translate-toggle", None),
+        Action::ToggleTranscript | Action::TranscriptLanguage(_) => ("player.disabled", None),
         Action::SpokenLanguage(code) => (
             "player.spoken-language",
             Some(code.clone().unwrap_or_default().to_variant()),

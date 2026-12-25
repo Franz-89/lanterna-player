@@ -43,6 +43,8 @@ pub struct Surroundings<'a> {
     pub casting: bool,
     /// A panel or a dialog is open that no question should cover.
     pub panel_open: bool,
+    /// Another feature is using the models (the transcript's `busy`): they cannot be deleted.
+    pub models_in_use: bool,
 }
 
 /// What happened.

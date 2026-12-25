@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::*;
-use crate::speech::request::OnComplete;
+use crate::speech::request::{OnComplete, Phrases};
 use crate::speech::srt::Cue;
 use crate::subtitles::caller;
 
@@ -100,6 +100,7 @@ impl GenerationRuntime for Fake<'_> {
         wav: &[u8],
         language: Option<&str>,
         max_line: Option<u32>,
+        phrases: Option<(Phrases, f64)>,
         timeout: Duration,
     ) -> Result<Transcript, SpeechError> {
         assert_eq!(
@@ -107,6 +108,7 @@ impl GenerationRuntime for Fake<'_> {
             (4000, &b"wav"[..], TRANSCRIBE_TIMEOUT)
         );
         assert_eq!(max_line, None);
+        assert_eq!(phrases, None);
         self.languages.push(language.map(str::to_string));
         self.elapsed += self.recognition;
         let index = self.calls;
@@ -171,6 +173,7 @@ impl Setup {
             audio_index: 0,
             language,
             max_line: None,
+            phrases: None,
             model,
             position: &self.position,
             stop: &self.stop,
@@ -825,16 +828,16 @@ fn waiting_for_a_server_that_quit_says_so_and_a_stop_wins_over_it() {
 }
 
 #[test]
-fn the_cache_lookup_finds_only_a_filled_entry_of_the_same_track_and_language() {
+fn the_cache_lookup_finds_a_saved_entry_of_the_same_track_and_language() {
     let setup = Setup::new();
     assert_eq!(
-        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None),
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0),
         None,
         "no folder yet"
     );
     std::fs::create_dir_all(&setup.subtitles).unwrap();
     assert_eq!(
-        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None),
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0),
         None,
         "no entry yet"
     );
@@ -842,24 +845,29 @@ fn the_cache_lookup_finds_only_a_filled_entry_of_the_same_track_and_language() {
     cache.set_model("m");
     cache.add_chunk((0.0, 30.0), Vec::new()).unwrap();
     assert_eq!(
-        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None),
-        None,
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0),
+        Some(CachedGeneration {
+            srt: None,
+            language: None,
+            percent: 50,
+            complete: false,
+        }),
         "an entry without lines"
     );
     cache.lock_language("it");
     cache
         .add_chunk((30.0, 60.0), vec![Cue::new(1.0, 2.0, "Ciao")])
         .unwrap();
-    let found = lookup_generation_cache(&setup.subtitles, &setup.media, 0, None).unwrap();
+    let found = lookup_generation_cache(&setup.subtitles, &setup.media, 0, None, 60.0).unwrap();
     assert_eq!(found.language.as_deref(), Some("it"));
-    assert_eq!(found.srt, cache.srt_path());
+    assert_eq!(found.srt.as_deref(), Some(cache.srt_path()));
     assert_eq!(
-        lookup_generation_cache(&setup.subtitles, &setup.media, 1, None),
+        lookup_generation_cache(&setup.subtitles, &setup.media, 1, None, 60.0),
         None,
         "another audio track"
     );
     assert_eq!(
-        lookup_generation_cache(&setup.subtitles, &setup.media, 0, Some("en")),
+        lookup_generation_cache(&setup.subtitles, &setup.media, 0, Some("en"), 60.0),
         None,
         "another spoken language"
     );
@@ -868,7 +876,8 @@ fn the_cache_lookup_finds_only_a_filled_entry_of_the_same_track_and_language() {
             &setup.subtitles,
             &setup.dir.path().join("none.mkv"),
             0,
-            None
+            None,
+            60.0
         ),
         None,
         "a file that is gone"
