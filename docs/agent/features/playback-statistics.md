@@ -5,9 +5,9 @@ description: Read-only playback diagnostics and a plain-text copy action in the 
 tags: [statistics, playback, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T14:07:31+01:00
+timestamp: 2026-12-25T17:04:43+01:00
 covers: [core/src/engine/player/statistics.rs, windows/src/panels/statistics.rs, linux/src/panels/statistics.rs, linux/src/panels/statistics/**, macos/Sources/Lanterna/panels/statistics/**, macos/Tests/LanternaTests/panels/statistics/**]
-src_hash: d7b9c900ec80
+src_hash: a9dcfa6b0872
 ---
 PURPOSE: inspect the loaded source and output properties and copy them into a playback report.
 ENTRY: `Player::statistics` reads libmpv properties. Windows Video ▸ Statistics or Ctrl+I → `App::toggle_statistics`. macOS Video ▸ Statistics or ⌘I → `ControlsController.toggleStatistics` → `StatisticsPanel` (`panels/statistics/`). Linux → `Inner::toggle_statistics` (`linux/src/panels/statistics.rs`).

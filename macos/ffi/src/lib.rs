@@ -26,7 +26,9 @@
 //! - File conversion: the object `Converter(libmpvPath:ffmpegPath:cacheDir:settings:host:)`, the session and the model
 //!   of its panel (`scene()`, the pointer, the keys, `poll()`, `keep(settings:)`); `convertAvailable()` and
 //!   `convertInputFormats()`.
-//! - Callback interfaces implemented in Swift: `PlayerListener`, `RenderHost`, `PhotoEditorHost` and `ConvertHost`.
+//! - The panels that list rows (settings, statistics, picture information, phone remote): the object `PanelBridge`
+//!   (`PanelBridge.settings(...)`, `scene()`, the pointer, the keys, `set*`) and `settingsAfterChoice(settings:row:index:)`.
+//! - Callback interfaces implemented in Swift: `PlayerListener`, `RenderHost`, `PhotoEditorHost`, `ConvertHost` and `PanelHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `imageExtensions()`, `mediaKindOfPath(path:)`,
 //!   `mediaKinds()`, `openableFormats()`, `barMode(bar:framed:)`, `barLayout(params:volumeOpen:)`, `barControls(facts:)`,
@@ -61,6 +63,7 @@ mod mirror;
 mod model;
 mod model_render;
 mod now_playing;
+mod panel_bridge;
 mod panel_rows;
 mod phone_remote;
 mod photo_edit;
@@ -107,6 +110,7 @@ pub use messages::*;
 pub use model::*;
 pub use model_render::*;
 pub use now_playing::*;
+pub use panel_bridge::*;
 pub use phone_remote::*;
 pub use photo_edit::*;
 pub use playback::*;

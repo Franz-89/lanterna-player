@@ -1,90 +1,57 @@
 import AppKit
+import LanternaCore
 
 /// The settings panel: a glass layer (shared recipe, painted once per size) with the title, the rows and the
-/// controls drawn on top. Paints `SettingsPanelModel`; the model decides everything else. Port of
+/// controls drawn on top. Paints what the `PanelBridge` says; the core decides everything else. Port of
 /// `SettingsPanel::draw` in `windows/src/panels/settings/settings_panel.rs`. Built on first open, never at launch.
 final class SettingsPanelView: GlassPanelView {
     let content: SettingsContentView
 
     /// What the user did: a changed value or a request to close.
-    var onOutcome: ((SettingsOutcome) -> Void)? {
+    var onOutcome: ((PanelOutcome) -> Void)? {
         get { content.onOutcome }
         set { content.onOutcome = newValue }
     }
 
-    var model: SettingsPanelModel {
-        get { content.model }
-        set { content.model = newValue }
-    }
-
-    init(model: SettingsPanelModel) {
-        let content = SettingsContentView(model: model)
+    init(bridge: PanelBridge) {
+        let content = SettingsContentView(bridge: bridge)
         self.content = content
-        super.init(content: content, accessibilityLabel: model.title)
+        super.init(content: content, accessibilityLabel: content.scene.title)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// Shows new readings in the rows of the statistics, without moving what the user is looking at.
-    func setRows(_ rows: [SettingsRow]) {
-        guard content.model.rows != rows else { return }
-        content.model.setRows(rows)
-        content.needsDisplay = true
-        content.refreshAccessibility()
+    /// Gives new rows to the bridge (a new reading, a changed setting, a new language), keeping the scroll and the
+    /// keyboard focus, and shows what came of it.
+    func update(_ push: (PanelBridge) -> Void) {
+        push(content.bridge)
+        content.reload()
+        setAccessibilityLabel(content.scene.title)
     }
 
     /// Takes a new height (the window was resized).
     func setHeight(_ height: CGFloat) {
-        content.model.setHeight(height)
-        content.needsDisplay = true
+        content.bridge.setHeight(height: Double(height))
+        content.reload()
     }
 
     /// Gives the keyboard to the panel: it reacts to keys through `handle(key:)`, not as a responder.
-    func handle(key: SettingsKey) {
-        content.apply(content.model.key(key))
-        content.needsDisplay = true
-        content.refreshAccessibility()
+    func handle(key: PanelKeyInput) { content.handle(key: key) }
+
+    /// The panel opens again, with the rows of a new bridge, and starts at the first row.
+    func reset(bridge: PanelBridge) {
+        content.reset(bridge: bridge)
+        setAccessibilityLabel(content.scene.title)
     }
-
-    /// Replaces the rows (the panel opens again) and starts at the first row.
-    func reset(model: SettingsPanelModel) {
-        content.model = model
-        setAccessibilityLabel(model.title)
-        content.needsDisplay = true
-        content.refreshAccessibility()
-    }
-
-    /// The interface language changed while the panel is open: the rows and the fixed texts are in the new
-    /// language, the scroll position and the focus stay.
-    func refreshLanguage(rows: [SettingsRow]) {
-        content.model.rows = rows
-        setAccessibilityLabel(content.model.title)
-        content.needsDisplay = true
-        content.refreshAccessibility()
-    }
-}
-
-/// The painted part of the panel and its pointer events.
-final class SettingsContentView: PaintedPanelContentView<SettingsPanelModel> {
-    var onOutcome: ((SettingsOutcome) -> Void)?
-    var elements: [ActionAccessibilityElement] = []
-
-    func apply(_ outcome: SettingsOutcome) {
-        if outcome != .none { onOutcome?(outcome) }
-    }
-
-    // MARK: Pointer
-
-    override func activate(_ part: SettingsPart) { apply(model.click(part)) }
-    override var refreshesAccessibilityAfterRelease: Bool { true }
-    override var refreshesAccessibilityAfterScroll: Bool { false }
 
     #if DEBUG
     /// `--debug-settings-scroll=<points>`: scrolls the rows, to look at a group below the first screen.
     func debugScroll(_ delta: CGFloat) {
-        model.scrollBy(delta)
-        needsDisplay = true
+        content.bridge.wheel(x: 0, y: 0, delta: Double(delta))
+        content.reload()
     }
     #endif
-
 }
+
+/// The painted part of the panel; it paints the items of the scene (`SettingsContentView+Drawing.swift`).
+final class SettingsContentView: BridgedPanelContentView {}

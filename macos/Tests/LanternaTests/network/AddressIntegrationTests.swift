@@ -101,7 +101,7 @@ final class AddressIntegrationTests: XCTestCase {
         app.controls.toggleStatistics()
         XCTAssertTrue(app.controls.statistics.isOpen)
         app.controls.statistics.pasteboard = app.pasteboard
-        XCTAssertTrue(AppFixture.wait(timeout: 10) { app.controls.statistics.rows[0].actionDisabled == false }, "no reading came")
+        XCTAssertTrue(AppFixture.wait(timeout: 10) { app.controls.statistics.reading != nil }, "no reading came")
         XCTAssertTrue(app.controls.statistics.isPolling)
         XCTAssertEqual(app.controls.statistics.pollInterval, 1)
         app.controls.statistics.copyReport()
@@ -114,7 +114,7 @@ final class AddressIntegrationTests: XCTestCase {
         app.delegate.open(.single(clips.first))
         XCTAssertTrue(waitForFile(clips.first, after: load))
         XCTAssertTrue(app.controls.statistics.isOpen)
-        XCTAssertTrue(AppFixture.wait(timeout: 10) { values(app.controls.statistics.rows).first == clips.first }, "rows: \(values(app.controls.statistics.rows))")
+        XCTAssertTrue(AppFixture.wait(timeout: 10) { values(shownScene()).first == clips.first }, "rows: \(values(shownScene()))")
         // Closed: the timer is gone.
         app.controls.settingsPanel?.close()
         XCTAssertFalse(app.controls.statistics.isPolling)
@@ -125,8 +125,8 @@ final class AddressIntegrationTests: XCTestCase {
         app.delegate.open(.single(clips.first))
         XCTAssertTrue(waitForFile(clips.first))
         app.controls.toggleStatistics()
-        XCTAssertTrue(AppFixture.wait(timeout: 10) { !values(app.controls.statistics.rows).contains("\u{2014}") || values(app.controls.statistics.rows).count > 0 && app.controls.statistics.rows[0].actionDisabled == false })
-        let hardware = values(app.controls.statistics.rows)[9]
+        XCTAssertTrue(AppFixture.wait(timeout: 10) { app.controls.statistics.reading != nil })
+        let hardware = values(shownScene())[9]
         // MPEG-4 part 2 has no hardware path: it reads "software", never an empty cell.
         XCTAssertEqual(hardware, Strings.text(.statisticsSoftware))
     }
@@ -137,13 +137,12 @@ final class AddressIntegrationTests: XCTestCase {
         app.controls.toggleStatistics()
         XCTAssertTrue(app.controls.statistics.isOpen)
         let panel = try XCTUnwrap(app.controls.settingsPanel)
-        let rows = app.controls.statistics.rows
+        let before = shownScene().items.map(\.id)
         panel.refreshSpeechRows()
         app.controls.applySpeechSettings(try XCTUnwrap(app.delegate.controller?.settings))
         panel.languageChanged()
         XCTAssertTrue(panel.statisticsOpen)
-        XCTAssertEqual(app.controls.statistics.rows, rows)
-        XCTAssertEqual(panel.panel?.content.model.rows.map(\.id), rows.map(\.id), "the panel still shows the statistics")
+        XCTAssertEqual(shownScene().items.map(\.id), before, "the panel still shows the statistics")
     }
 
     func testThePictureInformationDoesNothingOnAVideo() throws {
@@ -202,7 +201,15 @@ final class AddressIntegrationTests: XCTestCase {
         XCTAssertTrue(AppFixture.wait { app.controls.state.speed == 1.5 }, "speed \(app.controls.state.speed)")
     }
 
-    private func values(_ rows: [SettingsRow]) -> [String] {
-        rows.compactMap { if case .info(let value) = $0.control { value } else { nil } }
+    /// What the open settings panel shows.
+    private func shownScene() -> PanelScene {
+        app.controls.settingsPanel?.panel?.content.scene ?? PanelBridge.statistics(height: 800, host: PanelHostImpl()).scene()
+    }
+
+    /// The facts of the statistics, in order: the dim texts of the rows that only inform.
+    private func values(_ scene: PanelScene) -> [String] {
+        scene.items.compactMap { item in
+            if case .text(_, .note) = item.kind, item.role == .text { item.value } else { nil }
+        }
     }
 }

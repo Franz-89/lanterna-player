@@ -825,15 +825,15 @@ final class SeriesIntegrationTests: XCTestCase {
     // MARK: Settings and playlist
 
     func testTheSettingsPanelHasTheTwoRowsAndTheirChoicesAreApplied() {
-        let rows = SettingsRows.rows(for: settings)
-        let skip = rows.first { $0.id == .skipIntro }
-        XCTAssertEqual(skip?.label, Strings.text(.settingSkipIntro))
-        XCTAssertEqual(skip?.selected, 0)
-        XCTAssertEqual(rows.first { $0.id == .autoNextEpisode }?.selected, 1)
+        let bridge = PanelBridge.settings(
+            settings: settings, hardware: testHardware(), speechBytes: 0, height: 4000, host: PanelHostImpl())
+        let items = bridge.scene().items
+        XCTAssertTrue(items.contains { $0.name == Strings.text(.settingSkipIntro) })
+        XCTAssertTrue(items.contains { $0.name == Strings.text(.settingAutoNext) && $0.role == .checkBox })
         var changed = settings!
-        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .skipIntro, index: 1), to: &changed))
+        changed = settingsAfterChoice(settings: changed, row: .skipIntro, index: 1) ?? changed
         XCTAssertEqual(changed.skipIntro, .auto)
-        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .autoNextEpisode, index: 0), to: &changed))
+        changed = settingsAfterChoice(settings: changed, row: .autoNextEpisode, index: 0) ?? changed
         XCTAssertFalse(changed.autoNextEpisode)
     }
 

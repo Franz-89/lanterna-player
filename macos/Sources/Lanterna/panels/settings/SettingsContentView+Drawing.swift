@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 extension SettingsContentView {
     // MARK: Drawing
@@ -6,30 +7,18 @@ extension SettingsContentView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let hairline = Theme.hairline(scale: window?.backingScaleFactor ?? 2)
-        drawHeader(ctx, hairline: hairline)
+        for item in scene.items where !item.scrolls { drawItem(ctx, item, hairline: hairline) }
+        fill(ctx, CGRect(x: Theme.settingsPad, y: Theme.settingsHeaderH - 10, width: Theme.settingsW - 2 * Theme.settingsPad, height: hairline), radius: 0, Theme.buttonBorder)
         // The rows scroll under the header: clipped to the area below it.
+        let viewport = CGRect(scene.viewport)
         ctx.saveGState()
-        ctx.clip(to: CGRect(x: 0, y: Theme.settingsHeaderH, width: Theme.settingsW, height: model.viewportHeight))
-        for (i, row) in model.rows.enumerated() {
-            let top = model.rowTop(i) - model.scroll
-            if let heading = row.id.heading {
-                let h = row.id.headingHeight
-                drawText(
-                    Strings.text(heading), in: CGRect(x: Theme.settingsPad, y: top - h, width: Theme.settingsW - 2 * Theme.settingsPad, height: h - 4),
-                    font: body, color: Theme.warm, alignment: .left)
-            }
-            if top < model.height, top + row.height > Theme.settingsHeaderH { drawRow(ctx, i, row, hairline: hairline) }
-        }
-        if model.hasFootnote {
-            let footTop = model.rowTop(model.rows.count) - model.scroll
-            drawText(
-                Strings.settingsFootnote, in: CGRect(x: Theme.settingsPad, y: footTop + 4, width: Theme.settingsW - 2 * Theme.settingsPad, height: 40),
-                font: small, color: Theme.textDim, alignment: .left, wrap: true)
-        }
+        ctx.clip(to: viewport)
+        for item in scene.items where item.scrolls && item.visible != nil { drawItem(ctx, item, hairline: hairline) }
         ctx.restoreGState()
-        if model.maxScroll > 0 {
+        if scene.maxScroll > 0 {
             PanelPaint.scrollThumb(
-                ctx, x: Theme.settingsW - 9, top: Theme.settingsHeaderH, viewport: model.viewportHeight, offset: model.scroll, maximum: model.maxScroll)
+                ctx, x: Theme.settingsW - 9, top: viewport.minY, viewport: viewport.height, offset: CGFloat(scene.scroll),
+                maximum: CGFloat(scene.maxScroll))
         }
     }
 
@@ -37,104 +26,72 @@ extension SettingsContentView {
     private var small: NSFont { .systemFont(ofSize: Theme.fontSmall, weight: .regular) }
     private var button: NSFont { .systemFont(ofSize: Theme.fontBody, weight: .medium) }
 
-    private func drawHeader(_ ctx: CGContext, hairline: CGFloat) {
-        let x = Theme.settingsPad
-        drawText(model.title, in: CGRect(x: x, y: 18, width: 220, height: 36), font: Theme.titleFont, color: Theme.text, alignment: .left)
-        let close = SettingsPanelModel.closeRect
-        PanelPaint.closeButton(ctx, close, highlight: highlight(.close), focused: model.focusVisible && model.focus == .close, hairline: hairline)
-        fill(ctx, CGRect(x: x, y: Theme.settingsHeaderH - 10, width: Theme.settingsW - 2 * x, height: hairline), radius: 0, Theme.buttonBorder)
-    }
-
-    private func highlight(_ part: SettingsPart) -> NSColor? {
-        PanelPaint.highlight(pressed: model.pressed == part, hovered: model.hot == part)
-    }
-
-    private func drawRow(_ ctx: CGContext, _ i: Int, _ row: SettingsRow, hairline: CGFloat) {
-        let r = model.controlRect(i)
-        let top = model.rowTop(i) - model.scroll
-        let focused = model.focusVisible && model.focus == .row(i)
+    private func drawItem(_ ctx: CGContext, _ item: PanelItem, hairline: CGFloat) {
+        let r = CGRect(item.rect)
+        let focused = item.focused && scene.focusVisible
+        let hot = PanelPaint.highlight(pressed: item.pressed, hovered: item.hovered)
         let radius = Theme.controlRadius
-        if row.isNote { return drawNote(ctx, row, r, top: top, hairline: hairline) }
-        if case .toggle = row.control {} else {
-            drawText(row.label, in: CGRect(x: r.minX, y: top, width: r.width, height: 21), font: body, color: Theme.text, alignment: .left)
-            if let text = row.hintText {
-                drawText(
-                    text, in: CGRect(x: r.minX, y: top + 21, width: row.hintWidth, height: row.hintHeight), font: small, color: Theme.textDim,
-                    alignment: .left, wrap: true)
-            }
+        switch item.kind {
+        case .text(let text, let style): drawText(text, style, in: r)
+        case .value(let text, let centered):
+            drawText(text, in: r, font: button, color: Theme.text, alignment: centered ? .center : .left)
+        case .close:
+            PanelPaint.closeButton(ctx, r, highlight: hot, focused: focused, hairline: hairline)
+        case .field:
             fill(ctx, r, radius: radius, Theme.buttonBg)
             stroke(ctx, r, radius: radius, width: hairline, Theme.buttonBorder)
             stroke(ctx, r.insetBy(dx: 1, dy: 1), radius: radius - 1, width: 1, NSColor.black.withAlphaComponent(0.15))
             if focused { drawFocus(ctx, r, radius: radius) }
-        }
-        switch row.control {
-        case .toggle(let on): drawToggle(ctx, i, row, on: on, rect: r, top: top, focused: focused, hairline: hairline)
-        case .action(let value, let label):
-            let b = SettingsPanelModel.actionButton(r)
-            drawText(value, in: CGRect(x: r.minX + 14, y: r.minY, width: r.width - b.width - 14, height: r.height), font: button, color: Theme.text, alignment: .left)
-            let face = b.insetBy(dx: 4, dy: 4)
-            fill(ctx, face, radius: radius - 4, (row.actionDisabled ? nil : highlight(.action(i))) ?? Theme.buttonBg)
+        case .arrow(let next):
+            fill(ctx, r.insetBy(dx: 4, dy: 4), radius: radius - 4, hot ?? Theme.buttonBg)
+            drawSymbol(next ? MaterialIcon.chevronRight : MaterialIcon.chevronLeft, in: r)
+        case .segment(let text, let selected):
+            let face = r.insetBy(dx: 3, dy: 3)
+            if selected {
+                fill(ctx, face.offsetBy(dx: 0, dy: 1.5), radius: radius - 3, NSColor.black.withAlphaComponent(0.30))
+                fill(ctx, face, radius: radius - 3, Theme.selectedBg)
+                wash(ctx, face, radius: radius - 3)
+                rim(ctx, face, radius: radius - 3, hairline: hairline)
+            }
+            if let hot { fill(ctx, face, radius: radius - 3, hot) }
+            let color = item.enabled ? (selected ? Theme.text : Theme.textDim) : Theme.textDim.withAlphaComponent(0.45)
+            drawText(text, in: r, font: button, color: color, alignment: .center)
+        case .toggle(let on, let pill): drawToggle(ctx, on: on, pill: CGRect(pill), rect: r, hot: hot, focused: focused, hairline: hairline)
+        case .action(let text):
+            let face = r.insetBy(dx: 4, dy: 4)
+            fill(ctx, face, radius: radius - 4, (item.enabled ? hot : nil) ?? Theme.buttonBg)
             stroke(ctx, face, radius: radius - 4, width: hairline, Theme.buttonBorder)
-            drawText(label, in: b, font: button, color: row.actionDisabled ? Theme.textDim.withAlphaComponent(0.45) : Theme.text, alignment: .center)
-        case .info(let value):
-            drawText(value, in: CGRect(x: r.minX + 14, y: r.minY, width: r.width - 28, height: r.height), font: button, color: Theme.text, alignment: .left)
-        case .stepper(let options, let selected):
-            let arrow = model.stepperArrowW
-            for (part, x, symbol) in [
-                (SettingsPart.previous(i), r.minX, MaterialIcon.chevronLeft),
-                (SettingsPart.next(i), r.maxX - arrow, MaterialIcon.chevronRight),
-            ] {
-                let button = CGRect(x: x, y: r.minY, width: arrow, height: r.height)
-                fill(ctx, button.insetBy(dx: 4, dy: 4), radius: radius - 4, highlight(part) ?? Theme.buttonBg)
-                drawSymbol(symbol, in: button)
-            }
-            let value = options.indices.contains(selected) ? options[selected] : ""
-            drawText(value, in: r.insetBy(dx: arrow, dy: 0), font: button, color: Theme.text, alignment: .center)
-        case .segmented(let options, let selected):
-            let w = r.width / CGFloat(max(options.count, 1))
-            for (j, label) in options.enumerated() {
-                let seg = CGRect(x: r.minX + w * CGFloat(j), y: r.minY, width: w, height: r.height)
-                let face = seg.insetBy(dx: 3, dy: 3)
-                if j == selected {
-                    fill(ctx, face.offsetBy(dx: 0, dy: 1.5), radius: radius - 3, NSColor.black.withAlphaComponent(0.30))
-                    fill(ctx, face, radius: radius - 3, Theme.selectedBg)
-                    wash(ctx, face, radius: radius - 3)
-                    rim(ctx, face, radius: radius - 3, hairline: hairline)
-                }
-                if let bg = highlight(.segment(i, j)) { fill(ctx, face, radius: radius - 3, bg) }
-                let color = row.isDisabled(j) ? Theme.textDim.withAlphaComponent(0.45) : (j == selected ? Theme.text : Theme.textDim)
-                drawText(label, in: seg, font: button, color: color, alignment: .center)
-            }
+            drawText(text, in: r, font: button, color: item.enabled ? Theme.text : Theme.textDim.withAlphaComponent(0.45), alignment: .center)
+        case .qr(let size, let modules): drawQR(ctx, size: Int(size), modules: modules, in: r, hairline: hairline)
         }
     }
 
-    /// A row of plain information (the phone remote's QR code and session code): the label, then the value under it.
-    private func drawNote(_ ctx: CGContext, _ row: SettingsRow, _ r: CGRect, top: CGFloat, hairline: CGFloat) {
-        drawText(row.label, in: CGRect(x: r.minX, y: top, width: r.width, height: 21), font: body, color: Theme.text, alignment: .left)
-        if let qr = row.qr {
-            drawQR(ctx, qr, in: r, hairline: hairline)
-        } else if case .info(let value) = row.control {
-            drawText(value, in: r, font: small, color: Theme.textDim, alignment: .left, wrap: true)
+    private func drawText(_ text: String, _ style: PanelTextStyle, in rect: CGRect) {
+        switch style {
+        case .title: drawText(text, in: rect, font: Theme.titleFont, color: Theme.text, alignment: .left)
+        case .label: drawText(text, in: rect, font: body, color: Theme.text, alignment: .left)
+        case .heading: drawText(text, in: rect, font: body, color: Theme.warm, alignment: .left)
+        case .note: drawText(text, in: rect, font: small, color: Theme.textDim, alignment: .left, wrap: true)
         }
     }
 
     /// The QR code in white with a four module quiet zone, its modules snapped to whole pixels so they stay sharp.
-    private func drawQR(_ ctx: CGContext, _ qr: QRCode, in rect: CGRect, hairline: CGFloat) {
+    private func drawQR(_ ctx: CGContext, size: Int, modules: [Bool], in rect: CGRect, hairline: CGFloat) {
         let quiet = 4
-        let modules = CGFloat(qr.size + 2 * quiet)
-        let step = (min(rect.width, rect.height) / modules / hairline).rounded(.down) * hairline
+        let count = CGFloat(size + 2 * quiet)
+        let step = (min(rect.width, rect.height) / count / hairline).rounded(.down) * hairline
         guard step > 0 else { return }
-        let side = modules * step
+        let side = count * step
         func snap(_ v: CGFloat) -> CGFloat { (v / hairline).rounded() * hairline }
         let left = snap(rect.minX + (rect.width - side) / 2), top = snap(rect.minY + (rect.height - side) / 2)
         ctx.setFillColor(NSColor.white.cgColor)
         ctx.fill(CGRect(x: left, y: top, width: side, height: side))
         ctx.setFillColor(NSColor.black.cgColor)
-        for y in 0..<qr.size {
+        for y in 0..<size {
             var x = 0
-            while x < qr.size {
+            while x < size {
                 let start = x
-                while x < qr.size && qr.isDark(row: y, column: x) { x += 1 }
+                while x < size && modules[y * size + x] { x += 1 }
                 if x == start {
                     x += 1
                 } else {
@@ -144,19 +101,10 @@ extension SettingsContentView {
         }
     }
 
-    private func drawToggle(
-        _ ctx: CGContext, _ i: Int, _ row: SettingsRow, on: Bool, rect r: CGRect, top: CGFloat, focused: Bool, hairline: CGFloat
-    ) {
-        if let bg = highlight(.toggle(i)) {
-            fill(ctx, r.insetBy(dx: -8, dy: 0), radius: Theme.controlRadius, bg.faded(0.55))
+    private func drawToggle(_ ctx: CGContext, on: Bool, pill: CGRect, rect r: CGRect, hot: NSColor?, focused: Bool, hairline: CGFloat) {
+        if let hot {
+            fill(ctx, r.insetBy(dx: -8, dy: 0), radius: Theme.controlRadius, hot.faded(0.55))
         }
-        drawText(row.label, in: CGRect(x: r.minX, y: top + 8, width: r.width - 64, height: 22), font: body, color: Theme.text, alignment: .left)
-        if let text = row.hintText {
-            drawText(
-                text, in: CGRect(x: r.minX, y: top + 29, width: row.hintWidth, height: row.hintHeight), font: small, color: Theme.textDim,
-                alignment: .left, wrap: true)
-        }
-        let pill = CGRect(x: r.maxX - Theme.switchW, y: r.midY - Theme.switchH / 2, width: Theme.switchW, height: Theme.switchH)
         let rad = pill.height / 2
         if on {
             gradientFill(ctx, pill, radius: rad, colors: [Theme.cream, Theme.warm, Theme.warm, Theme.honey])

@@ -38,13 +38,13 @@ final class SettingsController: NSObject {
     /// Whether the open file is a 3D model: the shortcuts panel lists the keys of what is open.
     var modelOpen: () -> Bool = { false }
     /// Called after a setting changed and was saved, with the row that changed.
-    var onSettingChanged: ((SettingsRowID) -> Void)?
+    var onSettingChanged: ((RowId) -> Void)?
     /// The switch of the automatic translation was turned on or off. Told before the setting is saved.
     var onTranslateAuto: ((Bool) -> Void)?
     /// The bytes the speech models use, for their row.
     var speechRows: (() -> UInt64)?
     /// A button of an action row was pressed.
-    var onAction: ((SettingsRowID) -> Void)?
+    var onAction: ((RowId) -> Void)?
     /// The statistics panel stopped being shown (closed, or another panel took its place): its readings stop.
     var onStatisticsLeft: (() -> Void)?
     /// The interface language changed while the statistics are shown: they are worded again.
@@ -161,15 +161,15 @@ final class SettingsController: NSObject {
         guard let host, let settings = player()?.settings else { return }
         if isOpen, content == .settings { return }
         let height = SettingsLayout.panelFrame(client: host.bounds.size).height
-        let model = SettingsPanelModel(rows: rows(for: settings), height: height)
+        let bridge = settingsBridge(for: settings, height: height)
         presentPanel(
             .settings, in: host, slot: \.panel,
             make: {
-                let view = SettingsPanelView(model: model)
+                let view = SettingsPanelView(bridge: bridge)
                 view.onOutcome = { [weak self] in self?.apply($0) }
                 return view
             },
-            reset: { $0.reset(model: model) })
+            reset: { $0.reset(bridge: bridge) })
     }
 
     func close() {
@@ -195,8 +195,8 @@ final class SettingsController: NSObject {
             onImageInfoLanguageChanged?()
         } else if content == .remote {
             onRemoteLanguageChanged?()
-        } else if let panel, let settings = player()?.settings {
-            panel.refreshLanguage(rows: rows(for: settings))
+        } else {
+            refreshSpeechRows()
         }
         aboutPanel?.refreshLanguage()
         playlistPanel?.refreshLanguage()
@@ -253,6 +253,10 @@ final class SettingsController: NSObject {
         case 125: panel.handle(key: .down)
         case 126: panel.handle(key: .up)
         case 49, 36, 76: panel.handle(key: .activate)
+        case 116: panel.handle(key: .pageUp)
+        case 121: panel.handle(key: .pageDown)
+        case 115: panel.handle(key: .home)
+        case 119: panel.handle(key: .end)
         default: return false
         }
         return true
@@ -283,24 +287,24 @@ final class SettingsController: NSObject {
     }
 
     #if DEBUG
-    func debugScroll(_ delta: CGFloat) { panel?.content.debugScroll(delta) }
+    func debugScroll(_ delta: CGFloat) { panel?.debugScroll(delta) }
     #endif
 
-    func apply(_ outcome: SettingsOutcome) {
+    func apply(_ outcome: PanelOutcome) {
         switch outcome {
         case .none: break
         case .close: close()
-        case .changed(let change)
-        where change.row == .speechSpace || change.row == .statisticsCopy || change.row == .remoteAddress || change.row == .remoteStop:
-            onAction?(change.row)
-        case .changed(let change):
-            guard let player = player(), var settings = player.settings else { return }
-            if SettingsRows.apply(change, to: &settings) {
-                if change.row == .translateAuto { onTranslateAuto?(settings.translateAuto) }
-                player.updateSettings(settings)
-                if change.row == .uiLanguage { onLanguageChanged?() }
-                onSettingChanged?(change.row)
-            }
+        case .changed(let row, _)
+        where row == .speechSpace || row == .statisticsCopy || row == .remoteAddress || row == .remoteStop:
+            onAction?(row)
+        case .changed(let row, let index):
+            guard let player = player(), let settings = player.settings,
+                let changed = settingsAfterChoice(settings: settings, row: row, index: index)
+            else { return }
+            if row == .translateAuto { onTranslateAuto?(changed.translateAuto) }
+            player.updateSettings(changed)
+            if row == .uiLanguage { onLanguageChanged?() }
+            onSettingChanged?(row)
         }
     }
 

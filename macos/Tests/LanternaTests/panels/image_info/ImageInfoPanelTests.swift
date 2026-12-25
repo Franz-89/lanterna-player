@@ -23,96 +23,45 @@ import Testing
         ]
     }
 
-    private func values(_ rows: [SettingsRow]) -> [String] {
-        rows.compactMap { if case .info(let value) = $0.control { value } else { nil } }
+    private func mounted(_ facts: [InfoRow]) -> SettingsPanelView {
+        let bridge = PanelBridge.imageInfo(facts: facts, height: 800, host: PanelHostImpl())
+        return mountTestPanel(SettingsPanelView(bridge: bridge)).1
     }
 
-    // MARK: The rows
-
-    @Test func theRowsFollowTheCoresOrderWithTheirLabels() {
-        let rows = ImageInfoRows.make(everyRow)
-        #expect(rows.map(\.id) == [
-            .imageInfoName, .imageInfoFormat, .imageInfoSize, .imageInfoFileSize, .imageInfoFrames, .imageInfoTaken,
-            .imageInfoCamera, .imageInfoLens, .imageInfoExposure, .imageInfoFocal, .imageInfoLocation,
-        ])
-        #expect(rows.map(\.label) == [
-            .imageInfoName, .imageInfoFormat, .imageInfoSize, .imageInfoFileSize, .imageInfoFrames, .imageInfoTaken,
-            .imageInfoCamera, .imageInfoLens, .imageInfoExposure, .imageInfoFocal, .imageInfoLocation,
-        ].map { Strings.text($0) })
-        #expect(values(rows).first == "IMG_0042.jpg")
-        #expect(rows.allSatisfy { !$0.id.isRemote })
-    }
-
-    @Test func aLocationIsAYesInTheWordsOfTheAppNeverACoordinate() {
-        let rows = ImageInfoRows.make(everyRow)
-        #expect(values(rows).last == Strings.text(.imageInfoLocationPresent))
-    }
-
-    @Test func onlyTheRowsTheCoreGaveAreShownAndAllOfThemAreReadOnly() {
-        let rows = ImageInfoRows.make([text(.format, "PNG"), text(.size, "64 \u{00d7} 64")])
-        #expect(rows.map(\.id) == [.imageInfoFormat, .imageInfoSize])
-        #expect(rows.allSatisfy { if case .info = $0.control { true } else { false } })
-        #expect(ImageInfoRows.make([]).isEmpty)
-    }
+    // MARK: The panel
 
     @Test func aLongValueIsCutOnScreenAndWholeForVoiceOver() {
         let name = String(repeating: "a-very-long-file-name-", count: 8) + ".jpg"
-        var model = SettingsPanelModel(rows: ImageInfoRows.make([text(.fileName, name)]), height: 800)
-        model.isImageInfo = true
-        let (_, view) = mountTestPanel(SettingsPanelView(model: model))
+        let view = mounted([text(.fileName, name)])
         let children = view.content.accessibilityChildren() as? [NSAccessibilityElement] ?? []
         let row = children.first { $0.accessibilityLabel() == Strings.text(.imageInfoName) }
         #expect(row?.accessibilityValue() as? String == name)
         #expect(view.accessibilityLabel() == Strings.text(.imageInfo))
     }
 
-    // MARK: The panel
-
-    @Test func thePanelHasItsTitleNoFootnoteAndNothingToPressButClose() {
-        let rows = ImageInfoRows.make(everyRow)
-        var model = SettingsPanelModel(rows: rows, height: 300)
-        model.isImageInfo = true
-        model.focus = .close
-        #expect(model.title == Strings.text(.imageInfo))
-        #expect(model.contentHeight == model.rowTop(rows.count) + SettingsPanelModel.statisticsBottomH)
-        #expect(model.stops == [.close])
-        #expect(model.key(.activate) == .close)
-        // Before the first reading there are no rows, and the keys still have somewhere to go.
-        var waiting = SettingsPanelModel(rows: [], height: 300)
-        waiting.isImageInfo = true
-        waiting.focus = .close
-        #expect(waiting.key(.activate) == .close)
-        #expect(waiting.key(.tab(backwards: false)) == .none)
-        // The rows of the next picture keep the place in the list.
-        model.scrollBy(10_000)
-        let scrolled = model.scroll
-        model.setRows(ImageInfoRows.make(Array(everyRow.prefix(8))))
-        #expect(model.scroll <= scrolled && model.scroll == min(scrolled, model.maxScroll))
+    @Test func theRowsAreReadInTheCoresOrderAfterTheCloseButton() {
+        let view = mounted(everyRow)
+        let children = view.content.accessibilityChildren() as? [NSAccessibilityElement] ?? []
+        let labels = children.compactMap { $0.accessibilityLabel() }
+        #expect(labels.first == Strings.settingsClose)
+        #expect(Array(labels.dropFirst().prefix(3)) == [.imageInfoName, .imageInfoFormat, .imageInfoSize].map { Strings.text($0) })
+        let location = children.first { $0.accessibilityLabel() == Strings.text(.imageInfoLocation) }
+        #expect(location?.accessibilityValue() as? String == Strings.text(.imageInfoLocationPresent))
     }
 
-    @Test func aModelsRowsAreLabelledWithTheModelWordsAndKeepTheCoresOrder() {
-        let rows = ImageInfoRows.make(modelRows)
-        #expect(rows.map(\.id) == [
-            .imageInfoName, .imageInfoFormat, .imageInfoTriangles, .imageInfoVertices, .imageInfoParts, .imageInfoTextures,
-            .imageInfoFileSize, .imageInfoMissingFiles,
-        ])
-        // Name, Format and File size are the picture's labels; the others are the model's.
-        #expect(rows.map(\.label) == [
-            Strings.text(.imageInfoName), Strings.text(.imageInfoFormat), Strings.text(.infoModelTriangles),
-            Strings.text(.infoModelVertices), Strings.text(.infoModelParts), Strings.text(.infoModelTextures),
-            Strings.text(.imageInfoFileSize), Strings.text(.infoModelMissing),
-        ])
-        #expect(values(rows) == ["benchy.glb", "glTF Binary", "225,154", "112,501", "6", "2", "11.4 MB", "benchy.mtl"])
-        #expect(rows.allSatisfy { !$0.id.isRemote })
-        // A model without textures or missing files has fewer rows, never an empty one.
-        #expect(ImageInfoRows.make(Array(modelRows.prefix(4))).count == 4)
+    @Test func aModelsRowsAreLabelledWithTheModelWords() {
+        let view = mounted(modelRows)
+        let children = view.content.accessibilityChildren() as? [NSAccessibilityElement] ?? []
+        let triangles = children.first { $0.accessibilityLabel() == Strings.text(.infoModelTriangles) }
+        #expect(triangles?.accessibilityValue() as? String == "225,154")
     }
 
-    @Test func thePictureInformationIsNotASetting() {
-        var settings = Settings.forTests()
-        for id in ImageInfoRows.make(everyRow).map(\.id) {
-            #expect(!SettingsRows.apply(SettingsChange(row: id, index: 1), to: &settings), "\(id)")
-        }
+    @Test func theKeysHaveOnlyTheCloseButtonToGoTo() {
+        let view = mounted(everyRow)
+        let seen = recordPanelOutcomes(of: view, \.onOutcome)
+        view.handle(key: .tab(backwards: false))
+        view.handle(key: .activate)
+        #expect(seen() == [.close])
     }
 
     // MARK: When it is offered and which reading is shown
