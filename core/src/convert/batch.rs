@@ -705,13 +705,13 @@ impl Shared {
         let open = self.heard.as_ref().filter(|(at, _)| at.contains(&index));
         let heard = open.map(|&(_, stream)| stream);
         let mut facts = facts?;
-        self.ask_delay(source, heard, &mut facts)?;
+        self.ask_about_the_track(source, heard, &mut facts)?;
         Ok(plan_media(&facts, self.choice(*kind), capabilities, heard))
     }
 
-    /// Asks when the track to convert starts, of a file where that can be after the file does: one
+    /// Asks `ffmpeg` about the track to convert, for when it starts, of a file where that can be after the file does: one
     /// with a picture or with other tracks. A song is not asked about.
-    fn ask_delay(
+    fn ask_about_the_track(
         &self,
         source: &Path,
         heard: Option<i64>,
@@ -726,7 +726,9 @@ impl Shared {
         let duration = facts.media.duration;
         let chosen = audio::chosen(facts, heard);
         if let Some(track) = facts.audio.get_mut(chosen) {
-            track.delay = start::delay(program, source, track.ff_index, duration, &self.cancel)?;
+            let said = start::ask(program, source, track.ff_index, duration, &self.cancel)?;
+            track.delay = said.delay;
+            track.over_24_bits = said.over_24_bits;
         }
         Ok(())
     }

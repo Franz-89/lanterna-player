@@ -119,6 +119,16 @@ pub(crate) fn sound_args(
         Format::Aiff => track.codec_name == pcm && placed.filter.is_none(),
         _ => false,
     };
+    // A copy of these cannot be given the silence of a late start, and each has an encoder that
+    // keeps every sample. A new FLAC folds what has no layout here and stops at 24 bits, so such
+    // a source is copied all the same.
+    let silenced = !track.delay.is_zero()
+        && match format {
+            Format::Wav | Format::Aiff => true,
+            Format::Flac => !placed.folded && !track.over_24_bits,
+            _ => false,
+        };
+    let copied = copied && !silenced;
     let out = if copied { channels } else { placed.channels };
     let rate = if copied {
         track.sample_rate
@@ -463,9 +473,7 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     }
     // A copy cannot be given silence, and these formats do not say when their sound starts: the
     // chapters move to where the sound now is.
-    let moved = sound.copied
-        && !delay.is_zero()
-        && matches!(format, Format::Mp3 | Format::Ogg | Format::Aiff);
+    let moved = sound.copied && !delay.is_zero() && matches!(format, Format::Mp3 | Format::Ogg);
     let chapters = match moved {
         true => Cow::Owned(earlier(&facts.chapters, delay)),
         false => Cow::Borrowed(&facts.chapters[..]),

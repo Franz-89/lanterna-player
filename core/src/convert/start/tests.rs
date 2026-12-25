@@ -42,3 +42,25 @@ fn only_a_delay_worth_filling_counts() {
     let unsaid = header(", start: 0.000000", ", start 7200.000000");
     assert_eq!(seconds(&unsaid, 1, None), 0.0);
 }
+
+#[test]
+fn a_start_printed_for_a_stream_not_yet_read_says_nothing() {
+    let header = "  Duration: 00:00:11.00, start: 1.400000, bitrate: 1 kb/s
+  Stream #0:1[0x101]: Audio: aac, 0 channels, start 1.400000
+  Stream #0:2[0x102]: Audio: aac, 0 channels
+";
+    assert_eq!(seconds(header, 1, Some(11.0)), 0.0);
+    assert_eq!(seconds(header, 2, Some(11.0)), 0.0);
+}
+
+#[test]
+fn samples_wider_than_24_bits_are_told() {
+    let of = |shape: &str| {
+        let header = format!("  Stream #0:1: Audio: flac, 48000 Hz, stereo, {shape}\n");
+        over_24_bits(&header, 1)
+    };
+    assert!(of("s32"));
+    assert!(of("s32, start 0.500000"));
+    assert!(!of("s32 (24 bit), start 0.500000"));
+    assert!(!of("s16"));
+}

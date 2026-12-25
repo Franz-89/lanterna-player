@@ -309,7 +309,9 @@ Work on copies of your photos.
 These need the conversion panel, which no app shows yet.
 
 - [ ] Convert an album of FLAC files with covers to MP3: every file has its title, artist, track number and cover, the album plays in order and nothing is heard wrong at the start or the end of a song.
-- [ ] Convert an audiobook with chapters to M4A: the chapters are there with their names, jumping to one starts at the right words, and the length is that of the original.
+- [ ] Convert an audiobook with chapters to M4A (WAV and FLAC hold no chapters): the chapters are there with their names, jumping to one starts at the right words, and the length is that of the original.
+- [ ] Convert the sound of a film whose sound starts later than its picture to WAV and to M4A: the new file begins with silence, lasts as long as the film, and in M4A a chapter starts at the same words as in the film.
+- [ ] With a split camera recording open from its first part and a sound track that is not the default playing, add only a later part to the list and convert it: it has the track you were hearing.
 - [ ] Convert the sound of a film with several sound tracks while one that is not the default plays: the new file has the track you were hearing, and a chapter falls where it does in the film.
 - [ ] Open some of the new files (MP3, M4A, Opus, FLAC) in Windows Media Player or Music: they play, seek, and show title and cover.
 - [ ] Copy the same files to a phone: they play, with their tags, cover and, for the audiobook, chapters.
