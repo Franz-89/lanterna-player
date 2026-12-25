@@ -4301,7 +4301,7 @@ fn the_colours_of_a_gif_of_an_hdr_video_are_brought_to_normal_ones() {
                     [pixels[at], pixels[at + 1], pixels[at + 2]]
                 })
                 .collect();
-            for (patch, code) in [84u8, 136, 229, 255].into_iter().enumerate() {
+            for (patch, code) in [71u8, 113, 211, 255].into_iter().enumerate() {
                 let grey = seen[patch];
                 assert!(
                     grey.iter().all(|&v| v.abs_diff(code) <= 6),

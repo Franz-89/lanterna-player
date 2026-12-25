@@ -29,9 +29,9 @@ fn greys_stay_neutral_and_white_is_not_dim() {
         let tone = Tone::of(curve, Some(1000));
         for (nits, code) in [
             (0.0, 0),
-            (18.0, 84),
-            (50.0, 136),
-            (203.0, 229),
+            (18.0, 71),
+            (50.0, 113),
+            (203.0, 211),
             (1000.0, 255),
         ] {
             let [r, g, b] = codes(tone, grey(curve, nits));
@@ -53,7 +53,7 @@ fn greys_stay_neutral_and_white_is_not_dim() {
 #[test]
 fn the_reference_white_of_hlg_is_three_quarters_of_its_signal() {
     let tone = Tone::of(Curve::Hlg, None);
-    assert!(codes(tone, [0.75; 3])[0].abs_diff(229) <= 1);
+    assert!(codes(tone, [0.75; 3])[0].abs_diff(211) <= 1);
 }
 
 #[test]

@@ -2,21 +2,24 @@
 //! `ffmpeg` reads. The bundled build has no `zscale` or `libplacebo`, and the scaler clips what is
 //! above reference white or dims the whole picture.
 //!
-//! The table goes from the signal of BT.2020 with PQ or HLG to that of BT.709 with the curve of
-//! sRGB: light (HLG with its OOTF for a screen of 1000 nits), the primaries, where what BT.709
-//! has less than none of is left out, then the tone curve of BT.2390 with reference white (203
-//! nits) as the brightest. The curve is that of the brightest of red, green and blue, and all
-//! three are dimmed alike: greys follow their luminance, and a colour keeps its hue. On the
-//! luminance, a bright red or blue would turn pale to fit; with the saturation reduced in place
-//! of the cut, pure reds and greens would take on blue. This is the nearest to what libmpv shows.
+//! The table goes from the signal of BT.2020 with PQ or HLG to that of BT.709 with a gamma of
+//! 2.2, which libmpv encodes its normal colours with: light (HLG with its OOTF for a screen of
+//! 1000 nits), the primaries, where what BT.709 has less than none of is left out, then the tone
+//! curve of BT.2390 with [`WHITE`] as the brightest. The curve is that of the brightest of red,
+//! green and blue, and all three are dimmed alike: greys follow their luminance, and a colour
+//! keeps its hue. On the luminance, a bright red or blue would turn pale to fit; with the
+//! saturation reduced in place of the cut, pure reds and greens would take on blue. The player
+//! adapts its curve to each frame, which a table cannot do.
 
 use std::fmt::Write;
 use std::path::Path;
 
 use crate::image::pq::{pq_nits, pq_signal};
 
-/// The nits of HDR reference white, which become the white of normal colours.
-const WHITE: f64 = 203.0;
+/// The nits that become the white of normal colours: the middle of what suits scenes that peak
+/// between 400 and 1000. With reference white (203) the highlights would be brighter than the
+/// player shows them.
+const WHITE: f64 = 300.0;
 /// The screen HLG is shown on, and the peak of a PQ file that says none.
 const USUAL_PEAK: u16 = 1000;
 /// Points of the table along each of red, green and blue.
@@ -75,8 +78,7 @@ impl Tone {
         }
     }
 
-    /// The nits shown for `nits`: the EETF of BT.2390, from the peak to
-    /// reference white.
+    /// The nits shown for `nits`: the EETF of BT.2390, from the peak to [`WHITE`].
     fn mapped(self, nits: f64) -> f64 {
         let top = pq_signal(f64::from(self.peak));
         let white = pq_signal(WHITE) / top;
@@ -108,7 +110,7 @@ impl Tone {
             return [0.0; 3];
         }
         let dimmed = self.mapped(brightest).min(WHITE) / brightest;
-        narrow.map(|channel| srgb((channel * dimmed / WHITE).clamp(0.0, 1.0)))
+        narrow.map(|channel| gamma((channel * dimmed / WHITE).clamp(0.0, 1.0)))
     }
 
     /// The table, as a `.cube` file.
@@ -132,12 +134,9 @@ fn luminance(light: [f64; 3]) -> f64 {
     LUMA_2020.iter().zip(light).map(|(k, c)| k * c).sum()
 }
 
-/// The sRGB transfer curve, linear light to signal.
-fn srgb(light: f64) -> f64 {
-    match light <= 0.003_130_8 {
-        true => 12.92 * light,
-        false => 1.055 * light.powf(1.0 / 2.4) - 0.055,
-    }
+/// Linear light to signal.
+fn gamma(light: f64) -> f64 {
+    light.powf(1.0 / 2.2)
 }
 
 /// The filter that applies the table in the file `cube`.
