@@ -856,4 +856,5 @@ convert_local_only = "Nur Dateien auf diesem Computer können konvertiert werden
 convert_error = "Die Konvertierung ist fehlgeschlagen"
 convert_lost_cover = "Cover geht verloren: {count}"
 convert_lost_chapters = "Kapitel gehen verloren: {count}"
+convert_lost_channels = "Weniger Tonkanäle: {count}"
 convert_lost_tags = "Einige Informationen gehen verloren: {count}"

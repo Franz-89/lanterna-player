@@ -739,3 +739,20 @@ fn a_group_with_nothing_to_write_says_so() {
             .any(|p| matches!(p, Part::Format(..) | Part::Quality(..)))
     );
 }
+
+#[test]
+fn each_loss_is_said_in_words_of_its_own() {
+    let mut view = choosing();
+    view.warnings = [Loss::Cover, Loss::Chapters, Loss::Channels, Loss::Tags]
+        .map(|loss| Warning { loss, files: 2 })
+        .to_vec();
+    let panel = panel(view);
+    for text in [
+        "Will lose the cover: 2",
+        "Will lose the chapters: 2",
+        "Will have fewer sound channels: 2",
+        "Will lose some information: 2",
+    ] {
+        assert_eq!(says(&panel, text), 1, "{text}");
+    }
+}

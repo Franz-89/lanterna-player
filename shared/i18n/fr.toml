@@ -856,4 +856,5 @@ convert_local_only = "Seuls les fichiers présents sur cet ordinateur peuvent ê
 convert_error = "La conversion a échoué"
 convert_lost_cover = "Perte de la pochette : {count}"
 convert_lost_chapters = "Perte des chapitres : {count}"
+convert_lost_channels = "Moins de canaux audio : {count}"
 convert_lost_tags = "Perte de certaines informations : {count}"

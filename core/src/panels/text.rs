@@ -41,8 +41,8 @@ pub(super) fn loss_id(loss: Loss) -> &'static str {
     match loss {
         Loss::Cover => "convert_lost_cover",
         Loss::Chapters => "convert_lost_chapters",
-        // A fold into fewer channels has no text of its own.
-        Loss::Tags | Loss::Channels => "convert_lost_tags",
+        Loss::Channels => "convert_lost_channels",
+        Loss::Tags => "convert_lost_tags",
     }
 }
 
@@ -86,6 +86,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_high",
         "convert_left",
         "convert_local_only",
+        "convert_lost_channels",
         "convert_lost_chapters",
         "convert_lost_cover",
         "convert_lost_tags",
