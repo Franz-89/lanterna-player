@@ -1,10 +1,11 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::super::{Picture, PictureReader, picture_facts, will_lose};
-use super::{Encoders, fits, write};
+use super::{Encoders, Raster, Want, fits, write};
 use crate::convert::{Choice, Failure, Format, Loss, Quality, Refusal};
 use crate::engine::mpv::MpvLib;
 use crate::image::edit::{ColorSpace, PixelBuf, Samples};
@@ -1384,4 +1385,78 @@ fn a_tga_that_looks_like_something_else_is_still_read() {
     let choice = choice(Format::Tga, Quality::High);
     write(&source, choice, &Encoders::default(), &path, &running()).unwrap();
     assert_eq!(difference(&source, &bench.read(&path)).0, 0);
+}
+
+#[test]
+fn a_grey_profile_on_a_picture_that_is_not_grey_is_left_out_and_said() {
+    let Some(mut bench) = Bench::new() else {
+        return;
+    };
+    let mut info = png::Info::with_size(16, 16);
+    info.color_type = png::ColorType::Rgb;
+    info.bit_depth = png::BitDepth::Eight;
+    info.icc_profile = Some(grey_icc(Some(1.8)).into());
+    let mut bytes = Vec::new();
+    let mut writer = png::Encoder::with_info(&mut bytes, info)
+        .unwrap()
+        .write_header()
+        .unwrap();
+    writer
+        .write_image_data(&[200, 100, 50].repeat(256))
+        .unwrap();
+    writer.finish().unwrap();
+    let path = bench.dir.path().join("a.png");
+    std::fs::write(&path, bytes).unwrap();
+    let got = bench.read(&path);
+    assert_eq!(got.profile, Profile::None);
+    // The curve of the profile is not applied to colours.
+    assert_eq!(at(&got, 8, 8), [200, 100, 50, 255]);
+    assert_eq!(bench.write(&got, Format::Png).1, [Loss::Metadata]);
+}
+
+#[test]
+fn a_png_is_written_in_large_chunks() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("a.png");
+    // Noise, which does not get smaller.
+    let mut seed = 1u32;
+    let samples = (0..600 * 600 * 3)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as u8
+        })
+        .collect();
+    let picture = picture_of(600, 600, 3, Samples::Eight(samples));
+    let choice = choice(Format::Png, Quality::High);
+    write(&picture, choice, &Encoders::default(), &to, &running()).unwrap();
+    let bytes = std::fs::read(&to).unwrap();
+    let mut chunks = 0;
+    let mut at = 8;
+    while at + 8 <= bytes.len() {
+        let length = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        chunks += usize::from(&bytes[at + 4..at + 8] == b"IDAT");
+        at += 12 + length;
+    }
+    // Far fewer than the 270 of the 4 KiB of the crate.
+    assert!(chunks < 30, "{chunks} chunks");
+}
+
+#[test]
+fn the_hidden_colours_are_filled_where_they_are_and_not_once_cancelled() {
+    let picture = over_hidden([255, 0, 0]);
+    let mut raster = Raster::of(&picture, Want::default());
+    assert_eq!(
+        raster.fill_hidden(&AtomicBool::new(true)),
+        Err(Failure::Cancelled)
+    );
+    let mut raster = Raster {
+        width: 2,
+        height: 1,
+        channels: 4,
+        data: Cow::Owned(Samples::Eight(vec![1, 2, 3, 255, 9, 9, 9, 0])),
+    };
+    let held = raster.bytes().as_ptr();
+    raster.fill_hidden(&running()).unwrap();
+    assert_eq!(raster.bytes(), [1, 2, 3, 255, 1, 2, 3, 0]);
+    assert_eq!(raster.bytes().as_ptr(), held);
 }

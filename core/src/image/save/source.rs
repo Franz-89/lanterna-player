@@ -61,7 +61,8 @@ struct Coloured {
 }
 
 /// What `icc` or `cicp` make of `pixels`. With `grey`, those of a grey profile are brought to sRGB
-/// instead of refusing the file; a grey profile that cannot be read is left out.
+/// instead of refusing the file; a grey profile that cannot be read, or one on a picture that is
+/// not grey, is left out.
 fn described(
     pixels: PixelBuf,
     icc: Option<Vec<u8>>,
@@ -74,10 +75,9 @@ fn described(
             Samples::Sixteen(_) => 1 << 16,
         };
         if let Some(table) = grey_levels(icc, levels) {
-            let lost = table.is_err();
-            let pixels = match table {
-                Ok(table) => mapped(pixels, &table)?,
-                Err(_) => pixels,
+            let (pixels, lost) = match table {
+                Ok(table) if is_grey(&pixels) => (mapped(pixels, &table)?, false),
+                _ => (pixels, true),
             };
             return Ok(Coloured {
                 pixels,
@@ -94,6 +94,18 @@ fn described(
         profile,
         lost: false,
     })
+}
+
+fn is_grey(pixels: &PixelBuf) -> bool {
+    let channels = pixels.channels();
+    match pixels.samples() {
+        Samples::Eight(v) => v
+            .chunks_exact(channels)
+            .all(|p| p[0] == p[1] && p[1] == p[2]),
+        Samples::Sixteen(v) => v
+            .chunks_exact(channels)
+            .all(|p| p[0] == p[1] && p[1] == p[2]),
+    }
 }
 
 /// The colours of `pixels` through `table`, which has one entry for each level of their samples.

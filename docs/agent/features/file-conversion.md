@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T04:54:33+01:00
+timestamp: 2026-12-25T05:07:37+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, core/src/image/export.rs, core/src/image/export/**, windows/src/panels/convert.rs, windows/src/panels/convert/**]
-src_hash: a83628bc34d2
+src_hash: 6d25829801fa
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -107,7 +107,7 @@ RULES:
 - JPG, PNG, TIFF and GIF look at the cancel as they encode (each piece, strip or line), so it is answered in well under a second.
 - TGA is written without run length packing, which some readers refuse when a packet crosses lines.
 - The print size of a JPEG (JFIF) or TIFF source (`export/header.rs::print_size`) goes with the picture like that of a PNG: written to JPG, PNG, TIFF and BMP, else `Metadata`.
-- A grey ICC profile is not refused here: its `kTRC` brings the values to sRGB grey, 8 or 16 bit; one that cannot be read is left out, told as `Metadata` by `write` only.
+- A grey ICC profile is not refused here: its `kTRC` brings the values to sRGB grey, 8 or 16 bit; one that cannot be read, or one on a picture that is not grey (its curve is not applied), is left out, told as `Metadata` by `write` only.
 - `write` replaces the file it is given, which is the temporary one: after an error it is not to be published. A full disk is `DiskFull`.
 - `will_lose` says only what happens: what the headers cannot know is left to `write`. An alpha channel in which nothing is transparent is still warned about for JPG and BMP.
 - Neither `rav1e` nor `ravif` can stop inside a picture: they run on a thread of their own that a cancel abandons.

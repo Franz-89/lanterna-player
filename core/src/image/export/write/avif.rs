@@ -142,7 +142,7 @@ fn with_svt(
             ..Want::default()
         },
     );
-    raster.fill_hidden();
+    raster.fill_hidden(cancel)?;
     let (width, height, channels) = (raster.width, raster.height, raster.channels);
     let data = raster.bytes();
     let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
@@ -247,7 +247,7 @@ fn with_ravif(
         Quality::Small => 55.0,
     };
     let mut raster = Raster::of(picture, Want::srgb());
-    raster.fill_hidden();
+    raster.fill_hidden(cancel)?;
     let (width, height) = (raster.width as usize, raster.height as usize);
     let channels = raster.channels;
     let data = raster.bytes().to_vec();

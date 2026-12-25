@@ -97,7 +97,7 @@ pub(crate) fn write(
         Format::Png => png(picture, to, cancel)?,
         Format::WebP => {
             let mut raster = Raster::of(picture, Want::default());
-            raster.fill_hidden();
+            raster.fill_hidden(cancel)?;
             put(to, &webp::encode(picture, &raster, quality, cancel)?)?;
         }
         Format::Avif => put(to, &avif::encode(picture, quality, encoders, cancel)?)?,
@@ -318,23 +318,28 @@ impl<'a> Raster<'a> {
 
     /// Gives each transparent pixel of 8 bit RGBA the colours of its visible neighbours: a format
     /// that shares colour between neighbours would let the hidden one show at the edges.
-    fn fill_hidden(&mut self) {
-        if self.channels == 4
-            && let Samples::Eight(data) = self.data.as_ref()
-            && data.as_chunks::<4>().0.iter().any(|p| p[3] == 0)
-        {
-            let mut data = data.clone();
-            let colours = data
+    fn fill_hidden(&mut self, cancel: &AtomicBool) -> Result<(), Failure> {
+        running(cancel)?;
+        if self.channels != 4 {
+            return Ok(());
+        }
+        let colours = match self.data.as_ref() {
+            Samples::Eight(data) if data.as_chunks::<4>().0.iter().any(|p| p[3] == 0) => data
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .map(|p| (p[3] > 0).then(|| [p[0], p[1], p[2]]));
-            let filled = spread(colours.collect(), self.width as usize);
+                .map(|p| (p[3] > 0).then(|| [p[0], p[1], p[2]]))
+                .collect(),
+            _ => return Ok(()),
+        };
+        let filled = spread(colours, self.width as usize, cancel)?;
+        // Copied only when the samples are those of the picture.
+        if let Samples::Eight(data) = self.data.to_mut() {
             for (pixel, colour) in data.as_chunks_mut::<4>().0.iter_mut().zip(filled) {
                 pixel[..3].copy_from_slice(&colour);
             }
-            self.data = Cow::Owned(Samples::Eight(data));
         }
+        Ok(())
     }
 
     /// The samples of a raster that was not asked for 16 bits.
@@ -348,9 +353,14 @@ impl<'a> Raster<'a> {
 
 /// The colours of a picture `width` wide with every unknown one made up: the mean of the known ones
 /// of its square of 2x2, else what the same gives for the picture at half the size.
-fn spread(colours: Vec<Option<[u8; 3]>>, width: usize) -> Vec<[u8; 3]> {
+fn spread(
+    colours: Vec<Option<[u8; 3]>>,
+    width: usize,
+    cancel: &AtomicBool,
+) -> Result<Vec<[u8; 3]>, Failure> {
+    running(cancel)?;
     if colours.iter().all(Option::is_some) || colours.len() == 1 {
-        return colours.into_iter().map(Option::unwrap_or_default).collect();
+        return Ok(colours.into_iter().map(Option::unwrap_or_default).collect());
     }
     let height = colours.len() / width;
     let half = width.div_ceil(2);
@@ -367,12 +377,13 @@ fn spread(colours: Vec<Option<[u8; 3]>>, width: usize) -> Vec<[u8; 3]> {
     let smaller = sums
         .into_iter()
         .map(|(sum, count)| (count > 0).then(|| sum.map(|sum| ((sum + count / 2) / count) as u8)));
-    let smaller = spread(smaller.collect(), half);
-    colours
+    let smaller = spread(smaller.collect(), half, cancel)?;
+    running(cancel)?;
+    Ok(colours
         .into_iter()
         .enumerate()
         .map(|(i, colour)| colour.unwrap_or_else(|| smaller[i / width / 2 * half + i % width / 2]))
-        .collect()
+        .collect())
 }
 
 /// A colour of straight alpha `a` over white.
