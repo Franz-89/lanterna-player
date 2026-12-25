@@ -239,6 +239,9 @@ jobs:
         # machine, and the runner's image does not know some extensions (.m2p, .mka, .ogm, .tp) as
         # the developer's Mac does: run it locally before a release.
         # The interface string tables, theme values and icon paths are generated and not in git (build.sh makes them too).
+        # GLPassParityTests draws the old and the new GL passes and saves the pictures it compares there.
+        env:
+          LANTERNA_GL_PARITY_OUT: ${{ github.workspace }}/gl-parity/macos
         run: |
           python3 tools/gen-strings.py
           python3 tools/gen-theme.py
@@ -248,6 +251,14 @@ jobs:
             echo "::error::swift test failed in the macOS package"
             exit 1
           fi
+
+      - name: Upload the pictures of the GL checks
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gl-parity-macos
+          path: gl-parity/macos
+          if-no-files-found: warn
 
   linux:
     name: Linux (build, clippy, test, fmt)
@@ -262,7 +273,8 @@ jobs:
         id: deps
         run: |
           dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ git rustup \
-            gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel pkgconf-pkg-config glslang
+            gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel pkgconf-pkg-config glslang \
+            mesa-dri-drivers mesa-libEGL mesa-libGL
           rustup-init -y --profile minimal --component clippy,rustfmt
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           pkg-config --atleast-version=4.20 gtk4
@@ -289,7 +301,21 @@ jobs:
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: linux
+        # Mesa's llvmpipe draws the GL checks of the passes (video/gl_parity.rs) on a surfaceless EGL context; the pictures
+        # they compare are uploaded below.
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          EGL_PLATFORM: surfaceless
+          # Relative to the package: github.workspace is the path outside the container.
+          LANTERNA_GL_PARITY_OUT: ../gl-parity/linux
         run: cargo test --locked --color never -- --test-threads=1
+      - name: Upload the pictures of the GL checks
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gl-parity-linux
+          path: gl-parity/linux
+          if-no-files-found: warn
       - name: Core tests
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         # Playback tests skip themselves without libmpv; what runs here is the pure logic.

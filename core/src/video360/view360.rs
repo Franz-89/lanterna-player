@@ -15,9 +15,8 @@ use std::path::{Path, PathBuf};
 
 use crate::common::util::write_atomic;
 use crate::error::Result;
-use crate::video360::projection::{
-    DualFisheye, IDENTITY, Projection, ProjectionKind, Rotation, StereoLayout,
-};
+use crate::video360::projection::{IDENTITY, Projection, ProjectionKind, Rotation};
+use crate::video360::shader::SphereUniforms;
 
 /// Narrowest horizontal field of view, degrees (most zoomed in).
 pub const FOV_MIN: f64 = 25.0;
@@ -100,36 +99,23 @@ pub fn level_rotation(p: &Projection, level: bool) -> Option<Rotation> {
 /// picture ignores it (the levelling parameters stay the identity). The place of the picture on the
 /// sphere (`eq_off_h`, `eq_off_v`) is written for every picture, 0 when it has none.
 pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String {
-    let stereo = match p.stereo {
-        StereoLayout::Mono => 0,
-        StereoLayout::TopBottom => 1,
-        StereoLayout::LeftRight => 2,
-    };
+    let u = SphereUniforms::new(v, p, level_rotation(p, level).unwrap_or(IDENTITY), false);
     let mut opts = format!(
-        "eq_yaw={:.4},eq_pitch={:.4},eq_roll={:.4},eq_fov={:.4},eq_stereo={stereo},eq_cov_h={:.4},eq_cov_v={:.4},eq_off_h={:.4},eq_off_v={:.4}",
-        v.yaw,
-        v.pitch,
-        v.roll,
-        v.fov,
-        p.coverage_h,
-        p.coverage_v,
-        offset_of(p, p.center_h, 180.0),
-        offset_of(p, p.center_v, 90.0)
+        "eq_yaw={:.4},eq_pitch={:.4},eq_roll={:.4},eq_fov={:.4},eq_stereo={},eq_cov_h={:.4},eq_cov_v={:.4},eq_off_h={:.4},eq_off_v={:.4}",
+        u.view.yaw,
+        u.view.pitch,
+        u.view.roll,
+        u.view.fov,
+        u.stereo,
+        u.cov.0,
+        u.cov.1,
+        u.offset.0,
+        u.offset.1
     );
     // The dual-fisheye parameters are always set (the nominal lenses in mode 0), so switching between
     // files never leaves stale values in mpv.
-    let dual = p.kind == ProjectionKind::DualFisheye;
-    let lenses = p
-        .lenses
-        .filter(|_| dual)
-        .unwrap_or_else(|| DualFisheye::nominal(200.0));
-    let mode = match p.kind {
-        ProjectionKind::DualFisheye => 1,
-        ProjectionKind::Eac => 2,
-        _ => 0,
-    };
-    opts.push_str(&format!(",eq_mode={mode}"));
-    for (i, l) in lenses.lenses.iter().enumerate() {
+    opts.push_str(&format!(",eq_mode={}", u.mode));
+    for (i, l) in u.lenses.iter().enumerate() {
         let n = i + 1;
         opts.push_str(&format!(
             ",eq_l{n}_u={:.6},eq_l{n}_v={:.6},eq_l{n}_r={:.6},eq_l{n}_yaw={:.4},eq_l{n}_pitch={:.4},eq_l{n}_roll={:.4},eq_l{n}_hfov={:.4}",
@@ -139,10 +125,9 @@ pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String 
             opts.push_str(&format!(",eq_l{n}_k{}={k:.10}", j + 1));
         }
     }
-    let rotation = level_rotation(p, level).unwrap_or(IDENTITY);
-    for (i, row) in rotation.iter().enumerate() {
+    for (i, row) in u.level.iter().enumerate() {
         for (j, x) in row.iter().enumerate() {
-            opts.push_str(&format!(",eq_lv_{i}{j}={:.6}", x.clamp(-1.0, 1.0)));
+            opts.push_str(&format!(",eq_lv_{i}{j}={x:.6}"));
         }
     }
     opts
@@ -150,7 +135,7 @@ pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String 
 
 /// The centre of the picture as the shader takes it: only an equirectangular picture is placed on
 /// the sphere (a dual fisheye or a cubemap covers it by itself), within `limit` degrees.
-fn offset_of(p: &Projection, centre: f64, limit: f64) -> f64 {
+pub(crate) fn offset_of(p: &Projection, centre: f64, limit: f64) -> f64 {
     if p.kind == ProjectionKind::Equirectangular && centre.is_finite() {
         centre.clamp(-limit, limit)
     } else {

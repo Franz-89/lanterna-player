@@ -34,6 +34,12 @@ final class EditPassDrawer {
             free()
             return nil
         }
+        return prepare(pass: pass, float: float)
+    }
+
+    /// The pass for the edit `pass` describes, with its textures ready; `nil` when the pass cannot work.
+    func prepare(pass: EditPass, float: Bool) -> EditPass? {
+        guard !broken else { return nil }
         guard program != 0 || build() else { return fail() }
         let fitted = textureSize(width: max(pass.width, 1), height: max(pass.height, 1), limit: UInt32(max(textureLimit, 1)))
         let wanted = (width: Int32(fitted.width), height: Int32(fitted.height))

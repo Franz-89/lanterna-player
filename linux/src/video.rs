@@ -12,6 +12,10 @@
 mod dmabuf;
 mod edit_pass;
 pub(crate) mod gl;
+#[cfg(test)]
+mod gl_parity;
+#[cfg(test)]
+mod gl_test;
 mod glarea;
 mod model;
 mod offload;

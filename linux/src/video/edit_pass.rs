@@ -215,7 +215,7 @@ impl EditPassGl {
         result
     }
 
-    fn draw<T>(
+    pub(super) fn draw<T>(
         &mut self,
         pass: &EditPass,
         target: i32,
@@ -423,7 +423,7 @@ impl EditPassGl {
         true
     }
 
-    fn build(&mut self) -> bool {
+    pub(super) fn build(&mut self) -> bool {
         let (vs, fs) = (
             self.compile(VERTEX_SHADER, &vertex_source(self.es)),
             self.compile(FRAGMENT_SHADER, &edit_pass_glsl(self.es)),

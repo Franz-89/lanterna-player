@@ -5,9 +5,9 @@ description: macOS video output: libmpv render API into a CAOpenGLLayer, EDR/HDR
 tags: [macos, video, hdr, opengl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T14:51:16+01:00
+timestamp: 2026-12-25T18:07:00+01:00
 covers: [macos/Sources/Lanterna/video/**, macos/Tests/LanternaTests/video/**]
-src_hash: 51fa32ed7cb0
+src_hash: 798072f82b4b
 ---
 PURPOSE: draw mpv frames on macOS with the render API (no mpv window), keep HDR videos in extended dynamic range (EDR) on capable screens, and supply cover art for audio files and artwork for Now Playing.
 ENTRY: macos/Sources/Lanterna/video/VideoRenderer.swift `makeVideoRenderer` (called in app/Startup.swift off the main thread); GLRenderer (`LanternaGLRenderer`), GLVideoLayer, VideoView (created in app/AppDelegate.swift), CoverArtLoader (AppDelegate `covers`), ArtworkGenerator.shared, LibMpv.path.
@@ -39,5 +39,5 @@ GOTCHAS:
 - Context is made from the 8-bit pixel format; the EDR layer asks for the float format, so one context serves both.
 - mpv's video thread waits for each frame to be rendered; property reads on it can stall up to mpv's 200 ms timeout if frames are held back.
 - Tests: macos/Tests/LanternaTests/video (HDRTests for `HDRPolicy`, ArtworkGeneratorTests for `MissCache`, PictureHoldTests for the hold).
-CHANGE: HDR policy → HDR.swift + HDRTests; new render behaviour → GLVideoLayer.draw/GLRenderer; cover sources → core thumbnails `coverArt`. Verify: `swift test` in macos/ (needs the Rust FFI build).
-SEE: features/playback-engine, features/video-render-windows, features/video-render-linux, features/video-360, features/audio-mode, features/thumbnails, features/media-session, integrations/libmpv-render, integrations/uniffi-bridge, features/hdr-photos
+CHANGE: HDR policy → HDR.swift + HDRTests; new render behaviour → GLVideoLayer.draw/GLRenderer; cover sources → core thumbnails `coverArt`. Verify: `swift test` in macos/ (needs the Rust FFI build). `GLPassParityTests` prints what `CGLChoosePixelFormat` gives (accelerated, any, Apple software renderer), then compares `SpherePass` and `EditPassDrawer` with the passes of `core::gl_pass` through `SphereGlPass` and `EditGlPass`; with no GL context it is reported as skipped. `EditPassDrawer.prepare(pass:float:)` takes the edit data directly for that test.
+SEE: features/gl-passes, features/playback-engine, features/video-render-windows, features/video-render-linux, features/video-360, features/audio-mode, features/thumbnails, features/media-session, integrations/libmpv-render, integrations/uniffi-bridge, features/hdr-photos

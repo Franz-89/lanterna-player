@@ -4,9 +4,9 @@
 use glow::HasContext;
 
 /// Uniform buffer binding points the renderer uses: the frame, material and cloud blocks.
-pub(super) const UBO_POINTS: usize = 3;
+pub(crate) const UBO_POINTS: usize = 3;
 /// Texture units the model shader reads: one per material slot.
-pub(super) const TEXTURE_UNITS: usize = 5;
+pub(crate) const TEXTURE_UNITS: usize = 5;
 
 /// Everything a draw or an upload may change, read from the context before and written back after.
 ///
@@ -16,7 +16,7 @@ pub(super) const TEXTURE_UNITS: usize = 5;
 /// culling, stencil test, polygon offset, polygon mode (desktop), colour mask, clear colour and
 /// depth, and the pixel unpack state. The element buffer is state of the vertex array and the
 /// renderer only binds buffers while its own array is bound.
-pub(super) struct SavedState {
+pub(crate) struct SavedState {
     draw_fbo: Option<glow::Framebuffer>,
     read_fbo: Option<glow::Framebuffer>,
     renderbuffer: Option<glow::Renderbuffer>,
@@ -296,7 +296,7 @@ impl SavedState {
 ///
 /// # Safety
 /// The context must be current.
-pub(super) unsafe fn set_clean(gl: &glow::Context, es: bool) {
+pub(crate) unsafe fn set_clean(gl: &glow::Context, es: bool) {
     // SAFETY: plain state calls on the current context.
     unsafe {
         for cap in CLEAN_CAPS {

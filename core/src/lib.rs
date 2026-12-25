@@ -11,6 +11,7 @@ pub mod controls;
 pub mod convert;
 pub mod engine;
 pub mod error;
+pub mod gl_pass;
 pub mod image;
 pub mod input;
 pub mod library;

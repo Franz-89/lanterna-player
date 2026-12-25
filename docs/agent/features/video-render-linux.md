@@ -5,9 +5,9 @@ description: Linux video output in GTK4: GtkGLArea default path, optional Waylan
 tags: [linux, video, gtk, wayland]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T21:08:02+01:00
+timestamp: 2026-12-25T18:07:00+01:00
 covers: [linux/src/video/**, linux/src/video.rs]
-src_hash: f440a4e4ed40
+src_hash: 4e1054c86a59
 ---
 PURPOSE: show libmpv frames in a GTK4 window with the render API, by default through a `GtkGLArea`, optionally as dmabuf textures GTK can hand to a Wayland compositor without a copy.
 ENTRY: linux/src/video.rs `VideoView::new`, `set_player`, `release`, `redraw`, `new_file`, `set_video_size`, `set_model_error_handler`; backends `glarea::GlAreaView`, `offload::OffloadView`; GL lookup linux/src/video/gl.rs; player created in linux/src/app/startup.rs `create_player` (`render_api = true`).
@@ -35,5 +35,5 @@ GOTCHAS:
 - Offload needs a Wayland session; on X11 it refuses and GLArea is used.
 - Offload is opt-in by env var only; nothing selects it automatically.
 - Tests: linux/src/video/dmabuf/tests.rs; `render_sphere_png` helper reuses the 360 test renderer.
-CHANGE: new backend behaviour → keep the `Hooks` contract in video.rs; fallback rules in `Inner::fall_back`. Verify: `cargo test -p lanterna-linux` (needs GL/libmpv, headless limits apply).
-SEE: features/playback-engine, features/video-render-windows, features/video-render-macos, features/video-360, features/audio-mode, integrations/libmpv-render, system/build-linux
+CHANGE: new backend behaviour → keep the `Hooks` contract in video.rs; fallback rules in `Inner::fall_back`. Verify: `cargo test -p lanterna-linux` (needs GL/libmpv, headless limits apply). `video/gl_test.rs` makes a surfaceless EGL context (llvmpipe in CI, GL 3.2 core and ES 3.0; without one the checks skip locally and fail when `CI` is set); `video/gl_parity.rs` draws the same synthetic picture through this app's sphere and edit passes and through `core::gl_pass` and compares the pixels (see features/gl-passes); the pictures go to `LANTERNA_GL_PARITY_OUT`.
+SEE: features/gl-passes, features/playback-engine, features/video-render-windows, features/video-render-macos, features/video-360, features/audio-mode, integrations/libmpv-render, system/build-linux
