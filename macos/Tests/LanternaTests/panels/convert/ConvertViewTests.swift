@@ -62,6 +62,8 @@ final class ConvertViewTests: XCTestCase {
         let shown = try scene()
         XCTAssertTrue(shown.blocks.contains { $0.id == "block Group(Audio)" }, "\(shown)")
         let (window, panel) = mountTestPanel(ConvertPanelView(scene: shown))
+        // A window made in code is otherwise released by closing it, a second time when the test lets go of it.
+        window.isReleasedWhenClosed = false
         defer { window.close() }
         XCTAssertEqual(panel.accessibilityLabel(), shown.title)
         let content = panel.content
@@ -83,6 +85,8 @@ final class ConvertViewTests: XCTestCase {
 
     func testTheElementsFollowTheScene() throws {
         let (window, panel) = mountTestPanel(ConvertPanelView(scene: try scene()))
+        // A window made in code is otherwise released by closing it, a second time when the test lets go of it.
+        window.isReleasedWhenClosed = false
         defer { window.close() }
         let before = try XCTUnwrap(panel.content.accessibilityChildren() as? [ConvertElement])
         try addSong()
