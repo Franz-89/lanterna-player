@@ -44,9 +44,13 @@ Nothing of the Mac panel has been run on a screen. A release build shows the ent
 - [ ] "Convert…" from the start screen, the File menu and the right-click menu: the panel looks like the Windows one in a wide, a short and a narrow window, scrolls with the trackpad and closes with Esc and with a click outside. Space pauses the film while no control shows the focus; Tab walks the controls; holding Return or Space acts once.
 - [ ] Add songs with "Add files" and "Add a folder" (it starts beside the open file), convert beside them and into a chosen folder, then "Show in folder": Finder opens with the first new file selected.
 - [ ] Drag files over the panel (added, or refused by the pointer during a batch and for subtitles only) and over the picture (opened).
-- [ ] Convert beside files in Desktop, Documents and Downloads: macOS may ask for access; after "Don't Allow" the panel asks for a folder and no half-written file is left.
+- [ ] A file that fails: add two songs, delete one in the Finder, press Convert. The other one is converted, the deleted one is listed as failed with its reason.
+- [ ] Convert beside files in Desktop, Documents, Downloads and on an external disk: macOS may ask for access; after "Don't Allow" the panel asks for a folder and no half-written file is left.
+- [ ] The same question left open for more than 5 s and then allowed: the batch goes on, or the panel asks for a folder and choosing to save beside the originals again then works. `tccutil reset All io.github.franz-89.lanterna` makes macOS ask again.
 - [ ] During a long batch: the Mac does not sleep by itself; with the panel closed a notice appears at the end; closing the window and ⌘Q ask, "No" keeps the batch and "Yes" leaves no half-written file, also from Picture-in-Picture and with the window minimised.
-- [ ] Log out during a batch: it does not hang on Lanterna.
+- [ ] Log out during a batch, also with the question about quitting on screen or unsaved changes in the photo editor: the batch does not hold the log out, and no half-written file is left.
+- [ ] With "Keyboard navigation" on (System Settings → Keyboard): Tab still walks the panel's controls with one focus ring, and Return and Space press the focused one once.
+- [ ] Press "Add files", "Add a folder" or the folder button again while a picker is open: no second picker appears.
 - [ ] VoiceOver: every choice, the progress bar and the list of failed files are spoken, and the progress does not flood; after closing a panel opened from the start screen the cursor is back on "Convert…".
 
 ## Casting to TV (3.L)

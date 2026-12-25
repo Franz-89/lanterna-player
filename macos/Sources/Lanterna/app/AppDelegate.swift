@@ -95,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         sessionEnd = SessionEnd(
             powerOff: { [weak self] in
+                // A batch of the file conversion must not hold the log out with its question.
+                self?.controls?.createdConvert?.giveUp()
                 // The photo editor asks about its changes first (`applicationShouldTerminate`); `applicationWillTerminate`
                 // saves when the app really quits.
                 guard let self, self.controls?.isEditing != true else { return }

@@ -19,6 +19,14 @@ enum ConvertRules {
     /// The progress of a batch as assistive technology hears it, in whole percents.
     static func percent(_ share: Double) -> Int { Int((share * 100).rounded(.down)) }
 
+    /// What of `rect` is seen in `viewport`, which scrolls up and down: nothing of its height, on the edge it left by,
+    /// when it is all out of sight.
+    static func seen(_ rect: CGRect, in viewport: CGRect) -> CGRect {
+        func inside(_ y: CGFloat) -> CGFloat { min(max(y, viewport.minY), viewport.maxY) }
+        let top = inside(rect.minY)
+        return CGRect(x: rect.minX, y: top, width: rect.width, height: inside(rect.maxY) - top)
+    }
+
     /// Where the closing notice of a batch goes.
     enum NoticePlace: Equatable {
         /// The open panel shows it: it is only read aloud.
