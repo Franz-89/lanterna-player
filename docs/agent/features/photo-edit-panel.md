@@ -5,9 +5,9 @@ description: Core's model of the editor's panel and of the crop frame over the p
 tags: [panels, image, editor, core, windows, macos, linux, accessibility]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T16:32:29+01:00
+timestamp: 2026-12-25T17:17:06+01:00
 covers: [core/src/panels/photo_edit.rs, core/src/panels/photo_edit/**, windows/src/panels/photo_edit.rs, windows/src/panels/photo_edit/**, linux/src/panels/photo_edit.rs, linux/src/panels/photo_edit/**, macos/ffi/src/photo_edit.rs, macos/ffi/src/photo_edit/**, macos/Sources/Lanterna/panels/photo_edit/**, macos/Tests/LanternaTests/panels/photo_edit/**]
-src_hash: f1ac47e1aa1c
+src_hash: d32f1c6ab126
 ---
 PURPOSE: one model of the whole interface of the photo editor; an app paints what it lists and forwards pointer and keys.
 ENTRY: `EditPanel` (panels/photo_edit.rs): `new(&EditStart, EditState, height, PanelTexts)`; `parts()` → `PartView`s in Tab order; `spoken()` + `newly_spoken(before, after)` → the texts a screen reader reads aloud when they come or change (Windows, Linux; Swift filters `PartView.spoken` itself); `pointer_*`, `key`, `wheel`, `press`, `set_value` (screen readers), `editor_key` (keys of the whole editor); over the picture `set_picture`, `picture_down/move/up`, `picture_cursor`, `crop_frame()` → `CropFrame`. The open editor beside it: `EditFlow` (panels/photo_edit/flow.rs) with `EditOpening`, `EditQueue`, `HistogramThread`; places in place.rs, the painted crop frame in shape.rs (`CropFrame::shape`).

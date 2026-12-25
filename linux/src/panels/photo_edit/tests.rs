@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use lanterna_core::panels::photo_edit::{EditIcon, PartId, PictureCursor};
+use lanterna_core::panels::photo_edit::{EditIcon, PictureCursor};
 
 use super::geometry::cursor_name;
 use super::icons::{BAR_ICON, symbol};
