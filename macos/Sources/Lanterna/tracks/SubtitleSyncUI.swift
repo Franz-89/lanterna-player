@@ -13,6 +13,8 @@ final class SubtitleSyncUI: @unchecked Sendable {
     private(set) var progress: UInt8?
     /// How many times the subtitle was marked as chosen by the user (a result being applied, an undo).
     private(set) var userChoices = 0
+    /// The core's number of the run that is going (0 before it answered): a late percentage of an earlier run is dropped.
+    private var runId: UInt64 = 0
     /// The file the run belongs to (a result for another file is dropped).
     private var runPath: String?
     /// The file of the last run: its result is still told when a cancel came at the last moment.
@@ -51,7 +53,8 @@ final class SubtitleSyncUI: @unchecked Sendable {
             return created
         }
         beginRun(path: info.path)
-        if !sync.start(path: info.path, title: Strings.text(.subtitleSyncTrack)) { clear() }
+        guard let run = sync.start(path: info.path, title: Strings.text(.subtitleSyncTrack)) else { return clear() }
+        runId = run
     }
 
     /// The run of `path` is under way: the pill shows 0%.
@@ -110,6 +113,7 @@ final class SubtitleSyncUI: @unchecked Sendable {
     private func clear() {
         progress = nil
         runPath = nil
+        runId = 0
         controls.syncWorkingText = nil
         controls.updateWorking()
     }
@@ -122,9 +126,9 @@ final class SubtitleSyncUI: @unchecked Sendable {
         speech.userChoseSubtitle()
     }
 
-    func progress(percent: UInt8) {
+    func progress(run: UInt64, percent: UInt8) {
         DispatchQueue.main.async { [self] in
-            guard isRunning, controls.info?.path == runPath else { return }
+            guard run == runId, isRunning, controls.info?.path == runPath else { return }
             show(percent)
         }
     }
@@ -167,7 +171,7 @@ final class SubtitleSyncUI: @unchecked Sendable {
 private final class Forward: SubtitleSyncObserver, @unchecked Sendable {
     weak var target: SubtitleSyncUI?
     init(_ target: SubtitleSyncUI) { self.target = target }
-    func progress(percent: UInt8) { target?.progress(percent: percent) }
+    func progress(run: UInt64, percent: UInt8) { target?.progress(run: run, percent: percent) }
     func ready() { target?.ready() }
     func finished(outcome: SubtitleSyncOutcome) { target?.finished(outcome: outcome) }
 }

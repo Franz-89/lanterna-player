@@ -42,14 +42,6 @@ impl App {
         shown.map(|edit| &edit.panel).or(editing.parked.as_ref())
     }
 
-    pub(super) fn edit_panel_mut(&mut self) -> Option<&mut EditPanel> {
-        let editing = self.photo_edit.open.as_mut()?;
-        let shown = self.ui.as_mut().and_then(|ui| ui.edit_mut());
-        shown
-            .map(|edit| &mut edit.panel)
-            .or(editing.parked.as_mut())
-    }
-
     /// The flow of the open editor beside its panel.
     pub(crate) fn edit_parts(&mut self) -> Option<(&mut EditFlow, &mut EditPanel)> {
         let editing = self.photo_edit.open.as_mut()?;

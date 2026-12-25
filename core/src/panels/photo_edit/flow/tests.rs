@@ -307,6 +307,34 @@ fn the_place_of_the_picture_is_read_while_something_lies_on_it() {
 }
 
 #[test]
+fn following_reads_the_picture_only_while_something_lies_on_it() {
+    let place = [100.0, 50.0, 800.0, 600.0];
+    let mut e = desk(false);
+    e.press(PartId::TabColor);
+    let followed = e
+        .flow
+        .follow_picture(&mut e.panel, 2.0, || panic!("nothing lies on the picture"));
+    assert!(!followed);
+    e.press(PartId::TabCrop);
+    assert!(e.flow.follow_picture(&mut e.panel, 2.0, || Some(place)));
+    assert!(e.panel.crop_frame().is_some());
+    e.flow.end(true);
+    let followed = e
+        .flow
+        .follow_picture(&mut e.panel, 2.0, || panic!("the editor is over"));
+    assert!(!followed);
+}
+
+#[test]
+fn following_without_a_place_takes_the_frame_away() {
+    let mut e = desk(false);
+    e.press(PartId::TabCrop);
+    e.panel.set_picture(Some([100.0, 50.0, 800.0, 600.0]), 2.0);
+    assert!(e.flow.follow_picture(&mut e.panel, 2.0, || None));
+    assert!(e.panel.crop_frame().is_none());
+}
+
+#[test]
 fn the_pointer_holds_the_panel_or_the_picture() {
     let mut e = desk(false);
     let parts = e.panel.parts();

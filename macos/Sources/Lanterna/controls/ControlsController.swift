@@ -181,7 +181,7 @@ final class ControlsController: NSObject {
     /// Called after the user picked another interface language in the settings (the choice is saved).
     var onLanguageChanged: (() -> Void)?
     /// Called after the user changed a setting in the panel (it is already saved).
-    var onSettingChanged: ((SettingsRowID) -> Void)?
+    var onSettingChanged: ((RowId) -> Void)?
     /// The position being dragged to, shown on the bar while the player is still catching up.
     var scrub: Double?
     /// Where a finished scrub landed, shown until the player gets there or `Theme.seekSettle` passes.

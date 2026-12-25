@@ -25,8 +25,8 @@
 
 ## 3. Subtitle sync runner
 
-- [ ] Prepare, run, cancel and undo in core, with the progress
-- [ ] Three apps on it
+- [x] Prepare, run, progress, cancel and outcome in core; the result is applied by the app on its command queue, undo stays in the apps
+- [x] Three apps on it
 - [ ] Merged
 
 ## 4. Phone remote and cast notices
@@ -40,15 +40,17 @@
 
 - A common driver is not worth it: the flow, the queue and the histogram are core already, and a runner would cost about 8 lines per app to save 13, 22 and 4.
 
-- [ ] One rule in core for what a screen reader is told, used by Windows and Linux
-- [ ] The crop frame follows the picture through one core function; Linux reads the place directly instead of through the command queue
+- [x] One rule in core for what a screen reader is told, used by Windows and Linux
+- [x] The crop frame follows the picture through one core function; Linux reads the place directly instead of through the command queue
 - [ ] Merged
 
 ## 6. macOS panel bridge
 
-- [ ] Settings, statistics, information and phone remote through the bridge
-- [ ] Lines and drawing cost measured, decision on the other panels written here
-- [ ] Other panels, if the measure says so
+- [x] Settings, statistics, information and phone remote through the bridge
+- [x] Lines measured, decision on the other panels written here
+- Measured (tests apart): 550 fewer lines of Swift, 700 more of Rust in the bridge. The gain is one set of rules, not less code.
+- The scene is read once after an input or new rows, never per frame, like the photo editor.
+- Decision: About, Shortcuts, Playlist and the gear stay in Swift. They hold 154 to 391 lines each and would cost about as many in the bridge. About, Shortcuts and the gear behave as core; the playlist has two small differences: an address shows its last path part instead of its display name, and VoiceOver reaches only the rows in sight.
 - [ ] Merged
 
 ## 7. 360 view
