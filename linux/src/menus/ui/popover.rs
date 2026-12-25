@@ -107,8 +107,8 @@ impl Inner {
             can_level: s.projection.can_level(),
             pip: crate::pip::is_pip(),
             casting: self.cast_active(),
-            transcript_available: false,
-            transcript_open: false,
+            transcript_available: true,
+            transcript_open: crate::audio_mode::audio_panel_open(),
             address: self.playing_address(),
             playlist_count: s.folder.map_or(0, |(_, count)| count),
             has_previous: self.can_step_file(false),
@@ -254,6 +254,7 @@ impl Inner {
         set("sleep-action", String::new().to_variant());
         set("audio-device", NO_DEVICE.to_variant());
         set("spoken-language", NO_DEVICE.to_variant());
+        set("transcript-language", String::new().to_variant());
         set("rotate", NONE_I64.to_variant());
         set("image-zoom", String::new().to_variant());
         set("log-colors", String::new().to_variant());
@@ -293,6 +294,37 @@ impl Inner {
         };
         let model = fill(&menus::build_cast(&self.cast_menu_state()));
         menus.cast.set_menu_model(Some(&model));
+    }
+
+    /// Opens `entries` as a menu of its own at `at` (overlay coordinates): the choices of a button
+    /// of the transcript panel.
+    pub(crate) fn popup_panel_menu(self: &Rc<Self>, entries: &[Entry], at: gdk::Rectangle) {
+        let Some(menus) = self.menus.get() else {
+            return;
+        };
+        menus.panel.set_menu_model(Some(&fill(entries)));
+        let mut checked = Vec::new();
+        checked_targets(entries, &mut checked);
+        for action in &checked {
+            if let (name, Some(target)) = route(action)
+                && let Some(action) = menus
+                    .actions
+                    .lookup_action(name.trim_start_matches("player."))
+                    .and_downcast::<gio::SimpleAction>()
+            {
+                action.set_state(&target);
+            }
+        }
+        menus.panel.set_pointing_to(Some(&at));
+        menus.button_had_focus.set(self.menu_button_focused());
+        menus.panel.popup();
+    }
+
+    /// What was to be chosen in the menu of the panel is no longer there.
+    pub(crate) fn close_panel_menu(&self) {
+        if let Some(menus) = self.menus.get() {
+            menus.panel.popdown();
+        }
     }
 
     /// Opens the list of TVs at the cast button (`at`: its rectangle in overlay coordinates).

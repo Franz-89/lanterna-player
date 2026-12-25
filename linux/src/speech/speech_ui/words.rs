@@ -8,7 +8,7 @@ use crate::speech::logic::TranslateFail;
 use crate::speech::{AskKind, Fail, Part, TFail};
 
 /// The name of a language in the interface language, or its code when it has none.
-pub(super) fn language_name(code: &str) -> String {
+pub(crate) fn language_name(code: &str) -> String {
     i18n::language_name(code).map_or_else(|| code.to_uppercase(), str::to_string)
 }
 
@@ -69,6 +69,11 @@ pub(super) fn notice(notice: Notice) -> String {
     i18n::text(key).to_string()
 }
 
+/// Why a run failed; nothing for a failure with no known reason.
+pub(crate) fn failure_reason(fail: Fail) -> Option<&'static str> {
+    (fail != Fail::Unknown).then(|| i18n::text(failure_key(fail)))
+}
+
 fn failure_key(fail: Fail) -> Key {
     match fail {
         Fail::Network => Key::SpeechErrorNetwork,
@@ -82,7 +87,7 @@ fn failure_key(fail: Fail) -> Key {
     }
 }
 
-fn translation_failure(fail: TFail) -> String {
+pub(crate) fn translation_failure(fail: TFail) -> String {
     let key = match fail {
         TFail::Service(service) => {
             let reason = service_failure(service);

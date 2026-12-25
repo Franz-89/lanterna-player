@@ -62,6 +62,7 @@ impl Inner {
         self.activity();
         // Over the open panel nothing of the bar is hot.
         let on_panel = self.panel_hover(x, y);
+        self.transcript_hover((!on_panel).then_some((x, y)));
         let hot = if on_panel { None } else { self.hit(x, y) };
         self.set_hot(hot);
         self.set_orient_hot(!on_panel && self.orient_hit(x, y));
@@ -72,6 +73,7 @@ impl Inner {
         self.s.borrow_mut().mouse = None;
         self.set_orient_hot(false);
         self.panel_hover_clear();
+        self.transcript_hover(None);
         if self.s.borrow().pressed.is_none() {
             self.set_hot(None);
         }
@@ -81,7 +83,7 @@ impl Inner {
     }
 
     pub(crate) fn on_press(self: &Rc<Self>, gesture: &gtk::GestureDrag, x: f32, y: f32) {
-        if self.panel_press(gesture, x, y) {
+        if self.panel_press(gesture, x, y) || self.transcript_press(gesture, x, y) {
             self.activity();
             return;
         }
@@ -212,6 +214,7 @@ impl Inner {
     /// The gesture was cancelled: forget the press, the drag and the scrub position.
     pub(crate) fn reset_press(self: &Rc<Self>) {
         self.panel_cancel();
+        self.transcript_cancel();
         self.end_look(false);
         self.end_image_pan();
         self.end_model_drag();
@@ -254,7 +257,7 @@ impl Inner {
 
     pub(crate) fn on_release(self: &Rc<Self>, x: f32, y: f32) {
         self.s.borrow_mut().window_drag_from = None;
-        if self.panel_release(x, y) {
+        if self.panel_release(x, y) || self.transcript_release(x, y) {
             self.activity();
             return;
         }

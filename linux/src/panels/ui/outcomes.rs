@@ -64,6 +64,7 @@ impl Inner {
         self.refresh_osd();
         self.update_tooltip();
         self.refresh_gear();
+        self.transcript_fonts_changed();
         self.layer.queue_draw();
     }
 

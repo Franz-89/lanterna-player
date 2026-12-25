@@ -125,7 +125,7 @@ pub fn build(
     if audio_primed() {
         window.set_size_request(
             theme::AUDIO_WINDOW_MIN_W as i32,
-            audio_window_size(0, HEADER_MIN_H).1,
+            audio_window_size(0, HEADER_MIN_H, None).1,
         );
     } else {
         window.set_size_request(theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);

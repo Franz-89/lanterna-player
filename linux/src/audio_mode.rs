@@ -5,7 +5,10 @@ use crate::theme;
 use crate::window::Initial;
 use crate::window::{monitor_size, normal_size};
 use adw::prelude::*;
-use lanterna_core::common::audio_window::{content_height, fit_width, load_width, save_width};
+use lanterna_core::common::audio_window::{
+    content_height, fit_panel_height, fit_width, load_panel_height, load_width, panel_share,
+    save_panel_height, save_width,
+};
 use lanterna_core::media::profile::WindowLayout;
 
 // ---------------------------------------------------------------------------------- audio window
@@ -29,6 +32,15 @@ pub(crate) struct AudioState {
     /// Where the width is kept between runs, and the width last written there.
     dir: Option<std::path::PathBuf>,
     stored: Option<u32>,
+    /// The panel under the player is open. Kept from one audio file to the next.
+    panel: bool,
+    /// The height the panel opens with, and the one last written.
+    panel_height: Option<u32>,
+    panel_stored: Option<u32>,
+    /// The height last asked of the window, and whether the window has had it: only then is
+    /// another height the user's doing and not the compositor's.
+    asked: Option<i32>,
+    settled: bool,
 }
 
 impl Default for AudioState {
@@ -41,6 +53,11 @@ impl Default for AudioState {
             top: 0,
             dir: None,
             stored: None,
+            panel: false,
+            panel_height: None,
+            panel_stored: None,
+            asked: None,
+            settled: false,
         }
     }
 }
@@ -68,25 +85,83 @@ pub fn audio_width(remembered: Option<u32>, max: Option<i32>) -> u32 {
     )
 }
 
-/// Window size of the compact window of `width`, under a header bar `top` tall.
-pub fn audio_window_size(width: u32, top: i32) -> (i32, i32) {
-    (width as i32, top + content_height(None) as i32)
+/// Window size of the compact window of `width`, under a header bar `top` tall, with a panel
+/// `panel` tall under the player.
+pub fn audio_window_size(width: u32, top: i32, panel: Option<u32>) -> (i32, i32) {
+    (width as i32, top + content_height(panel) as i32)
+}
+
+/// What the player leaves to the panel in a compact window `height` tall.
+pub fn panel_room(height: i32, top: i32) -> u32 {
+    panel_share((height - top).max(0) as u32)
+}
+
+/// The height a compact window `height` tall is brought back to: only the closed one has a fixed
+/// height. With the panel open the window keeps what the user or the compositor gives it.
+pub fn held_height(height: i32, top: i32, panel_open: bool) -> Option<i32> {
+    let (_, closed) = audio_window_size(0, top, None);
+    (!panel_open && height != closed).then_some(closed)
+}
+
+/// The height the panel is asked with: the remembered one or the default, within the room a
+/// `screen` tall leaves.
+pub fn open_panel_height(remembered: Option<u32>, screen: Option<i32>, top: i32) -> u32 {
+    fit_panel_height(
+        remembered,
+        theme::AUDIO_PANEL_DEFAULT_H,
+        theme::AUDIO_PANEL_MIN_H,
+        screen.map(|h| panel_room(h - theme::WORK_MARGIN_H, top)),
+    )
+}
+
+/// The panel height to remember from a window `height` tall: none before the window has had the
+/// asked height (`settled`), nor for one too low to be a choice.
+pub fn user_panel_height(height: i32, top: i32, settled: bool) -> Option<u32> {
+    Some(panel_room(height, top)).filter(|h| settled && *h >= theme::AUDIO_PANEL_MIN_H)
+}
+
+/// The panel is open (it shows only in the compact window, not in full screen).
+pub fn audio_panel_open() -> bool {
+    AUDIO.with(|a| a.borrow().panel)
+}
+
+/// Opens or closes the panel; the window takes its new height at the next [`settle_audio`].
+/// False when nothing changed: it opens only for an audio file.
+pub fn set_audio_panel(open: bool) -> bool {
+    let changed = AUDIO.with(|a| {
+        let mut a = a.borrow_mut();
+        if a.panel == open || (open && a.layout != WindowLayout::Compact) {
+            return false;
+        }
+        a.panel = open;
+        a.fitted = false;
+        a.asked = None;
+        a.settled = false;
+        true
+    });
+    if changed && !open {
+        persist_audio_width();
+    }
+    changed
 }
 
 /// Tells where the compact window's width is remembered, and reads it. Called once at start.
 pub fn set_audio_dir(dir: &std::path::Path) -> Option<u32> {
     let width = load_width(dir, theme::AUDIO_WINDOW_MIN_W);
+    let panel = load_panel_height(dir, theme::AUDIO_PANEL_MIN_H);
     AUDIO.with(|a| {
         let mut a = a.borrow_mut();
         a.dir = Some(dir.to_path_buf());
         a.stored = width;
         a.width = a.width.or(width);
+        a.panel_stored = panel;
+        a.panel_height = a.panel_height.or(panel);
     });
     width
 }
 
-/// Writes the compact window's width when it differs from what is stored. Called when the audio
-/// window ends and when the application closes.
+/// Writes the compact window's width and the panel's height when they differ from what is stored.
+/// Called when the audio window or the panel ends and when the application closes.
 pub fn persist_audio_width() {
     let (dir, width) = AUDIO.with(|a| {
         let a = a.borrow();
@@ -96,6 +171,17 @@ pub fn persist_audio_width() {
         match save_width(&dir, width) {
             Ok(()) => AUDIO.with(|a| a.borrow_mut().stored = Some(width)),
             Err(e) => eprintln!("lanterna: cannot remember the audio window width: {e}"),
+        }
+    }
+    let (dir, height) = AUDIO.with(|a| {
+        let a = a.borrow();
+        let new = a.panel_height.filter(|h| Some(*h) != a.panel_stored);
+        (a.dir.clone(), new)
+    });
+    if let (Some(dir), Some(height)) = (dir, height) {
+        match save_panel_height(&dir, height) {
+            Ok(()) => AUDIO.with(|a| a.borrow_mut().panel_stored = Some(height)),
+            Err(e) => eprintln!("lanterna: cannot remember the transcript height: {e}"),
         }
     }
 }
@@ -115,7 +201,8 @@ pub fn prime_audio(video: &Initial, width: Option<u32>) {
 
 /// The size the first window gets for an audio file.
 pub fn audio_initial(width: Option<u32>, monitor: Option<(i32, i32)>) -> Initial {
-    let (width, height) = audio_window_size(audio_width(width, monitor.map(|m| m.0)), HEADER_MIN_H);
+    let width = audio_width(width, monitor.map(|m| m.0));
+    let (width, height) = audio_window_size(width, HEADER_MIN_H, None);
     Initial {
         width,
         height,
@@ -197,16 +284,27 @@ pub fn settle_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     if fitted {
         return;
     }
-    let (width, top) = AUDIO.with(|a| {
+    let (width, panel, remembered, top) = AUDIO.with(|a| {
         let mut a = a.borrow_mut();
         a.fitted = true;
         a.top = header_height(header);
-        (a.width, a.top)
+        (a.width, a.panel, a.panel_height, a.top)
     });
-    let width = audio_width(width, monitor_size(window).map(|m| m.0));
-    let (w, h) = audio_window_size(width, top);
-    window.set_size_request(theme::AUDIO_WINDOW_MIN_W as i32, h);
+    let monitor = monitor_size(window);
+    let width = audio_width(width, monitor.map(|m| m.0));
+    let panel = panel.then(|| open_panel_height(remembered, monitor.map(|m| m.1), top));
+    let (w, h) = audio_window_size(width, top, panel);
+    let lowest = panel.map(|p| p.min(theme::AUDIO_PANEL_MIN_H));
+    window.set_size_request(
+        theme::AUDIO_WINDOW_MIN_W as i32,
+        audio_window_size(width, top, lowest).1,
+    );
     window.set_default_size(w, h);
+    AUDIO.with(|a| {
+        let mut a = a.borrow_mut();
+        a.asked = panel.map(|_| h);
+        a.settled = panel.is_some() && window.height() == h;
+    });
 }
 
 /// The window is the compact audio one right now: not full screen, not maximized.
@@ -225,6 +323,8 @@ pub fn leave_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
         let mut a = a.borrow_mut();
         a.layout = WindowLayout::Full;
         a.fitted = false;
+        a.asked = None;
+        a.settled = false;
         a.video.take()
     }) else {
         return;
@@ -238,8 +338,9 @@ pub fn leave_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     }
 }
 
-/// Keeps the compact window at its fixed height (only the width is adjustable) and remembers the
-/// width the user gave it. Called when the window's content is given a new size.
+/// Keeps the closed compact window at its fixed height (only the width is adjustable) and
+/// remembers the width the user gave it and, with the panel open, the height of the panel. Called
+/// when the window's content is given a new size.
 pub fn hold_audio_size(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     if !audio_compact(window) {
         return;
@@ -250,13 +351,31 @@ pub fn hold_audio_size(window: &adw::ApplicationWindow, header: &adw::HeaderBar)
     }
     let top = header_height(header);
     AUDIO.with(|a| a.borrow_mut().top = top);
-    let (_, target) = audio_window_size(0, top);
-    if h != target {
+    if let Some(target) = held_height(h, top, audio_panel_open()) {
         window.set_size_request(theme::AUDIO_WINDOW_MIN_W as i32, target);
         window.set_default_size(w, target);
-    } else {
-        note_audio_width(w);
+        return;
     }
+    note_audio_width(w);
+    if !audio_panel_open() || is_tiled(window) {
+        return;
+    }
+    AUDIO.with(|a| {
+        let mut a = a.borrow_mut();
+        if a.asked == Some(h) {
+            a.settled = true;
+        } else if let Some(height) = user_panel_height(h, top, a.settled) {
+            a.panel_height = Some(height);
+        }
+    });
+}
+
+/// The compositor gave the window a shape of its own (snapped to a side of the screen).
+fn is_tiled(window: &adw::ApplicationWindow) -> bool {
+    window
+        .surface()
+        .and_downcast::<gtk::gdk::Toplevel>()
+        .is_some_and(|t| t.state().contains(gtk::gdk::ToplevelState::TILED))
 }
 
 #[cfg(test)]

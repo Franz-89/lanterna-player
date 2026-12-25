@@ -33,6 +33,11 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         };
         p.snap.push_opacity(f64::from(1.0 - 0.58 * dim));
         draw_audio(p, audio, w, h);
+        if let Some(area) = m.transcript_area(w, h)
+            && let Some(view) = &m.transcript
+        {
+            crate::transcript::draw(p, view, area);
+        }
         p.snap.pop();
     }
     if m.wanted && m.controls_t > 0.0 {
@@ -72,6 +77,13 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
             p.snap.restore();
         }
         p.snap.pop();
+    }
+    // The tooltip of the panel does not fade with the bar.
+    if let Some(area) = m.transcript_area(w, h)
+        && let Some(view) = &m.transcript
+        && let Some(tip) = view.tooltip(area)
+    {
+        draw_tooltip(p, &tip.0, tip.1, cw);
     }
     if m.wanted {
         draw_prompts(p, m, w, h);

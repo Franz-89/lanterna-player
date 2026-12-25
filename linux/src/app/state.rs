@@ -218,6 +218,9 @@ pub(crate) struct Inner {
     /// The generated and translated subtitles: what the controller of the core knows, its worker
     /// threads, and what is on screen of them.
     pub(crate) speech: RefCell<crate::speech::speech_ui::SpeechUi>,
+    /// The transcript of an audio file: the controller of the core and what the window keeps for
+    /// its panel.
+    pub(crate) transcript: RefCell<crate::transcript::TranscriptUi>,
     /// The audio alignment of the subtitles that runs, if one does.
     pub(crate) sync: RefCell<crate::tracks::sync::SubtitleSyncUi>,
     pub(crate) screen_reader: crate::platform::screen_reader::ScreenReader,
@@ -296,6 +299,7 @@ impl Controls {
                 crate::speech::Dirs::resolve(),
                 !controller.persists(),
             )),
+            transcript: RefCell::default(),
             sync: RefCell::default(),
             series: RefCell::new(crate::series::Series::new()),
             remote: RefCell::new(crate::remote::Remote::new()),
@@ -399,6 +403,7 @@ impl Controls {
         inner.install_remote();
         inner.install_model_mode();
         inner.install_speech();
+        inner.install_transcript();
         inner.install_credentials_cleanup();
         let weak = Rc::downgrade(&inner);
         let ready = move || {

@@ -258,6 +258,7 @@ fn the_audio_window_names_its_title_details_and_player_controls() {
         title: "Song".into(),
         details: "Artist \u{b7} Album".into(),
         cover: None,
+        panel: false,
     });
     m.bar
         .set_bar(lanterna_core::media::profile::BarSet::Compact);
