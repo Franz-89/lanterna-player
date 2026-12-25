@@ -25,6 +25,7 @@ pub(super) fn failure_id(failure: &Failure) -> &'static str {
         Failure::Refused(refusal) => match refusal {
             Refusal::NotMedia | Refusal::Unreadable(_) => "convert_unreadable",
             Refusal::NoSound => "convert_no_sound",
+            Refusal::NoVideo => "convert_no_video",
             Refusal::Protected => "convert_protected",
             Refusal::Network => "convert_local_only",
             Refusal::NeedsHardware => "convert_no_hardware",
@@ -33,7 +34,8 @@ pub(super) fn failure_id(failure: &Failure) -> &'static str {
             Refusal::Camera360 => "convert_camera_360",
             Refusal::TooLongForGif => "convert_gif_too_long",
             Refusal::Colours => "convert_colours_refused",
-            // A format the build cannot write is not offered.
+            // Only where the build lacks the encoder or the muxer, and then the format is not
+            // offered.
             Refusal::NotOffered(_) => "convert_error",
         },
         Failure::Missing => "convert_file_missing",
@@ -125,6 +127,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_more",
         "convert_no_hardware",
         "convert_no_sound",
+        "convert_no_video",
         "convert_not_smaller",
         "convert_nothing_to_write",
         "convert_pictures",

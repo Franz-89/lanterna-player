@@ -1688,11 +1688,11 @@ fn video_bench(mpv: Option<Arc<MpvLib>>) -> (Bench, Arc<Card>) {
     (bench, card)
 }
 
-/// An H.264 film in MOV, which MP4 and MKV take without encoding it.
+/// An H.264 film in MOV, which MP4 and MKV take whole without encoding it.
 fn film(bench: &Bench, name: &str) -> PathBuf {
     let path = bench.dir.path().join(name);
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/convert");
-    fs::copy(fixtures.join("gopro.mov"), &path).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/image");
+    fs::copy(fixtures.join("motion-clip.mov"), &path).unwrap();
     path
 }
 

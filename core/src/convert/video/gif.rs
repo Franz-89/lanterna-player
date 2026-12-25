@@ -68,7 +68,7 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
         return not_offered;
     }
     let Some(picture) = &facts.media.video else {
-        return not_offered;
+        return Plan::Refuse(Refusal::NoVideo);
     };
     let unreadable = |why: &str| Plan::Refuse(Refusal::Unreadable(why.into()));
     let Some(stream) = picture.ff_index else {

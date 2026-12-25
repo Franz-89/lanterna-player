@@ -27,6 +27,8 @@ pub enum Refusal {
     Colours,
     NotMedia,
     NoSound,
+    /// A GIF is of the picture, and the file holds none.
+    NoVideo,
     Protected,
     Network,
     Unreadable(String),

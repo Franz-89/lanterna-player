@@ -20,6 +20,9 @@ use crate::image::pq::{pq_nits, pq_signal};
 /// between 400 and 1000. With reference white (203) the highlights would be brighter than the
 /// player shows them.
 const WHITE: f64 = 300.0;
+/// Reference white of HDR: a file that says its pictures go no brighter than this or more is taken
+/// at its word.
+const REFERENCE_WHITE: f64 = 203.0;
 /// The screen HLG is shown on, and the peak of a PQ file that says none.
 const USUAL_PEAK: u16 = 1000;
 /// Points of the table along each of red, green and blue.
@@ -53,7 +56,9 @@ impl Tone {
     /// one that says nothing.
     pub fn of(curve: Curve, said: Option<u32>) -> Tone {
         let peak = said
-            .filter(|&nits| curve == Curve::Pq && f64::from(nits) >= WHITE && nits < 10_000)
+            .filter(|&nits| {
+                curve == Curve::Pq && f64::from(nits) >= REFERENCE_WHITE && nits < 10_000
+            })
             .and_then(|nits| u16::try_from(nits).ok())
             .unwrap_or(USUAL_PEAK);
         Tone { curve, peak }

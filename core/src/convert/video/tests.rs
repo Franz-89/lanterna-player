@@ -388,7 +388,7 @@ fn the_reason_is_given_for_each_refusal() {
     sound_only.media.video = None;
     assert_eq!(
         refusal(&sound_only, Format::Gif, Quality::High, AMF),
-        Some(Refusal::NotOffered(Format::Gif))
+        Some(Refusal::NoVideo)
     );
     for extension in ["insv", "osv"] {
         let mut camera = film();

@@ -95,6 +95,25 @@ fn the_peak_of_the_file_is_taken_where_it_says_one() {
 }
 
 #[test]
+fn a_mastering_peak_under_the_white_of_the_table_is_taken_and_keeps_the_curve() {
+    for said in [203, 250, 299, 300] {
+        let tone = Tone::of(Curve::Pq, Some(said));
+        assert_eq!(u32::from(tone.peak), said);
+        let ramp: Vec<f64> = (0..=10_000)
+            .map(|nits| tone.sdr(grey(Curve::Pq, f64::from(nits)))[1])
+            .collect();
+        assert!(ramp.iter().all(|v| (0.0..=1.0).contains(v)), "{said}");
+        assert!(
+            ramp.windows(2).all(|pair| pair[1] >= pair[0] - 1e-9),
+            "{said}"
+        );
+        // Nothing is bent: reference white is 255 * (203 / 300) ^ (1 / 2.2).
+        assert!(codes(tone, grey(Curve::Pq, 203.0))[0].abs_diff(214) <= 1);
+    }
+    assert_eq!(Tone::of(Curve::Pq, Some(202)).peak, 1000);
+}
+
+#[test]
 fn the_cube_has_the_red_changing_fastest() {
     let cube = Tone::of(Curve::Pq, None).cube();
     let mut lines = cube.lines();

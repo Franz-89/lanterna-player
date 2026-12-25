@@ -108,8 +108,8 @@ pub struct Group {
     pub choice: Choice,
     /// No format is offered yet: what the graphics card encodes is not known. Only videos wait.
     pub waiting: bool,
-    /// How many of its files go into the chosen format without being encoded; 0 until all are
-    /// read.
+    /// How many of its files go into the chosen format without being encoded and without losing
+    /// anything; 0 until all are read.
     pub copied: usize,
 }
 
@@ -1073,7 +1073,7 @@ struct Planning {
 }
 
 /// Adds to `warnings` what the chosen format and quality lose of `file`, once it has been read,
-/// and to `copied` a video that needs no encoding.
+/// and to `copied` a video that needs no encoding and loses nothing.
 fn count(
     (warnings, copied): (&mut Vec<Warning>, &mut usize),
     file: &Entry,
@@ -1097,10 +1097,11 @@ fn count(
     let Plan::Work(work) = plan_media(facts, choice, capabilities, &encoders, heard) else {
         return;
     };
+    let whole = work.lost.is_empty();
     for loss in work.lost {
         Warning::count(warnings, loss);
     }
-    *copied += usize::from(matches!(&work.task, Task::Video(plan) if plan.copies_all()));
+    *copied += usize::from(whole && matches!(&work.task, Task::Video(plan) if plan.copies_all()));
 }
 
 impl Drop for Session {

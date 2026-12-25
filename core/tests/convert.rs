@@ -2855,8 +2855,10 @@ fn a_variable_frame_rate_keeps_picture_and_sound_together() {
             .args(["-c", "copy"])
             .arg(&source);
         assert!(command.status().unwrap().success());
-        let pictures = picture_times(&ffmpeg, &source).len();
-        assert!(pictures > 50, "{pictures}");
+        let before = picture_times(&ffmpeg, &source);
+        let pictures = before.len();
+        // Those of the four seconds asked for, however close together they come.
+        assert_eq!(pictures, 300);
         let picture = ends_at(&ffmpeg, &source, "v");
         let sound = ends_at(&ffmpeg, &source, "a");
         let summary = videos(
@@ -2874,7 +2876,8 @@ fn a_variable_frame_rate_keeps_picture_and_sound_together() {
         assert!((after.0 - picture).abs() < 0.05, "{after:?}, {picture}");
         assert!((after.1 - sound).abs() < 0.05, "{after:?}, {sound}");
         // None dropped and none shown twice.
-        assert_eq!(picture_times(&ffmpeg, &made).len(), pictures);
+        let shown = picture_times(&ffmpeg, &made);
+        assert_eq!(shown.len(), pictures, "{before:?}\n{shown:?}");
         let mut reader = Reader::new(&lib).unwrap();
         let facts = reader.media(&made, &AtomicBool::new(false)).unwrap();
         let picture = facts.media.video.unwrap();
@@ -3250,6 +3253,9 @@ fn picture_times(ffmpeg: &Path, path: &Path) -> Vec<f64> {
             "showinfo",
             "-fps_mode",
             "passthrough",
+            // Not the frame rate: pictures closer together than that would stop the encoder.
+            "-enc_time_base:v",
+            "demux",
         ])
         .args([
             "-c:v",
@@ -3262,6 +3268,7 @@ fn picture_times(ffmpeg: &Path, path: &Path) -> Vec<f64> {
         ])
         .output()
         .unwrap();
+    assert!(said.status.success(), "not all of {path:?} was read");
     String::from_utf8_lossy(&said.stderr)
         .lines()
         .filter_map(|line| line.split_once("pts_time:"))
@@ -4336,6 +4343,113 @@ fn the_colours_of_a_gif_of_an_hdr_video_are_brought_to_normal_ones() {
                 let others = (0..3).filter(|&c| c != channel);
                 for other in others {
                     assert!(colour[other] + 80 < colour[channel], "hlg {hlg}: {seen:?}");
+                }
+            }
+        }
+    });
+}
+
+/// A file whose streams go as they are is not "without loss" when the new format cannot hold all of
+/// it.
+#[test]
+fn a_copy_that_loses_something_is_not_counted_without_loss() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/convert");
+        let gopro = fixtures.join("gopro.mov");
+        let plain = dir.path().join("plain.mkv");
+        let streams = ["-map", "0:v", "-map", "0:a?", "-c", "copy"];
+        run(&ffmpeg, &gopro, &streams, &plain);
+        let ass = dir.path().join("a.ass");
+        let text = "[Script Info]\nScriptType: v4.00+\n\n[Events]\nFormat: Layer, Start, End, Style, \
+            Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,Words\n";
+        fs::write(&ass, text).unwrap();
+        let styled = dir.path().join("styled.mkv");
+        let mut command = Command::new(&ffmpeg);
+        command.args(["-nostdin", "-v", "error", "-i"]).arg(&plain);
+        command.arg("-i").arg(&ass);
+        command.args(["-map", "0", "-map", "1", "-c", "copy"]);
+        assert!(command.arg(&styled).status().unwrap().success());
+        let picture = dir.path().join("cover.png");
+        png_of(&picture, 64, 48);
+        let covered = dir.path().join("covered.mkv");
+        let mut command = Command::new(&ffmpeg);
+        command.args(["-nostdin", "-v", "error", "-i"]).arg(&plain);
+        command.args(["-map", "0", "-c", "copy", "-attach"]);
+        command.arg(&picture);
+        command.args(["-metadata:s:t", "mimetype=image/png"]);
+        command.args(["-metadata:s:t", "filename=cover.png"]);
+        assert!(command.arg(&covered).status().unwrap().success());
+
+        for (file, format, loss) in [
+            (&plain, Format::Mp4, None),
+            (&styled, Format::Mp4, Some(Loss::SubtitleStyle)),
+            (&covered, Format::Mov, Some(Loss::Cover)),
+            (
+                &fixtures.join("gopro-other.mov"),
+                Format::Mkv,
+                Some(Loss::Data),
+            ),
+        ] {
+            let mut panel = Panel::new(&ffmpeg, &lib);
+            panel.session.add(std::slice::from_ref(file));
+            panel.choose(Kind::Video, format);
+            panel.until(|session| {
+                let view = session.view();
+                view.groups[0].copied > 0 || !view.warnings.is_empty()
+            });
+            let view = panel.session.view();
+            let lost: Vec<Loss> = view.warnings.iter().map(|w| w.loss).collect();
+            let copied = usize::from(loss.is_none());
+            assert_eq!(view.groups[0].copied, copied, "{file:?}: {lost:?}");
+            assert_eq!(lost, Vec::from_iter(loss), "{file:?}");
+        }
+    });
+}
+
+/// A file named as a video may hold only sound: the video formats take that sound, and a GIF, which
+/// is of the picture alone, says what is missing.
+#[test]
+fn a_video_file_with_only_sound_goes_into_video_formats_but_not_gif() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("tone.wav");
+        tones(&wav, 1);
+
+        // Named mono, as AAC takes no layout of one speaker off the middle.
+        let mut bytes = fs::read(&wav).unwrap();
+        bytes[40..44].copy_from_slice(&4u32.to_le_bytes());
+        fs::write(&wav, bytes).unwrap();
+        let sources =
+            [("a.mp4", "aac"), ("b.mkv", "aac"), ("c.webm", "libopus")].map(|(name, codec)| {
+                let source = dir.path().join(name);
+                run(&ffmpeg, &wav, &["-c:a", codec], &source);
+                source
+            });
+        for format in [
+            Format::Mp4,
+            Format::Mkv,
+            Format::Mov,
+            Format::WebM,
+            Format::Gif,
+        ] {
+            let out = dir.path().join(format.id());
+            fs::create_dir(&out).unwrap();
+            // Small, so that a file of the format already is made again too.
+            let summary = videos(&ffmpeg, &lib, &sources, format, Quality::Small, &out);
+            if format == Format::Gif {
+                let why: Vec<_> = summary.failed.iter().map(|(_, f)| f.clone()).collect();
+                let refused = Failure::Refused(Refusal::NoVideo);
+                assert_eq!(why, vec![refused; 3]);
+                assert_eq!(files_in(&out), 0);
+            } else {
+                assert_eq!(summary.failed, [], "{format:?}");
+                assert_eq!(summary.made.len(), 3, "{format:?}");
+                for made in &summary.made {
+                    let mut reader = Reader::new(&lib).unwrap();
+                    let facts = reader.media(made, &AtomicBool::new(false)).unwrap();
+                    assert!(facts.media.video.is_none(), "{made:?}");
+                    assert_eq!(facts.media.audio.len(), 1, "{made:?}");
                 }
             }
         }

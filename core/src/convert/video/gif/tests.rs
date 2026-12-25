@@ -309,7 +309,7 @@ fn what_cannot_be_read_as_a_picture_is_not_offered() {
     let not_offered = Refusal::NotOffered(Format::Gif);
     let mut facts = film();
     facts.media.video = None;
-    assert_eq!(refusal(&facts), not_offered);
+    assert_eq!(refusal(&facts), Refusal::NoVideo);
     let mut facts = film();
     facts.video_facts.extension = "insv".into();
     assert_eq!(refusal(&facts), Refusal::Camera360);

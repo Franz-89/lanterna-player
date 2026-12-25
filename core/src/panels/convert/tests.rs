@@ -996,7 +996,8 @@ fn next_refusal(refusal: &Refusal) -> Option<Refusal> {
     Some(match refusal {
         Colours => NotMedia,
         NotMedia => NoSound,
-        NoSound => Protected,
+        NoSound => NoVideo,
+        NoVideo => Protected,
         Protected => Network,
         Network => Unreadable(String::new()),
         Unreadable(_) => NotOffered(Format::Mp4),
@@ -1026,7 +1027,8 @@ fn every_refusal_has_words_of_its_own() {
     set_language("en");
     for refusal in std::iter::successors(Some(Refusal::Colours), next_refusal) {
         let id = failure_id(&Failure::Refused(refusal.clone()));
-        // A format this build cannot write is not offered, so it is only met by chance.
+        // A format is refused this way only where the build lacks its encoder or muxer, and such a
+        // format is not offered, so there are no words for it.
         let vague = matches!(refusal, Refusal::NotOffered(_));
         assert_eq!(id == "convert_error", vague, "{refusal:?}: {id}");
         assert_ne!(t(id), id, "{refusal:?}");
