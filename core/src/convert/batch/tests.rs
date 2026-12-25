@@ -835,6 +835,31 @@ fn a_refused_copy_is_tried_again_by_encoding() {
 }
 
 #[test]
+fn a_refused_data_track_is_left_out_by_the_second_try() {
+    let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
+    if !ffmpeg.is_file() {
+        eprintln!("SKIPPED: the bundled ffmpeg is missing");
+        return;
+    }
+    let source = paths::repo_root().join("core/tests/fixtures/convert/gopro.mov");
+    // Encoded already, with the timecode mapped, which the muxer of MP4 refuses.
+    let mut plan = *refused_copy().retry.unwrap();
+    plan.plan.format = Format::Mp4;
+    let mut refused = plan.plan.clone();
+    refused.data = vec![2];
+    refused.retry = Some(Box::new(Retry {
+        plan: plan.plan,
+        lost: vec![Loss::Data],
+    }));
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("out.tmp");
+    let task = Task::Video(Box::new(refused));
+    let cancel = AtomicBool::new(false);
+    let written = Ffmpeg::new(Some(ffmpeg)).write(&task, &source, &output, &cancel, &|_| {});
+    assert_eq!(written, Ok(vec![Loss::Data]));
+}
+
+#[test]
 fn a_run_that_fails_with_the_cards_decoder_is_made_without_it() {
     let failing = |on_card: bool, error: &str| {
         let mut made = Vec::new();

@@ -1050,3 +1050,93 @@ fn mov_writes_no_record_of_dolby_vision() {
         Plan::Refuse(Refusal::DolbyVisionOnly)
     );
 }
+
+/// The colours are set on an SDR picture only: mpv says of Dolby Vision how it maps it, not what
+/// its base is, and HDR keeps what its frames say.
+#[test]
+fn colours_are_set_only_for_sdr_without_dolby_vision() {
+    let said = Colour {
+        range: Some("tv"),
+        matrix: Some("bt2020nc"),
+        primaries: Some("bt2020"),
+        transfer: Some("smpte2084"),
+        rgb: false,
+    };
+    let colour = |mut facts: MediaFacts| {
+        facts.video_facts.colour = said;
+        let work = work(&facts, Format::Mp4, Quality::Medium, &AMF);
+        let Some(VideoAction::Encode(encode)) = &streams(&work).video else {
+            panic!("not encoded");
+        };
+        encode.colour
+    };
+    assert_eq!(colour(of_codec(VideoCodec::Mpeg2)), said);
+    for hdr in [Hdr::Hdr10, Hdr::Hlg] {
+        assert_eq!(colour(of_range(hdr)), Colour::default(), "{hdr:?}");
+    }
+    // 8.1 over HDR10 and 8.4 over HLG.
+    assert_eq!(colour(dolby(8, true)), Colour::default());
+    // 8.2: the base is normal colours, and AMF would write none.
+    let mut over_sdr = dolby(8, true);
+    over_sdr.video_facts.dolby_vision = Some(DolbyVision {
+        profile: 8,
+        has_base: true,
+        sdr_base: true,
+    });
+    let bt709 = Colour {
+        range: Some("tv"),
+        matrix: Some("bt709"),
+        primaries: Some("bt709"),
+        transfer: Some("bt709"),
+        rgb: false,
+    };
+    assert_eq!(colour(over_sdr), bt709);
+}
+
+#[test]
+fn h264_and_hevc_of_avi_are_encoded() {
+    for (codec, expected) in [
+        (VideoCodec::H264, "h264_amf"),
+        (VideoCodec::Hevc, "h264_amf"),
+        (VideoCodec::Other("mpeg4".into()), "copy"),
+    ] {
+        let mut facts = of_codec(codec.clone());
+        facts.media.container = Container::Avi;
+        let plan = plan(&facts, Format::Mkv, Quality::High, &AMF);
+        assert_eq!(word(&plan), expected, "{codec:?}");
+    }
+}
+
+#[test]
+fn a_forced_subtitle_is_lost_only_when_it_is_kept() {
+    let mut facts = film();
+    add_subtitles(&mut facts, SubCodec::Srt);
+    add_subtitles(&mut facts, SubCodec::Pgs);
+    let ids: Vec<i64> = facts
+        .media
+        .subtitles
+        .iter()
+        .filter_map(|s| s.ff_index)
+        .collect();
+    let lost = |facts: &MediaFacts| work(facts, Format::Mov, Quality::Medium, &AMF).lost;
+    // The one of pictures does not go into MOV at all.
+    facts.video_facts.forced_subtitles = vec![ids[1]];
+    assert!(!lost(&facts).contains(&Loss::Forced));
+    facts.video_facts.forced_subtitles = vec![ids[0]];
+    assert!(lost(&facts).contains(&Loss::Forced));
+}
+
+/// The telemetry is what a muxer may refuse, so the second try is made without it.
+#[test]
+fn the_second_try_leaves_the_data_tracks_out() {
+    let mut facts = film();
+    facts.video_facts.data.telemetry = vec![2];
+    for quality in [Quality::High, Quality::Medium] {
+        let work = work(&facts, Format::Mp4, quality, &AMF);
+        let plan = streams(&work);
+        assert_eq!(plan.data, [2], "{quality:?}");
+        let retry = plan.retry.as_deref().expect("a second way");
+        assert_eq!(retry.plan.data, [] as [i64; 0], "{quality:?}");
+        assert!(retry.lost.contains(&Loss::Data), "{quality:?}");
+    }
+}

@@ -75,8 +75,8 @@ pub(crate) struct VideoPlan {
     pub more_pictures: Vec<Picture>,
     /// The cover, when it is kept: Matroska takes it as an attachment, the others as a stream.
     pub cover: Option<Picture>,
-    /// What is done when `ffmpeg` cannot write what this plan copies; `None` when it copies
-    /// nothing, or where encoding is refused too.
+    /// What is done when the muxer refuses this plan: encoding what it copies, without data tracks;
+    /// `None` where there is neither to change, or where encoding is refused too and there is no data.
     pub retry: Option<Box<Retry>>,
 }
 
@@ -157,16 +157,25 @@ fn plan_on(
     let mut plan = plan_with(true);
     if let Plan::Work(work) = &mut plan
         && let Task::Video(video) = &mut work.task
-        && copies_any(video)
-        && let Plan::Work(again) = plan_with(false)
-        && let Task::Video(other) = again.task
     {
-        let lost = again
-            .lost
-            .into_iter()
-            .filter(|loss| !work.lost.contains(loss))
-            .collect();
-        video.retry = Some(Box::new(Retry { plan: *other, lost }));
+        let encoded = match copies_any(video).then(|| plan_with(false)) {
+            Some(Plan::Work(again)) => match again.task {
+                Task::Video(other) => Some((*other, again.lost)),
+                _ => None,
+            },
+            _ => None,
+        };
+        // The second try is made without the data tracks, which may be what a muxer refuses.
+        let second =
+            encoded.or_else(|| (!video.data.is_empty()).then(|| ((**video).clone(), Vec::new())));
+        if let Some((mut other, mut lost)) = second {
+            if !other.data.is_empty() {
+                other.data.clear();
+                lost.push(Loss::Data);
+            }
+            lost.retain(|loss| !work.lost.contains(loss));
+            video.retry = Some(Box::new(Retry { plan: other, lost }));
+        }
     }
     plan
 }
@@ -257,6 +266,7 @@ fn plan_streams(
                 match machine.encoder(range, deep, size, format) {
                     Ok(chosen) => Some(VideoAction::Encode(VideoEncode {
                         hdr: range,
+                        colour: colour_of(facts, range),
                         ..encode(facts, picture, stream, size, chosen, choice.quality)
                     })),
                     Err(refusal) => return Plan::Refuse(refusal),
@@ -290,7 +300,11 @@ fn plan_streams(
     lost.extend(sound.lost);
     let subtitles = subtitles(&facts.media, format, &mut lost);
     // The muxer of MOV writes no mark of a forced subtitle.
-    if format == Format::Mov && facts.video_facts.forced_subtitles && !subtitles.is_empty() {
+    if format == Format::Mov
+        && subtitles
+            .iter()
+            .any(|kept| facts.video_facts.forced_subtitles.contains(&kept.stream))
+    {
         lost.push(Loss::Forced);
     }
     // Fonts are what gives subtitles their style, and only Matroska holds them.
@@ -386,6 +400,24 @@ fn plan_streams(
             retry: None,
         })),
     })
+}
+
+/// The colours set on a new picture of `range`: those of the source where it is SDR and has no Dolby
+/// Vision. Else the frames keep what `ffmpeg` reads of them: HDR says its own, and mpv says of Dolby
+/// Vision how it maps the picture, not what its base is. Over a base of normal colours, which some
+/// encoders would not write, it is BT.709.
+fn colour_of(facts: &MediaFacts, range: Hdr) -> Colour {
+    match facts.video_facts.dolby_vision {
+        Some(dolby) if dolby.sdr_base => Colour {
+            range: Some("tv"),
+            matrix: Some("bt709"),
+            primaries: Some("bt709"),
+            transfer: Some("bt709"),
+            rgb: false,
+        },
+        None if range == Hdr::Sdr => facts.video_facts.colour,
+        _ => Colour::default(),
+    }
 }
 
 /// What a video of this size is guessed to take once encoded: a share of the source by the level,
@@ -602,7 +634,7 @@ fn encode(
         rotation: facts.video_facts.rotation,
         deinterlace: facts.video_facts.interlaced,
         hdr: picture.hdr,
-        colour: facts.video_facts.colour,
+        colour: Colour::default(),
     }
 }
 

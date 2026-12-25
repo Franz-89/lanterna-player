@@ -625,3 +625,94 @@ fn a_video_says_how_it_is_turned_scanned_and_shown() {
         );
     });
 }
+
+/// Every name mpv gives for the colours of a picture, or nothing for it, is one `setparams` takes.
+#[test]
+fn every_colour_name_of_mpv_is_one_ffmpeg_takes() {
+    let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
+    if !ffmpeg.is_file() {
+        eprintln!("SKIPPED: the bundled ffmpeg is missing");
+        return;
+    }
+    let levels = ["auto", "limited", "full"];
+    let matrices = [
+        "auto",
+        "bt.601",
+        "bt.709",
+        "smpte-240m",
+        "bt.2020-ncl",
+        "bt.2020-cl",
+        "bt.2100-pq",
+        "bt.2100-hlg",
+        "dolbyvision",
+        "rgb",
+        "xyz",
+        "ycgco",
+        "ycgco-re",
+        "ycgco-ro",
+    ];
+    let primaries = [
+        "auto",
+        "bt.601-525",
+        "bt.601-625",
+        "bt.709",
+        "bt.2020",
+        "bt.470m",
+        "apple",
+        "adobe",
+        "prophoto",
+        "cie1931",
+        "dci-p3",
+        "display-p3",
+        "v-gamut",
+        "s-gamut",
+        "ebu3213",
+        "film-c",
+        "aces-ap0",
+        "aces-ap1",
+    ];
+    let gammas = [
+        "auto", "bt.1886", "srgb", "linear", "gamma1.8", "gamma2.0", "gamma2.2", "gamma2.4",
+        "gamma2.6", "gamma2.8", "prophoto", "pq", "hlg", "v-log", "s-log1", "s-log2", "st428",
+    ];
+    let mut given = Vec::new();
+    for n in 0..primaries.len().max(gammas.len()).max(matrices.len()) {
+        let of = |names: &[&'static str]| names[n % names.len()];
+        let said = colour(of(&levels), of(&matrices), of(&primaries), of(&gammas));
+        given.push(said);
+    }
+    // What the SD curve of the screen stands for.
+    given.push(colour("limited", "bt.601", "bt.601-625", "bt.1886"));
+    let dir = tempfile::tempdir().unwrap();
+    let raw = dir.path().join("grey.raw");
+    std::fs::write(&raw, [128u8; 16 * 16 * 3 / 2]).unwrap();
+    for said in given {
+        let params: Vec<String> = [
+            ("range", said.range),
+            ("colorspace", said.matrix),
+            ("color_primaries", said.primaries),
+            ("color_trc", said.transfer),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some(format!("{key}={}", value?)))
+        .collect();
+        if params.is_empty() {
+            continue;
+        }
+        let filter = format!("setparams={}", params.join(":"));
+        let run = std::process::Command::new(&ffmpeg)
+            .args([
+                "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p",
+            ])
+            .args(["-s", "16x16", "-i"])
+            .arg(&raw)
+            .args(["-vf", &filter, "-c:v", "png", "-f", "image2pipe", "pipe:1"])
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{filter}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}

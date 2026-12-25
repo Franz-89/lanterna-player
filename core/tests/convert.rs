@@ -3116,7 +3116,20 @@ fn an_encoded_picture_keeps_its_colours() {
         let pal_full = ["pc", "bt470bg", "bt470bg", "smpte170m"];
         let hd = ["tv", "bt709", "bt709", "bt709"];
         let hd_full = ["pc", "bt709", "bt709", "bt709"];
-        let cases: [Case; 9] = [
+        let cases: [Case; 11] = [
+            // The gammas of DVD and broadcast.
+            (
+                "gamma28",
+                (720, 576),
+                Some(["tv", "bt470bg", "bt470bg", "bt470bg"]),
+                ["tv", "bt470bg", "bt470bg", "bt470bg"],
+            ),
+            (
+                "gamma22",
+                (720, 480),
+                Some(["tv", "smpte170m", "bt470m", "bt470m"]),
+                ["tv", "smpte170m", "bt470m", "bt470m"],
+            ),
             // Red, green and blue: the matrix of its size.
             (
                 "rgb",
@@ -3201,29 +3214,12 @@ fn an_encoded_picture_keeps_its_colours() {
     });
 }
 
-/// The `ffmpeg` of the system when it can write `encoder`, which the bundled one cannot: it has no
-/// muxer of AVI and no encoder of MPEG-4.
-fn system_ffmpeg(encoder: &str) -> Option<PathBuf> {
-    let name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    let writes = |ffmpeg: &PathBuf| {
-        Command::new(ffmpeg)
-            .args(["-hide_banner", "-encoders"])
-            .output()
-            .is_ok_and(|said| String::from_utf8_lossy(&said.stdout).contains(encoder))
-    };
-    let found = std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|dir| dir.join(name))
-            .find(|path| path.is_file() && writes(path))
-    });
-    if found.is_none() {
-        eprintln!("SKIPPED: no ffmpeg on PATH writes {encoder}");
-    }
-    found
+/// A small file of `tests/fixtures/convert`, which is in the repository: the bundled `ffmpeg`
+/// writes no AVI and no track of telemetry.
+fn fixture(name: &str) -> PathBuf {
+    common::paths::repo_root()
+        .join("core/tests/fixtures/convert")
+        .join(name)
 }
 
 /// The times of the pictures of `path`, in the order they are shown.
@@ -3261,41 +3257,7 @@ fn picture_times(ffmpeg: &Path, path: &Path) -> Vec<f64> {
 #[test]
 fn the_pictures_of_an_avi_are_shown_in_order() {
     with_tools(|ffmpeg, lib| {
-        let Some(system) = system_ffmpeg("libx265") else {
-            return;
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let cases = [
-            ("h264", vec!["-c:v", "libx264", "-bf", "3"]),
-            (
-                "hevc",
-                vec![
-                    "-c:v",
-                    "libx265",
-                    "-tag:v",
-                    "HEVC",
-                    "-x265-params",
-                    "log-level=error",
-                ],
-            ),
-            ("mpeg4", vec!["-c:v", "mpeg4", "-bf", "2", "-q:v", "3"]),
-        ];
-        let files: Vec<PathBuf> = cases
-            .iter()
-            .map(|(name, args)| {
-                let path = dir.path().join(format!("{name}.avi"));
-                let status = Command::new(&system)
-                    .args(["-nostdin", "-v", "error", "-f", "lavfi"])
-                    .args(["-i", "testsrc2=size=640x360:rate=25:duration=2"])
-                    .args(["-pix_fmt", "yuv420p"])
-                    .args(args)
-                    .arg(&path)
-                    .status()
-                    .unwrap();
-                assert!(status.success(), "{name}");
-                path
-            })
-            .collect();
+        let files = ["h264", "hevc", "mpeg4"].map(|name| fixture(&format!("{name}-bframes.avi")));
 
         for format in [Format::Mkv, Format::Mp4] {
             let out = tempfile::tempdir().unwrap();
@@ -3307,7 +3269,7 @@ fn the_pictures_of_an_avi_are_shown_in_order() {
                 let steps = times
                     .windows(2)
                     .all(|pair| (pair[1] - pair[0] - 0.04).abs() < 0.002);
-                if times.len() != 50 || !steps {
+                if times.len() != 25 || !steps {
                     let first = &times[..times.len().min(12)];
                     wrong.push(format!("{made:?}: {} pictures, {first:?}", times.len()));
                 }
@@ -3337,36 +3299,9 @@ fn data_tracks(ffmpeg: &Path, path: &Path) -> Vec<String> {
 #[test]
 fn the_data_tracks_are_kept_or_told() {
     with_tools(|ffmpeg, lib| {
-        let Some(system) = system_ffmpeg("libx264") else {
-            return;
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("data.bin");
-        fs::write(&data, b"abcdefgh".repeat(8)).unwrap();
-        let camera = |name: &str, kinds: &[&str]| {
-            let path = dir.path().join(format!("{name}.mov"));
-            let mut command = Command::new(&system);
-            command.args(["-nostdin", "-v", "error", "-f", "lavfi"]);
-            command.args(["-i", "testsrc2=size=640x360:rate=25:duration=2"]);
-            for _ in kinds {
-                command.args(["-f", "data", "-i"]).arg(&data);
-            }
-            command.args(["-map", "0"]);
-            for (n, kind) in kinds.iter().enumerate() {
-                command.args(["-map", &(n + 1).to_string(), &format!("-tag:d:{n}"), kind]);
-            }
-            command.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:d", "copy"]);
-            command.args(["-timecode", "01:00:00:00"]).arg(&path);
-            assert!(command.status().unwrap().success(), "{name}");
-            path
-        };
-        let gopro = camera("gopro", &["gpmd"]);
-        let other = camera("other", &["gpmd", "gpmd"]);
-        // The muxer describes no other kind, so the second is renamed in the file.
-        let mut bytes = fs::read(&other).unwrap();
-        let last = bytes.windows(4).rposition(|four| four == b"gpmd").unwrap();
-        bytes[last..last + 4].copy_from_slice(b"fdsc");
-        fs::write(&other, bytes).unwrap();
+        let gopro = fixture("gopro.mov");
+        // With a second kind of data, which no new file takes.
+        let other = fixture("gopro-other.mov");
         assert_eq!(data_tracks(&ffmpeg, &other), ["fdsc", "gpmd", "tmcd"]);
 
         for format in [Format::Mp4, Format::Mov, Format::Mkv] {
@@ -3595,6 +3530,36 @@ fn a_forced_subtitle_is_kept_or_told() {
     });
 }
 
+/// A video in `dir` of a grey picture with a red top left quarter.
+fn corner(ffmpeg: &Path, dir: &Path) -> PathBuf {
+    let (width, height) = (640, 360);
+    // Red in the top left quarter, else grey.
+    let pixels: Vec<u8> = (0..height)
+        .flat_map(|y| {
+            (0..width).flat_map(move |x| {
+                if x < width / 2 && y < height / 2 {
+                    [220, 20, 20]
+                } else {
+                    [128, 128, 128]
+                }
+            })
+        })
+        .collect();
+    let raw = dir.join("corner.raw");
+    fs::write(&raw, pixels.repeat(5)).unwrap();
+    let flat = dir.join("flat.mkv");
+    let status = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-f", "rawvideo"])
+        .args(["-pix_fmt", "rgb24", "-s", "640x360", "-r", "25", "-i"])
+        .arg(&raw)
+        .args(["-vf", "format=yuv420p", "-c:v", "libsvtav1", "-crf", "10"])
+        .arg(&flat)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    flat
+}
+
 /// Where the red corner of the picture of `path` is shown: the quarters of the four corners that
 /// are red.
 fn red_corners(ffmpeg: &Path, path: &Path, scratch: &Path) -> Vec<&'static str> {
@@ -3621,31 +3586,7 @@ fn red_corners(ffmpeg: &Path, path: &Path, scratch: &Path) -> Vec<&'static str> 
 fn a_turned_picture_is_turned_the_right_way() {
     with_tools(|ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
-        let (width, height) = (640, 360);
-        // Red in the top left quarter, else grey.
-        let pixels: Vec<u8> = (0..height)
-            .flat_map(|y| {
-                (0..width).flat_map(move |x| {
-                    if x < width / 2 && y < height / 2 {
-                        [220, 20, 20]
-                    } else {
-                        [128, 128, 128]
-                    }
-                })
-            })
-            .collect();
-        let raw = dir.path().join("corner.raw");
-        fs::write(&raw, pixels.repeat(5)).unwrap();
-        let flat = dir.path().join("flat.mkv");
-        let status = Command::new(&ffmpeg)
-            .args(["-nostdin", "-v", "error", "-f", "rawvideo"])
-            .args(["-pix_fmt", "rgb24", "-s", "640x360", "-r", "25", "-i"])
-            .arg(&raw)
-            .args(["-vf", "format=yuv420p", "-c:v", "libsvtav1", "-crf", "10"])
-            .arg(&flat)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        let flat = corner(&ffmpeg, dir.path());
         let turns = [
             (90, "bottom left"),
             (180, "bottom right"),
@@ -3689,5 +3630,99 @@ fn a_turned_picture_is_turned_the_right_way() {
             let found = red_corners(&ffmpeg, &made, &scratch);
             assert_eq!(found, [corner], "{degrees}");
         }
+    });
+}
+
+/// HDR keeps what its frames say of their colours.
+#[test]
+fn an_encoded_hdr_picture_keeps_its_tags() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let tags = |trc| Some(["tv", "bt2020nc", "bt2020", trc]);
+        let files = [("pq", "smpte2084"), ("hlg", "arib-std-b67")]
+            .map(|(name, trc)| flat(&ffmpeg, dir.path(), name, (1280, 720), tags(trc)));
+        let out = tempfile::tempdir().unwrap();
+        let summary = videos(
+            &ffmpeg,
+            &lib,
+            &files,
+            Format::Mp4,
+            Quality::Small,
+            out.path(),
+        );
+        if let [
+            (_, Failure::Refused(Refusal::NeedsHardware | Refusal::Hdr)),
+            ..,
+        ] = summary.failed[..]
+        {
+            eprintln!("SKIPPED: nothing here encodes HDR");
+            return;
+        }
+        assert_eq!(summary.failed, []);
+        for (name, trc) in [("pq", "smpte2084"), ("hlg", "arib-std-b67")] {
+            let made = out.path().join(format!("{name}.mp4"));
+            let expected = ["tv", "bt2020nc", "bt2020", trc].map(str::to_string);
+            assert_eq!(colours(&ffmpeg, &made), expected, "{name}");
+        }
+    });
+}
+
+/// A mirrored picture stays mirrored, however it is turned.
+#[test]
+fn a_mirrored_picture_is_shown_as_its_source() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let flat = corner(&ffmpeg, dir.path());
+        let cases = [
+            (0, false),
+            (0, true),
+            (90, false),
+            (90, true),
+            (270, false),
+            (270, true),
+        ];
+        let files: Vec<PathBuf> = cases
+            .iter()
+            .map(|&(degrees, mirrored)| {
+                let path = dir.path().join(format!("turn{degrees}-{mirrored}.mp4"));
+                let mut command = Command::new(&ffmpeg);
+                command.args(["-nostdin", "-v", "error", "-display_rotation"]);
+                command.arg(degrees.to_string());
+                if mirrored {
+                    command.arg("-display_hflip");
+                }
+                command.arg("-i").arg(&flat).args(["-c", "copy"]).arg(&path);
+                assert!(command.status().unwrap().success());
+                path
+            })
+            .collect();
+        let out = tempfile::tempdir().unwrap();
+        let summary = videos(
+            &ffmpeg,
+            &lib,
+            &files,
+            Format::Mp4,
+            Quality::Small,
+            out.path(),
+        );
+        if let [(_, Failure::Refused(Refusal::NeedsHardware)), ..] = summary.failed[..] {
+            eprintln!("SKIPPED: nothing here encodes");
+            return;
+        }
+        assert_eq!(summary.failed, []);
+        let scratch = dir.path().join("frame.png");
+        let mut seen = Vec::new();
+        for ((degrees, mirrored), source) in cases.into_iter().zip(&files) {
+            let made = out.path().join(format!("turn{degrees}-{mirrored}.mp4"));
+            let shown = red_corners(&ffmpeg, source, &scratch);
+            let found = red_corners(&ffmpeg, &made, &scratch);
+            assert_eq!(found, shown, "{degrees}, mirrored: {mirrored}");
+            seen.push(found);
+        }
+        // The mirror does move the corner.
+        assert_eq!(
+            (&seen[0], &seen[1]),
+            (&vec!["top left"], &vec!["top right"])
+        );
     });
 }

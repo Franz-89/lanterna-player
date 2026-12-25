@@ -121,8 +121,8 @@ pub struct VideoFacts {
     pub data: DataTracks,
     /// The pictures of the file beside [`MediaFacts::cover`].
     pub more_pictures: Vec<Cover>,
-    /// A subtitle of the file is marked as forced.
-    pub forced_subtitles: bool,
+    /// The stream numbers of the subtitles marked as forced.
+    pub forced_subtitles: Vec<i64>,
 }
 
 pub use data::DataTracks;
@@ -140,7 +140,9 @@ pub struct Colour {
     pub rgb: bool,
 }
 
-/// [`Colour`] from the names of mpv's `video-params`.
+/// [`Colour`] from the names of mpv's `video-params`, by those `setparams` takes. A matrix that the
+/// scaler cannot carry (constant luminance, ICtCp, YCgCo) and the curves and gamuts of cameras,
+/// which only newer builds name, have none here: the frames keep what they say.
 fn colour(levels: &str, matrix: &str, primaries: &str, gamma: &str) -> Colour {
     let primaries = match primaries {
         "bt.601-525" => Some("smpte170m"),
@@ -148,6 +150,8 @@ fn colour(levels: &str, matrix: &str, primaries: &str, gamma: &str) -> Colour {
         "bt.709" => Some("bt709"),
         "bt.2020" => Some("bt2020"),
         "bt.470m" => Some("bt470m"),
+        "cie1931" => Some("smpte428"),
+        "ebu3213" => Some("ebu3213"),
         "dci-p3" => Some("smpte431"),
         "display-p3" => Some("smpte432"),
         "film-c" => Some("film"),
@@ -164,8 +168,6 @@ fn colour(levels: &str, matrix: &str, primaries: &str, gamma: &str) -> Colour {
             "bt.709" => Some("bt709"),
             "smpte-240m" => Some("smpte240m"),
             "bt.2020-ncl" => Some("bt2020nc"),
-            "bt.2020-cl" => Some("bt2020c"),
-            "ycgco" => Some("ycgco"),
             _ => None,
         },
         primaries,
@@ -175,8 +177,10 @@ fn colour(levels: &str, matrix: &str, primaries: &str, gamma: &str) -> Colour {
             "bt.1886" => Some("bt709"),
             "srgb" => Some("iec61966-2-1"),
             "linear" => Some("linear"),
-            "gamma2.2" => Some("gamma22"),
-            "gamma2.8" => Some("gamma28"),
+            // By the names of the systems that have those curves.
+            "gamma2.2" => Some("bt470m"),
+            "gamma2.8" => Some("bt470bg"),
+            "st428" => Some("smpte428"),
             "pq" => Some("smpte2084"),
             "hlg" => Some("arib-std-b67"),
             _ => None,
@@ -503,7 +507,9 @@ impl Load<'_> {
             other_videos: videos().skip(1).filter(|t| !flag(t, "image")).count(),
             forced_subtitles: tracks
                 .iter()
-                .any(|t| text(t, "type") == Some("sub") && flag(t, "forced")),
+                .filter(|t| text(t, "type") == Some("sub") && flag(t, "forced"))
+                .filter_map(|t| t.get("ff-index").and_then(MpvNode::as_i64))
+                .collect(),
             ..VideoFacts::default()
         }
     }

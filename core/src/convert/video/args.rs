@@ -78,10 +78,11 @@ pub(in crate::convert) fn args(
         }
     }
 
-    // A turn is made by the filters, so that fields are joined before it: `ffmpeg` is told that the
-    // picture is upright, which also takes the turn out of the new header.
+    // An interlaced picture is turned by the filters, after its fields are joined: `ffmpeg` is told
+    // that it is upright, which also takes the turn out of the new header. Any other it turns by
+    // itself, mirrored too.
     if let Some(VideoAction::Encode(encode)) = &plan.video
-        && encode.rotation != 0
+        && turned_here(encode)
     {
         let name = format!("-display_rotation:{}", encode.stream);
         add(&mut input, &[&name, "0"]);
@@ -183,6 +184,11 @@ pub(in crate::convert) fn args(
     Args { input, output }
 }
 
+/// Whether the filters turn this picture, and not `ffmpeg` before them.
+fn turned_here(encode: &VideoEncode) -> bool {
+    encode.deinterlace && encode.rotation != 0
+}
+
 /// The arguments of the encoded picture.
 fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, quicktime: bool) {
     let name = match encode.encoder {
@@ -204,9 +210,9 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, quicktime: bool) {
         filters.push("bwdif=mode=send_frame".to_string());
     }
     match encode.rotation {
-        90 => filters.push("transpose=clock".into()),
-        180 => filters.push("hflip,vflip".into()),
-        270 => filters.push("transpose=cclock".into()),
+        90 if turned_here(encode) => filters.push("transpose=clock".into()),
+        180 if turned_here(encode) => filters.push("hflip,vflip".into()),
+        270 if turned_here(encode) => filters.push("transpose=cclock".into()),
         _ => {}
     }
     // The encoders take even sides only.
@@ -282,18 +288,21 @@ fn h264_colours(colour: Colour) -> Option<String> {
         "smpte170m" => Some(6),
         "film" => Some(8),
         "bt2020" => Some(9),
+        "smpte428" => Some(10),
         "smpte431" => Some(11),
         "smpte432" => Some(12),
+        "ebu3213" => Some(22),
         _ => None,
     });
     let transfer = colour.transfer.and_then(|name| match name {
         "bt709" => Some(1),
-        "gamma22" => Some(4),
-        "gamma28" => Some(5),
+        "bt470m" => Some(4),
+        "bt470bg" => Some(5),
         "smpte170m" => Some(6),
         "linear" => Some(8),
         "iec61966-2-1" => Some(13),
         "smpte2084" => Some(16),
+        "smpte428" => Some(17),
         "arib-std-b67" => Some(18),
         _ => None,
     });
@@ -301,9 +310,7 @@ fn h264_colours(colour: Colour) -> Option<String> {
         "bt709" => Some(1),
         "smpte170m" => Some(6),
         "smpte240m" => Some(7),
-        "ycgco" => Some(8),
         "bt2020nc" => Some(9),
-        "bt2020c" => Some(10),
         _ => None,
     });
     let range = colour.range.map(|name| u8::from(name == "pc"));
