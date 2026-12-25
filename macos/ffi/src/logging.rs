@@ -51,10 +51,21 @@ fn level_of(value: Option<&str>) -> LevelFilter {
         .unwrap_or(LevelFilter::Warn)
 }
 
-/// Installs the logger that writes to stderr. Call once at start, before the player is created; a
-/// later call changes nothing.
+/// Writing to a program that has ended then fails instead of ending the app: the core is a library in a Swift program,
+/// where SIGPIPE is not ignored as it is in a Rust one. The programs the core starts get the default back.
+fn ignore_broken_pipes() {
+    #[cfg(unix)]
+    // SAFETY: ignoring a signal installs no handler.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+}
+
+/// Readies the library: broken pipes are ignored and the logger that writes to stderr is installed. Call once at start,
+/// before the player is created; a later call changes nothing.
 #[uniffi::export]
 pub fn init_logging() {
+    ignore_broken_pipes();
     let level = level_of(std::env::var("LANTERNA_LOG").ok().as_deref());
     START.get_or_init(Instant::now);
     if log::set_boxed_logger(Box::new(StderrLogger(level))).is_ok() {

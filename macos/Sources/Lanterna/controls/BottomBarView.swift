@@ -14,6 +14,7 @@ final class BottomBarView: NSView {
     var onMute: (() -> Void)?
     var onSubtitles: (() -> Void)?
     var onSettings: (() -> Void)?
+    var onTranscript: (() -> Void)?
     var onPip: (() -> Void)?
     var onFullscreen: (() -> Void)?
     /// The picture bar's own buttons.
@@ -54,6 +55,7 @@ final class BottomBarView: NSView {
     let volume = SliderView(
         trackHeight: Theme.volumeTrackH, trackHoverHeight: Theme.volumeTrackH + 2, label: Strings.volumeName)
     let cast = IconButton(icon: .cast, size: Theme.panelIconSize, label: Strings.text(.accCast))
+    let transcript = IconButton(icon: .transcript, size: Theme.panelIconSize, label: Strings.text(.transcript))
     let subtitles = IconButton(icon: .closedCaption, size: Theme.panelIconSize, label: Strings.subtitles)
     let settings = IconButton(icon: .settings, size: Theme.panelIconSize, label: Strings.settingsTitle)
     let pip = IconButton(icon: .pictureInPictureAlt, size: Theme.panelIconSize, label: Strings.pictureInPicture)
@@ -129,6 +131,7 @@ final class BottomBarView: NSView {
         motion.activeStyle = .tintAndUnderline
         edit.activeStyle = .tintAndUnderline
         info.activeStyle = .tintAndUnderline
+        transcript.activeStyle = .tintAndUnderline
         zoom.activeStyle = .tint
         turntable.activeStyle = .tintAndUnderline
         wireframe.activeStyle = .tintAndUnderline
@@ -143,6 +146,7 @@ final class BottomBarView: NSView {
         mute.onClick = { [weak self] in self?.onMute?() }
         subtitles.onClick = { [weak self] in self?.onSubtitles?() }
         settings.onClick = { [weak self] in self?.onSettings?() }
+        transcript.onClick = { [weak self] in self?.onTranscript?() }
         pip.onClick = { [weak self] in self?.onPip?() }
         cast.onClick = { [weak self] in
             guard let self else { return }
@@ -224,7 +228,8 @@ final class BottomBarView: NSView {
 
     private func layoutParams(_ mode: BarMode, width: CGFloat) -> BarLayoutParams {
         BarLayoutParams(
-            width: width, mode: mode, pipAllowed: model.profile.pip, cast: model.castAvailable, motion: model.canMotion,
+            width: width, mode: mode, pipAllowed: model.profile.pip, cast: model.castAvailable,
+            transcript: model.profile.transcript, motion: model.canMotion,
             playPause: model.profile.playPause, timeline: model.profile.timeline, elapsedWidth: elapsedW, totalWidth: totalW)
     }
 
@@ -294,7 +299,7 @@ final class BottomBarView: NSView {
     private func applyIconSizes() {
         let small = mode == .compact ? Theme.audioIconSize : Theme.panelIconSize
         let big = mode == .compact ? Theme.audioPlayIconSize : Theme.barIconSize
-        for button in [previous, next, mute, cast, subtitles, settings, pip, fullscreen, zoom, rotate, edit, motion, slideshow, info, resetView, turntable, wireframe] {
+        for button in [previous, next, mute, cast, transcript, subtitles, settings, pip, fullscreen, zoom, rotate, edit, motion, slideshow, info, resetView, turntable, wireframe] {
             button.setIcon(button.icon, size: small)
         }
         playPause.setIcon(playPause.icon, size: big)
@@ -302,7 +307,8 @@ final class BottomBarView: NSView {
 
     private var controls: [(BarControl, NSView)] {
         [(.previous, previous), (.playPause, playPause), (.next, next), (.mute, mute), (.volume, volume), (.elapsed, elapsed),
-         (.seek, seek), (.total, total), (.subtitles, subtitles), (.settings, settings), (.pip, pip), (.cast, cast),
+         (.seek, seek), (.total, total), (.transcript, transcript),
+         (.subtitles, subtitles), (.settings, settings), (.pip, pip), (.cast, cast),
          (.fullscreen, fullscreen), (.zoom, zoom), (.rotate, rotate), (.edit, edit), (.motion, motion), (.slideshow, slideshow),
          (.info, info), (.resetView, resetView), (.turntable, turntable), (.wireframe, wireframe)]
     }

@@ -13,10 +13,9 @@ use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, FillRect, GetStockObject, HBRUSH, HDC, ScreenToClient,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SNAPSHOT};
-use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+use windows::Win32::UI::Shell::{DragFinish, DragQueryPoint, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTBORDER, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW,
+    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTCAPTION, HTCLIENT, IDC_ARROW,
     IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW,
     MINMAXINFO, MNC_CLOSE, PBT_APMRESUMEAUTOMATIC, PostMessageW, PostQuitMessage, SC_KEYMENU,
     SC_MAXIMIZE, SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursor,
@@ -24,25 +23,27 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_ENTERSIZEMOVE,
     WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GESTURE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN,
     WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MENUCHAR, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSCHAR,
-    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
+    WM_MENUCHAR, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SIZING,
+    WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
 };
 use windows::core::PCWSTR;
 
 use crate::a11y::uia;
 use crate::app::single;
 use crate::app::{
-    self, DEFER_CLOSE, DEFER_CORE, DEFER_EXTERNAL, DEFER_MODEL, DEFER_SIZE, TIMER_ANIM,
-    TIMER_BAR_TOOLTIP, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK,
-    TIMER_EDIT_FOLLOW, TIMER_EDIT_KEYS, TIMER_EDIT_TIP, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
+    self, DEFER_CLOSE, DEFER_CONVERT, DEFER_CONVERT_CLOSE, DEFER_CONVERT_STAY, DEFER_CORE,
+    DEFER_EXTERNAL, DEFER_MODEL, DEFER_SIZE, TIMER_ANIM, TIMER_BAR_TOOLTIP, TIMER_CAST_RECAST,
+    TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_CONVERT, TIMER_EDIT_FOLLOW,
+    TIMER_EDIT_KEYS, TIMER_EDIT_TIP, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
     TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_REBUILD, TIMER_REMOTE, TIMER_SERIES, TIMER_STATISTICS,
-    TIMER_THUMB, TIMER_UPDATE, TIMER_VOLUME_COLLAPSE, TIMER_WORKING, Unavailable,
-    WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_MODEL, WM_RECENT_THUMBS, WM_THUMB,
-    with_app,
+    TIMER_THUMB, TIMER_TRANSCRIPT, TIMER_TRANSCRIPT_TIP, TIMER_UPDATE, TIMER_VOLUME_COLLAPSE,
+    TIMER_WORKING, Unavailable, WM_CONVERT, WM_CONVERT_CLOSE, WM_CONVERT_DROP, WM_EXTERNAL_REQUEST,
+    WM_FILE_PICKED, WM_MENU_REQUEST, WM_MODEL, WM_RECENT_THUMBS, WM_THUMB, with_app,
 };
 use crate::media_session::smtc::{self, WM_SMTC, WM_SMTC_THUMBNAIL};
 use crate::menus::menu;
+use crate::panels::convert::drop_target;
 use crate::platform::taskbar;
 use crate::platform::util::{hiword, loword, point_of, wheel_delta};
 use crate::theme;
@@ -216,12 +217,16 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_NCHITTEST if crate::audio_mode::frame::audio_framed() => {
                 let hit = DefWindowProcW(hwnd, msg, wp, lp);
-                match hit.0 as u32 {
-                    HTTOP | HTBOTTOM => LRESULT(HTBORDER as isize),
-                    HTTOPLEFT | HTBOTTOMLEFT => LRESULT(HTLEFT as isize),
-                    HTTOPRIGHT | HTBOTTOMRIGHT => LRESULT(HTRIGHT as isize),
-                    _ => hit,
-                }
+                let panel = crate::audio_mode::frame::audio_panel_open();
+                // Through `i32`: `HTERROR` and `HTTRANSPARENT` are negative.
+                LRESULT(crate::audio_mode::frame::audio_hit(hit.0 as u32, panel) as i32 as isize)
+            }
+            WM_SIZING
+                if crate::audio_mode::frame::audio_framed()
+                    && crate::audio_mode::frame::audio_panel_open() =>
+            {
+                call(|a| a.on_audio_sizing(wp.0 as u32));
+                DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_SYSCOMMAND
                 if crate::audio_mode::frame::audio_framed()
@@ -252,12 +257,14 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     )
                 } else if crate::audio_mode::frame::audio_framed() && window::normal(hwnd) {
                     // Not while maximized: the max track size would also clamp the maximized height.
-                    let size = crate::audio_mode::frame::audio_outer_size(
+                    let work = window::window_work_area(hwnd);
+                    let (min, max_h) = crate::audio_mode::frame::track_sizes(
                         window::dpi_of(hwnd),
-                        theme::AUDIO_WINDOW_MIN_W,
+                        work.bottom - work.top,
+                        crate::audio_mode::frame::audio_panel_open(),
                     );
-                    info.ptMaxTrackSize.y = size.1;
-                    size
+                    info.ptMaxTrackSize.y = max_h;
+                    min
                 } else {
                     window::min_outer_size(window::dpi_of(hwnd))
                 };
@@ -289,11 +296,21 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 }
                 LRESULT(0)
             }
+            WM_NCLBUTTONDBLCLK
+                if crate::audio_mode::frame::audio_framed()
+                    && crate::audio_mode::frame::swallows_double_click(
+                        wp.0 as u32,
+                        crate::audio_mode::frame::audio_panel_open(),
+                    ) =>
+            {
+                LRESULT(0)
+            }
             WM_ENTERSIZEMOVE => {
                 call(app::App::on_enter_size_move);
                 LRESULT(0)
             }
             WM_EXITSIZEMOVE => {
+                call(app::App::on_move_loop_end);
                 if crate::audio_mode::frame::audio_framed() {
                     call(app::App::on_exit_size_move);
                 }
@@ -302,6 +319,25 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_CORE => {
                 call_or_defer(DEFER_CORE, app::App::on_core_events);
+                LRESULT(0)
+            }
+            WM_CONVERT => {
+                call_or_defer(DEFER_CONVERT, app::App::on_convert_wake);
+                LRESULT(0)
+            }
+            WM_CONVERT_DROP => {
+                call(|a| a.on_convert_drop());
+                LRESULT(0)
+            }
+            WM_CONVERT_CLOSE => {
+                let agreed = wp.0 != 0;
+                if let Err(Unavailable::Busy) = with_app(|a| a.on_convert_close_answer(agreed)) {
+                    app::defer(if agreed {
+                        DEFER_CONVERT_CLOSE
+                    } else {
+                        DEFER_CONVERT_STAY
+                    });
+                }
                 LRESULT(0)
             }
             WM_FILE_PICKED => {
@@ -371,6 +407,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 match wp.0 {
                     TIMER_ANIM => call(app::App::on_anim_timer),
                     TIMER_WORKING => call(app::App::on_working_timer),
+                    TIMER_CONVERT => call(app::App::on_convert_frame),
                     TIMER_REBUILD => call(app::App::on_rebuild_timer),
                     TIMER_IDLE => call(app::App::on_idle_timer),
                     TIMER_CLICK => call(app::App::on_click_timer),
@@ -384,6 +421,8 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     TIMER_EDIT_KEYS => call(app::App::on_edit_keys_timer),
                     TIMER_EDIT_FOLLOW => call(app::App::on_edit_follow_timer),
                     TIMER_EDIT_TIP => call(app::App::on_edit_tip_timer),
+                    TIMER_TRANSCRIPT => call(app::App::on_transcript_timer),
+                    TIMER_TRANSCRIPT_TIP => call(app::App::on_transcript_tip_timer),
                     TIMER_INTEGRATE => call(app::App::on_integrate_timer),
                     TIMER_UPDATE => call(app::App::on_update_timer),
                     TIMER_CAST_SEARCH => call(app::App::on_cast_search_timer),
@@ -501,25 +540,14 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 LRESULT(0)
             }
             WM_DROPFILES => {
-                use std::os::windows::ffi::OsStringExt;
-
                 let drop = HDROP(wp.0 as *mut c_void);
-                let count = DragQueryFileW(drop, u32::MAX, None);
-                let paths: Vec<_> = (0..count)
-                    .filter_map(|index| {
-                        let len = DragQueryFileW(drop, index, None) as usize;
-                        let mut buf = vec![0u16; len + 1];
-                        let n = DragQueryFileW(drop, index, Some(&mut buf)) as usize;
-                        (n > 0).then(|| {
-                            std::path::PathBuf::from(std::ffi::OsString::from_wide(
-                                &buf[..n.min(len)],
-                            ))
-                        })
-                    })
-                    .collect();
+                let paths = drop_target::dropped_paths(drop);
+                // Where the files were let go, in client pixels.
+                let mut at = windows::Win32::Foundation::POINT::default();
+                let _ = DragQueryPoint(drop, &mut at);
                 DragFinish(drop);
                 if !paths.is_empty() {
-                    call(|a| a.open_paths(paths));
+                    call(|a| a.files_dropped(paths, at.x, at.y));
                 }
                 LRESULT(0)
             }

@@ -1,13 +1,15 @@
-//! What a session does on other threads: the folders it lists and the headers it reads, and the
-//! inbox they leave their results in.
+//! What a session does on other threads: the folders it lists and resolves and the headers it
+//! reads, and the inbox they leave their results in.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use super::{canonical, convertible, key};
 use crate::common::priority;
@@ -39,7 +41,7 @@ pub(super) struct Inbox {
     pub(super) looking: Option<Arc<AtomicBool>>,
 }
 
-/// The files of one folder.
+/// The files of the folders asked for at once.
 pub(super) struct Scan {
     pub(super) list: u64,
     pub(super) files: Vec<(PathBuf, Kind, OsString)>,
@@ -77,6 +79,116 @@ pub(super) fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> bool {
         log::error!("convert: cannot start a thread: {e}");
     }
     started.is_ok()
+}
+
+/// The most threads that ask about folders at once, for one call.
+const ASKERS: usize = 16;
+
+/// What the threads of one call of [`ask`] share with who waits for them.
+pub(super) struct Asking<T> {
+    /// When the last answer came, or the call was made, and the answers not taken yet.
+    answers: Mutex<(Instant, Vec<(PathBuf, T)>)>,
+    /// Nobody waits any more: no further folder is asked about.
+    given_up: AtomicBool,
+}
+
+#[cfg(test)]
+impl<T> Asking<T> {
+    pub(super) fn waiting_to_be_taken(&self) -> usize {
+        lock(&self.answers).1.len()
+    }
+}
+
+/// A call of [`ask`] that is waited for: dropping it gives the call up.
+pub(super) struct Call<T> {
+    made: Instant,
+    asking: Arc<Asking<T>>,
+}
+
+impl<T> Call<T> {
+    /// The answers that came since the last time, each with its folder.
+    pub(super) fn take(&self) -> Vec<(PathBuf, T)> {
+        std::mem::take(&mut lock(&self.asking.answers).1)
+    }
+
+    /// Whether no answer has come for `quiet`, or the call was made `total` ago.
+    pub(super) fn late(&self, quiet: Duration, total: Duration) -> bool {
+        self.made.elapsed() >= total || lock(&self.asking.answers).0.elapsed() >= quiet
+    }
+
+    #[cfg(test)]
+    pub(super) fn watch(&self) -> Arc<Asking<T>> {
+        Arc::clone(&self.asking)
+    }
+}
+
+impl<T> Drop for Call<T> {
+    fn drop(&mut self) {
+        self.asking.given_up.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Asks `question` about each of `folders`, on up to [`ASKERS`] threads that take from one queue,
+/// so that a folder on a disk that does not answer holds up one of them only. Each answer wakes
+/// the application, which is woken again when the call turns [`Call::late`] with `limits` while
+/// some are missing. Nothing when no thread could be had.
+pub(super) fn ask<T: Send + 'static>(
+    name: &'static str,
+    shared: &Arc<Shared>,
+    folders: Vec<PathBuf>,
+    (quiet, total): (Duration, Duration),
+    question: impl Fn(&Path) -> T + Send + Sync + 'static,
+) -> Option<Call<T>> {
+    let made = Instant::now();
+    let asking = Arc::new(Asking {
+        answers: Mutex::new((made, Vec::new())),
+        given_up: AtomicBool::new(false),
+    });
+    let threads = folders.len().min(ASKERS);
+    let queue = Arc::new(Mutex::new(VecDeque::from(folders)));
+    let question = Arc::new(question);
+    // Each asker says when it has an answer; with the last one gone, nothing is waited for.
+    let (answered, answers) = channel::<()>();
+    let mut started = false;
+    for _ in 0..threads {
+        let (shared, queue, question) = (
+            Arc::clone(shared),
+            Arc::clone(&queue),
+            Arc::clone(&question),
+        );
+        let (asking, answered) = (Arc::clone(&asking), answered.clone());
+        started |= spawn(name, move || {
+            while !asking.given_up.load(Ordering::SeqCst) {
+                let Some(folder) = lock(&queue).pop_front() else {
+                    return;
+                };
+                let answer = question(&folder);
+                {
+                    let mut left = lock(&asking.answers);
+                    left.0 = Instant::now();
+                    left.1.push((folder, answer));
+                }
+                // Nobody listens once the call is late.
+                let _ = answered.send(());
+                shared.wake();
+            }
+        });
+    }
+    if !started {
+        return None;
+    }
+    drop(answered);
+    let late = Arc::clone(shared);
+    spawn("convert patience", move || {
+        loop {
+            match answers.recv_timeout(quiet.min(total.saturating_sub(made.elapsed()))) {
+                Ok(()) => {}
+                Err(RecvTimeoutError::Timeout) => return late.wake(),
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    });
+    Some(Call { made, asking })
 }
 
 /// Starts the thread that reads the headers of the unread files, when there are some and none is
@@ -157,7 +269,8 @@ fn may_lose(facts: &MediaFacts, kind: Kind, capabilities: &Capabilities) -> bool
     })
 }
 
-/// The files of `dir` that are of one of `kinds`, by name.
+/// The files of `dir` that are of one of `kinds`, or all that can be converted when it has none
+/// of those; by name.
 pub(super) fn scan(dir: &Path, kinds: &[Kind]) -> Vec<(PathBuf, Kind, OsString)> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -172,13 +285,16 @@ pub(super) fn scan(dir: &Path, kinds: &[Kind]) -> Vec<(PathBuf, Kind, OsString)>
         .filter(|entry| !is_hidden(entry))
         .filter_map(|entry| {
             let path = entry.path();
-            let kind = convertible(&path).filter(|kind| kinds.contains(kind))?;
+            let kind = convertible(&path)?;
             (path.is_file() && is_accepted_media_file(&path)).then(|| {
                 let key = key(&canonical, &path);
                 (path, kind, key)
             })
         })
         .collect();
+    if files.iter().any(|(_, kind, _)| kinds.contains(kind)) {
+        files.retain(|(_, kind, _)| kinds.contains(kind));
+    }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files
 }

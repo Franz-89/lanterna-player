@@ -106,8 +106,12 @@ pub enum MenuAction {
     SpeechToggle,
     /// The language of the speech to recognize; `None` detects it.
     SpokenLanguage(Option<String>),
+    /// The language to translate the transcript into.
+    TranscriptLanguage(String),
     /// Translates the selected subtitles, or stops the translation (or its download) that runs.
     TranslateToggle,
+    /// Opens or closes the transcript panel.
+    ToggleTranscript,
     /// `None` follows the default output of the system.
     OutputDevice(Option<String>),
     ToggleClearerDialogue,
@@ -196,7 +200,9 @@ impl From<core::Action> for MenuAction {
             A::ToggleKeepSubStyle => MenuAction::ToggleKeepSubStyle,
             A::SpeechToggle => MenuAction::SpeechToggle,
             A::SpokenLanguage(v) => MenuAction::SpokenLanguage(v),
+            A::TranscriptLanguage(v) => MenuAction::TranscriptLanguage(v),
             A::TranslateToggle => MenuAction::TranslateToggle,
+            A::ToggleTranscript => MenuAction::ToggleTranscript,
             A::OutputDevice(v) => MenuAction::OutputDevice(v),
             A::ToggleClearerDialogue => MenuAction::ToggleClearerDialogue,
             A::VolumePassthrough => MenuAction::VolumePassthrough,
@@ -428,6 +434,7 @@ pub struct MenuFacts {
     pub can_level: bool,
     pub pip: bool,
     pub casting: bool,
+    pub transcript_open: bool,
     pub address: bool,
     pub playlist_count: u32,
     pub has_previous: bool,
@@ -453,6 +460,7 @@ impl From<MenuFacts> for core::MenuFacts {
             can_level: f.can_level,
             pip: f.pip,
             casting: f.casting,
+            transcript_open: f.transcript_open,
             address: f.address,
             playlist_count: f.playlist_count as usize,
             has_previous: f.has_previous,
@@ -489,6 +497,7 @@ availability!(
     playback_menu,
     video_menu,
     subtitles,
+    transcript,
     audio_tracks,
     volume,
     mute,
@@ -547,6 +556,8 @@ pub struct MenuState {
     /// The video carries the motion data that levels its horizon.
     pub can_level: bool,
     pub pip: bool,
+    /// The transcript panel is open.
+    pub transcript_open: bool,
     /// The file is a network address.
     pub address: bool,
     pub playlist_count: u32,
@@ -616,6 +627,7 @@ pub fn empty_menu_state() -> MenuState {
         is360: false,
         can_level: false,
         pip: false,
+        transcript_open: false,
         address: false,
         playlist_count: 0,
         has_previous: false,
@@ -741,7 +753,7 @@ fn speech(s: &SpeechMenuState) -> core::SpeechMenu {
 }
 
 fn translate(s: &SpeechMenuState) -> core::TranslateMenu {
-    use lc::speech::source::TranslateAvail;
+    use lc::subtitles::source::TranslateAvail;
     let code = &s.translate_target;
     core::TranslateMenu {
         run: match s.translate_run {
@@ -785,6 +797,7 @@ impl From<MenuState> for core::MenuState {
             can_level: s.can_level,
             pip: s.pip,
             casting: s.cast.casting,
+            transcript_open: s.transcript_open,
             address: s.address,
             playlist_count: s.playlist_count as usize,
             has_previous: s.has_previous,
@@ -919,6 +932,17 @@ mirror_enum!(
 #[uniffi::export]
 pub fn menu_part_entries(part: MenuPart, state: MenuState) -> Vec<MenuEntry> {
     entries(core::menu_part(part.into(), &state.into(), MacOs, &by_id))
+}
+
+/// The languages the speech can be in, for the button of the transcript panel.
+#[uniffi::export]
+pub fn spoken_language_menu_entries(chosen: Option<String>) -> Vec<MenuEntry> {
+    entries(core::spoken_language_menu(chosen.as_deref(), MacOs, &by_id))
+}
+
+/// The languages of the "Translate…" button of the transcript panel.
+pub(crate) fn transcript_language_entries(target: &str, audio: Option<&str>) -> Vec<MenuEntry> {
+    entries(core::transcript_language_menu(&by_id, target, audio))
 }
 
 /// The list of TVs, for the button of the bar.

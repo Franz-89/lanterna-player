@@ -1,5 +1,6 @@
 //! Converting files from one format to another, many at once.
 
+use crate::media::formats::{KindFormats, kind_of_path, openable};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -25,7 +26,8 @@ pub use batch::{Batch, Event, Progress, Summary, Tools};
 pub use failure::*;
 pub use format::*;
 pub use lanes::Limits;
-pub use plan::Loss;
+pub use plan::{Lane, Loss};
+use plan::{Plan, plan_media};
 pub use read::{AudioFacts, Chapter, Cover, MediaFacts, Reader};
 pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
 
@@ -135,6 +137,41 @@ fn parse_muxer_list(text: &str) -> HashSet<String> {
         .flat_map(|names| names.split(','))
         .map(str::to_string)
         .collect()
+}
+
+/// One run of `ffmpeg` as a batch makes it.
+pub struct Step {
+    pub lane: Lane,
+    /// What stands between the input and the output.
+    pub args: Vec<OsString>,
+    /// What it is given on its standard input; empty for most files.
+    pub input: Vec<u8>,
+}
+
+/// The run a batch makes for `source`, a file with `facts`; `None` when a batch does not convert
+/// it. A cover that goes in with the input is taken out here, by a run of `ffmpeg`.
+pub fn ffmpeg_step(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+    ffmpeg: &Path,
+    source: &Path,
+) -> Option<Step> {
+    match plan_media(facts, choice, caps, None) {
+        Plan::Work(work) => batch::step(ffmpeg, source, work),
+        Plan::Skip(_) | Plan::Refuse(_) => None,
+    }
+}
+
+/// The files that can be converted, by kind: what a picker of files to add offers.
+pub fn input_formats() -> Vec<KindFormats> {
+    let converted = |formats: &KindFormats| session::converted(formats.kind);
+    openable().into_iter().filter(converted).collect()
+}
+
+/// The kind of the file named `path`, or `None` when files of that name are never converted.
+pub fn kind_of(path: &Path) -> Option<Kind> {
+    kind_of_path(path).and_then(session::bar_kind)
 }
 
 /// Whether the apps offer conversion. Hidden in release builds; `LANTERNA_CONVERT=1` shows it.

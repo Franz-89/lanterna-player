@@ -112,6 +112,10 @@ impl Inner {
             return glib::Propagation::Stop;
         }
         self.activity();
+        // The transcript panel takes the keys that move in it while its ring shows.
+        if self.transcript_key(key, state, repeat) {
+            return glib::Propagation::Stop;
+        }
         if state.intersects(gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK) {
             return glib::Propagation::Proceed;
         }
@@ -164,8 +168,9 @@ impl Inner {
         };
         if !wanted {
             match cmd {
-                // The button of the empty state handles its own Space and Enter.
-                Command::ActivateFocused => return glib::Propagation::Proceed,
+                // The button of the empty state handles its own Space and Enter; a held key stops below, so it does not
+                // press the button again (as after closing a panel that button opened).
+                Command::ActivateFocused if !repeat => return glib::Propagation::Proceed,
                 // The only control there is: Tab reaches it, with the ring (keyboard navigation).
                 Command::MoveFocus { .. } => {
                     if self.empty.is_shown() {
@@ -233,7 +238,7 @@ impl Inner {
     pub(crate) fn on_wheel(self: &Rc<Self>, delta: f64, ctrl: bool) {
         self.activity();
         // Over an open panel the wheel scrolls it.
-        if self.panel_wheel(delta) {
+        if self.panel_wheel(delta) || self.transcript_wheel(delta) {
             return;
         }
         let mouse = self.s.borrow().mouse;

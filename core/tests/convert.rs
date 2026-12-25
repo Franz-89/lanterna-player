@@ -896,7 +896,9 @@ impl Panel {
     }
 
     fn convert(&mut self) -> Summary {
-        assert_eq!(self.session.start(), Start::Started);
+        // The folders of what was added are asked about on a thread of their own.
+        self.until(|session| session.view().can_start);
+        assert_eq!(self.session.start(), Start::Checking);
         self.until(|session| matches!(session.view().phase, Phase::Done(_)));
         match self.session.view().phase {
             Phase::Done(summary) => summary,
@@ -1242,7 +1244,7 @@ fn a_session_converts_with_the_real_tools() {
             notices = session.poll();
             // Nothing can start before `ffmpeg` has said what it writes.
             if session.view().can_start {
-                assert_eq!(session.start(), Start::Started);
+                assert_eq!(session.start(), Start::Checking);
             }
             assert!(Instant::now() < deadline, "{:?}", session.view());
             let _ = woken.recv_timeout(Duration::from_millis(20));

@@ -14,6 +14,6 @@ pub fn calibration_slow_text(secs: f64, limit: f64, model_bytes: u64) -> String 
 
 /// What the confirmation of the local model says: the parts, the total, the folder, and a note
 /// about deleting the old model when one is on disk.
-pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
-    lanterna_core::speech::texts::confirm_download(&i18n::word, components, folder)
+pub fn confirm_text(question: Word, components: &[&Component], folder: &Path) -> String {
+    lanterna_core::speech::texts::confirm_download(&i18n::word, question, components, folder)
 }

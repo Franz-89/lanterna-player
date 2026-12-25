@@ -72,6 +72,7 @@ impl Inner {
         let sleep = SleepGuard::new(
             self.window.application(),
             Some(self.window.upcast_ref::<gtk::Window>()),
+            crate::i18n::text(crate::i18n::Key::InhibitCasting),
         );
         self.cast.borrow_mut().sleep = Some(sleep);
         let session = self.cast.borrow().mode.session_id();
@@ -149,6 +150,9 @@ impl Inner {
         }
         if outcome.changed {
             self.sync_bar();
+            // The TV starts or ends, or has moved on.
+            self.transcript_surroundings();
+            self.transcript_position();
         }
         outcome.changed
     }

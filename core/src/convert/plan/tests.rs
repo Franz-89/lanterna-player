@@ -639,3 +639,39 @@ fn a_copy_is_no_bigger_than_its_source() {
     };
     assert_eq!(work.bytes, Some(1000 + ROOM));
 }
+
+#[test]
+fn a_step_by_hand_is_what_the_batch_runs() {
+    let step = |facts: &MediaFacts, format| {
+        let choice = Choice {
+            format,
+            quality: Quality::High,
+        };
+        let nothing = std::path::Path::new("nothing");
+        crate::convert::ffmpeg_step(facts, choice, &caps(), nothing, nothing)
+    };
+    let planned = work(&song());
+    let Task::Ffmpeg(args) = planned.task else {
+        panic!("{:?}", planned.task);
+    };
+    let run = step(&song(), Format::Wav).unwrap();
+    assert_eq!(
+        (run.lane, run.args, run.input),
+        (planned.lane, args, vec![])
+    );
+    // A title that is not ASCII is given on the standard input, so the step brings it.
+    let mut facts = song();
+    facts.tags = vec![("title".into(), "Città".into())];
+    let run = step(&facts, Format::Wav).unwrap();
+    assert!(run.args.iter().any(|arg| arg == "pipe:0"), "{:?}", run.args);
+    assert!(
+        String::from_utf8(run.input)
+            .unwrap()
+            .contains("title=Città")
+    );
+    // What a batch does not convert has no step.
+    let mut facts = song();
+    facts.audio.clear();
+    facts.media.audio.clear();
+    assert!(step(&facts, Format::Mp3).is_none());
+}

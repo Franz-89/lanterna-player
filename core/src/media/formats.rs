@@ -234,8 +234,9 @@ pub fn is_model_file(path: &Path) -> bool {
     kind_of_path(path) == Some(MediaKind::Model)
 }
 
-/// Characters a screenshot name cannot hold on some platform (Windows' set, which covers the other two).
-const SCREENSHOT_FORBIDDEN: &str = "<>:\"/\\|?*";
+/// Characters no file name may hold: those some platform refuses (Windows'
+/// set, which covers the other two).
+const FORBIDDEN_IN_NAMES: &str = "<>:\"/\\|?*";
 /// The title part is cut to this many characters...
 const SCREENSHOT_MAX_CHARS: usize = 60;
 /// ...and to this many UTF-8 bytes, so that title, timestamp, a ` (n)` counter and `.png` stay far
@@ -247,10 +248,21 @@ const SCREENSHOT_MAX_BYTES: usize = 100;
 /// dots at either end (a leading dot hides the file, a trailing one is refused on Windows), cut to
 /// 60 characters and 100 bytes. `fallback` (the app name) when nothing is left.
 pub fn screenshot_base(title: &str, fallback: &str) -> String {
+    file_name_base(title, fallback, SCREENSHOT_MAX_CHARS, SCREENSHOT_MAX_BYTES)
+}
+
+/// [`screenshot_base`] with the limits of the caller: the part of a file name, before its
+/// extension, that every platform accepts.
+pub(crate) fn file_name_base(
+    title: &str,
+    fallback: &str,
+    max_chars: usize,
+    max_bytes: usize,
+) -> String {
     let cleaned: String = title
         .chars()
         .map(|c| {
-            if SCREENSHOT_FORBIDDEN.contains(c) || c.is_control() {
+            if FORBIDDEN_IN_NAMES.contains(c) || c.is_control() {
                 '_'
             } else {
                 c
@@ -263,7 +275,7 @@ pub fn screenshot_base(title: &str, fallback: &str) -> String {
     for (i, c) in cleaned.trim_matches(edge).char_indices() {
         let next = i + c.len_utf8();
         chars += 1;
-        if chars > SCREENSHOT_MAX_CHARS || next > SCREENSHOT_MAX_BYTES {
+        if chars > max_chars || next > max_bytes {
             break;
         }
         end = next;

@@ -110,6 +110,8 @@ impl App {
         let restore_gear_focus =
             self.gear_open && self.has_media && !self.win.is_pip() && self.profile.gear;
         let focus_visible = self.gear_ref().is_some_and(|g| g.focus_visible);
+        let convert_focus = (self.convert_open && self.convert.from_start)
+            .then(|| self.convert_model().is_some_and(|p| p.focus_visible));
         self.release_gear_capture();
         self.stop_statistics_poll();
         self.stop_image_info();
@@ -117,21 +119,27 @@ impl App {
         self.settings_open = false;
         self.about_open = false;
         self.shortcuts_open = false;
+        self.convert_panel_closed();
         self.release_playlist_capture();
         self.playlist_open = false;
         self.gear_open = false;
         self.gear_status = None;
-        if restore_gear_focus {
-            self.focus = Some(WidgetId::Settings);
-            self.focus_visible = focus_visible;
-            if let Some(w) = self
-                .ui
-                .as_mut()
-                .and_then(|u| u.widget_mut(WidgetId::Settings))
-            {
-                w.focused = focus_visible;
+        // The button the panel was opened from takes the focus back.
+        let restore = if restore_gear_focus {
+            Some((WidgetId::Settings, focus_visible))
+        } else {
+            convert_focus
+                .filter(|_| self.empty_visible())
+                .map(|visible| (WidgetId::Convert, visible))
+        };
+        if let Some((id, visible)) = restore {
+            self.focus = Some(id);
+            self.focus_visible = visible;
+            if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id)) {
+                w.focused = visible;
             }
             self.dirty_bar = true;
+            self.dirty_empty = true;
             self.sync_volume_expand();
         }
         self.sync_bar();
@@ -266,6 +274,7 @@ impl App {
     fn settings_rows_open(&self) -> bool {
         self.settings_open
             && !self.about_open
+            && !self.convert_open
             && !self.shortcuts_open
             && !self.playlist_open
             && !self.gear_open
@@ -306,6 +315,9 @@ impl App {
     }
 
     pub(crate) fn settings_hover(&mut self, x: i32, y: i32) {
+        if self.convert_open {
+            return self.convert_hover(x, y);
+        }
         if self.about_open {
             return self.about_hover(x, y);
         }
@@ -323,6 +335,9 @@ impl App {
 
     /// Returns true when the click belongs to the overlay (or closes it).
     pub(crate) fn settings_button_down(&mut self, x: i32, y: i32) -> bool {
+        if self.convert_open {
+            return self.convert_button_down(x, y);
+        }
         if self.about_open {
             return self.about_button_down(x, y);
         }
@@ -340,6 +355,9 @@ impl App {
 
     /// Completes a click that started on a control of the overlay.
     pub(crate) fn settings_button_up(&mut self, x: i32, y: i32) -> bool {
+        if self.convert_open {
+            return self.convert_button_up(x, y);
+        }
         if self.about_open {
             return self.about_button_up(x, y);
         }
@@ -365,6 +383,9 @@ impl App {
     }
 
     pub(crate) fn settings_capture_lost(&mut self) {
+        if self.convert_open {
+            return self.convert_capture_lost();
+        }
         if self.about_open {
             return self.about_capture_lost();
         }
@@ -381,6 +402,9 @@ impl App {
     }
 
     pub(crate) fn settings_wheel(&mut self, delta: i32) -> bool {
+        if self.convert_open {
+            return self.convert_wheel(delta);
+        }
         if self.about_open {
             return self.about_wheel(delta);
         }
@@ -398,6 +422,9 @@ impl App {
 
     /// Keys the overlay consumes while it is open; everything else keeps its normal meaning.
     pub(crate) fn settings_key(&mut self, vk: u16, mods: Mods, repeat: bool) -> bool {
+        if self.convert_open {
+            return self.convert_key(vk, mods, repeat);
+        }
         if self.about_open {
             return self.about_key(vk, mods);
         }

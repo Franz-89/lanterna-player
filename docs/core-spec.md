@@ -13,6 +13,18 @@ Two or more files opened in one go (Open dialog, drop, file manager, command lin
 - A question about the open file (translate it, download what it needs, delete the models) holds the next file until it is answered. An open side panel does not.
 - One file opened alone has its folder as playlist and stays on its last frame, as before: the folder goes on only with Repeat folder, the next episode of a series, the sleep timer "end of the playlist" or a slideshow.
 
+## File conversion
+
+"Convert…" (menus and a button of the start screen) opens a panel that turns many files at once into another format. **Today it converts songs to WAV** (16-bit); pictures and videos can be listed, but no format is offered for them yet. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+
+- **The list.** It starts with the open file, or empty. Files are added with the file picker, by folder (its own files, not those of its subfolders) or by dropping them on the panel; a file added twice is listed once. Only files on this computer: web addresses, subtitles and 3D models are refused.
+- **What a song becomes.** The sound of its default track. A song already in WAV is skipped. The cover and chapters are lost, and the panel says for how many files before the start. Title, artist, album, date, genre, track and comment are kept; album artist, composer, disc, lyrics, performer and publisher have no place in a WAV file, and the tags of Ogg and Opus files are not carried over: neither is warned about. A video gives nothing yet.
+- **Where.** Beside each original, or in a folder the user chooses. A new file never replaces one: a name already taken gets " (2)", " (3)" and so on. Originals are only read. When a folder cannot be written the panel asks for another one.
+- **The batch.** Several files at once (half of the logical processors, at most 8), at a priority a little below normal; the computer does not sleep by itself. A file that fails is listed with its reason and the others go on; a full disk stops the batch. Cancel keeps the files already made and removes the unfinished ones, and so does the next batch after a crash.
+- **The panel is not needed** while the batch runs: closed, the result is announced on screen. Closing the window asks first; the end of the session (log out, shutdown) stops the batch without asking.
+- **Remembered:** the format and quality of each kind, and the chosen folder.
+- **Speed.** A batch may take at most 10% longer than the same `ffmpeg` commands run by hand, as many at once.
+
 ## Pictures
 
 The image viewer opens still pictures and animations in the player window, with the controls of a photo instead of those of a video. The format list is `IMAGE_EXTENSIONS` in `core/src/media/formats.rs`; content decides the format, the extension only when a format has no signature.
@@ -64,3 +76,15 @@ The format list is `MODEL_EXTENSIONS` in `core/src/media/formats.rs`; what only 
 - **Point clouds.** A PLY without faces (ascii or binary, also a Gaussian splat file, drawn as plain coloured points), an OBJ with vertices and no faces, and the points of a glTF are drawn as small round dots in their own colours, lit like a surface when the file has normals, a soft grey ramp along the up axis when it has neither (a cloud whose colours are all the same gets that colour times the ramp; with the Colour layer off a cloud without normals keeps the ramp). A dot is at least a pixel and a half and grows with the density of the cloud. Up to 33 million points open; while the view moves (drag, wheel, keys) a big cloud shows an even sample of it, 250 thousand to 3 million points depending on how fast the frames come, and the whole cloud comes back a moment after the view stops. The wireframe switch, key and menu entry are off for a model with no triangles.
 - glTF files that require an extension Lanterna does not know, and files that hold only lines are refused with a notice that names the reason; what was playing goes on. Draco and meshopt compressed glTF files, and WebP and KTX2 (Basis Universal) textures, are read. Animations are ignored: the model shows still. FBX models show in their stored pose, with hidden nodes left out. A 3MF shows every object of its build plate, with the colours and textures it names (a slicer project gets its filament colours); encrypted 3MF packages are refused, and beam lattices and slices alone are refused with their name.
 - **Associations.** Every system offers Lanterna for the 3D formats and never makes it the default.
+
+## Transcript of an audio file
+
+The text of an audio file and its translation, in a panel under the compact player: to read while listening, copy and save.
+
+- **Only when asked.** Nothing is transcribed, translated or downloaded by itself; the settings that automate subtitles do not count here. The first use names what it downloads, with the size, and waits for a yes. Everything stays on the computer. Only files on the computer are transcribed, not addresses.
+- **Engine.** The same engines, models and settings as the subtitles of films. While a transcript run uses the models, no automatic subtitle run takes its place.
+- **Text.** Kept for each audio stream and spoken language, so it shows again when the file is reopened. Stop keeps what is done and Continue goes on. Another spoken language can be chosen, also after the end.
+- **Lines.** At most about 120 characters or 12 seconds, cut at the end of a sentence, else at a comma, else between words.
+- **Translation.** The language is chosen from ten (Italian, English, French, German, Spanish, Brazilian Portuguese, Japanese, Korean, Simplified Chinese, Russian) and remembered, apart from the languages of film subtitles. A translation asked for while the text is still growing follows it. It can be shown or hidden.
+- **Reading.** The line being heard is marked and followed; a click on a line jumps to it. While a TV plays the file, no run starts and the ones at work stop.
+- **Copy and save.** Plain text or SRT, with the translation while it is shown.

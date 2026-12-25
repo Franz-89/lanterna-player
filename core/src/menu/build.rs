@@ -1,7 +1,9 @@
 //! The context menu and its parts.
 
 use super::text::{Ctx, ab_menu_id, sleep_action_id};
-use super::{Action, Aspect, CastMenu, Entry, MenuState, PROJECTIONS, REPEAT_MODES, tracks};
+use super::{
+    Action, Aspect, CastMenu, Entry, MenuState, PROJECTIONS, REPEAT_MODES, speech, tracks,
+};
 use crate::common::messages;
 use crate::image::{ActualSizeStep, actual_size_step};
 use crate::input::{Command, Platform, Texts};
@@ -64,6 +66,12 @@ pub fn cast_menu(cast_state: &CastMenu, platform: Platform, text: Texts) -> Vec<
     cast(&Ctx::new(&s, platform, text), cast_state)
 }
 
+/// The languages the speech can be in, for a button that only chooses that.
+pub fn spoken_language_menu(chosen: Option<&str>, platform: Platform, text: Texts) -> Vec<Entry> {
+    let s = MenuState::default();
+    speech::language_choices(&Ctx::new(&s, platform, text), chosen)
+}
+
 /// The context menu, in display order.
 pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry> {
     let c = &Ctx::new(s, platform, text);
@@ -81,6 +89,9 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
             can.sound_menus,
             tracks::subtitles_menu(c),
         ),
+    ];
+    menu.extend(transcript(c));
+    menu.extend([
         Entry::submenu(
             c.text_on("menu_playback", Some("mac_playback_menu"), None),
             can.playback_menu,
@@ -92,7 +103,7 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
             video(c),
         ),
         Entry::Separator,
-    ];
+    ]);
     menu.extend(topmost(c));
     menu.extend([
         Entry::check(
@@ -107,6 +118,18 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
     ]);
     menu.extend(app_entries(c));
     menu
+}
+
+/// The transcript panel, for the files that have a text of their speech.
+fn transcript(c: &Ctx) -> Option<Entry> {
+    c.can.transcript.then(|| {
+        Entry::check(
+            Action::ToggleTranscript,
+            c.text("transcript"),
+            c.s.facts.transcript_open,
+            true,
+        )
+    })
 }
 
 /// The window above the others. Nothing on Linux lets an app keep it there.

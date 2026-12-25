@@ -55,3 +55,11 @@ fn a_fit_that_cannot_run_now_waits_and_one_not_wanted_is_dropped() {
     assert_eq!(fit_action(false, true), FitAction::Drop);
     assert_eq!(fit_action(false, false), FitAction::Drop);
 }
+
+#[test]
+fn every_timer_has_a_number_of_its_own() {
+    let mut numbers = crate::app::ALL_TIMERS.to_vec();
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert_eq!(numbers.len(), crate::app::ALL_TIMERS.len());
+}

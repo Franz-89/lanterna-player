@@ -284,16 +284,7 @@ pub(super) fn plain_absolute(path: &Path) -> PathBuf {
     }
 }
 
-/// `\\?\C:\x` is `C:\x` and `\\?\UNC\server\share` is `\\server\share`; any other text has no such prefix.
-pub(super) fn without_verbatim_prefix(path: &str) -> Option<String> {
-    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
-        return Some(format!(r"\\{unc}"));
-    }
-    let drive = path.strip_prefix(r"\\?\")?;
-    let mut chars = drive.chars();
-    (chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':'))
-        .then(|| drive.to_string())
-}
+pub(super) use crate::common::util::without_verbatim_prefix;
 
 /// Whether `program` is the Blender of the Microsoft Store (an app of the `WindowsApps` folder or its alias).
 #[cfg(windows)]

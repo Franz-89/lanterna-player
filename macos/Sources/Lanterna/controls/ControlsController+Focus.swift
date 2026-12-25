@@ -11,6 +11,12 @@ extension ControlsController {
         let order = (view.isShown ? bar.focusOrder() : []) + view.visiblePrompts
         guard !order.isEmpty else { return }
         let current = (bar.focused ?? focusedPrompt).flatMap { order.firstIndex(of: $0) }
+        // The transcript panel is between the last stop of the player and the first.
+        let pastEnd = current.map { backwards ? $0 == 0 : $0 == order.count - 1 } ?? backwards
+        if pastEnd, window.audioPanel != nil {
+            clearBarFocus()
+            if transcript.enter(backwards: backwards) { return }
+        }
         let next: Int
         switch (current, backwards) {
         case (nil, false): next = 0
@@ -32,6 +38,7 @@ extension ControlsController {
 
     func setBarFocus(_ control: NSView?) {
         let prompt = control as? PromptButtonView
+        if control != nil, window.audioPanel != nil { transcript.blur() }
         bar.setFocus(prompt == nil ? control : nil)
         for button in [view.skipPrompt, view.nextPrompt] { button.isFocused = button === prompt }
         hideBarTooltip()

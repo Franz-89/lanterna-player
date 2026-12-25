@@ -222,10 +222,10 @@ pub enum Failure { Refused(Refusal), Missing, DiskFull, CannotWrite, Stalled, To
 - `DiskFull` stops the batch; every other failure goes on to the next file. Free space is checked against the estimate plus 64 MiB before each file.
 - A panic in a worker counts as a failure of its file.
 
-- [ ] Tests of `next` and `Limits`: `twelve_processors_give_six_workers`, `one_processor_gives_one`, `sixty_four_give_eight`, `lanes_do_not_overlap`, `two_on_the_graphics_card`, `one_above_1080p_on_the_processor`, `a_picture_over_the_memory_limit_runs_alone`, `unknown_memory_runs_alone`
-- [ ] Tests of the batch with a fake writer: `a_failure_does_not_stop_the_others`, `a_missing_file_fails_alone`, `a_full_disk_stops_the_batch`, `cancel_leaves_no_file`, `cancel_at_the_last_file_gives_one_summary`, `a_panic_is_a_failure`
-- [ ] Integration test `core/tests/convert.rs` with real tools: three songs to WAV, read back with `Reader`, tags present, originals with the same checksum
-- [ ] Implement, pass, commit `Convert: batches in lanes`
+- [x] Tests of `next` and `Limits`: `twelve_processors_give_six_workers`, `one_processor_gives_one`, `sixty_four_give_eight`, `lanes_do_not_overlap`, `two_on_the_graphics_card`, `one_above_1080p_on_the_processor`, `a_picture_over_the_memory_limit_runs_alone`, `unknown_memory_runs_alone`
+- [x] Tests of the batch with a fake writer: `a_failure_does_not_stop_the_others`, `a_missing_file_fails_alone`, `a_full_disk_stops_the_batch`, `cancel_leaves_no_file`, `cancel_at_the_last_file_gives_one_summary`, `a_panic_is_a_failure`
+- [x] Integration test `core/tests/convert.rs` with real tools: three songs to WAV, read back with `Reader`, tags present, originals with the same checksum
+- [x] Implement, pass, commit `Convert: batches in lanes`
 
 ### Task 7: The session behind the panel
 
@@ -264,8 +264,8 @@ pub struct Saved { pub choices: Choices, pub folder: Option<PathBuf> }
 - Warnings are looked for on one background thread, headers only, and stop as soon as Convert is pressed.
 - A saved format that this build cannot write falls back to the first one offered.
 
-- [ ] Tests: `the_same_file_is_listed_once`, `a_folder_adds_only_the_kinds_in_the_list`, `start_twice_gives_one_batch`, `files_cannot_be_added_while_running`, `a_read_only_folder_asks_for_another`, `ten_thousand_files_are_added_in_under_200_ms`, `a_format_gone_from_the_build_falls_back`
-- [ ] Implement, pass, commit `Convert: the session behind the panel`
+- [x] Tests: `the_same_file_is_listed_once`, `a_folder_adds_only_the_kinds_in_the_list`, `start_twice_gives_one_batch`, `files_cannot_be_added_while_running`, `a_read_only_folder_asks_for_another`, `ten_thousand_files_are_added_in_under_200_ms`, `a_format_gone_from_the_build_falls_back`
+- [x] Implement, pass, commit `Convert: the session behind the panel`
 
 ## Phase 2: Panel, menu and words
 
@@ -296,8 +296,8 @@ impl ConvertPanel {
 - Focus, keys, `NoteHeights` and scrolling follow `panels/settings.rs`; `PanelKey` is the one of `panels.rs`.
 - In `Done`, at most 100 failed files are listed, then "and {count} more".
 
-- [ ] Tests: `formats_wrap_and_stay_inside_at_the_minimum_width`, `tab_reaches_every_part`, `arrows_move_between_formats`, `lossless_hides_the_quality`, `running_shows_only_progress_and_cancel`, `done_lists_the_failures`, `updating_keeps_focus_and_scroll`
-- [ ] Implement, pass, commit `Convert: the model of the panel`
+- [x] Tests: `formats_wrap_and_stay_inside_at_the_minimum_width`, `tab_reaches_every_part`, `arrows_move_between_formats`, `lossless_hides_the_quality`, `running_shows_only_progress_and_cancel`, `done_lists_the_failures`, `updating_keeps_focus_and_scroll`
+- [x] Implement, pass, commit `Convert: the model of the panel`
 
 ### Task 9: Menu, settings and words
 
@@ -342,9 +342,9 @@ impl ConvertPanel {
 | `convert_error` | The conversion did not succeed |
 | `convert_lost_cover` / `convert_lost_chapters` / `convert_lost_tags` | {count} will lose the cover / the chapters / some information |
 
-- [ ] Codex translates the texts into the other nine languages, keeping `{count}`, `{done}` and `{total}`
-- [ ] Tests: `convert_stands_after_open`, `a_model_has_no_convert`, `convert_is_absent_when_not_available`, `saved_choices_come_back`, and the existing completeness tests of `panels`, `menu` and `macos/ffi`
-- [ ] Implement, pass, commit `Convert: menu, settings and words`
+- [x] Gemini translates the texts into the other nine languages, keeping `{count}`, `{done}` and `{total}`
+- [x] Tests: `convert_stands_after_open`, `a_model_has_no_convert`, `convert_is_absent_when_not_available`, `saved_choices_come_back`, and the existing completeness tests of `panels`, `menu` and `macos/ffi`
+- [x] Implement, pass, commit `Convert: menu, settings and words`
 
 ## Phase 3: The three apps
 
@@ -358,10 +358,11 @@ Each app: opens the panel with the open file already in the list; sends drops on
 - The waker posts a new `WM_APP` message; the panel redraws from `Session::view()`.
 - Awake: `SleepGuard::new(Hold::…)` for the system, not the screen. Show in folder: `SHOpenFolderAndSelectItems`.
 
-- [ ] Panel, picker, drop, start screen, notice, awake, close question; UI Automation names, roles and states for every part
-- [ ] `cargo test --locked -p lanterna -p lanterna-kit` and the core tests pass
-- [ ] In the real app: 20 songs to WAV with the mouse, then with the keyboard only; cancel; close during a batch; a dropped folder; a read-only destination
-- [ ] Commit `Windows: convert files`
+- [x] Panel, picker, drop, start screen, notice, awake, close question; UI Automation names, roles and states for every part
+- [x] `cargo test --locked -p lanterna -p lanterna-kit` and the core tests pass
+- [x] In the real app: 20 songs to WAV by keyboard and by window messages; cancel; close during a batch; a dropped folder; a read-only destination
+- [ ] By hand on Windows: the real mouse, a drag from Explorer, the system pickers, a screen reader
+- [x] Commit `Windows: convert files`
 
 ### Task 11: Linux
 
@@ -370,10 +371,10 @@ Each app: opens the panel with the open file already in the list; sends drops on
 - `ffmpeg` from `find_ffmpeg()`; waker with `glib::idle_add_once` as in `speech/speech_ui.rs`; awake with `cast::sleep_guard::SleepGuard`; show in folder through `gtk::FileLauncher::open_containing_folder`.
 - In the Flatpak, a folder picked through the portal is the way to write where the sandbox does not reach.
 
-- [ ] Same list as Windows, with GTK accessibility
-- [ ] In `linux/`: `cargo test --locked -- --test-threads=1` and clippy pass
+- [x] Same list as Windows, with GTK accessibility
+- [x] In `linux/`: `cargo test --locked -- --test-threads=1` and clippy pass
 - [ ] Checks in the real app, native and Flatpak
-- [ ] Commit `Linux: convert files`
+- [x] Commit `Linux: convert files`
 
 ### Task 12: macOS
 
@@ -382,10 +383,10 @@ Each app: opens the panel with the open file already in the list; sends drops on
 - The FFI object `ConvertSession` wraps `convert::Session` behind a mutex, with a foreign trait `ConvertObserver { fn changed(&self); }` called from the waker, as `phone_remote.rs` does. Swift reads `view()`.
 - Awake: its own `ProcessInfo` activity `.idleSystemSleepDisabled`, apart from the playback one. Show in Finder: `NSWorkspace.activateFileViewerSelecting`. "Convert…" also stands in the File menu of the menu bar.
 
-- [ ] Same list as Windows, with VoiceOver
-- [ ] `cargo test --locked` in `macos/ffi`, `bash ffi/generate-swift.sh --debug`, `swift test --skip FileAssociationTests` pass
+- [x] Same list as Windows, with VoiceOver
+- [x] `cargo test --locked` in `macos/ffi`, `bash ffi/generate-swift.sh --debug`, `swift test --skip FileAssociationTests` pass
 - [ ] Checks in the real app
-- [ ] Commit `macOS: convert files`
+- [x] Commit `macOS: convert files`
 
 ## Phase 4: Speed and closing
 
@@ -397,5 +398,5 @@ Each app: opens the panel with the open file already in the list; sends drops on
 
 - [ ] 60 songs of 4 minutes to WAV in a release build: ratio at most 1.10 on the development PC, at least one run on macOS and on Linux; numbers in the pull request
 - [ ] The same batch with a 4K video playing: dropped frames (`frame-drop-count`) no higher than without the batch
-- [ ] Cards, parity matrix, user checks and `docs/core-spec.md` updated
+- [x] Cards, parity matrix, user checks and `docs/core-spec.md` updated
 - [ ] CI green on the three systems; pull request opened, reviewed, and merged once `v1.0.0` is published

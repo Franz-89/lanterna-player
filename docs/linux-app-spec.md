@@ -38,6 +38,12 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 - **Passthrough.** A settings switch sends compressed audio to an HDMI or S/PDIF receiver. While the output is really negotiated as a bitstream (and not while casting) the volume slider, speaker button, volume keys, menu and MPRIS volume do nothing and say "Volume is controlled by the receiver". If the system or Flatpak libmpv has no S/PDIF muxer, mpv decodes the audio instead, no bitstream is negotiated and the volume keeps working, as on Windows. If no device takes the bitstream (a refusing output, a receiver that is unplugged), the file plays decoded after a few seconds, with the volume unlocked; the next file tries the receiver again. A mute that was on can always be turned off.
 - **Statistics.** Video ▸ Statistics (Ctrl+I) opens a glass panel with the Windows rows in the same order, refreshed once per second only while it is open, with a Copy button and Esc to close. It stays open when the file changes and shows dashes until the new read arrives.
 
+## File conversion
+
+- **Open ▸ Convert…** and the "Convert…" button of the start screen open the panel of the Windows app: the same parts, texts, keys and order, drawn in the side slot, with every part and the list of failed files exposed to a screen reader. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+- A batch goes on with the panel closed, keeps the PC from suspending and ends with a notice; closing the window during one asks first. Files dropped on the panel are added to its list.
+- **Flatpak:** the sandbox only reads the host, so "beside the originals" is refused and the panel asks for a folder; the folder picked in the system dialog (the portal) is where the new files are written.
+
 ## Phone remote control
 
 - **Playback ▸ Phone remote control…** starts a session and opens a glass panel with the QR code of the pairing link, the link with a Copy button, the session code, and the connected phones with the Turn off button (same texts, order and states as Windows). The phone opens the page in its browser, with no app.
@@ -62,6 +68,16 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 
 - Not supported: HDR files play tone-mapped to SDR in both video paths (the app gives mpv an 8-bit framebuffer GTK treats as sRGB, and the core sets no HDR option).
 - Real HDR output would need a float or 10-bit framebuffer tagged PQ/BT.2020 through GTK's colour-state API and Wayland colour management (GNOME 48 or later with HDR on, a GTK that enables it, a real HDR screen). None of this can be tested in the VM, so it is not built.
+
+## Transcript of an audio file
+
+The rules are shared (`docs/core-spec.md`). On Linux:
+
+- The **Transcript** button of the audio bar, or the menu entry in the compact window, opens the panel under the player: the window grows downwards. Resizing the window resizes the panel; its height is remembered, except a tiled one. On Wayland the compositor places the window and may give it less height, and the panel takes what is there.
+- A button of the panel opens the spoken language menu and "Translate…" opens the languages. Tab goes from the bar into the panel; arrows, Page, Home, End, Enter, Space and Esc work there. After a mouse click the keys stay with the player.
+- **Save…** opens the system's dialog in the folder of the audio file. The extension of the name decides between plain text and SRT. In the Flatpak a file chosen through the portal is written in place.
+- A screen reader reads the lines and buttons but cannot press them: use the keys. Copy always reports success, since the clipboard reports no failure.
+- The Flatpak transcribes but cannot translate: it has no translation engine (see above). Code: `docs/agent/features/transcript-linux.md`.
 
 ## Pictures
 

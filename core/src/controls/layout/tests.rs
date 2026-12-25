@@ -21,7 +21,7 @@ fn least(mode: BarMode) -> f32 {
 
 /// Every combination of what a file and the window allow.
 fn variants(mode: BarMode) -> impl Iterator<Item = LayoutParams> {
-    (0..32u32).map(move |bits| {
+    (0..64u32).map(move |bits| {
         let on = |i: u32| bits >> i & 1 == 1;
         LayoutParams {
             mode,
@@ -30,6 +30,7 @@ fn variants(mode: BarMode) -> impl Iterator<Item = LayoutParams> {
             motion: on(2),
             play_pause: on(3),
             timeline: on(4),
+            transcript: on(5),
             ..LayoutParams::default()
         }
     })
@@ -215,6 +216,11 @@ fn opening_the_volume_takes_nothing_away_and_moves_only_the_time_and_the_seek_ba
                     },
                     width as f32,
                 );
+                // Where mute has made room for the transcript button there is no slider.
+                if closed.rect(Mute).is_none() {
+                    assert!(p.transcript && open.rect(Volume).is_none());
+                    continue;
+                }
                 let slider = open.rect(Volume).expect("the open slider");
                 assert_eq!(slider.w, Metrics::of(mode).volume);
                 assert_eq!(closed.reading_order(), ids(&open));
@@ -419,4 +425,76 @@ fn the_focus_of_a_control_that_leaves_goes_to_the_nearest_one() {
     assert_eq!(near(Next, &[Mute, Fullscreen]), Some(Mute));
     assert_eq!(near(Next, &[]), None);
     assert_eq!(near(Skip, &[Mute]), None);
+}
+
+#[test]
+fn the_transcript_button_is_last_to_leave_the_compact_bar() {
+    let p = LayoutParams {
+        mode: BarMode::Compact,
+        cast: true,
+        transcript: true,
+        ..LayoutParams::default()
+    };
+    let wide = ids(&at(p, 960.0));
+    assert_eq!(wide[wide.len() - 3..], [Total, Transcript, Cast]);
+    let order: Vec<Vec<WidgetId>> = leaving(p, 960).into_iter().map(|(_, gone)| gone).collect();
+    assert_eq!(
+        order,
+        [
+            vec![Cast],
+            vec![Total],
+            vec![Previous, Next],
+            vec![Elapsed],
+            vec![Mute],
+        ]
+    );
+    // A file of two hours at the narrowest window.
+    for cast in [false, true] {
+        let long = LayoutParams {
+            cast,
+            elapsed_w: 64.0,
+            total_w: 64.0,
+            ..p
+        };
+        let shown = ids(&at(long, 432.0));
+        for id in [PlayPause, Seek, Transcript] {
+            assert!(shown.contains(&id), "{id:?} with cast {cast}: {shown:?}");
+        }
+    }
+    for mode in MODES {
+        if mode != BarMode::Compact {
+            let other = LayoutParams { mode, ..p };
+            assert!(!ids(&at(other, 960.0)).contains(&Transcript), "{mode:?}");
+        }
+    }
+}
+
+#[test]
+fn the_compact_bar_button_does_not_move_the_focus_of_a_video_bar() {
+    let video = [
+        Previous, PlayPause, Next, Mute, Volume, Elapsed, Seek, Total, Subtitles, Settings, Pip,
+        Cast, Fullscreen,
+    ];
+    let heir = |gone: WidgetId| {
+        nearest_usable(&WidgetId::BAR, gone, |id| id != gone && video.contains(&id))
+    };
+    // On a tie, and on the way out, the one before it.
+    let before = [
+        (Previous, PlayPause),
+        (PlayPause, Previous),
+        (Next, PlayPause),
+        (Mute, Next),
+        (Volume, Mute),
+        (Elapsed, Volume),
+        (Seek, Elapsed),
+        (Total, Seek),
+        (Subtitles, Total),
+        (Settings, Pip),
+        (Pip, Settings),
+        (Cast, Pip),
+        (Fullscreen, Cast),
+    ];
+    for (gone, to) in before {
+        assert_eq!(heir(gone), Some(to), "{gone:?}");
+    }
 }

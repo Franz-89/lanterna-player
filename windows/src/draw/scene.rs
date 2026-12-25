@@ -12,6 +12,7 @@ use crate::controls::bottom_bar::{self, BarMode};
 use crate::controls::thumb::CoverArt;
 use crate::empty_state::empty;
 use crate::panels::about::about_panel;
+use crate::panels::convert;
 use crate::panels::gear::gear_panel;
 use crate::panels::photo_edit::{self, CropLayer};
 use crate::panels::playlist::playlist_panel;
@@ -203,6 +204,7 @@ pub(crate) struct Scene {
     next: Panel,
     next_paint: Option<PromptPaint>,
     audio: Option<AudioLayer>,
+    transcript: Option<Panel>,
     /// The 3D model: a visual under everything else that shows the swap chain of the renderer.
     model: Option<ModelLayer>,
 }
@@ -250,6 +252,7 @@ impl Scene {
             next: Panel::new(&gfx, &gfx.root)?,
             next_paint: None,
             audio: None,
+            transcript: None,
             model: None,
             gfx,
         })
@@ -261,6 +264,7 @@ impl Scene {
         if ui.audio.is_some() || self.audio.is_some() {
             self.audio(ui)?;
         }
+        self.transcript(ui)?;
         self.controls(ui)?;
         self.orient(ui)?;
         self.prompts(ui)?;
@@ -369,12 +373,48 @@ impl Scene {
         layer.panel.set_opacity(1.0 - 0.58 * dim)?;
         layer.panel.set_offset(r.x * s, r.y * s)?;
         layer.panel.paint(&self.gfx, (r.w, r.h), s, true, |c| {
-            layout.draw(
+            crate::audio_mode::layout::draw(
+                &layout,
                 c,
                 layer.art.as_ref().map(|(_, bitmap)| bitmap),
                 &ui.title,
                 &view.details,
             )
+        })?;
+        view.dirty.set(false);
+        Ok(())
+    }
+
+    /// Under the compact player, at the depth of the cover: the side panels and the OSD go over it.
+    fn transcript(&mut self, ui: &Ui) -> Result<()> {
+        let Some((view, area)) = ui.transcript.as_ref().zip(ui.transcript_area()) else {
+            if let Some(panel) = self.transcript.take() {
+                // SAFETY: this visual belongs to the root.
+                unsafe { self.gfx.root.RemoveVisual(&panel.visual)? };
+            }
+            return Ok(());
+        };
+        let new = self.transcript.is_none();
+        let panel = match &mut self.transcript {
+            Some(panel) => panel,
+            None => {
+                let panel = Panel::new(&self.gfx, &self.gfx.root)?;
+                // SAFETY: the bar and this visual share the root.
+                unsafe {
+                    self.gfx.root.RemoveVisual(&panel.visual)?;
+                    self.gfx
+                        .root
+                        .AddVisual(&panel.visual, false, &self.bar.back.visual)?;
+                }
+                self.transcript.insert(panel)
+            }
+        };
+        let s = ui.scale;
+        panel.set_opacity(1.0 - 0.58 * ui.settings_t())?;
+        panel.set_offset(area.x * s, area.y * s)?;
+        let changed = new || view.dirty.get();
+        panel.paint(&self.gfx, (area.w, area.h), s, changed, |c| {
+            crate::transcript::draw(view, c)
         })?;
         view.dirty.set(false);
         Ok(())
@@ -595,7 +635,7 @@ impl Scene {
 
     fn feedback(&mut self, ui: &Ui) -> Result<()> {
         let s = ui.scale;
-        let ch = ui.client_dip().1;
+        let ch = ui.player_h_dip();
         let cw = ui.content_width_dip();
         let p = ui.glyph_progress;
         self.glyph.set_opacity(1.0 - p * p)?;
@@ -808,7 +848,10 @@ impl Scene {
             };
             (r.center().0, r.y)
         } else {
-            (v.anchor_px / s, ui.bar_rect_px().y / s)
+            (
+                v.anchor_px / s,
+                v.above_px.unwrap_or_else(|| ui.bar_rect_px().y) / s,
+            )
         };
         let chapter = v.chapter.as_deref().filter(|c| !c.is_empty());
         let changed = ui.tooltip_dirty.get();
@@ -878,7 +921,10 @@ impl Scene {
             (_, Some(p), _, _) => p.height,
             (_, _, Some(p), _) => p.height,
             (_, _, _, Some(g)) => g.height(),
-            _ => settings.model.height,
+            _ => settings
+                .convert
+                .as_ref()
+                .map_or(settings.model.height, |c| c.height),
         };
         let body = if is_gear {
             Rect::new(r.x / s, r.y / s, ui.overlay_width(), height)
@@ -908,9 +954,10 @@ impl Scene {
                 (_, Some(shortcuts), _, _) => shortcuts_panel::draw(shortcuts, c),
                 (_, _, Some(playlist), _) => playlist_panel::draw(playlist, c),
                 (_, _, _, Some(gear)) => gear_panel::draw(gear, c),
-                _ => match &settings.edit {
-                    Some(edit) => photo_edit::draw(edit, c),
-                    None => settings_panel::draw(&settings.model, c),
+                _ => match (&settings.edit, &settings.convert) {
+                    (Some(edit), _) => photo_edit::draw(edit, c),
+                    (_, Some(convert)) => convert::draw(convert, c),
+                    _ => settings_panel::draw(&settings.model, c),
                 },
             },
         )?;

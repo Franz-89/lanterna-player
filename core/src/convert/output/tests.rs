@@ -1,6 +1,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::*;
 
@@ -494,4 +495,53 @@ fn a_line_after_a_cut_one_is_still_read() {
     let file = filled(&reserved(dir.path(), "song"), &journal, b"half");
     let listed = Line::Unfinished(file.path().into());
     assert_eq!(lines_of(&journal), [listed]);
+}
+
+/// A dead journal that lists a temporary file and a claimed name in `away`, which is not there.
+fn left_on_a_disk_that_is_away(cache: &Path, away: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let temporary = away.join(".song.1-2.converting.tmp");
+    let claimed = away.join("song.wav");
+    let dir = cache.join("convert");
+    fs::create_dir_all(&dir).unwrap();
+    let lines = [
+        Line::Unfinished(temporary.clone().into()),
+        Line::Claimed(claimed.clone().into()),
+    ];
+    let journal = dir.join("1-0.journal");
+    fs::write(&journal, text_of(&lines)).unwrap();
+    (journal, temporary, claimed)
+}
+
+#[test]
+fn what_is_left_on_a_disk_that_is_away_is_cleared_when_it_is_back() {
+    let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
+    let away = dir.path().join("disk");
+    let (journal, temporary, claimed) = left_on_a_disk_that_is_away(cache.path(), &away);
+    drop(Journal::open(cache.path()).unwrap());
+    assert!(journal.exists(), "forgotten while the disk is away");
+    fs::create_dir(&away).unwrap();
+    for file in [&temporary, &claimed, &away.join("other.wav")] {
+        fs::write(file, b"").unwrap();
+    }
+    drop(Journal::open(cache.path()).unwrap());
+    assert_eq!(listing(&away), ["other.wav"]);
+    assert!(!journal.exists());
+}
+
+#[test]
+fn a_disk_that_stays_away_is_forgotten_after_30_days() {
+    let (cache, dir) = (tempfile::tempdir().unwrap(), folder_of(&[]));
+    let away = dir.path().join("disk");
+    let (journal, ..) = left_on_a_disk_that_is_away(cache.path(), &away);
+    let age = |days: u64| {
+        let then = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+        let file = OpenOptions::new().write(true).open(&journal).unwrap();
+        file.set_modified(then).unwrap();
+    };
+    age(29);
+    drop(Journal::open(cache.path()).unwrap());
+    assert!(journal.exists());
+    age(31);
+    drop(Journal::open(cache.path()).unwrap());
+    assert!(!journal.exists());
 }

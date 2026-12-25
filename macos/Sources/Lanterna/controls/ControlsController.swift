@@ -30,6 +30,8 @@ final class ControlsController: NSObject {
         speech.onRowsChanged = { [weak self] in self?.settingsPanel?.refreshSpeechRows() }
         return speech
     }()
+    /// The panel under the compact player: made when the controls are.
+    private(set) lazy var transcript = TranscriptController(controls: self)
     /// Skippable chapters, the next-episode button and the sleep timer: made when the first file loads.
     private(set) lazy var series = SeriesController(controls: self)
     /// The open file's description. What the bar derives from it (chapter starts, whether it has subtitles) is worked
@@ -140,6 +142,16 @@ final class ControlsController: NSObject {
         createdPhotoEdit = created
         return created
     }
+    /// File conversion: made the first time its panel opens.
+    private(set) var createdConvert: ConvertController?
+    var convert: ConvertController {
+        if let createdConvert { return createdConvert }
+        let created = ConvertController(controls: self)
+        createdConvert = created
+        return created
+    }
+    /// The start screen, whose button takes the focus back from a panel it opened, set by the app delegate.
+    weak var startScreen: EmptyStateView?
     /// The view the picture is drawn in (the photo editor takes some of its room), set by the app delegate.
     weak var pictureView: NSView?
     /// The phone remote control: made the first time the user opens it; nothing listens before.
@@ -204,6 +216,7 @@ final class ControlsController: NSObject {
         self.window = window
         super.init()
         window.acceptsMouseMovedEvents = true
+        window.onAudioPanelChanged = { [weak self] in self?.audioPanelChanged() }
         look.on360Changed = { [weak window] sphere in window?.setAspectLocked(!sphere) }
         look.subtitles360 = { [weak self] in self?.view.sphereSubtitles.subtitles = $0 }
         subtitleLift.onProgress = { [weak self] progress in self?.view.sphereSubtitles.progress = progress }
@@ -492,6 +505,7 @@ final class ControlsController: NSObject {
         syncBar()
         settingsPanel?.windowResized()
         createdPhotoEdit?.windowResized()
+        createdConvert?.windowResized()
         gear?.windowResized()
         subtitleLift.viewResized()
     }

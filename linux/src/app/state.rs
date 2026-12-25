@@ -221,6 +221,9 @@ pub(crate) struct Inner {
     /// The generated and translated subtitles: what the controller of the core knows, its worker
     /// threads, and what is on screen of them.
     pub(crate) speech: RefCell<crate::speech::speech_ui::SpeechUi>,
+    /// The transcript of an audio file: the controller of the core and what the window keeps for
+    /// its panel.
+    pub(crate) transcript: RefCell<crate::transcript::TranscriptUi>,
     /// The audio alignment of the subtitles that runs, if one does.
     pub(crate) sync: RefCell<crate::tracks::sync::SubtitleSyncUi>,
     pub(crate) screen_reader: crate::platform::screen_reader::ScreenReader,
@@ -230,6 +233,8 @@ pub(crate) struct Inner {
     pub(crate) remote: RefCell<crate::remote::Remote>,
     /// The photo editor, while its panel is open.
     pub(crate) photo_edit: RefCell<crate::panels::photo_edit::PhotoEdit>,
+    /// The conversion of files, made when its panel is first opened.
+    pub(crate) convert: RefCell<crate::panels::convert::ConvertState>,
 }
 
 pub struct Controls {
@@ -266,6 +271,13 @@ pub fn stop_remote() {
     }
 }
 
+/// Stops a batch of conversions (main thread): call when the application shuts down.
+pub fn stop_convert() {
+    if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.convert_shutdown();
+    }
+}
+
 /// Stops the generation of subtitles and its recognizer (main thread): call when the application
 /// shuts down.
 pub fn stop_speech() {
@@ -299,10 +311,12 @@ impl Controls {
                 crate::speech::Dirs::resolve(),
                 !controller.persists(),
             )),
+            transcript: RefCell::default(),
             sync: RefCell::default(),
             series: RefCell::new(crate::series::Series::new()),
             remote: RefCell::new(crate::remote::Remote::new()),
             photo_edit: RefCell::default(),
+            convert: RefCell::default(),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -403,6 +417,7 @@ impl Controls {
         inner.install_remote();
         inner.install_model_mode();
         inner.install_speech();
+        inner.install_transcript();
         inner.install_credentials_cleanup();
         let weak = Rc::downgrade(&inner);
         let ready = move || {
@@ -430,6 +445,10 @@ impl Controls {
                         glib::idle_add_local_once(move || window.close());
                     });
                 });
+                // A batch under way asks before it is stopped.
+                if !asking {
+                    alive(&weak, |i| asking = i.convert_holds_close());
+                }
                 if asking {
                     return glib::Propagation::Stop;
                 }

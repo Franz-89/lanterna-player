@@ -26,7 +26,7 @@ use crate::common::priority;
 use crate::common::process::{
     CANCELLED, DISK_FULL, STALLED, UNREADABLE, file_arg, run_progress, run_progress_fed,
 };
-use crate::common::util::{folder, free_space, lock};
+use crate::common::util::{folder, free_space, is_writable, lock};
 use crate::engine::mpv::MpvLib;
 use crate::speech::events::EventQueue;
 
@@ -79,6 +79,8 @@ pub struct Summary {
     /// Files that a cancel or a full disk left as they were: with `made`, `failed` and `skipped`
     /// they are the whole list.
     pub left: usize,
+    /// Some files failed and the chosen folder is no longer there.
+    pub folder_gone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +109,16 @@ pub(crate) trait Writer: Send + Sync {
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<Vec<Loss>, Failure>;
+
+    /// Whether new files can go into `folder`; a `chosen` one has to be there.
+    fn can_write(&self, folder: &Path, chosen: bool) -> bool {
+        (!chosen || folder.is_dir()) && is_writable(folder)
+    }
+
+    /// The one name of `folder`, whichever way it is reached.
+    fn resolve(&self, folder: &Path) -> PathBuf {
+        super::session::canonical(folder)
+    }
 
     /// The room on the volume of `dir`, when the system says.
     fn free_space(&self, dir: &Path) -> Option<u64> {
@@ -150,31 +162,11 @@ impl Writer for Ffmpeg {
     ) -> Result<Vec<Loss>, Failure> {
         let program = self.program()?;
         let stall = stall_limit(fs::metadata(source).map_or(0, |m| m.len()));
-        let mut lost = Vec::new();
-        let mut input: Vec<Arc<[u8]>> = Vec::new();
-        let between = match task {
-            Task::Ffmpeg(args) => args,
-            Task::FfmpegFed {
-                args,
-                tags,
-                sections,
-                picture,
-            } => {
-                match picture {
-                    Some(picture) => {
-                        let (file, taken) = self
-                            .pictures
-                            .metadata(program, source, picture, stall, cancel)?;
-                        lost.extend((!taken).then_some(Loss::Cover));
-                        input.push(file);
-                    }
-                    None => input.push(cover::NO_PICTURE.as_bytes().into()),
-                }
-                input.push(cover::metadata_lines(tags).into_bytes().into());
-                input.push(sections.as_bytes().into());
-                args
-            }
-        };
+        let Fed {
+            between,
+            input,
+            lost,
+        } = fed(program, &self.pictures, task, source, stall, cancel)?;
         let mut args = vec![OsString::from("-i"), file_arg(source)];
         args.extend_from_slice(between);
         args.push(file_arg(output));
@@ -193,6 +185,73 @@ impl Writer for Ffmpeg {
         })?;
         Ok(lost)
     }
+}
+
+/// What a task asks of one run of `ffmpeg`.
+struct Fed<'a> {
+    /// The arguments between the input and the output.
+    between: &'a [OsString],
+    /// The parts of its standard input.
+    input: Vec<Arc<[u8]>>,
+    /// What is found, only now, not to be in it.
+    lost: Vec<Loss>,
+}
+
+/// Makes what `task` gives `ffmpeg` besides the source; a cover is taken out of it by a run.
+fn fed<'a>(
+    program: &Path,
+    pictures: &Pictures,
+    task: &'a Task,
+    source: &Path,
+    stall: Duration,
+    cancel: &AtomicBool,
+) -> Result<Fed<'a>, Failure> {
+    let mut lost = Vec::new();
+    let mut input: Vec<Arc<[u8]>> = Vec::new();
+    let between = match task {
+        Task::Ffmpeg(args) => args,
+        Task::FfmpegFed {
+            args,
+            tags,
+            sections,
+            picture,
+        } => {
+            match picture {
+                Some(picture) => {
+                    let (file, taken) =
+                        pictures.metadata(program, source, picture, stall, cancel)?;
+                    lost.extend((!taken).then_some(Loss::Cover));
+                    input.push(file);
+                }
+                None => input.push(cover::NO_PICTURE.as_bytes().into()),
+            }
+            input.push(cover::metadata_lines(tags).into_bytes().into());
+            input.push(sections.as_bytes().into());
+            args
+        }
+    };
+    Ok(Fed {
+        between,
+        input,
+        lost,
+    })
+}
+
+/// The run of `work` for [`super::ffmpeg_step`].
+pub(super) fn step(program: &Path, source: &Path, work: Work) -> Option<super::Step> {
+    let stall = stall_limit(fs::metadata(source).map_or(0, |m| m.len()));
+    let cancel = AtomicBool::new(false);
+    let pictures = Pictures::default();
+    let run = fed(program, &pictures, &work.task, source, stall, &cancel).ok()?;
+    Some(super::Step {
+        lane: work.lane,
+        args: run.between.to_vec(),
+        input: run
+            .input
+            .iter()
+            .flat_map(|part| part.iter().copied())
+            .collect(),
+    })
 }
 
 fn stall_limit(source_bytes: u64) -> Duration {
@@ -442,8 +501,9 @@ impl End {
             Ok(journal) => Arc::new(journal),
             Err(e) => {
                 log::warn!("convert: cannot open a journal: {e}");
+                let failure = Failure::Tool(format!("cannot open a journal: {e}"));
                 for index in 0..shared.files.len() {
-                    shared.end(index, Outcome::Failed(Failure::CannotWrite));
+                    shared.end(index, Outcome::Failed(failure.clone()));
                 }
                 return;
             }
@@ -557,6 +617,10 @@ impl Drop for End {
             }
         }
         drop(board);
+        // Asked here, so that the caller's thread never waits for the disk.
+        if let Destination::Folder(folder) = &shared.dest {
+            summary.folder_gone = !summary.failed.is_empty() && !folder.is_dir();
+        }
         // The waker is the application's.
         let _ = catch_unwind(AssertUnwindSafe(|| {
             self.events.push(Event::Finished(summary));
@@ -782,7 +846,8 @@ impl Shared {
         {
             return Err(Failure::DiskFull);
         }
-        let file = Unfinished::create(&job.reservation, journal)?;
+        let file = Unfinished::create(&job.reservation, journal)
+            .map_err(|failure| at_destination(source, failure))?;
         let on_time = |time: f64| {
             if let Some(seconds) = job.work.seconds.filter(|&s| s > 0.0) {
                 self.advance(job.index, (time / seconds) as f32);
@@ -796,6 +861,7 @@ impl Shared {
                 Failure::Tool(_) | Failure::Refused(Refusal::Unreadable(_)) if is_gone(source) => {
                     Failure::Missing
                 }
+                Failure::Tool(_) if !folder(&target).is_dir() => Failure::CannotWrite,
                 failure => failure,
             })?;
         // A program that ended well may have read only a part of it.
@@ -805,7 +871,10 @@ impl Shared {
         if self.cancelled() {
             return Err(Failure::Cancelled);
         }
-        Ok((file.publish()?, found))
+        let path = file
+            .publish()
+            .map_err(|failure| at_destination(source, failure))?;
+        Ok((path, found))
     }
 
     /// Lists the file `index` as under way.
@@ -865,6 +934,15 @@ impl Shared {
 /// Whether there is surely nothing at `path`.
 fn is_gone(path: &Path) -> bool {
     fs::metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+}
+
+/// What a failure to make or name the new file of `source` means: `Missing` is said of an
+/// original, so it stays only when that is gone too.
+fn at_destination(source: &Path, failure: Failure) -> Failure {
+    match failure {
+        Failure::Missing if !is_gone(source) => Failure::CannotWrite,
+        failure => failure,
+    }
 }
 
 fn panicked(panic: &(dyn Any + Send)) -> Failure {
