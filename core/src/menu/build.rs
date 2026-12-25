@@ -1,7 +1,9 @@
 //! The context menu and its parts.
 
 use super::text::{Ctx, ab_menu_id, sleep_action_id};
-use super::{Action, Aspect, CastMenu, Entry, MenuState, PROJECTIONS, REPEAT_MODES, tracks};
+use super::{
+    Action, Aspect, CastMenu, Entry, MenuState, PROJECTIONS, REPEAT_MODES, speech, tracks,
+};
 use crate::common::messages;
 use crate::image::{ActualSizeStep, actual_size_step};
 use crate::input::{Command, Platform, Texts};
@@ -62,6 +64,12 @@ pub fn menu_part(part: MenuPart, s: &MenuState, platform: Platform, text: Texts)
 pub fn cast_menu(cast_state: &CastMenu, platform: Platform, text: Texts) -> Vec<Entry> {
     let s = MenuState::default();
     cast(&Ctx::new(&s, platform, text), cast_state)
+}
+
+/// The languages the speech can be in, for a button that only chooses that.
+pub fn spoken_language_menu(chosen: Option<&str>, platform: Platform, text: Texts) -> Vec<Entry> {
+    let s = MenuState::default();
+    speech::language_choices(&Ctx::new(&s, platform, text), chosen)
 }
 
 /// The context menu, in display order.

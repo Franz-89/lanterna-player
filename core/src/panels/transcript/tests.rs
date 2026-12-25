@@ -406,6 +406,31 @@ fn keys_reach_every_button_and_line() {
 }
 
 #[test]
+fn tab_leaves_the_panel_after_its_last_stop_and_before_its_first() {
+    let now = Instant::now();
+    let all = lines(3);
+    let mut panel = TranscriptPanel::new(432.0, 320.0);
+    let v = View {
+        status: Status::Ready,
+        can_save: true,
+        ..view(&all, Some(0))
+    };
+    panel.update(v, now, &mut wrapped);
+    let tab = PanelKey::Tab { backwards: false };
+    assert!(!panel.tab_leaves(false), "Tab enters first");
+    assert!(!panel.tab_leaves(true));
+    panel.key(tab, &mut wrapped);
+    assert_eq!(panel.focus, Part::Line(0));
+    assert!(panel.tab_leaves(true));
+    assert!(!panel.tab_leaves(false));
+    while panel.focus != Part::Save {
+        panel.key(tab, &mut wrapped);
+    }
+    assert!(panel.tab_leaves(false));
+    assert!(!panel.tab_leaves(true));
+}
+
+#[test]
 fn keys_reach_the_language_and_both_stops() {
     let now = Instant::now();
     use Part::{Copy, Language, ShowTranslations, Start, Stop, StopTranslation};

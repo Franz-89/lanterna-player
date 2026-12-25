@@ -8,7 +8,7 @@ use crate::speech::{Fail, TFail};
 use crate::strings::{self, Key};
 
 /// The name of a language in the interface language, or its code when it has none.
-pub(super) fn language_name(code: &str) -> String {
+pub(crate) fn language_name(code: &str) -> String {
     strings::language_name(code).map_or_else(|| code.to_uppercase(), str::to_string)
 }
 
@@ -35,7 +35,7 @@ pub(super) fn offer(source: &str, target: &str) -> String {
     )
 }
 
-pub(super) fn notice(notice: Notice) -> Osd {
+pub(crate) fn notice(notice: Notice) -> Osd {
     let key = match notice {
         Notice::GenerationStarting => Key::OsdSpeechStarting,
         Notice::GenerationDone => Key::OsdSpeechDone,
@@ -60,6 +60,12 @@ pub(super) fn notice(notice: Notice) -> Osd {
     }
 }
 
+/// Why a run failed, in the words of the subtitles; `None` when nothing is known: their sentence for
+/// that names the subtitles.
+pub(crate) fn failure_reason(fail: Fail) -> Option<&'static str> {
+    (fail != Fail::Unknown).then(|| strings::text(failure_key(fail)))
+}
+
 fn failure_key(fail: Fail) -> Key {
     match fail {
         Fail::Network => Key::SpeechErrorNetwork,
@@ -73,7 +79,7 @@ fn failure_key(fail: Fail) -> Key {
     }
 }
 
-fn translation_failure(fail: TFail) -> String {
+pub(crate) fn translation_failure(fail: TFail) -> String {
     let key = match fail {
         TFail::Service(service) => {
             let reason = service_failure(service);

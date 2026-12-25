@@ -5,9 +5,9 @@ description: The text of an audio file with its translation - the state machine 
 tags: [speech, transcript, audio, srt, state-machine, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T00:21:36+01:00
+timestamp: 2026-12-25T00:25:44+01:00
 covers: [core/src/transcript/**, core/src/panels/transcript.rs, core/src/panels/transcript/**]
-src_hash: c6f3c714d2d9
+src_hash: 3f832a7cb9e9
 ---
 PURPOSE: the text of an audio file (interview, podcast, voice memo) with its translation, to read while listening, copy and save; over the recognition and translation of `core/src/speech`, the same for the three apps.
 ENTRY: core/src/transcript/controller.rs (`Controller::on`, the entry, the recognition, `status`, `lines`, `current`, `can_save`, `busy`, `asks`), controller/types.rs (`Input`, `Action`, `Media`, `Status`, `Unavailable`, `Translation`, `FIRST_SESSION`, `Owner`, `owner`)
@@ -21,7 +21,7 @@ FLOW:
 2. A readable file (audio, local, with a stream and a known length) is looked up (`LookUp`); a saved text is read (`ReadCues` → `SpeechEvent::Cues`) → `join` → `Line`s; with a text, a saved translation into `target()` is looked up (`LookUpTranslation`).
 3. `Start` asks for a recognition (server lines of at most 400 characters, then shaped by the caller's `phrases`, features/speech-generation); each `Track` of the run is read again. The panel's "Translate…" (`can_translate`) opens `menu::transcript_language_menu(text, target(), audio_language())`; its choice is `Input::Translate(code)`, which translates the entry of the text into it, also while the recognition runs.
 4. Save: the app offers `suggested_name(media, format)` → `save(path, lines, translations)` writes what `format_of(path)` says.
-5. `View::of(&Controller)` → `TranscriptPanel::update` → the app paints `buttons`, `message`, `visible_lines`, `thumb`; pointer and keys → `hit` / `click` / `key` / `scroll_by` → `Outcome`; `tick` while `needs_tick`; Copy / Save result → `show_notice`; another file → `new_file`
+5. `View::of(&Controller)` → `TranscriptPanel::update` → the app paints `buttons`, `message`, `visible_lines`, `thumb`; pointer and keys → `hit` / `click` / `key` / `scroll_by` → `Outcome`; `tick` while `needs_tick`; an app with stops of its own asks `tab_leaves` before Tab; Copy / Save result → `show_notice`; another file → `new_file`
 CONTRACT: the app measures wrapped text (`measure(text, width)`, passed to every call that can move the list or change its height: `update`, `set_size`, `forget_heights`, `scroll_by`, `key`, `focus_part`, `tick`, `show_notice`) and words the ids of `label` and `Message`; `Failed` and `TranslationFailed` are worded as for film subtitles. `{language}` of Translate and `{percent}` of `Message` are filled by the app; `StopTranslation` reads `transcript_stop_translation` while the transcription has its own Stop; the Language button reads "<menu_speech_language>: <chosen language>" when it fits, else the language alone, and says the whole as tooltip and accessible name. Panel coordinates, list on top, footer at the bottom.
 RULES:
 - `target()`: `Settings::transcript_language` when it names one of `speech::lang::TRANSCRIPT_TARGETS`, else what the subtitles would be translated into (first preferred subtitle language, else interface), `pt` and `zh` as `pt-BR` and `zh-Hans`. A choice says `KeepTranscriptLanguage`; film subtitles never read it.
@@ -61,4 +61,4 @@ GOTCHAS:
 - Wiring of the two machines: after carrying out the transcript's actions, and before the next event, the app reports the new `busy()` to the subtitles as `Surroundings::models_in_use`, so that no run of theirs started by itself takes the place of one of the transcript; after carrying out the subtitles' actions it reports their `deleting()` here.
 - `controller/tests/random.rs` plays random orders from fixed seeds and checks what must always hold (never two runs of a kind, no run that was not asked for, `busy` as asked for, a whole text stays whole, no lines of another file, language or stream). A new input or action belongs in it.
 CHANGE: a new rule → `controller.rs` or `controller/translation.rs` with a test that replays the order of events (`controller/tests*`); a new effect → `Action` and all three apps; a new panel state → `panels/transcript/footer.rs` and `tests/states.rs`. Verify: `cargo test -p lanterna-core --lib transcript`
-SEE: features/speech-generation, features/speech-translation, features/speech-controller, features/panel-models
+SEE: features/transcript-windows, features/speech-generation, features/speech-translation, features/speech-controller, features/panel-models

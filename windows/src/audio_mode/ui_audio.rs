@@ -37,6 +37,20 @@ impl Ui {
         self.layout();
     }
 
+    /// True when the panel was made now and waits for what it shows.
+    pub fn set_audio_panel(&mut self, open: bool) -> bool {
+        if self.audio_panel == open {
+            return false;
+        }
+        self.audio_panel = open;
+        let made = self.sync_transcript_view();
+        if let Some(audio) = &self.audio {
+            audio.dirty.set(true);
+        }
+        self.layout();
+        made
+    }
+
     pub fn set_audio_details(&mut self, details: &str) {
         if let Some(audio) = &mut self.audio
             && audio.details != details
@@ -55,7 +69,7 @@ impl Ui {
 
     pub(crate) fn audio_layout(&self) -> Option<AudioLayout> {
         let audio = self.audio.as_ref()?;
-        let (w, h) = self.client_dip();
+        let (w, h) = (self.client_dip().0, self.player_h_dip());
         Some(audio_window::layout(
             w,
             h,

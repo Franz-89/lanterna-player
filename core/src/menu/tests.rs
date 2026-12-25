@@ -710,6 +710,15 @@ fn the_spoken_language_is_found_out_or_chosen() {
 }
 
 #[test]
+fn the_choice_of_the_spoken_language_is_also_a_menu_of_its_own() {
+    let mut s = state(MediaKind::Video);
+    let code = PREFERRED_LANGUAGES[2];
+    s.speech.language = Some(code.into());
+    let alone = spoken_language_menu(Some(code), Platform::Windows, &names);
+    assert_eq!(alone, submenu(&menu(&s), "menu_speech_language"));
+}
+
+#[test]
 fn the_appearance_shows_size_background_and_the_kept_style() {
     let mut s = state(MediaKind::Video);
     let style = |s: &MenuState| item(&menu(s), &Action::ToggleKeepSubStyle);

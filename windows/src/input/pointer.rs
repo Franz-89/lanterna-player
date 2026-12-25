@@ -38,6 +38,7 @@ impl App {
             self.set_hover(None);
             self.sync_volume_expand();
             self.sync_bar_tooltip();
+            self.transcript_hover(None);
             self.update_tooltip();
         }
         self.flush();
@@ -86,6 +87,7 @@ impl App {
         self.track_leave();
         self.activity();
         if self.overlay_hides_bar() {
+            self.transcript_hover(None);
             self.settings_hover(x, y);
             self.flush();
             return;
@@ -133,6 +135,7 @@ impl App {
                     self.sync_bar_tooltip();
                     let on_orient = self.orient_hit(x, y);
                     self.set_orient_hot(on_orient);
+                    self.transcript_hover(Some((x, y)));
                 }
             }
         }
@@ -186,6 +189,8 @@ impl App {
                 .is_some_and(|u| self.controls_visible && self.has_media && u.over_bar(x, y))
         {
             // Padding of the bar: swallow the click.
+        } else if self.transcript_press(x, y) {
+            // The panel is not the player: a press there neither moves the window nor fills the screen.
         } else if self.orient_hit(x, y) {
             // SAFETY: capturing the mouse for our own window.
             unsafe {
@@ -227,6 +232,11 @@ impl App {
             self.settings_button_up(x, y)
         };
         if taken {
+            self.flush();
+            return;
+        }
+        if self.transcript_release(x, y) {
+            self.ignore_next_up = false;
             self.flush();
             return;
         }
@@ -291,6 +301,7 @@ impl App {
         self.model_drag_end();
         self.end_look(false);
         self.end_image_pan();
+        self.transcript_capture_lost();
         if let Some(id) = self.pressed.take()
             && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
         {
@@ -312,7 +323,7 @@ impl App {
         } else {
             self.settings_open && self.settings_wheel(delta)
         };
-        if taken {
+        if taken || (!self.overlay_hides_bar() && self.transcript_wheel(delta, at)) {
             self.flush();
             return;
         }
@@ -354,7 +365,7 @@ impl App {
             WidgetId::Next => self.execute(Command::NextFile),
             WidgetId::Mute => self.execute(Command::ToggleMute),
             WidgetId::Subtitles => self.toggle_subtitles(),
-            WidgetId::Transcript => {}
+            WidgetId::Transcript => self.toggle_audio_panel(),
             WidgetId::Zoom => self.execute(Command::ImageToggleActualSize),
             WidgetId::Rotate => self.execute(Command::RotateStep(1)),
             WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),

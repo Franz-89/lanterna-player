@@ -143,6 +143,14 @@ pub fn parse_batch(answer: &str, expected: usize) -> Result<Vec<String>, SpeechE
     if out.len() != expected {
         return bad(format!("expected {expected} lines, got {}", out.len()));
     }
+    // Some models end a line with a separator that has nothing after it.
+    for line in &mut out {
+        let text = line
+            .strip_suffix('/')
+            .filter(|l| l.is_empty() || l.ends_with(' '));
+        let text = text.unwrap_or(line);
+        *line = text.strip_prefix("/ ").unwrap_or(text).trim().to_string();
+    }
     if out.iter().any(|l| l.is_empty()) {
         return bad("an empty line".into());
     }

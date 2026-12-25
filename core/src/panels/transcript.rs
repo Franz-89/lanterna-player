@@ -40,7 +40,7 @@ const FOLLOW_AT: f32 = 0.25;
 const MAX_SIZE: f32 = 100_000.0;
 
 /// A part of the panel that takes the pointer or the keyboard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
     /// The spoken language: the app opens its choices.
     Language,

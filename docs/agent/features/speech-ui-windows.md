@@ -5,14 +5,15 @@ description: The Win32 side of generated and translated subtitles - the platform
 tags: [speech, windows, whisper, llama, translation]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:51:30+01:00
+timestamp: 2026-12-24T21:45:29+01:00
 covers: [windows/src/speech/**]
-src_hash: 4c06f763dee9
+src_hash: 65ff9e5d3e58
 ---
 PURPOSE: give the shared speech runs (features/speech-generation, features/speech-translation) what they need from Windows and show them: the track in mpv and the menu, settings and OSD states. On Windows (and Linux) translation may run on the processor after a calibration; macOS has no processor path.
 ENTRY: `windows/src/speech/mod.rs` (module root, `resolve_dirs`); `platform.rs` (`WindowsPlatform`: the core trait `Platform`); `speech_ui.rs` (`SpeechUi`: `Controller` + `Driver` of core `subtitles`; `impl App`, quick UI-thread code), `speech_ui/words.rs` (notices as `Osd`, track titles)
 - in: `App::speech_tell(Input)`; helpers `speech_opening` (`open_paths_from`), `speech_open_refused` (`refuse_open`, a merged playlist, a failed engine), `speech_loaded`, `speech_closed` (`on_error`), `speech_tracks_changed`, `speech_state`, `speech_automatic_option` (before the setting is committed), `speech_surroundings_changed` (`commit_settings`, a closed panel, the end of a cast), `on_speech_event`, `speech_shutdown`
 - out: `speech_do(Vec<Action>)`; read: `speech_menu_state`, `translate_menu_state`, `translation_original`, `models_view`, `speech_space`, `SpeechUi::working`
+- shared with the transcript (features/transcript-windows): `SpeechUi::runner`, `deleting`; `on_speech_event` gives each event to its owner; `speech_surroundings_changed` tells the subtitles (`subtitle_surroundings`, `models_in_use`) and then the transcript; `speech_asks` covers both
 - texts: `platform.rs` and `translate/text.rs` call core `speech::texts` with `strings::word` (the download question is the `Word` that the `Sentence` carries)
 - hardware: `gpu::read()`; processes: `procs::start_in_job`; the events of the threads arrive as `CoreEvent::Speech`
 FLOW:

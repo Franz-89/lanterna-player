@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T00:30:16+01:00
+timestamp: 2026-12-25T01:10:29+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: 45a5de41a995
+src_hash: 3a497675fda9
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -22,7 +22,7 @@ FLOW:
 DATA:
 - Layer rows of a model's gear are toggles (Windows UIA toggle pattern in `a11y/bridge/gear.rs`, Linux `a11y/spec.rs` check rows, macOS `checkBox` role with a 0 or 1 value); they stay in place when toggled.
 - Gear providers use a stable item identity within the view and panel instance. An expanded row remains the UIA parent of its in-place submenu, while inactive rows reject actions. Category names include their current values and accepted UIA navigation flushes immediately.
-- Windows `ElemId` (uia.rs): Root, Bar(WidgetId), Orient, AudioTitle/Details, Settings*/About*/Shortcuts*/Playlist*/Gear* panes, rows, segments, list/menu items. Bar elements cover `Previous`, `PlayPause` (relabelled `acc_replay` at EOF), `Next`, `Mute`, collapsible `Volume` (exposed in the tree with `offscreen = true` while collapsed), `Elapsed` (`acc_elapsed`), `Seek`, `Total` (`acc_total`), `Transcript` (compact bar, toggle pattern; `uia_toggle` runs nothing for it), `Subtitles` (`Toggle` pattern, disabled at 40% alpha when unavailable), `Settings` (gear menu), `Pip`, `Cast`, and `Fullscreen`. `GearPane` exposes `Role::Menu`, `GearItem` exposes `Role::MenuItem` with `Value`, `SelectionItem` and `ExpandCollapse` patterns, and `GearBack` is a `Role::Button`. `Role`: Button, Slider, Text, CheckBox, RadioButton, Group, Pane, List, ListItem, Menu, MenuItem. Linux `Key` mirrors `ElemId`; `Role` adds Switch (Orca).
+- Windows `ElemId` (uia.rs): Root, Bar(WidgetId), Orient, AudioTitle/Details, Settings*/About*/Shortcuts*/Playlist*/Gear* panes, rows, segments, list/menu items, and the transcript panel (`bridge/transcript.rs`: `TranscriptPane` after the bar, `TranscriptList` with the described lines as list items (playing one selected, invoke seeks, `SetFocus` moves the panel focus), `TranscriptMessage`, `TranscriptButton(Part)`; structure events and announcements from `transcript_changed`). Bar elements cover `Previous`, `PlayPause` (relabelled `acc_replay` at EOF), `Next`, `Mute`, collapsible `Volume` (exposed in the tree with `offscreen = true` while collapsed), `Elapsed` (`acc_elapsed`), `Seek`, `Total` (`acc_total`), `Transcript` (compact bar, toggle pattern, opens and closes the panel), `Subtitles` (`Toggle` pattern, disabled at 40% alpha when unavailable), `Settings` (gear menu), `Pip`, `Cast`, and `Fullscreen`. `GearPane` exposes `Role::Menu`, `GearItem` exposes `Role::MenuItem` with `Value`, `SelectionItem` and `ExpandCollapse` patterns, and `GearBack` is a `Role::Button`. `Role`: Button, Slider, Text, CheckBox, RadioButton, Group, Pane, List, ListItem, Menu, MenuItem. Linux `Key` mirrors `ElemId`; `Role` adds Switch (Orca).
 - Seek slider: 0..duration seconds, text "01:23 di 10:00"; volume 0..130 % locally on Windows/Linux and 0..100 % on macOS and while casting (muted = 0). Windows exposes both numeric RangeValue and text (`seek_position_value`, whole seconds, for the seek bar; a percentage for the volume). Orient sphere = button "Ripristina vista", value heading, help heading + field of view.
 - Windows photo editor (a11y/bridge/photo_edit.rs): one element per part of the core panel, its id from `PartId::code()`; the crop frame is one element with name and size, without one per handle.
 - Photo editor texts read aloud when they come or change: `PartId::is_spoken()` in core, for the three apps.
@@ -49,6 +49,7 @@ RULES:
 - macOS accessibility lives in many UI files not owned here (grep `setAccessibility|accessibilityLabel`): controls/ (BottomBarView, SliderView `onAccessibilityStep/Set`, TimeLabel, IconButton), video/VideoAreaView, audio_mode/AudioView, empty_state, panels/* (settings `+Accessibility`, about, shortcuts, playlist), view360/OrientSphereView.
 - Linux: the Skip and NextPlay bar specs are named by the prompt label ("Skip intro", "Next episode") with the prompt help as description; the sleep and skip messages are announced through `layer.announce`.
 GOTCHAS:
+- Windows: a provider held by a screen reader outlives the screen it described: what an overlay covers is checked again when it is invoked (`transcript_on_screen`).
 - Series buttons are `ElemId::Bar(WidgetId::Skip | NextPlay)` below the root while visible. Names match the action; HelpText gives the skip message or following episode. Tab and Invoke use the same visible buttons. When a focused prompt disappears, focus moves to a surviving prompt or bar control, or UIA is notified that focus returned to `ElemId::Root`.
 - The volume range of the bar's accessible slider is core `volume_limit(casting)` on every app: `VOLUME_MAX` for local playback, `VOLUME_NORMAL` (100) while casting.
 - Windows `Bar` elements come from `WidgetId`; adding a bar widget needs bridge/bar.rs naming or it is silent.
