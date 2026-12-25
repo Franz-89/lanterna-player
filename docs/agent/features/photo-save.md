@@ -5,9 +5,9 @@ description: How core reads a picture at full resolution, runs the editor chain 
 tags: [core, image, editor, save, exif, xmp, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T14:06:26+01:00
+timestamp: 2026-12-25T14:30:17+01:00
 covers: [core/src/image/save.rs, core/src/image/save/**, core/examples/picture_encoders.rs, core/examples/picture_encoders/**]
-src_hash: ced29f8e5d42
+src_hash: a168c9a45408
 ---
 PURPOSE: turn a photo and its `Adjustments` into a file. The original is the user's own: every doubt ends in a refusal with the file untouched, and what the new file lacks is always reported.
 ENTRY: the reading (`source::read`, `Facts`, `carry`) is shared with picture conversion (features/file-conversion): `Env::kept` gives it a libmpv kept between pictures and `Env::whole` refuses a cut JPEG, both off for the editor. `save(&SaveRequest, &AtomicBool)` → `Saved` (path, format, size, `dropped`, identity); `copy_proposal(path, stays_beside)` → folder, free `-edited` name and format for a save dialog, `None` when the copy can go beside the picture; `can_edit`, `can_overwrite` → `Refusal` with the reason for the apps; `will_lack(path, &Adjustments)` → what the new file will lack, for a warning before an overwrite (save.rs, policy.rs).

@@ -163,15 +163,6 @@ impl Source {
             self.canvas = zeroed(width * height * 4)?;
         }
         let canvas = &mut self.canvas;
-        match std::mem::replace(&mut self.after, After::Nothing) {
-            After::Nothing => {}
-            After::Clear([x, y, w, h]) => {
-                for row in y..y + h {
-                    canvas[(row * width + x) * 4..][..w * 4].fill(0);
-                }
-            }
-            After::Restore(before) => *canvas = before,
-        }
         let micros = match &mut self.kind {
             Kind::Gif { decoder, frame } => {
                 let Some(next) = decoder.next_frame_info().map_err(gif_failure)? else {
@@ -182,6 +173,7 @@ impl Source {
                 let (delay, dispose) = (next.delay, next.dispose);
                 let transparent = next.transparent;
                 let local = next.palette.clone();
+                take_away(canvas, &mut self.after, width);
                 if w * h > (width * height * 2).max(FRAME_PIXELS) {
                     return Err(unreadable("a frame is far larger than the animation"));
                 }
@@ -193,11 +185,15 @@ impl Source {
                 let Some(palette) = local.as_deref().or(decoder.global_palette()) else {
                     return Err(unreadable("a frame has no colours"));
                 };
-                // What is past the canvas is not seen.
-                let seen = (
+                // What is past the canvas is not seen. A frame all to the right of it has no
+                // row to draw on.
+                let mut seen = (
                     w.min(width.saturating_sub(left)),
                     h.min(height.saturating_sub(top)),
                 );
+                if seen.0 == 0 {
+                    seen.1 = 0;
+                }
                 let area = [left.min(width), top.min(height), seen.0, seen.1];
                 match dispose {
                     ::gif::DisposalMethod::Background => self.after = After::Clear(area),
@@ -233,6 +229,7 @@ impl Source {
                 if self.drawn > 0 || reader.info().frame_control.is_none() {
                     reader.next_frame_info().map_err(png_failure)?;
                 }
+                take_away(canvas, &mut self.after, width);
                 let Some(control) = reader.info().frame_control else {
                     return Err(unreadable("the animation of the file cannot be followed"));
                 };
@@ -288,6 +285,20 @@ impl Source {
         };
         self.drawn += 1;
         Ok(Some(micros))
+    }
+}
+
+/// What the last frame leaves behind, done once there is a next one: after the last of all, the
+/// canvas still shows it.
+fn take_away(canvas: &mut Vec<u8>, after: &mut After, width: usize) {
+    match std::mem::replace(after, After::Nothing) {
+        After::Nothing => {}
+        After::Clear([x, y, w, h]) => {
+            for row in y..y + h {
+                canvas[(row * width + x) * 4..][..w * 4].fill(0);
+            }
+        }
+        After::Restore(before) => *canvas = before,
     }
 }
 

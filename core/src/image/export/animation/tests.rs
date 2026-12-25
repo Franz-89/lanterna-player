@@ -789,3 +789,190 @@ fn the_colours_of_a_profile_are_followed() {
     let mut decoder = image_webp::WebPDecoder::new(file).unwrap();
     assert_eq!(decoder.icc_profile().unwrap(), Some(icc));
 }
+
+#[test]
+fn a_gif_frame_past_the_canvas_draws_what_is_inside() {
+    use ::gif::DisposalMethod::{Background, Keep};
+    let bench = Bench::new();
+    let off = [[100, 3, 2, 2], [65_535, 5, 2, 2], [3, 100, 2, 2]];
+    for dispose in [Keep, Background] {
+        let mut frames: Vec<GifFrame> = vec![([0, 0, 8, 6], 0, 10, Keep)];
+        frames.extend(off.map(|area| (area, 1, 10, dispose)));
+        // Over the right side, the bottom, the corner, and all of the canvas.
+        for area in [[6, 0, 4, 2], [0, 4, 2, 4], [7, 5, 5, 5]] {
+            frames.push((area, 2, 10, dispose));
+        }
+        frames.push(([0, 0, 10, 8], 1, 10, dispose));
+        let from = bench.bytes("a.gif", &gif_bytes(8, 6, None, &frames));
+        for format in [Format::Gif, Format::WebP] {
+            let to = bench.path("out");
+            assert_eq!(convert(&from, format, &to), Ok(Vec::new()), "{format:?}");
+            let made = match format {
+                Format::Gif => read_gif(&to).1,
+                _ => read_webp(&to).1,
+            };
+            // The frames that are all outside only make the first one last.
+            let unit = if format == Format::Gif { 10 } else { 100 };
+            assert_eq!(lasts(&made)[0], 4 * unit, "{format:?} {dispose:?}");
+            assert_eq!(made.len(), 5, "{format:?} {dispose:?}");
+        }
+    }
+}
+
+/// The frames `ffmpeg` shows for the animation `path`, as RGBA.
+fn shown_by_ffmpeg(ffmpeg: &Path, path: &Path) -> Vec<image::RgbaImage> {
+    let out = path.with_extension("frames");
+    let done = std::process::Command::new(ffmpeg)
+        .args(["-v", "error", "-y", "-i"])
+        .arg(path)
+        .args(["-fps_mode", "passthrough", "-pix_fmt", "rgba"])
+        .args(["-c:v", "png", "-f", "image2pipe"])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(done.success());
+    let bytes = fs::read(out).unwrap();
+    let starts: Vec<usize> = (0..bytes.len())
+        .filter(|at| bytes[*at..].starts_with(b"\x89PNG\r\n\x1a\n"))
+        .collect();
+    let ends = starts.iter().skip(1).copied().chain([bytes.len()]);
+    starts
+        .iter()
+        .zip(ends)
+        .map(|(start, end)| {
+            image::load_from_memory(&bytes[*start..end])
+                .unwrap()
+                .to_rgba8()
+        })
+        .collect()
+}
+
+/// `ffmpeg`, as `libmpv` and so this program's viewer, clears a frame only when that frame has an
+/// index that is transparent.
+#[test]
+fn a_hole_that_opens_in_a_gif_is_seen_by_ffmpeg() {
+    let name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    let ffmpeg = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../vendor/libmpv")
+        .join(name);
+    if !ffmpeg.is_file() {
+        eprintln!("SKIPPED: no ffmpeg in vendor/libmpv");
+        return;
+    }
+    let bench = Bench::new();
+    let from = bench.path("a.png");
+    let hole = Frame {
+        at: (2, 2),
+        size: (3, 3),
+        ..frame(CLEAR, (1, 10))
+    };
+    let whole = |colour| frame(colour, (1, 10));
+    apng(
+        &from,
+        (8, 6),
+        0,
+        &[whole(RED), whole(BLUE), hole, whole(RED)],
+    );
+    let to = bench.path("a.gif");
+    assert_eq!(convert(&from, Format::Gif, &to), Ok(Vec::new()));
+    let frames = shown_by_ffmpeg(&ffmpeg, &to);
+    assert_eq!(frames.len(), 4);
+    for (at, frame) in frames.iter().enumerate() {
+        for (x, y, got) in frame.enumerate_pixels() {
+            let inside = (2..5).contains(&x) && (2..5).contains(&y);
+            let wanted = match at {
+                1 => BLUE,
+                2 if inside => CLEAR,
+                2 => BLUE,
+                _ => RED,
+            };
+            // What is not there has no colour to compare.
+            let same = if wanted == CLEAR {
+                got[3] == 0
+            } else {
+                got.0 == wanted
+            };
+            let wanted = if at == 0 { RED } else { wanted };
+            assert!(same, "frame {at} at {x},{y}: {got:?}, not {wanted:?}");
+        }
+    }
+}
+
+/// Frames are turned without `rayon`: in a process of its own, its pool is never made.
+#[test]
+fn a_turned_animation_is_turned_on_the_worker_thread() {
+    const CHILD: &str = "LANTERNA_TURN_ALONE";
+    let name = "image::export::animation::tests::a_turned_animation_is_turned_on_the_worker_thread";
+    if std::env::var_os(CHILD).is_none() {
+        let done = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&done.stdout);
+        assert!(done.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    let bench = Bench::new();
+    let from = bench.path("a.png");
+    let exif = b"II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+    let square = |colour: [u8; 4]| (64, 48, colour.repeat(64 * 48));
+    with_chunk(&from, *b"eXIf", exif, &[square(RED), square(BLUE)]);
+    for format in [Format::Gif, Format::WebP] {
+        convert(&from, format, &bench.path("out")).unwrap();
+    }
+    assert!(
+        rayon::ThreadPoolBuilder::new().build_global().is_ok(),
+        "rayon's pool of all the cores was used"
+    );
+}
+
+#[test]
+fn the_last_of_the_frames_too_short_for_a_gif_is_the_one_shown() {
+    let bench = Bench::new();
+    let from = bench.path("a.png");
+    let green = Frame {
+        dispose: png::DisposeOp::Background,
+        ..frame(GREEN, (1, 60))
+    };
+    apng(&from, (8, 6), 0, &[frame(RED, (1, 60)), green]);
+    let to = bench.path("a.gif");
+    assert_eq!(convert(&from, Format::Gif, &to), Ok(Vec::new()));
+    let (_, frames) = read_gif(&to);
+    assert_eq!(frames.len(), 2);
+    near(&frames, 0, (4, 4), RED);
+    near(&frames, 1, (4, 4), GREEN);
+}
+
+/// A frame of a WebP starts at even places: one that changes from an odd one is made wider.
+#[test]
+fn a_change_at_odd_places_arrives_where_it_is_in_a_webp() {
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    const WHITE: [u8; 4] = [255; 4];
+    let bench = Bench::new();
+    let from = bench.path("a.png");
+    let part = Frame {
+        at: (9, 7),
+        size: (9, 9),
+        ..frame(WHITE, (1, 10))
+    };
+    let whole = Frame {
+        size: (32, 24),
+        ..frame(BLACK, (1, 10))
+    };
+    apng(&from, (32, 24), 0, &[whole, part]);
+    let to = bench.path("a.webp");
+    assert_eq!(convert(&from, Format::WebP, &to), Ok(Vec::new()));
+    let (_, frames) = read_webp(&to);
+    for y in 0..24 {
+        for x in 0..32 {
+            let inside = (9..18).contains(&x) && (7..16).contains(&y);
+            let got = frames[1].1[(y * 32 + x) * 4];
+            assert_eq!(got > 128, inside, "{x},{y}: {got}");
+        }
+    }
+}

@@ -44,17 +44,19 @@ pub(in crate::image::export) struct Indexed {
 }
 
 /// The pixels of `data`, 8 bit RGB or RGBA rows `width` wide in sRGB, with a palette for them.
+/// With `hole` the palette has a transparent index even when no pixel takes it.
 pub(in crate::image::export) fn index(
     data: &[u8],
     channels: usize,
     width: usize,
+    hole: bool,
     cancel: &AtomicBool,
 ) -> Result<Indexed, Failure> {
     running(cancel)?;
     let height = data.len() / (width * channels);
     let alpha = |p: &[u8]| if channels == 4 { p[3] } else { u8::MAX };
-    // The last index, when some pixel is transparent.
-    let holes = channels == 4 && data.chunks_exact(channels).any(|p| alpha(p) < SEEN);
+    // The last index, when some pixel is transparent or one is asked for.
+    let holes = hole || (channels == 4 && data.chunks_exact(channels).any(|p| alpha(p) < SEEN));
     running(cancel)?;
     let room = if holes { 255 } else { 256 };
 
@@ -133,7 +135,7 @@ pub(super) fn encode(raster: &Raster, cancel: &AtomicBool) -> Result<Gif, Failur
         palette,
         transparent,
         colours_lost,
-    } = index(data, channels, width, cancel)?;
+    } = index(data, channels, width, false, cancel)?;
     let buffer = lzw(&indices, cancel)?;
     let mut bytes = Vec::new();
     let fail = |e: ::gif::EncodingError| Failure::Tool(format!("GIF encoder: {e}"));

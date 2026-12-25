@@ -9,11 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::convert::{Choice, Failure, Format, Loss, Refusal};
 use crate::image::convert::check_dimensions;
-use crate::image::edit::{ColorSpace, PixelBuf, Samples};
+use crate::image::edit::{ColorSpace, Samples};
 use crate::image::format::ImageFormat;
 use crate::image::save::{
     Carried, Found, OutputFormat, Profile, carry, classify, icc_of, light_exif, round_to_eight,
-    upright,
+    turn_here,
 };
 
 use super::metadata::{self, losses};
@@ -303,17 +303,15 @@ impl Frames<'_> {
     /// The canvas as it is now, made what the new file takes.
     fn take(&mut self, into: &mut Vec<u8>) -> Result<(), Failure> {
         let (width, height) = self.size;
+        let canvas = self.source.canvas();
         into.clear();
-        into.extend_from_slice(self.source.canvas());
         if (2..=8).contains(&self.orientation) {
-            let samples = Samples::Eight(std::mem::take(into));
-            let turned = PixelBuf::new(width, height, 4, samples)
-                .and_then(|pixels| upright(pixels, self.orientation))
-                .map_err(|e| Failure::Tool(e.to_string()))?;
-            match turned.samples() {
-                Samples::Eight(v) => into.extend_from_slice(v),
-                Samples::Sixteen(_) => unreachable!("8 bit samples were given"),
-            }
+            into.resize(canvas.len(), 0);
+            let size = (width as usize, height as usize);
+            // Not `upright`, whose threads are those of every core.
+            turn_here(canvas, 4, self.orientation, size, into);
+        } else {
+            into.extend_from_slice(canvas);
         }
         if !self.threshold {
             return Ok(());
@@ -515,7 +513,9 @@ impl GifWriter {
             palette,
             transparent,
             colours_lost,
-        } = index(&self.part, 4, area.w, cancel)?;
+            // A decoder such as `ffmpeg`'s clears a frame taken away only if it has an index
+            // that is transparent.
+        } = index(&self.part, 4, area.w, goes.is_some(), cancel)?;
         let buffer = lzw(&indices, cancel)?;
         self.encoder
             .write_lzw_pre_encoded_frame(&::gif::Frame {
