@@ -86,7 +86,7 @@ fn a_song_gives_codec_rate_channels_and_cover() {
                 codec: "mjpeg".into()
             })
         );
-        assert_eq!(facts.chapters, 0);
+        assert_eq!(facts.chapters, []);
         assert_eq!(facts.bytes, fs::metadata(&files[0]).unwrap().len());
     });
 }

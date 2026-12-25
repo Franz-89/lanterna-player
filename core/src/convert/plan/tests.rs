@@ -4,7 +4,7 @@ use super::*;
 use crate::cast::media::{
     AudioCodec, AudioStream, CastMedia, Container, Hdr, VideoCodec, VideoStream,
 };
-use crate::convert::read::{AudioFacts, Cover};
+use crate::convert::read::{AudioFacts, Chapter, Cover};
 use crate::convert::{Format, Kind, Quality};
 
 /// What a WAV takes beyond its samples, at most.
@@ -65,11 +65,16 @@ fn song() -> MediaFacts {
         audio: Vec::new(),
         cover: None,
         tags: Vec::new(),
-        chapters: 0,
+        chapters: Vec::new(),
         bytes: 160_000,
     };
     add_track(&mut facts, 0, 2, 44_100, false);
     facts
+}
+
+fn chapters(starts: &[f64]) -> Vec<Chapter> {
+    let chapter = |&start| Chapter { start, title: None };
+    starts.iter().map(chapter).collect()
 }
 
 fn picture() -> VideoStream {
@@ -376,8 +381,56 @@ fn what_is_not_ascii_is_set_from_what_was_read() {
 #[test]
 fn chapters_are_reported_lost() {
     let mut facts = song();
-    facts.chapters = 2;
+    facts.chapters = chapters(&[0.0, 5.0]);
     assert_eq!(work(&facts).lost, [Loss::Chapters]);
+}
+
+#[test]
+fn opus_and_ogg_get_their_chapters_as_comments() {
+    let mut facts = song();
+    facts.chapters = chapters(&[0.5, 3661.7]);
+    facts.chapters[1].title = Some("Two".into());
+    let comments = [
+        tag("CHAPTER001", "00:00:00.500"),
+        tag("CHAPTER002", "01:01:01.700"),
+        tag("CHAPTER002NAME", "Two"),
+    ];
+    for format in [Format::Opus, Format::Ogg] {
+        let (args, _, lost) = arguments(&facts, format);
+        assert!(lost.is_empty(), "{format:?}: {lost:?}");
+        assert!(holds(&args, &["-map_chapters", "-1"]), "{format:?}");
+        assert_eq!(fed(&facts, format), comments, "{format:?}");
+    }
+    // Only 999 can be numbered.
+    facts.chapters = chapters(&[0.0; 1000]);
+    assert_eq!(arguments(&facts, Format::Opus).2, [Loss::Chapters]);
+}
+
+#[test]
+fn the_language_of_the_track_is_said_where_a_format_holds_one() {
+    let mut facts = song();
+    facts.audio[0].language = Some("ita".into());
+    for &format in Format::all_for(Kind::Audio) {
+        // FLAC into FLAC at High is skipped.
+        facts.media.container = Container::Mp4;
+        let (args, ..) = arguments(&facts, format);
+        let stream = holds(&args, &["-metadata:s:a:0", "language=ita"]);
+        let file = holds(&args, &["-metadata", "language=ita"]);
+        match format {
+            Format::Opus | Format::Ogg => assert!(stream && !file, "{format:?}"),
+            Format::Flac | Format::Mp3 | Format::Aiff => assert!(file && !stream, "{format:?}"),
+            // M4A and ALAC keep that of the track themselves; WAV holds none.
+            _ => assert!(!file && !stream, "{format:?}"),
+        }
+    }
+    for nothing in ["und", "x y", ""] {
+        facts.audio[0].language = Some(nothing.into());
+        let (args, ..) = arguments(&facts, Format::Opus);
+        assert!(
+            !args.iter().any(|a| a.starts_with("language=")),
+            "{nothing:?}"
+        );
+    }
 }
 
 #[test]
@@ -539,12 +592,12 @@ fn the_codec_and_the_container_both_count() {
 fn chapters_are_kept_where_the_format_has_them() {
     use Format::*;
     let mut facts = song_of(Container::Matroska, AudioCodec::Wma, "wmav2");
-    facts.chapters = 2;
+    facts.chapters = chapters(&[0.0, 5.0]);
     for &format in Format::all_for(Kind::Audio) {
         let Plan::Work(work) = plan_at(&facts, format, Quality::High) else {
             panic!("{format:?}");
         };
-        let kept = matches!(format, Mp3 | M4a | Alac | Opus | Aiff);
+        let kept = matches!(format, Mp3 | M4a | Alac | Opus | Ogg | Aiff);
         assert_eq!(work.lost.is_empty(), kept, "{format:?}: {:?}", work.lost);
         assert_eq!(work.lane, Lane::Light);
     }

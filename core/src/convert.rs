@@ -25,7 +25,7 @@ pub use failure::*;
 pub use format::*;
 pub use lanes::Limits;
 pub use plan::Loss;
-pub use read::{AudioFacts, Cover, MediaFacts, Reader};
+pub use read::{AudioFacts, Chapter, Cover, MediaFacts, Reader};
 pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
 
 #[cfg(test)]

@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:22:07+01:00
+timestamp: 2026-12-25T02:02:49+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**]
-src_hash: d3e2d9d35f4a
+src_hash: 22437828e50f
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -53,7 +53,8 @@ DATA: `Format::id` and `Quality::id` are the names saved in the settings (`Setti
 - Metadata file: `-f ffmetadata -i pipe:0` on the standard input, never a file, with `-map_metadata 1` before the source's (the first to give a tag wins) and, into Opus and OGG, `-map_metadata:s:a 1:g`. No value of a tag is on the command line, which Windows bounds; only `-metadata <name>=` removes a renamed one (names up to 200 bytes, without `=`).
 - It sets (a) every usual tag with a character that is not ASCII, from what the reader decoded, as `ffmpeg` copies bytes that are no UTF-8 (ID3v1, Latin-1) as they are; not for an Ogg file of several streams; (b) under the usual name, when the file lacks it, a tag of another name the format needs it under: languages except into MP3 and AIFF, `unsyncedlyrics` and `year` except into FLAC, Opus and OGG.
 - `Loss::Tags`: WAV with album_artist, disc, composer or lyrics; M4A, ALAC or WAV with a second comment or lyrics that says something else; any tag the reader could only read with U+FFFD.
-- Chapters are kept by MP3, M4A, ALAC, Opus and AIFF, `Loss` in FLAC, OGG and WAV.
+- Chapters are kept by all but FLAC and WAV (`Loss`). Into Opus and OGG they are `CHAPTERxxx` comments of the metadata file, with `-map_chapters -1`: the Opus muxer of `ffmpeg` rounds the seconds of a time and keeps its fraction (0.5 s reads back as 1.5 s), that of Vorbis writes none. They number 999 at most, the rest is a `Loss`.
+- The language of the track is kept by every format but WAV: M4A and ALAC carry it over; Opus and OGG get `-metadata:s:a:0 language=` (a metadata file takes the place of the stream's own tags), FLAC, MP3 and AIFF `-metadata language=` (ID3 `TLAN`, which this `ffmpeg` writes into ID3v2.3 and does not read back).
 - `Work::bytes` is a best guess, only to refuse early when there is surely no room; a full disk is still handled during the run. Seconds × `Sound::bits_per_second` / 8 + 64 KiB (PCM in full, FLAC and ALAC 60% of it, a generous figure for the encoders with loss, AAC at most 6 bits × rate × channels; a copy of a file's only sound no more than the file), `None` with no duration (or rate, for lossless) and for MP3 and ADTS AAC sources, whose duration may be made up from the bit rate (`seconds` too: progress must not rely on it). A WebM with a wrong short duration keeps its low figure.
 - A W64 source has `Container::Other("w64")` (the reader overrides what casting calls WAV), so it is converted.
 - Output names `<name>.<ext>`, then `<name> (2).<ext>`; a name is taken when a file or folder has it or the batch handed it out (case ignored on Windows and macOS). A reserved name found taken at `publish` → next number of the same stem, skipping those of the batch; a number that is part of the source name is kept.

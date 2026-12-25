@@ -88,8 +88,15 @@ pub struct MediaFacts {
     /// The tags [`usual_tag`] knows that have a text, by the names the file gives them. A byte
     /// that is no UTF-8 reads as U+FFFD.
     pub tags: Vec<(String, String)>,
-    pub chapters: usize,
+    pub chapters: Vec<Chapter>,
     pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chapter {
+    /// Seconds from the start of the file.
+    pub start: f64,
+    pub title: Option<String>,
 }
 
 /// What a conversion needs to know of an audio track beyond [`CastMedia`].
@@ -256,7 +263,10 @@ impl Load<'_> {
             .get_property_node("metadata")
             .map_or_else(|_| Vec::new(), |metadata| usual_tags(&metadata));
         let duration = self.mpv.get_property_f64("duration").ok();
-        let chapters = self.mpv.get_property_i64("chapter-list/count").unwrap_or(0);
+        let chapters = self
+            .mpv
+            .get_property_node("chapter-list")
+            .map_or_else(|_| Vec::new(), |list| chapters(&list));
         // The transfer curve, and often the pixel format, show only on a decoded frame.
         let gamma = match picture {
             Some(_) => self.decoded(GAMMA, "vid")?,
@@ -312,7 +322,7 @@ impl Load<'_> {
             audio,
             cover,
             tags,
-            chapters: usize::try_from(chapters).unwrap_or(0),
+            chapters,
             bytes,
         })
     }
@@ -428,6 +438,18 @@ fn rank(track: &MpvNode) -> u8 {
     } else {
         2
     }
+}
+
+/// The chapters of the list mpv gives.
+fn chapters(list: &MpvNode) -> Vec<Chapter> {
+    list.as_array()
+        .unwrap_or_default()
+        .iter()
+        .map(|chapter| Chapter {
+            start: chapter.get("time").and_then(MpvNode::as_f64).unwrap_or(0.0),
+            title: text(chapter, "title").map(str::to_string),
+        })
+        .collect()
 }
 
 /// The usual tags of the map mpv gives for `metadata`.

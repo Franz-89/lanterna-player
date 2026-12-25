@@ -4,7 +4,7 @@ use std::ffi::OsString;
 
 use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
-use super::read::{AudioFacts, MediaFacts, USUAL_TAGS, usual_tag};
+use super::read::{AudioFacts, Chapter, MediaFacts, USUAL_TAGS, usual_tag};
 use super::{Choice, Format, Quality, Refusal};
 use crate::cast::media::{AudioCodec, Container};
 
@@ -17,6 +17,8 @@ const WAV_TAGS: [&str; 7] = [
 ];
 /// The longest name of a tag that is removed on the command line, which Windows bounds.
 const LONGEST_NAME: usize = 200;
+/// The most chapters Vorbis comments can number.
+const MOST_CHAPTERS: usize = 999;
 /// Room in an estimate for headers, tags and the padding of an encoder.
 const OVERHEAD: u64 = 64 * 1024;
 
@@ -402,9 +404,15 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
         return Plan::Skip(Skip::SameFormat);
     }
     let sound = sound_args(sound_facts, &track.codec, track.channels, choice, format);
-    // The muxers of FLAC, OGG (Vorbis) and WAV write no chapters.
-    let chapters_lost =
-        facts.chapters > 0 && matches!(format, Format::Flac | Format::Ogg | Format::Wav);
+    // Opus and OGG keep chapters as comments, which are written here: the muxer of Opus rounds
+    // the seconds of a time and keeps its fraction, which puts many a chapter a second late, and
+    // that of Vorbis writes none.
+    let commented = matches!(format, Format::Opus | Format::Ogg) && !facts.chapters.is_empty();
+    // The muxers of FLAC and WAV write no chapters.
+    let chapters_lost = match format {
+        Format::Flac | Format::Wav => !facts.chapters.is_empty(),
+        _ => commented && facts.chapters.len() > MOST_CHAPTERS,
+    };
     let cover = facts.cover.as_ref().and_then(|cover| {
         let mime = cover::mime(&cover.codec).filter(|_| cover::keeps(format, &cover.codec))?;
         let stream = cover.stream.clone()?;
@@ -415,7 +423,10 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
         Format::Opus | Format::Ogg => (cover, None),
         _ => (None, cover),
     };
-    let tags = tags(facts, format);
+    let mut tags = tags(facts, format);
+    if commented {
+        tags.set.extend(chapter_comments(&facts.chapters));
+    }
     let fed = tagged.is_some() || !tags.set.is_empty();
     let mut lost = Vec::new();
     let cover_lost = facts.cover.is_some() && tagged.is_none() && copied.is_none();
@@ -459,6 +470,19 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
         add(&["-c:v", "copy", "-disposition:v", "attached_pic"]);
         // The kind of picture, which ID3 and FLAC read from here.
         add(&["-metadata:s:v", "comment=Cover (front)"]);
+    }
+    if commented {
+        add(&["-map_chapters", "-1"]);
+    }
+    if let Some(language) = sound_facts.language.as_deref().filter(|l| is_language(l)) {
+        // Set by hand: a metadata file takes the place of what the track says of itself in Opus
+        // and OGG, and the muxers of the others write only what is said of the whole file.
+        let value = format!("language={language}");
+        match format {
+            Format::Opus | Format::Ogg => add(&["-metadata:s:a:0", &value]),
+            Format::Flac | Format::Mp3 | Format::Aiff => add(&["-metadata", &value]),
+            _ => {}
+        }
     }
     for name in &tags.dropped {
         add(&["-metadata", &format!("{name}=")]);
@@ -564,6 +588,35 @@ fn tags(facts: &MediaFacts, format: Format) -> Tags {
         value.contains(char::REPLACEMENT_CHARACTER) || !kept && !said(usual_tag(name), value)
     });
     Tags { set, dropped, lost }
+}
+
+/// The Vorbis comments of `chapters`, names and values.
+fn chapter_comments(chapters: &[Chapter]) -> Vec<(String, String)> {
+    let mut comments = Vec::new();
+    for (i, chapter) in chapters.iter().take(MOST_CHAPTERS).enumerate() {
+        let name = format!("CHAPTER{:03}", i + 1);
+        // A cast from `f64` takes what is below zero for zero.
+        let ms = (chapter.start * 1000.0).round() as u64;
+        let time = format!(
+            "{:02}:{:02}:{:02}.{:03}",
+            ms / 3_600_000,
+            ms / 60_000 % 60,
+            ms / 1000 % 60,
+            ms % 1000
+        );
+        comments.push((name.clone(), time));
+        if let Some(title) = &chapter.title {
+            comments.push((format!("{name}NAME"), title.clone()));
+        }
+    }
+    comments
+}
+
+/// Whether `code` says a language, and can stand on a command line. `und` says none.
+fn is_language(code: &str) -> bool {
+    (2..=35).contains(&code.len())
+        && code != "und"
+        && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// The estimate for a file holding `sound`, from the duration; `None` without one worth trusting.

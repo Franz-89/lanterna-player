@@ -680,7 +680,7 @@ fn an_m4b_keeps_its_chapters() {
         fs::copy(fixtures.join("chapters.m4a"), &book).unwrap();
         let mut reader = Reader::new(&lib).unwrap();
         let cancel = AtomicBool::new(false);
-        let chapters = reader.media(&book, &cancel).unwrap().chapters;
+        let chapters = reader.media(&book, &cancel).unwrap().chapters.len();
         assert!(chapters > 1, "{chapters}");
         for format in offered(&ffmpeg) {
             let out = tempfile::tempdir().unwrap();
@@ -693,11 +693,106 @@ fn an_m4b_keeps_its_chapters() {
             let files = [book.clone()];
             let (summary, _) = convert_to(choice, &ffmpeg, &lib, cache.path(), &files, dest);
             assert_eq!(summary.failed, [], "{format:?}");
-            let kept = reader.media(&summary.made[0], &cancel).unwrap().chapters;
+            let kept = reader
+                .media(&summary.made[0], &cancel)
+                .unwrap()
+                .chapters
+                .len();
             let lost = summary.lost.contains(&(book.clone(), Loss::Chapters));
-            let has_them = !matches!(format, Format::Flac | Format::Ogg | Format::Wav);
+            let has_them = !matches!(format, Format::Flac | Format::Wav);
             assert_eq!(kept, if has_them { chapters } else { 0 }, "{format:?}");
             assert_eq!(lost, !has_them, "{format:?}");
+        }
+    });
+}
+
+/// The metadata file of chapters that start at `starts`, in milliseconds.
+fn chapter_list(starts: &[u32]) -> String {
+    let mut text = String::from(";FFMETADATA1\ntitle=The Film\n");
+    for (i, start) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).copied().unwrap_or(start + 1000);
+        text.push_str(&format!(
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART={start}\nEND={end}\ntitle=Part {i}\n"
+        ));
+    }
+    text
+}
+
+#[test]
+fn chapter_times_and_the_language_of_the_track_are_kept() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("noise.wav");
+        noise(&wav, 70);
+        let list = dir.path().join("list.txt");
+        let starts = [0, 500, 1499, 2500, 61_700];
+        fs::write(&list, chapter_list(&starts)).unwrap();
+        let book = dir.path().join("book.m4b");
+        let made = Command::new(&ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&wav)
+            .args(["-f", "ffmetadata", "-i"])
+            .arg(&list)
+            .args(["-map", "0:a", "-map_metadata", "1", "-map_chapters", "1"])
+            .args(["-metadata:s:a", "language=ita", "-c:a", "aac", "-f", "ipod"])
+            .arg(&book)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let cancel = AtomicBool::new(false);
+        let mut reader = Reader::new(&lib).unwrap();
+        for format in offered(&ffmpeg) {
+            let out = tempfile::tempdir().unwrap();
+            let choice = Choice {
+                format,
+                quality: Quality::Medium,
+            };
+            let dest = Destination::Folder(out.path().to_path_buf());
+            let files = [book.clone()];
+            let (summary, _) = convert_to(choice, &ffmpeg, &lib, cache.path(), &files, dest);
+            assert_eq!(summary.failed, [], "{format:?}");
+            let facts = reader.media(&summary.made[0], &cancel).unwrap();
+            // A player takes it from the track; FLAC, MP3 and AIFF have it for the whole file.
+            if matches!(
+                format,
+                Format::M4a | Format::Alac | Format::Opus | Format::Ogg
+            ) {
+                let language = facts.audio[0].language.as_deref();
+                assert_eq!(language, Some("ita"), "{format:?}");
+            }
+            // ID3 has a frame for it, which this `ffmpeg` writes and does not read back.
+            let written = fs::read(&summary.made[0]).unwrap();
+            let holds = |text: &[u8]| written.windows(text.len()).any(|part| part == text);
+            match format {
+                Format::Mp3 | Format::Aiff => assert!(holds(b"TLAN") && holds(b"ita")),
+                Format::Flac => assert!(holds(b"language=ita")),
+                _ => {}
+            }
+            if !matches!(format, Format::Flac | Format::Wav) {
+                // The delay of an encoder moves them by a few hundredths of a second.
+                let near =
+                    facts.chapters.len() == starts.len()
+                        && facts.chapters.iter().zip(starts).all(|(chapter, ms)| {
+                            (chapter.start - f64::from(ms) / 1000.0).abs() < 0.05
+                        });
+                assert!(near, "{format:?}: {:?}", facts.chapters);
+                let titles = facts.chapters.iter().filter_map(|c| c.title.as_deref());
+                assert!(
+                    titles.eq(["Part 0", "Part 1", "Part 2", "Part 3", "Part 4"]),
+                    "{format:?}: {:?}",
+                    facts.chapters
+                );
+                assert!(!summary.lost.iter().any(|l| l.1 == Loss::Chapters));
+            }
+            assert!(
+                facts
+                    .tags
+                    .iter()
+                    .any(|(n, v)| n.eq_ignore_ascii_case("title") && v == "The Film"),
+                "{format:?}: {:?}",
+                facts.tags
+            );
         }
     });
 }
