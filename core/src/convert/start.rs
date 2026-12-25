@@ -7,7 +7,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::Failure;
-use crate::common::process::{CANCELLED, file_arg, run_stderr_cancellable};
+use crate::common::priority;
+use crate::common::process::{CANCELLED, children, file_arg, run_stderr_spawned};
 
 #[cfg(test)]
 mod tests;
@@ -45,7 +46,14 @@ pub(super) fn ask(
     args.push("-i".into());
     args.push(file_arg(source));
     // With no output it ends with an error, after saying what the file holds.
-    match run_stderr_cancellable(program, &args, TIMEOUT, cancel) {
+    // At the priority of the run that converts.
+    let header = run_stderr_spawned(program, &args, TIMEOUT, cancel, |command| {
+        priority::lower_child(command);
+        let child = command.spawn()?;
+        children::adopt(&child);
+        Ok(child)
+    });
+    match header {
         Ok(header) => Ok(Said {
             delay: late(&header, stream, duration),
             over_24_bits: over_24_bits(&header, stream),

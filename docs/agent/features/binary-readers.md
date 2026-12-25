@@ -5,9 +5,9 @@ description: The one set of byte, box, EBML and JPEG readers that read untrusted
 tags: [mp4, bmff, ebml, jpeg, ffmpeg, process, priority]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T13:30:14+01:00
+timestamp: 2026-12-25T13:54:28+01:00
 covers: [core/src/common/binary.rs, core/src/common/binary/**, core/src/common/process.rs, core/src/common/process/**, core/src/common/priority.rs, core/src/common/priority/**, core/src/common/srt_file.rs, core/src/common/srt_file/**]
-src_hash: d0444e0bc5bc
+src_hash: 41a171c09f09
 ---
 PURPOSE: every file reader of core (image metadata, motion photos, 360 detection, camera files, split recordings, cast HLS, RAW previews) walks untrusted bytes; one set of readers with explicit limits means a fix or a cap is made once. One runner starts every ffmpeg so each child is tied to the app the same way.
 ENTRY: core/src/common/binary/bmff.rs `box_header`, `children`, `all_children`, `find_moov`, `mem_boxes`, `track_entry`, `movie_duration`; bytes.rs `Endian`, `be16/be32/be64/be_i32/le32`; ebml.rs `ebml_at`, `find_segment`, `ebml_iter`; jpeg.rs `marker`; binary.rs `read_at`. core/src/common/process.rs `run_capture`, `run_pipe_cancellable`, `run_pipe_spawned`, `run_stderr_cancellable`, `CANCELLED`; process/pcm.rs `pcm_args`; process/children.rs `set_child_hook`; process/progress.rs `run_progress`, `run_progress_fed`, `file_arg`, with `STALLED`, `DISK_FULL` and `UNREADABLE` beside `CANCELLED` (crate only, used by `convert`); priority.rs `lower_child`, `lower_thread` (used by `run_progress`, the conversion workers and the bench of the conversion); srt_file.rs `decode_srt`, `read_srt_file`, `extract_srt_args`.

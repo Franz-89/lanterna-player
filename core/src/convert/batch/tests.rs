@@ -987,3 +987,39 @@ fn damage_is_told_once_and_only_where_the_length_is_trusted() {
         );
     });
 }
+
+#[test]
+fn only_a_file_that_becomes_sound_is_asked_about_its_track() {
+    with_mpv(|bench| {
+        let song = bench.path("a.m4a");
+        fs::write(&song, SONG).unwrap();
+        let mpv = bench.tools().mpv.clone().unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut facts = Reader::new(&mpv).unwrap().media(&song, &cancel).unwrap();
+        // A second track: the file is one to ask about.
+        facts.media.audio.push(facts.media.audio[0].clone());
+        facts.audio.push(facts.audio[0].clone());
+        // A question that is asked ends at once, cancelled.
+        let tools = Arc::new(Tools {
+            ffmpeg: Some(PathBuf::from("ffmpeg")),
+            mpv: None,
+            cache_dir: bench.cache.path().to_path_buf(),
+        });
+        let (batch, _end) = Batch::prepare(
+            Arc::new(Fake::default()),
+            Limits::for_processors(1),
+            vec![(song.clone(), Kind::Audio)],
+            wav().into(),
+            Destination::Beside,
+            tools,
+            Arc::clone(&bench.events),
+        );
+        batch.shared.cancel.store(true, Ordering::SeqCst);
+        for (format, asked) in [(Format::Flac, true), (Format::Mp4, false)] {
+            let said = batch
+                .shared
+                .ask_about_the_track(&song, format, None, &mut facts);
+            assert_eq!(said == Err(Failure::Cancelled), asked, "{format:?}");
+        }
+    });
+}

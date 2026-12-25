@@ -12,6 +12,7 @@ use crate::cast::media::{CastMedia, Container};
 use crate::engine::mpv::{Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::error::CoreError;
 
+mod id3;
 #[cfg(test)]
 mod tests;
 
@@ -87,7 +88,10 @@ pub struct MediaFacts {
     pub cover: Option<Cover>,
     /// The tags [`usual_tag`] knows that have a text, by the names the file gives them. A byte
     /// that is no UTF-8 reads as U+FFFD.
+    /// A tag with several values is one with all of them, joined by `;`.
     pub tags: Vec<(String, String)>,
+    /// Some tag has more values than `tags` can say.
+    pub tags_cut: bool,
     pub chapters: Vec<Chapter>,
     pub bytes: u64,
 }
@@ -126,6 +130,8 @@ pub struct Cover {
     /// What `-map` takes it out of the file with; `None` when `ffmpeg` does not see it.
     pub stream: Option<String>,
     pub codec: String,
+    /// About how large it is, where that can be told without reading it: from an ID3 tag.
+    pub bytes: Option<u64>,
 }
 
 impl Reader {
@@ -164,7 +170,16 @@ impl Reader {
         let target = absolute.to_str().ok_or_else(|| {
             Failure::Refused(Refusal::Unreadable("the name is not valid UTF-8".into()))
         })?;
-        self.load(target, metadata.len(), cancel, limit)
+        let mut facts = self.load(target, metadata.len(), cancel, limit)?;
+        let id3 = match &facts.media.container {
+            Container::Mp3 => true,
+            Container::Other(name) => name == "aiff",
+            _ => false,
+        };
+        if id3 {
+            add_id3(&mut facts, id3::scan(&absolute));
+        }
+        Ok(facts)
     }
 
     /// Loads `target`, which has passed the checks, reads it and lets go of it.
@@ -329,6 +344,7 @@ impl Load<'_> {
             audio,
             cover,
             tags,
+            tags_cut: false,
             chapters,
             bytes,
         })
@@ -425,6 +441,7 @@ fn cover(tracks: &[MpvNode]) -> Option<Cover> {
             Cover {
                 stream,
                 codec: codec.to_string(),
+                bytes: None,
             },
         )
     });
@@ -460,6 +477,25 @@ fn chapters(list: &MpvNode) -> Vec<Chapter> {
         .collect()
 }
 
+/// Puts into `facts` what its ID3 tag holds and `ffmpeg` does not give.
+fn add_id3(facts: &mut MediaFacts, id3: id3::Id3) {
+    for (tag, values) in id3.several {
+        // Under its usual name, as `ffmpeg` calls the frames; it gives the first value.
+        let given = facts
+            .tags
+            .iter_mut()
+            .find(|(name, value)| name.eq_ignore_ascii_case(tag) && values.first() == Some(value));
+        match given {
+            Some((_, value)) => *value = values.join(";"),
+            // A genre given by its number, or a date made of two frames.
+            None => facts.tags_cut = true,
+        }
+    }
+    if let Some(cover) = &mut facts.cover {
+        cover.bytes = id3.picture;
+    }
+}
+
 /// The usual tags of the map mpv gives for `metadata`.
 fn usual_tags(metadata: &MpvNode) -> Vec<(String, String)> {
     let MpvNode::Map(entries) = metadata else {
@@ -483,6 +519,7 @@ pub(super) fn usual_tag(name: &str) -> Option<&'static str> {
     match name.as_str() {
         "unsyncedlyrics" => return known("lyrics"),
         "year" => return known("date"),
+        "album artist" => return known("album_artist"),
         _ => {}
     }
     if let Some(tag) = known(&name) {

@@ -20,7 +20,7 @@ use super::lanes::{self, Limits, Need};
 use super::output::{Journal, Names, Reservation, Unfinished};
 use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
 use super::read::{MediaFacts, Reader};
-use super::{Capabilities, Choice, Choices, Destination, Failure, Kind, Quality, Refusal};
+use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Quality, Refusal};
 use super::{audio, start};
 use crate::common::priority;
 use crate::common::process::{
@@ -823,22 +823,26 @@ impl Shared {
         let open = self.heard.as_ref().filter(|(at, _)| at.contains(&index));
         let heard = open.map(|&(_, stream)| stream);
         let mut facts = facts?;
-        self.ask_about_the_track(source, heard, &mut facts)?;
-        Ok(plan_media(&facts, self.choice(*kind), capabilities, heard))
+        let choice = self.choice(*kind);
+        self.ask_about_the_track(source, choice.format, heard, &mut facts)?;
+        Ok(plan_media(&facts, choice, capabilities, heard))
     }
 
     /// Asks `ffmpeg` when the track to convert starts, in a file where that can be later than the
-    /// file itself does: one with a picture or with more tracks. A song is not asked about.
+    /// file itself does: one with a picture or with more tracks, that becomes sound in `format`. A
+    /// song is not asked about.
     fn ask_about_the_track(
         &self,
         source: &Path,
+        format: Format,
         heard: Option<i64>,
         facts: &mut MediaFacts,
     ) -> Result<(), Failure> {
         let Some(program) = &self.tools.ffmpeg else {
             return Ok(());
         };
-        if facts.media.video.is_none() && facts.audio.len() < 2 {
+        let sound = Format::all_for(Kind::Audio).contains(&format);
+        if !sound || facts.media.video.is_none() && facts.audio.len() < 2 {
             return Ok(());
         }
         let duration = facts.media.duration;

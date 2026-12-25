@@ -21,6 +21,8 @@ const WAV_TAGS: [&str; 7] = [
 const LONGEST_NAME: usize = 200;
 /// The most chapters Vorbis comments can number.
 const MOST_CHAPTERS: usize = 999;
+/// The most chapters the table of contents of an ID3 tag can list.
+const MOST_ID3_CHAPTERS: usize = 255;
 /// Room in an estimate for headers, tags and the padding of an encoder.
 const OVERHEAD: u64 = 64 * 1024;
 
@@ -493,6 +495,8 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     // The muxers of FLAC and WAV write no chapters.
     let chapters_lost = match format {
         Format::Flac | Format::Wav => !facts.chapters.is_empty(),
+        // The table of contents of ID3 counts its chapters in one byte.
+        Format::Mp3 | Format::Aiff => facts.chapters.len() > MOST_ID3_CHAPTERS,
         _ => commented && facts.chapters.len() > MOST_CHAPTERS,
     };
     let cover = facts.cover.as_ref().and_then(|cover| {
@@ -518,7 +522,13 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     };
     let fed = tagged.is_some() || !tags.set.is_empty() || !sections.is_empty();
     let mut lost = Vec::new();
-    let cover_lost = facts.cover.is_some() && tagged.is_none() && copied.is_none();
+    // A picture too large is still asked for: `ffmpeg` or the taking out leaves it out.
+    let too_large = facts
+        .cover
+        .as_ref()
+        .and_then(|cover| cover.bytes)
+        .is_some_and(|bytes| !cover::fits(format, bytes));
+    let cover_lost = facts.cover.is_some() && (too_large || tagged.is_none() && copied.is_none());
     lost.extend(cover_lost.then_some(Loss::Cover));
     lost.extend(tags.lost.then_some(Loss::Tags));
     lost.extend(chapters_lost.then_some(Loss::Chapters));
@@ -619,8 +629,8 @@ struct Tags {
 }
 
 /// A tag under another name than the usual one gets that name where `format` needs it. What is
-/// not ASCII is set from what the reader decoded, as `ffmpeg` copies bytes that are no UTF-8 as
-/// they are. Then what `format` has no place for is looked for.
+/// not ASCII, or has several values, is set from what the reader decoded, as `ffmpeg` copies bytes
+/// that are no UTF-8 as they are. Then what `format` has no place for is looked for.
 fn tags(facts: &MediaFacts, format: Format) -> Tags {
     let held: &[&str] = match format {
         Format::Wav => &WAV_TAGS,
@@ -634,7 +644,7 @@ fn tags(facts: &MediaFacts, format: Format) -> Tags {
     let mut set = Vec::new();
     let mut dropped = Vec::new();
     let mut renamed = Vec::new();
-    for tag in ["comment", "lyrics", "date"] {
+    for tag in ["comment", "lyrics", "date", "album_artist"] {
         if facts.tags.iter().any(|(n, _)| n.eq_ignore_ascii_case(tag)) {
             continue;
         }
@@ -664,7 +674,9 @@ fn tags(facts: &MediaFacts, format: Format) -> Tags {
     // The reader has the tags of the first stream of an Ogg file only.
     let several = facts.media.container == Container::Ogg && facts.audio.len() > 1;
     for (at, (name, value)) in facts.tags.iter().enumerate() {
-        if !several && !value.is_ascii() && !renamed.contains(&at) {
+        // Several values are one with `;`, and `ffmpeg` carries over the first only.
+        let decoded = !value.is_ascii() || value.contains(';');
+        if !several && decoded && !renamed.contains(&at) {
             set.push((name.clone(), value.clone()));
         }
     }
@@ -686,9 +698,10 @@ fn tags(facts: &MediaFacts, format: Format) -> Tags {
             .zip(&kept)
             .any(|((name, other), &kept)| kept && usual_tag(name) == tag && other == value)
     };
-    let lost = facts.tags.iter().zip(&kept).any(|((name, value), &kept)| {
-        value.contains(char::REPLACEMENT_CHARACTER) || !kept && !said(usual_tag(name), value)
-    });
+    let lost = facts.tags_cut
+        || facts.tags.iter().zip(&kept).any(|((name, value), &kept)| {
+            value.contains(char::REPLACEMENT_CHARACTER) || !kept && !said(usual_tag(name), value)
+        });
     Tags { set, dropped, lost }
 }
 

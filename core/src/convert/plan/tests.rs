@@ -67,6 +67,7 @@ fn song() -> MediaFacts {
         audio: Vec::new(),
         cover: None,
         tags: Vec::new(),
+        tags_cut: false,
         chapters: Vec::new(),
         bytes: 160_000,
     };
@@ -185,6 +186,7 @@ fn cover(codec: &str) -> Option<Cover> {
     Some(Cover {
         stream: Some("0:1".into()),
         codec: codec.into(),
+        bytes: None,
     })
 }
 
@@ -750,4 +752,63 @@ fn a_length_is_held_against_the_output_only_where_it_can_be_trusted() {
     facts.media.video = None;
     add_track(&mut facts, 1, 2, 44_100, false);
     assert_eq!(whole(&facts), None);
+}
+
+#[test]
+fn a_cover_known_to_be_too_large_is_told_before_the_start() {
+    let mut facts = song();
+    facts.media.container = Container::Mp3;
+    facts.media.audio[0].codec = AudioCodec::Mp3;
+    let mut picture = cover("mjpeg").unwrap();
+    let told = |facts: &MediaFacts, format| arguments(facts, format).2;
+    for (bytes, lost_by_flac, lost_by_ogg) in [
+        (None, false, false),
+        (Some(1 << 20), false, false),
+        (Some(17 << 20), true, false),
+        (Some(33 << 20), true, true),
+    ] {
+        picture.bytes = bytes;
+        facts.cover = Some(picture.clone());
+        for (format, lost) in [
+            (Format::Flac, lost_by_flac),
+            (Format::Ogg, lost_by_ogg),
+            (Format::M4a, false),
+            (Format::Aiff, false),
+        ] {
+            let expected: &[Loss] = if lost { &[Loss::Cover] } else { &[] };
+            assert_eq!(told(&facts, format), expected, "{bytes:?} {format:?}");
+        }
+    }
+}
+
+#[test]
+fn the_album_artist_with_a_space_gets_its_usual_name() {
+    let mut facts = song();
+    facts.tags = vec![tag("ALBUM ARTIST", "Various")];
+    for format in [Format::M4a, Format::Alac, Format::Mp3] {
+        let Plan::Work(work) = plan_at(&facts, format, Quality::Medium) else {
+            panic!("{format:?}");
+        };
+        let Task::FfmpegFed { args, tags, .. } = work.task else {
+            panic!("{format:?}");
+        };
+        assert_eq!(tags, [tag("album_artist", "Various")], "{format:?}");
+        assert!(args.contains(&"ALBUM ARTIST=".into()), "{format:?}");
+        assert_eq!(work.lost, [], "{format:?}");
+    }
+    // A WAV has no place for it under any name.
+    assert_eq!(arguments(&facts, Format::Wav).2, [Loss::Tags]);
+}
+
+#[test]
+fn more_chapters_than_a_table_of_id3_counts_are_told_lost() {
+    let mut facts = song();
+    for (count, lost) in [(255, false), (256, true)] {
+        facts.chapters = chapters(&(0..count).map(f64::from).collect::<Vec<_>>());
+        for format in [Format::Mp3, Format::Aiff] {
+            let expected: &[Loss] = if lost { &[Loss::Chapters] } else { &[] };
+            assert_eq!(arguments(&facts, format).2, expected, "{count} {format:?}");
+        }
+        assert_eq!(arguments(&facts, Format::M4a).2, []);
+    }
 }

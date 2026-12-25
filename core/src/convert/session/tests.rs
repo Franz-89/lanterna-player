@@ -1604,6 +1604,7 @@ fn read_with_two_tracks(session: &mut Session) {
         audio: Vec::new(),
         cover: None,
         tags: Vec::new(),
+        tags_cut: false,
         chapters: Vec::new(),
         bytes: 160_000,
     };

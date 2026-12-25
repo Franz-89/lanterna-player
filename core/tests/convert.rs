@@ -2671,3 +2671,82 @@ fn a_tag_after_the_sound_and_a_cut_flac_are_not_damaged() {
         }
     });
 }
+
+/// An ID3v2.4 text frame of UTF-8.
+fn id3_frame(id: &str, text: &str) -> Vec<u8> {
+    let mut frame = id.as_bytes().to_vec();
+    frame.extend(id3_size(text.len() + 1));
+    frame.extend([0, 0, 3]);
+    frame.extend(text.as_bytes());
+    frame
+}
+
+fn id3_size(n: usize) -> [u8; 4] {
+    [21, 14, 7, 0].map(|shift| ((n >> shift) & 0x7F) as u8)
+}
+
+/// An MP3 of `sound` whose only tag is an ID3v2.4 of `frames`.
+fn mp3_tagged_with(ffmpeg: &Path, sound: &Path, frames: &[Vec<u8>], output: &Path) {
+    let plain = output.with_extension("plain.mp3");
+    let args = ["-c:a", "libmp3lame", "-id3v2_version", "0"];
+    run(ffmpeg, sound, &args, &plain);
+    let body = frames.concat();
+    let mut tagged = b"ID3\x04\0\0".to_vec();
+    tagged.extend(id3_size(body.len()));
+    tagged.extend(body);
+    tagged.extend(fs::read(plain).unwrap());
+    fs::write(output, tagged).unwrap();
+}
+
+#[test]
+fn every_value_of_a_tag_of_several_is_kept() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let source = dir.path().join("song.mp3");
+        let frames = [
+            id3_frame("TPE1", "Alice\0Bob\0Carol"),
+            id3_frame("TCOM", "Ren\u{e9}\0Zo\u{eb}"),
+            id3_frame("TIT2", "One title"),
+        ];
+        mp3_tagged_with(&ffmpeg, &sound, &frames, &source);
+        let mut reader = Reader::new(&lib).unwrap();
+        let expected = [
+            ("artist", "Alice;Bob;Carol"),
+            ("composer", "Ren\u{e9};Zo\u{eb}"),
+            ("title", "One title"),
+        ];
+        assert_eq!(tags_of(&mut reader, &source), owned(&expected));
+        for format in [Format::Mp3, Format::M4a, Format::Flac, Format::Aiff] {
+            if !offered(&ffmpeg).contains(&format) {
+                continue;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(lost(&summary), [], "{format:?}");
+            let made = tags_of(&mut reader, &summary.made[0]);
+            for &(name, value) in &expected {
+                let tag = (name.to_string(), value.to_string());
+                assert!(made.contains(&tag), "{format:?}: {made:?}");
+            }
+        }
+    });
+}
+
+/// `ffmpeg` names a genre given by its number, so the others cannot be put beside it.
+#[test]
+fn values_that_cannot_be_joined_are_told_lost() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let source = dir.path().join("song.mp3");
+        let frames = [id3_frame("TCON", "17\0Field recording")];
+        mp3_tagged_with(&ffmpeg, &sound, &frames, &source);
+        let out = tempfile::tempdir().unwrap();
+        let summary = made_from(&ffmpeg, &lib, &source, Format::Flac, out.path());
+        assert_eq!(lost(&summary), [Loss::Tags]);
+    });
+}
