@@ -103,6 +103,16 @@ fn the_transcript_reaches_swift() {
         bench.controller.transcript_release(x, y),
         TranscriptCommand::Seek { seconds: 1.0 }
     );
+    // The keyboard in the panel goes with a press anywhere on it: on a line, on an empty place.
+    for (x, y) in [(x, y), (1.0, 319.0)] {
+        assert!(bench.controller.transcript_enter(false, flat()));
+        let focused = bench.controller.transcript_snapshot().unwrap().focus;
+        assert!(focused.is_some());
+        bench.controller.transcript_press(x, y);
+        let shown = bench.controller.transcript_snapshot().unwrap();
+        assert_eq!(shown.focus, None);
+        bench.controller.transcript_release(-1.0, -1.0);
+    }
     let copied = bench.controller.transcript_click(TranscriptPart::Copy);
     assert!(matches!(copied, TranscriptCommand::Copy { text } if text.contains("Hello")));
     let notice = bench

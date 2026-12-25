@@ -5,12 +5,12 @@ description: The Mac side of the transcript of an audio file - the bridge that h
 tags: [speech, transcript, macos, panel, audio, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:36:47+01:00
+timestamp: 2026-12-25T02:05:49+01:00
 covers: [macos/ffi/src/transcript.rs, macos/ffi/src/transcript/**, macos/Sources/Lanterna/transcript/**, macos/Tests/LanternaTests/transcript/**]
-src_hash: f0b73d703ab9
+src_hash: 81953a4121ea
 ---
 PURPOSE: show and drive the transcript (features/transcript) on macOS, under the compact audio player (features/audio-mode).
-ENTRY: `macos/ffi/src/transcript.rs` (`Transcription`: the core `Controller`; `Panel`: core `TranscriptPanel`; `SpeechController::transcript_*`; records `TranscriptSnapshot`, `TranscriptCommand`; callback `TextMeasurer`)
+ENTRY: `macos/ffi/src/transcript.rs` (`Transcription`: the core `Controller` with the rules of core `transcript::shell`; `Panel`: core `TranscriptPanel`; `SpeechController::transcript_*`; records `TranscriptSnapshot`, `TranscriptCommand`; callback `TextMeasurer`)
 - `transcript/TranscriptController.swift` (`TranscriptController`, held by `ControlsController.transcript`: refresh, timer, tooltips, menus, clipboard, save panel), `TranscriptView.swift` (paints the snapshot, pointer, wheel, accessibility), `TranscriptWords.swift` (words, fonts, `TranscriptMeasurer`)
 - glue: `controls/ControlsController+Transcript.swift` (open, close, keys before the player's, cast position), `ControlsView.setAudioPanel`, `audio_mode/PlayerWindow+Audio.swift` `setAudioPanel(open:)`
 FLOW:
@@ -22,11 +22,12 @@ DATA: `transcript_language` in the settings, written as soon as the controller s
 CONTRACT: every call that can move the list takes a `TextMeasurer`; it is called while the panel is locked, so it measures and calls nothing back. Lock order: panel, then state.
 RULES:
 - The heights the model has are measured with the font the text is drawn with (`TranscriptWords.height`).
-- The panel has the keys only while it shows its focus ring; a press elsewhere takes them away. Tab goes from the bar into the panel after its last stop (before its first going backwards) and out of it at its ends; Left and Right seek.
+- The panel has the keys only while it shows its focus ring; a press anywhere, on the panel or off it, takes them away. Tab goes from the bar into the panel after its last stop (before its first going backwards) and out of it at its ends; Left and Right seek.
 - A press on the panel neither drags the window nor fills the screen, and the wheel over it leaves the volume alone.
-- The panel takes the pointer while the bar is hidden, and dims with the player under Settings; Settings and the gear keep the keys and the screen reader's press.
+- The panel takes the pointer while the bar is hidden, and dims with the player under Settings; Settings and the gear keep the keys and the screen reader's press, and nothing lights up under them (`coverChanged`).
+- Accessibility elements are kept by part (`TranscriptElement`) so VoiceOver keeps its place; its focus request goes to `transcriptFocus`, which scrolls the list and so brings further lines into the tree.
 - The tick timer runs only while the snapshot says `tickAfter`.
-- Every button has its whole words as tooltip and accessible name; the message has a tooltip only when it is cut.
+- Every button has its whole words as tooltip and accessible name; the message has a tooltip only when it is cut; the words under a resting pointer follow the button or message.
 - Another file closes the panel's menu. A save keeps what the panel had when Save was pressed; with the panel closed meanwhile the outcome shows over the player.
 - The save panel opens in the folder of the audio file, with a pop-up for plain text or SRT, and is not modal.
 GOTCHAS:

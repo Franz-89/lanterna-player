@@ -44,6 +44,73 @@ final class TranscriptTests: XCTestCase {
     }
 
     @MainActor
+    func testThePanelSizesAZoomedWindow() {
+        _ = NSApplication.shared
+        let window = PlayerWindow()
+        defer { window.close() }
+        window.restoredFrame = nil
+        window.setLayout(.compact)
+        let closed = window.contentMinSize.height
+        XCTAssertEqual(window.contentMaxSize.height, closed)
+        // With one height only, a window as wide as the screen is a zoomed one.
+        window.zoom(nil)
+        window.setAudioPanel(open: true)
+        XCTAssertGreaterThan(window.contentMaxSize.height, window.contentMinSize.height)
+        XCTAssertGreaterThan(window.frame.height, closed)
+        window.zoom(nil)
+        window.setAudioPanel(open: false)
+        XCTAssertEqual(window.contentMaxSize.height, closed)
+        XCTAssertEqual(window.contentMinSize.height, closed)
+        XCTAssertEqual(window.frame.height, closed, accuracy: 0.5)
+    }
+
+    /// The real app with an audio file: after a press on the panel the keys are the player's again.
+    @MainActor
+    func testAPressLeavesTheKeysToThePlayer() throws {
+        let app = try AppFixture()
+        defer { app.close() }
+        let sound = app.home.appendingPathComponent("silence.wav")
+        try silence().write(to: sound)
+        app.delegate.open(.single(sound.path))
+        XCTAssertTrue(AppFixture.wait(timeout: 15) { app.controls.hasMedia })
+        app.controls.toggleAudioPanel()
+        // A Mac without the engine has no button to give the keyboard to.
+        guard AppFixture.wait(timeout: 10, { app.controls.transcript.enter(backwards: false) }) else {
+            throw XCTSkip("the panel has nothing to focus here")
+        }
+        let space = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: app.window.windowNumber, context: nil,
+            characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+        // An empty place of the panel.
+        app.controls.transcript.press(at: CGPoint(x: 2, y: 2))
+        app.controls.transcript.release(at: CGPoint(x: 2, y: 2))
+        XCTAssertNil(app.controls.view.transcript.snapshot?.focus)
+        XCTAssertFalse(app.controls.transcript.handleKey(space))
+    }
+
+    /// Two seconds of silence as a WAV file.
+    private func silence() -> Data {
+        var data = Data()
+        func text(_ value: String) { data.append(contentsOf: Array(value.utf8)) }
+        func long(_ value: UInt32) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        func short(_ value: UInt16) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        text("RIFF")
+        long(36 + 32_000)
+        text("WAVEfmt ")
+        long(16)
+        short(1)
+        short(1)
+        long(8_000)
+        long(16_000)
+        short(2)
+        short(16)
+        text("data")
+        long(32_000)
+        data.append(Data(count: 32_000))
+        return data
+    }
+
+    @MainActor
     func testThePanelSitsUnderThePlayer() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 508), styleMask: [.titled], backing: .buffered, defer: true)
         let controls = ControlsView()

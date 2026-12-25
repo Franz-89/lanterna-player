@@ -63,6 +63,7 @@ extension ControlsController {
             }
             speech.settingsOpenChanged(open)
             series.overlayChanged()
+            transcript.coverChanged()
             syncBar()
             reschedule()
         }

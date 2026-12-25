@@ -12,6 +12,8 @@ final class TranscriptController: NSObject {
     private var tickTimer: Timer?
     private var tooltipTimer: Timer?
     private var tip: Tip?
+    /// The words of the tooltip on screen.
+    private var tipText: String?
     /// Where the pointer is over the panel.
     private var pointerAt: CGPoint?
     /// A menu of the panel that is on screen.
@@ -92,7 +94,8 @@ final class TranscriptController: NSObject {
         guard isOpen, let core else { return }
         var snapshot = core.transcriptSnapshot()
         // Under a pointer at rest there may be another line now, or no button any more.
-        if let pointerAt, snapshot?.pressed == nil, core.transcriptHover(at: layoutPoint(pointerAt)) != snapshot?.hot {
+        if let pointerAt, snapshot?.pressed == nil,
+            core.transcriptHover(at: covered ? nil : layoutPoint(pointerAt)) != snapshot?.hot {
             snapshot = core.transcriptSnapshot()
         }
         view.show(snapshot)
@@ -125,9 +128,15 @@ final class TranscriptController: NSObject {
     func pointer(at point: CGPoint?) {
         pointerAt = point
         guard isOpen, let core else { return }
-        _ = core.transcriptHover(at: point.map(layoutPoint))
+        // Under an open panel of the window nothing lights up.
+        _ = core.transcriptHover(at: covered ? nil : point.map(layoutPoint))
         view.show(core.transcriptSnapshot())
         updateTip()
+    }
+
+    /// A panel of the window opened over the transcript, or closed.
+    func coverChanged() {
+        if isOpen { pointer(at: pointerAt) }
     }
 
     func press(at point: CGPoint) {
@@ -152,6 +161,15 @@ final class TranscriptController: NSObject {
     func activate(_ part: TranscriptPart) {
         guard let core, isShown, !covered else { return }
         perform(core.transcriptClick(part: part))
+    }
+
+    /// A screen reader asks for the keyboard on `part`: the list scrolls to it, and more lines come with it.
+    func focus(_ part: TranscriptPart) {
+        guard let core, isShown, !covered, view.snapshot?.focus != part else { return }
+        controls.clearBarFocus()
+        core.transcriptFocus(part: part, measurer: measurer)
+        reload()
+        focusMoved()
     }
 
     // MARK: Keys
@@ -342,7 +360,11 @@ final class TranscriptController: NSObject {
 
     private func updateTip() {
         let new = tipUnderPointer()
-        guard new != tip else { return }
+        if new == tip {
+            // The words under a resting pointer changed.
+            if let shown = tipText, let new, let now = content(of: new), now.text != shown { showTooltip() }
+            return
+        }
         hideTooltip()
         tip = new
         guard new != nil else { return }
@@ -353,30 +375,33 @@ final class TranscriptController: NSObject {
         tooltipTimer = timer
     }
 
-    private func showTooltip() {
-        tooltipTimer = nil
-        guard let tip, tip == tipUnderPointer(), !controls.menuOpen, let snapshot = view.snapshot else { return }
-        let text: String
-        let frame: CGRect
+    /// What the tooltip of `tip` says and where it belongs.
+    private func content(of tip: Tip) -> (text: String, frame: CGRect)? {
+        guard let snapshot = view.snapshot else { return nil }
         switch tip {
         case .button(let part):
-            guard let button = snapshot.buttons.first(where: { $0.part == part }) else { return }
-            text = button.whyOff ?? TranscriptWords.name(button, spoken: snapshot.spoken)
-            frame = CGRect(button.frame)
+            guard let button = snapshot.buttons.first(where: { $0.part == part }) else { return nil }
+            return (button.whyOff ?? TranscriptWords.name(button, spoken: snapshot.spoken), CGRect(button.frame))
         case .message:
-            guard let note = snapshot.note else { return }
-            text = TranscriptWords.message(note.message)
-            frame = CGRect(note.frame)
+            guard let note = snapshot.note else { return nil }
+            return (TranscriptWords.message(note.message), CGRect(note.frame))
         }
-        let place = controls.view.convert(frame, from: view)
+    }
+
+    private func showTooltip() {
+        tooltipTimer = nil
+        guard let tip, tip == tipUnderPointer(), !controls.menuOpen, let shown = content(of: tip) else { return }
+        tipText = shown.text
+        let place = controls.view.convert(shown.frame, from: view)
         controls.view.tooltip.show(
-            text: text, withThumb: false, aspect: 16.0 / 9.0, anchorX: place.midX, barTop: place.minY,
+            text: shown.text, withThumb: false, aspect: 16.0 / 9.0, anchorX: place.midX, barTop: place.minY,
             containerWidth: controls.view.contentWidth)
     }
 
     private func hideTooltip() {
         tooltipTimer?.invalidate()
         tooltipTimer = nil
+        tipText = nil
         guard tip != nil else { return }
         tip = nil
         controls.view.tooltip.hide()
@@ -399,7 +424,7 @@ private final class SaveFormatPopUp: NSObject {
         let popUp = SaveFormatPopUp(panel: panel)
         popUp.button.addItems(withTitles: ["TXT", Strings.text(.subtitleFiles)])
         popUp.button.target = popUp
-        popUp.button.action = #selector(changed)
+        popUp.button.action = #selector(SaveFormatPopUp.changed)
         let label = NSTextField(labelWithString: Strings.openFilterLabel)
         let container = NSStackView(views: [label, popUp.button])
         container.orientation = .horizontal

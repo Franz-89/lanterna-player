@@ -50,6 +50,8 @@ final class PlayerWindow: NSWindow {
     var onAudioPanelChosen: ((CGFloat) -> Void)?
     /// The layout area's height when the user took an edge of the window.
     var heightAtResizeStart: CGFloat?
+    /// The panel opened or closed and the window has not taken the height for it yet (fullscreen).
+    var audioPanelPending = false
     /// The video window as it was when the audio window replaced it, to come back to.
     var videoFrameBeforeAudio: NSRect?
     /// The compact size has not been applied yet (fullscreen or zoomed window): it is, when they end.

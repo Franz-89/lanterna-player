@@ -52,6 +52,7 @@ extension ControlsController {
         guard spent || pressesAControl else { return false }
         // The gear gives the keyboard back to its button: the mouse closed it, so the focus goes.
         clearBarFocus()
+        if window.audioPanel != nil { transcript.blur() }
         reschedule()
         return true
     }

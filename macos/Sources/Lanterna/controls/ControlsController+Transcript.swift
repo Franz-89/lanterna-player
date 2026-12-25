@@ -34,9 +34,8 @@ extension ControlsController {
         switch event.type {
         case .keyDown: return transcript.handleKey(event)
         case .leftMouseDown, .rightMouseDown:
-            // A press elsewhere takes the keyboard away from the panel.
-            let panel = view.transcript
-            if !panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { transcript.blur() }
+            // A press anywhere, on the panel or off it, leaves the keys to the player.
+            transcript.blur()
             return false
         default: return false
         }

@@ -6,6 +6,14 @@ import LanternaCore
 final class TranscriptView: NSView {
     weak var owner: TranscriptController?
     private(set) var snapshot: TranscriptSnapshot?
+    /// The stand-ins of what the panel draws, kept by part between the queries of assistive technology so that its
+    /// cursor stays where it is.
+    private var kept: [ElementKey: TranscriptElement] = [:]
+
+    private enum ElementKey: Hashable {
+        case part(TranscriptPart)
+        case message
+    }
 
     /// How far the fill of a row goes beyond its words, into the padding of the panel.
     private static let rowBleed: CGFloat = 6
@@ -30,6 +38,8 @@ final class TranscriptView: NSView {
         let before = shape
         snapshot = new
         needsDisplay = true
+        // Nobody asked for the parts: nobody has to hear about them.
+        if !kept.isEmpty { _ = refreshElements() }
         if before != shape { NSAccessibility.post(element: self, notification: .layoutChanged) }
     }
 
@@ -140,20 +150,43 @@ final class TranscriptView: NSView {
     /// What exists in the panel: a change of it is a change of the accessibility tree.
     private var shape: [String] {
         guard let snapshot else { return [] }
-        return snapshot.rows.map { "\($0.index)" } + snapshot.buttons.map { "\($0.part)" } + [snapshot.note == nil ? "" : "note"]
+        var parts: [String] = snapshot.rows.map { "\($0.index)" }
+        parts += snapshot.buttons.map { "\($0.part)" }
+        if snapshot.note != nil { parts.append("note") }
+        return parts
     }
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { Strings.text(.transcript) }
-    override func accessibilityChildren() -> [Any]? { elements().map(\.1) }
+    override func accessibilityChildren() -> [Any]? { refreshElements() }
 
     /// The element of the part with the keyboard, for a screen reader to follow it.
-    func element(of part: TranscriptPart) -> NSAccessibilityElement? { elements().first { $0.0 == part }?.1 }
+    func element(of part: TranscriptPart) -> NSAccessibilityElement? {
+        _ = refreshElements()
+        return kept[.part(part)]
+    }
 
-    private func elements() -> [(TranscriptPart?, NSAccessibilityElement)] {
-        guard let snapshot else { return [] }
-        var found: [(TranscriptPart?, NSAccessibilityElement)] = []
+    /// Brings the stand-ins up to what the panel shows, in reading order.
+    private func refreshElements() -> [TranscriptElement] {
+        guard let snapshot else {
+            kept = [:]
+            return []
+        }
+        var now: [ElementKey: TranscriptElement] = [:]
+        var order: [TranscriptElement] = []
+        func add(_ key: ElementKey, _ part: TranscriptPart?, _ role: NSAccessibility.Role, _ label: String, _ rect: CGRect)
+            -> TranscriptElement {
+            let element = kept[key] ?? TranscriptElement(part: part, view: self)
+            element.setAccessibilityParent(self)
+            element.setAccessibilityFrame(screenFrame(of: rect))
+            element.setAccessibilityRole(role)
+            element.setAccessibilityLabel(label)
+            element.showFocus(part != nil && snapshot.focus == part)
+            now[key] = element
+            order.append(element)
+            return element
+        }
         let list = CGRect(snapshot.list)
         for row in snapshot.rows {
             let part = TranscriptPart.line(index: row.index)
@@ -163,23 +196,49 @@ final class TranscriptView: NSView {
             if place.isNull {
                 place = CGRect(x: list.minX, y: CGRect(row.frame).minY < list.minY ? list.minY : list.maxY, width: list.width, height: 0)
             }
-            let element = panelElement(role: .button, label: label, rect: place) { [weak self] in self?.owner?.activate(part) }
+            let element = add(.part(part), part, .button, label, place)
             element.setAccessibilitySelected(row.current)
-            found.append((part, element))
         }
         if let note = snapshot.note {
             let text = TranscriptWords.message(note.message)
-            found.append((nil, panelElement(role: .staticText, label: text, rect: CGRect(note.frame), value: text)))
+            let element = add(.message, nil, .staticText, text, CGRect(note.frame))
+            element.setAccessibilityValue(text)
         }
         for button in snapshot.buttons {
             let toggle = button.part == .showTranslations
-            let element = panelElement(
-                role: toggle ? .checkBox : .button, label: TranscriptWords.name(button, spoken: snapshot.spoken),
-                rect: CGRect(button.frame), value: toggle ? (button.on ? 1 : 0) : nil, enabled: button.enabled
-            ) { [weak self] in self?.owner?.activate(button.part) }
+            let element = add(
+                .part(button.part), button.part, toggle ? .checkBox : .button,
+                TranscriptWords.name(button, spoken: snapshot.spoken), CGRect(button.frame))
+            element.setAccessibilityValue(toggle ? NSNumber(value: button.on ? 1 : 0) : nil)
+            element.setAccessibilityEnabled(button.enabled)
             element.setAccessibilityHelp(button.whyOff)
-            found.append((button.part, element))
         }
-        return found
+        kept = now
+        return order
     }
+}
+
+/// The stand-in of one thing of the panel: it can be pressed and given the keyboard.
+final class TranscriptElement: NSAccessibilityElement {
+    private let part: TranscriptPart?
+    private weak var view: TranscriptView?
+
+    init(part: TranscriptPart?, view: TranscriptView) {
+        self.part = part
+        self.view = view
+        super.init()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let part else { return false }
+        view?.owner?.activate(part)
+        return true
+    }
+
+    override func setAccessibilityFocused(_ accessibilityFocused: Bool) {
+        if accessibilityFocused, let part { view?.owner?.focus(part) }
+    }
+
+    /// Says where the panel's keyboard is, past the request above.
+    func showFocus(_ focused: Bool) { super.setAccessibilityFocused(focused) }
 }

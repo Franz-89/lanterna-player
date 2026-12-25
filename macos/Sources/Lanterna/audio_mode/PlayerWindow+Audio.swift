@@ -37,6 +37,7 @@ extension PlayerWindow {
                 onAudioPanelChanged?()
             }
             audioFitPending = false
+            audioPanelPending = false
             liftAudioSizeLimits()
             // The next video is fitted again, inside the window the previous one had.
             restoredFrame = videoFrameBeforeAudio ?? restoredFrame
@@ -48,11 +49,12 @@ extension PlayerWindow {
     }
 
     /// Opens the panel under the compact player, at the remembered height, or closes it: the window grows or
-    /// shrinks downward. Nothing happens in the other layouts.
+    /// shrinks downward, also when zoomed; in full screen when that ends. Nothing happens in the other layouts.
     func setAudioPanel(open: Bool) {
         guard windowLayout == .compact, open != (audioPanel != nil) else { return }
         audioPanel = open ? rememberedPanelHeight?() ?? CGFloat(Theme.audioPanelDefaultH) : nil
         onAudioPanelChanged?()
+        audioPanelPending = true
         fitToAudio()
     }
 
@@ -88,21 +90,25 @@ extension PlayerWindow {
         runDeferredFit()
     }
 
-    /// Gives the window the compact size at its current position.
+    /// Gives the window the compact size at its current position. A zoomed window keeps its size until it is not,
+    /// but for the height of a panel just opened or closed.
     private func fitToAudio() {
         guard windowLayout == .compact, !isPip else { return }
-        guard !styleMask.contains(.fullScreen), !isZoomed else {
+        let zoomed = isZoomed
+        guard !styleMask.contains(.fullScreen), !zoomed || audioPanelPending else {
             audioFitPending = true
             return
         }
-        audioFitPending = false
+        audioPanelPending = false
+        // The width of a zoomed window stays: what waits for the zoom to end still does.
+        if !zoomed { audioFitPending = false }
         let titleBar = titleBarHeight
         guard let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
         let limits = AudioGeometry.heightLimits(titleBar: titleBar, area: area, panelOpen: audioPanel != nil)
         contentMinSize = NSSize(width: Theme.audioWindowMinW, height: limits.min)
         contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: limits.max)
         let target = AudioGeometry.frame(
-            current: frame, titleBar: titleBar, requestedWidth: audioWidth, area: area, panel: audioPanel)
+            current: frame, titleBar: titleBar, requestedWidth: zoomed ? frame.width : audioWidth, area: area, panel: audioPanel)
         if target != frame { sizeByApp { setFrame(target, display: true) } }
     }
 

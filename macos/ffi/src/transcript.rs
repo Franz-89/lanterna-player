@@ -15,11 +15,11 @@ use lanterna_core::common::time_format::format_clock;
 use lanterna_core::panels::transcript::{
     Message, Notice, Outcome, PanelKey, Part, TranscriptPanel, View,
 };
-use lanterna_core::settings::Settings;
 use lanterna_core::subtitles::controller::Notice as SubtitleNotice;
 use lanterna_core::transcript::controller::{Action, Controller, Input, Media};
 use lanterna_core::transcript::lines::{Line, to_txt};
 use lanterna_core::transcript::save::{self, Format, suggested_name};
+use lanterna_core::transcript::shell::{Loads, News, news, worth_saying};
 
 use crate::menu;
 use crate::speech::logic;
@@ -31,67 +31,6 @@ use crate::{LayoutRect, MenuEntry};
 const MARGIN: usize = 8;
 
 // ----- what the transcript keeps between two reports
-
-/// The load the controller counts by, as it was last told, and whether another file is being opened.
-#[derive(Default)]
-struct Loads {
-    number: u64,
-    opening: bool,
-}
-
-impl Loads {
-    /// True when the panel shows, or is about to show, another file than before.
-    fn told(&mut self, input: &Input<'_>) -> bool {
-        // The next file of a list comes without having been announced.
-        let another = match *input {
-            Input::Opening { .. } | Input::Closed { .. } => true,
-            Input::Loaded { file, .. } => file != self.number,
-            _ => false,
-        };
-        match *input {
-            Input::Opening { file } => (self.number, self.opening) = (file, true),
-            Input::OpenRefused { loading } => self.opening &= loading,
-            Input::Loaded { file, .. } | Input::Closed { file } => {
-                (self.number, self.opening) = (file, false);
-            }
-            _ => {}
-        }
-        another
-    }
-
-    /// The number to tell the loaded file again with, for the controller to take it as the same one; `None`
-    /// while another file is being opened.
-    fn again(&self) -> Option<u64> {
-        (!self.opening).then_some(self.number)
-    }
-}
-
-/// What a report of the player says about the loaded file that the controller has not heard.
-#[derive(Debug, PartialEq)]
-enum News {
-    /// The length became known: the file is told again, as the load of this number.
-    Length(u64),
-    Stream(u32),
-}
-
-fn news(
-    media: &Media,
-    duration: f64,
-    same_path: bool,
-    stream: Option<u32>,
-    again: Option<u64>,
-) -> Option<News> {
-    if media.duration <= 0.0
-        && duration > 0.0
-        && same_path
-        && let Some(number) = again
-    {
-        return Some(News::Length(number));
-    }
-    stream
-        .filter(|_| stream != media.audio_index)
-        .map(News::Stream)
-}
 
 /// The loaded file, as the player reports it.
 pub(crate) struct Loaded {
@@ -157,20 +96,6 @@ impl Transcription {
             }
         }
     }
-}
-
-/// Writes the language chosen among `actions` into `settings`; true when there was one. It comes before
-/// anything else of them: the next `Surroundings` of the controller must carry it, or the old language comes
-/// back and drops the translation just asked for.
-pub(crate) fn keep_language(settings: &mut Settings, actions: &[Action]) -> bool {
-    let mut kept = false;
-    for action in actions {
-        if let Action::KeepTranscriptLanguage(code) = action {
-            settings.transcript_language = Some(code.clone());
-            kept = true;
-        }
-    }
-    kept
 }
 
 // ----- the panel
@@ -394,28 +319,6 @@ pub(crate) struct Saving {
     translations: bool,
 }
 
-/// The ids of what Copy and Save came to: they are announced when they show, not as states.
-const NOTICES: [&str; 4] = [
-    "transcript_copied",
-    "transcript_copy_failed",
-    "transcript_saved",
-    "transcript_save_failed",
-];
-
-/// What to tell a screen reader when the panel says `now` and it was last told `said`: the message to
-/// announce and what it has been told then. A percent that moves is the same message.
-fn worth_saying(said: Option<Message>, now: Option<Message>) -> (Option<Message>, Option<Message>) {
-    let same = |a: Message, b: Message| match (a, b) {
-        (Message::Percent(a, _), Message::Percent(b, _)) => a == b,
-        (a, b) => a == b,
-    };
-    match now {
-        Some(Message::Text(id)) if NOTICES.contains(&id) => (None, said),
-        Some(now) if said.is_some_and(|said| same(said, now)) => (None, Some(now)),
-        now => (now, now),
-    }
-}
-
 fn by_id(id: &'static str) -> String {
     strings::by_id(id).to_string()
 }
@@ -499,9 +402,10 @@ impl SpeechController {
     /// `transcript_refresh`.
     pub fn transcript_open(&self, width: f64, height: f64) {
         let model = TranscriptPanel::new(width as f32, height as f32);
+        let file = lock(&self.shared.state).transcript.files;
         *lock(&self.shared.panel) = Some(Panel {
             model,
-            file: lock(&self.shared.state).transcript.files,
+            file,
             said: None,
         });
     }
@@ -565,9 +469,10 @@ impl SpeechController {
         model.hot.map(Into::into)
     }
 
-    /// A press on the panel.
+    /// A press anywhere on the panel: the pointer has it, so the focus ring goes and the keys are the player's.
     pub fn transcript_press(&self, x: f64, y: f64) {
         if let Some(panel) = lock(&self.shared.panel).as_mut() {
+            panel.model.focus_visible = false;
             panel.model.pressed = panel.model.hit(x as f32, y as f32);
         }
     }
@@ -685,7 +590,6 @@ impl SpeechController {
         notice: TranscriptNotice,
         measurer: Arc<dyn TextMeasurer>,
     ) -> TranscriptNoticeText {
-        let id = NOTICES[notice as usize];
         let notice = Notice::from(notice);
         let shown = lock(&self.shared.panel)
             .as_mut()
@@ -695,7 +599,7 @@ impl SpeechController {
             })
             .is_some();
         TranscriptNoticeText {
-            text: by_id(id),
+            text: by_id(notice.id()),
             shown,
         }
     }

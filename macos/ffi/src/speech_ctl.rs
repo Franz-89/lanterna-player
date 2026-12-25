@@ -28,6 +28,7 @@ use lanterna_core::subtitles::controller::{
 use lanterna_core::subtitles::driver::{Driver, PlayerJob};
 use lanterna_core::transcript::controller as transcript;
 use lanterna_core::transcript::controller::Owner;
+use lanterna_core::transcript::shell::keep_language;
 
 mod hardware;
 mod messages;
@@ -43,7 +44,7 @@ use crate::speech::platform::MacPlatform;
 use crate::speech::{
     self, AskKind, Dirs, Events, Fail, Phase, Question, SpeechEvent, TPhase, TranslateEvent,
 };
-use crate::transcript::{Panel, Saving, Transcription, keep_language};
+use crate::transcript::{Panel, Saving, Transcription};
 use crate::{Player, Settings, Track};
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
