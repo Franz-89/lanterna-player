@@ -4749,3 +4749,114 @@ fn a_recording_that_turns_interlaced_shows_no_combs() {
         }
     });
 }
+
+/// A phone writes its spatial sound twice, in AAC and in a format of its own that `ffmpeg` cannot
+/// decode, as television does with AC-4.
+#[test]
+fn a_sound_track_nothing_decodes_is_left_out_and_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let first = moving(&ffmpeg, dir.path(), "aac");
+        let mut wrong = Vec::new();
+        // Of two tracks the second becomes AC-4 by its name; then the only one.
+        for (tracks, name) in [(2, "two.mp4"), (1, "one.mp4")] {
+            let source = dir.path().join(name);
+            let maps = ["-map", "0:v", "-map", "0:a", "-map", "0:a", "-c", "copy"];
+            let args = match tracks {
+                2 => &maps[..],
+                _ => &["-c", "copy"],
+            };
+            run(&ffmpeg, &first, args, &source);
+            let mut bytes = fs::read(&source).unwrap();
+            for (old, new) in [(b"mp4a", b"ac-4"), (b"esds", b"free")] {
+                let at = (0..bytes.len() - 4).rfind(|&at| &bytes[at..at + 4] == old);
+                let at = at.unwrap();
+                bytes[at..at + 4].copy_from_slice(new);
+            }
+            fs::write(&source, bytes).unwrap();
+            for (format, quality) in [
+                (Format::Mkv, Quality::High),
+                (Format::WebM, Quality::High),
+                (Format::Mov, Quality::Medium),
+                (Format::Mp4, Quality::Medium),
+            ] {
+                let out = tempfile::tempdir().unwrap();
+                let files = std::slice::from_ref(&source);
+                let summary = videos(&ffmpeg, &lib, files, format, quality, out.path());
+                let what = format!("{name} to {format:?}");
+                if tracks == 1 {
+                    match &summary.failed[..] {
+                        [
+                            (_, Failure::Refused(Refusal::Unreadable(_) | Refusal::NeedsHardware)),
+                        ] => {}
+                        other => wrong.push(format!("{what}: {other:?}")),
+                    }
+                    continue;
+                }
+                if !matches!(
+                    summary.failed[..],
+                    [] | [(_, Failure::Refused(Refusal::NeedsHardware))]
+                ) {
+                    wrong.push(format!("{what}: {:?}", summary.failed));
+                    continue;
+                }
+                let Some(made) = only_made(&summary, format) else {
+                    continue;
+                };
+                assert_eq!(lost(&summary), [Loss::SoundTracks], "{what}");
+                assert_eq!(
+                    header(&ffmpeg, &made).matches("Audio:").count(),
+                    1,
+                    "{what}"
+                );
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// The header of a clip in H.263 says no size where mpv looks for it; its pictures do.
+#[test]
+fn a_clip_whose_header_says_no_size_is_converted() {
+    with_tools(|ffmpeg, lib| {
+        let source = fixture("h263.3gp");
+        for format in [Format::WebM, Format::Mp4, Format::Gif] {
+            let out = tempfile::tempdir().unwrap();
+            let files = std::slice::from_ref(&source);
+            let summary = videos(&ffmpeg, &lib, files, format, Quality::High, out.path());
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            assert!(header(&ffmpeg, &made).contains("176x144"), "{format:?}");
+        }
+    });
+}
+
+/// No format here keeps the transparency of a picture that is encoded again.
+#[test]
+fn a_picture_that_is_no_longer_see_through_is_told() {
+    with_tools(|ffmpeg, lib| {
+        for (name, copied) in [
+            ("alpha-prores.mov", Format::Mkv),
+            ("alpha-qtrle.mov", Format::Mkv),
+            ("alpha-vp9.webm", Format::Mkv),
+        ] {
+            let source = fixture(name);
+            for (format, quality) in [
+                (copied, Quality::High),
+                (Format::WebM, Quality::Medium),
+                (Format::Gif, Quality::High),
+            ] {
+                let out = tempfile::tempdir().unwrap();
+                let files = std::slice::from_ref(&source);
+                let summary = videos(&ffmpeg, &lib, files, format, quality, out.path());
+                only_made(&summary, format);
+                let told: &[Loss] = match (format, quality) {
+                    (Format::Mkv, Quality::High) => &[],
+                    _ => &[Loss::Alpha],
+                };
+                assert_eq!(lost(&summary), told, "{name} to {format:?}");
+            }
+        }
+    });
+}

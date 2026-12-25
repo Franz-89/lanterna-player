@@ -123,6 +123,8 @@ pub struct VideoFacts {
     /// Of the main video, as mpv names it (`yuv420p10`); `None` when nothing says.
     pub pixel_format: Option<String>,
     pub colour: Colour,
+    /// The main video is see-through, or may be.
+    pub alpha: bool,
     /// Of MP4 and MOV; other containers' are not known.
     pub data: DataTracks,
     /// The stream numbers of the videos and sound tracks of which the file holds more than it shows, as
@@ -466,6 +468,14 @@ impl Load<'_> {
                     .get_property_string(&format!("video-params/{name}"))
                     .unwrap_or_default()
             };
+            video_facts.alpha = pixel_format.is_some_and(has_alpha);
+            // Some headers say no size, as those of H.263 in MP4. Casting is told what the header says.
+            if let Some(picture) = &mut media.video
+                && (picture.width == 0 || picture.height == 0)
+            {
+                let side = |name| param(name).parse().unwrap_or(0);
+                (picture.width, picture.height) = (side("w"), side("h"));
+            }
             video_facts.peak_nits = param("max-luma")
                 .parse::<f64>()
                 .ok()
@@ -635,10 +645,25 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
         video.data = data::tracks(&mut file, facts.bytes);
         video.cut = edits::cut(&mut file, facts.bytes);
     }
+    if matches!(facts.media.container, Container::Matroska | Container::WebM)
+        && let Ok(mut file) = fs::File::open(path)
+    {
+        // The decoder reads the picture without it.
+        video.alpha |= matroska::alpha(&mut file, facts.bytes);
+    }
     if facts.media.container == Container::Matroska {
         video.attachments = fs::File::open(path)
             .map_or(0, |mut file| matroska::attachments(&mut file, facts.bytes));
     }
+}
+
+/// Whether a pixel format of mpv holds how much is seen through each pixel.
+fn has_alpha(pixels: &str) -> bool {
+    [
+        "yuva", "gbrap", "rgba", "bgra", "argb", "abgr", "ya", "ayuv", "vuya",
+    ]
+    .iter()
+    .any(|start| pixels.starts_with(start))
 }
 
 /// How long the picture of `track` plays: what MP4 and its like say of each track, or the tag that

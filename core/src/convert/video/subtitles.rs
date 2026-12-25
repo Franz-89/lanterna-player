@@ -75,7 +75,10 @@ pub(super) fn subtitles(
             _ if *codec == SubCodec::MovText => SubtitleTo::Copy,
             _ => SubtitleTo::MovText,
         };
-        if format != Format::Mkv && *codec == SubCodec::Ass {
+        // Where its lines stand, which the header does not say of WebVTT, has no place in MP4.
+        let styled =
+            *codec == SubCodec::Ass || *codec == SubCodec::WebVtt && to == SubtitleTo::MovText;
+        if format != Format::Mkv && styled {
             lost.push(Loss::SubtitleStyle);
         }
         kept.push(SubtitleAction { stream, to });

@@ -148,6 +148,9 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
     if facts.video_facts.other_videos > 0 {
         lost.push(Loss::OtherVideos);
     }
+    if facts.video_facts.alpha {
+        lost.push(Loss::Alpha);
+    }
     if curve.is_some() {
         lost.push(Loss::Hdr);
     }

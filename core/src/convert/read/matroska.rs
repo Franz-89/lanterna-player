@@ -1,4 +1,5 @@
-//! The fonts attached to a Matroska file: mpv lists attachments only when they are pictures.
+//! What mpv does not say of a Matroska file: the fonts attached to it, as it lists attachments only when
+//! they are pictures, and whether its video is see-through.
 
 use std::io::{Read, Seek};
 
@@ -10,14 +11,52 @@ const ID_ATTACHMENTS: u32 = 0x1941_A469;
 const ID_ATTACHED_FILE: u32 = 0x61A7;
 const ID_FILE_MIME_TYPE: u32 = 0x4660;
 const ID_FILE_NAME: u32 = 0x466E;
+const ID_VIDEO: u32 = 0xE0;
+const ID_ALPHA_MODE: u32 = 0x53C0;
 /// Longest `SeekHead`, MIME type and name that are read.
 const MAX_SEEK_HEAD: u64 = 16 * 1024;
 const MAX_TEXT: u64 = 1024;
+/// Largest description of the tracks that is read.
+const MAX_TRACKS: u64 = 4 * 1024 * 1024;
 
 /// How many fonts are attached to the Matroska file in `r`, of `len` bytes; 0 when it is not one
 /// or cannot be read. Only headers are read, not the files.
 pub(super) fn attachments<R: Read + Seek>(r: &mut R, len: u64) -> usize {
     find(r, len).map_or(0, |(start, end)| count(r, start, end))
+}
+
+/// Whether the first video of the Matroska file in `r`, of `len` bytes, comes with how much is seen
+/// through it, which VP8 and VP9 hold beside the picture.
+pub(super) fn alpha<R: Read + Seek>(r: &mut R, len: u64) -> bool {
+    let Some(tracks) = tracks(r, len) else {
+        return false;
+    };
+    let mode = |(_, track): (u32, &[u8])| {
+        let (_, video) = ebml_iter(track).take(256).find(|e| e.0 == ID_VIDEO)?;
+        let mode = ebml_iter(video).take(256).find(|e| e.0 == ID_ALPHA_MODE);
+        Some(mode.is_some_and(|(_, mode)| uint(mode) != 0))
+    };
+    ebml_iter(&tracks)
+        .take(MAX_STEPS)
+        .filter(|e| e.0 == ID_TRACK_ENTRY)
+        .find_map(mode)
+        .unwrap_or(false)
+}
+
+/// The body of the `Tracks` element, which comes before the clusters.
+fn tracks<R: Read + Seek>(r: &mut R, len: u64) -> Option<Vec<u8>> {
+    let (mut pos, end, _) = find_segment(r, len)?;
+    for _ in 0..MAX_STEPS {
+        let e = ebml_at(r, pos, end).filter(|e| e.id != ID_CLUSTER)?;
+        let (start, size) = (pos.checked_add(e.hdr)?, e.size?);
+        if e.id == ID_TRACKS {
+            return (size <= MAX_TRACKS)
+                .then(|| read_at(r, start, size, len))
+                .flatten();
+        }
+        pos = start.checked_add(size)?;
+    }
+    None
 }
 
 /// Where the body of the `Attachments` element starts and ends.
@@ -171,6 +210,24 @@ mod tests {
         assert_eq!(counted(b"not a Matroska file at all".to_vec()), 0);
         let by_name = named("Sign.OTF", "application/octet-stream");
         assert_eq!(counted(file(&element(ID_ATTACHMENTS, &by_name))), 1);
+    }
+
+    #[test]
+    fn a_video_beside_which_its_transparency_is_held_is_known() {
+        let track = |mode: Option<u8>| {
+            let mut video = element(0xB0, &[64]);
+            video.extend(mode.map_or(Vec::new(), |mode| element(ID_ALPHA_MODE, &[mode])));
+            let sound = element(ID_TRACK_ENTRY, &element(ID_TRACK_NUMBER, &[1]));
+            let picture = element(ID_TRACK_ENTRY, &element(ID_VIDEO, &video));
+            let tracks = element(ID_TRACKS, &[sound, picture].concat());
+            file(&[tracks, element(ID_CLUSTER, &[0; 8])].concat())
+        };
+        for (mode, expected) in [(Some(1), true), (Some(0), false), (None, false)] {
+            let bytes = track(mode);
+            let len = bytes.len() as u64;
+            assert_eq!(alpha(&mut Cursor::new(bytes), len), expected, "{mode:?}");
+        }
+        assert!(!alpha(&mut Cursor::new(b"nothing".to_vec()), 7));
     }
 
     #[test]

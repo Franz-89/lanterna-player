@@ -430,6 +430,9 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
     if dolby_dropped && facts.video_facts.dolby_vision.is_some() {
         lost.push(Loss::DolbyVision);
     }
+    if matches!(video, Some(VideoAction::Encode(_))) && facts.video_facts.alpha {
+        lost.push(Loss::Alpha);
+    }
     // The muxer of MOV writes no mark of a sphere.
     if format == Format::Mov && facts.video_facts.spherical {
         lost.push(Loss::Spherical);
@@ -501,6 +504,9 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
             .all(|action| matches!(action, AudioAction::Copy { .. }));
     if copy && untouched && choice.quality == Quality::High && is_already(facts, format) {
         return Plan::Skip(Skip::SameFormat);
+    }
+    if let (Some(codec), []) = (&sound.unread, &sound.actions[..]) {
+        return Plan::Refuse(Refusal::Unreadable(format!("no decoder for {codec:?}")));
     }
 
     let lane = match &video {
@@ -850,6 +856,8 @@ struct Sounds {
     /// Bits a second of the tracks encoded again, as they were and as they will be.
     replaced: u64,
     added: u64,
+    /// The codec of a track left out, as nothing reads it.
+    unread: Option<String>,
 }
 
 /// `None` when a track needs an encoder the build has not.
@@ -859,15 +867,28 @@ fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities, copy: bool) ->
         lost: Vec::new(),
         replaced: 0,
         added: 0,
+        unread: None,
     };
     for (track, stream) in facts.audio.iter().zip(&facts.media.audio) {
         let at = track.ff_index;
         let copy = copy && !shows_what_was_cut(facts, choice.format, at);
+        // mpv reads Matroska by itself, and has no name for some codecs that `ffmpeg` does read.
+        let matroska = matches!(facts.media.container, Container::Matroska | Container::WebM);
+        let reads = caps.decodes(&track.codec_name) || matroska && track.codec_name.is_empty();
+        // What came out of Matroska goes back into it. Of other sources its muxer refuses what is
+        // not read here, and no player was seen to play a copy.
+        let copy = copy && (reads || matroska);
         if copy
             && choice.quality == Quality::High
             && copies_audio(choice.format, &stream.codec, &track.codec_name)
         {
             sounds.actions.push(AudioAction::Copy { stream: at });
+            continue;
+        }
+        if !reads {
+            sounds.replaced += track.bitrate.unwrap_or(0);
+            sounds.lost.push(Loss::SoundTracks);
+            sounds.unread = Some(track.codec_name.clone());
             continue;
         }
         // At High what Matroska refuses of PCM stays without loss, as does what is not to be copied.

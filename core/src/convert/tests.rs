@@ -229,3 +229,26 @@ fn the_name_of_a_file_says_its_kind() {
     assert_eq!(kind("a.glb"), None);
     assert_eq!(kind("a"), None);
 }
+
+#[test]
+fn the_codecs_that_can_be_read_are_listed_by_both_names() {
+    let text = "Decoders:\n V..... = Video\n ------\n\
+                \x20A....D aac                  AAC (Advanced Audio Coding)\n\
+                \x20A....D dca                  DCA (DTS Coherent Acoustics) (codec dts)\r\n\
+                \x20A....D apac                 Marian's A-pac audio\n";
+    let mut caps = Capabilities::from_lists("", "");
+    // Not known: nothing is left out for it.
+    assert!(caps.decodes("ac4"));
+    caps.decoders = parse_decoder_list(text);
+    for (codec, reads) in [
+        ("aac", true),
+        ("dts", true),
+        ("dca", true),
+        ("apac", true),
+        ("apple_apac", false),
+        ("ac4", false),
+        ("", false),
+    ] {
+        assert_eq!(caps.decodes(codec), reads, "{codec}");
+    }
+}

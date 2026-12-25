@@ -885,9 +885,11 @@ fn the_webvtt_of_a_webm_file_is_kept() {
         ] {
             let work = work(&facts, format, Quality::Medium, &AMF);
             let kept: Vec<_> = streams(&work).subtitles.iter().map(|s| s.to).collect();
+            // Its lines may have a place on the picture, which MP4 has no way to say.
+            let lost = (to == SubtitleTo::MovText).then_some(Loss::SubtitleStyle);
             assert_eq!(
-                (kept, work.lost.as_slice()),
-                (vec![to], &[][..]),
+                (kept, work.lost),
+                (vec![to], Vec::from_iter(lost)),
                 "{format:?}"
             );
         }
@@ -1355,4 +1357,47 @@ fn a_picture_that_may_turn_interlaced_is_watched_for_it() {
         let found = streams(&work).encoded().unwrap().deinterlace;
         assert_eq!(found, expected, "{codec:?}");
     }
+}
+
+#[test]
+fn a_sound_track_nothing_reads_is_left_out() {
+    use AudioCodec::*;
+    let mut caps = caps();
+    caps.decoders = ["aac", "h264"].map(String::from).into();
+    let plan = |facts: &MediaFacts, format, quality| {
+        plan_video(facts, Choice { format, quality }, &caps, &AMF)
+    };
+    let mut two = film();
+    add_sound(&mut two, Other("ac4".into()), "ac4");
+    let mut one = film();
+    (one.audio, one.media.audio) = (vec![two.audio[1].clone()], vec![two.media.audio[1].clone()]);
+    let mut matroska = two.clone();
+    matroska.media.container = Container::Matroska;
+    let kept = |plan: Plan| match plan {
+        Plan::Work(work) => (streams(&work).audio.len(), work.lost),
+        other => panic!("no work: {other:?}"),
+    };
+    let left_out = (1, vec![Loss::SoundTracks]);
+    for format in [Format::Mp4, Format::Mkv, Format::Mov, Format::WebM] {
+        for quality in [Quality::High, Quality::Medium] {
+            assert_eq!(kept(plan(&two, format, quality)), left_out, "{format:?}");
+            let refused = plan(&one, format, quality);
+            assert!(
+                matches!(refused, Plan::Refuse(Refusal::Unreadable(_))),
+                "{refused:?}"
+            );
+        }
+    }
+    // What Matroska held goes back into it as it is.
+    assert_eq!(
+        kept(plan(&matroska, Format::Mkv, Quality::High)),
+        (2, vec![])
+    );
+    assert_eq!(kept(plan(&matroska, Format::Mkv, Quality::Small)), left_out);
+    // A codec mpv has no name for is not said to be unreadable where mpv reads the file by itself.
+    matroska.audio[1].codec_name = String::new();
+    assert_eq!(
+        kept(plan(&matroska, Format::Mp4, Quality::High)),
+        (2, vec![])
+    );
 }

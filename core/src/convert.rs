@@ -60,11 +60,14 @@ pub enum Destination {
 pub struct Capabilities {
     encoders: HashSet<String>,
     muxers: HashSet<String>,
+    /// The codecs of sound and pictures it reads, by the names of codecs and of decoders. Empty when that is
+    /// not known.
+    decoders: HashSet<String>,
     room: Room,
 }
 
 impl Capabilities {
-    /// Asks `ffmpeg` for its encoders and muxers, both at once. It waits for the program, so it is not
+    /// Asks `ffmpeg` for its encoders, decoders and muxers, all at once. It waits for the program, so it is not
     /// for the interface thread. A list that cannot be read is empty, and no format needing it is offered.
     pub fn probe(ffmpeg: &Path) -> Capabilities {
         let list = |option: &str| {
@@ -77,11 +80,18 @@ impl Capabilities {
                 }
             }
         };
-        let (encoders, muxers) = thread::scope(|scope| {
+        let (encoders, muxers, decoders) = thread::scope(|scope| {
             let muxers = scope.spawn(|| list("-muxers"));
-            (list("-encoders"), muxers.join().unwrap_or_default())
+            let decoders = scope.spawn(|| list("-decoders"));
+            let encoders = list("-encoders");
+            (
+                encoders,
+                muxers.join().unwrap_or_default(),
+                decoders.join().unwrap_or_default(),
+            )
         });
         Capabilities {
+            decoders: parse_decoder_list(&decoders),
             room: Room::now(),
             ..Capabilities::from_lists(&encoders, &muxers)
         }
@@ -91,8 +101,14 @@ impl Capabilities {
         Capabilities {
             encoders: parse_encoder_list(encoders),
             muxers: parse_muxer_list(muxers),
+            decoders: HashSet::new(),
             room: Room::default(),
         }
+    }
+
+    /// Whether a track of `codec`, the name mpv gives it, can be read.
+    fn decodes(&self, codec: &str) -> bool {
+        self.decoders.is_empty() || self.decoders.contains(codec)
     }
 
     /// The formats offered for files of `kind`: only what works today.
@@ -130,6 +146,18 @@ impl Capabilities {
         };
         encoders.iter().all(|&name| self.encoders.contains(name)) && self.muxers.contains(muxer)
     }
+}
+
+/// The names of the decoders in the output of `ffmpeg -decoders`, with those of their codecs, which a line
+/// ends with where the two differ: ` A....D dca   DCA (DTS Coherent Acoustics) (codec dts)`.
+fn parse_decoder_list(text: &str) -> HashSet<String> {
+    let codecs = text.lines().filter_map(|line| {
+        let (_, codec) = line.trim_end().strip_suffix(')')?.rsplit_once("(codec ")?;
+        Some(codec.to_string())
+    });
+    let mut names = parse_encoder_list(text);
+    names.extend(codecs);
+    names
 }
 
 /// Muxer names from the output of `ffmpeg -muxers`.
