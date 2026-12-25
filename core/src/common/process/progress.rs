@@ -150,15 +150,29 @@ const DAMAGED: [&str; 3] = [
 ];
 
 /// Why an input could not be read, from the line ffmpeg says it with. It takes such an error for the
-/// end of the input and may end well.
-fn read_error(stderr: &[u8]) -> Option<String> {
-    String::from_utf8_lossy(stderr)
-        .split(['\r', '\n'])
-        .filter(|line| line.starts_with("[in#"))
-        .filter_map(|line| line.split_once("] Error during demuxing: "))
-        .map(|(_, reason)| reason.trim_end())
-        .find(|reason| !DAMAGED.contains(reason))
-        .map(str::to_string)
+/// end of the input and may end well. FFmpeg 6.1 and later say it as
+/// `[in#…] Error during demuxing: <reason>`, earlier ones as `<input>: <reason>`, the input being the
+/// argument after `-i`: the whole of it, whatever words its name holds.
+fn read_error(stderr: &[u8], args: &[OsString]) -> Option<String> {
+    let inputs: Vec<&[u8]> = args
+        .windows(2)
+        .filter(|pair| pair[0] == "-i")
+        .map(|pair| pair[1].as_encoded_bytes())
+        .collect();
+    let reason = |line: &[u8]| {
+        let said = if line.starts_with(b"[in#") {
+            let line = String::from_utf8_lossy(line);
+            line.split_once("] Error during demuxing: ")?.1.to_string()
+        } else {
+            let after = inputs
+                .iter()
+                .find_map(|&input| line.strip_prefix(input)?.strip_prefix(b": "))?;
+            String::from_utf8_lossy(after).into_owned()
+        };
+        let said = said.trim_end();
+        (!DAMAGED.contains(&said)).then(|| said.to_string())
+    };
+    stderr.split(|&b| b == b'\r' || b == b'\n').find_map(reason)
 }
 
 /// Runs ffmpeg to the end. No total limit: it is stopped when `out_time_us`, `frame` and
@@ -203,7 +217,7 @@ pub(crate) fn run_progress(
     if says_disk_full(&stderr) {
         return Err(DISK_FULL.into());
     }
-    if let Some(reason) = read_error(&stderr) {
+    if let Some(reason) = read_error(&stderr, args) {
         return Err(format!("{UNREADABLE}{reason}"));
     }
     if status.success() {

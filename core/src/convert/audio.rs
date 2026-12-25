@@ -9,6 +9,7 @@ use crate::cast::media::Container;
 
 /// Room in an estimate for headers, tags and the padding of an encoder.
 const OVERHEAD: u64 = 64 * 1024;
+
 /// The plan for a WAV of the sound of `facts`: 16-bit PCM from the default track, or the first one.
 pub(super) fn wav(facts: &MediaFacts) -> Plan {
     let tracks = &facts.media.audio;

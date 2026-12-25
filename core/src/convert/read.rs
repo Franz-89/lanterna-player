@@ -307,8 +307,9 @@ impl Load<'_> {
         Ok(if wide { 24 } else { 16 })
     }
 
-    /// The value of `property` once a decoder gives it; `None` when none does: at once when the
-    /// file ends or `selection` has no track left, else after [`DECODE_LIMIT`].
+    /// The value of `property` once a decoder gives it; `None` when none does: at once when
+    /// `selection` has no track left or the file is closed, which `keep-open` does not let its end
+    /// do, else after [`DECODE_LIMIT`].
     fn decoded(&mut self, property: &str, selection: &str) -> Result<Option<String>, Failure> {
         let deadline = Instant::now() + DECODE_LIMIT;
         loop {
