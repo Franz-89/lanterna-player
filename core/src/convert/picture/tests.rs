@@ -230,6 +230,11 @@ fn readers_are_kept_from_file_to_file_and_are_no_more_than_work_at_once() {
     assert!(readers_of(&cache).len() <= 3, "{:?}", readers_of(&cache));
     readers.close();
     assert_eq!(readers_of(&cache), Vec::<String>::new());
+    // One that comes later starts its own.
+    convert("later".into());
+    assert_eq!(readers_of(&cache).len(), 1);
+    readers.close();
+    assert_eq!(readers_of(&cache), Vec::<String>::new());
 }
 
 #[test]

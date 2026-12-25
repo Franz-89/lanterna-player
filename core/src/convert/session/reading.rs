@@ -313,8 +313,11 @@ pub(super) fn scan(dir: &Path, kinds: &[Kind]) -> Vec<(PathBuf, Kind, OsString)>
             })
         })
         .collect();
+    if files.iter().any(|(_, kind, _)| kinds.contains(kind)) {
+        files.retain(|(_, kind, _)| kinds.contains(kind));
+    }
     // The clip of a Live Photo goes with its photo, which says it is left behind: it is left out
-    // before the kinds are looked at, as the photo may not be of them.
+    // only when the photo is listed too.
     let mut photos: HashMap<OsString, Vec<PathBuf>> = HashMap::new();
     for (path, kind, _) in &files {
         if *kind == Kind::Picture {
@@ -329,9 +332,6 @@ pub(super) fn scan(dir: &Path, kinds: &[Kind]) -> Vec<(PathBuf, Kind, OsString)>
                     .any(|photo| clip_belongs_to(path, photo))
             })
     });
-    if files.iter().any(|(_, kind, _)| kinds.contains(kind)) {
-        files.retain(|(_, kind, _)| kinds.contains(kind));
-    }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files
 }

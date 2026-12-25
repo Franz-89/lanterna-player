@@ -178,7 +178,8 @@ pub(crate) trait Writer: Send + Sync {
         Ok(true)
     }
 
-    /// The batch has ended: what was kept from file to file can go.
+    /// The last picture of the batch has ended, or the batch itself: what was kept from picture to
+    /// picture can go. A picture may still come after it.
     fn close(&self) {}
 
     /// How many seconds of sound can be decoded from the stream `stream` of `source`, which takes
@@ -776,6 +777,7 @@ impl Batch {
     ) -> (Batch, End) {
         let board = Board {
             outcomes: files.iter().map(|_| None).collect(),
+            pictures: files.iter().filter(|f| f.1 == Kind::Picture).count(),
             ..Board::default()
         };
         let shared = Arc::new(Shared {
@@ -985,6 +987,8 @@ struct Board {
     /// One for each file; `None` for those that have not ended.
     outcomes: Vec<Option<Outcome>>,
     done: usize,
+    /// How many pictures have not ended.
+    pictures: usize,
     /// The files under way, and how much of each is done.
     running: Vec<(usize, f32)>,
     /// How many workers have a file they are writing.
@@ -1141,7 +1145,7 @@ impl Drop for End {
         if let Destination::Folder(folder) = &shared.dest {
             summary.folder_gone = !summary.failed.is_empty() && !folder.is_dir();
         }
-        let _ = catch_unwind(AssertUnwindSafe(|| shared.writer.close()));
+        shared.close_writer();
         // The waker is the application's.
         let _ = catch_unwind(AssertUnwindSafe(|| {
             self.events.push(Event::Finished(summary));
@@ -1688,7 +1692,19 @@ impl Shared {
         board.running.retain(|running| running.0 != index);
         board.outcomes[index] = Some(outcome);
         board.done += 1;
+        let picture = self.files[index].1 == Kind::Picture;
+        board.pictures -= usize::from(picture);
+        let last_picture = picture && board.pictures == 0;
         self.tell(board);
+        // The videos, which may take hours, start once this file has left the queue: they find the
+        // memory of the readers free.
+        if last_picture {
+            self.close_writer();
+        }
+    }
+
+    fn close_writer(&self) {
+        let _ = catch_unwind(AssertUnwindSafe(|| self.writer.close()));
     }
 
     fn tell(&self, mut board: std::sync::MutexGuard<'_, Board>) {

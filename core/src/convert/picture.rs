@@ -193,7 +193,7 @@ impl Readers {
         export::write(&picture?, choice, encoders, output, cancel)
     }
 
-    /// Ends the readers kept.
+    /// Ends the readers kept; a picture that comes later starts another.
     pub(super) fn close(&self) {
         let idle = std::mem::take(&mut *lock(&self.idle));
         drop(idle);

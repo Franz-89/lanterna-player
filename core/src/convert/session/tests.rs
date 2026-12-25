@@ -1615,22 +1615,44 @@ fn the_clip_of_a_live_photo_is_not_a_video() {
 }
 
 #[test]
-fn the_clip_of_a_live_photo_is_not_a_video_of_a_list_of_videos() {
+fn the_clip_of_a_live_photo_is_a_video_where_its_photo_is_not_listed() {
     const STILL: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-live.jpg");
     const CLIP: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-clip.mov");
-    let mut bench = Bench::ready(None);
-    bench.session.add(&bench.files(&["a.mp4"]));
-    let folder = tempfile::tempdir().unwrap();
-    for (name, bytes) in [
-        ("IMG_1.JPG", STILL),
-        ("img_1.mov", CLIP),
-        ("IMG_2.mov", CLIP),
-    ] {
-        fs::write(folder.path().join(name), bytes).unwrap();
+    let live = [("IMG_1.JPG", STILL), ("img_1.mov", CLIP)];
+    for (others, videos) in [(&[("IMG_2.mov", CLIP)][..], 3), (&[], 2)] {
+        let mut bench = Bench::ready(None);
+        bench.session.add(&bench.files(&["a.mp4"]));
+        let folder = tempfile::tempdir().unwrap();
+        for (name, bytes) in live.iter().chain(others) {
+            fs::write(folder.path().join(name), bytes).unwrap();
+        }
+        bench.session.add_folder(folder.path());
+        bench.settle();
+        assert_eq!(counts(&bench.session.view()), [(Kind::Video, videos)]);
     }
+}
+
+#[test]
+fn a_live_photo_that_is_not_made_again_still_leaves_its_clip() {
+    const STILL: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-live.jpg");
+    const CLIP: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-clip.mov");
+    let clip = Warning {
+        loss: Loss::Clip,
+        files: 1,
+    };
+    let mut bench = Bench::ready(None);
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("IMG_1.JPG"), STILL).unwrap();
+    fs::write(folder.path().join("IMG_1.MOV"), CLIP).unwrap();
+    bench.session.choose(Kind::Picture, Format::Jpg);
     bench.session.add_folder(folder.path());
-    bench.settle();
-    assert_eq!(counts(&bench.session.view()), [(Kind::Video, 2)]);
+    let view = bench.until(|view| !view.warnings.is_empty());
+    assert_eq!(counts(&view), [(Kind::Picture, 1)]);
+    assert_eq!(bench.session.choices().picture.quality, Quality::High);
+    assert_eq!(view.warnings, [clip]);
+    bench.session.choose(Kind::Picture, Format::Png);
+    let warnings = bench.session.view().warnings;
+    assert!(warnings.contains(&clip), "{warnings:?}");
 }
 
 #[test]

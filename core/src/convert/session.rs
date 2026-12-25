@@ -17,6 +17,7 @@ use super::plan::{Facts, Loss, Plan, Task, plan_file};
 use super::read::is_address;
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
 use crate::common::util::{canonical_media_path, folder, lock, without_verbatim_prefix};
+use crate::image::save::Dropped;
 use crate::media::encoders::{EncoderCaps, ProbeCase};
 use crate::media::formats::{MediaKind, SUBTITLE_EXTENSIONS, kind_of_path};
 use crate::media::profile::{BarSet, MediaProfile};
@@ -1252,14 +1253,22 @@ fn count(
     };
     let heard = open.filter(|open| open.holds(file)).map(|open| open.stream);
     let ffmpeg = planning.tools.ffmpeg.as_deref();
-    let Plan::Work(work) = plan_file(facts, choice, capabilities, &encoders, heard, ffmpeg) else {
-        return;
+    let work = match plan_file(facts, choice, capabilities, &encoders, heard, ffmpeg) {
+        Plan::Work(work) => work,
+        // The photo stays as it is, but its clip was left out of the list.
+        Plan::Skip(_) if is_live(facts) => return Warning::count(warnings, Loss::Clip),
+        _ => return,
     };
     let whole = work.lost.is_empty();
     for loss in work.lost {
         Warning::count(warnings, loss);
     }
     *copied += usize::from(whole && matches!(&work.task, Task::Video(plan) if plan.copies_all()));
+}
+
+/// A photo with the clip of a Live Photo beside it.
+fn is_live(facts: &Facts) -> bool {
+    matches!(facts, Facts::Picture(facts) if facts.lost.contains(&Dropped::LivePhoto))
 }
 
 impl Drop for Session {

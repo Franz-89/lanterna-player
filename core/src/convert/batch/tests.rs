@@ -57,6 +57,8 @@ struct Fake {
     busy: Option<Arc<(AtomicUsize, AtomicUsize)>>,
     /// The writes wait for a song and a picture to be in one at the same moment.
     meet: Option<Arc<Meeting>>,
+    /// The names of the sources written and each `close`, in their order.
+    order: Arc<Mutex<Vec<String>>>,
 }
 
 /// The extensions of the sources being written, and whether a song and a picture have been there
@@ -81,6 +83,8 @@ impl Writer for Fake {
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<Vec<Loss>, Unmade> {
+        let name = source.file_name().unwrap().to_string_lossy().into_owned();
+        lock(&self.order).push(name);
         if let Some(started) = lock(&self.started).as_ref() {
             let _ = started.send(source.to_path_buf());
         }
@@ -157,6 +161,10 @@ impl Writer for Fake {
             "known" => vec![Loss::Chapters],
             _ => Vec::new(),
         })
+    }
+
+    fn close(&self) {
+        lock(&self.order).push("close".into());
     }
 
     fn decoded(&self, source: &Path, _: i64, _: &AtomicBool) -> Option<f64> {
@@ -1303,6 +1311,29 @@ fn pictures_and_songs_share_the_workers() {
         assert_eq!(summary.made.len(), 6, "{:?}", summary.failed);
         assert_eq!(busy.1.load(Ordering::SeqCst), 2);
         assert!(lock(&met.0).1, "no song was written beside a picture");
+    });
+}
+
+#[test]
+fn what_reads_the_pictures_is_closed_after_the_last_of_them() {
+    with_mpv(|mut bench| {
+        // The last picture may be written, fail as it is written or be no picture at all.
+        for last in ["d", "fail", "panic", "broken"] {
+            let mut files = pictures(&bench, &["c", last]);
+            if last == "broken" {
+                fs::write(&files[1].0, b"no picture").unwrap();
+            }
+            files.extend(bench.songs(&["a", "b"]));
+            let fake = Fake::default();
+            let order = Arc::clone(&fake.order);
+            let _batch = bench.start(files, fake, 1);
+            bench.summary();
+            bench.seen.clear();
+            let mut expected = vec!["c.png".to_string(), format!("{last}.png")];
+            expected.retain(|name| name != "broken.png");
+            expected.extend(["close", "a.m4a", "b.m4a", "close"].map(String::from));
+            assert_eq!(*lock(&order), expected);
+        }
     });
 }
 
