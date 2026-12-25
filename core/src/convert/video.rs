@@ -13,6 +13,7 @@ pub(super) mod gif;
 mod subtitles;
 #[cfg(test)]
 mod tests;
+pub(super) mod tonemap;
 
 pub(super) mod quality;
 

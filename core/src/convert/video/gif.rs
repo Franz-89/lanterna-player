@@ -1,8 +1,12 @@
 //! A GIF of a video: one command reads the picture, finds 256 colours for the whole of it and
 //! draws it with them.
 
+use std::path::Path;
+
 use super::args::{Args, deinterlacing, set_colours, turning, unturned};
 use super::{CAMERA_360, colour_of};
+
+use super::tonemap::{Curve, Tone, lut};
 use crate::cast::media::Hdr;
 use crate::convert::plan::{Lane, Loss, Plan, Task, Work};
 use crate::convert::read::{Colour, MediaFacts};
@@ -39,6 +43,8 @@ pub(crate) struct Gif {
     pub deinterlace: bool,
     /// What the source is to say of its colours.
     pub colour: Colour,
+    /// The HDR it is brought from.
+    pub tone: Option<Tone>,
     /// The source has at least [`RATE`] pictures a second.
     pub fast: bool,
     /// As the file holds the picture, before it is turned.
@@ -75,9 +81,6 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
     // Under Dolby Vision over normal colours there is no HDR. `ffmpeg` cannot map HDR to normal
     // colours without burning out its lights or dimming the whole picture.
     let sdr_base = dolby.is_some_and(|d| d.sdr_base);
-    if !sdr_base && picture.hdr != Hdr::Sdr {
-        return Plan::Refuse(Refusal::Hdr);
-    }
     let said = facts.video_facts.picture_duration;
     let length = said.map(|d| d.as_secs_f64()).or(facts.media.duration);
     let Some(seconds) = length.filter(|&s| s <= LONGEST) else {
@@ -90,6 +93,39 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
     if facts.video_facts.colour.unscaled && !sdr_base {
         return Plan::Refuse(Refusal::Colours);
     }
+    let said = facts.video_facts.colour;
+    let curve = match picture.hdr {
+        _ if sdr_base => None,
+        Hdr::Sdr => None,
+        Hdr::Hdr10 => Some(Curve::Pq),
+        Hdr::Hlg => Some(Curve::Hlg),
+        // By the base, which is all `ffmpeg` decodes; profile 7 has HDR10 under it.
+        Hdr::DolbyVision => match dolby.and_then(|d| d.compatibility) {
+            Some(1 | 6) => Some(Curve::Pq),
+            Some(4) => Some(Curve::Hlg),
+            None if dolby.is_some_and(|d| d.profile == 7) => Some(Curve::Pq),
+            _ => return Plan::Refuse(Refusal::Hdr),
+        },
+    };
+    // The table takes the primaries of BT.2020 only, which HDR videos have.
+    let of_2020 = matches!(said.primaries, None | Some("bt2020"));
+    if curve.is_some() && dolby.is_none() && !of_2020 {
+        return Plan::Refuse(Refusal::Hdr);
+    }
+    let colour = match curve {
+        // What mpv says of Dolby Vision is how it maps the picture, not what its base is.
+        Some(curve) => Colour {
+            range: said.range.filter(|_| dolby.is_none()).or(Some("tv")),
+            matrix: said.matrix.filter(|_| dolby.is_none()).or(Some("bt2020nc")),
+            primaries: Some("bt2020"),
+            transfer: Some(match curve {
+                Curve::Pq => "smpte2084",
+                Curve::Hlg => "arib-std-b67",
+            }),
+            ..said
+        },
+        None => colour_of(facts, Hdr::Sdr),
+    };
     let rotation = facts.video_facts.rotation;
     let (width, height) = match rotation {
         90 | 270 => (picture.height, picture.width),
@@ -122,7 +158,8 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
             stream,
             rotation,
             deinterlace: facts.video_facts.interlaced,
-            colour: colour_of(facts, Hdr::Sdr),
+            colour,
+            tone: curve.map(|curve| Tone::of(curve, facts.video_facts.peak_nits)),
             fast: picture.fps.is_some_and(|fps| fps >= RATE),
             width: picture.width,
             height: picture.height,
@@ -138,8 +175,9 @@ impl Gif {
         u64::from(self.width) * u64::from(self.height) > 1920 * 1088
     }
 
-    /// What `ffmpeg` is given before the input and after it; the output follows.
-    pub(in crate::convert) fn args(&self) -> Args {
+    /// What `ffmpeg` is given before the input and after it; the output follows. `cube` is the file
+    /// of the table of a video that has a [`Tone`].
+    pub(in crate::convert) fn args(&self, cube: Option<&Path>) -> Args {
         let mut input = vec!["-t".to_string(), READ.to_string()];
         input.extend(unturned(self.stream, self.deinterlace, self.rotation));
         let mut filters: Vec<String> = Vec::new();
@@ -158,15 +196,25 @@ impl Gif {
         filters.extend(set_colours(self.colour));
         // Pixels that are not square are made so by the width, then both by the limit.
         let aspect = "if(gt(sar,0),sar,1)";
-        // Wider primaries than those of a GIF would else come out pale.
-        let narrowed = match self.colour.primaries {
-            Some("bt2020" | "smpte432" | "smpte431") => ":out_primaries=bt709",
+        // Wider primaries than those of a GIF would else come out pale. The table of an HDR video
+        // takes them as they are.
+        let narrowed = match (self.tone, self.colour.primaries) {
+            (None, Some("bt2020" | "smpte432" | "smpte431")) => ":out_primaries=bt709",
             _ => "",
+        };
+        // The table is given red, green and blue of more than 8 bits, made at the size of the GIF.
+        let fine = match self.tone {
+            Some(_) => "+accurate_rnd+full_chroma_int,format=gbrp16le",
+            None => "",
         };
         filters.push(format!(
             "scale=w='min({WIDEST},round(iw*{aspect}))':h='max(1,round(ow*ih/(iw*{aspect})))'\
-             :flags=lanczos{narrowed}"
+             :flags=lanczos{narrowed}{fine}"
         ));
+        if let Some(cube) = cube {
+            filters.push(lut(cube));
+            filters.push("setparams=color_primaries=bt709:color_trc=iec61966-2-1".into());
+        }
         filters.push("setsar=1".into());
         filters.push(
             "split[a][b];[a]palettegen=stats_mode=diff[p];\

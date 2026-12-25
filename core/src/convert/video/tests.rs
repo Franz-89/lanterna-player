@@ -127,6 +127,7 @@ fn dolby(profile: u8, has_base: bool) -> MediaFacts {
         profile,
         has_base,
         sdr_base: false,
+        compatibility: None,
     });
     facts
 }
@@ -375,10 +376,7 @@ fn the_reason_is_given_for_each_refusal() {
         refusal(&hdr, Format::Mov, Quality::Small, NONE),
         Some(Refusal::Hdr)
     );
-    assert_eq!(
-        refusal(&hdr, Format::Gif, Quality::High, AMF),
-        Some(Refusal::Hdr)
-    );
+    assert_eq!(refusal(&hdr, Format::Gif, Quality::High, AMF), None);
     let only_dolby = dolby(5, false);
     for format in [Format::Gif, Format::WebM] {
         assert_eq!(
@@ -1001,6 +999,7 @@ fn a_plan_that_copies_has_one_that_encodes_to_fall_back_on() {
         profile: 8,
         has_base: true,
         sdr_base: false,
+        compatibility: None,
     });
     let copy = work(&facts, Format::Mkv, Quality::High, &AMF);
     assert_eq!(copy.lost, []);
@@ -1025,6 +1024,7 @@ fn a_plan_that_copies_has_one_that_encodes_to_fall_back_on() {
         profile: 5,
         has_base: false,
         sdr_base: false,
+        compatibility: None,
     });
     let only = work(&facts, Format::Mkv, Quality::High, &AMF);
     assert_eq!(streams(&only).retry, None);
@@ -1038,6 +1038,7 @@ fn mov_writes_no_record_of_dolby_vision() {
         profile: 8,
         has_base: true,
         sdr_base: false,
+        compatibility: None,
     };
     facts.video_facts.dolby_vision = Some(vision);
     let mov = work(&facts, Format::Mov, Quality::High, &AMF);
@@ -1084,6 +1085,7 @@ fn colours_are_set_only_for_sdr_without_dolby_vision() {
         profile: 8,
         has_base: true,
         sdr_base: true,
+        compatibility: None,
     });
     let bt709 = Colour {
         range: Some("tv"),

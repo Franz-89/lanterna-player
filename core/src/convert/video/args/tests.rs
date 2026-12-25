@@ -106,6 +106,7 @@ fn marks_that_mp4_writes_only_when_asked() {
         profile: 8,
         has_base: true,
         sdr_base: false,
+        compatibility: None,
     });
     for facts in [&sphere, &dolby] {
         let line = output(facts, Format::Mp4, Quality::High, &AMF);

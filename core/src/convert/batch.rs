@@ -23,6 +23,7 @@ use super::read::{MediaFacts, Reader};
 use super::video::args::{args, decodes_on_card};
 use super::video::gif::{self, Gif};
 use super::video::quality::Encoder;
+use super::video::tonemap::Tone;
 use super::video::{VideoEncode, VideoPlan};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Quality, Refusal};
 use super::{audio, start};
@@ -319,7 +320,12 @@ impl Ffmpeg {
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<Vec<Loss>, Unmade> {
-        let between = gif.args();
+        let table = gif
+            .tone
+            .map(Table::write)
+            .transpose()
+            .map_err(|e| Failure::Tool(format!("cannot write the table of colours: {e}")))?;
+        let between = gif.args(table.as_ref().map(|table| table.file.as_path()));
         let mut line = between.input;
         line.extend([OsString::from("-i"), file_arg(source)]);
         line.extend(between.output);
@@ -463,23 +469,59 @@ fn unmade(error: String) -> Unmade {
     })
 }
 
-/// A cover in a file of its own, in a folder of its own, both removed with this. `ffmpeg` names the
-/// attachment after what follows the last `/`.
+/// A folder of its own for a file that `ffmpeg` is given, removed with this.
+struct Folder(PathBuf);
+
+impl Folder {
+    /// `what` it is for, which is part of its name.
+    fn new(what: &str) -> io::Result<Folder> {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "lanterna-{what}-{}-{}",
+            std::process::id(),
+            MADE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&folder)?;
+        Ok(Folder(folder))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if let Err(e) = fs::remove_dir_all(&self.0) {
+            log::warn!("convert: cannot remove a folder of its own: {e}");
+        }
+    }
+}
+
+/// The table of colours of an HDR video, in a file of its own.
+struct Table {
+    file: PathBuf,
+    _folder: Folder,
+}
+
+impl Table {
+    fn write(tone: Tone) -> io::Result<Table> {
+        let folder = Folder::new("colours")?;
+        let file = folder.0.join("sdr.cube");
+        fs::write(&file, tone.cube())?;
+        Ok(Table {
+            file,
+            _folder: folder,
+        })
+    }
+}
+
+/// A cover in a file of its own. `ffmpeg` names the attachment after what follows the last `/`.
 struct Attached {
-    folder: PathBuf,
     path: String,
+    _folder: Folder,
 }
 
 impl Attached {
     /// The `n`-th picture of its video; the first is the cover, by name.
     fn write(image: &[u8], mime: &str, n: usize) -> io::Result<Attached> {
-        static MADE: AtomicUsize = AtomicUsize::new(0);
-        let folder = std::env::temp_dir().join(format!(
-            "lanterna-cover-{}-{}",
-            std::process::id(),
-            MADE.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&folder)?;
+        let folder = Folder::new("cover")?;
         let extension = match mime {
             "image/jpeg" => "jpg",
             other => other.trim_start_matches("image/"),
@@ -488,22 +530,16 @@ impl Attached {
             0 => "cover".to_string(),
             n => format!("cover-{}", n + 1),
         };
-        let file = folder.join(format!("{name}.{extension}"));
+        let file = folder.0.join(format!("{name}.{extension}"));
         let mut path = file.to_string_lossy().into_owned();
         if cfg!(windows) {
             path = path.replace('\\', "/");
         }
-        let attached = Attached { folder, path };
         fs::write(&file, image)?;
-        Ok(attached)
-    }
-}
-
-impl Drop for Attached {
-    fn drop(&mut self) {
-        if let Err(e) = fs::remove_dir_all(&self.folder) {
-            log::warn!("convert: cannot remove a cover taken out: {e}");
-        }
+        Ok(Attached {
+            path,
+            _folder: folder,
+        })
     }
 }
 

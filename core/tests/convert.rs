@@ -4192,3 +4192,129 @@ fn a_gif_of_a_tiny_video_keeps_an_odd_height() {
         );
     });
 }
+
+/// The signal of each patch of an HDR picture: greys of 18, 50, 203 and 1000 nits, then 100 nits of
+/// each primary of BT.2020.
+fn hdr_patches(hlg: bool) -> Vec<[f64; 3]> {
+    let pq = |nits: f64| {
+        let p = (nits / 10_000.0).powf(0.159_301_757_812_5);
+        ((0.835_937_5 + 18.851_562_5 * p) / (1.0 + 18.687_5 * p)).powf(78.843_75)
+    };
+    // Of a screen of 1000 nits, for the luminance `all` of the patch.
+    let signal = |nits: f64, all: f64| match hlg {
+        false => pq(nits),
+        true => {
+            let light = match nits > 0.0 {
+                true => nits / (1000.0 * (all / 1000.0).powf(0.2 / 1.2)),
+                false => 0.0,
+            };
+            match light <= 1.0 / 12.0 {
+                true => (3.0 * light).sqrt(),
+                false => 0.178_832_77 * (12.0 * light - 0.284_668_92).ln() + 0.559_910_73,
+            }
+        }
+    };
+    let grey = |nits| [signal(nits, nits); 3];
+    vec![
+        grey(18.0),
+        grey(50.0),
+        grey(203.0),
+        grey(1000.0),
+        [signal(100.0, 26.27), 0.0, 0.0],
+        [0.0, signal(100.0, 67.8), 0.0],
+        [0.0, 0.0, signal(100.0, 5.93)],
+    ]
+}
+
+/// A video of BT.2020 and 10 bits whose picture is those patches side by side.
+fn hdr_video(ffmpeg: &Path, path: &Path, hlg: bool) {
+    const SIDE: usize = 64;
+    let patches = hdr_patches(hlg);
+    let mut planes: [Vec<u8>; 3] = Default::default();
+    let (width, height) = (patches.len() * SIDE, SIDE);
+    for (plane, out) in planes.iter_mut().enumerate() {
+        let shrunk = if plane == 0 { 1 } else { 2 };
+        for _ in 0..height / shrunk {
+            for [r, g, b] in &patches {
+                let y = 0.2627 * r + 0.678 * g + 0.0593 * b;
+                let value = match plane {
+                    0 => 64.0 + 876.0 * y,
+                    1 => 512.0 + 896.0 * (b - y) / 1.8814,
+                    _ => 512.0 + 896.0 * (r - y) / 1.4746,
+                };
+                let bytes = (value.round() as u16).to_le_bytes();
+                out.extend(std::iter::repeat_n(bytes, SIDE / shrunk).flatten());
+            }
+        }
+    }
+    let raw = path.with_extension("yuv");
+    fs::write(&raw, planes.concat().repeat(12)).unwrap();
+    let trc = if hlg { "arib-std-b67" } else { "smpte2084" };
+    let tags =
+        format!("setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc={trc}");
+    let status = Command::new(ffmpeg)
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "yuv420p10le",
+        ])
+        .args(["-s", &format!("{width}x{height}"), "-r", "12", "-i"])
+        .arg(&raw)
+        .args([
+            "-vf",
+            &tags,
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "8",
+            "-crf",
+            "4",
+        ])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn the_colours_of_a_gif_of_an_hdr_video_are_brought_to_normal_ones() {
+    with_tools(move |ffmpeg, lib| {
+        for hlg in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join("hdr.mkv");
+            hdr_video(&ffmpeg, &source, hlg);
+            // Nothing says how bright it was mastered, which libmpv gives as the most PQ reaches.
+            let mut reader = Reader::new(&lib).unwrap();
+            let facts = reader.media(&source, &AtomicBool::new(false)).unwrap();
+            let peak = if hlg { 1000 } else { 10_000 };
+            assert_eq!(facts.video_facts.peak_nits, Some(peak));
+            let out = made_gif(&ffmpeg, &lib, &source, dir.path());
+            let (width, pixels) = first_picture(&ffmpeg, &out);
+            let row = pixels.len() / width / 3 / 2;
+            let seen: Vec<[u8; 3]> = (0..7)
+                .map(|patch| {
+                    let at = (row * width + patch * 64 + 32) * 3;
+                    [pixels[at], pixels[at + 1], pixels[at + 2]]
+                })
+                .collect();
+            for (patch, code) in [84u8, 136, 229, 255].into_iter().enumerate() {
+                let grey = seen[patch];
+                assert!(
+                    grey.iter().all(|&v| v.abs_diff(code) <= 6),
+                    "hlg {hlg}: {seen:?}"
+                );
+            }
+            for (patch, channel) in [(4, 0), (5, 1), (6, 2)] {
+                let colour = seen[patch];
+                let others = (0..3).filter(|&c| c != channel);
+                for other in others {
+                    assert!(colour[other] + 80 < colour[channel], "hlg {hlg}: {seen:?}");
+                }
+            }
+        }
+    });
+}

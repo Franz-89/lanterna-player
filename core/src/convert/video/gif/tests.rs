@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 use super::*;
@@ -5,6 +6,7 @@ use crate::cast::media::Hdr;
 use crate::convert::plan::{Lane, Loss, Task, Work, plan_media};
 use crate::convert::read::{Colour, DolbyVision};
 use crate::convert::video::tests::{AMF, NONE, caps, film};
+use crate::convert::video::tonemap::Curve;
 use crate::convert::{Choice, Quality};
 
 fn planned(facts: &MediaFacts) -> Plan {
@@ -38,13 +40,13 @@ fn refusal(facts: &MediaFacts) -> Refusal {
 
 /// What `ffmpeg` is given after the input, as one line.
 fn said(gif: &Gif) -> String {
-    let args = gif.args();
+    let args = gif.args(None);
     let words: Vec<_> = args.output.iter().map(|a| a.to_string_lossy()).collect();
     words.join(" ")
 }
 
 fn input(gif: &Gif) -> String {
-    let args = gif.args();
+    let args = gif.args(None);
     let words: Vec<_> = args.input.iter().map(|a| a.to_string_lossy()).collect();
     words.join(" ")
 }
@@ -212,29 +214,75 @@ fn the_colours_of_the_source_are_said_and_wide_ones_brought_in() {
     }
 }
 
-#[test]
-fn hdr_is_never_made_into_a_gif() {
-    for range in [Hdr::Hdr10, Hdr::Hlg] {
-        let mut facts = film();
-        facts.media.video.as_mut().unwrap().hdr = range;
-        assert_eq!(refusal(&facts), Refusal::Hdr, "{range:?}");
-    }
+/// A film of `range`, with the Dolby Vision record of `profile` when there is one.
+fn hdr(range: Hdr, dolby: Option<(u8, Option<u8>)>) -> MediaFacts {
     let mut facts = film();
-    facts.media.video.as_mut().unwrap().hdr = Hdr::Hdr10;
-    let dolby = |has_base, sdr_base| DolbyVision {
-        profile: 8,
-        has_base,
-        sdr_base,
+    facts.media.video.as_mut().unwrap().hdr = range;
+    facts.video_facts.colour = Colour::default();
+    facts.video_facts.dolby_vision = dolby.map(|(profile, compatibility)| DolbyVision {
+        profile,
+        has_base: compatibility.is_none_or(|base| base != 0) && profile != 5,
+        sdr_base: compatibility == Some(2),
+        compatibility,
+    });
+    facts
+}
+
+#[test]
+fn an_hdr_video_is_brought_to_normal_colours_by_a_table() {
+    let tone = |facts: &MediaFacts| {
+        let gif = work(facts).1;
+        gif.tone.map(|tone| (tone.curve, tone.peak))
     };
-    facts.video_facts.dolby_vision = Some(dolby(true, false));
-    assert_eq!(refusal(&facts), Refusal::Hdr);
-    facts.video_facts.dolby_vision = Some(dolby(false, false));
-    assert_eq!(refusal(&facts), Refusal::DolbyVisionOnly);
+    assert_eq!(tone(&film()), None);
+    let mut facts = hdr(Hdr::Hdr10, None);
+    assert_eq!(tone(&facts), Some((Curve::Pq, 1000)));
+    facts.video_facts.peak_nits = Some(4000);
+    assert_eq!(tone(&facts), Some((Curve::Pq, 4000)));
+    assert_eq!(tone(&hdr(Hdr::Hlg, None)), Some((Curve::Hlg, 1000)));
+    // Dolby Vision by its base: 8.1 and 7 over HDR10, 8.4 over HLG.
+    for (profile, base, curve) in [
+        (8, Some(1), Curve::Pq),
+        (7, Some(6), Curve::Pq),
+        (7, None, Curve::Pq),
+        (8, Some(4), Curve::Hlg),
+    ] {
+        let facts = hdr(Hdr::DolbyVision, Some((profile, base)));
+        assert_eq!(tone(&facts), Some((curve, 1000)), "{profile} {base:?}");
+    }
+    let unknown = hdr(Hdr::DolbyVision, Some((8, None)));
+    assert_eq!(refusal(&unknown), Refusal::Hdr);
+    let none = hdr(Hdr::DolbyVision, Some((5, Some(0))));
+    assert_eq!(refusal(&none), Refusal::DolbyVisionOnly);
     // The base is of normal colours, whatever the file is tagged.
-    facts.video_facts.dolby_vision = Some(dolby(true, true));
-    let (work, gif) = work(&facts);
+    let (work, gif) = work(&hdr(Hdr::Hdr10, Some((8, Some(2)))));
     assert_eq!(work.lost, []);
+    assert_eq!(gif.tone, None);
     assert!(said(&gif).contains("color_trc=bt709"), "{}", said(&gif));
+}
+
+#[test]
+fn the_frames_are_red_green_and_blue_of_16_bits_for_the_table() {
+    let (_, gif) = work(&hdr(Hdr::Hlg, None));
+    let args = gif.args(Some(Path::new("/tmp/t.cube")));
+    let said: Vec<_> = args.output.iter().map(|a| a.to_string_lossy()).collect();
+    let said = said.join(" ");
+    assert!(
+        said.contains(
+            "setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc=arib-std-b67,\
+             scale="
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            ":flags=lanczos+accurate_rnd+full_chroma_int,format=gbrp16le,\
+             lut3d=file=/tmp/t.cube:interp=tetrahedral,\
+             setparams=color_primaries=bt709:color_trc=iec61966-2-1,setsar=1,"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("out_primaries"), "{said}");
 }
 
 #[test]

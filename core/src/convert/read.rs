@@ -112,6 +112,9 @@ pub struct VideoFacts {
     pub bitrate: Option<u64>,
     /// How long the main video plays, which may be less than its file; `None` when nothing says.
     pub picture_duration: Option<Duration>,
+    /// The brightest the screen of an HDR video was mastered for, in nits, as libmpv says it, which
+    /// says 10000 of one that says nothing.
+    pub peak_nits: Option<u32>,
     /// Videos beside the main one, pictures aside.
     pub other_videos: usize,
     /// Of the file's name, in lower case, without the dot.
@@ -204,6 +207,8 @@ pub struct DolbyVision {
     pub has_base: bool,
     /// Those colours are not HDR.
     pub sdr_base: bool,
+    /// What the record of the file says of them: 1 and 6 HDR10, 2 normal colours, 4 HLG.
+    pub compatibility: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -457,6 +462,10 @@ impl Load<'_> {
                     .get_property_string(&format!("video-params/{name}"))
                     .unwrap_or_default()
             };
+            video_facts.peak_nits = param("max-luma")
+                .parse::<f64>()
+                .ok()
+                .map(|nits| nits.round() as u32);
             video_facts.colour = colour(
                 &param("colorlevels"),
                 &param("colormatrix"),
@@ -503,6 +512,7 @@ impl Load<'_> {
                 // kinds, which mpv does not tell apart.
                 has_base: !matches!(profile, 5 | 10),
                 sdr_base: false,
+                compatibility: None,
             });
         VideoFacts {
             dolby_vision,
@@ -513,6 +523,8 @@ impl Load<'_> {
             rotation: number("demux-rotation").map_or(0, |d| d.rem_euclid(360) as u16),
             bitrate: bitrate(main).or_else(|| bitrate_left(media, audio, bytes)),
             picture_duration: picture_duration(main, &media.container),
+            // Read with the colours, after this.
+            peak_nits: None,
             other_videos: videos().skip(1).filter(|t| !flag(t, "image")).count(),
             forced_subtitles: tracks
                 .iter()
@@ -610,6 +622,7 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
     {
         found.has_base = base != 0;
         found.sdr_base = base == 2;
+        found.compatibility = Some(base);
     }
     if facts.media.container == Container::Mp4 {
         video.data = fs::File::open(path).map_or_else(
