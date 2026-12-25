@@ -14,6 +14,7 @@ final class BottomBarView: NSView {
     var onMute: (() -> Void)?
     var onSubtitles: (() -> Void)?
     var onSettings: (() -> Void)?
+    var onTranscript: (() -> Void)?
     var onPip: (() -> Void)?
     var onFullscreen: (() -> Void)?
     /// The picture bar's own buttons.
@@ -145,6 +146,7 @@ final class BottomBarView: NSView {
         mute.onClick = { [weak self] in self?.onMute?() }
         subtitles.onClick = { [weak self] in self?.onSubtitles?() }
         settings.onClick = { [weak self] in self?.onSettings?() }
+        transcript.onClick = { [weak self] in self?.onTranscript?() }
         pip.onClick = { [weak self] in self?.onPip?() }
         cast.onClick = { [weak self] in
             guard let self else { return }

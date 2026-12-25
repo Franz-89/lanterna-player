@@ -11,7 +11,7 @@ extension MainMenu {
         return MenuFacts(
             hasMedia: controls.hasMedia, loading: player()?.loading ?? false, profile: controls.profile, is360: controls.look.is360,
             canLevel: controls.look.canLevel, pip: window.isPip, casting: controls.cast.isActive,
-            transcriptAvailable: false, transcriptOpen: false, address: playsAddress,
+            transcriptAvailable: true, transcriptOpen: window.audioPanel != nil, address: playsAddress,
             playlistCount: playlistCount, hasPrevious: controls.canStep(forward: false), hasNext: controls.canStep(forward: true),
             slideshow: controls.state.slideshow, canMotion: controls.motionOffered, model: controls.modelState, canRepeatAb: controls.canRepeatAb,
             chapterCount: UInt32(clamping: info?.chapters.count ?? 0),

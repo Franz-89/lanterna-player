@@ -16,7 +16,7 @@ impl From<Severity> for SpeechSeverity {
     }
 }
 
-pub(super) fn message(notice: Notice) -> SpeechMessage {
+pub(crate) fn message(notice: Notice) -> SpeechMessage {
     match notice {
         Notice::GenerationStarting => SpeechMessage::Starting,
         Notice::GenerationDone => SpeechMessage::Done,

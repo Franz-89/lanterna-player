@@ -5,9 +5,9 @@ description: Persisted settings file with lenient load, round-trip of unknown ke
 tags: [settings, window, i18n]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T22:58:57+01:00
+timestamp: 2026-12-25T01:36:47+01:00
 covers: [core/src/settings.rs, core/src/settings/**, macos/ffi/src/settings.rs, macos/ffi/src/ui_language.rs, macos/Sources/Lanterna/platform/AppSettingsFile.swift, macos/Sources/Lanterna/platform/LatestWriter.swift, macos/Tests/LanternaTests/platform/LatestWriterTests.swift]
-src_hash: 08e2735ec4c8
+src_hash: 7de9b927e128
 ---
 PURPOSE: one settings model and one file (`settings.toml`) for all three apps, plus the pure rules for interface-language choice and window size/placement so every app decides the same. A file written by a newer or older version must never lose data when another version saves it.
 ENTRY: `lanterna_core::Settings::{load, load_with_language, parse_lenient, save, for_language}`; `settings::ui_language::{match_ui_language, choose_ui_language}`; `common::window_geometry::*`; macOS FFI `load_settings` / `save_settings` in `macos/ffi/src/functions.rs`.

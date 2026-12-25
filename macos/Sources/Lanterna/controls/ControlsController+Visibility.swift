@@ -31,6 +31,10 @@ extension ControlsController {
             }
         }
         if event.type == .leftMouseDown { barPressed() }
+        if handleTranscript(event) {
+            activity()
+            return nil
+        }
         if event.type == .keyDown, hasMedia, series.handleKey(event) { return nil }
         if event.type == .keyDown, handleBarKey(event) { return nil }
         activity()

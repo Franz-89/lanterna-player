@@ -935,6 +935,17 @@ pub fn menu_part_entries(part: MenuPart, state: MenuState) -> Vec<MenuEntry> {
     entries(core::menu_part(part.into(), &state.into(), MacOs, &by_id))
 }
 
+/// The languages the speech can be in, for the button of the transcript panel.
+#[uniffi::export]
+pub fn spoken_language_menu_entries(chosen: Option<String>) -> Vec<MenuEntry> {
+    entries(core::spoken_language_menu(chosen.as_deref(), MacOs, &by_id))
+}
+
+/// The languages of the "Translate…" button of the transcript panel.
+pub(crate) fn transcript_language_entries(target: &str, audio: Option<&str>) -> Vec<MenuEntry> {
+    entries(core::transcript_language_menu(&by_id, target, audio))
+}
+
 /// The list of TVs, for the button of the bar.
 #[uniffi::export]
 pub fn cast_menu_entries(state: CastMenuState) -> Vec<MenuEntry> {

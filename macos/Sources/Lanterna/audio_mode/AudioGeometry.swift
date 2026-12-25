@@ -39,16 +39,44 @@ enum AudioGeometry {
 
     /// The window frame for the compact size: the top left corner stays where it is, and the window is pushed
     /// back inside `area` (the screen's visible frame) if it would stick out. `titleBar` is the height the
-    /// title bar takes above the layout area.
-    static func frame(current: NSRect, titleBar: CGFloat, requestedWidth: CGFloat?, area: NSRect) -> NSRect {
+    /// title bar takes above the layout area; `panel` the wanted height of the open panel, `nil` when closed.
+    static func frame(current: NSRect, titleBar: CGFloat, requestedWidth: CGFloat?, area: NSRect, panel: CGFloat? = nil) -> NSRect {
+        let fitted = panel.map { fittedPanel($0, titleBar: titleBar, area: area) }
         let placed = placeAudioWindow(
             current: GeoFrame(current), width: Double(width(requested: requestedWidth, screenWidth: area.width)),
-            height: Double(height(titleBar: titleBar)), area: GeoFrame(area))
+            height: Double(height(titleBar: titleBar, panel: fitted)), area: GeoFrame(area))
         return NSRect(x: placed.x, y: placed.y, width: placed.width, height: placed.height)
     }
 
     /// The height of the compact window, `titleBar` included.
-    static func height(titleBar: CGFloat) -> CGFloat { CGFloat(audioContentHeight(panel: nil)) + titleBar }
+    static func height(titleBar: CGFloat, panel: CGFloat? = nil) -> CGFloat {
+        CGFloat(audioContentHeight(panel: panel.map { UInt32(max($0, 0).rounded()) })) + titleBar
+    }
+
+    /// The tallest panel a window on the screen area `area` has room for.
+    static func panelRoom(titleBar: CGFloat, area: NSRect) -> CGFloat {
+        CGFloat(audioPanelShare(height: UInt32(max(area.height - titleBar, 0).rounded(.down))))
+    }
+
+    /// The height the panel is given there: the wanted one, within the room there is.
+    static func fittedPanel(_ wanted: CGFloat, titleBar: CGFloat, area: NSRect) -> CGFloat {
+        CGFloat(
+            fitAudioPanelHeight(
+                remembered: UInt32(max(wanted, 0).rounded()), defaultHeight: UInt32(Theme.audioPanelDefaultH),
+                min: UInt32(Theme.audioPanelMinH), max: UInt32(panelRoom(titleBar: titleBar, area: area))))
+    }
+
+    /// The smallest and the largest window height: closed, only the player's; open, the lower edge can be dragged.
+    static func heightLimits(titleBar: CGFloat, area: NSRect, panelOpen: Bool) -> (min: CGFloat, max: CGFloat) {
+        guard panelOpen else {
+            let closed = height(titleBar: titleBar)
+            return (closed, closed)
+        }
+        let room = panelRoom(titleBar: titleBar, area: area)
+        return (
+            height(titleBar: titleBar, panel: min(Theme.audioPanelMinH, room)),
+            height(titleBar: titleBar, panel: room))
+    }
 
     /// The video window's frame to come back to when audio starts: the window's own frame, or, when it is
     /// fullscreen, the one it had before, or, when it is zoomed, the last unzoomed one (never the zoomed or
@@ -81,6 +109,43 @@ enum AudioWidthStore {
     static func save(_ width: CGFloat, to directory: URL) throws {
         try saveAudioWindowWidth(dir: directory.path, width: UInt32(max(width, 0).rounded()))
     }
+}
+
+/// The height of the transcript panel, kept between launches in a file of its own next to the settings
+/// (`audio-panel-height`, in points): read once, when the panel first opens, then kept in memory; a new height is
+/// written on a background queue and flushed when the app ends.
+final class RememberedPanelHeight {
+    private let directory: URL
+    private var loaded = false
+    private var value: CGFloat?
+    private let writer: LatestWriter<CGFloat>
+
+    init(directory: URL) {
+        self.directory = directory
+        writer = LatestWriter<CGFloat>(label: "lanterna.audio-panel-height") { height in
+            do { try saveAudioPanelHeight(dir: directory.path, height: UInt32(max(height, 0).rounded())) } catch {
+                Log.error("cannot save the panel height: \(error)")
+            }
+        }
+    }
+
+    /// The height, `nil` when none is remembered.
+    func height() -> CGFloat? {
+        if !loaded {
+            value = loadAudioPanelHeight(dir: directory.path, min: UInt32(Theme.audioPanelMinH)).map { CGFloat($0) }
+            loaded = true
+        }
+        return value
+    }
+
+    func save(_ height: CGFloat) {
+        value = height
+        loaded = true
+        writer.submit(height)
+    }
+
+    /// Returns when the last height is on disk.
+    func flush() { writer.flush() }
 }
 
 /// The remembered audio window width as the app uses it: read from the file once, when the first audio file opens,

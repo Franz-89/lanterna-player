@@ -26,6 +26,16 @@ final class PlayerWindow: NSWindow {
     var audioWidth: CGFloat?
     /// Told when the user resizes the audio window, so the width can be kept for the next launch.
     var onAudioWidthChosen: ((CGFloat) -> Void)?
+    /// The wanted height of the panel under the compact player; `nil` while it is closed.
+    var audioPanel: CGFloat?
+    /// The height the panel had the last time, for it to open with.
+    var rememberedPanelHeight: (() -> CGFloat?)?
+    /// Told when the panel opens or closes.
+    var onAudioPanelChanged: (() -> Void)?
+    /// Told when the user drags the panel to another height, so it can be kept for the next launch.
+    var onAudioPanelChosen: ((CGFloat) -> Void)?
+    /// The layout area's height when the user took an edge of the window.
+    var heightAtResizeStart: CGFloat?
     /// The video window as it was when the audio window replaced it, to come back to.
     var videoFrameBeforeAudio: NSRect?
     /// The compact size has not been applied yet (fullscreen or zoomed window): it is, when they end.
@@ -192,7 +202,10 @@ final class PlayerWindow: NSWindow {
     }
 
     /// Called by the delegate when the user starts dragging a window edge.
-    func noteUserResize() { if windowLayout != .compact { userResized = true } }
+    func noteUserResize() {
+        if windowLayout != .compact { userResized = true }
+        heightAtResizeStart = contentLayoutRect.height
+    }
 
     func noteWillEnterFullScreen() {
         frameBeforeFullScreen = frame

@@ -39,6 +39,43 @@ const FOLLOW_AT: f32 = 0.25;
 /// Sizes beyond this, and sizes that are no number, are not real ones.
 const MAX_SIZE: f32 = 100_000.0;
 
+/// The names of every text the panel asks for by itself, and of the ones an application puts on it: the words
+/// for a failure, a cast and the spoken language, and what a screen reader is told when a run is done.
+pub fn text_ids() -> &'static [&'static str] {
+    &[
+        "menu_speech_language",
+        "speech_language_auto",
+        "statistics_copy",
+        "transcript",
+        "transcript_casting",
+        "transcript_continue",
+        "transcript_copied",
+        "transcript_copy_failed",
+        "transcript_done",
+        "transcript_downloading",
+        "transcript_empty",
+        "transcript_failed",
+        "transcript_no_speech",
+        "transcript_not_local",
+        "transcript_preparing",
+        "transcript_retry",
+        "transcript_same_language",
+        "transcript_save",
+        "transcript_save_failed",
+        "transcript_saved",
+        "transcript_start",
+        "transcript_stop",
+        "transcript_stop_translation",
+        "transcript_stopped",
+        "transcript_translate",
+        "transcript_translating",
+        "transcript_translation_done",
+        "transcript_translation_show",
+        "transcript_unavailable",
+        "transcript_working",
+    ]
+}
+
 /// A part of the panel that takes the pointer or the keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {

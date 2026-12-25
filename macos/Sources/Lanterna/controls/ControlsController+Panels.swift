@@ -93,6 +93,7 @@ extension ControlsController {
     func refreshLanguage() {
         view.refreshLanguage()
         speech.languageChanged()
+        transcript.languageChanged()
         settingsPanel?.languageChanged()
         createdPhotoEdit?.languageChanged()
         gear?.languageChanged()

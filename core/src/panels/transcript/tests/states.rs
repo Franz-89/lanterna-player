@@ -193,6 +193,13 @@ fn check(
         _ => message,
     };
     assert_eq!(panel.message().map(|m| m.0), words, "{case}");
+    let message_id = match words {
+        Some(Message::Text(id) | Message::Percent(id, _)) => Some(id),
+        _ => None,
+    };
+    for id in ids.into_iter().chain(message_id) {
+        assert!(super::super::text_ids().contains(&id), "{case}: {id}");
+    }
     assert!(
         words.is_some() || !expected.is_empty(),
         "{case}: nothing shows"

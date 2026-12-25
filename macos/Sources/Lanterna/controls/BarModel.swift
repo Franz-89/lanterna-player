@@ -26,6 +26,8 @@ struct BarModel: Equatable {
     var subtitlesOn = false
     /// The gear panel is open (the gear is turned).
     var gearOpen = false
+    /// The transcript panel is open under the compact player.
+    var transcriptOpen = false
     /// A TV is known: the cast button is shown.
     var castAvailable = false
     /// The window is a remote control for a TV.
@@ -59,7 +61,8 @@ struct BarModel: Equatable {
             ended: ended, muted: muted, hasPrevious: hasPrevious, hasNext: hasNext, hasSubtitles: hasSubtitles,
             subtitlesOn: subtitlesOn, imageZoomed: zoomed, canSlideshow: canSlideshow, slideshow: slideshowOn,
             canMotion: canMotion, motion: motionOn, imageInfoOpen: infoOpen, editOpen: editOpen, model: modelView,
-            gearOpen: gearOpen, castAvailable: castAvailable, casting: casting, transcriptAvailable: false, transcriptOpen: false,
+            gearOpen: gearOpen, castAvailable: castAvailable, casting: casting, transcriptAvailable: true,
+            transcriptOpen: transcriptOpen,
             fullscreen: fullscreen, showRemaining: showRemaining)
     }
 }
