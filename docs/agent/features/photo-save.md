@@ -5,7 +5,7 @@ description: How core reads a picture at full resolution, runs the editor chain 
 tags: [core, image, editor, save, exif, xmp, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:43:37+01:00
+timestamp: 2026-12-24T23:01:11+01:00
 covers: [core/src/image/save.rs, core/src/image/save/**]
 src_hash: 97d3362a2ece
 ---

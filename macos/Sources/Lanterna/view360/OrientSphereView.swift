@@ -107,9 +107,16 @@ final class OrientSphereView: NSView {
         content.hovered = value
     }
 
-    override func mouseDown(with event: NSEvent) {}
+    /// The button is down on the sphere: the controls stay until it is let go.
+    private(set) var isPressed = false
+    /// The press ended.
+    var onPressEnded: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) { isPressed = true }
 
     override func mouseUp(with event: NSEvent) {
+        isPressed = false
+        defer { onPressEnded?() }
         if OrientGeometry.contains(convert(event.locationInWindow, from: nil), diameter: bounds.width) { onClick?() }
     }
 

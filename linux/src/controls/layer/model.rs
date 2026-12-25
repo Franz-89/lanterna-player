@@ -1,9 +1,11 @@
 //! What the layer shows: the tooltip, the audio view and the model the controller fills in.
 
 use super::*;
+use lanterna_core::HostSubtitles;
 use lanterna_core::common::audio_window::{self, AudioLayout};
 
-/// The seek tooltip: the time (and chapter) under the pointer, with a picture of that moment.
+/// The tooltip: the time (and chapter) under the pointer with a picture of that moment, or what a
+/// button says about itself.
 #[derive(Clone)]
 pub struct Tooltip {
     /// The hovered time.
@@ -12,6 +14,8 @@ pub struct Tooltip {
     pub chapter: Option<String>,
     /// Pointer x in layer coordinates.
     pub anchor_x: f32,
+    /// The button above the bar that the text is for: the tooltip goes above it, not above the bar.
+    pub prompt: Option<WidgetId>,
     /// Room for a picture is reserved.
     pub with_thumb: bool,
     /// The picture, or None while it is still being made (a placeholder is drawn).
@@ -90,9 +94,9 @@ pub struct Model {
     pub orient: Option<OrientView>,
     /// The pointer is over the orientation sphere.
     pub orient_hot: bool,
-    /// The subtitle text drawn by the layer while a 360 video plays (mpv's own would be projected
+    /// The subtitles drawn by the layer while a 360 video plays (mpv's own would be projected
     /// onto the sphere); empty otherwise.
-    pub subtitle: String,
+    pub subtitle: HostSubtitles,
     /// An audio file is open: its cover and texts are drawn, and the compact window has its own bar.
     pub audio: Option<AudioView>,
     /// The "translating subtitles" indicator, while an automatic translation is awaited.
@@ -157,6 +161,17 @@ impl Model {
             free_w: self.content_width(w),
         };
         (mode, space)
+    }
+
+    /// The line the tooltip sits above: the top of the bar, or of the button above it that it
+    /// describes (which follows the slide of the bar).
+    pub fn tooltip_above_y(&self, w: f32, h: f32, prompt: Option<WidgetId>) -> f32 {
+        let bar = self.bar_rect(w, h);
+        let button = prompt.and_then(|id| self.bar.widget(id));
+        button.map_or(bar.y, |button| {
+            let slide = (1.0 - layout::settle(self.controls_t)) * theme::BAR_SLIDE;
+            bar.y + slide + button.rect.y
+        })
     }
 
     /// The bar in layer coordinates, without the slide of its fade.
@@ -263,7 +278,7 @@ impl Default for Model {
             pip: false,
             orient: None,
             orient_hot: false,
-            subtitle: String::new(),
+            subtitle: HostSubtitles::default(),
             audio: None,
             working: None,
         }

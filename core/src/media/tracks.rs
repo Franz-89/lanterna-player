@@ -374,6 +374,32 @@ pub fn next_track_id(ids: &[i64], current: Option<i64>, allow_off: bool) -> Opti
     }
 }
 
+/// The `(primary, secondary)` subtitle track ids to show when the subtitles are toggled: both off when
+/// either is showing (or `ids` is empty). Otherwise the primary shown last when `ids` still has it, else
+/// the first track that is not the second one; the second comes back when it is still there and is not
+/// the primary.
+pub fn pick_toggle_subtitles(
+    ids: &[i64],
+    current_primary: Option<i64>,
+    current_secondary: Option<i64>,
+    last_primary: Option<i64>,
+    last_secondary: Option<i64>,
+) -> (Option<i64>, Option<i64>) {
+    if current_primary.is_some() || current_secondary.is_some() || ids.is_empty() {
+        return (None, None);
+    }
+    let remembered_primary = last_primary.filter(|id| ids.contains(id));
+    let secondary = last_secondary.filter(|id| ids.contains(id) && Some(*id) != remembered_primary);
+    let primary = remembered_primary.or_else(|| {
+        ids.iter()
+            .copied()
+            .find(|id| Some(*id) != secondary)
+            .or_else(|| ids.first().copied())
+    });
+    let secondary = secondary.filter(|id| Some(*id) != primary);
+    (primary, secondary)
+}
+
 pub(crate) mod pcm;
 #[cfg(feature = "subtitle-sync")]
 pub mod sync;

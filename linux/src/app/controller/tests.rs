@@ -1,5 +1,6 @@
 use super::*;
 use crate::platform::test_support::media_info;
+use lanterna_core::library::playlist::OpenNotice;
 
 fn info(path: &str, preview: bool) -> MediaInfo {
     MediaInfo {
@@ -66,4 +67,13 @@ fn every_request_for_a_file_voids_the_answers_still_on_their_way() {
     assert_ne!(controller.open_serial(), asked);
     let again = controller.bump_open_serial();
     assert_ne!(again, asked);
+}
+
+#[test]
+fn a_left_out_part_of_a_request_only_informs() {
+    let report = commands::open_notice(OpenNotice::AddressWithFiles);
+    assert!(
+        matches!(&report, Raw::OpenNotice(text) if text == "cannot open an address together with files"),
+        "a notice must not be an error: that would drop the file that plays"
+    );
 }

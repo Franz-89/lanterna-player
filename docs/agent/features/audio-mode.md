@@ -5,9 +5,9 @@ description: The compact player window an audio file gets: cover art, title and 
 tags: [audio, window, cover-art]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T22:09:18+01:00
+timestamp: 2026-12-25T01:10:29+01:00
 covers: [windows/src/audio_mode.rs, windows/src/audio_mode/**, macos/Sources/Lanterna/audio_mode/**, macos/Tests/LanternaTests/audio_mode/**, linux/src/audio_mode.rs, linux/src/audio_mode/**, core/src/common/audio_window.rs, core/src/common/audio_window/**, macos/ffi/src/audio_width.rs]
-src_hash: ac9e0e5c2889
+src_hash: 869cb173b5fb
 ---
 PURPOSE: playing music should not leave a big black video window. When the loaded file has no picture, the window shrinks to a small player: cover on the left, title and "artist · album" on the right, the control bar beside or below. In fullscreen it shows a large centred cover with the text below. There is no visualiser: the picture is only the cover, or the app's lantern when the file has none.
 ENTRY: Windows windows/src/audio_mode/mode.rs `App::set_layout`, `sync_layout`, `request_cover`, `on_cover_ready`, `clear_cover`; mode.rs also `open_audio_panel`, `close_audio_panel`, `toggle_audio_panel`; frame.rs `set_layout`, `set_panel`, `fit_to_audio`, `compact_rect`, `track_sizes`, `audio_hit`, `swallows_double_click`, `dpi_rect`, `dragged_panel`, `load_audio_width`, `load_audio_panel_height`; layout.rs `draw`; ui_audio.rs `Ui::set_layout`, `audio_layout`. macOS macos/Sources/Lanterna/audio_mode/PlayerWindow+Audio.swift `setLayout(_:rememberedWidth:)`, AudioView.swift, `ControlsView.setLayout`, AudioGeometry.swift `AudioGeometry`, `AudioWidthStore`; core `common/audio_window.rs` (`layout`, `content_height`, `player_height`, `panel_rect`, `panel_share`, `place`, `load_width`, `save_width`, `fit_width`, `load_panel_height`, `save_panel_height`, `fit_panel_height`; ffi `audio_width.rs`). Linux linux/src/audio_mode/ui.rs `sync_media_kind`, `enter_audio`, `leave_audio`, `request_cover`, `on_cover`; linux/src/audio_mode.rs (window sizing, width file; `AudioState.layout` is the window's `WindowLayout`, `is_compact`).

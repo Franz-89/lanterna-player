@@ -267,6 +267,7 @@ impl App {
         // or translates subtitles stops (with its servers), and does not come back by itself.
         self.speech_tell(crate::speech::Input::StopAll);
         self.cancel_subtitle_sync(false);
+        self.intro_closed();
         self.cast.sleep = Some(SleepGuard::new(Hold::System));
         // SAFETY: plain timer call on our own window.
         unsafe {

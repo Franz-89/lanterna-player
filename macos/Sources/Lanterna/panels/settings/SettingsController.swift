@@ -242,7 +242,8 @@ final class SettingsController: NSObject {
         return true
     }
 
-    /// A click on the video outside the panel closes it and does nothing else (the traffic lights keep working).
+    /// A click on the video outside the panel closes it. A left click is then spent (the traffic lights keep working);
+    /// a right click, also as Control-click, goes on to open the context menu.
     func handleOutsideClick(_ event: NSEvent) -> Bool {
         // The picture beside the photo editor is part of it.
         guard isOpen, content != .photoEdit, let panel = activeView else { return false }
@@ -250,7 +251,12 @@ final class SettingsController: NSObject {
         // The traffic lights belong to the window frame: close, minimise and fullscreen keep working.
         if Self.isOnWindowButton(event.locationInWindow, in: window) { return false }
         close()
-        return true
+        return Self.isSpentByClosing(event)
+    }
+
+    /// Whether the click that closed a panel does nothing else.
+    static func isSpentByClosing(_ event: NSEvent) -> Bool {
+        event.type == .leftMouseDown && !event.modifierFlags.contains(.control)
     }
 
     static func isOnWindowButton(_ point: NSPoint, in window: NSWindow) -> Bool {

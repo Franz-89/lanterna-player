@@ -1,7 +1,10 @@
 //! Handling the events that come from the playback core.
 
 use crate::app::App;
-use crate::app::{Drag, TIMER_MEASURE, TIMER_UPDATE, VideoFit, video_dimensions};
+use crate::app::{
+    Drag, FitAction, TIMER_MEASURE, TIMER_UPDATE, VideoFit, fit_action, forced_fit,
+    video_dimensions,
+};
 use crate::controls::osd::Osd;
 use crate::menus::menu::Aspect;
 use crate::panels::settings::preferences::AbLoop;
@@ -140,7 +143,6 @@ impl App {
                     self.sync_bar();
                     self.sync_integrations();
                 }
-                CoreEvent::AudioDevice { name, present } => self.on_audio_device(name, present),
                 CoreEvent::AudioDevices(list) => self.on_audio_devices(list),
                 CoreEvent::Recent {
                     generation,
@@ -352,14 +354,13 @@ impl App {
                 self.check_remembered_device();
                 self.schedule_integrations(150);
             }
-        } else if self.win.is_pip() {
-            crate::pip::window::refit_pip(self.hwnd, self.display_aspect());
         } else if vw > 0 && vh > 0 {
+            let from_compact = forced_fit(self.video_fit_pending.take(), was_compact);
             let fit = VideoFit {
                 size: (vw, vh),
                 center_on_monitor,
+                forced: from_compact,
             };
-            let from_compact = self.video_fit_pending.take().is_some() || was_compact;
             let should_fit = lanterna_core::common::window_fit::should_fit_window(
                 own_picture,
                 was_own_picture,
@@ -367,11 +368,14 @@ impl App {
                 self.settings.window_size,
                 self.win.user_shaped,
             );
-            if self.can_fit_video() && should_fit {
-                self.apply_video_fit(fit);
-            } else if from_compact {
-                self.video_fit_pending = Some(fit);
+            match fit_action(should_fit, self.can_fit_video()) {
+                FitAction::Apply => self.apply_video_fit(fit),
+                FitAction::Defer => self.video_fit_pending = Some(fit),
+                FitAction::Drop => {}
             }
+        }
+        if self.win.is_pip() {
+            crate::pip::window::refit_pip(self.hwnd, self.display_aspect());
         }
         if let Some(pos) = resumed {
             self.osd(Osd::Resume(pos));
@@ -478,6 +482,7 @@ impl App {
         self.series_file_gone("the file failed or was closed");
         self.speech_closed();
         self.intro_closed();
+        self.video_fit_pending = None;
         self.has_media = false;
         self.loading = false;
         self.info = None;

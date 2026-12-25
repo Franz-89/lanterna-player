@@ -74,7 +74,7 @@ impl Inner {
             duration: tv.as_ref().and_then(|t| t.duration).unwrap_or(st.duration),
             buffered: if casting { 0.0 } else { st.buffered },
             volume: tv.as_ref().map_or(st.volume, |t| t.volume),
-            passthrough: super::passthrough::volume_locked(st.audio_passthrough, casting),
+            passthrough: lanterna_core::volume_locked(st.audio_passthrough, casting),
             chapters: s.chapters.clone(),
             // The marks are the local file's: the bar shows the TV while casting.
             ab_loop: if casting { AbLoop::Off } else { s.ab_loop },
