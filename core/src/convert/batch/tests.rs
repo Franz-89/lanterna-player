@@ -820,6 +820,60 @@ fn a_sound_may_come_after_much_that_is_not_one() {
     assert_eq!(stall_of_a_sound(3_000_000_000), Duration::from_secs(360));
 }
 
+/// A writer whose runs all end with `ending`, and the limit each was given.
+fn ending_with(ending: Result<(), &'static str>) -> (Ffmpeg, Arc<Mutex<Vec<Duration>>>) {
+    let limits = Arc::new(Mutex::new(Vec::new()));
+    let given = Arc::clone(&limits);
+    let mut ffmpeg = Ffmpeg::new(Some(PathBuf::from("ffmpeg")));
+    ffmpeg.run = Box::new(move |_, _, _, stall, _, _| {
+        lock(&given).push(stall);
+        ending.map_err(str::to_string)
+    });
+    (ffmpeg, limits)
+}
+
+/// What such a writer makes of `task`, from a source of `bytes`.
+fn ran(ffmpeg: &Ffmpeg, task: &Task, bytes: u64) -> Result<Vec<Loss>, Unmade> {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source");
+    fs::File::create(&source).unwrap().set_len(bytes).unwrap();
+    let cancel = AtomicBool::new(false);
+    ffmpeg.write(task, &source, &dir.path().join("out"), &cancel, &|_| {})
+}
+
+#[test]
+fn a_run_of_a_sound_is_given_the_time_of_its_whole_file() {
+    let (ffmpeg, limits) = ending_with(Ok(()));
+    ran(&ffmpeg, &Task::Ffmpeg(Vec::new()), 20_000_000).unwrap();
+    assert_eq!(*lock(&limits), [Duration::from_secs(62)]);
+}
+
+#[test]
+fn a_hang_says_whether_the_card_was_decoding() {
+    let mut plan = into_av1();
+    if let Some(VideoAction::Encode(encode)) = &mut plan.video {
+        encode.encoder = Encoder::Hardware(HwEncoder::Amf);
+        encode.source_codec = VideoCodec::Hevc;
+        (encode.width, encode.height) = (3840, 2160);
+    }
+    let (ffmpeg, _) = ending_with(Err(STALLED));
+    for spares in [false, true] {
+        plan.spares_decoder = spares;
+        let task = Task::Video(Box::new(plan.clone()));
+        assert_eq!(
+            ran(&ffmpeg, &task, 0),
+            Err(Unmade::Hung { decoding: !spares })
+        );
+    }
+}
+
+#[test]
+fn a_process_that_does_not_end_is_told_from_one_that_stands_still() {
+    let (ffmpeg, _) = ending_with(Err(STUCK));
+    let task = Task::Video(Box::new(into_av1()));
+    assert_eq!(ran(&ffmpeg, &task, 0), Err(Unmade::Stuck));
+}
+
 #[test]
 fn what_the_muxer_refuses_is_told_in_the_words_of_ffmpeg() {
     let copy = into_webm(VideoAction::Copy {

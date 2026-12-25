@@ -185,10 +185,23 @@ pub(crate) trait Writer: Send + Sync {
     }
 }
 
+/// Runs `ffmpeg`, feeding it `input`; tests take its place.
+type Run = dyn Fn(
+        &Path,
+        &[OsString],
+        &[Arc<[u8]>],
+        Duration,
+        &AtomicBool,
+        &(dyn Fn(f64) + Sync),
+    ) -> Result<(), String>
+    + Send
+    + Sync;
+
 /// The writer of audio and video.
 pub(super) struct Ffmpeg {
     program: Option<PathBuf>,
     pictures: Pictures,
+    run: Box<Run>,
 }
 
 impl Ffmpeg {
@@ -196,6 +209,10 @@ impl Ffmpeg {
         Ffmpeg {
             program,
             pictures: Pictures::default(),
+            run: Box::new(|program, args, input, stall, cancel, on_time| match input {
+                [] => run_progress(program, args, stall, cancel, on_time),
+                input => run_progress_fed(program, args, input, stall, cancel, on_time),
+            }),
         }
     }
 
@@ -274,11 +291,7 @@ impl Writer for Ffmpeg {
         let mut args = vec![OsString::from("-i"), file_arg(source)];
         args.extend_from_slice(between);
         args.push(file_arg(output));
-        let run = match input.as_slice() {
-            [] => run_progress(program, &args, stall, cancel, on_time),
-            input => run_progress_fed(program, &args, input, stall, cancel, on_time),
-        };
-        run.map_err(unmade)?;
+        (self.run)(program, &args, &input, stall, cancel, on_time).map_err(unmade)?;
         Ok(lost)
     }
 }
@@ -324,7 +337,7 @@ impl Ffmpeg {
             line.extend([OsString::from("-i"), file_arg(source)]);
             line.extend(between.output);
             line.push(file_arg(output));
-            run_progress(program, &line, STALL, cancel, on_time)
+            (self.run)(program, &line, &[], STALL, cancel, on_time)
         })
         .map_err(|error| match error.as_str() {
             STALLED => Unmade::Hung { decoding },
