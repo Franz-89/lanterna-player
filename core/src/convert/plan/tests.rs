@@ -49,6 +49,7 @@ fn add_track(facts: &mut MediaFacts, ff_index: i64, channels: u8, rate: u32, def
         depth: 16,
         language: None,
         title: None,
+        delay: std::time::Duration::ZERO,
     });
 }
 

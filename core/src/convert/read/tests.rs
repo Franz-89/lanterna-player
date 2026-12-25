@@ -77,6 +77,7 @@ fn a_song_gives_codec_rate_channels_and_cover() {
                 depth: 16,
                 language: None,
                 title: None,
+                delay: std::time::Duration::ZERO,
             }]
         );
         assert_eq!(

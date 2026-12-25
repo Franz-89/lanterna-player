@@ -113,6 +113,9 @@ pub struct AudioFacts {
     pub depth: u8,
     pub language: Option<String>,
     pub title: Option<String>,
+    /// How long after the file the track starts, when that is late enough to matter. The reader
+    /// leaves it zero: only `ffmpeg` says it.
+    pub delay: Duration,
 }
 
 /// The picture attached to a sound file.
@@ -315,6 +318,7 @@ impl Load<'_> {
                 depth: self.depth(track, stream.id)?,
                 language: text(track, "lang").map(str::to_string),
                 title: text(track, "title").map(str::to_string),
+                delay: Duration::ZERO,
             });
         }
         Ok(MediaFacts {

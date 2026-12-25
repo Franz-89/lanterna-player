@@ -2195,3 +2195,214 @@ fn speed_of_flac_to_mp3_against_a_loop_by_hand() {
         against_by_hand(&ffmpeg, &lib, &a_hundred(&first), Format::Mp3, args, 3);
     });
 }
+
+/// Whether this `ffmpeg` says when each stream starts, which one older than version 8 does not.
+fn says_when_streams_start(ffmpeg: &Path, late: &Path) -> bool {
+    let header = Command::new(ffmpeg)
+        .args(["-hide_banner", "-i"])
+        .arg(late)
+        .output()
+        .unwrap();
+    let says = String::from_utf8_lossy(&header.stderr)
+        .lines()
+        .any(|line| line.contains("Audio:") && line.contains(", start "));
+    if !says {
+        eprintln!("SKIPPED: this ffmpeg does not say when a stream starts");
+    }
+    says
+}
+
+/// A video at `path` whose sound, one second of noise in `codec`, starts half a second after the
+/// picture, with a chapter at the start and one a second in. A TS holds no picture this `ffmpeg`
+/// can write, so it has a second track that starts with the file, which itself starts at ten
+/// hours.
+fn late_film(ffmpeg: &Path, path: &Path, codec: &str) {
+    let scratch = tempfile::tempdir().unwrap();
+    let wav = scratch.path().join("noise.wav");
+    noise(&wav, 1);
+    let list = scratch.path().join("list.txt");
+    fs::write(&list, chapter_list(&[0, 1000])).unwrap();
+    let mut command = Command::new(ffmpeg);
+    command.args(["-nostdin", "-v", "error"]);
+    let ts = path.extension().is_some_and(|e| e == "ts");
+    if ts {
+        command.arg("-i").arg(&wav);
+    } else {
+        let frame = scratch.path().join("frame.png");
+        png_of(&frame, 64, 48);
+        let frames = scratch.path().join("frames");
+        fs::write(&frames, fs::read(&frame).unwrap().repeat(15)).unwrap();
+        command.args(["-f", "image2pipe", "-framerate", "10", "-i"]);
+        command.arg(&frames);
+    }
+    command.args(["-itsoffset", "0.5", "-i"]).arg(&wav);
+    command.args(["-f", "ffmetadata", "-i"]).arg(&list);
+    if ts {
+        // A TS marks no default track: the late one is first.
+        command.args(["-map", "1:a", "-map", "0", "-c:a", codec]);
+        command.args(["-output_ts_offset", "36000"]);
+    } else {
+        command.args(["-map", "0", "-map", "1:a", "-c:v", "copy", "-c:a", codec]);
+    }
+    command.args(["-map_chapters", "2"]);
+    assert!(command.arg(path).status().unwrap().success(), "{path:?}");
+}
+
+/// How long the sound of `path` lasts once decoded, and when it is first heard, in seconds.
+fn length_and_onset(ffmpeg: &Path, path: &Path) -> (f64, f64) {
+    let scratch = tempfile::tempdir().unwrap();
+    let channels = heard(ffmpeg, path, &scratch.path().join("heard.wav"));
+    let samples = &channels[0].samples;
+    let first = samples.iter().position(|s| s.abs() > 200_000);
+    let rate = 48_000.0;
+    (
+        samples.len() as f64 / rate,
+        first.unwrap_or(samples.len()) as f64 / rate,
+    )
+}
+
+fn chapter_starts(reader: &mut Reader, path: &Path) -> Vec<f64> {
+    let facts = reader.media(path, &AtomicBool::new(false)).unwrap();
+    facts.chapters.iter().map(|chapter| chapter.start).collect()
+}
+
+fn are_near(found: &[f64], wanted: &[f64]) -> bool {
+    found.len() == wanted.len() && found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.07)
+}
+
+/// Converts the video `file` to `format` at `quality` into `out`, and the new file.
+fn sound_of(panel: &mut Panel, file: &Path, choice: Choice, out: &Path) -> PathBuf {
+    panel.session.add(std::slice::from_ref(&file.to_path_buf()));
+    panel.session.choose(Kind::Video, choice.format);
+    panel.session.set_quality(Kind::Video, choice.quality);
+    let dest = Destination::Folder(out.to_path_buf());
+    panel.session.set_destination(dest);
+    let summary = panel.convert();
+    assert_eq!(summary.failed, [], "{file:?} {choice:?}");
+    summary.made[0].clone()
+}
+
+#[test]
+fn a_sound_that_starts_late_begins_where_the_film_does() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut reader = Reader::new(&lib).unwrap();
+        for name in ["film.mkv", "film.mp4", "film.ts"] {
+            let file = dir.path().join(name);
+            late_film(&ffmpeg, &file, "aac");
+            if !says_when_streams_start(&ffmpeg, &file) {
+                return;
+            }
+            for format in offered(&ffmpeg) {
+                let out = tempfile::tempdir().unwrap();
+                // Not copied at this quality, save into a lossless format of the same codec.
+                let choice = Choice {
+                    format,
+                    quality: Quality::Medium,
+                };
+                let mut panel = Panel::new(&ffmpeg, &lib);
+                let made = sound_of(&mut panel, &file, choice, out.path());
+                let (length, onset) = length_and_onset(&ffmpeg, &made);
+                let what = format!("{name} to {format:?}: {length} s, heard at {onset}");
+                assert!((length - 1.5).abs() < 0.08, "{what}");
+                assert!((onset - 0.5).abs() < 0.06, "{what}");
+                if name != "film.ts" && !matches!(format, Format::Flac | Format::Wav) {
+                    let starts = chapter_starts(&mut reader, &made);
+                    assert!(are_near(&starts, &[0.0, 1.0]), "{what}: {starts:?}");
+                }
+            }
+        }
+    });
+}
+
+/// A copy cannot be given silence: where the new file does not keep when the sound started, the
+/// chapters move with it.
+#[test]
+fn the_chapters_of_a_copy_follow_its_sound() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut reader = Reader::new(&lib).unwrap();
+        let rows = [
+            ("libmp3lame", Format::Mp3, [0.0, 0.5]),
+            ("libvorbis", Format::Ogg, [0.0, 0.5]),
+            // M4A keeps the start, so its times stay.
+            ("aac", Format::M4a, [0.0, 1.0]),
+        ];
+        for (codec, format, starts) in rows {
+            if !offered(&ffmpeg).contains(&format) {
+                continue;
+            }
+            let file = dir.path().join(format!("{codec}.mkv"));
+            late_film(&ffmpeg, &file, codec);
+            if !says_when_streams_start(&ffmpeg, &file) {
+                return;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let choice = Choice {
+                format,
+                quality: Quality::High,
+            };
+            let mut panel = Panel::new(&ffmpeg, &lib);
+            let made = sound_of(&mut panel, &file, choice, out.path());
+            let found = chapter_starts(&mut reader, &made);
+            assert!(are_near(&found, &starts), "{format:?}: {found:?}");
+            let (length, _) = length_and_onset(&ffmpeg, &made);
+            assert!((length - 1.0).abs() < 0.08, "{format:?}: {length}");
+        }
+    });
+}
+
+#[test]
+fn a_lossless_sound_that_starts_late_keeps_every_sample() {
+    with_tools(|ffmpeg, lib| {
+        if !offered(&ffmpeg).contains(&Format::Flac) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = dir.path().join("scratch.wav");
+        for bits in [16, 24] {
+            let wav = dir.path().join(format!("{bits}.wav"));
+            wave(&wav, 48_000, 6, bits, Samples::Int, Some(0x3F));
+            let file = dir.path().join(format!("{bits}.mkv"));
+            let second = dir.path().join("second.wav");
+            noise(&second, 1);
+            // A second track, so that the file starts before the one converted.
+            let made = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(&second)
+                .args(["-itsoffset", "0.5", "-i"])
+                .arg(&wav)
+                .args(["-map", "0", "-map", "1", "-c:a", "flac"])
+                .args(["-disposition:a:0", "0", "-disposition:a:1", "default"])
+                .arg(&file)
+                .status()
+                .unwrap();
+            assert!(made.success());
+            if !says_when_streams_start(&ffmpeg, &file) {
+                return;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let choice = Choice {
+                format: Format::Flac,
+                quality: Quality::Medium,
+            };
+            let mut panel = Panel::new(&ffmpeg, &lib);
+            // FLAC to FLAC is a copy: ALAC is encoded.
+            let choice = match offered(&ffmpeg).contains(&Format::Alac) {
+                true => Choice {
+                    format: Format::Alac,
+                    ..choice
+                },
+                false => return,
+            };
+            let made = sound_of(&mut panel, &file, choice, out.path());
+            let original = samples(&ffmpeg, &wav, &scratch);
+            let written = samples(&ffmpeg, &made, &scratch);
+            // Half a second of six channels of three bytes.
+            let silence = 24_000 * 6 * 3;
+            assert_eq!(written.len(), silence + original.len(), "{bits}");
+            assert!(written[..silence].iter().all(|&b| b == 0), "{bits}");
+            assert!(written[silence..] == original[..], "{bits}");
+        }
+    });
+}

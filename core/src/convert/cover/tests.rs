@@ -128,3 +128,22 @@ fn a_picture_taken_again_is_not_encoded_again() {
         &pictures.remembered(PNG.to_vec(), "image/png")
     ));
 }
+
+#[test]
+fn chapters_are_sections_of_a_metadata_file() {
+    let chapters = [
+        Chapter {
+            start: 0.0,
+            title: Some("A=B".into()),
+        },
+        Chapter {
+            start: 1.5,
+            title: None,
+        },
+    ];
+    assert_eq!(
+        chapter_sections(&chapters, 3.0),
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1500\ntitle=A\\=B\n\
+         [CHAPTER]\nTIMEBASE=1/1000\nSTART=1500\nEND=3000\n"
+    );
+}

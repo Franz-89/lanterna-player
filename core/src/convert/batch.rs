@@ -19,8 +19,9 @@ use super::cover::{self, Pictures};
 use super::lanes::{self, Limits, Need};
 use super::output::{Journal, Names, Reservation, Unfinished};
 use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
-use super::read::Reader;
+use super::read::{MediaFacts, Reader};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Kind, Quality, Refusal};
+use super::{audio, start};
 use crate::common::priority;
 use crate::common::process::{
     CANCELLED, DISK_FULL, STALLED, UNREADABLE, file_arg, run_progress, run_progress_fed,
@@ -156,6 +157,7 @@ impl Writer for Ffmpeg {
             Task::FfmpegFed {
                 args,
                 tags,
+                sections,
                 picture,
             } => {
                 match picture {
@@ -169,6 +171,7 @@ impl Writer for Ffmpeg {
                     None => input.push(cover::NO_PICTURE.as_bytes().into()),
                 }
                 input.push(cover::metadata_lines(tags).into_bytes().into());
+                input.push(sections.as_bytes().into());
                 args
             }
         };
@@ -700,7 +703,31 @@ impl Shared {
         });
         let capabilities = self.capabilities()?;
         let heard = self.heard.filter(|heard| heard.0 == index).map(|h| h.1);
-        Ok(plan_media(&facts?, self.choice(*kind), capabilities, heard))
+        let mut facts = facts?;
+        self.ask_delay(source, heard, &mut facts)?;
+        Ok(plan_media(&facts, self.choice(*kind), capabilities, heard))
+    }
+
+    /// Asks when the track to convert starts, of a file where that can be after the file does: one
+    /// with a picture or with other tracks. A song is not asked about.
+    fn ask_delay(
+        &self,
+        source: &Path,
+        heard: Option<i64>,
+        facts: &mut MediaFacts,
+    ) -> Result<(), Failure> {
+        let Some(program) = &self.tools.ffmpeg else {
+            return Ok(());
+        };
+        if facts.media.video.is_none() && facts.audio.len() < 2 {
+            return Ok(());
+        }
+        let duration = facts.media.duration;
+        let chosen = audio::chosen(facts, heard);
+        if let Some(track) = facts.audio.get_mut(chosen) {
+            track.delay = start::delay(program, source, track.ff_index, duration, &self.cancel)?;
+        }
+        Ok(())
     }
 
     fn convert(&self, job: Job, journal: &Journal) {
