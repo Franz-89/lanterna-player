@@ -210,7 +210,6 @@ impl App {
             can_level: self.projection.can_level(),
             pip: self.win.is_pip(),
             casting: self.cast_active(),
-            transcript_available: true,
             transcript_open: self.win.panel_height.is_some(),
             // Windows offers to cast an address too, so nothing here depends on it.
             address: false,

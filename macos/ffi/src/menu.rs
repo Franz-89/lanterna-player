@@ -431,8 +431,6 @@ pub struct MenuFacts {
     pub can_level: bool,
     pub pip: bool,
     pub casting: bool,
-    /// The app has the transcript panel.
-    pub transcript_available: bool,
     pub transcript_open: bool,
     pub address: bool,
     pub playlist_count: u32,
@@ -459,7 +457,6 @@ impl From<MenuFacts> for core::MenuFacts {
             can_level: f.can_level,
             pip: f.pip,
             casting: f.casting,
-            transcript_available: f.transcript_available,
             transcript_open: f.transcript_open,
             address: f.address,
             playlist_count: f.playlist_count as usize,
@@ -555,8 +552,7 @@ pub struct MenuState {
     /// The video carries the motion data that levels its horizon.
     pub can_level: bool,
     pub pip: bool,
-    /// The app has the transcript panel, and whether it is open.
-    pub transcript_available: bool,
+    /// The transcript panel is open.
     pub transcript_open: bool,
     /// The file is a network address.
     pub address: bool,
@@ -627,7 +623,6 @@ pub fn empty_menu_state() -> MenuState {
         is360: false,
         can_level: false,
         pip: false,
-        transcript_available: false,
         transcript_open: false,
         address: false,
         playlist_count: 0,
@@ -798,7 +793,6 @@ impl From<MenuState> for core::MenuState {
             can_level: s.can_level,
             pip: s.pip,
             casting: s.cast.casting,
-            transcript_available: s.transcript_available,
             transcript_open: s.transcript_open,
             address: s.address,
             playlist_count: s.playlist_count as usize,

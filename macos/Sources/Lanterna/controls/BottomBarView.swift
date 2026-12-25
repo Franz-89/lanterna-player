@@ -229,7 +229,7 @@ final class BottomBarView: NSView {
     private func layoutParams(_ mode: BarMode, width: CGFloat) -> BarLayoutParams {
         BarLayoutParams(
             width: width, mode: mode, pipAllowed: model.profile.pip, cast: model.castAvailable,
-            transcript: model.facts.transcriptAvailable && model.profile.transcript, motion: model.canMotion,
+            transcript: model.profile.transcript, motion: model.canMotion,
             playPause: model.profile.playPause, timeline: model.profile.timeline, elapsedWidth: elapsedW, totalWidth: totalW)
     }
 

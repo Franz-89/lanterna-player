@@ -107,7 +107,6 @@ impl Inner {
             can_level: s.projection.can_level(),
             pip: crate::pip::is_pip(),
             casting: self.cast_active(),
-            transcript_available: true,
             transcript_open: crate::audio_mode::audio_panel_open(),
             address: self.playing_address(),
             playlist_count: s.folder.map_or(0, |(_, count)| count),

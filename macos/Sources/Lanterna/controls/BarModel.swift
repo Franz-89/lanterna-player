@@ -61,8 +61,7 @@ struct BarModel: Equatable {
             ended: ended, muted: muted, hasPrevious: hasPrevious, hasNext: hasNext, hasSubtitles: hasSubtitles,
             subtitlesOn: subtitlesOn, imageZoomed: zoomed, canSlideshow: canSlideshow, slideshow: slideshowOn,
             canMotion: canMotion, motion: motionOn, imageInfoOpen: infoOpen, editOpen: editOpen, model: modelView,
-            gearOpen: gearOpen, castAvailable: castAvailable, casting: casting, transcriptAvailable: true,
-            transcriptOpen: transcriptOpen,
+            gearOpen: gearOpen, castAvailable: castAvailable, casting: casting, transcriptOpen: transcriptOpen,
             fullscreen: fullscreen, showRemaining: showRemaining)
     }
 }

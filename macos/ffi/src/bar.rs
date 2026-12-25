@@ -239,8 +239,6 @@ pub struct BarFacts {
     pub gear_open: bool,
     pub cast_available: bool,
     pub casting: bool,
-    /// The app has the transcript panel.
-    pub transcript_available: bool,
     pub transcript_open: bool,
     pub fullscreen: bool,
     pub show_remaining: bool,
@@ -272,7 +270,6 @@ impl From<BarFacts> for core::BarFacts {
             gear_open: f.gear_open,
             cast_available: f.cast_available,
             casting: f.casting,
-            transcript_available: f.transcript_available,
             transcript_open: f.transcript_open,
             fullscreen: f.fullscreen,
             show_remaining: f.show_remaining,
