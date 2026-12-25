@@ -22,9 +22,9 @@ use gtk::glib;
 use lanterna_core::engine::player::PlaybackStatistics;
 use lanterna_core::library::resume::SubtitlePrefs;
 use lanterna_core::{
-    EndReason, FilePrefs, InfoRow, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
-    ProjectionOverride, RecentEntry, Repeat, Result as CoreResult, SeekPrecision, Settings, Track,
-    VOLUME_MAX, WindowGeometry, default_dirs,
+    DeviceStep, DeviceWatch, EndReason, FilePrefs, InfoRow, MediaInfo, PlaybackState, Player,
+    PlayerListener, Projection, ProjectionOverride, RecentEntry, Repeat, Result as CoreResult,
+    SeekPrecision, Settings, Track, VOLUME_MAX, WindowGeometry, default_dirs,
 };
 
 use crate::empty_state::recent;
@@ -73,6 +73,9 @@ pub enum Update {
     Ended(EndReason),
     /// Something went wrong; the text is for the log (the OSD shows its own wording).
     Error(String),
+    /// Part of an open request was left out (an address among files, several addresses): said on
+    /// the screen, loading and playback untouched.
+    OpenNotice(String),
     /// An unsupported camera RAW file was opened; the playing file stays untouched.
     UnsupportedRaw(String),
     /// A 3D model uses a feature Lanterna cannot read yet (its name); the playing file stays untouched.
@@ -213,8 +216,8 @@ pub struct Controller {
     log_colors: RefCell<(String, lanterna_core::media::log_video::LogColors)>,
     /// The open file's second subtitle and synchronized copy, kept the same way.
     sub_prefs: RefCell<(String, SubtitlePrefs)>,
-    /// The remembered output device is missing and playback runs on the default one.
-    device_fallback: Cell<bool>,
+    /// Moves playback to the default output device while the remembered one is missing.
+    device_watch: RefCell<DeviceWatch>,
     /// The output devices of the last read, for the menus.
     audio_devices: RefCell<Vec<(String, String)>>,
     /// What waits for the mpv properties asked with [`Controller::read_properties`], by token.
@@ -285,7 +288,7 @@ impl Controller {
             file_prefs: RefCell::new((String::new(), FilePrefs::default())),
             log_colors: RefCell::new((String::new(), Default::default())),
             sub_prefs: RefCell::new((String::new(), SubtitlePrefs::default())),
-            device_fallback: Cell::new(false),
+            device_watch: RefCell::new(DeviceWatch::default()),
             audio_devices: RefCell::new(Vec::new()),
             property_reads: RefCell::new(HashMap::new()),
             next_property_read: Cell::new(1),
@@ -449,6 +452,8 @@ impl Controller {
                     }
                     self.notify(&Update::Ended(reason))
                 }
+                Raw::OpenNotice(_) if self.closing.get() => {}
+                Raw::OpenNotice(text) => self.notify(&Update::OpenNotice(text)),
                 Raw::Error(_) if self.closing.get() => {}
                 Raw::Error(message) => {
                     self.finish_recent();

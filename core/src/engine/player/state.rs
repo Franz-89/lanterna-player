@@ -272,6 +272,8 @@ pub(super) struct Shared {
     pub(super) volume: Mutex<crate::media::volume_fade::VolumeFade>,
     /// Last applied primary inset position. Writes are serialized by the file lock.
     pub(super) subtitle_bottom: AtomicI64,
+    /// Who draws the subtitles and whether the primary ones are wanted. Taken before `still_options`.
+    pub(super) subtitle_show: Mutex<SubtitleShow>,
     /// No device took the audio bitstream of this load: its audio plays decoded (`bitstream.rs`).
     /// Atomic so the dialogue filter can read it while the file lock is held.
     pub(super) bitstream_declined: AtomicBool,

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 pub mod children;
 pub(crate) mod pcm;
-pub(crate) mod pdeathsig;
+pub mod pdeathsig;
 mod progress;
 pub(crate) use progress::{file_arg, run_progress, run_progress_fed};
 

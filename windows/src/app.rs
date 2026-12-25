@@ -134,6 +134,36 @@ pub(crate) enum Drag {
 pub(crate) struct VideoFit {
     pub(crate) size: (u32, u32),
     pub(crate) center_on_monitor: bool,
+    /// The file came after audio: the fit runs whatever shape the user gave the window.
+    pub(crate) forced: bool,
+}
+
+/// Whether a fit is forced: the file came after audio, or the fit waiting for a normal window was.
+pub(crate) fn forced_fit(pending: Option<VideoFit>, from_audio: bool) -> bool {
+    from_audio || pending.is_some_and(|fit| fit.forced)
+}
+
+/// Whether the window's own geometry can be saved: while a forced fit waits, the normal window still has
+/// the size of the audio one.
+pub(crate) fn geometry_is_the_users(pending: Option<VideoFit>) -> bool {
+    !forced_fit(pending, false)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FitAction {
+    Apply,
+    /// Waits until the window is normal again.
+    Defer,
+    Drop,
+}
+
+/// What a loaded file does with the window fit.
+pub(crate) fn fit_action(should_fit: bool, can_fit: bool) -> FitAction {
+    match (should_fit, can_fit) {
+        (false, _) => FitAction::Drop,
+        (true, true) => FitAction::Apply,
+        (true, false) => FitAction::Defer,
+    }
 }
 
 /// Left button pressed on the video, not yet a click or a window drag.
@@ -221,7 +251,7 @@ pub struct App {
     pub(crate) shortcuts_open: bool,
     pub(crate) playlist_open: bool,
     pub(crate) gear_open: bool,
-    pub(crate) gear_status: Option<crate::panels::gear::gear_ui::GearStatus>,
+    pub(crate) gear_status: Option<lanterna_core::menu::GearDeps>,
     pub(crate) statistics_poll: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The information panel of the picture is open: cleared when it closes, so a late read is dropped.
     pub(crate) image_info_poll: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,

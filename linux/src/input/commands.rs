@@ -201,7 +201,7 @@ impl Inner {
             return;
         } else {
             self.controller.set_volume(v);
-            if unmute && v > 0.0 && self.controller.state().muted {
+            if lanterna_core::volume_unmutes(v, unmute) && self.controller.state().muted {
                 self.controller.set_muted(false);
             }
             self.osd(move || i18n::volume(v), theme::OSD_HOLD);
@@ -343,15 +343,15 @@ impl Inner {
             Command::CycleSleepTimer => self.cycle_sleep_timer(),
             Command::VolumeStep(_) if self.passthrough_volume_notice() => {}
             Command::VolumeStep(d) => {
-                let v = lanterna_core::step_volume(
+                let change = lanterna_core::volume_change(
                     st.volume,
                     d,
                     settings.volume_step,
-                    lanterna_core::volume_limit(self.cast_active()),
+                    self.cast_active(),
                 );
+                let v = change.volume;
                 self.controller.set_volume(v);
-                // Like Windows: the keys and the wheel unmute, dragging the slider does not.
-                if d > 0 && st.muted && v > 0.0 {
+                if change.unmute && st.muted {
                     self.controller.set_muted(false);
                 }
                 self.osd(move || i18n::volume(v), theme::OSD_HOLD);
@@ -434,11 +434,8 @@ impl Inner {
     pub(crate) fn toggle_mute_with_osd(self: &Rc<Self>) {
         // Turning a mute off is always allowed; turning it on is the receiver's business.
         let st = self.controller.state();
-        if crate::controls::passthrough::mute_locked(
-            st.audio_passthrough,
-            self.cast_active(),
-            st.muted,
-        ) && self.passthrough_volume_notice()
+        if lanterna_core::mute_locked(st.audio_passthrough, self.cast_active(), st.muted)
+            && self.passthrough_volume_notice()
         {
             return;
         }

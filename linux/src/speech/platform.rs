@@ -2,12 +2,12 @@
 //! the hardware, the interface texts and the `ureq` downloads.
 
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
 
 use lanterna_core::common::download::{FetchError, fetch_verified};
+use lanterna_core::common::process::pdeathsig::die_with_parent;
 use lanterna_core::speech::catalog::Component;
 use lanterna_core::speech::hardware::Reading;
 use lanterna_core::speech::model_policy::TranslationPolicy;
@@ -32,35 +32,6 @@ impl LinuxPlatform {
 
 #[cfg(test)]
 pub type Handle = lanterna_core::speech::run::Handle<TiedChild>;
-
-/// Makes the kernel kill the child when its parent goes away, so a crash of Lanterna cannot leave a
-/// server or an ffmpeg behind.
-///
-/// `PR_SET_PDEATHSIG` fires when the *thread* that spawned the child exits, not the process: the
-/// worker thread that starts a child must outlive it, or end it first (the worker kills its server
-/// when it finishes). If the parent died between the fork and the `prctl` the child ends at once.
-fn die_with_parent(cmd: &mut Command) {
-    // SAFETY: the closure runs between fork and exec and calls only async-signal-safe functions.
-    let parent = unsafe { libc::getpid() };
-    unsafe {
-        cmd.pre_exec(move || {
-            if libc::prctl(
-                libc::PR_SET_PDEATHSIG,
-                libc::SIGKILL as libc::c_ulong,
-                0,
-                0,
-                0,
-            ) != 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-            if libc::getppid() != parent {
-                libc::_exit(1);
-            }
-            Ok(())
-        });
-    }
-}
 
 impl Platform for LinuxPlatform {
     type Server = TiedChild;

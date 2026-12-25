@@ -5,12 +5,12 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:03:54+01:00
+timestamp: 2026-12-25T01:22:07+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/media/profile.rs, core/src/common.rs, core/src/common/text.rs, core/src/common/motion.rs, macos/Sources/Lanterna/platform/MediaFiles.swift, tools/check_media_kinds.py, tools/test_check_media_kinds.py]
-src_hash: cefb08b37f44
+src_hash: 2d48d9979a1b
 ---
 PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
-ENTRY: core/src/media/formats.rs `MediaKind` (`ALL`, `extensions`, `queues_with`, `is_cover_beside`, `converted_as` for features/file-conversion), `openable`, `KindFormats`, `playback_kind_of_path`, `kind_of_path`, `is_media_file`, `is_video_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/profile.rs `MediaProfile`, `BarSet::shown`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles` and `MediaInfo.profile`; tools/check_media_kinds.py (the guard).
+ENTRY: core/src/media/formats.rs `MediaKind` (`ALL`, `extensions`, `queues_with`, `is_cover_beside`), `openable`, `KindFormats`, `playback_kind_of_path`, `kind_of_path`, `is_media_file`, `is_video_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/profile.rs `MediaProfile`, `BarSet::shown`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles` and `MediaInfo.profile`; tools/check_media_kinds.py (the guard).
 FLOW:
 1. Callers ask `kind_of_path(path)`: extension lowercased (ASCII) → `MediaKind::Video` if in VIDEO_EXTENSIONS, `Audio` if in AUDIO_EXTENSIONS, `Image` if in IMAGE_EXTENSIONS (one table in core/src/image/format.rs that also gives `format_of_path`, re-exported by formats.rs), `Model` if in MODEL_EXTENSIONS (= `model3d::EXTENSIONS`, one list), else `None` (not media).
 2. GoPro MAX `.360` is a video extension and eligible for split playback. Folder playlists (`core/src/library/playlist.rs`) follow `MediaKind::queues_with` (features/playlist); `media_kind_from_tracks` (engine/player/media_info.rs) decides the kind of a loaded file from its tracks: image recognised before loading, or only `image` tracks without audio → Image; any video track that is not cover art → Video; else Audio.

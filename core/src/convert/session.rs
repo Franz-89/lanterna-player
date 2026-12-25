@@ -17,6 +17,7 @@ use super::read::{MediaFacts, is_address};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
 use crate::common::util::{canonical_media_path, folder, is_writable, lock};
 use crate::media::formats::kind_of_path;
+use crate::media::profile::{BarSet, MediaProfile};
 
 mod reading;
 #[cfg(test)]
@@ -74,6 +75,8 @@ pub struct View {
     /// The destination cannot take the new files, as [`Session::start`] or the end of a batch
     /// found: another one is to be chosen.
     pub needs_folder: bool,
+    /// A folder is still being listed: nothing can be started until then.
+    pub scanning: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -418,6 +421,7 @@ impl Session {
             can_start: self.can_start(),
             ready: self.capabilities.is_some(),
             needs_folder: self.needs_folder(),
+            scanning: self.scanning > 0,
         }
     }
 
@@ -666,7 +670,13 @@ impl Writer for Known {
 
 /// The kind of a file that can be converted.
 fn convertible(path: &Path) -> Option<Kind> {
-    kind_of_path(path)?.converted_as()
+    // The bar tells a song, a picture, a video and a 3D model apart.
+    match MediaProfile::for_kind(kind_of_path(path)?).bar {
+        BarSet::Compact => Some(Kind::Audio),
+        BarSet::Picture => Some(Kind::Picture),
+        BarSet::Timeline => Some(Kind::Video),
+        BarSet::Model => None,
+    }
 }
 
 fn canonical(folder: &Path) -> PathBuf {

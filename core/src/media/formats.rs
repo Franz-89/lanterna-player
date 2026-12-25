@@ -33,16 +33,6 @@ impl MediaKind {
         }
     }
 
-    /// The group of conversion choices a file of this kind belongs to; a 3D model is not converted.
-    pub const fn converted_as(self) -> Option<crate::convert::Kind> {
-        match self {
-            MediaKind::Video => Some(crate::convert::Kind::Video),
-            MediaKind::Audio => Some(crate::convert::Kind::Audio),
-            MediaKind::Image => Some(crate::convert::Kind::Picture),
-            MediaKind::Model => None,
-        }
-    }
-
     /// Whether a file of kind `candidate` belongs in the folder playlist of an opened file of this kind:
     /// opening an image includes photos and videos of the folder, opening a video keeps videos only, opening
     /// an audio file keeps audio only, and opening a 3D model keeps models only.

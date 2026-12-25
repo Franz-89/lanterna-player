@@ -18,6 +18,8 @@ pub(crate) enum Raw {
     Tracks(Vec<Track>),
     Ended(EndReason),
     Error(String),
+    /// Part of an open request was left out; what is opened goes on.
+    OpenNotice(String),
     UnsupportedCamera(String),
     /// A 3D model needs a feature Lanterna cannot read yet: its name.
     UnsupportedModel(String),

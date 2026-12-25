@@ -194,7 +194,8 @@ mod imp {
                 let thumb = Rect::new(r.x + 4.0, r.y + 3.0, thumb_h * 16.0 / 9.0, thumb_h);
                 p.fill_rrect(thumb, 4.0, theme::THUMB_PLACEHOLDER);
                 if let Some(texture) = images.get(&recent::thumb_key(entry)) {
-                    p.image(texture, fit(thumb, texture), 4.0);
+                    let size = (texture.width() as f32, texture.height() as f32);
+                    p.image_in(texture, fill(thumb, size.0, size.1), thumb, 4.0);
                 }
                 let x = thumb.right() + 10.0;
                 let width = (r.right() - x - 10.0).max(1.0);

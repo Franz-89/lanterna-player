@@ -75,8 +75,28 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// entries that need a settled file, like the other apps do.
     var loading: Bool { lock.withLock { gate.isLoading } }
 
-    private func beginOpening() { changeGate { $0.began() } }
-    private func endOpening() { speech?.openRefused(loading: changeGate { $0.settled() }) }
+    private func beginOpening() {
+        changeGate { $0.began() }
+        announceLoading()
+    }
+    private func endOpening() {
+        speech?.openRefused(loading: changeGate { $0.settled() })
+        announceLoading()
+    }
+    /// The player refused a request (see `OpenGate.refusedByPlayer`). The gate changes at once, on the thread that
+    /// opened, so that a later request cannot have reached the player yet; `openRefused` tells the rest.
+    private func gateRefusedByPlayer() { lock.withLock { gate.refusedByPlayer() } }
+    private func openRefused() {
+        speech?.openRefused(loading: changeGate { _ in })
+        announceLoading()
+    }
+    /// Start-up opens its file off the main thread, before there are controls to tell.
+    private func announceLoading() {
+        if Thread.isMainThread { onLoadingChanged?() }
+    }
+    /// A file was asked for, or a request ended without a file (main thread). A file that loaded needs no call:
+    /// everything that depends on `loading` is set up again for it.
+    var onLoadingChanged: (() -> Void)?
     /// Whether a file is still being opened after the change.
     @discardableResult
     private func changeGate(_ change: (inout OpenGate) -> Void) -> Bool {
@@ -121,7 +141,11 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         }
         run("update settings") { try $0.updateSettings(settings: new) }
         AppSettingsFile.save(new)
+        onSettingsChanged?()
     }
+
+    /// Every change of the settings ends here, whoever made it (main thread).
+    var onSettingsChanged: (() -> Void)?
 
     /// Called when a file starts by a way other than `open(_:refused:failed:)`: a step in the folder, a playlist item,
     /// the next episode. A question about another file stops waiting then.
@@ -135,8 +159,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// has to be kept when it fails.
     func open(_ request: MediaFiles.OpenRequest) throws {
         beginOpening()
+        lock.withLock { gate.sent() }
         do { try openNow(request) } catch {
-            endOpening()
+            gateRefusedByPlayer()
+            openRefused()
             throw error
         }
     }
@@ -162,6 +188,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         beginOpening()
         commands.async { [self] in
             if let error = MediaFiles.refusal(for: request) {
+                lock.withLock { gate.sent() }
                 DispatchQueue.main.async { [self] in
                     endOpening()
                     report(error, refused: refused, unsupportedRaw: unsupportedRaw, modelRefused: modelRefused, failed: failed)
@@ -174,6 +201,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                 speech?.opening()
                 subtitleSync?.tracksChanged()
                 commands.async { [self] in
+                    lock.withLock { gate.sent() }
                     guard let player else { return DispatchQueue.main.async { [self] in endOpening() } }
                     do {
                         switch request {
@@ -181,8 +209,9 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                         case .playlist(let paths): try player.openFiles(paths: paths)
                         }
                     } catch {
+                        gateRefusedByPlayer()
                         DispatchQueue.main.async { [self] in
-                            endOpening()
+                            openRefused()
                             report(error, refused: refused, unsupportedRaw: unsupportedRaw, modelRefused: modelRefused, failed: failed)
                         }
                     }

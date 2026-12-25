@@ -3,34 +3,9 @@
 use crate::app::App;
 use crate::controls::osd::Osd;
 use crate::strings::Key;
-use lanterna_core::media::tracks::next_track_id;
+use lanterna_core::media::tracks::{next_track_id, pick_toggle_subtitles};
 use lanterna_core::{Track, TrackKind};
 use std::path::PathBuf;
-
-/// Chooses the `(primary, secondary)` subtitle track ids when toggling CC: off hides both when
-/// either is active; on restores the previously used primary (or first available) track and, if a
-/// secondary track was active before CC turned off, restores it when valid and distinct.
-pub(crate) fn pick_toggle_subtitles(
-    ids: &[i64],
-    current_primary: Option<i64>,
-    current_secondary: Option<i64>,
-    last_primary: Option<i64>,
-    last_secondary: Option<i64>,
-) -> (Option<i64>, Option<i64>) {
-    if current_primary.is_some() || current_secondary.is_some() || ids.is_empty() {
-        return (None, None);
-    }
-    let remembered_primary = last_primary.filter(|id| ids.contains(id));
-    let secondary = last_secondary.filter(|id| ids.contains(id) && Some(*id) != remembered_primary);
-    let primary = remembered_primary.or_else(|| {
-        ids.iter()
-            .copied()
-            .find(|id| Some(*id) != secondary)
-            .or_else(|| ids.first().copied())
-    });
-    let secondary = secondary.filter(|id| Some(*id) != primary);
-    (primary, secondary)
-}
 
 impl App {
     pub(crate) fn load_subtitles(&mut self, path: PathBuf) {
@@ -174,69 +149,5 @@ impl App {
         self.engine.run("audio track", move |p| p.select_audio(id));
         self.cast_tracks_changed();
         self.osd(Osd::AudioTrack(Some(track)));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn toggle_subtitles_remembers_last_used_and_falls_back_to_first() {
-        assert_eq!(
-            pick_toggle_subtitles(&[], None, None, None, None),
-            (None, None)
-        );
-        assert_eq!(
-            pick_toggle_subtitles(&[10, 20], None, None, None, None),
-            (Some(10), None)
-        );
-        assert_eq!(
-            pick_toggle_subtitles(&[10, 20], Some(20), None, Some(10), None),
-            (None, None)
-        );
-        assert_eq!(
-            pick_toggle_subtitles(&[10, 20], None, None, Some(20), None),
-            (Some(20), None)
-        );
-        // Vanished track falls back to the first available track.
-        assert_eq!(
-            pick_toggle_subtitles(&[10, 20], None, None, Some(99), None),
-            (Some(10), None)
-        );
-    }
-
-    #[test]
-    fn toggle_subtitles_hides_and_restores_primary_and_secondary() {
-        // Active secondary (with or without primary) turns both off.
-        assert_eq!(
-            pick_toggle_subtitles(&[10, 20, 30], Some(10), Some(20), None, None),
-            (None, None)
-        );
-        assert_eq!(
-            pick_toggle_subtitles(&[10, 20, 30], None, Some(20), Some(10), None),
-            (None, None)
-        );
-        // Turning CC back on restores both when still valid and distinct.
-        assert_eq!(
-            pick_toggle_subtitles(&[10, 20, 30], None, None, Some(10), Some(20)),
-            (Some(10), Some(20))
-        );
-        // Vanished secondary is omitted while primary restores.
-        assert_eq!(
-            pick_toggle_subtitles(&[10, 30], None, None, Some(10), Some(20)),
-            (Some(10), None)
-        );
-        // Vanished primary keeps a valid secondary (even when it is first in the list) and picks
-        // the primary fallback among the other tracks.
-        assert_eq!(
-            pick_toggle_subtitles(&[20, 30], None, None, Some(10), Some(20)),
-            (Some(30), Some(20))
-        );
-        // Vanished primary falling back onto the only remaining track avoids selecting it twice.
-        assert_eq!(
-            pick_toggle_subtitles(&[20], None, None, Some(10), Some(20)),
-            (Some(20), None)
-        );
     }
 }

@@ -204,11 +204,14 @@ final class MonitorRoutingTests: XCTestCase {
 
 final class VolumeStepTests: XCTestCase {
     func testVolumeReachesOneHundredThirtyLikeTheOtherPlatforms() {
-        XCTAssertEqual(InputController.steppedVolume(from: 100, steps: 1, step: 5), 105)
-        XCTAssertEqual(InputController.steppedVolume(from: 128, steps: 1, step: 5), 130)
-        XCTAssertEqual(InputController.steppedVolume(from: 2, steps: -1, step: 5), 0)
+        XCTAssertEqual(volumeChange(current: 100, steps: 1, step: 5, casting: false).volume, 105)
+        XCTAssertEqual(volumeChange(current: 128, steps: 1, step: 5, casting: false).volume, 130)
+        XCTAssertEqual(volumeChange(current: 2, steps: -1, step: 5, casting: false).volume, 0)
+        // Up unmutes, down does not.
+        XCTAssertTrue(volumeChange(current: 100, steps: 1, step: 5, casting: false).unmute)
+        XCTAssertFalse(volumeChange(current: 100, steps: -1, step: 5, casting: false).unmute)
         // A TV stops at 100, like its slider.
-        XCTAssertEqual(InputController.steppedVolume(from: 98, steps: 1, step: 5, casting: true), 100)
-        XCTAssertEqual(InputController.steppedVolume(from: 100, steps: 1, step: 5, casting: true), 100)
+        XCTAssertEqual(volumeChange(current: 98, steps: 1, step: 5, casting: true).volume, 100)
+        XCTAssertEqual(volumeChange(current: 100, steps: 1, step: 5, casting: true).volume, 100)
     }
 }
