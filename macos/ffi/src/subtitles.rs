@@ -4,17 +4,16 @@
 //! (reading the audio takes minutes) and reports to a Swift observer; the core refuses to apply a result
 //! that belongs to another file or other tracks, and the app cancels the run when the file changes.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use lanterna_core as lc;
-use lanterna_core::media::tracks::sync::{Refusal, SyncError, spawn_worker, stepped_progress};
-use lanterna_core::speech::source::is_image_codec;
-use lanterna_core::subtitles::source::audio_stream_index;
+use lanterna_core::media::tracks::sync::{
+    StartError, SyncEvent, SyncFacts, SyncFailure, SyncJob, SyncOutcome, SyncRunner,
+    can_sync_subtitles,
+};
 
 use crate::speech_ctl::lc_track;
-use crate::sync::lock_unpoisoned;
 use crate::*;
 
 /// What the core remembers about the subtitles of the loaded file, beyond the primary track.
@@ -71,14 +70,13 @@ pub fn subtitle_sync_available(
     insta360_preview: bool,
 ) -> bool {
     let tracks: Vec<lc::Track> = tracks.iter().map(lc_track).collect();
-    !insta360_preview
-        && Path::new(&path).is_absolute()
-        && audio_stream_index(&tracks, audio_track).is_some()
-        && tracks.iter().any(|track| {
-            track.kind == lc::TrackKind::Subtitle
-                && Some(track.id) == subtitle_track
-                && !is_image_codec(track.codec.as_deref())
-        })
+    can_sync_subtitles(&SyncFacts {
+        path: &path,
+        tracks: &tracks,
+        audio_track,
+        subtitle_track,
+        insta360_preview,
+    })
 }
 
 /// Why a synchronization was not done.
@@ -111,8 +109,9 @@ pub enum SubtitleSyncOutcome {
 /// the main thread. Nothing is reported after `SubtitleSync::cancel`.
 #[uniffi::export(with_foreign)]
 pub trait SubtitleSyncObserver: Send + Sync {
-    /// 0..=100, never going back, in steps of 2 below 20 and of 5 above.
-    fn progress(&self, percent: u8);
+    /// 0..=100, never going back, in steps of 2 below 20 and of 5 above. `run` is the number `start` returned:
+    /// a report that comes late, after a new run began, carries the old one.
+    fn progress(&self, run: u64, percent: u8);
     /// The alignment is ready and is about to be applied (the app marks the subtitle as chosen by the user
     /// before it changes). Called on the worker thread, not after `cancel`.
     fn ready(&self);
@@ -126,7 +125,7 @@ pub struct SubtitleSync {
     cache: PathBuf,
     ffmpeg: Option<PathBuf>,
     observer: Arc<dyn SubtitleSyncObserver>,
-    stop: Mutex<Option<Arc<AtomicBool>>>,
+    runner: SyncRunner,
 }
 
 #[uniffi::export]
@@ -146,173 +145,69 @@ impl SubtitleSync {
                 || lc::speech::default_subtitles_dir().join("sync"),
                 PathBuf::from,
             ),
-            ffmpeg: ffmpeg_path
-                .filter(|p| !p.is_empty())
-                .map(PathBuf::from)
-                .filter(|p| p.is_file()),
+            ffmpeg: ffmpeg_path.filter(|p| !p.is_empty()).map(PathBuf::from),
             observer,
-            stop: Mutex::new(None),
+            runner: SyncRunner::default(),
         })
     }
 
-    /// Starts a run for the file at `path`; `title` names the synchronized track. False when a run is going.
-    pub fn start(self: Arc<Self>, path: String, title: String) -> bool {
-        let stop = Arc::new(AtomicBool::new(false));
-        {
-            let mut slot = lock_unpoisoned(&self.stop);
-            if slot.is_some() {
-                return false;
-            }
-            *slot = Some(Arc::clone(&stop));
-        }
-        let Some(ffmpeg) = self.ffmpeg.clone() else {
-            self.finish(
-                &stop,
-                SubtitleSyncOutcome::Refused {
-                    reason: SubtitleSyncRefusal::MissingFfmpeg,
-                },
-            );
-            return true;
-        };
-        let job = Job {
-            player: Arc::clone(&self.player),
-            observer: Arc::clone(&self.observer),
-            cache: self.cache.clone(),
-            ffmpeg,
+    /// Starts a run for the file at `path`; `title` names the synchronized track. The number of the run, or
+    /// `None` when a run is going. Without a usable ffmpeg the run is refused through the observer and the
+    /// number is 0, which no run has.
+    pub fn start(&self, path: String, title: String) -> Option<u64> {
+        let job = SyncJob {
             path,
-            title,
-            stop: Arc::clone(&stop),
+            cache: self.cache.clone(),
+            ffmpeg: self.ffmpeg.clone(),
         };
-        let me = Arc::clone(&self);
-        let run_stop = Arc::clone(&stop);
-        let spawned = spawn_worker(
-            move || Ok(job.run()),
-            move |outcome| match outcome {
-                // The synchronized track is selected: the app is told even if a cancel came at the last
-                // moment, so what it shows is what the player has.
-                Ok(Some(done @ SubtitleSyncOutcome::Done { .. })) => {
-                    me.release(&run_stop);
-                    me.observer.finished(done);
-                }
-                Ok(Some(outcome)) => me.finish(&run_stop, outcome),
-                Ok(None) => me.release(&run_stop),
-                Err(_) => me.finish(
-                    &run_stop,
-                    SubtitleSyncOutcome::Refused {
-                        reason: SubtitleSyncRefusal::ReadFailed,
-                    },
-                ),
-            },
-        );
-        if let Err(e) = spawned {
-            log::warn!("subtitle sync: cannot start the worker: {e}");
-            self.finish(
-                &stop,
-                SubtitleSyncOutcome::Refused {
-                    reason: SubtitleSyncRefusal::ReadFailed,
-                },
-            );
+        let (player, observer) = (Arc::clone(&self.player), Arc::clone(&self.observer));
+        let notify = move |event| match event {
+            SyncEvent::Progress(id, percent) => observer.progress(id.get(), percent),
+            SyncEvent::Ready(_, ready) => {
+                observer.ready();
+                ready.apply(&*player, title.clone());
+            }
+            SyncEvent::Finished(_, outcome) => observer.finished(outcome_of(outcome)),
+        };
+        match self.runner.start(Arc::clone(&self.player), job, notify) {
+            Ok(id) => Some(id.get()),
+            Err(StartError::Busy) => None,
+            Err(StartError::MissingFfmpeg) => {
+                self.observer.finished(SubtitleSyncOutcome::Refused {
+                    reason: SubtitleSyncRefusal::MissingFfmpeg,
+                });
+                Some(0)
+            }
         }
-        true
     }
 
     /// Stops the run, if any. Nothing more is reported for it, except that a synchronized track that was
     /// already selected is reported as done.
     pub fn cancel(&self) {
-        if let Some(stop) = lock_unpoisoned(&self.stop).take() {
-            stop.store(true, Ordering::SeqCst);
-        }
+        self.runner.cancel();
     }
 
     /// A run is going.
     pub fn is_running(&self) -> bool {
-        lock_unpoisoned(&self.stop).is_some()
+        self.runner.progress().is_some()
     }
 }
 
-impl SubtitleSync {
-    /// Frees the slot of the run `stop` belongs to, telling nobody.
-    fn release(&self, stop: &Arc<AtomicBool>) {
-        let mut slot = lock_unpoisoned(&self.stop);
-        if slot.as_ref().is_some_and(|s| Arc::ptr_eq(s, stop)) {
-            *slot = None;
-        }
-    }
-
-    /// Ends the run `stop` belongs to: the slot is freed and the observer told, unless it was cancelled.
-    fn finish(&self, stop: &Arc<AtomicBool>, outcome: SubtitleSyncOutcome) {
-        let mut slot = lock_unpoisoned(&self.stop);
-        if slot.as_ref().is_some_and(|s| Arc::ptr_eq(s, stop)) {
-            *slot = None;
-            drop(slot);
-            self.observer.finished(outcome);
-        }
-    }
-}
-
-struct Job {
-    player: Arc<lc::Player>,
-    observer: Arc<dyn SubtitleSyncObserver>,
-    cache: PathBuf,
-    ffmpeg: PathBuf,
-    path: String,
-    title: String,
-    stop: Arc<AtomicBool>,
-}
-
-impl Job {
-    /// Prepares, aligns and applies. `None` when the run was cancelled.
-    fn run(&self) -> Option<SubtitleSyncOutcome> {
-        let refused = |reason| Some(SubtitleSyncOutcome::Refused { reason });
-        let request = match self
-            .player
-            .prepare_subtitle_sync(&self.path, self.cache.clone())
-        {
-            Ok(Some(request)) => request,
-            Ok(None) => return refused(SubtitleSyncRefusal::TracksChanged),
-            Err(e) => {
-                log::warn!("subtitle sync preparation: {e}");
-                return refused(SubtitleSyncRefusal::TracksChanged);
-            }
-        };
-        let observer = Arc::clone(&self.observer);
-        let progress = stepped_progress(&self.stop, move |percent| observer.progress(percent));
-        let synced = match request.run(&self.ffmpeg, &self.stop, &progress) {
-            Ok(synced) => synced,
-            Err(SyncError::Cancelled) => return None,
-            Err(error) => return refused(refusal(&error)),
-        };
-        let correction = synced.correction;
-        let loses_styling = synced.loses_styling;
-        if self.stop.load(Ordering::SeqCst) {
-            return None;
-        }
-        self.observer.ready();
-        match self
-            .player
-            .apply_subtitle_sync(&request, synced, self.title.clone(), &self.stop)
-        {
-            Ok(true) => Some(SubtitleSyncOutcome::Done {
-                shift_ms: correction.shift_ms,
-                variable: correction.variable,
-                loses_styling,
-            }),
-            Ok(false) => refused(SubtitleSyncRefusal::TracksChanged),
-            Err(e) => {
-                log::warn!("subtitle sync apply: {e}");
-                refused(SubtitleSyncRefusal::ReadFailed)
-            }
-        }
-    }
-}
-
-fn refusal(error: &SyncError) -> SubtitleSyncRefusal {
-    log::warn!("subtitle sync: refused, {error}");
-    match error {
-        SyncError::Refused(Refusal::NoSpeech) => SubtitleSyncRefusal::NoSpeech,
-        SyncError::Refused(Refusal::CueRange) => SubtitleSyncRefusal::CueRange,
-        SyncError::Refused(Refusal::PoorMatch) => SubtitleSyncRefusal::PoorMatch,
-        SyncError::Refused(Refusal::TracksChanged) => SubtitleSyncRefusal::TracksChanged,
-        _ => SubtitleSyncRefusal::ReadFailed,
+fn outcome_of(outcome: SyncOutcome) -> SubtitleSyncOutcome {
+    match outcome {
+        SyncOutcome::Done(applied) => SubtitleSyncOutcome::Done {
+            shift_ms: applied.correction.shift_ms,
+            variable: applied.correction.variable,
+            loses_styling: applied.loses_styling,
+        },
+        SyncOutcome::Failed(failure) => SubtitleSyncOutcome::Refused {
+            reason: match failure {
+                SyncFailure::NoSpeech => SubtitleSyncRefusal::NoSpeech,
+                SyncFailure::CueRange => SubtitleSyncRefusal::CueRange,
+                SyncFailure::PoorMatch => SubtitleSyncRefusal::PoorMatch,
+                SyncFailure::TracksChanged => SubtitleSyncRefusal::TracksChanged,
+                SyncFailure::ReadFailed => SubtitleSyncRefusal::ReadFailed,
+            },
+        },
     }
 }
