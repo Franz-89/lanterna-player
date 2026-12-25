@@ -1,10 +1,10 @@
 //! What a session does on other threads: the folders it lists and resolves and the headers it
 //! reads, and the inbox they leave their results in.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
@@ -14,7 +14,7 @@ use std::time::Duration;
 use super::{canonical, convertible, key};
 use crate::common::priority;
 use crate::common::util::lock;
-use crate::convert::batch::{Event, Tools, Writer};
+use crate::convert::batch::{Event, Tools};
 use crate::convert::plan::{Plan, plan_media};
 use crate::convert::read::{MediaFacts, Reader};
 use crate::convert::{Capabilities, Choice, Kind, Quality};
@@ -34,10 +34,6 @@ pub(super) struct Shared {
 pub(super) struct Inbox {
     pub(super) capabilities: Option<Capabilities>,
     pub(super) scans: Vec<Scan>,
-    /// The folders resolved, each with the name it was asked by.
-    pub(super) resolved: Vec<(PathBuf, PathBuf)>,
-    /// The destination folders asked about, each with whether it can be written.
-    pub(super) checked: Vec<((PathBuf, bool), bool)>,
     /// What was found in a file; nothing when it could not be read.
     pub(super) read: Vec<(u64, Option<MediaFacts>)>,
     pub(super) unread: VecDeque<(u64, PathBuf, Kind)>,
@@ -85,79 +81,60 @@ pub(super) fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> bool {
     started.is_ok()
 }
 
-/// The folders by the volume their name starts with: one thread asks about each, so that a disk
-/// that does not answer holds up only its own.
-fn by_volume<T>(folders: Vec<T>, path: impl Fn(&T) -> &Path) -> Vec<Vec<T>> {
-    let mut volumes: HashMap<PathBuf, Vec<T>> = HashMap::new();
-    for folder in folders {
-        let volume = path(&folder)
-            .components()
-            .take_while(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
-            .collect();
-        volumes.entry(volume).or_default().push(folder);
-    }
-    volumes.into_values().collect()
-}
+/// The most threads that ask about folders at once, for one call.
+const ASKERS: usize = 16;
 
-/// Resolves `folders`, so that a file reached by two names is found to be one; the application is
-/// woken again after `patience` while some have not answered. Returns those no thread could be
-/// had for.
-pub(super) fn resolve(
+/// Where the answers about some folders are left, each with its folder.
+pub(super) type Answers<T> = Arc<Mutex<Vec<(PathBuf, T)>>>;
+
+/// Asks `question` about each of `folders`, on up to [`ASKERS`] threads that take from one queue,
+/// so that a folder on a disk that does not answer holds up one of them only. Each answer wakes
+/// the application, which is woken again after `limit` while some are missing. Nothing when no
+/// thread could be had.
+pub(super) fn ask<T: Send + 'static>(
+    name: &'static str,
     shared: &Arc<Shared>,
-    writer: &Arc<dyn Writer>,
     folders: Vec<PathBuf>,
-    patience: Duration,
-) -> Vec<PathBuf> {
-    let mut unasked = Vec::new();
-    for volume in by_volume(folders, |folder| folder) {
-        let (shared, writer) = (Arc::clone(shared), Arc::clone(writer));
-        let theirs = volume.clone();
-        let started = spawn("convert paths", move || {
-            // Dropped when this thread ends, which ends the wait.
-            let (_alive, ended) = channel::<()>();
-            let late = Arc::clone(&shared);
-            spawn("convert patience", move || {
-                if ended.recv_timeout(patience) == Err(RecvTimeoutError::Timeout) {
-                    late.wake();
-                }
-            });
-            for folder in theirs {
-                let real = writer.resolve(&folder);
-                lock(&shared.inbox).resolved.push((folder, real));
+    limit: Duration,
+    question: impl Fn(&Path) -> T + Send + Sync + 'static,
+) -> Option<Answers<T>> {
+    let answers = Answers::default();
+    let threads = folders.len().min(ASKERS);
+    let queue = Arc::new(Mutex::new(VecDeque::from(folders)));
+    let question = Arc::new(question);
+    // Each asker holds a sender: with the last one gone, nothing is waited for.
+    let (asking, ended) = channel::<()>();
+    let mut started = false;
+    for _ in 0..threads {
+        let (shared, queue, question) = (
+            Arc::clone(shared),
+            Arc::clone(&queue),
+            Arc::clone(&question),
+        );
+        let (answers, asking) = (Arc::clone(&answers), asking.clone());
+        started |= spawn(name, move || {
+            let _asking = asking;
+            loop {
+                let Some(folder) = lock(&queue).pop_front() else {
+                    return;
+                };
+                let answer = question(&folder);
+                lock(&answers).push((folder, answer));
                 shared.wake();
             }
         });
-        if !started {
-            unasked.extend(volume);
-        }
     }
-    unasked
-}
-
-/// Asks whether new files can go into `folders`. Returns those no thread could be had for.
-pub(super) fn check(
-    shared: &Arc<Shared>,
-    writer: &Arc<dyn Writer>,
-    folders: Vec<(PathBuf, bool)>,
-) -> Vec<(PathBuf, bool)> {
-    let mut unasked = Vec::new();
-    for volume in by_volume(folders, |(folder, _)| folder) {
-        let (shared, writer) = (Arc::clone(shared), Arc::clone(writer));
-        let theirs = volume.clone();
-        let started = spawn("convert destination", move || {
-            for (folder, chosen) in theirs {
-                let writable = writer.can_write(&folder, chosen);
-                lock(&shared.inbox)
-                    .checked
-                    .push(((folder, chosen), writable));
-                shared.wake();
-            }
-        });
-        if !started {
-            unasked.extend(volume);
-        }
+    if !started {
+        return None;
     }
-    unasked
+    drop(asking);
+    let late = Arc::clone(shared);
+    spawn("convert patience", move || {
+        if ended.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+            late.wake();
+        }
+    });
+    Some(answers)
 }
 
 /// Starts the thread that reads the headers of the unread files, when there are some and none is

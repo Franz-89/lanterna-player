@@ -26,13 +26,16 @@ mod tests;
 
 #[cfg(test)]
 use reading::NO_THREADS;
-use reading::{Scan, Shared, look, spawn};
+use reading::{Answers, Scan, Shared, look, spawn};
 
 /// The order of the groups.
 const KINDS: [Kind; 3] = [Kind::Audio, Kind::Picture, Kind::Video];
 /// How long Convert waits for a folder to be resolved: one on a disk that does not answer must
 /// not hold it.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// How long the check of the destination waits for a folder before it counts as one that cannot
+/// be written.
+const CHECK_LIMIT: Duration = Duration::from_secs(5);
 
 /// What [`Session::add`] did with the paths. Those already listed are in neither count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -130,13 +133,11 @@ pub struct Session {
     list: u64,
     /// Folders still being listed.
     scanning: usize,
-    /// The folders a [`Session::start`] still waits to hear about, with whether each was chosen.
-    checking: Option<HashSet<(PathBuf, bool)>>,
-    /// The folders a thread is asking about, of this start or of one given up: none is asked
-    /// about twice at once.
-    checks_out: HashSet<(PathBuf, bool)>,
-    /// The folders a thread is resolving, by the name the files were added with.
-    resolving: HashMap<PathBuf, Resolving>,
+    /// The check of the destination a [`Session::start`] waits for.
+    checking: Option<Check>,
+    check_limit: Duration,
+    /// The folders being resolved, for each [`Session::add`] that still waits.
+    resolving: Vec<Resolving>,
     patience: Duration,
     state: State,
     capabilities: Option<Capabilities>,
@@ -163,10 +164,21 @@ enum State {
     },
 }
 
-/// A folder under way of being resolved, and the listed files that wait for it.
+/// The destination folders asked about by one press of Convert. The answers are its own: one
+/// given up takes its place with it.
+struct Check {
+    since: Instant,
+    /// The folders not heard of yet.
+    waits: HashSet<PathBuf>,
+    answers: Answers<bool>,
+}
+
+/// The folders of the files of one [`Session::add`], under way of being resolved.
 struct Resolving {
     since: Instant,
-    files: Vec<(u64, PathBuf)>,
+    /// The files that wait for each folder, by the name they were added with.
+    files: HashMap<PathBuf, Vec<(u64, PathBuf)>>,
+    answers: Answers<PathBuf>,
 }
 
 struct Entry {
@@ -213,8 +225,8 @@ impl Session {
             list: 0,
             scanning: 0,
             checking: None,
-            checks_out: HashSet::new(),
-            resolving: HashMap::new(),
+            check_limit: CHECK_LIMIT,
+            resolving: Vec::new(),
             patience: PATIENCE,
             state: State::Choosing,
             capabilities,
@@ -248,20 +260,33 @@ impl Session {
         if accepted.is_empty() {
             return added;
         }
+        let mut folders = HashMap::new();
+        let accepted: Vec<(&PathBuf, Kind, PathBuf, OsString)> = accepted
+            .into_iter()
+            .map(|(path, kind)| {
+                // By the name of the folder, until it is resolved.
+                let parent = folders.entry(folder(path)).or_insert_with_key(|parent| {
+                    std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf())
+                });
+                (path, kind, parent.clone(), key(parent, path))
+            })
+            .collect();
+        // By the name it was listed with too: a resolved key may spell the folder differently.
+        let named: HashSet<&Path> = self.files.iter().map(|file| file.path.as_path()).collect();
+        if accepted
+            .iter()
+            .all(|(path, _, _, key)| named.contains(path.as_path()) || self.keys.contains(key))
+        {
+            return added;
+        }
         self.leave_done();
         self.seeded = false;
         self.checking = None;
-        let mut folders = HashMap::new();
         let mut listed: HashMap<PathBuf, Vec<(u64, PathBuf)>> = HashMap::new();
-        for (path, kind) in accepted {
-            // By the name of the folder, until it is resolved.
-            let parent = folders.entry(folder(path)).or_insert_with_key(|parent| {
-                std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf())
-            });
-            let key = key(parent, path);
+        for (path, kind, parent, key) in accepted {
             if self.list_file(path.clone(), kind, key) {
                 let file = (self.next_id - 1, path.clone());
-                listed.entry(parent.clone()).or_default().push(file);
+                listed.entry(parent).or_default().push(file);
                 added.new += 1;
             }
         }
@@ -270,22 +295,42 @@ impl Session {
         added
     }
 
-    /// Has the folders of the files just listed resolved, those not already under way.
-    fn resolve(&mut self, listed: HashMap<PathBuf, Vec<(u64, PathBuf)>>) {
-        let mut new = Vec::new();
-        for (named, files) in listed {
-            let waiting = self.resolving.entry(named).or_insert_with_key(|named| {
-                new.push(named.clone());
-                Resolving {
-                    since: Instant::now(),
-                    files: Vec::new(),
-                }
+    /// Has the folders of the files just listed resolved.
+    fn resolve(&mut self, files: HashMap<PathBuf, Vec<(u64, PathBuf)>>) {
+        if files.is_empty() {
+            return;
+        }
+        let writer = Arc::clone(&self.writer);
+        let since = Instant::now();
+        let answers = reading::ask(
+            "convert paths",
+            &self.shared,
+            files.keys().cloned().collect(),
+            self.patience,
+            move |folder| writer.resolve(folder),
+        );
+        if let Some(answers) = answers {
+            self.resolving.push(Resolving {
+                since,
+                files,
+                answers,
             });
-            waiting.files.extend(files);
         }
-        for named in reading::resolve(&self.shared, &self.writer, new, self.patience) {
-            self.resolving.remove(&named);
+    }
+
+    /// Takes in the folders resolved; those without an answer in time are forgotten.
+    fn take_resolved(&mut self) {
+        let mut resolving = std::mem::take(&mut self.resolving);
+        for call in &mut resolving {
+            let answers = std::mem::take(&mut *lock(&call.answers));
+            for (named, real) in answers {
+                if let Some(files) = call.files.remove(&named) {
+                    self.rekey(files, &real);
+                }
+            }
         }
+        resolving.retain(|call| !call.files.is_empty() && call.since.elapsed() < self.patience);
+        self.resolving = resolving;
     }
 
     /// Lists, once they are found, the files of `folder` whose kind is already in the list; of
@@ -400,10 +445,7 @@ impl Session {
         self.keys.clear();
         self.blocked.clear();
         self.checking = None;
-        // Their threads are still out, and are not doubled.
-        for waiting in self.resolving.values_mut() {
-            waiting.files.clear();
-        }
+        self.resolving.clear();
         self.state = State::Choosing;
         self.asks = false;
         self.seeded = false;
@@ -466,34 +508,61 @@ impl Session {
         if !self.can_start() {
             return Start::Empty;
         }
-        let folders: HashSet<(PathBuf, bool)> = match &self.saved.folder {
-            Some(chosen) => HashSet::from([(chosen.clone(), true)]),
+        let chosen = self.saved.folder.is_some();
+        let folders: HashSet<PathBuf> = match &self.saved.folder {
+            Some(chosen) => HashSet::from([chosen.clone()]),
             None => self
                 .files
                 .iter()
-                .map(|f| (folder(&f.path).to_path_buf(), false))
+                .map(|f| folder(&f.path).to_path_buf())
                 .collect(),
         };
-        if folders
-            .iter()
-            .any(|(dir, chosen)| !chosen && self.blocked.contains(dir))
-        {
+        if !chosen && folders.iter().any(|dir| self.blocked.contains(dir)) {
             self.asks = true;
             return Start::NeedsFolder;
         }
-        let new: Vec<_> = folders.difference(&self.checks_out).cloned().collect();
-        self.checks_out.extend(new.iter().cloned());
-        let unasked = reading::check(&self.shared, &self.writer, new);
-        if unasked.is_empty() {
-            self.checking = Some(folders);
-            return Start::Checking;
+        let writer = Arc::clone(&self.writer);
+        let since = Instant::now();
+        let answers = reading::ask(
+            "convert destination",
+            &self.shared,
+            folders.iter().cloned().collect(),
+            self.check_limit,
+            move |folder| writer.can_write(folder, chosen),
+        );
+        let Some(answers) = answers else {
+            // The batch says it itself when it cannot write.
+            self.begin();
+            return Start::Started;
+        };
+        self.checking = Some(Check {
+            since,
+            waits: folders,
+            answers,
+        });
+        Start::Checking
+    }
+
+    /// Starts the batch once every folder of the check has said it can be written, or gives it up
+    /// at the first that cannot, or does not say in time.
+    fn take_checked(&mut self) -> Option<Notice> {
+        let check = self.checking.as_mut()?;
+        let mut refused = false;
+        for (folder, writable) in std::mem::take(&mut *lock(&check.answers)) {
+            refused |= check.waits.remove(&folder) && !writable;
         }
-        for folder in unasked {
-            self.checks_out.remove(&folder);
+        let answered = check.waits.is_empty();
+        if refused || (!answered && check.since.elapsed() >= self.check_limit) {
+            self.checking = None;
+            self.asks = true;
+            return Some(Notice::CannotWrite);
         }
-        // The batch says it itself when it cannot write.
-        self.begin();
-        Start::Started
+        // A folder still being listed may bring files whose folders were not asked about.
+        if answered && self.scanning == 0 {
+            self.checking = None;
+            self.begin();
+        }
+        None
     }
 
     fn begin(&mut self) {
@@ -531,18 +600,13 @@ impl Session {
     /// Takes in what the other threads have done.
     pub fn poll(&mut self) -> Vec<Notice> {
         let events = self.shared.events.take();
-        let (arrived, scans, resolved, checked) = {
+        let (arrived, scans) = {
             let mut inbox = lock(&self.shared.inbox);
             let arrived = self.capabilities.is_none() && inbox.capabilities.is_some();
             if arrived {
                 self.capabilities.clone_from(&inbox.capabilities);
             }
-            (
-                arrived,
-                std::mem::take(&mut inbox.scans),
-                std::mem::take(&mut inbox.resolved),
-                std::mem::take(&mut inbox.checked),
-            )
+            (arrived, std::mem::take(&mut inbox.scans))
         };
         // A header may have been taken in before it was known what the formats lose.
         if arrived {
@@ -553,44 +617,21 @@ impl Session {
                 continue;
             }
             self.scanning -= 1;
-            if scan.files.is_empty() {
+            if scan.files.iter().all(|(_, _, key)| self.keys.contains(key)) {
                 continue;
             }
             if matches!(self.state, State::Done { .. }) {
                 self.empty();
             }
-            let mut new = false;
             for (path, kind, key) in scan.files {
-                new |= self.list_file(path, kind, key);
+                self.list_file(path, kind, key);
             }
-            if new {
-                self.seeded = false;
-                self.checking = None;
-                look(&self.shared);
-            }
-        }
-        for (named, real) in resolved {
-            if let Some(waited) = self.resolving.remove(&named) {
-                self.rekey(waited.files, &real);
-            }
-        }
-        let mut notices = Vec::new();
-        for (asked, writable) in checked {
-            self.checks_out.remove(&asked);
-            if let Some(waits) = &mut self.checking
-                && waits.remove(&asked)
-                && !writable
-            {
-                self.checking = None;
-                self.asks = true;
-                notices.push(Notice::CannotWrite);
-            }
-        }
-        // A folder still being listed may bring files whose folders were not asked about.
-        if self.scanning == 0 && self.checking.as_ref().is_some_and(HashSet::is_empty) {
+            self.seeded = false;
             self.checking = None;
-            self.begin();
+            look(&self.shared);
         }
+        self.take_resolved();
+        let mut notices: Vec<Notice> = self.take_checked().into_iter().collect();
         self.take_read();
         for event in events {
             if let Event::Finished(summary) = event {
@@ -657,8 +698,8 @@ impl Session {
             || self.checking.is_some()
             || self
                 .resolving
-                .values()
-                .any(|folder| !folder.files.is_empty() && folder.since.elapsed() < self.patience)
+                .iter()
+                .any(|call| call.since.elapsed() < self.patience)
     }
 
     fn finish(&mut self, summary: Summary) {
@@ -705,7 +746,7 @@ impl Session {
     }
 
     /// Names `files` by the resolved name of their folder, `real`, and drops those that turn out
-    /// to be listed already. A batch under way has its own list: the change is for the next.
+    /// to be listed already.
     fn rekey(&mut self, files: Vec<(u64, PathBuf)>, real: &Path) {
         let mut dropped = false;
         for (id, path) in files {

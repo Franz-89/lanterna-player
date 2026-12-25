@@ -33,10 +33,13 @@ struct Held {
     opened: Condvar,
     /// The folders that were asked about and held.
     asked: Mutex<Vec<String>>,
+    /// The threads that asked about a folder.
+    threads: Mutex<HashSet<thread::ThreadId>>,
 }
 
 impl Held {
     fn wait(&self, prefix: &str, folder: &Path) {
+        lock(&self.threads).insert(thread::current().id());
         let name = folder.file_name().unwrap_or_default().to_string_lossy();
         if !name.starts_with(prefix) {
             return;
@@ -68,7 +71,9 @@ impl Writer for Fake {
 
     fn can_write(&self, folder: &Path, chosen: bool) -> bool {
         self.held.wait("c-", folder);
-        (!chosen || folder.is_dir()) && crate::common::util::is_writable(folder)
+        // Made-up folders take files too.
+        let writable = !folder.exists() || crate::common::util::is_writable(folder);
+        (!chosen || folder.is_dir()) && writable
     }
 
     fn resolve(&self, folder: &Path) -> PathBuf {
@@ -188,14 +193,9 @@ impl Bench {
             other => other,
         }
     }
-
-    /// Waits for the other threads to leave something, without taking it in.
-    fn left(&self, there: impl Fn(&reading::Inbox) -> bool) {
-        let deadline = Instant::now() + LONGEST;
-        while !there(&lock(&self.session.shared.inbox)) {
-            assert!(Instant::now() < deadline, "nothing arrives");
-            thread::yield_now();
-        }
+    /// Where the check under way leaves its answers.
+    fn answers(&self) -> reading::Answers<bool> {
+        Arc::clone(&self.session.checking.as_ref().unwrap().answers)
     }
 
     fn done(&mut self) -> Summary {
@@ -359,7 +359,11 @@ fn start_twice_gives_one_batch() {
         assert!(!bench.session.running());
         assert!(!bench.session.view().can_start);
         assert_eq!(bench.session.start(), Start::Empty);
+        // The files of the list again change nothing.
+        assert_eq!(bench.session.add(&files[..1]), Added::default());
+        assert!(matches!(bench.session.view().phase, Phase::Done(_)));
         // A new list after the end.
+        bench.session.clear();
         bench.session.add(&files[..1]);
         let view = bench.session.view();
         assert_eq!(view.phase, Phase::Choosing);
@@ -1017,7 +1021,8 @@ fn what_changes_during_the_check_gives_it_up() {
             bench.session.add(&bench.files(&["one.m4a"]));
             bench.settle();
             assert_eq!(bench.session.start(), Start::Checking);
-            bench.left(|inbox| !inbox.checked.is_empty());
+            let answers = bench.answers();
+            arrive(&answers, 1);
             change(&mut bench);
             let view = bench.settle();
             assert_eq!(view.phase, Phase::Choosing);
@@ -1168,40 +1173,18 @@ fn an_answer_to_a_check_given_up_does_not_hide_the_next() {
             bench.session.add(&files[..1]);
             bench.settle();
             assert_eq!(bench.session.start(), Start::Checking);
+            let old = bench.answers();
             bench.session.clear();
             bench.session.add(&files[1..]);
             bench.settle();
             assert_eq!(bench.session.start(), Start::Checking);
-            for (at, name) in order.iter().enumerate() {
+            let new = bench.answers();
+            for name in order {
                 held.open(name);
-                bench.left(|inbox| inbox.checked.len() == at + 1);
+                arrive(if name == "c-old" { &old } else { &new }, 1);
             }
             assert_eq!(bench.done().made.len(), 1);
         }
-    });
-}
-
-#[test]
-fn a_folder_that_does_not_answer_is_asked_about_once() {
-    with_mpv(|lib| {
-        let (mut bench, held) = held(Some(lib));
-        bench.session.patience = Duration::ZERO;
-        let files = bench.files(&["r-share/one.m4a", "r-share/two.m4a", "c-share/a.m4a"]);
-        bench.session.add(&files[..1]);
-        bench.session.add(&files[1..2]);
-        bench.session.clear();
-        bench.session.add(&files[2..]);
-        bench.session.add(&files[..1]);
-        bench.until(|view| view.can_start);
-        assert_eq!(bench.session.start(), Start::Checking);
-        bench.session.cancel();
-        assert_eq!(bench.session.start(), Start::Checking);
-        held.open("r-share");
-        held.open("c-share");
-        bench.done();
-        let mut asked = lock(&held.asked).clone();
-        asked.sort();
-        assert_eq!(asked, ["c-share", "r-share"]);
     });
 }
 
@@ -1234,24 +1217,6 @@ fn a_folder_that_takes_too_long_to_resolve_is_not_waited_for() {
     bench.woken.recv_timeout(LONGEST).unwrap();
     bench.session.poll();
     assert!(bench.session.view().can_start);
-}
-
-#[test]
-fn a_late_answer_still_drops_the_file_listed_twice() {
-    with_mpv(|lib| {
-        let (mut bench, held) = held(Some(lib));
-        bench.session.patience = Duration::ZERO;
-        let files = bench.files(&["r-real/wait.m4a"]);
-        let name = bench.dir.path().join("r-linked");
-        link(&bench.dir.path().join("r-real"), &name);
-        bench.session.add(&files);
-        bench.session.add(&[name.join("wait.m4a")]);
-        assert_eq!(bench.session.start(), Start::Checking);
-        bench.until(|view| matches!(view.phase, Phase::Running(_)));
-        held.open("r-real");
-        held.open("r-linked");
-        bench.until(|view| counts(view) == [(Kind::Audio, 1)]);
-    });
 }
 
 #[test]
@@ -1305,5 +1270,109 @@ fn a_drop_that_adds_nothing_changes_nothing() {
         assert_eq!(bench.session.start(), Start::Checking);
         bench.session.drop_paths(&nothing);
         assert_eq!(bench.done().made.len(), 1);
+    });
+}
+
+fn arrive(answers: &reading::Answers<bool>, count: usize) {
+    let deadline = Instant::now() + LONGEST;
+    while lock(answers).len() < count {
+        assert!(Instant::now() < deadline, "no answer arrives");
+        thread::yield_now();
+    }
+}
+
+/// A folder that never answers beside a good one, then the good one alone.
+fn dead_beside_good(bench: &mut Bench, dead: PathBuf, good: PathBuf) {
+    bench.session.add(&[dead, good.clone()]);
+    bench.settle();
+    bench.session.check_limit = Duration::from_millis(100);
+    assert_eq!(bench.start(), Start::NeedsFolder);
+    assert_eq!(bench.notices, [Notice::CannotWrite]);
+    bench.session.clear();
+    bench.session.add(&[good]);
+    bench.settle();
+    // Far longer than the test waits: only an answer can start it.
+    bench.session.check_limit = Duration::from_secs(600);
+    assert_eq!(bench.start(), Start::Started);
+}
+
+#[test]
+fn a_dead_folder_is_refused_at_the_limit_and_holds_no_other() {
+    with_mpv(|lib| {
+        let (mut bench, _held) = held(Some(lib));
+        let files = bench.files(&["c-dead/one.m4a", "good/two.m4a"]);
+        dead_beside_good(&mut bench, files[0].clone(), files[1].clone());
+    });
+}
+
+#[test]
+fn a_dead_folder_holds_no_other_under_the_same_root() {
+    let (mut bench, _held) = held(None);
+    let (dead, good) = ("/c-dead/one.m4a", "/good/two.m4a");
+    dead_beside_good(&mut bench, dead.into(), good.into());
+}
+
+#[test]
+fn a_thousand_folders_are_asked_by_a_few_threads() {
+    let (mut bench, held) = held(None);
+    let files: Vec<PathBuf> = (0..1000)
+        .map(|n| bench.dir.path().join(format!("{n}/song.m4a")))
+        .collect();
+    bench.session.add(&files);
+    bench.settle();
+    let resolving = std::mem::take(&mut *lock(&held.threads));
+    assert!((1..=16).contains(&resolving.len()), "{}", resolving.len());
+    assert_eq!(bench.start(), Start::Started);
+    bench.session.cancel();
+    let checking = lock(&held.threads).len();
+    assert!((1..=16).contains(&checking), "{checking}");
+}
+
+#[test]
+fn a_folder_not_resolved_in_time_is_asked_about_again() {
+    let (mut bench, held) = held(None);
+    bench.session.patience = Duration::ZERO;
+    let files = bench.files(&["r-dead/one.m4a", "r-dead/two.m4a"]);
+    for file in &files {
+        bench.session.add(std::slice::from_ref(file));
+        bench.session.poll();
+        assert!(bench.session.resolving.is_empty());
+    }
+    let deadline = Instant::now() + LONGEST;
+    while lock(&held.asked).len() < 2 {
+        assert!(Instant::now() < deadline, "not asked again");
+        thread::yield_now();
+    }
+}
+
+#[test]
+fn files_already_listed_change_nothing() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        let files = bench.files(&["folder/open.m4a", "other.m4a"]);
+        let folder = bench.dir.path().join("folder");
+        let listed = |bench: &mut Bench| {
+            assert_eq!(bench.session.add(&files[..1]), Added::default());
+            bench
+                .session
+                .drop_paths(&[folder.clone(), files[0].clone()]);
+        };
+        bench.session.panel_opened(Some(&files[0]));
+        bench.settle();
+        // Still the list the panel made.
+        listed(&mut bench);
+        bench.settle();
+        bench.session.panel_opened(Some(&files[1]));
+        assert_eq!(bench.session.files[0].path, files[1]);
+        bench.session.panel_opened(Some(&files[0]));
+        bench.settle();
+        // A check under way goes on, and the end of the batch stays.
+        assert_eq!(bench.session.start(), Start::Checking);
+        listed(&mut bench);
+        bench.done();
+        // The folder now holds what was made too.
+        assert_eq!(bench.session.add(&files[..1]), Added::default());
+        bench.session.drop_paths(&files[..1]);
+        assert!(matches!(bench.settle().phase, Phase::Done(_)));
     });
 }
