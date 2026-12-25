@@ -33,6 +33,8 @@ const SLOWED: u64 = 100_000;
 const SEEN: u8 = 128;
 /// Alpha in this range is seen to be neither opaque nor gone.
 const PARTIAL: std::ops::RangeInclusive<u8> = 9..=246;
+/// The shortest a frame of a GIF is shown, in hundredths of a second: one of less is slowed down.
+const LEAST_GIF: u64 = 2;
 /// The longest one frame of a WebP lasts, in milliseconds.
 const LONGEST_WEBP: u64 = 0x00FF_FFFF;
 
@@ -119,9 +121,9 @@ pub(crate) fn convert_animation(
     );
     let xmp = xmp.map(String::into_bytes);
 
-    // In a GIF the delays are hundredths of a second, and one of less than two is slowed down.
+    // In a GIF the delays are hundredths of a second.
     let clock = if gif {
-        Clock::new(10_000, 2)
+        Clock::new(10_000, LEAST_GIF)
     } else {
         Clock::new(1_000, 1)
     };
@@ -416,9 +418,31 @@ enum Writer {
 }
 
 impl Writer {
-    /// Adds `current`, shown for `lasts` units, after which `next` comes. Returns whether colours
-    /// were lost.
+    /// Adds `current`, shown for `lasts` units, after which `next` comes. One shown for longer than
+    /// a frame of the format can say is there again until its time is over. Returns whether
+    /// colours were lost.
     fn add(
+        &mut self,
+        current: &[u8],
+        next: Option<&[u8]>,
+        mut lasts: u64,
+        cancel: &AtomicBool,
+    ) -> Result<bool, Failure> {
+        let (least, longest) = match self {
+            Writer::Gif(_) => (LEAST_GIF, u64::from(u16::MAX)),
+            Writer::Webp(_) => (1, LONGEST_WEBP),
+        };
+        let mut colours_lost = false;
+        while lasts > longest {
+            // What is left is not too short for a frame.
+            let part = longest.min(lasts - least);
+            colours_lost |= self.add_one(current, Some(current), part, cancel)?;
+            lasts -= part;
+        }
+        Ok(colours_lost | self.add_one(current, next, lasts, cancel)?)
+    }
+
+    fn add_one(
         &mut self,
         current: &[u8],
         next: Option<&[u8]>,
@@ -528,7 +552,7 @@ impl GifWriter {
                 top: area.y as u16,
                 width: area.w as u16,
                 height: area.h as u16,
-                delay: u16::try_from(lasts).unwrap_or(u16::MAX),
+                delay: lasts as u16,
                 dispose: if goes.is_some() {
                     ::gif::DisposalMethod::Background
                 } else {
@@ -668,7 +692,7 @@ impl WebpWriter {
         frame.extend_from_slice(&three(area.y / 2));
         frame.extend_from_slice(&three(area.w - 1));
         frame.extend_from_slice(&three(area.h - 1));
-        frame.extend_from_slice(&three(lasts.min(LONGEST_WEBP) as usize));
+        frame.extend_from_slice(&three(lasts as usize));
         // Not blended with what is there, and not taken away after.
         frame.push(0b10);
         frame.extend_from_slice(&pictures);

@@ -98,20 +98,29 @@ struct Kept {
 }
 
 /// A folder of one reader, removed when this goes.
-struct Folder(PathBuf, Option<File>);
+pub(super) struct Folder(pub(super) PathBuf, Option<File>);
 
 impl Folder {
     fn new(parent: &Path) -> std::io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self::numbered(parent, &NEXT)
+    }
+
+    /// A new folder in `parent`, with the first free number from `next` on.
+    pub(super) fn numbered(parent: &Path, next: &AtomicU64) -> std::io::Result<Self> {
         std::fs::create_dir_all(parent)?;
         sweep(parent);
-        let path = parent.join(format!(
-            "{FOLDER}{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir(&path)?;
+        let path = loop {
+            let number = next.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("{FOLDER}{}-{number}", std::process::id()));
+            match std::fs::create_dir(&path) {
+                Ok(()) => break path,
+                // In use: `sweep` took the left over ones away. The programs of two containers
+                // that share a cache may have the same number.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        };
         // Locked before it has its name, or another reader could take it for left over.
         let new = path.join("lock.new");
         let lock = File::create(&new)?;

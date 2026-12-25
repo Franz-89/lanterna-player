@@ -1444,3 +1444,41 @@ fn a_reader_removes_what_a_dead_one_left_and_nothing_of_a_living_one() {
     assert!(!dead.exists());
     assert!(mine.iter().all(|p| p.exists()), "{mine:?}");
 }
+
+#[test]
+fn a_folder_another_program_holds_under_the_next_name_is_left_alone() {
+    use super::read::Folder;
+    let dir = tempfile::tempdir().unwrap();
+    // Two containers that share a cache give the same number to their programs.
+    let next = || std::sync::atomic::AtomicU64::new(0);
+    let theirs = Folder::numbered(dir.path(), &next()).unwrap();
+    put(&theirs.0, "frame.png", b"theirs");
+    let ours = Folder::numbered(dir.path(), &next()).unwrap();
+    assert_ne!(ours.0, theirs.0);
+    assert!(theirs.0.join("frame.png").exists());
+}
+
+#[test]
+fn a_clip_or_gain_map_is_told_whatever_the_name_of_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = std::fs::read(fixture("motion-clip.mov")).unwrap();
+    let xmp = format!(
+        "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF>\
+         <rdf:Description GCamera:MicroVideo=\"1\" GCamera:MicroVideoOffset=\"{}\"/>\
+         </rdf:RDF></x:xmpmeta>",
+        clip.len()
+    );
+    let still = std::fs::read(fixture("motion-still.jpg")).unwrap();
+    let motion = [with_segment(&still, 0xE1, xmp.as_bytes()), clip].concat();
+    let gain = heif_files::gain_map_heif(false, upright(), Default::default());
+    for (names, bytes, wanted) in [
+        (["a.jpg", "a.png", "a.heic"], &motion, Dropped::MotionClip),
+        (["b.heic", "b.jpg", "b.webp"], &gain, Dropped::GainMap),
+    ] {
+        for name in names {
+            let path = put(dir.path(), name, bytes);
+            let lost = facts(&path).lost;
+            assert!(lost.contains(&wanted), "{name}: {lost:?}");
+        }
+    }
+}

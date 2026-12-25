@@ -25,9 +25,9 @@ use crate::common::util::{folder, is_writable};
 use crate::engine::mpv::MpvLib;
 use crate::image::edit::{Adjustments, Chain, ColorSpace, PixelBuf};
 use crate::image::format::ImageFormat;
-use crate::image::hdr::{find_gain_map, has_other_pictures};
+use crate::image::hdr::{find_gain_map_in, has_other_pictures_in};
 use crate::image::meta::Exif;
-use crate::image::motion::{MotionSource, find_motion};
+use crate::image::motion::{MotionSource, find_motion_in};
 use png::text_metadata::ITXtChunk;
 
 mod alpha;
@@ -230,17 +230,19 @@ fn policy_facts(path: &Path) -> policy::Facts {
 /// What of the original does not come along, from what the file holds.
 fn lost(path: &Path, facts: &Facts) -> Vec<Dropped> {
     let mut lost = Vec::new();
-    let gain_map = find_gain_map(path, &facts.meta).is_some();
+    // By what the file is, whatever its name says.
+    let format = facts.sniffed.format;
+    let gain_map = find_gain_map_in(path, format, &facts.meta).is_some();
     if gain_map {
         lost.push(Dropped::GainMap);
     }
-    match find_motion(path, &facts.meta) {
+    match find_motion_in(path, format, &facts.meta) {
         Some(MotionSource::Embedded { .. }) => lost.push(Dropped::MotionClip),
         Some(MotionSource::Sidecar(_)) => lost.push(Dropped::LivePhoto),
         None => {}
     }
-    if has_other_pictures(path, &facts.meta)
-        || source::containers::has_auxiliary_picture(path, facts.sniffed.format, gain_map)
+    if has_other_pictures_in(path, format, &facts.meta)
+        || source::containers::has_auxiliary_picture(path, format, gain_map)
     {
         lost.push(Dropped::OtherPictures);
     }

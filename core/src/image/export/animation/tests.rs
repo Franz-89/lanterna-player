@@ -690,6 +690,33 @@ fn a_webp_holds_no_more_than_16383() {
 }
 
 #[test]
+fn a_frame_longer_than_a_gif_can_say_is_shown_again() {
+    let bench = Bench::new();
+    let from = bench.path("a.png");
+    // 2000 s, 655.36 s and a tenth.
+    let long = [
+        frame(RED, (2000, 1)),
+        frame(GREEN, (16_384, 25)),
+        frame(BLUE, (1, 10)),
+    ];
+    apng(&from, (8, 6), 0, &long);
+    let to = bench.path("a.gif");
+    assert_eq!(convert(&from, Format::Gif, &to), Ok(Vec::new()));
+    let (_, frames) = read_gif(&to);
+    let mut shown: Vec<([u8; 4], u32)> = Vec::new();
+    for (lasts, canvas) in &frames {
+        let colour = canvas[..4].try_into().unwrap();
+        assert!(canvas.as_chunks::<4>().0.iter().all(|p| *p == colour));
+        assert!(*lasts >= 2);
+        match shown.last_mut() {
+            Some((last, sum)) if *last == colour => *sum += lasts,
+            _ => shown.push((colour, *lasts)),
+        }
+    }
+    assert_eq!(shown, [(RED, 200_000), (GREEN, 65_536), (BLUE, 10)]);
+}
+
+#[test]
 fn a_file_that_is_gone_is_missing() {
     let bench = Bench::new();
     let got = convert(&bench.path("no.gif"), Format::WebP, &bench.path("out"));
