@@ -11,6 +11,7 @@ pub mod log_video;
 pub mod next_episode;
 pub mod profile;
 pub mod prompts;
+pub mod series_session;
 pub mod skip;
 pub mod sleep;
 pub(crate) mod split;

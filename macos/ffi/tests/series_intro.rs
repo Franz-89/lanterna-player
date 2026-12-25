@@ -101,64 +101,8 @@ fn make_episode(file: &Path, at: Option<f64>, background: u32) -> bool {
         .unwrap_or(false)
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Event {
-    Marked(u64, IntroFound),
-    MarkFailed(u64, IntroFailure),
-    Searched(u64, String, String, Option<IntroFound>),
-    ScanDone(u64, u32, u32),
-    NoMark(u64),
-}
-
-#[derive(Default)]
-struct Recorder {
-    events: Mutex<Vec<Event>>,
-    changed: Condvar,
-}
-
-impl Recorder {
-    fn push(&self, e: Event) {
-        self.events.lock().unwrap().push(e);
-        self.changed.notify_all();
-    }
-
-    fn wait(&self, what: &str, mut done: impl FnMut(&[Event]) -> bool) -> Vec<Event> {
-        let deadline = Instant::now() + Duration::from_secs(120);
-        let mut events = self.events.lock().unwrap();
-        while !done(&events) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "timed out waiting for {what}: {events:?}");
-            events = self.changed.wait_timeout(events, left).unwrap().0;
-        }
-        events.clone()
-    }
-
-    fn take(&self) -> Vec<Event> {
-        std::mem::take(&mut *self.events.lock().unwrap())
-    }
-}
-
-impl IntroObserver for Recorder {
-    fn marked(&self, run: u64, found: IntroFound) {
-        self.push(Event::Marked(run, found));
-    }
-    fn mark_failed(&self, run: u64, failure: IntroFailure) {
-        self.push(Event::MarkFailed(run, failure));
-    }
-    fn searched(&self, run: u64, path: String, identity: String, found: Option<IntroFound>) {
-        self.push(Event::Searched(run, path, identity, found));
-    }
-    fn scan_done(&self, run: u64, found: u32, total: u32) {
-        self.push(Event::ScanDone(run, found, total));
-    }
-    fn no_mark(&self, run: u64) {
-        self.push(Event::NoMark(run));
-    }
-}
-
 struct Series {
     _dir: tempfile::TempDir,
-    folder: PathBuf,
     data: PathBuf,
     files: Vec<PathBuf>,
     ffmpeg: String,
@@ -184,7 +128,6 @@ fn series() -> Option<Series> {
     }
     let data = dir.path().join("data");
     Some(Series {
-        folder,
         data,
         files,
         ffmpeg,
@@ -192,32 +135,76 @@ fn series() -> Option<Series> {
     })
 }
 
-fn start(series: &Series, recorder: &Arc<Recorder>) -> Arc<SeriesIntro> {
-    SeriesIntro::new(
-        Some(series.ffmpeg.clone()),
-        Some(series.data.to_string_lossy().into_owned()),
-        recorder.clone(),
-    )
-}
-
 fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn near(found: &Option<IntroFound>, start: f64) -> bool {
-    found.is_some_and(|f| (f.start - start).abs() < 1.5 && (f.end - (start + INTRO)).abs() < 1.5)
+/// Counts the calls of `reports_waiting`, which come from the worker threads.
+#[derive(Default)]
+struct Waiting {
+    count: Mutex<usize>,
+    changed: Condvar,
 }
 
-#[test]
-fn a_mark_in_one_episode_finds_the_opening_in_the_others() {
-    let Some(series) = series() else {
-        eprintln!("skipped: no ffmpeg that can build the clips");
-        return;
-    };
-    let recorder = Arc::new(Recorder::default());
-    let intro = start(&series, &recorder);
-    let audio = intro_audio_track(
-        vec![Track {
+impl SeriesObserver for Waiting {
+    fn reports_waiting(&self) {
+        *self.count.lock().unwrap() += 1;
+        self.changed.notify_all();
+    }
+}
+
+impl Waiting {
+    fn count(&self) -> usize {
+        *self.count.lock().unwrap()
+    }
+
+    /// Waits a moment for another call after `seen`.
+    fn wait_after(&self, seen: usize) {
+        let count = self.count.lock().unwrap();
+        let _ = self
+            .changed
+            .wait_timeout_while(count, Duration::from_millis(100), |c| *c <= seen);
+    }
+}
+
+/// The window's series session on a series of clips, driven as the app drives it.
+struct Window {
+    session: Arc<SeriesSession>,
+    waiting: Arc<Waiting>,
+    series: Series,
+    load: i64,
+}
+
+fn facts(position: f64) -> SeriesFacts {
+    SeriesFacts {
+        now_ms: 1_000,
+        position,
+        paused: false,
+        eof_reached: false,
+        passthrough: false,
+        has_media: true,
+        loading: false,
+        series_profile: true,
+        pip: false,
+        casting: false,
+        overlay_open: false,
+        question_open: false,
+        is_last: false,
+        can_step: true,
+        selection: false,
+        repeat: Repeat::Off,
+        ab_loop: false,
+        skip_mode: SkipMode::Ask,
+        auto_next: true,
+        sleep_action: SleepAction::Pause,
+    }
+}
+
+fn input(path: &Path) -> IntroInput {
+    IntroInput {
+        path: text(path),
+        duration: 38.0,
+        tracks: vec![Track {
             id: 1,
             kind: TrackKind::Audio,
             title: None,
@@ -228,141 +215,264 @@ fn a_mark_in_one_episode_finds_the_opening_in_the_others() {
             forced: false,
             albumart: false,
         }],
-        Some(1),
-    );
-    assert_eq!(audio.map(|a| a.index), Some(0));
-    let run = intro
-        .clone()
-        .mark(text(&series.files[0]), 4.0, 24.0, 0, None, 30.0);
-    assert!(run > 0 && intro.is_scanning());
-    // A lookup while the run is going is left to the run.
-    assert_eq!(intro.clone().lookup(text(&series.files[1])), 0);
-    let events = recorder.wait("the end of the search", |e| {
-        e.iter().any(|x| matches!(x, Event::ScanDone(..)))
-    });
-    assert!(matches!(&events[0], Event::Marked(r, f) if *r == run && near(&Some(*f), 4.0)));
-    let found = |file: &Path| {
-        events.iter().find_map(|e| match e {
-            Event::Searched(r, p, _, f) if *r == run && *p == text(file) => Some(*f),
+        audio_track: Some(1),
+        series_profile: true,
+        insta360_preview: false,
+    }
+}
+
+/// The texts of the notices among `effects` (without translations, a text is its key).
+fn notices(effects: &[SeriesEffect]) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            SeriesEffect::Notice { notice } => Some(notice.text.clone()),
             _ => None,
         })
+        .collect()
+}
+
+impl Window {
+    fn new() -> Option<Window> {
+        let series = series()?;
+        let waiting = Arc::new(Waiting::default());
+        let session = SeriesSession::new(waiting.clone());
+        session.attach_intro(
+            Some(series.ffmpeg.clone()),
+            Some(series.data.to_string_lossy().into_owned()),
+        );
+        Some(Window {
+            session,
+            waiting,
+            series,
+            load: 0,
+        })
+    }
+
+    fn file(&self, index: usize) -> IntroInput {
+        input(&self.series.files[index])
+    }
+
+    /// Opens episode `index` as a new load.
+    fn open(&mut self, index: usize) -> Vec<SeriesEffect> {
+        self.load += 1;
+        self.session
+            .loaded(self.load, Vec::new(), self.file(index), None, facts(0.0))
+    }
+
+    fn mark(&self, index: usize, start: f64, end: f64) -> Vec<SeriesEffect> {
+        let file = Some(self.file(index));
+        let mut effects = self
+            .session
+            .mark_intro_start(file.clone(), start, facts(start));
+        effects.extend(self.session.mark_intro_end(file, end, facts(end)));
+        effects
+    }
+
+    /// What the reports that arrived so far do.
+    fn pump(&self, index: usize) -> Vec<SeriesEffect> {
+        self.session
+            .intro_reports(Some(self.file(index)), facts(0.0))
+    }
+
+    /// Pumps the reports, adding to `seen`, until `done` says so.
+    fn wait_for(
+        &self,
+        index: usize,
+        what: &str,
+        mut seen: Vec<SeriesEffect>,
+        done: impl Fn(&[SeriesEffect]) -> bool,
+    ) -> Vec<SeriesEffect> {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let before = self.waiting.count();
+            seen.extend(self.pump(index));
+            if done(&seen) {
+                return seen;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {what}: {seen:?}"
+            );
+            self.waiting.wait_after(before);
+        }
+    }
+
+    /// Waits until the skip button offers the intro at `position` of episode `index`.
+    fn wait_offer(&self, index: usize, position: f64) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            self.pump(index);
+            self.session.tick(facts(position));
+            if matches!(
+                self.session.skip_shown(),
+                SkipShown::Offer {
+                    kind: ChapterKind::Intro
+                }
+            ) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no intro offered at {position}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Where skipping at `position` goes.
+    fn skip_target(&self, position: f64) -> Option<f64> {
+        self.session
+            .skip_now(facts(position))
+            .iter()
+            .find_map(|e| match e {
+                SeriesEffect::Seek { load, target } if *load == self.load => Some(*target),
+                _ => None,
+            })
+    }
+}
+
+fn found_in(effects: &[SeriesEffect]) -> bool {
+    notices(effects)
+        .iter()
+        .any(|t| t == "intro_found_in" || t == "intro_marked")
+}
+
+#[test]
+fn a_mark_in_one_episode_offers_the_opening_in_the_others_and_forget_takes_it_away() {
+    let Some(mut window) = Window::new() else {
+        eprintln!("skipped: no ffmpeg that can build the clips");
+        return;
     };
+    window.open(0);
+    let menu = window.session.intro_menu(Some(window.file(0)), facts(4.0));
+    assert!(menu.can_mark && menu.start_at.is_none() && !menu.has_mark);
+    let started = window
+        .session
+        .mark_intro_start(Some(window.file(0)), 4.0, facts(4.0));
+    assert_eq!(notices(&started), vec!["intro_start_set".to_string()]);
+    let menu = window.session.intro_menu(Some(window.file(0)), facts(5.0));
+    assert_eq!(menu.start_at, Some(4.0));
+    let ended = window
+        .session
+        .mark_intro_end(Some(window.file(0)), 24.0, facts(24.0));
+    assert_eq!(notices(&ended), vec!["intro_learning".to_string()]);
+    window.wait_for(0, "the end of the search", Vec::new(), found_in);
     assert!(
-        near(&found(&series.files[1]).expect("E02 searched"), 12.0),
-        "{events:?}"
+        window
+            .session
+            .intro_menu(Some(window.file(0)), facts(5.0))
+            .has_mark
+    );
+    // The marked episode offers its own stretch.
+    window.wait_offer(0, 5.0);
+    let target = window.skip_target(5.0).expect("a seek");
+    assert!((target - 24.0).abs() < 0.1, "{target}");
+
+    // The others get it when they open, from what the core kept or from a lookup.
+    for (index, start) in [(1, 12.0), (2, 1.0)] {
+        window.open(index);
+        window.wait_offer(index, start + 1.0);
+        let target = window.skip_target(start + 1.0).expect("a seek");
+        assert!((target - (start + INTRO)).abs() < 1.5, "{target}");
+    }
+    // The episode without the opening offers nothing.
+    let seen = window.waiting.count();
+    window.open(3);
+    // The lookup may report, or be answered from what the core kept: give a report a moment.
+    for _ in 0..30 {
+        if window.waiting.count() != seen {
+            break;
+        }
+        window.waiting.wait_after(seen);
+    }
+    window.pump(3);
+    window.session.tick(facts(5.0));
+    assert_eq!(window.session.skip_shown(), SkipShown::Hidden);
+
+    // Forget: the button goes at once and the mark stays gone, also for a file opened afterwards.
+    window.open(1);
+    window.wait_offer(1, 13.0);
+    let cleared = window
+        .session
+        .clear_intro(Some(window.file(1)), facts(13.0));
+    assert_eq!(notices(&cleared), vec!["intro_cleared".to_string()]);
+    window.session.tick(facts(13.0));
+    assert_eq!(window.session.skip_shown(), SkipShown::Hidden);
+    assert!(
+        !window
+            .session
+            .intro_menu(Some(window.file(1)), facts(13.0))
+            .has_mark
     );
     assert!(
-        near(&found(&series.files[2]).expect("E03 searched"), 1.0),
-        "{events:?}"
-    );
-    assert_eq!(found(&series.files[3]), Some(None), "{events:?}");
-    assert!(events.contains(&Event::ScanDone(run, 2, 3)), "{events:?}");
-    assert!(!intro.is_scanning());
-
-    // Opening an episode afterwards answers from what the core kept.
-    recorder.take();
-    let run = intro.clone().lookup(text(&series.files[1]));
-    assert!(run > 0);
-    let events = recorder.wait("the lookup", |e| !e.is_empty());
-    assert!(matches!(&events[0], Event::Searched(r, _, _, f) if *r == run && near(f, 12.0)));
-
-    // Forget: the mark and the answers go; the same lookup then finds no mark.
-    assert!(intro.forget(text(&series.folder)));
-    assert!(
-        !series
+        !window
+            .series
             .data
             .join("marks")
             .read_dir()
             .is_ok_and(|mut d| d.next().is_some())
     );
-    recorder.take();
-    let run = intro.clone().lookup(text(&series.files[1]));
-    let events = recorder.wait("the lookup after Forget", |e| !e.is_empty());
-    assert_eq!(events, vec![Event::NoMark(run)]);
-    // Forgetting again is harmless.
-    assert!(intro.forget(text(&series.folder)));
+    window.open(2);
+    std::thread::sleep(Duration::from_millis(1_500));
+    window.pump(2);
+    window.session.tick(facts(2.0));
+    assert_eq!(window.session.skip_shown(), SkipShown::Hidden);
+    window.session.close_intro();
 }
 
 #[test]
-fn a_new_file_gets_its_answer_from_the_mark_and_a_bad_range_is_refused() {
-    let Some(series) = series() else {
+fn a_bad_range_is_refused_and_nothing_is_kept() {
+    let Some(mut window) = Window::new() else {
         return;
     };
-    let recorder = Arc::new(Recorder::default());
-    let intro = start(&series, &recorder);
+    window.open(0);
     // 2 s are shorter than the shortest mark.
-    let run = intro
-        .clone()
-        .mark(text(&series.files[0]), 4.0, 6.0, 0, None, 30.0);
-    let events = recorder.wait("the refusal", |e| !e.is_empty());
-    assert_eq!(events, vec![Event::MarkFailed(run, IntroFailure::BadRange)]);
-    assert!(!series.data.join("marks").exists());
+    let first = window.mark(0, 4.0, 6.0);
+    let seen = window.wait_for(0, "the refusal", first, |e| {
+        notices(e).iter().any(|t| t == "intro_bad_range")
+    });
+    assert!(seen.iter().any(|e| matches!(
+        e,
+        SeriesEffect::Notice { notice } if notice.severity == SeriesSeverity::Warning
+    )));
+    assert!(!window.series.data.join("marks").exists());
     // A mark that runs past the end of the episode is refused too.
-    recorder.take();
-    let run = intro
-        .clone()
-        .mark(text(&series.files[0]), 20.0, 40.0, 0, None, 30.0);
-    let events = recorder.wait("the refusal", |e| !e.is_empty());
-    assert_eq!(events, vec![Event::MarkFailed(run, IntroFailure::BadRange)]);
+    let second = window.mark(0, 20.0, 40.0);
+    window.wait_for(0, "the second refusal", second, |e| {
+        notices(e).iter().any(|t| t == "intro_bad_range")
+    });
+    window.session.close_intro();
 }
 
 #[test]
-fn cancelling_and_changing_a_file_in_the_middle_of_a_search_report_nothing_stale() {
-    let Some(series) = series() else {
+fn closing_the_intro_and_marking_again_report_nothing_stale() {
+    let Some(mut window) = Window::new() else {
         return;
     };
-    let recorder = Arc::new(Recorder::default());
-    let intro = start(&series, &recorder);
-    // Cancelled right after the start: whatever was in flight, nothing is reported after the cancel.
-    intro
-        .clone()
-        .mark(text(&series.files[0]), 4.0, 24.0, 0, None, 30.0);
-    intro.cancel();
-    assert!(!intro.is_scanning());
+    window.open(0);
+    // Closed right after the start: whatever was in flight, nothing is acted on after it.
+    window.mark(0, 4.0, 24.0);
+    window.session.close_intro();
     std::thread::sleep(Duration::from_secs(4));
-    let seen = recorder.take();
-    assert!(
-        !seen.iter().any(|e| matches!(e, Event::ScanDone(..))),
-        "a cancelled run finished: {seen:?}"
-    );
+    let seen = window.pump(0);
+    assert!(!found_in(&seen), "a closed run finished: {seen:?}");
 
-    // A second run replaces the first one: only its number is reported.
-    let first = intro
-        .clone()
-        .mark(text(&series.files[0]), 4.0, 24.0, 0, None, 30.0);
-    let second = intro
-        .clone()
-        .mark(text(&series.files[0]), 4.0, 24.0, 0, None, 30.0);
-    assert_ne!(first, second);
-    let events = recorder.wait("the second run", |e| {
-        e.iter()
-            .any(|x| matches!(x, Event::ScanDone(r, ..) if *r == second))
-    });
-    assert!(
-        events.iter().all(|e| match e {
-            Event::Marked(r, _)
-            | Event::MarkFailed(r, _)
-            | Event::Searched(r, ..)
-            | Event::ScanDone(r, ..) => *r == second,
-            Event::NoMark(_) => false,
-        }),
-        "{events:?}"
-    );
+    // A second mark replaces the first: its end is told once.
+    window.mark(0, 4.0, 24.0);
+    let mut seen = window.mark(0, 4.0, 24.0);
+    seen = window.wait_for(0, "the second run", seen, found_in);
+    std::thread::sleep(Duration::from_secs(1));
+    seen.extend(window.pump(0));
+    let ends = notices(&seen)
+        .iter()
+        .filter(|t| *t == "intro_found_in" || *t == "intro_marked")
+        .count();
+    assert_eq!(ends, 1, "{seen:?}");
 
     // An episode that is replaced after it was searched is searched again, not answered from the old file.
-    recorder.take();
-    let changed = &series.files[2];
-    let before = intro_identity(text(changed));
-    assert!(before.is_some());
-    assert!(make_episode(changed, Some(9.0), 11));
-    assert_ne!(intro_identity(text(changed)), before);
-    let run = intro.clone().lookup(text(changed));
-    let events = recorder.wait("the lookup of the changed file", |e| !e.is_empty());
-    assert!(
-        matches!(&events[0], Event::Searched(_, _, id, _) if Some(id) == intro_identity(text(changed)).as_ref())
-    );
-    assert!(
-        matches!(&events[0], Event::Searched(r, _, _, f) if *r == run && near(f, 9.0)),
-        "{events:?}"
-    );
+    let changed = window.series.files[2].clone();
+    assert!(make_episode(&changed, Some(9.0), 11));
+    window.open(2);
+    window.wait_offer(2, 10.0);
+    let target = window.skip_target(10.0).expect("a seek");
+    assert!((target - (9.0 + INTRO)).abs() < 1.5, "{target}");
+    window.session.close_intro();
 }

@@ -34,9 +34,8 @@ fn anim_interval_ms() -> u32 {
 
 impl App {
     pub(crate) fn next_countdown_animating(&self) -> bool {
-        self.series.next_shown
+        self.series.session.next_shown()
             && !self.st.paused
-            && self.series_prompts_allowed()
             && self
                 .ui
                 .as_ref()
@@ -112,9 +111,7 @@ impl App {
                     self.with_ui(|ui| ui.set_settings_t(v));
                     if v <= 0.0 && !self.settings_open {
                         self.with_ui(Ui::close_settings);
-                        if self.series_prompts_allowed() {
-                            self.on_series_timer();
-                        }
+                        self.series_settings_changed();
                     }
                 }
                 Target::ViewReset => self.apply_view_reset(v),

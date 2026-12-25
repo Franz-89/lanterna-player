@@ -312,6 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .quit: break
             }
         }
+        controls.onPowerDown = { [weak self] in self?.savePowerState() }
         // Turning the picture a quarter changes its shape: the window follows, as it does when a file opens.
         controls.onLogColorsChanged = { [weak self] in self?.renderer?.logColorsChanged() }
         controls.onHoldPicture = { [weak self] in self?.renderer?.holdPicture() }
@@ -462,7 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls?.createdConvert?.shutdown()
         // A TV that is being cast to is stopped first (a few seconds at most).
         controls?.stopSubtitleSync()
-        controls?.series.introStop()
+        controls?.series.closeIntro()
         // Phones are disconnected and the link stops working before the app goes.
         controls?.createdPhoneRemote?.shutdown()
         controls?.cast.shutdown()
@@ -472,6 +473,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ThumbnailService.shared.shutdown()
         renderer?.detach()
         controller?.shutdown()
+    }
+
+    /// The computer is about to suspend or shut down: what a quit would save is saved now, and the app goes on.
+    private func savePowerState() {
+        remember()
+        controller?.player?.saveResumeNow()
+        if !measure { recent.saveNow(with: controller?.currentState()) }
+        flushFiles()
     }
 
     /// Keeps the window frame and the volume for the next launch (a `--measure` run leaves them alone).

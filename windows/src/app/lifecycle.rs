@@ -341,7 +341,7 @@ impl App {
         }
         self.shutting_down = true;
         self.stop_phone_remote();
-        self.intro_closed();
+        self.series.session.close_intro();
         self.stop_statistics_poll();
         self.stop_image_info();
         self.save_settings();
@@ -377,7 +377,7 @@ impl App {
         if !already {
             self.shutting_down = true;
             self.stop_phone_remote();
-            self.intro_closed();
+            self.series.session.close_intro();
             self.stop_statistics_poll();
             self.stop_image_info();
             self.save_settings();
