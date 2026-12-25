@@ -121,10 +121,14 @@ pub struct Saved {
     pub folder: Option<PathBuf>,
 }
 
+/// What says how much of each work may run, when asked.
+type LimitsNow = Box<dyn Fn() -> Limits + Send + Sync>;
+
 pub struct Session {
     shared: Arc<Shared>,
     writer: Arc<dyn Writer>,
-    limits: Limits,
+    /// The limits of a batch, asked when it starts.
+    limits: LimitsNow,
     saved: Saved,
     /// The open file, as `keys` tell it, and the stream of the sound track being heard.
     open: Option<(Vec<OsString>, i64)>,
@@ -196,12 +200,23 @@ struct Entry {
 impl Session {
     pub fn new(tools: Tools, saved: Saved) -> Session {
         let writer = Arc::new(Ffmpeg::new(&tools));
-        Session::new_with(writer, Limits::of_this_computer(), tools, saved)
+        let limits = Box::new(Limits::of_this_computer);
+        Session::new_asking(writer, limits, tools, saved)
     }
 
+    #[cfg(test)]
     pub(crate) fn new_with(
         writer: Arc<dyn Writer>,
         limits: Limits,
+        tools: Tools,
+        saved: Saved,
+    ) -> Session {
+        Session::new_asking(writer, Box::new(move || limits), tools, saved)
+    }
+
+    fn new_asking(
+        writer: Arc<dyn Writer>,
+        limits: LimitsNow,
         tools: Tools,
         saved: Saved,
     ) -> Session {
@@ -607,7 +622,7 @@ impl Session {
         let read = read.collect();
         self.state = State::Running(Batch::start_with(
             writer,
-            self.limits,
+            (self.limits)(),
             files,
             Chosen {
                 choices,

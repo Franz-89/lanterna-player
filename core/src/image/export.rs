@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+use std::time::SystemTime;
 
 use crate::convert::Refusal;
 
@@ -41,13 +42,14 @@ pub struct PictureFacts {
     /// The metadata a new file can take, as far as the headers tell.
     pub(crate) held: Held,
     pub bytes: u64,
+    /// When the file was last changed, where the system says it.
+    pub modified: Option<SystemTime>,
 }
 
 /// What the file at `path` holds, without decoding it.
 pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
-    let bytes = std::fs::metadata(path)
-        .map_err(|e| Refusal::Unreadable(e.to_string()))?
-        .len();
+    let file = std::fs::metadata(path).map_err(|e| Refusal::Unreadable(e.to_string()))?;
+    let (bytes, modified) = (file.len(), file.modified().ok());
     let looked = look(path)?;
     let format = looked.facts.sniffed.format;
     let (iptc, comments) = looked
@@ -104,6 +106,7 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
         lost: dropped,
         held,
         bytes,
+        modified,
     })
 }
 

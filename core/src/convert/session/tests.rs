@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Condvar, Mutex};
 use std::thread;
@@ -382,6 +383,47 @@ fn start_twice_gives_one_batch() {
         let view = bench.session.view();
         assert_eq!(view.phase, Phase::Choosing);
         assert_eq!(counts(&view), [(Kind::Audio, 1)]);
+    });
+}
+
+/// The memory free when a batch starts counts, not the one free when the panel opened.
+#[test]
+fn the_limits_are_those_of_the_start_not_of_the_opening() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        let workers = Arc::new(AtomicUsize::new(1));
+        let now = Arc::clone(&workers);
+        let tools = Tools {
+            ffmpeg: None,
+            mpv: bench.session.shared.tools.mpv.clone(),
+            cache_dir: bench.cache.path().to_path_buf(),
+        };
+        let (started, starts) = channel();
+        let fake = Fake {
+            started: Mutex::new(Some(started)),
+            ..Fake::default()
+        };
+        let limits = Box::new(move || Limits {
+            light: now.load(Ordering::SeqCst),
+            ..Limits::for_processors(1)
+        });
+        bench.session = Session::new_asking(Arc::new(fake), limits, tools, Saved::default());
+        let (wake, woken) = channel();
+        bench.session.set_waker(move || {
+            let _ = wake.send(());
+        });
+        bench.woken = woken;
+        workers.store(2, Ordering::SeqCst);
+        bench.until(|view| view.ready);
+        let files = bench.files(&["a/wait.m4a", "b/wait.m4a"]);
+        bench.session.add(&files);
+        assert_eq!(bench.start(), Start::Started);
+        // The two last until the cancel: both under way, or only one.
+        for _ in &files {
+            starts.recv_timeout(LONGEST).expect("both at once");
+        }
+        bench.session.cancel();
+        bench.done();
     });
 }
 

@@ -1011,6 +1011,45 @@ fn a_picture_changed_since_the_list_read_it_is_read_again() {
     assert_eq!((summary.made.len(), summary.skipped), (1, 0), "{summary:?}");
 }
 
+/// Saved again over itself, a file can keep its length.
+#[test]
+fn a_picture_changed_without_changing_length_is_read_again() {
+    let mut bench = Bench::new(None);
+    let path = bench.path("a.jpg");
+    let noise = |x: u32, y: u32| image::Rgb([(x * 37 + y * 91) as u8, (x * y) as u8, y as u8]);
+    image::RgbImage::from_fn(64, 64, noise).save(&path).unwrap();
+    let stale = Arc::new(picture_facts(&path).unwrap());
+    // Now it is a PNG, which to JPG is converted and not skipped.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(8, 8, image::Rgb([9, 9, 9]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut png = png.into_inner();
+    assert!((png.len() as u64) < stale.bytes);
+    png.resize(stale.bytes as usize, 0);
+    let written = fs::metadata(&path).unwrap().modified().unwrap();
+    fs::write(&path, png).unwrap();
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(written + Duration::from_secs(10))
+        .unwrap();
+    drop(file);
+    let chosen = Chosen {
+        read: HashMap::from([(0, stale)]),
+        ..wav().into()
+    };
+    let _batch = Batch::start_with(
+        Arc::new(Fake::default()),
+        Limits::for_processors(1),
+        vec![(path, Kind::Picture)],
+        chosen,
+        Destination::Beside,
+        bench.tools(),
+        Arc::clone(&bench.events),
+    );
+    let summary = bench.summary();
+    assert_eq!((summary.made.len(), summary.skipped), (1, 0), "{summary:?}");
+}
+
 #[test]
 fn pictures_that_do_not_fit_in_memory_together_run_one_at_a_time() {
     let busy: Arc<(AtomicUsize, AtomicUsize)> = Arc::default();

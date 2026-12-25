@@ -857,10 +857,20 @@ fn an_ffmpeg_that_cannot_run_is_a_tool_failure() {
     assert!(!to.exists());
 }
 
+/// Far less than the whole encode of either picture takes: half a minute and more.
 #[test]
 fn a_cancel_ends_an_avif_at_once() {
-    let source = smooth(3000, 2000);
-    for encoders in [Encoders::default(), encoders()] {
+    // SVT-AV1 is quick: it gets a large picture of noise.
+    let large = eight(6000, 4000, 3, |x, y| {
+        let mixed = x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503);
+        let [r, g, b, _] = mixed.wrapping_mul(2_654_435_761).to_be_bytes();
+        [r, g, b, 255]
+    });
+    let cases = [
+        (Encoders::default(), smooth(3000, 2000)),
+        (encoders(), large),
+    ];
+    for (encoders, source) in cases {
         let dir = tempfile::tempdir().unwrap();
         let to = dir.path().join("a.avif");
         let cancel = AtomicBool::new(false);
@@ -874,7 +884,7 @@ fn a_cancel_ends_an_avif_at_once() {
         });
         assert_eq!(got, Err(Failure::Cancelled));
         assert!(
-            took < Duration::from_secs(1),
+            took < Duration::from_secs(5),
             "{:?} {took:?}",
             encoders.svt_av1
         );

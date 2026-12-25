@@ -774,11 +774,11 @@ impl Shared {
     fn read_picture(&self, index: usize) -> Result<Plan, Failure> {
         let capabilities = self.capabilities()?;
         let source = &self.files[index].0;
-        // Those of a file that has changed its length since are read again.
-        let read = self
-            .read
-            .get(&index)
-            .filter(|facts| std::fs::metadata(source).is_ok_and(|now| now.len() == facts.bytes));
+        // Those of a file that has changed since are read again.
+        let read = self.read.get(&index).filter(|facts| {
+            fs::metadata(source)
+                .is_ok_and(|now| now.len() == facts.bytes && now.modified().ok() == facts.modified)
+        });
         let facts = match read {
             Some(facts) => Arc::clone(facts),
             None => match picture_facts(source) {
