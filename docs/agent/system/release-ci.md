@@ -5,14 +5,14 @@ description: GitHub workflows (CI, DCO, Linux, release, pages, whisper-runtime),
 tags: [ci, release, github-actions, libmpv, whisper]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T04:19:22+01:00
+timestamp: 2026-12-25T19:40:23+01:00
 covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, tools/check-versions.sh, tools/gen-rust-notices.py, tools/test_gen_rust_notices.py, CONTRIBUTING.md]
-src_hash: ebe203b821bb
+src_hash: 6e7b3a0cbe88
 ---
 PURPOSE: Every PR is built and tested on the three platforms; a merge to `main` with a new version creates the GitHub release as a draft (Windows installer, macOS DMG and library sources, two signed Flatpak bundles), which the owner signs and publishes with `windows/installer/sign-release.ps1`; service builds publish the libmpv bundle and the speech engines the apps download. This card is the map of those pipelines.
 ENTRY: `.github/workflows/ci.yml`, `dco.yml`, `linux.yml`, `release.yml`, `pages.yml`, `whisper-runtime.yml`; `windows/installer/sign-release.ps1`; `libmpv/build-libmpv.sh`; `CONTRIBUTING.md`
 FLOW:
-1. PR or push to `initial-development`/`main`/`linux-development` → `ci.yml` (concurrency cancels older runs): jobs `agent-cards`, `versions` (same version in every manifest) and `site` (the bundle the site deploy would publish has every file the pages load; the release notes are all readable, `tools/test_site_news.py` passes and the news page builds from a sample list); job `windows` (`windows-2025`: fetch libmpv asset, fmt, clippy `-D warnings`, tests), job `macos` (`xcode-27`: restore or build libmpv with `macos/tools/build-deps.sh`, fmt, clippy, `cargo test` in `macos/ffi`, `brew install glslang`, generators, `swift test --skip FileAssociationTests`), job `linux` (`ubuntu-latest` with a Fedora container for GTK: build, clippy, test, core tests, fmt). Nothing is signed or packaged here.
+1. PR or push to `initial-development`/`main`/`linux-development` → `ci.yml` (concurrency cancels older runs): jobs `agent-cards`, `versions` (same version in every manifest) and `site` (the bundle the site deploy would publish has every file the pages load; the release notes are all readable, `tools/test_site_news.py` passes and the news page builds from a sample list); job `windows` (`windows-2025`: fetch libmpv asset, fmt, clippy `-D warnings`, tests, then the conversion tests with the real libmpv and FFmpeg), job `macos` (`xcode-27`: restore or build libmpv with `macos/tools/build-deps.sh`, fmt, clippy, `cargo test` in `macos/ffi`, `brew install glslang`, generators, `swift test --skip FileAssociationTests`, the conversion tests with the libmpv and FFmpeg built above), job `linux` (`ubuntu-latest` with a Fedora container for GTK: build, clippy, test, core tests, fmt). Nothing is signed or packaged here.
 2. PR by anyone but the repository owner → `dco.yml`: every non-merge commit needs `Signed-off-by: Name <email>`.
 3. `linux.yml` (push/PR on `main` and `linux-development` touching `linux/`, `core/`, `shared/i18n|theme|build`): the Flatpak x86_64 build only; the native build, clippy and tests are the `linux` job of `ci.yml`.
 4. `pages.yml`: deploys `site/` to GitHub Pages (push to `initial-development`, also when `docs/release-notes/**` changes) with the "What's new" page, home line and `news.xml` built from the notes of the published releases (`gh release list`; a failed list fails the deploy) and, under `/flatpak`, the signed Flatpak repository rebuilt from the latest published release; a published release triggers it too (features/website-video).
@@ -52,6 +52,7 @@ GOTCHAS:
 - After a run that failed while collecting the output, delete `out/libmpv-2.dll` in the cache before running again: the collect step only runs when a package was rebuilt or the DLL is missing.
 - The Windows jobs of CI and release cannot run `core/tests/rendering.rs`, `cast_controller`, `core/tests/integration`, or `windows/setup/tests/lifecycle.rs`: run them locally before a release.
 - `macos` CI skips `FileAssociationTests`.
+- `core/tests/convert.rs` skips itself without libmpv or FFmpeg, as in the `linux` job; the conversion steps of the `windows` and `macos` jobs set `LANTERNA_REQUIRE_TOOLS`, which makes a missing tool a failure.
 - libmpv build on macOS is cached with `actions/cache` and saved right after the build so later failures keep it.
 - The release `linux` job runs when a release is due or on manual dispatch; a dispatch with `publish` off (or from a branch other than `main`) never tags or creates a release.
 - GitHub Pages names a deployment after its commit: a second deploy of the same commit reports success and leaves the old site. So `pages.yml` must not run on a push to `main`, whose merge commit is the one the `release: published` run deploys. If the site still shows the previous version after a release, deploy from a commit that was never deployed; running the job again changes nothing.

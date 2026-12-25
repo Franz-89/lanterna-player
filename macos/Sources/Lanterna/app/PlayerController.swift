@@ -75,11 +75,25 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// entries that need a settled file, like the other apps do.
     var loading: Bool { lock.withLock { gate.isLoading } }
 
+    /// Another file of the folder or list was asked for by a step or a playlist row and has not loaded yet. Unlike
+    /// `loading` it greys nothing: only the phone and the series session wait for it. Guarded by `lock`.
+    private var stepFlag = false
+
+    /// A file is being opened, or a step to another file has not loaded yet.
+    var loadingOrStepping: Bool { lock.withLock { gate.isLoading || stepFlag } }
+
+    /// A step or a playlist row was asked for.
+    func beginStepping() { lock.withLock { stepFlag = true } }
+
+    /// The step loaded, failed, was refused or changed nothing.
+    func endStepping() { lock.withLock { stepFlag = false } }
+
     private func beginOpening() {
         changeGate { $0.began() }
         announceLoading()
     }
     private func endOpening() {
+        endStepping()
         speech?.openRefused(loading: changeGate { $0.settled() })
         announceLoading()
     }
@@ -87,6 +101,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// opened, so that a later request cannot have reached the player yet; `openRefused` tells the rest.
     private func gateRefusedByPlayer() { lock.withLock { gate.refusedByPlayer() } }
     private func openRefused() {
+        endStepping()
         speech?.openRefused(loading: changeGate { _ in })
         announceLoading()
     }
@@ -317,6 +332,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         onStartingFile?()
         speech?.opening()
         subtitleSync?.tracksChanged()
+        beginStepping()
         run("change file") { [weak self] player in
             var changed = false
             // Without another file the one that plays goes on, also when the step fails.
@@ -324,6 +340,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                 if !changed {
                     DispatchQueue.main.async {
                         guard let self else { return }
+                        self.endStepping()
                         self.speech?.openRefused(loading: self.loading)
                     }
                 }
@@ -389,6 +406,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         Timing.markLoaded()
         Timing.mark("fileLoaded")
         DispatchQueue.main.async { [self] in
+            endStepping()
             changeGate { $0.loaded() }
             if let handler = onFileLoaded {
                 handler(info)

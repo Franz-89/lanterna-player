@@ -104,7 +104,7 @@ final class SeriesController {
         let state = controls.localState
         return SeriesFacts(
             nowMs: hooks.now(), position: state.position, paused: state.paused, eofReached: state.eofReached,
-            passthrough: controls.passthroughActive, hasMedia: controls.hasMedia, loading: controls.player?.loading ?? false,
+            passthrough: controls.passthroughActive, hasMedia: controls.hasMedia, loading: controls.player?.loadingOrStepping ?? false,
             seriesProfile: controls.profile.series, pip: controls.window.isPip, casting: controls.cast.isActive,
             overlayOpen: overlayOpen, questionOpen: hooks.questionOpen(), isLast: isLastFile,
             canStep: controls.canStep(forward: true), selection: hooks.playsSelection(), repeat: controls.repeatMode,

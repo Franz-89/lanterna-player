@@ -195,10 +195,19 @@ impl Writer for Ffmpeg {
         let mut args = vec![OsString::from("-i"), file_arg(source)];
         args.extend_from_slice(between);
         args.push(file_arg(output));
-        let run = match input.as_slice() {
-            [] => run_progress(program, &args, stall, cancel, on_time),
-            input => run_progress_fed(program, &args, input, stall, cancel, on_time),
+        let start = |args: &[OsString]| match input.as_slice() {
+            [] => run_progress(program, args, stall, cancel, on_time),
+            input => run_progress_fed(program, args, input, stall, cancel, on_time),
         };
+        let mut run = start(&args);
+        // A picture that is none, and so has no size, stops the header of some formats: the song
+        // is then made without it.
+        let no_header = matches!(&run, Err(error) if error.contains("received no packets"));
+        if no_header && args.iter().any(|arg| arg == "attached_pic") {
+            args.insert(args.len() - 1, OsString::from("-vn"));
+            run = start(&args);
+            lost.push(Loss::Cover);
+        }
         let said = run.map_err(|error| match error.as_str() {
             CANCELLED => Failure::Cancelled,
             STALLED => Failure::Stalled,

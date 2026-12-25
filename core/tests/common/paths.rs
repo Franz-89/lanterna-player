@@ -29,12 +29,26 @@ pub fn sample_or_skip(name: &str, honor_override: bool) -> bool {
     ok
 }
 
-/// The `ffmpeg` of the real-tool tests; without one, prints that they are skipped.
+/// Prints why a test is skipped for lack of a tool. With `LANTERNA_REQUIRE_TOOLS` set, as in a CI
+/// job that provides the tools, the test fails instead.
+#[allow(dead_code)]
+pub fn missing_tool(why: &str) {
+    assert!(
+        std::env::var_os("LANTERNA_REQUIRE_TOOLS").is_none(),
+        "a required tool is missing: {why}"
+    );
+    eprintln!("SKIPPED: {why}");
+}
+
+/// The `ffmpeg` of the real-tool tests; without one they are skipped or fail ([`missing_tool`]).
 // The unit tests take this file too, for the paths alone.
 #[allow(dead_code)]
 pub fn ffmpeg() -> Option<PathBuf> {
-    // On Linux there is no bundled ffmpeg: use the one on PATH.
-    let found = if cfg!(windows) {
+    // `LANTERNA_TEST_FFMPEG` names another one. On Linux there is no bundled ffmpeg: use the one
+    // on PATH.
+    let found = if let Some(path) = std::env::var_os("LANTERNA_TEST_FFMPEG") {
+        PathBuf::from(path)
+    } else if cfg!(windows) {
         repo_root().join("vendor/libmpv/ffmpeg.exe")
     } else if cfg!(target_os = "macos") {
         repo_root().join("vendor/libmpv/ffmpeg")
@@ -48,7 +62,7 @@ pub fn ffmpeg() -> Option<PathBuf> {
             .unwrap_or_default()
     };
     if !found.is_file() {
-        eprintln!("SKIPPED: ffmpeg is missing");
+        missing_tool("ffmpeg is missing");
         return None;
     }
     Some(found)

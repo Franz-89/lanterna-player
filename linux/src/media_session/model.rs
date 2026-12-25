@@ -23,44 +23,19 @@ pub fn track_id(n: u64) -> String {
     format!("/io/github/franz_89/lanterna_player/track/{n}")
 }
 
-/// `(can_go_previous, can_go_next)` for the file's place in its folder playlist.
-pub fn can_go(folder: Option<(usize, usize)>) -> (bool, bool) {
-    let step = |forward| {
-        lanterna_core::library::playlist::can_step(folder, forward, lanterna_core::Repeat::Off)
-    };
+/// `(can_go_previous, can_go_next)` for the file's place in its folder playlist, as the control bar has
+/// them: the repeat mode decides what lies beyond the ends.
+pub fn can_go(folder: Option<(usize, usize)>, repeat: lanterna_core::Repeat) -> (bool, bool) {
+    let step = |forward| lanterna_core::library::playlist::can_step(folder, forward, repeat);
     (step(false), step(true))
 }
 
-/// Where the picture is taken, in seconds; `None` when the duration is unknown.
-pub fn art_seconds(duration: f64) -> Option<f64> {
-    (duration.is_finite() && duration > 0.0).then_some(duration * ART_FRACTION)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Status {
-    Stopped,
-    Playing,
-    Paused,
-}
-
-impl Status {
-    /// Windows' rule: stopped without a file, paused at the end of one.
-    pub fn of(has_media: bool, paused: bool, eof: bool) -> Status {
-        if !has_media {
-            Status::Stopped
-        } else if paused || eof {
-            Status::Paused
-        } else {
-            Status::Playing
-        }
-    }
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Status::Stopped => "Stopped",
-            Status::Playing => "Playing",
-            Status::Paused => "Paused",
-        }
+/// The word MPRIS uses for a status.
+pub fn status_name(status: Status) -> &'static str {
+    match status {
+        Status::Stopped => "Stopped",
+        Status::Playing => "Playing",
+        Status::Paused => "Paused",
     }
 }
 

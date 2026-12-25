@@ -533,8 +533,14 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     lost.extend(tags.lost.then_some(Loss::Tags));
     lost.extend(chapters_lost.then_some(Loss::Chapters));
     let bytes = estimate(facts, &sound);
-    // Before hours are written for nothing. What has no estimate is measured after the run.
-    if bytes.is_some_and(|bytes| past_limit(format, bytes.saturating_sub(OVERHEAD))) {
+    // Before hours are written for nothing, but only on a length that holds: what another
+    // container says can be many times too long. What is not refused here is measured after the run.
+    let holds = match &facts.media.container {
+        Container::Wav | Container::Mp4 | Container::Matroska => true,
+        Container::Other(name) => name == "aiff" || name == "w64",
+        _ => false,
+    };
+    if holds && bytes.is_some_and(|bytes| past_limit(format, bytes.saturating_sub(OVERHEAD))) {
         return Plan::Refuse(Refusal::TooLong);
     }
     lost.extend(sound.lost);
@@ -736,7 +742,7 @@ fn is_language(code: &str) -> bool {
 
 /// The length of the sound of `facts` as its container says it, when that can be held against what
 /// comes out: a song of one track in a container that counts its samples. A table of an MP3 may be
-/// missing, a Matroska or WebM file lasts as long as the longest of its streams, a recording (TS)
+/// missing, the length of an Ogg may count the time before its first sample, a Matroska or WebM file lasts as long as the longest of its streams, a recording (TS)
 /// often begins in the middle of a packet, and the sound of a video may end before its picture.
 fn whole(facts: &MediaFacts, stream: i64) -> Option<Whole> {
     // A FLAC cut without encoding keeps the count of the whole in its header, and the chapters of
@@ -744,7 +750,7 @@ fn whole(facts: &MediaFacts, stream: i64) -> Option<Whole> {
     let end_tells = match &facts.media.container {
         Container::Flac => false,
         Container::Mp4 => facts.chapters.is_empty(),
-        Container::Wav | Container::Ogg => true,
+        Container::Wav => true,
         Container::Other(name) if name == "aiff" || name == "w64" => true,
         _ => return None,
     };

@@ -86,10 +86,10 @@ What all three gain:
 - A file in the chosen format: skipped at High and in lossless formats, made again at Medium and Small.
 - Always `-threads 1`: the workers give the parallelism.
 
-- [ ] Table tests on arguments: `each_format_has_its_encoder_and_muxer`, `a_format_that_fits_is_copied_at_high_only`, `five_channels_become_two_in_mp3_and_it_is_said`, `high_sample_rates_are_lowered_only_where_needed`, `24_bits_stay_in_lossless_formats`
-- [ ] Round trips in `core/tests/convert.rs`: a generated song (44.1 kHz stereo), mono 8 kHz, 5.1 at 48 kHz and 24-bit 192 kHz into the eight formats; duration within 0.1 s, channels and rate as the table says. Lossless ones give identical samples (`-f md5` of the decoded sound)
-- [ ] `an_m4b_keeps_its_chapters` in M4A; reported as lost where the format has none
-- [ ] Implement, pass, commit `Convert: every audio format`
+- [x] Table tests on arguments: `each_format_has_its_encoder_and_muxer`, `a_format_that_fits_is_copied_at_high_only`, `five_channels_become_two_in_mp3_and_it_is_said`, `high_sample_rates_are_lowered_only_where_needed`, `twenty_four_bits_stay_in_lossless_formats`
+- [x] Round trips in `core/tests/convert.rs`: a generated song (44.1 kHz stereo), mono 8 kHz, 5.1 at 48 kHz and 24-bit 192 kHz into the eight formats; duration within 0.1 s, channels and rate as the table says. Lossless ones give identical samples (`-f md5` of the decoded sound)
+- [x] `an_m4b_keeps_its_chapters` in M4A; reported as lost where the format has none
+- [x] Implement, pass, commit `Convert: every audio format`
 
 ### Task 4: Tags and covers
 
@@ -102,9 +102,9 @@ What all three gain:
 - Ogg keeps tags on the stream and other formats on the file: `-map_metadata:s:a 0:g` or `-map_metadata 0:s:a:<n>` as the source needs.
 - WAV: `Loss::Cover`.
 
-- [ ] Unit tests: `the_picture_block_is_the_one_of_the_flac_format` (bytes of a 1×1 PNG), `special_characters_are_escaped`
-- [ ] Round trip for every pair of FLAC, MP3, M4A and Opus into the eight formats: title, artist, album, track number and date equal, with the text `Città = "già"; 日本語 #1`; the cover has the same bytes wherever it is kept
-- [ ] Implement, pass, commit `Convert: tags and covers`
+- [x] Unit tests: `the_picture_block_is_the_one_of_the_flac_format` (bytes of a 1×1 PNG), `special_characters_are_escaped`
+- [x] Round trip for every pair of FLAC, MP3, M4A and Opus into the eight formats: title, artist, album, track number and date equal, with the text `Città = "già"; 日本語 #1`; the cover has the same bytes wherever it is kept
+- [x] Implement, pass, commit `Convert: tags and covers`
 
 ### Task 5: The sound of a video
 
@@ -115,8 +115,8 @@ What all three gain:
 - Track: the one being heard for the open file, otherwise the default one, otherwise the first.
 - `Lane::Light`, also when copied: reading is short compared with the wait for the copy lane.
 
-- [ ] Tests: `the_track_being_heard_is_taken`, `the_default_track_is_taken_for_other_files`, `a_silent_video_is_refused`, `video_and_song_with_one_name_get_two_names`
-- [ ] Pass the open file from the three apps, commit `Convert: the sound of a video`
+- [x] Tests: `the_track_being_heard_is_taken`, `the_default_track_is_taken_for_other_files`, `a_silent_video_is_refused`, `video_and_song_with_one_name_get_two_names`
+- [x] Pass the open file from the three apps, commit `Convert: the sound of a video`
 
 ## Phase 3: Closing
 

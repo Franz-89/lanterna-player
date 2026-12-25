@@ -156,7 +156,8 @@ fn offered(ffmpeg: &Path) -> Vec<Format> {
     let offered = Capabilities::probe(ffmpeg).formats(Kind::Audio);
     for &format in Format::all_for(Kind::Audio) {
         if !offered.contains(&format) {
-            eprintln!("SKIPPED: this ffmpeg cannot write {format:?}");
+            // The bundled one writes them all.
+            common::mpv::missing_tool(&format!("this ffmpeg cannot write {format:?}"));
         }
     }
     offered
@@ -2247,7 +2248,7 @@ fn says_when_streams_start(ffmpeg: &Path, late: &Path) -> bool {
         .lines()
         .any(|line| line.contains("Audio:") && line.contains(", start "));
     if !says {
-        eprintln!("SKIPPED: this ffmpeg does not say when a stream starts");
+        common::mpv::missing_tool("this ffmpeg does not say when a stream starts");
     }
     says
 }
@@ -2956,6 +2957,98 @@ fn a_tag_after_the_sound_and_a_cut_flac_are_not_damaged() {
                 assert_eq!(summary.failed, [], "{source:?} {format:?}");
                 assert_eq!(lost(&summary), [], "{source:?} {format:?}");
             }
+        }
+    });
+}
+
+/// The length of a file may count the time before its first sample: a healthy one is not told
+/// damaged.
+#[test]
+fn an_opus_file_that_starts_late_is_not_damaged() {
+    with_tools(|ffmpeg, lib| {
+        if !offered(&ffmpeg).contains(&Format::Opus) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 4);
+        let black = dir.path().join("black.yuv");
+        fs::write(&black, vec![128; 32 * 32 * 3 / 2 * 7 * 5]).unwrap();
+        let film = dir.path().join("film.mkv");
+        let status = std::process::Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-f", "rawvideo"])
+            .args(["-pix_fmt", "yuv420p", "-s", "32x32", "-r", "5", "-i"])
+            .arg(&black)
+            .args(["-itsoffset", "3", "-i"])
+            .arg(&sound)
+            .args([
+                "-map", "0:v", "-map", "1:a", "-c:v", "mjpeg", "-c:a", "libopus",
+            ])
+            .arg(&film)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let source = dir.path().join("late.opus");
+        run(&ffmpeg, &film, &["-map", "0:a", "-c", "copy"], &source);
+        let out = tempfile::tempdir().unwrap();
+        let summary = made_from(&ffmpeg, &lib, &source, Format::Wav, out.path());
+        assert_eq!(summary.failed, []);
+        assert_eq!(lost(&summary), []);
+    });
+}
+
+/// A recording whose clock jumps says a length of hours: it is not refused for it.
+#[test]
+fn a_recording_whose_clock_jumps_becomes_a_short_aiff() {
+    with_tools(|ffmpeg, lib| {
+        if !offered(&ffmpeg).contains(&Format::Aiff) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 6);
+        let mut joined = Vec::new();
+        for (name, offset) in [("first.ts", "0"), ("then.ts", "40000")] {
+            let part = dir.path().join(name);
+            let args = ["-c:a", "aac", "-output_ts_offset", offset, "-f", "mpegts"];
+            run(&ffmpeg, &sound, &args, &part);
+            joined.extend(fs::read(part).unwrap());
+        }
+        let source = dir.path().join("recording.ts");
+        fs::write(&source, joined).unwrap();
+        let mut reader = Reader::new(&lib).unwrap();
+        let said = reader.media(&source, &AtomicBool::new(false)).unwrap();
+        assert!(said.media.duration.unwrap() > 30_000.0);
+        let out = tempfile::tempdir().unwrap();
+        let summary = made_from(&ffmpeg, &lib, &source, Format::Aiff, out.path());
+        assert_eq!(summary.failed, []);
+        assert_eq!(summary.made.len(), 1);
+    });
+}
+
+/// An old library holds MP3 files whose picture is no picture: the song is made without it.
+#[test]
+fn a_cover_that_is_no_picture_is_left_out_and_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let mut picture = b"\0image/jpeg\0\x03\0".to_vec();
+        picture.resize(3000, 0x5A);
+        let mut frame = b"APIC".to_vec();
+        frame.extend(id3_size(picture.len()));
+        frame.extend([0, 0]);
+        frame.extend(picture);
+        let source = dir.path().join("song.mp3");
+        mp3_tagged_with(&ffmpeg, &sound, &[frame], &source);
+        for format in [Format::M4a, Format::Flac, Format::Aiff, Format::Alac] {
+            if !offered(&ffmpeg).contains(&format) {
+                continue;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(lost(&summary), [Loss::Cover], "{format:?}");
         }
     });
 }

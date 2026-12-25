@@ -55,9 +55,19 @@ pub enum ThumbResult {
     Recent(Vec<(PathBuf, f64, Image)>),
 }
 
+/// The picture of a file for the system media controls: `generation` names the request, so a result
+/// of an older one is dropped by whoever reads it.
+struct ArtJob {
+    generation: u64,
+    path: PathBuf,
+    secs: f64,
+}
+
 struct Slot {
     request: Latest<ThumbRequest>,
     remote: Option<(PathBuf, Option<f64>, RemoteThumbnail)>,
+    art: Option<ArtJob>,
+    art_result: Option<(u64, PathBuf)>,
     result: Option<ThumbResult>,
     stop: bool,
 }
@@ -83,6 +93,8 @@ impl ThumbWorker {
             slot: Mutex::new(Slot {
                 request: Latest::default(),
                 remote: None,
+                art: None,
+                art_result: None,
                 result: None,
                 stop: false,
             }),
@@ -119,6 +131,24 @@ impl ThumbWorker {
         self.shared.cv.notify_one();
     }
 
+    /// Asks for a frame of `path` at `secs` for the system media controls. Only the newest of these counts,
+    /// and it does not replace a seek preview or a cover request.
+    pub fn request_art(&self, generation: u64, path: PathBuf, secs: f64) {
+        let mut slot = lock(&self.shared.slot);
+        slot.art = Some(ArtJob {
+            generation,
+            path,
+            secs,
+        });
+        slot.art_result = None;
+        self.shared.cv.notify_one();
+    }
+
+    /// The picture file of the last [`ThumbWorker::request_art`] that finished, with its generation.
+    pub fn take_art(&self) -> Option<(u64, PathBuf)> {
+        lock(&self.shared.slot).art_result.take()
+    }
+
     /// Forgets pending work and the result of any request in flight.
     pub fn cancel(&self) {
         let mut s = lock(&self.shared.slot);
@@ -150,7 +180,7 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
         {
             shared.failed.store(true, Ordering::SeqCst);
         }
-        let (gen_id, request, remote) = {
+        let (gen_id, request, remote, art) = {
             let mut s = lock(&shared.slot);
             loop {
                 if s.stop {
@@ -159,10 +189,13 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
                     return;
                 }
                 if let Some(r) = s.request.take() {
-                    break (r.0, Some(r.1), None);
+                    break (r.0, Some(r.1), None, None);
                 }
                 if let Some(remote) = s.remote.take() {
-                    break (s.request.generation(), None, Some(remote));
+                    break (s.request.generation(), None, Some(remote), None);
+                }
+                if let Some(art) = s.art.take() {
+                    break (s.request.generation(), None, None, Some(art));
                 }
                 s = shared.cv.wait(s).unwrap_or_else(|e| e.into_inner());
             }
@@ -191,6 +224,31 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
                 let _ = target.load(&image);
             }
         }
+        let post_message = || {
+            // SAFETY: posting to a window handle; a stale handle only makes the call fail.
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(hwnd_raw as *mut _)),
+                    message,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        };
+        if let Some(job) = art {
+            // The file the generator caches stays in the thumbnail folder, which tidies itself.
+            if let Ok(picture) = g.thumbnail_at(&job.path, job.secs) {
+                let picture = std::path::absolute(&picture).unwrap_or(picture);
+                let mut slot = lock(&shared.slot);
+                let newest = slot.art.is_none();
+                if !slot.stop && newest {
+                    slot.art_result = Some((job.generation, picture));
+                    drop(slot);
+                    post_message();
+                }
+            }
+            continue;
+        }
         let Some(req) = request else { continue };
         let post = |result: ThumbResult| {
             let mut slot = lock(&shared.slot);
@@ -203,15 +261,7 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
                 (slot_result, result) => *slot_result = Some(result),
             }
             drop(slot);
-            // SAFETY: posting to a window handle; a stale handle only makes the call fail.
-            unsafe {
-                let _ = PostMessageW(
-                    Some(HWND(hwnd_raw as *mut _)),
-                    message,
-                    WPARAM(0),
-                    LPARAM(0),
-                );
-            }
+            post_message();
             true
         };
         if let ThumbRequest::Recent(files) = req {

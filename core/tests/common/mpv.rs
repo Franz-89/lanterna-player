@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
+pub use super::paths::missing_tool;
 use super::paths::repo_root;
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -38,7 +39,9 @@ pub fn dll() -> Option<PathBuf> {
     };
     let found = candidates.iter().find(|p| p.is_file()).cloned();
     if found.is_none() {
-        eprintln!("SKIPPED: libmpv not found (tried {candidates:?}); set LANTERNA_MPV_DLL");
+        missing_tool(&format!(
+            "libmpv not found (tried {candidates:?}); set LANTERNA_MPV_DLL"
+        ));
     }
     found
 }

@@ -14,6 +14,7 @@ use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::OverlayModel;
 use crate::panels::playlist::playlist_panel::{PanelKey, Part, PlaylistPanel};
 use crate::strings::Key;
+use crate::video::engine::step_outcome;
 
 impl OverlayModel for PlaylistPanel {
     type Part = Part;
@@ -117,9 +118,16 @@ impl App {
                 }
                 self.clear_ab_loop();
                 let at_eof = self.st.eof_reached;
+                // The file that is going must not take more commands (the phone's) until the new
+                // one has loaded or nothing loads.
+                self.stepping = true;
                 let events = std::sync::Arc::clone(&self.events);
                 self.engine.run("jump to playlist item", move |p| {
-                    match p.play_playlist_item(index, &path) {
+                    let moved = p.play_playlist_item(index, &path);
+                    if let Some(event) = step_outcome(&moved) {
+                        events.push(event);
+                    }
+                    match moved {
                         Ok(true) if at_eof => p.set_paused(false),
                         Ok(_) => Ok(()),
                         Err(e) => {
