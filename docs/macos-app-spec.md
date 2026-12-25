@@ -33,6 +33,16 @@ The macOS player: a native Swift + AppKit app (`macos/`) built on `lanterna-core
 - **Context menu from the keyboard.** ⇧F10 (fn on a laptop), the Menu key of a PC keyboard and ⌃↩ open the right-click menu by the focused control or in the middle of the video.
 - **Statistics** (Video ▸ Statistics, ⌘I): the settings glass panel reused with read-only rows in the Windows order, refreshed once a second only while it is open, with a copy button; it stays open when the file changes and closes when opening fails.
 
+## Transcript of an audio file
+
+The rules are shared (`docs/core-spec.md`). On the Mac:
+
+- The **Transcript** button of the audio bar, or the menu entry, opens the panel under the compact player: the window grows and stays on its screen. The lower and upper edges resize the panel; its height is remembered. A file that fails to open closes it.
+- A button of the panel opens the spoken language menu and "Translate…" opens the languages. Tab goes from the bar into the panel; arrows, Page, Home, End, Space, Return and Esc work there. After a mouse click the keys stay with the player.
+- **Save…** opens a save panel in the folder of the audio file, with a pop-up for plain text or SRT; playback goes on.
+- VoiceOver reads the lines, the message and the buttons, and is told when a text or a translation is ready.
+- Transcription and translation need an Apple chip, as for subtitles.
+
 ## Pictures
 
 The picture rules are shared (`docs/core-spec.md`). On the Mac:
