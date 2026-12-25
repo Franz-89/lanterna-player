@@ -44,9 +44,9 @@ Twelve pictures: real photos from `LANTERNA_HDR_SAMPLES` and `LANTERNA_RAW_SAMPL
 
 - [ ] Run the trial and write the table of times and sizes in the pull request
 - [ ] Each candidate builds on Windows (MSVC), macOS (both architectures) and Linux with what CI already has; a new build tool such as `nasm` counts against a candidate and is named
-- [ ] Licences of the chosen crates and of the C code inside them checked
+- [x] Licences of the chosen crates and of the C code inside them checked
 - [ ] AVIF fails its limits: stop and ask the owner whether it stays
-- [ ] Commit `An example that compares picture encoders`
+- [x] Commit `An example that compares picture encoders`
 
 ## Phase 2: Reading and writing
 
@@ -77,10 +77,10 @@ pub struct PictureFacts { pub format: ImageFormat, pub size: Option<(u32, u32)>,
 - A JPEG that only changes format is decoded once; EXIF orientation is applied to the pixels and set to 1, as the editor does.
 - Refused with their reason: EXR, Radiance, DPX, PFM, CMYK JPEG, JPEG XR outside Windows.
 
-- [ ] Checksums of the files the editor saves from the present test pictures, taken before the change, equal after it
-- [ ] Tests: `a_wrong_extension_is_read_by_content`, `a_cut_file_fails_with_a_reason`, `cmyk_is_refused_with_its_reason`, `one_reader_reads_heic_webp_and_tiff_in_a_row`, `facts_come_without_decoding`
-- [ ] Time of 24 HEIC through one reader against a new libmpv for each, in the commit message
-- [ ] Implement, pass, commit `Read a whole picture without the editor`
+- [x] Checksums of the files the editor saves from the present test pictures, taken before the change, equal after it
+- [x] Tests: `a_wrong_extension_is_read_by_content`, `a_cut_file_fails_with_a_reason`, `cmyk_is_refused_with_its_reason`, `one_reader_reads_heic_webp_and_tiff_in_a_row`, `facts_come_without_decoding`
+- [x] Time of 24 HEIC through one reader against a new libmpv for each, in the commit message
+- [x] Implement, pass, commit `Read a whole picture without the editor`
 
 ### Task 3: Writing each format
 
@@ -112,9 +112,9 @@ New `Loss` values: `Transparency`, `Hdr`, `Clip`, `Animation`, `Metadata`, `Dept
 - What the file cannot hold is `Metadata`, reported once for each file.
 - TIFF uses a quick lossless compression (LZW with predictor).
 
-- [ ] Round trips for each format: size, colours (largest difference 1 for lossless ones on sRGB sources), transparency, orientation 1, date and GPS where the table says so
-- [ ] Tests: `display_p3_looks_the_same_in_every_format` (difference below 2 ΔE after conversion), `transparent_becomes_white_in_jpg`, `odd_sizes_stay`, `one_pixel_works`, `sixteen_bits_stay_in_png_and_tiff`, `will_lose_agrees_with_write` for every format and test picture
-- [ ] Implement, pass, commit `Write a picture in the chosen format`
+- [x] Round trips for each format: size, colours (largest difference 1 for lossless ones on sRGB sources), transparency, orientation 1, date and GPS where the table says so
+- [x] Tests: `display_p3_looks_the_same_in_every_format` (difference below 2 ΔE after conversion), `transparent_becomes_white_in_jpg`, `odd_sizes_stay`, `one_pixel_works`, `sixteen_bits_stay_in_png_and_tiff`, `will_lose_agrees_with_write` for every format and test picture
+- [x] Implement, pass, commit `Write a picture in the chosen format`
 
 ## Phase 3: Many at once
 
@@ -128,19 +128,19 @@ New `Loss` values: `Transparency`, `Hdr`, `Clip`, `Animation`, `Metadata`, `Dept
 - `Need::memory` = width × height × bytes for each pixel × 2 (picture and encoder), plus 32 MiB when libmpv decodes it.
 - Live Photos: the `.mov` of a photo in the list is not converted as a video by "Add a folder".
 
-- [ ] Tests: `pictures_and_songs_share_the_workers`, `a_jpg_is_skipped_at_high_and_made_again_at_small`, `the_clip_of_a_live_photo_is_not_a_video`
-- [ ] Integration: 30 mixed pictures to each of the nine formats, one damaged; 29 made, 1 failed
-- [ ] Implement, pass, commit `Convert: pictures`
+- [x] Tests: `pictures_and_songs_share_the_workers`, `a_jpg_is_skipped_at_high_and_made_again_at_small`, `the_clip_of_a_live_photo_is_not_a_video`
+- [x] Integration: 30 mixed pictures to each of the nine formats, one damaged; 29 made, 1 failed
+- [x] Implement, pass, commit `Convert: pictures`
 
 ### Task 5: The limits hold
 
 **Files:** `core/tests/convert_limits.rs` (ignored by default, release)
 
-- [ ] `memory_stays_within_the_limit`: 200 pictures of 48 megapixels; the peak of the process stays below its start plus 1.3 GiB
-- [ ] `a_huge_picture_runs_alone`: one of 300 megapixels among 50 small ones; no other picture runs beside it, and all are made
-- [ ] `cancel_answers_within_a_second` with every worker busy, and no file is left
+- [x] `memory_stays_within_the_limit`: 200 pictures of 48 megapixels; the peak of the process stays below its start plus 1.3 GiB
+- [x] `a_huge_picture_runs_alone`: one of 300 megapixels among 50 small ones; no other picture runs beside it, and all are made
+- [x] `cancel_answers_within_a_second` with every worker busy, and no file is left
 - [ ] In the real apps, 500 photos while a 4K video plays: `frame-drop-count` no higher than without the batch; menus and seeking answer as usual; the same with a browser in use
-- [ ] Commit `Tests for the limits of picture batches`
+- [x] Commit `Tests for the limits of picture batches`
 
 ### Task 6: Animations
 
@@ -152,8 +152,8 @@ New `Loss` values: `Transparency`, `Hdr`, `Clip`, `Animation`, `Metadata`, `Dept
 - Durations, loops, disposal and blending are kept. GIF gets a palette for each frame, without dithering between frames that do not change.
 - Any other output, or another animated source, takes the first frame: `Loss::Animation`.
 
-- [ ] Tests: `durations_and_loops_stay`, `partial_frames_are_drawn_over_the_previous_ones`, `an_animation_to_jpg_gives_the_first_frame_and_says_so`, `two_thousand_frames_stay_within_the_memory_limit`
-- [ ] Implement, pass, commit `Convert: animated pictures`
+- [x] Tests: `durations_and_loops_stay`, `partial_frames_are_drawn_over_the_previous_ones`, `an_animation_to_jpg_gives_the_first_frame_and_says_so`, `two_thousand_frames_stay_within_the_memory_limit`
+- [x] Implement, pass, commit `Convert: animated pictures`
 
 ## Phase 4: Closing
 
@@ -162,6 +162,6 @@ New `Loss` values: `Transparency`, `Hdr`, `Clip`, `Animation`, `Metadata`, `Dept
 - [ ] `convert_bench` learns pictures: the time of the batch against the sum of the times of the single pictures, one thread, divided by the workers; at most 1.10 for 200 photos of 12 megapixels, for JPG to WebP, HEIC to JPG and PNG to JPG. Numbers for the three systems in the pull request
 - [ ] The number of workers checked at 4, 6 and 8 with the chosen encoders; if half of the logical processors is not within 5% of the best, change `Limits` and the design together
 - [ ] In the three real apps: a folder of iPhone photos to JPG, screenshots to WebP, a RAW to TIFF; the results open in the system viewer
-- [ ] New texts translated by Codex: `convert_lost_transparency` "{count} will get a white background", `convert_lost_hdr` "{count} will lose their HDR light", `convert_lost_clip` "{count} will lose their motion clip", `convert_lost_animation` "{count} will keep only the first frame", `convert_lost_metadata` "{count} will lose some information", `convert_lost_depth` "{count} will lose colour depth", `convert_gif_colours` "GIF has at most 256 colours", `convert_cannot_photo` "This kind of picture cannot be converted"
-- [ ] Cards (`photo-save`, `file-conversion`), `docs/core-spec.md`, `docs/user-checks.md`, notices updated
+- [x] New texts translated by Codex: `convert_lost_transparency` "{count} will get a white background", `convert_lost_hdr` "{count} will lose their HDR light", `convert_lost_clip` "{count} will lose their motion clip", `convert_lost_animation` "{count} will keep only the first frame", `convert_lost_metadata` "{count} will lose some information", `convert_lost_depth` "{count} will lose colour depth", `convert_gif_colours` "GIF has at most 256 colours", `convert_cannot_photo` "This kind of picture cannot be converted"
+- [x] Cards (`photo-save`, `file-conversion`), `docs/core-spec.md`, `docs/user-checks.md`, notices updated
 - [ ] CI green; pull request opened, reviewed, and merged once `v1.0.0` is published
