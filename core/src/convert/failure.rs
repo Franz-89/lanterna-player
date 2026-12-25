@@ -28,6 +28,8 @@ pub enum Refusal {
     Protected,
     Network,
     Unreadable(String),
+    /// A kind of picture that is never converted, whatever it holds (`convert_cannot_photo`).
+    Unsupported(String),
     /// A side or the number of pixels is beyond what the format holds (`convert_too_large`).
     TooLarge,
     NotOffered(Format),

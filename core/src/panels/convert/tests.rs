@@ -8,8 +8,10 @@ use crate::convert::{
     Choice, Destination, Failure, Format, Group, Kind, Loss, Phase, Progress, Quality, Refusal,
     Summary, View, Warning,
 };
-use crate::panels::tests::{set_language, setting, t};
+use crate::panels::tests::{set_language, setting, t, t_in};
+use crate::panels::text::text_ids;
 use crate::panels::{PanelKey, playlist::PlaylistPanel};
+use crate::settings::ui_language::UI_LANGUAGES;
 use crate::theme::{SETTINGS_HEADER_H, SETTINGS_PAD, SETTINGS_W};
 
 const HEIGHT: f32 = 700.0;
@@ -763,6 +765,72 @@ fn each_loss_is_said_in_words_of_its_own() {
         "Damaged, converted as far as possible: 2",
     ] {
         assert_eq!(says(&panel, text), 1, "{text}");
+    }
+}
+
+/// Every loss, one after the other. A new one does not compile until it has its place here, and
+/// so is asked for its words below.
+fn loss_after(loss: Option<Loss>) -> Option<Loss> {
+    use Loss::*;
+    let Some(loss) = loss else { return Some(Cover) };
+    match loss {
+        Cover => Some(Chapters),
+        Chapters => Some(Transparency),
+        Transparency => Some(Hdr),
+        Hdr => Some(Clip),
+        Clip => Some(Animation),
+        Animation => Some(Metadata),
+        Metadata => Some(Depth),
+        Depth => Some(Colours),
+        Colours => Some(Channels),
+        Channels => Some(Tags),
+        Tags => Some(Damaged),
+        Damaged => None,
+    }
+}
+
+/// Every refusal, in the same way.
+fn refusal_after(refusal: Option<&Refusal>) -> Option<Refusal> {
+    use Refusal::*;
+    let Some(refusal) = refusal else {
+        return Some(NotMedia);
+    };
+    match refusal {
+        NotMedia => Some(NoSound),
+        NoSound => Some(Protected),
+        Protected => Some(Network),
+        Network => Some(Unreadable(String::new())),
+        Unreadable(_) => Some(Unsupported(String::new())),
+        Unsupported(_) => Some(TooLarge),
+        TooLarge => Some(TooLong),
+        TooLong => Some(NotOffered(Format::Jpg)),
+        NotOffered(_) => None,
+    }
+}
+
+#[test]
+fn every_loss_and_refusal_has_words_in_every_language() {
+    let mut ids = Vec::new();
+    let mut loss = None;
+    while let Some(next) = loss_after(loss) {
+        ids.push(loss_id(next));
+        loss = Some(next);
+    }
+    let mut refusal = None;
+    while let Some(next) = refusal_after(refusal.as_ref()) {
+        let id = failure_id(&Failure::Refused(next.clone()));
+        // A format of another kind is never offered, so there is nothing more to say of it.
+        if !matches!(next, Refusal::NotOffered(_)) {
+            assert_ne!(id, "convert_error", "{next:?}");
+            ids.push(id);
+        }
+        refusal = Some(next);
+    }
+    for id in ids {
+        assert!(text_ids().contains(&id), "{id}");
+        for (code, _) in UI_LANGUAGES {
+            assert!(!t_in(code, id).is_empty(), "{code}: {id}");
+        }
     }
 }
 

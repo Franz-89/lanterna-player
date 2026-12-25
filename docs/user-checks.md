@@ -417,6 +417,17 @@ A release build shows the "Convert…" entry only when started with `LANTERNA_CO
 - [ ] Convert a file whose sound is HE-AAC v2 (stereo made from one channel, as some web radio recordings are) to WAV and to MP3: the new file is stereo, at the right speed and pitch, and as long as the original.
 - [ ] Convert the sound of a real TV recording (a TS with breaks in its signal) to M4A and to WAV: it converts, it is as long as the recording or the end says it was damaged, and the sound is still with the picture's times at the end.
 
+## Conversion of pictures (all platforms)
+
+A release build shows the "Convert…" entry only when started with `LANTERNA_CONVERT=1`.
+
+- [ ] Convert a folder of iPhone photos (HEIC, portrait and landscape) to JPG: every one is upright, has the colours, date and place of the original, and opens in the system's viewer.
+- [ ] Convert a folder of screenshots to WebP and a camera RAW file to TIFF: the new files open in the system's viewer and look like the originals.
+- [ ] Convert a transparent PNG to JPG: the panel says before the start that it gets a white background, and it has one.
+- [ ] Convert an animated GIF to WebP, and that WebP to GIF: both move as fast as the original and repeat as often, in Lanterna and in a browser.
+- [ ] Convert photos to AVIF and open them in a browser, in the system's viewer and on a phone.
+- [ ] Add a CMYK JPEG, an EXR and a cut picture with good ones: each is listed as failed with its reason and the others are converted.
+
 ## After the code audit: rules moved into core (all platforms)
 
 Short checks on real devices. Everything below should look and behave as before.

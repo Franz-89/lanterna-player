@@ -144,17 +144,17 @@ struct Jpeg {
 fn look(path: &Path) -> Result<Looked, Refusal> {
     let facts = Facts::read(path).ok_or(Refusal::NotMedia)?;
     let format = facts.sniffed.format;
-    let unreadable = |why: String| Err(Refusal::Unreadable(why));
+    let unsupported = |why: String| Err(Refusal::Unsupported(why));
     match facts.decodable(path) {
         Ok(()) => {}
         Err(_) if format == ImageFormat::JpegXr => {
-            return unreadable("JPEG XR pictures can only be read on Windows".into());
+            return unsupported("JPEG XR pictures can only be read on Windows".into());
         }
         Err(_) if format == ImageFormat::Pnm => {
-            return unreadable("floating point pictures cannot be converted".into());
+            return unsupported("floating point pictures cannot be converted".into());
         }
         Err(_) => {
-            return unreadable(format!(
+            return unsupported(format!(
                 "{} pictures cannot be converted",
                 format.display_name()
             ));
@@ -170,7 +170,7 @@ fn look(path: &Path) -> Result<Looked, Refusal> {
         };
         if let Some(mut headers) = jpeg_head(path) {
             if headers.components == 4 {
-                return unreadable(
+                return unsupported(
                     "a JPEG with four colour components (CMYK) cannot be converted".into(),
                 );
             }

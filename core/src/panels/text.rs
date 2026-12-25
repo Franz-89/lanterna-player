@@ -24,6 +24,7 @@ pub(super) fn failure_id(failure: &Failure) -> &'static str {
     match failure {
         Failure::Refused(refusal) => match refusal {
             Refusal::NotMedia | Refusal::Unreadable(_) => "convert_unreadable",
+            Refusal::Unsupported(_) => "convert_cannot_photo",
             Refusal::NoSound => "convert_no_sound",
             Refusal::Protected => "convert_protected",
             Refusal::Network => "convert_local_only",
@@ -85,6 +86,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_again",
         "convert_audio",
         "convert_beside",
+        "convert_cannot_photo",
         "convert_cannot_write",
         "convert_choose_folder",
         "convert_disk_full",

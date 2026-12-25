@@ -306,14 +306,14 @@ fn cmyk_is_refused_with_its_reason() {
     let dir = tempfile::tempdir().unwrap();
     let path = put(dir.path(), "cmyk.jpg", CMYK);
     let why = match picture_facts(&path) {
-        Err(Refusal::Unreadable(why)) => why,
+        Err(Refusal::Unsupported(why)) => why,
         other => panic!("{:?}", other.map(|f| f.size)),
     };
     assert!(why.contains("CMYK"), "{why}");
     let mut reader = PictureReader::new(None, &dir.path().join("cache"));
     assert_eq!(
         reader.read(&path, &running()).err(),
-        Some(Failure::Refused(Refusal::Unreadable(why)))
+        Some(Failure::Refused(Refusal::Unsupported(why)))
     );
 }
 
@@ -435,13 +435,13 @@ fn light_a_photo_cannot_hold_is_refused_with_its_reason() {
     ] {
         let path = put(dir.path(), name, head);
         let why = match picture_facts(&path) {
-            Err(Refusal::Unreadable(why)) => why,
+            Err(Refusal::Unsupported(why)) => why,
             other => panic!("{name}: {:?}", other.map(|f| f.size)),
         };
         assert!(why.contains(word), "{name}: {why}");
         assert_eq!(
             reader.read(&path, &running()).err(),
-            Some(Failure::Refused(Refusal::Unreadable(why))),
+            Some(Failure::Refused(Refusal::Unsupported(why))),
             "{name}"
         );
     }
@@ -458,7 +458,7 @@ fn light_a_photo_cannot_hold_is_refused_with_its_reason() {
     #[cfg(not(windows))]
     {
         let jxr = put(dir.path(), "a.jxr", b"II\xBC\x01\x08\0\0\0");
-        assert!(matches!(picture_facts(&jxr), Err(Refusal::Unreadable(_))));
+        assert!(matches!(picture_facts(&jxr), Err(Refusal::Unsupported(_))));
     }
 }
 
