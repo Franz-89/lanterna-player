@@ -1,6 +1,6 @@
 //! Converting files from one format to another, many at once.
 
-use crate::media::formats::{KindFormats, openable};
+use crate::media::formats::{KindFormats, kind_of_path, openable};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ pub use batch::{Batch, Event, Progress, Summary, Tools};
 pub use failure::*;
 pub use format::*;
 pub use lanes::Limits;
-pub use plan::Loss;
+pub use plan::{Lane, Loss, Plan, Skip, Task, Work, plan_media};
 pub use read::{AudioFacts, Cover, MediaFacts, Reader};
 pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
 
@@ -131,6 +131,11 @@ fn parse_muxer_list(text: &str) -> HashSet<String> {
 pub fn input_formats() -> Vec<KindFormats> {
     let converted = |formats: &KindFormats| session::converted(formats.kind);
     openable().into_iter().filter(converted).collect()
+}
+
+/// The kind of the file named `path`, or `None` when files of that name are never converted.
+pub fn kind_of(path: &Path) -> Option<Kind> {
+    kind_of_path(path).and_then(session::bar_kind)
 }
 
 /// Whether the apps offer conversion. Hidden in release builds; `LANTERNA_CONVERT=1` shows it.

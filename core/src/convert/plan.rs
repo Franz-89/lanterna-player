@@ -10,8 +10,6 @@ mod tests;
 
 /// The group of workers a file runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Only sound is planned yet.
-#[cfg_attr(not(test), expect(dead_code))]
 pub enum Lane {
     /// Pictures and songs.
     Light,

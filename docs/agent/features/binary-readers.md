@@ -5,12 +5,12 @@ description: The one set of byte, box, EBML and JPEG readers that read untrusted
 tags: [mp4, bmff, ebml, jpeg, ffmpeg, process, priority]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T00:26:26+01:00
+timestamp: 2026-12-25T06:47:34+01:00
 covers: [core/src/common/binary.rs, core/src/common/binary/**, core/src/common/process.rs, core/src/common/process/**, core/src/common/priority.rs, core/src/common/priority/**, core/src/common/srt_file.rs, core/src/common/srt_file/**]
 src_hash: 719909643525
 ---
 PURPOSE: every file reader of core (image metadata, motion photos, 360 detection, camera files, split recordings, cast HLS, RAW previews) walks untrusted bytes; one set of readers with explicit limits means a fix or a cap is made once. One runner starts every ffmpeg so each child is tied to the app the same way.
-ENTRY: core/src/common/binary/bmff.rs `box_header`, `children`, `all_children`, `find_moov`, `mem_boxes`, `track_entry`, `movie_duration`; bytes.rs `Endian`, `be16/be32/be64/be_i32/le32`; ebml.rs `ebml_at`, `find_segment`, `ebml_iter`; jpeg.rs `marker`; binary.rs `read_at`. core/src/common/process.rs `run_capture`, `run_pipe_cancellable`, `run_pipe_spawned`, `run_stderr_cancellable`, `CANCELLED`; process/pcm.rs `pcm_args`; process/children.rs `set_child_hook`; process/progress.rs `run_progress`, `file_arg`, with `STALLED`, `DISK_FULL` and `UNREADABLE` beside `CANCELLED` (crate only, used by `convert`); priority.rs `lower_child`, `lower_thread` (crate only, used by `run_progress` and the conversion workers); srt_file.rs `decode_srt`, `read_srt_file`, `extract_srt_args`.
+ENTRY: core/src/common/binary/bmff.rs `box_header`, `children`, `all_children`, `find_moov`, `mem_boxes`, `track_entry`, `movie_duration`; bytes.rs `Endian`, `be16/be32/be64/be_i32/le32`; ebml.rs `ebml_at`, `find_segment`, `ebml_iter`; jpeg.rs `marker`; binary.rs `read_at`. core/src/common/process.rs `run_capture`, `run_pipe_cancellable`, `run_pipe_spawned`, `run_stderr_cancellable`, `CANCELLED`; process/pcm.rs `pcm_args`; process/children.rs `set_child_hook`; process/progress.rs `run_progress`, `file_arg`, with `STALLED`, `DISK_FULL` and `UNREADABLE` beside `CANCELLED` (crate only, used by `convert`); priority.rs `lower_child`, `lower_thread` (used by `run_progress`, the conversion workers and the bench of the conversion); srt_file.rs `decode_srt`, `read_srt_file`, `extract_srt_args`.
 FLOW:
 1. A reader opens the file, takes `len`, and walks boxes by header with seeks: `box_header(r, pos, end, len)` ⇒ `children(..)` per list, `find_moov` for the movie box after the media data.
 2. `track_entry(r, trak, len, steps, Walk)` is the one walk `trak > mdia > hdlr, minf > stbl > stsd > first sample entry`; the entry is only returned when it lies inside its `stsd`, and `stsd` must hold at least one entry. `Walk::Complete` makes any cut list fail the whole track (GoPro detection); `Walk::Lenient` keeps what came before the damage.

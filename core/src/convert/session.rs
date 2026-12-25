@@ -993,7 +993,7 @@ pub(super) fn converted(kind: MediaKind) -> bool {
     bar_kind(kind).is_some()
 }
 
-fn bar_kind(kind: MediaKind) -> Option<Kind> {
+pub(super) fn bar_kind(kind: MediaKind) -> Option<Kind> {
     // The bar tells a song, a picture, a video and a 3D model apart.
     match MediaProfile::for_kind(kind).bar {
         BarSet::Compact => Some(Kind::Audio),

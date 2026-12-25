@@ -5,15 +5,16 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T06:34:30+01:00
-covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, windows/src/panels/convert.rs, windows/src/panels/convert/**, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**]
-src_hash: b73363c1ad7d
+timestamp: 2026-12-25T06:47:34+01:00
+covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, core/examples/convert_bench.rs, windows/src/panels/convert.rs, windows/src/panels/convert/**, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**]
+src_hash: bc9a059c213c
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `available()` → whether the apps offer conversion: the "Convert…" entry of the menus (`menu::Action::Convert`, features/menus) and a button of the start screen
 - `Capabilities::probe(ffmpeg)` → `Capabilities::formats(kind)`: what can be offered
 - `convert/format.rs`: `Kind`, `Format`, `Quality`, `Choice`, `Choices`
+- `kind_of(path)`: the kind of a file by its name, `None` when never converted
 - `input_formats()`: the openable kinds that can be converted, for the picker of files to add
 - `convert/failure.rs`: `Failure`, `Refusal` (why a file was not converted)
 - `convert/batch.rs`: `Batch::start(files, choices, destination, tools, events)`, `cancel()`, `progress()` → `Progress`; `Tools`, `Event::{Changed, Finished}`, `Summary`; `Writer` (crate only, what tests replace)
@@ -21,7 +22,7 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/session.rs`: `Session::new(tools, saved)`, `set_waker`, `set_lent_folders(rule)` (folders nothing new would stay in, although they look writable), `add` → `Added`, `add_folder`, `drop_paths` (files added, folders listed), `takes(paths)` (whether a drop would do anything, by the names alone), `panel_opened(current file)` / `panel_closed`, `clear`, `choose`, `set_quality`, `set_destination`, `start` → `Start`, `cancel`, `poll` → `Notice`, `view` → `View` (`Phase`, `Group`, `Warning`, `ready`, `needs_folder`, `scanning`), `saved` → `Saved`, `running`, `busy` (running or being checked: what a close question asks)
 - `convert/session/reading.rs` (private): the threads of a session (folder listing and resolving, header reading) and the inbox they fill
 - `convert/read.rs`: `Reader::new(lib)`, `Reader::media(path, cancel)` → `MediaFacts` (`CastMedia`, `AudioFacts` per audio track, `Cover`, chapters, bytes)
-- `convert/plan.rs` (crate only, `Loss` is public): `plan_media` → `Plan::{Work, Skip, Refuse}`; `Work` has `Lane`, `lost: Vec<Loss>`, `seconds`, `bytes` (estimate, optional), `Task::Ffmpeg` (the arguments between input and output)
+- `convert/plan.rs`: `plan_media` → `Plan::{Work, Skip, Refuse}`; `Work` has `Lane`, `lost: Vec<Loss>`, `seconds`, `bytes` (estimate, optional), `Task::Ffmpeg` (the arguments between input and output)
 - `convert/audio.rs`: the plans of sound outputs (`wav`)
 - `convert/output.rs` (crate only): `Names`, `Reservation`, `Unfinished`, `Journal`
 - `core/src/panels/convert.rs` (`panels::convert::ConvertPanel`): the panel model - `new(view, width, height, PanelTexts)`, `update`, `set_size`, `title`, `parts` → `PartView` (Tab order), `blocks` → `Block` (what is only shown, told apart by its `BlockId`), `reading_order` → `Item`, `focus_part`, `hit` / `under` (greyed parts too), `takes(key)`, `click`/`key` → `Outcome`, `scroll_by`, `scroll_key`; `failures_name` (the name of the list of failed files), `cut_path(path, fits)`, `frame_wait(drawn, now)` (a wake-up waits for the next frame), `finished_notice(notice, text)` (a batch that ended, with its failures, or one that did not start)
@@ -90,5 +91,5 @@ GOTCHAS: `core/tests/fixtures/convert/{loudfirst.mp3,loudfirst.aac,nototal.flac,
 - A journal stays when a listed file cannot be removed (still open in a program that outlived Lanterna); the next batch tries again.
 - A new journal is locked as `<pid>-<random>.new` and then renamed, never over another: under its final name an unlocked journal means a dead batch. An unlocked `.new` is removed too, so `Journal::open` retries with another name when a clearing batch got there first.
 - `core/tests/fixtures/convert/two-alac.m4a` (ALAC 16-bit `eng`, 24-bit `ita`) is committed because the bundled `ffmpeg` cannot encode ALAC.
-CHANGE: panel → `panels/convert.rs` (and its ids in `panels/text.rs`); verify with `cargo test -p lanterna-core panels::convert`; a new part or block also needs drawing and accessibility in each app. new format → `convert/format.rs` + `Capabilities::writes`/`formats` + its plan (`plan_media`, `convert/audio.rs` for sound); verify with `cargo test -p lanterna-core convert::` and `--test convert`. session → `convert/session.rs` (its tests replace the writer through `Session::new_with`). Batch speed against the same commands by hand: `cargo test --release -p lanterna-core --test convert speed -- --ignored --nocapture`. Reader speed: `cargo test --release -p lanterna-core --lib convert::read -- --ignored --nocapture`.
+CHANGE: panel → `panels/convert.rs` (and its ids in `panels/text.rs`); verify with `cargo test -p lanterna-core panels::convert`; a new part or block also needs drawing and accessibility in each app. new format → `convert/format.rs` + `Capabilities::writes`/`formats` + its plan (`plan_media`, `convert/audio.rs` for sound); verify with `cargo test -p lanterna-core convert::` and `--test convert`. session → `convert/session.rs` (its tests replace the writer through `Session::new_with`). Batch speed against the same `ffmpeg` commands by hand, on a folder of real files: `cargo run --release -p lanterna-core --example convert_bench -- <folder> <format> [quality] [repeats] [--json]` (files with no `ffmpeg` command are only timed through the batch); `cargo test --release -p lanterna-core --test convert speed -- --ignored --nocapture` does it on songs it makes itself. Reader speed: `cargo test --release -p lanterna-core --lib convert::read -- --ignored --nocapture`.
 SEE: features/panel-models, features/cast-http-transcode (`parse_encoder_list`, `CastMedia`), features/menus, features/settings-core, integrations/libmpv-api
