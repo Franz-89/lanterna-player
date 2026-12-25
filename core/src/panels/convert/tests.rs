@@ -179,6 +179,24 @@ fn sound_only_formats_stand_on_their_own_line() {
     assert_eq!(p.name, "Video (1), Sound only, MP3");
 }
 
+/// While no video can be written, a group of videos offers its sound only.
+#[test]
+fn a_video_group_of_sound_formats_reads_whole() {
+    let mut view = choosing();
+    let mut videos = group(Kind::Video, 2, Format::Mp3);
+    videos.formats = Format::all_for(Kind::Audio).to_vec();
+    view.groups = vec![videos];
+    let panel = panel(view);
+    let read: Vec<String> = panel.blocks().into_iter().map(|b| b.text).collect();
+    let at = |text: &str| read.iter().position(|t| t == text).unwrap();
+    assert!(at("Video (2)") < at("Sound only"));
+    assert!(at("Sound only") < at("Quality"));
+    let first = part(&panel, Part::Format(Kind::Video, 0));
+    assert_eq!(first.text, "MP3");
+    assert_eq!(first.selected, Some(true));
+    assert_eq!(first.name, "Video (2), Sound only, MP3");
+}
+
 #[test]
 fn tab_reaches_every_part() {
     let with_failures = done(summary());

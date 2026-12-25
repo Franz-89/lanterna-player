@@ -87,7 +87,8 @@ fn a_format_is_offered_with_its_encoder_and_muxer() {
     let caps = Capabilities::from_lists(ENCODERS, MUXERS);
     assert_eq!(caps.formats(Kind::Audio), [Format::Wav]);
     assert_eq!(caps.formats(Kind::Picture), []);
-    assert_eq!(caps.formats(Kind::Video), []);
+    // Of a video only the sound can be written yet.
+    assert_eq!(caps.formats(Kind::Video), [Format::Wav]);
 }
 
 #[test]

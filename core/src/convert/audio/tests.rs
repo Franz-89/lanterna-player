@@ -85,7 +85,7 @@ fn each_format_has_its_encoder_and_muxer() {
         ),
         (
             Flac,
-            ["-c:a flac -compression_level:a 5 -sample_fmt:a s16"; 3],
+            ["-c:a flac -compression_level:a 5 -frame_size:a 4096 -sample_fmt:a s16"; 3],
             "-f flac",
         ),
         (
@@ -358,7 +358,10 @@ fn an_unknown_rate_is_left_to_ffmpeg() {
 fn twenty_four_bits_stay_in_lossless_formats() {
     use Format::*;
     for (format, expected) in [
-        (Flac, "-c:a flac -compression_level:a 5 -sample_fmt:a s32"),
+        (
+            Flac,
+            "-c:a flac -compression_level:a 5 -frame_size:a 4096 -sample_fmt:a s32",
+        ),
         (Alac, "-c:a alac -sample_fmt:a s32p"),
         (Wav, "-c:a pcm_s24le"),
         (Aiff, "-c:a pcm_s24be"),

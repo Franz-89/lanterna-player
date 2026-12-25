@@ -88,12 +88,13 @@ impl Capabilities {
     /// The formats offered for files of `kind`: only what works today.
     pub fn formats(&self, kind: Kind) -> Vec<Format> {
         match kind {
-            Kind::Audio => Format::all_for(kind)
+            // Of the formats of a video only those of its sound can be written yet.
+            Kind::Audio | Kind::Video => Format::all_for(kind)
                 .iter()
                 .copied()
                 .filter(|&format| self.writes(format))
                 .collect(),
-            Kind::Picture | Kind::Video => Vec::new(),
+            Kind::Picture => Vec::new(),
         }
     }
 

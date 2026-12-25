@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::batch::{Batch, Event, Ffmpeg, Progress, Summary, Tools, Writer};
+use super::batch::{Batch, Chosen, Event, Ffmpeg, Progress, Summary, Tools, Writer};
 use super::plan::{Loss, Plan, Task, plan_media};
 use super::read::{MediaFacts, is_address};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
@@ -106,6 +106,8 @@ pub struct Session {
     writer: Arc<dyn Writer>,
     limits: Limits,
     saved: Saved,
+    /// The open file, as `keys` tell it, and the stream of the sound track being heard.
+    open: Option<(OsString, i64)>,
     /// In the order they were added, so with growing `id`.
     files: Vec<Entry>,
     /// What makes each listed file the same as another path.
@@ -174,6 +176,7 @@ impl Session {
             writer,
             limits,
             saved,
+            open: None,
             files: Vec::new(),
             keys: HashSet::new(),
             next_id: 0,
@@ -298,6 +301,20 @@ impl Session {
         }
     }
 
+    /// Which file is open in the player, with the `ffmpeg` stream of the sound track being heard;
+    /// `None` when nothing is open. Of that file, converted for its sound, that track is taken
+    /// rather than the default one. It stands until the next call: make one right before
+    /// [`Session::start`], as the person may have changed the track since the file was added.
+    pub fn set_open_file(&mut self, open: Option<(&Path, Option<i64>)>) {
+        let open = open
+            .filter(|(path, _)| !is_address(path))
+            .and_then(|(path, stream)| Some((key(&canonical(folder(path)), path), stream?)));
+        if self.open != open {
+            self.open = open;
+            self.recount();
+        }
+    }
+
     pub fn start(&mut self) -> Start {
         if self.running() {
             return Start::AlreadyRunning;
@@ -334,11 +351,15 @@ impl Session {
             .map(|file| (file.path.clone(), file.kind))
             .collect();
         let choices = self.choices();
+        let heard = self.open.as_ref().and_then(|(open, stream)| {
+            let at = self.files.iter().position(|file| file.key == *open)?;
+            Some((at, *stream))
+        });
         self.state = State::Running(Batch::start_with(
             writer,
             self.limits,
             files,
-            choices,
+            Chosen { choices, heard },
             self.destination(),
             Arc::clone(&self.shared.tools),
             Arc::clone(&self.shared.events),
@@ -530,6 +551,7 @@ impl Session {
                     &self.files[at],
                     &choices,
                     self.capabilities.as_ref(),
+                    self.open.as_ref(),
                 );
             }
         }
@@ -546,6 +568,7 @@ impl Session {
                 file,
                 &choices,
                 self.capabilities.as_ref(),
+                self.open.as_ref(),
             );
         }
     }
@@ -612,6 +635,7 @@ fn count_losses(
     file: &Entry,
     choices: &Choices,
     capabilities: Option<&Capabilities>,
+    open: Option<&(OsString, i64)>,
 ) {
     let (Some(Some(facts)), Some(capabilities)) = (&file.read, capabilities) else {
         return;
@@ -621,7 +645,10 @@ fn count_losses(
         Kind::Picture => choices.picture,
         Kind::Video => choices.video,
     };
-    let Plan::Work(work) = plan_media(facts, choice, capabilities) else {
+    let heard = open
+        .filter(|(key, _)| *key == file.key)
+        .map(|&(_, stream)| stream);
+    let Plan::Work(work) = plan_media(facts, choice, capabilities, heard) else {
         return;
     };
     for loss in work.lost {

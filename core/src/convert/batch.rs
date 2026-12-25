@@ -201,6 +201,22 @@ fn not_smaller(choice: Choice, original: u64, made: u64) -> bool {
     !choice.format.lossless() && choice.quality != Quality::High && made >= original
 }
 
+/// What was asked of the files of a batch.
+pub(crate) struct Chosen {
+    pub(crate) choices: Choices,
+    /// The place in the list of the open file, and the stream of its sound being heard.
+    pub(crate) heard: Option<(usize, i64)>,
+}
+
+impl From<Choices> for Chosen {
+    fn from(choices: Choices) -> Chosen {
+        Chosen {
+            choices,
+            heard: None,
+        }
+    }
+}
+
 /// A batch under way. Dropping it cancels it.
 pub struct Batch {
     shared: Arc<Shared>,
@@ -218,19 +234,19 @@ impl Batch {
     ) -> Batch {
         let writer = Arc::new(Ffmpeg::new(tools.ffmpeg.clone()));
         let limits = Limits::of_this_computer();
-        Batch::start_with(writer, limits, files, choices, dest, tools, events)
+        Batch::start_with(writer, limits, files, choices.into(), dest, tools, events)
     }
 
     pub(crate) fn start_with(
         writer: Arc<dyn Writer>,
         limits: Limits,
         files: Vec<(PathBuf, Kind)>,
-        choices: Choices,
+        chosen: Chosen,
         dest: Destination,
         tools: Arc<Tools>,
         events: Arc<EventQueue<Event>>,
     ) -> Batch {
-        let (batch, end) = Batch::prepare(writer, limits, files, choices, dest, tools, events);
+        let (batch, end) = Batch::prepare(writer, limits, files, chosen, dest, tools, events);
         if let Err(e) = thread::Builder::new()
             .name("convert".into())
             .spawn(move || end.run())
@@ -246,7 +262,7 @@ impl Batch {
         writer: Arc<dyn Writer>,
         limits: Limits,
         files: Vec<(PathBuf, Kind)>,
-        choices: Choices,
+        chosen: Chosen,
         dest: Destination,
         tools: Arc<Tools>,
         events: Arc<EventQueue<Event>>,
@@ -257,7 +273,8 @@ impl Batch {
         };
         let shared = Arc::new(Shared {
             files,
-            choices,
+            choices: chosen.choices,
+            heard: chosen.heard,
             dest,
             tools,
             writer,
@@ -330,6 +347,8 @@ impl Drop for Batch {
 struct Shared {
     files: Vec<(PathBuf, Kind)>,
     choices: Choices,
+    /// The place in `files` of the open file, and the stream of its sound being heard.
+    heard: Option<(usize, i64)>,
     dest: Destination,
     tools: Arc<Tools>,
     writer: Arc<dyn Writer>,
@@ -680,7 +699,8 @@ impl Shared {
             reader.media(source, &self.cancel)
         });
         let capabilities = self.capabilities()?;
-        Ok(plan_media(&facts?, self.choice(*kind), capabilities))
+        let heard = self.heard.filter(|heard| heard.0 == index).map(|h| h.1);
+        Ok(plan_media(&facts?, self.choice(*kind), capabilities, heard))
     }
 
     fn convert(&self, job: Job, journal: &Journal) {

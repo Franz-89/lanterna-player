@@ -463,6 +463,27 @@ impl Player {
         lock(&self.shared.state).clone()
     }
 
+    /// The open file and the `ffmpeg` stream of the sound track being heard, as
+    /// [`crate::convert::Session::set_open_file`] takes them; `None` when nothing is open. The
+    /// stream is `None` when no track is heard, or one that comes from another file.
+    pub fn heard_audio(&self) -> Option<(PathBuf, Option<i64>)> {
+        let shared = self.alive().ok()?;
+        let path = PathBuf::from(lock(&shared.state).path.clone()?);
+        let tracks = shared.mpv.get_property_node("track-list").ok()?;
+        let flag = |track: &MpvNode, key| track.get(key).and_then(MpvNode::as_bool) == Some(true);
+        let stream = tracks
+            .as_array()
+            .unwrap_or_default()
+            .iter()
+            .find(|track| {
+                track.get("type").and_then(MpvNode::as_str) == Some("audio")
+                    && flag(track, "selected")
+            })
+            .filter(|track| !flag(track, "external"))
+            .and_then(|track| track.get("ff-index").and_then(MpvNode::as_i64));
+        Some((path, stream))
+    }
+
     /// Test hook: behaves as if the speed check had just found this PC too slow for the loaded
     /// Insta360 file (LRV preview when there is one, else the slow-playback notice). Does nothing
     /// for other files.

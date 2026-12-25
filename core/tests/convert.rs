@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use lanterna_core::cast::Container;
 use lanterna_core::convert::{
     Batch, Capabilities, Choice, Choices, Destination, Event, Failure, Format, Kind, Limits, Loss,
-    Notice, Quality, Reader, Refusal, Saved, Session, Start, Summary, Tools,
+    Notice, Phase, Quality, Reader, Refusal, Saved, Session, Start, Summary, Tools,
 };
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::speech::events::EventQueue;
@@ -793,6 +793,404 @@ fn chapter_times_and_the_language_of_the_track_are_kept() {
                 "{format:?}: {:?}",
                 facts.tags
             );
+        }
+    });
+}
+
+/// The tones of the tracks of [`film`], by speaker.
+const TRACKS: [usize; 3] = [0, 4, 9];
+
+/// A video of a few frames at `path`, with one AAC track for each of `tracks`, which holds the tone
+/// of that speaker. `default` is the track marked as such, when one is. `more` goes before the
+/// output.
+fn film(ffmpeg: &Path, path: &Path, tracks: &[usize], default: Option<usize>, more: &[&str]) {
+    let scratch = tempfile::tempdir().unwrap();
+    let frame = scratch.path().join("frame.png");
+    png_of(&frame, 64, 48);
+    let frames = scratch.path().join("frames");
+    fs::write(&frames, fs::read(&frame).unwrap().repeat(5)).unwrap();
+    let mut command = Command::new(ffmpeg);
+    command
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "image2pipe",
+            "-framerate",
+            "10",
+            "-i",
+        ])
+        .arg(&frames);
+    for (i, &speaker) in tracks.iter().enumerate() {
+        let wav = scratch.path().join(format!("{i}.wav"));
+        tones(&wav, 1 << speaker);
+        // Named mono, as AAC takes no layout of one speaker off the middle.
+        let mut bytes = fs::read(&wav).unwrap();
+        bytes[40..44].copy_from_slice(&4u32.to_le_bytes());
+        fs::write(&wav, bytes).unwrap();
+        command.arg("-i").arg(wav);
+    }
+    command.args(["-map", "0:v"]);
+    for i in 0..tracks.len() {
+        command.args(["-map", &format!("{}:a", i + 1)]);
+    }
+    command.args(["-c:v", "copy", "-c:a", "aac"]);
+    for i in 0..tracks.len() {
+        let mark = if default == Some(i) { "default" } else { "0" };
+        command.args([format!("-disposition:a:{i}"), mark.into()]);
+    }
+    let made = command.args(more).arg(path).status().unwrap();
+    assert!(made.success(), "{path:?}");
+}
+
+/// The tones heard in the one channel of `path`.
+fn tone_of(ffmpeg: &Path, path: &Path) -> Vec<usize> {
+    let scratch = tempfile::tempdir().unwrap();
+    let channels = heard(ffmpeg, path, &scratch.path().join("heard.wav"));
+    channels[0].tones.clone()
+}
+
+/// A session with the real tools, and what wakes the application.
+struct Panel {
+    session: Session,
+    woken: Receiver<()>,
+    /// The longest a wait lasts.
+    longest: Duration,
+    _cache: tempfile::TempDir,
+}
+
+impl Panel {
+    fn new(ffmpeg: &Path, lib: &Arc<MpvLib>) -> Panel {
+        let cache = tempfile::tempdir().unwrap();
+        let tools = Tools {
+            ffmpeg: Some(ffmpeg.to_path_buf()),
+            mpv: Some(Arc::clone(lib)),
+            cache_dir: cache.path().to_path_buf(),
+        };
+        let session = Session::new(tools, Saved::default());
+        let (wake, woken) = channel();
+        session.set_waker(move || {
+            let _ = wake.send(());
+        });
+        let mut panel = Panel {
+            session,
+            woken,
+            longest: LONGEST,
+            _cache: cache,
+        };
+        panel.until(|session| session.view().ready);
+        panel
+    }
+
+    fn until(&mut self, wanted: impl Fn(&Session) -> bool) {
+        let deadline = Instant::now() + self.longest;
+        loop {
+            self.session.poll();
+            if wanted(&self.session) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{:?}", self.session.view());
+            let _ = self.woken.recv_timeout(Duration::from_millis(20));
+        }
+    }
+
+    fn convert(&mut self) -> Summary {
+        assert_eq!(self.session.start(), Start::Started);
+        self.until(|session| matches!(session.view().phase, Phase::Done(_)));
+        match self.session.view().phase {
+            Phase::Done(summary) => summary,
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn the_track_being_heard_is_taken() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("film.mkv");
+        film(&ffmpeg, &file, &TRACKS, Some(1), &[]);
+        let mut panel = Panel::new(&ffmpeg, &lib);
+        panel.session.add(std::slice::from_ref(&file));
+        panel.session.choose(Kind::Video, Format::Wav);
+        // The person changes the track after the file was added: what counts is what is heard at
+        // the start. The first stream is the picture.
+        panel.session.set_open_file(Some((&file, Some(1))));
+        panel.session.set_open_file(Some((&file, Some(3))));
+        let summary = panel.convert();
+        assert_eq!(summary.failed, []);
+        assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[2]]);
+    });
+}
+
+#[test]
+fn the_default_track_is_taken_for_other_files() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let files = ["marked.mkv", "unmarked.mkv", "open.mkv"].map(|name| dir.path().join(name));
+        film(&ffmpeg, &files[0], &TRACKS, Some(1), &[]);
+        film(&ffmpeg, &files[1], &TRACKS, None, &[]);
+        film(&ffmpeg, &files[2], &TRACKS, Some(1), &[]);
+        let mut panel = Panel::new(&ffmpeg, &lib);
+        panel.session.add(&files);
+        panel.session.choose(Kind::Video, Format::Wav);
+        // A stream the file does not have, as of a track that comes from another file.
+        panel.session.set_open_file(Some((&files[2], Some(9))));
+        let summary = panel.convert();
+        assert_eq!(summary.failed, []);
+        let tones: Vec<_> = summary.made.iter().map(|m| tone_of(&ffmpeg, m)).collect();
+        assert_eq!(tones, [[TRACKS[1]], [TRACKS[0]], [TRACKS[1]]]);
+    });
+}
+
+#[test]
+fn a_silent_video_is_refused() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("silent.mkv");
+        film(&ffmpeg, &file, &[], None, &[]);
+        let mut panel = Panel::new(&ffmpeg, &lib);
+        panel.session.add(std::slice::from_ref(&file));
+        let summary = panel.convert();
+        assert_eq!(summary.failed, [(file, Failure::Refused(Refusal::NoSound))]);
+        assert_eq!(files_in(dir.path()), 1);
+    });
+}
+
+#[test]
+fn video_and_song_with_one_name_get_two_names() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b, out] = ["a", "b", "out"].map(|name| dir.path().join(name));
+        for folder in [&a, &b, &out] {
+            fs::create_dir(folder).unwrap();
+        }
+        let files = [a.join("film.mkv"), b.join("film.mp4"), a.join("film.mp3")];
+        film(&ffmpeg, &files[0], &TRACKS[..1], None, &[]);
+        film(&ffmpeg, &files[1], &TRACKS[..1], None, &[]);
+        run(
+            &ffmpeg,
+            &files[0],
+            &["-map", "0:a", "-c:a", "libmp3lame"],
+            &files[2],
+        );
+        let mut panel = Panel::new(&ffmpeg, &lib);
+        panel.session.add(&files);
+        panel.session.choose(Kind::Video, Format::Mp3);
+        panel.session.choose(Kind::Audio, Format::Mp3);
+        // Or the song is in the format already.
+        panel.session.set_quality(Kind::Audio, Quality::Medium);
+        panel
+            .session
+            .set_destination(Destination::Folder(out.clone()));
+        let summary = panel.convert();
+        assert_eq!(summary.failed, []);
+        let names = ["film.mp3", "film (2).mp3", "film (3).mp3"].map(|n| out.join(n));
+        assert_eq!(summary.made, names);
+    });
+}
+
+/// A video with a title, chapters, a cover and a track that has a title of its own.
+fn dressed_film(ffmpeg: &Path, dir: &Path, name: &str) -> PathBuf {
+    let list = dir.join("list.txt");
+    fs::write(&list, chapter_list(&[0, 100, 200])).unwrap();
+    let cover = jpeg(ffmpeg, dir);
+    let plain = dir.join("plain.mkv");
+    film(ffmpeg, &plain, &TRACKS[..2], None, &[]);
+    let path = dir.join(name);
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(&plain)
+        .args(["-f", "ffmetadata", "-i"])
+        .arg(&list);
+    let mkv = name.ends_with(".mkv");
+    if !mkv {
+        command.arg("-i").arg(&cover);
+    }
+    command.args(["-map", "0"]);
+    if !mkv {
+        command.args(["-map", "2", "-disposition:v:1", "attached_pic"]);
+    }
+    command.args(["-map_metadata", "1", "-map_chapters", "1", "-c", "copy"]);
+    command.args([
+        "-metadata:s:a:0",
+        "title=Surround",
+        "-metadata:s:a:0",
+        "language=ita",
+    ]);
+    if mkv {
+        command.arg("-attach").arg(&cover);
+        command.args(["-metadata:s:t", "mimetype=image/jpeg"]);
+    }
+    assert!(command.arg(&path).status().unwrap().success(), "{name}");
+    path
+}
+
+#[test]
+fn a_video_keeps_its_title_chapters_and_cover() {
+    with_tools(|ffmpeg, lib| {
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        for name in ["film.mkv", "film.mp4"] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dressed_film(&ffmpeg, dir.path(), name);
+            for format in offered(&ffmpeg) {
+                let out = tempfile::tempdir().unwrap();
+                let mut panel = Panel::new(&ffmpeg, &lib);
+                panel.session.add(std::slice::from_ref(&file));
+                panel.session.choose(Kind::Video, format);
+                panel
+                    .session
+                    .set_destination(Destination::Folder(out.path().into()));
+                let summary = panel.convert();
+                let what = format!("{name} to {format:?}");
+                assert_eq!(summary.failed, [], "{what}");
+                let lost: &[Loss] = match format {
+                    Format::Wav => &[Loss::Cover, Loss::Chapters],
+                    Format::Flac => &[Loss::Chapters],
+                    _ => &[],
+                };
+                assert_eq!(self::lost(&summary), lost, "{what}");
+                let facts = reader.media(&summary.made[0], &cancel).unwrap();
+                let title = facts
+                    .tags
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("title"));
+                assert_eq!(title.map(|t| t.1.as_str()), Some("The Film"), "{what}");
+                assert_eq!(facts.cover.is_some(), format != Format::Wav, "{what}");
+                let chapters = if matches!(format, Format::Wav | Format::Flac) {
+                    0
+                } else {
+                    3
+                };
+                assert_eq!(facts.chapters.len(), chapters, "{what}");
+            }
+        }
+    });
+}
+
+/// The AAC of an MP4 made from a Matroska file begins with a handful of samples, which the FLAC
+/// encoder takes for the size of its blocks.
+#[test]
+fn a_track_that_begins_with_a_few_samples_is_converted() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mkv");
+        // At this rate the milliseconds of Matroska leave 10 samples of the encoder's delay.
+        film(&ffmpeg, &source, &TRACKS[..1], None, &["-ar", "44100"]);
+        let file = dir.path().join("film.mp4");
+        run(&ffmpeg, &source, &["-map", "0", "-c", "copy"], &file);
+        for format in offered(&ffmpeg) {
+            let out = tempfile::tempdir().unwrap();
+            let mut panel = Panel::new(&ffmpeg, &lib);
+            panel.session.add(std::slice::from_ref(&file));
+            panel.session.choose(Kind::Video, format);
+            panel
+                .session
+                .set_destination(Destination::Folder(out.path().into()));
+            assert_eq!(panel.convert().failed, [], "{format:?}");
+        }
+    });
+}
+
+/// With no cover and no chapters nothing feeds `ffmpeg` a metadata file.
+#[test]
+fn the_title_of_a_track_does_not_take_the_place_of_that_of_the_video() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("film.mkv");
+        let titles = [
+            "-metadata",
+            "title=The Film",
+            "-metadata:s:a:0",
+            "title=Surround",
+        ];
+        film(&ffmpeg, &file, &TRACKS[..1], None, &titles);
+        let mut reader = Reader::new(&lib).unwrap();
+        for format in offered(&ffmpeg) {
+            let out = tempfile::tempdir().unwrap();
+            let mut panel = Panel::new(&ffmpeg, &lib);
+            panel.session.add(std::slice::from_ref(&file));
+            panel.session.choose(Kind::Video, format);
+            panel
+                .session
+                .set_destination(Destination::Folder(out.path().into()));
+            let summary = panel.convert();
+            assert_eq!(summary.failed, [], "{format:?}");
+            let facts = reader
+                .media(&summary.made[0], &AtomicBool::new(false))
+                .unwrap();
+            let title = facts
+                .tags
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("title"));
+            assert_eq!(title.map(|t| t.1.as_str()), Some("The Film"), "{format:?}");
+        }
+    });
+}
+
+#[test]
+fn a_track_that_cannot_be_read_does_not_stop_the_others() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("film.mkv");
+        film(&ffmpeg, &file, &TRACKS[..2], Some(0), &["-c:a:1", "ac3"]);
+        // A codec that nothing knows.
+        let mut bytes = fs::read(&file).unwrap();
+        let at = bytes.windows(5).position(|w| w == b"A_AC3").unwrap();
+        bytes[at..at + 5].copy_from_slice(b"A_XY9");
+        fs::write(&file, bytes).unwrap();
+        for format in [Format::M4a, Format::Flac] {
+            let out = tempfile::tempdir().unwrap();
+            let mut panel = Panel::new(&ffmpeg, &lib);
+            panel.session.add(std::slice::from_ref(&file));
+            panel.session.choose(Kind::Video, format);
+            panel
+                .session
+                .set_destination(Destination::Folder(out.path().into()));
+            let summary = panel.convert();
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[0]]);
+        }
+    });
+}
+
+/// The time a long video takes, beside the same `ffmpeg` run by hand. `LANTERNA_FILM` names it.
+#[test]
+#[ignore = "a long video is needed"]
+fn speed_of_the_sound_of_a_film() {
+    let film = PathBuf::from(std::env::var_os("LANTERNA_FILM").expect("LANTERNA_FILM"));
+    with_tools(move |ffmpeg, lib| {
+        for (format, to, args) in [
+            (Format::M4a, "m4a", "-c:a copy -movflags +faststart -f ipod"),
+            (
+                Format::Mp3,
+                "mp3",
+                "-c:a libmp3lame -q:a 0 -id3v2_version 3 -f mp3",
+            ),
+        ] {
+            let out = tempfile::tempdir().unwrap();
+            let by_hand = out.path().join(format!("by-hand.{to}"));
+            let mut command = vec!["-map", "0:a:0", "-threads", "1"];
+            command.extend(args.split(' '));
+            let start = Instant::now();
+            run(&ffmpeg, &film, &command, &by_hand);
+            let hand = start.elapsed();
+            let mut panel = Panel::new(&ffmpeg, &lib);
+            panel.longest = Duration::from_secs(900);
+            panel.session.add(std::slice::from_ref(&film));
+            panel.session.choose(Kind::Video, format);
+            panel
+                .session
+                .set_destination(Destination::Folder(out.path().into()));
+            let start = Instant::now();
+            let summary = panel.convert();
+            let ours = start.elapsed();
+            assert_eq!(summary.failed, []);
+            let bytes = fs::metadata(&summary.made[0]).unwrap().len();
+            println!("{format:?}: {ours:.2?} ({hand:.2?} by hand), {bytes} bytes");
         }
     });
 }

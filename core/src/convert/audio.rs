@@ -158,6 +158,9 @@ pub(crate) fn sound_args(
             Format::Flac => {
                 add("-c:a", "flac");
                 add("-compression_level:a", "5");
+                // Else the encoder takes the size of the first piece for that of every block, and
+                // refuses the few samples an MP4 may begin with.
+                add("-frame_size:a", "4096");
                 // Without it a decoder of a lossy source gives 24 bits of noise to keep.
                 add("-sample_fmt:a", if wide { "s32" } else { "s16" });
             }
@@ -389,11 +392,19 @@ fn muxer_args(format: Format) -> &'static [&'static str] {
     }
 }
 
-/// The plan for the sound of `facts` in the sound format of `choice`: that of the default track, or
-/// the first one.
-pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
+/// The plan for the sound of `facts` in the sound format of `choice`: that of the track `heard`
+/// when the file has it, else of the default track, else of the first one.
+pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Plan {
     let tracks = &facts.media.audio;
-    let chosen = tracks.iter().position(|track| track.default).unwrap_or(0);
+    let chosen = heard
+        .and_then(|stream| {
+            facts
+                .audio
+                .iter()
+                .position(|track| track.ff_index == stream)
+        })
+        .or_else(|| tracks.iter().position(|track| track.default))
+        .unwrap_or(0);
     let (Some(track), Some(sound_facts)) = (tracks.get(chosen), facts.audio.get(chosen)) else {
         return Plan::Refuse(Refusal::NoSound);
     };
@@ -456,9 +467,13 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
     }
     add(&["-map_metadata", &origin]);
     // Ogg writes what its stream says before what the file says, and the stream would otherwise
-    // keep what the source's says.
-    if fed && matches!(format, Format::Opus | Format::Ogg) {
-        add(&["-map_metadata:s:a", "1:g"]);
+    // keep what the source's says: the title of a track would take the place of that of a video.
+    if matches!(format, Format::Opus | Format::Ogg) {
+        match (fed, &facts.media.container) {
+            (true, _) => add(&["-map_metadata:s:a", "1:g"]),
+            (false, Container::Ogg) => {}
+            (false, _) => add(&["-map_metadata:s:a", "0:g"]),
+        }
     }
     if copied.is_none() {
         add(&["-vn"]);

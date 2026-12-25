@@ -95,7 +95,7 @@ fn plan_to(facts: &MediaFacts, format: Format) -> Plan {
         format,
         quality: Quality::High,
     };
-    plan_media(facts, choice, &caps())
+    plan_media(facts, choice, &caps(), None)
 }
 
 fn work(facts: &MediaFacts) -> Work {
@@ -468,7 +468,7 @@ fn a_format_that_cannot_be_written_is_refused() {
         quality: Quality::High,
     };
     assert_eq!(
-        plan_media(&song(), choice, &Capabilities::default()),
+        plan_media(&song(), choice, &Capabilities::default(), None),
         Plan::Refuse(Refusal::NotOffered(Format::Wav))
     );
 }
@@ -531,7 +531,7 @@ fn song_of(container: Container, codec: AudioCodec, codec_name: &str) -> MediaFa
 }
 
 fn plan_at(facts: &MediaFacts, format: Format, quality: Quality) -> Plan {
-    plan_media(facts, Choice { format, quality }, &caps())
+    plan_media(facts, Choice { format, quality }, &caps(), None)
 }
 
 #[test]
@@ -586,6 +586,31 @@ fn the_codec_and_the_container_both_count() {
     let mut facts = song_of(Container::Mp4, AudioCodec::Aac, "aac");
     facts.media.video = Some(picture());
     assert!(matches!(plan_at(&facts, M4a, Quality::High), Plan::Work(_)));
+}
+
+#[test]
+fn the_track_heard_is_taken_when_the_file_has_it() {
+    let mut facts = song_of(Container::Matroska, AudioCodec::Aac, "aac");
+    add_track(&mut facts, 2, 2, 44_100, true);
+    add_track(&mut facts, 3, 2, 44_100, false);
+    let mapped = |heard| {
+        let choice = Choice {
+            format: Format::Wav,
+            quality: Quality::High,
+        };
+        let Plan::Work(Work {
+            task: Task::Ffmpeg(args),
+            ..
+        }) = plan_media(&facts, choice, &caps(), heard)
+        else {
+            panic!("{heard:?}");
+        };
+        args[1].to_str().unwrap().to_owned()
+    };
+    assert_eq!(mapped(Some(3)), "0:3");
+    assert_eq!(mapped(Some(0)), "0:0");
+    assert_eq!(mapped(None), "0:2");
+    assert_eq!(mapped(Some(9)), "0:2");
 }
 
 #[test]

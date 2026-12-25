@@ -74,11 +74,17 @@ pub enum Loss {
     Tags,
 }
 
-/// The plan for a file holding `facts`. A format the build cannot write is refused.
-pub fn plan_media(facts: &MediaFacts, choice: Choice, caps: &Capabilities) -> Plan {
+/// The plan for a file holding `facts`. A format the build cannot write is refused. `heard` is
+/// the stream of the sound track the person is hearing, when this is the file that is open.
+pub fn plan_media(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+    heard: Option<i64>,
+) -> Plan {
     // Only the formats of sound can be written yet.
     if caps.writes(choice.format) {
-        audio::plan(facts, choice)
+        audio::plan(facts, choice, heard)
     } else {
         Plan::Refuse(Refusal::NotOffered(choice.format))
     }
