@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:41:52+01:00
+timestamp: 2026-12-25T02:09:28+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -54,7 +54,7 @@ GOTCHAS:
   - File icons: Windows and macOS show Lanterna's own icons per kind: video, audio, 360 video (insv, osv), picture, 360 picture (insp) and 3D model (macOS `FileVideo`, `FileAudio`, `FileVideo360`, `FileImage`, `FileImage360`, `FileModel` in Info.plist; Windows one `DefaultIcon` per ProgID). GoPro `.360` files stay on the video icon on both. Linux can only do it for the 360 types, which are Lanterna's own MIME types with an icon of their own (`linux/data/io.github.franz_89.lanterna-player.xml`, icon `video-360`); the icons of standard video, audio, picture and 3D model MIME types belong to the user's icon theme and an app cannot replace them. Insta360 pictures (`.insp`) get the 360 picture icon on Windows (`Lanterna.Image360File`) and macOS (`FileImage360`, own document type); on Linux `.insp` is `image/jpeg` by content and has no type of its own, so it shows the picture icon of the theme.
   - Several files picked in a file manager: Windows merges separate rapid launches into one playlist (`OpenBurst`, windows/src/video/engine.rs); the Linux `.desktop` has `Exec=lanterna %U`, so the file manager hands all selected files to one process and no merge is needed.
   - Single instance: Windows tags the window and forwards files (windows/src/app/single.rs); Linux uses GApplication; macOS relies on LaunchServices.
-  - Transcript of an audio file (the panel under the compact player, features/transcript): the same panel, buttons, rules and menus on all three apps. By design:
+  - Transcript of an audio file (the panel under the compact player, features/transcript, transcript-windows, transcript-macos, transcript-linux): the same panel, buttons, rules and menus on all three apps. By design:
     - Window: on Wayland the compositor decides the window's position and can give it less height than asked, so the panel takes what is left; Windows and macOS keep the window on screen themselves. macOS also resizes the open panel from the upper edge (AppKit resizes a window from any edge). A failed open closes the panel on macOS, where it goes back to the full layout; Windows and Linux keep it.
     - Save: Windows picks plain text or SRT with the dialog's file type, macOS with a pop-up in the save panel; the Linux dialog does not report the chosen filter, so the extension of the name decides. In the Linux Flatpak a file lent by the portal is written in place, so a failed write can leave it incomplete; elsewhere a failed write leaves the old file.
     - Linux: a screen reader cannot press a line or a button (the AT-SPI objects offer no action, as in the rest of the app; the keys reach them), and the clipboard reports no failure, so Copy always says the text was copied.
