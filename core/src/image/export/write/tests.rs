@@ -1495,6 +1495,58 @@ fn an_av1_encoder_is_not_started_once_cancelled() {
 }
 
 /// The search by green finds what a look at every entry finds, the first of equals.
+/// A picture as detailed as leaves or grass, alike at every size.
+fn leaves(width: u32, height: u32) -> Picture {
+    let hash = |x: u32, y: u32| {
+        let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77);
+        h = (h ^ (h >> 15)).wrapping_mul(0xC2B2_AE3D);
+        i64::from((h ^ (h >> 13)) & 0xFF) - 128
+    };
+    // Noise in cells of `cell` pixels, blended between their corners.
+    let noise = |x: u32, y: u32, cell: u32| {
+        let (cx, cy) = (x / cell, y / cell);
+        let (fx, fy) = (i64::from(x % cell), i64::from(y % cell));
+        let n = i64::from(cell);
+        let row = |cy| hash(cx, cy) * (n - fx) + hash(cx + 1, cy) * fx;
+        (row(cy) * (n - fy) + row(cy + 1) * fy) / (n * n)
+    };
+    eight(width, height, 3, |x, y| {
+        let v = noise(x, y, 2) / 2 + noise(x, y, 7) / 2;
+        let of = |base: i64| (base + v).clamp(0, 255) as u8;
+        [of(110), of(140), of(90), 255]
+    })
+}
+
+#[test]
+#[ignore = "timing: run in release"]
+fn a_large_detailed_webp_takes_no_longer_for_each_pixel_than_a_small_one() {
+    let Some(mut bench) = Bench::new() else {
+        return;
+    };
+    let mut seconds = |width, height| {
+        let picture = leaves(width, height);
+        let started = Instant::now();
+        let (path, _) = bench.write(&picture, Format::WebP);
+        let each = started.elapsed().as_secs_f64() / f64::from(width * height);
+        let bytes = std::fs::metadata(&path).unwrap().len();
+        let (worst, mean) = difference(&picture, &bench.read(&path));
+        println!(
+            "{width} x {height}: {:.0} ns a pixel, {bytes} bytes, off by {worst} at most, {mean:.2} on average",
+            each * 1e9
+        );
+        assert!(mean < 6.0, "{mean}");
+        each
+    };
+    let small = seconds(4000, 3000);
+    for (width, height) in [(5700, 3800), (6000, 4000), (8000, 6000)] {
+        let large = seconds(width, height);
+        assert!(
+            large < small * 1.6,
+            "{width} x {height}: {large} for {small}"
+        );
+    }
+}
+
 #[test]
 fn the_nearest_palette_colour_is_that_of_a_look_at_all() {
     let mut state = 1u32;

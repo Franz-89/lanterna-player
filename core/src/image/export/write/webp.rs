@@ -54,6 +54,21 @@ unsafe extern "C" fn keep_on(_percent: i32, picture: *const libwebp_sys::WebPPic
     i32::from(!cancel.load(Ordering::Relaxed))
 }
 
+/// How much libwebp holds back on what it writes of each block in the first part of the file, which
+/// has no room for more than 512 KB: past that it starts again, holding back more, and a detailed
+/// picture of 24 megapixels or more took 3 to 5 times longer. These keep detailed pictures in one
+/// pass at every level; the least that does costs the least quality, and up to 17 megapixels none is
+/// needed.
+fn partition_limit(width: u32, height: u32) -> i32 {
+    let megapixels = u64::from(width) * u64::from(height) / 1_000_000;
+    match megapixels {
+        0..17 => 0,
+        17..26 => 55,
+        26..50 => 60,
+        _ => 70,
+    }
+}
+
 #[allow(unsafe_code)]
 fn compress(
     raster: &Raster,
@@ -67,6 +82,7 @@ fn compress(
     config.quality = quality;
     config.method = method;
     config.thread_level = 0;
+    config.partition_limit = partition_limit(raster.width, raster.height);
     let mut picture = w::WebPPicture::new().map_err(|()| version())?;
     picture.width = raster.width as i32;
     picture.height = raster.height as i32;
