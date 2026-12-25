@@ -6,7 +6,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use lanterna_core::image::save::{EditError, Saved};
 use lanterna_core::panels::photo_edit::{
-    EditAnswer, EditFlow, EditPanel, EditRequest, EditTodo, PartId, SessionId, Spoken, begin_edit,
+    EditAnswer, EditFlow, EditPanel, EditRequest, EditTodo, SessionId, Spoken, begin_edit,
     error_id, newly_spoken, saved_text,
 };
 use lanterna_core::{EditEnd, EditStart, EditState, MediaProfile};
