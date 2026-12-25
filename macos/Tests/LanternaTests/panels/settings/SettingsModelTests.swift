@@ -152,11 +152,23 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(panel.click(.segment(index(.speechModel, in: rows), 2)), .changed(SettingsChange(row: .speechModel, index: 2)))
     }
 
-    /// A hint of several lines takes a line of room each.
-    func testAHintTakesALineForEachOfItsLines() {
+    /// A hint is shown whole: a line of its own for each line of its text, and a long one wraps and grows the row.
+    func testAHintIsShownWholeAndTheRowGrowsWithIt() {
+        let one = SettingsRow(id: .translationModel, label: "x", hint: "a", control: .segmented(options: ["1", "2"], selected: 0))
+        XCTAssertEqual(one.hintHeight, 18)
         let row = SettingsRow(id: .translationModel, label: "x", hint: "a\nb", control: .segmented(options: ["1", "2"], selected: 0))
-        XCTAssertEqual(row.hintHeight, 36)
-        XCTAssertEqual(row.height, Theme.settingsRowH + 36)
+        XCTAssertGreaterThan(row.hintHeight, one.hintHeight)
+        XCTAssertEqual(row.height, Theme.settingsRowH + row.hintHeight)
+        let long = SettingsRow(
+            id: .translationModel, label: "x", hint: String(repeating: "word ", count: 80), control: .segmented(options: ["1", "2"], selected: 0))
+        XCTAssertGreaterThan(long.hintHeight, 3 * 18)
+        XCTAssertEqual(long.height, Theme.settingsRowH + long.hintHeight)
+        let toggle = SettingsRow(id: .rememberRecent, label: "x", hint: String(repeating: "word ", count: 80), control: .toggle(on: false))
+        XCTAssertGreaterThan(toggle.height, Theme.settingsSwitchRowH)
+        XCTAssertEqual(toggle.height, 29 + toggle.hintHeight + 12)
+        let panel = SettingsPanelModel(rows: [long, one], height: 600)
+        XCTAssertEqual(panel.rowTop(1), panel.rowTop(0) + long.height)
+        XCTAssertEqual(panel.controlRect(0).minY, panel.rowTop(0) + 25 + long.hintHeight)
         XCTAssertEqual(SettingsRow(id: .translationModel, label: "x", hint: nil, control: .info(value: "v")).height, Theme.settingsRowH)
     }
 

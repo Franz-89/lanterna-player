@@ -168,6 +168,8 @@ pub enum MenuAction {
     OpenAddress,
     OpenRecent(String),
     ClearRecent,
+    /// Opens the panel that converts files.
+    Convert,
     OpenSettings,
     OpenAbout,
 }
@@ -244,6 +246,7 @@ impl From<core::Action> for MenuAction {
             A::OpenAddress => MenuAction::OpenAddress,
             A::OpenRecent(v) => MenuAction::OpenRecent(v.to_string_lossy().into_owned()),
             A::ClearRecent => MenuAction::ClearRecent,
+            A::Convert => MenuAction::Convert,
             A::OpenSettings => MenuAction::OpenSettings,
             A::OpenAbout => MenuAction::OpenAbout,
         }
@@ -462,6 +465,7 @@ impl From<MenuFacts> for core::MenuFacts {
             audio_count: f.audio_count as usize,
             passthrough: f.passthrough,
             muted: f.muted,
+            convert: lc::convert::available(),
         }
     }
 }
@@ -793,6 +797,7 @@ impl From<MenuState> for core::MenuState {
             audio_count: s.audio.len(),
             passthrough: s.passthrough,
             muted: false,
+            convert: lc::convert::available(),
         };
         core::MenuState {
             facts,

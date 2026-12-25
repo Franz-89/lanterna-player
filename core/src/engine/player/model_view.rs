@@ -509,6 +509,7 @@ impl FileCtx {
         self.address = None;
         self.joined_path = None;
         self.joined_start = None;
+        self.joined_parts.clear();
         self.carry_speed = false;
         self.software_decode = false;
         self.merged_main = None;

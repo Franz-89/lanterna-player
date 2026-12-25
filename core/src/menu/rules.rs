@@ -3,6 +3,7 @@
 use crate::ModelViewState;
 use crate::input::Platform;
 use crate::media::profile::{MediaProfile, Renderer};
+use crate::{mute_locked, volume_locked};
 
 /// What decides whether an entry can be used.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -41,6 +42,8 @@ pub struct MenuFacts {
     /// The sound goes to a receiver, which has the volume.
     pub passthrough: bool,
     pub muted: bool,
+    /// The app offers file conversion ([`crate::convert::available`]). A 3D model has no entry all the same.
+    pub convert: bool,
 }
 
 /// Which entries can be used.
@@ -118,9 +121,8 @@ impl MenuFacts {
             video_menu: open,
             subtitles: open && p.subtitles,
             audio_tracks: open && self.audio_count > 0,
-            volume: sound && !self.passthrough,
-            // A mute that is on can be turned off whatever the output.
-            mute: sound && (!self.passthrough || self.muted),
+            volume: sound && !volume_locked(self.passthrough, self.casting),
+            mute: sound && !mute_locked(self.passthrough, self.casting, self.muted),
             play_pause: open && p.play_pause,
             seek: open && p.timeline,
             // A TV has no speed, no stretch that loops and no chapters.

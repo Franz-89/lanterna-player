@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Instant;
 
 use super::*;
-use crate::common::process::{CANCELLED, STALLED, file_arg, run_progress};
+use crate::common::process::{CANCELLED, STALLED, file_arg, run_progress, run_progress_fed};
 
 /// The bundled `ffmpeg`, on Linux the one on PATH; `None` skips the test.
 fn ffmpeg() -> Option<PathBuf> {
@@ -140,6 +140,7 @@ fn an_input_that_could_not_be_read_is_told_from_a_damaged_one() {
     for reason in [
         "Invalid data found when processing input",
         "Cannot allocate memory",
+        "Not yet implemented in FFmpeg, patches welcome",
     ] {
         assert_eq!(read_error(demuxing(reason).as_bytes()), None);
     }
@@ -436,4 +437,56 @@ fn an_error_gives_its_last_line() {
 fn a_missing_program_is_reported() {
     let error = run(Path::new("Z:/no/such/ffmpeg.exe"), &[]).unwrap_err();
     assert!(error.contains("cannot run"), "{error}");
+}
+
+/// More than a pipe holds, so that writing it waits for ffmpeg to read.
+fn large_input() -> Vec<Arc<[u8]>> {
+    vec![vec![b'x'; 8 << 20].into(), vec![b'y'; 1 << 20].into()]
+}
+
+#[test]
+fn ffmpeg_ending_before_it_has_read_its_input_is_a_failure() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = vec![OsString::from("-i"), file_arg(&dir.path().join("none.wav"))];
+    a.extend(args(&["-f", "ffmetadata", "-i", "pipe:0", "-f", "wav"]));
+    a.push(file_arg(&dir.path().join("out.wav")));
+    let started = Instant::now();
+    let result = run_progress_fed(
+        &ffmpeg,
+        &a,
+        &large_input(),
+        Duration::from_secs(30),
+        &AtomicBool::new(false),
+        &|_| {},
+    );
+    let error = result.unwrap_err();
+    assert!(error.contains("No such file"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn cancel_ends_it_while_its_input_is_being_written() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("in.wav");
+    silence(&source, 60);
+    // Nothing reads the standard input, so the writing waits for as long as ffmpeg lasts.
+    let a = to_wav(&["-re"], file_arg(&source), &dir.path().join("out.wav"));
+    let cancel = AtomicBool::new(false);
+    let asked = Mutex::new(None);
+    let result = run_progress_fed(
+        &ffmpeg,
+        &a,
+        &large_input(),
+        Duration::from_secs(30),
+        &cancel,
+        &|_| {
+            asked.lock().unwrap().get_or_insert_with(Instant::now);
+            cancel.store(true, Ordering::SeqCst);
+        },
+    );
+    let took = asked.lock().unwrap().expect("no report").elapsed();
+    assert_eq!(result, Err(CANCELLED.to_string()));
+    assert!(took < Duration::from_secs(5), "{took:?}");
 }

@@ -22,6 +22,41 @@ pub fn step_volume(current: f64, steps: i32, step: u32, limit: f64) -> f64 {
     (current + f64::from(steps) * f64::from(step)).clamp(0.0, limit)
 }
 
+/// A change of the volume, and whether it also ends a mute.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VolumeChange {
+    pub volume: f64,
+    pub unmute: bool,
+}
+
+/// Whether setting the volume to `volume` ends a mute: turning it up does (the keys, the wheel and the slider),
+/// turning it down or to zero does not.
+pub fn volume_unmutes(volume: f64, raising: bool) -> bool {
+    raising && volume > 0.0
+}
+
+/// The volume after `steps` steps of `step` percent from `current` while `casting` (see [`step_volume`]), and
+/// whether it unmutes.
+pub fn volume_change(current: f64, steps: i32, step: u32, casting: bool) -> VolumeChange {
+    let volume = step_volume(current, steps, step, volume_limit(casting));
+    VolumeChange {
+        volume,
+        unmute: volume_unmutes(volume, steps > 0),
+    }
+}
+
+/// Whether the volume is out of reach: the sound goes undecoded to a receiver (`passthrough`, the negotiated
+/// output and not just the setting) and no TV is being cast to.
+pub fn volume_locked(passthrough: bool, casting: bool) -> bool {
+    passthrough && !casting
+}
+
+/// Whether the mute is out of reach: only the receiver sets the volume, but a mute that is on can still be turned
+/// off, so one set before the bitstream started is not stuck.
+pub fn mute_locked(passthrough: bool, casting: bool, muted: bool) -> bool {
+    volume_locked(passthrough, casting) && !muted
+}
+
 /// A path that is not a regular file cannot be opened; the refusal leaves the playing file alone.
 fn require_file(path: &Path) -> Result<()> {
     if path.is_file() {
@@ -240,9 +275,14 @@ impl Player {
         Ok(())
     }
 
-    /// Sets playlist repeat for the current and future playlists. The shell handles
-    /// [`Repeat::File`] through mpv's `loop-file`.
+    /// Sets playlist repeat for the current and future playlists. [`Repeat::File`] loops the
+    /// current file through mpv's `loop-file` (set first: an error leaves the repeat unchanged).
     pub fn set_repeat(&self, repeat: Repeat) -> Result<()> {
+        self.mpv_command(&[
+            "set",
+            "loop-file",
+            if repeat == Repeat::File { "inf" } else { "no" },
+        ])?;
         let mut f = lock(&self.alive()?.file);
         f.repeat = repeat;
         if let Some(playlist) = &mut f.playlist {
@@ -639,6 +679,32 @@ mod tests {
         assert_eq!(step_volume(98.0, 1, 5, volume_limit(true)), 100.0);
         assert_eq!(step_volume(2.0, -1, 5, volume_limit(false)), 0.0);
         assert_eq!(step_volume(50.0, -3, 2, volume_limit(false)), 44.0);
+    }
+
+    #[test]
+    fn turning_the_volume_up_unmutes_and_down_does_not() {
+        let up = volume_change(100.0, 1, 5, false);
+        assert_eq!((up.volume, up.unmute), (105.0, true));
+        let down = volume_change(100.0, -1, 5, false);
+        assert_eq!((down.volume, down.unmute), (95.0, false));
+        assert!(volume_change(0.0, 1, 5, false).unmute);
+        assert!(volume_change(130.0, 1, 5, false).unmute);
+        assert!(!volume_change(0.0, -1, 5, false).unmute);
+        assert!(!volume_unmutes(0.0, true));
+        assert!(volume_unmutes(40.0, true));
+        assert!(!volume_unmutes(40.0, false));
+        assert_eq!(volume_change(98.0, 1, 5, true).volume, 100.0);
+    }
+
+    #[test]
+    fn passthrough_locks_the_volume_and_a_mute_that_is_off() {
+        assert!(volume_locked(true, false));
+        assert!(!volume_locked(false, false));
+        assert!(!volume_locked(true, true));
+        assert!(mute_locked(true, false, false));
+        assert!(!mute_locked(true, false, true));
+        assert!(!mute_locked(false, false, false));
+        assert!(!mute_locked(true, true, false));
     }
 
     #[test]

@@ -2,8 +2,9 @@
 
 use std::ffi::OsString;
 
+use super::cover::Picture;
 use super::read::MediaFacts;
-use super::{Capabilities, Choice, Format, Refusal, audio};
+use super::{Capabilities, Choice, Refusal, audio};
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,14 @@ pub struct Work {
 pub enum Task {
     /// The arguments of `ffmpeg` between the input and the output.
     Ffmpeg(Vec<OsString>),
+    /// The same, where `args` also read a metadata file from the standard input, holding `tags`
+    /// and, made of a picture of the source, its cover, with the chapters of `sections` after them.
+    FfmpegFed {
+        args: Vec<OsString>,
+        tags: Vec<(String, String)>,
+        sections: String,
+        picture: Option<Picture>,
+    },
 }
 
 /// Why a file needs no conversion.
@@ -73,12 +82,24 @@ pub enum Loss {
     Depth,
     /// Colours beyond the 256 of a GIF.
     Colours,
+    /// There are more channels than the new file can hold.
+    Channels,
+    /// Some of the usual tags, such as the composer, have no place in the new file.
+    Tags,
 }
 
-/// The plan for a file holding `facts`. A format the build cannot write is refused.
-pub fn plan_media(facts: &MediaFacts, choice: Choice, caps: &Capabilities) -> Plan {
-    match choice.format {
-        Format::Wav if caps.writes(choice.format) => audio::wav(facts),
-        format => Plan::Refuse(Refusal::NotOffered(format)),
+/// The plan for a file holding `facts`. A format the build cannot write is refused. `heard` is
+/// the stream of the sound track the person is hearing, when this is the file that is open.
+pub fn plan_media(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+    heard: Option<i64>,
+) -> Plan {
+    // Only the formats of sound can be written yet.
+    if caps.writes(choice.format) {
+        audio::plan(facts, choice, heard)
+    } else {
+        Plan::Refuse(Refusal::NotOffered(choice.format))
     }
 }

@@ -356,6 +356,16 @@ fn a_claim_that_cannot_be_removed_stays_listed() {
     let journal = Journal::open(cache.path()).unwrap();
     let file = filled(&reserved(dir.path(), "song"), &journal, b"mine");
     let target = dir.path().join("song.wav");
+    // Root removes from any folder, so there is nothing to hold the claim with.
+    #[cfg(unix)]
+    {
+        set_mode(dir.path(), 0o555);
+        let closed = !crate::common::util::is_writable(dir.path());
+        set_mode(dir.path(), 0o755);
+        if !closed {
+            return;
+        }
+    }
     let mut held = None;
     let published = file.publish_with(|_, to| {
         held.get_or_insert_with(|| hold(to));

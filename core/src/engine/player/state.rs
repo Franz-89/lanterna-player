@@ -12,6 +12,8 @@ pub(super) struct FileCtx {
     /// The first file of an EDL timeline, and the optional start of the part explicitly opened.
     pub(super) joined_path: Option<String>,
     pub(super) joined_start: Option<f64>,
+    /// The parts of a joined recording, else empty.
+    pub(super) joined_parts: Vec<PathBuf>,
     pub(super) carry_speed: bool,
     pub(super) repeat: Repeat,
     pub(super) shuffle: bool,
@@ -272,6 +274,8 @@ pub(super) struct Shared {
     pub(super) volume: Mutex<crate::media::volume_fade::VolumeFade>,
     /// Last applied primary inset position. Writes are serialized by the file lock.
     pub(super) subtitle_bottom: AtomicI64,
+    /// Who draws the subtitles and whether the primary ones are wanted. Taken before `still_options`.
+    pub(super) subtitle_show: Mutex<SubtitleShow>,
     /// No device took the audio bitstream of this load: its audio plays decoded (`bitstream.rs`).
     /// Atomic so the dialogue filter can read it while the file lock is held.
     pub(super) bitstream_declined: AtomicBool,

@@ -15,6 +15,7 @@ enum AutoHide {
         /// VoiceOver is running: the controls stay, so that its cursor can always reach them (it has no
         /// pointer to wake them with, and they cannot be hidden from it while it looks at them).
         var assistiveTechnology = false
+        /// Something holds the controls: a drag or a press, the open volume slider, keyboard focus.
         var dragging = false
         /// What the kind of the open file allows.
         var profile = defaultMediaProfile()

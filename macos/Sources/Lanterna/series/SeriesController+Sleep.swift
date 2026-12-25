@@ -174,7 +174,11 @@ final class SheetCountdown: CountdownDialog {
             default: answer(nil)
             }
         }
-        if let window, window.isVisible {
+        // A minimised window or a hidden app still has a window: it comes back so that the question can be answered.
+        let hidden = NSApplication.shared.isHidden
+        if let window, window.isVisible || window.isMiniaturized || hidden {
+            if hidden { NSApplication.shared.unhide(nil) }
+            if window.isMiniaturized { window.deminiaturize(nil) }
             alert.beginSheetModal(for: window, completionHandler: finish)
         } else {
             // No window to hang the sheet on: the Mac is left alone.

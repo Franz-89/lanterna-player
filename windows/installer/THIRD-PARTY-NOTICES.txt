@@ -18,6 +18,11 @@ Components of libmpv-2.dll and the FFmpeg DLLs
 mpv 0.42.0                 LGPL-2.1-or-later   https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz
 FFmpeg 9.1 (DLLs, ffmpeg.exe)  LGPL-2.1-or-later   https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
 libxml2 2.15.3 (network-enabled FFmpeg)  MIT  https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.3.tar.xz
+LAME 4.1 (MP3 encoder)     LGPL-2.0-or-later   https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz  https://lame.sourceforge.io/
+libogg 1.3.6               BSD-3-Clause        https://downloads.xiph.org/releases/ogg/libogg-1.3.6.tar.xz
+libvorbis 1.3.7            BSD-3-Clause        https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.xz
+Opus 1.6.1                 BSD-3-Clause        https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz
+SVT-AV1 4.3.0 (AV1 encoder)  BSD-3-Clause-Clear, AOM Patent License 1.0   https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.3.0/SVT-AV1-v4.3.0.tar.bz2
 AMF headers v1.5.3         MIT (headers only)  https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.5.3/AMF-headers-v1.5.3.tar.gz
 nv-codec-headers n13.1.15.0  MIT (headers only)  https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n13.1.15.0.tar.gz
 libplacebo 7.387.0         LGPL-2.1-or-later   https://code.videolan.org/videolan/libplacebo/-/archive/v7.387.0/libplacebo-v7.387.0.tar.bz2
@@ -43,6 +48,82 @@ libgcc, libstdc++          GPL-3.0 with the GCC Runtime Library Exception   http
 
 Portions of this software are copyright (C) The FreeType Project (www.freetype.org).
 All rights reserved.
+
+Code of other authors inside SVT-AV1
+------------------------------------
+SVT-AV1 (built into avcodec) contains code that its own licence files do not name.
+
+From dav1d (assembly), BSD-2-Clause; the text of that licence is in licenses\dav1d-COPYING:
+  Copyright © 2015 Janne Grunau
+  Copyright © 2015 Martin Storsjo
+  Copyright © 2018, Janne Grunau
+  Copyright © 2018, Two Orioles, LLC
+  Copyright © 2018, VideoLAN and dav1d authors
+  Copyright © 2018-2021, Two Orioles, LLC
+  Copyright © 2018-2021, VideoLAN and dav1d authors
+  Copyright © 2018-2023, VideoLAN and dav1d authors
+  Copyright © 2019, Martin Storsjo
+  Copyright © 2021, Matthias Dressel
+  Copyright © 2021, Two Orioles, LLC
+  Copyright © 2021, VideoLAN and dav1d authors
+
+x86inc.asm, from x264, ISC:
+  Copyright (C) 2005-2016 x264 project
+  Copyright (C) 2005-2022 x264 project
+  Permission to use, copy, modify, and/or distribute this software for any purpose with or without
+  fee is hereby granted, provided that the above copyright notice and this permission notice appear
+  in all copies. THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+  REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO
+  EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR
+  ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF
+  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+  PERFORMANCE OF THIS SOFTWARE.
+
+vector.c (MIT) and safestringlib (MIT):
+  Copyright(c) 2016 Peter Goldsborough
+  Copyright (c) 2007 Bo Berry
+  Copyright (c) 2007-2013 by Cisco Systems, Inc
+  Copyright (c) 2008 Bo Berry
+  Copyright (c) 2008-2011 Cisco Systems
+  Copyright (c) 2008-2011, 2013 by Cisco Systems, Inc
+  Copyright (c) 2008-2012 Cisco Systems
+  Copyright (c) 2008-2013 by Cisco Systems, Inc
+  Copyright (c) 2012 Cisco Systems
+  Copyright (c) 2012 Jonathan Toppins <jtoppins@users.sourceforge.net>
+  Copyright (c) 2012-2013 Cisco Systems, Inc
+  Copyright (c) 2018-2022 Intel Corp
+  Copyright (c) 2021 by Intel Corp
+  Copyright (c) 2021-2022 by Intel Corp
+  Copyright (c) 2022 Intel Corp
+  Copyright (c) 2014-2018 Intel Corporation
+  Copyright (C) 2012, 2013 Cisco Systems
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+  associated documentation files (the "Software"), to deal in the Software without restriction,
+  including without limitation the rights to use, copy, modify, merge, publish, distribute,
+  sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions: The above copyright notice and this
+  permission notice shall be included in all copies or substantial portions of the Software. THE
+  SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+  NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Also named by files of SVT-AV1, under the licences it ships with (licenses\SVT-AV1-LICENSE*.md and
+SVT-AV1-PATENTS.md):
+  Copyright (c) 2023 The WebM project authors. All rights reserved.
+  Copyright (c) 2024, Intel Corporation
+  Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+  Copyright(c) 2019 Intel Corporation
+  Copyright(c) 2019 Netflix, Inc.
+  Copyright(c) 2020 Intel Corporation
+  Copyright(c) 2021 Intel Corporation
+  Copyright(c) 2022 Intel Corporation
+  Copyright(c) 2024 Intel Corporation
+  Copyright(c) 2024 Meta Platforms, Inc. and affiliates.
+  Copyright(c) 2024-2025 Psychovisual Experts Group
+  Copyright(c) 2025 Meta Platforms, Inc. and affiliates.
+  Copyright(c) 2026 Meta Platforms, Inc. and affiliates.
 
 Replacing libmpv-2.dll and FFmpeg
 ---------------------------------

@@ -379,16 +379,15 @@ impl ShortcutsPanel {
         }
     }
 
-    /// Handles a focus or activation key (the arrows scroll; Tab only shows the ring on the one stop).
+    /// Handles a focus or activation key (the arrows scroll; Tab only shows the ring on the one stop;
+    /// activating does nothing until the ring is visible).
     pub fn key(&mut self, key: PanelKey) -> Outcome {
         match key {
             PanelKey::Tab { .. } | PanelKey::Left | PanelKey::Right => self.focus_visible = true,
             PanelKey::Up => self.scroll_key(Scroll::Line(-1)),
             PanelKey::Down => self.scroll_key(Scroll::Line(1)),
-            PanelKey::Activate => {
-                self.focus_visible = true;
-                return Outcome::Close;
-            }
+            PanelKey::Activate if self.focus_visible => return Outcome::Close,
+            PanelKey::Activate => {}
         }
         Outcome::None
     }

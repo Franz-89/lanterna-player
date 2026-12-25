@@ -1,9 +1,10 @@
 //! A long ffmpeg run followed through `-progress`: no total limit, only a watch on its advance.
 
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
@@ -143,9 +144,10 @@ fn says_disk_full(stderr: &[u8]) -> bool {
 }
 
 /// What ffmpeg says of an input whose content is damaged, not of one that cannot be read.
-const DAMAGED: [&str; 2] = [
+const DAMAGED: [&str; 3] = [
     "Invalid data found when processing input",
     "Cannot allocate memory",
+    "Not yet implemented in FFmpeg, patches welcome",
 ];
 
 /// Why an input could not be read, from the line ffmpeg says it with. It takes such an error for the
@@ -174,13 +176,29 @@ pub(crate) fn run_progress(
     cancel: &AtomicBool,
     on_time: &(dyn Fn(f64) + Sync),
 ) -> Result<(), String> {
+    run_progress_fed(program, args, &[], stall, cancel, on_time)
+}
+
+/// Like [`run_progress`], and the parts of `input`, when there are some, are written one after
+/// the other to the standard input of ffmpeg, for an argument `pipe:0`.
+pub(crate) fn run_progress_fed(
+    program: &Path,
+    args: &[OsString],
+    input: &[Arc<[u8]>],
+    stall: Duration,
+    cancel: &AtomicBool,
+    on_time: &(dyn Fn(f64) + Sync),
+) -> Result<(), String> {
     if cancel.load(Ordering::SeqCst) {
         return Err(CANCELLED.into());
     }
     let mut cmd = Command::new(program);
     cmd.args(LEADING)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(match input {
+            [] => Stdio::null(),
+            _ => Stdio::piped(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     pdeathsig::die_with_parent(&mut cmd);
@@ -190,6 +208,12 @@ pub(crate) fn run_progress(
     );
     let out = child.0.stdout.take().ok_or("no stdout")?;
     let err = child.0.stderr.take().ok_or("no stderr")?;
+    // On a thread: ffmpeg may not take it all before it has something to say.
+    let feeding = child.0.stdin.take().map(|mut stdin| {
+        let input = input.to_vec();
+        // It fails only when ffmpeg has ended, which says why itself.
+        thread::spawn(move || input.iter().try_for_each(|part| stdin.write_all(part)))
+    });
     let (send, reports) = mpsc::channel();
     let out_thread = thread::spawn(move || read_progress(out, &send));
     let err_thread = thread::spawn(move || read_tail(err, STDERR_LIMIT));
@@ -197,6 +221,9 @@ pub(crate) fn run_progress(
     // Ends what `watch` left running, so that the pipes close.
     drop(child);
     let _ = out_thread.join();
+    if let Some(feeding) = feeding {
+        let _ = feeding.join();
+    }
     let stderr = err_thread.join().unwrap_or_default();
     let status = status?;
     if says_disk_full(&stderr) {

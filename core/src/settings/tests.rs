@@ -735,3 +735,95 @@ fn loading_without_writing_creates_nothing_and_flags_an_invalid_file() {
     assert!(dir.path().join("settings.toml.bad").exists());
     assert!(!dir.path().join("settings.toml").exists());
 }
+
+#[test]
+fn saved_choices_come_back() {
+    use crate::convert::{Choice, Format, Quality, Saved};
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Settings::default();
+    assert_eq!(s.convert_saved(), Saved::default());
+    assert_eq!(
+        [&s.convert_audio, &s.convert_picture, &s.convert_video],
+        ["mp3:high", "jpg:high", "mp4:high"]
+    );
+    let mut saved = Saved::default();
+    saved.choices.audio = Choice {
+        format: Format::Flac,
+        quality: Quality::Medium,
+    };
+    saved.choices.picture = Choice {
+        format: Format::WebP,
+        quality: Quality::Small,
+    };
+    saved.choices.video = Choice {
+        format: Format::Opus,
+        quality: Quality::High,
+    };
+    saved.folder = Some(dir.path().join("out"));
+    s.keep_convert(&saved);
+    s.save(dir.path()).unwrap();
+    let loaded = Settings::load(dir.path()).unwrap();
+    assert_eq!(loaded.convert_audio, "flac:medium");
+    assert_eq!(loaded.convert_saved(), saved);
+    // Back beside the originals, the folder is forgotten.
+    let mut loaded = loaded;
+    saved.folder = None;
+    loaded.keep_convert(&saved);
+    loaded.save(dir.path()).unwrap();
+    assert_eq!(Settings::load(dir.path()).unwrap().convert_saved(), saved);
+}
+
+#[test]
+fn an_unreadable_choice_gives_the_default_and_is_kept() {
+    use crate::convert::{Quality, Saved};
+    // Another kind's format, a format and a quality this version does not know, no quality at all.
+    let text = "convert_audio = \"mp4:high\"\nconvert_picture = \"jxl:high\"\nconvert_video = \"mkv:best\"\n";
+    let (mut s, dropped) = Settings::parse_lenient(text, None).unwrap();
+    assert!(dropped.is_empty());
+    assert_eq!(s.convert_saved(), Saved::default());
+    // What was not changed stays as it was written, for the version that knows it.
+    let mut saved = s.convert_saved();
+    saved.choices.video.quality = Quality::Small;
+    s.keep_convert(&saved);
+    assert_eq!(s.convert_audio, "mp4:high");
+    assert_eq!(s.convert_picture, "jxl:high");
+    assert_eq!(s.convert_video, "mp4:small");
+
+    // A value of the wrong type costs only itself, and is written back.
+    let text = "convert_picture = \"png:small\"\nconvert_folder = 3\n";
+    let (s, _) = Settings::parse_lenient(text, None).unwrap();
+    assert_eq!(s.convert_saved().folder, None);
+    assert_eq!(s.convert_saved().choices.picture.quality, Quality::Small);
+    let dir = tempfile::tempdir().unwrap();
+    s.save(dir.path()).unwrap();
+    let written = std::fs::read_to_string(dir.path().join("settings.toml")).unwrap();
+    assert!(written.contains("convert_folder = 3"), "{written}");
+    assert!(
+        written.contains("convert_picture = \"png:small\""),
+        "{written}"
+    );
+}
+
+#[cfg(any(windows, unix))]
+#[test]
+fn a_folder_that_is_not_text_does_not_stop_the_save() {
+    #[cfg(windows)]
+    let odd = {
+        use std::os::windows::ffi::OsStringExt;
+        std::ffi::OsString::from_wide(&[0x61, 0xD800])
+    };
+    #[cfg(unix)]
+    let odd = {
+        use std::os::unix::ffi::OsStringExt;
+        std::ffi::OsString::from_vec(vec![0x61, 0xff])
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let s = Settings {
+        convert_folder: Some(PathBuf::from(odd)),
+        volume: 40,
+        ..Settings::default()
+    };
+    s.save(dir.path()).unwrap();
+    let loaded = Settings::load(dir.path()).unwrap();
+    assert_eq!((loaded.volume, loaded.convert_folder), (40, None));
+}

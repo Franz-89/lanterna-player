@@ -136,6 +136,16 @@ pub struct Settings {
     /// Seconds each picture stays on screen during a slideshow (1..=3600).
     #[uniffi(default = 5)]
     pub slideshow_interval_secs: u32,
+    /// What converting turns each kind of file into, as `format:quality`.
+    #[uniffi(default = "mp3:high")]
+    pub convert_audio: String,
+    #[uniffi(default = "jpg:high")]
+    pub convert_picture: String,
+    #[uniffi(default = "mp4:high")]
+    pub convert_video: String,
+    /// Where converted files go; `None` is beside their originals.
+    #[uniffi(default = None)]
+    pub convert_folder: Option<String>,
 }
 
 /// The model that recognizes the speech: automatic, accurate (large) or fast (small).
@@ -193,6 +203,10 @@ impl From<lc::Settings> for Settings {
             auto_next_episode: s.auto_next_episode,
             sleep_action: s.sleep_action.into(),
             slideshow_interval_secs: s.slideshow_interval_secs,
+            convert_audio: s.convert_audio,
+            convert_picture: s.convert_picture,
+            convert_video: s.convert_video,
+            convert_folder: s.convert_folder.as_deref().map(path_string),
         }
     }
 }
@@ -236,6 +250,10 @@ impl Settings {
             auto_next_episode: self.auto_next_episode,
             sleep_action: self.sleep_action.into(),
             slideshow_interval_secs: self.slideshow_interval_secs,
+            convert_audio: self.convert_audio,
+            convert_picture: self.convert_picture,
+            convert_video: self.convert_video,
+            convert_folder: self.convert_folder.map(std::path::PathBuf::from),
             ..base
         }
     }

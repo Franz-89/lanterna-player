@@ -222,6 +222,9 @@ fn a_remembered_tv_is_found_cast_to_controlled_and_stopped() {
     in_actions(&fake, "seek", |a| a.iter().any(|x| x == "Seek"));
     assert!(fake.body_of("Seek").pop().unwrap().contains("0:00:25"));
     assert_eq!(coordinator.snapshot().session.unwrap().position, 25.0);
+    coordinator.seek_by(-10.0);
+    assert_eq!(coordinator.snapshot().session.unwrap().position, 15.0);
+    coordinator.seek(25.0);
     coordinator.set_volume(42.0);
     in_actions(&fake, "volume", |a| a.iter().any(|x| x == "SetVolume"));
     assert_eq!(coordinator.snapshot().session.unwrap().volume, 42.0);

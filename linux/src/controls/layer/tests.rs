@@ -102,6 +102,7 @@ pub(crate) fn render_png(dir: &str) {
             text: "4:10".into(),
             chapter: chapter.map(str::to_owned),
             anchor_x: 520.0,
+            prompt: None,
             with_thumb: thumb,
             thumb: None,
             aspect: 16.0 / 9.0,
@@ -356,4 +357,32 @@ fn the_working_indicator_sits_above_the_subtitles_and_only_in_a_full_window() {
     m.pip = false;
     m.wanted = false;
     assert!(m.working_area(w, h).is_none());
+}
+
+#[test]
+fn a_tooltip_of_a_button_above_the_bar_sits_above_that_button() {
+    let (w, h) = (1280.0_f32, 720.0_f32);
+    let mut m = Model {
+        wanted: true,
+        controls_t: 1.0,
+        ..Model::default()
+    };
+    m.sync_geometry(w, h);
+    let prompt = crate::series::prompts::Prompt::skip(
+        lanterna_core::media::chapters::ChapterKind::Intro,
+        "Skip intro",
+        None,
+    );
+    m.bar.set_prompt(WidgetId::Skip, Some(prompt));
+    let bar = m.bar_rect(w, h).y;
+    assert_eq!(m.tooltip_above_y(w, h, None), bar);
+    let button = m.bar.widget(WidgetId::Skip).expect("skip").rect.y;
+    assert!(button < 0.0, "the button is above the bar");
+    assert_eq!(m.tooltip_above_y(w, h, Some(WidgetId::Skip)), bar + button);
+    // With the bar hidden the button has slid with it, and so does its tooltip.
+    m.controls_t = 0.0;
+    assert_eq!(
+        m.tooltip_above_y(w, h, Some(WidgetId::Skip)),
+        bar + theme::BAR_SLIDE + button
+    );
 }

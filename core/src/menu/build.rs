@@ -124,17 +124,21 @@ fn topmost(c: &Ctx) -> Option<Entry> {
 /// What closes every menu: opening something, the settings and About.
 fn app_entries(c: &Ctx) -> Vec<Entry> {
     let (s, can) = (c.s, c.can);
-    vec![
-        Entry::submenu(
-            c.text("menu_open"),
-            true,
-            vec![
-                Entry::plain(Action::OpenFile, c.text("menu_open_file"), true)
-                    .with_keys(c.keys(&[Command::OpenFile])),
-                Entry::plain(Action::OpenAddress, c.text("menu_address"), true)
-                    .with_keys(c.keys(&[Command::OpenAddress])),
-            ],
-        ),
+    let model = s.facts.has_media && s.facts.profile.renderer == Renderer::Model;
+    let convert = (s.facts.convert && !model)
+        .then(|| Entry::plain(Action::Convert, c.text("convert"), can.panels));
+    let mut entries = vec![Entry::submenu(
+        c.text("menu_open"),
+        true,
+        vec![
+            Entry::plain(Action::OpenFile, c.text("menu_open_file"), true)
+                .with_keys(c.keys(&[Command::OpenFile])),
+            Entry::plain(Action::OpenAddress, c.text("menu_address"), true)
+                .with_keys(c.keys(&[Command::OpenAddress])),
+        ],
+    )];
+    entries.extend(convert);
+    entries.extend([
         Entry::submenu(
             c.text_on("menu_open_recent", Some("mac_open_recent"), None),
             s.remember_recent && !s.recent.is_empty(),
@@ -143,7 +147,8 @@ fn app_entries(c: &Ctx) -> Vec<Entry> {
         Entry::plain(Action::OpenSettings, c.text("menu_settings"), can.panels)
             .with_keys(c.keys(&[Command::OpenSettings])),
         Entry::plain(Action::OpenAbout, c.text("menu_about"), can.panels),
-    ]
+    ]);
+    entries
 }
 
 /// The menu of a 3D model: its files and its view. It has no sound, subtitles, speed or picture settings, and no TV
