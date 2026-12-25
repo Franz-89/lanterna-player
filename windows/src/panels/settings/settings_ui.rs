@@ -110,6 +110,8 @@ impl App {
         let restore_gear_focus =
             self.gear_open && self.has_media && !self.win.is_pip() && self.profile.gear;
         let focus_visible = self.gear_ref().is_some_and(|g| g.focus_visible);
+        let convert_focus = (self.convert_open && self.convert.from_start)
+            .then(|| self.convert_model().is_some_and(|p| p.focus_visible));
         self.release_gear_capture();
         self.stop_statistics_poll();
         self.stop_image_info();
@@ -122,17 +124,22 @@ impl App {
         self.playlist_open = false;
         self.gear_open = false;
         self.gear_status = None;
-        if restore_gear_focus {
-            self.focus = Some(WidgetId::Settings);
-            self.focus_visible = focus_visible;
-            if let Some(w) = self
-                .ui
-                .as_mut()
-                .and_then(|u| u.widget_mut(WidgetId::Settings))
-            {
-                w.focused = focus_visible;
+        // The button the panel was opened from takes the focus back.
+        let restore = if restore_gear_focus {
+            Some((WidgetId::Settings, focus_visible))
+        } else {
+            convert_focus
+                .filter(|_| self.empty_visible())
+                .map(|visible| (WidgetId::Convert, visible))
+        };
+        if let Some((id, visible)) = restore {
+            self.focus = Some(id);
+            self.focus_visible = visible;
+            if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id)) {
+                w.focused = visible;
             }
             self.dirty_bar = true;
+            self.dirty_empty = true;
             self.sync_volume_expand();
         }
         self.sync_bar();

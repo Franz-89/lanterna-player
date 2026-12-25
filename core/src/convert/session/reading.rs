@@ -1,7 +1,7 @@
-//! What a session does on other threads: the folders it lists and the headers it reads, and the
-//! inbox they leave their results in.
+//! What a session does on other threads: the folders it lists and resolves and the headers it
+//! reads, and the inbox they leave their results in.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use std::thread;
 
 use super::{canonical, convertible, key};
 use crate::common::priority;
-use crate::common::util::lock;
+use crate::common::util::{folder, lock};
 use crate::convert::batch::{Event, Tools};
 use crate::convert::plan::{Plan, plan_media};
 use crate::convert::read::{MediaFacts, Reader};
@@ -32,6 +32,10 @@ pub(super) struct Shared {
 pub(super) struct Inbox {
     pub(super) capabilities: Option<Capabilities>,
     pub(super) scans: Vec<Scan>,
+    /// The keys of listed files once their folders are resolved, with the list they are of.
+    pub(super) resolved: Vec<(u64, Vec<(u64, OsString)>)>,
+    /// The answer to a destination check: its ticket, and whether it can be written.
+    pub(super) checked: Option<(u64, bool)>,
     /// What was found in a file; nothing when it could not be read.
     pub(super) read: Vec<(u64, Option<MediaFacts>)>,
     pub(super) unread: VecDeque<(u64, PathBuf, Kind)>,
@@ -39,9 +43,11 @@ pub(super) struct Inbox {
     pub(super) looking: Option<Arc<AtomicBool>>,
 }
 
-/// The files of one folder.
+/// The files of the folders asked for at once.
 pub(super) struct Scan {
     pub(super) list: u64,
+    /// Some of what was asked for is a folder.
+    pub(super) folders: bool,
     pub(super) files: Vec<(PathBuf, Kind, OsString)>,
 }
 
@@ -77,6 +83,34 @@ pub(super) fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> bool {
         log::error!("convert: cannot start a thread: {e}");
     }
     started.is_ok()
+}
+
+/// Resolves the folders of the files just listed, so that a file reached by two names is found
+/// to be one.
+pub(super) fn resolve(shared: &Arc<Shared>, list: u64, files: Vec<(u64, PathBuf)>) {
+    if files.is_empty() {
+        return;
+    }
+    let shared = Arc::clone(shared);
+    spawn("convert paths", move || {
+        let mut folders = HashMap::new();
+        let keys: Vec<(u64, OsString)> = files
+            .iter()
+            .filter_map(|(id, path)| {
+                let (real, named) = folders.entry(folder(path)).or_insert_with_key(|parent| {
+                    let named =
+                        std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf());
+                    (canonical(parent), named)
+                });
+                let resolved = key(real, path);
+                (resolved != key(named, path)).then_some((*id, resolved))
+            })
+            .collect();
+        if !keys.is_empty() {
+            lock(&shared.inbox).resolved.push((list, keys));
+            shared.wake();
+        }
+    });
 }
 
 /// Starts the thread that reads the headers of the unread files, when there are some and none is
@@ -153,7 +187,8 @@ fn may_lose(facts: &MediaFacts, kind: Kind, capabilities: &Capabilities) -> bool
     })
 }
 
-/// The files of `dir` that are of one of `kinds`, by name.
+/// The files of `dir` that are of one of `kinds`, or all that can be converted when it has none
+/// of those; by name.
 pub(super) fn scan(dir: &Path, kinds: &[Kind]) -> Vec<(PathBuf, Kind, OsString)> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -168,13 +203,16 @@ pub(super) fn scan(dir: &Path, kinds: &[Kind]) -> Vec<(PathBuf, Kind, OsString)>
         .filter(|entry| !is_hidden(entry))
         .filter_map(|entry| {
             let path = entry.path();
-            let kind = convertible(&path).filter(|kind| kinds.contains(kind))?;
+            let kind = convertible(&path)?;
             (path.is_file() && is_accepted_media_file(&path)).then(|| {
                 let key = key(&canonical, &path);
                 (path, kind, key)
             })
         })
         .collect();
+    if files.iter().any(|(_, kind, _)| kinds.contains(kind)) {
+        files.retain(|(_, kind, _)| kinds.contains(kind));
+    }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files
 }

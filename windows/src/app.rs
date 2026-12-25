@@ -56,6 +56,8 @@ pub const WM_MODEL: u32 = WM_APP + 9;
 pub const WM_CONVERT: u32 = WM_APP + 10;
 /// The answer to the question about closing during a conversion (1 in `wParam` is yes).
 pub const WM_CONVERT_CLOSE: u32 = WM_APP + 11;
+/// Files were let go over the window while it answers drags.
+pub const WM_CONVERT_DROP: u32 = WM_APP + 12;
 
 pub const TIMER_ANIM: usize = 1;
 pub const TIMER_IDLE: usize = 2;

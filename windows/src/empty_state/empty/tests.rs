@@ -1,6 +1,11 @@
 use super::*;
 use lanterna_core::library::recent::CONTINUE_LIMIT;
 
+/// Open file, and Convert in a build that shows it.
+fn buttons_shown() -> usize {
+    1 + usize::from(lanterna_core::convert::available())
+}
+
 #[test]
 fn recent_rows_use_file_names_and_valid_progress() {
     let mut entry = RecentEntry {
@@ -20,16 +25,19 @@ fn recent_rows_use_file_names_and_valid_progress() {
     let fit = visible_rows(client, entries.len());
     assert_eq!(fit, 2);
     layout_recent(&mut rows, &entries, client);
-    assert_eq!(rows.len(), 2 + fit);
+    let top = buttons_shown();
+    assert_eq!(rows.len(), top + fit);
     assert!(rows.iter().all(Widget::is_interactive));
     assert_eq!(rows[0].id, WidgetId::OpenFile);
-    assert_eq!(rows[1].id, WidgetId::Convert);
+    if top == 2 {
+        assert_eq!(rows[1].id, WidgetId::Convert);
+        assert_eq!(rows[0].rect.y, rows[1].rect.y);
+        assert!(rows[0].rect.right() < rows[1].rect.x);
+    }
     let (_, h) = size(client, fit);
     assert!(h <= client.1 - 16.0);
-    assert_eq!(rows[0].rect.y, rows[1].rect.y);
-    assert!(rows[0].rect.right() < rows[1].rect.x);
     // Visual order is Tab order: the buttons, then the rows from top to bottom, none overlapping.
-    for pair in rows[1..].windows(2) {
+    for pair in rows[top - 1..].windows(2) {
         assert!(pair[0].rect.y + pair[0].rect.h <= pair[1].rect.y);
     }
     assert!(rows.last().is_some_and(|r| r.rect.y + r.rect.h <= h));
@@ -73,7 +81,7 @@ fn lantern_stays_above_the_rows_and_rows_shrink_with_the_window() {
         assert!(h <= client.1 - 16.0);
         let mut widgets = widgets();
         layout_recent(&mut widgets, &entries, client);
-        assert_eq!(widgets.len(), 2 + fit);
+        assert_eq!(widgets.len(), buttons_shown() + fit);
         // The lantern sits at the top of the block; everything else starts below its slot.
         assert!(widgets.iter().all(|w| w.rect.y >= lantern_slot()));
         assert!(widgets.last().is_some_and(|w| w.rect.y + w.rect.h <= h));

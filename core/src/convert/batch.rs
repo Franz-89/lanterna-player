@@ -75,6 +75,8 @@ pub struct Summary {
     /// Files that a cancel or a full disk left as they were: with `made`, `failed` and `skipped`
     /// they are the whole list.
     pub left: usize,
+    /// Nothing was made and the chosen folder is no longer there.
+    pub folder_gone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -496,6 +498,11 @@ impl Drop for End {
             }
         }
         drop(board);
+        // Asked here, so that the caller's thread never waits for the disk.
+        if let Destination::Folder(folder) = &shared.dest {
+            summary.folder_gone =
+                summary.made.is_empty() && !summary.failed.is_empty() && !folder.is_dir();
+        }
         // The waker is the application's.
         let _ = catch_unwind(AssertUnwindSafe(|| {
             self.events.push(Event::Finished(summary));

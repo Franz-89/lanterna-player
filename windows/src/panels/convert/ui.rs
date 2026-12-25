@@ -1,6 +1,7 @@
 //! The conversion panel on the application side: the session, opening and closing, input, what the
 //! user asked for, the wake-ups of the session's threads and the question before closing.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -12,8 +13,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, KillTimer, PostMessageW, SW_RESTORE, SetTimer, ShowWindow,
 };
 
-use super::{BlockKind, ConvertPanel, Outcome, Part, finished_notice, frame_wait};
-use crate::app::{App, TIMER_CONVERT, WM_CONVERT, WM_CONVERT_CLOSE, WM_FILE_PICKED};
+use super::{BlockKind, ConvertPanel, Outcome, Part, drop_target, finished_notice, frame_wait};
+use crate::app::{
+    App, TIMER_CONVERT, WM_CONVERT, WM_CONVERT_CLOSE, WM_CONVERT_DROP, WM_FILE_PICKED,
+};
 use crate::controls::osd::Osd;
 use crate::dialogs::{self, Buttons, PickKind};
 use crate::draw::gfx::Result;
@@ -48,6 +51,14 @@ impl Ui {
         let panel = self.convert_ref()?;
         self.overlay_hit(x_px, y_px, |x, y| panel.hit(x, y))
     }
+}
+
+/// Files let go, and where in client pixels.
+type Dropped = (Vec<PathBuf>, (i32, i32));
+
+thread_local! {
+    /// What a drag let go, until the message that takes it in.
+    static DROPPED: RefCell<Option<Dropped>> = const { RefCell::new(None) };
 }
 
 impl OverlayModel for ConvertPanel {
@@ -118,18 +129,76 @@ impl App {
             .filter(|_| self.has_media)
             .map(|info| PathBuf::from(&info.path));
         self.convert_session().panel_opened(current.as_deref());
+        self.convert.from_start = self.empty_visible();
+        // Opened from a button that has the keyboard focus, the panel shows its own.
+        let keyboard = self.focus_visible && self.focus.is_some();
         self.show_overlay(OverlayKind::Convert, |app| {
             let view = app.convert_session().view();
             app.with_ui(|ui| ui.open_convert(view));
+            if let Some(panel) = app.convert_model() {
+                panel.focus_visible = keyboard;
+            }
         });
+        self.convert_take_drags();
+    }
+
+    /// Lets the pointer of a drag over the panel say whether a drop would do anything.
+    fn convert_take_drags(&self) {
+        let hwnd = self.hwnd;
+        let takes = Box::new(|paths: &[PathBuf], (x, y)| {
+            // A busy app cannot be asked: the drop finds out.
+            crate::app::with_app(|app| app.convert_takes_drop(paths, x, y)).unwrap_or(true)
+        });
+        let window = hwnd.0 as isize;
+        let deliver = Box::new(move |paths, at| {
+            DROPPED.with_borrow_mut(|dropped| *dropped = Some((paths, at)));
+            // Taken in from the loop, so that the source of the drag is not kept waiting.
+            // SAFETY: posting to our own window; a destroyed one only makes the call fail.
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(window as *mut _)),
+                    WM_CONVERT_DROP,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        });
+        if let Err(e) = drop_target::register(hwnd, takes, deliver) {
+            log::warn!("convert: drags are not answered: {e}");
+        }
+    }
+
+    fn convert_takes_drop(&self, paths: &[PathBuf], x: i32, y: i32) -> bool {
+        // Elsewhere in the window, files are opened.
+        !self.convert_over(x, y)
+            || self
+                .convert
+                .session
+                .as_ref()
+                .is_some_and(|session| session.takes(paths))
+    }
+
+    fn convert_over(&self, x: i32, y: i32) -> bool {
+        self.convert_open
+            && self
+                .ui
+                .as_ref()
+                .is_some_and(|ui| ui.settings_rect_px().contains(x as f32, y as f32))
+    }
+
+    pub(crate) fn on_convert_drop(&mut self) {
+        if let Some((paths, (x, y))) = DROPPED.take() {
+            self.files_dropped(paths, x, y);
+        }
     }
 
     /// The panel left the overlay; the batch, if one runs, goes on.
     pub(crate) fn convert_panel_closed(&mut self) {
-        if std::mem::take(&mut self.convert_open)
-            && let Some(session) = self.convert.session.as_mut()
-        {
-            session.panel_closed();
+        if std::mem::take(&mut self.convert_open) {
+            drop_target::revoke(self.hwnd);
+            if let Some(session) = self.convert.session.as_mut() {
+                session.panel_closed();
+            }
         }
     }
 
@@ -309,11 +378,7 @@ impl App {
 
     /// Files dropped at a client-pixel point: true when they went on the open panel.
     pub(crate) fn convert_drop(&mut self, paths: &[PathBuf], x: i32, y: i32) -> bool {
-        let on_panel = self.convert_open
-            && self
-                .ui
-                .as_ref()
-                .is_some_and(|ui| ui.settings_rect_px().contains(x as f32, y as f32));
+        let on_panel = self.convert_over(x, y);
         if on_panel {
             self.convert_session().drop_paths(paths);
             self.convert_sync();
@@ -374,6 +439,10 @@ impl App {
         let Some(key) = nav_key(vk, mods) else {
             return false;
         };
+        // With no focus shown, Enter and Space keep what they do in the player.
+        if self.convert_model().is_some_and(|m| !m.takes(key)) {
+            return false;
+        }
         // A held Enter or Space acts once.
         if repeat && key == PanelKey::Activate {
             return true;
@@ -441,6 +510,9 @@ impl App {
     /// Ends the session with the window: a batch is cancelled and given a moment to remove what it
     /// was writing.
     pub(crate) fn convert_shutdown(&mut self) {
+        if self.convert_open {
+            drop_target::revoke(self.hwnd);
+        }
         self.convert.session = None;
         self.convert.awake = None;
     }

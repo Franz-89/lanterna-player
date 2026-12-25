@@ -2,9 +2,11 @@
 //! session while the panel is open or closed, draws, passes input on and does what the system must.
 
 mod draw;
+pub(crate) mod drop_target;
 mod ui;
 
 pub use draw::draw;
+
 pub use lanterna_core::panels::convert::*;
 
 use std::time::{Duration, Instant};
@@ -28,6 +30,8 @@ pub(crate) struct ConvertState {
     asking: bool,
     /// The user agreed to stop the batch and close.
     agreed: bool,
+    /// The panel was opened on the start screen, whose button takes the focus back.
+    pub(crate) from_start: bool,
 }
 
 /// How long a wake-up of the session waits, when the last one was less than a frame before.

@@ -10,7 +10,7 @@ mod playlist;
 mod settings;
 mod shortcuts;
 
-pub(crate) use self::convert::part_code as convert_code;
+pub(crate) use self::convert::{block_code as convert_block_code, part_code as convert_code};
 use self::gear::gear_elem_children;
 use self::gear::gear_elem_parent;
 pub(crate) use self::photo_edit::Heard;

@@ -50,7 +50,7 @@ use windows::core::{
 use crate::a11y::events::{Notification, Processing};
 use crate::app::{App, Unavailable, with_app};
 use crate::draw::widgets::WidgetId;
-use crate::panels::convert::Part as ConvertPart;
+use crate::panels::convert::{BlockId as ConvertBlockId, Part as ConvertPart};
 use crate::panels::settings::settings_panel::RowId;
 
 /// An element of the tree.
@@ -92,7 +92,7 @@ pub enum ElemId {
     /// A part of the conversion panel.
     ConvertPart(ConvertPart),
     /// Something the conversion panel only shows.
-    ConvertBlock(usize),
+    ConvertBlock(ConvertBlockId),
     /// The files that were not converted.
     ConvertList,
     EditPane,
@@ -160,7 +160,7 @@ impl ElemId {
             ElemId::ConvertPane => 260,
             ElemId::ConvertList => 261,
             ElemId::ConvertPart(part) => 20_000 + crate::a11y::bridge::convert_code(part),
-            ElemId::ConvertBlock(i) => 30_000 + i as i32,
+            ElemId::ConvertBlock(id) => 30_000 + crate::a11y::bridge::convert_block_code(id),
             ElemId::EditPane => 250,
             ElemId::EditPart(part) => 10_000 + part.code(),
             ElemId::GearBack(id) | ElemId::GearRow(id) => id,

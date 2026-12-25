@@ -5,7 +5,7 @@ use lanterna_core::convert::Kind;
 use crate::a11y::events::{Snapshot, changes};
 use crate::a11y::uia::{self, ElemId, Info, Range, Role};
 use crate::app::App;
-use crate::panels::convert::{BlockKind, ConvertPanel, Item, Part};
+use crate::panels::convert::{BlockId, BlockKind, ConvertPanel, Item, Part};
 use crate::platform::util::Rect;
 use crate::theme;
 
@@ -33,6 +33,46 @@ pub(crate) fn part_code(part: Part) -> i32 {
     }
 }
 
+/// The number of a text inside the runtime ids of the panel.
+pub(crate) fn block_code(id: BlockId) -> i32 {
+    let group = |kind| match kind {
+        Kind::Audio => 0,
+        Kind::Picture => 1,
+        Kind::Video => 2,
+    };
+    match id {
+        BlockId::Empty => 0,
+        BlockId::SaveIn => 1,
+        BlockId::Folder => 2,
+        BlockId::CannotWrite => 3,
+        BlockId::Preparing => 4,
+        BlockId::Count => 5,
+        BlockId::Progress => 6,
+        BlockId::Current => 7,
+        BlockId::DiskFull => 8,
+        BlockId::Made => 9,
+        BlockId::Skipped => 10,
+        BlockId::NotSmaller => 11,
+        BlockId::Left => 12,
+        BlockId::FailedHeading => 13,
+        BlockId::More => 14,
+        BlockId::Group(kind) => 20 + group(kind),
+        BlockId::GroupNote(kind) => 30 + group(kind),
+        BlockId::SoundOnly(kind) => 40 + group(kind),
+        BlockId::Quality(kind) => 50 + group(kind),
+        BlockId::Warning(loss) => 60 + loss as i32,
+    }
+}
+
+/// The automation id of a text: what it is, as `ConvertTextGroupAudio`.
+fn block_id(id: BlockId) -> String {
+    let name: String = format!("{id:?}")
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    format!("ConvertText{name}")
+}
+
 /// The name of a part that does not depend on where it stands or on its texts.
 fn part_id(part: Part) -> String {
     let group = |kind| match kind {
@@ -50,11 +90,11 @@ fn part_id(part: Part) -> String {
 
 /// What the pane holds: everything in reading order, the failed files inside their list.
 fn pane_children(panel: &ConvertPanel) -> Vec<ElemId> {
-    let parts = panel.parts();
+    let (parts, blocks) = (panel.parts(), panel.blocks());
     let mut out = Vec::new();
     for item in panel.reading_order() {
         match item {
-            Item::Block(i) => out.push(ElemId::ConvertBlock(i)),
+            Item::Block(i) => out.extend(blocks.get(i).map(|b| ElemId::ConvertBlock(b.id))),
             Item::Part(i) => match parts.get(i).map(|p| p.part) {
                 Some(Part::Failure(_)) => {
                     if !out.contains(&ElemId::ConvertList) {
@@ -135,9 +175,8 @@ impl App {
                 i.offscreen = offscreen(all);
                 i
             }
-            ElemId::ConvertBlock(index) => {
-                let block = panel.blocks().into_iter().nth(index)?;
-                let automation = format!("ConvertText{index}");
+            ElemId::ConvertBlock(id) => {
+                let block = panel.blocks().into_iter().find(|b| b.id == id)?;
                 let mut i = match block.kind {
                     BlockKind::Progress(share) => {
                         let mut i = Info::new(block.text, Role::ProgressBar, "ConvertProgress");
@@ -150,7 +189,7 @@ impl App {
                         });
                         i
                     }
-                    _ => Info::new(block.text, Role::Text, automation),
+                    _ => Info::new(block.text, Role::Text, block_id(id)),
                 };
                 i.rect = to_screen(block.rect);
                 i.offscreen = offscreen(block.rect);
@@ -184,17 +223,19 @@ impl App {
 
     pub(crate) fn convert_elem_at(&self, x: i32, y: i32) -> Option<ElemId> {
         let ui = self.ui.as_ref()?;
-        let part = ui.convert_hit(x, y)?;
+        // Only a point on the panel.
+        ui.convert_hit(x, y)?;
         let panel = ui.convert_ref()?;
-        if let Some(part) = part {
+        let (x, y) = ui.overlay_local_point(x, y);
+        // A greyed part takes no click, and is still what is there.
+        if let Some(part) = panel.under(x, y) {
             return Some(ElemId::ConvertPart(part));
         }
-        let (x, y) = ui.overlay_local_point(x, y);
         let block = panel
             .blocks()
-            .iter()
-            .position(|b| y > theme::SETTINGS_HEADER_H && b.rect.contains(x, y));
-        Some(block.map_or(ElemId::ConvertPane, ElemId::ConvertBlock))
+            .into_iter()
+            .find(|b| y > theme::SETTINGS_HEADER_H && b.rect.contains(x, y));
+        Some(block.map_or(ElemId::ConvertPane, |b| ElemId::ConvertBlock(b.id)))
     }
 
     pub(crate) fn convert_press(&mut self, part: Part) -> bool {
@@ -251,3 +292,6 @@ impl App {
         self.uia_raise(&changes(before, &after));
     }
 }
+
+#[cfg(test)]
+mod tests;

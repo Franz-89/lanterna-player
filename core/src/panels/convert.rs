@@ -16,7 +16,8 @@ use super::{BOTTOM_GAP, PanelKey, Scroll, WHEEL_STEP};
 use super::{clamp_scroll, close_rect, in_viewport, scroll_key_offset, viewport_height};
 use crate::controls::Rect;
 use crate::convert::{
-    Destination, Failure, Format, Group, Kind, Notice, Phase, Progress, Quality, Summary, View,
+    Destination, Failure, Format, Group, Kind, Loss, Notice, Phase, Progress, Quality, Summary,
+    View,
 };
 use crate::theme::{SETTINGS_CONTROL_H, SETTINGS_HEADER_H, SETTINGS_PAD};
 
@@ -104,6 +105,36 @@ pub struct PartView {
     pub primary: bool,
 }
 
+/// What a block says, whatever else is shown around it: the apps tell the texts apart by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BlockId {
+    /// The list is empty.
+    Empty,
+    /// The heading of a group.
+    Group(Kind),
+    /// Why a group offers no format.
+    GroupNote(Kind),
+    /// The line above the audio formats of a video.
+    SoundOnly(Kind),
+    Quality(Kind),
+    SaveIn,
+    Folder,
+    CannotWrite,
+    Warning(Loss),
+    /// Why Convert is greyed.
+    Preparing,
+    Count,
+    Progress,
+    Current,
+    DiskFull,
+    Made,
+    Skipped,
+    NotSmaller,
+    Left,
+    FailedHeading,
+    More,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BlockKind {
     /// The title of a section.
@@ -123,6 +154,7 @@ pub enum BlockKind {
 /// Something that is only shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
+    pub id: BlockId,
     pub kind: BlockKind,
     pub rect: Rect,
     pub text: String,
@@ -288,10 +320,15 @@ impl ConvertPanel {
 
     /// The part under a point that takes a click there.
     pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
+        self.under(x, y)
+            .filter(|&part| self.parts.iter().any(|p| p.part == part && p.enabled))
+    }
+
+    /// The part under a point, greyed or not.
+    pub fn under(&self, x: f32, y: f32) -> Option<Part> {
         let in_content = in_viewport(y, self.height);
         self.parts
             .iter()
-            .filter(|p| p.enabled)
             .find(|p| match p.part {
                 Part::Close => p.rect.contains(x, y),
                 _ => in_content && p.rect.contains(x, y + self.scroll),
@@ -345,6 +382,12 @@ impl ConvertPanel {
             Part::Again => Outcome::Again,
             Part::Failure(_) => Outcome::None,
         }
+    }
+
+    /// Whether a key is for the panel. Enter and Space are not while no part shows the focus, as
+    /// after the panel was opened with the pointer: they keep what they do in the player.
+    pub fn takes(&self, key: PanelKey) -> bool {
+        key != PanelKey::Activate || self.focus_visible
     }
 
     /// Up, down and Tab walk through the parts; left and right choose the format or the quality
@@ -533,9 +576,14 @@ impl Page<'_> {
         self.push(part, rect, text.clone(), text)
     }
 
-    fn block(&mut self, kind: BlockKind, h: f32, text: String) {
+    fn block(&mut self, id: BlockId, kind: BlockKind, h: f32, text: String) {
         let rect = self.take(h);
-        self.blocks.push(Block { kind, rect, text });
+        self.blocks.push(Block {
+            id,
+            kind,
+            rect,
+            text,
+        });
     }
 
     fn measure(&mut self, text: &str) -> f32 {
@@ -608,9 +656,9 @@ impl Page<'_> {
         &mut self.parts[first..]
     }
 
-    fn note(&mut self, kind: BlockKind, text: String) {
+    fn note(&mut self, id: BlockId, kind: BlockKind, text: String) {
         let h = self.measure(&text);
-        self.block(kind, h, text);
+        self.block(id, kind, h, text);
     }
 
     fn choosing(&mut self, view: &View) {
@@ -627,7 +675,7 @@ impl Page<'_> {
             } else {
                 "convert_empty"
             });
-            self.note(BlockKind::Note, empty);
+            self.note(BlockId::Empty, BlockKind::Note, empty);
             self.y += SECTION_GAP;
         }
         for group in &view.groups {
@@ -637,13 +685,13 @@ impl Page<'_> {
         self.destination(&view.destination, view.needs_folder);
         for warning in &view.warnings {
             let text = self.counted(loss_id(warning.loss), warning.files);
-            self.note(BlockKind::Warning, text);
+            self.note(BlockId::Warning(warning.loss), BlockKind::Warning, text);
         }
         self.y += SECTION_GAP;
         // A greyed Convert says why.
         if view.scanning && !view.groups.is_empty() {
             let text = self.text("convert_preparing");
-            self.note(BlockKind::Note, text);
+            self.note(BlockId::Preparing, BlockKind::Note, text);
         }
         if let Some(convert) = self.button(Part::Convert, "convert_start") {
             convert.enabled = view.ready && view.can_start;
@@ -680,15 +728,20 @@ impl Page<'_> {
             Kind::Video => "convert_videos",
         };
         let heading = self.counted(id, group.count);
-        self.block(BlockKind::Heading, HEADING_H, heading.clone());
+        self.block(
+            BlockId::Group(group.kind),
+            BlockKind::Heading,
+            HEADING_H,
+            heading.clone(),
+        );
         if !ready {
             let text = self.text("convert_preparing");
-            self.note(BlockKind::Note, text);
+            self.note(BlockId::GroupNote(group.kind), BlockKind::Note, text);
             return;
         }
         if group.formats.is_empty() {
             let text = self.text("convert_nothing_to_write");
-            self.note(BlockKind::Note, text);
+            self.note(BlockId::GroupNote(group.kind), BlockKind::Note, text);
             return;
         }
         // The audio formats of a video give only its sound.
@@ -703,14 +756,16 @@ impl Page<'_> {
         self.formats(group, &rest, &[&heading]);
         if !only_sound.is_empty() {
             let label = self.text("convert_sound_only");
-            self.block(BlockKind::Line, LINE_H, label.clone());
+            let id = BlockId::SoundOnly(group.kind);
+            self.block(id, BlockKind::Line, LINE_H, label.clone());
             self.formats(group, &only_sound, &[&heading, &label]);
         }
         if group.choice.format.lossless() {
             return;
         }
         let label = self.text("convert_quality");
-        self.block(BlockKind::Line, LINE_H, label.clone());
+        let id = BlockId::Quality(group.kind);
+        self.block(id, BlockKind::Line, LINE_H, label.clone());
         let buttons = QUALITIES
             .iter()
             .enumerate()
@@ -740,7 +795,12 @@ impl Page<'_> {
 
     fn destination(&mut self, destination: &Destination, needs_folder: bool) {
         let label = self.text("convert_save_in");
-        self.block(BlockKind::Heading, HEADING_H, label.clone());
+        self.block(
+            BlockId::SaveIn,
+            BlockKind::Heading,
+            HEADING_H,
+            label.clone(),
+        );
         let folder = match destination {
             Destination::Beside => None,
             Destination::Folder(folder) => Some(folder.display().to_string()),
@@ -763,11 +823,11 @@ impl Page<'_> {
         }
         self.y += GAP;
         if let Some(folder) = folder {
-            self.block(BlockKind::Path, NOTE_MIN_H, folder);
+            self.block(BlockId::Folder, BlockKind::Path, NOTE_MIN_H, folder);
         }
         if needs_folder {
             let text = self.text("convert_cannot_write");
-            self.note(BlockKind::Warning, text);
+            self.note(BlockId::CannotWrite, BlockKind::Warning, text);
         }
     }
 
@@ -778,15 +838,16 @@ impl Page<'_> {
         ];
         let values = values.each_ref().map(|(k, v)| (*k, v.as_str()));
         let text = fill(&self.texts.text, "convert_progress", &values);
-        self.block(BlockKind::Line, LINE_H, text.clone());
+        self.block(BlockId::Count, BlockKind::Line, LINE_H, text.clone());
         self.y += GAP;
-        self.block(BlockKind::Progress(progress.share), BAR_H, text);
+        let bar = BlockKind::Progress(progress.share);
+        self.block(BlockId::Progress, bar, BAR_H, text);
         self.y += GAP;
         let current = progress
             .current
             .as_deref()
             .map_or_else(String::new, name_of);
-        self.block(BlockKind::Line, NOTE_MIN_H, current);
+        self.block(BlockId::Current, BlockKind::Line, NOTE_MIN_H, current);
         self.y += SECTION_GAP;
         self.button(Part::Cancel, "setup_cancel");
     }
@@ -796,24 +857,28 @@ impl Page<'_> {
         let full = summary.failed.iter().any(|(_, f)| *f == Failure::DiskFull);
         if full {
             let text = self.text("convert_disk_full");
-            self.note(BlockKind::Warning, text);
+            self.note(BlockId::DiskFull, BlockKind::Warning, text);
         }
         let made = self.counted("convert_done", summary.made.len());
-        self.note(BlockKind::Note, made);
-        for (id, count) in [
-            ("convert_skipped", summary.skipped),
-            ("convert_not_smaller", summary.not_smaller),
-            ("convert_left", summary.left),
+        self.note(BlockId::Made, BlockKind::Note, made);
+        for (what, id, count) in [
+            (BlockId::Skipped, "convert_skipped", summary.skipped),
+            (
+                BlockId::NotSmaller,
+                "convert_not_smaller",
+                summary.not_smaller,
+            ),
+            (BlockId::Left, "convert_left", summary.left),
         ] {
             if count > 0 {
                 let text = self.counted(id, count);
-                self.note(BlockKind::Note, text);
+                self.note(what, BlockKind::Note, text);
             }
         }
         self.y += SECTION_GAP;
         if needs_folder {
             let text = self.text("convert_cannot_write");
-            self.note(BlockKind::Warning, text);
+            self.note(BlockId::CannotWrite, BlockKind::Warning, text);
             if let Some(choose) = self.button(Part::ChooseFolder, "convert_choose_folder") {
                 choose.primary = true;
             }
@@ -829,7 +894,8 @@ impl Page<'_> {
         }
         self.y += SECTION_GAP;
         let heading = self.counted("convert_failed", summary.failed.len());
-        self.block(BlockKind::Heading, HEADING_H, heading);
+        let id = BlockId::FailedHeading;
+        self.block(id, BlockKind::Heading, HEADING_H, heading);
         for (i, (path, failure)) in summary.failed.iter().take(FAILURES_SHOWN).enumerate() {
             let file = name_of(path);
             // A full disk has been said once, above.
@@ -854,7 +920,7 @@ impl Page<'_> {
             && more > 0
         {
             let text = self.counted("convert_more", more);
-            self.note(BlockKind::Note, text);
+            self.note(BlockId::More, BlockKind::Note, text);
         }
     }
 }
@@ -865,7 +931,15 @@ pub fn finished_notice(
     text: &dyn Fn(&'static str) -> &'static str,
 ) -> (String, bool) {
     let Notice::Finished { made, failed } = notice;
-    let said = fill(text, "convert_done", &[("count", &made.to_string())]);
+    let mut said = fill(text, "convert_done", &[("count", &made.to_string())]);
+    if failed > 0 {
+        said.push_str(" · ");
+        said.push_str(&fill(
+            text,
+            "convert_failed",
+            &[("count", &failed.to_string())],
+        ));
+    }
     (said, failed > 0)
 }
 

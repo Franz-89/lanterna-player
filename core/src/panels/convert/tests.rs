@@ -791,5 +791,65 @@ fn the_end_of_a_batch_has_a_notice() {
     set_language("en");
     let notice = |made, failed| finished_notice(Notice::Finished { made, failed }, &t);
     assert_eq!(notice(3, 0), ("Files converted: 3".to_string(), false));
-    assert_eq!(notice(1, 2), ("Files converted: 1".to_string(), true));
+    let both = "Files converted: 1 · Not converted: 2".to_string();
+    assert_eq!(notice(1, 2), (both, true));
+}
+
+fn block_ids(panel: &ConvertPanel) -> Vec<(BlockId, String)> {
+    panel.blocks().into_iter().map(|b| (b.id, b.text)).collect()
+}
+
+#[test]
+fn a_text_keeps_its_id_when_others_come_and_go() {
+    set_language("en");
+    let mut preparing = choosing();
+    preparing.scanning = true;
+    let before = block_ids(&panel(choosing()));
+    let after = block_ids(&panel(preparing));
+    assert_eq!(after.len(), before.len() + 1);
+    for text in &before {
+        assert!(after.contains(text), "{text:?}");
+    }
+    let views = [
+        choosing(),
+        running(3),
+        done(summary()),
+        View {
+            needs_folder: true,
+            destination: Destination::Folder(PathBuf::from("out")),
+            ..choosing()
+        },
+    ];
+    for view in views {
+        let ids = block_ids(&panel(view));
+        for (i, (id, _)) in ids.iter().enumerate() {
+            assert!(ids[i + 1..].iter().all(|(other, _)| other != id), "{id:?}");
+        }
+    }
+}
+
+#[test]
+fn space_and_enter_are_left_alone_until_the_focus_shows() {
+    let mut panel = panel(choosing());
+    assert!(!panel.takes(PanelKey::Activate));
+    assert!(panel.takes(PanelKey::Tab { backwards: false }));
+    assert!(panel.takes(PanelKey::Down));
+    tab(&mut panel);
+    assert!(panel.takes(PanelKey::Activate));
+    panel.click(Part::AddFiles);
+    assert!(!panel.takes(PanelKey::Activate));
+}
+
+#[test]
+fn a_greyed_part_is_found_under_the_pointer() {
+    let mut view = choosing();
+    view.can_start = false;
+    view.groups.truncate(1);
+    let panel = panel(view);
+    let rect = part(&panel, Part::Convert).rect;
+    let (x, y) = (rect.x + 1.0, rect.y + 1.0);
+    // Only where it is shown: the panel is tall enough for it here.
+    assert!(rect.bottom() < panel.height);
+    assert_eq!(panel.hit(x, y), None);
+    assert_eq!(panel.under(x, y), Some(Part::Convert));
 }
