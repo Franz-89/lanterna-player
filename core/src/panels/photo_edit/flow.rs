@@ -163,6 +163,23 @@ impl EditFlow {
         todo
     }
 
+    /// Gives the panel the place of the picture, while the editor is open and has something on it
+    /// ([`EditPanel::needs_picture`]); `place` reads it from the player (`Player::edit_picture_rect`, one short
+    /// lock, so the main thread may call this) and is not called otherwise. `scale` is the one of the screen.
+    /// Whether the panel was given a place; the app then paints the frame and the cursor again.
+    pub fn follow_picture(
+        &self,
+        panel: &mut EditPanel,
+        scale: f64,
+        place: impl FnOnce() -> Option<[f64; 4]>,
+    ) -> bool {
+        if self.closed || !panel.needs_picture() {
+            return false;
+        }
+        panel.set_picture(place(), scale);
+        true
+    }
+
     fn send(&mut self, requests: Vec<EditRequest>) -> bool {
         let (sent, schedule) = self.queue.push(requests);
         self.sent = sent;

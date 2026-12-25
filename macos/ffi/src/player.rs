@@ -416,8 +416,8 @@ impl Player {
 
     /// What the Statistics panel shows about the loaded file, `None` while nothing is loaded or the file
     /// changed during the reading. Reads libmpv properties, which can wait: call it off the main thread.
-    pub fn statistics(&self) -> Res<Option<StatisticsReading>> {
-        Ok(self.inner.statistics()?.map(Into::into))
+    pub fn statistics(&self) -> Res<Option<Arc<StatisticsReading>>> {
+        Ok(self.inner.statistics()?.map(StatisticsReading::new))
     }
 
     /// The rows of the information panel for the loaded picture (name, format, size, date, camera...),

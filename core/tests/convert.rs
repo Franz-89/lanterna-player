@@ -24,8 +24,11 @@ mod common;
 const LONGEST: Duration = Duration::from_secs(120);
 
 fn ffmpeg() -> Option<PathBuf> {
-    // On Linux there is no bundled ffmpeg: use the one on PATH.
-    let found = if cfg!(windows) {
+    // `LANTERNA_TEST_FFMPEG` names another one. On Linux there is no bundled ffmpeg: use the one
+    // on PATH.
+    let found = if let Some(path) = std::env::var_os("LANTERNA_TEST_FFMPEG") {
+        PathBuf::from(path)
+    } else if cfg!(windows) {
         common::paths::repo_root().join("vendor/libmpv/ffmpeg.exe")
     } else if cfg!(target_os = "macos") {
         common::paths::repo_root().join("vendor/libmpv/ffmpeg")
@@ -39,7 +42,7 @@ fn ffmpeg() -> Option<PathBuf> {
             .unwrap_or_default()
     };
     if !found.is_file() {
-        eprintln!("SKIPPED: ffmpeg is missing");
+        common::mpv::missing_tool("ffmpeg is missing");
         return None;
     }
     Some(found)
@@ -177,7 +180,8 @@ fn offered(ffmpeg: &Path) -> Vec<Format> {
     let offered = Capabilities::probe(ffmpeg).formats(Kind::Audio);
     for &format in Format::all_for(Kind::Audio) {
         if !offered.contains(&format) {
-            eprintln!("SKIPPED: this ffmpeg cannot write {format:?}");
+            // The bundled one writes them all.
+            common::mpv::missing_tool(&format!("this ffmpeg cannot write {format:?}"));
         }
     }
     offered
@@ -2282,7 +2286,7 @@ fn says_when_streams_start(ffmpeg: &Path, late: &Path) -> bool {
         .lines()
         .any(|line| line.contains("Audio:") && line.contains(", start "));
     if !says {
-        eprintln!("SKIPPED: this ffmpeg does not say when a stream starts");
+        common::mpv::missing_tool("this ffmpeg does not say when a stream starts");
     }
     says
 }
@@ -2416,11 +2420,32 @@ fn a_sound_that_starts_very_late_is_found() {
             let mut panel = Panel::new(&ffmpeg, &lib);
             let made = sound_of(&mut panel, &file, choice, out.path());
             let (length, onset) = length_and_onset(&ffmpeg, &made);
-            let what = format!("{name}: {length} s, heard at {onset}");
-            assert!((length - 11.0).abs() < 0.08, "{what}");
-            assert!((onset - 10.0).abs() < 0.06, "{what}");
+            let what = || {
+                let seen = what_is_seen(&ffmpeg, &lib, &file);
+                format!("{name}: {length} s, heard at {onset}\n{seen}")
+            };
+            assert!((length - 11.0).abs() < 0.08, "{}", what());
+            assert!((onset - 10.0).abs() < 0.06, "{}", what());
         }
     });
+}
+
+/// What `ffmpeg`, with a long look, and libmpv say of `path`: for a failure seen only in CI.
+fn what_is_seen(ffmpeg: &Path, lib: &Arc<MpvLib>, path: &Path) -> String {
+    let header = Command::new(ffmpeg)
+        .args(["-hide_banner", "-analyzeduration", "60M"])
+        .args(["-probesize", "100M", "-i"])
+        .arg(path)
+        .output()
+        .unwrap();
+    let mut reader = Reader::new(lib).unwrap();
+    let facts = reader.media(path, &AtomicBool::new(false));
+    let facts = facts.map(|facts| {
+        let streams: Vec<i64> = facts.audio.iter().map(|track| track.ff_index).collect();
+        (facts.media.duration, streams)
+    });
+    let header = String::from_utf8_lossy(&header.stderr);
+    format!("{header}libmpv duration and streams: {facts:?}")
 }
 
 /// What `ffmpeg` prints of the sound stream of `path`.

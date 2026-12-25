@@ -454,6 +454,7 @@ impl App {
     }
 
     pub fn on_thumb_ready(&mut self) {
+        self.on_media_art_ready();
         match self.thumbs.as_ref().and_then(ThumbWorker::take_result) {
             Some(ThumbResult::Cover(cover)) => self.on_cover_ready(cover),
             Some(ThumbResult::Frame { secs, image })

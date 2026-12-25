@@ -179,7 +179,7 @@ impl Inner {
         if self.edit_drag(x, y) {
             return;
         }
-        if self.s.borrow().look.is_some() {
+        if self.is_looking() {
             self.look_move(x, y);
             return;
         }

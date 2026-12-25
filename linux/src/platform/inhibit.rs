@@ -83,7 +83,16 @@ impl Inhibitor {
             match update {
                 Update::Opening => inner.has_media.set(false),
                 Update::Loaded(info) => inner.loaded(info),
-                Update::State | Update::Ended(_) | Update::Failed(_) | Update::Error(_) => {}
+                // A refusal leaves the file that plays in place: it holds the session as before.
+                Update::OpenFailed { failure, .. } if failure.keeps_file() => {
+                    inner.has_media.set(controller.media().is_some())
+                }
+                Update::State
+                | Update::Ended(_)
+                | Update::Failed(_)
+                | Update::Error(_)
+                | Update::PlayFailed { .. }
+                | Update::OpenFailed { .. } => {}
                 _ => return,
             }
             inner.update(controller);

@@ -5,9 +5,9 @@ description: Small per-OS services the apps need around playback: sleep inhibiti
 tags: [platform, sleep-inhibit, taskbar, logging, timing, portal, mime]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T17:45:05+01:00
+timestamp: 2026-12-25T22:44:20+01:00
 covers: [windows/src/platform.rs, windows/src/platform/clipboard.rs, windows/src/platform/logging.rs, windows/src/platform/power.rs, windows/src/platform/show_in_folder.rs, windows/src/platform/sleep_guard.rs, windows/src/platform/timing.rs, windows/src/platform/taskbar.rs, windows/src/platform/taskbar/**, windows/src/platform/util.rs, windows/src/platform/util/**, windows/kit/src/platform.rs, windows/kit/src/platform/**, macos/Sources/Lanterna/platform/Log.swift, macos/ffi/src/logging.rs, macos/ffi/src/logging/**, macos/Sources/Lanterna/platform/SleepInhibitor.swift, macos/Sources/Lanterna/platform/Timing.swift, macos/Tests/LanternaTests/media_session/SleepInhibitorTests.swift, linux/src/platform.rs, linux/src/platform/**]
-src_hash: 3b0a90e23233
+src_hash: 91e7d2b08f02
 ---
 PURPOSE: OS-facing helpers that are not UI and not core: suspend or shut down the PC for the sleep timer (`platform::power::Power`, Windows only; `SetSuspendState` and `shutdown.exe /s /t 0`; tests use a recording fake), keep the machine awake while playing, show progress and prev/play/next on the Windows taskbar, write logs, measure startup (`--measure`), resolve Flatpak document-portal paths, keep the desktop MIME list in step with the core's formats, plus small Win32 string/geometry helpers. Each platform has its own implementation; no shared core code.
 ENTRY:
@@ -35,6 +35,7 @@ CONTRACT:
 - windows/kit/src/platform: `Apartment` (COM init guard), `encode_hex` (hex.rs is `#[path]`-included by windows/setup/build.rs, so it stays dependency-free), `utf16`/`wide`, `Rect` (core's, re-exported), language getters re-exported from kit i18n. Used by app and installer.
 RULES:
 - Windows `SetThreadExecutionState` is per thread: guards counted in thread-local `HELD`, applied state is the sum; create and drop on the UI thread.
+- Linux inhibit holds again after a refused open (the file that plays stays; `Update::OpenFailed` with `keeps_file`).
 - Linux inhibit through `GtkApplication::inhibit` (session manager, desktop portal in sandbox: no extra Flatpak permission); flags the session refuses are not asked again until what is wanted changes; closing the window releases and blocks new holds. Audio keeps only suspend, like mpv's `stop-screensaver`.
 - macOS: libmpv's render API leaves sleep to the embedder → app holds `ProcessInfo.beginActivity`: playing video = `.idleDisplaySleepDisabled` + `.idleSystemSleepDisabled`, playing audio-only = `.idleSystemSleepDisabled` (display may sleep), paused/ended/closed nothing (`SleepInhibitor.hold(for:)`, tested).
 - Taskbar: state change sent at once; value-only change at most every 500 ms (`PROGRESS_INTERVAL`); `ProgressGate::reset` when the shell recreates the button (`register_messages`, `is_button_created`); button `HICON`s render from the shared `Icon` vector paths (`SkipPrevious`, `PlayArrow`/`Pause`, `SkipNext`) via Direct2D `ID2D1DCRenderTarget` + `GdiFlush`, keeping premultiplied BGRA pixels in a 32-bpp DIB and an alpha-derived WORD-aligned 1-bpp mask.

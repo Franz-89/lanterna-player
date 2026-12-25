@@ -82,6 +82,7 @@ mod image_view;
 mod level;
 mod load;
 mod log_colors;
+mod look_motion;
 mod media_info;
 mod mirror;
 mod model_view;
@@ -390,6 +391,7 @@ impl Player {
                 track: None,
                 dynamic: None,
             }),
+            look: Mutex::default(),
             v360_apply: Mutex::new(()),
             still_options: Mutex::default(),
             still_drawn: AtomicBool::new(false),

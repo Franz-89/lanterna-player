@@ -4,7 +4,7 @@ import LanternaCore
 /// The 360 orientation sphere: a round glass widget at the top right of the video showing the three world
 /// axes as the viewer sees them (X right in red, Y up in green, Z the front of the video in blue). The world
 /// is turned by the current view and seen from outside along the line of sight. Clicking it resets
-/// the view. The drawing follows `windows/src/view360/orient_sphere.rs`; the numbers are the core's (`orientScene`).
+/// the view. The shapes and their order are the core's (`orientPlan`); this view only paints them.
 ///
 /// The glass is a retained layer painted once; only the content is redrawn, and only when the view
 /// changed, the pointer entered or left, or the controls fade back in.
@@ -136,7 +136,7 @@ final class OrientSphereView: NSView {
     }
 }
 
-/// The drawing of the sphere: silhouette, horizon and meridian rings, the three axes and the front letter.
+/// The painting of the sphere's shapes (silhouette, rings, axes, front letter), clipped to the round glass.
 private final class OrientContent: NSView {
     var state: ViewState? {
         didSet { dirty() }
@@ -166,121 +166,44 @@ private final class OrientContent: NSView {
         if visible { needsDisplay = true } else { stale = true }
     }
 
-    private static let red = NSColor(srgbRed: 1.0, green: 0.40, blue: 0.40, alpha: 1)
-    private static let green = NSColor(srgbRed: 0.42, green: 0.88, blue: 0.48, alpha: 1)
-    private static let blue = NSColor(srgbRed: 0.42, green: 0.66, blue: 1.0, alpha: 1)
-
-    private struct Arm {
-        var end: SeenVector
-        var colour: NSColor
-        var positive: Bool
-        var isFront: Bool
+    private static func colour(_ ink: OrientInk, _ alpha: Float) -> NSColor {
+        switch ink {
+        case .rgb(let r, let g, let b): NSColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(alpha))
+        case .text: Theme.text
+        case .hoverBg: Theme.hoverBg
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let state, let context = NSGraphicsContext.current?.cgContext else { return }
-        let d = bounds.width, mid = d / 2
         // The content stays inside the round glass.
         context.addEllipse(in: bounds)
         context.clip()
-        if hovered {
-            context.setFillColor(Theme.hoverBg.cgColor)
-            context.fillEllipse(in: CGRect(x: 1.5, y: 1.5, width: d - 3, height: d - 3))
-        }
-        // a soft light from the upper left, so the disc reads as a ball
-        let glow = [NSColor.white.withAlphaComponent(0.10).cgColor, NSColor.white.withAlphaComponent(0).cgColor] as CFArray
-        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glow, locations: [0, 1]) {
-            context.drawRadialGradient(
-                gradient, startCenter: CGPoint(x: mid * 0.78, y: mid * 0.74), startRadius: 0,
-                endCenter: CGPoint(x: mid * 0.78, y: mid * 0.74), endRadius: mid * 1.15, options: [])
-        }
-        let radius = mid * 0.70
-        let scene = orientScene(yaw: state.yaw, pitch: state.pitch, roll: state.roll)
-        func at(_ s: SeenVector) -> CGPoint { CGPoint(x: mid + CGFloat(s.x) * radius, y: mid - CGFloat(s.y) * radius) }
-        func line(_ a: CGPoint, _ b: CGPoint, _ width: CGFloat, _ colour: NSColor) {
-            context.setStrokeColor(colour.cgColor)
-            context.setLineWidth(width)
-            context.move(to: a)
-            context.addLine(to: b)
-            context.strokePath()
-        }
-        let edge = NSColor.white
-        // silhouette of the sphere
-        let rim = 72
-        for i in 0..<rim {
-            let a = Double(i) / Double(rim) * 2 * .pi, b = Double(i + 1) / Double(rim) * 2 * .pi
-            line(
-                CGPoint(x: mid + CGFloat(cos(a)) * radius, y: mid - CGFloat(sin(a)) * radius),
-                CGPoint(x: mid + CGFloat(cos(b)) * radius, y: mid - CGFloat(sin(b)) * radius), 1.0, edge.withAlphaComponent(0.20))
-        }
-        // great circles: the horizon (equator) and one meridian through the front and the top
-        func segments(_ points: [SeenVector]) -> [(SeenVector, SeenVector)] { (0..<(points.count - 1)).map { (points[$0], points[$0 + 1]) } }
-        let horizon = segments(scene.horizon)
-        let meridian = segments(scene.meridian)
-        func ring(_ segments: [(SeenVector, SeenVector)], front: Bool, width: CGFloat, alpha: CGFloat) {
-            for (i, (a, b)) in segments.enumerated() {
-                let near = (a.z + b.z) * 0.5 >= 0
-                if near != front { continue }
-                // the far half is dashed
-                if !front && i % 2 == 1 { continue }
-                line(at(a), at(b), width, edge.withAlphaComponent(alpha))
+        for shape in orientPlan(yaw: state.yaw, pitch: state.pitch, roll: state.roll, diameter: Float(bounds.width), hot: hovered) {
+            switch shape {
+            case .glow(let cx, let cy, let r, let alpha):
+                let colours = [NSColor.white.withAlphaComponent(CGFloat(alpha)).cgColor, NSColor.white.withAlphaComponent(0).cgColor] as CFArray
+                if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colours, locations: [0, 1]) {
+                    let centre = CGPoint(x: CGFloat(cx), y: CGFloat(cy))
+                    context.drawRadialGradient(gradient, startCenter: centre, startRadius: 0, endCenter: centre, endRadius: CGFloat(r), options: [])
+                }
+            case .disc(let cx, let cy, let r, let ink, let alpha):
+                context.setFillColor(Self.colour(ink, alpha).cgColor)
+                let (x, y, radius) = (CGFloat(cx), CGFloat(cy), CGFloat(r))
+                context.fillEllipse(in: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius))
+            case .line(let ax, let ay, let bx, let by, let width, let ink, let alpha):
+                context.setStrokeColor(Self.colour(ink, alpha).cgColor)
+                context.setLineWidth(CGFloat(width))
+                context.move(to: CGPoint(x: CGFloat(ax), y: CGFloat(ay)))
+                context.addLine(to: CGPoint(x: CGFloat(bx), y: CGFloat(by)))
+                context.strokePath()
+            case .letter(let x, let y, let ink, let alpha):
+                let letter = NSAttributedString(
+                    string: Strings.text(.compassNorth),
+                    attributes: [.font: Theme.compassFont, .foregroundColor: Self.colour(ink, alpha)])
+                let size = letter.size()
+                letter.draw(at: CGPoint(x: CGFloat(x) - size.width / 2, y: CGFloat(y) - size.height / 2))
             }
         }
-        let arms = scene.arms.map { arm in
-            let colour: NSColor
-            switch arm.axis {
-            case .x: colour = Self.red
-            case .y: colour = Self.green
-            case .z: colour = Self.blue
-            }
-            return Arm(end: arm.end, colour: colour, positive: arm.positive, isFront: arm.axis == .z)
-        }
-        let centre = CGPoint(x: mid, y: mid)
-        var frontTip: (point: CGPoint, alpha: CGFloat)?
-        func drawArm(_ arm: Arm) {
-            // 0 far .. 1 near
-            let near = CGFloat(min(max(arm.end.z * 0.5 + 0.5, 0), 1))
-            let alpha = 0.55 + 0.45 * near
-            if arm.positive {
-                let tip = at(arm.end)
-                line(centre, tip, 1.7, arm.colour.withAlphaComponent(alpha))
-                let r = 2.0 + 0.9 * near
-                context.setFillColor(arm.colour.withAlphaComponent(alpha).cgColor)
-                context.fillEllipse(in: CGRect(x: tip.x - r, y: tip.y - r, width: 2 * r, height: 2 * r))
-                if arm.isFront { frontTip = (tip, alpha) }
-            } else {
-                // negative ends are short faint stubs
-                let stub = SeenVector(x: arm.end.x * 0.34, y: arm.end.y * 0.34, z: arm.end.z)
-                line(centre, at(stub), 1.2, arm.colour.withAlphaComponent(0.34 * alpha))
-            }
-        }
-        // depth order: the far half of the sphere (rings, then arms) first, the near half over it
-        ring(meridian, front: false, width: 1.0, alpha: 0.16)
-        ring(horizon, front: false, width: 1.0, alpha: 0.30)
-        for arm in arms where arm.end.z < 0 { drawArm(arm) }
-        ring(meridian, front: true, width: 1.0, alpha: 0.26)
-        ring(horizon, front: true, width: 1.2, alpha: 0.48)
-        for arm in arms where arm.end.z >= 0 { drawArm(arm) }
-
-        // the front letter stays next to the forward tip so that the front is always identifiable
-        if let (tip, alpha) = frontTip {
-            let dx = tip.x - mid, dy = tip.y - mid
-            let length = hypot(dx, dy)
-            let (ux, uy) = length > 4 ? (dx / length, dy / length) : (0.7, -0.7)
-            let off: CGFloat = 7.5
-            var lx = tip.x + ux * off, ly = tip.y + uy * off
-            let limit = mid - 8
-            let ox = lx - mid, oy = ly - mid
-            let l = hypot(ox, oy)
-            if l > limit { lx = mid + ox / l * limit; ly = mid + oy / l * limit }
-            let letter = NSAttributedString(
-                string: Strings.text(.compassNorth),
-                attributes: [.font: Theme.compassFont, .foregroundColor: Self.blue.withAlphaComponent(max(alpha, 0.65))])
-            let size = letter.size()
-            letter.draw(at: CGPoint(x: lx - size.width / 2, y: ly - size.height / 2))
-        }
-        // the centre of the sphere
-        context.setFillColor(Theme.text.cgColor)
-        context.fillEllipse(in: CGRect(x: mid - 1.5, y: mid - 1.5, width: 3, height: 3))
     }
 }

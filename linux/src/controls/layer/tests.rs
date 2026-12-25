@@ -227,7 +227,7 @@ pub(crate) fn render_png(dir: &str) {
         ("turned", 60.0, 25.0, 10.0, false),
         ("back-hot", 180.0, -30.0, 0.0, true),
     ] {
-        let view = OrientView {
+        let view = ViewState {
             yaw,
             pitch,
             roll,
@@ -240,7 +240,7 @@ pub(crate) fn render_png(dir: &str) {
         });
     }
     let mut m = model(AbLoop::Off);
-    m.orient = Some(OrientView {
+    m.orient = Some(ViewState {
         yaw: 60.0,
         pitch: 25.0,
         roll: 10.0,

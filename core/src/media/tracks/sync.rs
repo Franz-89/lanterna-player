@@ -14,7 +14,13 @@ use crate::speech::source::{self, TrackSource};
 use crate::speech::srt;
 
 mod alignment;
+mod runner;
 use super::pcm;
+
+pub use runner::{
+    RunId, StartError, SyncApplied, SyncEvent, SyncFacts, SyncFailure, SyncHost, SyncJob,
+    SyncOutcome, SyncReady, SyncRunner, can_sync_subtitles,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_TIMELINE: f64 = 12.0 * 3600.0;

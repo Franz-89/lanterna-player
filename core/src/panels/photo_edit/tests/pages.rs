@@ -39,6 +39,36 @@ fn overwriting_asks_first_with_the_keyboard_on_cancel() {
 }
 
 #[test]
+fn only_the_texts_that_come_or_change_are_spoken() {
+    let mut b = changed();
+    let before = b.panel.spoken();
+    assert!(
+        before.iter().all(|(id, _)| id.is_spoken()),
+        "a part that is not a text to read is left out"
+    );
+    b.panel.ask_overwrite(Ok(vec![Dropped::Xmp]));
+    let after = b.panel.spoken();
+    let said = newly_spoken(&before, &after);
+    assert!(!said.is_empty());
+    assert!(said.contains(&b.part(PartId::PageText).name));
+    assert!(newly_spoken(&after, &b.panel.spoken()).is_empty(), "once");
+}
+
+#[test]
+fn a_text_whose_words_changed_is_spoken_again() {
+    let before = vec![
+        (PartId::Message, "a".to_owned()),
+        (PartId::Saving, "s".to_owned()),
+    ];
+    let after = vec![
+        (PartId::Message, "b".to_owned()),
+        (PartId::Saving, "s".to_owned()),
+    ];
+    assert_eq!(newly_spoken(&before, &after), ["b"]);
+    assert_eq!(newly_spoken(&[], &before), ["a", "s"]);
+}
+
+#[test]
 fn a_file_that_is_not_overwritten_says_why() {
     let mut b = Bench::with(SIZE, Err(Refusal::MotionPhoto), TALL);
     let out = b.panel.set_value(PartId::Contrast, 20.0);

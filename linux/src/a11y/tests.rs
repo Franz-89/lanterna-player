@@ -3,7 +3,7 @@ use crate::controls::model::BarView;
 use crate::input::text_of;
 use crate::panels::about::{AboutPanel, Component};
 use crate::panels::settings::{PanelKind, Row, RowId, test_panel};
-use crate::view360::orient_sphere::OrientView;
+use lanterna_core::ViewState;
 use lanterna_core::controls::BarFacts;
 
 fn playing() -> Model {
@@ -283,7 +283,7 @@ fn the_audio_window_names_its_title_details_and_player_controls() {
 #[test]
 fn orient_sphere_is_a_reset_button_with_the_heading() {
     let mut m = playing();
-    m.orient = Some(OrientView {
+    m.orient = Some(ViewState {
         yaw: -90.0,
         pitch: 0.0,
         roll: 0.0,
