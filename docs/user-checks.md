@@ -430,17 +430,22 @@ Short checks on real devices. Everything below should look and behave as before.
 
 ### Level with Windows after 1.0.0
 
-macOS (none of these was tried in the running app):
+macOS (tried in the running app on 2026-12-25, in the background on an isolated copy; the open lines are what could not be tried that way):
 
-- [ ] With the window in the Dock, open a video from Finder: the window comes back with it.
-- [ ] Sleep timer "Sleep the Mac", window in the Dock: at the end the window comes back with the question, and Cancel keeps the Mac on.
-- [ ] Press Tab during playback: the bar stays. Click the video or press Esc: it hides again after a moment, also in full screen.
-- [ ] Window size Custom, first run: two videos of different shape one after the other both fit the window. Then drag the window by its title bar, or snap it to half of the screen: the next video leaves it alone. The green button and a display unplugged do not count as a choice.
+- [x] With the window in the Dock, open a video from outside the app (tried with the `open` command, which sends the same request as Finder): the window comes back with it.
+- [x] Sleep timer "Sleep the Mac", window in the Dock: at the end the window comes back with the question, and Cancel sends no sleep request (the request itself was replaced by a log line for the try).
+- [ ] The same timer left to run out: the Mac really goes to sleep.
+- [x] Press Tab during playback until a control has the focus ring (with the bar hidden the first Tab only shows it): the bar stays. Press Esc: it hides again after a moment.
+- [ ] The same in full screen, and with a click on the video instead of Esc.
+- [x] Window size Custom, first run: videos of different shape one after the other all fit the window. Then snap it to half of the screen: the next video leaves it alone.
+- [ ] Window size Custom: drag the window by its title bar: the next video leaves it alone. The green button and a display unplugged do not count as a choice.
+- [x] Mute, then press the down arrow on the speaker button reached with Tab: it stays muted. The up arrow brings the sound back.
 - [ ] Mute, then press the down arrow on the volume slider reached with Tab, or lower it with VoiceOver: it stays muted.
-- [ ] Open Settings and press D (clearer dialogue): the row changes.
+- [x] Open Settings and press D (clearer dialogue): the row changes.
 - [ ] Right-click with Settings, Playlist or Statistics open: the panel closes and the menu opens. A Control-click on a bar button only closes the panel.
-- [ ] Rest the pointer on Skip and on Next episode: the tooltip sits above the button. Let the countdown end, also in Picture-in-Picture: the next episode starts.
-- [ ] On a Mac that never searched for TVs, right-click the video: no question about the local network. Open "Cast to TV" there: now macOS asks, and the TVs appear.
+- [x] Let the countdown of Next episode end, also in Picture-in-Picture (files longer than 30 seconds): the next episode starts.
+- [ ] Rest the pointer on Skip and on Next episode: the tooltip sits above the button.
+- [ ] On a Mac that never searched for TVs, right-click the video: no question about the local network. Open "Cast to TV" there: now macOS asks, and the TVs appear. During the try of 2026-12-25 one search started by itself, just after a video was opened with the window in the Dock; it did not happen again and the cause is not known, so look for a question that comes without opening "Cast to TV".
 
 Linux (tried on a virtual screen, not on a real desktop):
 
@@ -452,6 +457,7 @@ Linux (tried on a virtual screen, not on a real desktop):
 - [ ] macOS and Windows: with a video in full screen, go to one of another shape, then leave full screen: the window takes the new shape once, without a second jump. The same with a maximised (zoomed) window and with Picture in Picture.
 - [ ] macOS: change "Window size" in the settings with a video open: the window follows at once; in full screen it follows on return; Custom leaves it alone.
 - [ ] macOS: force an aspect ratio, then open Picture in Picture: the small window has that shape, and follows when the ratio changes.
+- [x] macOS: one 360 video with two subtitles: both show flat, the second smaller and above the first, and stay flat while the view turns (tried on 2026-12-25).
 - [ ] macOS: open a 360 video with subtitles, then another one: the text is flat at the bottom, never bent with the picture, and rises with the bar. A flat video after it has its normal subtitles. Linux: the same with two 360 videos in a row. On both, choose a second subtitle: it shows flat and smaller above the first one, and Position moves it.
 - [ ] macOS: the long hints in the settings are read whole, and nothing overlaps while the panel scrolls.
 - [ ] macOS: while casting to a TV, press the right arrow three times quickly: the TV jumps three steps.
