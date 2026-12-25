@@ -297,7 +297,9 @@ const REFUSED: [&str; 6] = [
     "Can't write packet with unknown timestamp",
 ];
 /// The same lines follow these, which are of the disk and not of the file.
-const OF_THE_DISK: [&str; 4] = [
+const OF_THE_DISK: [&str; 5] = [
+    // More than 4 GB on FAT32, as Linux says it.
+    "File too large",
     "Input/output error",
     "Permission denied",
     "No such file or directory",

@@ -5,9 +5,9 @@ description: The cast mode of an app window in core (Cast and its pure reducer, 
 tags: [cast, controller, state-machine]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:26:38+01:00
+timestamp: 2026-12-25T14:56:22+01:00
 covers: [core/src/cast/session.rs, core/src/cast/session/**, core/src/cast/interfaces.rs, core/src/cast/interfaces/**, core/tests/cast_session.rs, core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
-src_hash: 1a7ae89703c6
+src_hash: 494f7cfbb090
 ---
 PURPOSE: cast the open file to one DLNA TV and turn the window into its remote control. Core holds everything that is the same on Windows, macOS and Linux; the apps keep texts, menus, timers, the event queue and the step before a start (Windows firewall).
 ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastSource`, `ControllerConfig`, `FfmpegObserver`)

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use super::*;
-use crate::common::process::{run_capture, run_capture_cancellable};
+use crate::common::process::{TIMED_OUT, run_capture, run_capture_cancellable};
 
 /// Longest a probe encode may take.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -131,17 +131,37 @@ pub(crate) fn caps_from_results(results: &[(ProbeCase, bool)]) -> EncoderCaps {
     )
 }
 
+/// What the encoders said of themselves.
+pub(super) fn answer(found: &[(ProbeCase, Result<(), String>)]) -> Answer {
+    let results: Vec<_> = found
+        .iter()
+        .map(|(case, result)| (*case, result.is_ok()))
+        .collect();
+    let caps = caps_from_results(&results);
+    let late = |result: &Result<(), String>| {
+        result
+            .as_ref()
+            .is_err_and(|error| error.starts_with(TIMED_OUT))
+    };
+    match found.iter().any(|(_, result)| late(result)) {
+        true => Answer::Partly(caps),
+        false => Answer::Whole(caps),
+    }
+}
+
 impl EncoderCaps {
     /// Finds out which hardware encoders work on this PC: each one the build has is tried once with a tiny
-    /// encode (timeout 10 s), all at the same time. Takes a fraction of a second; the UI should cache the
-    /// result. An `ffmpeg` that cannot run gives no encoders at all.
+    /// encode (timeout 10 s), all at the same time. Takes a fraction of a second, each time it is called: the
+    /// answer that is kept is that of [`shared_caps`]. An `ffmpeg` that cannot run gives no encoders at all.
     pub fn probe(ffmpeg: &Path) -> EncoderCaps {
-        EncoderCaps::try_probe(ffmpeg).unwrap_or_default()
+        match EncoderCaps::try_probe(ffmpeg) {
+            Answer::Nothing => EncoderCaps::default(),
+            Answer::Partly(caps) | Answer::Whole(caps) => caps,
+        }
     }
 
-    /// [`EncoderCaps::probe`], with nothing when the encoders could not even be listed, as on a
-    /// computer too busy to answer in time.
-    pub(super) fn try_probe(ffmpeg: &Path) -> Option<EncoderCaps> {
+    /// [`EncoderCaps::probe`], saying how much of an answer it is.
+    pub(super) fn try_probe(ffmpeg: &Path) -> Answer {
         let list = match run_capture(
             ffmpeg,
             &["-hide_banner", "-encoders"].map(OsString::from),
@@ -149,28 +169,28 @@ impl EncoderCaps {
         ) {
             Ok(out) => String::from_utf8_lossy(&out).into_owned(),
             Err(e) => {
-                log::warn!("cast: cannot list the encoders: {e}");
-                return None;
+                log::warn!("encoders: cannot list the encoders: {e}");
+                return Answer::Nothing;
             }
         };
         let cases = probe_cases(&parse_encoder_list(&list));
-        let results: Vec<(ProbeCase, bool)> = thread::scope(|scope| {
+        let results: Vec<_> = thread::scope(|scope| {
             let handles: Vec<_> = cases
                 .iter()
                 .map(|case| {
                     scope.spawn(move || {
                         let result = case.run(ffmpeg, &AtomicBool::new(false));
                         if let Err(e) = &result {
-                            log::debug!("cast: probe {:?} failed: {e}", case);
+                            log::debug!("encoders: probe {:?} failed: {e}", case);
                         }
-                        (*case, result.is_ok())
+                        (*case, result)
                     })
                 })
                 .collect();
             handles.into_iter().filter_map(|h| h.join().ok()).collect()
         });
-        let caps = caps_from_results(&results);
-        log::info!("cast: encoders {caps:?}");
-        Some(caps)
+        let answer = answer(&results);
+        log::info!("encoders: {answer:?}");
+        answer
     }
 }

@@ -352,3 +352,42 @@ fn a_card_is_an_encoder_that_is_not_the_processor() {
         assert_eq!(caps.has_card(), !encoder.is_software(), "{encoder:?}");
     }
 }
+
+#[test]
+fn an_answer_that_took_too_long_stands_for_a_while_only() {
+    let ffmpeg = Path::new("busy/ffmpeg");
+    let amf = EncoderCaps::default().with(HwEncoder::Amf, HwSupport::FULL);
+    let partly = |_: &Path| Answer::Partly(EncoderCaps::default());
+    let cache = CapsCache::new();
+    assert_eq!(*cache.get(ffmpeg, partly), EncoderCaps::default());
+    // A card that hangs costs its ten seconds once in a while, not for each file.
+    assert_eq!(*cache.get(ffmpeg, |_| amf), EncoderCaps::default());
+    let cache = CapsCache {
+        partly_for: Duration::ZERO,
+        ..CapsCache::new()
+    };
+    assert_eq!(*cache.get(ffmpeg, partly), EncoderCaps::default());
+    assert_eq!(*cache.get(ffmpeg, |_| amf), amf);
+    assert_eq!(*cache.get(ffmpeg, partly), amf);
+}
+
+#[test]
+fn an_encoder_that_does_not_answer_in_time_makes_the_answer_partial() {
+    let case = |encoder| ProbeCase {
+        encoder,
+        codec: OutVideo::H264,
+        ten_bit: false,
+    };
+    let (amf, mf) = (case(HwEncoder::Amf), case(HwEncoder::MediaFoundation));
+    let caps = EncoderCaps::default().with(HwEncoder::Amf, HwSupport::H264_ONLY);
+    for (error, expected) in [
+        (
+            "ffmpeg failed (exit code: 1): no such encoder",
+            Answer::Whole(caps),
+        ),
+        ("timed out after 10 s", Answer::Partly(caps)),
+    ] {
+        let found = [(amf, Ok(())), (mf, Err(error.to_string()))];
+        assert_eq!(answer(&found), expected, "{error}");
+    }
+}

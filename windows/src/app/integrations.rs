@@ -120,7 +120,6 @@ impl App {
         })
     }
 
-    /// Mirrors the playback state to the shell. Cheap when nothing changed.
     /// What the playback wants kept awake.
     fn wanted_hold(&self) -> Option<Hold> {
         hold_for_profile(
@@ -137,6 +136,7 @@ impl App {
         self.cast.mode.is_casting() || self.wanted_hold() == Some(Hold::Display)
     }
 
+    /// Mirrors the playback state to the shell. Cheap when nothing changed.
     pub(crate) fn sync_integrations(&mut self) {
         self.convert_playing();
         let iconic = !self.media_preview_allowed();

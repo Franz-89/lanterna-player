@@ -21,6 +21,8 @@ fn a_refusal_of_the_muxer_is_told_from_a_fault_of_the_disk() {
     let gone = "[out#0/mp4 @ 0x2] Error muxing a packet\n\
         [out#0/mp4 @ 0x2] Error writing trailer: Input/output error\n";
     assert_eq!(refused(gone.as_bytes()), None);
+    let large = "[vost#0:0/copy @ 0x1] Error submitting a packet to the muxer: File too large\n";
+    assert_eq!(refused(large.as_bytes()), None);
     assert_eq!(
         refused(b"[libsvtav1 @ 0x1] Error setting encoder parameters"),
         None

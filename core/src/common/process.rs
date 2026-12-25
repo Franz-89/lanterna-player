@@ -34,6 +34,8 @@ pub(crate) fn run_capture(
 
 /// What [`run_capture_cancellable`] says when `cancel` ended the run.
 pub(crate) const CANCELLED: &str = "cancelled";
+/// How the error of a run that took longer than it may begins.
+pub(crate) const TIMED_OUT: &str = "timed out";
 
 /// What [`run_progress_seen`] says when the pictures it reads are enough for its caller.
 pub(crate) const ENOUGH: &str = "enough";
@@ -195,7 +197,7 @@ fn run_pipes<T: Send + 'static>(
             Ok(None) if cancel.load(Ordering::SeqCst) => break Err(CANCELLED.to_string()),
             Ok(None) if countdown.over(Instant::now()) => {
                 break Err(format!(
-                    "timed out after {} s",
+                    "{TIMED_OUT} after {} s",
                     limits.timeout.as_secs_f32()
                 ));
             }

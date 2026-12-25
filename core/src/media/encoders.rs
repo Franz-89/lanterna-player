@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod probe;
 #[cfg(test)]
@@ -15,7 +15,7 @@ mod tests;
 pub(crate) use probe::{ProbeCase, parse_encoder_list};
 
 /// What `ffmpeg` can encode with on this computer, found out once for each path and kept until Lanterna
-/// closes, also when nothing works. Slow the first time: call it from a worker. Callers that ask while that
+/// closes, also when nothing works; for a minute only where an encoder did not answer in time. Slow the first time: call it from a worker. Callers that ask while that
 /// probe runs wait for it.
 pub fn shared_caps(ffmpeg: &Path) -> &'static EncoderCaps {
     CACHE.get(ffmpeg, EncoderCaps::try_probe)
@@ -36,25 +36,58 @@ static CACHE: CapsCache = CapsCache::new();
 static NOT_LISTED: EncoderCaps =
     EncoderCaps::new(HwSupport::NONE, HwSupport::NONE, HwSupport::NONE);
 
-/// The answer for one `ffmpeg`, locked while it is being found out.
-type Found = Mutex<Option<&'static EncoderCaps>>;
+/// How long an [`Answer::Partly`] stands: a card that hangs takes ten seconds each time it is asked.
+const PARTLY_FOR: Duration = Duration::from_secs(60);
+
+/// What a probe found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// The encoders could not even be listed.
+    Nothing,
+    /// An encoder did not answer in time, as on a computer that is too busy.
+    Partly(EncoderCaps),
+    Whole(EncoderCaps),
+}
+
+impl From<EncoderCaps> for Answer {
+    fn from(caps: EncoderCaps) -> Answer {
+        Answer::Whole(caps)
+    }
+}
+
+impl From<Option<EncoderCaps>> for Answer {
+    fn from(caps: Option<EncoderCaps>) -> Answer {
+        caps.map_or(Answer::Nothing, Answer::Whole)
+    }
+}
+
+/// The answer for one `ffmpeg`, with when it was given if it stands for a while only. Locked while it is
+/// being found out.
+type Found = Mutex<Option<(&'static EncoderCaps, Option<Instant>)>>;
 
 /// One result for each `ffmpeg`. The list is locked only to find an entry, never while probing.
-struct CapsCache(Mutex<Vec<(PathBuf, &'static Found)>>);
+struct CapsCache {
+    known: Mutex<Vec<(PathBuf, &'static Found)>>,
+    /// [`PARTLY_FOR`], but in tests.
+    partly_for: Duration,
+}
 
 impl CapsCache {
     const fn new() -> CapsCache {
-        CapsCache(Mutex::new(Vec::new()))
+        CapsCache {
+            known: Mutex::new(Vec::new()),
+            partly_for: PARTLY_FOR,
+        }
     }
 
     /// A probe that gives nothing is not kept: the next call tries again.
-    fn get<P: Into<Option<EncoderCaps>>>(
+    fn get<P: Into<Answer>>(
         &self,
         ffmpeg: &Path,
         probe: impl FnOnce(&Path) -> P,
     ) -> &'static EncoderCaps {
         let entry = {
-            let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
             match known.iter().find(|(path, _)| path == ffmpeg) {
                 Some((_, entry)) => *entry,
                 None => {
@@ -66,17 +99,23 @@ impl CapsCache {
             }
         };
         let mut found = entry.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(caps) = *found {
+        if let Some((caps, given)) = *found
+            && given.is_none_or(|given| given.elapsed() < self.partly_for)
+        {
             return caps;
         }
-        match probe(ffmpeg).into() {
-            // Kept like the entry.
-            Some(caps) => found.insert(Box::leak(Box::new(caps))),
-            None => &NOT_LISTED,
-        }
+        let (caps, given) = match probe(ffmpeg).into() {
+            Answer::Nothing => return &NOT_LISTED,
+            Answer::Partly(caps) => (caps, Some(Instant::now())),
+            Answer::Whole(caps) => (caps, None),
+        };
+        // Lives like the entry; one that stands for a while leaves a few bytes behind.
+        let caps: &'static EncoderCaps = Box::leak(Box::new(caps));
+        *found = Some((caps, given));
+        caps
     }
 
-    fn get_unless<P: Into<Option<EncoderCaps>>>(
+    fn get_unless<P: Into<Answer>>(
         &'static self,
         ffmpeg: &Path,
         cancel: &AtomicBool,
