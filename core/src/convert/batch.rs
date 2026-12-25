@@ -21,15 +21,15 @@ use super::output::{Journal, Names, Reservation, Unfinished};
 use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
 use super::read::{MediaFacts, Reader};
 use super::video::args::{args, decodes_on_card};
-use super::video::gif::Gif;
+use super::video::gif::{self, Gif};
 use super::video::quality::Encoder;
 use super::video::{VideoEncode, VideoPlan};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Quality, Refusal};
 use super::{audio, start};
 use crate::common::priority;
 use crate::common::process::{
-    CANCELLED, DISK_FULL, ENCODER, MUXER, STALLED, STUCK, UNREADABLE, WORDLESS, file_arg,
-    run_progress, run_progress_fed, time_to_read,
+    CANCELLED, DISK_FULL, ENCODER, ENOUGH, MUXER, STALLED, STUCK, UNREADABLE, WORDLESS, file_arg,
+    run_progress_seen, time_to_read,
 };
 use crate::common::util::{folder, free_space, is_writable, lock};
 use crate::engine::mpv::MpvLib;
@@ -56,6 +56,8 @@ const PART: f32 = 0.99;
 const MOST_TURNS: usize = 5;
 /// How many times the decoder of the card may hang in a batch before it is left alone.
 const MOST_DECODER_HANGS: usize = 2;
+/// The share of the run of a GIF that reading its video takes.
+const READING: f64 = 0.75;
 /// The most the whole batch counts for until it has ended.
 const NEARLY: f32 = 0.999;
 
@@ -193,6 +195,7 @@ type Run = dyn Fn(
         &[Arc<[u8]>],
         Duration,
         &AtomicBool,
+        &dyn Fn(f64) -> Option<Duration>,
         &(dyn Fn(f64) + Sync),
     ) -> Result<(), String>
     + Send
@@ -210,10 +213,7 @@ impl Ffmpeg {
         Ffmpeg {
             program,
             pictures: Pictures::default(),
-            run: Box::new(|program, args, input, stall, cancel, on_time| match input {
-                [] => run_progress(program, args, stall, cancel, on_time),
-                input => run_progress_fed(program, args, input, stall, cancel, on_time),
-            }),
+            run: Box::new(run_progress_seen),
         }
     }
 
@@ -295,7 +295,16 @@ impl Writer for Ffmpeg {
         let mut args = vec![OsString::from("-i"), file_arg(source)];
         args.extend_from_slice(between);
         args.push(file_arg(output));
-        (self.run)(program, &args, &input, stall, cancel, on_time).map_err(unmade)?;
+        (self.run)(
+            program,
+            &args,
+            &input,
+            stall,
+            cancel,
+            &|_| Some(stall),
+            on_time,
+        )
+        .map_err(unmade)?;
         Ok(lost)
     }
 }
@@ -315,8 +324,31 @@ impl Ffmpeg {
         line.extend([OsString::from("-i"), file_arg(source)]);
         line.extend(between.output);
         line.push(file_arg(output));
-        let stall = stall_of_a_sound(fs::metadata(source).map_or(0, |m| m.len())) + gif.reading;
-        (self.run)(program, &line, &[], stall, cancel, on_time).map_err(unmade)?;
+        // The pictures read are most of the work, and the first part of the bar.
+        let length = f64::from(gif.length_ms) / 1000.0;
+        let choosing = Duration::from_secs(gif.choosing_secs.into());
+        let first = OnceLock::new();
+        let on_picture = |time: f64| {
+            let read = time - *first.get_or_init(|| time);
+            if read > gif::LONGEST {
+                return None;
+            }
+            on_time(read * READING);
+            // Nothing is told between the last picture and the first one written, while the colours
+            // are chosen.
+            Some(match read > length - 1.0 {
+                true => STALL + choosing,
+                false => STALL,
+            })
+        };
+        let written = |time: f64| on_time(length * READING + time * (1.0 - READING));
+        // Each picture is told of as it is read, so the limit is that of any other run.
+        (self.run)(program, &line, &[], STALL, cancel, &on_picture, &written).map_err(|error| {
+            match error.as_str() {
+                ENOUGH => Failure::Refused(Refusal::TooLongForGif).into(),
+                _ => unmade(error),
+            }
+        })?;
         Ok(Vec::new())
     }
 
@@ -360,7 +392,15 @@ impl Ffmpeg {
             line.extend([OsString::from("-i"), file_arg(source)]);
             line.extend(between.output);
             line.push(file_arg(output));
-            (self.run)(program, &line, &[], STALL, cancel, on_time)
+            (self.run)(
+                program,
+                &line,
+                &[],
+                STALL,
+                cancel,
+                &|_| Some(STALL),
+                on_time,
+            )
         })
         .map_err(|error| match error.as_str() {
             STALLED => Unmade::Hung { decoding },

@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use super::*;
 use crate::cast::media::{Container, Hdr, VideoCodec};
+use crate::common::process::ENOUGH;
 use crate::convert::paths;
 use crate::convert::video::quality::Encoder;
 use crate::convert::video::{VideoAction, VideoEncode};
@@ -825,7 +826,7 @@ fn ending_with(ending: Result<(), &'static str>) -> (Ffmpeg, Arc<Mutex<Vec<Durat
     let limits = Arc::new(Mutex::new(Vec::new()));
     let given = Arc::clone(&limits);
     let mut ffmpeg = Ffmpeg::new(Some(PathBuf::from("ffmpeg")));
-    ffmpeg.run = Box::new(move |_, _, _, stall, _, _| {
+    ffmpeg.run = Box::new(move |_, _, _, stall, _, _, _| {
         lock(&given).push(stall);
         ending.map_err(str::to_string)
     });
@@ -846,6 +847,82 @@ fn a_run_of_a_sound_is_given_the_time_of_its_whole_file() {
     let (ffmpeg, limits) = ending_with(Ok(()));
     ran(&ffmpeg, &Task::Ffmpeg(Vec::new()), 20_000_000).unwrap();
     assert_eq!(*lock(&limits), [Duration::from_secs(62)]);
+}
+
+/// A GIF of ten seconds of picture.
+fn a_gif() -> Task {
+    Task::Gif(Gif {
+        stream: 0,
+        rotation: 0,
+        deinterlace: false,
+        colour: Default::default(),
+        fast: true,
+        width: 1920,
+        height: 1080,
+        memory: 0,
+        length_ms: 10_000,
+        choosing_secs: 20,
+    })
+}
+
+#[test]
+fn the_run_of_a_gif_may_stand_still_no_longer_than_any_other() {
+    // Each picture read is told of.
+    let (ffmpeg, limits) = ending_with(Ok(()));
+    ran(&ffmpeg, &a_gif(), 20_000_000).unwrap();
+    assert_eq!(*lock(&limits), [STALL]);
+}
+
+#[test]
+fn once_the_last_picture_is_in_a_gif_is_given_the_time_to_choose_its_colours() {
+    let mut ffmpeg = Ffmpeg::new(Some(PathBuf::from("ffmpeg")));
+    ffmpeg.run = Box::new(|_, _, _, _, _, on_picture, _| {
+        assert_eq!(on_picture(0.0), Some(STALL));
+        assert_eq!(on_picture(8.9), Some(STALL));
+        assert_eq!(on_picture(9.5), Some(STALL + Duration::from_secs(20)));
+        Ok(())
+    });
+    ran(&ffmpeg, &a_gif(), 0).unwrap();
+}
+
+#[test]
+fn the_pictures_read_are_the_first_part_of_the_bar_of_a_gif() {
+    let mut ffmpeg = Ffmpeg::new(Some(PathBuf::from("ffmpeg")));
+    ffmpeg.run = Box::new(|_, _, _, _, _, on_picture, on_time| {
+        // The picture starts after its file does.
+        assert_eq!(on_picture(2.0), Some(STALL));
+        assert_eq!(on_picture(7.0), Some(STALL));
+        on_time(4.0);
+        Ok(())
+    });
+    let told = Mutex::new(Vec::new());
+    let dir = tempfile::tempdir().unwrap();
+    let cancel = AtomicBool::new(false);
+    ffmpeg
+        .write(
+            &a_gif(),
+            &dir.path().join("in"),
+            &dir.path().join("out"),
+            &cancel,
+            &|time| lock(&told).push(time),
+        )
+        .unwrap();
+    assert_eq!(*lock(&told), [0.0, 3.75, 8.5]);
+}
+
+#[test]
+fn a_picture_past_a_minute_ends_a_gif_without_a_file() {
+    let mut ffmpeg = Ffmpeg::new(Some(PathBuf::from("ffmpeg")));
+    ffmpeg.run = Box::new(|_, _, _, _, _, on_picture, _| {
+        assert_eq!(on_picture(2.0), Some(STALL));
+        assert!(on_picture(62.0).is_some());
+        match on_picture(62.2) {
+            Some(_) => Ok(()),
+            None => Err(ENOUGH.to_string()),
+        }
+    });
+    let failed = Err(Unmade::Failed(Failure::Refused(Refusal::TooLongForGif)));
+    assert_eq!(ran(&ffmpeg, &a_gif(), 0), failed);
 }
 
 #[test]
@@ -1155,7 +1232,8 @@ fn the_memory_of_a_gif_is_counted() {
         width: 3840,
         height: 2160,
         memory: 900_000_000,
-        reading: Duration::ZERO,
+        length_ms: 60_000,
+        choosing_secs: 0,
     };
     let work = Work {
         lane: Lane::Processor,

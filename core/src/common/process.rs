@@ -14,7 +14,9 @@ pub(crate) mod pcm;
 pub mod pdeathsig;
 mod progress;
 mod wait;
-pub(crate) use progress::{file_arg, run_progress, run_progress_fed, time_to_read};
+pub(crate) use progress::{file_arg, run_progress_seen, time_to_read};
+#[cfg(test)]
+pub(crate) use progress::{run_progress, run_progress_fed};
 use wait::{Countdown, Ending, Reaped};
 
 pub(crate) const STDERR_LIMIT: u64 = 64 * 1024;
@@ -33,29 +35,31 @@ pub(crate) fn run_capture(
 /// What [`run_capture_cancellable`] says when `cancel` ended the run.
 pub(crate) const CANCELLED: &str = "cancelled";
 
-/// What [`run_progress`] says when the work stopped advancing.
+/// What [`run_progress_seen`] says when the pictures it reads are enough for its caller.
+pub(crate) const ENOUGH: &str = "enough";
+/// What [`run_progress_seen`] says when the work stopped advancing.
 pub(crate) const STALLED: &str = "stalled";
 
-/// What [`run_progress`] says when the work stopped advancing and the process does not end either: it
+/// What [`run_progress_seen`] says when the work stopped advancing and the process does not end either: it
 /// was left behind, with its output open.
 pub(crate) const STUCK: &str = "stuck";
 
-/// What [`run_progress`] says when a volume it was writing to has no room left.
+/// What [`run_progress_seen`] says when a volume it was writing to has no room left.
 pub(crate) const DISK_FULL: &str = "disk full";
 
-/// What the error of [`run_progress`] starts with when a muxer refused a stream or its times; the
+/// What the error of [`run_progress_seen`] starts with when a muxer refused a stream or its times; the
 /// words of `ffmpeg` follow.
 pub(crate) const MUXER: &str = "muxer: ";
 
-/// What the error of [`run_progress`] starts with when the encoder of a video could not be opened, or
+/// What the error of [`run_progress_seen`] starts with when the encoder of a video could not be opened, or
 /// gave up later; its words follow.
 pub(crate) const ENCODER: &str = "encoder: ";
 
-/// What the error of [`run_progress`] starts with when `ffmpeg` ended without a word, as it does when
+/// What the error of [`run_progress_seen`] starts with when `ffmpeg` ended without a word, as it does when
 /// a driver it has loaded brings it down.
 pub(crate) const WORDLESS: &str = "ffmpeg failed (";
 
-/// What the error of [`run_progress`] starts with when an input could not be read to its end; the
+/// What the error of [`run_progress_seen`] starts with when an input could not be read to its end; the
 /// reason follows.
 pub(crate) const UNREADABLE: &str = "unreadable: ";
 

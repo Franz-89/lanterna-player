@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use super::wait::{Ending, Reaped, Turns};
 use super::{
-    CANCELLED, DISK_FULL, ENCODER, MUXER, STALLED, STDERR_LIMIT, STUCK, UNREADABLE, WORDLESS,
-    pdeathsig, spawn_adopted,
+    CANCELLED, DISK_FULL, ENCODER, ENOUGH, MUXER, STALLED, STDERR_LIMIT, STUCK, UNREADABLE,
+    WORDLESS, pdeathsig, spawn_adopted,
 };
 use crate::common::priority;
 
@@ -45,6 +45,8 @@ pub(crate) fn time_to_read(bytes: u64) -> Duration {
 struct Progress {
     out_time_us: Option<i64>,
     frame: Option<u64>,
+    /// The time, in seconds, of the last picture that a filter of the run has written of.
+    picture: Option<f64>,
     total_size: Option<u64>,
     /// It is the last report.
     ended: bool,
@@ -60,6 +62,10 @@ impl Progress {
         else {
             return;
         };
+        if line.starts_with("frame:") {
+            self.picture = picture_time(line).or(self.picture);
+            return;
+        }
         let Some((key, value)) = line.trim_end().split_once('=') else {
             return;
         };
@@ -76,6 +82,16 @@ impl Progress {
     fn seconds(&self) -> Option<f64> {
         self.out_time_us.map(|us| us.max(0) as f64 / 1e6)
     }
+}
+
+/// The time of a picture, from the line `frame:12   pts:12      pts_time:1` of the filter
+/// `metadata`.
+fn picture_time(line: &str) -> Option<f64> {
+    let (_, time) = line.split_once("pts_time:")?;
+    time.trim_end()
+        .parse()
+        .ok()
+        .filter(|time: &f64| time.is_finite())
 }
 
 /// The values of a report, and when it came.
@@ -173,8 +189,10 @@ fn read_progress(out: ChildStdout, reports: &Sender<Report>) {
     let mut line = Vec::new();
     let mut progress = Progress::default();
     while out.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+        let picture = progress.picture;
         progress.read(&line);
-        if line.starts_with(b"progress=") {
+        // Nothing else is said while pictures are read and nothing is written yet.
+        if line.starts_with(b"progress=") || progress.picture != picture {
             let report = Report {
                 at: Instant::now(),
                 values: progress,
@@ -319,7 +337,7 @@ fn read_error(stderr: &[u8]) -> Option<String> {
 }
 
 /// Runs ffmpeg to the end. No total limit: it is stopped when `out_time_us`, `frame` and
-/// `total_size` all stand still for `stall` ([`STALLED`], or [`STUCK`] when the process then does not
+/// `total_size` and the picture last written of all stand still for `stall` ([`STALLED`], or [`STUCK`] when the process then does not
 /// end), or when `cancel` is set ([`CANCELLED`]). Time asleep does not count. With
 /// `+faststart` the silence of the pass that moves the index has the time to read and write the file.
 /// `on_time` gets the seconds written so far, each time they grow, on the calling thread.
@@ -328,6 +346,7 @@ fn read_error(stderr: &[u8]) -> Option<String> {
 /// run is [`DISK_FULL`] when the volume of an output filled up, [`ENCODER`] and its words when the
 /// encoder of a video could not be opened or gave up, [`MUXER`] and its words when a muxer refused a
 /// stream or its times, else the last line of stderr, or [`WORDLESS`] and the status. A run whose input could not be read is a failed one however it ends: [`UNREADABLE`] and the reason.
+#[cfg(test)]
 pub(crate) fn run_progress(
     program: &Path,
     args: &[OsString],
@@ -338,8 +357,34 @@ pub(crate) fn run_progress(
     run_progress_fed(program, args, &[], stall, cancel, on_time)
 }
 
+/// Like [`run_progress_fed`], for a run one of whose filters writes of each picture it is given on
+/// the standard output (`metadata=mode=print:file=pipe\:1:direct=1`): `on_picture` gets the time of
+/// each and says how long the run may stand still from there, or `None` to end it, which is then
+/// [`ENOUGH`].
+pub(crate) fn run_progress_seen(
+    program: &Path,
+    args: &[OsString],
+    input: &[Arc<[u8]>],
+    stall: Duration,
+    cancel: &AtomicBool,
+    on_picture: &dyn Fn(f64) -> Option<Duration>,
+    on_time: &(dyn Fn(f64) + Sync),
+) -> Result<(), String> {
+    run_ended_by(
+        Ending::KILL,
+        program,
+        args,
+        input,
+        stall,
+        cancel,
+        on_picture,
+        on_time,
+    )
+}
+
 /// Like [`run_progress`], and the parts of `input`, when there are some, are written one after
 /// the other to the standard input of ffmpeg, for an argument `pipe:0`.
+#[cfg(test)]
 pub(crate) fn run_progress_fed(
     program: &Path,
     args: &[OsString],
@@ -348,9 +393,18 @@ pub(crate) fn run_progress_fed(
     cancel: &AtomicBool,
     on_time: &(dyn Fn(f64) + Sync),
 ) -> Result<(), String> {
-    run_ended_by(Ending::KILL, program, args, input, stall, cancel, on_time)
+    run_progress_seen(
+        program,
+        args,
+        input,
+        stall,
+        cancel,
+        &|_| Some(stall),
+        on_time,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_ended_by(
     ending: Ending,
     program: &Path,
@@ -358,6 +412,7 @@ fn run_ended_by(
     input: &[Arc<[u8]>],
     stall: Duration,
     cancel: &AtomicBool,
+    on_picture: &dyn Fn(f64) -> Option<Duration>,
     on_time: &(dyn Fn(f64) + Sync),
 ) -> Result<(), String> {
     if cancel.load(Ordering::SeqCst) {
@@ -393,7 +448,14 @@ fn run_ended_by(
         stall,
         rewrites: args.iter().any(|arg| arg == "+faststart"),
     };
-    let status = watch(child.child(), &reports, patience, cancel, on_time);
+    let status = watch(
+        child.child(),
+        &reports,
+        patience,
+        cancel,
+        on_picture,
+        on_time,
+    );
     // Ends what `watch` left running, so that the pipes close. The threads of one that does not end go
     // on for as long as it does.
     if !child.end() {
@@ -437,10 +499,12 @@ fn watch(
     reports: &Receiver<Report>,
     patience: Patience,
     cancel: &AtomicBool,
+    on_picture: &dyn Fn(f64) -> Option<Duration>,
     on_time: &(dyn Fn(f64) + Sync),
 ) -> Result<ExitStatus, String> {
     let mut watch = Watch::new(patience, Instant::now());
     let mut told = None;
+    let mut seen = None;
     let mut reporting = true;
     loop {
         if cancel.load(Ordering::SeqCst) {
@@ -454,6 +518,15 @@ fn watch(
                 Ok(report) => {
                     if watch.stands_still(report) {
                         return Err(STALLED.into());
+                    }
+                    if let Some(time) = report.values.picture
+                        && seen != Some(time)
+                    {
+                        seen = Some(time);
+                        let Some(stall) = on_picture(time) else {
+                            return Err(ENOUGH.into());
+                        };
+                        watch.patience.stall = stall;
                     }
                     if let Some(time) = report.values.seconds()
                         && told.is_none_or(|told| time > told)

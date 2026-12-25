@@ -1,10 +1,8 @@
 //! A GIF of a video: one command reads the picture, finds 256 colours for the whole of it and
 //! draws it with them.
 
-use std::time::Duration;
-
 use super::args::{Args, deinterlacing, set_colours, turning, unturned};
-use super::{CAMERA_360, MOST_FPS, USUAL_FPS, colour_of};
+use super::{CAMERA_360, colour_of};
 use crate::cast::media::Hdr;
 use crate::convert::plan::{Lane, Loss, Plan, Task, Work};
 use crate::convert::read::{Colour, MediaFacts};
@@ -14,8 +12,16 @@ use crate::convert::{Capabilities, Format, Refusal};
 mod tests;
 
 /// The longest video made into a GIF, in seconds: a minute, and what a file of a minute says beyond
-/// it. No more than this is read, whatever the file turns out to hold.
-const LONGEST: f64 = 60.1;
+/// it.
+pub(in crate::convert) const LONGEST: f64 = 60.1;
+/// The slowest the colours of the pictures of a GIF are chosen, in pixels a second: an eighth of
+/// what was measured.
+const SLOWEST_DRAWN: u64 = 5_000_000;
+/// How much of a file is read, in seconds: past [`LONGEST`], so that one that holds more than it
+/// says shows it.
+const READ: f64 = 65.0;
+/// Writes the time of each picture on the standard output, which tells how far the reading has come.
+const TOLD: &str = "metadata=mode=add:key=n:value=1,metadata=mode=print:file='pipe\\:1':direct=1";
 /// The most pictures a second of a GIF.
 const RATE: f64 = 12.0;
 /// The widest a GIF is made.
@@ -24,9 +30,6 @@ const WIDEST: u32 = 480;
 /// the source what the decoder keeps, which is twice as much above 8 bits.
 const PROGRAM: u64 = 96_000_000;
 const DECODER: u64 = 50;
-/// The slowest a picture is read, in pixels a second. Nothing is reported until the whole video has
-/// been read, which is when the colours are known.
-const SLOWEST_PIXELS: f64 = 30_000_000.0;
 
 /// The GIF to make of the picture of a video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,8 +46,10 @@ pub(crate) struct Gif {
     pub height: u32,
     /// Bytes of working memory the conversion takes.
     pub memory: u64,
-    /// The longest the reading of the video may show nothing.
-    pub reading: Duration,
+    /// How long the picture plays, in milliseconds.
+    pub length_ms: u32,
+    /// How long the choice of the colours of the pictures may take, which shows nothing.
+    pub choosing_secs: u32,
 }
 
 /// The plan of the GIF of the video in `facts`.
@@ -73,7 +78,9 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
     if !sdr_base && picture.hdr != Hdr::Sdr {
         return Plan::Refuse(Refusal::Hdr);
     }
-    let Some(seconds) = facts.media.duration.filter(|&s| s <= LONGEST) else {
+    let said = facts.video_facts.picture_duration;
+    let length = said.map(|d| d.as_secs_f64()).or(facts.media.duration);
+    let Some(seconds) = length.filter(|&s| s <= LONGEST) else {
         return Plan::Refuse(Refusal::TooLongForGif);
     };
     if picture.width == 0 || picture.height == 0 {
@@ -101,8 +108,6 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
         .saturating_mul(4)
         .saturating_add(pixels.saturating_mul(DECODER * deep))
         .saturating_add(PROGRAM);
-    let fps = picture.fps.unwrap_or(USUAL_FPS).min(MOST_FPS);
-    let reading = Duration::from_secs_f64(seconds * fps * pixels as f64 / SLOWEST_PIXELS);
     let lost = match facts.video_facts.other_videos {
         0 => Vec::new(),
         _ => vec![Loss::OtherVideos],
@@ -110,7 +115,7 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
     Plan::Work(Work {
         lane: Lane::Processor,
         lost,
-        seconds: facts.media.duration,
+        seconds: Some(seconds),
         // A low guess: how well a picture packs is not known.
         bytes: Some(drawn / 16),
         task: Task::Gif(Gif {
@@ -122,7 +127,8 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
             width: picture.width,
             height: picture.height,
             memory,
-            reading,
+            length_ms: (seconds * 1000.0).round() as u32,
+            choosing_secs: u32::try_from(drawn / SLOWEST_DRAWN).unwrap_or(u32::MAX),
         }),
     })
 }
@@ -134,7 +140,7 @@ impl Gif {
 
     /// What `ffmpeg` is given before the input and after it; the output follows.
     pub(in crate::convert) fn args(&self) -> Args {
-        let mut input = vec!["-t".to_string(), LONGEST.to_string()];
+        let mut input = vec!["-t".to_string(), READ.to_string()];
         input.extend(unturned(self.stream, self.deinterlace, self.rotation));
         let mut filters: Vec<String> = Vec::new();
         filters.extend(deinterlacing(self.deinterlace).map(String::from));
@@ -147,6 +153,7 @@ impl Gif {
                 "select='isnan(prev_selected_t)+gt(floor(t*{RATE}),floor(prev_selected_t*{RATE}))'"
             ),
         });
+        filters.push(TOLD.into());
         filters.extend(turning(self.deinterlace, self.rotation).map(String::from));
         filters.extend(set_colours(self.colour));
         // Pixels that are not square are made so by the width, then both by the limit.
@@ -157,7 +164,7 @@ impl Gif {
             _ => "",
         };
         filters.push(format!(
-            "scale=w='min({WIDEST},round(iw*{aspect}))':h='max(2,round(ow*ih/(iw*{aspect})/2)*2)'\
+            "scale=w='min({WIDEST},round(iw*{aspect}))':h='max(1,round(ow*ih/(iw*{aspect})))'\
              :flags=lanczos{narrowed}"
         ));
         filters.push("setsar=1".into());

@@ -26,7 +26,9 @@ fn a_refusal_of_the_muxer_is_told_from_a_fault_of_the_disk() {
         None
     );
 }
-use crate::common::process::{CANCELLED, STALLED, file_arg, run_progress, run_progress_fed};
+use crate::common::process::{
+    CANCELLED, ENOUGH, STALLED, file_arg, run_progress, run_progress_fed, run_progress_seen,
+};
 
 /// AMF as it was seen; NVENC and VideoToolbox by the sources of FFmpeg.
 #[test]
@@ -441,7 +443,16 @@ fn a_run_that_does_not_end_is_left_behind() {
                 thread::sleep(Duration::from_millis(300));
                 cancel.store(cancelled, Ordering::SeqCst);
             });
-            run_ended_by(NOT_KILLED, &ffmpeg, &a, &[], stall, &cancel, &|_| {})
+            run_ended_by(
+                NOT_KILLED,
+                &ffmpeg,
+                &a,
+                &[],
+                stall,
+                &cancel,
+                &|_| None,
+                &|_| {},
+            )
         });
         assert_eq!(result, Err(why.to_string()));
         assert!(start.elapsed() < Duration::from_secs(3));
@@ -559,9 +570,50 @@ fn a_child_that_closes_its_output_and_hangs_is_stalled() {
         rewrites: false,
     };
     let never = AtomicBool::new(false);
-    let result = watch(child.child(), &reports, patience, &never, &|_| {});
+    let result = watch(
+        child.child(),
+        &reports,
+        patience,
+        &never,
+        &|_| None,
+        &|_| {},
+    );
     assert_eq!(result, Err(STALLED.to_string()));
     assert!(start.elapsed() < Duration::from_secs(4));
+}
+
+#[test]
+fn a_picture_says_how_long_the_run_may_stand_still_from_there() {
+    let mut child = idle();
+    let (send, reports) = mpsc::channel();
+    let values = Progress {
+        picture: Some(1.0),
+        ..Progress::default()
+    };
+    send.send(Report {
+        at: Instant::now(),
+        values,
+    })
+    .unwrap();
+    let patience = Patience {
+        stall: Duration::from_secs(3600),
+        rewrites: false,
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let late = Arc::clone(&cancel);
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(5));
+        late.store(true, Ordering::SeqCst);
+    });
+    let result = watch(
+        child.child(),
+        &reports,
+        patience,
+        &cancel,
+        &|_| Some(Duration::from_millis(300)),
+        &|_| {},
+    );
+    assert_eq!(result, Err(STALLED.to_string()));
 }
 
 /// How long a run is watched that is given up after 300 ms, may rewrite its file or not, and
@@ -590,7 +642,14 @@ fn given_up_after(
         rewrites,
     };
     let start = Instant::now();
-    let result = watch(child.child(), &reports, patience, &cancel, &|_| {});
+    let result = watch(
+        child.child(),
+        &reports,
+        patience,
+        &cancel,
+        &|_| None,
+        &|_| {},
+    );
     let took = start.elapsed();
     drop(kept);
     drop(reports);
@@ -801,4 +860,72 @@ fn cancel_ends_it_while_its_input_is_being_written() {
     let took = asked.lock().unwrap().expect("no report").elapsed();
     assert_eq!(result, Err(CANCELLED.to_string()));
     assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
+#[test]
+fn the_line_of_a_picture_gives_its_time() {
+    let mut progress = Progress::default();
+    progress.read(b"frame:12   pts:12      pts_time:1.5\n");
+    assert_eq!(progress.picture, Some(1.5));
+    // Two writers share the output.
+    for garbled in [
+        &b"frame:13   pts:13      pts_tiframe=13\n"[..],
+        b"frame:13   pts:13      pts_time:nan\n",
+        b"frame:13   pts:13      pts_time:2.5out_time_us=1\n",
+        b"n=1\n",
+    ] {
+        progress.read(garbled);
+    }
+    assert_eq!((progress.picture, progress.frame), (Some(1.5), None));
+}
+
+#[test]
+fn pictures_that_arrive_are_no_stall() {
+    let (mut watch, start) = watched(false);
+    let mut values = Progress::default();
+    for n in 1..10 {
+        let at = start + Duration::from_secs(50 * n);
+        values.picture = Some(n as f64);
+        watch.turn(at);
+        assert!(!watch.stands_still(Report { at, values }), "{n}");
+    }
+}
+
+#[test]
+fn the_pictures_of_a_run_are_told_and_may_end_it() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/convert/h264-bframes.avi");
+    let dir = tempfile::tempdir().unwrap();
+    let mut line = args(&["-i"]);
+    line.push(file_arg(&source));
+    let filters = "metadata=mode=add:key=n:value=1,metadata=mode=print:file='pipe\\:1':direct=1";
+    line.extend(args(&["-vf", filters, "-f", "gif"]));
+    line.push(file_arg(&dir.path().join("out.gif")));
+    let run = |most: f64| {
+        let told = Mutex::new(Vec::new());
+        let done = run_progress_seen(
+            &ffmpeg,
+            &line,
+            &[],
+            Duration::from_secs(30),
+            &AtomicBool::new(false),
+            &|time| {
+                told.lock().unwrap().push(time);
+                (time <= most).then_some(Duration::from_secs(30))
+            },
+            &|_| {},
+        );
+        (told.into_inner().unwrap(), done)
+    };
+    let (told, done) = run(f64::INFINITY);
+    assert_eq!(done, Ok(()));
+    assert_eq!(told.len(), 25, "{told:?}");
+    assert!(told.windows(2).all(|pair| pair[0] < pair[1]), "{told:?}");
+    let (told, done) = run(0.5);
+    assert_eq!(done, Err(ENOUGH.to_string()));
+    assert!(
+        told.last().is_some_and(|&time| time > 0.5 && time < 0.6),
+        "{told:?}"
+    );
 }

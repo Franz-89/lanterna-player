@@ -110,6 +110,8 @@ pub struct VideoFacts {
     pub spherical: bool,
     /// Bits a second of the main video; `None` when nothing says and the duration is a guess.
     pub bitrate: Option<u64>,
+    /// How long the main video plays, which may be less than its file; `None` when nothing says.
+    pub picture_duration: Option<Duration>,
     /// Videos beside the main one, pictures aside.
     pub other_videos: usize,
     /// Of the file's name, in lower case, without the dot.
@@ -510,6 +512,7 @@ impl Load<'_> {
                 .is_ok_and(|value| value == "yes"),
             rotation: number("demux-rotation").map_or(0, |d| d.rem_euclid(360) as u16),
             bitrate: bitrate(main).or_else(|| bitrate_left(media, audio, bytes)),
+            picture_duration: picture_duration(main, &media.container),
             other_videos: videos().skip(1).filter(|t| !flag(t, "image")).count(),
             forced_subtitles: tracks
                 .iter()
@@ -618,6 +621,27 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
         video.attachments = fs::File::open(path)
             .map_or(0, |mut file| matroska::attachments(&mut file, facts.bytes));
     }
+}
+
+/// How long the picture of `track` plays: what MP4 and its like say of each track, or the tag that
+/// Matroska files carry for it (`00:01:02.500000000`).
+fn picture_duration(track: &MpvNode, container: &Container) -> Option<Duration> {
+    let tagged = || {
+        let matroska = matches!(container, Container::Matroska | Container::WebM);
+        let tag = track
+            .get("metadata")
+            .filter(|_| matroska)
+            .and_then(|tags| text(tags, "DURATION"))?;
+        tag.split(':').try_fold(0.0, |sum, part| {
+            Some(sum * 60.0 + part.parse::<f64>().ok()?)
+        })
+    };
+    track
+        .get("demux-duration")
+        .and_then(MpvNode::as_f64)
+        .or_else(tagged)
+        .filter(|&seconds| seconds > 0.0)
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
 }
 
 fn bitrate(track: &MpvNode) -> Option<u64> {

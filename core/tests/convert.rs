@@ -3938,7 +3938,7 @@ fn a_gif_of_an_upright_video_stays_upright() {
         let source = dir.path().join("phone.mp4");
         run(&ffmpeg, &sample, &["-t", "1", "-c", "copy"], &source);
         let made = gif(&made_gif(&ffmpeg, &lib, &source, dir.path()));
-        assert_eq!(made.size, (480, 854));
+        assert_eq!(made.size, (480, 853));
     });
 }
 
@@ -4084,4 +4084,111 @@ fn patches_frame(patches: &[[u16; 3]; 5]) -> Vec<u8> {
         }
     }
     frame
+}
+
+/// Writes `seconds` over the length the Matroska file `path` says of itself and of its picture.
+fn says_it_lasts(path: &Path, seconds: u32) {
+    let mut bytes = fs::read(path).unwrap();
+    let find = |bytes: &[u8], what: &[u8]| {
+        let found: Vec<usize> = (0..bytes.len() - what.len())
+            .filter(|&at| bytes[at..].starts_with(what))
+            .collect();
+        assert!(!found.is_empty());
+        found
+    };
+    // The duration of the segment, in milliseconds.
+    let at = find(&bytes, &[0x44, 0x89, 0x88])[0] + 3;
+    bytes[at..at + 8].copy_from_slice(&(f64::from(seconds) * 1000.0).to_be_bytes());
+    for at in find(&bytes, b"00:01:") {
+        bytes[at..at + 8].copy_from_slice(format!("00:00:{seconds:02}").as_bytes());
+    }
+    fs::write(path, bytes).unwrap();
+}
+
+/// A few small pictures a second, so that a minute of them is made in no time.
+const SLOW: &str = "fps=2,scale=160:90";
+
+#[test]
+fn a_gif_of_a_file_that_holds_more_than_it_says_is_refused() {
+    let Some(sample) = sample("h264-1080p.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("lies.mkv");
+        let input = ["-stream_loop", "-1", "-t", "65"];
+        small_video(&ffmpeg, &input, &sample, &["-an", "-vf", SLOW], &source);
+        says_it_lasts(&source, 30);
+        let mut reader = Reader::new(&lib).unwrap();
+        let facts = reader.media(&source, &AtomicBool::new(false)).unwrap();
+        assert_eq!(facts.media.duration, Some(30.0));
+        let out = dir.path().join("out");
+        fs::create_dir(&out).unwrap();
+        let summary = videos(&ffmpeg, &lib, &[source], Format::Gif, Quality::High, &out);
+        let why = Failure::Refused(Refusal::TooLongForGif);
+        assert_eq!(summary.failed.len(), 1);
+        assert_eq!(summary.failed[0].1, why);
+        assert_eq!(files_in(&out), 0);
+    });
+}
+
+#[test]
+fn a_gif_is_as_long_as_the_picture_not_as_the_sound() {
+    let Some(sample) = sample("h264-1080p.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("sound.wav");
+        noise(&sound, 70);
+        let sound = sound.to_str().unwrap();
+        // One picture, and two seconds of them.
+        for (name, filter, pictures) in [
+            ("one", "trim=end_frame=1,scale=160:90", 1),
+            ("two", "fps=12,scale=160:90,trim=end=2", 24),
+        ] {
+            for container in ["mp4", "mkv"] {
+                let source = dir.path().join(format!("{name}-{container}.{container}"));
+                let args = ["-map", "1:v", "-map", "0:a", "-c:a", "aac", "-vf", filter];
+                let mut command = Command::new(&ffmpeg);
+                command
+                    .args(["-nostdin", "-v", "error", "-i", sound, "-i"])
+                    .arg(&sample);
+                command
+                    .args(args)
+                    .args(["-c:v", "libsvtav1", "-preset", "11"])
+                    .arg(&source);
+                assert!(command.status().unwrap().success());
+                let out = dir.path().join(format!("{name}-{container}"));
+                fs::create_dir(&out).unwrap();
+                let made = gif(&made_gif(&ffmpeg, &lib, &source, &out));
+                assert_eq!(made.delays.len(), pictures, "{name} {container}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_gif_of_a_tiny_video_keeps_an_odd_height() {
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("tiny.yuv");
+        fs::write(&raw, [128; 3 * (9 + 4 + 4)]).unwrap();
+        let source = dir.path().join("tiny.mkv");
+        let status = Command::new(&ffmpeg)
+            .args([
+                "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p",
+            ])
+            .args(["-s", "3x3", "-r", "12", "-i"])
+            .arg(&raw)
+            .args(["-c:v", "png"])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(
+            gif(&made_gif(&ffmpeg, &lib, &source, dir.path())).size,
+            (3, 3)
+        );
+    });
 }

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::*;
 use crate::cast::media::Hdr;
 use crate::convert::plan::{Lane, Loss, Task, Work, plan_media};
@@ -59,12 +61,13 @@ fn the_command_reads_the_file_once_and_loops_for_ever() {
     assert_eq!(work.lane, Lane::Processor);
     assert_eq!(work.lost, []);
     assert_eq!(work.seconds, Some(10.0));
-    assert_eq!(input(&gif), "-t 60.1");
+    assert_eq!(input(&gif), "-t 65");
     assert_eq!(
         said(&gif),
         "-map 0:0 -filter:v:0 fps=12,\
+         metadata=mode=add:key=n:value=1,metadata=mode=print:file='pipe\\:1':direct=1,\
          scale=w='min(480,round(iw*if(gt(sar,0),sar,1)))'\
-         :h='max(2,round(ow*ih/(iw*if(gt(sar,0),sar,1))/2)*2)':flags=lanczos,setsar=1,\
+         :h='max(1,round(ow*ih/(iw*if(gt(sar,0),sar,1))))':flags=lanczos,setsar=1,\
          split[a][b];[a]palettegen=stats_mode=diff[p];\
          [b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle -loop 0 -f gif"
     );
@@ -85,19 +88,34 @@ fn a_minute_is_accepted_and_61_seconds_are_not() {
 }
 
 #[test]
+fn the_length_is_that_of_the_picture_where_it_is_known() {
+    let mut facts = lasting(Some(200.0));
+    facts.video_facts.picture_duration = Some(Duration::from_secs(30));
+    let (work, gif) = work(&facts);
+    assert_eq!(work.seconds, Some(30.0));
+    assert_eq!(gif.length_ms, 30_000);
+    facts.media.duration = None;
+    assert!(matches!(planned(&facts), Plan::Work(_)));
+    facts.video_facts.picture_duration = Some(Duration::from_secs(61));
+    facts.media.duration = Some(30.0);
+    assert_eq!(refusal(&facts), Refusal::TooLongForGif);
+}
+
+#[test]
 fn an_upright_video_stays_upright() {
     let mut facts = film();
     facts.video_facts.rotation = 90;
     let (_, gif) = work(&facts);
     // `ffmpeg` turns it by itself.
-    assert_eq!(input(&gif), "-t 60.1");
+    assert_eq!(input(&gif), "-t 65");
     assert!(!said(&gif).contains("transpose"), "{}", said(&gif));
 
     facts.video_facts.interlaced = true;
     let (_, gif) = work(&facts);
-    assert_eq!(input(&gif), "-t 60.1 -display_rotation:0 0");
+    assert_eq!(input(&gif), "-t 65 -display_rotation:0 0");
     assert!(
-        said(&gif).contains("bwdif=mode=send_frame,fps=12,transpose=clock,scale="),
+        said(&gif).contains("bwdif=mode=send_frame,fps=12,metadata=")
+            && said(&gif).contains("direct=1,transpose=clock,scale="),
         "{}",
         said(&gif)
     );
@@ -132,6 +150,17 @@ fn the_memory_is_that_of_the_pictures_held() {
 }
 
 #[test]
+fn the_time_to_choose_the_colours_grows_with_what_is_drawn() {
+    // 720 pictures of 480 by 270, and of 480 by 854, at five million pixels a second.
+    let choosing = |rotation| {
+        let mut facts = lasting(Some(60.0));
+        facts.video_facts.rotation = rotation;
+        work(&facts).1.choosing_secs
+    };
+    assert_eq!((choosing(0), choosing(90)), (18, 59));
+}
+
+#[test]
 fn pictures_are_not_made_up_for_a_slow_source() {
     let mut facts = film();
     for (fps, kept) in [
@@ -149,7 +178,7 @@ fn pictures_are_not_made_up_for_a_slow_source() {
         facts.media.video.as_mut().unwrap().fps = fps;
         let said = said(&work(&facts).1);
         assert!(
-            said.contains(&format!("-filter:v:0 {kept}scale=")),
+            said.contains(&format!("-filter:v:0 {kept}metadata=")),
             "{fps:?}: {said}"
         );
     }
