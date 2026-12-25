@@ -5,9 +5,9 @@ description: The colour chain, geometry, history and analysis of the photo edito
 tags: [image, editor, colour, icc, glsl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T21:08:02+01:00
+timestamp: 2026-12-25T19:35:37+01:00
 covers: [core/src/image/edit.rs, core/src/image/edit/**, core/src/image/matrix.rs]
-src_hash: 79b51bc203be
+src_hash: 8e649d7ca026
 ---
 PURPOSE: basic corrections of a photo. No player, file or UI here: the apps preview with the GLSL and the numbers of this module, and saving runs the same chain on every pixel.
 ENTRY: `Adjustments` (adjustments.rs, `Default` changes nothing), `Chain::new(adjustments, color_space, source_size)` → `render`, `uniforms`, `curve_table`, `glsl` (chain.rs, render.rs, glsl.rs); `History`; `histogram`, `auto_white`, `white_from_point`, `auto_enhance`; `largest_crop`, `fit_shape`; `ColorSpace::from_icc`.
@@ -16,7 +16,7 @@ RULES:
 - Every formula exists once in Rust (chain.rs) and once in GLSL (glsl.rs), with the same names and order; constants reach the shader as uniforms.
 - A stage with neutral values is skipped ∴ an untouched picture comes out bit for bit. The clamp after saturation always runs: without it a skipped stage would change what the next ones receive.
 - The chain works in the colour space of the file, so a wide-gamut photo keeps its colours. A preview that gets sRGB from the renderer converts to the primaries of the file and back.
-- ICC bytes are untrusted: matrix profiles whose curve is sRGB or a power are read, anything else is `ProfileError`, never an approximation.
+- ICC bytes are untrusted: matrix profiles whose curve is sRGB or a power are read, anything else is `ProfileError`, never an approximation. A grey profile gives its `kTRC` as a table to sRGB grey (`grey_levels`); `is_sound` tells a whole profile that is not followed from a damaged one; both are used by picture conversion only.
 - `render` works a row at a time, one stage over the whole row, with `power` (power.rs) in place of `powf`, so that the compiler makes SIMD code: about 160 ms for 12 megapixels on 12 threads. Keep the loops free of calls and branches per pixel.
 - Turns, mirror and crop move pixels without loss; only straightening resamples (bicubic).
 GOTCHAS:

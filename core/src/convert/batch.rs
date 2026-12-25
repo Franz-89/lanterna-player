@@ -4,7 +4,7 @@
 //! plan the files just ahead of the work. Nothing is waited for on the caller's thread.
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -18,7 +18,8 @@ use std::time::Duration;
 use super::cover::{self, Pictures};
 use super::lanes::{self, Limits, Need};
 use super::output::{Journal, Names, Reservation, Unfinished};
-use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
+use super::picture::Readers;
+use super::plan::{Facts, Lane, Loss, Plan, Task, Work, plan_file};
 use super::read::{MediaFacts, Reader};
 use super::video::args::{args, decodes_on_card};
 use super::video::gif::{self, Gif};
@@ -34,6 +35,7 @@ use crate::common::process::{
 };
 use crate::common::util::{folder, free_space, is_writable, lock};
 use crate::engine::mpv::MpvLib;
+use crate::image::export::{PictureFacts, picture_facts};
 use crate::media::encoders::{EncoderCaps, Host, ProbeCase, shared_caps_unless};
 use crate::speech::events::EventQueue;
 
@@ -176,6 +178,9 @@ pub(crate) trait Writer: Send + Sync {
         Ok(true)
     }
 
+    /// The batch has ended: what was kept from file to file can go.
+    fn close(&self) {}
+
     /// How many seconds of sound can be decoded from the stream `stream` of `source`, which takes
     /// a run through all of it; `None` when that cannot be told.
     fn decoded(&self, _source: &Path, _stream: i64, _cancel: &AtomicBool) -> Option<f64> {
@@ -211,18 +216,20 @@ type Run = dyn Fn(
     + Send
     + Sync;
 
-/// The writer of audio and video.
+/// The writer of every file: pictures are written by core, the rest by `ffmpeg`.
 pub(super) struct Ffmpeg {
     program: Option<PathBuf>,
-    pictures: Pictures,
+    covers: Pictures,
+    readers: Readers,
     run: Box<Run>,
 }
 
 impl Ffmpeg {
-    pub(super) fn new(program: Option<PathBuf>) -> Ffmpeg {
+    pub(super) fn new(tools: &Tools) -> Ffmpeg {
         Ffmpeg {
-            program,
-            pictures: Pictures::default(),
+            program: tools.ffmpeg.clone(),
+            covers: Pictures::default(),
+            readers: Readers::new(tools.mpv.clone(), &tools.cache_dir),
             run: Box::new(run_progress_seen),
         }
     }
@@ -269,20 +276,30 @@ impl Writer for Ffmpeg {
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<Vec<Loss>, Unmade> {
+        if let Task::Picture {
+            choice, encoders, ..
+        } = task
+        {
+            let progress = |part: f32| on_time(part.into());
+            let made = self
+                .readers
+                .convert(source, *choice, encoders, output, cancel, &progress);
+            return made.map_err(Unmade::from);
+        }
         let program = self.program()?;
         match task {
             Task::Gif(gif) => return self.gif(program, gif, source, output, cancel, on_time),
             Task::Video(plan) => {
                 return self.video(program, plan, source, output, cancel, on_time);
             }
-            Task::Ffmpeg(_) | Task::FfmpegFed { .. } => {}
+            Task::Ffmpeg(_) | Task::FfmpegFed { .. } | Task::Picture { .. } => {}
         }
         let stall = stall_of_a_sound(fs::metadata(source).map_or(0, |m| m.len()));
         let Fed {
             between,
             input,
             mut lost,
-        } = fed(program, &self.pictures, task, source, stall, cancel)?;
+        } = fed(program, &self.covers, task, source, stall, cancel)?;
         let mut args = vec![OsString::from("-i"), file_arg(source)];
         args.extend_from_slice(between);
         args.push(file_arg(output));
@@ -303,6 +320,10 @@ impl Writer for Ffmpeg {
         lost.extend(ended.picture_dropped.then_some(Loss::Cover));
         lost.extend(ended.undecoded.then_some(Loss::Damaged));
         Ok(lost)
+    }
+
+    fn close(&self) {
+        self.readers.close();
     }
 
     fn decoded(&self, source: &Path, stream: i64, cancel: &AtomicBool) -> Option<f64> {
@@ -485,8 +506,8 @@ fn fed<'a>(
             input.push(sections.as_bytes().into());
             args
         }
-        // They have runs of their own.
-        Task::Video(_) | Task::Gif(_) => &[][..],
+        // They have runs of their own, or none.
+        Task::Video(_) | Task::Gif(_) | Task::Picture { .. } => &[][..],
     };
     Ok(Fed {
         between,
@@ -671,6 +692,8 @@ pub(crate) struct Chosen {
     pub(crate) heard: Option<(Vec<usize>, i64)>,
     /// See [`Batch::set_playing`].
     pub(crate) playing: bool,
+    /// What was read of the headers of a picture already, by its place in the list.
+    pub(super) read: HashMap<usize, Arc<PictureFacts>>,
 }
 
 impl From<Choices> for Chosen {
@@ -679,6 +702,7 @@ impl From<Choices> for Chosen {
             choices,
             heard: None,
             playing: false,
+            read: HashMap::new(),
         }
     }
 }
@@ -698,8 +722,20 @@ impl Batch {
         tools: Arc<Tools>,
         events: Arc<EventQueue<Event>>,
     ) -> Batch {
-        let writer = Arc::new(Ffmpeg::new(tools.ffmpeg.clone()));
         let limits = Limits::of_this_computer();
+        Batch::start_within(limits, files, choices, dest, tools, events)
+    }
+
+    /// [`Batch::start`] with `limits` in place of those of this computer.
+    pub fn start_within(
+        limits: Limits,
+        files: Vec<(PathBuf, Kind)>,
+        choices: Choices,
+        dest: Destination,
+        tools: Arc<Tools>,
+        events: Arc<EventQueue<Event>>,
+    ) -> Batch {
+        let writer = Arc::new(Ffmpeg::new(&tools));
         Batch::start_with(writer, limits, files, choices.into(), dest, tools, events)
     }
 
@@ -712,6 +748,11 @@ impl Batch {
         tools: Arc<Tools>,
         events: Arc<EventQueue<Event>>,
     ) -> Batch {
+        // With no worker for pictures every other one would wait for ever.
+        let limits = Limits {
+            light: limits.light.max(1),
+            ..limits
+        };
         let (batch, end) = Batch::prepare(writer, limits, files, chosen, dest, tools, events);
         if let Err(e) = thread::Builder::new()
             .name("convert".into())
@@ -741,6 +782,7 @@ impl Batch {
             files,
             choices: chosen.choices,
             heard: chosen.heard,
+            read: chosen.read,
             dest,
             tools,
             writer,
@@ -830,6 +872,7 @@ struct Shared {
     choices: Choices,
     /// The places in `files` of what is open, and the stream of its sound being heard.
     heard: Option<(Vec<usize>, i64)>,
+    read: HashMap<usize, Arc<PictureFacts>>,
     dest: Destination,
     tools: Arc<Tools>,
     writer: Arc<dyn Writer>,
@@ -899,14 +942,19 @@ impl Job {
 /// What `work` asks of the computer.
 fn need_of(work: &Work) -> Need {
     let (memory, above_1080p) = match &work.task {
-        Task::Video(plan) => (0, plan.encoded().is_some_and(VideoEncode::above_1080p)),
-        Task::Gif(gif) => (gif.memory, gif.above_1080p()),
-        _ => (0, false),
+        Task::Video(plan) => (
+            Some(0),
+            plan.encoded().is_some_and(VideoEncode::above_1080p),
+        ),
+        Task::Gif(gif) => (Some(gif.memory), gif.above_1080p()),
+        // With the SVT-AV1 of an AVIF in it.
+        Task::Picture { memory, .. } => (*memory, false),
+        Task::Ffmpeg(_) | Task::FfmpegFed { .. } => (Some(0), false),
     };
     Need {
         lane: work.lane,
         // Of sound and of video on the card none is counted: what they take is small.
-        memory: Some(memory),
+        memory,
         av1: match &work.task {
             Task::Video(plan) => plan
                 .encoded()
@@ -1093,6 +1141,7 @@ impl Drop for End {
         if let Destination::Folder(folder) = &shared.dest {
             summary.folder_gone = !summary.failed.is_empty() && !folder.is_dir();
         }
+        let _ = catch_unwind(AssertUnwindSafe(|| shared.writer.close()));
         // The waker is the application's.
         let _ = catch_unwind(AssertUnwindSafe(|| {
             self.events.push(Event::Finished(summary));
@@ -1261,6 +1310,10 @@ impl Shared {
     }
 
     fn read(&self, index: usize, reader: &mut Option<Reader>) -> Result<Plan, Failure> {
+        let (source, kind) = &self.files[index];
+        if *kind == Kind::Picture {
+            return self.read_picture(index);
+        }
         let lib = self
             .tools
             .mpv
@@ -1270,7 +1323,6 @@ impl Shared {
         if let Some(Err(failure)) = self.capabilities.get() {
             return Err(failure.clone());
         }
-        let (source, kind) = &self.files[index];
         let facts = lib.and_then(|lib| {
             let reader = match reader {
                 Some(reader) => reader,
@@ -1284,11 +1336,44 @@ impl Shared {
         let mut facts = facts?;
         let choice = self.choice(*kind);
         self.ask_about_the_track(source, choice.format, heard, capabilities, &mut facts)?;
-        let encoders = match choice.format.is_video() {
+        // Only a video is asked about the card.
+        let card = match choice.format.is_video() {
             true => self.writer.encoders(&self.cancel)?,
             false => EncoderCaps::default(),
         };
-        Ok(plan_media(&facts, choice, capabilities, &encoders, heard))
+        let ffmpeg = self.tools.ffmpeg.as_deref();
+        let facts = Facts::Media(Box::new(facts));
+        Ok(plan_file(
+            &facts,
+            choice,
+            capabilities,
+            &card,
+            heard,
+            ffmpeg,
+        ))
+    }
+
+    /// The plan of a picture, from its headers: those the list has read, else read now.
+    fn read_picture(&self, index: usize) -> Result<Plan, Failure> {
+        let capabilities = self.capabilities()?;
+        let source = &self.files[index].0;
+        // Those of a file that has changed since are read again.
+        let read = self.read.get(&index).filter(|facts| {
+            fs::metadata(source)
+                .is_ok_and(|now| now.len() == facts.bytes && now.modified().ok() == facts.modified)
+        });
+        let facts = match read {
+            Some(facts) => Arc::clone(facts),
+            None => match picture_facts(source) {
+                Ok(facts) => Arc::new(facts),
+                Err(_) if is_gone(source) => return Err(Failure::Missing),
+                Err(refusal) => return Ok(Plan::Refuse(refusal)),
+            },
+        };
+        let choice = self.choice(Kind::Picture);
+        let ffmpeg = self.tools.ffmpeg.as_deref();
+        let (facts, card) = (Facts::Picture(facts), EncoderCaps::default());
+        Ok(plan_file(&facts, choice, capabilities, &card, None, ffmpeg))
     }
 
     /// Asks `ffmpeg` when the track to convert starts, in a file where that can be later than the
@@ -1339,10 +1424,15 @@ impl Shared {
                     let original = fs::metadata(&self.files[index].0).map_or(0, |m| m.len());
                     let made = fs::metadata(&path).map_or(0, |m| m.len());
                     let kind = self.files[index].1;
+                    // The writing of a picture tells all of it: what its plan says is a warning.
+                    let planned = match &job.work.task {
+                        Task::Picture { .. } => &[][..],
+                        _ => &job.work.lost,
+                    };
                     let outcome = Outcome::Made {
                         not_smaller: not_smaller(self.choice(kind), kind, original, made),
                         without_card: matches!(&job.work.task, Task::Video(plan) if plan.stands_in()),
-                        lost: once_each(&job.work.lost, found),
+                        lost: once_each(planned, found),
                         path,
                     };
                     self.end(index, outcome);

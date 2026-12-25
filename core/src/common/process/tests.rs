@@ -1,4 +1,5 @@
 use super::*;
+use crate::convert::paths;
 
 #[test]
 fn run_capture_reports_a_missing_program() {
@@ -57,23 +58,13 @@ fn run_capture_cancellable_stops_a_running_process_when_the_flag_is_set() {
 
 #[test]
 fn run_capture_kills_a_slow_process_and_returns_output_of_a_fast_one() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let ffmpeg = if cfg!(windows) {
-        root.join("vendor/libmpv/ffmpeg.exe")
-    } else {
-        std::env::var_os("PATH")
-            .and_then(|p| {
-                std::env::split_paths(&p)
-                    .map(|d| d.join("ffmpeg"))
-                    .find(|c| c.is_file())
-            })
-            .unwrap_or_default()
-    };
-    let sample = root.join("samples/h264-1080p.mp4");
-    if !ffmpeg.is_file() || !sample.is_file() {
-        eprintln!("SKIPPED: ffmpeg or the sample is missing");
+    let sample = paths::sample("h264-1080p.mp4", false);
+    if !paths::sample_or_skip("h264-1080p.mp4", false) {
         return;
     }
+    let Some(ffmpeg) = paths::ffmpeg() else {
+        return;
+    };
     let args = |re: bool| -> Vec<OsString> {
         let mut a: Vec<OsString> = ["-nostdin", "-v", "error"].map(OsString::from).to_vec();
         if re {

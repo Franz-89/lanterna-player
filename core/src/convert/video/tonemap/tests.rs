@@ -1,6 +1,7 @@
 use std::process::Command;
 
 use super::*;
+use crate::convert::paths;
 use crate::image::pq::{pq_nits, pq_signal};
 
 /// The signal of a grey of `nits` on a screen, by each curve.
@@ -133,15 +134,9 @@ fn the_cube_has_the_red_changing_fastest() {
 
 #[test]
 fn a_path_of_any_letters_is_read_by_the_filter() {
-    let ffmpeg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor/libmpv/ffmpeg.exe");
-    let ffmpeg = match cfg!(windows) && ffmpeg.is_file() {
-        true => ffmpeg,
-        false => Path::new("ffmpeg").to_path_buf(),
-    };
-    if Command::new(&ffmpeg).arg("-version").output().is_err() {
-        eprintln!("SKIPPED: ffmpeg is missing");
+    let Some(ffmpeg) = paths::ffmpeg() else {
         return;
-    }
+    };
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/convert/h264-bframes.avi");
     let dir = tempfile::tempdir().unwrap();

@@ -9,6 +9,7 @@ pub(crate) mod file_cache;
 pub mod http;
 /// The slot of a worker that only wants the newest request.
 pub mod latest;
+/// How much memory this computer has, and how much of it is free.
 pub(crate) mod memory;
 /// Interface texts assembled from values (times, speeds, sizes, labels).
 pub mod messages;

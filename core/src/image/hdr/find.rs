@@ -22,18 +22,34 @@ const GAIN_MAP_SEMANTIC: &str = "GainMap";
 /// `None` for a photo without one, one whose base is the HDR picture, and anything unreadable or
 /// inconsistent. Every read is bounded. Never panics.
 pub fn find_gain_map(path: &Path, meta: &ImageMeta) -> Option<GainMapSource> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| find(path, meta))).unwrap_or(None)
+    find_gain_map_in(path, format_of_path(path)?, meta)
+}
+
+/// [`find_gain_map`] in a file whose content is of `format`, whatever its extension.
+pub(crate) fn find_gain_map_in(
+    path: &Path,
+    format: ImageFormat,
+    meta: &ImageMeta,
+) -> Option<GainMapSource> {
+    let find = || find(path, format, meta);
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(find)).unwrap_or(None)
 }
 
 /// Whether the JPEG at `path` holds, in its index of pictures, pictures that are neither its gain
 /// map nor a small copy of itself (a depth map, the second view of a 3D photo, a burst frame).
 /// Every read is bounded. Never panics.
 pub fn has_other_pictures(path: &Path, meta: &ImageMeta) -> bool {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| others(path, meta))).unwrap_or(false)
+    format_of_path(path).is_some_and(|format| has_other_pictures_in(path, format, meta))
 }
 
-fn others(path: &Path, meta: &ImageMeta) -> bool {
-    if format_of_path(path) != Some(ImageFormat::Jpeg) {
+/// [`has_other_pictures`] in a file whose content is of `format`, whatever its extension.
+pub(crate) fn has_other_pictures_in(path: &Path, format: ImageFormat, meta: &ImageMeta) -> bool {
+    let others = || others(path, format, meta);
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(others)).unwrap_or(false)
+}
+
+fn others(path: &Path, format: ImageFormat, meta: &ImageMeta) -> bool {
+    if format != ImageFormat::Jpeg {
         return false;
     }
     let Ok(mut file) = File::open(path) else {
@@ -44,7 +60,7 @@ fn others(path: &Path, meta: &ImageMeta) -> bool {
     };
     let mut budget = Budget::new(len);
     let primary = read_jpeg_parts(&mut file, &mut budget, 0);
-    let gain_map = find(path, meta).and_then(|g| match g.place {
+    let gain_map = find(path, format, meta).and_then(|g| match g.place {
         MapPlace::Jpeg { offset, .. } => Some(offset),
         MapPlace::Heif { .. } => None,
     });
@@ -61,8 +77,8 @@ fn others(path: &Path, meta: &ImageMeta) -> bool {
         })
 }
 
-fn find(path: &Path, meta: &ImageMeta) -> Option<GainMapSource> {
-    match format_of_path(path)? {
+fn find(path: &Path, format: ImageFormat, meta: &ImageMeta) -> Option<GainMapSource> {
+    match format {
         ImageFormat::Jpeg => find_in_jpeg(path, meta),
         ImageFormat::Heif => find_in_heif(path, meta),
         _ => None,

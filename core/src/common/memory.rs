@@ -1,4 +1,4 @@
-//! The memory of this computer.
+//! The memory of this computer, as each system says it.
 
 #[cfg(test)]
 mod tests;
@@ -7,93 +7,119 @@ mod tests;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Memory {
     pub total: u64,
-    /// What a program can still be given without another one having to give up its own.
+    /// What a program can have now without the system writing others out.
     pub free: u64,
 }
 
 impl Memory {
-    /// Of this computer, now; `None` when the system does not say. On macOS it runs a program.
+    /// Of this computer, now; `None` when the system does not say. No program is run and nothing
+    /// is waited for.
     pub(crate) fn now() -> Option<Memory> {
         let total = physical()?;
-        let free = free()?.min(total);
+        let free = system::free()?.min(total);
         Some(Memory { total, free })
     }
 }
 
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn status() -> Option<windows::Win32::System::SystemInformation::MEMORYSTATUSEX> {
-    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    let mut status = MEMORYSTATUSEX {
-        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
-        ..MEMORYSTATUSEX::default()
-    };
-    // SAFETY: `status` is a valid structure with its length set.
-    unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
-    Some(status)
-}
-
-/// The physical memory.
-#[cfg(windows)]
+/// The bytes of physical memory; `None` when the system does not say.
 pub(crate) fn physical() -> Option<u64> {
-    status()
-        .map(|status| status.ullTotalPhys)
-        .filter(|&total| total > 0)
+    system::physical().filter(|bytes| *bytes > 0)
 }
 
-/// Windows gives no more than its page file can stand for, whatever is free.
 #[cfg(windows)]
-fn free() -> Option<u64> {
-    status().map(|status| status.ullAvailPhys.min(status.ullAvailPageFile))
+mod system {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    #[allow(unsafe_code)]
+    fn status() -> Option<MEMORYSTATUSEX> {
+        let mut status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..MEMORYSTATUSEX::default()
+        };
+        // SAFETY: `status` is a valid structure with its length set.
+        unsafe { GlobalMemoryStatusEx(&mut status) }.ok()?;
+        Some(status)
+    }
+
+    pub(super) fn physical() -> Option<u64> {
+        status().map(|status| status.ullTotalPhys)
+    }
+
+    /// Windows gives no more than its page file can stand for, whatever is free.
+    pub(super) fn free() -> Option<u64> {
+        status().map(|status| status.ullAvailPhys.min(status.ullAvailPageFile))
+    }
 }
 
-/// The physical memory.
 #[cfg(unix)]
 #[allow(unsafe_code)]
-pub(crate) fn physical() -> Option<u64> {
+fn pages(name: libc::c_int) -> Option<u64> {
     // SAFETY: `sysconf` only reads system constants.
-    let (pages, size) = unsafe {
-        (
-            libc::sysconf(libc::_SC_PHYS_PAGES),
-            libc::sysconf(libc::_SC_PAGESIZE),
-        )
-    };
+    let (pages, size) = unsafe { (libc::sysconf(name), libc::sysconf(libc::_SC_PAGESIZE)) };
     (pages > 0 && size > 0).then(|| pages as u64 * size as u64)
 }
 
 #[cfg(target_os = "linux")]
-fn free() -> Option<u64> {
-    in_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)
+mod system {
+    pub(super) fn physical() -> Option<u64> {
+        super::pages(libc::_SC_PHYS_PAGES)
+    }
+
+    pub(super) fn free() -> Option<u64> {
+        super::available(&std::fs::read_to_string("/proc/meminfo").ok()?)
+    }
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
-fn free() -> Option<u64> {
-    let program = std::path::Path::new("/usr/bin/vm_stat");
-    let limit = std::time::Duration::from_secs(2);
-    let said = super::process::run_capture(program, &[], limit).ok()?;
-    in_vm_stat(&String::from_utf8_lossy(&said))
+#[cfg(target_os = "macos")]
+mod system {
+    pub(super) fn physical() -> Option<u64> {
+        super::pages(libc::_SC_PHYS_PAGES)
+    }
+
+    /// The free pages, those read ahead included, and those the system gives back without writing
+    /// them out. The purgeable ones are among the others, so they are not added.
+    #[allow(unsafe_code, deprecated)]
+    pub(super) fn free() -> Option<u64> {
+        let mut statistics = std::mem::MaybeUninit::<libc::vm_statistics64>::zeroed();
+        let mut count = libc::HOST_VM_INFO64_COUNT;
+        // SAFETY: `statistics` has the `count` integers the call may write, all of them valid
+        // when zero.
+        let statistics = unsafe {
+            let done = libc::host_statistics64(
+                libc::mach_host_self(),
+                libc::HOST_VM_INFO64,
+                statistics.as_mut_ptr().cast(),
+                &mut count,
+            );
+            if done != libc::KERN_SUCCESS {
+                return None;
+            }
+            statistics.assume_init()
+        };
+        let pages = u64::from(statistics.free_count) + u64::from(statistics.inactive_count);
+        // SAFETY: `sysconf` only reads a system constant.
+        let size = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
+        Some(pages * size)
+    }
 }
 
-/// `MemAvailable` of `/proc/meminfo`.
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+mod system {
+    pub(super) fn physical() -> Option<u64> {
+        super::pages(libc::_SC_PHYS_PAGES)
+    }
+
+    pub(super) fn free() -> Option<u64> {
+        None
+    }
+}
+
+/// The `MemAvailable` of `/proc/meminfo`, which is in KiB.
 #[cfg(any(target_os = "linux", test))]
-fn in_meminfo(text: &str) -> Option<u64> {
-    let line = text
+fn available(meminfo: &str) -> Option<u64> {
+    let line = meminfo
         .lines()
         .find_map(|line| line.strip_prefix("MemAvailable:"))?;
     let kib: u64 = line.split_whitespace().next()?.parse().ok()?;
     kib.checked_mul(1024)
-}
-
-/// The pages `vm_stat` calls free or that the system takes back first, in bytes.
-#[cfg(any(all(unix, not(target_os = "linux")), test))]
-fn in_vm_stat(text: &str) -> Option<u64> {
-    let (_, size) = text.split_once("page size of ")?;
-    let size: u64 = size.split_whitespace().next()?.parse().ok()?;
-    let pages = |name: &str| -> Option<u64> {
-        let line = text.lines().find_map(|line| line.strip_prefix(name))?;
-        line.trim().trim_end_matches('.').parse().ok()
-    };
-    let others = ["Pages inactive:", "Pages speculative:", "Pages purgeable:"];
-    let others: u64 = others.into_iter().filter_map(pages).sum();
-    pages("Pages free:")?.checked_add(others)?.checked_mul(size)
 }

@@ -21,32 +21,9 @@ use lanterna_core::video360::projection;
 
 mod common;
 
-const LONGEST: Duration = Duration::from_secs(120);
+use common::paths::ffmpeg;
 
-fn ffmpeg() -> Option<PathBuf> {
-    // `LANTERNA_TEST_FFMPEG` names another one. On Linux there is no bundled ffmpeg: use the one
-    // on PATH.
-    let found = if let Some(path) = std::env::var_os("LANTERNA_TEST_FFMPEG") {
-        PathBuf::from(path)
-    } else if cfg!(windows) {
-        common::paths::repo_root().join("vendor/libmpv/ffmpeg.exe")
-    } else if cfg!(target_os = "macos") {
-        common::paths::repo_root().join("vendor/libmpv/ffmpeg")
-    } else {
-        std::env::var_os("PATH")
-            .and_then(|p| {
-                std::env::split_paths(&p)
-                    .map(|d| d.join("ffmpeg"))
-                    .find(|c| c.is_file())
-            })
-            .unwrap_or_default()
-    };
-    if !found.is_file() {
-        common::mpv::missing_tool("ffmpeg is missing");
-        return None;
-    }
-    Some(found)
-}
+const LONGEST: Duration = Duration::from_secs(120);
 
 /// Runs `body` with the real tools.
 fn with_tools(body: impl FnOnce(PathBuf, Arc<MpvLib>) + Send + 'static) {
@@ -2617,34 +2594,44 @@ fn a_late_flac_of_32_bits_is_copied() {
     });
 }
 
-/// Converts `files`, videos all, to `format` in the folder `dest`.
-fn videos(
-    ffmpeg: &Path,
-    lib: &Arc<MpvLib>,
-    files: &[PathBuf],
-    format: Format,
-    quality: Quality,
+/// A picture with soft colours and a little noise, as a photo has.
+fn photo(width: u32, height: u32, alpha: bool) -> image::RgbaImage {
+    let mut seed = 1u32;
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let noise = (seed >> 28) as u8;
+        let see_through = alpha && (x + y) % 7 == 0;
+        image::Rgba([
+            (x * 200 / width) as u8 + noise,
+            (y * 200 / height) as u8 + noise,
+            ((x + y) / 16 % 200) as u8 + noise,
+            if see_through { 0 } else { 255 },
+        ])
+    })
+}
+
+/// Converts `files` into the folder `dest`, and how the batch ends.
+fn to_the_end(
+    (ffmpeg, lib): (&Path, &Arc<MpvLib>),
+    cache: &Path,
+    files: Vec<(PathBuf, Kind)>,
+    choices: Choices,
     dest: &Path,
+    longest: Duration,
 ) -> Summary {
     let events = EventQueue::new();
     let (wake, woken) = channel();
     events.set_waker(move || {
         let _ = wake.send(());
     });
-    let cache = tempfile::tempdir().unwrap();
-    let choices = Choices {
-        video: Choice { format, quality },
-        ..Choices::default()
-    };
     let tools = Arc::new(Tools {
         ffmpeg: Some(ffmpeg.to_path_buf()),
         mpv: Some(Arc::clone(lib)),
-        cache_dir: cache.path().to_path_buf(),
+        cache_dir: cache.to_path_buf(),
     });
-    let files = files.iter().map(|f| (f.clone(), Kind::Video)).collect();
     let dest = Destination::Folder(dest.to_path_buf());
     let _batch = Batch::start(files, choices, dest, tools, Arc::clone(&events));
-    let deadline = Instant::now() + LONGEST;
+    let deadline = Instant::now() + longest;
     loop {
         for event in events.take() {
             if let Event::Finished(summary) = event {
@@ -2654,6 +2641,43 @@ fn videos(
         assert!(Instant::now() < deadline, "the batch does not end");
         let _ = woken.recv_timeout(Duration::from_millis(5));
     }
+}
+
+/// Converts `files`, videos all, to `format` in the folder `dest`.
+fn videos(
+    ffmpeg: &Path,
+    lib: &Arc<MpvLib>,
+    files: &[PathBuf],
+    format: Format,
+    quality: Quality,
+    dest: &Path,
+) -> Summary {
+    let cache = tempfile::tempdir().unwrap();
+    let choices = Choices {
+        video: Choice { format, quality },
+        ..Choices::default()
+    };
+    let files = files.iter().map(|f| (f.clone(), Kind::Video)).collect();
+    let tools = (ffmpeg, lib);
+    to_the_end(tools, cache.path(), files, choices, dest, LONGEST)
+}
+
+/// Converts the pictures `files` as `choice` says, and how the batch ends.
+fn convert_pictures(
+    choice: Choice,
+    tools: &(PathBuf, Arc<MpvLib>),
+    cache: &Path,
+    files: &[PathBuf],
+    dest: &Path,
+) -> Summary {
+    let choices = Choices {
+        picture: choice,
+        ..Choices::default()
+    };
+    fs::create_dir_all(dest).unwrap();
+    let files = files.iter().map(|f| (f.clone(), Kind::Picture)).collect();
+    let longest = Duration::from_secs(900);
+    to_the_end((&tools.0, &tools.1), cache, files, choices, dest, longest)
 }
 
 /// The one file `summary` made; `None`, with a line, when this computer cannot encode for `format`.
@@ -5261,6 +5285,340 @@ fn a_picture_that_is_no_longer_see_through_is_told() {
                 assert_eq!(lost(&summary), told, "{name} to {format:?}");
             }
         }
+    });
+}
+
+fn starts_as(format: Format, bytes: &[u8]) -> bool {
+    let at = |from: usize, magic: &[u8]| bytes.get(from..from + magic.len()) == Some(magic);
+    match format {
+        Format::Jpg => at(0, &[0xFF, 0xD8, 0xFF]),
+        Format::Png => at(0, b"\x89PNG"),
+        Format::WebP => at(0, b"RIFF") && at(8, b"WEBP"),
+        Format::Avif => at(4, b"ftypavif"),
+        Format::Tiff => at(0, b"II*\0") || at(0, b"MM\0*"),
+        Format::Bmp => at(0, b"BM"),
+        Format::Gif => at(0, b"GIF8"),
+        // An uncompressed true colour image.
+        Format::Tga => at(2, &[2]),
+        Format::Qoi => at(0, b"qoif"),
+        _ => false,
+    }
+}
+
+#[test]
+fn thirty_mixed_pictures_go_to_every_format() {
+    with_tools(|ffmpeg, lib| {
+        let tools = (ffmpeg, lib);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let originals = dir.path().join("originals");
+        fs::create_dir_all(&originals).unwrap();
+        let sizes = [(64, 48, false), (48, 64, false), (101, 37, true)];
+        let pngs: Vec<PathBuf> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &(width, height, alpha))| {
+                let path = originals.join(format!("o{i}.png"));
+                photo(width, height, alpha).save(&path).unwrap();
+                path
+            })
+            .collect();
+        // One source of every format, of each of the three pictures.
+        let mut sources = vec![(Format::Png, pngs.clone())];
+        for &format in Format::all_for(Kind::Picture) {
+            if format != Format::Png {
+                let choice = Choice {
+                    format,
+                    quality: Quality::High,
+                };
+                let dest = originals.join(format.id());
+                let summary = convert_pictures(choice, &tools, &cache, &pngs, &dest);
+                assert_eq!(summary.failed, [], "{format:?}");
+                sources.push((format, summary.made));
+            }
+        }
+        for &target in Format::all_for(Kind::Picture) {
+            let folder = dir.path().join(format!("to-{}", target.id()));
+            fs::create_dir_all(&folder).unwrap();
+            let others: Vec<&PathBuf> = sources
+                .iter()
+                .filter(|(format, _)| *format != target)
+                .flat_map(|(_, files)| files)
+                .collect();
+            let mut files: Vec<PathBuf> = (0..29)
+                .map(|i| {
+                    let source = others[i % others.len()];
+                    let extension = source.extension().unwrap().to_str().unwrap();
+                    let path = folder.join(format!("p{i:02}.{extension}"));
+                    fs::copy(source, &path).unwrap();
+                    path
+                })
+                .collect();
+            // Cut short, and not of the format it goes to, which would be left alone.
+            let kind = if target == Format::Png {
+                Format::Jpg
+            } else {
+                Format::Png
+            };
+            let whole = &sources.iter().find(|(f, _)| *f == kind).unwrap().1[0];
+            let bytes = fs::read(whole).unwrap();
+            let damaged = folder.join(format!("damaged.{}", kind.extension()));
+            fs::write(&damaged, &bytes[..bytes.len() / 2]).unwrap();
+            files.insert(7, damaged.clone());
+
+            let choice = Choice {
+                format: target,
+                quality: Quality::High,
+            };
+            let dest = folder.join("out");
+            let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
+            let failed: Vec<&PathBuf> = summary.failed.iter().map(|(path, _)| path).collect();
+            assert_eq!(failed, [&damaged], "{target:?}: {:?}", summary.failed);
+            assert_eq!(summary.made.len(), 29, "{target:?}: {summary:?}");
+            assert_eq!(files_in(&dest), 29, "{target:?}");
+            for made in &summary.made {
+                let bytes = fs::read(made).unwrap();
+                assert!(starts_as(target, &bytes), "{}", made.display());
+            }
+        }
+        // The readers and their libmpv are gone with the batch.
+        let kept: Vec<_> = fs::read_dir(&cache)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("picture-reader-"))
+            .collect();
+        assert_eq!(kept, Vec::<String>::new());
+    });
+}
+
+/// The time 30 photos of 12 megapixels take, from JPEG and from WebP; with `TIMED_FILE`, 30 copies
+/// of that file instead, and with `TIMED_TARGET` to that format only.
+#[test]
+#[ignore = "measures"]
+fn time_of_thirty_pictures() {
+    with_tools(|ffmpeg, lib| {
+        let tools = (ffmpeg, lib);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let png = dir.path().join("a.png");
+        photo(4032, 3024, false).save(&png).unwrap();
+        let file = std::env::var_os("TIMED_FILE").map(PathBuf::from);
+        let only = std::env::var("TIMED_TARGET").ok();
+        let choice = |format| Choice {
+            format,
+            quality: Quality::High,
+        };
+        let sources = match &file {
+            Some(_) => vec![None],
+            None => vec![Some(Format::Jpg), Some(Format::WebP)],
+        };
+        for source in sources {
+            let name = source.map_or("given", Format::id);
+            let made = dir.path().join(format!("source-{name}"));
+            let original = match source {
+                Some(source) => convert_pictures(
+                    choice(source),
+                    &tools,
+                    &cache,
+                    std::slice::from_ref(&png),
+                    &made,
+                )
+                .made
+                .remove(0),
+                None => {
+                    fs::create_dir_all(&made).unwrap();
+                    file.clone().unwrap()
+                }
+            };
+            let extension = original.extension().unwrap().to_owned();
+            let files: Vec<PathBuf> = (0..30)
+                .map(|i| {
+                    let path = made.join(format!("p{i:02}")).with_extension(&extension);
+                    fs::copy(&original, &path).unwrap();
+                    path
+                })
+                .collect();
+            for target in [Format::Jpg, Format::WebP, Format::Avif] {
+                if only.as_deref().is_some_and(|only| only != target.id()) {
+                    continue;
+                }
+                let dest = dir.path().join(format!("{name}-{}", target.id()));
+                let quality = if source == Some(target) {
+                    Quality::Medium
+                } else {
+                    Quality::High
+                };
+                let choice = Choice {
+                    format: target,
+                    quality,
+                };
+                let started = Instant::now();
+                let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
+                let took = started.elapsed();
+                assert_eq!(summary.made.len(), 30, "{:?}", summary.failed);
+                println!("30 {name} to {target:?}: {took:?}");
+            }
+        }
+    });
+}
+
+/// One conversion, for a measure of its memory from outside: the file in `PEAK_SOURCE` to the
+/// format of `PEAK_FORMAT`.
+#[test]
+#[ignore = "measures"]
+fn one_picture_to_measure() {
+    let (Ok(source), Ok(format)) = (std::env::var("PEAK_SOURCE"), std::env::var("PEAK_FORMAT"))
+    else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let choice = Choice {
+            format: Format::from_id(&format).unwrap(),
+            quality: Quality::High,
+        };
+        let files = [PathBuf::from(source)];
+        // Kept there, when asked, to be the source of another measure.
+        let dest =
+            std::env::var_os("PEAK_OUT").map_or_else(|| dir.path().join("out"), PathBuf::from);
+        let summary = convert_pictures(choice, &(ffmpeg, lib), dir.path(), &files, &dest);
+        assert_eq!(summary.made.len(), 1, "{summary:?}");
+    });
+}
+
+/// The number of frames `ffmpeg` decodes from the animation `path`, which `width` wide.
+fn frames_of(ffmpeg: &Path, path: &Path, width: u32) -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let args = [
+        "-fps_mode",
+        "passthrough",
+        "-c:v",
+        "png",
+        "-f",
+        "image2pipe",
+    ];
+    let out = dir.path().join("frames");
+    run(ffmpeg, path, &args, &out);
+    let bytes = fs::read(out).unwrap();
+    let mut sizes = bytes
+        .windows(8)
+        .enumerate()
+        .filter(|(_, w)| *w == b"\x89PNG\r\n\x1a\n")
+        .map(|(at, _)| u32::from_be_bytes(bytes[at + 16..at + 20].try_into().unwrap()));
+    assert!(sizes.clone().all(|w| w == width), "{path:?}");
+    sizes.by_ref().count()
+}
+
+#[test]
+fn an_animated_gif_becomes_a_webp_and_back() {
+    let film = common::paths::sample("h264-1080p.mp4", false);
+    if !common::paths::sample_or_skip("h264-1080p.mp4", false) {
+        return;
+    }
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let gif = dir.path().join("film.gif");
+        let filter = "fps=10,scale=160:90,split[a][b];[a]palettegen[p];[b][p]paletteuse";
+        run(&ffmpeg, &film, &["-vf", filter, "-frames:v", "20"], &gif);
+        assert_eq!(frames_of(&ffmpeg, &gif, 160), 20);
+        let tools = (ffmpeg.clone(), lib);
+        let cache = dir.path().join("cache");
+        let mut source = gif;
+        for (format, folder) in [(Format::WebP, "webp"), (Format::Gif, "gif")] {
+            let choice = Choice {
+                format,
+                quality: Quality::Medium,
+            };
+            let out = dir.path().join(folder);
+            let summary = convert_pictures(choice, &tools, &cache, &[source], &out);
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(summary.made.len(), 1);
+            source = summary.made[0].clone();
+            // Old builds of `ffmpeg` do not read an animated WebP.
+            if format == Format::Gif || cfg!(windows) {
+                assert_eq!(frames_of(&ffmpeg, &source, 160), 20, "{format:?}");
+            }
+        }
+    });
+}
+
+/// The names in the folder `dir`, in order.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A GIF is made of the clip by the plan of videos and read as a picture when it is the source, and
+/// SVT-AV1 writes the AVIF and the WebM of one batch.
+#[test]
+fn a_song_a_photo_an_animation_and_a_clip_go_through_one_batch() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let of = |name: &str| dir.path().join(name);
+        noise(&of("song.wav"), 2);
+        photo(320, 240, false).save(of("photo.png")).unwrap();
+        let film = long_film(&ffmpeg, dir.path());
+        let filter = "fps=10,scale=160:90,split[a][b];[a]palettegen[p];[b][p]paletteuse";
+        let args = ["-vf", filter, "-frames:v", "20"];
+        run(&ffmpeg, &film, &args, &of("animation.gif"));
+        let args = ["-t", "2", "-c", "copy"];
+        run(&ffmpeg, &film, &args, &of("clip.mp4"));
+        let files = [
+            ("clip.mp4", Kind::Video),
+            ("animation.gif", Kind::Picture),
+            ("photo.png", Kind::Picture),
+            ("song.wav", Kind::Audio),
+        ];
+        let choice = |format| Choice {
+            format,
+            quality: Quality::High,
+        };
+        let batch = |audio, picture, video| {
+            let out = tempfile::tempdir().unwrap();
+            let choices = Choices {
+                audio: choice(audio),
+                picture: choice(picture),
+                video: choice(video),
+            };
+            let files = files.map(|(name, kind)| (of(name), kind)).to_vec();
+            let tools = (ffmpeg.as_path(), &lib);
+            let summary = to_the_end(tools, dir.path(), files, choices, out.path(), LONGEST);
+            assert_eq!(summary.failed, []);
+            assert_eq!(summary.made.len(), 4, "{summary:?}");
+            (summary, out)
+        };
+
+        let (summary, out) = batch(Format::Flac, Format::WebP, Format::Gif);
+        let made = ["animation.webp", "clip.gif", "photo.webp", "song.flac"];
+        assert_eq!(names_in(out.path()), made);
+        assert_eq!(lost(&summary), []);
+        for name in ["animation.webp", "photo.webp"] {
+            let bytes = fs::read(out.path().join(name)).unwrap();
+            assert!(starts_as(Format::WebP, &bytes), "{name}");
+        }
+        // Old builds of `ffmpeg` do not read an animated WebP.
+        if cfg!(windows) {
+            let animation = out.path().join("animation.webp");
+            assert_eq!(frames_of(&ffmpeg, &animation, 160), 20);
+        }
+        assert!(frames_of(&ffmpeg, &out.path().join("clip.gif"), 480) > 20);
+        assert!(header(&ffmpeg, &out.path().join("song.flac")).contains("Audio: flac"));
+
+        let (summary, out) = batch(Format::Mp3, Format::Avif, Format::WebM);
+        let made = ["animation.avif", "clip.webm", "photo.avif", "song.mp3"];
+        assert_eq!(names_in(out.path()), made);
+        // An AVIF holds one picture.
+        assert_eq!(summary.lost, [(of("animation.gif"), Loss::Animation)]);
+        for name in ["animation.avif", "photo.avif"] {
+            let bytes = fs::read(out.path().join(name)).unwrap();
+            assert!(starts_as(Format::Avif, &bytes), "{name}");
+        }
+        let clip = header(&ffmpeg, &out.path().join("clip.webm"));
+        assert!(clip.contains("Video: av1"), "{clip}");
     });
 }
 

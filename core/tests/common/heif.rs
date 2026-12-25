@@ -310,20 +310,29 @@ fn build(
             (properties.len() as u8, data)
         };
         if map.grid {
-            let dark = coded(include_bytes!("../fixtures/image/heif/hevc-map-dark.bin"));
-            let bright = coded(include_bytes!("../fixtures/image/heif/hevc-map-bright.bin"));
-            properties.push(ispe(MAP.0 / 2, MAP.1 / 2));
+            // A map of the size of the picture is made of the picture's own tiles: what it shows
+            // is their luma.
+            let (quarters, whole) = if map.size == STORED {
+                // Left and right change places, so that the plane is not the colour.
+                ([names[2], names[1], names[4], names[3]], STORED)
+            } else {
+                let dark: &[u8] = include_bytes!("../fixtures/image/heif/hevc-map-dark.bin");
+                let bright: &[u8] = include_bytes!("../fixtures/image/heif/hevc-map-bright.bin");
+                ([dark, bright, dark, bright], MAP)
+            };
+            let quarters = quarters.map(&mut coded);
+            properties.push(ispe(whole.0 / 2, whole.1 / 2));
             let quarter = properties.len() as u8;
-            for (id, (config, data)) in (8..).zip([&dark, &bright, &dark, &bright]) {
+            for (id, (config, data)) in (8..).zip(quarters) {
                 items.push(Item {
                     id,
                     kind: *b"hvc1",
                     mime: None,
-                    data: data.clone(),
-                    properties: vec![quarter, *config],
+                    data,
+                    properties: vec![quarter, config],
                 });
             }
-            let [w, h] = [MAP.0, MAP.1].map(|v| (v as u16).to_be_bytes());
+            let [w, h] = [whole.0, whole.1].map(|v| (v as u16).to_be_bytes());
             items.push(Item {
                 id: 7,
                 kind: *b"grid",

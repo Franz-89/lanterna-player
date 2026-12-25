@@ -703,10 +703,7 @@ impl Page<'_> {
             self.y += SECTION_GAP;
         }
         self.destination(&view.destination, view.needs_folder);
-        for warning in &view.warnings {
-            let text = self.counted(loss_id(warning.loss), warning.files);
-            self.note(BlockId::Warning(warning.loss), BlockKind::Warning, text);
-        }
+        self.losses(&view.warnings, BlockId::Warning);
         self.y += SECTION_GAP;
         // A greyed Convert says why.
         if view.scanning && !view.groups.is_empty() {
@@ -804,6 +801,23 @@ impl Page<'_> {
             .collect();
         for (part, (quality, _)) in self.row(buttons, 0.0).iter_mut().zip(QUALITIES) {
             part.selected = Some(group.choice.quality == quality);
+        }
+    }
+
+    /// A line for each loss. Two that are said with the same words are one line, of the files of
+    /// both: no file has both, as one is of songs and videos and the other of pictures.
+    fn losses(&mut self, losses: &[Warning], id: fn(Loss) -> BlockId) {
+        let mut lines: Vec<(Loss, String, usize)> = Vec::new();
+        for &Warning { loss, files } in losses {
+            let words = self.text(loss_id(loss));
+            match lines.iter_mut().find(|(_, said, _)| *said == words) {
+                Some((.., sum)) => *sum += files,
+                None => lines.push((loss, words, files)),
+            }
+        }
+        for (loss, _, files) in lines {
+            let text = self.counted(loss_id(loss), files);
+            self.note(id(loss), BlockKind::Warning, text);
         }
     }
 
@@ -912,10 +926,7 @@ impl Page<'_> {
         for &(_, loss) in &summary.lost {
             Warning::count(&mut lost, loss);
         }
-        for Warning { loss, files } in lost {
-            let text = self.counted(loss_id(loss), files);
-            self.note(BlockId::Lost(loss), BlockKind::Warning, text);
-        }
+        self.losses(&lost, BlockId::Lost);
         self.y += SECTION_GAP;
         if needs_folder {
             let text = self.text("convert_cannot_write");

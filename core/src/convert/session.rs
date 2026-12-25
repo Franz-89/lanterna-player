@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::batch::{Batch, Chosen, Event, Ffmpeg, Progress, Summary, Tools, Unmade, Writer};
-use super::plan::{Loss, Plan, Task, plan_media};
-use super::read::{MediaFacts, is_address};
+use super::plan::{Facts, Loss, Plan, Task, plan_file};
+use super::read::is_address;
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
 use crate::common::util::{canonical_media_path, folder, lock, without_verbatim_prefix};
 use crate::media::encoders::{EncoderCaps, ProbeCase};
@@ -137,10 +137,14 @@ pub struct Saved {
     pub folder: Option<PathBuf>,
 }
 
+/// What says how much of each work may run, when asked.
+type LimitsNow = Box<dyn Fn() -> Limits + Send + Sync>;
+
 pub struct Session {
     shared: Arc<Shared>,
     writer: Arc<dyn Writer>,
-    limits: Limits,
+    /// The limits of a batch, asked when it starts.
+    limits: LimitsNow,
     saved: Saved,
     /// The open file, when the track heard of it is known.
     open: Option<Open>,
@@ -278,18 +282,29 @@ struct Entry {
     key: OsString,
     kind: Kind,
     /// What the reader found, once it has tried: nothing when it could not read the file.
-    read: Option<Option<MediaFacts>>,
+    read: Option<Option<Facts>>,
 }
 
 impl Session {
     pub fn new(tools: Tools, saved: Saved) -> Session {
-        let writer = Arc::new(Ffmpeg::new(tools.ffmpeg.clone()));
-        Session::new_with(writer, Limits::of_this_computer(), tools, saved)
+        let writer = Arc::new(Ffmpeg::new(&tools));
+        let limits = Box::new(Limits::of_this_computer);
+        Session::new_asking(writer, limits, tools, saved)
     }
 
+    #[cfg(test)]
     pub(crate) fn new_with(
         writer: Arc<dyn Writer>,
         limits: Limits,
+        tools: Tools,
+        saved: Saved,
+    ) -> Session {
+        Session::new_asking(writer, Box::new(move || limits), tools, saved)
+    }
+
+    fn new_asking(
+        writer: Arc<dyn Writer>,
+        limits: LimitsNow,
         tools: Tools,
         saved: Saved,
     ) -> Session {
@@ -803,14 +818,21 @@ impl Session {
             let at = places.filter(|(_, file)| open.holds(file));
             (at.map(|(at, _)| at).collect(), open.stream)
         });
+        let read = self.files.iter().enumerate();
+        let read = read.filter_map(|(at, file)| match &file.read {
+            Some(Some(Facts::Picture(facts))) => Some((at, Arc::clone(facts))),
+            _ => None,
+        });
+        let read = read.collect();
         self.state = State::Running(Batch::start_with(
             writer,
-            self.limits,
+            (self.limits)(),
             files,
             Chosen {
                 choices,
                 heard,
                 playing: self.playing,
+                read,
             },
             self.destination(),
             Arc::clone(&self.shared.tools),
@@ -1131,6 +1153,7 @@ impl Session {
             choices: self.choices(),
             capabilities: self.capabilities.clone(),
             encoders: self.encoders,
+            tools: Arc::clone(&self.shared.tools),
         }
     }
 
@@ -1205,6 +1228,7 @@ struct Planning {
     choices: Choices,
     capabilities: Option<Capabilities>,
     encoders: Option<EncoderCaps>,
+    tools: Arc<Tools>,
 }
 
 /// Adds to `warnings` what the chosen format and quality lose of `file`, once it has been read,
@@ -1227,7 +1251,8 @@ fn count(
         },
     };
     let heard = open.filter(|open| open.holds(file)).map(|open| open.stream);
-    let Plan::Work(work) = plan_media(facts, choice, capabilities, &encoders, heard) else {
+    let ffmpeg = planning.tools.ffmpeg.as_deref();
+    let Plan::Work(work) = plan_file(facts, choice, capabilities, &encoders, heard, ffmpeg) else {
         return;
     };
     let whole = work.lost.is_empty();
@@ -1276,6 +1301,10 @@ impl Writer for Known {
 
     fn encodes(&self, case: ProbeCase, cancel: &AtomicBool) -> Result<bool, Failure> {
         self.writer.encodes(case, cancel)
+    }
+
+    fn close(&self) {
+        self.writer.close();
     }
 
     fn decoded(&self, source: &Path, stream: i64, cancel: &AtomicBool) -> Option<f64> {

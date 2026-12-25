@@ -19,6 +19,7 @@ mod failure;
 mod format;
 mod lanes;
 mod output;
+mod picture;
 mod plan;
 mod read;
 mod session;
@@ -40,10 +41,10 @@ mod tests;
 // The helpers of the integration tests, loaded once for the unit tests that need the real libmpv.
 #[cfg(test)]
 #[path = "../tests/common/mpv.rs"]
-mod libmpv;
+pub(crate) mod libmpv;
 #[cfg(test)]
 #[path = "../tests/common/paths.rs"]
-mod paths;
+pub(crate) mod paths;
 
 /// Longest `ffmpeg` may take to list what it can do.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -107,12 +108,17 @@ impl Capabilities {
         }
     }
 
-    /// The same, with the memory that is free now. On macOS it runs a program.
+    /// The same, with the memory that is free now.
     fn with_room_now(&self) -> Capabilities {
         Capabilities {
             room: Room::now(),
             ..self.clone()
         }
+    }
+
+    /// Whether this build has the encoder `name`.
+    pub(crate) fn has_encoder(&self, name: &str) -> bool {
+        self.encoders.contains(name)
     }
 
     /// Whether the sound track `track` of `facts` can be read.
@@ -135,11 +141,14 @@ impl Capabilities {
                 .copied()
                 .filter(|&format| self.writes(format))
                 .collect(),
-            Kind::Picture => Vec::new(),
+            // Core writes them; `ffmpeg`, which AVIF uses when it can, only has to be there, as
+            // for every batch.
+            Kind::Picture if self.encoders.is_empty() => Vec::new(),
+            Kind::Picture => Format::all_for(kind).to_vec(),
         }
     }
 
-    /// Whether `format` can be written: the converter knows how, and the build has what it takes.
+    /// Whether `format` of sound can be written: the converter knows how, and the build has what it takes.
     fn writes(&self, format: Format) -> bool {
         let (encoders, muxer): (&[&str], _) = match format {
             Format::Mp3 => (&["libmp3lame"], "mp3"),

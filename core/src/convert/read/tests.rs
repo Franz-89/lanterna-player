@@ -631,11 +631,9 @@ fn a_video_says_how_it_is_turned_scanned_and_shown() {
 /// Every name mpv gives for the colours of a picture, or nothing for it, is one `setparams` takes.
 #[test]
 fn every_colour_name_of_mpv_is_one_ffmpeg_takes() {
-    let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
-    if !ffmpeg.is_file() {
-        eprintln!("SKIPPED: the bundled ffmpeg is missing");
+    let Some(ffmpeg) = paths::bundled_ffmpeg() else {
         return;
-    }
+    };
     let levels = ["auto", "limited", "full"];
     let matrices = [
         "auto",

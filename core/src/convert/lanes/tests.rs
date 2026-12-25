@@ -131,3 +131,45 @@ fn two_videos_by_svt_av1_run_together_where_the_computer_has_enough_for_both() {
     let gif = need(Lane::Processor);
     assert_eq!(next(&[gif], &[gif], &with(4, 0)), Some(0));
 }
+
+#[test]
+fn the_memory_is_an_eighth_of_the_computers_within_its_bounds() {
+    let of = |total, free| {
+        budget(Some(Memory {
+            total: total * GIB,
+            free: free * GIB,
+        }))
+    };
+    assert_eq!(of(4, 3), GIB);
+    assert_eq!(of(8, 6), GIB);
+    assert_eq!(of(16, 10), 2 * GIB);
+    assert_eq!(of(32, 20), 4 * GIB);
+    assert_eq!(of(128, 100), 4 * GIB);
+    // Never over half of what is free, and never under 1 GiB.
+    assert_eq!(of(32, 6), 3 * GIB);
+    assert_eq!(of(32, 1), GIB);
+    assert_eq!(budget(None), GIB);
+}
+
+#[test]
+fn the_budget_of_the_pictures_and_that_of_the_gifs_of_videos_are_two() {
+    let limits = |memory, gif_memory| Limits {
+        memory,
+        gif_memory,
+        ..Limits::for_processors(12)
+    };
+    let holding = |lane, memory| Need {
+        memory: Some(memory),
+        ..need(lane)
+    };
+    let (picture, gif) = (Lane::Light, Lane::Processor);
+    for (lane, limits) in [(picture, limits(4 * GIB, GIB)), (gif, limits(GIB, 4 * GIB))] {
+        let two = holding(lane, 2 * GIB);
+        assert_eq!(next(&[two], &[two], &limits), Some(0), "{lane:?}");
+    }
+    for (lane, limits) in [(picture, limits(GIB, 4 * GIB)), (gif, limits(4 * GIB, GIB))] {
+        let two = holding(lane, 2 * GIB);
+        assert_eq!(next(&[two], &[two], &limits), None, "{lane:?}");
+        assert_eq!(next(&[two], &[], &limits), Some(0), "{lane:?}");
+    }
+}

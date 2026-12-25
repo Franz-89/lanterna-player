@@ -8,8 +8,10 @@ use crate::convert::{
     Choice, Destination, Failure, Format, Group, Kind, Loss, Phase, Progress, Quality, Refusal,
     Summary, View, Warning,
 };
-use crate::panels::tests::{set_language, setting, t};
+use crate::panels::tests::{set_language, setting, t, t_in};
+use crate::panels::text::text_ids;
 use crate::panels::{PanelKey, playlist::PlaylistPanel};
+use crate::settings::ui_language::UI_LANGUAGES;
 use crate::theme::{SETTINGS_HEADER_H, SETTINGS_PAD, SETTINGS_W};
 
 const HEIGHT: f32 = 700.0;
@@ -768,6 +770,130 @@ fn each_loss_is_said_in_words_of_its_own() {
     }
 }
 
+/// A song without some tags and a picture without some information are told with the same words.
+#[test]
+fn two_losses_of_the_same_words_are_one_line() {
+    let of = |loss, files| Warning { loss, files };
+    let mut view = choosing();
+    view.warnings = vec![of(Loss::Tags, 2), of(Loss::Cover, 1), of(Loss::Metadata, 3)];
+    let before = panel(view);
+    let lost = [Loss::Metadata, Loss::Tags, Loss::Cover, Loss::Tags];
+    let after = panel(done(Summary {
+        lost: lost.map(|loss| (PathBuf::from("a"), loss)).to_vec(),
+        ..summary()
+    }));
+    for (panel, files) in [(before, 5), (after, 3)] {
+        let line = format!("Without some information: {files}");
+        assert_eq!(says(&panel, &line), 1, "{line}");
+        assert_eq!(says(&panel, "Without the cover: 1"), 1);
+        let blocks = panel.blocks();
+        let lines = blocks
+            .iter()
+            .filter(|b| b.text.starts_with("Without some information"));
+        assert_eq!(lines.count(), 1);
+    }
+}
+
+/// The loss after `loss`, from the first one to the last. A new one does not compile until it has
+/// its place here, and so is asked for its words below.
+fn loss_after(loss: Option<Loss>) -> Option<Loss> {
+    use Loss::*;
+    let Some(loss) = loss else { return Some(Cover) };
+    match loss {
+        Cover => Some(Chapters),
+        Chapters => Some(Transparency),
+        Transparency => Some(Hdr),
+        Hdr => Some(Clip),
+        Clip => Some(Animation),
+        Animation => Some(Metadata),
+        Metadata => Some(Depth),
+        Depth => Some(Colours),
+        Colours => Some(Channels),
+        Channels => Some(Tags),
+        Tags => Some(OtherVideos),
+        OtherVideos => Some(DolbyVision),
+        DolbyVision => Some(SubtitleStyle),
+        SubtitleStyle => Some(PictureSubtitles),
+        PictureSubtitles => Some(Subtitles),
+        Subtitles => Some(Spherical),
+        Spherical => Some(Forced),
+        Forced => Some(Data),
+        Data => Some(SoundTracks),
+        SoundTracks => Some(Alpha),
+        Alpha => Some(Damaged),
+        Damaged => None,
+    }
+}
+
+/// The same for the reasons a file is never converted.
+fn refusal_after(refusal: Option<&Refusal>) -> Option<Refusal> {
+    use Refusal::*;
+    let Some(refusal) = refusal else {
+        return Some(NotMedia);
+    };
+    match refusal {
+        NotMedia => Some(NoSound),
+        NoSound => Some(NoVideo),
+        NoVideo => Some(Protected),
+        Protected => Some(Network),
+        Network => Some(Unreadable(String::new())),
+        Unreadable(_) => Some(Unsupported(String::new())),
+        Unsupported(_) => Some(TooLarge),
+        TooLarge => Some(TooLong),
+        TooLong => Some(NotOffered(Format::Jpg)),
+        NotOffered(_) => Some(NeedsHardware),
+        NeedsHardware => Some(NoMemory),
+        NoMemory => Some(Hdr),
+        Hdr => Some(DolbyVisionOnly),
+        DolbyVisionOnly => Some(Camera360),
+        Camera360 => Some(TooLongForGif),
+        TooLongForGif => Some(Colours),
+        Colours => None,
+    }
+}
+
+fn every_loss() -> impl Iterator<Item = Loss> {
+    std::iter::successors(loss_after(None), |&loss| loss_after(Some(loss)))
+}
+
+fn every_refusal() -> impl Iterator<Item = Refusal> {
+    std::iter::successors(refusal_after(None), |refusal| refusal_after(Some(refusal)))
+}
+
+#[test]
+fn every_loss_and_refusal_has_words_in_every_language() {
+    let mut ids: Vec<_> = every_loss().map(loss_id).collect();
+    for refusal in every_refusal() {
+        let id = failure_id(&Failure::Refused(refusal.clone()));
+        // A format is refused this way only where the build lacks its encoder or muxer, and such a
+        // format is not offered, so there is nothing more to say of it.
+        let vague = matches!(refusal, Refusal::NotOffered(_));
+        assert_eq!(id == "convert_error", vague, "{refusal:?}: {id}");
+        ids.push(id);
+    }
+    for id in ids {
+        assert!(text_ids().contains(&id), "{id}");
+        for (code, _) in UI_LANGUAGES {
+            let words = t_in(code, id);
+            assert!(!words.is_empty() && words != id, "{code}: {id}");
+        }
+    }
+}
+
+#[test]
+fn every_loss_has_words_of_its_own() {
+    set_language("en");
+    let mut said = Vec::new();
+    for loss in every_loss() {
+        let id = loss_id(loss);
+        assert!(!said.contains(&id), "{loss:?} says {id}");
+        // Of the colours of a GIF its words say how many it has.
+        let counted = t(id).contains("{count}");
+        assert_eq!(counted, loss != Loss::Colours, "{loss:?}: {}", t(id));
+        said.push(id);
+    }
+}
+
 #[test]
 fn the_folder_line_is_told_apart() {
     let view = View {
@@ -939,6 +1065,16 @@ fn a_destination_refused_has_a_notice() {
 }
 
 #[test]
+fn a_gif_of_a_picture_has_no_quality_to_choose() {
+    let mut view = choosing();
+    view.groups = vec![group(Kind::Picture, 1, Format::Gif)];
+    let gif = panel(view.clone());
+    assert!(!ids(&gif).iter().any(|p| matches!(p, Part::Quality(..))));
+    view.groups = vec![group(Kind::Picture, 1, Format::Avif)];
+    assert!(ids(&panel(view)).contains(&Part::Quality(Kind::Picture, 2)));
+}
+
+#[test]
 fn the_session_is_taken_in_at_most_once_a_frame() {
     let t0 = Instant::now();
     assert_eq!(frame_wait(None, t0), None);
@@ -975,76 +1111,6 @@ fn done_says_what_the_new_files_are_without() {
     assert!(at(BlockId::Lost(Loss::Chapters)) < at(BlockId::Lost(Loss::Cover)));
     let cover = &blocks[at(BlockId::Lost(Loss::Cover))];
     assert!(cover.rect.bottom() <= part(&panel, Part::ShowFolder).rect.y);
-}
-
-/// The variant after `loss`: a new one does not compile until it is walked too.
-fn next_loss(loss: Loss) -> Option<Loss> {
-    use Loss::*;
-    Some(match loss {
-        Cover => Chapters,
-        Chapters => Channels,
-        Channels => Tags,
-        Tags => OtherVideos,
-        OtherVideos => DolbyVision,
-        DolbyVision => SubtitleStyle,
-        SubtitleStyle => PictureSubtitles,
-        PictureSubtitles => Subtitles,
-        Subtitles => Spherical,
-        Spherical => Forced,
-        Forced => Data,
-        Data => Hdr,
-        Hdr => SoundTracks,
-        SoundTracks => Alpha,
-        Alpha => Damaged,
-        Damaged => return None,
-    })
-}
-
-/// The same for the reasons a file is never converted.
-fn next_refusal(refusal: &Refusal) -> Option<Refusal> {
-    use Refusal::*;
-    Some(match refusal {
-        Colours => NotMedia,
-        NotMedia => NoSound,
-        NoSound => NoVideo,
-        NoVideo => Protected,
-        Protected => Network,
-        Network => Unreadable(String::new()),
-        Unreadable(_) => NotOffered(Format::Mp4),
-        NotOffered(_) => NeedsHardware,
-        NeedsHardware => NoMemory,
-        NoMemory => Hdr,
-        Hdr => DolbyVisionOnly,
-        DolbyVisionOnly => Camera360,
-        Camera360 => TooLongForGif,
-        TooLongForGif => TooLong,
-        TooLong => return None,
-    })
-}
-
-#[test]
-fn every_loss_has_words_of_its_own() {
-    set_language("en");
-    let mut said = Vec::new();
-    for loss in std::iter::successors(Some(Loss::Cover), |&loss| next_loss(loss)) {
-        let id = loss_id(loss);
-        assert!(!said.contains(&id), "{loss:?} says {id}");
-        assert!(t(id).contains("{count}"), "{loss:?}: {}", t(id));
-        said.push(id);
-    }
-}
-
-#[test]
-fn every_refusal_has_words_of_its_own() {
-    set_language("en");
-    for refusal in std::iter::successors(Some(Refusal::Colours), next_refusal) {
-        let id = failure_id(&Failure::Refused(refusal.clone()));
-        // A format is refused this way only where the build lacks its encoder or muxer, and such a
-        // format is not offered, so there are no words for it.
-        let vague = matches!(refusal, Refusal::NotOffered(_));
-        assert_eq!(id == "convert_error", vague, "{refusal:?}: {id}");
-        assert_ne!(t(id), id, "{refusal:?}");
-    }
 }
 
 #[test]

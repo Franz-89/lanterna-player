@@ -1,12 +1,15 @@
 //! How one file is converted, decided from what it holds and what was chosen.
 
 use std::ffi::OsString;
+use std::path::Path;
+use std::sync::Arc;
 
 use super::cover::Picture;
 use super::read::MediaFacts;
 use super::video::gif::Gif;
 use super::video::{self, VideoPlan};
-use super::{Capabilities, Choice, Format, Refusal, audio};
+use super::{Capabilities, Choice, Format, Kind, Refusal, audio, picture};
+use crate::image::export::{Encoders, PictureFacts};
 use crate::media::encoders::EncoderCaps;
 
 #[cfg(test)]
@@ -76,6 +79,42 @@ pub(crate) enum Task {
     Video(Box<VideoPlan>),
     /// A GIF of the picture of a video.
     Gif(Gif),
+    /// A picture read and written by core.
+    Picture {
+        choice: Choice,
+        encoders: Encoders,
+        /// Bytes held at the peak; `None` when the size is not known.
+        memory: Option<u64>,
+    },
+}
+
+/// What was read of a file, as its kind needs it.
+pub(super) enum Facts {
+    Media(Box<MediaFacts>),
+    Picture(Arc<PictureFacts>),
+}
+
+/// The plan for a file of either sort of [`Facts`], which is what tells a GIF made of a video from
+/// one made of a picture. `card` and `heard` are for [`plan_media`]; `ffmpeg` is the program `caps`
+/// were asked of.
+pub(super) fn plan_file(
+    facts: &Facts,
+    choice: Choice,
+    caps: &Capabilities,
+    card: &EncoderCaps,
+    heard: Option<i64>,
+    ffmpeg: Option<&Path>,
+) -> Plan {
+    match facts {
+        Facts::Media(facts) => plan_media(facts, choice, caps, card, heard),
+        Facts::Picture(_) if !caps.formats(Kind::Picture).contains(&choice.format) => {
+            Plan::Refuse(Refusal::NotOffered(choice.format))
+        }
+        Facts::Picture(facts) => {
+            let encoders = ffmpeg.map(|ffmpeg| Encoders::of(ffmpeg, caps));
+            picture::plan_picture(facts, choice, &encoders.unwrap_or_default())
+        }
+    }
 }
 
 /// Why a file needs no conversion.
@@ -88,6 +127,19 @@ pub enum Skip {
 pub enum Loss {
     Cover,
     Chapters,
+    /// The transparent pixels of a picture are laid over white, or are only on or off.
+    Transparency,
+    /// The light of HDR: the gain map of a photo, or a video brought to normal colours.
+    Hdr,
+    /// The clip of a motion or Live Photo.
+    Clip,
+    /// Only the first picture of an animation is there.
+    Animation,
+    Metadata,
+    /// More than 8 bits for each sample become 8.
+    Depth,
+    /// Colours beyond the 256 of a GIF.
+    Colours,
     /// There are more channels than the new file can hold.
     Channels,
     /// Some of the usual tags, such as the composer, have no place in the new file.
@@ -108,11 +160,9 @@ pub enum Loss {
     Forced,
     /// Data tracks the new file cannot hold, such as the telemetry of a camera.
     Data,
-    /// The picture is brought from HDR to normal colours.
-    Hdr,
     /// Sound tracks that can be neither copied nor decoded.
     SoundTracks,
-    /// The picture is no longer see-through.
+    /// The picture of a video is no longer see-through.
     Alpha,
     /// Part of the source could not be read as sound or picture, or it ends early: the new file
     /// holds what could. Found only by the writing.
@@ -129,7 +179,7 @@ pub fn plan_media(
     encoders: &EncoderCaps,
     heard: Option<i64>,
 ) -> Plan {
-    // A GIF of a song or of a picture is not made here.
+    // A GIF of a picture is not made here (see [`plan_file`]), nor one of a song.
     if choice.format.is_video() || choice.format == Format::Gif {
         video::plan_video(facts, choice, caps, encoders)
     } else if caps.writes(choice.format) {

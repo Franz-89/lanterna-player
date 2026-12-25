@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Condvar, Mutex};
 use std::thread;
@@ -8,11 +9,10 @@ use super::*;
 use crate::cast::media::{AudioCodec, AudioStream, CastMedia, Container};
 use crate::convert::batch::Unmade;
 use crate::convert::plan::Task;
-use crate::convert::read::{AudioFacts, VideoFacts};
+use crate::convert::read::{AudioFacts, MediaFacts, VideoFacts};
 use crate::convert::{Format, Reader, libmpv};
 use crate::engine::mpv::MpvLib;
 use crate::media::encoders::{HwEncoder, HwSupport, OutVideo};
-use std::sync::atomic::AtomicUsize;
 
 /// A second of sound with two chapters, so that a WAV of it has a loss to report.
 const SONG: &[u8] = include_bytes!("../../../tests/fixtures/convert/chapters.m4a");
@@ -438,6 +438,47 @@ fn start_twice_gives_one_batch() {
     });
 }
 
+/// The memory free when a batch starts counts, not the one free when the panel opened.
+#[test]
+fn the_limits_are_those_of_the_start_not_of_the_opening() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        let workers = Arc::new(AtomicUsize::new(1));
+        let now = Arc::clone(&workers);
+        let tools = Tools {
+            ffmpeg: None,
+            mpv: bench.session.shared.tools.mpv.clone(),
+            cache_dir: bench.cache.path().to_path_buf(),
+        };
+        let (started, starts) = channel();
+        let fake = Fake {
+            started: Mutex::new(Some(started)),
+            ..Fake::default()
+        };
+        let limits = Box::new(move || Limits {
+            light: now.load(Ordering::SeqCst),
+            ..Limits::for_processors(1)
+        });
+        bench.session = Session::new_asking(Arc::new(fake), limits, tools, Saved::default());
+        let (wake, woken) = channel();
+        bench.session.set_waker(move || {
+            let _ = wake.send(());
+        });
+        bench.woken = woken;
+        workers.store(2, Ordering::SeqCst);
+        bench.until(|view| view.ready);
+        let files = bench.files(&["a/wait.m4a", "b/wait.m4a"]);
+        bench.session.add(&files);
+        assert_eq!(bench.start(), Start::Started);
+        // The two last until the cancel: both under way, or only one.
+        for _ in &files {
+            starts.recv_timeout(LONGEST).expect("both at once");
+        }
+        bench.session.cancel();
+        bench.done();
+    });
+}
+
 #[test]
 fn files_cannot_be_added_while_running() {
     with_mpv(|lib| {
@@ -692,7 +733,7 @@ fn read_arrives(bench: &Bench, facts: &MediaFacts) {
     let id = bench.session.files[0].id;
     lock(&bench.session.shared.inbox)
         .read
-        .push((id, Some(facts.clone())));
+        .push((id, Some(Facts::Media(Box::new(facts.clone())))));
 }
 
 const ONE_LOSS: [Warning; 1] = [Warning {
@@ -755,7 +796,10 @@ fn ten_thousand_warnings_follow_a_choice_quickly() {
         let ids: Vec<u64> = bench.session.files.iter().map(|file| file.id).collect();
         lock(&bench.session.shared.inbox)
             .read
-            .extend(ids.into_iter().map(|id| (id, Some(facts.clone()))));
+            .extend(ids.into_iter().map(|id| {
+                let facts = Facts::Media(Box::new(facts.clone()));
+                (id, Some(facts))
+            }));
         bench.session.poll();
         let all = [Warning {
             loss: Loss::Chapters,
@@ -888,8 +932,7 @@ fn a_format_gone_from_the_build_falls_back() {
             quality: Quality::Medium
         }
     );
-    // Nothing writes pictures yet.
-    assert!(view.groups[1].formats.is_empty());
+    assert_eq!(view.groups[1].formats, Format::all_for(Kind::Picture));
     assert!(bench.settle().can_start);
     bench.session.choose(Kind::Audio, Format::Mp3);
     assert_eq!(bench.session.saved(), saved, "what was saved is kept");
@@ -1543,6 +1586,73 @@ fn no_more_folders_are_asked_about_after_a_cancel() {
 }
 
 #[test]
+fn the_clip_of_a_live_photo_is_not_a_video() {
+    const STILL: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-live.jpg");
+    const CLIP: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-clip.mov");
+    let mut bench = Bench::ready(None);
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, bytes: &[u8]| {
+        let path = folder.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    };
+    file("IMG_1.jpg", STILL);
+    let clip = file("IMG_1.MOV", CLIP);
+    // A video with no photo of its name.
+    file("IMG_2.mov", CLIP);
+    bench.session.add_folder(folder.path());
+    bench.settle();
+    assert_eq!(
+        counts(&bench.session.view()),
+        [(Kind::Picture, 1), (Kind::Video, 1)]
+    );
+    // Added by hand it is converted.
+    bench.session.add(std::slice::from_ref(&clip));
+    assert_eq!(
+        counts(&bench.session.view()),
+        [(Kind::Picture, 1), (Kind::Video, 2)]
+    );
+}
+
+#[test]
+fn the_clip_of_a_live_photo_is_not_a_video_of_a_list_of_videos() {
+    const STILL: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-live.jpg");
+    const CLIP: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-clip.mov");
+    let mut bench = Bench::ready(None);
+    bench.session.add(&bench.files(&["a.mp4"]));
+    let folder = tempfile::tempdir().unwrap();
+    for (name, bytes) in [
+        ("IMG_1.JPG", STILL),
+        ("img_1.mov", CLIP),
+        ("IMG_2.mov", CLIP),
+    ] {
+        fs::write(folder.path().join(name), bytes).unwrap();
+    }
+    bench.session.add_folder(folder.path());
+    bench.settle();
+    assert_eq!(counts(&bench.session.view()), [(Kind::Video, 2)]);
+}
+
+#[test]
+fn what_a_picture_loses_is_said_without_libmpv() {
+    let mut bench = Bench::ready(None);
+    let files = bench.files(&["clear.png"]);
+    let picture = image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 0]));
+    picture.save(&files[0]).unwrap();
+    bench.session.add(&files);
+    bench.until(|view| !view.warnings.is_empty());
+    assert_eq!(
+        bench.session.view().warnings,
+        [Warning {
+            loss: Loss::Transparency,
+            files: 1
+        }]
+    );
+    bench.session.choose(Kind::Picture, Format::Png);
+    assert_eq!(bench.session.view().warnings, []);
+}
+
+#[test]
 fn a_folder_of_files_listed_by_path_does_not_give_up_a_check() {
     let (mut bench, held) = held(None);
     bench.files(&["real/song.m4a"]);
@@ -1880,7 +1990,7 @@ fn read_with_two_tracks(session: &mut Session) {
         "  E  mp3 x\n",
     ));
     session.choose(Kind::Audio, Format::Mp3);
-    session.files[0].read = Some(Some(facts));
+    session.files[0].read = Some(Some(Facts::Media(Box::new(facts))));
     session.recount();
 }
 

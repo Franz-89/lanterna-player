@@ -1,6 +1,5 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::thread;
@@ -8,6 +7,7 @@ use std::time::Instant;
 
 use super::super::tests::NOT_KILLED;
 use super::*;
+use crate::convert::paths::ffmpeg;
 
 #[test]
 fn a_refusal_of_the_muxer_is_told_from_a_fault_of_the_disk() {
@@ -89,28 +89,6 @@ fn a_device_or_an_upload_that_fails_is_of_the_encoder() {
         [dec:hevc @ 0x1] Hardware device setup failed for decoder: Invalid argument\n\
         [vf#0:0 @ 0x4] Error reinitializing filters!\n";
     assert_eq!(encoder_gave_up(decoder.as_bytes()), None);
-}
-
-/// The bundled `ffmpeg`, on Linux the one on PATH; `None` skips the test.
-fn ffmpeg() -> Option<PathBuf> {
-    let found = if cfg!(windows) {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor/libmpv/ffmpeg.exe")
-    } else if cfg!(target_os = "macos") {
-        PathBuf::new()
-    } else {
-        std::env::var_os("PATH")
-            .and_then(|p| {
-                std::env::split_paths(&p)
-                    .map(|d| d.join("ffmpeg"))
-                    .find(|c| c.is_file())
-            })
-            .unwrap_or_default()
-    };
-    if !found.is_file() {
-        eprintln!("SKIPPED: ffmpeg is missing");
-        return None;
-    }
-    Some(found)
 }
 
 fn args(words: &[&str]) -> Vec<OsString> {

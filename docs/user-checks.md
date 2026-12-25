@@ -76,6 +76,7 @@ A release build shows the entry only when started with the environment variable 
 - [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected.
 - [ ] Drag files from Explorer over the panel: the pointer says they can be dropped, and during a batch, or with only subtitles or 3D models, that they cannot; the picture of the dragged files is shown. A file of an unknown kind (`.txt`) keeps the "copy" pointer, as it could be a folder, and dropping it does nothing.
 - [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends.
+- [ ] While 500 photos are converted to JPG, and then 100 to AVIF, use a browser (scroll long pages, play a video in it): it answers as usual.
 - [ ] A file that fails: add two songs, delete one in Explorer, press "Convert". The other one is converted, the deleted one is listed as failed with its reason.
 - [ ] Add songs from a USB stick and pull it out during a long batch: those files fail with a reason, the others go on, and no half-written file is left that looks finished.
 - [ ] A release build started from Explorer: no console window flashes during a batch, and it takes about as long as `convert_bench` measures (see `docs/agent/features/file-conversion.md`).
@@ -421,6 +422,17 @@ A release build shows the "Convert…" entry only when started with `LANTERNA_CO
 - [ ] Copy the same files to a phone: they play, with their tags, cover and, for the audiobook, chapters.
 - [ ] Convert a file whose sound is HE-AAC v2 (stereo made from one channel, as some web radio recordings are) to WAV and to MP3: the new file is stereo, at the right speed and pitch, and as long as the original.
 - [ ] Convert the sound of a real TV recording (a TS with breaks in its signal) to M4A and to WAV: it converts, it is as long as the recording or the end says it was damaged, and the sound is still with the picture's times at the end.
+
+## Conversion of pictures (all platforms)
+
+A release build shows the "Convert…" entry only when started with `LANTERNA_CONVERT=1`.
+
+- [ ] Convert a folder of iPhone photos (HEIC, portrait and landscape) to JPG: every one is upright, has the colours, date and place of the original, and opens in the system's viewer.
+- [ ] Convert a folder of screenshots to WebP and a camera RAW file to TIFF: the new files open in the system's viewer and look like the originals.
+- [ ] Convert a transparent PNG to JPG: the panel says before the start that it gets a white background, and it has one.
+- [ ] Convert an animated GIF to WebP, and that WebP to GIF: both move as fast as the original and repeat as often, in Lanterna and in a browser.
+- [ ] Convert photos to AVIF and open them in a browser, in the system's viewer and on a phone.
+- [ ] Add a CMYK JPEG, an EXR and a cut picture with good ones: each is listed as failed with its reason and the others are converted.
 
 ## After the code audit: rules moved into core (all platforms)
 

@@ -2,12 +2,14 @@
 //! hook that ties each child to the application.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use crate::common::priority;
 
 pub mod children;
 pub(crate) mod pcm;
@@ -76,6 +78,33 @@ pub(crate) fn run_capture_cancellable(
         let mut bytes = Vec::new();
         out.read_to_end(&mut bytes)?;
         Ok(bytes)
+    })
+}
+
+/// Like [`run_capture_cancellable`] for background work, at its priority: the program gets `input`
+/// on its standard input and one more variable in its environment.
+pub(crate) fn run_fed(
+    program: &Path,
+    args: &[OsString],
+    (name, value): (&'static str, &'static str),
+    input: Vec<u8>,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> std::result::Result<Vec<u8>, String> {
+    let read = |mut out: std::process::ChildStdout| {
+        let mut bytes = Vec::new();
+        out.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    run_pipe_spawned(program, args, timeout, cancel, read, move |cmd| {
+        cmd.env(name, value).stdin(Stdio::piped());
+        priority::lower_child(cmd);
+        let mut child = spawn_adopted(cmd)?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // A broken pipe is the program giving up, which its status says.
+            thread::spawn(move || stdin.write_all(&input));
+        }
+        Ok(child)
     })
 }
 

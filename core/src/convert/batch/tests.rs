@@ -1,7 +1,7 @@
 use std::fs;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Barrier, Mutex};
+use std::sync::{Barrier, Condvar, Mutex};
 use std::time::Instant;
 
 use super::*;
@@ -55,7 +55,14 @@ struct Fake {
     together: Option<Barrier>,
     /// How many writes are running, and the most there have been.
     busy: Option<Arc<(AtomicUsize, AtomicUsize)>>,
+    /// The writes wait for a song and a picture to be in one at the same moment.
+    meet: Option<Arc<Meeting>>,
 }
+
+/// The extensions of the sources being written, and whether a song and a picture have been there
+/// together.
+#[derive(Default)]
+struct Meeting(Mutex<(Vec<String>, bool)>, Condvar);
 
 impl Writer for Fake {
     fn capabilities(&self) -> Result<Capabilities, Failure> {
@@ -85,6 +92,19 @@ impl Writer for Fake {
             busy.1.fetch_max(now, Ordering::SeqCst);
             thread::sleep(Duration::from_millis(30));
             busy.0.fetch_sub(1, Ordering::SeqCst);
+        }
+        if let Some(meet) = &self.meet {
+            let kind = source.extension().unwrap().to_string_lossy().into_owned();
+            let mut now = lock(&meet.0);
+            now.0.push(kind.clone());
+            now.1 |= now.0.iter().any(|k| k == "m4a") && now.0.iter().any(|k| k == "png");
+            meet.1.notify_all();
+            let (mut now, _) = meet
+                .1
+                .wait_timeout_while(now, Duration::from_secs(5), |now| !now.1)
+                .unwrap();
+            let at = now.0.iter().position(|k| *k == kind).unwrap();
+            now.0.remove(at);
         }
         let wait_for_cancel = || {
             let deadline = Instant::now() + LONGEST;
@@ -821,25 +841,25 @@ fn into_av1() -> VideoPlan {
     }))
 }
 
-fn bundled() -> Option<PathBuf> {
-    let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
-    if !ffmpeg.is_file() {
-        eprintln!("SKIPPED: the bundled ffmpeg is missing");
-        return None;
-    }
-    Some(ffmpeg)
+/// The writer of a batch that has `ffmpeg` and no libmpv.
+fn writer(ffmpeg: impl Into<PathBuf>) -> Ffmpeg {
+    Ffmpeg::new(&Tools {
+        ffmpeg: Some(ffmpeg.into()),
+        mpv: None,
+        cache_dir: std::env::temp_dir(),
+    })
 }
 
 /// What the bundled `ffmpeg` makes of `plan` and a file of the repository; `None` without it.
 fn written(plan: VideoPlan, cancel: bool) -> Option<Result<Vec<Loss>, Unmade>> {
-    let ffmpeg = bundled()?;
+    let ffmpeg = paths::bundled_ffmpeg()?;
     // H.264, a telemetry track and a timecode.
     let source = paths::repo_root().join("core/tests/fixtures/convert/gopro.mov");
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("out.tmp");
     let task = Task::Video(Box::new(plan));
     let cancel = AtomicBool::new(cancel);
-    Some(Ffmpeg::new(Some(ffmpeg)).write(&task, &source, &output, &cancel, &|_| {}))
+    Some(writer(ffmpeg).write(&task, &source, &output, &cancel, &|_| {}))
 }
 
 #[test]
@@ -853,7 +873,7 @@ fn a_sound_may_come_after_much_that_is_not_one() {
 fn ending_with(ending: Result<(), &'static str>) -> (Ffmpeg, Arc<Mutex<Vec<Duration>>>) {
     let limits = Arc::new(Mutex::new(Vec::new()));
     let given = Arc::clone(&limits);
-    let mut ffmpeg = Ffmpeg::new(Some(PathBuf::from("ffmpeg")));
+    let mut ffmpeg = writer("ffmpeg");
     ffmpeg.run = Box::new(move |_, _, _, stall, _, _, _| {
         lock(&given).push(stall);
         ending.map(|()| Ended::default()).map_err(str::to_string)
@@ -904,7 +924,7 @@ fn the_run_of_a_gif_may_stand_still_no_longer_than_any_other() {
 
 #[test]
 fn once_the_last_picture_is_in_a_gif_is_given_the_time_to_choose_its_colours() {
-    let mut ffmpeg = Ffmpeg::new(Some(PathBuf::from("ffmpeg")));
+    let mut ffmpeg = writer("ffmpeg");
     ffmpeg.run = Box::new(|_, _, _, _, _, on_picture, _| {
         assert_eq!(on_picture(0.0), Some(STALL));
         assert_eq!(on_picture(8.9), Some(STALL));
@@ -916,7 +936,7 @@ fn once_the_last_picture_is_in_a_gif_is_given_the_time_to_choose_its_colours() {
 
 #[test]
 fn the_pictures_read_are_the_first_part_of_the_bar_of_a_gif() {
-    let mut ffmpeg = Ffmpeg::new(Some(PathBuf::from("ffmpeg")));
+    let mut ffmpeg = writer("ffmpeg");
     ffmpeg.run = Box::new(|_, _, _, _, _, on_picture, on_time| {
         // The picture starts after its file does.
         assert_eq!(on_picture(2.0), Some(STALL));
@@ -941,7 +961,7 @@ fn the_pictures_read_are_the_first_part_of_the_bar_of_a_gif() {
 
 #[test]
 fn a_picture_past_a_minute_ends_a_gif_without_a_file() {
-    let mut ffmpeg = Ffmpeg::new(Some(PathBuf::from("ffmpeg")));
+    let mut ffmpeg = writer("ffmpeg");
     ffmpeg.run = Box::new(|_, _, _, _, _, on_picture, _| {
         assert_eq!(on_picture(2.0), Some(STALL));
         assert!(on_picture(62.0).is_some());
@@ -1033,13 +1053,13 @@ fn an_encoder_that_cannot_be_opened_is_told_from_the_rest() {
         with(nobodys),
         None | Some(Err(Unmade::Failed(Failure::Tool(_))))
     ));
-    if let Some(ffmpeg) = bundled() {
+    if let Some(ffmpeg) = paths::bundled_ffmpeg() {
         let case = ProbeCase {
             encoder: nobodys,
             codec: OutVideo::H264,
             ten_bit: false,
         };
-        let ffmpeg = Ffmpeg::new(Some(ffmpeg));
+        let ffmpeg = writer(ffmpeg);
         let tried = |cancel| ffmpeg.encodes(case, &AtomicBool::new(cancel));
         assert_eq!(tried(false), Ok(false));
         assert_eq!(tried(true), Err(Failure::Cancelled));
@@ -1248,6 +1268,177 @@ fn a_full_disk_lets_the_file_under_way_end() {
         assert_eq!((summary.left, summary.cancelled), (2, false));
         assert_all_counted(&summary, 4);
     });
+}
+
+/// The sources `<name>.png`, with one pixel that shows through.
+fn pictures(bench: &Bench, names: &[&str]) -> Vec<(PathBuf, Kind)> {
+    names
+        .iter()
+        .map(|name| {
+            let path = bench.path(&format!("{name}.png"));
+            let mut picture = image::RgbaImage::from_pixel(8, 8, image::Rgba([9, 9, 9, 255]));
+            picture.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+            picture.save(&path).unwrap();
+            (path, Kind::Picture)
+        })
+        .collect()
+}
+
+#[test]
+fn pictures_and_songs_share_the_workers() {
+    with_mpv(|mut bench| {
+        let busy: Arc<(AtomicUsize, AtomicUsize)> = Arc::default();
+        let met: Arc<Meeting> = Arc::default();
+        let mut files = bench.songs(&["a"]);
+        files.extend(pictures(&bench, &["d"]));
+        files.extend(bench.songs(&["b", "c"]));
+        files.extend(pictures(&bench, &["e", "f"]));
+        let fake = Fake {
+            busy: Some(Arc::clone(&busy)),
+            meet: Some(Arc::clone(&met)),
+            ..Fake::default()
+        };
+        let _batch = bench.start(files, fake, 2);
+        let summary = bench.summary();
+        assert_eq!(summary.made.len(), 6, "{:?}", summary.failed);
+        assert_eq!(busy.1.load(Ordering::SeqCst), 2);
+        assert!(lock(&met.0).1, "no song was written beside a picture");
+    });
+}
+
+#[test]
+fn a_cancel_during_a_batch_of_pictures_leaves_nothing() {
+    let mut bench = Bench::new(None);
+    let files = pictures(&bench, &["wait", "a", "b"]);
+    let sources = bench.listing();
+    let (started, seen) = channel();
+    let fake = Fake {
+        started: Mutex::new(Some(started)),
+        ..Fake::default()
+    };
+    let batch = bench.start(files, fake, 1);
+    seen.recv_timeout(LONGEST).unwrap();
+    batch.cancel();
+    let summary = bench.summary();
+    assert!(summary.cancelled);
+    assert_eq!((summary.made.len(), summary.left), (0, 3));
+    assert_eq!(bench.listing(), sources);
+}
+
+#[test]
+fn a_picture_changed_since_the_list_read_it_is_read_again() {
+    let mut bench = Bench::new(None);
+    let path = bench.path("a.jpg");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([9, 9, 9]))
+        .save(&path)
+        .unwrap();
+    let stale = Arc::new(picture_facts(&path).unwrap());
+    // Now it is a PNG, which to JPG is converted and not skipped.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(64, 64, image::Rgb([9, 9, 9]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    fs::write(&path, png.into_inner()).unwrap();
+    let chosen = Chosen {
+        read: HashMap::from([(0, stale)]),
+        ..wav().into()
+    };
+    let _batch = Batch::start_with(
+        Arc::new(Fake::default()),
+        Limits::for_processors(1),
+        vec![(path, Kind::Picture)],
+        chosen,
+        Destination::Beside,
+        bench.tools(),
+        Arc::clone(&bench.events),
+    );
+    let summary = bench.summary();
+    assert_eq!((summary.made.len(), summary.skipped), (1, 0), "{summary:?}");
+}
+
+/// Saved again over itself, a file can keep its length.
+#[test]
+fn a_picture_changed_without_changing_length_is_read_again() {
+    let mut bench = Bench::new(None);
+    let path = bench.path("a.jpg");
+    let noise = |x: u32, y: u32| image::Rgb([(x * 37 + y * 91) as u8, (x * y) as u8, y as u8]);
+    image::RgbImage::from_fn(64, 64, noise).save(&path).unwrap();
+    let stale = Arc::new(picture_facts(&path).unwrap());
+    // Now it is a PNG, which to JPG is converted and not skipped.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(8, 8, image::Rgb([9, 9, 9]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut png = png.into_inner();
+    assert!((png.len() as u64) < stale.bytes);
+    png.resize(stale.bytes as usize, 0);
+    let written = fs::metadata(&path).unwrap().modified().unwrap();
+    fs::write(&path, png).unwrap();
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(written + Duration::from_secs(10))
+        .unwrap();
+    drop(file);
+    let chosen = Chosen {
+        read: HashMap::from([(0, stale)]),
+        ..wav().into()
+    };
+    let _batch = Batch::start_with(
+        Arc::new(Fake::default()),
+        Limits::for_processors(1),
+        vec![(path, Kind::Picture)],
+        chosen,
+        Destination::Beside,
+        bench.tools(),
+        Arc::clone(&bench.events),
+    );
+    let summary = bench.summary();
+    assert_eq!((summary.made.len(), summary.skipped), (1, 0), "{summary:?}");
+}
+
+#[test]
+fn pictures_that_do_not_fit_in_memory_together_run_one_at_a_time() {
+    let busy: Arc<(AtomicUsize, AtomicUsize)> = Arc::default();
+    let mut bench = Bench::new(None);
+    let files = pictures(&bench, &["a", "b", "c"]);
+    let fake = Fake {
+        busy: Some(Arc::clone(&busy)),
+        ..Fake::default()
+    };
+    let limits = Limits {
+        light: 3,
+        memory: 1,
+        ..Limits::for_processors(1)
+    };
+    let _batch = Batch::start_with(
+        Arc::new(fake),
+        limits,
+        files,
+        wav().into(),
+        Destination::Beside,
+        bench.tools(),
+        Arc::clone(&bench.events),
+    );
+    assert_eq!(bench.summary().made.len(), 3);
+    assert_eq!(busy.1.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn what_a_picture_lost_is_what_the_writing_found() {
+    let mut bench = Bench::new(None);
+    // To JPG, which the plan warns will lose the transparency; the writer here finds nothing.
+    let files = pictures(&bench, &["clear", "uncovered"]);
+    let _batch = bench.start(files, Fake::default(), 1);
+    let summary = bench.summary();
+    assert_eq!(summary.made.len(), 2, "{:?}", summary.failed);
+    assert_eq!(summary.lost, [(bench.path("uncovered.png"), Loss::Cover)]);
+}
+
+#[test]
+fn limits_without_a_worker_for_pictures_still_give_one() {
+    let mut bench = Bench::new(None);
+    let files = pictures(&bench, &["a", "b"]);
+    let _batch = bench.start(files, Fake::default(), 0);
+    assert_eq!(bench.summary().made.len(), 2);
 }
 
 #[test]
