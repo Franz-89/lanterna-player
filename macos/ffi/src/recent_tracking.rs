@@ -92,6 +92,11 @@ impl RecentTracking {
         self.locked().user_seeked();
     }
 
+    /// The progress of the tracked file as it is now, `None` when no file is tracked. It stays tracked.
+    pub fn current(&self) -> Option<RecentProgress> {
+        self.locked().current().map(Into::into)
+    }
+
     /// The tracked file stops being tracked; its last progress comes back to be written.
     pub fn finish(&self) -> Option<RecentProgress> {
         self.locked().finish().map(Into::into)

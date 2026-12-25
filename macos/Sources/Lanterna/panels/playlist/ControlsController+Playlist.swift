@@ -3,7 +3,8 @@ import LanternaCore
 
 extension ControlsController {
     /// Reads the playlist position and the shuffle state back from the core, and shows them in the panel if open.
-    func syncPlaylist() {
+    /// `tellSeries`: the series features hear of the new playlist (not when a file just loaded: they get it with the file).
+    func syncPlaylist(tellSeries: Bool = true) {
         guard let player else { return }
         shuffled = player.isShuffled
         if settingsPanel?.playlistOpen == true, let list = player.playlist() {
@@ -12,6 +13,7 @@ extension ControlsController {
         } else {
             folder = player.folderPosition()
         }
+        if tellSeries { series.playlistChanged() }
         syncBar()
     }
 

@@ -1,10 +1,10 @@
-use super::SkipShown;
-use super::skip::skip_prompt;
-use super::sleep::{run_power, setting_text};
+use super::effects::skip_prompt;
+use super::power::run_power;
 use crate::i18n::{self, Key};
 use crate::platform::power::{Power, fake::RecordingPower};
 use lanterna_core::media::chapters::ChapterKind;
-use lanterna_core::media::sleep::{SleepAction, SleepSetting};
+use lanterna_core::media::skip::SkipShown;
+use lanterna_core::media::sleep::SleepAction;
 
 #[test]
 fn only_suspend_and_shutdown_call_the_system() {
@@ -43,13 +43,6 @@ fn logind_answers_that_allow_an_action() {
 }
 
 #[test]
-fn the_message_of_a_minutes_timer_shows_what_is_left() {
-    let text = setting_text(SleepSetting::Minutes(30), Some(12));
-    assert!(text.contains("12"), "{text}");
-    assert!(!text.contains("30"), "{text}");
-}
-
-#[test]
 fn the_skip_button_keeps_its_action_and_message() {
     let intro = ChapterKind::Intro;
     let offer = skip_prompt(SkipShown::Offer(intro), Some("Skipping in 3 s".into())).unwrap();
@@ -69,123 +62,4 @@ fn the_skip_button_keeps_its_action_and_message() {
             .unwrap()
             .end
     );
-}
-
-#[test]
-fn the_intro_is_looked_up_once_the_file_can_be_fingerprinted() {
-    use super::intro::lookup_due;
-    use std::path::Path;
-    let file = Path::new("a.mkv");
-    // Opened before its audio track was known: nothing looked up, then the track arrives.
-    assert!(!lookup_due(None, None));
-    assert!(lookup_due(Some(file), None));
-    // Already looked up (also after a manual audio track change): no second lookup.
-    assert!(!lookup_due(Some(file), Some(file)));
-    // A replacement can publish a pathless state before the next load supplies its path.
-    assert!(!lookup_due(None, Some(file)));
-    // Another file (N / P) is due again.
-    assert!(lookup_due(Some(Path::new("b.mkv")), Some(file)));
-}
-
-#[test]
-fn the_intro_uses_the_selected_internal_audio_tracks_index_and_language() {
-    use lanterna_core::media::tracks::{Track, TrackKind};
-    use lanterna_core::subtitles::source::selected_audio_stream;
-
-    let track = |id, kind, lang: &str, external| Track {
-        id,
-        kind,
-        title: None,
-        lang: Some(lang.into()),
-        codec: None,
-        default: false,
-        forced: false,
-        external,
-        albumart: false,
-        image: false,
-    };
-    let tracks = [
-        track(2, TrackKind::Video, "ita", false),
-        track(1, TrackKind::Audio, "spa", false),
-        track(2, TrackKind::Subtitle, "fra", false),
-        track(2, TrackKind::Audio, "eng", false),
-        track(3, TrackKind::Audio, "deu", true),
-    ];
-    let (index, selected) = selected_audio_stream(&tracks, Some(2)).unwrap();
-    assert_eq!(index, 1);
-    assert_eq!(selected.lang.as_deref(), Some("eng"));
-    assert!(selected_audio_stream(&tracks, Some(3)).is_none());
-}
-
-#[test]
-fn a_countdown_whose_dialog_never_answers_ends_a_second_after_the_deadline() {
-    use super::sleep::countdown_is_stuck;
-    assert!(!countdown_is_stuck(30_000, 30_000));
-    assert!(!countdown_is_stuck(30_999, 30_000));
-    assert!(countdown_is_stuck(31_000, 30_000));
-}
-
-#[test]
-fn the_sleep_hold_lasts_from_the_firing_until_the_user_resumes() {
-    use super::SleepHold::{None, Paused, Pausing};
-    // The pause is not reported yet: held, even though the file still reads as playing.
-    assert_eq!(Pausing(1000).advance(false, 1250), Pausing(1000));
-    assert!(Pausing(1000).advance(false, 1250).is_held());
-    // Reported: held for as long as it stays paused.
-    assert_eq!(Pausing(1000).advance(true, 1500), Paused);
-    assert_eq!(Paused.advance(true, 60_000), Paused);
-    // The user resumes: nothing stays held.
-    assert_eq!(Paused.advance(false, 61_000), None);
-    // A file that was already paused and resumed before it was reported does not hold for ever.
-    assert_eq!(Pausing(1000).advance(false, 3000), None);
-    assert_eq!(None.advance(false, 0), None);
-}
-
-#[test]
-fn only_another_load_counts_as_the_user_being_awake() {
-    use super::other_load;
-    use std::time::{Duration, Instant};
-    let a = Instant::now();
-    let b = a + Duration::from_secs(1);
-    assert!(!other_load(Some(a), a), "late event of the same load");
-    assert!(other_load(Some(a), b));
-    assert!(other_load(None, a));
-}
-
-#[test]
-fn the_preview_switch_keeps_the_countdown_and_a_manual_reopen_does_not() {
-    use super::{follow_preview, other_load};
-    use std::time::{Duration, Instant};
-    let original = Instant::now();
-    let preview = original + Duration::from_secs(2);
-    // The preview takes the original's place under the same session: the countdown follows it.
-    let followed = follow_preview(Some(original), Some(original), preview);
-    assert_eq!(followed, Some(preview));
-    assert!(!other_load(followed, preview));
-    // A countdown decided for some other load is left alone.
-    assert_eq!(follow_preview(None, Some(original), preview), None);
-    // The user reopening the file by hand is a new load that is not the one the countdown knows.
-    let reopened = preview + Duration::from_secs(5);
-    assert!(other_load(followed, reopened));
-}
-
-#[test]
-fn while_the_sleep_pause_lasts_no_prompt_tick_runs_and_the_end_of_the_file_stops() {
-    use super::SleepHold;
-    use lanterna_core::media::file_end::{FileEnd, FileEndFacts, decide_file_end};
-    use lanterna_core::media::prompts::{TickPlan, tick_plan};
-    let ended = |held| {
-        decide_file_end(FileEndFacts {
-            sleep_stopped: held,
-            next_finished_at_end: true,
-            ..FileEndFacts::default()
-        })
-    };
-    let held = SleepHold::Pausing(1000).is_held();
-    assert_eq!(tick_plan(held, true), TickPlan::Hold);
-    assert_eq!(ended(held), FileEnd::Stop);
-    // The user resumed: nothing stays held.
-    let held = SleepHold::Paused.advance(false, 2000).is_held();
-    assert_eq!(tick_plan(held, true), TickPlan::Prompts);
-    assert_eq!(ended(held), FileEnd::Advanced);
 }

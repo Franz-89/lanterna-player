@@ -423,6 +423,18 @@ Linux (tried on a virtual screen, not on a real desktop):
 - [ ] Repeat one file on the three apps: it starts again at the end; turned off, the next file plays.
 - [ ] Unplug the chosen audio output while playing, then plug it back: the sound moves to the default output with a message, then returns.
 
+### Series and sleep timer: the same on the three apps
+
+Run these on Windows, macOS and Linux with `samples/series/` (the checks above give the details of each button).
+
+- [ ] Skip with Undo: set the skip mode to Automatic and let the recap of E01 be skipped; press Undo (or X): playback goes back to the start of the chapter, and the button does not come back for it.
+- [ ] Let the credits of E01 run: the "Next episode" button fills and E02 starts; repeat and press Esc: playback stops at the end of E01 and the skip button for the credits returns.
+- [ ] Sleep timer of 1 minute with "Then pause": it pauses, the countdown and skip buttons stay hidden; resume playback with the key: they work again. Set "End of this file" at the end of E01 with "Then pause": it pauses and E02 does not start, whatever you do for the next seconds. Resume: the next episode does not start by itself either.
+- [ ] Sleep timer with "Then suspend" (or shut down): the question counts 30 s and the notice shows the seconds. Cancel keeps the computer on; run it again and press Esc: the same; then let it run out, or press "Do it now". Windows leaves the text of the dialog unchanged, the other two update it.
+- [ ] Play a video for a minute, set the timer to suspend (or shut down) and let it go (shutdown: save your work first). After waking or starting again, open the same file: it resumes where it was, the volume is the one before the fade, and "Recent files" shows the same position.
+- [ ] Mark the intro in E01 (Shift+X twice), then open E02: its intro button appears within a second; after "Forget the intro" it is gone in both. Do it with the intro-by-sound sample on each system.
+- [ ] Cast the first of two files chosen together to a TV: at its end the second starts on the TV; with a speech question open at that moment it waits for the answer.
+
 ### Casting to a real TV (any platform)
 
 - [ ] Press stop while the TV is still loading: the app returns to local playback with no error and no stuck spinner.

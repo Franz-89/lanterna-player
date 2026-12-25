@@ -35,6 +35,7 @@ impl App {
         if self.ab_loop != AbLoop::Off {
             self.ab_loop = AbLoop::Off;
             self.sync_bar();
+            self.series_settings_changed();
         }
     }
 
@@ -50,6 +51,7 @@ impl App {
             .clamp(0.0, self.view_duration());
         let old = self.ab_loop;
         self.ab_loop = old.advance(pos);
+        self.series_settings_changed();
         let range = self.ab_loop.range();
         if range != old.range() {
             let events = Arc::clone(&self.events);
@@ -241,7 +243,7 @@ impl App {
         }
         self.repeat = mode;
         self.engine.run("repeat", move |p| p.set_repeat(mode));
-        self.series_ensure_timer();
+        self.series_settings_changed();
         self.sync_bar();
         self.sync_integrations();
         self.osd(crate::controls::osd::Osd::Repeat(mode));
