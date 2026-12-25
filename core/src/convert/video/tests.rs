@@ -1148,3 +1148,34 @@ fn the_second_try_leaves_the_data_tracks_out() {
         assert!(retry.lost.contains(&Loss::Data), "{quality:?}");
     }
 }
+
+/// The matrices the scaler cannot carry leave the pixels as they are, whatever encodes them.
+#[test]
+fn pixels_that_cannot_be_changed_go_to_an_encoder_that_takes_them() {
+    let of = |depth, pixels, encoders: &EncoderCaps| {
+        let mut facts = of_pixels(VideoCodec::Hevc, depth, pixels);
+        facts.video_facts.colour.unscaled = true;
+        words(&facts, Quality::Medium, encoders)
+    };
+    const H: &str = "h264_amf";
+    const NO: &str = "Colours";
+    // MP4, MKV, MOV, WebM.
+    let eight = Some("yuv420p");
+    let ten = Some("yuv420p10");
+    assert_eq!(of(8, eight, &AMF), [H, H, H, "svt"]);
+    assert_eq!(of(8, eight, &NONE), ["svt", "svt", "NeedsHardware", "svt"]);
+    assert_eq!(of(10, ten, &AMF), ["svt-10", "svt-10", NO, "svt-10"]);
+    for (depth, pixels) in [(8, Some("yuv422p")), (12, Some("yuv420p12")), (8, None)] {
+        assert_eq!(of(depth, pixels, &AMF), [NO; 4], "{pixels:?}");
+    }
+    let mut facts = of_pixels(VideoCodec::Hevc, 10, ten);
+    facts.video_facts.colour.unscaled = true;
+    let choice = Choice {
+        format: Format::Mp4,
+        quality: Quality::Medium,
+    };
+    assert_eq!(
+        plan_video(&facts, choice, &caps_without("libsvtav1"), &AMF),
+        Plan::Refuse(Refusal::Colours)
+    );
+}

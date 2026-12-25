@@ -112,8 +112,11 @@ impl Writer for Fake {
         }
         fs::write(output, b"made").unwrap();
         // What only the writing can find, such as a cover too large.
-        let found = source.file_stem().unwrap() == "uncovered";
-        Ok(found.then_some(Loss::Cover).into_iter().collect())
+        Ok(match source.file_stem().unwrap().to_str().unwrap() {
+            "uncovered" => vec![Loss::Cover],
+            "known" => vec![Loss::Chapters],
+            _ => Vec::new(),
+        })
     }
 
     fn free_space(&self, _: &Path) -> Option<u64> {
@@ -283,6 +286,18 @@ fn what_only_the_writing_finds_lost_is_told_too() {
         assert_eq!(
             bench.summary().lost,
             [(source.clone(), Loss::Chapters), (source, Loss::Cover)]
+        );
+    });
+}
+
+#[test]
+fn a_loss_found_again_by_the_writing_is_told_once() {
+    with_mpv(|mut bench| {
+        let files = bench.songs(&["known"]);
+        let _batch = bench.start(files, Fake::default(), 1);
+        assert_eq!(
+            bench.summary().lost,
+            [(bench.path("known.m4a"), Loss::Chapters)]
         );
     });
 }

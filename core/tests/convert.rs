@@ -3731,7 +3731,7 @@ fn colours_the_scaler_cannot_carry_do_not_fail_the_encoder() {
         ];
         let files =
             cases.map(|(name, tags)| flat(&ffmpeg, dir.path(), name, (1280, 720), Some(tags)));
-        // Ten bits become eight in H.264, which the scaler has to do.
+        // Ten bits would have to become eight for the card, which only the scaler does.
         let deep = dir.path().join("deep.mkv");
         let args = [
             "-vf",
@@ -3757,21 +3757,25 @@ fn colours_the_scaler_cannot_carry_do_not_fail_the_encoder() {
                 assert_eq!(colours(&ffmpeg, &made)[1], *matrix, "{format:?} {name}");
             }
         }
-        let out = tempfile::tempdir().unwrap();
-        let summary = videos(
-            &ffmpeg,
-            &lib,
-            std::slice::from_ref(&deep),
-            Format::Mp4,
-            Quality::Small,
-            out.path(),
+        let of_deep = |format| {
+            let out = tempfile::tempdir().unwrap();
+            let one = std::slice::from_ref(&deep);
+            let summary = videos(&ffmpeg, &lib, one, format, Quality::Small, out.path());
+            (out, summary)
+        };
+        // SVT-AV1 takes them as they are, with an encoder of the card or without.
+        let (out, summary) = of_deep(Format::Mp4);
+        assert_eq!(summary.failed, []);
+        let made = colours(&ffmpeg, &out.path().join("deep.mp4"));
+        assert_eq!(made[1], "ycgco");
+        // MOV holds no AV1.
+        let (_, summary) = of_deep(Format::Mov);
+        let [(_, Failure::Refused(refusal))] = &summary.failed[..] else {
+            panic!("{summary:?}");
+        };
+        assert!(
+            matches!(refusal, Refusal::Colours | Refusal::NeedsHardware),
+            "{refusal:?}"
         );
-        // With no hardware SVT-AV1 takes the ten bits as they are.
-        if summary.made.is_empty() {
-            assert_eq!(
-                summary.failed,
-                [(deep.clone(), Failure::Refused(Refusal::Colours))]
-            );
-        }
     });
 }

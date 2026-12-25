@@ -931,9 +931,15 @@ impl Shared {
                 Ok((path, found)) => {
                     let original = fs::metadata(&self.files[index].0).map_or(0, |m| m.len());
                     let made = fs::metadata(&path).map_or(0, |m| m.len());
+                    let mut lost = job.work.lost.clone();
+                    for loss in found {
+                        if !lost.contains(&loss) {
+                            lost.push(loss);
+                        }
+                    }
                     let outcome = Outcome::Made {
                         not_smaller: not_smaller(self.choice(self.files[index].1), original, made),
-                        lost: [job.work.lost.as_slice(), &found].concat(),
+                        lost,
                         path,
                     };
                     self.end(index, outcome);

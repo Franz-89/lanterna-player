@@ -276,12 +276,15 @@ fn plan_streams(
                     video_toolbox,
                 };
                 let deep = picture.bit_depth > 8;
-                match machine.encoder(range, deep, size, format) {
+                let chosen = match machine.encoder(range, deep, size, format) {
                     Ok(chosen)
                         if facts.video_facts.colour.unscaled && !taken_as_it_is(&chosen, facts) =>
                     {
-                        return Plan::Refuse(Refusal::Colours);
+                        machine.av1_as_it_is(pixels, format)
                     }
+                    chosen => chosen,
+                };
+                match chosen {
                     Ok(chosen) => Some(VideoAction::Encode(VideoEncode {
                         hdr: range,
                         colour: colour_of(facts, range),
@@ -442,23 +445,24 @@ fn colour_of(facts: &MediaFacts, range: Hdr) -> Colour {
     }
 }
 
-/// Whether `chosen` is given the pixels of the source without the scaler.
+/// Whether `chosen` is an encoder of the card that is given the pixels of the source without the
+/// scaler. Of SVT-AV1 that depends on the depth asked of it: see [`Machine::av1_as_it_is`].
 fn taken_as_it_is(chosen: &Chosen, facts: &MediaFacts) -> bool {
-    let Some(pixels) = facts.video_facts.pixel_format.as_deref() else {
+    let (Encoder::Hardware(encoder), Some(pixels)) =
+        (chosen.encoder, facts.video_facts.pixel_format.as_deref())
+    else {
         return false;
     };
     let eight = matches!(pixels, "yuv420p" | "nv12");
-    match (chosen.encoder, chosen.ten_bit) {
-        (Encoder::SvtAv1, false) => pixels == "yuv420p",
-        (Encoder::SvtAv1, true) => pixels == "yuv420p10",
+    match (encoder, chosen.ten_bit) {
         // Its frames are uploaded to the card as they come.
-        (Encoder::Hardware(HwEncoder::Vaapi), false) => pixels == "nv12",
+        (HwEncoder::Vaapi, false) => pixels == "nv12",
         // The scaler brings it to the limited range.
-        (Encoder::Hardware(HwEncoder::MediaFoundation), false) => {
+        (HwEncoder::MediaFoundation, false) => {
             eight && facts.video_facts.colour.range != Some("pc")
         }
-        (Encoder::Hardware(_), false) => eight,
-        (Encoder::Hardware(_), true) => pixels == "p010",
+        (_, false) => eight,
+        (_, true) => pixels == "p010",
     }
 }
 
@@ -598,19 +602,32 @@ impl Machine<'_> {
         if let Some(chosen) = found {
             return Ok(chosen);
         }
-        let svt = format != Format::Mov && self.caps.encoders.contains("libsvtav1");
-        if !svt {
-            return Err(if hdr {
+        self.av1(format, format != Format::WebM || hdr || deep)
+            .ok_or(if hdr {
                 Refusal::Hdr
             } else {
                 Refusal::NeedsHardware
-            });
-        }
-        Ok(Chosen {
+            })
+    }
+
+    /// SVT-AV1, where there is one and `format` holds what it makes.
+    fn av1(&self, format: Format, ten_bit: bool) -> Option<Chosen> {
+        let there = format != Format::Mov && self.caps.encoders.contains("libsvtav1");
+        there.then_some(Chosen {
             encoder: Encoder::SvtAv1,
             codec: OutVideo::H264,
-            ten_bit: format != Format::WebM || hdr || deep,
+            ten_bit,
         })
+    }
+
+    /// SVT-AV1 at the depth of the source, so that `pixels` reach it without the scaler.
+    fn av1_as_it_is(&self, pixels: Option<&str>, format: Format) -> Result<Chosen, Refusal> {
+        let ten_bit = match pixels {
+            Some("yuv420p") => false,
+            Some("yuv420p10") => true,
+            _ => return Err(Refusal::Colours),
+        };
+        self.av1(format, ten_bit).ok_or(Refusal::Colours)
     }
 
     /// The preferred hardware encoder that works here and takes a picture of this size.
