@@ -2618,9 +2618,68 @@ fn header(ffmpeg: &Path, path: &Path) -> String {
     String::from_utf8_lossy(&said.stderr).into_owned()
 }
 
-/// The sample `name`, or `None` with a line when it was not made.
-fn sample(name: &str) -> Option<PathBuf> {
-    common::paths::sample_or_skip(name, false).then(|| common::paths::sample(name, false))
+/// Twelve seconds of 1280x720 with a tone, at 30 pictures a second, in `dir`.
+fn long_film(ffmpeg: &Path, dir: &Path) -> PathBuf {
+    let (wav, path) = (dir.join("film.wav"), dir.join("a-film.mp4"));
+    noise(&wav, 12);
+    let args = [
+        "-filter_complex",
+        "testsrc2=s=1280x720:r=30:d=12,format=yuv420p[v]",
+        "-map",
+        "[v]",
+        "-map",
+        "0:a",
+        "-c:v",
+        "libsvtav1",
+        "-preset",
+        "11",
+        "-crf",
+        "40",
+        "-c:a",
+        "aac",
+    ];
+    run(ffmpeg, &wav, &args, &path);
+    path
+}
+
+/// The same with its sound twice, in Italian and in English, and subtitles with a style.
+fn film_of_many_tracks(ffmpeg: &Path, dir: &Path) -> PathBuf {
+    let ass = dir.join("styled.ass");
+    let head = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
+                Format: Name, Fontname, Fontsize, Bold\nStyle: Default,Arial,40,1\n\n[Events]\n\
+                Format: Layer, Start, End, Style, Text\n\
+                Dialogue: 0,0:00:00.50,0:00:03.00,Default,Uno\n\
+                Dialogue: 0,0:00:04.00,0:00:06.00,Default,Due\n";
+    fs::write(&ass, head).unwrap();
+    let path = dir.join("many.mkv");
+    let status = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(long_film(ffmpeg, dir))
+        .arg("-i")
+        .arg(&ass)
+        .args(["-map", "0:v", "-map", "0:a", "-map", "0:a", "-map", "1"])
+        .args(["-c", "copy", "-metadata:s:a:0", "language=ita"])
+        .args(["-metadata:s:a:1", "language=eng"])
+        .args(["-metadata:s:s:0", "language=ita"])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    path
+}
+
+/// The film as a phone held upright writes it: turned by its header.
+fn upright_film(ffmpeg: &Path, dir: &Path) -> PathBuf {
+    let path = dir.join("an-upright-film.mp4");
+    let status = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-display_rotation", "90", "-i"])
+        .arg(long_film(ffmpeg, dir))
+        .args(["-t", "2", "-c", "copy"])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    path
 }
 
 const VIDEOS: [Format; 4] = [Format::Mp4, Format::Mkv, Format::Mov, Format::WebM];
@@ -2667,11 +2726,9 @@ fn dressed_video(ffmpeg: &Path, sample: &Path, dir: &Path) -> PathBuf {
 
 #[test]
 fn a_video_with_many_tracks_keeps_them_in_every_format() {
-    let Some(sample) = sample("multi-audio-subs.mkv") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let sample = film_of_many_tracks(&ffmpeg, dir.path());
         let source = dressed_video(&ffmpeg, &sample, dir.path());
         let mut reader = Reader::new(&lib).unwrap();
         let cancel = AtomicBool::new(false);
@@ -2721,17 +2778,15 @@ fn a_video_with_many_tracks_keeps_them_in_every_format() {
 
 #[test]
 fn a_video_filmed_upright_is_upright() {
-    let Some(source) = sample("rotated-90.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let source = upright_film(&ffmpeg, dir.path());
         let mut reader = Reader::new(&lib).unwrap();
         let cancel = AtomicBool::new(false);
         for (format, quality, rotation, size) in [
             // Copied, the mark of the turn stays in the header.
-            (Format::Mkv, Quality::High, 270, (1920, 1080)),
-            (Format::Mp4, Quality::Small, 0, (1080, 1920)),
+            (Format::Mkv, Quality::High, 270, (1280, 720)),
+            (Format::Mp4, Quality::Small, 0, (720, 1280)),
         ] {
             let out = dir.path().join(quality.id());
             fs::create_dir(&out).unwrap();
@@ -2750,19 +2805,24 @@ fn a_video_filmed_upright_is_upright() {
 
 #[test]
 fn hdr_stays_hdr_and_interlaced_and_odd_pictures_are_put_right() {
-    let samples = [
-        sample("hevc10-hdr10-2160p.mp4"),
-        sample("mpeg2-interlaced.ts"),
-    ];
-    let [Some(hdr), Some(interlaced)] = samples else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
+        let interlaced = fixture("interlaced.ts");
         let dir = tempfile::tempdir().unwrap();
         let mut reader = Reader::new(&lib).unwrap();
         let cancel = AtomicBool::new(false);
-        let short = dir.path().join("hdr.mp4");
-        run(&ffmpeg, &hdr, &["-t", "1", "-c", "copy"], &short);
+        let short = dir.path().join("hdr.mkv");
+        let graph = "testsrc2=s=1280x720:r=24:d=1,format=yuv420p10le,setparams=range=tv\
+                     :colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084[v]";
+        let light = "mastering-display=G(0.265,0.69)B(0.15,0.06)R(0.68,0.32)WP(0.3127,0.329)\
+                     L(1000,0.005):content-light=1000,400";
+        let status = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-filter_complex", graph])
+            .args(["-map", "[v]", "-c:v", "libsvtav1", "-preset", "11"])
+            .args(["-svtav1-params", light])
+            .arg(&short)
+            .status()
+            .unwrap();
+        assert!(status.success());
         let odd = dir.path().join("odd.mkv");
         let args = [
             "-t",
@@ -2775,8 +2835,8 @@ fn hdr_stays_hdr_and_interlaced_and_odd_pictures_are_put_right() {
         ];
         run(&ffmpeg, &interlaced, &args, &odd);
         for (source, size, range) in [
-            (&short, (3840, 2160), Hdr::Hdr10),
-            (&interlaced, (480, 272), Hdr::Sdr),
+            (&short, (1280, 720), Hdr::Hdr10),
+            (&interlaced, (256, 144), Hdr::Sdr),
             (&odd, (640, 358), Hdr::Sdr),
         ] {
             let name = source.file_stem().unwrap().to_string_lossy().into_owned();
@@ -2824,11 +2884,9 @@ fn ends_at(ffmpeg: &Path, path: &Path, kind: &str) -> f64 {
 
 #[test]
 fn a_variable_frame_rate_keeps_picture_and_sound_together() {
-    let Some(sample) = sample("h264-1080p.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
         // Two seconds of pictures that come alternately close together and far apart.
         let source = dir.path().join("phone.mkv");
         let args = [
@@ -2888,10 +2946,8 @@ fn a_variable_frame_rate_keeps_picture_and_sound_together() {
 
 #[test]
 fn a_copied_sphere_is_still_a_sphere() {
-    let Some(source) = sample("360-equirect-mono.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
+        let source = fixture("sphere.mp4");
         let dir = tempfile::tempdir().unwrap();
         for format in [Format::Mkv, Format::Mp4] {
             let out = dir.path().join(format.id());
@@ -2914,19 +2970,19 @@ fn a_copied_sphere_is_still_a_sphere() {
 
 #[test]
 fn a_late_sound_stays_late_in_a_ts_that_starts_at_ten_hours() {
-    let Some(sample) = sample("h264-1080p.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("sound.wav");
+        noise(&sound, 4);
         let source = dir.path().join("late.ts");
         let mut command = Command::new(&ffmpeg);
         command
-            .args(["-nostdin", "-v", "error", "-t", "4", "-i"])
-            .arg(&sample)
-            .args(["-itsoffset", "1.5", "-t", "2.5", "-i"])
-            .arg(&sample)
-            .args(["-map", "0:v", "-map", "1:a", "-c", "copy"])
+            .args(["-nostdin", "-v", "error", "-stream_loop", "3"])
+            .arg("-i")
+            .arg(fixture("gopro.mov"))
+            .args(["-itsoffset", "1.5", "-t", "1", "-i"])
+            .arg(&sound)
+            .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac"])
             .args(["-output_ts_offset", "36000"])
             .arg(&source);
         assert!(command.status().unwrap().success());
@@ -3402,9 +3458,7 @@ fn turned(picture: (usize, usize, Vec<u8>), degrees: u32) -> (usize, usize, Vec<
 #[test]
 fn an_interlaced_and_turned_picture_is_made_whole_then_turned() {
     with_tools(|ffmpeg, lib| {
-        let Some(interlaced) = sample("mpeg2-interlaced.ts") else {
-            return;
-        };
+        let interlaced = fixture("interlaced.ts");
         let dir = tempfile::tempdir().unwrap();
         let file = |degrees: u32| {
             let path = dir.path().join(format!("turn{degrees}.mp4"));
@@ -3462,10 +3516,8 @@ fn an_interlaced_and_turned_picture_is_made_whole_then_turned() {
 #[test]
 fn a_second_attached_picture_is_kept_or_told() {
     with_tools(|ffmpeg, lib| {
-        let Some(film) = sample("h264-1080p.mp4") else {
-            return;
-        };
         let dir = tempfile::tempdir().unwrap();
+        let film = long_film(&ffmpeg, dir.path());
         let cover = jpeg(&ffmpeg, dir.path());
         let back = dir.path().join("back.png");
         png_of(&back, 32, 24);
@@ -3514,10 +3566,8 @@ fn a_second_attached_picture_is_kept_or_told() {
 #[test]
 fn a_forced_subtitle_is_kept_or_told() {
     with_tools(|ffmpeg, lib| {
-        let Some(film) = sample("multi-audio-subs.mkv") else {
-            return;
-        };
         let dir = tempfile::tempdir().unwrap();
+        let film = film_of_many_tracks(&ffmpeg, dir.path());
         let source = dir.path().join("forced.mkv");
         let args = [
             "-map",
@@ -3910,11 +3960,9 @@ fn small_video(ffmpeg: &Path, input: &[&str], source: &Path, args: &[&str], path
 
 #[test]
 fn a_gif_of_a_video_keeps_its_length_and_loops_for_ever() {
-    let Some(sample) = sample("h264-1080p.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
         let source = dir.path().join("film.mp4");
         run(&ffmpeg, &sample, &["-t", "3", "-c", "copy"], &source);
         let mut reader = Reader::new(&lib).unwrap();
@@ -3936,11 +3984,9 @@ fn a_gif_of_a_video_keeps_its_length_and_loops_for_ever() {
 
 #[test]
 fn a_gif_of_a_small_video_is_not_enlarged_and_has_square_pixels() {
-    let Some(sample) = sample("h264-1080p.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
         for (name, filter, size) in [
             ("small", "scale=200:120,setsar=1", (200, 120)),
             // Pixels twice as wide as tall, and twice as tall as wide.
@@ -3959,11 +4005,9 @@ fn a_gif_of_a_small_video_is_not_enlarged_and_has_square_pixels() {
 
 #[test]
 fn a_gif_of_an_upright_video_stays_upright() {
-    let Some(sample) = sample("rotated-90.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let sample = upright_film(&ffmpeg, dir.path());
         let source = dir.path().join("phone.mp4");
         run(&ffmpeg, &sample, &["-t", "1", "-c", "copy"], &source);
         let made = gif(&made_gif(&ffmpeg, &lib, &source, dir.path()));
@@ -3973,11 +4017,9 @@ fn a_gif_of_an_upright_video_stays_upright() {
 
 #[test]
 fn a_gif_of_a_flipped_video_is_flipped() {
-    let Some(sample) = sample("h264-1080p.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
         let plain = dir.path().join("plain.mp4");
         run(
             &ffmpeg,
@@ -4020,11 +4062,9 @@ fn a_gif_of_a_flipped_video_is_flipped() {
 
 #[test]
 fn a_slow_source_is_not_filled_up_with_doubles() {
-    let Some(sample) = sample("h264-1080p.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
         let source = dir.path().join("slow.mp4");
         let args = ["-t", "3", "-an", "-vf", "fps=5,scale=320:180"];
         small_video(&ffmpeg, &[], &sample, &args, &source);
@@ -4139,11 +4179,9 @@ const SLOW: &str = "fps=2,scale=160:90";
 
 #[test]
 fn a_gif_of_a_file_that_holds_more_than_it_says_is_refused() {
-    let Some(sample) = sample("h264-1080p.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
         let source = dir.path().join("lies.mkv");
         let input = ["-stream_loop", "-1", "-t", "65"];
         small_video(&ffmpeg, &input, &sample, &["-an", "-vf", SLOW], &source);
@@ -4163,11 +4201,9 @@ fn a_gif_of_a_file_that_holds_more_than_it_says_is_refused() {
 
 #[test]
 fn a_gif_is_as_long_as_the_picture_not_as_the_sound() {
-    let Some(sample) = sample("h264-1080p.mp4") else {
-        return;
-    };
     with_tools(move |ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();
+        let sample = long_film(&ffmpeg, dir.path());
         let sound = dir.path().join("sound.wav");
         noise(&sound, 70);
         let sound = sound.to_str().unwrap();
