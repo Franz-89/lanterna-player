@@ -100,7 +100,7 @@ impl App {
             Drag::Seek(track) => self.scrub_to(track, x, false),
             Drag::Volume => self.volume_to(x, true),
             Drag::None if self.model_drag.is_some() => self.model_drag_move(x, y),
-            Drag::None if self.look.is_some() => self.look_move(x, y),
+            Drag::None if self.is_looking() => self.look_move(x, y),
             Drag::None if self.image_pan.is_some() => self.image_pan_move(x, y),
             Drag::None => {
                 if let Some(p) = self.press {

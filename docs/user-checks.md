@@ -490,3 +490,14 @@ Run these on Windows, macOS and Linux with `samples/series/` (the checks above g
 - [ ] Open another file during a cast: the TV changes to the new file.
 - [ ] Close the app during a cast: the TV stops.
 - [ ] Use the TV remote (play, pause, volume, seek): the app shows the same state.
+
+## 360 look and orientation sphere in core
+
+Everything below should look and behave as before; only the code moved.
+
+- [ ] On Windows, Linux and macOS open a 360 video and drag the view with the mouse: the picture follows the pointer, and a fast flick coasts and slows to a stop. Press the mouse, hold still for a moment and release: no coast.
+- [ ] On the same three, drag, release with a coast and press R (or click the orientation sphere) while it coasts: the coast stops and the view eases back to the first view in about a quarter of a second, ending exactly on it. Press a Ctrl+arrow (Option+arrow on macOS) or zoom during the return: it stops where it is.
+- [ ] On Windows, after a coast or a reset ends, the app is idle again (no animation timer running): check CPU use in Task Manager with the 360 video paused.
+- [ ] On the three apps open another 360 file while a coast or a reset runs: the view stops at once and the new file starts from its first view.
+- [ ] On the orientation sphere of a 360 video: the red, green and blue axes, the front letter, the dashed far half of the circles and the soft light look as before at several views (looking up, down, turned, tilted), and the hover shade appears under the pointer. On macOS the content stays inside the round glass.
+- [ ] On the three apps, with the controls hidden, turn the view with a coast: the sphere shows the new direction as soon as the controls come back.

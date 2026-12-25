@@ -9,10 +9,8 @@ use crate::draw::{TooltipView, Ui};
 use crate::menus::menu::{self, Aspect};
 use crate::video::engine::{Engine, Events};
 use crate::window::WindowState;
-use lanterna_core::video360::look::{Inertia, LookDrag};
 use lanterna_core::{
     MediaInfo, MediaProfile, PlaybackState, Projection, ProjectionOverride, Repeat, Settings,
-    ViewState,
 };
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
@@ -344,13 +342,8 @@ pub struct App {
     pub(crate) projection: Projection,
     /// The manual 360 choice of the menu for the current file.
     pub(crate) proj_choice: Option<ProjectionOverride>,
-    pub(crate) look: Option<LookDrag>,
     /// Active pan drag on a zoomed flat image (last client pixel position).
     pub(crate) image_pan: Option<(i32, i32)>,
-    pub(crate) inertia: Option<Inertia>,
-    pub(crate) inertia_t: Instant,
-    /// Start and end of the running animated reset of the view.
-    pub(crate) view_reset: Option<(ViewState, ViewState)>,
     /// The left button went down on the orient.
     pub(crate) orient_pressed: bool,
     /// Origin of the seconds in drag samples.

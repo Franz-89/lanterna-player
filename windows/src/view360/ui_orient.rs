@@ -2,11 +2,12 @@
 
 use crate::draw::Ui;
 use crate::platform::util::Rect;
-use crate::view360::orient_sphere::{self, OrientView};
+use crate::view360::orient_sphere;
+use lanterna_core::ViewState;
 
 impl Ui {
     /// Shows the orient at this view, or hides it (`None`). True when the picture changed.
-    pub fn set_orient(&mut self, view: Option<OrientView>) -> bool {
+    pub fn set_orient(&mut self, view: Option<ViewState>) -> bool {
         if self.orient == view {
             return false;
         }
@@ -18,7 +19,7 @@ impl Ui {
         true
     }
 
-    pub fn orient_view(&self) -> Option<OrientView> {
+    pub fn orient_view(&self) -> Option<ViewState> {
         self.orient
     }
 

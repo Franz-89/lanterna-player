@@ -34,7 +34,6 @@ use crate::panels::shortcuts::shortcuts_panel::ShortcutsPanel;
 use crate::platform::util::Rect;
 use crate::series::prompts::{PromptButton, Prompts};
 use crate::theme;
-use crate::view360::orient_sphere::OrientView;
 use lanterna_core::common::audio_window::player_height;
 use lanterna_core::controls::notice::Severity;
 use lanterna_core::controls::{BarSpace, time_width, widest_times};
@@ -184,7 +183,7 @@ pub struct Ui {
     pub(crate) tooltip_view: Option<TooltipView>,
     pub settings: Option<SettingsUi>,
     /// The 360 orient while the video is a sphere (and not in Picture-in-Picture).
-    pub(crate) orient: Option<OrientView>,
+    pub(crate) orient: Option<lanterna_core::ViewState>,
     pub(crate) orient_hot: bool,
     /// The swap chain of the 3D model on screen, with a number that changes with every chain: the
     /// compositor shows it below every control.

@@ -4,21 +4,17 @@
 //! `windows/src/view360/look_ui.rs`.
 
 use std::rc::Rc;
-use std::time::Instant;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use lanterna_core::{HostSubtitles, Projection, ProjectionOverride, StereoLayout, ViewState};
+use lanterna_core::{HostSubtitles, Projection, ProjectionOverride, StereoLayout};
 
 use crate::app::state::{Inner, alive};
 use crate::controls::layout;
 use crate::controls::layout::Rect;
-use crate::draw::anim::Target;
 use crate::view360::orient_sphere;
-use crate::view360::orient_sphere::OrientView;
 use crate::{i18n, theme};
 use lanterna_core::video360::look as look360;
-use lanterna_core::video360::look::LookDrag;
 
 /// How often the subtitle of a 360 video is read from mpv.
 const SUBTITLE_POLL: std::time::Duration = std::time::Duration::from_millis(120);
@@ -47,15 +43,7 @@ impl Inner {
         // The picture is projected by the host: a new view (or projection) needs a new draw.
         self.video.redraw();
         let view = if self.is_360() && !crate::pip::is_pip() {
-            self.controller
-                .player()
-                .map(|p| p.view())
-                .map(|v| OrientView {
-                    yaw: v.yaw as f32,
-                    pitch: v.pitch as f32,
-                    roll: v.roll as f32,
-                    fov: v.fov as f32,
-                })
+            self.controller.player().map(|p| p.view())
         } else {
             None
         };
@@ -107,11 +95,16 @@ impl Inner {
 
     /// Stops everything that moves the view by itself.
     pub(super) fn cancel_view_motion(&self) {
-        let mut s = self.s.borrow_mut();
-        s.inertia = None;
-        if s.view_reset.take().is_some() {
-            s.anim.cancel(Target::ViewReset);
+        if let Some(p) = self.controller.player() {
+            p.look_cancel();
         }
+    }
+
+    /// A drag of the view runs.
+    pub(crate) fn is_looking(&self) -> bool {
+        self.controller
+            .player()
+            .is_some_and(|p| p.look_is_dragging())
     }
 
     fn rotate(&self, dyaw: f64, dpitch: f64) {
@@ -156,39 +149,16 @@ impl Inner {
         self.zoom_by(look360::ZOOM_STEP.powf(steps));
     }
 
-    /// Back to the initial direction and field of view, animated.
+    /// Back to the initial direction and field of view, animated by the core's clock.
     pub(crate) fn reset_view(self: &Rc<Self>) {
         if !self.is_360() {
             return;
         }
         self.cancel_view_motion();
-        let Some(p) = self.controller.player() else {
-            return;
-        };
-        let (from, to) = (p.view(), ViewState::initial(&p.projection()));
-        if from == to {
-            return;
+        let now = self.seconds();
+        if self.controller.player().is_some_and(|p| p.look_reset(now)) {
+            self.start_look_tick();
         }
-        self.s.borrow_mut().view_reset = Some((from, to));
-        self.animate(Target::ViewReset, 1.0, theme::VIEW_RESET_ANIM);
-    }
-
-    /// One step of the reset animation; `t` is its eased progress.
-    pub(crate) fn apply_view_reset(&self, t: f32) {
-        let Some((from, to)) = self.s.borrow().view_reset else {
-            return;
-        };
-        let Some(p) = self.controller.player() else {
-            return;
-        };
-        if t >= 1.0 {
-            self.s.borrow_mut().view_reset = None;
-            let _ = p.reset_view();
-        } else {
-            let v = look360::lerp_view(&from, &to, f64::from(t));
-            let _ = p.set_view(v.yaw, v.pitch, v.fov);
-        }
-        self.sync_orient();
     }
 
     /// A touchpad pinch on a 360 video or a flat picture: `scale` is the pinch so far (1 at the start).
@@ -359,91 +329,76 @@ impl Inner {
     /// The press on the video moved past the drag threshold: start looking around from the press
     /// point.
     pub(crate) fn begin_look(&self, from: (f32, f32)) {
-        self.cancel_view_motion();
-        self.s.borrow_mut().look = Some(LookDrag::begin((f64::from(from.0), f64::from(from.1))));
+        let Some(p) = self.controller.player() else {
+            return;
+        };
+        p.look_begin((f64::from(from.0), f64::from(from.1)));
         self.overlay.set_cursor_from_name(Some("grabbing"));
     }
 
     /// The pointer moved during a drag.
     pub(crate) fn look_move(&self, x: f32, y: f32) {
-        let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
-        let Some(fov) = self.controller.player().map(|p| p.view().fov) else {
+        let size = (
+            f64::from(self.layer.width()),
+            f64::from(self.layer.height()),
+        );
+        let now = self.seconds();
+        let Some(p) = self.controller.player() else {
             return;
         };
-        let now = self.seconds();
-        let (dyaw, dpitch) = {
-            let mut s = self.s.borrow_mut();
-            let Some(l) = s.look.as_mut() else { return };
-            let Some(angles) = l.moved(
-                (f64::from(x), f64::from(y)),
-                now,
-                fov,
-                f64::from(w),
-                f64::from(h),
-            ) else {
-                return;
-            };
-            angles
-        };
-        self.rotate(dyaw, dpitch);
+        if p.look_move((f64::from(x), f64::from(y)), now, size) {
+            self.sync_orient();
+        }
     }
 
     /// Ends a drag. With `coast` the release speed becomes inertia. True when a drag was running.
     pub(crate) fn end_look(self: &Rc<Self>, coast: bool) -> bool {
-        let Some(l) = self.s.borrow_mut().look.take() else {
+        let now = self.seconds();
+        let Some(p) = self.controller.player() else {
             return false;
         };
-        {
-            let s = self.s.borrow();
-            if s.cursor_hidden {
-                self.overlay.set_cursor_from_name(Some("none"));
-            } else {
-                self.overlay.set_cursor(None::<&gdk::Cursor>);
-            }
+        if !p.look_end(now, coast) {
+            return false;
         }
-        if coast && let Some(v) = l.release(self.seconds()) {
-            {
-                let mut s = self.s.borrow_mut();
-                s.inertia = Some(v);
-                s.inertia_t = Instant::now();
-            }
-            self.start_inertia();
+        if self.s.borrow().cursor_hidden {
+            self.overlay.set_cursor_from_name(Some("none"));
+        } else {
+            self.overlay.set_cursor(None::<&gdk::Cursor>);
+        }
+        if p.look_is_moving() {
+            self.start_look_tick();
         }
         true
     }
 
-    fn start_inertia(self: &Rc<Self>) {
-        if std::mem::replace(&mut self.s.borrow_mut().inertia_ticking, true) {
+    /// Runs the coast or the reset once per frame until the core says nothing moves any more.
+    fn start_look_tick(self: &Rc<Self>) {
+        if std::mem::replace(&mut self.s.borrow_mut().look_ticking, true) {
             return;
         }
         let weak = Rc::downgrade(self);
         self.layer.add_tick_callback(move |_, _| {
             let mut flow = glib::ControlFlow::Break;
-            alive(&weak, |i| flow = i.tick_inertia());
+            alive(&weak, |i| flow = i.tick_look());
             flow
         });
     }
 
-    /// Advances the inertia by the time since the last frame.
-    fn tick_inertia(&self) -> glib::ControlFlow {
-        let step = {
-            let mut s = self.s.borrow_mut();
-            let Some(mut v) = s.inertia else {
-                s.inertia_ticking = false;
-                return glib::ControlFlow::Break;
-            };
-            let now = Instant::now();
-            let dt = now.duration_since(s.inertia_t).as_secs_f64();
-            s.inertia_t = now;
-            let step = v.step(dt);
-            s.inertia = v.is_moving().then_some(v);
-            step
-        };
-        self.rotate(step.0, step.1);
-        if self.s.borrow().inertia.is_some() {
+    /// Advances the coast or the reset to now.
+    fn tick_look(&self) -> glib::ControlFlow {
+        let more = self.controller.player().is_some_and(|p| {
+            p.look_is_moving() && {
+                let more = p.look_tick(self.seconds());
+                self.sync_orient();
+                more
+            }
+        });
+        if !more {
+            self.s.borrow_mut().look_ticking = false;
+        }
+        if more {
             glib::ControlFlow::Continue
         } else {
-            self.s.borrow_mut().inertia_ticking = false;
             glib::ControlFlow::Break
         }
     }

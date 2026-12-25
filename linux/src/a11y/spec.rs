@@ -217,8 +217,8 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
         }
         if let Some(view) = m.orient {
             let r = orient_sphere::rect(layout::content_width(w, m.reserve_t()), m.panel_top);
-            let heading = lanterna_core::video360::look::heading_degrees(f64::from(view.yaw));
-            let fov = lanterna_core::video360::look::fov_degrees(f64::from(view.fov));
+            let heading = lanterna_core::video360::look::heading_degrees(view.yaw);
+            let fov = lanterna_core::video360::look::fov_degrees(view.fov);
             let mut s = Spec::new(Key::Orient, None, Role::Button, i18n::reset_view(), r);
             // Windows: the heading is the value, heading and field of view the help text.
             s.range = Some(Range {
