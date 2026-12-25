@@ -2405,11 +2405,32 @@ fn a_sound_that_starts_very_late_is_found() {
             let mut panel = Panel::new(&ffmpeg, &lib);
             let made = sound_of(&mut panel, &file, choice, out.path());
             let (length, onset) = length_and_onset(&ffmpeg, &made);
-            let what = format!("{name}: {length} s, heard at {onset}");
-            assert!((length - 11.0).abs() < 0.08, "{what}");
-            assert!((onset - 10.0).abs() < 0.06, "{what}");
+            let what = || {
+                let seen = what_is_seen(&ffmpeg, &lib, &file);
+                format!("{name}: {length} s, heard at {onset}\n{seen}")
+            };
+            assert!((length - 11.0).abs() < 0.08, "{}", what());
+            assert!((onset - 10.0).abs() < 0.06, "{}", what());
         }
     });
+}
+
+/// What `ffmpeg`, with a long look, and libmpv say of `path`: for a failure seen only in CI.
+fn what_is_seen(ffmpeg: &Path, lib: &Arc<MpvLib>, path: &Path) -> String {
+    let header = Command::new(ffmpeg)
+        .args(["-hide_banner", "-analyzeduration", "60M"])
+        .args(["-probesize", "100M", "-i"])
+        .arg(path)
+        .output()
+        .unwrap();
+    let mut reader = Reader::new(lib).unwrap();
+    let facts = reader.media(path, &AtomicBool::new(false));
+    let facts = facts.map(|facts| {
+        let streams: Vec<i64> = facts.audio.iter().map(|track| track.ff_index).collect();
+        (facts.media.duration, streams)
+    });
+    let header = String::from_utf8_lossy(&header.stderr);
+    format!("{header}libmpv duration and streams: {facts:?}")
 }
 
 /// What `ffmpeg` prints of the sound stream of `path`.
