@@ -1,21 +1,53 @@
-# Lanterna
+<p align="center">
+  <img src="shared/brand/app.svg" width="96" alt="">
+</p>
 
-A fast, beautiful desktop player for video, music, photos and 3D models. Named after the *lanterna magica*, the projector that put moving pictures on the wall long before cinema.
+<h1 align="center">Lanterna</h1>
 
-- Plays almost everything, through [libmpv](https://mpv.io/).
-- Opens files fast: from double click to first frame with no wait.
-- Keeps the features most people use and drops the rest (no streaming server, transcoding wizard, skins or hundreds of advanced settings).
+<p align="center">
+  A fast, free desktop player for video, music, photos and 3D models.<br>
+  Windows, macOS and Linux.
+</p>
 
-**Website:** https://lanternaplayer.com
+<p align="center">
+  <a href="https://github.com/Franz-89/lanterna-player/releases/latest"><b>Download</b></a> ·
+  <a href="https://lanternaplayer.com"><b>Website</b></a> ·
+  <a href="https://lanternaplayer.com/formats.html"><b>Supported formats</b></a> ·
+  <a href="https://lanternaplayer.com/compare.html"><b>Lanterna and VLC</b></a>
+</p>
 
-**Download:** the latest installers (Windows `.exe`, macOS `.dmg`, Linux `.flatpak`) are on the [Releases page](https://github.com/Franz-89/lanterna-player/releases/latest).
+![Lanterna playing a video, with the control bar and a chapter preview over the seek bar](docs/images/readme/player.jpg)
 
-## Requirements
+Named after the *lanterna magica*, the projector that put moving pictures on the wall long before cinema. Free and open source.
+
+## What it does
+
+- **Raw 360° camera files.** Open Insta360 `.insv`, DJI `.osv` and 5.6K GoPro MAX `.360` files straight from the camera: Lanterna stitches the lenses while they play, and you drag to look around. [Camera models](https://lanternaplayer.com/formats.html)
+- **Subtitles made on your computer.** Generate them from speech, translate them, sync them with the audio or show two at once. The video is never uploaded; the models download only when you ask. On a Mac this needs Apple Silicon, and the Linux Flatpak does not translate.
+- **Fast start.** 30% faster than VLC 3.0.24 from launch to first frame with a 1080p video, in [our benchmark](https://lanternaplayer.com/#speed) on a single Windows PC.
+- **Series.** A folder is a playlist, in episode order, with intro skipping and a countdown to the next episode.
+- **Photos.** 72 file types including camera RAW, HEIC and AVIF, with an editor for crop, light, colour, curves and effects.
+- **3D models.** Turn glTF, OBJ, STL, FBX, 3MF, USD, Blender and other files around, with textures and wireframe.
+- **TV and phone.** Send a video to a DLNA TV and control playback from your phone's browser, with no app to install.
+
+Plays almost everything through [libmpv](https://mpv.io/). It leaves out what most people never open: no streaming server, transcoding wizard, skins or hundreds of advanced settings.
+
+| Photo editor | 3D models |
+|---|---|
+| ![A desert road photo open in the Lanterna editor, with the light panel](docs/images/readme/photo-editor.jpg) | ![A 3D model of a lantern on a wooden post in Lanterna](docs/images/readme/model-3d.jpg) |
+
+| Subtitles | Series and playlists |
+|---|---|
+| ![A video of a lighthouse with an English subtitle in Lanterna](docs/images/readme/subtitles.jpg) | ![The playlist panel with the episodes of a series](docs/images/readme/playlist.jpg) |
+
+## Download
+
+The latest installers are on the [Releases page](https://github.com/Franz-89/lanterna-player/releases/latest).
 
 ### Windows
 
 - Windows 10 (version 1809 or later) or Windows 11, 64-bit.
-- No administrator rights: the installer installs for the current user only.
+- Download the `.exe` and run it. No administrator rights: it installs for the current user only.
 
 The installer and the program are code-signed (publisher "Open Source Developer Francesco Annunziato"). While the certificate is new, Windows SmartScreen may still warn on first run: choose **More info**, then **Run anyway**.
 
@@ -38,10 +70,10 @@ Packages and repository are signed with the Lanterna repository key (fingerprint
 
 | Part | Technology | Folder |
 |---|---|---|
-| Shared core (playback control, resume, playlists, settings, thumbnails) | Rust library over libmpv; Swift bindings via UniFFI planned for macOS | `core/` |
+| Shared core (playback control, resume, playlists, settings, thumbnails) | Rust library over libmpv; Swift bindings via UniFFI for macOS | `core/` |
 | Windows interface | Native, Win32 + DirectComposition + Direct2D | `windows/` |
-| macOS interface (in development on a separate branch) | Swift + AppKit | `macos/` |
-| Linux interface (in development on a separate branch) | Rust + GTK4 + libadwaita | `linux/` |
+| macOS interface | Swift + AppKit | `macos/` |
+| Linux interface | Rust + GTK4 + libadwaita | `linux/` |
 | Interface texts shared by the three apps (ten languages) | TOML files read at build time | `shared/i18n/` |
 | Website (lanternaplayer.com, published with GitHub Pages) | Static HTML, CSS and JavaScript | `site/` |
 | Site tour video | Remotion | `video/` |
