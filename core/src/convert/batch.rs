@@ -296,6 +296,11 @@ impl Batch {
         tools: Arc<Tools>,
         events: Arc<EventQueue<Event>>,
     ) -> Batch {
+        // With no worker for pictures every other one would wait for ever.
+        let limits = Limits {
+            light: limits.light.max(1),
+            ..limits
+        };
         let (batch, end) = Batch::prepare(writer, limits, files, chosen, dest, tools, events);
         if let Err(e) = thread::Builder::new()
             .name("convert".into())

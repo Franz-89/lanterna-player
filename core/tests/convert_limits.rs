@@ -5,7 +5,8 @@
 //! --nocapture`
 //!
 //! `LANTERNA_SCRATCH` names the folder for the files (else the temporary one), `LANTERNA_PICTURES`
-//! the pictures of each batch of the memory test (else 200).
+//! the pictures of each batch of the memory test (else 200, and a few where they are converted one
+//! at a time), `LANTERNA_CASE` the names of the only cases of it to run.
 
 use std::fs;
 use std::io::Cursor;
@@ -33,16 +34,9 @@ const MARGIN: u64 = 3 * GIB / 10;
 const LONGEST: u64 = 3 * 3600;
 
 fn with_tools(body: impl FnOnce(PathBuf, Arc<MpvLib>) + Send + 'static) {
-    let name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    let ffmpeg = common::paths::repo_root().join("vendor/libmpv").join(name);
-    if !ffmpeg.is_file() {
-        eprintln!("SKIPPED: ffmpeg is missing");
+    let Some(ffmpeg) = common::paths::ffmpeg() else {
         return;
-    }
+    };
     common::mpv::run_mpv(LONGEST, |dll| body(ffmpeg, MpvLib::load(&dll).unwrap()));
 }
 
@@ -291,6 +285,7 @@ fn measure(
 }
 
 /// Peak commit of this process and of its `ffmpeg`, against the budget.
+// Windows only: the peak is read with the calls of Windows.
 #[cfg(windows)]
 #[test]
 #[ignore = "minutes and gigabytes; run in release"]
@@ -299,10 +294,9 @@ fn memory_stays_within_the_limit() {
 
     with_tools(|ffmpeg, mpv| {
         let tools = (ffmpeg.as_path(), &mpv);
-        let count = std::env::var("LANTERNA_PICTURES")
+        let count: Option<usize> = std::env::var("LANTERNA_PICTURES")
             .ok()
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(200);
+            .and_then(|n| n.parse().ok());
         let only = std::env::var("LANTERNA_CASE").ok();
         let mut status = MEMORYSTATUSEX {
             dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
@@ -322,13 +316,59 @@ fn memory_stays_within_the_limit() {
         let png: Make = |seed| drawing(8000, 6000, seed).into();
         // BMP is read by libmpv: a reader is kept for each worker.
         let bmp: Make = |seed| photo(4000, 3000, seed).into();
-        let cases: [(&str, Make, ImageFormat, &str, Format); 4] = [
-            ("jpeg-jpg", jpeg, ImageFormat::Jpeg, "jpg", Format::Jpg),
-            ("jpeg-avif", jpeg, ImageFormat::Jpeg, "jpg", Format::Avif),
-            ("png-webp", png, ImageFormat::Png, "png", Format::WebP),
-            ("bmp-jpg", bmp, ImageFormat::Bmp, "bmp", Format::Jpg),
+        // The pictures of a batch: fewer where they are converted one at a time, at seconds each.
+        // A budget under the others, for those that take so little that all the workers together
+        // stay within 1 GiB: with it a limit that is not kept is seen.
+        const SMALL: u64 = 2 * GIB / 5;
+        // Name, source, its format and extension, target, pictures and the smaller budget.
+        type Case = (
+            &'static str,
+            Make,
+            ImageFormat,
+            &'static str,
+            Format,
+            usize,
+            Option<u64>,
+        );
+        let cases: [Case; 4] = [
+            (
+                "jpeg-jpg",
+                jpeg,
+                ImageFormat::Jpeg,
+                "jpg",
+                Format::Jpg,
+                200,
+                Some(SMALL),
+            ),
+            (
+                "jpeg-avif",
+                jpeg,
+                ImageFormat::Jpeg,
+                "jpg",
+                Format::Avif,
+                12,
+                None,
+            ),
+            (
+                "png-webp",
+                png,
+                ImageFormat::Png,
+                "png",
+                Format::WebP,
+                6,
+                None,
+            ),
+            (
+                "bmp-jpg",
+                bmp,
+                ImageFormat::Bmp,
+                "bmp",
+                Format::Jpg,
+                200,
+                Some(SMALL),
+            ),
         ];
-        for (name, make, source, extension, format) in cases {
+        for (name, make, source, extension, format, pictures, small) in cases {
             if only.as_ref().is_some_and(|only| !only.contains(name)) {
                 continue;
             }
@@ -340,7 +380,7 @@ fn memory_stays_within_the_limit() {
                     path
                 })
                 .collect();
-            let files = under_many_names(&dir.path().join("in"), &made, count);
+            let files = under_many_names(&dir.path().join("in"), &made, count.unwrap_or(pictures));
             println!(
                 "{name}: {} to {format:?} at Medium",
                 extension.to_uppercase()
@@ -348,7 +388,7 @@ fn memory_stays_within_the_limit() {
             let one = under_many_names(&dir.path().join("one"), &made, 1);
             let limits = Limits::of_this_computer();
             let alone = measure(tools, limits, &one, format).peak;
-            for &memory in &budgets {
+            for memory in small.into_iter().chain(budgets.iter().copied()) {
                 let limits = Limits { memory, ..limits };
                 let took = measure(tools, limits, &files, format);
                 if alone > memory {
@@ -405,7 +445,11 @@ fn a_huge_picture_runs_alone() {
         assert_eq!((summary.made.len(), summary.failed.len()), (51, 0));
         assert!(seen_huge > 0, "the huge one was never seen");
         assert_eq!(beside, 0);
-        assert!(together > 1, "the small ones never ran together");
+        // With 3 logical processors or fewer there is one worker for pictures.
+        assert!(
+            together > 1 || limits.light == 1,
+            "the small ones never ran together"
+        );
     });
 }
 
@@ -414,8 +458,10 @@ fn a_huge_picture_runs_alone() {
 fn cancel_answers_within_a_second() {
     with_tools(|ffmpeg, mpv| {
         let tools = (ffmpeg.as_path(), &mpv);
+        // Every worker has to be busy, and the memory is not what is tried here: a budget that
+        // holds any of them back would leave them waiting.
         let limits = Limits {
-            memory: 4 * GIB,
+            memory: 64 * GIB,
             ..Limits::of_this_computer()
         };
         type Make = fn(u32) -> DynamicImage;
@@ -434,7 +480,6 @@ fn cancel_answers_within_a_second() {
             let made = dir.path().join(format!("source.{extension}"));
             save(make(3), source, &made);
             let files = under_many_names(&dir.path().join("in"), &[made], 40);
-            // Small enough for every worker to fit in the budget.
             // The wait before the cancel is moved on, to meet the workers at other stages.
             for wait in [0, 100, 300] {
                 let out = dir.path().join(format!("out{wait}"));

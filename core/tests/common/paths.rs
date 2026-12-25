@@ -28,3 +28,28 @@ pub fn sample_or_skip(name: &str, honor_override: bool) -> bool {
     }
     ok
 }
+
+/// The `ffmpeg` of the real-tool tests; without one, prints that they are skipped.
+// The unit tests take this file too, for the paths alone.
+#[allow(dead_code)]
+pub fn ffmpeg() -> Option<PathBuf> {
+    // On Linux there is no bundled ffmpeg: use the one on PATH.
+    let found = if cfg!(windows) {
+        repo_root().join("vendor/libmpv/ffmpeg.exe")
+    } else if cfg!(target_os = "macos") {
+        repo_root().join("vendor/libmpv/ffmpeg")
+    } else {
+        std::env::var_os("PATH")
+            .and_then(|p| {
+                std::env::split_paths(&p)
+                    .map(|d| d.join("ffmpeg"))
+                    .find(|c| c.is_file())
+            })
+            .unwrap_or_default()
+    };
+    if !found.is_file() {
+        eprintln!("SKIPPED: ffmpeg is missing");
+        return None;
+    }
+    Some(found)
+}

@@ -5,9 +5,9 @@ description: Turning a JPEG, HEIC or TIFF in the viewer writes its orientation i
 tags: [core, image, rotation, exif, heif, tiff, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T08:54:24+01:00
+timestamp: 2026-12-25T12:53:32+01:00
 covers: [core/src/image/rotate_file.rs, core/src/image/rotate_file/**, core/src/engine/player/rotation_save.rs, core/src/engine/player/rotation_save/**, core/tests/integration/rotation.rs, core/tests/integration/rotation_seek.rs]
-src_hash: 3c52205792a9
+src_hash: 6f5b6aadf116
 ---
 PURPOSE: a turn made in the viewer stays in the photo, at once and without loss. The file is the user's own: every doubt ends in "not saved", with the file as it was and the view turned.
 ENTRY: `save_orientation(path, FileIdentity, new)`, `compose(orientation, quarter_turns)` (core/src/image/rotate_file.rs); one format each in `rotate_file/` `jpeg.rs`, `tiff.rs`, `heif.rs`, the TIFF directory in `ifd.rs`; `Shared::rotation_turned`, `check_rotation_save`, `rotation_settle`, `rotation_drain` (core/src/engine/player/rotation_save.rs); `PlayerListener::on_picture_rotation_saved(written)`.

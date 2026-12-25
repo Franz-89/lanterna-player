@@ -21,7 +21,7 @@ use crate::convert::{Failure, Quality};
 use crate::image::edit::ColorSpace;
 
 use super::super::Picture;
-use super::{Encoders, Raster, Want, same_space};
+use super::{Encoders, Raster, Want, running, same_space};
 
 /// The smallest side and the widest and tallest picture SVT-AV1 is given.
 const SVT_SMALLEST: u32 = 4;
@@ -33,6 +33,13 @@ const RAVIF_PIXELS: u64 = 24_000_000;
 const ALPHA_QUANTIZER: u8 = 56;
 /// Far longer than the largest picture takes.
 const TIMEOUT: Duration = Duration::from_secs(600);
+
+#[cfg(test)]
+thread_local! {
+    /// Told when this thread is about to start `ffmpeg`.
+    pub(super) static STARTING_FFMPEG: std::cell::RefCell<Option<mpsc::Sender<()>>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 pub(super) fn svt_takes((width, height): (u32, u32)) -> bool {
     width.min(height) >= SVT_SMALLEST && width <= SVT_WIDEST && height <= SVT_TALLEST
@@ -141,18 +148,24 @@ fn with_svt(
             srgb: !p3,
             ..Want::default()
         },
-    );
+        cancel,
+    )?;
     raster.fill_hidden(cancel)?;
     let (width, height, channels) = (raster.width, raster.height, raster.channels);
     let data = raster.bytes();
     let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
     ppm.reserve(width as usize * height as usize * 3);
-    for pixel in data.chunks_exact(channels) {
-        ppm.extend_from_slice(&pixel[..3]);
+    for row in data.chunks_exact(width as usize * channels) {
+        running(cancel)?;
+        for pixel in row.chunks_exact(channels) {
+            ppm.extend_from_slice(&pixel[..3]);
+        }
     }
     let alpha: Option<Vec<u8>> =
         (channels == 4).then(|| data.iter().skip(3).step_by(4).copied().collect());
     drop(raster);
+    #[cfg(test)]
+    STARTING_FFMPEG.with_borrow(|told| told.as_ref().map(|told| told.send(())));
     let run = process::run_fed(
         ffmpeg,
         &arguments(crf, p3),
@@ -246,7 +259,7 @@ fn with_ravif(
         Quality::Medium => 70.0,
         Quality::Small => 55.0,
     };
-    let mut raster = Raster::of(picture, Want::srgb());
+    let mut raster = Raster::of(picture, Want::srgb(), cancel)?;
     raster.fill_hidden(cancel)?;
     let (width, height) = (raster.width as usize, raster.height as usize);
     let channels = raster.channels;
@@ -274,10 +287,11 @@ fn with_ravif(
 }
 
 /// What `work` gives, from a thread of its own that a cancel leaves to end by itself.
-fn abandonable<T: Send + 'static>(
+pub(super) fn abandonable<T: Send + 'static>(
     cancel: &AtomicBool,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Failure> {
+    running(cancel)?;
     let (done, ended) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("av1-encoder".into())

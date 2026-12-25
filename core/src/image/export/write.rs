@@ -101,7 +101,7 @@ pub(crate) fn write(
         }
         Format::Png => png(picture, to, cancel)?,
         Format::WebP => {
-            let mut raster = Raster::of(picture, Want::default());
+            let mut raster = Raster::of(picture, Want::default(), cancel)?;
             raster.fill_hidden(cancel)?;
             put(to, &webp::encode(picture, &raster, quality, cancel)?)?;
         }
@@ -109,14 +109,14 @@ pub(crate) fn write(
         Format::Tiff => tiff::write(picture, to, cancel)?,
         Format::Bmp => {
             flattened = transparent;
-            put(to, &bmp(picture)?)?;
+            put(to, &bmp(picture, cancel)?)?;
         }
         Format::Tga | Format::Qoi => {
-            let raster = Raster::of(picture, Want::srgb());
+            let raster = Raster::of(picture, Want::srgb(), cancel)?;
             put(to, &plain(&raster, format)?)?;
         }
         Format::Gif => {
-            let raster = Raster::of(picture, Want::srgb());
+            let raster = Raster::of(picture, Want::srgb(), cancel)?;
             let gif = gif::encode(&raster, cancel)?;
             flattened = gif.partial_alpha;
             colours = gif.colours_lost;
@@ -238,7 +238,8 @@ struct Raster<'a> {
 }
 
 impl<'a> Raster<'a> {
-    fn of(picture: &'a Picture, want: Want) -> Self {
+    /// The pixels of `picture` as `want` asks; a cancel is seen at every row that is converted.
+    fn of(picture: &'a Picture, want: Want, cancel: &AtomicBool) -> Result<Self, Failure> {
         let pixels = &picture.pixels;
         let (width, height, from) = (pixels.width(), pixels.height(), pixels.channels());
         let alpha = !want.white && !picture.opaque();
@@ -252,12 +253,12 @@ impl<'a> Raster<'a> {
         let same_depth = sixteen || matches!(pixels.samples(), Samples::Eight(_));
         let flatten = want.white && !picture.opaque();
         if channels == from && same_depth && convert.is_none() && !flatten {
-            return Raster {
+            return Ok(Raster {
                 width,
                 height,
                 channels,
                 data: Cow::Borrowed(pixels.samples()),
-            };
+            });
         }
         let make = |px: [u16; 4]| {
             let [mut r, mut g, mut b, a] = px;
@@ -271,16 +272,20 @@ impl<'a> Raster<'a> {
             ([r, g, b, a], colours)
         };
         let count = width as usize * height as usize * channels;
+        let row = width as usize * from;
         let data = match pixels.samples() {
             Samples::Eight(v) => {
                 let wide = |c: u8| u16::from(c) * 257;
                 let mut out = Vec::with_capacity(count);
-                for p in v.chunks_exact(from) {
-                    let a = if from == 4 { wide(p[3]) } else { u16::MAX };
-                    let (px, colours) = make([wide(p[0]), wide(p[1]), wide(p[2]), a]);
-                    out.extend(px[..colours].iter().map(|c| round_to_eight(*c)));
-                    if alpha {
-                        out.push(round_to_eight(px[3]));
+                for line in v.chunks_exact(row) {
+                    running(cancel)?;
+                    for p in line.chunks_exact(from) {
+                        let a = if from == 4 { wide(p[3]) } else { u16::MAX };
+                        let (px, colours) = make([wide(p[0]), wide(p[1]), wide(p[2]), a]);
+                        out.extend(px[..colours].iter().map(|c| round_to_eight(*c)));
+                        if alpha {
+                            out.push(round_to_eight(px[3]));
+                        }
                     }
                 }
                 Samples::Eight(out)
@@ -292,33 +297,39 @@ impl<'a> Raster<'a> {
                 };
                 if sixteen {
                     let mut out = Vec::with_capacity(count);
-                    for p in v.chunks_exact(from) {
-                        let (px, colours) = pixel(p);
-                        out.extend_from_slice(&px[..colours]);
-                        if alpha {
-                            out.push(px[3]);
+                    for line in v.chunks_exact(row) {
+                        running(cancel)?;
+                        for p in line.chunks_exact(from) {
+                            let (px, colours) = pixel(p);
+                            out.extend_from_slice(&px[..colours]);
+                            if alpha {
+                                out.push(px[3]);
+                            }
                         }
                     }
                     Samples::Sixteen(out)
                 } else {
                     let mut out = Vec::with_capacity(count);
-                    for p in v.chunks_exact(from) {
-                        let (px, colours) = pixel(p);
-                        out.extend(px[..colours].iter().map(|c| round_to_eight(*c)));
-                        if alpha {
-                            out.push(round_to_eight(px[3]));
+                    for line in v.chunks_exact(row) {
+                        running(cancel)?;
+                        for p in line.chunks_exact(from) {
+                            let (px, colours) = pixel(p);
+                            out.extend(px[..colours].iter().map(|c| round_to_eight(*c)));
+                            if alpha {
+                                out.push(round_to_eight(px[3]));
+                            }
                         }
                     }
                     Samples::Eight(out)
                 }
             }
         };
-        Raster {
+        Ok(Raster {
             width,
             height,
             channels,
             data: Cow::Owned(data),
-        }
+        })
     }
 
     /// Gives each transparent pixel of 8 bit RGBA the colours of its visible neighbours: a format
@@ -480,7 +491,8 @@ fn jpeg(picture: &Picture, quality: Quality, cancel: &AtomicBool) -> Result<Vec<
             grey: true,
             ..Want::default()
         },
-    );
+        cancel,
+    )?;
     let (quality, sampling) = match quality {
         Quality::High => (92, SamplingFactor::F_1_1),
         Quality::Medium => (82, SamplingFactor::F_2_2),
@@ -539,7 +551,8 @@ fn png(picture: &Picture, to: &Path, cancel: &AtomicBool) -> Result<(), Failure>
             grey: true,
             ..Want::default()
         },
-    );
+        cancel,
+    )?;
     let color = match raster.channels {
         1 => png::ColorType::Grayscale,
         2 => png::ColorType::GrayscaleAlpha,
@@ -620,14 +633,15 @@ fn colour_type(raster: &Raster) -> image::ExtendedColorType {
     }
 }
 
-fn bmp(picture: &Picture) -> Result<Vec<u8>, Failure> {
+fn bmp(picture: &Picture, cancel: &AtomicBool) -> Result<Vec<u8>, Failure> {
     let raster = Raster::of(
         picture,
         Want {
             white: true,
             ..Want::srgb()
         },
-    );
+        cancel,
+    )?;
     let mut out = Vec::new();
     image::codecs::bmp::BmpEncoder::new(&mut out)
         .encode(

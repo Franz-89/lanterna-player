@@ -1087,3 +1087,11 @@ fn what_a_picture_lost_is_what_the_writing_found() {
     assert_eq!(summary.made.len(), 2, "{:?}", summary.failed);
     assert_eq!(summary.lost, [(bench.path("uncovered.png"), Loss::Cover)]);
 }
+
+#[test]
+fn limits_without_a_worker_for_pictures_still_give_one() {
+    let mut bench = Bench::new(None);
+    let files = pictures(&bench, &["a", "b"]);
+    let _batch = bench.start(files, Fake::default(), 0);
+    assert_eq!(bench.summary().made.len(), 2);
+}

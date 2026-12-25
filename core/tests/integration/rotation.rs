@@ -147,6 +147,8 @@ fn shot(f: &Fixture, dir: &Path, name: &str) -> (u32, u32, Vec<u8>) {
 fn settled_shot(f: &Fixture, dir: &Path, name: &str) -> (u32, u32, Vec<u8>) {
     let mut last = shot(f, dir, name);
     wait_for(30, "a picture that stays", || {
+        // Apart enough that two frames from before the change are not taken for a settled one.
+        std::thread::sleep(Duration::from_millis(250));
         let next = shot(f, dir, name);
         let same = next == last;
         last = next;

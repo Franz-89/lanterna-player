@@ -2,10 +2,11 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use super::super::{Picture, PictureReader, picture_facts, will_lose};
-use super::{Encoders, Raster, Want, fits, write};
+use super::{Encoders, Raster, Want, avif, fits, write};
 use crate::convert::{Choice, Failure, Format, Loss, Quality, Refusal};
 use crate::engine::mpv::MpvLib;
 use crate::image::edit::{ColorSpace, PixelBuf, Samples};
@@ -875,8 +876,16 @@ fn a_cancel_ends_an_avif_at_once() {
         let to = dir.path().join("a.avif");
         let cancel = AtomicBool::new(false);
         let choice = choice(Format::Avif, Quality::High);
+        let (starting, started) = mpsc::channel();
         let (got, took) = std::thread::scope(|scope| {
-            let write = scope.spawn(|| write(&source, choice, &encoders, &to, &cancel));
+            let write = scope.spawn(|| {
+                avif::STARTING_FFMPEG.set(Some(starting));
+                write(&source, choice, &encoders, &to, &cancel)
+            });
+            // With `ffmpeg`, only once it runs: that it is killed is part of the answer.
+            if encoders.svt_av1.is_some() {
+                started.recv_timeout(Duration::from_secs(120)).unwrap();
+            }
             std::thread::sleep(Duration::from_millis(300));
             let began = Instant::now();
             cancel.store(true, Ordering::Relaxed);
@@ -1454,7 +1463,7 @@ fn a_png_is_written_in_large_chunks() {
 #[test]
 fn the_hidden_colours_are_filled_where_they_are_and_not_once_cancelled() {
     let picture = over_hidden([255, 0, 0]);
-    let mut raster = Raster::of(&picture, Want::default());
+    let mut raster = Raster::of(&picture, Want::default(), &running()).unwrap();
     assert_eq!(
         raster.fill_hidden(&AtomicBool::new(true)),
         Err(Failure::Cancelled)
@@ -1469,4 +1478,18 @@ fn the_hidden_colours_are_filled_where_they_are_and_not_once_cancelled() {
     raster.fill_hidden(&running()).unwrap();
     assert_eq!(raster.bytes(), [1, 2, 3, 255, 1, 2, 3, 0]);
     assert_eq!(raster.bytes().as_ptr(), held);
+}
+
+/// Such a thread would keep a core and memory that nobody counts.
+#[test]
+fn an_av1_encoder_is_not_started_once_cancelled() {
+    let cancel = AtomicBool::new(true);
+    let (ran, runs) = mpsc::channel();
+    let got = avif::abandonable(&cancel, move || ran.send(()));
+    assert!(matches!(got, Err(Failure::Cancelled)));
+    // The work is dropped unrun, and its sender with it.
+    assert_eq!(
+        runs.recv_timeout(Duration::from_secs(5)),
+        Err(RecvTimeoutError::Disconnected)
+    );
 }

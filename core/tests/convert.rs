@@ -20,29 +20,9 @@ use lanterna_core::speech::events::EventQueue;
 
 mod common;
 
-const LONGEST: Duration = Duration::from_secs(120);
+use common::paths::ffmpeg;
 
-fn ffmpeg() -> Option<PathBuf> {
-    // On Linux there is no bundled ffmpeg: use the one on PATH.
-    let found = if cfg!(windows) {
-        common::paths::repo_root().join("vendor/libmpv/ffmpeg.exe")
-    } else if cfg!(target_os = "macos") {
-        common::paths::repo_root().join("vendor/libmpv/ffmpeg")
-    } else {
-        std::env::var_os("PATH")
-            .and_then(|p| {
-                std::env::split_paths(&p)
-                    .map(|d| d.join("ffmpeg"))
-                    .find(|c| c.is_file())
-            })
-            .unwrap_or_default()
-    };
-    if !found.is_file() {
-        eprintln!("SKIPPED: ffmpeg is missing");
-        return None;
-    }
-    Some(found)
-}
+const LONGEST: Duration = Duration::from_secs(120);
 
 /// Runs `body` with the real tools.
 fn with_tools(body: impl FnOnce(PathBuf, Arc<MpvLib>) + Send + 'static) {

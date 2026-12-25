@@ -77,7 +77,8 @@ pub(super) fn write(picture: &Picture, to: &Path, cancel: &AtomicBool) -> Result
             grey: true,
             ..Want::default()
         },
-    );
+        cancel,
+    )?;
     // A grey picture with alpha is left in colour: not every reader takes two channels.
     let raster = if raster.channels == 2 {
         Raster::of(
@@ -86,7 +87,8 @@ pub(super) fn write(picture: &Picture, to: &Path, cancel: &AtomicBool) -> Result
                 sixteen: true,
                 ..Want::default()
             },
-        )
+            cancel,
+        )?
     } else {
         raster
     };
