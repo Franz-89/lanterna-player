@@ -1090,8 +1090,8 @@ fn a_file_reached_by_two_folders_is_listed_once_when_they_are_resolved() {
     link(&bench.dir.path().join("real"), &name);
     bench.session.add(&files);
     bench.session.add(&[name.join("song.m4a")]);
-    let view = bench.until(|view| counts(view) == [(Kind::Audio, 1)]);
-    assert!(view.can_start);
+    bench.until(|view| counts(view) == [(Kind::Audio, 1)]);
+    assert!(bench.settle().can_start);
 }
 
 #[test]

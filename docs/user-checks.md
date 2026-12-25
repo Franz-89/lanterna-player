@@ -27,13 +27,14 @@ A release build shows the entry only when started with the environment variable 
 
 ## File conversion (Linux)
 
-Nothing of the Linux panel has been run on a screen. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+Nothing of the Linux panel has been run on a screen. A release build shows the entry only when started with `LANTERNA_CONVERT=1`; the Flatpak, after quitting one that runs, with `flatpak run --env=LANTERNA_CONVERT=1 io.github.franz_89.lanterna-player`.
 
 - [ ] Start screen, "Convert…" (mouse, then Tab and Enter): the panel opens, looks like the Windows one in a wide, a short and a narrow window, and closing it with Esc gives the focus back to the button. Space still pauses the film while no control has the focus; holding Enter or Space acts once.
 - [ ] Add songs with "Add files" and "Add a folder", convert to WAV beside them and into a chosen folder, then "Show in folder": the file manager opens with the first new file selected.
 - [ ] Drag files over the panel (added, or refused by the pointer during a batch and for subtitles only) and over the film (opened).
 - [ ] During a long batch: the PC does not suspend; with the panel closed a notice appears at the end; closing the window asks, "No" keeps the batch and "Yes" closes leaving no half-written file.
 - [ ] Orca: every choice, the progress bar and the list of failed files are spoken.
+- [ ] Log out during a batch: the session does not hang on Lanterna, and no half-written file is left that looks finished.
 - [ ] Flatpak: add files with the picker and by drag, press Convert with "beside the originals": it asks for a folder; choose one and check the new files are there on the host. Repeat with a chosen folder kept from an earlier start.
 
 ## Casting to TV (3.L)
