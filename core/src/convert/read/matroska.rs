@@ -19,8 +19,9 @@ const ID_SIMPLE_BLOCK: u32 = 0xA3;
 const ID_BLOCK_GROUP: u32 = 0xA0;
 const ID_BLOCK: u32 = 0xA1;
 const SOUND: u64 = 2;
-/// How many pictures are looked at to tell how many there are a second.
-const PACED: usize = 64;
+/// The seconds of a recording whose pictures are counted: its pace may change, as that of a screen
+/// does.
+const PACED: f64 = 10.0;
 /// The codecs of sound `ffmpeg` knows in Matroska, but for PCM: how each name begins, and its own.
 const SOUNDS: [(&str, &str); 23] = [
     ("A_AAC", "aac"),
@@ -105,8 +106,8 @@ pub(super) fn sounds<R: Read + Seek>(r: &mut R, len: u64) -> Vec<String> {
         .collect()
 }
 
-/// How many pictures a second the first video of the Matroska file in `r`, of `len` bytes, has where it
-/// begins, by their times: never 0.
+/// How many pictures a second the first video of the Matroska file in `r`, of `len` bytes, has on
+/// average in its first [`PACED`] seconds, or in what [`MAX_STEPS`] elements hold, by their times: never 0.
 pub(super) fn pace<R: Read + Seek>(r: &mut R, len: u64) -> Option<u32> {
     let body = tracks(r, len)?;
     let video = ebml_iter(&body)
@@ -121,9 +122,10 @@ pub(super) fn pace<R: Read + Seek>(r: &mut R, len: u64) -> Option<u32> {
 
     let (mut pos, end, _) = find_segment(r, len)?;
     let (mut scale, mut cluster) = (1_000_000, 0);
-    let mut times = Vec::with_capacity(PACED);
+    let mut times: Vec<i64> = Vec::new();
+    let seconds = |ticks: u64, scale: u64| ticks as f64 * scale as f64 / 1e9;
     for _ in 0..MAX_STEPS {
-        let Some(e) = ebml_at(r, pos, end).filter(|_| times.len() < PACED) else {
+        let Some(e) = ebml_at(r, pos, end) else {
             break;
         };
         let start = pos.checked_add(e.hdr)?;
@@ -144,7 +146,11 @@ pub(super) fn pace<R: Read + Seek>(r: &mut R, len: u64) -> Option<u32> {
                 let head = read_at(r, start, 3, len)?;
                 if head[0] == number {
                     let time = i16::from_be_bytes([head[1], head[2]]);
-                    times.push(cluster.saturating_add(i64::from(time)));
+                    let time = cluster.saturating_add(i64::from(time));
+                    times.push(time);
+                    if seconds(time.abs_diff(times[0]), scale) >= PACED {
+                        break;
+                    }
                 }
             }
             _ => {}
@@ -152,7 +158,7 @@ pub(super) fn pace<R: Read + Seek>(r: &mut R, len: u64) -> Option<u32> {
         pos = start.checked_add(size)?;
     }
     let span = times.iter().max()?.abs_diff(*times.iter().min()?);
-    let seconds = span as f64 * scale as f64 / 1e9;
+    let seconds = seconds(span, scale);
     let pace = (times.len() - 1) as f64 / seconds;
     (seconds > 0.0).then(|| (pace.round() as u32).max(1))
 }
@@ -408,6 +414,18 @@ mod tests {
         );
         let faster = [info, tracks.clone(), cluster(0), cluster(400)];
         assert_eq!(of(&faster), Some(50));
+        // A hundred pictures in the first second, then ten in each.
+        let mut slowing = vec![tracks.clone()];
+        for n in 0..10u16 {
+            slowing.push(cluster(n * 40));
+        }
+        for n in 1..40u16 {
+            let at = element(ID_TIMESTAMP, &(n * 1000).to_be_bytes());
+            let pictures = (0..10).map(|n| block(ID_SIMPLE_BLOCK, 2, n * 100));
+            let body: Vec<_> = [at].into_iter().chain(pictures).collect();
+            slowing.push(element(ID_CLUSTER, &body.concat()));
+        }
+        assert_eq!(of(&slowing), Some(19));
         assert_eq!(of(&[tracks]), None);
     }
 

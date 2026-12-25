@@ -1260,6 +1260,21 @@ fn what_was_cut_out_is_not_copied_into_a_format_that_would_show_it() {
         parts.map(|name| (name.into(), vec![false; 2]))
     );
 
+    // One of the format asked for already stays the file it is, with a card or without.
+    let mut phone = film();
+    phone.media.container = Container::Mp4;
+    phone.video_facts.in_parts = vec![0, 1];
+    for (extension, format) in [("mp4", Format::Mp4), ("mov", Format::Mov)] {
+        phone.video_facts.extension = extension.into();
+        for encoders in [&AMF, &NONE] {
+            for (quality, stays) in [(Quality::High, true), (Quality::Medium, false)] {
+                let plan = plan_video(&phone, Choice { format, quality }, &caps(), encoders);
+                let skipped = plan == Plan::Skip(Skip::SameFormat);
+                assert_eq!(skipped, stays, "{format:?} {quality:?}");
+            }
+        }
+    }
+
     // What has no loss is given none.
     for (codec, name) in [
         (AudioCodec::Pcm, "pcm_s16le"),
@@ -1365,6 +1380,13 @@ fn svt_av1_is_told_the_pictures_a_second_and_keeps_its_cap() {
     assert_eq!(params.as_deref(), Some("fps-num=30:fps-denom=1"));
     let most = asked_for(&facts, &NONE, "-maxrate");
     assert_eq!(most.as_deref(), Some("60000000"));
+    // It may have more of them later: the encoder is told no fewer than usual, and its second is then
+    // shorter than the real one.
+    facts.video_facts.counted_fps = Some(20);
+    let params = asked_for(&facts, &NONE, "-svtav1-params");
+    assert_eq!(params.as_deref(), Some("fps-num=30:fps-denom=1"));
+    let most = asked_for(&facts, &NONE, "-maxrate");
+    assert_eq!(most.as_deref(), Some("90000000"));
 }
 
 #[test]

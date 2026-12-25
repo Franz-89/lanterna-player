@@ -205,11 +205,11 @@ pub(crate) struct Told {
 
 impl VideoEncode {
     /// The bits a second of the source in the seconds of the encoder, which spreads a cap over the
-    /// pictures it is told: of fewer than there are, each would get more.
+    /// pictures it is told: of fewer than there are each would get more, and of more each less.
     pub(super) fn told_bitrate(&self) -> Option<u64> {
         let rate = self.source_bitrate?;
         Some(match self.told {
-            Some(told) if told.fps < told.real => {
+            Some(told) if told.fps != told.real => {
                 (u128::from(rate) * u128::from(told.fps) / u128::from(told.real)) as u64
             }
             _ => rate,
@@ -245,8 +245,20 @@ pub(crate) fn plan_video(
 ) -> Plan {
     match choice.format {
         Format::Gif => gif::plan(facts, caps),
+        _ if stays(facts, choice, caps, encoders) => Plan::Skip(Skip::SameFormat),
         _ => plan_on(facts, choice, caps, encoders, VIDEO_TOOLBOX_QUALITY),
     }
+}
+
+/// Whether only the tracks shown in several parts, which are copied into no other file, keep a file of
+/// the format asked for from being skipped as it is.
+fn stays(facts: &MediaFacts, choice: Choice, caps: &Capabilities, encoders: &EncoderCaps) -> bool {
+    if facts.video_facts.in_parts.is_empty() {
+        return false;
+    }
+    let mut whole = facts.clone();
+    whole.video_facts.in_parts.clear();
+    plan_on(&whole, choice, caps, encoders, VIDEO_TOOLBOX_QUALITY) == Plan::Skip(Skip::SameFormat)
 }
 
 fn plan_on(
@@ -633,9 +645,9 @@ fn encoded_bytes(facts: &MediaFacts, encode: &VideoEncode) -> u64 {
         encode.told_bitrate(),
         encode.pixels_per_second,
     );
-    let slower = encode.told.map_or(1.0, |told| {
-        f64::from(told.real.max(told.fps)) / f64::from(told.fps)
-    });
+    let slower = encode
+        .told
+        .map_or(1.0, |told| f64::from(told.real) / f64::from(told.fps));
     match ceiling.zip(facts.media.duration) {
         // A cast from `f64` stops at the largest number instead of wrapping.
         Some((rate, seconds)) => share.min((rate as f64 * slower * seconds / 8.0) as u64),
@@ -820,8 +832,9 @@ fn encode(
     quality: Quality,
 ) -> VideoEncode {
     let pixels = u64::from(picture.width) * u64::from(picture.height);
-    let fps = facts.video_facts.counted_fps.map(f64::from).or(picture.fps);
-    let fps = fps.unwrap_or(USUAL_FPS).min(MOST_FPS);
+    let counted = facts.video_facts.counted_fps.map(f64::from);
+    let counted = counted.map(|fps| fps.max(USUAL_FPS));
+    let fps = counted.or(picture.fps).unwrap_or(USUAL_FPS).min(MOST_FPS);
     VideoEncode {
         stream,
         source_codec: picture.codec.clone(),
@@ -860,7 +873,8 @@ fn told(encoder: Encoder, fps: Option<f64>, counted: Option<u32>) -> Option<Told
         // A cast from `f64` stops at the largest number instead of wrapping.
         let real = counted.unwrap_or(said.round() as u32);
         Told {
-            fps: real.min(MOST_FPS as u32),
+            // Of a pace that changes the count may be far too low for a part of the recording.
+            fps: real.clamp(USUAL_FPS as u32, MOST_FPS as u32),
             real,
         }
     })

@@ -4925,12 +4925,24 @@ fn a_video_of_any_rate_goes_into_webm() {
             path
         };
         let slow = made(30, "slow.mkv");
-        let claims = dir.path().join("claims.mkv");
+        let [claims, slowing, slows] =
+            ["claims.mkv", "slowing.mkv", "slows.mkv"].map(|name| dir.path().join(name));
         run(&ffmpeg, &slow, &["-c", "copy", "-r:v", "1000"], &claims);
+        // 200 pictures in the first second, then ten in each of eleven.
+        let graph = "testsrc2=s=160x120:r=200:d=12,select=lt(t\\,1)+not(mod(n\\,20))[v]";
+        let status = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-filter_complex", graph])
+            .args(["-map", "[v]", "-c:v", "mjpeg", "-fps_mode", "passthrough"])
+            .arg(&slowing)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        run(&ffmpeg, &slowing, &["-c", "copy", "-r:v", "1000"], &slows);
         let mut wrong = Vec::new();
         for (source, pictures) in [
             (made(480, "480.mkv"), 480),
             (claims, 30),
+            (slows, 310),
             // Its rate is told nowhere, and `ffmpeg` takes it for 90,000.
             (fixture("uneven.ts"), 30),
             // Even on the whole, and not from one picture to the next.

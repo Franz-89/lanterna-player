@@ -128,7 +128,7 @@ pub struct VideoFacts {
     /// Of the main video, as mpv names it (`yuv420p10`); `None` when nothing says.
     pub pixel_format: Option<String>,
     pub colour: Colour,
-    /// The pictures a second there are, counted where the header claims more than any encoder takes.
+    /// The pictures a second there are at first, counted where the header claims more than any encoder takes.
     /// Matroska only.
     pub counted_fps: Option<u32>,
     /// The main video is see-through, or may be.
