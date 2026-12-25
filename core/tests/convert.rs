@@ -179,7 +179,8 @@ fn offered(ffmpeg: &Path) -> Vec<Format> {
     let offered = Capabilities::probe(ffmpeg).formats(Kind::Audio);
     for &format in Format::all_for(Kind::Audio) {
         if !offered.contains(&format) {
-            eprintln!("SKIPPED: this ffmpeg cannot write {format:?}");
+            // The bundled one writes them all.
+            common::mpv::missing_tool(&format!("this ffmpeg cannot write {format:?}"));
         }
     }
     offered
@@ -2270,7 +2271,7 @@ fn says_when_streams_start(ffmpeg: &Path, late: &Path) -> bool {
         .lines()
         .any(|line| line.contains("Audio:") && line.contains(", start "));
     if !says {
-        eprintln!("SKIPPED: this ffmpeg does not say when a stream starts");
+        common::mpv::missing_tool("this ffmpeg does not say when a stream starts");
     }
     says
 }

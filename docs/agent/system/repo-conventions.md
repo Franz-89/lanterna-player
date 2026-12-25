@@ -5,7 +5,7 @@ description: Feature-folder layout shared by core and the three apps, where test
 tags: [conventions, tests, samples, layout]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T18:25:36+01:00
+timestamp: 2026-12-25T18:25:56+01:00
 covers: [core/tests/common/http.rs, core/tests/common/mod.rs, core/tests/common/paths.rs, core/tests/common/poll.rs, core/tests/integration/main.rs, core/tests/integration/support.rs, core/examples/support/**, tools/make-samples.sh, tools/make-subtitle-sync-sample.py, core/.gitignore, tools/agent_docs.py]
 src_hash: 820cdd8b6f70
 ---
@@ -15,7 +15,7 @@ FLOW:
 1. Add a feature: create the folder with the feature's name in `core/src/<group>/` (groups: engine, media, library, settings, cast, speech, video360, common) and, where the platform has UI for it, `windows/src/<feature>/`, `linux/src/<feature>/`, `macos/Sources/Lanterna/<feature>/` (shared feature names: a11y, app, audio_mode, cast, controls, dialogs, draw, empty_state, i18n, input, media_session, menus, panels, pip, platform, speech, theme, tracks, video, view360, window).
 2. Rust modules: `x.rs` is the module root and `x/` holds its children (`mod.rs` only in the `cast`, `cast/dlna` and `speech` folders of core, in the `speech` folders of the apps, and in test helpers); the unit tests of `x` are `x/tests.rs` declared with `#[cfg(test)] mod tests;`; a deeper module gets its own `tests.rs` beside it.
 3. Swift: one folder per feature under `Sources/Lanterna/`, tests mirrored in `macos/Tests/LanternaTests/<feature>/`.
-4. Tests that need libmpv are integration tests in `core/tests/`; they skip with a `SKIPPED:` message when libmpv or a sample is missing. `LANTERNA_REQUIRE_TOOLS` turns a missing libmpv, or a missing FFmpeg in the conversion tests, into a failure.
+4. Tests that need libmpv are integration tests in `core/tests/`; they skip with a `SKIPPED:` message when libmpv or a sample is missing. `LANTERNA_REQUIRE_TOOLS` turns a missing libmpv, or in the conversion tests a missing FFmpeg or one that cannot write a sound format or say when a stream starts, into a failure.
 5. Generate the media: `bash tools/make-samples.sh` → `samples/` (git-ignored); needs ffmpeg with libx264, libx265, libmp3lame, libopus.
 DATA:
 - Samples (`samples/`): `h264-1080p.mp4` (30 s), `mpeg2-interlaced.ts`, `hevc10-hdr10-2160p.mp4` (15 s, HDR10), `wide-gamut-bt709.mp4` (6 s, 10-bit BT.2020 primaries with the BT.709 curve), `multi-audio-subs.mkv` (20 s, audio `ita`/`eng`, ASS `ita`), `rotated-90.mp4`, `truncated.mp4` (damaged), `audio/` (cover art, FLAC folder, Opus, audiobook), `360-*.mp4/.mkv` (mono, V1 XMP with yaw 90, stereo top-bottom, with audio), `insta360/` (synthetic `.insv`, LRV and OSV files with known lens geometry), `gopro-max/` (two synthetic MAX `.360` chapters built by `tools/make-max-sample.py`), `split/` (GoPro, DJI and paired Insta360 two-part recordings), `series/` (three 24 s episodes `Some Show - S01E01/E02/E10`; E01 and E10 carry recap, opening, part, ending chapters via an FFMETADATA file), `series-intro/` (three 50 s episodes `Intro Show - S01E01..03` whose audio shares a 20 s synthetic opening heard at 4, 12 and 22 s, no chapters; used by `core/tests/intro.rs`).
