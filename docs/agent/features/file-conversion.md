@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T23:54:19+01:00
-covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**]
-src_hash: 7020daf48d12
+timestamp: 2026-12-25T01:52:12+01:00
+covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, core/examples/video_quality.rs]
+src_hash: ae279f2e8347
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -22,6 +22,7 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/read.rs`: `Reader::new(lib)`, `Reader::media(path, cancel)` → `MediaFacts` (`CastMedia`, `AudioFacts` per audio track, `Cover`, chapters, bytes)
 - `convert/plan.rs` (crate only, `Loss` is public): `plan_media` → `Plan::{Work, Skip, Refuse}`; `Work` has `Lane`, `lost: Vec<Loss>`, `seconds`, `bytes` (estimate, optional), `Task::Ffmpeg` (the arguments between input and output)
 - `convert/audio.rs`: the plans of sound outputs (`wav`)
+- `convert/video/quality.rs` (crate only, not called yet): `quality_args(Encoder, OutVideo, ten_bit, Quality, source_bitrate)` → the arguments after `-c:v`; `Encoder::{Hardware(HwEncoder), SvtAv1}`
 - `convert/output.rs` (crate only): `Names`, `Reservation`, `Unfinished`, `Journal`
 FLOW:
 1. `Capabilities::probe` runs `ffmpeg -encoders` and `-muxers` together; a list that cannot be read is empty. It blocks: call it off the interface thread, once, and keep the result.
@@ -65,15 +66,18 @@ RULES:
 - No existing file is replaced or removed, except a temporary file of a dead batch. `publish` claims the final name with `create_new`, then renames over that empty file; the data is never copied. A rename that fails is retried only while the claimed file is still empty. A claim is `Released` only when its file is gone or holds something else: one that cannot be removed stays listed, and clearing tries again.
 - A temporary file and a claim are listed in the journal before they are made, and only for a name no file has. Clearing removes only listed absolute paths: `Unfinished` ones with the temporary name pattern, `Claimed` ones (not released) that are regular files of 0 bytes, not links; only from a journal whose lock it gets; user folders are never searched.
 - The reader opens only the file it is given: `access-references=no` (playlists, EDL, cue sheets, segments, linked files) and `demuxer-lavf-o=protocol_whitelist=none` (what FFmpeg opens on its own, as for a concat script; `access-references` does not stop that). HLS and DASH lists still load, so their `file-format` is refused.
+- Video is encoded at constant quality, never a bitrate. High/Medium/Small: AMF QP 20/22, 26/28, 31/33 (I/P), preset `balanced`; NVENC `-cq` 21/26/31 at `p4`; VideoToolbox `-q:v` 65/50/38; VA-API `-qp` 21/26/31; Media Foundation `-quality` 80/60/40; SVT-AV1 `-preset 8` `-crf` 25/36/46. NVENC, VideoToolbox and VA-API values have not been measured. Targets on the example's clips: SSIM 0.98, 0.96, 0.93 (very grainy video stays a little below the first two). The software H.264 encoders of Linux (`libx264`, `libopenh264`) get no arguments.
+- `-maxrate` 1.5 × the source's bitrate only for NVENC and SVT-AV1 (at most 100 Mbit/s there): AMF, Media Foundation and VA-API ignore a cap at constant quality. The AMD `hevc_mf` barely responds to `-quality`.
 - `core/src/convert` imports nothing from `engine::player`, `menu`, `panels` or `settings`; `engine::mpv` is allowed.
 - `available()` is true in debug builds; a release build needs `LANTERNA_CONVERT=1`.
 - A new output format is offered only through `Capabilities::writes`: give it its encoder and muxer there, and let `formats` list its kind.
-GOTCHAS: `core/tests/fixtures/convert/{loudfirst.mp3,loudfirst.aac,nototal.flac,nototal.webm,chapters.m4a}` were made with a desktop `ffmpeg` (the bundled one has no encoder for most): the first four have a duration that is unknown or far too short (20, 20, 10 and 10 s long). The bundled `ffmpeg` has no `ipod` muxer: tests write AAC in `.mp4` and `.mov`.
+GOTCHAS: Media Foundation (`h264_mf`) marks a full-range picture as limited range without converting it: give it limited-range frames.
+- `core/tests/fixtures/convert/{loudfirst.mp3,loudfirst.aac,nototal.flac,nototal.webm,chapters.m4a}` were made with a desktop `ffmpeg` (the bundled one has no encoder for most): the first four have a duration that is unknown or far too short (20, 20, 10 and 10 s long). The bundled `ffmpeg` has no `ipod` muxer: tests write AAC in `.mp4` and `.mov`.
 - `track-list` `format-name` has no value for ALAC, and for video it may lack the depth: `video-params/pixelformat` is read after decoding.
 - A name that is not valid UTF-8 is `Unreadable`: mpv commands take text.
 - `ffmpeg -muxers` prints `d` in a column of its own after `E` for devices, and one line may name several muxers separated by commas.
 - A journal stays when a listed file cannot be removed (still open in a program that outlived Lanterna); the next batch tries again.
 - A new journal is locked as `<pid>-<random>.new` and then renamed, never over another: under its final name an unlocked journal means a dead batch. An unlocked `.new` is removed too, so `Journal::open` retries with another name when a clearing batch got there first.
 - `core/tests/fixtures/convert/two-alac.m4a` (ALAC 16-bit `eng`, 24-bit `ita`) is committed because the bundled `ffmpeg` cannot encode ALAC.
-CHANGE: new format → `convert/format.rs` + `Capabilities::writes`/`formats` + its plan (`plan_media`, `convert/audio.rs` for sound); verify with `cargo test -p lanterna-core convert::` and `--test convert`. session → `convert/session.rs` (its tests replace the writer through `Session::new_with`). Batch speed against the same commands by hand: `cargo test --release -p lanterna-core --test convert speed -- --ignored --nocapture`. Reader speed: `cargo test --release -p lanterna-core --lib convert::read -- --ignored --nocapture`.
+CHANGE: a video encoder setting → measure with `cargo run --release -p lanterna-core --example video_quality -- vendor/libmpv/ffmpeg.exe <work dir>` (its header says what it needs), then `quality.rs` and its tests. new format → `convert/format.rs` + `Capabilities::writes`/`formats` + its plan (`plan_media`, `convert/audio.rs` for sound); verify with `cargo test -p lanterna-core convert::` and `--test convert`. session → `convert/session.rs` (its tests replace the writer through `Session::new_with`). Batch speed against the same commands by hand: `cargo test --release -p lanterna-core --test convert speed -- --ignored --nocapture`. Reader speed: `cargo test --release -p lanterna-core --lib convert::read -- --ignored --nocapture`.
 SEE: features/cast-http-transcode (`parse_encoder_list`, `CastMedia`), features/menus, features/settings-core, integrations/libmpv-api

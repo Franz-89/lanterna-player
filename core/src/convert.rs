@@ -18,6 +18,7 @@ mod output;
 mod plan;
 mod read;
 mod session;
+mod video;
 
 pub use batch::{Batch, Event, Progress, Summary, Tools};
 pub use failure::*;
