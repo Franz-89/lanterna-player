@@ -22,6 +22,8 @@ const MAX_TILE: u32 = 1 << 16;
 const MAX_SAMPLES: u64 = 8;
 /// The longest side of a JPEG that the decoder takes.
 const MAX_JPEG: u32 = 16_384;
+/// The most pixels of a JPEG tile that is larger than the picture: all of it is decoded.
+const MAX_SPARE_TILE: u64 = 1 << 24;
 /// Enough of a JPEG for its size, in almost all of them.
 const JPEG_HEAD: u64 = 64 * 1024;
 
@@ -126,7 +128,8 @@ fn decode(path: &Path, cancel: &AtomicBool) -> Result<PixelBuf> {
     }
     let chunk = decoder.chunk_dimensions();
     let tiles = numbers(&mut decoder, Tag::TileOffsets)?;
-    let (offsets, lengths) = if tiles.is_empty() {
+    let in_tiles = !tiles.is_empty();
+    let (offsets, lengths) = if !in_tiles {
         let offsets = numbers(&mut decoder, Tag::StripOffsets)?;
         (offsets, numbers(&mut decoder, Tag::StripByteCounts)?)
     } else {
@@ -145,15 +148,19 @@ fn decode(path: &Path, cancel: &AtomicBool) -> Result<PixelBuf> {
     let compression = numbers(&mut decoder, Tag::Compression)?.first().copied();
     if compression == Some(7) {
         let components = if planar { 1 } else { samples };
+        // A strip may say it has any number of rows; a tile is whole past the edge too.
+        let part = if in_tiles {
+            let pixels = u64::from(chunk.0) * u64::from(chunk.1);
+            if pixels > MAX_SPARE_TILE.max(u64::from(width) * u64::from(height)) {
+                return Err(unsupported("tiles much larger than the picture"));
+            }
+            chunk
+        } else {
+            (chunk.0, chunk.1.min(height))
+        };
         let mut file = File::open(path)?;
         for (at, n) in offsets.iter().zip(&lengths) {
-            fits(
-                &mut file,
-                *at,
-                *n,
-                (chunk.0, chunk.1.min(height)),
-                components,
-            )?;
+            fits(&mut file, *at, *n, part, components)?;
         }
     }
 
@@ -254,9 +261,16 @@ impl Lzw {
     fn rows(&mut self, index: usize, (w, h): (usize, usize), out: &mut Vec<u8>) -> Result<usize> {
         let cut = || CoreError::Io("the file is cut short".into());
         let (at, len) = *self.parts.get(index).ok_or_else(cut)?;
+        let mut row = vec![0; (self.across * self.samples * self.bits).div_ceil(8)];
+        // A byte takes 18 bits at most, a code of 9 that begins the table again and its own. What the
+        // file says beyond that is not of these rows, and every tile may say it.
+        let most = (row.len() * h) as u64 * 9 / 4 + 64;
         let mut packed = Vec::new();
         self.file.seek(SeekFrom::Start(at))?;
-        self.file.by_ref().take(len).read_to_end(&mut packed)?;
+        self.file
+            .by_ref()
+            .take(len.min(most))
+            .read_to_end(&mut packed)?;
         let mut packed = &packed[..];
         let mut decoder =
             weezl::decode::Configuration::with_tiff_size_switch(weezl::BitOrder::Msb, 8)
@@ -265,7 +279,6 @@ impl Lzw {
         let stride = (w * self.taken * self.bits).div_ceil(8);
         out.clear();
         out.try_reserve_exact(stride * h).map_err(|_| no_memory())?;
-        let mut row = vec![0; (self.across * self.samples * self.bits).div_ceil(8)];
         for _ in 0..h {
             let mut rest = &mut row[..];
             // It may keep what it finds for the next call: only two for nothing are the end.
@@ -455,10 +468,11 @@ impl Layout {
                         return Err(CoreError::Cancelled);
                     }
                     let (w, h) = (across.min(width - left), down.min(height - top));
+                    // Also for LZW: it refuses what does not hold a sample for each pixel.
+                    let layout = decoder.image_chunk_buffer_layout(index).map_err(failure)?;
                     let stride = if let Some(lzw) = lzw {
                         lzw.rows(index as usize, (w, h), &mut bytes)?
                     } else {
-                        let layout = decoder.image_chunk_buffer_layout(index).map_err(failure)?;
                         let more = layout.complete_len.saturating_sub(bytes.len());
                         bytes.try_reserve_exact(more).map_err(|_| no_memory())?;
                         bytes.resize(layout.complete_len, 0);

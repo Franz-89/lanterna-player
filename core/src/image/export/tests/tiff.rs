@@ -12,8 +12,10 @@ struct Kind {
     bits: u16,
     /// Each channel by itself.
     planar: bool,
-    /// Tiles of 32 x 32, else strips of 16 rows.
+    size: (usize, usize),
+    /// Tiles, of this side, else strips of 16 rows.
     tiles: bool,
+    side: usize,
     big_endian: bool,
     /// What the extra sample is.
     extra: Option<u16>,
@@ -31,7 +33,9 @@ const PLAIN: Kind = Kind {
     channels: 3,
     bits: 8,
     planar: false,
+    size: (WIDTH, HEIGHT),
     tiles: true,
+    side: 32,
     big_endian: false,
     extra: None,
     more: 0,
@@ -48,6 +52,9 @@ const HEIGHT: usize = 70;
 
 /// Smooth, so that a JPEG gives it back almost as it was.
 fn colour(x: usize, y: usize) -> [u8; 4] {
+    // There and back.
+    let (x, y) = (x % 200, y % 140);
+    let (x, y) = (x.min(200 - x), y.min(140 - y));
     [
         (40 + x * 2) as u8,
         (230 - y * 3) as u8,
@@ -147,24 +154,29 @@ fn tiff_of(kind: Kind, shared: bool) -> Vec<u8> {
             v.to_le_bytes()
         }
     };
-    let (across, down) = if kind.tiles { (32, 32) } else { (WIDTH, 16) };
+    let (width, height) = kind.size;
+    let (across, down) = if kind.tiles {
+        (kind.side, kind.side)
+    } else {
+        (width, 16)
+    };
     let per_pixel = kind.channels + kind.more;
     let planes = if kind.planar { per_pixel } else { 1 };
     let mut tables = Vec::new();
     let mut chunks = Vec::new();
     for plane in 0..planes {
-        for top in (0..HEIGHT).step_by(down) {
-            for left in (0..WIDTH).step_by(across) {
+        for top in (0..height).step_by(down) {
+            for left in (0..width).step_by(across) {
                 // Tiles are whole past the edge; the last strip is short.
                 let rows = if kind.tiles {
                     down
                 } else {
-                    down.min(HEIGHT - top)
+                    down.min(height - top)
                 };
                 let mut samples = Vec::new();
                 for y in top..top + rows {
                     for x in left..left + across {
-                        let pixel = stored(&kind, x.min(WIDTH - 1), y.min(HEIGHT - 1));
+                        let pixel = stored(&kind, x.min(width - 1), y.min(height - 1));
                         if kind.planar {
                             samples.push(pixel[plane]);
                         } else {
@@ -201,8 +213,11 @@ fn tiff_of(kind: Kind, shared: bool) -> Vec<u8> {
                         }
                         let bytes: Vec<u8> = match kind.bits {
                             1 => samples
-                                .chunks(8)
-                                .map(|p| p.iter().fold(0, |byte, v| byte << 1 | v >> 7))
+                                .chunks(across * channels)
+                                .flat_map(|row| row.chunks(8))
+                                .map(|p| {
+                                    p.iter().fold(0, |byte, v| byte << 1 | v >> 7) << (8 - p.len())
+                                })
                                 .collect(),
                             8 => samples,
                             _ => wide.iter().flat_map(|v| short(*v)).collect(),
@@ -245,8 +260,8 @@ fn tiff_of(kind: Kind, shared: bool) -> Vec<u8> {
     let shorts = |v: &[u16]| (3u16, v.len(), v.iter().flat_map(|v| short(*v)).collect());
     let longs = |v: &[u32]| (4u16, v.len(), v.iter().flat_map(|v| long(*v)).collect());
     let mut tags: Vec<Entry> = vec![
-        (256, shorts(&[WIDTH as u16])),
-        (257, shorts(&[HEIGHT as u16])),
+        (256, shorts(&[width as u16])),
+        (257, shorts(&[height as u16])),
         (258, shorts(&vec![kind.bits; per_pixel])),
         (259, shorts(&[kind.compression])),
         (262, shorts(&[kind.photometric])),
@@ -254,8 +269,8 @@ fn tiff_of(kind: Kind, shared: bool) -> Vec<u8> {
         (284, shorts(&[if kind.planar { 2 } else { 1 }])),
     ];
     if kind.tiles {
-        tags.push((322, shorts(&[32])));
-        tags.push((323, shorts(&[32])));
+        tags.push((322, shorts(&[kind.side as u16])));
+        tags.push((323, shorts(&[kind.side as u16])));
         tags.push((324, longs(&offsets)));
         tags.push((325, longs(&lengths)));
     } else {
@@ -314,7 +329,7 @@ fn tiff_of(kind: Kind, shared: bool) -> Vec<u8> {
 /// The colour of a pixel read, in 8 bits, opaque where there is no alpha.
 fn seen(picture: &Picture, x: usize, y: usize) -> [i32; 4] {
     let channels = picture.pixels.channels();
-    let at = (y * WIDTH + x) * channels;
+    let at = (y * picture.pixels.width() as usize + x) * channels;
     let mut out = [0, 0, 0, 255];
     for (c, out) in out.iter_mut().enumerate().take(channels) {
         *out = match picture.pixels.samples() {
@@ -331,12 +346,12 @@ fn assert_reads(reader: &mut PictureReader, path: &Path, kind: Kind, name: &str,
         .unwrap_or_else(|why| panic!("{name}: {why:?}"));
     assert_eq!(
         (got.pixels.width(), got.pixels.height()),
-        (WIDTH as u32, HEIGHT as u32),
+        (kind.size.0 as u32, kind.size.1 as u32),
         "{name}"
     );
     assert_eq!(got.sixteen, kind.bits == 16, "{name}");
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
+    for y in 0..kind.size.1 {
+        for x in 0..kind.size.0 {
             let [r, g, b, a] = colour(x, y);
             let grey = kind.photometric < 2;
             let mut wanted = [r, if grey { r } else { g }, if grey { r } else { b }, 255];
@@ -855,5 +870,196 @@ fn a_jpeg_that_is_not_of_the_size_of_its_part_is_refused() {
     ] {
         let why = refusal(&mut reader, dir.path(), &bytes);
         assert!(matches!(why, Refusal::Unsupported(_)), "{name}: {why:?}");
+    }
+}
+
+/// A tile is whole however little of the picture it holds; the last strip may be short.
+#[test]
+fn a_jpeg_tile_larger_than_the_picture_is_read() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let mut wrong = Vec::new();
+    for size in [(100, 70), (70, 100), (1000, 130), (130, 1000)] {
+        for (tiles, photometric, halved) in [
+            (true, 2, false),
+            (true, 6, false),
+            (true, 6, true),
+            (false, 6, false),
+            (false, 6, true),
+        ] {
+            let kind = Kind {
+                size,
+                side: 256,
+                tiles,
+                photometric,
+                halved,
+                ..JPEG
+            };
+            let name = format!("{size:?}, tiles {tiles}, {photometric}, halved {halved}");
+            let path = put(dir.path(), "a.tif", &tiff_of(kind, true));
+            let read = || assert_reads(&mut reader, &path, kind, &name, 6);
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).is_err() {
+                wrong.push(name);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // The decoder makes room for the whole tile, and nobody has one like this.
+    let mut huge = tiff_of(JPEG, false);
+    for tag in [322, 323] {
+        entry(&mut huge, tag)[8..10].copy_from_slice(&16_000u16.to_le_bytes());
+    }
+    let jpeg = jpeg_of(&vec![90; 16 * 16 * 3], 16, 16, 3, false);
+    let frame = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+    let mut lying = jpeg.clone();
+    lying[frame + 5..frame + 9].copy_from_slice(&[0x3E, 0x80, 0x3E, 0x80]);
+    let at = huge.len() as u32;
+    huge.extend(&lying);
+    for (tag, value) in [(324, at), (325, lying.len() as u32)] {
+        let entry = entry(&mut huge, tag);
+        entry[4..8].copy_from_slice(&1u32.to_le_bytes());
+        entry[8..12].copy_from_slice(&value.to_le_bytes());
+    }
+    let why = refusal(&mut reader, dir.path(), &huge);
+    assert!(matches!(why, Refusal::Unsupported(_)), "{why:?}");
+}
+
+/// What is refused in any other packing is refused in LZW, and not read as something else.
+#[test]
+fn lzw_that_does_not_hold_a_sample_for_each_pixel_is_refused() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let ycc = Kind {
+        photometric: 6,
+        compression: 5,
+        ..PLAIN
+    };
+    let path = put(dir.path(), "a.tif", &tiff_of(ycc, false));
+    assert_reads(&mut reader, &path, ycc, "4:4:4", 2);
+    let bits = Kind {
+        photometric: 1,
+        channels: 1,
+        bits: 1,
+        side: 20,
+        ..ycc
+    };
+    let path = put(dir.path(), "a.tif", &tiff_of(bits, false));
+    assert_reads(&mut reader, &path, bits, "rows that end inside a byte", 0);
+    let sampled = |across: u16, down: u16| {
+        let mut bytes = tiff_of(ycc, false);
+        let value = [across.to_le_bytes(), down.to_le_bytes()].concat();
+        entry(&mut bytes, 530)[8..12].copy_from_slice(&value);
+        bytes
+    };
+    let mut unsaid = tiff_of(ycc, false);
+    entry(&mut unsaid, 530)[..2].copy_from_slice(&531u16.to_le_bytes());
+    let grey_white = Kind {
+        photometric: 0,
+        channels: 2,
+        extra: Some(2),
+        ..ycc
+    };
+    let mut wrong = Vec::new();
+    for (name, bytes) in [
+        ("4:2:0", sampled(2, 2)),
+        ("4:2:2", sampled(2, 1)),
+        ("4:4:0", sampled(1, 2)),
+        ("4:2:0 as nothing is said", unsaid),
+        ("white is zero, with alpha", tiff_of(grey_white, false)),
+    ] {
+        let path = put(dir.path(), "a.tif", &bytes);
+        let got = reader.read(&path, &running()).map(|p| p.format);
+        if !matches!(got, Err(Failure::Refused(Refusal::Unsupported(_)))) {
+            wrong.push((name, got));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn an_lzw_tile_costs_what_it_holds_and_not_what_it_says() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let many = Kind {
+        compression: 5,
+        size: (1024, 1024),
+        side: 16,
+        ..PLAIN
+    };
+    let honest = tiff_of(many, false);
+    let mut lying = honest.clone();
+    let list = u32::from_le_bytes(entry(&mut lying, 325)[8..12].try_into().unwrap()) as usize;
+    lying.resize(8 << 20, 0);
+    for one in lying[list..list + 4096 * 4].as_chunks_mut::<4>().0 {
+        *one = (4u32 << 20).to_le_bytes();
+    }
+    let mut seconds = |bytes: &[u8]| {
+        let path = put(dir.path(), "a.tif", bytes);
+        let started = std::time::Instant::now();
+        assert!(reader.read(&path, &running()).is_ok());
+        let took = started.elapsed().as_secs_f64();
+        assert_reads(&mut reader, &path, many, "many", 0);
+        took
+    };
+    let (honest, lying) = (seconds(&honest), seconds(&lying));
+    println!("{honest} s, and {lying} s with lengths that lie");
+    assert!(lying < honest * 3.0 + 0.5, "{lying} for {honest}");
+}
+
+/// The longest that a stream of LZW gets: samples of noise, and a table begun again at each one.
+#[test]
+fn a_tile_that_lzw_makes_larger_is_not_cut() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let kind = Kind {
+        compression: 5,
+        size: (256, 256),
+        side: 256,
+        ..PLAIN
+    };
+    let mut state = 7u32;
+    let noise: Vec<u8> = (0..256 * 256 * 3)
+        .map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 16) as u8
+        })
+        .collect();
+    let usual = weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8)
+        .encode(&noise)
+        .unwrap();
+    assert!(usual.len() > noise.len());
+    // Codes of 9 bits: 256 begins the table again, 257 ends.
+    let (mut again, mut held, mut bits) = (Vec::new(), 0u32, 0);
+    for code in noise
+        .iter()
+        .flat_map(|v| [256, u32::from(*v)])
+        .chain([257, 0])
+    {
+        held = held << 9 | code;
+        bits += 9;
+        while bits >= 8 {
+            bits -= 8;
+            again.push((held >> bits) as u8);
+        }
+        held &= (1 << bits) - 1;
+    }
+    for (name, packed) in [("noise", usual), ("a table for each", again)] {
+        let mut bytes = tiff_of(kind, false);
+        let at = bytes.len() as u32;
+        entry(&mut bytes, 324)[8..12].copy_from_slice(&at.to_le_bytes());
+        entry(&mut bytes, 325)[8..12].copy_from_slice(&(packed.len() as u32).to_le_bytes());
+        bytes.extend(&packed);
+        let path = put(dir.path(), "a.tif", &bytes);
+        let got = reader
+            .read(&path, &running())
+            .unwrap_or_else(|why| panic!("{name}: {why:?}"));
+        let Samples::Eight(got) = got.pixels.samples() else {
+            panic!("{name}")
+        };
+        assert!(got[..] == noise[..], "{name}");
     }
 }
