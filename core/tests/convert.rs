@@ -920,10 +920,10 @@ fn the_track_being_heard_is_taken() {
         // the start. The first stream is the picture.
         panel
             .session
-            .set_open_file(Some((std::slice::from_ref(&file), Some(1))));
+            .set_open_file(Some((vec![file.clone()], Some(1))));
         panel
             .session
-            .set_open_file(Some((std::slice::from_ref(&file), Some(3))));
+            .set_open_file(Some((vec![file.clone()], Some(3))));
         let summary = panel.convert();
         assert_eq!(summary.failed, []);
         assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[2]]);
@@ -941,7 +941,7 @@ fn a_film_whose_second_track_is_heard_becomes_an_m4a_of_it() {
         panel.session.choose(Kind::Video, Format::M4a);
         panel
             .session
-            .set_open_file(Some((std::slice::from_ref(&file), Some(2))));
+            .set_open_file(Some((vec![file.clone()], Some(2))));
         let summary = panel.convert();
         assert_eq!(summary.failed, []);
         assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[1]]);
@@ -960,7 +960,7 @@ fn a_later_part_of_the_open_recording_takes_the_track_heard() {
         panel.session.add(&parts[1..]);
         panel.session.choose(Kind::Video, Format::Wav);
         // The recording is open from its first part, which is not in the list.
-        panel.session.set_open_file(Some((&parts, Some(3))));
+        panel.session.set_open_file(Some((parts.to_vec(), Some(3))));
         let summary = panel.convert();
         assert_eq!(summary.failed, []);
         assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[2]]);
@@ -979,7 +979,9 @@ fn the_default_track_is_taken_for_other_files() {
         panel.session.add(&files);
         panel.session.choose(Kind::Video, Format::Wav);
         // A stream the file does not have, as of a track that comes from another file.
-        panel.session.set_open_file(Some((&files[2..], Some(9))));
+        panel
+            .session
+            .set_open_file(Some((files[2..].to_vec(), Some(9))));
         let summary = panel.convert();
         assert_eq!(summary.failed, []);
         let tones: Vec<_> = summary.made.iter().map(|m| tone_of(&ffmpeg, m)).collect();

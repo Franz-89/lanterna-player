@@ -1,9 +1,11 @@
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lanterna_core::convert::{Format, Kind, Phase, Saved, Tools};
 use lanterna_core::engine::mpv::MpvLib;
+use lanterna_core::{EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener};
 
 use super::*;
 
@@ -70,6 +72,37 @@ fn film(ffmpeg: &Path, dir: &Path) -> PathBuf {
     film
 }
 
+struct Quiet;
+
+impl PlayerListener for Quiet {
+    fn on_state_changed(&self, _state: PlaybackState) {}
+    fn on_file_loaded(&self, _info: MediaInfo) {}
+    fn on_end_of_file(&self, _reason: EndReason) {}
+    fn on_error(&self, _message: String) {}
+}
+
+/// A player paused on `film`, hearing its second sound track; it shows and sounds nothing.
+fn player_on_the_second_track(libmpv: &Path, dir: &Path, film: &Path) -> Arc<Player> {
+    let mut config = PlayerConfig::new(libmpv.to_path_buf(), dir.join("data"));
+    config.mpv_options = [("vo", "null"), ("ao", "null"), ("pause", "yes")]
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .to_vec();
+    let player = Player::new(config, Arc::new(Quiet)).unwrap();
+    player.open(film).unwrap();
+    // The second track is the third stream: the picture is the first.
+    let heard = |stream| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while player.heard_audio().and_then(|heard| heard.1) != Some(stream) {
+            assert!(Instant::now() < deadline, "stream {stream} is not heard");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    heard(1);
+    player.select_audio(2).unwrap();
+    heard(2);
+    player
+}
+
 fn until(session: &mut Session, wanted: impl Fn(&Session) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -102,8 +135,9 @@ fn convert_takes_the_sound_track_being_heard() {
     session.panel_opened(Some(&film));
     session.choose(Kind::Video, Format::M4a);
     until(&mut session, |s| s.view().can_start);
-    // The second track is the third stream: the picture is the first.
-    start(&mut session, Some((vec![film.clone()], Some(2))));
+    let player = player_on_the_second_track(&libmpv, dir.path(), &film);
+    start(&mut session, player.heard_audio());
+    player.shutdown();
     until(&mut session, |s| matches!(s.view().phase, Phase::Done(_)));
     let Phase::Done(summary) = session.view().phase else {
         unreachable!();

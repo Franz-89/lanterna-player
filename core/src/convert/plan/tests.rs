@@ -648,7 +648,7 @@ fn a_step_by_hand_is_what_the_batch_runs() {
             quality: Quality::High,
         };
         let nothing = std::path::Path::new("nothing");
-        crate::convert::ffmpeg_step(facts, choice, &caps(), nothing, nothing)
+        crate::convert::ffmpeg_step(facts, choice, &caps(), nothing, nothing).unwrap()
     };
     let planned = work(&song());
     let Task::Ffmpeg(args) = planned.task else {

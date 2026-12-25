@@ -149,17 +149,20 @@ pub struct Step {
 }
 
 /// The run a batch makes for `source`, a file with `facts`; `None` when a batch does not convert
-/// it. A cover that goes in with the input is taken out here, by a run of `ffmpeg`.
+/// it, and the failure of taking out a cover that goes in with the input, which a run of `ffmpeg`
+/// does here. It leaves out what a batch knows of an open file and what it asks before planning:
+/// the default sound track is taken, never the one heard, and nothing is known of a track that
+/// starts later than its file or has samples of more than 24 bits.
 pub fn ffmpeg_step(
     facts: &MediaFacts,
     choice: Choice,
     caps: &Capabilities,
     ffmpeg: &Path,
     source: &Path,
-) -> Option<Step> {
+) -> Result<Option<Step>, Failure> {
     match plan_media(facts, choice, caps, None) {
-        Plan::Work(work) => batch::step(ffmpeg, source, work),
-        Plan::Skip(_) | Plan::Refuse(_) => None,
+        Plan::Work(work) => batch::step(ffmpeg, source, work).map(Some),
+        Plan::Skip(_) | Plan::Refuse(_) => Ok(None),
     }
 }
 

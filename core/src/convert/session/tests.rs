@@ -5,7 +5,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::cast::media::{AudioCodec, AudioStream, CastMedia, Container};
 use crate::convert::plan::Task;
+use crate::convert::read::AudioFacts;
 use crate::convert::{Format, Reader, libmpv};
 use crate::engine::mpv::MpvLib;
 
@@ -1586,4 +1588,143 @@ fn what_is_read_only_by_the_batch_is_told_at_its_end() {
         let summary = bench.done();
         assert_eq!(summary.lost.len(), 2);
     });
+}
+
+/// Gives the file listed first two sound tracks, as if its header had been read: stereo as stream
+/// 0, the default, and six channels as stream 1, which only an MP3 of that track loses.
+fn read_with_two_tracks(session: &mut Session) {
+    let mut facts = MediaFacts {
+        media: CastMedia {
+            container: Container::Matroska,
+            duration: Some(10.0),
+            video: None,
+            audio: Vec::new(),
+            subtitles: Vec::new(),
+        },
+        audio: Vec::new(),
+        cover: None,
+        tags: Vec::new(),
+        chapters: Vec::new(),
+        bytes: 160_000,
+    };
+    for (ff_index, channels) in [(0, 2), (1, 6)] {
+        facts.media.audio.push(AudioStream {
+            id: ff_index + 1,
+            ff_index: Some(ff_index),
+            codec: AudioCodec::Flac,
+            channels,
+            default: ff_index == 0,
+        });
+        facts.audio.push(AudioFacts {
+            ff_index,
+            codec_name: "flac".into(),
+            sample_rate: 44_100,
+            layout: None,
+            depth: 16,
+            language: None,
+            title: None,
+            delay: Duration::ZERO,
+            over_24_bits: false,
+        });
+    }
+    session.capabilities = Some(Capabilities::from_lists(
+        " A....D libmp3lame x\n",
+        "  E  mp3 x\n",
+    ));
+    session.choose(Kind::Audio, Format::Mp3);
+    session.files[0].read = Some(Some(facts));
+    session.recount();
+}
+
+/// Tells the session that the track of six channels of `path` is heard.
+fn hear_surround(session: &mut Session, path: PathBuf) {
+    session.set_open_file(Some((vec![path], Some(1))));
+}
+
+fn surround_lost(view: &View) -> bool {
+    view.warnings
+        == [Warning {
+            loss: Loss::Channels,
+            files: 1,
+        }]
+}
+
+/// The same file by a name its listing does not have, without going through another folder.
+fn spelled_otherwise(path: &Path) -> PathBuf {
+    if cfg!(any(windows, target_os = "macos")) {
+        let name = path.file_name().unwrap().to_string_lossy().to_uppercase();
+        path.with_file_name(name)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+#[test]
+fn the_open_file_is_told_without_waiting_for_a_folder_that_never_answers() {
+    let (mut bench, held) = held(None);
+    bench.session.patience = Duration::ZERO;
+    let files = bench.files(&["r-dead/song.m4a"]);
+    bench.session.add(&files);
+    held.asked(1);
+    bench.session.poll();
+    read_with_two_tracks(&mut bench.session);
+    assert!(bench.session.view().warnings.is_empty());
+    let before = Instant::now();
+    hear_surround(&mut bench.session, spelled_otherwise(&files[0]));
+    assert!(before.elapsed() < Duration::from_secs(5), "waited");
+    // Asked on another thread, as for the files added.
+    held.asked(2);
+    assert!(surround_lost(&bench.session.view()));
+    held.open("r-dead");
+}
+
+#[test]
+fn a_slow_folder_of_the_open_file_is_matched_when_it_answers() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["real/song.m4a"]);
+    let name = bench.dir.path().join("r-linked");
+    link(&bench.dir.path().join("real"), &name);
+    bench.session.add(&files);
+    bench.settle();
+    read_with_two_tracks(&mut bench.session);
+    let before = Instant::now();
+    hear_surround(&mut bench.session, name.join("song.m4a"));
+    assert!(before.elapsed() < Duration::from_secs(5), "waited");
+    held.asked(1);
+    assert!(bench.session.view().warnings.is_empty());
+    held.open("r-linked");
+    bench.until(surround_lost);
+}
+
+#[test]
+fn convert_waits_for_the_folder_of_the_open_file() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["real/song.m4a"]);
+    let name = bench.dir.path().join("r-linked");
+    link(&bench.dir.path().join("real"), &name);
+    bench.session.add(&files);
+    bench.settle();
+    read_with_two_tracks(&mut bench.session);
+    hear_surround(&mut bench.session, name.join("song.m4a"));
+    assert_eq!(bench.session.start(), Start::Checking);
+    let answers = bench.answers();
+    arrive(&answers, 1);
+    bench.session.poll();
+    assert!(!bench.session.running());
+    held.open("r-linked");
+    bench.until(|view| !matches!(view.phase, Phase::Choosing));
+}
+
+#[test]
+fn the_losses_are_counted_again_when_a_file_is_resolved() {
+    let (mut bench, held) = held(None);
+    bench.files(&["real/song.m4a"]);
+    let name = bench.dir.path().join("r-linked");
+    link(&bench.dir.path().join("real"), &name);
+    bench.session.add(&[name.join("song.m4a")]);
+    read_with_two_tracks(&mut bench.session);
+    hear_surround(&mut bench.session, bench.dir.path().join("real/song.m4a"));
+    assert!(bench.session.view().warnings.is_empty());
+    held.open("r-linked");
+    bench.until(surround_lost);
 }

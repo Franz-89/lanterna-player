@@ -225,11 +225,7 @@ impl State {
     fn hear(&mut self) {
         let heard = self.player.as_ref().and_then(|p| p.heard_audio());
         if let Some(session) = self.session.as_mut() {
-            session.set_open_file(
-                heard
-                    .as_ref()
-                    .map(|(paths, stream)| (paths.as_slice(), *stream)),
-            );
+            session.set_open_file(heard);
         }
     }
 

@@ -238,12 +238,12 @@ fn fed<'a>(
 }
 
 /// The run of `work` for [`super::ffmpeg_step`].
-pub(super) fn step(program: &Path, source: &Path, work: Work) -> Option<super::Step> {
+pub(super) fn step(program: &Path, source: &Path, work: Work) -> Result<super::Step, Failure> {
     let stall = stall_limit(fs::metadata(source).map_or(0, |m| m.len()));
     let cancel = AtomicBool::new(false);
     let pictures = Pictures::default();
-    let run = fed(program, &pictures, &work.task, source, stall, &cancel).ok()?;
-    Some(super::Step {
+    let run = fed(program, &pictures, &work.task, source, stall, &cancel)?;
+    Ok(super::Step {
         lane: work.lane,
         args: run.between.to_vec(),
         input: run

@@ -193,7 +193,9 @@ fn survey(
         let facts = reader
             .media(&path, &AtomicBool::new(false))
             .map_err(|e| format!("{}: {e:?}", path.display()))?;
-        let Some(step) = ffmpeg_step(&facts, choice, &caps, ffmpeg, &path) else {
+        let step = ffmpeg_step(&facts, choice, &caps, ffmpeg, &path)
+            .map_err(|e| format!("{}: its cover cannot be taken out: {e:?}", path.display()))?;
+        let Some(step) = step else {
             left += 1;
             continue;
         };

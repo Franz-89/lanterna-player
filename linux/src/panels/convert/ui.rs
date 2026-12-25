@@ -39,19 +39,6 @@ enum Sources {
     Drop,
 }
 
-/// What `Player::heard_audio` says: the files of what is open and the stream of its sound being
-/// heard.
-type Heard = Option<(Vec<PathBuf>, Option<i64>)>;
-
-/// Tells the session which sound track of the open file is heard: the one that is converted.
-fn hear(session: &mut Session, heard: Heard) {
-    session.set_open_file(
-        heard
-            .as_ref()
-            .map(|(paths, stream)| (paths.as_slice(), *stream)),
-    );
-}
-
 /// Runs `f` on the window, on the main loop.
 fn on_window(f: impl FnOnce(&Rc<Inner>)) {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
@@ -89,7 +76,7 @@ impl Inner {
                 .read(|m| matches!(m.panel, Some(Panel::Convert(_))))
     }
 
-    fn convert_heard(&self) -> Heard {
+    fn convert_heard(&self) -> Option<(Vec<PathBuf>, Option<i64>)> {
         let wanted = self.s.borrow().wanted;
         self.controller.player().filter(|_| wanted)?.heard_audio()
     }
@@ -101,7 +88,7 @@ impl Inner {
             return;
         }
         let heard = self.convert_heard();
-        self.with_session(|session| hear(session, heard));
+        self.with_session(|session| session.set_open_file(heard));
         self.convert_sync();
     }
 
@@ -140,7 +127,7 @@ impl Inner {
         let heard = self.convert_heard();
         let view = self.with_session(|session| {
             session.panel_opened(current.as_deref());
-            hear(session, heard);
+            session.set_open_file(heard);
             session.view()
         });
         let texts = settings::panel_texts(&self.layer);
@@ -324,7 +311,7 @@ impl Inner {
                 // The person may have changed the track since the file was listed.
                 let heard = self.convert_heard();
                 self.with_session(|s| {
-                    hear(s, heard);
+                    s.set_open_file(heard);
                     s.start();
                 });
                 self.convert_keep();

@@ -113,7 +113,7 @@ impl App {
         })
     }
 
-    fn convert_heard(&self) -> super::Heard {
+    fn convert_heard(&self) -> Option<(Vec<PathBuf>, Option<i64>)> {
         let player = self.engine.player().filter(|_| self.has_media)?;
         player.heard_audio()
     }
@@ -125,7 +125,7 @@ impl App {
             return;
         }
         let heard = self.convert_heard();
-        super::hear(self.convert_session(), heard);
+        self.convert_session().set_open_file(heard);
         self.convert_sync();
     }
 
@@ -146,7 +146,7 @@ impl App {
             .map(|info| PathBuf::from(&info.path));
         self.convert_session().panel_opened(current.as_deref());
         let heard = self.convert_heard();
-        super::hear(self.convert_session(), heard);
+        self.convert_session().set_open_file(heard);
         self.convert.from_start = self.empty_visible();
         // Opened from a button that has the keyboard focus, the panel shows its own.
         let keyboard = self.focus_visible && self.focus.is_some();

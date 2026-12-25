@@ -34,21 +34,8 @@ pub(crate) struct ConvertState {
     pub(crate) from_start: bool,
 }
 
-/// What `Player::heard_audio` says: the files of what is open and the stream of its sound being
-/// heard.
-type Heard = Option<(Vec<PathBuf>, Option<i64>)>;
-
-/// Tells the session which sound track of the open file is heard: the one that is converted.
-fn hear(session: &mut Session, heard: Heard) {
-    session.set_open_file(
-        heard
-            .as_ref()
-            .map(|(paths, stream)| (paths.as_slice(), *stream)),
-    );
-}
-
 /// What "Convert" does: the person may have changed the track since the file was listed.
-fn start(session: &mut Session, heard: Heard) -> Start {
-    hear(session, heard);
+fn start(session: &mut Session, heard: Option<(Vec<PathBuf>, Option<i64>)>) -> Start {
+    session.set_open_file(heard);
     session.start()
 }
