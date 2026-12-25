@@ -227,11 +227,15 @@ impl Inner {
                 self.on_loaded(info);
                 self.schedule_flush();
             }
-            Update::Error(_) | Update::Failed(_) => self.opening.set(false),
-            // The refused file never replaced the playing one: its track comes back.
-            Update::UnsupportedRaw(_) | Update::UnsupportedModel(_) | Update::InvalidModel => {
+            Update::Error(_) | Update::PlayFailed { .. } | Update::Failed(_) => {
+                self.opening.set(false)
+            }
+            Update::OpenFailed { failure, .. } => {
                 self.opening.set(false);
-                if let Some(info) = self.controller.media() {
+                // A refused file never replaced the playing one: its track comes back.
+                if failure.keeps_file()
+                    && let Some(info) = self.controller.media()
+                {
                     self.on_loaded(&info);
                 }
                 self.schedule_flush();

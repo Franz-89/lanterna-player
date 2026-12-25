@@ -99,7 +99,11 @@ impl Controller {
                 OpenTarget::Nothing => return Ok(()),
                 OpenTarget::Address(address) => {
                     return p.open(&address).inspect_err(|e| {
-                        bridge.push(Raw::Error(format!("cannot open address: {e}")))
+                        bridge.push(Raw::OpenFailed {
+                            failure: e.open_failure(),
+                            address: true,
+                            message: format!("cannot open address: {e}"),
+                        })
                     });
                 }
                 OpenTarget::Files(paths) => paths,
@@ -135,16 +139,11 @@ impl Controller {
                 OpenSelection::Playlist(paths) => p.open_files(paths),
             };
             result.inspect_err(|e| {
-                if let Some(maker) = e.unsupported_raw_maker() {
-                    bridge.push(Raw::UnsupportedCamera(maker.to_string()));
-                } else if let Some(refusal) = refusal_of(e) {
-                    bridge.push(refusal);
-                } else {
-                    bridge.push(Raw::Error(format!(
-                        "cannot open {}: {e}",
-                        first.unwrap_or_default()
-                    )));
-                }
+                bridge.push(Raw::OpenFailed {
+                    failure: e.open_failure(),
+                    address: false,
+                    message: format!("cannot open {}: {e}", first.unwrap_or_default()),
+                })
             })
         });
     }
@@ -489,9 +488,11 @@ impl Controller {
                     Ok(())
                 }
                 Err(e) => {
-                    bridge.push(refusal_of(&e).unwrap_or_else(|| {
-                        Raw::Error(format!("cannot open {}: {e}", path.display()))
-                    }));
+                    bridge.push(Raw::OpenFailed {
+                        failure: e.open_failure(),
+                        address: false,
+                        message: format!("cannot open {}: {e}", path.display()),
+                    });
                     Err(e)
                 }
             }

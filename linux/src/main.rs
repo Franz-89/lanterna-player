@@ -444,7 +444,10 @@ fn show(
                     );
                 }
             }
-            Update::Failed(message) | Update::Error(message) => {
+            Update::Failed(message)
+            | Update::Error(message)
+            | Update::OpenFailed { message, .. }
+            | Update::PlayFailed { message, .. } => {
                 eprintln!("lanterna: {message}");
                 fail_measure(&quit_app, measure);
             }
@@ -481,7 +484,7 @@ fn open_forwarded(controller: &Rc<Controller>, files: &[gio::File]) {
             Some(path) => local.push(path),
             None => match window::address_of(file) {
                 Some(address) => local.push(address),
-                None => controller.report_error(format!(
+                None => controller.report_open_refused(format!(
                     "cannot open {}: not a local file",
                     file.uri_scheme().unwrap_or_default()
                 )),

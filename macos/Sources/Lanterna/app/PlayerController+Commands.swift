@@ -220,11 +220,17 @@ extension PlayerController {
     /// with the new one. `failed` runs on the main thread when the file cannot be opened.
     func playPlaylistItem(index: Int, path: String, resume: Bool, failed: @escaping () -> Void) {
         onStartingFile?()
-        run("play playlist item") { player in
+        beginStepping()
+        run("play playlist item") { [weak self] player in
             do {
-                if try player.playPlaylistItem(index: UInt64(index), path: path), resume { try player.setPaused(paused: false) }
+                let changed = try player.playPlaylistItem(index: UInt64(index), path: path)
+                if changed, resume { try player.setPaused(paused: false) }
+                if !changed { DispatchQueue.main.async { self?.endStepping() } }
             } catch {
-                DispatchQueue.main.async { failed() }
+                DispatchQueue.main.async {
+                    self?.endStepping()
+                    failed()
+                }
                 throw error
             }
         }

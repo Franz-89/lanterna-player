@@ -233,7 +233,7 @@ final class PhoneRemoteController {
     func refresh() {
         guard let remote, session != nil else { return }
         // While another file is asked for, the one on screen is not the phones' file any more.
-        let media = controls.hasMedia && controls.info != nil && controls.player?.loading != true
+        let media = controls.hasMedia && controls.info != nil && controls.player?.loadingOrStepping != true
         let next = remote.publish(input: input(), load: media ? controls.loadID.map(Int64.init) : nil)
         if next != revision {
             revision = next
@@ -254,7 +254,7 @@ final class PhoneRemoteController {
         }
         return PhoneInput(
             title: media ? WindowTitle.make(mediaTitle: controls.info?.title, path: controls.info?.path) : "",
-            hasMedia: media, loading: controls.player?.loading ?? false, profile: controls.profile, playback: controls.state,
+            hasMedia: media, loading: controls.player?.loadingOrStepping ?? false, profile: controls.profile, playback: controls.state,
             casting: controls.cast.isActive, passthrough: controls.passthroughActive,
             fullscreen: controls.window.styleMask.contains(.fullScreen),
             canPrevious: controls.canStep(forward: false), canNext: controls.canStep(forward: true),

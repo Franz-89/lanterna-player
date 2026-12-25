@@ -5,9 +5,9 @@ description: Publishes playback to the OS media controls (SMTC, MPRIS, Now Playi
 tags: [media-keys, smtc, mpris, now-playing]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T15:40:27+01:00
+timestamp: 2026-12-25T15:51:57+01:00
 covers: [core/src/media/now_playing.rs, core/src/media/now_playing/**, windows/src/media_session.rs, windows/src/media_session/**, linux/src/media_session.rs, linux/src/media_session/**, macos/Sources/Lanterna/media_session/NowPlaying.swift, macos/Sources/Lanterna/media_session/NowPlayingModel.swift, macos/Tests/LanternaTests/media_session/NowPlayingTests.swift]
-src_hash: f19ecc8d5a98
+src_hash: 5c0c03aa4dcd
 ---
 PURPOSE: keyboard media keys, lock screen, Control Center / GNOME / Windows flyout show title, cover, position and drive the player (play, pause, next, previous, seek). Same behaviour on three OS APIs: core's `media::now_playing` holds the rules (status, enabled buttons, when the timeline is re-sent, cleaned tags, title, which picture), each app feeds it facts and talks to its OS.
 ENTRY:
@@ -23,6 +23,7 @@ DATA:
 - Linux MPRIS: an address is shown as `address::log_label` (no credentials or query) with no art requests; a `Volume` write is ignored while passthrough is negotiated.
 - Status (`Facts::controls`): stopped without file; paused when paused, at end of file or when the profile has no play/pause (a picture); playing otherwise. Play/Pause are enabled only for a file that can play (`can_play`), seek only with a timeline; neighbours are false without a file. Windows sends the speed (`SetPlaybackRate`).
 - Metadata: audio → music type with title, artist, album, cover; video → title only; image → image type with title on Windows (Windows `profile.session` through `Smtc::set_metadata`; macOS `profile.session` through `NowPlayingModel.mediaType(of:)`; MPRIS always sends `xesam:artist` list, empty when none, else GNOME shows "Unknown artist").
+- Linux: `Update::OpenFailed` with a kept file brings the playing file's track back (as for a refused RAW or model); any other failure leaves the session without a track.
 - Neighbours (previous/next) come from the folder playlist (`can_step` in core library::playlist) with the repeat mode, as the bar has them: Windows `can_step_file`, Linux `can_go(folder, controller.repeat())` (read in every property and snapshot; `Update::Repeat` and `Update::Playlist` send a `PropertiesChanged`), macOS repeat off at file load, then `NowPlaying.stepsChanged` on every state report, so Control Center and the Dock menu agree with the bar.
 - Timeline: position + duration; OS extrapolates between sends. Artist and album are trimmed, empty means none (`clean_tag`); the title is the media title else the file name (`title`).
 CONTRACT:
