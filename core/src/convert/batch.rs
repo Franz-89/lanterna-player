@@ -282,7 +282,7 @@ impl Writer for Ffmpeg {
             between,
             input,
             mut lost,
-        } = fed(program, &self.pictures, task, source, cancel)?;
+        } = fed(program, &self.pictures, task, source, stall, cancel)?;
         let mut args = vec![OsString::from("-i"), file_arg(source)];
         args.extend_from_slice(between);
         args.push(file_arg(output));
@@ -452,12 +452,14 @@ struct Fed<'a> {
     lost: Vec<Loss>,
 }
 
-/// Makes what `task` gives `ffmpeg` besides the source; a cover is taken out of it by a run.
+/// Makes what `task` gives `ffmpeg` besides the source; a cover is taken out of it by a run, which reads
+/// the whole of it and is given `stall` for that.
 fn fed<'a>(
     program: &Path,
     pictures: &Pictures,
     task: &'a Task,
     source: &Path,
+    stall: Duration,
     cancel: &AtomicBool,
 ) -> Result<Fed<'a>, Failure> {
     let mut lost = Vec::new();
@@ -473,7 +475,7 @@ fn fed<'a>(
             match picture {
                 Some(picture) => {
                     let (file, taken) =
-                        pictures.metadata(program, source, picture, STALL, cancel)?;
+                        pictures.metadata(program, source, picture, stall, cancel)?;
                     lost.extend((!taken).then_some(Loss::Cover));
                     input.push(file);
                 }
@@ -500,7 +502,8 @@ const NO_HEADER: [&str; 2] = ["Could not write header", "received no packets"];
 pub(super) fn step(program: &Path, source: &Path, work: Work) -> Result<super::Step, Failure> {
     let cancel = AtomicBool::new(false);
     let pictures = Pictures::default();
-    let run = fed(program, &pictures, &work.task, source, &cancel)?;
+    let stall = stall_of_a_sound(fs::metadata(source).map_or(0, |m| m.len()));
+    let run = fed(program, &pictures, &work.task, source, stall, &cancel)?;
     let one_run = matches!(&work.task, Task::Ffmpeg(_) | Task::FfmpegFed { .. });
     Ok(super::Step {
         lane: work.lane,

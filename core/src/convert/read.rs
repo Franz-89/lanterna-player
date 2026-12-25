@@ -68,6 +68,8 @@ const USUAL_TAGS: [&str; 11] = [
 
 /// Longest wait for mpv to let go of a file.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
+/// How long the pictures of a file that claims too many are counted.
+const PACE_LIMIT: Duration = Duration::from_secs(2);
 /// How late a cancel may be noticed; an event wakes at once.
 const POLL: Duration = Duration::from_millis(20);
 
@@ -128,8 +130,8 @@ pub struct VideoFacts {
     /// Of the main video, as mpv names it (`yuv420p10`); `None` when nothing says.
     pub pixel_format: Option<String>,
     pub colour: Colour,
-    /// The pictures a second there are at first, counted where the header claims more than any encoder takes.
-    /// Matroska only.
+    /// The pictures a second there are, where the header claims more than any encoder takes: of the whole
+    /// file when it says how many it has, else counted where it begins. Matroska only.
     pub counted_fps: Option<u32>,
     /// The main video is see-through, or may be.
     pub alpha: bool,
@@ -317,7 +319,7 @@ impl Reader {
             Failure::Refused(Refusal::Unreadable("the name is not valid UTF-8".into()))
         })?;
         let mut facts = self.load(target, metadata.len(), cancel, limit)?;
-        file_facts(&mut facts, &absolute);
+        file_facts(&mut facts, &absolute, cancel);
         Ok(facts)
     }
 
@@ -563,6 +565,9 @@ impl Load<'_> {
             rotation: number("demux-rotation").map_or(0, |d| d.rem_euclid(360) as u16),
             bitrate: bitrate(main).or_else(|| bitrate_left(media, audio, bytes)),
             picture_duration: picture_duration(main, &media.container),
+            counted_fps: claims_too_many(media.video.as_ref().and_then(|video| video.fps))
+                .then(|| whole_pace(main, media, bytes))
+                .flatten(),
             // Read with the colours, after this.
             peak_nits: None,
             other_videos: videos().skip(1).filter(|t| !flag(t, "image")).count(),
@@ -646,7 +651,7 @@ impl Load<'_> {
 }
 
 /// What the name of the file and its container say beyond what mpv does.
-fn file_facts(facts: &mut MediaFacts, path: &Path) {
+fn file_facts(facts: &mut MediaFacts, path: &Path, cancel: &AtomicBool) {
     let video = &mut facts.video_facts;
     video.extension = path
         .extension()
@@ -704,8 +709,11 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
     if matroska && let Ok(mut file) = fs::File::open(path) {
         // The decoder reads the picture without it.
         video.alpha |= matroska::alpha(&mut file, facts.bytes);
-        if picture.fps.is_some_and(|fps| fps > MOST_FPS) {
-            video.counted_fps = matroska::pace(&mut file, facts.bytes);
+        if claims_too_many(picture.fps) && video.counted_fps.is_none() {
+            let deadline = Instant::now() + PACE_LIMIT;
+            video.counted_fps = matroska::pace(&mut file, facts.bytes, || {
+                cancel.load(Ordering::SeqCst) || Instant::now() >= deadline
+            });
         }
     }
     if facts.media.container == Container::Matroska {
@@ -742,6 +750,27 @@ fn picture_duration(track: &MpvNode, container: &Container) -> Option<Duration> 
         .or_else(tagged)
         .filter(|&seconds| seconds > 0.0)
         .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+}
+
+/// Whether the header claims more pictures a second than are taken for true.
+fn claims_too_many(fps: Option<f64>) -> bool {
+    fps.is_some_and(|fps| fps > MOST_FPS)
+}
+
+/// The pictures a second of `track` on average, from how many there are in all by the statistics that
+/// `mkvmerge` leaves in a Matroska file. `ffmpeg` hands them on when it cuts a part out of one: those
+/// that speak of more bytes than the file has are of another.
+fn whole_pace(track: &MpvNode, media: &CastMedia, bytes: u64) -> Option<u32> {
+    let tags = track.get("metadata")?;
+    let number = |name| text(tags, name)?.parse::<u64>().ok();
+    let pictures = number("NUMBER_OF_FRAMES").filter(|&n| n > 0)?;
+    number("NUMBER_OF_BYTES").filter(|&held| held <= bytes)?;
+    let seconds = picture_duration(track, &media.container)
+        .map(|length| length.as_secs_f64())
+        .or(media.duration)
+        .filter(|&seconds| seconds > 0.0)?;
+    // A cast from `f64` stops at the largest number instead of wrapping.
+    Some(((pictures as f64 / seconds).round() as u32).max(1))
 }
 
 fn bitrate(track: &MpvNode) -> Option<u64> {

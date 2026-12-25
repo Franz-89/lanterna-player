@@ -2,7 +2,7 @@
 //! they are pictures, whether its video is see-through, how many pictures a second it really has, and
 //! what it calls a codec mpv has no name for.
 
-use std::io::{Read, Seek};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 
 use crate::common::binary::bmff::MAX_STEPS;
 use crate::common::binary::ebml::*;
@@ -108,7 +108,12 @@ pub(super) fn sounds<R: Read + Seek>(r: &mut R, len: u64) -> Vec<String> {
 
 /// How many pictures a second the first video of the Matroska file in `r`, of `len` bytes, has on
 /// average in its first [`PACED`] seconds, or in what [`MAX_STEPS`] elements hold, by their times: never 0.
-pub(super) fn pace<R: Read + Seek>(r: &mut R, len: u64) -> Option<u32> {
+/// Once `enough` says so, by those counted until then.
+pub(super) fn pace<R: Read + Seek>(mut r: R, len: u64, enough: impl Fn() -> bool) -> Option<u32> {
+    let r = &mut Near {
+        pos: r.stream_position().ok()?,
+        inner: BufReader::new(r),
+    };
     let body = tracks(r, len)?;
     let video = ebml_iter(&body)
         .take(MAX_STEPS)
@@ -125,7 +130,7 @@ pub(super) fn pace<R: Read + Seek>(r: &mut R, len: u64) -> Option<u32> {
     let mut times: Vec<i64> = Vec::new();
     let seconds = |ticks: u64, scale: u64| ticks as f64 * scale as f64 / 1e9;
     for _ in 0..MAX_STEPS {
-        let Some(e) = ebml_at(r, pos, end) else {
+        let Some(e) = ebml_at(r, pos, end).filter(|_| !enough()) else {
             break;
         };
         let start = pos.checked_add(e.hdr)?;
@@ -161,6 +166,35 @@ pub(super) fn pace<R: Read + Seek>(r: &mut R, len: u64) -> Option<u32> {
     let seconds = seconds(span, scale);
     let pace = (times.len() - 1) as f64 / seconds;
     (seconds > 0.0).then(|| (pace.round() as u32).max(1))
+}
+
+/// A buffered reader that keeps what it holds when it is sent to a place close by.
+struct Near<R> {
+    inner: BufReader<R>,
+    /// Where the next byte read comes from.
+    pos: u64,
+}
+
+impl<R: Read> Read for Near<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        self.pos += read as u64;
+        Ok(read)
+    }
+}
+
+impl<R: Read + Seek> Seek for Near<R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        match to {
+            // Files are shorter than the range of `i64`, so the difference fits.
+            SeekFrom::Start(at) => {
+                self.inner.seek_relative(at.wrapping_sub(self.pos) as i64)?;
+                self.pos = at;
+            }
+            to => self.pos = self.inner.seek(to)?,
+        }
+        Ok(self.pos)
+    }
 }
 
 /// The body of the `Tracks` element, which comes before the clusters.
@@ -404,7 +438,10 @@ mod tests {
         let of = |segment: &[Vec<u8>]| {
             let bytes = file(&segment.concat());
             let len = bytes.len() as u64;
-            pace(&mut Cursor::new(bytes), len)
+            // As another reader left it.
+            let mut source = Cursor::new(bytes);
+            source.set_position(9);
+            pace(source, len, || false)
         };
         assert_eq!(of(&[tracks.clone(), cluster(0), cluster(400)]), Some(25));
         // In ticks of half as long.
@@ -426,6 +463,15 @@ mod tests {
             slowing.push(element(ID_CLUSTER, &body.concat()));
         }
         assert_eq!(of(&slowing), Some(19));
+        // Told to stop on the way, it goes by the hundred of the first second; at once, by none.
+        let bytes = file(&slowing.concat());
+        let stopped = |after: usize| {
+            let steps = std::cell::Cell::new(0);
+            let enough = || steps.replace(steps.get() + 1) >= after;
+            pace(Cursor::new(&bytes), bytes.len() as u64, enough)
+        };
+        assert!(stopped(250) > Some(100), "{:?}", stopped(250));
+        assert_eq!(stopped(0), None);
         assert_eq!(of(&[tracks]), None);
     }
 

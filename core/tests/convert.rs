@@ -4985,6 +4985,41 @@ fn a_video_of_any_rate_goes_into_webm() {
     });
 }
 
+/// A Matroska file that claims a thousand pictures a second may say how many it has in all.
+#[test]
+fn the_pictures_of_a_whole_file_are_taken_for_its_rate_when_it_says_them() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        // 200 pictures in the first second, then ten in each of eleven.
+        let slowing = dir.path().join("slowing.mkv");
+        let graph = "testsrc2=s=160x120:r=200:d=12,select=lt(t\\,1)+not(mod(n\\,20))[v]";
+        let status = Command::new(&ffmpeg)
+            .args(["-nostdin", "-v", "error", "-filter_complex", graph])
+            .args(["-map", "[v]", "-c:v", "mjpeg", "-fps_mode", "passthrough"])
+            .arg(&slowing)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut reader = Reader::new(&lib).unwrap();
+        let mut rate = |said: &[&str]| {
+            let source = dir.path().join("claims.mkv");
+            let args = [&["-c", "copy", "-r:v", "1000"], said].concat();
+            run(&ffmpeg, &slowing, &args, &source);
+            let facts = reader.media(&source, &AtomicBool::new(false)).unwrap();
+            assert!(facts.media.video.unwrap().fps.unwrap() > 240.0);
+            facts.video_facts.counted_fps.unwrap()
+        };
+        let frames = ["-metadata:s:v", "NUMBER_OF_FRAMES=310", "-metadata:s:v"];
+        let counted = rate(&[]);
+        assert!((28..31).contains(&counted), "{counted}");
+        let said = rate(&[&frames[..], &["NUMBER_OF_BYTES=5000"]].concat());
+        assert!((25..28).contains(&said), "{said}");
+        // Of the film this was cut from: more bytes than there are here.
+        let stale = [&frames[..], &["NUMBER_OF_BYTES=5000000000"]].concat();
+        assert_eq!(rate(&stale), counted);
+    });
+}
+
 /// A recording may turn from progressive to interlaced, as television does between a film and a match.
 #[test]
 fn a_recording_that_turns_interlaced_shows_no_combs() {
