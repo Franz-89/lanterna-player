@@ -1,0 +1,135 @@
+import AppKit
+import LanternaCore
+import XCTest
+
+@testable import Lanterna
+
+/// The view of the panel over a real converter, and what stands around it: none of this needs the player, libmpv or
+/// ffmpeg.
+@MainActor
+final class ConvertViewTests: XCTestCase {
+    private final class Host: ConvertHost, @unchecked Sendable {
+        func noteHeight(text: String, width: Double) -> Double {
+            Double(PhotoEditText.noteHeight(text, width: CGFloat(width)))
+        }
+
+        func changed() {}
+    }
+
+    private final class Input: ConvertPanelInput {
+        var pressed: [String] = []
+        func panelPointerMoved(to point: CGPoint, inside: Bool) {}
+        func panelPressed(at point: CGPoint) {}
+        func panelReleased(at point: CGPoint) {}
+        func panelScrolled(by points: CGFloat) {}
+        func press(part: String) -> Bool {
+            pressed.append(part)
+            return true
+        }
+        func focus(part: String) -> Bool { true }
+    }
+
+    private var folder: URL!
+    private var converter: Converter!
+
+    override func setUpWithError() throws {
+        _ = NSApplication.shared
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("lanterna-convert-view-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        Strings.handOverTexts()
+        converter = Converter(
+            libmpvPath: folder.appendingPathComponent("no-libmpv").path, ffmpegPath: nil, cacheDir: folder.path,
+            settings: .forTests(), host: Host())
+        converter.open(current: nil, height: 776, keyboard: false)
+    }
+
+    override func tearDown() {
+        converter?.shutdown()
+        converter = nil
+        if let folder { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    private func scene() throws -> ConvertScene { try XCTUnwrap(converter.scene()) }
+
+    private func addSong() throws {
+        let song = folder.appendingPathComponent("a.mp3")
+        try Data("x".utf8).write(to: song)
+        converter.add(paths: [song.path])
+    }
+
+    func testThePanelIsPaintedAndDescribed() throws {
+        try addSong()
+        let shown = try scene()
+        XCTAssertTrue(shown.blocks.contains { $0.id == "block Group(Audio)" }, "\(shown)")
+        let (window, panel) = mountTestPanel(ConvertPanelView(scene: shown))
+        // A window made in code is otherwise released by closing it, a second time when the test lets go of it.
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        XCTAssertEqual(panel.accessibilityLabel(), shown.title)
+        let content = panel.content
+        let elements = try XCTUnwrap(content.accessibilityChildren() as? [ConvertElement])
+        XCTAssertEqual(elements.map(\.id), shown.order)
+        XCTAssertEqual(elements.first?.accessibilityRole(), .button)
+        XCTAssertFalse(elements.contains { ($0.accessibilityLabel() ?? "").isEmpty })
+        let input = Input()
+        content.input = input
+        XCTAssertEqual(elements.first?.accessibilityPerformPress(), true)
+        XCTAssertEqual(input.pressed, ["part Close"])
+        let picture = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: picture)
+        if let directory = ProcessInfo.processInfo.environment["LANTERNA_TEST_PICTURES"] {
+            try picture.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: directory).appendingPathComponent("convert.png"))
+        }
+    }
+
+    func testTheElementsFollowTheScene() throws {
+        let (window, panel) = mountTestPanel(ConvertPanelView(scene: try scene()))
+        // A window made in code is otherwise released by closing it, a second time when the test lets go of it.
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let before = try XCTUnwrap(panel.content.accessibilityChildren() as? [ConvertElement])
+        try addSong()
+        XCTAssertTrue(converter.key(key: .tab, repeating: false).taken)
+        let after = try scene()
+        panel.show(after)
+        let elements = try XCTUnwrap(panel.content.accessibilityChildren() as? [ConvertElement])
+        XCTAssertEqual(elements.map(\.id), after.order)
+        // The same element stands for a part for as long as it is there.
+        XCTAssertTrue(before.first === elements.first)
+    }
+
+    func testThePanelTakesTheSettingsPlaceAndSaysWhenItLeaves() throws {
+        let window = PlayerWindow()
+        defer { window.close() }
+        let settings = SettingsController(window: window, player: { nil })
+        var left: [Bool] = []
+        settings.onConvertLeft = { left.append($0) }
+        settings.onConvertKey = { $0.keyCode == 48 }
+        let shown = try scene()
+        XCTAssertNotNil(settings.openConvert(shown))
+        XCTAssertTrue(settings.convertOpen)
+        for (code, taken) in [(UInt16(48), true), (49, false)] {
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: code))
+            XCTAssertEqual(settings.handleKey(event), taken)
+        }
+        settings.openAbout()
+        XCTAssertEqual(left, [false])
+        XCTAssertFalse(settings.convertOpen)
+        _ = settings.openConvert(shown)
+        settings.close()
+        XCTAssertEqual(left, [false, true])
+    }
+
+    func testTheStartScreenHasBothButtonsSideBySide() {
+        func buttons(in view: NSView) -> [EmptyButton] {
+            view.subviews.flatMap { ($0 as? EmptyButton).map { [$0] } ?? buttons(in: $0) }
+        }
+        let found = buttons(in: EmptyStateView())
+        XCTAssertEqual(found.map { $0.accessibilityLabel() }, [Strings.openFile, Strings.text(.convert)])
+        XCTAssertEqual(found.first?.frame.minY, found.last?.frame.minY)
+        XCTAssertLessThan(found.first?.frame.maxX ?? 0, found.last?.frame.minX ?? 0)
+    }
+}

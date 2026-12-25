@@ -13,6 +13,7 @@ use crate::controls::bottom_bar::draw_widget;
 use crate::controls::thumb::Image;
 use crate::draw::gfx::{Canvas, Gfx, Result};
 use crate::draw::widgets::{Kind, Widget, WidgetId};
+use crate::input::text_of;
 pub use lanterna_kit::controls::draw_lantern;
 
 use crate::platform::util::Rect;
@@ -55,31 +56,36 @@ pub fn size(client: (f32, f32), entries: usize) -> (f32, f32) {
     }
 }
 
-pub fn widgets() -> Vec<Widget> {
-    let mut open = Widget::new(
-        WidgetId::OpenFile,
-        Kind::TextButton {
-            label: strings::open_file(),
-        },
-    );
-    open.rect = Rect::new(
-        (theme::EMPTY_W - theme::EMPTY_BUTTON_W) / 2.0,
-        theme::EMPTY_H - theme::EMPTY_BUTTON_H - 40.0,
-        theme::EMPTY_BUTTON_W,
-        theme::EMPTY_BUTTON_H,
-    );
-    vec![open]
+/// The buttons of the start screen, side by side in a block `block_w` wide.
+fn buttons(block_w: f32, y: f32, h: f32) -> Vec<Widget> {
+    let mut all = vec![(WidgetId::OpenFile, strings::open_file())];
+    if lanterna_core::convert::available() {
+        all.push((WidgetId::Convert, text_of("convert")));
+    }
+    let places = start_screen::buttons(block_w, theme::EMPTY_BUTTON_W, all.len());
+    all.into_iter()
+        .zip(places)
+        .map(|((id, label), (x, w))| {
+            let mut button = Widget::new(id, Kind::TextButton { label });
+            button.rect = Rect::new(x, y, w, h);
+            button
+        })
+        .collect()
 }
 
-/// Lays out the start screen; widget order is the Tab order: the Open button, then the rows.
+pub fn widgets() -> Vec<Widget> {
+    let y = theme::EMPTY_H - theme::EMPTY_BUTTON_H - 40.0;
+    buttons(theme::EMPTY_W, y, theme::EMPTY_BUTTON_H)
+}
+
+/// Lays out the start screen; widget order is the Tab order: the buttons, then the rows.
 pub fn layout_recent(widgets: &mut Vec<Widget>, entries: &[RecentEntry], client: (f32, f32)) {
     let mut next = self::widgets();
     let entries = &entries[..visible_rows(client, entries.len())];
     if !entries.is_empty() {
         let (w, _) = size(client, entries.len());
-        let button_w = theme::EMPTY_BUTTON_W.min(w);
         let top = lantern_slot();
-        next[0].rect = Rect::new((w - button_w) / 2.0, top + BUTTON_Y, button_w, BUTTON_H);
+        next = buttons(w, top + BUTTON_Y, BUTTON_H);
         for (i, entry) in entries.iter().enumerate() {
             let mut row = Widget::new(
                 WidgetId::Recent(i as u8),
@@ -159,7 +165,8 @@ pub fn draw_recent(
         &c.fonts.body,
         theme::TEXT_DIM,
     );
-    for (widget, entry) in widgets.iter().skip(1).zip(entries) {
+    let is_row = |w: &&Widget| matches!(w.id, WidgetId::Recent(_));
+    for (widget, entry) in widgets.iter().filter(is_row).zip(entries) {
         let r = widget.rect;
         c.fill_rrect(
             r,
@@ -202,7 +209,10 @@ pub fn draw_recent(
             );
         }
     }
-    draw_widget(c, &widgets[0])
+    for button in widgets.iter().filter(|w| !is_row(w)) {
+        draw_widget(c, button)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

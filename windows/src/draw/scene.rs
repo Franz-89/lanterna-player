@@ -12,6 +12,7 @@ use crate::controls::bottom_bar::{self, BarMode};
 use crate::controls::thumb::CoverArt;
 use crate::empty_state::empty;
 use crate::panels::about::about_panel;
+use crate::panels::convert;
 use crate::panels::gear::gear_panel;
 use crate::panels::photo_edit::{self, CropLayer};
 use crate::panels::playlist::playlist_panel;
@@ -878,7 +879,10 @@ impl Scene {
             (_, Some(p), _, _) => p.height,
             (_, _, Some(p), _) => p.height,
             (_, _, _, Some(g)) => g.height(),
-            _ => settings.model.height,
+            _ => settings
+                .convert
+                .as_ref()
+                .map_or(settings.model.height, |c| c.height),
         };
         let body = if is_gear {
             Rect::new(r.x / s, r.y / s, ui.overlay_width(), height)
@@ -908,9 +912,10 @@ impl Scene {
                 (_, Some(shortcuts), _, _) => shortcuts_panel::draw(shortcuts, c),
                 (_, _, Some(playlist), _) => playlist_panel::draw(playlist, c),
                 (_, _, _, Some(gear)) => gear_panel::draw(gear, c),
-                _ => match &settings.edit {
-                    Some(edit) => photo_edit::draw(edit, c),
-                    None => settings_panel::draw(&settings.model, c),
+                _ => match (&settings.edit, &settings.convert) {
+                    (Some(edit), _) => photo_edit::draw(edit, c),
+                    (_, Some(convert)) => convert::draw(convert, c),
+                    _ => settings_panel::draw(&settings.model, c),
                 },
             },
         )?;

@@ -15,6 +15,40 @@ The checks for the features macOS and Linux got last, and for the fixes made on 
 7. **Windows and Linux**: the Insta360 question: [Interface](#interface-3o).
 8. **macOS and Linux**: the last fixes that level them with Windows: [Level with Windows after 1.0.0](#level-with-windows-after-100).
 
+## File conversion (Windows)
+
+A release build shows the entry only when started with the environment variable `LANTERNA_CONVERT=1`.
+
+- [ ] Start screen, "Convert…": add a few songs with "Add files" and with "Add a folder", convert to WAV into a chosen folder, then "Show in folder": Explorer opens with the first new file selected.
+- [ ] Drag files from Explorer over the panel: the pointer says they can be dropped, and during a batch, or with only subtitles or 3D models, that they cannot; the picture of the dragged files is shown. A file of an unknown kind (`.txt`) keeps the "copy" pointer, as it could be a folder, and dropping it does nothing.
+- [ ] While a long batch runs, play a film: no stutter. Lock the screen or wait: the PC does not sleep until the batch ends.
+- [ ] Narrator or NVDA: every choice, the progress and the list of failed files are spoken.
+- [ ] Shut Windows down during a batch: it does not wait, and no half-written file is left that looks finished.
+
+## File conversion (Linux)
+
+Nothing of the Linux panel has been run on a screen. A release build shows the entry only when started with `LANTERNA_CONVERT=1`; the Flatpak, after quitting one that runs, with `flatpak run --env=LANTERNA_CONVERT=1 io.github.franz_89.lanterna-player`.
+
+- [ ] Start screen, "Convert…" (mouse, then Tab and Enter): the panel opens, looks like the Windows one in a wide, a short and a narrow window, and closing it with Esc gives the focus back to the button. Space still pauses the film while no control has the focus; holding Enter or Space acts once.
+- [ ] Add songs with "Add files" and "Add a folder", convert to WAV beside them and into a chosen folder, then "Show in folder": the file manager opens with the first new file selected.
+- [ ] Drag files over the panel (added, or refused by the pointer during a batch and for subtitles only) and over the film (opened).
+- [ ] During a long batch: the PC does not suspend; with the panel closed a notice appears at the end; closing the window asks, "No" keeps the batch and "Yes" closes leaving no half-written file.
+- [ ] Orca: every choice, the progress bar and the list of failed files are spoken.
+- [ ] Log out during a batch: the session does not hang on Lanterna, and no half-written file is left that looks finished.
+- [ ] Flatpak: add files with the picker and by drag, press Convert with "beside the originals": it asks for a folder; choose one and check the new files are there on the host. Repeat with a chosen folder kept from an earlier start.
+
+## File conversion (macOS)
+
+Nothing of the Mac panel has been run on a screen. A release build shows the entry only when started with `LANTERNA_CONVERT=1`: quit a running one, then `open -n --env LANTERNA_CONVERT=1 /Applications/Lanterna.app`.
+
+- [ ] "Convert…" from the start screen, the File menu and the right-click menu: the panel looks like the Windows one in a wide, a short and a narrow window, scrolls with the trackpad and closes with Esc and with a click outside. Space pauses the film while no control shows the focus; Tab walks the controls; holding Return or Space acts once.
+- [ ] Add songs with "Add files" and "Add a folder" (it starts beside the open file), convert beside them and into a chosen folder, then "Show in folder": Finder opens with the first new file selected.
+- [ ] Drag files over the panel (added, or refused by the pointer during a batch and for subtitles only) and over the picture (opened).
+- [ ] Convert beside files in Desktop, Documents and Downloads: macOS may ask for access; after "Don't Allow" the panel asks for a folder and no half-written file is left.
+- [ ] During a long batch: the Mac does not sleep by itself; with the panel closed a notice appears at the end; closing the window and ⌘Q ask, "No" keeps the batch and "Yes" leaves no half-written file, also from Picture-in-Picture and with the window minimised.
+- [ ] Log out during a batch: it does not hang on Lanterna.
+- [ ] VoiceOver: every choice, the progress bar and the list of failed files are spoken, and the progress does not flood; after closing a panel opened from the start screen the cursor is back on "Convert…".
+
 ## Casting to TV (3.L)
 
 - [ ] On Windows, macOS and Linux, cast a video to a real TV, press pause and right after it stop casting: the TV stops, it does not go on playing or stay on the paused picture. Cast to the same TV again at once: the new cast starts (it may wait a few seconds for the first one to close) and shows no error.

@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::convert::{
@@ -416,6 +417,7 @@ fn done_lists_the_failures() {
     );
     assert_eq!(says(&panel, "Files converted: 2"), 1);
     assert_eq!(says(&panel, "Not converted: 2"), 1);
+    assert_eq!(panel.failures_name(), "Not converted: 2");
     let first = part(&panel, Part::Failure(0));
     assert_eq!(first.text, "broken.mp3");
     assert_eq!(first.detail, "The file is no longer there");
@@ -755,4 +757,185 @@ fn each_loss_is_said_in_words_of_its_own() {
     ] {
         assert_eq!(says(&panel, text), 1, "{text}");
     }
+}
+
+#[test]
+fn the_folder_line_is_told_apart() {
+    let view = View {
+        destination: Destination::Folder(PathBuf::from("/music/new")),
+        ..choosing()
+    };
+    let panel = panel(view);
+    let paths: Vec<_> = panel
+        .blocks()
+        .into_iter()
+        .filter(|b| b.kind == BlockKind::Path)
+        .map(|b| b.text)
+        .collect();
+    assert_eq!(paths, ["/music/new"]);
+}
+
+#[test]
+fn a_cut_path_keeps_the_name_of_the_folder() {
+    let fits = |max: usize| move |text: &str| text.chars().count() <= max;
+    let path = r"C:\Users\someone\Music\Old records\Live";
+    assert_eq!(cut_path(path, fits(60)), path);
+    assert_eq!(cut_path(path, fits(16)), r"C:\Users\s…\Live");
+    assert_eq!(cut_path(path, fits(6)), r"…\Live");
+    assert_eq!(cut_path("/a/b/a very long name", fits(9)), "a ve…name");
+    assert_eq!(cut_path("/a/b/c/last/", fits(9)), "/a…/last/");
+    // Characters of more than one byte are not split.
+    assert_eq!(cut_path("/èèèèèè/🎵🎵", fits(6)), "/è…/🎵🎵");
+    assert_eq!(cut_path("abc", fits(0)), "…");
+}
+
+#[test]
+fn the_reading_order_goes_down_the_panel() {
+    let mut panel = panel(done(summary()));
+    panel.set_size(360.0, 200.0);
+    let (parts, blocks) = (panel.parts(), panel.blocks());
+    let order = panel.reading_order();
+    assert_eq!(order.len(), parts.len() + blocks.len());
+    assert_eq!(order[0], Item::Part(0));
+    let tops: Vec<f32> = order[1..]
+        .iter()
+        .map(|item| match *item {
+            Item::Part(i) => parts[i].rect.y,
+            Item::Block(i) => blocks[i].rect.y,
+        })
+        .collect();
+    assert!(tops.windows(2).all(|pair| pair[0] <= pair[1]), "{tops:?}");
+}
+
+#[test]
+fn a_part_takes_the_focus_on_request() {
+    let view = View {
+        ready: false,
+        can_start: false,
+        ..choosing()
+    };
+    let mut panel = panel(view);
+    assert!(panel.focus_part(Part::AddFolder));
+    assert_eq!(panel.focus, Part::AddFolder);
+    assert!(panel.focus_visible);
+    assert!(!panel.focus_part(Part::Convert), "greyed");
+    assert!(!panel.focus_part(Part::Cancel), "not there");
+    assert_eq!(panel.focus, Part::AddFolder);
+}
+
+#[test]
+fn the_end_of_a_batch_has_a_notice() {
+    set_language("en");
+    let notice = |made, failed| finished_notice(Notice::Finished { made, failed }, &t);
+    assert_eq!(notice(3, 0), ("Files converted: 3".to_string(), false));
+    let both = "Files converted: 1 · Not converted: 2".to_string();
+    assert_eq!(notice(1, 2), (both, true));
+}
+
+fn block_ids(panel: &ConvertPanel) -> Vec<(BlockId, String)> {
+    panel.blocks().into_iter().map(|b| (b.id, b.text)).collect()
+}
+
+#[test]
+fn a_text_keeps_its_id_when_others_come_and_go() {
+    set_language("en");
+    let mut preparing = choosing();
+    preparing.scanning = true;
+    let before = block_ids(&panel(choosing()));
+    let after = block_ids(&panel(preparing));
+    assert_eq!(after.len(), before.len() + 1);
+    for text in &before {
+        assert!(after.contains(text), "{text:?}");
+    }
+    let views = [
+        choosing(),
+        running(3),
+        done(summary()),
+        View {
+            needs_folder: true,
+            destination: Destination::Folder(PathBuf::from("out")),
+            ..choosing()
+        },
+    ];
+    for view in views {
+        let ids = block_ids(&panel(view));
+        for (i, (id, _)) in ids.iter().enumerate() {
+            assert!(ids[i + 1..].iter().all(|(other, _)| other != id), "{id:?}");
+        }
+    }
+}
+
+#[test]
+fn space_and_enter_are_left_alone_until_the_focus_shows() {
+    let mut panel = panel(choosing());
+    assert!(!panel.takes(PanelKey::Activate));
+    assert!(panel.takes(PanelKey::Tab { backwards: false }));
+    assert!(panel.takes(PanelKey::Down));
+    tab(&mut panel);
+    assert!(panel.takes(PanelKey::Activate));
+    panel.click(Part::AddFiles);
+    assert!(!panel.takes(PanelKey::Activate));
+}
+
+#[test]
+fn a_greyed_part_is_found_under_the_pointer() {
+    let mut view = choosing();
+    view.can_start = false;
+    view.groups.truncate(1);
+    let panel = panel(view);
+    let rect = part(&panel, Part::Convert).rect;
+    let (x, y) = (rect.x + 1.0, rect.y + 1.0);
+    // Only where it is shown: the panel is tall enough for it here.
+    assert!(rect.bottom() < panel.height);
+    assert_eq!(panel.hit(x, y), None);
+    assert_eq!(panel.under(x, y), Some(Part::Convert));
+}
+
+#[test]
+fn the_focus_ring_of_every_part_is_inside_what_is_drawn() {
+    // How far the ring is drawn around a part.
+    const RING: f32 = 5.0;
+    for (view, height) in [
+        (choosing(), HEIGHT),
+        (choosing(), 260.0),
+        (done(summary()), 200.0),
+    ] {
+        let mut panel = ConvertPanel::new(view, SETTINGS_W, height, texts());
+        let parts = panel.parts().len();
+        for key in [PanelKey::Tab { backwards: false }, PanelKey::Up] {
+            for _ in 0..parts {
+                panel.key(key);
+                if panel.focus == Part::Close {
+                    continue;
+                }
+                let r = part(&panel, panel.focus).rect;
+                assert!(
+                    r.y - RING >= SETTINGS_HEADER_H && r.bottom() + RING <= height - 8.0,
+                    "{:?} {r:?}",
+                    panel.focus
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_destination_refused_has_a_notice() {
+    set_language("en");
+    let said = "Lanterna cannot write in this folder. Choose another one.";
+    assert_eq!(
+        finished_notice(Notice::CannotWrite, &t),
+        (said.to_string(), true)
+    );
+}
+
+#[test]
+fn the_session_is_taken_in_at_most_once_a_frame() {
+    let t0 = Instant::now();
+    assert_eq!(frame_wait(None, t0), None);
+    assert_eq!(
+        frame_wait(Some(t0), t0 + Duration::from_millis(6)),
+        Some(Duration::from_millis(10))
+    );
+    assert_eq!(frame_wait(Some(t0), t0 + FRAME), None);
 }

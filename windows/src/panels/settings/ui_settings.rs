@@ -70,6 +70,9 @@ impl Ui {
             if let Some(e) = s.edit.as_mut() {
                 e.panel.set_height(h);
             }
+            if let Some(c) = s.convert.as_mut() {
+                c.set_size(theme::SETTINGS_W, h);
+            }
             if let Some(g) = s.gear.as_mut() {
                 g.width = gear_w;
                 g.set_max_height(gear_max_h);

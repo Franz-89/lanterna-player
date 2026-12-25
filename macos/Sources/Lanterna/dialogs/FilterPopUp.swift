@@ -7,10 +7,11 @@ final class FilterPopUp: NSObject {
     let view: NSView
     private let button = NSPopUpButton(frame: .zero, pullsDown: false)
     private unowned let panel: NSOpenPanel
-    private let filters = MediaFiles.filters()
+    private let filters: [MediaFiles.Filter]
 
-    init(panel: NSOpenPanel) {
+    init(panel: NSOpenPanel, filters: [MediaFiles.Filter] = MediaFiles.filters()) {
         self.panel = panel
+        self.filters = filters
         let label = NSTextField(labelWithString: Strings.openFilterLabel)
         button.addItems(withTitles: filters.map(\.title))
         let container = NSStackView(views: [label, button])

@@ -230,6 +230,8 @@ pub(crate) struct Inner {
     pub(crate) remote: RefCell<crate::remote::Remote>,
     /// The photo editor, while its panel is open.
     pub(crate) photo_edit: RefCell<crate::panels::photo_edit::PhotoEdit>,
+    /// The conversion of files, made when its panel is first opened.
+    pub(crate) convert: RefCell<crate::panels::convert::ConvertState>,
 }
 
 pub struct Controls {
@@ -263,6 +265,13 @@ pub fn stop_cast(session_ending: bool) {
 pub fn stop_remote() {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
         inner.phone_remote_shutdown();
+    }
+}
+
+/// Stops a batch of conversions (main thread): call when the application shuts down.
+pub fn stop_convert() {
+    if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.convert_shutdown();
     }
 }
 
@@ -303,6 +312,7 @@ impl Controls {
             series: RefCell::new(crate::series::Series::new()),
             remote: RefCell::new(crate::remote::Remote::new()),
             photo_edit: RefCell::default(),
+            convert: RefCell::default(),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -430,6 +440,10 @@ impl Controls {
                         glib::idle_add_local_once(move || window.close());
                     });
                 });
+                // A batch under way asks before it is stopped.
+                if !asking {
+                    alive(&weak, |i| asking = i.convert_holds_close());
+                }
                 if asking {
                     return glib::Propagation::Stop;
                 }

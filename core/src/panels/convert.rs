@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::mem::discriminant;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::settings::{NoteHeights, NoteSetting, PanelTexts};
 use super::text::{failure_id, fill, loss_id};
@@ -16,12 +17,19 @@ use super::{BOTTOM_GAP, PanelKey, Scroll, WHEEL_STEP};
 use super::{clamp_scroll, close_rect, in_viewport, scroll_key_offset, viewport_height};
 use crate::controls::Rect;
 use crate::convert::{
-    Destination, Failure, Format, Group, Kind, Phase, Progress, Quality, Summary, View,
+    Destination, Failure, Format, Group, Kind, Loss, Notice, Phase, Progress, Quality, Summary,
+    View,
 };
 use crate::theme::{SETTINGS_CONTROL_H, SETTINGS_HEADER_H, SETTINGS_PAD};
 
+/// Room left above and below a part, inside what scrolls, for the ring of its focus.
+const FOCUS_ROOM: f32 = 6.0;
+
 #[cfg(test)]
 mod tests;
+
+/// The least time between two redraws asked for by the session's threads.
+const FRAME: Duration = Duration::from_millis(16);
 
 /// Height of a format button and the space between two.
 const FORMAT_H: f32 = 32.0;
@@ -50,7 +58,7 @@ const QUALITIES: [(Quality, &str); 3] = [
 ];
 
 /// A part of the panel that takes the pointer or the keyboard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
     Close,
     AddFiles,
@@ -104,12 +112,44 @@ pub struct PartView {
     pub primary: bool,
 }
 
+/// What a block says, whatever else is shown around it: the apps tell the texts apart by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BlockId {
+    /// The list is empty.
+    Empty,
+    /// The heading of a group.
+    Group(Kind),
+    /// Why a group offers no format.
+    GroupNote(Kind),
+    /// The line above the audio formats of a video.
+    SoundOnly(Kind),
+    Quality(Kind),
+    SaveIn,
+    Folder,
+    CannotWrite,
+    Warning(Loss),
+    /// Why Convert is greyed.
+    Preparing,
+    Count,
+    Progress,
+    Current,
+    DiskFull,
+    Made,
+    Skipped,
+    NotSmaller,
+    Left,
+    FailedHeading,
+    More,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BlockKind {
     /// The title of a section.
     Heading,
     /// A line of plain text, or a name the app cuts when it does not fit.
     Line,
+    /// The chosen folder: the app cuts it with [`cut_path`].
+    Path,
     /// Text in the small font, wrapped.
     Note,
     /// A note the user should not miss.
@@ -121,9 +161,18 @@ pub enum BlockKind {
 /// Something that is only shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
+    pub id: BlockId,
     pub kind: BlockKind,
     pub rect: Rect,
     pub text: String,
+}
+
+/// What is shown, a part or a block, by its place in [`ConvertPanel::parts`] or
+/// [`ConvertPanel::blocks`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Item {
+    Part(usize),
+    Block(usize),
 }
 
 pub struct ConvertPanel {
@@ -244,12 +293,57 @@ impl ConvertPanel {
         blocks
     }
 
+    /// The close button, then everything else from the top, as a screen reader walks it.
+    pub fn reading_order(&self) -> Vec<Item> {
+        let at = |item: &Item| match *item {
+            Item::Part(i) => self.parts.get(i).map(|p| (p.rect.y, p.rect.x)),
+            Item::Block(i) => self.blocks.get(i).map(|b| (b.rect.y, b.rect.x)),
+        };
+        let parts = (0..self.parts.len()).map(Item::Part);
+        let mut order: Vec<Item> = parts
+            .chain((0..self.blocks.len()).map(Item::Block))
+            .collect();
+        order.sort_by(|a, b| {
+            let close = |item: &Item| {
+                matches!(*item, Item::Part(i) if self.parts.get(i).is_some_and(|p| p.part == Part::Close))
+            };
+            close(b)
+                .cmp(&close(a))
+                .then_with(|| at(a).partial_cmp(&at(b)).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        order
+    }
+
+    /// The name of the list of failed files: the heading above it.
+    pub fn failures_name(&self) -> &str {
+        self.blocks
+            .iter()
+            .find(|b| b.id == BlockId::FailedHeading)
+            .map_or_else(|| self.title(), |b| &b.text)
+    }
+
+    /// Gives the keyboard focus to a part, as a screen reader asks.
+    pub fn focus_part(&mut self, part: Part) -> bool {
+        if !self.stops().contains(&part) {
+            return false;
+        }
+        self.focus = part;
+        self.focus_visible = true;
+        self.scroll_to_focus();
+        true
+    }
+
     /// The part under a point that takes a click there.
     pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
+        self.under(x, y)
+            .filter(|&part| self.parts.iter().any(|p| p.part == part && p.enabled))
+    }
+
+    /// The part under a point, greyed or not.
+    pub fn under(&self, x: f32, y: f32) -> Option<Part> {
         let in_content = in_viewport(y, self.height);
         self.parts
             .iter()
-            .filter(|p| p.enabled)
             .find(|p| match p.part {
                 Part::Close => p.rect.contains(x, y),
                 _ => in_content && p.rect.contains(x, y + self.scroll),
@@ -303,6 +397,12 @@ impl ConvertPanel {
             Part::Again => Outcome::Again,
             Part::Failure(_) => Outcome::None,
         }
+    }
+
+    /// Whether a key is for the panel. Enter and Space are not while no part shows the focus, as
+    /// after the panel was opened with the pointer: they keep what they do in the player.
+    pub fn takes(&self, key: PanelKey) -> bool {
+        key != PanelKey::Activate || self.focus_visible
     }
 
     /// Up, down and Tab walk through the parts; left and right choose the format or the quality
@@ -391,10 +491,10 @@ impl ConvertPanel {
             self.scroll = 0.0;
         } else if stops.last() == Some(&p.part) && top - max >= SETTINGS_HEADER_H {
             self.scroll = max;
-        } else if top - self.scroll < SETTINGS_HEADER_H {
-            self.scroll = top - SETTINGS_HEADER_H;
-        } else if bottom - self.scroll > self.height - BOTTOM_GAP {
-            self.scroll = bottom - self.height + BOTTOM_GAP;
+        } else if top - self.scroll < SETTINGS_HEADER_H + FOCUS_ROOM {
+            self.scroll = top - SETTINGS_HEADER_H - FOCUS_ROOM;
+        } else if bottom - self.scroll > self.height - BOTTOM_GAP - FOCUS_ROOM {
+            self.scroll = bottom - self.height + BOTTOM_GAP + FOCUS_ROOM;
         }
         self.scroll_by(0.0);
     }
@@ -411,7 +511,7 @@ impl ConvertPanel {
             widths: &mut self.widths,
             setting: self.laid_in,
             width: (self.width - 2.0 * SETTINGS_PAD).max(0.0),
-            y: SETTINGS_HEADER_H,
+            y: SETTINGS_HEADER_H + FOCUS_ROOM,
             parts: Vec::new(),
             blocks: Vec::new(),
         };
@@ -491,9 +591,14 @@ impl Page<'_> {
         self.push(part, rect, text.clone(), text)
     }
 
-    fn block(&mut self, kind: BlockKind, h: f32, text: String) {
+    fn block(&mut self, id: BlockId, kind: BlockKind, h: f32, text: String) {
         let rect = self.take(h);
-        self.blocks.push(Block { kind, rect, text });
+        self.blocks.push(Block {
+            id,
+            kind,
+            rect,
+            text,
+        });
     }
 
     fn measure(&mut self, text: &str) -> f32 {
@@ -566,9 +671,9 @@ impl Page<'_> {
         &mut self.parts[first..]
     }
 
-    fn note(&mut self, kind: BlockKind, text: String) {
+    fn note(&mut self, id: BlockId, kind: BlockKind, text: String) {
         let h = self.measure(&text);
-        self.block(kind, h, text);
+        self.block(id, kind, h, text);
     }
 
     fn choosing(&mut self, view: &View) {
@@ -585,7 +690,7 @@ impl Page<'_> {
             } else {
                 "convert_empty"
             });
-            self.note(BlockKind::Note, empty);
+            self.note(BlockId::Empty, BlockKind::Note, empty);
             self.y += SECTION_GAP;
         }
         for group in &view.groups {
@@ -595,13 +700,13 @@ impl Page<'_> {
         self.destination(&view.destination, view.needs_folder);
         for warning in &view.warnings {
             let text = self.counted(loss_id(warning.loss), warning.files);
-            self.note(BlockKind::Warning, text);
+            self.note(BlockId::Warning(warning.loss), BlockKind::Warning, text);
         }
         self.y += SECTION_GAP;
         // A greyed Convert says why.
         if view.scanning && !view.groups.is_empty() {
             let text = self.text("convert_preparing");
-            self.note(BlockKind::Note, text);
+            self.note(BlockId::Preparing, BlockKind::Note, text);
         }
         if let Some(convert) = self.button(Part::Convert, "convert_start") {
             convert.enabled = view.ready && view.can_start;
@@ -638,15 +743,20 @@ impl Page<'_> {
             Kind::Video => "convert_videos",
         };
         let heading = self.counted(id, group.count);
-        self.block(BlockKind::Heading, HEADING_H, heading.clone());
+        self.block(
+            BlockId::Group(group.kind),
+            BlockKind::Heading,
+            HEADING_H,
+            heading.clone(),
+        );
         if !ready {
             let text = self.text("convert_preparing");
-            self.note(BlockKind::Note, text);
+            self.note(BlockId::GroupNote(group.kind), BlockKind::Note, text);
             return;
         }
         if group.formats.is_empty() {
             let text = self.text("convert_nothing_to_write");
-            self.note(BlockKind::Note, text);
+            self.note(BlockId::GroupNote(group.kind), BlockKind::Note, text);
             return;
         }
         // The audio formats of a video give only its sound.
@@ -661,14 +771,16 @@ impl Page<'_> {
         self.formats(group, &rest, &[&heading]);
         if !only_sound.is_empty() {
             let label = self.text("convert_sound_only");
-            self.block(BlockKind::Line, LINE_H, label.clone());
+            let id = BlockId::SoundOnly(group.kind);
+            self.block(id, BlockKind::Line, LINE_H, label.clone());
             self.formats(group, &only_sound, &[&heading, &label]);
         }
         if group.choice.format.lossless() {
             return;
         }
         let label = self.text("convert_quality");
-        self.block(BlockKind::Line, LINE_H, label.clone());
+        let id = BlockId::Quality(group.kind);
+        self.block(id, BlockKind::Line, LINE_H, label.clone());
         let buttons = QUALITIES
             .iter()
             .enumerate()
@@ -698,7 +810,12 @@ impl Page<'_> {
 
     fn destination(&mut self, destination: &Destination, needs_folder: bool) {
         let label = self.text("convert_save_in");
-        self.block(BlockKind::Heading, HEADING_H, label.clone());
+        self.block(
+            BlockId::SaveIn,
+            BlockKind::Heading,
+            HEADING_H,
+            label.clone(),
+        );
         let folder = match destination {
             Destination::Beside => None,
             Destination::Folder(folder) => Some(folder.display().to_string()),
@@ -721,11 +838,11 @@ impl Page<'_> {
         }
         self.y += GAP;
         if let Some(folder) = folder {
-            self.block(BlockKind::Line, NOTE_MIN_H, folder);
+            self.block(BlockId::Folder, BlockKind::Path, NOTE_MIN_H, folder);
         }
         if needs_folder {
             let text = self.text("convert_cannot_write");
-            self.note(BlockKind::Warning, text);
+            self.note(BlockId::CannotWrite, BlockKind::Warning, text);
         }
     }
 
@@ -736,15 +853,16 @@ impl Page<'_> {
         ];
         let values = values.each_ref().map(|(k, v)| (*k, v.as_str()));
         let text = fill(&self.texts.text, "convert_progress", &values);
-        self.block(BlockKind::Line, LINE_H, text.clone());
+        self.block(BlockId::Count, BlockKind::Line, LINE_H, text.clone());
         self.y += GAP;
-        self.block(BlockKind::Progress(progress.share), BAR_H, text);
+        let bar = BlockKind::Progress(progress.share);
+        self.block(BlockId::Progress, bar, BAR_H, text);
         self.y += GAP;
         let current = progress
             .current
             .as_deref()
             .map_or_else(String::new, name_of);
-        self.block(BlockKind::Line, NOTE_MIN_H, current);
+        self.block(BlockId::Current, BlockKind::Line, NOTE_MIN_H, current);
         self.y += SECTION_GAP;
         self.button(Part::Cancel, "setup_cancel");
     }
@@ -754,24 +872,28 @@ impl Page<'_> {
         let full = summary.failed.iter().any(|(_, f)| *f == Failure::DiskFull);
         if full {
             let text = self.text("convert_disk_full");
-            self.note(BlockKind::Warning, text);
+            self.note(BlockId::DiskFull, BlockKind::Warning, text);
         }
         let made = self.counted("convert_done", summary.made.len());
-        self.note(BlockKind::Note, made);
-        for (id, count) in [
-            ("convert_skipped", summary.skipped),
-            ("convert_not_smaller", summary.not_smaller),
-            ("convert_left", summary.left),
+        self.note(BlockId::Made, BlockKind::Note, made);
+        for (what, id, count) in [
+            (BlockId::Skipped, "convert_skipped", summary.skipped),
+            (
+                BlockId::NotSmaller,
+                "convert_not_smaller",
+                summary.not_smaller,
+            ),
+            (BlockId::Left, "convert_left", summary.left),
         ] {
             if count > 0 {
                 let text = self.counted(id, count);
-                self.note(BlockKind::Note, text);
+                self.note(what, BlockKind::Note, text);
             }
         }
         self.y += SECTION_GAP;
         if needs_folder {
             let text = self.text("convert_cannot_write");
-            self.note(BlockKind::Warning, text);
+            self.note(BlockId::CannotWrite, BlockKind::Warning, text);
             if let Some(choose) = self.button(Part::ChooseFolder, "convert_choose_folder") {
                 choose.primary = true;
             }
@@ -787,7 +909,8 @@ impl Page<'_> {
         }
         self.y += SECTION_GAP;
         let heading = self.counted("convert_failed", summary.failed.len());
-        self.block(BlockKind::Heading, HEADING_H, heading);
+        let id = BlockId::FailedHeading;
+        self.block(id, BlockKind::Heading, HEADING_H, heading);
         for (i, (path, failure)) in summary.failed.iter().take(FAILURES_SHOWN).enumerate() {
             let file = name_of(path);
             // A full disk has been said once, above.
@@ -812,9 +935,79 @@ impl Page<'_> {
             && more > 0
         {
             let text = self.counted("convert_more", more);
-            self.note(BlockKind::Note, text);
+            self.note(BlockId::More, BlockKind::Note, text);
         }
     }
+}
+
+/// The notice that a batch ended, or did not start, while the panel was closed, and whether
+/// something went wrong.
+pub fn finished_notice(
+    notice: Notice,
+    text: &dyn Fn(&'static str) -> &'static str,
+) -> (String, bool) {
+    let (made, failed) = match notice {
+        Notice::Finished { made, failed } => (made, failed),
+        Notice::CannotWrite => return (text("convert_cannot_write").to_owned(), true),
+    };
+    let mut said = fill(text, "convert_done", &[("count", &made.to_string())]);
+    if failed > 0 {
+        said.push_str(" · ");
+        said.push_str(&fill(
+            text,
+            "convert_failed",
+            &[("count", &failed.to_string())],
+        ));
+    }
+    (said, failed > 0)
+}
+
+/// How long a wake-up of the session waits, when the session was last taken in less than a frame
+/// before.
+pub fn frame_wait(drawn: Option<Instant>, now: Instant) -> Option<Duration> {
+    let since = now.saturating_duration_since(drawn?);
+    (since < FRAME).then(|| FRAME - since)
+}
+
+/// `path` shortened in its middle until it `fits` a line: the name of the folder, at its end,
+/// stays whole while there is room for it.
+pub fn cut_path(path: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(path) {
+        return path.to_string();
+    }
+    let chars: Vec<char> = path.chars().collect();
+    let separator = |c: &char| matches!(c, '/' | '\\');
+    let end = chars
+        .iter()
+        .rposition(|c| !separator(c))
+        .map_or(0, |i| i + 1);
+    let tail = chars[..end].iter().rposition(separator).unwrap_or(0);
+    let join =
+        |head: &[char], tail: &[char]| head.iter().chain(&['…']).chain(tail).collect::<String>();
+    // The longest start that fits before the last name.
+    if tail > 0 {
+        let with = |n: usize| join(&chars[..n], &chars[tail..]);
+        if fits(&with(0)) {
+            return with(longest(tail, |n| fits(&with(n))));
+        }
+    }
+    let name = &chars[(tail + usize::from(tail > 0)).min(end)..end];
+    let with = |n: usize| join(&name[..n.div_ceil(2)], &name[name.len() - n / 2..]);
+    with(longest(name.len().saturating_sub(1), |n| fits(&with(n))))
+}
+
+/// The largest `n` up to `max` that `fits`, which holds up to some point; 0 when none does.
+fn longest(max: usize, fits: impl Fn(usize) -> bool) -> usize {
+    let (mut yes, mut no) = (0, max + 1);
+    while no - yes > 1 {
+        let mid = (yes + no) / 2;
+        if fits(mid) {
+            yes = mid;
+        } else {
+            no = mid;
+        }
+    }
+    yes
 }
 
 fn name_of(path: &Path) -> String {

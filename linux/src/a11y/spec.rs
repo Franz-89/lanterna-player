@@ -42,6 +42,14 @@ pub enum Key {
     GearBack,
     /// Row `.0` of the gear panel.
     GearItem(usize),
+    /// The panel that converts files.
+    Convert,
+    /// Its list of failed files.
+    ConvertList,
+    /// A text of it.
+    ConvertBlock(BlockId),
+    /// A part of it.
+    ConvertPart(ConvertPart),
     /// The panel of the photo editor.
     EditPane,
     /// A part of it; `PartId::CropFrame` is the frame over the picture.
@@ -69,6 +77,8 @@ pub enum Role {
     ListItem,
     /// TabItem (SelectionItem).
     Tab,
+    /// ProgressBar (RangeValue, read only).
+    Progress,
 }
 
 impl Role {
@@ -83,6 +93,7 @@ impl Role {
             Role::List => gtk::AccessibleRole::List,
             Role::ListItem => gtk::AccessibleRole::ListItem,
             Role::Tab => gtk::AccessibleRole::Tab,
+            Role::Progress => gtk::AccessibleRole::ProgressBar,
         }
     }
 }
@@ -218,6 +229,7 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
         Some(Panel::Playlist(l)) => playlist_specs(l, at, &mut out),
         Some(Panel::Gear(g)) => gear_specs(g, at, &mut out),
         Some(Panel::Edit(e)) => edit::edit_specs(e, at, &mut out),
+        Some(Panel::Convert(c)) => convert::convert_specs(c, at, &mut out),
         None => {}
     }
     out

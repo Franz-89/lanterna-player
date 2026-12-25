@@ -8,6 +8,7 @@ use crate::empty_state::recent;
 use crate::i18n;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// Runs `f` on the controls if they are still alive.
@@ -273,6 +274,10 @@ impl Inner {
             let weak = weak.clone();
             move || alive(&weak, |i| i.open_dialog())
         });
+        self.empty.set_on_convert({
+            let weak = weak.clone();
+            move || alive(&weak, |i| i.open_convert())
+        });
         self.empty.set_on_open_recent({
             let weak = weak.clone();
             move |entry| {
@@ -284,10 +289,41 @@ impl Inner {
         });
         let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         drop.set_types(&[gdk::FileList::static_type(), gio::File::static_type()]);
+        // Over the panel that converts files the pointer says whether a drop would do anything.
+        let at = Rc::new(Cell::new((0.0, 0.0)));
+        let drag = {
+            let (weak, at) = (weak.clone(), Rc::clone(&at));
+            move |target: &gtk::DropTarget, x: f64, y: f64| {
+                at.set((x, y));
+                let mut action = gdk::DragAction::COPY;
+                alive(&weak, |i| {
+                    action = i.convert_drag(target.value(), x as f32, y as f32)
+                });
+                action
+            }
+        };
+        drop.connect_enter(drag.clone());
+        drop.connect_motion(drag.clone());
+        // What is dragged is read after the drag came in: the pointer is told then, without waiting for it to move.
+        drop.connect_value_notify(move |target| {
+            if let Some(current) = target.current_drop().filter(|_| target.value().is_some()) {
+                let (x, y) = at.get();
+                let action = drag(target, x, y);
+                current.status(action, action);
+            }
+        });
+        self.convert_watch_drops(&drop);
         drop.connect_drop({
             let weak = weak.clone();
-            move |_, value, _, _| {
+            move |_, value, x, y| {
                 let (paths, count) = open::dropped_paths(value);
+                let mut on_panel = false;
+                alive(&weak, |i| {
+                    on_panel = i.convert_drop(&paths, x as f32, y as f32)
+                });
+                if on_panel {
+                    return true;
+                }
                 let picked = open::files_to_open(&paths);
                 let accepted = !picked.is_empty();
                 alive(&weak, |i| {

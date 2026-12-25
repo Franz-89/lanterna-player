@@ -3,12 +3,14 @@
 
 mod about;
 mod bar;
+mod convert;
 mod gear;
 mod photo_edit;
 mod playlist;
 mod settings;
 mod shortcuts;
 
+pub(crate) use self::convert::{block_code as convert_block_code, part_code as convert_code};
 use self::gear::gear_elem_children;
 use self::gear::gear_elem_parent;
 pub(crate) use self::photo_edit::Heard;
@@ -68,6 +70,8 @@ impl App {
                         ElemId::PlaylistPane
                     } else if self.gear_open {
                         ElemId::GearPane
+                    } else if self.convert_open {
+                        ElemId::ConvertPane
                     } else {
                         ElemId::SettingsPane
                     }];
@@ -129,6 +133,7 @@ impl App {
                 })
             }
             ElemId::EditPane => self.edit_children(),
+            ElemId::ConvertPane | ElemId::ConvertList => self.convert_elem_children(id),
             ElemId::GearPane | ElemId::GearRow(_) if self.gear_open => self
                 .gear_ref()
                 .map_or_else(Vec::new, |g| gear_elem_children(g, id)),
@@ -247,6 +252,12 @@ impl App {
             ElemId::GearBack(_) | ElemId::GearRow(_) => None,
             ElemId::EditPart(PartId::CropFrame) => Some(ElemId::Root),
             ElemId::EditPart(_) => Some(ElemId::EditPane),
+            ElemId::ConvertPart(crate::panels::convert::Part::Failure(_)) => {
+                Some(ElemId::ConvertList)
+            }
+            ElemId::ConvertPart(_) | ElemId::ConvertBlock(_) | ElemId::ConvertList => {
+                Some(ElemId::ConvertPane)
+            }
             ElemId::Bar(_)
             | ElemId::Orient
             | ElemId::AudioTitle
@@ -256,6 +267,7 @@ impl App {
             | ElemId::PlaylistPane
             | ElemId::GearPane
             | ElemId::EditPane
+            | ElemId::ConvertPane
             | ElemId::ShortcutsPane => Some(ElemId::Root),
         }
     }
@@ -285,6 +297,7 @@ impl App {
             _ if self.settings_open && self.shortcuts_open => self.shortcuts_info(id),
             _ if self.settings_open && self.playlist_open => self.playlist_info(id),
             _ if self.settings_open && self.gear_open => self.gear_info(id),
+            _ if self.settings_open && self.convert_open => self.convert_info(id),
             _ if self.settings_open => self.settings_info(id),
             _ => None,
         }
@@ -343,8 +356,14 @@ impl App {
                 .and_then(|part| gear::gear_part_id(self.gear_ref()?, part))
                 .or(Some(ElemId::GearPane));
         }
+        if self.convert_open
+            && let Some(id) = self.convert_elem_at(p.x, p.y)
+        {
+            return Some(id);
+        }
         if self.settings_open
             && !self.about_open
+            && !self.convert_open
             && !self.shortcuts_open
             && !self.playlist_open
             && !self.gear_open
@@ -419,6 +438,9 @@ impl App {
             };
             return gear::gear_part_id(g, part);
         }
+        if self.settings_open && self.convert_open {
+            return self.convert_panel().map(|p| ElemId::ConvertPart(p.focus));
+        }
         if self.editing() && self.focus.is_none() {
             return self.edit_panel().map(|p| ElemId::EditPart(p.focus()));
         }
@@ -483,6 +505,9 @@ impl App {
                 self.playlist_activate(playlist_panel::Part::File(index))
             }
             ElemId::GearBack(_) | ElemId::GearRow(_) => self.uia_invoke_gear(id),
+            ElemId::ConvertPart(part) => {
+                self.convert_info(id).is_some_and(|i| i.invoke) && self.convert_press(part)
+            }
             _ => false,
         };
         self.flush();
@@ -582,6 +607,10 @@ impl App {
             }
             ElemId::GearRow(_) => {
                 self.gear_info(id).is_some_and(|i| i.selected.is_some()) && self.uia_invoke_gear(id)
+            }
+            ElemId::ConvertPart(part) => {
+                self.convert_info(id).is_some_and(|i| i.selected.is_some())
+                    && self.convert_press(part)
             }
             _ => false,
         };

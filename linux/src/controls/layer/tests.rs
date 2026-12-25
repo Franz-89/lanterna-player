@@ -279,6 +279,13 @@ pub(crate) fn render_png(dir: &str) {
     m.sync_geometry(w, h);
     frame("playlist", &m);
 
+    let mut panel =
+        crate::panels::convert::tests::test_panel(lanterna_core::convert::Phase::Choosing, at.h);
+    panel.focus_part(crate::panels::convert::Part::Convert);
+    m.panel = Some(Panel::Convert(Box::new(panel)));
+    m.sync_geometry(w, h);
+    frame("convert", &m);
+
     // The gear panel above the bar: the root with the audio and chapter rows, a long page that
     // scrolls, and a page with the keyboard ring.
     use crate::menus::{MenuFacts, MenuState, TrackItem};

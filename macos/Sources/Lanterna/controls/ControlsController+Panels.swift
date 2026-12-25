@@ -36,6 +36,9 @@ extension ControlsController {
     /// Playback > Phone remote control…: opens the panel with the QR code, switching the remote on when it is off.
     func showPhoneRemote() { phoneRemote.open() }
 
+    /// "Convert…": opens the panel of the file conversion.
+    func showConvert() { convert.show() }
+
     /// "Informazioni su Lanterna": opens the About panel in the settings' place.
     func showAbout() {
         guard !window.isPip else { return }
@@ -70,6 +73,9 @@ extension ControlsController {
         created.modelOpen = { [weak self] in self?.isModelScope ?? false }
         created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
         created.onPhotoEditLeft = { [weak self] in self?.createdPhotoEdit?.abandon() }
+        created.onConvertLeft = { [weak self] closed in self?.createdConvert?.panelLeft(closed: closed) }
+        created.onConvertKey = { [weak self] event in self?.createdConvert?.handleKey(event) ?? false }
+        created.onConvertLanguageChanged = { [weak self] in self?.createdConvert?.languageChanged() }
         created.onRemoteLanguageChanged = { [weak self] in self?.createdPhoneRemote?.languageChanged() }
         created.onSettingChanged = { [weak self] row in
             self?.series.settingsChanged()

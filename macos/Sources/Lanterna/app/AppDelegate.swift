@@ -147,14 +147,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    /// The photo editor asks about unsaved changes first; the app then quits by itself when the user leaves the editor.
+    /// The photo editor asks about unsaved changes first, then the file conversion about a batch that would stop; the
+    /// app then quits by itself when the user agrees.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // This answer has to reach AppKit before the app is asked to quit again, so the closure takes another turn.
-        guard !shutDown, controls?.leaveEditor(for: { DispatchQueue.main.async { NSApp.terminate(nil) } }) == true else {
-            return .terminateNow
-        }
-        // Nothing was unsaved: the editor has closed, and a log out must not stop for it.
-        if controls?.isEditing != true { return .terminateNow }
+        if shutDown { return .terminateNow }
+        // This answer has to reach AppKit before the app is asked to quit again, so the closures take another turn.
+        let again = { DispatchQueue.main.async { NSApp.terminate(nil) } }
+        // With nothing unsaved the editor just closes, and a log out must not stop for it.
+        let editorAsks = controls?.leaveEditor(for: again) == true && controls?.isEditing == true
+        guard editorAsks || controls?.createdConvert?.holdsQuit(then: again) == true else { return .terminateNow }
         NSApp.activate()
         return .terminateCancel
     }
@@ -194,6 +195,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.delegate = self
         let root = DropView(frame: window.contentLayoutRect)
         root.onDrop = { [weak self] urls in self?.openDropped(urls) }
+        // Over the panel of the file conversion a drop is added to its list, and the drag says what it takes.
+        root.panelTakes = { [weak self] point, urls in
+            guard let convert = self?.controls?.createdConvert, convert.covers(point) else { return nil }
+            return convert.takes(urls)
+        }
+        root.onPanelDrop = { [weak self] urls in self?.controls?.createdConvert?.drop(urls) }
         window.contentView = root
         videoView = VideoView(frame: root.bounds)
         root.addSubview(videoView)
@@ -202,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         empty = EmptyStateView()
         empty.frame = root.bounds
         empty.onOpen = { [weak self] in self?.chooseFile() }
+        empty.onConvert = { [weak self] in self?.controls?.showConvert() }
         empty.onOpenRecent = { [weak self] entry in self?.openRecent(entry) }
         root.addSubview(empty)
         showEmptyState(initialFile == nil)
@@ -209,6 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // The controls come after the window is on screen: they are not needed for the first frame.
         controls = ControlsController(window: window)
         controls.pictureView = videoView
+        controls.startScreen = empty
         controls.view.frame = root.bounds
         root.addSubview(controls.view)
         window.onAudioWidthChosen = { [audioWidth] width in audioWidth.save(width) }
@@ -444,6 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !shutDown else { return }
         shutDown = true
         controls?.createdPhotoEdit?.abandon()
+        controls?.createdConvert?.shutdown()
         // A TV that is being cast to is stopped first (a few seconds at most).
         controls?.stopSubtitleSync()
         controls?.series.introStop()
