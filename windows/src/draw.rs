@@ -442,10 +442,6 @@ impl Ui {
         self.layout_prompts();
     }
 
-    pub(crate) fn clear_prompts(&mut self) {
-        self.prompts = Prompts::default();
-    }
-
     /// The bar's animated top and outer edges anchor the buttons in client DIP.
     pub(crate) fn layout_prompts(&mut self) {
         if self.prompts.is_empty() {

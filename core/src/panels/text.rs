@@ -38,6 +38,7 @@ pub(super) fn failure_id(failure: &Failure) -> &'static str {
             // Only where the build lacks the encoder or the muxer, and then the format is not
             // offered.
             Refusal::NotOffered(_) => "convert_error",
+            Refusal::TooLong => "convert_too_long",
         },
         Failure::Missing => "convert_file_missing",
         Failure::DiskFull => "convert_disk_full",
@@ -64,6 +65,7 @@ pub(super) fn loss_id(loss: Loss) -> &'static str {
         Loss::Hdr => "convert_lost_hdr",
         Loss::SoundTracks => "convert_lost_sound_tracks",
         Loss::Alpha => "convert_lost_alpha",
+        Loss::Damaged => "convert_lost_damaged",
     }
 }
 
@@ -119,6 +121,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_lost_channels",
         "convert_lost_chapters",
         "convert_lost_cover",
+        "convert_lost_damaged",
         "convert_lost_dolby_vision",
         "convert_lost_forced",
         "convert_lost_hdr",
@@ -148,6 +151,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_sound_only",
         "convert_start",
         "convert_title",
+        "convert_too_long",
         "convert_unreadable",
         "convert_videos",
         "convert_without_card",

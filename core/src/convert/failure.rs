@@ -45,6 +45,8 @@ pub enum Refusal {
     Camera360,
     /// A GIF is made of a video of a minute at most, and this one is longer or does not say.
     TooLongForGif,
+    /// The new file would be larger than its format can say.
+    TooLong,
 }
 
 impl From<io::Error> for Failure {

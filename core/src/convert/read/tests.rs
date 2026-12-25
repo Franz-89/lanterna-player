@@ -86,7 +86,9 @@ fn a_song_gives_codec_rate_channels_and_cover() {
             facts.cover,
             Some(Cover {
                 stream: Some("0:1".into()),
-                codec: "mjpeg".into()
+                codec: "mjpeg".into(),
+                // From its ID3 tag.
+                bytes: Some(17582),
             })
         );
         assert_eq!(facts.chapters, []);

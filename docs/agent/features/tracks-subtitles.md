@@ -5,7 +5,7 @@ description: How audio and subtitle tracks are chosen automatically and by the u
 tags: [tracks, subtitles, audio, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T11:24:18+01:00
+timestamp: 2026-12-25T10:39:38+01:00
 covers: [core/src/media/tracks.rs, core/src/media/tracks/**, core/src/engine/player/subtitles.rs, windows/src/tracks.rs, windows/src/tracks/**, macos/Sources/Lanterna/tracks/**, macos/Tests/LanternaTests/tracks/**, linux/src/tracks.rs, linux/src/tracks/**, core/tests/integration/tracks_and_settings.rs]
 src_hash: af2362be280b
 ---

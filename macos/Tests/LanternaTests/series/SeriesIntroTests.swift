@@ -60,6 +60,7 @@ final class SeriesIntroTests: XCTestCase {
     private var controls: ControlsController!
     private var clips: IntroClips!
     private var announced: [String] = []
+    private var seeks: [(Double, Int?)] = []
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
@@ -78,12 +79,13 @@ final class SeriesIntroTests: XCTestCase {
         let ffmpeg = FileManager.default.isExecutableFile(atPath: bundled) ? bundled : IntroClips.maker
         controls.series.hooks.introFfmpeg = { ffmpeg }
         controls.series.hooks.introDir = { [unowned self] in clips.data.path }
+        controls.series.hooks.seek = { [unowned self] in seeks.append(($0, $1)) }
         controls.folder = (0, 4)
         load(0)
     }
 
     override func tearDown() {
-        controls?.series.introStop()
+        controls?.series.closeIntro()
         Announcer.sink = nil
         window?.close()
         if let clips { try? FileManager.default.removeItem(at: clips.folder) }
@@ -93,17 +95,18 @@ final class SeriesIntroTests: XCTestCase {
 
     private var series: SeriesController { controls.series }
 
-    private func load(_ index: Int, audio: Bool = true) {
+    private func load(_ index: Int, audio: Bool = true, selected: Bool = true) {
         let path = clips.episodes[index]
         let track = Track(id: 1, kind: .audio, title: nil, lang: "eng", codec: "aac", default: true, forced: false, external: false, albumart: false)
+        // The player's state is of the new file only after it loaded: the audio track comes with it.
+        controls.localState.path = path
+        controls.localState.duration = 38
+        controls.localState.audioTrack = audio && selected ? 1 : nil
+        controls.localState.position = 0
         controls.fileLoaded(MediaInfo(
             path: path, duration: 38, title: nil, kind: .video, artist: nil, album: nil, videoWidth: 64, videoHeight: 48,
             tracks: audio ? [track] : [], chapters: [], resumePosition: nil, projection: Look360Defaults.flat, insta360MissingTwin: false,
             insta360MissingLens: false, insta360Preview: false, videoRotation: 0))
-        controls.localState.path = path
-        controls.localState.duration = 38
-        controls.localState.audioTrack = audio ? 1 : nil
-        controls.localState.position = 0
         series.introStateChanged()
     }
 
@@ -120,6 +123,8 @@ final class SeriesIntroTests: XCTestCase {
         XCTAssertTrue(done(), "timed out waiting for \(what)")
     }
 
+    private let foundIn = { Strings.format(.introFoundIn, ["found": "2", "total": "3"]) }
+
     /// Marks 4-24 s of the first episode with the key, twice.
     private func markFirst() {
         controls.localState.position = 4
@@ -128,7 +133,20 @@ final class SeriesIntroTests: XCTestCase {
         XCTAssertTrue(key("X"))
     }
 
-    private func intro() -> SkipSegment? { series.skip.segments().first { $0.kind == .intro } }
+    /// Whether the skip button offers the intro with the video at `position`.
+    private func offers(at position: Double) -> Bool {
+        controls.localState.position = position
+        series.tick()
+        return series.skipShown == .offer(kind: .intro)
+    }
+
+    /// Where a press on the skip button at `position` seeks to.
+    private func skipTarget(at position: Double) -> Double? {
+        controls.localState.position = position
+        seeks = []
+        series.skipNow()
+        return seeks.last?.0
+    }
 
     func testTheSubmenuFollowsTheMarkingAndTheKeyMarksStartThenEnd() {
         XCTAssertTrue(series.introMenuState.canMark)
@@ -148,86 +166,78 @@ final class SeriesIntroTests: XCTestCase {
         XCTAssertEqual(announced.last, Strings.text(.introLearning))
         XCTAssertNil(series.introMenuState.startAt)
         XCTAssertTrue(series.introMenuState.hasMark, "a search can be forgotten")
-        wait("the search") { series.intro.scanRun == 0 }
-        XCTAssertEqual(announced.last, Strings.format(.introFoundIn, ["found": "2", "total": "3"]))
+        wait("the search") { announced.last == foundIn() }
     }
 
     func testAMarkInOneEpisodeShowsTheSkipButtonInTheOthersAndForgetTakesItAway() throws {
         markFirst()
-        wait("the search") { series.intro.scanRun == 0 }
+        wait("the search") { announced.last == foundIn() }
         // The marked episode offers its own stretch.
-        let own = try XCTUnwrap(intro())
-        XCTAssertEqual(own.start, 4, accuracy: 0.01)
-        XCTAssertEqual(own.end, 24, accuracy: 0.01)
+        XCTAssertTrue(offers(at: 5))
+        XCTAssertEqual(try XCTUnwrap(skipTarget(at: 5)), 24, accuracy: 0.01)
         for (index, start) in [(1, 12.0), (2, 1.0)] {
             load(index)
-            wait("the intro of episode \(index + 1)") { intro() != nil }
-            let found = try XCTUnwrap(intro())
-            XCTAssertEqual(found.start, start, accuracy: 1.5)
-            XCTAssertEqual(found.end, start + 20, accuracy: 1.5)
-            controls.localState.position = found.start + 1
-            series.tick()
-            XCTAssertEqual(series.skipShown, .offer(.intro))
+            wait("the intro of episode \(index + 1)") { offers(at: start + 1) }
+            XCTAssertEqual(try XCTUnwrap(skipTarget(at: start + 1)), start + 20, accuracy: 1.5)
         }
         // The episode without the opening offers nothing.
         load(3)
-        wait("the lookup") { series.intro.lookupRun == 0 }
-        XCTAssertNil(intro())
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertFalse(offers(at: 5))
         // Forget: the button goes at once and the mark stays gone, also for a file opened afterwards.
         load(1)
-        wait("the intro again") { intro() != nil }
+        wait("the intro again") { offers(at: 13) }
         series.forgetIntro()
-        XCTAssertNil(intro())
+        XCTAssertFalse(offers(at: 13))
         XCTAssertEqual(series.skipShown, .hidden)
         XCTAssertEqual(announced.last, Strings.text(.introCleared))
         XCTAssertFalse(series.introMenuState.hasMark)
         load(2)
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
-        XCTAssertNil(intro())
+        XCTAssertFalse(offers(at: 2))
         let marks = clips.data.appendingPathComponent("marks")
         XCTAssertTrue(((try? FileManager.default.contentsOfDirectory(atPath: marks.path)) ?? []).isEmpty)
     }
 
     func testMarkingAgainInTheOpenEpisodeReplacesTheRangeOnTheButton() throws {
         markFirst()
-        wait("the first range") { intro()?.end == 24 }
+        wait("the first range") { announced.last == foundIn() }
+        wait("the first range offered") { offers(at: 5) }
+        XCTAssertEqual(try XCTUnwrap(skipTarget(at: 5)), 24, accuracy: 0.01)
+        announced = []
         controls.localState.position = 4
         XCTAssertTrue(key("X"))
         controls.localState.position = 30
         XCTAssertTrue(key("X"))
-        wait("the new range") { intro()?.end == 30 }
-        XCTAssertEqual(try XCTUnwrap(intro()).start, 4, accuracy: 0.01)
-        XCTAssertEqual(series.skip.segments().filter { $0.kind == .intro }.count, 1)
-        wait("the second search") { series.intro.scanRun == 0 }
+        wait("the new range marked") { announced.contains(Strings.text(.introSearching)) }
+        XCTAssertTrue(offers(at: 5))
+        XCTAssertEqual(try XCTUnwrap(skipTarget(at: 5)), 30, accuracy: 0.01)
     }
 
     func testAnAnswerForAFileThatWasReplacedIsNotApplied() throws {
         markFirst()
-        wait("the search") { series.intro.scanRun == 0 }
+        wait("the search") { announced.last == foundIn() }
         // The second episode is replaced by a file of another size before it is opened: its kept answer is void.
         let path = clips.episodes[1]
         try Data(count: 10).write(to: URL(fileURLWithPath: path), options: .atomic)
-        series.intro.results[path] = (identity: "stale", found: IntroFound(start: 12, end: 32, votes: 9, partial: false))
         load(1)
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
-        XCTAssertNil(intro())
+        XCTAssertFalse(offers(at: 13))
     }
 
-    func testStoppingTheSearchSaysNothingMoreAndAppliesNothing() {
+    func testClosingTheSearchSaysNothingMoreAndAppliesNothing() {
         markFirst()
-        XCTAssertNotEqual(series.intro.scanRun, 0)
-        // The window closes, the app quits, a TV takes over or the file fails: the run stops and says nothing more.
-        series.introStop()
-        XCTAssertEqual(series.intro.scanRun, 0)
+        // The window closes, the app quits: the run stops and says nothing more.
+        series.closeIntro()
         RunLoop.main.run(until: Date().addingTimeInterval(3))
-        XCTAssertNotEqual(announced.last, Strings.format(.introFoundIn, ["found": "2", "total": "3"]))
+        XCTAssertNotEqual(announced.last, foundIn())
     }
 
     func testAnEpisodeOpenedInTheMiddleOfTheSearchGetsItsAnswer() {
         markFirst()
         load(1)
-        wait("the intro of the second episode") { intro() != nil }
-        wait("the end of the search") { series.intro.scanRun == 0 }
+        wait("the intro of the second episode") { offers(at: 13) }
+        wait("the end of the search") { announced.contains(foundIn()) }
     }
 
     func testNothingCanBeMarkedWithoutAnAudioTrack() {
@@ -235,6 +245,18 @@ final class SeriesIntroTests: XCTestCase {
         XCTAssertFalse(series.introMenuState.canMark)
         XCTAssertTrue(key("X"))
         XCTAssertEqual(announced.last, Strings.text(.introUnavailable))
-        XCTAssertNil(series.intro.pending)
+        XCTAssertNil(series.introMenuState.startAt)
+    }
+
+    func testAFileWhoseAudioTrackIsKnownLaterIsLookedUpThen() {
+        markFirst()
+        wait("the search") { announced.last == foundIn() }
+        // The file opens before the player says which audio track plays: nothing to look up yet.
+        load(1, selected: false)
+        XCTAssertTrue(series.session.introWanted())
+        XCTAssertFalse(offers(at: 13))
+        controls.localState.audioTrack = 1
+        series.introStateChanged()
+        wait("the intro of the second episode") { offers(at: 13) }
     }
 }

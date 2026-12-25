@@ -110,7 +110,7 @@ impl App {
         }
         self.cancel_photo_edit_opening();
         // Whoever opens a file is awake: no suspend or shut down after it.
-        self.end_countdown_cancelled("another file was requested");
+        self.series_file_requested();
         self.cancel_recent_resume();
         self.stop_recent_thumbs();
         self.loading = true;

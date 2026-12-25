@@ -82,6 +82,8 @@ final class ControlsController: NSObject {
     /// Keeps the picture on screen while a conversion is put in place, and lets it go (`VideoRenderer`).
     var onHoldPicture: (() -> UInt64?)?
     var onReleasePicture: ((UInt64) -> Void)?
+    /// The computer is about to suspend or shut down: the settings and the resume position are saved, as at quit.
+    var onPowerDown: (() -> Void)?
     /// Delays of the current file in seconds, as the core remembers them.
     var subtitleDelay = 0.0
     var audioDelay = 0.0
@@ -290,6 +292,7 @@ final class ControlsController: NSObject {
             speech.openRefused(loading: player?.loading ?? false)
             cast.fileLoaded(path: loaded.path)
             look.previewReplaced(loaded)
+            series.previewLoaded()
             if loaded.insta360Preview { osd(Strings.insta360Preview, severity: .warning) }
             return
         }
@@ -323,8 +326,10 @@ final class ControlsController: NSObject {
         abLoop = .off
         rotation = 0
         logColors = "off"
-        syncPlaylist()
+        syncPlaylist(tellSeries: false)
         series.fileLoaded(loaded)
+        // The parts of a split recording are known only now.
+        createdConvert?.soundChanged()
         subtitleDelay = 0
         audioDelay = 0
         checkRememberedDevice()
@@ -373,6 +378,7 @@ final class ControlsController: NSObject {
         info?.tracks = tracks
         refreshGear(force: true)
         speech.tracksChanged(tracks)
+        series.introStateChanged()
     }
 
     /// Settings the speech features changed in the core (the measured speed, the accepted notice, the service).
@@ -464,8 +470,8 @@ final class ControlsController: NSObject {
 
     /// A file was asked for, or the request ended without one: what waits for a settled file follows.
     func loadingChanged() {
-        // Whoever opens a file is awake: no suspend or shut down after it.
-        if player?.loading == true { series.cancelCountdown() }
+        // Whoever asks for a file, or is refused one, is awake: no suspend or shut down after it.
+        series.fileRequested()
         series.loadingChanged()
         createdPhoneRemote?.refresh()
         syncBar()
@@ -480,6 +486,7 @@ final class ControlsController: NSObject {
         localState = new
         if hasMedia, let path = new.path, SourceName.isAddress(path) { preview.stateChanged(new) }
         speech.stateChanged()
+        if old.path != new.path || old.audioTrack != new.audioTrack { createdConvert?.soundChanged() }
         // A new file is starting (playlist jump, auto-advance, open): the loop belonged to the old one.
         if abLoop != .off, old.path != new.path { abLoop = .off }
         // The local pause that goes with casting is not the user's: no glyph, and the TV's state rules the bar.
@@ -490,7 +497,10 @@ final class ControlsController: NSObject {
         }
         if hasMedia, old.slideshow != new.slideshow { slideshowChanged(running: new.slideshow) }
         if new.eofReached, !old.eofReached, !cast.isActive { showControls() }
-        if hasMedia, old.paused != new.paused || old.eofReached != new.eofReached { series.stateChanged(old: old) }
+        if hasMedia {
+            if old.paused != new.paused || old.eofReached != new.eofReached { series.stateChanged() }
+            series.introStateChanged()
+        }
         if let settling, abs(new.position - settling.target) < 1 || Date() > settling.until { self.settling = nil }
         createdPhotoEdit?.followPicture()
         syncBar()

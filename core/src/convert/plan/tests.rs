@@ -69,6 +69,7 @@ fn song() -> MediaFacts {
         audio: Vec::new(),
         cover: None,
         tags: Vec::new(),
+        tags_cut: false,
         chapters: Vec::new(),
         bytes: 160_000,
         video_facts: Default::default(),
@@ -139,6 +140,11 @@ fn a_song_becomes_wav() {
             lane: Lane::Light,
             lost: Vec::new(),
             seconds: Some(10.0),
+            whole: Some(Whole {
+                seconds: 10.0,
+                stream: 0,
+                end_tells: false,
+            }),
             bytes: Some(10 * 44_100 * 2 * 2 + ROOM),
             task: wav_args("0:0"),
         }
@@ -183,6 +189,7 @@ fn cover(codec: &str) -> Option<Cover> {
     Some(Cover {
         stream: Some("0:1".into()),
         codec: codec.into(),
+        bytes: None,
     })
 }
 
@@ -695,18 +702,207 @@ fn a_copy_is_no_bigger_than_its_source() {
 
 #[test]
 fn a_step_by_hand_is_what_the_batch_runs() {
-    let step = |format| {
+    let step = |facts: &MediaFacts, format| {
         let choice = Choice {
             format,
             quality: Quality::High,
         };
-        crate::convert::ffmpeg_step(&song(), choice, &caps())
+        let nothing = std::path::Path::new("nothing");
+        crate::convert::ffmpeg_step(facts, choice, &caps(), nothing, nothing).unwrap()
     };
     let planned = work(&song());
     let Task::Ffmpeg(args) = planned.task else {
-        panic!("{planned:?}");
+        panic!("{:?}", planned.task);
     };
-    assert_eq!(step(Format::Wav), Some((planned.lane, Some(args))));
+    let run = step(&song(), Format::Wav).unwrap();
+    assert_eq!(
+        (run.lane, run.args, run.input),
+        (planned.lane, Some(args), vec![])
+    );
+    // A title that is not ASCII is given on the standard input, so the step brings it.
+    let mut facts = song();
+    facts.tags = vec![("title".into(), "Città".into())];
+    let run = step(&facts, Format::Wav).unwrap();
+    let args = run.args.unwrap();
+    assert!(args.iter().any(|arg| arg == "pipe:0"), "{args:?}");
+    assert!(
+        String::from_utf8(run.input)
+            .unwrap()
+            .contains("title=Città")
+    );
     // What a batch does not convert has no step.
-    assert_eq!(step(Format::Jpg), None);
+    let mut facts = song();
+    facts.audio.clear();
+    facts.media.audio.clear();
+    assert!(step(&facts, Format::Mp3).is_none());
+}
+
+#[test]
+fn an_aiff_that_would_pass_4_gib_is_refused_before_it_is_written() {
+    let mut facts = song();
+    facts.audio[0].sample_rate = 192_000;
+    facts.audio[0].depth = 24;
+    // 4.6 GB of samples.
+    facts.media.duration = Some(4000.0);
+    for container in [
+        Container::Wav,
+        Container::Mp4,
+        Container::Matroska,
+        Container::Other("aiff".into()),
+        Container::Other("w64".into()),
+    ] {
+        facts.media.container = container.clone();
+        assert_eq!(
+            plan_to(&facts, Format::Aiff),
+            Plan::Refuse(Refusal::TooLong),
+            "{container:?}"
+        );
+    }
+    // The same for the sound of a video, from the track that can be read.
+    let mut film = facts.clone();
+    film.media.container = Container::Mp4;
+    film.media.video = Some(picture());
+    add_track(&mut film, 1, 2, 192_000, true);
+    film.audio[1].codec_name = "ac4".into();
+    film.video_facts.in_parts = vec![0, 1];
+    let mut reads = caps();
+    reads.decoders = [film.audio[0].codec_name.clone()].into();
+    let choice = Choice {
+        format: Format::Aiff,
+        quality: Quality::High,
+    };
+    let planned = plan_media(&film, choice, &reads, &EncoderCaps::default(), Some(1));
+    assert_eq!(planned, Plan::Refuse(Refusal::TooLong));
+    // What another container says of its length may be far from it: the file is measured once
+    // written.
+    for container in [
+        Container::Flac,
+        Container::Ogg,
+        Container::Other("mpegts".into()),
+    ] {
+        facts.media.container = container.clone();
+        assert!(
+            matches!(plan_to(&facts, Format::Aiff), Plan::Work(_)),
+            "{container:?}"
+        );
+    }
+    facts.media.container = Container::Wav;
+    // A WAV has a header for any size, and ALAC has that of 64 bits.
+    for format in [Format::Wav, Format::Alac] {
+        assert!(
+            matches!(plan_to(&facts, format), Plan::Work(_)),
+            "{format:?}"
+        );
+    }
+    // 3.5 GB.
+    facts.media.duration = Some(3000.0);
+    assert!(matches!(plan_to(&facts, Format::Aiff), Plan::Work(_)));
+}
+
+#[test]
+fn a_length_is_held_against_the_output_only_where_it_can_be_trusted() {
+    let whole = |facts: &MediaFacts| match plan_to(facts, Format::Mp3) {
+        Plan::Work(work) => work.whole,
+        other => panic!("{other:?}"),
+    };
+    let told = |facts: &MediaFacts| {
+        let whole = whole(facts).unwrap();
+        assert_eq!((whole.seconds, whole.stream), (10.0, 0));
+        whole.end_tells
+    };
+    let mut facts = song();
+    // Its header may count more than it holds.
+    assert!(!told(&facts));
+    for container in [
+        Container::Mp4,
+        Container::Wav,
+        Container::Other("aiff".into()),
+    ] {
+        facts.media.container = container.clone();
+        assert!(told(&facts), "{container:?}");
+    }
+    facts.media.container = Container::Mp4;
+    facts.chapters = chapters(&[0.0]);
+    assert!(!told(&facts));
+    facts.chapters.clear();
+    for container in [
+        Container::Mp3,
+        Container::Aac,
+        // Its length may count the time before its first sample.
+        Container::Ogg,
+        Container::Matroska,
+        Container::WebM,
+        Container::Other("mpegts".into()),
+    ] {
+        facts.media.container = container.clone();
+        // An MP3 into MP3 would be skipped.
+        facts.media.audio[0].codec = AudioCodec::Flac;
+        assert_eq!(whole(&facts), None, "{container:?}");
+    }
+    // The sound may end before the picture, or before another track.
+    facts.media.container = Container::Mp4;
+    facts.media.video = Some(picture());
+    assert_eq!(whole(&facts), None);
+    facts.media.video = None;
+    add_track(&mut facts, 1, 2, 44_100, false);
+    assert_eq!(whole(&facts), None);
+}
+
+#[test]
+fn a_cover_known_to_be_too_large_is_told_before_the_start() {
+    let mut facts = song();
+    facts.media.container = Container::Mp3;
+    facts.media.audio[0].codec = AudioCodec::Mp3;
+    let mut picture = cover("mjpeg").unwrap();
+    let told = |facts: &MediaFacts, format| arguments(facts, format).2;
+    for (bytes, lost_by_flac, lost_by_ogg) in [
+        (None, false, false),
+        (Some(1 << 20), false, false),
+        (Some(17 << 20), true, false),
+        (Some(33 << 20), true, true),
+    ] {
+        picture.bytes = bytes;
+        facts.cover = Some(picture.clone());
+        for (format, lost) in [
+            (Format::Flac, lost_by_flac),
+            (Format::Ogg, lost_by_ogg),
+            (Format::M4a, false),
+            (Format::Aiff, false),
+        ] {
+            let expected: &[Loss] = if lost { &[Loss::Cover] } else { &[] };
+            assert_eq!(told(&facts, format), expected, "{bytes:?} {format:?}");
+        }
+    }
+}
+
+#[test]
+fn the_album_artist_with_a_space_gets_its_usual_name() {
+    let mut facts = song();
+    facts.tags = vec![tag("ALBUM ARTIST", "Various")];
+    for format in [Format::M4a, Format::Alac, Format::Mp3] {
+        let Plan::Work(work) = plan_at(&facts, format, Quality::Medium) else {
+            panic!("{format:?}");
+        };
+        let Task::FfmpegFed { args, tags, .. } = work.task else {
+            panic!("{format:?}");
+        };
+        assert_eq!(tags, [tag("album_artist", "Various")], "{format:?}");
+        assert!(args.contains(&"ALBUM ARTIST=".into()), "{format:?}");
+        assert_eq!(work.lost, [], "{format:?}");
+    }
+    // A WAV has no place for it under any name.
+    assert_eq!(arguments(&facts, Format::Wav).2, [Loss::Tags]);
+}
+
+#[test]
+fn more_chapters_than_a_table_of_id3_counts_are_told_lost() {
+    let mut facts = song();
+    for (count, lost) in [(255, false), (256, true)] {
+        facts.chapters = chapters(&(0..count).map(f64::from).collect::<Vec<_>>());
+        for format in [Format::Mp3, Format::Aiff] {
+            let expected: &[Loss] = if lost { &[Loss::Chapters] } else { &[] };
+            assert_eq!(arguments(&facts, format).2, expected, "{count} {format:?}");
+        }
+        assert_eq!(arguments(&facts, Format::M4a).2, []);
+    }
 }

@@ -125,6 +125,7 @@ fn run(program: &Path, args: &[OsString]) -> Result<(), String> {
         &AtomicBool::new(false),
         &|_| {},
     )
+    .map(drop)
 }
 
 /// A WAV file with `seconds` of silence, 48 kHz 16-bit stereo. The bundled `ffmpeg` cannot make
@@ -254,7 +255,7 @@ fn n_a_and_cut_lines_are_ignored() {
 fn the_error_is_the_last_line_with_text_even_after_a_long_output() {
     let mut text = "noise\n".repeat(STDERR_LIMIT as usize / 2);
     text.push_str("C:\\a folder\\ x .wav: broken\r\n\n  \n");
-    let tail = read_tail(text.as_bytes(), STDERR_LIMIT, &mut Ended::default());
+    let (tail, _) = read_tail(text.as_bytes(), STDERR_LIMIT);
     assert_eq!(tail.len() as u64, STDERR_LIMIT);
     assert_eq!(last_line(&tail), "C:\\a folder\\ x .wav: broken");
     assert_eq!(last_line(b""), "");
@@ -273,9 +274,8 @@ fn a_line_of_subtitles_left_out_is_noticed_wherever_it_is_said() {
             ),
             ("Error decoding\n", false),
         ] {
-            let text = format!("{}{said}{noise}", "x".repeat(before));
-            let mut ended = Ended::default();
-            read_tail(text.as_bytes(), STDERR_LIMIT, &mut ended);
+            let text = format!("{}{said}{noise}", "x\n".repeat(before / 2));
+            let (_, ended) = read_tail(text.as_bytes(), STDERR_LIMIT);
             assert_eq!(ended.subtitles_lost, lost, "{before}");
         }
     }
@@ -410,7 +410,7 @@ fn a_slow_listener_is_not_a_stall() {
             }
         },
     );
-    assert_eq!(result, Ok(()));
+    assert_eq!(result, Ok(Ended::default()));
 }
 
 #[test]
@@ -975,4 +975,24 @@ fn an_older_ffmpeg_says_a_read_error_after_the_name_of_the_input() {
     ] {
         assert_eq!(read_error(other.as_bytes(), &args), None, "{other}");
     }
+}
+
+#[test]
+fn what_a_run_that_ends_well_could_not_do_is_heard() {
+    let heard = |text: &str| read_tail(text.as_bytes(), STDERR_LIMIT).1;
+    for undecoded in [
+        "[aist#0:0/flac @ 01] [dec:flac @ 02] Decoding error: Invalid data found when processing input\n",
+        "[dec:aac @ 02] Error submitting packet to decoder: Invalid data found when processing input\n",
+        "[in#0/ogg @ 01] Error during demuxing: Invalid data found when processing input\n",
+    ] {
+        assert!(heard(undecoded).undecoded, "{undecoded}");
+    }
+    // The last packet of PCM cut short: what is missing shows in the length.
+    let odd = "[aist#0:0/pcm_s16le @ 01] [dec:pcm_s16le @ 02] Decoding error: Invalid data found when processing input\n";
+    assert_eq!(heard(odd), Ended::default());
+    let picture = "[flac @ 01] Picture block too big 17287759 >= 16777216\r\n";
+    assert!(heard(picture).picture_dropped);
+    // Heard however much is said after it, past what is kept.
+    let long = format!("{picture}{}", "[aac @ 01] something\n".repeat(20_000));
+    assert!(heard(&long).picture_dropped);
 }

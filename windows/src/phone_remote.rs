@@ -217,7 +217,7 @@ impl App {
             can_next: self.can_step_file(true),
             audio: tracks(TrackKind::Audio),
             subtitles: tracks(TrackKind::Subtitle),
-            skip: self.series.skip_shown,
+            skip: self.series.session.skip_shown(),
             dialog_open: false,
         }
     }

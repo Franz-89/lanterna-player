@@ -188,6 +188,19 @@ pub enum IntroReport {
     NoMark { run: u64, path: PathBuf },
 }
 
+impl IntroReport {
+    /// The run the report belongs to.
+    pub fn run(&self) -> u64 {
+        match self {
+            Self::Marked { run, .. }
+            | Self::MarkFailed { run, .. }
+            | Self::Searched { run, .. }
+            | Self::ScanDone { run, .. }
+            | Self::NoMark { run, .. } => *run,
+        }
+    }
+}
+
 /// The callback the reports go to. It runs on a worker thread, with no lock held: it may call back
 /// into the session.
 pub type IntroReporter = Arc<dyn Fn(IntroReport) + Send + Sync>;

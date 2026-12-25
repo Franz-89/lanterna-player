@@ -30,7 +30,7 @@ pub use failure::*;
 pub use format::*;
 pub use lanes::Limits;
 pub use plan::{Lane, Loss};
-use plan::{Plan, Task, plan_media};
+use plan::{Plan, plan_media};
 pub use read::{AudioFacts, Chapter, Cover, DolbyVision, MediaFacts, Reader, VideoFacts};
 pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
 
@@ -196,20 +196,31 @@ fn parse_muxer_list(text: &str) -> HashSet<String> {
         .collect()
 }
 
-/// The lane a file with `facts` runs in and the `ffmpeg` arguments a batch puts between its input
-/// and its output; `None` when a batch does not convert it. The arguments are `None` where a batch
-/// does more than run one such command, as for a video or a file whose tags it writes itself.
+/// One run of `ffmpeg` as a batch makes it.
+pub struct Step {
+    pub lane: Lane,
+    /// What stands between the input and the output; `None` where a batch does more than one run, or
+    /// decides on the way, as for a video.
+    pub args: Option<Vec<OsString>>,
+    /// What it is given on its standard input; empty for most files.
+    pub input: Vec<u8>,
+}
+
+/// The run a batch makes for `source`, a file with `facts`; `None` when a batch does not convert
+/// it, and the failure of taking out a cover that goes in with the input, which a run of `ffmpeg`
+/// does here. It leaves out what a batch knows of an open file and what it asks before planning:
+/// the default sound track is taken, never the one heard, and nothing is known of a track that
+/// starts later than its file or has samples of more than 24 bits.
 pub fn ffmpeg_step(
     facts: &MediaFacts,
     choice: Choice,
     caps: &Capabilities,
-) -> Option<(Lane, Option<Vec<OsString>>)> {
+    ffmpeg: &Path,
+    source: &Path,
+) -> Result<Option<Step>, Failure> {
     match plan_media(facts, choice, caps, &EncoderCaps::default(), None) {
-        Plan::Work(work) => match work.task {
-            Task::Ffmpeg(args) => Some((work.lane, Some(args))),
-            Task::FfmpegFed { .. } | Task::Video(_) | Task::Gif(_) => Some((work.lane, None)),
-        },
-        Plan::Skip(_) | Plan::Refuse(_) => None,
+        Plan::Work(work) => batch::step(ffmpeg, source, work).map(Some),
+        Plan::Skip(_) | Plan::Refuse(_) => Ok(None),
     }
 }
 

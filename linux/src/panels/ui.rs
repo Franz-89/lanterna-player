@@ -254,6 +254,8 @@ impl Inner {
             m.panel = Some(panel);
             m.panel_open = true;
         });
+        // The buttons are under the panel: what they counted stands still.
+        self.series_prompts_covered();
         if !was_open {
             self.animate(Target::Panel, 1.0, theme::SETTINGS_FADE);
         }

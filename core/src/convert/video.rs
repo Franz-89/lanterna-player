@@ -1,9 +1,9 @@
 //! Videos: what becomes of each stream, copied or encoded.
 
-use super::audio::{no_decoder, sound_args};
+use super::audio::{UNHELD, is_alac, loses_tags, no_decoder, sound_args};
 use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
-use super::read::{Colour, Cover, DolbyVision, MediaFacts, usual_tag};
+use super::read::{Colour, Cover, DolbyVision, MediaFacts, is_lossless};
 use super::{Capabilities, Choice, Format, Quality, Refusal};
 use crate::cast::media::{AudioCodec, Container, Hdr, VideoCodec, VideoStream};
 use crate::media::encoders::{EncoderCaps, HwEncoder, OutVideo};
@@ -46,8 +46,6 @@ const PCM: [&str; 9] = [
 const MATROSKA_PCM: [&str; 3] = ["pcm_f64le", "pcm_alaw", "pcm_mulaw"];
 /// PCM of [`PCM`] that it does not take.
 const NOT_IN_MATROSKA: [&str; 2] = ["pcm_f32be", "pcm_f64be"];
-/// The usual tags the muxer of MOV writes no more.
-const NOT_IN_MOV: [&str; 5] = ["album_artist", "composer", "lyrics", "track", "disc"];
 /// The most pictures a second SVT-AV1 takes, and that count for the floor of the cap: more is mostly a
 /// mistake of the file.
 pub(super) const MOST_FPS: f64 = 240.0;
@@ -559,6 +557,7 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
         lane,
         lost,
         seconds: facts.media.duration,
+        whole: None,
         bytes,
         task: Task::Video(Box::new(VideoPlan {
             format,
@@ -644,19 +643,6 @@ fn encoded_bytes(facts: &MediaFacts, encode: &VideoEncode) -> u64 {
     }
 }
 
-/// Whether a usual tag of the source has no place in the video container `format`.
-fn loses_tags(facts: &MediaFacts, format: Format) -> bool {
-    let mov = format == Format::Mov;
-    if !mov && format != Format::Mp4 {
-        return false;
-    }
-    facts.tags.iter().any(|(name, _)| {
-        // Under another name than the usual one neither of the two writes it.
-        usual_tag(name)
-            .is_some_and(|tag| !name.eq_ignore_ascii_case(tag) || mov && NOT_IN_MOV.contains(&tag))
-    })
-}
-
 /// Whether a video is copied, at High: the format holds its codec and common devices play it.
 /// `pixels` is its pixel format, when known.
 fn copies_video(format: Format, picture: &VideoStream, pixels: Option<&str>) -> bool {
@@ -702,8 +688,7 @@ fn copies_audio(format: Format, codec: &AudioCodec, name: &str) -> bool {
         Format::Mp4 => matches!(codec, Aac | Mp3 | Ac3 | Eac3),
         Format::Mov => match codec {
             Aac | Ac3 => true,
-            Other(other) => other == "alac",
-            _ => pcm,
+            _ => pcm || is_alac(codec),
         },
         Format::Mkv => *codec != Pcm || matroska_pcm(name),
         Format::WebM => matches!(codec, Opus | Vorbis),
@@ -923,19 +908,12 @@ fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities, copy: bool) ->
             continue;
         }
         // At High what Matroska refuses of PCM stays without loss, as does what is not to be copied.
-        let lossless = match &stream.codec {
-            AudioCodec::Pcm => true,
-            AudioCodec::Flac => !copy,
-            AudioCodec::Other(name) => !copy && name == "alac",
-            _ => false,
-        };
+        let lossless = stream.codec == AudioCodec::Pcm || is_lossless(&track.codec_name);
         let container = match choice.format {
             Format::Mkv if choice.quality == Quality::High && lossless => Format::Flac,
             format => format,
         };
-        // Of a codec no format holds, nothing is copied.
-        let unheld = AudioCodec::Other(String::new());
-        let codec = if copy { &stream.codec } else { &unheld };
+        let codec = if copy { &stream.codec } else { &UNHELD };
         let sound = sound_args(track, codec, stream.channels, choice, container);
         if sound.copied {
             sounds.actions.push(AudioAction::Copy { stream: at });

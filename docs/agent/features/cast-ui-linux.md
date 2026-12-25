@@ -5,9 +5,9 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T11:24:18+01:00
+timestamp: 2026-12-25T17:45:05+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
-src_hash: 25bffdeef068
+src_hash: 2d7cd5c6ec84
 ---
 PURPOSE: connect the shared cast core to the GTK app, without the firewall step Windows has: search from the right interfaces, find an ffmpeg, run start/stop on workers and make the window a remote while a TV plays.
 ENTRY: `linux/src/cast.rs` (module root: `events`, `machine`, `media_keys`, `network`, `sleep_guard`, `state`); `linux/src/cast/ui.rs` and `cast/ui/{search,session,commands,bar}.rs` (`impl Inner`, the UI side) around core's `cast::session::Cast` (`CastState::mode`)
@@ -17,7 +17,7 @@ ENTRY: `linux/src/cast.rs` (module root: `events`, `machine`, `media_keys`, `net
 - events: `main_loop_sink` queues `CastEvent`s for the main loop (`cast/events.rs`) → `on_cast_event`; transport commands in `cast/ui/commands.rs`; media keys (MPRIS) routed by `cast/media_keys.rs` (`MediaKey`)
 FLOW:
 1. Search: first 3 s after launch, then every 5 min while not casting, refreshed before the list opens (button 10 s, menus 60 s). `search_addresses()` → `CastEvent::Devices`; the main loop stores the remembered TVs in settings.
-2. `start_cast`: not while casting, with no media, for an address, or after close; the `Request` takes `find_ffmpeg()`, prefs (`cast_quality`, tracks, `keep_sub_style`) and the shared `LanHttp`. Once started it stops the subtitle alignment, the intro workers (`intro_closed`), speech generation and translation (they do not come back by themselves); 1 s tick timer.
+2. `start_cast`: not while casting, with no media, for an address, or after close; the `Request` takes `find_ffmpeg()`, prefs (`cast_quality`, tracks, `keep_sub_style`) and the shared `LanHttp`. Once started it stops the subtitle alignment, the intro workers (`series_cast_started`), speech generation and translation (they do not come back by themselves); 1 s tick timer.
 3. The worker is core's (features/cast-session): encoders (≈ 0.3 s on a PC, up to ≈ 5 s in a VM) and the `subtitles` filter (libass, for burnt-in subtitles) are found out once per ffmpeg. `Failure::NoFfmpeg` → "Install FFmpeg to cast this file" (key `cast_no_ffmpeg`).
 4. Reports go to `Cast::report` with `loading > 0` (a cast that ends while another file opens does not move that file); `message_text` and `phase_key` (`cast/machine.rs`) give the i18n keys and how serious a message is.
 5. While casting a `SleepGuard` (the reason it shows is its argument; the conversion of files holds one too) holds a GTK `SUSPEND` inhibitor for the whole cast (portal inside the Flatpak); the screen may blank because the local video is paused. Exit waits ≤ `STOP_WAIT` 3.2 s for the TV to stop, 1 s when the session ends.
@@ -30,7 +30,7 @@ RULES:
 - ffmpeg lookup `pick_ffmpeg`: executable `ffmpeg` beside the program (a bundled build), else the first on `PATH` (Flatpak: `/app/bin/ffmpeg`). None: a file the TV plays as it is (direct) still casts; any conversion is refused with `NoFfmpeg`.
 - "Keep subtitle style" (burn ASS into the video) is shown for ASS/SSA tracks only and greyed when there is no H.264 encoder or no `subtitles` filter; cast then converts without burning.
 - Encoder expectations (core): VA-API first (Intel gets `tonemap_vaapi`), NVENC, then `libx264`/`libopenh264`. The Flatpak ffmpeg has no software H.264 encoder (licence), so there a GPU encoder is required for conversion.
-- `start_cast` gives back a running sleep-timer fade (`restore_volume`) and sends the user's own volume to the TV.
+- `start_cast` calls `series_cast_started` (the session gives back a running sleep-timer fade, stops the intro search, cancels a power countdown) and sends the user's own volume to the TV.
 GOTCHAS:
 - Firewall: nothing prompts. The TV must reach a TCP port above 1024 and SSDP answers return on a UDP port above 1024; firewalld's `public` zone blocks them (Fedora Workstation's default zone allows 1025-65535). A blocked cast shows the `no_connection` notice after 8 s.
 - A VPN or container bridge with an unusual name can be picked as an interface and hide the real LAN: extend `VIRTUAL_PREFIXES`.

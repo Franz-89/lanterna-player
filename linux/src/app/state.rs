@@ -283,7 +283,7 @@ pub fn stop_convert() {
 pub fn stop_speech() {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
         inner.cancel_subtitle_sync(false);
-        inner.intro_closed();
+        inner.series.borrow_mut().session.close_intro();
         inner.speech_shutdown();
     }
 }
@@ -411,6 +411,7 @@ impl Controls {
         let empty_shown = inner.empty.is_shown();
         inner.layer.with(|m| m.empty = empty_shown);
         ACTIVE.with(|a| *a.borrow_mut() = Rc::downgrade(&inner));
+        inner.series_attach_intro();
         inner.connect();
         inner.install_menus();
         inner.install_cast();

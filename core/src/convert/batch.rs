@@ -10,7 +10,7 @@ use std::fs;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -61,6 +61,9 @@ const MOST_DECODER_HANGS: usize = 2;
 const READING: f64 = 0.75;
 /// The most the whole batch counts for until it has ended.
 const NEARLY: f32 = 0.999;
+/// The most seconds a whole output may stop short of the length of its source: encoders leave out
+/// some priming, and the last report may come before the last packet.
+const SHORT: f64 = 0.5;
 
 /// What a batch works with.
 pub struct Tools {
@@ -173,6 +176,12 @@ pub(crate) trait Writer: Send + Sync {
         Ok(true)
     }
 
+    /// How many seconds of sound can be decoded from the stream `stream` of `source`, which takes
+    /// a run through all of it; `None` when that cannot be told.
+    fn decoded(&self, _source: &Path, _stream: i64, _cancel: &AtomicBool) -> Option<f64> {
+        None
+    }
+
     /// Whether new files can go into `folder`; a `chosen` one has to be there.
     fn can_write(&self, folder: &Path, chosen: bool) -> bool {
         (!chosen || folder.is_dir()) && is_writable(folder)
@@ -261,52 +270,67 @@ impl Writer for Ffmpeg {
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<Vec<Loss>, Unmade> {
         let program = self.program()?;
-        let mut lost = Vec::new();
-        let mut input: Vec<Arc<[u8]>> = Vec::new();
-        let between = match task {
-            Task::Gif(gif) => {
-                return self.gif(program, gif, source, output, cancel, on_time);
-            }
+        match task {
+            Task::Gif(gif) => return self.gif(program, gif, source, output, cancel, on_time),
             Task::Video(plan) => {
                 return self.video(program, plan, source, output, cancel, on_time);
             }
-            Task::Ffmpeg(args) => args,
-            Task::FfmpegFed {
-                args,
-                tags,
-                sections,
-                picture,
-            } => {
-                match picture {
-                    Some(picture) => {
-                        let (file, taken) = self
-                            .pictures
-                            .metadata(program, source, picture, STALL, cancel)?;
-                        lost.extend((!taken).then_some(Loss::Cover));
-                        input.push(file);
-                    }
-                    None => input.push(cover::NO_PICTURE.as_bytes().into()),
-                }
-                input.push(cover::metadata_lines(tags).into_bytes().into());
-                input.push(sections.as_bytes().into());
-                args
-            }
-        };
+            Task::Ffmpeg(_) | Task::FfmpegFed { .. } => {}
+        }
         let stall = stall_of_a_sound(fs::metadata(source).map_or(0, |m| m.len()));
+        let Fed {
+            between,
+            input,
+            mut lost,
+        } = fed(program, &self.pictures, task, source, cancel)?;
         let mut args = vec![OsString::from("-i"), file_arg(source)];
         args.extend_from_slice(between);
         args.push(file_arg(output));
-        (self.run)(
-            program,
-            &args,
-            &input,
-            stall,
-            cancel,
-            &|_| Some(stall),
-            on_time,
-        )
-        .map_err(unmade)?;
+        let start = |args: &[OsString]| {
+            let on_picture = |_: f64| Some(stall);
+            (self.run)(program, args, &input, stall, cancel, &on_picture, on_time)
+        };
+        let mut run = start(&args);
+        // A picture that is none, and so has no size, stops the header of some formats: the song
+        // is then made without it.
+        let no_header = matches!(&run, Err(error) if NO_HEADER.iter().any(|w| error.contains(w)));
+        if no_header && args.iter().any(|arg| arg == "attached_pic") {
+            args.insert(args.len() - 1, OsString::from("-vn"));
+            run = start(&args);
+            lost.push(Loss::Cover);
+        }
+        let ended = run.map_err(unmade)?;
+        lost.extend(ended.picture_dropped.then_some(Loss::Cover));
+        lost.extend(ended.undecoded.then_some(Loss::Damaged));
         Ok(lost)
+    }
+
+    fn decoded(&self, source: &Path, stream: i64, cancel: &AtomicBool) -> Option<f64> {
+        let stall = stall_of_a_sound(fs::metadata(source).map_or(0, |m| m.len()));
+        // Timed by the count of the samples, so that the last time reported says how many there
+        // were; the file itself goes nowhere.
+        let mut args = vec![OsString::from("-i"), file_arg(source)];
+        let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        let rest = [
+            "-map",
+            &format!("0:{stream}"),
+            "-filter:a",
+            "asetpts=N/SR/TB",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            null,
+        ];
+        args.extend(rest.map(OsString::from));
+        let reached = AtomicU64::new(0);
+        let on_time = |time: f64| {
+            reached.fetch_max(time.to_bits(), Ordering::Relaxed);
+        };
+        let on_picture = |_: f64| Some(stall);
+        let program = self.program().ok()?;
+        (self.run)(program, &args, &[], stall, cancel, &on_picture, &on_time).ok()?;
+        Some(f64::from_bits(reached.into_inner()))
     }
 }
 
@@ -416,6 +440,94 @@ impl Ffmpeg {
         lost.extend(ended.subtitles_lost.then_some(Loss::Subtitles));
         Ok(lost)
     }
+}
+
+/// What a task asks of one run of `ffmpeg`.
+struct Fed<'a> {
+    /// The arguments between the input and the output.
+    between: &'a [OsString],
+    /// The parts of its standard input.
+    input: Vec<Arc<[u8]>>,
+    /// What is found, only now, not to be in it.
+    lost: Vec<Loss>,
+}
+
+/// Makes what `task` gives `ffmpeg` besides the source; a cover is taken out of it by a run.
+fn fed<'a>(
+    program: &Path,
+    pictures: &Pictures,
+    task: &'a Task,
+    source: &Path,
+    cancel: &AtomicBool,
+) -> Result<Fed<'a>, Failure> {
+    let mut lost = Vec::new();
+    let mut input: Vec<Arc<[u8]>> = Vec::new();
+    let between = match task {
+        Task::Ffmpeg(args) => args,
+        Task::FfmpegFed {
+            args,
+            tags,
+            sections,
+            picture,
+        } => {
+            match picture {
+                Some(picture) => {
+                    let (file, taken) =
+                        pictures.metadata(program, source, picture, STALL, cancel)?;
+                    lost.extend((!taken).then_some(Loss::Cover));
+                    input.push(file);
+                }
+                None => input.push(cover::NO_PICTURE.as_bytes().into()),
+            }
+            input.push(cover::metadata_lines(tags).into_bytes().into());
+            input.push(sections.as_bytes().into());
+            args
+        }
+        // They have runs of their own.
+        Task::Video(_) | Task::Gif(_) => &[][..],
+    };
+    Ok(Fed {
+        between,
+        input,
+        lost,
+    })
+}
+
+/// What `ffmpeg` says of an output whose header cannot be written.
+const NO_HEADER: [&str; 2] = ["Could not write header", "received no packets"];
+
+/// The run of `work` for [`super::ffmpeg_step`].
+pub(super) fn step(program: &Path, source: &Path, work: Work) -> Result<super::Step, Failure> {
+    let cancel = AtomicBool::new(false);
+    let pictures = Pictures::default();
+    let run = fed(program, &pictures, &work.task, source, &cancel)?;
+    let one_run = matches!(&work.task, Task::Ffmpeg(_) | Task::FfmpegFed { .. });
+    Ok(super::Step {
+        lane: work.lane,
+        args: one_run.then(|| run.between.to_vec()),
+        input: run
+            .input
+            .iter()
+            .flat_map(|part| part.iter().copied())
+            .collect(),
+    })
+}
+
+/// Whether an output that reached `reached` seconds, of a source that lasts `whole`, lacks some of
+/// it. No report at all tells nothing.
+fn ends_early(whole: f64, reached: f64) -> bool {
+    reached > 0.0 && whole - reached > SHORT
+}
+
+/// The losses known before the run and those found by it, each once.
+fn once_each(known: &[Loss], found: Vec<Loss>) -> Vec<Loss> {
+    let mut lost = known.to_vec();
+    for loss in found {
+        if !lost.contains(&loss) {
+            lost.push(loss);
+        }
+    }
+    lost
 }
 
 /// How long a run that takes the sound of `bytes` of source may stand still. The sound of a film may
@@ -813,7 +925,7 @@ struct Running {
 
 enum Step {
     Read(usize, Reservation),
-    Convert(Job),
+    Convert(Box<Job>),
 }
 
 /// What has happened, read by the interface and by the thread that reports.
@@ -1014,7 +1126,7 @@ fn work(leaving: Leaving, journal: Arc<Journal>) {
     while let Some(step) = shared.take() {
         match step {
             Step::Read(index, reservation) => shared.plan(index, reservation, &mut reader),
-            Step::Convert(job) => shared.convert(job, &journal),
+            Step::Convert(job) => shared.convert(*job, &journal),
         }
     }
 }
@@ -1092,7 +1204,7 @@ impl Shared {
                     need: needs[next],
                     shared: !running.is_empty(),
                 });
-                return Some(Step::Convert(job));
+                return Some(Step::Convert(Box::new(job)));
             }
             let light = running.iter().filter(|need| need.lane == Lane::Light);
             if queue.reading + light.count() < self.limits.light
@@ -1167,13 +1279,8 @@ impl Shared {
         let open = self.heard.as_ref().filter(|(at, _)| at.contains(&index));
         let heard = open.map(|&(_, stream)| stream);
         let mut facts = facts?;
-        // A video keeps the times of its tracks and a GIF has no sound, so nothing is asked
-        // about them.
-        let format = self.choice(*kind).format;
-        if !format.is_video() && format != Format::Gif {
-            self.ask_about_the_track(source, heard, capabilities, &mut facts)?;
-        }
         let choice = self.choice(*kind);
+        self.ask_about_the_track(source, choice.format, heard, capabilities, &mut facts)?;
         let encoders = match choice.format.is_video() {
             true => self.writer.encoders(&self.cancel)?,
             false => EncoderCaps::default(),
@@ -1181,11 +1288,13 @@ impl Shared {
         Ok(plan_media(&facts, choice, capabilities, &encoders, heard))
     }
 
-    /// Asks `ffmpeg` about the track to convert, for when it starts, of a file where that can be after the file does: one
-    /// with a picture or with other tracks. A song is not asked about.
+    /// Asks `ffmpeg` when the track to convert starts, in a file where that can be later than the
+    /// file itself does: one with a picture or with more tracks, that becomes sound in `format`. A
+    /// song is not asked about.
     fn ask_about_the_track(
         &self,
         source: &Path,
+        format: Format,
         heard: Option<i64>,
         capabilities: &Capabilities,
         facts: &mut MediaFacts,
@@ -1193,7 +1302,8 @@ impl Shared {
         let Some(program) = &self.tools.ffmpeg else {
             return Ok(());
         };
-        if facts.media.video.is_none() && facts.audio.len() < 2 {
+        let sound = Format::all_for(Kind::Audio).contains(&format);
+        if !sound || facts.media.video.is_none() && facts.audio.len() < 2 {
             return Ok(());
         }
         let duration = facts.media.duration;
@@ -1225,17 +1335,11 @@ impl Shared {
                 Ok((path, found)) => {
                     let original = fs::metadata(&self.files[index].0).map_or(0, |m| m.len());
                     let made = fs::metadata(&path).map_or(0, |m| m.len());
-                    let mut lost = job.work.lost;
-                    for loss in found {
-                        if !lost.contains(&loss) {
-                            lost.push(loss);
-                        }
-                    }
                     let kind = self.files[index].1;
                     let outcome = Outcome::Made {
                         not_smaller: not_smaller(self.choice(kind), kind, original, made),
                         without_card: matches!(&job.work.task, Task::Video(plan) if plan.stands_in()),
-                        lost,
+                        lost: once_each(&job.work.lost, found),
                         path,
                     };
                     self.end(index, outcome);
@@ -1384,12 +1488,15 @@ impl Shared {
         }
         let file = Unfinished::create(&job.reservation, journal)
             .map_err(|failure| at_destination(source, failure))?;
+        // How far the output got, in the seconds `ffmpeg` last reported.
+        let reached = AtomicU64::new(0);
         let on_time = |time: f64| {
+            reached.fetch_max(time.to_bits(), Ordering::Relaxed);
             if let Some(seconds) = job.work.seconds.filter(|&s| s > 0.0) {
                 self.advance(job.index, (time / seconds) as f32);
             }
         };
-        let found = self
+        let mut found = self
             .writer
             .write(&job.work.task, source, file.path(), &self.cancel, &on_time)
             .map_err(|unmade| match unmade {
@@ -1408,12 +1515,34 @@ impl Shared {
                 }
                 unmade => unmade,
             })?;
+        let format = self.choice(self.files[job.index].1).format;
+        if fs::metadata(file.path()).is_ok_and(|m| audio::past_limit(format, m.len())) {
+            return Err(Failure::Refused(Refusal::TooLong).into());
+        }
         // A program that ended well may have read only a part of it.
         if is_gone(source) {
             return Err(Failure::Missing.into());
         }
         if self.cancelled() {
             return Err(Failure::Cancelled.into());
+        }
+        let undecoded = found.contains(&Loss::Damaged);
+        found.retain(|&loss| loss != Loss::Damaged);
+        if let Some(whole) = job.work.whole {
+            let reached = f64::from_bits(reached.into_inner());
+            // What `ffmpeg` could not decode may be no sound at all, as a tag after it is: the
+            // sound is then counted.
+            let damaged = match undecoded {
+                true => self
+                    .writer
+                    .decoded(source, whole.stream, &self.cancel)
+                    .is_none_or(|decoded| whole.seconds - decoded > SHORT),
+                false => whole.end_tells && ends_early(whole.seconds, reached),
+            };
+            found.extend(damaged.then_some(Loss::Damaged));
+            if self.cancelled() {
+                return Err(Failure::Cancelled.into());
+            }
         }
         let path = file
             .publish()

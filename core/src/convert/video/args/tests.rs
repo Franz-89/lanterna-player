@@ -213,6 +213,7 @@ fn each_sound_track_has_its_own_arguments() {
 fn the_cover_is_a_stream_of_mp4_and_a_file_of_matroska() {
     let mut facts = film();
     facts.cover = Some(Cover {
+        bytes: None,
         stream: Some("0:3".into()),
         codec: "mjpeg".into(),
     });
@@ -269,6 +270,7 @@ fn the_card_reads_only_the_hevc_above_1080p_that_it_encodes() {
         lane: Lane::Hardware,
         lost: Vec::new(),
         seconds: None,
+        whole: None,
         bytes: None,
         task: Task::Video(Box::new(large.clone())),
     };

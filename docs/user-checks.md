@@ -404,15 +404,18 @@ Work on copies of your photos.
 
 ## Conversion of sound (all platforms)
 
-These need the conversion panel, which no app shows yet.
+A release build shows the "Convert…" entry only when started with `LANTERNA_CONVERT=1`.
 
 - [ ] Convert an album of FLAC files with covers to MP3: every file has its title, artist, track number and cover, the album plays in order and nothing is heard wrong at the start or the end of a song.
 - [ ] Convert an audiobook with chapters to M4A (WAV and FLAC hold no chapters): the chapters are there with their names, jumping to one starts at the right words, and the length is that of the original.
-- [ ] Convert the sound of a film whose sound starts later than its picture to WAV and to M4A: the new file begins with silence, lasts as long as the film, and in M4A a chapter starts at the same words as in the film.
+- [ ] Convert the sound of a film whose sound starts later than its picture to WAV and to M4A at Medium (at High an AAC sound is copied, without the silence): the new file begins with silence, lasts as long as the film, and in M4A a chapter starts at the same words as in the film.
 - [ ] With a split camera recording open from its first part and a sound track that is not the default playing, add only a later part to the list and convert it: it has the track you were hearing.
-- [ ] Convert the sound of a film with several sound tracks while one that is not the default plays: the new file has the track you were hearing, and a chapter falls where it does in the film.
+- [ ] Convert the sound of a film with several sound tracks to M4A while one that is not the default plays: the new file has the track you were hearing, and a chapter falls where it does in the film.
+- [ ] With the conversion panel open on that film, change its sound track, then press "Convert": the new file has the track chosen last.
 - [ ] Open some of the new files (MP3, M4A, Opus, FLAC) in Windows Media Player or Music: they play, seek, and show title and cover.
 - [ ] Copy the same files to a phone: they play, with their tags, cover and, for the audiobook, chapters.
+- [ ] Convert a file whose sound is HE-AAC v2 (stereo made from one channel, as some web radio recordings are) to WAV and to MP3: the new file is stereo, at the right speed and pitch, and as long as the original.
+- [ ] Convert the sound of a real TV recording (a TS with breaks in its signal) to M4A and to WAV: it converts, it is as long as the recording or the end says it was damaged, and the sound is still with the picture's times at the end.
 
 ## After the code audit: rules moved into core (all platforms)
 
@@ -484,6 +487,18 @@ Linux (tried on a virtual screen, not on a real desktop):
 - [ ] Linux and macOS: with the gear panel open, change the sleep timer from the phone or a key: the row in the panel follows.
 - [ ] Repeat one file on the three apps: it starts again at the end; turned off, the next file plays.
 - [ ] Unplug the chosen audio output while playing, then plug it back: the sound moves to the default output with a message, then returns.
+
+### Series and sleep timer: the same on the three apps
+
+Run these on Windows, macOS and Linux with `samples/series/` (the checks above give the details of each button).
+
+- [ ] Skip with Undo: set the skip mode to Automatic and let the recap of E01 be skipped; press Undo (or X): playback goes back to the start of the chapter, and the button does not come back for it.
+- [ ] Let the credits of E01 run: the "Next episode" button fills and E02 starts; repeat and press Esc: playback stops at the end of E01 and the skip button for the credits returns.
+- [ ] Sleep timer of 1 minute with "Then pause": it pauses, the countdown and skip buttons stay hidden; resume playback with the key: they work again. Set "End of this file" at the end of E01 with "Then pause": it pauses and E02 does not start, whatever you do for the next seconds. Resume: the next episode does not start by itself either.
+- [ ] Sleep timer with "Then suspend" (or shut down): the question counts 30 s and the notice shows the seconds. Cancel keeps the computer on; run it again and press Esc: the same; then let it run out, or press "Do it now". Windows leaves the text of the dialog unchanged, the other two update it.
+- [ ] Play a video for a minute, set the timer to suspend (or shut down) and let it go (shutdown: save your work first). After waking or starting again, open the same file: it resumes where it was, the volume is the one before the fade, and "Recent files" shows the same position.
+- [ ] Mark the intro in E01 (Shift+X twice), then open E02: its intro button appears within a second; after "Forget the intro" it is gone in both. Do it with the intro-by-sound sample on each system.
+- [ ] Cast the first of two files chosen together to a TV: at its end the second starts on the TV; with a speech question open at that moment it waits for the answer.
 
 ### Casting to a real TV (any platform)
 

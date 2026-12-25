@@ -1,5 +1,5 @@
-//! What `ffmpeg` says of a sound track that libmpv does not: how long after its file it starts,
-//! and how wide its samples are.
+//! What `ffmpeg` says of a file that libmpv does not: how long after it a sound track starts, how wide
+//! its samples are, and whether the picture is turned by a matrix.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -7,7 +7,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::Failure;
-use crate::common::process::{CANCELLED, file_arg, run_stderr_cancellable};
+use crate::common::priority;
+use crate::common::process::{CANCELLED, children, file_arg, run_stderr_spawned};
 
 #[cfg(test)]
 mod tests;
@@ -40,23 +41,13 @@ pub(super) fn ask(
     duration: Option<f64>,
     cancel: &AtomicBool,
 ) -> Result<Said, Failure> {
-    let mut args: Vec<OsString> = ["-nostdin", "-hide_banner"].map(OsString::from).to_vec();
-    args.extend(LOOK.map(OsString::from));
-    args.push("-i".into());
-    args.push(file_arg(source));
-    // With no output it ends with an error, after saying what the file holds.
-    match run_stderr_cancellable(program, &args, TIMEOUT, cancel) {
-        Ok(header) => Ok(Said {
+    // A file that cannot be read fails in the run that converts it.
+    Ok(
+        header(program, source, &LOOK, cancel)?.map_or_else(Said::default, |header| Said {
             delay: late(&header, stream, duration),
             over_24_bits: over_24_bits(&header, stream),
         }),
-        Err(e) if e == CANCELLED => Err(Failure::Cancelled),
-        // A file that cannot be read fails in the run that converts it.
-        Err(e) => {
-            log::warn!("convert: cannot ask about a sound track: {e}");
-            Ok(Said::default())
-        }
-    }
+    )
 }
 
 /// Whether `source` turns or mirrors its picture by a matrix, which `ffmpeg` applies when it
@@ -66,21 +57,37 @@ pub(super) fn has_display_matrix(
     source: &Path,
     cancel: &AtomicBool,
 ) -> Result<bool, Failure> {
-    let mut args: Vec<OsString> = ["-nostdin", "-hide_banner", "-i"]
-        .map(OsString::from)
-        .to_vec();
+    let header = header(program, source, &[], cancel)?.unwrap_or_default();
+    // Older versions write the name as one word.
+    let header = header.to_ascii_lowercase();
+    Ok(header.contains("display matrix") || header.contains("displaymatrix"))
+}
+
+/// What `ffmpeg` says that `source` holds, read with the options `look`; `None` when it does not in
+/// time. It runs at the priority of the run that converts.
+fn header(
+    program: &Path,
+    source: &Path,
+    look: &[&str],
+    cancel: &AtomicBool,
+) -> Result<Option<String>, Failure> {
+    let mut args = vec![OsString::from("-nostdin"), "-hide_banner".into()];
+    args.extend(look.iter().map(OsString::from));
+    args.push("-i".into());
     args.push(file_arg(source));
-    match run_stderr_cancellable(program, &args, TIMEOUT, cancel) {
-        // Older versions write the name as one word.
-        Ok(header) => {
-            let header = header.to_ascii_lowercase();
-            Ok(header.contains("display matrix") || header.contains("displaymatrix"))
-        }
+    // With no output it ends with an error, after saying what the file holds.
+    let said = run_stderr_spawned(program, &args, TIMEOUT, cancel, |command| {
+        priority::lower_child(command);
+        let child = command.spawn()?;
+        children::adopt(&child);
+        Ok(child)
+    });
+    match said {
+        Ok(header) => Ok(Some(header)),
         Err(e) if e == CANCELLED => Err(Failure::Cancelled),
-        // A file that cannot be read fails in the run that converts it.
         Err(e) => {
-            log::warn!("convert: cannot ask how a picture is turned: {e}");
-            Ok(false)
+            log::warn!("convert: cannot ask what a file holds: {e}");
+            Ok(None)
         }
     }
 }

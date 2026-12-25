@@ -355,7 +355,7 @@ impl Inner {
             can_next: self.can_step_file(true),
             audio: of(TrackKind::Audio),
             subtitles: of(TrackKind::Subtitle),
-            skip: self.series.borrow().skip_shown,
+            skip: self.series.borrow().session.skip_shown(),
             dialog_open: self.dialog_blocks_keys(),
         }
     }

@@ -560,6 +560,7 @@ fn a_plan_with_no_end_is_given_up() {
             task: Task::Video(Box::new(into_av1())),
             lost: Vec::new(),
             seconds: None,
+            whole: None,
             bytes: None,
         };
         for _ in 0..4 * MOST_TURNS {
@@ -578,7 +579,7 @@ fn a_plan_with_no_end_is_given_up() {
         });
         let journal = Journal::open(&bench.tools().cache_dir).unwrap();
         while let Some(Step::Convert(job)) = shared.take() {
-            shared.convert(job, &journal);
+            shared.convert(*job, &journal);
         }
         assert_eq!(lock(&lab.calls).len(), MOST_TURNS);
         assert_eq!(lock(&shared.board).done, 1);

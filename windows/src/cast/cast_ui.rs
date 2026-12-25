@@ -261,13 +261,11 @@ impl App {
             return;
         };
         // The cast really starts: whoever casts is awake, and a fade gives the volume back.
-        self.end_countdown_cancelled("a cast started");
-        self.restore_volume();
+        self.series_cast_started();
         // Casting and the speech work compete for the same disk, ffmpeg and graphics card: whatever generates
         // or translates subtitles stops (with its servers), and does not come back by itself.
         self.speech_tell(crate::speech::Input::StopAll);
         self.cancel_subtitle_sync(false);
-        self.intro_closed();
         self.cast.sleep = Some(SleepGuard::new(Hold::System));
         self.convert_playing();
         // SAFETY: plain timer call on our own window.

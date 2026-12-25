@@ -114,6 +114,8 @@ extension AppDelegate {
     /// the error pill says why nothing opened. With nothing playing the empty state is already showing.
     func openRefused(_ message: String, notice: String = Strings.cannotOpen) {
         Log.error(message)
+        // Whoever asks for a file is awake: no suspend or shut down after it.
+        controls.series.fileRequested()
         controls.showError(notice)
     }
 

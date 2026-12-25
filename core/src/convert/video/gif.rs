@@ -159,6 +159,7 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
         lost,
         seconds: Some(seconds),
         // A low guess: how well a picture packs is not known.
+        whole: None,
         bytes: Some(drawn / 16),
         task: Task::Gif(Gif {
             stream,

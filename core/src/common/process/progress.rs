@@ -205,38 +205,61 @@ fn read_progress(out: ChildStdout, reports: &Sender<Report>) {
     }
 }
 
-/// What ffmpeg says of a line of subtitles it leaves out: one that is not UTF-8, in the words of every
-/// version, and any other in those of the newer ones. The run ends well all the same.
-const LINE_LEFT_OUT: [&[u8]; 2] = [
-    b"Invalid UTF-8 in decoded subtitles",
-    b"Error decoding subtitles",
-];
-
-/// What a run that ended well did not do.
+/// What a run that ended well did not do with all of what it was given.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Ended {
     /// Lines of subtitles were left out.
     pub subtitles_lost: bool,
+    /// Some of an input could not be decoded or taken apart.
+    pub undecoded: bool,
+    /// A picture was too large for the output, which is without it.
+    pub picture_dropped: bool,
 }
 
-/// The last `limit` bytes of `err`, read to its end: the reason of a failure comes last. `ended` is told
-/// what is said on the way.
-fn read_tail(mut err: impl Read, limit: u64, ended: &mut Ended) -> Vec<u8> {
+impl Ended {
+    fn read(&mut self, line: &[u8]) {
+        let line = String::from_utf8_lossy(line);
+        let says = |words: &[&str]| words.iter().any(|said| line.contains(said));
+        // A line that is not UTF-8, in the words of every version, and any other in those of the
+        // newer ones.
+        self.subtitles_lost |= says(&[
+            "Invalid UTF-8 in decoded subtitles",
+            "Error decoding subtitles",
+        ]);
+        // PCM has no packet to lose but a last one cut short.
+        self.undecoded |= says(&[
+            "] Decoding error: ",
+            "] Error submitting packet to decoder: ",
+            "] Error during demuxing: ",
+        ]) && !line.contains("[dec:pcm_");
+        self.picture_dropped |= line.contains("] Picture block too big");
+    }
+}
+
+/// The longest line looked at; FFmpeg's own are far shorter, but it may quote a tag.
+const LINE: usize = 4096;
+
+/// The last `limit` bytes of `err`, read to its end: the reason of a failure comes last. With it,
+/// what any of its lines says of an output that is not whole.
+fn read_tail(mut err: impl Read, limit: u64) -> (Vec<u8>, Ended) {
     let limit = limit as usize;
     let mut tail = Vec::new();
+    let mut ended = Ended::default();
+    let mut line = Vec::new();
     let mut chunk = [0; 4096];
     loop {
         match err.read(&mut chunk) {
             Ok(0) => break,
             Ok(read) => {
-                // The words may be in two chunks.
-                let before = tail.len();
                 tail.extend_from_slice(&chunk[..read]);
-                ended.subtitles_lost |= LINE_LEFT_OUT.iter().any(|&words| {
-                    tail[before.saturating_sub(words.len())..]
-                        .windows(words.len())
-                        .any(|said| said == words)
-                });
+                for &byte in &chunk[..read] {
+                    if byte == b'\n' || byte == b'\r' {
+                        ended.read(&line);
+                        line.clear();
+                    } else if line.len() < LINE {
+                        line.push(byte);
+                    }
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
@@ -246,7 +269,8 @@ fn read_tail(mut err: impl Read, limit: u64, ended: &mut Ended) -> Vec<u8> {
         }
     }
     tail.drain(..tail.len().saturating_sub(limit));
-    tail
+    ended.read(&line);
+    (tail, ended)
 }
 
 /// The last line with something on it, unchanged: it may name a path.
@@ -385,7 +409,9 @@ fn read_error(stderr: &[u8], args: &[OsString]) -> Option<String> {
 /// `args` are the inputs, the streams and the outputs, paths as [`file_arg`]. The error of a failed
 /// run is [`DISK_FULL`] when the volume of an output filled up, [`ENCODER`] and its words when the
 /// encoder of a video could not be opened or gave up, [`MUXER`] and its words when a muxer refused a
-/// stream or its times, else the last line of stderr, or [`WORDLESS`] and the status. A run whose input could not be read is a failed one however it ends: [`UNREADABLE`] and the reason.
+/// stream or its times, else the last line of stderr, or [`WORDLESS`] and the status. A run whose input
+/// could not be read is a failed one however it ends: [`UNREADABLE`] and the reason. One that ends well
+/// returns what it could not do all the same.
 #[cfg(test)]
 pub(crate) fn run_progress(
     program: &Path,
@@ -393,7 +419,7 @@ pub(crate) fn run_progress(
     stall: Duration,
     cancel: &AtomicBool,
     on_time: &(dyn Fn(f64) + Sync),
-) -> Result<(), String> {
+) -> Result<Ended, String> {
     run_progress_fed(program, args, &[], stall, cancel, on_time)
 }
 
@@ -432,7 +458,7 @@ pub(crate) fn run_progress_fed(
     stall: Duration,
     cancel: &AtomicBool,
     on_time: &(dyn Fn(f64) + Sync),
-) -> Result<(), String> {
+) -> Result<Ended, String> {
     run_progress_seen(
         program,
         args,
@@ -442,7 +468,6 @@ pub(crate) fn run_progress_fed(
         &|_| Some(stall),
         on_time,
     )
-    .map(|_| ())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -484,10 +509,7 @@ fn run_ended_by(
     });
     let (send, reports) = mpsc::channel();
     let out_thread = thread::spawn(move || read_progress(out, &send));
-    let err_thread = thread::spawn(move || {
-        let mut ended = Ended::default();
-        (read_tail(err, STDERR_LIMIT, &mut ended), ended)
-    });
+    let err_thread = thread::spawn(move || read_tail(err, STDERR_LIMIT));
     let patience = Patience {
         stall,
         rewrites: args.iter().any(|arg| arg == "+faststart"),

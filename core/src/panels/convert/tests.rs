@@ -747,15 +747,22 @@ fn a_group_with_nothing_to_write_says_so() {
 #[test]
 fn each_loss_is_said_in_words_of_its_own() {
     let mut view = choosing();
-    view.warnings = [Loss::Cover, Loss::Chapters, Loss::Channels, Loss::Tags]
-        .map(|loss| Warning { loss, files: 2 })
-        .to_vec();
+    view.warnings = [
+        Loss::Cover,
+        Loss::Chapters,
+        Loss::Channels,
+        Loss::Tags,
+        Loss::Damaged,
+    ]
+    .map(|loss| Warning { loss, files: 2 })
+    .to_vec();
     let panel = panel(view);
     for text in [
         "Without the cover: 2",
         "Without the chapters: 2",
         "With fewer sound channels: 2",
         "Without some information: 2",
+        "Damaged, converted as far as possible: 2",
     ] {
         assert_eq!(says(&panel, text), 1, "{text}");
     }
@@ -988,7 +995,8 @@ fn next_loss(loss: Loss) -> Option<Loss> {
         Data => Hdr,
         Hdr => SoundTracks,
         SoundTracks => Alpha,
-        Alpha => return None,
+        Alpha => Damaged,
+        Damaged => return None,
     })
 }
 
@@ -1009,7 +1017,8 @@ fn next_refusal(refusal: &Refusal) -> Option<Refusal> {
         Hdr => DolbyVisionOnly,
         DolbyVisionOnly => Camera360,
         Camera360 => TooLongForGif,
-        TooLongForGif => return None,
+        TooLongForGif => TooLong,
+        TooLong => return None,
     })
 }
 
@@ -1080,4 +1089,16 @@ fn the_end_says_what_was_encoded_without_the_card() {
     let text = "Encoded without the graphics card: 2".to_string();
     assert!(ended(2).contains(&text));
     assert!(!ended(0).iter().any(|t| t.starts_with("Encoded without")));
+}
+
+#[test]
+fn a_file_too_long_for_its_format_says_so() {
+    let mut summary = summary();
+    summary.failed = vec![(
+        PathBuf::from("music/concert.flac"),
+        Failure::Refused(Refusal::TooLong),
+    )];
+    let panel = panel(done(summary));
+    let why = "The file is too long for this format";
+    assert_eq!(part(&panel, Part::Failure(0)).detail, why);
 }

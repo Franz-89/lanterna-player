@@ -56,6 +56,7 @@ pub(super) fn film() -> MediaFacts {
         audio: Vec::new(),
         cover: None,
         tags: Vec::new(),
+        tags_cut: false,
         chapters: Vec::new(),
         bytes: 10_000_000,
         video_facts: VideoFacts {
@@ -664,6 +665,7 @@ fn what_the_new_file_cannot_hold_is_named() {
     facts.video_facts.attachments = 2;
     facts.video_facts.spherical = true;
     facts.cover = Some(Cover {
+        bytes: None,
         stream: Some("0:3".into()),
         codec: "mjpeg".into(),
     });

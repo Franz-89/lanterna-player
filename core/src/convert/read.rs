@@ -17,6 +17,7 @@ use crate::video360::projection;
 mod data;
 mod dolby;
 mod edits;
+mod id3;
 mod matroska;
 #[cfg(test)]
 mod tests;
@@ -51,7 +52,7 @@ const DECODE_LIMIT: Duration = Duration::from_secs(2);
 const ATTACHED: [&str; 4] = ["mjpeg", "png", "gif", "tiff"];
 
 /// The tags a user is told of when the new file cannot hold them.
-pub(super) const USUAL_TAGS: [&str; 11] = [
+const USUAL_TAGS: [&str; 11] = [
     "title",
     "artist",
     "album",
@@ -93,7 +94,10 @@ pub struct MediaFacts {
     pub cover: Option<Cover>,
     /// The tags [`usual_tag`] knows that have a text, by the names the file gives them. A byte
     /// that is no UTF-8 reads as U+FFFD.
+    /// A tag with several values is one with all of them, joined by `;`.
     pub tags: Vec<(String, String)>,
+    /// Some tag has more values than `tags` can say.
+    pub tags_cut: bool,
     pub chapters: Vec<Chapter>,
     pub bytes: u64,
     pub video_facts: VideoFacts,
@@ -272,6 +276,8 @@ pub struct Cover {
     /// What `-map` takes it out of the file with; `None` when `ffmpeg` does not see it.
     pub stream: Option<String>,
     pub codec: String,
+    /// About how large it is, where that can be told without reading it: from an ID3 tag.
+    pub bytes: Option<u64>,
 }
 
 impl Reader {
@@ -511,6 +517,7 @@ impl Load<'_> {
             audio,
             cover,
             tags,
+            tags_cut: false,
             chapters,
             bytes,
             video_facts,
@@ -667,6 +674,15 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
             }
         }
     }
+    let tagged = match &facts.media.container {
+        Container::Mp3 => true,
+        Container::Other(name) => name == "aiff",
+        _ => false,
+    };
+    if tagged {
+        add_id3(facts, id3::scan(path));
+    }
+    let video = &mut facts.video_facts;
     let Some(picture) = &facts.media.video else {
         return;
     };
@@ -779,6 +795,7 @@ fn pictures(tracks: &[MpvNode]) -> Vec<Cover> {
             Cover {
                 stream,
                 codec: codec.to_string(),
+                bytes: None,
             },
         )
     });
@@ -815,6 +832,25 @@ fn chapters(list: &MpvNode) -> Vec<Chapter> {
         .collect()
 }
 
+/// Puts into `facts` what its ID3 tag holds and `ffmpeg` does not give.
+fn add_id3(facts: &mut MediaFacts, id3: id3::Id3) {
+    for (tag, values) in id3.several {
+        // Under its usual name, as `ffmpeg` calls the frames; it gives the first value.
+        let given = facts
+            .tags
+            .iter_mut()
+            .find(|(name, value)| name.eq_ignore_ascii_case(tag) && values.first() == Some(value));
+        match given {
+            Some((_, value)) => *value = values.join(";"),
+            // A genre given by its number, or a date made of two frames.
+            None => facts.tags_cut = true,
+        }
+    }
+    if let Some(cover) = &mut facts.cover {
+        cover.bytes = id3.picture;
+    }
+}
+
 /// The usual tags of the map mpv gives for `metadata`.
 fn usual_tags(metadata: &MpvNode) -> Vec<(String, String)> {
     let MpvNode::Map(entries) = metadata else {
@@ -838,6 +874,7 @@ pub(super) fn usual_tag(name: &str) -> Option<&'static str> {
     match name.as_str() {
         "unsyncedlyrics" => return known("lyrics"),
         "year" => return known("date"),
+        "album artist" => return known("album_artist"),
         _ => {}
     }
     if let Some(tag) = known(&name) {
@@ -883,9 +920,16 @@ pub(super) fn is_address(path: &Path) -> bool {
 
 fn lossless(track: &MpvNode) -> bool {
     match text(track, "codec").unwrap_or_default() {
+        "dts" => text(track, "codec-profile").is_some_and(|p| p.contains("MA")),
+        codec => is_lossless(codec),
+    }
+}
+
+/// Whether nothing is lost by the sound codec that `ffmpeg` calls `codec`; DTS may have both kinds.
+pub(super) fn is_lossless(codec: &str) -> bool {
+    match codec {
         "flac" | "alac" | "ape" | "wavpack" | "tta" | "tak" | "truehd" | "mlp" | "wmalossless"
         | "shorten" | "mp4als" | "ralf" => true,
-        "dts" => text(track, "codec-profile").is_some_and(|p| p.contains("MA")),
         "pcm_alaw" | "pcm_mulaw" | "pcm_vidc" => false,
         codec => codec.starts_with("pcm_") || codec.starts_with("dsd_"),
     }
