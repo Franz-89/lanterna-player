@@ -1,6 +1,8 @@
 //! UI Automation: the panel of the photo editor and the crop frame over the picture.
 
-use lanterna_core::panels::photo_edit::{EditPanel, PartId, PartKind, PartView};
+use lanterna_core::panels::photo_edit::{
+    EditPanel, PartId, PartKind, PartView, Spoken, newly_spoken,
+};
 
 use crate::a11y::events::{Snapshot, changes};
 use crate::a11y::uia::{self, ElemId, Info, Range, Role};
@@ -10,6 +12,7 @@ use crate::platform::util::Rect;
 /// What a screen reader knew of the editor before an input.
 pub(crate) struct Heard {
     parts: Vec<Snapshot>,
+    spoken: Vec<Spoken>,
     focus: PartId,
 }
 
@@ -82,19 +85,6 @@ fn frame_info(panel: &EditPanel) -> Info {
     info.focusable = true;
     info.focused = panel.focus() == PartId::CropFrame;
     info
-}
-
-/// The texts of `after` to read aloud: the ones that were not there before.
-pub(crate) fn to_say(before: &[Snapshot], after: &[Snapshot]) -> Vec<String> {
-    after
-        .iter()
-        .filter(|now| matches!(now.id, ElemId::EditPart(id) if id.is_spoken()))
-        .filter(|now| {
-            let was = before.iter().find(|was| was.id == now.id);
-            was.is_none_or(|was| was.name != now.name)
-        })
-        .map(|now| now.name.clone())
-        .collect()
 }
 
 impl App {
@@ -199,6 +189,7 @@ impl App {
         let panel = self.edit_panel()?;
         Some(Heard {
             parts: snapshots(panel),
+            spoken: panel.spoken(),
             focus: panel.focus(),
         })
     }
@@ -214,7 +205,7 @@ impl App {
             uia::raise_edit_changed(self.hwnd);
         }
         self.uia_raise(&changes(&before.parts, &after));
-        for text in to_say(&before.parts, &after) {
+        for text in newly_spoken(&before.spoken, &panel.spoken()) {
             self.uia_announce(&text);
         }
         if before.focus != focus {
@@ -228,7 +219,7 @@ mod tests {
     use lanterna_core::panels::photo_edit::Tab;
 
     use super::*;
-    use crate::panels::photo_edit::tests::{panel, state};
+    use crate::panels::photo_edit::tests::panel;
 
     fn info(panel: &EditPanel, id: PartId) -> Info {
         let parts = panel.parts();
@@ -309,18 +300,5 @@ mod tests {
             change,
             crate::a11y::events::Change::TextValue { id, .. } if *id == ElemId::EditPart(PartId::Exposure)
         )));
-    }
-
-    #[test]
-    fn a_question_is_read_aloud_once() {
-        let mut panel = panel(true);
-        let before = snapshots(&panel);
-        panel.request_close();
-        let after = snapshots(&panel);
-        let said = to_say(&before, &after);
-        let text = info(&panel, PartId::PageText).name;
-        assert_eq!(said, [text]);
-        panel.set_state(state(true));
-        assert!(to_say(&after, &snapshots(&panel)).is_empty());
     }
 }

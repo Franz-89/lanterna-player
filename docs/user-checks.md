@@ -190,6 +190,8 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Generate a speech sample with `python tools/make-subtitle-sync-sample.py`, or use a local video with speech and a deliberately late SRT. Open `samples/subtitle-sync.mov`, load `samples/speech-late.srt`, then choose Subtitles ▸ "Sincronizza con l’audio". Check the shift notice and listen for each cue to appear as its speech clip starts. Reopen the video, check the synchronized track returns, then choose "Annulla la sincronizzazione" and check the late timing returns.
 - [ ] Start synchronization on a full-length film with embedded text subtitles. Check that the progress indicator appears immediately and updates during extraction and alignment. Reopen Subtitles and choose Cancel. Check the original is still selected. Try a mismatched subtitle and check that the refusal gives a reason and keeps the original selection.
 - [ ] Synchronize an ASS or VTT track and check the result notice mentions style and position loss. Select a generated or translated track, reopen the video, and check that it stays primary. Promote a secondary track to primary and check that reopening leaves the secondary slot empty.
+- [ ] Start a synchronization and press Cancel at the very end, when the percentage reaches 100: the original stays selected, or the synchronized track is selected and the Subtitles menu offers "Annulla la sincronizzazione" (Undo). Never a synchronized track with no Undo.
+- [ ] Start a synchronization, then at once choose another subtitle or audio track, and start it again on the same file: the pill of the first run does not jump back to its own percentage, only the new run shows.
 - [ ] Run the NAS regression with `LANTERNA_SYNC_MOVIES` pointing to the film folders and `LANTERNA_SYNC_SUBTITLES` pointing to the matching SRTs. Use `cargo test --release -p lanterna-core --test integration subtitle_sync_nas_films -- --ignored --nocapture`. Compare the printed offset, rate and run time for the original, shifted and drifted variants.
 
 ## Dual subtitles and audio synchronization on macOS
@@ -308,6 +310,8 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Keys: `C`, `0`–`9`, `,` and `.` (paused), `<` and `>`; the shortcuts panel lists them.
 - [ ] On Linux, with a file that has two subtitle tracks: the Subtitles menu shows Delay, Appearance, Second subtitle and Sync with audio in that order; picking a second track shows both lines (the second above the control bar's lift), its Delay and Position submenus move it, and the choice comes back when the file is reopened; for a translated subtitle, "Also show the original" shows the source language; the gear's Subtitles page has the same Second subtitle row.
 - [ ] On Linux, with a video whose subtitles are late: Sync with audio shows "Syncing subtitles (N%)" in the pill above the bar (or as a notice when the bar is hidden), Cancel stops it, a finished run says how far the subtitles moved and selects "Synchronized subtitles", Undo synchronization brings the original back, and the subtitle file on disk is unchanged. Changing file, track or closing the window stops the work.
+- [ ] On Linux, cancel a synchronization at the last moment, when the percentage reaches 100: either nothing changes, or the synchronized track is selected and Undo is offered.
+- [ ] On the Mac, start a synchronization on the same file, cancel it, start it again at once: the pill shows only the second run's percentage.
 
 ## Pictures, log colours and screenshots on macOS and Linux
 
@@ -350,6 +354,7 @@ Work on copies of your photos.
 - [ ] Save a copy and open it in another program: it looks as in the editor, upright, with date and camera. Then Overwrite on a copy of an iPhone, a Samsung and a Pixel photo: the question names what would be lost, or says why it is refused.
 - [ ] With unsaved changes press Next, open another panel, open a file from the file manager, close the window (on the Mac also Command+Q and Log Out): each asks first, and "keep editing" changes nothing.
 - [ ] Use the editor with the keyboard only, then with NVDA or Narrator, VoiceOver and Orca: every slider, tab and button has a name and says its value.
+- [ ] On Linux with Orca, open the Crop tab of the editor, then zoom, turn and resize the window: the crop frame follows the picture at once, not a moment late. With Orca or Narrator, ask to close with unsaved changes: the question is read once, and again only if its words change.
 - [ ] On a Mac with an HDR screen and on a real Linux PC with an Intel, AMD or NVIDIA card: the colours do not jump when the editor opens or closes, and saved copies match the preview.
 
 ## Pictures: associations, HDR, motion, 360 and touch

@@ -69,10 +69,12 @@ impl App {
     }
 
     fn read_edit_picture(&mut self) {
-        let rect = self.engine.player().and_then(|p| p.edit_picture_rect());
         let scale = f64::from(self.scale);
-        if let Some(panel) = self.edit_panel_mut() {
-            panel.set_picture(rect, scale);
+        let player = self.engine.player();
+        let followed = self.edit_parts().is_some_and(|(flow, panel)| {
+            flow.follow_picture(panel, scale, || player?.edit_picture_rect())
+        });
+        if followed {
             self.sync_crop_frame();
             self.sync_edit_cursor();
         }

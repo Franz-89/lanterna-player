@@ -7,7 +7,6 @@ use lanterna_core::panels::photo_edit::{EditIcon, PartId, PictureCursor};
 use super::geometry::cursor_name;
 use super::icons::{BAR_ICON, symbol};
 use super::input::is_double;
-use super::open::to_say;
 use crate::draw::icons::Icon;
 
 #[test]
@@ -43,22 +42,4 @@ fn a_double_click_is_two_close_presses_close_in_time() {
     assert!(!is_double(at(0.0, 401), 10.0, 10.0, within));
     assert!(!is_double(at(20.0, 100), 10.0, 10.0, within));
     assert!(!is_double(None, 10.0, 10.0, within));
-}
-
-#[test]
-fn only_new_or_changed_texts_are_read_aloud() {
-    let before = vec![
-        (PartId::Title, "Edit".to_owned()),
-        (PartId::Message, "a".to_owned()),
-    ];
-    let after = vec![
-        (PartId::Title, "Edit".to_owned()),
-        (PartId::Message, "b".to_owned()),
-        (PartId::PageText, "new".to_owned()),
-    ];
-    assert_eq!(
-        to_say(&before, &after),
-        vec!["b".to_owned(), "new".to_owned()]
-    );
-    assert!(to_say(&after, &after).is_empty());
 }

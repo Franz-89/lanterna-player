@@ -6,8 +6,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use lanterna_core::image::save::{EditError, Saved};
 use lanterna_core::panels::photo_edit::{
-    EditAnswer, EditFlow, EditPanel, EditRequest, EditTodo, PartId, SessionId, begin_edit,
-    error_id, saved_text,
+    EditAnswer, EditFlow, EditPanel, EditRequest, EditTodo, PartId, SessionId, Spoken, begin_edit,
+    error_id, newly_spoken, saved_text,
 };
 use lanterna_core::{EditEnd, EditStart, EditState, MediaProfile};
 
@@ -111,7 +111,6 @@ impl Inner {
         match news.clone() {
             EditNews::Begun(session, begun) => self.on_edit_begun(session, begun),
             EditNews::Answer(session, answer) => self.on_edit_answer(session, answer),
-            EditNews::Picture(session, rect) => self.on_edit_picture(session, rect),
             EditNews::Ready(read) => {
                 if let Err(error) = read {
                     let text = edit_message(&error);
@@ -399,42 +398,23 @@ impl Inner {
     }
 
     /// The texts of the panel that a screen reader reads aloud, as they are now.
-    fn edit_heard(&self) -> Option<Vec<(PartId, String)>> {
+    fn edit_heard(&self) -> Option<Vec<Spoken>> {
         if !self.screen_reader.runs() {
             return None;
         }
-        self.read_edit(|edit| {
-            edit.panel
-                .parts()
-                .into_iter()
-                .filter(|part| part.id.is_spoken())
-                .map(|part| (part.id, part.name))
-                .collect()
-        })
+        self.read_edit(|edit| edit.panel.spoken())
     }
 
     /// Reads aloud the texts that came or changed since `before`.
-    fn edit_say_changes(&self, before: Option<Vec<(PartId, String)>>) {
+    fn edit_say_changes(&self, before: Option<Vec<Spoken>>) {
         let (Some(before), Some(after)) = (before, self.edit_heard()) else {
             return;
         };
-        for text in to_say(&before, &after) {
+        for text in newly_spoken(&before, &after) {
             self.layer
                 .announce(&text, crate::a11y::Priority::Medium.gtk());
         }
     }
-}
-
-/// The texts of `after` to read aloud: the ones that were not there before.
-pub(super) fn to_say(before: &[(PartId, String)], after: &[(PartId, String)]) -> Vec<String> {
-    after
-        .iter()
-        .filter(|(id, name)| {
-            let was = before.iter().find(|(was, _)| was == id);
-            was.is_none_or(|(_, was)| was != name)
-        })
-        .map(|(_, name)| name.clone())
-        .collect()
 }
 
 impl Inner {

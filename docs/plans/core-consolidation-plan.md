@@ -25,8 +25,8 @@
 
 ## 3. Subtitle sync runner
 
-- [ ] Prepare, run, cancel and undo in core, with the progress
-- [ ] Three apps on it
+- [x] Prepare, run, progress, cancel and outcome in core; the result is applied by the app on its command queue, undo stays in the apps
+- [x] Three apps on it
 - [ ] Merged
 
 ## 4. Phone remote and cast notices
@@ -40,8 +40,8 @@
 
 - A common driver is not worth it: the flow, the queue and the histogram are core already, and a runner would cost about 8 lines per app to save 13, 22 and 4.
 
-- [ ] One rule in core for what a screen reader is told, used by Windows and Linux
-- [ ] The crop frame follows the picture through one core function; Linux reads the place directly instead of through the command queue
+- [x] One rule in core for what a screen reader is told, used by Windows and Linux
+- [x] The crop frame follows the picture through one core function; Linux reads the place directly instead of through the command queue
 - [ ] Merged
 
 ## 6. macOS panel bridge
