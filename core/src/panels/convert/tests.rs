@@ -752,7 +752,7 @@ fn each_loss_is_said_in_words_of_its_own() {
     for text in [
         "Without the cover: 2",
         "Without the chapters: 2",
-        "Will have fewer sound channels: 2",
+        "With fewer sound channels: 2",
         "Without some information: 2",
     ] {
         assert_eq!(says(&panel, text), 1, "{text}");

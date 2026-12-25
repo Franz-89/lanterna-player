@@ -888,5 +888,5 @@ convert_local_only = "Можно преобразовывать только ф�
 convert_error = "Не удалось выполнить преобразование"
 convert_lost_cover = "Без обложки: {count}"
 convert_lost_chapters = "Без глав: {count}"
-convert_lost_channels = "Будет меньше каналов звука: {count}"
+convert_lost_channels = "С меньшим числом каналов звука: {count}"
 convert_lost_tags = "Без части данных: {count}"
