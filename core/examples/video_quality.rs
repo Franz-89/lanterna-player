@@ -2,6 +2,9 @@
 //!
 //! `cargo run --release -p lanterna-core --example video_quality -- <ffmpeg> <work dir> [options]`
 //!
+//! Give it an empty folder (or one that is not there yet): it refuses a folder that holds anything it did not
+//! make, and writes over its own outputs on the next run.
+//!
 //! `<ffmpeg>` is the one that is measured. The four clips (film, grain, screen, sport: 10 s, 1080p, H.264)
 //! are synthetic: camera moves, noise and moving text over the pictures of `video/public/stills`. They are
 //! made once in the work directory by another `ffmpeg` with libx264 and drawtext (`--gen`, default `ffmpeg`
@@ -11,14 +14,16 @@
 //! - `--encoders amf,nvenc,vaapi,mf,vt,svt` (default: amf,mf,svt on Windows)
 //! - `--codecs h264,hevc,hevc10,av1` (`av1` is what `svt` makes)
 //! - `--levels high,medium,small`
-//! - `--clips film,grain,screen,sport`
+//! - `--clips film,grain,screen,sport`; also `cuts` (another picture every 2 s) and `black` (3 s of black,
+//!   then fast motion)
 //! - `--runs <n>`: encodes each candidate n times, alternating them, and prints the median time
-//! - `--try "<label>=<arguments>"` (repeatable): measures these instead of the pinned arguments; `{cap}` is
-//!   replaced by 1.5 times the bitrate of the clip
+//! - `--try "<label>=<arguments>"` (repeatable): measures these instead of the pinned arguments; `{rate}` is
+//!   replaced by the bitrate of the clip, `{cap}` by 1.5 times it and `{buf}` by 3 times it
 //! - `--hdr4k`: the clips are 3840x2160 HEVC 10-bit HDR10 (needs libx265 and zscale in `--gen`)
 //! - `--font <file>`: the font of the screen clip
 //!
-//! The table has one line for each candidate, codec, level and clip: `x` is the size against the source,
+//! The table has one line for each candidate, codec, level and clip: `low` is the SSIM of the worst frame,
+//! `dark` the luma PSNR over the dark pixels of the source, `x` the size against the source,
 //! `cpu` the processor seconds of `ffmpeg`, `cores` how many it kept busy.
 
 use std::collections::BTreeMap;
@@ -45,6 +50,10 @@ use quality::{Encoder, quality_args};
 
 const CLIPS: [&str; 4] = ["film", "grain", "screen", "sport"];
 const SECONDS: u32 = 10;
+/// Clips that are made only when asked for.
+const EXTRA_CLIPS: [&str; 2] = ["cuts", "black"];
+/// The file that says a folder was made by this example.
+const MARKER: &str = "video_quality.work";
 
 struct Options {
     ffmpeg: PathBuf,
@@ -143,7 +152,7 @@ fn run(ffmpeg: &Path, args: &[String]) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stderr).into_owned();
     if out.status.success() {
-        Ok(text)
+        Ok(text + &String::from_utf8_lossy(&out.stdout))
     } else {
         let mut last: Vec<&str> = text.lines().rev().take(6).collect();
         last.reverse();
@@ -227,6 +236,39 @@ fn scene(name: &str, font: &str, work: &Path) -> (Vec<String>, String, u32) {
              crop=1920:1080:x='480+420*sin(2*PI*t*0.7)':y='270+200*sin(2*PI*t*1.1)'[bg];\
              [1]scale=960:540,format=yuv444p,crop=360:360:x=300:y=150[fg];\
              [bg][fg]overlay=x='mod(t*1100,2300)-360':y='360+260*sin(2*PI*t)',noise=alls=5:allf=t+u"
+                .into(),
+            30,
+        ),
+        // Another picture every 2 seconds, each moving: hard cuts.
+        "cuts" => (
+            [
+                "02-train",
+                "05-ocean",
+                "03-lighthouse",
+                "04-desert",
+                "02-train",
+            ]
+            .map(|n| still(&format!("{n}.jpg"), "24"))
+            .concat(),
+            {
+                let shots: String = (0..5)
+                    .map(|n| {
+                        format!(
+                            "[{n}]scale=2112:1188,format=yuv444p,crop=1920:1080:x='mod(t,2)*90':\
+                             y='mod(t,2)*40',noise=alls=4:allf=t+u,trim=duration=2[s{n}];"
+                        )
+                    })
+                    .collect();
+                format!("{shots}[s0][s1][s2][s3][s4]concat=n=5")
+            },
+            24,
+        ),
+        // A black opening, then fast motion.
+        "black" => (
+            still("05-ocean.jpg", "30"),
+            "[0]scale=2880:1620,format=yuv444p,\
+             crop=1920:1080:x='480+420*sin(2*PI*t*0.7)':y='270+200*sin(2*PI*t*1.1)',\
+             noise=alls=5:allf=t+u,drawbox=color=black:t=fill:enable='lt(t,3)'"
                 .into(),
             30,
         ),
@@ -322,6 +364,7 @@ fn encode(
 
 struct Score {
     ssim: f64,
+    low: f64,
     psnr: f64,
     dark: f64,
 }
@@ -333,19 +376,24 @@ fn score(o: &Options, out: &Path, source: &Path, ten_bit: bool) -> Result<Score,
     } else {
         ("yuv420p", 64)
     };
+    // `[g]` and `[h]` differ only where the pictures are dark; `[m]` is white there, to count those pixels.
     let graph = format!(
         "[0:v]settb=AVTB,setpts=N,format={format},split=3[a][b][c];\
-         [1:v]settb=AVTB,setpts=N,format={format},split=3[d][e][f];\
-         [a][d]ssim@all,scale=64:36[x];[b][e]psnr@all,scale=64:36[y];\
+         [1:v]settb=AVTB,setpts=N,format={format},split=4[d][e][f][m];\
+         [a][d]ssim@all=stats_file=-,scale=64:36[x];[b][e]psnr@all,scale=64:36[y];\
          [c]lutyuv=y='min(val,{dark})'[g];[f]lutyuv=y='min(val,{dark})'[h];\
-         [g][h]psnr@dark,scale=64:36[z]"
+         [g][h]psnr@dark,scale=64:36[z];\
+         [m]lutyuv=y='if(lt(val,{dark}),maxval,0)',signalstats,\
+         metadata@share=print:key=lavfi.signalstats.YAVG,scale=64:36[w]"
     );
     let mut args = words("-v info -i");
     args.push(out.to_string_lossy().into_owned());
     args.push("-i".into());
     args.push(source.to_string_lossy().into_owned());
     args.extend(["-filter_complex".into(), graph]);
-    args.extend(words("-map [x] -map [y] -map [z] -c:v mjpeg -f matroska"));
+    args.extend(words(
+        "-map [x] -map [y] -map [z] -map [w] -c:v mjpeg -f matroska",
+    ));
     args.push(o.work.join("metrics.mkv").to_string_lossy().into_owned());
     let log = run(&o.ffmpeg, &args)?;
     let value = |filter: &str, key: &str| -> f64 {
@@ -356,11 +404,70 @@ fn score(o: &Options, out: &Path, source: &Path, ten_bit: bool) -> Result<Score,
             .and_then(|v| v.parse().ok())
             .unwrap_or(f64::NAN)
     };
+    // One line for each frame, on standard output.
+    let low = log
+        .lines()
+        .filter(|l| l.starts_with("n:"))
+        .flat_map(str::split_whitespace)
+        .filter_map(|w| w.strip_prefix("All:")?.parse::<f64>().ok())
+        .fold(f64::NAN, f64::min);
+    let averages: Vec<f64> = log
+        .lines()
+        .filter_map(|l| {
+            l.split_once("lavfi.signalstats.YAVG=")?
+                .1
+                .trim()
+                .parse()
+                .ok()
+        })
+        .collect();
+    let white = if ten_bit { 1023.0 } else { 255.0 };
+    let share = averages.iter().sum::<f64>() / averages.len() as f64 / white;
     Ok(Score {
         ssim: value("[ssim@all", "All:"),
+        low,
         psnr: value("[psnr@all", "average:"),
-        dark: value("[psnr@dark", "average:"),
+        // The error of the clamped pictures is all in the dark pixels: per dark pixel it is that much more.
+        dark: value("[psnr@dark", "y:") + 10.0 * share.log10(),
     })
+}
+
+/// Makes the work folder, or takes one this example made; never one with other files in it.
+fn claim(work: &Path) {
+    std::fs::create_dir_all(work).expect("cannot make the work directory");
+    let names: Vec<String> = std::fs::read_dir(work)
+        .expect("cannot read the work directory")
+        .map(|e| {
+            e.expect("cannot read the work directory")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let made = |name: &str| {
+        let stem = name
+            .strip_suffix(".mp4")
+            .map(|s| s.strip_suffix(".part").unwrap_or(s));
+        let clip = stem.is_some_and(|s| {
+            let s = s.strip_suffix("-hdr4k").unwrap_or(s);
+            CLIPS.contains(&s) || EXTRA_CLIPS.contains(&s)
+        });
+        let output = stem
+            .and_then(|s| s.strip_prefix("out-"))
+            .is_some_and(|n| n.parse::<usize>().is_ok());
+        clip || output || [MARKER, "metrics.mkv", "page.txt"].contains(&name)
+    };
+    if !names.is_empty() {
+        let other = names.iter().find(|n| !made(n));
+        assert!(
+            names.iter().any(|n| n == MARKER) && other.is_none(),
+            "{} is not empty and not a folder of this example ({}): give it an empty one",
+            work.display(),
+            other.map_or("no marker", String::as_str)
+        );
+    }
+    std::fs::write(work.join(MARKER), "video_quality\n")
+        .expect("cannot write in the work directory");
 }
 
 fn median(mut values: Vec<f64>) -> f64 {
@@ -377,16 +484,17 @@ struct Candidate {
 
 fn main() {
     let o = options();
-    std::fs::create_dir_all(&o.work).expect("cannot make the work directory");
+    claim(&o.work);
     let clips: BTreeMap<&str, PathBuf> =
         o.clips.iter().map(|c| (c.as_str(), clip(&o, c))).collect();
     println!(
-        "{:<26} {:<6} {:<6} {:<6} {:>7} {:>6} {:>6} {:>7} {:>5} {:>6} {:>6} {:>5}",
+        "{:<26} {:<6} {:<6} {:<6} {:>7} {:>7} {:>6} {:>6} {:>7} {:>5} {:>6} {:>6} {:>5}",
         "candidate",
         "codec",
         "level",
         "clip",
         "SSIM",
+        "low",
         "PSNR",
         "dark",
         "MB",
@@ -436,7 +544,12 @@ fn main() {
                         candidates.push(Candidate {
                             label: label.clone(),
                             encoder: name,
-                            args: words(&line.replace("{cap}", &(bitrate * 3 / 2).to_string())),
+                            args: words(
+                                &line
+                                    .replace("{rate}", &bitrate.to_string())
+                                    .replace("{cap}", &(bitrate * 3 / 2).to_string())
+                                    .replace("{buf}", &(bitrate * 3).to_string()),
+                            ),
                         });
                     }
                 }
@@ -473,7 +586,7 @@ fn main() {
                     match measured {
                         Ok((s, t)) => {
                             let bytes = std::fs::metadata(&out).expect("no output").len();
-                            let frames = if matches!(*clip_name, "film" | "grain") {
+                            let frames = if matches!(*clip_name, "film" | "grain" | "cuts") {
                                 24.0
                             } else {
                                 30.0
@@ -481,8 +594,9 @@ fn main() {
                             let wall = median(t.iter().map(|t| t.wall).collect());
                             let cpu = median(t.iter().map(|t| t.cpu).collect());
                             println!(
-                                "{head} {:>7.4} {:>6.2} {:>6.2} {:>7.2} {:>5.2} {:>6.0} {:>6.1} {:>5.1}",
+                                "{head} {:>7.4} {:>7.4} {:>6.2} {:>6.2} {:>7.2} {:>5.2} {:>6.0} {:>6.1} {:>5.1}",
                                 s.ssim,
+                                s.low,
                                 s.psnr,
                                 s.dark,
                                 bytes as f64 / 1e6,

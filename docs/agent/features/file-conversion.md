@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:52:12+01:00
+timestamp: 2026-12-25T02:47:12+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, core/examples/video_quality.rs]
-src_hash: ae279f2e8347
+src_hash: d8c18105797b
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -66,8 +66,10 @@ RULES:
 - No existing file is replaced or removed, except a temporary file of a dead batch. `publish` claims the final name with `create_new`, then renames over that empty file; the data is never copied. A rename that fails is retried only while the claimed file is still empty. A claim is `Released` only when its file is gone or holds something else: one that cannot be removed stays listed, and clearing tries again.
 - A temporary file and a claim are listed in the journal before they are made, and only for a name no file has. Clearing removes only listed absolute paths: `Unfinished` ones with the temporary name pattern, `Claimed` ones (not released) that are regular files of 0 bytes, not links; only from a journal whose lock it gets; user folders are never searched.
 - The reader opens only the file it is given: `access-references=no` (playlists, EDL, cue sheets, segments, linked files) and `demuxer-lavf-o=protocol_whitelist=none` (what FFmpeg opens on its own, as for a concat script; `access-references` does not stop that). HLS and DASH lists still load, so their `file-format` is refused.
-- Video is encoded at constant quality, never a bitrate. High/Medium/Small: AMF QP 20/22, 26/28, 31/33 (I/P), preset `balanced`; NVENC `-cq` 21/26/31 at `p4`; VideoToolbox `-q:v` 65/50/38; VA-API `-qp` 21/26/31; Media Foundation `-quality` 80/60/40; SVT-AV1 `-preset 8` `-crf` 25/36/46. NVENC, VideoToolbox and VA-API values have not been measured. Targets on the example's clips: SSIM 0.98, 0.96, 0.93 (very grainy video stays a little below the first two). The software H.264 encoders of Linux (`libx264`, `libopenh264`) get no arguments.
-- `-maxrate` 1.5 × the source's bitrate only for NVENC and SVT-AV1 (at most 100 Mbit/s there): AMF, Media Foundation and VA-API ignore a cap at constant quality. The AMD `hevc_mf` barely responds to `-quality`.
+- Video is encoded to a level of quality, not to a size. High/Medium/Small: AMF QP 20/22, 26/28, 31/33 (I/P) with no source bitrate, else peak-constrained VBR with a QP floor of 22/28/33 and target = cap (preset `balanced` in both); NVENC `-cq` 21/26/31 at `p4`; VideoToolbox `-q:v` 65/50/38; VA-API `-qp` 21/26/31; Media Foundation `-quality` 80/60/40; SVT-AV1 `-preset 8` `-crf` 25/36/46. NVENC, VideoToolbox and VA-API values have not been measured. Targets on the example's clips: SSIM 0.98, 0.96, 0.93. The software H.264 encoders of Linux (`libx264`, `libopenh264`) get no arguments.
+- On very grainy film every encoder stays below the target of High (about 0.965 against 0.98): QP 20/22 and CRF 25 stay, as meeting it needs files larger than the source.
+- The cap is 1.5 × the source's bitrate, for AMF (at most 1000 Mbit/s), NVENC and SVT-AV1 (at most 100 Mbit/s): from a source of very low bitrate it lowers the quality below the level asked for. Media Foundation and VA-API ignore a cap in their quality modes.
+- `hevc_mf` does not follow the quality asked for, and ffmpeg's takes no 10-bit input (NV12 and YUV420P only, on every card): `quality_args` gives it no `main10`, and Media Foundation is never to be chosen for 10 bit.
 - `core/src/convert` imports nothing from `engine::player`, `menu`, `panels` or `settings`; `engine::mpv` is allowed.
 - `available()` is true in debug builds; a release build needs `LANTERNA_CONVERT=1`.
 - A new output format is offered only through `Capabilities::writes`: give it its encoder and muxer there, and let `formats` list its kind.

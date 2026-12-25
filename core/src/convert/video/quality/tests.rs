@@ -19,98 +19,152 @@ fn hardware(encoder: HwEncoder) -> Encoder {
     Encoder::Hardware(encoder)
 }
 
-#[test]
-fn amf() {
-    let h264 = [(20, 22), (26, 28), (31, 33)]
-        .map(|(i, p)| format!("-rc cqp -qp_i {i} -qp_p {p} -qp_b {p} -quality balanced"));
-    let hevc = [(20, 22), (26, 28), (31, 33)]
-        .map(|(i, p)| format!("-rc cqp -qp_i {i} -qp_p {p} -quality balanced"));
-    assert_eq!(lines(hardware(HwEncoder::Amf), H264, false, None), h264);
-    assert_eq!(lines(hardware(HwEncoder::Amf), HEVC, false, None), hevc);
+/// The arguments of one hardware encoder for one output, High to Small.
+struct Pinned {
+    encoder: HwEncoder,
+    out: OutVideo,
+    ten_bit: bool,
+    /// With no bitrate of the source.
+    plain: [String; 3],
+    /// With a source of 8 Mbit/s.
+    capped: [String; 3],
+}
+
+/// Every hardware encoder, with each codec it makes, in 8 and 10 bit.
+fn pinned() -> Vec<Pinned> {
+    let amf_cqp = |out| {
+        [(20, 22), (26, 28), (31, 33)].map(|(i, p)| {
+            let b = if out == H264 {
+                format!(" -qp_b {p}")
+            } else {
+                String::new()
+            };
+            format!("-rc cqp -qp_i {i} -qp_p {p}{b} -quality balanced")
+        })
+    };
+    let amf_vbr = [22, 28, 33].map(|qp| {
+        format!(
+            "-rc vbr_peak -b:v 12000000 -maxrate 12000000 -bufsize 24000000 \
+             -qmin {qp} -qmax 51 -quality balanced"
+        )
+    });
+    let nvenc = [21, 26, 31].map(|cq| format!("-preset p4 -rc vbr -cq {cq}"));
+    let nvenc_capped = nvenc
+        .clone()
+        .map(|line| format!("{line} -maxrate 12000000"));
+    let video_toolbox = [65, 50, 38].map(|q| format!("-q:v {q}"));
+    let va_api = [21, 26, 31].map(|qp| format!("-rc_mode CQP -qp {qp}"));
+    let media_foundation =
+        [80, 60, 40].map(|q| format!("-rate_control quality -quality {q} -hw_encoding 1"));
+    let none = [(); 3].map(|()| String::new());
+
+    let mut all = Vec::new();
+    for encoder in HwEncoder::PREFERRED {
+        for out in [H264, HEVC] {
+            if !encoder.makes(out) {
+                continue;
+            }
+            for ten_bit in [false, true] {
+                let (plain, capped) = match encoder {
+                    HwEncoder::Amf => (amf_cqp(out), amf_vbr.clone()),
+                    HwEncoder::Nvenc => (nvenc.clone(), nvenc_capped.clone()),
+                    HwEncoder::VideoToolbox => (video_toolbox.clone(), video_toolbox.clone()),
+                    HwEncoder::Vaapi => (va_api.clone(), va_api.clone()),
+                    HwEncoder::MediaFoundation => {
+                        (media_foundation.clone(), media_foundation.clone())
+                    }
+                    HwEncoder::Libx264 | HwEncoder::OpenH264 => (none.clone(), none.clone()),
+                };
+                // Media Foundation takes no 10-bit HEVC.
+                let main10 = ten_bit && out == HEVC && encoder != HwEncoder::MediaFoundation;
+                let profile = |line: String| {
+                    if main10 {
+                        format!("{line} -profile:v main10")
+                    } else {
+                        line
+                    }
+                };
+                all.push(Pinned {
+                    encoder,
+                    out,
+                    ten_bit,
+                    plain: plain.map(profile),
+                    capped: capped.map(profile),
+                });
+            }
+        }
+    }
+    all
 }
 
 #[test]
-fn nvenc() {
-    assert_eq!(
-        lines(hardware(HwEncoder::Nvenc), H264, false, None),
-        [21, 26, 31].map(|cq| format!("-preset p4 -rc vbr -cq {cq}"))
-    );
-}
-
-#[test]
-fn video_toolbox() {
-    assert_eq!(
-        lines(hardware(HwEncoder::VideoToolbox), H264, false, None),
-        [65, 50, 38].map(|q| format!("-q:v {q}"))
-    );
-}
-
-#[test]
-fn va_api() {
-    assert_eq!(
-        lines(hardware(HwEncoder::Vaapi), H264, false, None),
-        [21, 26, 31].map(|qp| format!("-rc_mode CQP -qp {qp}"))
-    );
-}
-
-#[test]
-fn media_foundation() {
-    assert_eq!(
-        lines(hardware(HwEncoder::MediaFoundation), H264, false, None),
-        [80, 60, 40].map(|q| format!("-rate_control quality -quality {q} -hw_encoding 1"))
-    );
-}
-
-#[test]
-fn svt_av1() {
-    // The codec of the graphics card does not matter to it.
-    for out in [H264, HEVC] {
+fn hardware_encoders_without_the_bitrate_of_the_source() {
+    for p in pinned() {
         assert_eq!(
-            lines(Encoder::SvtAv1, out, false, None),
-            [25, 36, 46].map(|crf| format!("-preset 8 -crf {crf}"))
+            lines(hardware(p.encoder), p.out, p.ten_bit, None),
+            p.plain,
+            "{:?} {:?} ten_bit={}",
+            p.encoder,
+            p.out,
+            p.ten_bit
         );
     }
 }
 
 #[test]
-fn ten_bit_hevc_asks_for_main10() {
-    let plain = lines(hardware(HwEncoder::Nvenc), HEVC, false, None);
-    let ten_bit = lines(hardware(HwEncoder::Nvenc), HEVC, true, None);
-    assert_eq!(
-        ten_bit,
-        plain.map(|line| format!("{line} -profile:v main10"))
-    );
-    // AV1 has one profile for both depths.
-    assert_eq!(
-        lines(Encoder::SvtAv1, HEVC, true, None),
-        lines(Encoder::SvtAv1, HEVC, false, None)
-    );
+fn hardware_encoders_with_the_bitrate_of_the_source() {
+    for p in pinned() {
+        assert_eq!(
+            lines(hardware(p.encoder), p.out, p.ten_bit, Some(8_000_000)),
+            p.capped,
+            "{:?} {:?} ten_bit={}",
+            p.encoder,
+            p.out,
+            p.ten_bit
+        );
+    }
 }
 
 #[test]
-fn the_cap_is_given_where_it_holds_with_constant_quality() {
-    let capped = |encoder, bitrate| {
-        let plain = lines(encoder, H264, false, None);
-        let with = lines(encoder, H264, false, Some(bitrate));
-        [0, 1, 2].map(|i| with[i].strip_prefix(&plain[i]).unwrap().to_string())
-    };
-    for encoder in [hardware(HwEncoder::Nvenc), Encoder::SvtAv1] {
-        assert_eq!(capped(encoder, 8_000_000), [" -maxrate 12000000"; 3]);
-        assert_eq!(capped(encoder, 0), ["", "", ""]);
+fn svt_av1() {
+    let plain = [25, 36, 46].map(|crf| format!("-preset 8 -crf {crf}"));
+    let capped = plain
+        .clone()
+        .map(|line| format!("{line} -maxrate 12000000"));
+    // The codec asked of the graphics card does not matter to it, and AV1 has one profile for both depths.
+    for out in [H264, HEVC] {
+        for ten_bit in [false, true] {
+            assert_eq!(lines(Encoder::SvtAv1, out, ten_bit, None), plain);
+            assert_eq!(
+                lines(Encoder::SvtAv1, out, ten_bit, Some(8_000_000)),
+                capped
+            );
+        }
     }
-    // AMF, Media Foundation and VA-API ignore it in these modes.
+}
+
+#[test]
+fn a_bitrate_of_zero_is_no_bitrate() {
     for encoder in [
-        HwEncoder::Amf,
-        HwEncoder::MediaFoundation,
-        HwEncoder::Vaapi,
-        HwEncoder::VideoToolbox,
+        hardware(HwEncoder::Amf),
+        hardware(HwEncoder::Nvenc),
+        Encoder::SvtAv1,
     ] {
-        assert_eq!(capped(hardware(encoder), 8_000_000), ["", "", ""]);
+        assert_eq!(
+            lines(encoder, H264, false, Some(0)),
+            lines(encoder, H264, false, None)
+        );
     }
 }
 
 #[test]
-fn svt_av1_takes_at_most_100_megabits_of_cap() {
-    let high = &lines(Encoder::SvtAv1, H264, false, Some(u64::MAX))[0];
-    assert!(high.ends_with(" -maxrate 100000000"), "{high}");
+fn the_cap_stays_within_what_each_encoder_takes() {
+    let huge = Some(u64::MAX);
+    let svt = &lines(Encoder::SvtAv1, H264, false, huge)[0];
+    assert!(svt.ends_with(" -maxrate 100000000"), "{svt}");
+    let amf = &lines(hardware(HwEncoder::Amf), H264, false, huge)[0];
+    assert!(
+        amf.contains(" -b:v 1000000000 -maxrate 1000000000 -bufsize 2000000000 "),
+        "{amf}"
+    );
 }

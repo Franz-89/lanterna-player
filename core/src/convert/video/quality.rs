@@ -21,12 +21,15 @@ pub(crate) enum Encoder {
 
 /// The most `-maxrate` SVT-AV1 accepts, in bits a second.
 const SVT_MAX_RATE: u64 = 100_000_000;
+/// The most AMF is given as a cap: its buffer is twice the cap, and ffmpeg takes up to `i32::MAX`.
+const AMF_MAX_RATE: u64 = 1_000_000_000;
 
-/// The arguments that follow `-c:v <name>`, with constant quality. `ten_bit` HEVC is Main10, and the
-/// frames go in as the caller gives them.
+/// The arguments that follow `-c:v <name>`. `ten_bit` HEVC is Main10, and the frames go in as the
+/// caller gives them. Media Foundation takes 8 bit only.
 ///
-/// `source_bitrate` (bits a second) caps the output at 1.5 times as much where the encoder keeps a cap
-/// in its constant quality mode: NVENC and SVT-AV1. AMF, Media Foundation and VA-API ignore it there,
+/// `source_bitrate` (bits a second) caps the output at 1.5 times as much where the encoder holds a cap
+/// together with a level of quality: AMF (peak-constrained VBR with a floor on the QP; constant QP
+/// without it), NVENC and SVT-AV1. Media Foundation and VA-API ignore a cap in their quality modes,
 /// and VideoToolbox is given none.
 pub(crate) fn quality_args(
     encoder: Encoder,
@@ -47,18 +50,33 @@ pub(crate) fn quality_args(
         .filter(|&rate| rate > 0)
         .map(|rate| rate.saturating_add(rate / 2));
     let (mut line, cap) = match encoder {
-        Encoder::Hardware(HwEncoder::Amf) => {
-            let (i, p) = (pick([20, 26, 31]), pick([22, 28, 33]));
-            // A card that makes B-frames would give them a QP of its own.
-            let b = match out {
-                OutVideo::H264 => format!(" -qp_b {p}"),
-                OutVideo::Hevc => String::new(),
-            };
-            (
-                format!("-rc cqp -qp_i {i} -qp_p {p}{b} -quality balanced"),
-                None,
-            )
-        }
+        // The floor is the QP of the P frames of constant QP: about the same bytes.
+        Encoder::Hardware(HwEncoder::Amf) => match cap {
+            Some(cap) => {
+                let cap = cap.min(AMF_MAX_RATE);
+                let buffer = cap * 2;
+                let floor = pick([22, 28, 33]);
+                (
+                    format!(
+                        "-rc vbr_peak -b:v {cap} -maxrate {cap} -bufsize {buffer} \
+                         -qmin {floor} -qmax 51 -quality balanced"
+                    ),
+                    None,
+                )
+            }
+            None => {
+                let (i, p) = (pick([20, 26, 31]), pick([22, 28, 33]));
+                // A card that makes B-frames would give them a QP of its own.
+                let b = match out {
+                    OutVideo::H264 => format!(" -qp_b {p}"),
+                    OutVideo::Hevc => String::new(),
+                };
+                (
+                    format!("-rc cqp -qp_i {i} -qp_p {p}{b} -quality balanced"),
+                    None,
+                )
+            }
+        },
         Encoder::Hardware(HwEncoder::Nvenc) => (
             format!("-preset p4 -rc vbr -cq {}", pick([21, 26, 31])),
             cap,
@@ -88,7 +106,11 @@ pub(crate) fn quality_args(
     if let Some(cap) = cap {
         line.push_str(&format!(" -maxrate {cap}"));
     }
-    if out == OutVideo::Hevc && ten_bit && encoder != Encoder::SvtAv1 {
+    let no_main10 = matches!(
+        encoder,
+        Encoder::SvtAv1 | Encoder::Hardware(HwEncoder::MediaFoundation)
+    );
+    if out == OutVideo::Hevc && ten_bit && !no_main10 {
         line.push_str(" -profile:v main10");
     }
     line.split_whitespace().map(OsString::from).collect()
