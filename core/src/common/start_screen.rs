@@ -26,6 +26,20 @@ pub fn lantern_slot() -> f32 {
     (theme::LANTERN_BASE - theme::LANTERN_TOP) * theme::LANTERN_COMPACT + theme::LANTERN_COMPACT_GAP
 }
 
+/// Space between two buttons of the start screen.
+pub const BUTTON_GAP: f32 = 12.0;
+
+/// Where `count` buttons stand side by side in the middle of a block `block_w` wide, each
+/// `button_w` wide when there is room: their left edges and widths.
+pub fn buttons(block_w: f32, button_w: f32, count: usize) -> Vec<(f32, f32)> {
+    let gaps = BUTTON_GAP * count.saturating_sub(1) as f32;
+    let w = button_w.min(((block_w - gaps) / count.max(1) as f32).max(0.0));
+    let start = (block_w - w * count as f32 - gaps) / 2.0;
+    (0..count)
+        .map(|i| (start + i as f32 * (w + BUTTON_GAP), w))
+        .collect()
+}
+
 /// How many of `entries` rows fit under the small lantern in a window whose client area is
 /// `client_height` tall; 0 shows the plain start screen.
 pub fn visible_rows(client_height: f32, entries: usize) -> usize {

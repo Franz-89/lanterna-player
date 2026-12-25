@@ -16,7 +16,7 @@ use super::{BOTTOM_GAP, PanelKey, Scroll, WHEEL_STEP};
 use super::{clamp_scroll, close_rect, in_viewport, scroll_key_offset, viewport_height};
 use crate::controls::Rect;
 use crate::convert::{
-    Destination, Failure, Format, Group, Kind, Phase, Progress, Quality, Summary, View,
+    Destination, Failure, Format, Group, Kind, Notice, Phase, Progress, Quality, Summary, View,
 };
 use crate::theme::{SETTINGS_CONTROL_H, SETTINGS_HEADER_H, SETTINGS_PAD};
 
@@ -50,7 +50,7 @@ const QUALITIES: [(Quality, &str); 3] = [
 ];
 
 /// A part of the panel that takes the pointer or the keyboard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
     Close,
     AddFiles,
@@ -110,6 +110,8 @@ pub enum BlockKind {
     Heading,
     /// A line of plain text, or a name the app cuts when it does not fit.
     Line,
+    /// The chosen folder: the app cuts it with [`cut_path`].
+    Path,
     /// Text in the small font, wrapped.
     Note,
     /// A note the user should not miss.
@@ -124,6 +126,14 @@ pub struct Block {
     pub kind: BlockKind,
     pub rect: Rect,
     pub text: String,
+}
+
+/// What is shown, a part or a block, by its place in [`ConvertPanel::parts`] or
+/// [`ConvertPanel::blocks`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Item {
+    Part(usize),
+    Block(usize),
 }
 
 pub struct ConvertPanel {
@@ -242,6 +252,38 @@ impl ConvertPanel {
             b.rect.y -= self.scroll;
         }
         blocks
+    }
+
+    /// The close button, then everything else from the top, as a screen reader walks it.
+    pub fn reading_order(&self) -> Vec<Item> {
+        let at = |item: &Item| match *item {
+            Item::Part(i) => self.parts.get(i).map(|p| (p.rect.y, p.rect.x)),
+            Item::Block(i) => self.blocks.get(i).map(|b| (b.rect.y, b.rect.x)),
+        };
+        let parts = (0..self.parts.len()).map(Item::Part);
+        let mut order: Vec<Item> = parts
+            .chain((0..self.blocks.len()).map(Item::Block))
+            .collect();
+        order.sort_by(|a, b| {
+            let close = |item: &Item| {
+                matches!(*item, Item::Part(i) if self.parts.get(i).is_some_and(|p| p.part == Part::Close))
+            };
+            close(b)
+                .cmp(&close(a))
+                .then_with(|| at(a).partial_cmp(&at(b)).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        order
+    }
+
+    /// Gives the keyboard focus to a part, as a screen reader asks.
+    pub fn focus_part(&mut self, part: Part) -> bool {
+        if !self.stops().contains(&part) {
+            return false;
+        }
+        self.focus = part;
+        self.focus_visible = true;
+        self.scroll_to_focus();
+        true
     }
 
     /// The part under a point that takes a click there.
@@ -721,7 +763,7 @@ impl Page<'_> {
         }
         self.y += GAP;
         if let Some(folder) = folder {
-            self.block(BlockKind::Line, NOTE_MIN_H, folder);
+            self.block(BlockKind::Path, NOTE_MIN_H, folder);
         }
         if needs_folder {
             let text = self.text("convert_cannot_write");
@@ -815,6 +857,57 @@ impl Page<'_> {
             self.note(BlockKind::Note, text);
         }
     }
+}
+
+/// The notice that a batch ended while the panel was closed, and whether something went wrong.
+pub fn finished_notice(
+    notice: Notice,
+    text: &dyn Fn(&'static str) -> &'static str,
+) -> (String, bool) {
+    let Notice::Finished { made, failed } = notice;
+    let said = fill(text, "convert_done", &[("count", &made.to_string())]);
+    (said, failed > 0)
+}
+
+/// `path` shortened in its middle until it `fits` a line: the name of the folder, at its end,
+/// stays whole while there is room for it.
+pub fn cut_path(path: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(path) {
+        return path.to_string();
+    }
+    let chars: Vec<char> = path.chars().collect();
+    let separator = |c: &char| matches!(c, '/' | '\\');
+    let end = chars
+        .iter()
+        .rposition(|c| !separator(c))
+        .map_or(0, |i| i + 1);
+    let tail = chars[..end].iter().rposition(separator).unwrap_or(0);
+    let join =
+        |head: &[char], tail: &[char]| head.iter().chain(&['…']).chain(tail).collect::<String>();
+    // The longest start that fits before the last name.
+    if tail > 0 {
+        let with = |n: usize| join(&chars[..n], &chars[tail..]);
+        if fits(&with(0)) {
+            return with(longest(tail, |n| fits(&with(n))));
+        }
+    }
+    let name = &chars[(tail + usize::from(tail > 0)).min(end)..end];
+    let with = |n: usize| join(&name[..n.div_ceil(2)], &name[name.len() - n / 2..]);
+    with(longest(name.len().saturating_sub(1), |n| fits(&with(n))))
+}
+
+/// The largest `n` up to `max` that `fits`, which holds up to some point; 0 when none does.
+fn longest(max: usize, fits: impl Fn(usize) -> bool) -> usize {
+    let (mut yes, mut no) = (0, max + 1);
+    while no - yes > 1 {
+        let mid = (yes + no) / 2;
+        if fits(mid) {
+            yes = mid;
+        } else {
+            no = mid;
+        }
+    }
+    yes
 }
 
 fn name_of(path: &Path) -> String {

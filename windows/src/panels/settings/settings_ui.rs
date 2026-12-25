@@ -117,6 +117,7 @@ impl App {
         self.settings_open = false;
         self.about_open = false;
         self.shortcuts_open = false;
+        self.convert_panel_closed();
         self.release_playlist_capture();
         self.playlist_open = false;
         self.gear_open = false;
@@ -266,6 +267,7 @@ impl App {
     fn settings_rows_open(&self) -> bool {
         self.settings_open
             && !self.about_open
+            && !self.convert_open
             && !self.shortcuts_open
             && !self.playlist_open
             && !self.gear_open
@@ -306,6 +308,9 @@ impl App {
     }
 
     pub(crate) fn settings_hover(&mut self, x: i32, y: i32) {
+        if self.convert_open {
+            return self.convert_hover(x, y);
+        }
         if self.about_open {
             return self.about_hover(x, y);
         }
@@ -323,6 +328,9 @@ impl App {
 
     /// Returns true when the click belongs to the overlay (or closes it).
     pub(crate) fn settings_button_down(&mut self, x: i32, y: i32) -> bool {
+        if self.convert_open {
+            return self.convert_button_down(x, y);
+        }
         if self.about_open {
             return self.about_button_down(x, y);
         }
@@ -340,6 +348,9 @@ impl App {
 
     /// Completes a click that started on a control of the overlay.
     pub(crate) fn settings_button_up(&mut self, x: i32, y: i32) -> bool {
+        if self.convert_open {
+            return self.convert_button_up(x, y);
+        }
         if self.about_open {
             return self.about_button_up(x, y);
         }
@@ -365,6 +376,9 @@ impl App {
     }
 
     pub(crate) fn settings_capture_lost(&mut self) {
+        if self.convert_open {
+            return self.convert_capture_lost();
+        }
         if self.about_open {
             return self.about_capture_lost();
         }
@@ -381,6 +395,9 @@ impl App {
     }
 
     pub(crate) fn settings_wheel(&mut self, delta: i32) -> bool {
+        if self.convert_open {
+            return self.convert_wheel(delta);
+        }
         if self.about_open {
             return self.about_wheel(delta);
         }
@@ -398,6 +415,9 @@ impl App {
 
     /// Keys the overlay consumes while it is open; everything else keeps its normal meaning.
     pub(crate) fn settings_key(&mut self, vk: u16, mods: Mods, repeat: bool) -> bool {
+        if self.convert_open {
+            return self.convert_key(vk, mods, repeat);
+        }
         if self.about_open {
             return self.about_key(vk, mods);
         }

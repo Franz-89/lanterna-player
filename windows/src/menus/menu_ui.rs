@@ -440,8 +440,7 @@ impl App {
             Action::OpenRecent(path) if self.settings.remember_recent => self.open_path(path),
             Action::OpenRecent(_) => {}
             Action::ClearRecent => self.clear_recent(),
-            // There is no panel to open yet.
-            Action::Convert => {}
+            Action::Convert => self.open_convert(),
             Action::OpenSettings => self.execute(Command::OpenSettings),
             Action::Screenshot => self.execute(Command::Screenshot),
             Action::OpenAbout => self.open_about(),

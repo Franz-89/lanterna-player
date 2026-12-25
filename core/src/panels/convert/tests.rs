@@ -721,3 +721,75 @@ fn a_group_with_nothing_to_write_says_so() {
             .any(|p| matches!(p, Part::Format(..) | Part::Quality(..)))
     );
 }
+
+#[test]
+fn the_folder_line_is_told_apart() {
+    let view = View {
+        destination: Destination::Folder(PathBuf::from("/music/new")),
+        ..choosing()
+    };
+    let panel = panel(view);
+    let paths: Vec<_> = panel
+        .blocks()
+        .into_iter()
+        .filter(|b| b.kind == BlockKind::Path)
+        .map(|b| b.text)
+        .collect();
+    assert_eq!(paths, ["/music/new"]);
+}
+
+#[test]
+fn a_cut_path_keeps_the_name_of_the_folder() {
+    let fits = |max: usize| move |text: &str| text.chars().count() <= max;
+    let path = r"C:\Users\someone\Music\Old records\Live";
+    assert_eq!(cut_path(path, fits(60)), path);
+    assert_eq!(cut_path(path, fits(16)), r"C:\Users\s…\Live");
+    assert_eq!(cut_path(path, fits(6)), r"…\Live");
+    assert_eq!(cut_path("/a/b/a very long name", fits(9)), "a ve…name");
+    assert_eq!(cut_path("/a/b/c/last/", fits(9)), "/a…/last/");
+    // Characters of more than one byte are not split.
+    assert_eq!(cut_path("/èèèèèè/🎵🎵", fits(6)), "/è…/🎵🎵");
+    assert_eq!(cut_path("abc", fits(0)), "…");
+}
+
+#[test]
+fn the_reading_order_goes_down_the_panel() {
+    let mut panel = panel(done(summary()));
+    panel.set_size(360.0, 200.0);
+    let (parts, blocks) = (panel.parts(), panel.blocks());
+    let order = panel.reading_order();
+    assert_eq!(order.len(), parts.len() + blocks.len());
+    assert_eq!(order[0], Item::Part(0));
+    let tops: Vec<f32> = order[1..]
+        .iter()
+        .map(|item| match *item {
+            Item::Part(i) => parts[i].rect.y,
+            Item::Block(i) => blocks[i].rect.y,
+        })
+        .collect();
+    assert!(tops.windows(2).all(|pair| pair[0] <= pair[1]), "{tops:?}");
+}
+
+#[test]
+fn a_part_takes_the_focus_on_request() {
+    let view = View {
+        ready: false,
+        can_start: false,
+        ..choosing()
+    };
+    let mut panel = panel(view);
+    assert!(panel.focus_part(Part::AddFolder));
+    assert_eq!(panel.focus, Part::AddFolder);
+    assert!(panel.focus_visible);
+    assert!(!panel.focus_part(Part::Convert), "greyed");
+    assert!(!panel.focus_part(Part::Cancel), "not there");
+    assert_eq!(panel.focus, Part::AddFolder);
+}
+
+#[test]
+fn the_end_of_a_batch_has_a_notice() {
+    set_language("en");
+    let notice = |made, failed| finished_notice(Notice::Finished { made, failed }, &t);
+    assert_eq!(notice(3, 0), ("Files converted: 3".to_string(), false));
+    assert_eq!(notice(1, 2), ("Files converted: 1".to_string(), true));
+}

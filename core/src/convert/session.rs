@@ -16,7 +16,7 @@ use super::plan::{Loss, Plan, Task, plan_media};
 use super::read::{MediaFacts, is_address};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
 use crate::common::util::{canonical_media_path, folder, is_writable, lock};
-use crate::media::formats::kind_of_path;
+use crate::media::formats::{MediaKind, kind_of_path};
 use crate::media::profile::{BarSet, MediaProfile};
 
 mod reading;
@@ -121,6 +121,10 @@ pub struct Session {
     blocked: HashSet<PathBuf>,
     /// The last [`Session::start`] asked for a folder.
     asks: bool,
+    /// The list is what opening the panel put there, and nothing was added to it since.
+    seeded: bool,
+    /// The end of the last batch was there when the panel was closed.
+    seen: bool,
     /// What the chosen formats lose, of the files read so far: counted as they arrive and again
     /// when a choice changes, as [`Session::view`] is called at each frame.
     warnings: Vec<Warning>,
@@ -183,6 +187,8 @@ impl Session {
             capabilities,
             blocked: HashSet::new(),
             asks: false,
+            seeded: false,
+            seen: false,
             warnings: Vec::new(),
         }
     }
@@ -210,6 +216,7 @@ impl Session {
             return added;
         }
         self.leave_done();
+        self.seeded = false;
         let mut folders = HashMap::new();
         for (path, kind) in accepted {
             let parent = folders
@@ -229,6 +236,7 @@ impl Session {
             return;
         }
         self.leave_done();
+        self.seeded = false;
         let kinds: Vec<Kind> = KINDS
             .into_iter()
             .filter(|&kind| self.files.is_empty() || self.count(kind) > 0)
@@ -240,6 +248,47 @@ impl Session {
             shared.wake();
         });
         self.scanning += usize::from(listing);
+    }
+
+    /// What was dropped on the panel: folders are listed as by [`Session::add_folder`], after
+    /// the files, so that the kinds dropped beside them decide; the rest goes to [`Session::add`].
+    pub fn drop_paths(&mut self, paths: &[PathBuf]) -> Added {
+        // Only a path with no kind of its own is asked about on the disk.
+        let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) = paths
+            .iter()
+            .cloned()
+            .partition(|path| convertible(path).is_none() && !is_address(path) && path.is_dir());
+        let added = self.add(&files);
+        for dir in folders {
+            self.add_folder(&dir);
+        }
+        added
+    }
+
+    /// The panel is shown; `current` is the open file, if any. A new list starts with it: the
+    /// first one, one the user added nothing to, and the one after a batch whose end was seen.
+    pub fn panel_opened(&mut self, current: Option<&Path>) {
+        let new = match &self.state {
+            State::Running(_) => false,
+            State::Done { unwritten, .. } => self.seen && unwritten.is_empty(),
+            State::Choosing => self.seeded || (self.files.is_empty() && self.scanning == 0),
+        };
+        if !new {
+            return;
+        }
+        let listed = matches!(self.state, State::Choosing)
+            && matches!(&self.files[..], [file] if Some(file.path.as_path()) == current);
+        if listed {
+            return;
+        }
+        self.clear();
+        if let Some(current) = current {
+            self.seeded = self.add(&[current.to_path_buf()]).new > 0;
+        }
+    }
+
+    pub fn panel_closed(&mut self) {
+        self.seen = matches!(self.state, State::Done { .. });
     }
 
     /// Empties the list, unless a batch is running.
@@ -255,6 +304,7 @@ impl Session {
         self.scanning = 0;
         self.state = State::Choosing;
         self.asks = false;
+        self.seeded = false;
         self.warnings.clear();
     }
 
@@ -435,6 +485,7 @@ impl Session {
     }
 
     fn finish(&mut self, summary: Summary) {
+        self.seen = false;
         // A retry would leave out the files that a cancel or a full disk never let start.
         let whole = !summary.cancelled
             && summary.left == 0
@@ -668,15 +719,24 @@ impl Writer for Known {
     }
 }
 
-/// The kind of a file that can be converted.
-fn convertible(path: &Path) -> Option<Kind> {
+/// Whether files of this kind can be converted.
+pub(super) fn converted(kind: MediaKind) -> bool {
+    bar_kind(kind).is_some()
+}
+
+fn bar_kind(kind: MediaKind) -> Option<Kind> {
     // The bar tells a song, a picture, a video and a 3D model apart.
-    match MediaProfile::for_kind(kind_of_path(path)?).bar {
+    match MediaProfile::for_kind(kind).bar {
         BarSet::Compact => Some(Kind::Audio),
         BarSet::Picture => Some(Kind::Picture),
         BarSet::Timeline => Some(Kind::Video),
         BarSet::Model => None,
     }
+}
+
+/// The kind of a file that can be converted.
+fn convertible(path: &Path) -> Option<Kind> {
+    bar_kind(kind_of_path(path)?)
 }
 
 fn canonical(folder: &Path) -> PathBuf {

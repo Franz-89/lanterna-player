@@ -52,6 +52,10 @@ pub const WM_MENU_REQUEST: u32 = WM_APP + 6;
 pub const WM_RECENT_THUMBS: u32 = WM_APP + 8;
 /// A texture of the 3D model on screen is decoded (from a worker thread).
 pub const WM_MODEL: u32 = WM_APP + 9;
+/// A thread of the conversion session has something to take in.
+pub const WM_CONVERT: u32 = WM_APP + 10;
+/// The answer to the question about closing during a conversion (1 in `wParam` is yes).
+pub const WM_CONVERT_CLOSE: u32 = WM_APP + 11;
 
 pub const TIMER_ANIM: usize = 1;
 pub const TIMER_IDLE: usize = 2;
@@ -83,9 +87,11 @@ pub const TIMER_EDIT_KEYS: usize = 20;
 pub const TIMER_EDIT_FOLLOW: usize = 21;
 /// Shows the name of an icon of the photo editor.
 pub const TIMER_EDIT_TIP: usize = 22;
+/// Takes in the conversion session again, a frame after the last time.
+pub const TIMER_CONVERT: usize = 23;
 
 /// Every timer of the app, for the shutdown paths.
-pub const ALL_TIMERS: [usize; 22] = [
+pub const ALL_TIMERS: [usize; 23] = [
     TIMER_ANIM,
     TIMER_IDLE,
     TIMER_CLICK,
@@ -108,6 +114,7 @@ pub const ALL_TIMERS: [usize; 22] = [
     TIMER_EDIT_KEYS,
     TIMER_EDIT_FOLLOW,
     TIMER_EDIT_TIP,
+    TIMER_CONVERT,
 ];
 
 /// Frame interval while something animates.
@@ -247,6 +254,10 @@ pub struct App {
     /// A side panel is open (the settings, or the About panel when `about_open`).
     pub(crate) settings_open: bool,
     pub(crate) about_open: bool,
+    /// The conversion panel takes the overlay slot.
+    pub(crate) convert_open: bool,
+    /// The conversion, from the first time its panel is opened.
+    pub(crate) convert: crate::panels::convert::ConvertState,
     /// The keyboard shortcuts panel takes the overlay slot (F1).
     pub(crate) shortcuts_open: bool,
     pub(crate) playlist_open: bool,
@@ -358,6 +369,11 @@ pub const DEFER_CLOSE: u32 = 8;
 pub const DEFER_END_SESSION: u32 = 16;
 /// A `WM_MODEL` wake-up arrived while the state was borrowed.
 pub const DEFER_MODEL: u32 = 32;
+/// A `WM_CONVERT` wake-up arrived while the state was borrowed.
+pub const DEFER_CONVERT: u32 = 64;
+/// The close question was answered while the state was borrowed: close, or stay.
+pub const DEFER_CONVERT_CLOSE: u32 = 128;
+pub const DEFER_CONVERT_STAY: u32 = 256;
 
 /// Why [`with_app`] could not run its closure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -436,6 +452,12 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Result<R, Unavailable> {
             }
             if flags & DEFER_MODEL != 0 {
                 app.on_model_wake();
+            }
+            if flags & DEFER_CONVERT != 0 {
+                app.on_convert_wake();
+            }
+            if flags & (DEFER_CONVERT_CLOSE | DEFER_CONVERT_STAY) != 0 {
+                app.on_convert_close_answer(flags & DEFER_CONVERT_CLOSE != 0);
             }
             if flags & DEFER_CLOSE != 0 {
                 app.close_requested();

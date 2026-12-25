@@ -818,3 +818,65 @@ fn dropping_the_session_removes_what_was_being_written() {
         drop(cache);
     });
 }
+
+#[test]
+fn dropped_folders_are_listed_and_dropped_files_added() {
+    let mut bench = Bench::ready(None);
+    let first = bench.files(&["a.m4a"]);
+    bench.files(&["folder/b.m4a", "folder/c.png"]);
+    let folder = bench.dir.path().join("folder");
+    let notes = bench.dir.path().join("notes.txt");
+    fs::write(&notes, b"text").unwrap();
+    // The folder stands first: it is listed after the files, so that their kinds decide.
+    let added = bench.session.drop_paths(&[folder, first[0].clone(), notes]);
+    assert_eq!(added, Added { new: 1, refused: 1 });
+    let view = bench.until(|view| !view.scanning);
+    assert_eq!(counts(&view), [(Kind::Audio, 2)]);
+}
+
+#[test]
+fn an_opened_panel_starts_with_the_open_file() {
+    let mut bench = Bench::ready(None);
+    let files = bench.files(&["open.m4a", "other.m4a", "added.m4a"]);
+    let listed = |bench: &Bench| {
+        bench
+            .session
+            .files
+            .iter()
+            .map(|file| file.path.clone())
+            .collect::<Vec<_>>()
+    };
+    bench.session.panel_opened(Some(&files[0]));
+    assert_eq!(listed(&bench), files[..1]);
+    // A list the user did not touch follows the open file, and empties with none.
+    bench.session.panel_closed();
+    bench.session.panel_opened(Some(&files[1]));
+    assert_eq!(listed(&bench), files[1..2]);
+    bench.session.panel_closed();
+    bench.session.panel_opened(None);
+    assert!(listed(&bench).is_empty());
+    // One the user added to is kept.
+    bench.session.panel_opened(Some(&files[0]));
+    bench.session.add(&files[2..]);
+    bench.session.panel_closed();
+    bench.session.panel_opened(Some(&files[1]));
+    assert_eq!(listed(&bench), [files[0].clone(), files[2].clone()]);
+}
+
+#[test]
+fn the_end_of_a_batch_is_shown_until_it_has_been_seen() {
+    let mut bench = Bench::ready(None);
+    let files = bench.files(&["one.m4a", "two.m4a"]);
+    bench.session.panel_opened(Some(&files[0]));
+    assert_eq!(bench.session.start(), Start::Started);
+    bench.session.panel_closed();
+    bench.done();
+    // It ended with the panel closed.
+    bench.session.panel_opened(Some(&files[1]));
+    assert!(matches!(bench.session.view().phase, Phase::Done(_)));
+    bench.session.panel_closed();
+    bench.session.panel_opened(Some(&files[1]));
+    let view = bench.session.view();
+    assert_eq!(view.phase, Phase::Choosing);
+    assert_eq!(counts(&view), [(Kind::Audio, 1)]);
+}

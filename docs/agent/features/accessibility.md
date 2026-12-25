@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T17:36:26+01:00
+timestamp: 2026-12-25T01:40:57+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: bc2686f127b3
+src_hash: 2a48ceada8d9
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -32,6 +32,7 @@ CONTRACT:
 - Windows UIA events: name change; range value only when the rounded number changes (a ticking seek bar must not flood); toggle, enabled (`UIA_IsEnabledPropertyId`), offscreen (`UIA_IsOffscreenPropertyId`), and root structure (`ChildrenInvalidated`) changes when bar children appear/disappear or `Volume`/controls change visibility.
 - Windows `ElementProvider::SetFocus` routes bar elements (`ElemId::Bar`) through `App::uia_focus_bar` (same focus path as Tab, waking auto-hidden controls).
 RULES:
+- Windows conversion panel (`a11y/bridge/convert.rs`): everything in `ConvertPanel::reading_order`; format, quality and destination choices are radio buttons, what is only shown is text, the batch bar a read-only `ProgressBar`, and the failed files are list items (focusable, no invoke) of a list named by its heading.
 - Windows Statistics and Phone remote share the settings pane tree with their own localized titles, row IDs and action button names. The address dialog uses a native edit control.
 - Linux volume and mute are disabled with the receiver-volume description while passthrough is negotiated, except that a mute that is on can still be turned off; the volume setter refuses the change. Linux settings rows say their state like Windows: an action row whose button is off, and a segmented choice the core cannot take (`Row::is_disabled`), are disabled (`State::Disabled`), and such a choice is neither focusable, checked nor focused; the nodes have no accessible actions, so a disabled one cannot be activated. The statistics panel is named by its title and rows read as label and value.
 - Windows volume and mute expose the receiver-volume help text and are disabled while audio passthrough is active (core `volume_locked`), except that a mute that is on stays enabled so it can be turned off (`mute_locked`).

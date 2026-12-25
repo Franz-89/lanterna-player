@@ -34,13 +34,14 @@ use windows::Win32::UI::Accessibility::{
     UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId,
     UIA_IsOffscreenPropertyId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
     UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_NamePropertyId, UIA_PATTERN_ID,
-    UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId,
-    UIA_RangeValueValuePropertyId, UIA_SelectionItemIsSelectedPropertyId,
-    UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TabItemControlTypeId,
-    UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
-    UIA_ValuePatternId, UIA_ValueValuePropertyId, UiaDisconnectAllProviders,
-    UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent,
-    UiaRaiseNotificationEvent, UiaRaiseStructureChangedEvent, UiaRect, UiaReturnRawElementProvider,
+    UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_ProgressBarControlTypeId,
+    UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId,
+    UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_SliderControlTypeId,
+    UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TogglePatternId,
+    UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
+    UiaDisconnectAllProviders, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent,
+    UiaRaiseAutomationPropertyChangedEvent, UiaRaiseNotificationEvent,
+    UiaRaiseStructureChangedEvent, UiaRect, UiaReturnRawElementProvider,
 };
 use windows::core::{
     BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement,
@@ -49,6 +50,7 @@ use windows::core::{
 use crate::a11y::events::{Notification, Processing};
 use crate::app::{App, Unavailable, with_app};
 use crate::draw::widgets::WidgetId;
+use crate::panels::convert::Part as ConvertPart;
 use crate::panels::settings::settings_panel::RowId;
 
 /// An element of the tree.
@@ -86,6 +88,13 @@ pub enum ElemId {
     GearPane,
     GearBack(i32),
     GearRow(i32),
+    ConvertPane,
+    /// A part of the conversion panel.
+    ConvertPart(ConvertPart),
+    /// Something the conversion panel only shows.
+    ConvertBlock(usize),
+    /// The files that were not converted.
+    ConvertList,
     EditPane,
     /// A part of the photo editor, or its crop frame over the picture.
     EditPart(PartId),
@@ -109,6 +118,7 @@ impl ElemId {
                 WidgetId::Cast => 109,
                 WidgetId::Fullscreen => 110,
                 WidgetId::OpenFile => 111,
+                WidgetId::Convert => 128,
                 WidgetId::Restore => 112,
                 WidgetId::Close => 113,
                 WidgetId::Skip => 114,
@@ -147,6 +157,10 @@ impl ElemId {
             ElemId::PlaylistList => 232,
             ElemId::PlaylistItem(i) => i32::MIN + i as i32,
             ElemId::GearPane => 240,
+            ElemId::ConvertPane => 260,
+            ElemId::ConvertList => 261,
+            ElemId::ConvertPart(part) => 20_000 + crate::a11y::bridge::convert_code(part),
+            ElemId::ConvertBlock(i) => 30_000 + i as i32,
             ElemId::EditPane => 250,
             ElemId::EditPart(part) => 10_000 + part.code(),
             ElemId::GearBack(id) | ElemId::GearRow(id) => id,
@@ -168,6 +182,7 @@ pub enum Role {
     ListItem,
     Menu,
     MenuItem,
+    ProgressBar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -452,6 +467,7 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
                     Role::ListItem => UIA_ListItemControlTypeId,
                     Role::Menu => UIA_MenuControlTypeId,
                     Role::MenuItem => UIA_MenuItemControlTypeId,
+                    Role::ProgressBar => UIA_ProgressBarControlTypeId,
                 }
                 .0,
             )
@@ -511,6 +527,12 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
 
     fn SetFocus(&self) -> Result<()> {
         match self.id {
+            ElemId::ConvertPart(_) => {
+                if !query(|a| a.uia_focus_convert(self.id))? {
+                    return Err(unavailable());
+                }
+                Ok(())
+            }
             ElemId::PlaylistClose | ElemId::PlaylistItem(_) => {
                 if !query(|a| a.uia_focus_playlist(self.id))? {
                     return Err(unavailable());
@@ -572,7 +594,7 @@ impl IRangeValueProvider_Impl for ElementProvider_Impl {
     }
 
     fn IsReadOnly(&self) -> Result<BOOL> {
-        Ok(false.into())
+        Ok(matches!(self.id, ElemId::ConvertBlock(_)).into())
     }
 
     fn Maximum(&self) -> Result<f64> {
@@ -756,6 +778,23 @@ pub fn raise_playlist_changed(hwnd: HWND) {
             )
         } {
             log::debug!("cannot raise the playlist change event: {e}");
+        }
+    }
+}
+
+pub fn raise_convert_changed(hwnd: HWND) {
+    if clients_are_listening() {
+        let provider = element(hwnd.0 as isize, ElemId::ConvertPane);
+        // SAFETY: the provider outlives the event; invalidating all children needs no child runtime id.
+        if let Err(e) = unsafe {
+            UiaRaiseStructureChangedEvent(
+                &provider,
+                StructureChangeType_ChildrenInvalidated,
+                std::ptr::null_mut(),
+                0,
+            )
+        } {
+            log::debug!("cannot raise the conversion change event: {e}");
         }
     }
 }

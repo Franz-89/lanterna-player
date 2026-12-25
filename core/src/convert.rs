@@ -1,5 +1,6 @@
 //! Converting files from one format to another, many at once.
 
+use crate::media::formats::{KindFormats, openable};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -124,6 +125,12 @@ fn parse_muxer_list(text: &str) -> HashSet<String> {
         .flat_map(|names| names.split(','))
         .map(str::to_string)
         .collect()
+}
+
+/// The files that can be converted, by kind: what a picker of files to add offers.
+pub fn input_formats() -> Vec<KindFormats> {
+    let converted = |formats: &KindFormats| session::converted(formats.kind);
+    openable().into_iter().filter(converted).collect()
 }
 
 /// Whether the apps offer conversion. Hidden in release builds; `LANTERNA_CONVERT=1` shows it.

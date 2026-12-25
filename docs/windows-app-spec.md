@@ -92,6 +92,15 @@ The 3D model rules are shared (`docs/core-spec.md`). On Windows:
 - Drawn with Direct3D 11, in its own surface below the controls: no OpenGL driver is needed.
 - Setup registers `Lanterna.ModelFile` for every 3D extension: icon of the app, "Open with" and the Default apps page, never a default.
 
+## File conversion
+
+Offered by "Convert…" (menus, after "Open…", and a button of the start screen), for video, audio and picture files on this computer. The rules are shared (`docs/agent/features/file-conversion.md`). On Windows:
+
+- A panel on the right, like the settings. It starts with the open file, or empty; files and folders dropped on it join the list, files dropped elsewhere open as usual.
+- Closing the panel leaves the batch running, and the result is announced on screen. Closing the window during a batch asks first; a Windows shutdown does not wait.
+- Playback goes on undisturbed; the PC does not sleep during a batch, though the screen may turn off.
+- "Show in folder" opens the folder with the first new file selected.
+
 ## Rejected approaches
 
 - **Prototyping the stack first, then keeping only the winner.** Video hosting, overlay composition, input routing through the disabled container, cursor hiding and fullscreen were validated with throwaway prototypes before the production code was written; the prototypes were removed.

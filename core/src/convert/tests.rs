@@ -1,6 +1,7 @@
 use std::ffi::OsStr;
 
 use super::*;
+use crate::media::formats::MediaKind;
 
 const KINDS: [Kind; 3] = [Kind::Audio, Kind::Picture, Kind::Video];
 
@@ -152,5 +153,14 @@ fn the_saved_ids_stay_as_they_are() {
             "aiff", "alac", "avif", "bmp", "flac", "gif", "jpg", "m4a", "mkv", "mov", "mp3", "mp4",
             "ogg", "opus", "png", "qoi", "tga", "tiff", "wav", "webm", "webp",
         ]
+    );
+}
+
+#[test]
+fn the_inputs_are_videos_songs_and_pictures() {
+    let kinds: Vec<_> = input_formats().iter().map(|formats| formats.kind).collect();
+    assert_eq!(
+        kinds,
+        [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
     );
 }
