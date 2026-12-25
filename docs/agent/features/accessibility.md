@@ -5,7 +5,7 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T16:32:29+01:00
+timestamp: 2026-12-25T17:04:43+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
 src_hash: a7acde73851b
 ---
@@ -13,7 +13,7 @@ PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer
 ENTRY:
 - Windows: `uia::answer_root` on `WM_GETOBJECT` (window/wndproc.rs, installer window/accessibility.rs) → `RootProvider` / `ElementProvider` (windows/src/a11y/uia.rs) → `App::uia_*` (a11y/bridge.rs).
 - Linux: `Layer::start_a11y` (controls/layer.rs) builds `Tree` (linux/src/a11y/tree.rs) lazily; `describe` (spec.rs) makes the `Spec` list from the layer `Model`.
-- macOS: no central tree; views are real `NSView`s with accessibility properties (the transcript panel is a group of the lines near the view, the message and its buttons, `TranscriptView`, features/transcript-macos). `NSView.panelElement` (a11y/ActionAccessibilityElement.swift) makes stand-ins for drawn parts; `Announcer.say` speaks messages.
+- macOS: no central tree; views are real `NSView`s with accessibility properties (the transcript panel is a group of the lines near the view, the message and its buttons, `TranscriptView`, features/transcript-macos). `NSView.panelElement` (a11y/ActionAccessibilityElement.swift) makes stand-ins for drawn parts; `Announcer.say` speaks messages. The settings family builds its elements from the items of `PanelBridge.scene()` (`BridgedPanelContentView.accessibilityChildren`), names and values coming from the core.
 FLOW:
 1. Model change → snapshot of exposed elements (name, role, rect, enabled, focus, range, toggle, selected, value).
 2. Windows: UIA asks provider → `App::uia_info/children/parent/hit/focus`; actions → `uia_invoke/toggle/select/set_range/expand/collapse/focus_bar`. Events: `events::changes(before, after)` + `bar_structure_changed` → `uia::raise_name_changed/value_changed/toggle_changed/enabled_changed/offscreen_changed/root_structure_changed`; overlay/playlist/gear structure and focus raised by panels/overlay.rs, playlist_ui.rs and gear_ui.rs. Gear also raises text Value, SelectionItem and ExpandCollapse property changes.

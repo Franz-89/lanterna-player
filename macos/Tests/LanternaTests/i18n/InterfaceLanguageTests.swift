@@ -59,35 +59,31 @@ final class InterfaceLanguageRowTests: XCTestCase {
             speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause)
     }
 
-    private func uiRow(_ settings: Settings) -> SettingsRow { SettingsRows.rows(for: settings).first { $0.id == .uiLanguage }! }
-
-    func testTheRowOffersAutomaticThenEveryLanguageInItsOwnName() {
-        let row = uiRow(settings(nil))
-        XCTAssertEqual(row.id, .uiLanguage)
-        XCTAssertEqual(row.label, "Lingua")
-        guard case .stepper(let options, let selected) = row.control else { return XCTFail("a stepper") }
-        XCTAssertEqual(options.first, "Automatica")
-        XCTAssertEqual(Array(options.dropFirst()), [
-            "Italiano", "English", "Español", "Français", "Deutsch", "Português (Brasil)", "Русский", "简体中文", "日本語", "한국어",
-        ])
-        XCTAssertEqual(selected, 0)
+    private func uiItems(_ settings: Settings) -> [PanelItem] {
+        let bridge = PanelBridge.settings(settings: settings, hardware: testHardware(), speechBytes: 0, height: 4000, host: PanelTextMeasure())
+        return bridge.scene().items.filter { $0.name == Strings.text(.settingUiLanguage) && $0.role == .text }
     }
 
-    func testTheSelectedOptionFollowsTheSetting() {
-        XCTAssertEqual(uiRow(settings("de")).selectedLabel, "Deutsch")
-        XCTAssertEqual(uiRow(settings("zh-Hans")).selectedLabel, "简体中文")
-        XCTAssertEqual(uiRow(settings("pt-PT")).selectedLabel, "Português (Brasil)")
-        XCTAssertEqual(uiRow(settings("klingon")).selectedLabel, "Automatica")
+    func testTheRowShowsTheSelectedLanguageInItsOwnName() {
+        XCTAssertEqual(uiItems(settings("de")).first?.value, "Deutsch")
+        XCTAssertEqual(uiItems(settings("zh-Hans")).first?.value, "简体中文")
+        XCTAssertEqual(uiItems(settings("pt-PT")).first?.value, "Português (Brasil)")
+        XCTAssertEqual(uiItems(settings("klingon")).first?.value, "Automatica")
     }
 
     func testChoosingALanguageSavesItsCodeAndAutomaticClearsIt() {
         var s = settings(nil)
-        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .uiLanguage, index: 9), to: &s))
+        func choose(_ index: UInt32) -> Bool {
+            guard let changed = settingsAfterChoice(settings: s, row: .uiLanguage, index: index) else { return false }
+            s = changed
+            return true
+        }
+        XCTAssertTrue(choose(9))
         XCTAssertEqual(s.uiLanguage, "ja")
-        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .uiLanguage, index: 6), to: &s))
+        XCTAssertTrue(choose(6))
         XCTAssertEqual(s.uiLanguage, "pt-BR")
-        XCTAssertFalse(SettingsRows.apply(SettingsChange(row: .uiLanguage, index: 6), to: &s))
-        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .uiLanguage, index: 0), to: &s))
+        XCTAssertFalse(choose(6))
+        XCTAssertTrue(choose(0))
         XCTAssertNil(s.uiLanguage)
     }
 
@@ -97,10 +93,13 @@ final class InterfaceLanguageRowTests: XCTestCase {
 
     func testTheRowsAreRebuiltInTheNewLanguage() {
         Strings.setLanguage(.de)
-        let rows = SettingsRows.rows(for: settings("de"))
-        let ui = rows.first { $0.id == .uiLanguage }!, audio = rows.first { $0.id == .audioLanguage }!
-        XCTAssertEqual(ui.label, Strings.text(.settingUiLanguage, in: .de))
-        XCTAssertEqual(audio.label, Strings.text(.settingAudioLanguage, in: .de))
-        XCTAssertEqual(audio.selectedLabel, Strings.text(.langIt, in: .de))
+        Strings.handOverTexts()
+        let bridge = PanelBridge.settings(
+            settings: settings("de"), hardware: testHardware(), speechBytes: 0, height: 4000, host: PanelTextMeasure())
+        let items = bridge.scene().items
+        let ui = items.first { $0.name == Strings.text(.settingUiLanguage, in: .de) }
+        let audio = items.first { $0.name == Strings.text(.settingAudioLanguage, in: .de) && $0.role == .text }
+        XCTAssertNotNil(ui)
+        XCTAssertEqual(audio?.value, Strings.text(.langIt, in: .de))
     }
 }

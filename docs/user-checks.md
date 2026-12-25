@@ -503,3 +503,17 @@ Run these on Windows, macOS and Linux with `samples/series/` (the checks above g
 - [ ] Open another file during a cast: the TV changes to the new file.
 - [ ] Close the app during a cast: the TV stops.
 - [ ] Use the TV remote (play, pause, volume, seek): the app shows the same state.
+
+## macOS: settings, statistics, picture information and phone remote paint the core's panel
+
+These four panels now take their rows, sizes, hit tests and VoiceOver items from the core, as on Windows and Linux. Look at them on a Mac, with the settings open in a window that is short enough to scroll and in one that is tall.
+
+- [ ] Statistics, picture information and the graphics card row show their value as dim wrapped text with no box; a long value shows whole and the row grows with it.
+- [ ] A switch with a hint (automatic translation, save subtitles next to the video): the hint sits 4 points under the label and wraps at the full width; the row is about 5 points taller than before; the switch and its click area are where the label is.
+- [ ] The footnote at the bottom of the settings is never cut off, also in the longest language.
+- [ ] A dimmed choice (translation model without an Apple chip, speech Accurate without a graphics card) and the disabled copy button of the statistics do not light up under the pointer, do not press and are skipped by the keyboard.
+- [ ] Page Up, Page Down, Home and End scroll the four panels. While one is open they no longer go to the previous or next chapter.
+- [ ] The phone remote panel: its link, code and phone rows are 2 to 4 points taller than before; the QR code is sharp (whole pixels) and the panel opens on the copy button.
+- [ ] VoiceOver: the order is close button, then the rows from top to bottom (a stepper reads its previous arrow, its value, then its next arrow; the picture and phone facts come last), with the same names and values as before; pressing a switch, an arrow or a choice through VoiceOver changes it.
+- [ ] Changing the interface language with the panel open relabels it and keeps the scroll and the keyboard focus.
+- [ ] Hover, press and the keyboard ring still look as before; Esc closes the panel; the statistics copy button still puts the report on the clipboard.

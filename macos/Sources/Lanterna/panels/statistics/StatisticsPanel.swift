@@ -14,7 +14,8 @@ final class StatisticsPanel {
     private var run = 0
     /// The file the open panel shows readings of, as the window knows it (`ControlsController.loadID`).
     private var shownLoad: Int?
-    private(set) var rows: [SettingsRow] = StatisticsRows.make(nil)
+    /// The reading on screen; `nil` before the first one and while another file loads.
+    private(set) var reading: StatisticsReading?
     /// Where the report goes (tests use a pasteboard of their own).
     var pasteboard = NSPasteboard.general
 
@@ -41,11 +42,11 @@ final class StatisticsPanel {
     private func start() {
         run += 1
         shownLoad = controls.loadID
-        rows = StatisticsRows.make(nil)
+        reading = nil
         let overlay = controls.overlay()
         overlay.onStatisticsLeft = { [weak self] in self?.stop() }
         overlay.onStatisticsLanguageChanged = { [weak self] in self?.languageChanged() }
-        overlay.openStatistics(rows: rows)
+        overlay.openStatistics()
         poll()
         timer?.invalidate()
         let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in self?.poll() }
@@ -71,14 +72,12 @@ final class StatisticsPanel {
     private func deliver(_ snapshot: StatisticsReading?, run mine: Int, load: Int) {
         // Another file or another opening of the panel: the reading belongs to something that is gone.
         guard mine == run, isOpen, controls.loadID == load, let path = controls.info?.path else { return }
-        show(snapshot.flatMap { $0.source == path ? $0 : nil })
+        show(snapshot.flatMap { $0.source() == path ? $0 : nil })
     }
 
     private func show(_ stats: StatisticsReading?) {
-        let new = StatisticsRows.make(stats)
-        guard new != rows else { return }
-        rows = new
-        controls.settingsPanel?.showStatistics(rows: new)
+        reading = stats
+        controls.settingsPanel?.showStatistics(stats)
     }
 
     /// Another file loaded: the readings of the old one go at once (the panel stays) and the new file is read.
@@ -93,16 +92,15 @@ final class StatisticsPanel {
     /// The interface language changed: the labels are said again in the new language.
     func languageChanged() {
         guard isOpen else { return }
-        rows = StatisticsRows.make(nil)
-        controls.settingsPanel?.showStatistics(rows: rows)
+        show(nil)
         poll()
     }
 
     /// The copy button: the displayed readings go to the clipboard as plain text.
     func copyReport() {
-        guard isOpen else { return }
+        guard isOpen, let report = controls.settingsPanel?.statisticsReport() else { return }
         pasteboard.clearContents()
-        if pasteboard.setString(StatisticsRows.report(rows), forType: .string) {
+        if pasteboard.setString(report, forType: .string) {
             controls.osd(Strings.text(.statisticsCopied))
         } else {
             Log.error("cannot copy the statistics")

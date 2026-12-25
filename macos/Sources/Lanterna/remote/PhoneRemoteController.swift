@@ -147,21 +147,16 @@ final class PhoneRemoteController {
 
     // MARK: Panel
 
-    func rows() -> [SettingsRow] {
-        guard let session else { return [] }
-        return PhoneRemoteRows.make(address: session.address, code: session.code, qr: session.qr, clients: clients)
-    }
-
     private func showPanel() {
-        guard session != nil, !controls.window.isPip else { return }
+        guard let session, !controls.window.isPip else { return }
         // The editor can have opened while the remote was starting.
         if controls.leaveEditor(for: { [weak self] in self?.showPanel() }) { return }
         controls.closeGear()
-        controls.overlay().openRemote(rows: rows())
+        controls.overlay().openRemote(session: session, clients: clients)
     }
 
     /// A button of the panel: copy the link, or turn the remote off (which closes the panel).
-    func perform(_ row: SettingsRowID) {
+    func perform(_ row: RowId) {
         switch row {
         case .remoteAddress: copyAddress()
         case .remoteStop: stop()
@@ -185,8 +180,8 @@ final class PhoneRemoteController {
 
     /// The interface language changed: the panel's rows are said again (the phones keep the page they have).
     func languageChanged() {
-        guard panelOpen else { return }
-        controls.settingsPanel?.refreshRemoteLanguage(rows: rows())
+        guard panelOpen, let session else { return }
+        controls.settingsPanel?.showRemote(session: session, clients: clients)
     }
 
     // MARK: Phones connecting, leaving, asking
@@ -199,7 +194,7 @@ final class PhoneRemoteController {
         if now.isEmpty { stopPolling() } else { startPolling() }
         // A phone that just connected gets the player as it is now.
         refresh()
-        if panelOpen { controls.settingsPanel?.showRemote(rows: rows()) }
+        if panelOpen, let session { controls.settingsPanel?.showRemote(session: session, clients: clients) }
     }
 
     fileprivate func commandsReady() {

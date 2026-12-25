@@ -1,34 +1,28 @@
 import AppKit
+import LanternaCore
 
 extension SettingsController {
     /// Shows the phone remote control in the panel's place (over the settings, the About panel or the playlist when
-    /// one is open). The rows are the ones of `PhoneRemoteRows`; the panel opens on the copy button, never on the one
-    /// that turns the remote off.
-    func openRemote(rows: [SettingsRow]) {
+    /// one is open). The panel opens on the copy button, never on the one that turns the remote off.
+    func openRemote(session: PhoneSession, clients: [String]) {
         guard let host else { return }
         let height = SettingsLayout.panelFrame(client: host.bounds.size).height
-        var model = SettingsPanelModel(rows: rows, height: height)
-        model.isRemote = true
-        if let copy = rows.firstIndex(where: { $0.id == .remoteAddress }) { model.focus = .row(copy) }
+        let bridge = PanelBridge.remote(
+            address: session.address, code: session.code, qr: session.qr, clients: clients, height: Double(height), host: panelHost())
         presentPanel(
             .remote, in: host, slot: \.panel,
             make: {
-                let view = SettingsPanelView(model: model)
+                let view = SettingsPanelView(bridge: bridge)
                 view.onOutcome = { [weak self] in self?.apply($0) }
                 return view
             },
-            reset: { $0.reset(model: model) })
+            reset: { $0.reset(bridge: bridge) })
     }
 
-    /// New rows for the open remote panel (a phone connected or left): the scroll and the keyboard focus stay.
-    func showRemote(rows: [SettingsRow]) {
+    /// New phones for the open remote panel, or its texts in the new language: the scroll and the keyboard focus stay.
+    func showRemote(session: PhoneSession, clients: [String]) {
         guard remoteOpen else { return }
-        panel?.setRows(rows)
-    }
-
-    /// The interface language changed: the rows and the title are in the new language.
-    func refreshRemoteLanguage(rows: [SettingsRow]) {
-        guard remoteOpen else { return }
-        panel?.refreshLanguage(rows: rows)
+        Strings.handOverTexts()
+        panel?.update { $0.setRemote(address: session.address, code: session.code, qr: session.qr, clients: clients) }
     }
 }
