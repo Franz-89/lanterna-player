@@ -20,6 +20,17 @@ fn the_level_comes_from_the_variable_and_defaults_to_warnings() {
     assert_eq!(level_of(Some("nonsense")), LevelFilter::Warn);
 }
 
+#[cfg(unix)]
+#[test]
+fn starting_the_library_ignores_broken_pipes() {
+    // SAFETY: only the disposition of the signal is changed, and left as `init_logging` sets it.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    init_logging();
+    // SAFETY: as above.
+    let before = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+    assert_eq!(before, libc::SIG_IGN);
+}
+
 #[test]
 fn a_second_call_does_not_panic() {
     init_logging();

@@ -91,7 +91,7 @@ import Testing
     @Test func withoutMediaOnlyTheFileAndWindowItemsWork() {
         let ctx = MenuFacts()
         let on = MenuCommand.allCases.filter { enabled($0, ctx) }
-        #expect(Set(on) == [.about, .open, .openAddress, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu, .phoneRemote, .volumeUp, .volumeDown, .mute])
+        #expect(Set(on) == [.about, .open, .openAddress, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu, .phoneRemote, .volumeUp, .volumeDown, .mute, .convert])
     }
 
     @Test func pictureInPictureNeedsAFileAndFreezesAlwaysOnTop() {
