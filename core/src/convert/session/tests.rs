@@ -5,9 +5,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::convert::batch::Unmade;
 use crate::convert::plan::Task;
 use crate::convert::{Format, Reader, libmpv};
 use crate::engine::mpv::MpvLib;
+use crate::media::encoders::HwSupport;
 
 /// A second of sound with two chapters, so that a WAV of it has a loss to report.
 const SONG: &[u8] = include_bytes!("../../../tests/fixtures/convert/chapters.m4a");
@@ -70,6 +72,9 @@ impl Held {
     }
 }
 
+/// A card with every encoder.
+const CARD: EncoderCaps = EncoderCaps::new(HwSupport::FULL, HwSupport::NONE, HwSupport::NONE);
+
 impl Writer for Fake {
     fn capabilities(&self) -> Result<Capabilities, Failure> {
         if let Some(gate) = &self.gate {
@@ -80,6 +85,10 @@ impl Writer for Fake {
             " A....D pcm_s16le x\n A....D pcm_s24le x\n",
             "  E  wav x\n",
         ))
+    }
+
+    fn encoders(&self) -> EncoderCaps {
+        CARD
     }
 
     fn can_write(&self, folder: &Path, chosen: bool) -> bool {
@@ -101,27 +110,27 @@ impl Writer for Fake {
         output: &Path,
         cancel: &AtomicBool,
         _on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<Vec<Loss>, Failure> {
+    ) -> Result<Vec<Loss>, Unmade> {
         if let Some(started) = lock(&self.started).as_ref() {
             let _ = started.send(source.to_path_buf());
         }
         if output.parent().is_some_and(|dir| dir.ends_with("locked")) {
-            return Err(Failure::CannotWrite);
+            return Err(Failure::CannotWrite.into());
         }
         fs::write(output, b"part").unwrap();
         if source.file_stem().is_some_and(|stem| stem == "full") {
-            return Err(Failure::DiskFull);
+            return Err(Failure::DiskFull.into());
         }
         if source.file_stem().is_some_and(|stem| stem == "unplug") {
             fs::remove_dir_all(output.parent().unwrap()).unwrap();
-            return Err(Failure::Tool("cannot write".into()));
+            return Err(Failure::Tool("cannot write".into()).into());
         }
         if source.file_stem().is_some_and(|stem| stem == "wait") {
             let deadline = Instant::now() + LONGEST;
             while !cancel.load(Ordering::SeqCst) && Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(2));
             }
-            return Err(Failure::Cancelled);
+            return Err(Failure::Cancelled.into());
         }
         fs::write(output, b"made").unwrap();
         Ok(Vec::new())
@@ -1530,4 +1539,31 @@ fn a_folder_lent_for_one_file_is_not_one_to_write_beside_it() {
     fs::create_dir(&out).unwrap();
     bench.session.set_destination(Destination::Folder(out));
     assert_eq!(bench.session.start(), Start::Checking);
+}
+
+#[test]
+fn the_batch_is_told_what_the_card_encodes_and_whether_something_plays() {
+    let known = Known {
+        writer: Arc::new(Fake::default()),
+        capabilities: Capabilities::default(),
+    };
+    assert_eq!(known.encoders(), CARD);
+    with_mpv(|lib| {
+        let mut bench = Bench::new(Fake::default(), Saved::default(), Some(lib));
+        bench.until(|view| view.ready);
+        let files = bench.files(&["wait.m4a"]);
+        bench.session.add(&files);
+        // Said before the start and during the batch.
+        bench.session.set_playing(true);
+        assert_eq!(bench.start(), Start::Started);
+        let playing = |bench: &Bench| match &bench.session.state {
+            State::Running(batch) => batch.playing(),
+            _ => panic!("not running"),
+        };
+        assert!(playing(&bench));
+        bench.session.set_playing(false);
+        assert!(!playing(&bench));
+        bench.session.cancel();
+        bench.done();
+    });
 }

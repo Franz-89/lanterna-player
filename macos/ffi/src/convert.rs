@@ -690,6 +690,15 @@ impl Converter {
         self.with(|s| s.session.as_ref().is_some_and(Session::busy))
     }
 
+    /// Whether a video plays or is cast, which leaves the batch less of the graphics card.
+    pub fn set_playing(&self, playing: bool) {
+        self.with(|s| {
+            if let Some(session) = s.session.as_mut() {
+                session.set_playing(playing);
+            }
+        });
+    }
+
     pub fn cancel(&self) {
         self.change(Session::cancel);
     }

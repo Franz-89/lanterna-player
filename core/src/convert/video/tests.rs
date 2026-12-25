@@ -1001,6 +1001,7 @@ fn a_frame_rate_past_240_does_not_raise_the_floor() {
 fn a_plan_that_copies_has_one_that_encodes_to_fall_back_on() {
     let mut facts = of_codec(VideoCodec::Hevc);
     picture(&mut facts).hdr = Hdr::DolbyVision;
+    facts.video_facts.bitrate = Some(2_000_000);
     facts.video_facts.dolby_vision = Some(DolbyVision {
         profile: 8,
         has_base: true,
@@ -1010,13 +1011,18 @@ fn a_plan_that_copies_has_one_that_encodes_to_fall_back_on() {
     assert_eq!(copy.lost, []);
     let retry = streams(&copy).retry.as_deref().expect("a second way");
     assert_eq!(retry.lost, [Loss::DolbyVision]);
-    assert!(matches!(retry.plan.video, Some(VideoAction::Encode(_))));
+    // It is a work of its own, in the lane of its encoder and with the room an encode takes.
+    assert_eq!((copy.lane, retry.lane), (Lane::Copy, Lane::Hardware));
+    assert_eq!(copy.bytes, Some(10_000_000));
+    assert_ne!(retry.bytes, copy.bytes);
+    let encoded = streams(retry);
+    assert!(encoded.encoded().is_some());
     assert!(
-        matches!(retry.plan.audio[..], [AudioAction::Encode { .. }]),
+        matches!(encoded.audio[..], [AudioAction::Encode { .. }]),
         "{:?}",
-        retry.plan.audio
+        encoded.audio
     );
-    assert_eq!(retry.plan.retry, None);
+    assert_eq!(encoded.retry, None);
     // Nothing copied, or no way to encode: there is none.
     let small = work(&facts, Format::Mkv, Quality::Small, &AMF);
     assert_eq!(streams(&small).retry, None);
@@ -1140,11 +1146,11 @@ fn the_second_try_leaves_the_data_tracks_out() {
         let mut retry = plan.retry.as_deref().expect("a second way");
         // A copy may be refused for itself: it is encoded with the data first.
         if quality == Quality::High {
-            assert_eq!(retry.plan.data, [2]);
+            assert_eq!(streams(retry).data, [2]);
             assert!(!retry.lost.contains(&Loss::Data));
-            retry = retry.plan.retry.as_deref().expect("a third way");
+            retry = streams(retry).retry.as_deref().expect("a third way");
         }
-        assert_eq!(retry.plan.data, [] as [i64; 0], "{quality:?}");
+        assert_eq!(streams(retry).data, [] as [i64; 0], "{quality:?}");
         assert!(retry.lost.contains(&Loss::Data), "{quality:?}");
     }
 }
@@ -1178,4 +1184,35 @@ fn pixels_that_cannot_be_changed_go_to_an_encoder_that_takes_them() {
         plan_video(&facts, choice, &caps_without("libsvtav1"), &AMF),
         Plan::Refuse(Refusal::Colours)
     );
+}
+
+#[test]
+fn what_the_card_encodes_can_be_made_without_it() {
+    let mut facts = film();
+    facts.video_facts.data.telemetry = vec![2];
+    let without = |facts: &MediaFacts, format| {
+        let work = work(facts, format, Quality::Medium, &AMF);
+        assert_eq!(work.lane, Lane::Hardware);
+        *streams(&work).without_card.clone().expect("another way")
+    };
+    for format in [Format::Mp4, Format::Mkv] {
+        let other = without(&facts, format).unwrap();
+        assert_eq!(other.lane, Lane::Processor);
+        assert!(streams(&other).stands_in());
+        assert_eq!(streams(&other).without_card, None);
+        // It is followed by its own second way, without the data tracks.
+        assert_eq!(streams(&other).retry.is_some(), format == Format::Mp4);
+    }
+    assert_eq!(without(&facts, Format::Mov), Err(Refusal::NeedsHardware));
+    let hdr = of_range(Hdr::Hdr10);
+    assert_eq!(without(&hdr, Format::Mov), Err(Refusal::Hdr));
+    // AV1 is what a WebM holds, and a copy needs no card.
+    let webm = work(&facts, Format::WebM, Quality::Medium, &AMF);
+    assert!(!streams(&webm).stands_in());
+    assert_eq!(streams(&webm).without_card, None);
+    let copy = work(&film(), Format::Mkv, Quality::High, &AMF);
+    assert_eq!(streams(&copy).without_card, None);
+    // The second way of a copy goes through the card, and has one without it.
+    let encoded = streams(&copy).retry.as_deref().unwrap();
+    assert!(streams(encoded).without_card.is_some());
 }

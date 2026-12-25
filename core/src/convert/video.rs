@@ -54,7 +54,7 @@ const USUAL_FPS: f64 = 30.0;
 
 /// What becomes of each stream of a video. Attachments, chapters and tags need no decision here: the
 /// first are kept in Matroska only, the others wherever the format has a place.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct VideoPlan {
     /// What is written, which the name of the temporary file does not say.
     pub format: Format,
@@ -77,15 +77,27 @@ pub(crate) struct VideoPlan {
     pub cover: Option<Picture>,
     /// What is done when the muxer refuses this plan: encoding what it copies, and after that, or
     /// where there is nothing to encode, leaving out the data tracks; `None` where neither changes it.
-    pub retry: Option<Box<Retry>>,
+    pub retry: Option<Box<Work>>,
+    /// For a picture the graphics card encodes, the same file made without it, or why it cannot be.
+    pub without_card: Option<Box<Result<Work, Refusal>>>,
 }
 
-/// The same video made another way.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Retry {
-    pub plan: VideoPlan,
-    /// What it loses and the copy does not.
-    pub lost: Vec<Loss>,
+impl VideoPlan {
+    /// The picture that is encoded again, when one is.
+    pub(super) fn encoded(&self) -> Option<&VideoEncode> {
+        match &self.video {
+            Some(VideoAction::Encode(encode)) => Some(encode),
+            _ => None,
+        }
+    }
+
+    /// Whether SVT-AV1 stands in for the graphics card, as it does in every format but WebM.
+    pub(super) fn stands_in(&self) -> bool {
+        self.format != Format::WebM
+            && self
+                .encoded()
+                .is_some_and(|encode| encode.encoder == Encoder::SvtAv1)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +148,13 @@ pub(crate) enum AudioAction {
     },
 }
 
+impl VideoEncode {
+    pub(super) fn above_1080p(&self) -> bool {
+        // 1088 lines are how some files hold 1080.
+        u64::from(self.width) * u64::from(self.height) > 1920 * 1088
+    }
+}
+
 /// The plan of a video in the video format of `choice`.
 pub(crate) fn plan_video(
     facts: &MediaFacts,
@@ -153,44 +172,81 @@ fn plan_on(
     encoders: &EncoderCaps,
     video_toolbox: bool,
 ) -> Plan {
-    let plan_with = |copy| plan_streams(facts, choice, caps, encoders, video_toolbox, copy);
-    let mut plan = plan_with(true);
-    if let Plan::Work(work) = &mut plan
-        && let Task::Video(video) = &mut work.task
-    {
-        let encoded = match copies_any(video).then(|| plan_with(false)) {
-            Some(Plan::Work(again)) => match again.task {
-                Task::Video(other) => Some((*other, again.lost)),
-                _ => None,
-            },
-            _ => None,
-        };
-        // A refused plan is tried with every stream encoded, then without the data tracks, which
-        // may be what a muxer refuses.
-        let second = match encoded {
-            Some((mut other, mut lost)) => {
-                other.retry = without_data(&other);
-                lost.retain(|loss| !work.lost.contains(loss));
-                Some(Box::new(Retry { plan: other, lost }))
-            }
-            None => without_data(video),
-        };
-        video.retry = second;
-    }
-    plan
+    let asked = Asked {
+        facts,
+        choice,
+        caps,
+        video_toolbox,
+    };
+    with_other_ways(&asked, encoders, Keep::ALL)
 }
 
-/// `plan` without its data tracks, when it has any.
-fn without_data(plan: &VideoPlan) -> Option<Box<Retry>> {
-    (!plan.data.is_empty()).then(|| {
-        let mut plan = plan.clone();
-        plan.data.clear();
-        plan.retry = None;
-        Box::new(Retry {
-            plan,
-            lost: vec![Loss::Data],
+/// What a plan is made from, whichever way the file is made.
+struct Asked<'a> {
+    facts: &'a MediaFacts,
+    choice: Choice,
+    caps: &'a Capabilities,
+    video_toolbox: bool,
+}
+
+/// What a plan may leave as it is.
+#[derive(Clone, Copy)]
+struct Keep {
+    /// Streams are copied where the format takes them.
+    copies: bool,
+    /// Data tracks are kept where the format takes them.
+    data: bool,
+}
+
+impl Keep {
+    const ALL: Keep = Keep {
+        copies: true,
+        data: true,
+    };
+}
+
+/// The plan, with the ones that take its place when the muxer refuses it or the card fails.
+fn with_other_ways(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
+    let mut plan = plan_streams(asked, encoders, keep);
+    let Plan::Work(work) = &mut plan else {
+        return plan;
+    };
+    let Task::Video(video) = &mut work.task else {
+        return plan;
+    };
+    let another = |encoders, keep| match with_other_ways(asked, encoders, keep) {
+        Plan::Work(work) => Some(Box::new(work)),
+        _ => None,
+    };
+    // Every stream is encoded first, then the data tracks are left out: they too may be what a
+    // muxer refuses.
+    let encoded = keep.copies && copies_any(video);
+    video.retry = encoded
+        .then(|| {
+            let keep = Keep {
+                copies: false,
+                ..keep
+            };
+            another(encoders, keep)
         })
-    })
+        .flatten()
+        .or_else(|| {
+            let keep = Keep {
+                data: false,
+                ..keep
+            };
+            (!video.data.is_empty())
+                .then(|| another(encoders, keep))
+                .flatten()
+        });
+    if work.lane == Lane::Hardware {
+        video.without_card = match with_other_ways(asked, &EncoderCaps::default(), keep) {
+            Plan::Work(work) => Some(Box::new(Ok(work))),
+            Plan::Refuse(refusal) => Some(Box::new(Err(refusal))),
+            Plan::Skip(_) => None,
+        };
+    }
+    plan
 }
 
 fn copies_any(plan: &VideoPlan) -> bool {
@@ -201,15 +257,15 @@ fn copies_any(plan: &VideoPlan) -> bool {
             .any(|action| matches!(action, AudioAction::Copy { .. }))
 }
 
-/// The plan itself. Without `copy`, the picture and every sound track are encoded.
-fn plan_streams(
-    facts: &MediaFacts,
-    choice: Choice,
-    caps: &Capabilities,
-    encoders: &EncoderCaps,
-    video_toolbox: bool,
-    copy: bool,
-) -> Plan {
+/// The plan itself. Without copies, the picture and every sound track are encoded.
+fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
+    let &Asked {
+        facts,
+        choice,
+        caps,
+        video_toolbox,
+    } = asked;
+    let copy = keep.copies;
     let format = choice.format;
     let extension = facts.video_facts.extension.as_str();
     if CAMERA_360.contains(&extension) {
@@ -357,7 +413,7 @@ fn plan_streams(
     }
     // Only MP4 and MOV take the telemetry of a camera.
     let data = &facts.video_facts.data;
-    let telemetry = if matches!(format, Format::Mp4 | Format::Mov) {
+    let telemetry = if keep.data && matches!(format, Format::Mp4 | Format::Mov) {
         data.telemetry.clone()
     } else {
         Vec::new()
@@ -419,6 +475,7 @@ fn plan_streams(
             cover,
             more_pictures,
             retry: None,
+            without_card: None,
         })),
     })
 }

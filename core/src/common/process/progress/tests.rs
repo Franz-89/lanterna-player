@@ -27,6 +27,38 @@ fn a_refusal_of_the_muxer_is_told_from_a_fault_of_the_disk() {
 }
 use crate::common::process::{CANCELLED, STALLED, file_arg, run_progress, run_progress_fed};
 
+/// AMF as it was seen; NVENC and VideoToolbox by the sources of FFmpeg.
+#[test]
+fn an_encoder_that_gives_up_is_told_from_the_rest() {
+    let opening = "Error while opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height.";
+    for own in [
+        "[h264_amf @ 0x1] encoder->Init() failed with error 5",
+        "[h264_nvenc @ 0x1] OpenEncodeSessionEx failed: incompatible client key (21): (no details)",
+        "[h264_videotoolbox @ 0x1] Cannot create compression session: -12903",
+    ] {
+        let said = format!(
+            "{own}\n[vost#0:0/x @ 0x2] [enc:x @ 0x3] {opening}\n\
+             [vf#0:0 @ 0x4] Task finished with error: Invalid argument\n\
+             [out#0/mp4 @ 0x5] Nothing was written into output file\n"
+        );
+        assert_eq!(encoder_gave_up(said.as_bytes()).as_deref(), Some(own));
+    }
+    let alone = format!("[vost#0:0/x @ 0x2] [enc:x @ 0x3] {opening}\r\n");
+    assert_eq!(
+        encoder_gave_up(alone.as_bytes()).as_deref(),
+        Some(alone.trim_end())
+    );
+    let later = b"[h264_amf @ 0x1] SubmitInput() failed with error 1\n\
+        [vost#0:0/h264_amf @ 0x2] [enc:h264_amf @ 0x3] Error submitting video frame to the encoder\n";
+    assert!(encoder_gave_up(later).is_some());
+    // The encoder of a sound, and one that no picture reached.
+    let sound = format!("[aost#0:1/libopus @ 0x2] [enc:libopus @ 0x3] {opening}\n");
+    assert_eq!(encoder_gave_up(sound.as_bytes()), None);
+    let empty =
+        b"[vost#0:0/h264_amf @ 0x2] [enc:h264_amf @ 0x3] Could not open encoder before EOF\n";
+    assert_eq!(encoder_gave_up(empty), None);
+}
+
 /// The bundled `ffmpeg`, on Linux the one on PATH; `None` skips the test.
 fn ffmpeg() -> Option<PathBuf> {
     let found = if cfg!(windows) {

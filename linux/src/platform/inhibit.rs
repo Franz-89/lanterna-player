@@ -29,6 +29,16 @@ pub fn wanted_flags(keep: Option<KeepAwake>) -> Option<Flags> {
     }
 }
 
+/// Whether a picture moves in the window: a video, an animation, a slideshow.
+pub fn plays_picture(controller: &Controller) -> bool {
+    let st = controller.state();
+    controller.media().is_some_and(|info| {
+        let profile = MediaProfile::for_info(&info);
+        let motion = st.picture_in_motion();
+        keep_awake(true, profile, st.paused, st.eof_reached, motion) == Some(KeepAwake::Display)
+    })
+}
+
 struct Inner {
     app: gtk::Application,
     window: gtk::Window,

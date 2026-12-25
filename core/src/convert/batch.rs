@@ -22,12 +22,13 @@ use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
 use super::read::{MediaFacts, Reader};
 use super::video::args::{args, decodes_on_card};
 use super::video::quality::Encoder;
-use super::video::{VideoAction, VideoPlan};
+use super::video::{VideoEncode, VideoPlan};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Quality, Refusal};
 use super::{audio, start};
 use crate::common::priority;
 use crate::common::process::{
-    CANCELLED, DISK_FULL, MUXER, STALLED, UNREADABLE, file_arg, run_progress, run_progress_fed,
+    CANCELLED, DISK_FULL, ENCODER, MUXER, STALLED, UNREADABLE, WORDLESS, file_arg, run_progress,
+    run_progress_fed,
 };
 use crate::common::util::{folder, free_space, is_writable, lock};
 use crate::engine::mpv::MpvLib;
@@ -49,6 +50,11 @@ const STALL: Duration = Duration::from_secs(60);
 const SLOWEST_BYTES: f64 = 10e6;
 /// The most a file under way counts for, as its duration is only a guess.
 const PART: f32 = 0.99;
+/// The most turns a file takes, each with an output of its own: a copy the muxer refuses; the encode of
+/// it on the graphics card, refused beside another file; the same alone; the same without the data
+/// tracks; and that by the processor. A turn that reads with the decoder of the card may run `ffmpeg`
+/// twice.
+const MOST_TURNS: usize = 5;
 /// The most the whole batch counts for until it has ended.
 const NEARLY: f32 = 0.999;
 
@@ -80,6 +86,9 @@ pub struct Summary {
     pub cancelled: bool,
     /// Files made to be smaller that are not.
     pub not_smaller: usize,
+    /// Videos made by the processor, as AV1, in a format the graphics card is preferred for: there is no
+    /// encoder in this computer that takes them, or it failed.
+    pub without_card: usize,
     /// Files that a cancel or a full disk left as they were: with `made`, `failed` and `skipped`
     /// they are the whole list.
     pub left: usize,
@@ -98,6 +107,32 @@ pub struct Progress {
     pub current: Option<PathBuf>,
 }
 
+/// Why the writer made nothing of a task. Only a video has another way of being made.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Unmade {
+    Failed(Failure),
+    /// The container refused a stream or its times, in the words of `ffmpeg`.
+    Refused(String),
+    /// The encoder of the picture could not be opened, or gave up, in its words. They do not tell
+    /// a card that is busy from one that cannot do it.
+    Encoder(String),
+}
+
+impl From<Failure> for Unmade {
+    fn from(failure: Failure) -> Unmade {
+        Unmade::Failed(failure)
+    }
+}
+
+impl From<Unmade> for Failure {
+    fn from(unmade: Unmade) -> Failure {
+        match unmade {
+            Unmade::Failed(failure) => failure,
+            Unmade::Refused(words) | Unmade::Encoder(words) => Failure::Tool(words),
+        }
+    }
+}
+
 /// What writes the new files.
 pub(crate) trait Writer: Send + Sync {
     /// What can be written. An error fails every file.
@@ -112,7 +147,7 @@ pub(crate) trait Writer: Send + Sync {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<Vec<Loss>, Failure>;
+    ) -> Result<Vec<Loss>, Unmade>;
 
     /// What the graphics card encodes. Slow the first time; asked only for a video.
     fn encoders(&self) -> EncoderCaps {
@@ -174,7 +209,7 @@ impl Writer for Ffmpeg {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<Vec<Loss>, Failure> {
+    ) -> Result<Vec<Loss>, Unmade> {
         let program = self.program()?;
         let stall = stall_limit(fs::metadata(source).map_or(0, |m| m.len()));
         let mut lost = Vec::new();
@@ -212,14 +247,14 @@ impl Writer for Ffmpeg {
             [] => run_progress(program, &args, stall, cancel, on_time),
             input => run_progress_fed(program, &args, input, stall, cancel, on_time),
         };
-        run.map_err(failure)?;
+        run.map_err(unmade)?;
         Ok(lost)
     }
 }
 
 impl Ffmpeg {
     /// Writes the video of `plan`, trying again without the decoder of the graphics card when that
-    /// run fails, and by encoding when the container refuses what was to be copied.
+    /// run fails. The other ways of making it are for the batch, which has a lane for each.
     fn video(
         &self,
         program: &Path,
@@ -228,7 +263,7 @@ impl Ffmpeg {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<Vec<Loss>, Failure> {
+    ) -> Result<Vec<Loss>, Unmade> {
         let stall = video_stall_limit(plan.format, fs::metadata(source).map_or(0, |m| m.len()));
         let mut lost = Vec::new();
         // Matroska takes its pictures from files of their own.
@@ -243,47 +278,25 @@ impl Ffmpeg {
             }
         }
         // Asked only for the encoder that needs to know.
-        let matrix = encodes_av1(plan) && start::has_display_matrix(program, source, cancel)?;
-        let run = |plan: &VideoPlan, on_card: bool| {
-            let files: Vec<_> = attached
-                .iter()
-                .map(|(file, mime)| (file.path.as_str(), *mime))
-                .collect();
+        let av1 = plan
+            .encoded()
+            .is_some_and(|encode| encode.encoder == Encoder::SvtAv1);
+        let matrix = av1 && start::has_display_matrix(program, source, cancel)?;
+        let files: Vec<_> = attached
+            .iter()
+            .map(|(file, mime)| (file.path.as_str(), *mime))
+            .collect();
+        without_the_card_if_it_fails(decodes_on_card(plan), |on_card| {
             let between = args(plan, Host::CURRENT, on_card, matrix, &files);
             let mut line = between.input;
             line.extend([OsString::from("-i"), file_arg(source)]);
             line.extend(between.output);
             line.push(file_arg(output));
             run_progress(program, &line, stall, cancel, on_time)
-        };
-        let with_card = |plan: &VideoPlan| {
-            without_the_card_if_it_fails(decodes_on_card(plan), |on_card| run(plan, on_card))
-        };
-        let mut tried = plan;
-        let mut done = with_card(tried);
-        while let (Err(error), Some(retry)) = (&done, &tried.retry)
-            && error.starts_with(MUXER)
-        {
-            log::warn!("convert: the container refuses the file, trying another way: {error}");
-            lost.extend(&retry.lost);
-            tried = &retry.plan;
-            done = with_card(tried);
-        }
-        done.map_err(failure)?;
+        })
+        .map_err(unmade)?;
         Ok(lost)
     }
-}
-
-/// Whether `plan`, or a way it falls back on, encodes with SVT-AV1.
-fn encodes_av1(plan: &VideoPlan) -> bool {
-    let av1 = matches!(
-        &plan.video,
-        Some(VideoAction::Encode(encode)) if encode.encoder == Encoder::SvtAv1
-    );
-    av1 || plan
-        .retry
-        .as_ref()
-        .is_some_and(|retry| encodes_av1(&retry.plan))
 }
 
 /// `run`, given whether to read with the card's decoder, made again without it when that run fails.
@@ -301,27 +314,35 @@ fn without_the_card_if_it_fails(
 }
 
 /// Whether a run failed for none of the reasons that would make a second one end the same way, nor
-/// for what a muxer refuses.
+/// for what a muxer refuses or an encoder cannot do.
 fn is_of_the_tool(error: &str) -> bool {
     ![CANCELLED, STALLED, DISK_FULL].contains(&error)
-        && ![UNREADABLE, MUXER]
+        && ![UNREADABLE, MUXER, ENCODER]
             .iter()
             .any(|start| error.starts_with(start))
 }
 
-fn failure(error: String) -> Failure {
-    match error.as_str() {
+fn unmade(error: String) -> Unmade {
+    let after = |start| error.strip_prefix(start).map(str::to_string);
+    if let Some(words) = after(MUXER) {
+        return Unmade::Refused(words);
+    }
+    if let Some(words) = after(ENCODER) {
+        return Unmade::Encoder(words);
+    }
+    // What ends `ffmpeg` without a word is a driver, and it has loaded none but that of the card.
+    if error.starts_with(WORDLESS) {
+        return Unmade::Encoder(error);
+    }
+    Unmade::Failed(match error.as_str() {
         CANCELLED => Failure::Cancelled,
         STALLED => Failure::Stalled,
         DISK_FULL => Failure::DiskFull,
-        _ => match error.strip_prefix(UNREADABLE) {
-            Some(reason) => Failure::Refused(Refusal::Unreadable(reason.into())),
-            None => Failure::Tool(match error.strip_prefix(MUXER) {
-                Some(words) => words.into(),
-                None => error,
-            }),
+        _ => match after(UNREADABLE) {
+            Some(reason) => Failure::Refused(Refusal::Unreadable(reason)),
+            None => Failure::Tool(error),
         },
-    }
+    })
 }
 
 /// A cover in a file of its own, in a folder of its own, both removed with this. `ffmpeg` names the
@@ -392,6 +413,8 @@ pub(crate) struct Chosen {
     pub(crate) choices: Choices,
     /// The places in the list of what is open, and the stream of its sound being heard.
     pub(crate) heard: Option<(Vec<usize>, i64)>,
+    /// See [`Batch::set_playing`].
+    pub(crate) playing: bool,
 }
 
 impl From<Choices> for Chosen {
@@ -399,6 +422,7 @@ impl From<Choices> for Chosen {
         Chosen {
             choices,
             heard: None,
+            playing: false,
         }
     }
 }
@@ -467,7 +491,10 @@ impl Batch {
             limits,
             capabilities: OnceLock::new(),
             cancel: AtomicBool::new(false),
-            queue: Mutex::new(Queue::default()),
+            queue: Mutex::new(Queue {
+                playing: chosen.playing,
+                ..Queue::default()
+            }),
             work: Condvar::new(),
             board: Mutex::new(board),
             news: Condvar::new(),
@@ -486,6 +513,18 @@ impl Batch {
         let _queue = lock(&self.shared.queue);
         self.shared.cancel.store(true, Ordering::SeqCst);
         self.shared.work.notify_all();
+    }
+
+    /// Whether a video plays or is cast in the application, which then needs the graphics card too:
+    /// one file at a time is encoded there. It counts from the next file to start.
+    pub fn set_playing(&self, playing: bool) {
+        lock(&self.shared.queue).playing = playing;
+        self.shared.work.notify_all();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn playing(&self) -> bool {
+        lock(&self.shared.queue).playing
     }
 
     /// Cheap enough to be read at each frame.
@@ -558,9 +597,29 @@ struct Queue {
     reading: usize,
     /// Planned files that have not started.
     waiting: Vec<Job>,
-    running: Vec<Need>,
+    running: Vec<Running>,
+    /// See [`Batch::set_playing`].
+    playing: bool,
+    /// The card has refused a file beside another: from then on it gets one at a time.
+    one_on_card: bool,
+    /// The encoder of the card hangs: it gets no other file.
+    card_hangs: bool,
     /// The disk is full: nothing more is started.
     stopped: bool,
+}
+
+impl Queue {
+    /// `limits` as they are for the next file to start.
+    fn limits(&self, limits: &Limits) -> Limits {
+        let hardware = match self.playing || self.one_on_card {
+            true => 1,
+            false => limits.hardware,
+        };
+        Limits {
+            hardware,
+            ..*limits
+        }
+    }
 }
 
 /// A planned file.
@@ -568,17 +627,31 @@ struct Job {
     index: usize,
     reservation: Reservation,
     work: Work,
+    /// How many times it has been started.
+    turns: usize,
 }
 
 impl Job {
     fn need(&self) -> Need {
+        let above_1080p = match &self.work.task {
+            Task::Video(plan) => plan.encoded().is_some_and(VideoEncode::above_1080p),
+            _ => false,
+        };
         Need {
             lane: self.work.lane,
-            // Sound is held to no memory limit.
+            // Sound and video are held to no memory limit.
             memory: Some(0),
-            above_1080p: false,
+            above_1080p,
         }
     }
+}
+
+/// A file being converted.
+struct Running {
+    index: usize,
+    need: Need,
+    /// Another one was running at some moment of it.
+    shared: bool,
 }
 
 enum Step {
@@ -607,6 +680,7 @@ enum Outcome {
         path: PathBuf,
         lost: Vec<Loss>,
         not_smaller: bool,
+        without_card: bool,
     },
     Skipped,
     Failed(Failure),
@@ -717,12 +791,14 @@ impl Drop for End {
                     path,
                     lost,
                     not_smaller,
+                    without_card,
                 }) => {
                     summary.made.push(path.clone());
                     summary
                         .lost
                         .extend(lost.iter().map(|&loss| (source.clone(), loss)));
                     summary.not_smaller += usize::from(*not_smaller);
+                    summary.without_card += usize::from(*without_card);
                 }
                 Some(Outcome::Skipped) => summary.skipped += 1,
                 Some(Outcome::Failed(failure)) => {
@@ -812,16 +888,37 @@ impl Shared {
             if queue.stopped || self.cancelled() {
                 return None;
             }
+            if queue.card_hangs {
+                let failed = Shared::leave_the_card(&mut queue);
+                if !failed.is_empty() {
+                    drop(queue);
+                    for (index, failure) in failed {
+                        self.fail(index, failure);
+                    }
+                    queue = lock(&self.queue);
+                    continue;
+                }
+            }
             let all_read = queue.unread.is_empty() && queue.reading == 0;
             let needs: Vec<Need> = queue.waiting.iter().map(Job::need).collect();
+            let running: Vec<Need> = queue.running.iter().map(|running| running.need).collect();
             // The other lanes wait until every file is planned.
-            if let Some(next) = lanes::next(&needs, &queue.running, &self.limits)
+            if let Some(next) = lanes::next(&needs, &running, &queue.limits(&self.limits))
                 .filter(|&next| all_read || needs[next].lane == Lane::Light)
             {
-                queue.running.push(needs[next]);
-                return Some(Step::Convert(queue.waiting.remove(next)));
+                let mut job = queue.waiting.remove(next);
+                job.turns += 1;
+                for other in &mut queue.running {
+                    other.shared = true;
+                }
+                queue.running.push(Running {
+                    index: job.index,
+                    need: needs[next],
+                    shared: !running.is_empty(),
+                });
+                return Some(Step::Convert(job));
             }
-            let light = queue.running.iter().filter(|n| n.lane == Lane::Light);
+            let light = running.iter().filter(|need| need.lane == Lane::Light);
             if queue.reading + light.count() < self.limits.light
                 && let Some((index, reservation)) = queue.unread.pop_front()
             {
@@ -847,6 +944,7 @@ impl Shared {
                 index,
                 reservation,
                 work,
+                turns: 0,
             }),
             Ok(Plan::Skip(_)) => {
                 self.end(index, Outcome::Skipped);
@@ -941,14 +1039,14 @@ impl Shared {
         };
         if writing {
             let written = catch_unwind(AssertUnwindSafe(|| self.write(&job, journal)))
-                .unwrap_or_else(|panic| Err(panicked(&*panic)));
+                .unwrap_or_else(|panic| Err(panicked(&*panic).into()));
             lock(&self.board).writing -= 1;
             self.news.notify_all();
             match written {
                 Ok((path, found)) => {
                     let original = fs::metadata(&self.files[index].0).map_or(0, |m| m.len());
                     let made = fs::metadata(&path).map_or(0, |m| m.len());
-                    let mut lost = job.work.lost.clone();
+                    let mut lost = job.work.lost;
                     for loss in found {
                         if !lost.contains(&loss) {
                             lost.push(loss);
@@ -956,24 +1054,111 @@ impl Shared {
                     }
                     let outcome = Outcome::Made {
                         not_smaller: not_smaller(self.choice(self.files[index].1), original, made),
+                        without_card: matches!(&job.work.task, Task::Video(plan) if plan.stands_in()),
                         lost,
                         path,
                     };
                     self.end(index, outcome);
                 }
-                Err(failure) => self.fail(index, failure),
+                Err(unmade) => match self.another_way(job, unmade) {
+                    Ok(job) => {
+                        self.wait_again(job);
+                        return;
+                    }
+                    Err(failure) => self.fail(index, failure),
+                },
             }
         }
-        let need = job.need();
         let mut queue = lock(&self.queue);
-        if let Some(at) = queue.running.iter().position(|running| *running == need) {
-            queue.running.swap_remove(at);
-        }
+        queue.running.retain(|running| running.index != index);
         self.work.notify_all();
     }
 
+    /// `job` as it is to be tried after `unmade`, or why it is not. It still counts as running.
+    fn another_way(&self, mut job: Job, unmade: Unmade) -> Result<Job, Failure> {
+        let Task::Video(plan) = &job.work.task else {
+            return Err(unmade.into());
+        };
+        let name = self.files[job.index].0.display();
+        let on_card = job.work.lane == Lane::Hardware;
+        let work = match &unmade {
+            Unmade::Refused(why) => {
+                let Some(retry) = &plan.retry else {
+                    return Err(unmade.into());
+                };
+                log::warn!("convert: the container refuses {name}, trying another way: {why}");
+                (**retry).clone()
+            }
+            Unmade::Encoder(why) if on_card => {
+                let mut queue = lock(&self.queue);
+                let mut running = queue.running.iter();
+                if running.any(|running| running.index == job.index && running.shared) {
+                    log::warn!("convert: the card refuses {name}, trying it alone: {why}");
+                    queue.one_on_card = true;
+                    job.work.clone()
+                } else {
+                    log::warn!("convert: the card does not encode {name}: {why}");
+                    without_card(plan)?
+                }
+            }
+            Unmade::Failed(Failure::Stalled) if on_card => {
+                log::warn!("convert: the encoder of the card hangs on {name}, it is left alone");
+                lock(&self.queue).card_hangs = true;
+                without_card(plan)?
+            }
+            _ => return Err(unmade.into()),
+        };
+        // The plans end by themselves before this.
+        if job.turns >= MOST_TURNS {
+            return Err(unmade.into());
+        }
+        job.work = work;
+        Ok(job)
+    }
+
+    /// Puts back a file that was running, before the others of its lane.
+    fn wait_again(&self, job: Job) {
+        {
+            // It stays listed, or its part would be taken back from the share, and before the ones
+            // that advance.
+            let mut board = lock(&self.board);
+            if let Some(at) = board.running.iter().position(|r| r.0 == job.index) {
+                board.running[..=at].rotate_right(1);
+            }
+        }
+        let mut queue = lock(&self.queue);
+        queue.running.retain(|running| running.index != job.index);
+        queue.waiting.insert(0, job);
+        self.work.notify_all();
+    }
+
+    /// Takes the files that wait for the card away from it. Returns those that cannot be made
+    /// without it, with the reason.
+    fn leave_the_card(queue: &mut Queue) -> Vec<(usize, Failure)> {
+        let mut failed = Vec::new();
+        queue.waiting.retain_mut(|job| {
+            let Task::Video(plan) = &job.work.task else {
+                return true;
+            };
+            if job.work.lane != Lane::Hardware {
+                return true;
+            }
+            match without_card(plan) {
+                Ok(work) => {
+                    job.work = work;
+                    true
+                }
+                Err(failure) => {
+                    failed.push((job.index, failure));
+                    false
+                }
+            }
+        });
+        failed
+    }
+
     /// Writes the new file of `job` and returns its name, with what the writer found lost.
-    fn write(&self, job: &Job, journal: &Journal) -> Result<(PathBuf, Vec<Loss>), Failure> {
+    fn write(&self, job: &Job, journal: &Journal) -> Result<(PathBuf, Vec<Loss>), Unmade> {
         let source = &self.files[job.index].0;
         let target = job.reservation.target();
         let needed = job.work.bytes.unwrap_or(0).saturating_add(MARGIN);
@@ -982,7 +1167,7 @@ impl Shared {
             .free_space(folder(&target))
             .is_some_and(|free| free < needed)
         {
-            return Err(Failure::DiskFull);
+            return Err(Failure::DiskFull.into());
         }
         let file = Unfinished::create(&job.reservation, journal)?;
         let on_time = |time: f64| {
@@ -993,30 +1178,35 @@ impl Shared {
         let found = self
             .writer
             .write(&job.work.task, source, file.path(), &self.cancel, &on_time)
-            .map_err(|failure| match failure {
+            .map_err(|unmade| match unmade {
                 // Removed, or on a disk that was taken out: the program says it in its own way.
-                Failure::Tool(_) | Failure::Refused(Refusal::Unreadable(_)) if is_gone(source) => {
-                    Failure::Missing
+                Unmade::Refused(_)
+                | Unmade::Encoder(_)
+                | Unmade::Failed(Failure::Tool(_) | Failure::Refused(Refusal::Unreadable(_)))
+                    if is_gone(source) =>
+                {
+                    Failure::Missing.into()
                 }
-                failure => failure,
+                unmade => unmade,
             })?;
         // A program that ended well may have read only a part of it.
         if is_gone(source) {
-            return Err(Failure::Missing);
+            return Err(Failure::Missing.into());
         }
         if self.cancelled() {
-            return Err(Failure::Cancelled);
+            return Err(Failure::Cancelled.into());
         }
         Ok((file.publish()?, found))
     }
 
-    /// Lists the file `index` as under way.
+    /// Lists the file `index` as under way, the last one: it is the one that is named.
     fn show(&self, index: usize) {
         let mut board = lock(&self.board);
-        if !board.running.iter().any(|running| running.0 == index) {
-            board.running.push((index, 0.0));
-            self.tell(board);
+        match board.running.iter().position(|running| running.0 == index) {
+            Some(at) => board.running[at..].rotate_left(1),
+            None => board.running.push((index, 0.0)),
         }
+        self.tell(board);
     }
 
     fn hide(&self, index: usize) {
@@ -1061,6 +1251,15 @@ impl Shared {
         board.dirty = true;
         drop(board);
         self.news.notify_all();
+    }
+}
+
+/// The file of `plan` made without the graphics card, or why it cannot be.
+fn without_card(plan: &VideoPlan) -> Result<Work, Failure> {
+    match plan.without_card.as_deref() {
+        Some(Ok(work)) => Ok(work.clone()),
+        Some(Err(refusal)) => Err(Failure::Refused(refusal.clone())),
+        None => Err(Failure::Refused(Refusal::NeedsHardware)),
     }
 }
 

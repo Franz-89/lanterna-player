@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{
-    CANCELLED, DISK_FULL, MUXER, STALLED, STDERR_LIMIT, UNREADABLE, pdeathsig, spawn_adopted,
+    CANCELLED, DISK_FULL, ENCODER, MUXER, STALLED, STDERR_LIMIT, UNREADABLE, WORDLESS, pdeathsig,
+    spawn_adopted,
 };
 use crate::common::priority;
 
@@ -180,6 +181,31 @@ fn refused(stderr: &[u8]) -> Option<String> {
         .map(str::to_string)
 }
 
+/// What `ffmpeg` itself says of any encoder that cannot be opened or gives up, after the encoder's own
+/// words. Those differ (AMF: "encoder->Init() failed with error 5"; NVENC: "OpenEncodeSessionEx
+/// failed: incompatible client key (21)", also of one session too many; VideoToolbox: "Cannot create
+/// compression session: -12903"), and do not tell a busy encoder from one that cannot do the work.
+const GAVE_UP: [&str; 4] = [
+    "Error while opening encoder",
+    "Encoding hardware device setup failed",
+    "Error submitting video frame to the encoder",
+    "video encoding failed",
+];
+
+/// The words of the encoder of a video that could not be opened or gave up. "Could not open encoder
+/// before EOF" is not one: no picture reached it.
+fn encoder_gave_up(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let mut own = "";
+    for line in text.split(['\r', '\n']).filter(|line| !line.is_empty()) {
+        if line.starts_with("[vost#") && GAVE_UP.iter().any(|words| line.contains(words)) {
+            return Some(if own.is_empty() { line } else { own }.to_string());
+        }
+        own = line;
+    }
+    None
+}
+
 /// Why an input could not be read, from the line ffmpeg says it with. It takes such an error for the
 /// end of the input and may end well.
 fn read_error(stderr: &[u8]) -> Option<String> {
@@ -197,9 +223,9 @@ fn read_error(stderr: &[u8]) -> Option<String> {
 /// `on_time` gets the seconds written so far, each time they grow, on the calling thread.
 ///
 /// `args` are the inputs, the streams and the outputs, paths as [`file_arg`]. The error of a failed
-/// run is [`DISK_FULL`] when the volume of an output filled up, [`MUXER`] and its words when a muxer
-/// refused a stream or its times, else the last line of stderr. A run
-/// whose input could not be read is a failed one however it ends: [`UNREADABLE`] and the reason.
+/// run is [`DISK_FULL`] when the volume of an output filled up, [`ENCODER`] and its words when the
+/// encoder of a video could not be opened or gave up, [`MUXER`] and its words when a muxer refused a
+/// stream or its times, else the last line of stderr, or [`WORDLESS`] and the status. A run whose input could not be read is a failed one however it ends: [`UNREADABLE`] and the reason.
 pub(crate) fn run_progress(
     program: &Path,
     args: &[OsString],
@@ -266,12 +292,15 @@ pub(crate) fn run_progress_fed(
     if status.success() {
         return Ok(());
     }
+    if let Some(words) = encoder_gave_up(&stderr) {
+        return Err(format!("{ENCODER}{words}"));
+    }
     if let Some(line) = refused(&stderr) {
         return Err(format!("{MUXER}{line}"));
     }
     let line = last_line(&stderr);
     Err(if line.is_empty() {
-        format!("ffmpeg failed ({status})")
+        format!("{WORDLESS}{status})")
     } else {
         line
     })

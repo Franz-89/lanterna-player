@@ -15,7 +15,7 @@ const MOST_LIGHT: usize = 8;
 pub struct Limits {
     /// Pictures and songs.
     pub light: usize,
-    /// Videos on the graphics card.
+    /// Videos on the graphics card up to 1080p; a larger one runs alone, as it fills the encoder.
     pub hardware: usize,
     /// Videos on the processor up to 1080p; a larger one runs alone.
     pub processor: usize,
@@ -87,9 +87,12 @@ fn fits(need: &Need, running: &[Need], limits: &Limits) -> bool {
         }
         // The disk is the limit.
         Lane::Copy => false,
-        Lane::Hardware => running.len() < limits.hardware,
-        Lane::Processor => {
-            running.len() < limits.processor
+        Lane::Hardware | Lane::Processor => {
+            let most = match need.lane {
+                Lane::Hardware => limits.hardware,
+                _ => limits.processor,
+            };
+            running.len() < most
                 && !need.above_1080p
                 && !running.iter().any(|need| need.above_1080p)
         }

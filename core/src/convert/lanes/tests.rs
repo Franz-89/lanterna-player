@@ -63,26 +63,21 @@ fn lanes_do_not_overlap() {
 }
 
 #[test]
-fn two_on_the_graphics_card() {
-    let video = need(Lane::Hardware);
-    assert_eq!(next(&[video], &[video], &twelve()), Some(0));
-    assert_eq!(next(&[video], &[video; 2], &twelve()), None);
-}
-
-#[test]
-fn one_above_1080p_on_the_processor() {
-    let small = need(Lane::Processor);
-    let large = Need {
-        above_1080p: true,
-        ..small
-    };
-    assert_eq!(next(&[small], &[small], &twelve()), Some(0));
-    assert_eq!(next(&[small], &[small; 2], &twelve()), None);
-    assert_eq!(next(&[large], &[], &twelve()), Some(0));
-    assert_eq!(next(&[small], &[large], &twelve()), None);
-    assert_eq!(next(&[large], &[small], &twelve()), None);
-    // The large one waits, the small one behind it does not.
-    assert_eq!(next(&[large, small], &[small], &twelve()), Some(1));
+fn two_videos_at_once_and_one_above_1080p() {
+    for lane in [Lane::Hardware, Lane::Processor] {
+        let small = need(lane);
+        let large = Need {
+            above_1080p: true,
+            ..small
+        };
+        assert_eq!(next(&[small], &[small], &twelve()), Some(0));
+        assert_eq!(next(&[small], &[small; 2], &twelve()), None);
+        assert_eq!(next(&[large], &[], &twelve()), Some(0));
+        assert_eq!(next(&[small], &[large], &twelve()), None);
+        assert_eq!(next(&[large], &[small], &twelve()), None);
+        // The large one waits, the small one behind it does not.
+        assert_eq!(next(&[large, small], &[small], &twelve()), Some(1));
+    }
 }
 
 #[test]

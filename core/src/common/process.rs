@@ -41,6 +41,14 @@ pub(crate) const DISK_FULL: &str = "disk full";
 /// words of `ffmpeg` follow.
 pub(crate) const MUXER: &str = "muxer: ";
 
+/// What the error of [`run_progress`] starts with when the encoder of a video could not be opened, or
+/// gave up later; its words follow.
+pub(crate) const ENCODER: &str = "encoder: ";
+
+/// What the error of [`run_progress`] starts with when `ffmpeg` ended without a word, as it does when
+/// a driver it has loaded brings it down.
+pub(crate) const WORDLESS: &str = "ffmpeg failed (";
+
 /// What the error of [`run_progress`] starts with when an input could not be read to its end; the
 /// reason follows.
 pub(crate) const UNREADABLE: &str = "unreadable: ";

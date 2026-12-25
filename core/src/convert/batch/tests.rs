@@ -8,9 +8,11 @@ use super::*;
 use crate::cast::media::{Container, Hdr, VideoCodec};
 use crate::convert::paths;
 use crate::convert::video::quality::Encoder;
-use crate::convert::video::{Retry, VideoAction, VideoEncode};
+use crate::convert::video::{VideoAction, VideoEncode};
 use crate::convert::{Format, Refusal, libmpv};
-use crate::media::encoders::OutVideo;
+use crate::media::encoders::{HwEncoder, OutVideo};
+
+mod card;
 
 /// A second of sound with two chapters, so that a WAV of it has a loss to report.
 const SONG: &[u8] = include_bytes!("../../../tests/fixtures/convert/chapters.m4a");
@@ -65,7 +67,7 @@ impl Writer for Fake {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<Vec<Loss>, Failure> {
+    ) -> Result<Vec<Loss>, Unmade> {
         if let Some(started) = lock(&self.started).as_ref() {
             let _ = started.send(source.to_path_buf());
         }
@@ -86,17 +88,17 @@ impl Writer for Fake {
         };
         fs::write(output, b"part").unwrap();
         match source.file_stem().unwrap().to_str().unwrap() {
-            "fail" => return Err(Failure::Tool("broken".into())),
-            "full" => return Err(Failure::DiskFull),
+            "fail" => return Err(Failure::Tool("broken".into()).into()),
+            "full" => return Err(Failure::DiskFull.into()),
             "vanish" => {
                 fs::remove_file(source).unwrap();
-                return Err(Failure::Tool("cannot open the input".into()));
+                return Err(Failure::Tool("cannot open the input".into()).into());
             }
             "panic" => panic!("the writer panics"),
             "wait" | "wait2" => {
                 on_time(0.5);
                 wait_for_cancel();
-                return Err(Failure::Cancelled);
+                return Err(Failure::Cancelled.into());
             }
             "removed" => fs::remove_file(source).unwrap(),
             "late" => wait_for_cancel(),
@@ -770,9 +772,9 @@ fn the_index_moved_to_the_front_is_allowed_for() {
     assert!(video_stall_limit(Format::Mov, size) >= Duration::from_secs(1500));
 }
 
-/// A plan that copies H.264 into WebM, which its muxer refuses, and falls back on AV1.
-fn refused_copy() -> VideoPlan {
-    let plan = |video| VideoPlan {
+/// A video for WebM made with `video`, of which nothing else is kept.
+fn into_webm(video: VideoAction) -> VideoPlan {
+    VideoPlan {
         format: Format::WebM,
         source: Container::Mp4,
         spherical: false,
@@ -783,8 +785,12 @@ fn refused_copy() -> VideoPlan {
         cover: None,
         more_pictures: Vec::new(),
         retry: None,
-    };
-    let encoded = plan(VideoAction::Encode(VideoEncode {
+        without_card: None,
+    }
+}
+
+fn into_av1() -> VideoPlan {
+    into_webm(VideoAction::Encode(VideoEncode {
         stream: 0,
         source_codec: VideoCodec::H264,
         encoder: Encoder::SvtAv1,
@@ -799,104 +805,86 @@ fn refused_copy() -> VideoPlan {
         deinterlace: false,
         hdr: Hdr::Sdr,
         colour: Default::default(),
-    }));
-    let mut copy = plan(VideoAction::Copy {
+    }))
+}
+
+/// What the bundled `ffmpeg` makes of `plan` and a file of the repository; `None` without it.
+fn written(plan: VideoPlan, cancel: bool) -> Option<Result<Vec<Loss>, Unmade>> {
+    let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
+    if !ffmpeg.is_file() {
+        eprintln!("SKIPPED: the bundled ffmpeg is missing");
+        return None;
+    }
+    // H.264, a telemetry track and a timecode.
+    let source = paths::repo_root().join("core/tests/fixtures/convert/gopro.mov");
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("out.tmp");
+    let task = Task::Video(Box::new(plan));
+    let cancel = AtomicBool::new(cancel);
+    Some(Ffmpeg::new(Some(ffmpeg)).write(&task, &source, &output, &cancel, &|_| {}))
+}
+
+#[test]
+fn what_the_muxer_refuses_is_told_in_the_words_of_ffmpeg() {
+    let copy = into_webm(VideoAction::Copy {
         stream: 0,
         codec: VideoCodec::H264,
         dolby_vision: None,
     });
-    copy.retry = Some(Box::new(Retry {
-        plan: encoded,
-        lost: vec![Loss::Tags],
-    }));
-    copy
+    let mut data = into_av1();
+    data.data = vec![1];
+    for plan in [copy, data] {
+        match written(plan, false) {
+            Some(Err(Unmade::Refused(words))) => assert!(!words.starts_with(MUXER), "{words}"),
+            None => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(matches!(written(into_av1(), false), None | Some(Ok(_))));
+    let cancelled = written(into_av1(), true);
+    assert!(matches!(
+        cancelled,
+        None | Some(Err(Unmade::Failed(Failure::Cancelled)))
+    ));
 }
 
 #[test]
-fn a_refused_copy_is_tried_again_by_encoding() {
-    let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
-    let sample = paths::sample("h264-1080p.mp4", false);
-    if !ffmpeg.is_file() || !sample.is_file() {
-        eprintln!("SKIPPED: the bundled ffmpeg or the sample is missing");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("short.mp4");
-    let made = std::process::Command::new(&ffmpeg)
-        .args(["-nostdin", "-v", "error", "-t", "1", "-i"])
-        .arg(&sample)
-        .args(["-c", "copy"])
-        .arg(&source)
-        .status()
-        .unwrap();
-    assert!(made.success());
-    let output = dir.path().join("out.tmp");
-    let writer = Ffmpeg::new(Some(ffmpeg));
-    let write = |plan: VideoPlan, cancel: bool| {
-        let task = Task::Video(Box::new(plan));
-        let cancel = AtomicBool::new(cancel);
-        writer.write(&task, &source, &output, &cancel, &|_| {})
+fn an_encoder_that_cannot_be_opened_is_told_from_the_rest() {
+    // NVENC and VideoToolbox are not in one build.
+    let nobodys = if cfg!(target_os = "macos") {
+        HwEncoder::Nvenc
+    } else {
+        HwEncoder::VideoToolbox
     };
-    assert_eq!(write(refused_copy(), false), Ok(vec![Loss::Tags]));
-    assert!(fs::metadata(&output).unwrap().len() > 0);
-    // Without a second way it fails, in the words of ffmpeg.
-    let mut alone = refused_copy();
-    alone.retry = None;
-    match write(alone, false) {
-        Err(Failure::Tool(words)) => assert!(!words.starts_with(MUXER), "{words}"),
-        other => panic!("{other:?}"),
+    assert_eq!(
+        unmade(format!("{ENCODER}[h264_nvenc] no")),
+        Unmade::Encoder("[h264_nvenc] no".into())
+    );
+    assert!(matches!(
+        unmade(format!("{WORDLESS}exit code: 0xc0000005)")),
+        Unmade::Encoder(_)
+    ));
+    let with = |encoder| {
+        let mut plan = into_av1();
+        plan.format = Format::Mkv;
+        if let Some(VideoAction::Encode(encode)) = &mut plan.video {
+            encode.encoder = Encoder::Hardware(encoder);
+        }
+        written(plan, false)
+    };
+    // An encoder the build lacks altogether is no such case: nothing was opened.
+    assert!(matches!(
+        with(nobodys),
+        None | Some(Err(Unmade::Failed(Failure::Tool(_))))
+    ));
+    // This one is in the build, and opens only with a card of NVIDIA.
+    if cfg!(windows) {
+        let made = with(HwEncoder::Nvenc);
+        assert!(
+            matches!(made, None | Some(Ok(_) | Err(Unmade::Encoder(_)))),
+            "{made:?}"
+        );
     }
-    assert_eq!(write(refused_copy(), true), Err(Failure::Cancelled));
-}
-
-#[test]
-fn a_refused_data_track_is_left_out_by_the_second_try() {
-    let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
-    if !ffmpeg.is_file() {
-        eprintln!("SKIPPED: the bundled ffmpeg is missing");
-        return;
-    }
-    let source = paths::repo_root().join("core/tests/fixtures/convert/gopro.mov");
-    // Encoded already, with the timecode mapped, which the muxer of MP4 refuses.
-    let mut plan = *refused_copy().retry.unwrap();
-    plan.plan.format = Format::Mp4;
-    let mut refused = plan.plan.clone();
-    refused.data = vec![2];
-    refused.retry = Some(Box::new(Retry {
-        plan: plan.plan,
-        lost: vec![Loss::Data],
-    }));
-    let dir = tempfile::tempdir().unwrap();
-    let output = dir.path().join("out.tmp");
-    let task = Task::Video(Box::new(refused));
-    let cancel = AtomicBool::new(false);
-    let written = Ffmpeg::new(Some(ffmpeg)).write(&task, &source, &output, &cancel, &|_| {});
-    assert_eq!(written, Ok(vec![Loss::Data]));
-}
-
-#[test]
-fn a_try_refused_too_is_followed_by_the_next() {
-    let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
-    if !ffmpeg.is_file() {
-        eprintln!("SKIPPED: the bundled ffmpeg is missing");
-        return;
-    }
-    let source = paths::repo_root().join("core/tests/fixtures/convert/gopro.mov");
-    // A copy that the muxer of WebM refuses, then AV1 with a data track, which it refuses too.
-    let mut plan = refused_copy();
-    let encoded = &mut plan.retry.as_mut().unwrap().plan;
-    let without = encoded.clone();
-    encoded.data = vec![1];
-    encoded.retry = Some(Box::new(Retry {
-        plan: without,
-        lost: vec![Loss::Data],
-    }));
-    let dir = tempfile::tempdir().unwrap();
-    let output = dir.path().join("out.tmp");
-    let task = Task::Video(Box::new(plan));
-    let cancel = AtomicBool::new(false);
-    let written = Ffmpeg::new(Some(ffmpeg)).write(&task, &source, &output, &cancel, &|_| {});
-    assert_eq!(written, Ok(vec![Loss::Tags, Loss::Data]));
 }
 
 #[test]
@@ -914,7 +902,7 @@ fn a_run_that_fails_with_the_cards_decoder_is_made_without_it() {
         (made, done)
     };
     assert_eq!(failing(true, "No decoder"), (vec![true, false], Ok(())));
-    for error in [CANCELLED, STALLED, DISK_FULL, MUXER, UNREADABLE] {
+    for error in [CANCELLED, STALLED, DISK_FULL, MUXER, UNREADABLE, ENCODER] {
         assert_eq!(failing(true, error), (vec![true], Err(error.to_string())));
     }
     assert_eq!(failing(false, "No decoder"), (vec![false], Ok(())));

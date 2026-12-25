@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::batch::{Batch, Chosen, Event, Ffmpeg, Progress, Summary, Tools, Writer};
+use super::batch::{Batch, Chosen, Event, Ffmpeg, Progress, Summary, Tools, Unmade, Writer};
 use super::plan::{Loss, Plan, Task, plan_media};
 use super::read::{MediaFacts, is_address};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
@@ -129,6 +129,8 @@ pub struct Session {
     saved: Saved,
     /// The open file, as `keys` tell it, and the stream of the sound track being heard.
     open: Option<(Vec<OsString>, i64)>,
+    /// See [`Session::set_playing`].
+    playing: bool,
     /// In the order they were added, so with growing `id`.
     files: Vec<Entry>,
     /// What makes each listed file the same as another path.
@@ -226,6 +228,7 @@ impl Session {
             limits,
             saved,
             open: None,
+            playing: false,
             files: Vec::new(),
             keys: HashSet::new(),
             next_id: 0,
@@ -617,11 +620,27 @@ impl Session {
             writer,
             self.limits,
             files,
-            Chosen { choices, heard },
+            Chosen {
+                choices,
+                heard,
+                playing: self.playing,
+            },
             self.destination(),
             Arc::clone(&self.shared.tools),
             Arc::clone(&self.shared.events),
         ));
+    }
+
+    /// Whether a video plays in the application or is cast by it: the batch then leaves it room on
+    /// the graphics card, from the next file it starts. Cheap when it has not changed.
+    pub fn set_playing(&mut self, playing: bool) {
+        if self.playing == playing {
+            return;
+        }
+        self.playing = playing;
+        if let State::Running(batch) = &self.state {
+            batch.set_playing(playing);
+        }
     }
 
     /// Stops the batch and returns at once; its end comes through [`Session::poll`]. A batch
@@ -1015,8 +1034,12 @@ impl Writer for Known {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<Vec<Loss>, Failure> {
+    ) -> Result<Vec<Loss>, Unmade> {
         self.writer.write(task, source, output, cancel, on_time)
+    }
+
+    fn encoders(&self) -> EncoderCaps {
+        self.writer.encoders()
     }
 
     fn free_space(&self, dir: &Path) -> Option<u64> {

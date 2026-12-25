@@ -5,9 +5,9 @@ description: Small per-OS services the apps need around playback: sleep inhibiti
 tags: [platform, sleep-inhibit, taskbar, logging, timing, portal, mime]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T05:09:06+01:00
+timestamp: 2026-12-25T07:45:32+01:00
 covers: [windows/src/platform.rs, windows/src/platform/clipboard.rs, windows/src/platform/logging.rs, windows/src/platform/power.rs, windows/src/platform/show_in_folder.rs, windows/src/platform/sleep_guard.rs, windows/src/platform/timing.rs, windows/src/platform/taskbar.rs, windows/src/platform/taskbar/**, windows/src/platform/util.rs, windows/src/platform/util/**, windows/kit/src/platform.rs, windows/kit/src/platform/**, macos/Sources/Lanterna/platform/Log.swift, macos/ffi/src/logging.rs, macos/ffi/src/logging/**, macos/Sources/Lanterna/platform/SleepInhibitor.swift, macos/Sources/Lanterna/platform/Timing.swift, macos/Tests/LanternaTests/media_session/SleepInhibitorTests.swift, linux/src/platform.rs, linux/src/platform/**]
-src_hash: 554c60621522
+src_hash: dcf6ed5e209c
 ---
 PURPOSE: OS-facing helpers that are not UI and not core: suspend or shut down the PC for the sleep timer (`platform::power::Power`, Windows only; `SetSuspendState` and `shutdown.exe /s /t 0`; tests use a recording fake), keep the machine awake while playing, show progress and prev/play/next on the Windows taskbar, write logs, measure startup (`--measure`), resolve Flatpak document-portal paths, keep the desktop MIME list in step with the core's formats, plus small Win32 string/geometry helpers. Each platform has its own implementation; no shared core code.
 ENTRY:
@@ -24,7 +24,7 @@ FLOW:
 2. Playback tick → `progress_for` → `ProgressGate::next` → taskbar button progress.
 3. `--measure` run → marks → one `LANTERNA_TIMING {...}` stdout line + `timings.log`.
 DATA:
-- Hold rule: core `keep_awake` decides for all three (Windows `hold_for_profile`, Linux `wanted_flags`, macOS `SleepInhibitor.hold`), photos and slideshows included (features/image-mode): video playing → screen + system; audio playing → system only; paused/stopped/ended → nothing. Linux adds suspend-only hold for the whole cast.
+- Hold rule: core `keep_awake` decides for all three (Windows `hold_for_profile`, Linux `wanted_flags`, macOS `SleepInhibitor.hold`), photos and slideshows included (features/image-mode): video playing → screen + system; audio playing → system only; paused/stopped/ended → nothing. The same answer (screen + system, or a cast) tells the file conversion that a video plays (features/file-conversion). Linux adds suspend-only hold for the whole cast.
 - Windows `Progress`: None (no media, ended, unknown/zero duration, non-finite), `Normal(‰)` green while playing, `Paused(‰)` yellow.
 - Files: Windows `<data dir>/lanterna.log` (opened on first message, trimmed at `MAX_BYTES` 512 KiB; warn/error, everything with `--verbose`); `timings.log` next to the exe on Windows and macOS (macOS `LANTERNA_TIMINGS_LOG` overrides), `~/.local/share/Lanterna/timings.log` on Linux.
 CONTRACT:

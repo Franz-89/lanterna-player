@@ -204,9 +204,11 @@ impl App {
 
     /// Hands the session as it is now to the panel and to what follows it.
     fn convert_sync(&mut self) {
-        let Some(session) = self.convert.session.as_ref() else {
+        let playing = self.plays_video();
+        let Some(session) = self.convert.session.as_mut() else {
             return;
         };
+        session.set_playing(playing);
         if session.running() {
             self.convert
                 .awake

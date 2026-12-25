@@ -13,7 +13,7 @@ use crate::app::{App, TIMER_INTEGRATE};
 use crate::app::single;
 use crate::input::Command;
 use crate::media_session::smtc::{MediaKey, Smtc, Status};
-use crate::platform::sleep_guard::{SleepGuard, hold_for_profile};
+use crate::platform::sleep_guard::{Hold, SleepGuard, hold_for_profile};
 use crate::platform::taskbar::{self, Taskbar, ThumbState};
 use crate::window;
 
@@ -121,6 +121,22 @@ impl App {
     }
 
     /// Mirrors the playback state to the shell. Cheap when nothing changed.
+    /// What the playback wants kept awake.
+    fn wanted_hold(&self) -> Option<Hold> {
+        hold_for_profile(
+            self.has_media,
+            self.profile,
+            self.st.paused,
+            self.st.eof_reached,
+            self.st.picture_in_motion(),
+        )
+    }
+
+    /// Whether a picture moves in the window or a file is cast to a TV.
+    pub(crate) fn plays_video(&self) -> bool {
+        self.cast.mode.is_casting() || self.wanted_hold() == Some(Hold::Display)
+    }
+
     pub(crate) fn sync_integrations(&mut self) {
         let iconic = !self.media_preview_allowed();
         if self.integrations.iconic_preview != iconic {
@@ -132,13 +148,7 @@ impl App {
         }
         let playing =
             self.has_media && self.profile.play_pause && !self.st.paused && !self.st.eof_reached;
-        let want = hold_for_profile(
-            self.has_media,
-            self.profile,
-            self.st.paused,
-            self.st.eof_reached,
-            self.st.picture_in_motion(),
-        );
+        let want = self.wanted_hold();
         if self.integrations.sleep.as_ref().map(SleepGuard::hold) != want {
             self.integrations.sleep = want.map(SleepGuard::new);
         }

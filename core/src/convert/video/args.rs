@@ -40,8 +40,7 @@ pub(in crate::convert) fn decodes_on_card(plan: &VideoPlan) -> bool {
 /// 9.5 at 8 bit, 3.2 both at 10 bit). HEVC at 4K was a tie at 15 Mbit/s (6.3 and 6.4) and quicker
 /// on the card at 60 Mbit/s (11.5 and 7.0; two at once 17.8 and 15.1).
 fn quicker_on_card(encode: &VideoEncode) -> bool {
-    encode.source_codec == VideoCodec::Hevc
-        && u64::from(encode.width) * u64::from(encode.height) > 1920 * 1088
+    encode.source_codec == VideoCodec::Hevc && encode.above_1080p()
 }
 
 /// The arguments of `plan`. `on_card` reads the picture with the decoder of the graphics card.
