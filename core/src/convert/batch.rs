@@ -864,6 +864,10 @@ impl Shared {
                 Failure::Tool(_) if !folder(&target).is_dir() => Failure::CannotWrite,
                 failure => failure,
             })?;
+        let format = self.choice(self.files[job.index].1).format;
+        if fs::metadata(file.path()).is_ok_and(|m| audio::past_limit(format, m.len())) {
+            return Err(Failure::Refused(Refusal::TooLong));
+        }
         // A program that ended well may have read only a part of it.
         if is_gone(source) {
             return Err(Failure::Missing);

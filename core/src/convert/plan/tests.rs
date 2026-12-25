@@ -675,3 +675,26 @@ fn a_step_by_hand_is_what_the_batch_runs() {
     facts.media.audio.clear();
     assert!(step(&facts, Format::Mp3).is_none());
 }
+
+#[test]
+fn an_aiff_that_would_pass_4_gib_is_refused_before_it_is_written() {
+    let mut facts = song();
+    facts.audio[0].sample_rate = 192_000;
+    facts.audio[0].depth = 24;
+    // 4.6 GB of samples.
+    facts.media.duration = Some(4000.0);
+    assert_eq!(
+        plan_to(&facts, Format::Aiff),
+        Plan::Refuse(Refusal::TooLong)
+    );
+    // A WAV has a header for any size, and ALAC has that of 64 bits.
+    for format in [Format::Wav, Format::Alac] {
+        assert!(
+            matches!(plan_to(&facts, format), Plan::Work(_)),
+            "{format:?}"
+        );
+    }
+    // 3.5 GB.
+    facts.media.duration = Some(3000.0);
+    assert!(matches!(plan_to(&facts, Format::Aiff), Plan::Work(_)));
+}

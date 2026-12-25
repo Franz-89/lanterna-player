@@ -50,6 +50,7 @@ The image viewer opens still pictures and animations in the player window, with 
 Songs and the sound of videos can be saved as new files; the originals are only read. They are made in the panel of [File conversion](#file-conversion).
 
 - **Formats.** MP3, M4A (AAC), FLAC, ALAC, Opus, OGG (Vorbis), WAV and AIFF, as far as the app's `ffmpeg` can write them. A video gives its sound.
+- **Too long.** An AIFF cannot say a size over 4 GiB (83 minutes of 24-bit 5.1 at 48 kHz): a file that would pass it is not converted, and the reason says it is too long for the format. The other formats hold any length.
 - **Quality.** High, Medium or Small for the formats that lose something: MP3 at the variable qualities 0, 2 and 5 of LAME, M4A at 256, 192 and 128 kbit/s, Opus at 192, 128 and 80 kbit/s (these two figures are for stereo and follow the number of channels), OGG at the qualities 8, 6 and 3. FLAC, ALAC, WAV and AIFF have no choice.
 - **What is left as it is.** A file already in the chosen format is skipped at High, and at any quality of a lossless one. Where the sound is already what the format holds, it is copied and not encoded again.
 - **Which track.** Of the file that is open in the player, every part of a split recording included, the sound track being heard; of any other file the default track, else the first. A video with no sound is not converted.

@@ -967,3 +967,15 @@ fn done_says_what_the_new_files_are_without() {
     let cover = &blocks[at(BlockId::Lost(Loss::Cover))];
     assert!(cover.rect.bottom() <= part(&panel, Part::ShowFolder).rect.y);
 }
+
+#[test]
+fn a_file_too_long_for_its_format_says_so() {
+    let mut summary = summary();
+    summary.failed = vec![(
+        PathBuf::from("music/concert.flac"),
+        Failure::Refused(Refusal::TooLong),
+    )];
+    let panel = panel(done(summary));
+    let why = "The file is too long for this format";
+    assert_eq!(part(&panel, Part::Failure(0)).detail, why);
+}

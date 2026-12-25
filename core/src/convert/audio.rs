@@ -404,6 +404,14 @@ fn muxer_args(format: Format) -> &'static [&'static str] {
     }
 }
 
+/// Whether a file of `bytes` is more than `format` can say the size of. The sizes in an AIFF have
+/// 32 bits, and `ffmpeg` writes a larger one with them wrapped and ends well. Every other format of
+/// sound has a header for any size (WAV takes that of RF64, M4A that of 64 bits) or no size of the
+/// whole file.
+pub(super) fn past_limit(format: Format, bytes: u64) -> bool {
+    format == Format::Aiff && bytes > u64::from(u32::MAX)
+}
+
 /// Which track of `facts` is converted: the one of stream `heard` when the file has it, else the
 /// default one, else the first.
 pub(super) fn chosen(facts: &MediaFacts, heard: Option<i64>) -> usize {
@@ -515,6 +523,10 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     lost.extend(tags.lost.then_some(Loss::Tags));
     lost.extend(chapters_lost.then_some(Loss::Chapters));
     let bytes = estimate(facts, &sound);
+    // Before hours are written for nothing. What has no estimate is measured after the run.
+    if bytes.is_some_and(|bytes| past_limit(format, bytes.saturating_sub(OVERHEAD))) {
+        return Plan::Refuse(Refusal::TooLong);
+    }
     lost.extend(sound.lost);
 
     let mut args: Vec<OsString> = Vec::new();
