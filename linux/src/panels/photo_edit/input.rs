@@ -352,7 +352,7 @@ impl Inner {
             let s = self.s.borrow();
             (
                 s.cursor_hidden,
-                s.image_pan.is_some() || s.look.is_some() || s.model_drag.is_some(),
+                s.image_pan.is_some() || self.is_looking() || s.model_drag.is_some(),
             )
         };
         if busy {

@@ -91,7 +91,7 @@ impl App {
             || self.drag != Drag::None
             || self.pressed.is_some()
             || self.focus.is_some()
-            || self.look.is_some()
+            || self.is_looking()
             || self.image_pan.is_some()
             || self.model_drag.is_some()
             || self.orient_pressed;

@@ -83,7 +83,7 @@ impl Inner {
     /// What the controls do now, by the rule of the core.
     fn auto_hide(&self) -> AutoHide {
         let st = self.controller.state();
-        let in_use = self.pointer_on_controls() || self.volume_expanded();
+        let in_use = self.pointer_on_controls() || self.volume_expanded() || self.is_looking();
         let s = self.s.borrow();
         ControlsState {
             visible: s.controls_visible,
@@ -97,7 +97,6 @@ impl Inner {
                 || s.drag != Drag::None
                 || s.pressed.is_some()
                 || s.focus.is_some()
-                || s.look.is_some()
                 || s.orient_pressed
                 || s.image_pan.is_some()
                 || s.model_drag.is_some(),

@@ -13,6 +13,7 @@ use std::time::Instant;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
+use lanterna_core::ViewState;
 use lanterna_core::controls::{TooltipContent, VolumeTrack, Working};
 
 use super::layout::{self, BarMode, BarSpace, Rect, WidgetId};
@@ -24,7 +25,6 @@ use crate::draw::paint::{Align, Cache, Font, Painter};
 use crate::panels::panel::Panel;
 use crate::theme::{self, Color};
 use crate::view360::orient_sphere;
-use crate::view360::orient_sphere::OrientView;
 
 mod draw;
 mod model;

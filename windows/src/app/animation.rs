@@ -50,7 +50,6 @@ impl App {
             Target::Osd => self.osd_alpha,
             Target::Glyph => self.glyph_progress,
             Target::Settings => self.ui.as_ref().map_or(0.0, Ui::settings_t),
-            Target::ViewReset => 0.0,
             Target::VolumeExpand => self.ui.as_ref().map_or(0.0, Ui::volume_expand_t),
             Target::Hover(id) => self
                 .ui
@@ -72,7 +71,7 @@ impl App {
 
     pub(crate) fn arm_anim_timer(&mut self) {
         if (self.anim.is_active()
-            || self.inertia.is_some()
+            || self.look_moving()
             || self.next_countdown_animating()
             || self.model_animating())
             && !self.anim_timer
@@ -114,7 +113,6 @@ impl App {
                         self.series_settings_changed();
                     }
                 }
-                Target::ViewReset => self.apply_view_reset(v),
                 Target::VolumeExpand => {
                     let was_vol = self
                         .ui
@@ -150,7 +148,7 @@ impl App {
                 }
             }
         }
-        self.tick_inertia();
+        self.tick_look();
         self.model_tick();
         if self.next_countdown_animating() {
             self.needs_commit = true;
@@ -159,7 +157,7 @@ impl App {
             self.sync_sub_inset();
         }
         if !self.anim.is_active()
-            && self.inertia.is_none()
+            && !self.look_moving()
             && !self.next_countdown_animating()
             && !self.model_animating()
         {
