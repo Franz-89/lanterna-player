@@ -57,6 +57,9 @@ pub(crate) struct VideoPlan {
     pub format: Format,
     /// The container of the source: some need help to be copied (AVI says no times).
     pub source: Container,
+    /// The new file is to say its picture is a sphere: the muxer of MP4 writes that only with
+    /// `-strict unofficial`.
+    pub spherical: bool,
     /// `None` for a file of a video that holds only sound.
     pub video: Option<VideoAction>,
     /// Every sound track, in the order of the file.
@@ -292,6 +295,7 @@ fn plan_on(
         task: Task::Video(Box::new(VideoPlan {
             format,
             source: facts.media.container.clone(),
+            spherical: facts.video_facts.spherical && format != Format::Mov,
             video,
             audio: sound.actions,
             subtitles,

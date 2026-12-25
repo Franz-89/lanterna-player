@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T03:47:22+01:00
+timestamp: 2026-12-25T03:48:48+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, core/examples/video_quality.rs]
-src_hash: 73e944401711
+src_hash: 885abf64a548
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -24,7 +24,7 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/plan.rs` (crate only, `Loss` is public): `plan_media` → `Plan::{Work, Skip, Refuse}`; `Work` has `Lane`, `lost: Vec<Loss>`, `seconds`, `bytes` (estimate, optional), `Task::{Ffmpeg, FfmpegFed, Video}` (crate only: the arguments between input and output; `FfmpegFed` also the tags and the picture of a metadata file; `Video` a `VideoPlan`)
 - `convert/audio.rs`: `plan` (crate only), the plan of a sound output; `sound_args(track, codec, channels, choice, container)` → `Sound` (`args`, `copied`, `lost`, `bits_per_second`): the sound stream of any output, video included (a video container takes AAC, WebM Opus)
 - `convert/cover.rs` (crate only): `mime`, `keeps(format, codec)`, `vorbis_picture`, `metadata_file`, `metadata_lines`, `Picture`, `Pictures::metadata` (the metadata file of a picture, taken out by a run of its own)
-- `convert/video.rs` (crate only, not called yet): `plan_video(facts, choice, caps, encoders)` → `Plan` of a video in MP4, MKV, MOV or WebM; `VideoPlan` (the output format, the container of the source, `VideoAction::{Copy (codec, Dolby Vision), Encode(VideoEncode)}`, one `AudioAction` per sound track, `SubtitleAction`s with their `SubtitleTo`, the cover's stream). It decides; nothing writes a `VideoPlan` yet (the writer of `batch.rs` fails it)
+- `convert/video.rs` (crate only, not called yet): `plan_video(facts, choice, caps, encoders)` → `Plan` of a video in MP4, MKV, MOV or WebM; `VideoPlan` (the output format, the container of the source, whether to mark a sphere, `VideoAction::{Copy (codec, Dolby Vision), Encode(VideoEncode)}`, one `AudioAction` per sound track, `SubtitleAction`s with their `SubtitleTo`, the cover's stream). It decides; nothing writes a `VideoPlan` yet (the writer of `batch.rs` fails it)
 - `convert/video/quality.rs` (crate only, not called yet): `quality_args(Encoder, OutVideo, ten_bit, Quality, source_bitrate, pixels_per_second)` → the arguments after `-c:v`; `Encoder::{Hardware(HwEncoder), SvtAv1}`
 - `convert/output.rs` (crate only): `Names`, `Reservation`, `Unfinished`, `Journal`
 - `core/src/panels/convert.rs` (`panels::convert::ConvertPanel`): the panel model - `new(view, width, height, PanelTexts)`, `update`, `set_size`, `title`, `parts` → `PartView` (Tab order), `blocks` → `Block` (what is only shown), `hit`, `click`/`key` → `Outcome`, `scroll_by`, `scroll_key`
@@ -108,7 +108,7 @@ RULES:
 GOTCHAS: Media Foundation (`h264_mf`) marks a full-range picture as limited range without converting it: give it limited-range frames.
 - `hevc_amf` never returns from a picture 128 wide (seen on an RX 6700 XT); `h264_amf` and `hevc_amf` fail to open under 128. `ffmpeg -encoders` and the probe (256×144) do not show either.
 - Profile 10 of Dolby Vision has a base in some of its kinds only, which mpv does not tell apart. mpv lists an attached font nowhere.
-- A sphere's mark (MP4, MKV, WebM) goes over by itself, copied or encoded, AMF and SVT-AV1 alike; the muxer of MOV writes none. `ffmpeg` refuses AV1 in MOV.
+- A sphere's mark goes over to MKV and WebM by itself, copied or encoded, AMF and SVT-AV1 alike; into MP4 only with `-strict unofficial` (dropped without a word otherwise); the muxer of MOV writes none. `ffmpeg` refuses AV1 in MOV.
 - Copied from AVI, MKV needs `-fflags +genpts` ("unknown timestamp" without).
 - `core/tests/fixtures/convert/{loudfirst.mp3,loudfirst.aac,nototal.flac,nototal.webm,chapters.m4a}` were made with a desktop `ffmpeg` (the bundled one of the time had no encoder for most): the first four have a duration that is unknown or far too short (20, 20, 10 and 10 s long). The bundled `ffmpeg` (`libmpv-bin-3`, pinned in `ci.yml` and `release.yml`) writes all eight; tests skip, with a line, the formats another one (the system's on Linux) lacks.
 - `track-list` `format-name` has no value for ALAC, and for video it may lack the depth: `video-params/pixelformat` is read after decoding.

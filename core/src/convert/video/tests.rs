@@ -813,10 +813,13 @@ fn the_sphere_is_lost_only_in_mov() {
     facts.video_facts.spherical = true;
     for quality in [Quality::High, Quality::Medium] {
         for format in [Format::Mp4, Format::Mkv, Format::WebM] {
-            assert_eq!(work(&facts, format, quality, &AMF).lost, [], "{format:?}");
+            let kept = work(&facts, format, quality, &AMF);
+            assert_eq!(kept.lost, [], "{format:?}");
+            assert!(streams(&kept).spherical, "{format:?}");
         }
         let mov = work(&facts, Format::Mov, quality, &AMF);
         assert_eq!(mov.lost, [Loss::Spherical]);
+        assert!(!streams(&mov).spherical);
     }
 }
 
