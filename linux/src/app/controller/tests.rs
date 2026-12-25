@@ -108,8 +108,7 @@ fn failures_after(raw: Vec<Raw>) -> Vec<String> {
         bridge.push(r);
     }
     controller.drain();
-    let out = seen.borrow().clone();
-    out
+    seen.take()
 }
 
 #[test]
