@@ -2,20 +2,15 @@
 //! rotation, the animated reset and the orient. Everything runs on the UI thread and talks to the
 //! player directly through its cheap, non-blocking view setters.
 
-use std::time::Instant;
-
-use lanterna_core::{Player, ProjectionOverride, ViewState};
+use lanterna_core::{Player, ProjectionOverride};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 
 use crate::app::App;
 use crate::controls::osd::Osd;
 
-use crate::draw::anim::Target;
 use crate::platform::util::Rect;
 use crate::strings::Key;
-use crate::theme;
-use crate::view360::orient_sphere::OrientView;
-use lanterna_core::video360::look::{self as look360, LookDrag};
+use lanterna_core::video360::look as look360;
 
 impl App {
     /// True when the current video is shown as a sphere.
@@ -47,12 +42,7 @@ impl App {
     /// on screen and the view really changed.
     pub(crate) fn sync_orient(&mut self) {
         let view = if self.orient_shown() {
-            self.player().map(|p| p.view()).map(|v| OrientView {
-                yaw: v.yaw as f32,
-                pitch: v.pitch as f32,
-                roll: v.roll as f32,
-                fov: v.fov as f32,
-            })
+            self.player().map(|p| p.view())
         } else {
             None
         };
@@ -83,10 +73,7 @@ impl App {
     /// Heading and field of view (degrees) for UI Automation, `None` without a orient.
     pub(crate) fn orient_state(&self) -> Option<(u32, u32)> {
         let v = self.ui.as_ref()?.orient_view()?;
-        Some((
-            look360::heading_degrees(f64::from(v.yaw)),
-            look360::fov_degrees(f64::from(v.fov)),
-        ))
+        Some((look360::heading_degrees(v.yaw), look360::fov_degrees(v.fov)))
     }
 
     // ------------------------------------------------------------------ view changes
@@ -97,10 +84,19 @@ impl App {
 
     /// Stops everything that moves the view by itself.
     pub(crate) fn cancel_view_motion(&mut self) {
-        self.inertia = None;
-        if self.view_reset.take().is_some() {
-            self.anim.cancel(Target::ViewReset);
+        if let Some(p) = self.player() {
+            p.look_cancel();
         }
+    }
+
+    /// A drag of the view runs.
+    pub(crate) fn is_looking(&self) -> bool {
+        self.player().is_some_and(|p| p.look_is_dragging())
+    }
+
+    /// The view moves by itself (a coast or the reset): the animation timer keeps running.
+    pub(crate) fn look_moving(&self) -> bool {
+        self.player().is_some_and(|p| p.look_is_moving())
     }
 
     fn rotate(&mut self, dyaw: f64, dpitch: f64) {
@@ -132,48 +128,28 @@ impl App {
         self.osd(Osd::FieldOfView(look360::fov_degrees(fov)));
     }
 
-    /// Back to the initial direction and field of view, animated.
+    /// Back to the initial direction and field of view, animated by the core's clock.
     pub(crate) fn reset_view(&mut self) {
         if !self.is_360() {
             return;
         }
         self.cancel_view_motion();
-        let Some(p) = self.player() else { return };
-        let (from, to) = (p.view(), ViewState::initial(&p.projection()));
-        if from == to {
-            return;
+        let now = self.seconds();
+        if self.player().is_some_and(|p| p.look_reset(now)) {
+            self.arm_anim_timer();
         }
-        self.view_reset = Some((from, to));
-        self.animate(Target::ViewReset, 1.0, theme::VIEW_RESET_ANIM);
     }
 
-    /// One step of the reset animation; `t` is its eased progress.
-    pub(crate) fn apply_view_reset(&mut self, t: f32) {
-        let Some((from, to)) = self.view_reset else {
-            return;
-        };
+    /// Advances the coast or the reset to now. Called by the animation timer.
+    pub(crate) fn tick_look(&mut self) {
         let Some(p) = self.player() else { return };
-        if t >= 1.0 {
-            self.view_reset = None;
-            let _ = p.reset_view();
-        } else {
-            let v = look360::lerp_view(&from, &to, f64::from(t));
-            let _ = p.set_view(v.yaw, v.pitch, v.fov);
+        if !p.look_is_moving() {
+            return;
         }
+        let more = p.look_tick(self.seconds());
         self.view_changed();
-    }
-
-    /// Advances the inertia by the time since the last frame. Called by the animation timer.
-    pub(crate) fn tick_inertia(&mut self) {
-        let Some(mut v) = self.inertia else { return };
-        let now = Instant::now();
-        let dt = now.duration_since(self.inertia_t).as_secs_f64();
-        self.inertia_t = now;
-        let (dyaw, dpitch) = v.step(dt);
-        self.rotate(dyaw, dpitch);
-        self.inertia = v.is_moving().then_some(v);
-        if self.inertia.is_none() {
-            self.log_frame_counters("inertia end");
+        if !more {
+            self.log_frame_counters("look motion end");
         }
     }
 
@@ -215,8 +191,8 @@ impl App {
 
     /// The press on the video moved past the drag threshold: start looking around from the press point.
     pub(crate) fn begin_look(&mut self, from: (i32, i32)) {
-        self.cancel_view_motion();
-        self.look = Some(LookDrag::begin((f64::from(from.0), f64::from(from.1))));
+        let Some(p) = self.player() else { return };
+        p.look_begin((f64::from(from.0), f64::from(from.1)));
         crate::window::wndproc::set_look_cursor(true);
         self.log_frame_counters("drag start");
     }
@@ -224,36 +200,32 @@ impl App {
     /// The pointer moved during a drag.
     pub(crate) fn look_move(&mut self, x: i32, y: i32) {
         let (w, h) = self.client();
-        let Some(fov) = self.player().map(|p| p.view().fov) else {
-            return;
-        };
         let now = self.seconds();
-        let Some(l) = self.look.as_mut() else { return };
-        let Some((dyaw, dpitch)) = l.moved(
+        let Some(p) = self.player() else { return };
+        if p.look_move(
             (f64::from(x), f64::from(y)),
             now,
-            fov,
-            f64::from(w),
-            f64::from(h),
-        ) else {
-            return;
-        };
-        self.rotate(dyaw, dpitch);
+            (f64::from(w), f64::from(h)),
+        ) {
+            self.view_changed();
+        }
     }
 
     /// Ends a drag. With `coast` the release speed becomes inertia. True when a drag was running.
     pub(crate) fn end_look(&mut self, coast: bool) -> bool {
-        let Some(l) = self.look.take() else {
+        let now = self.seconds();
+        let Some(p) = self.player() else {
             return false;
         };
+        if !p.look_end(now, coast) {
+            return false;
+        }
         crate::window::wndproc::set_look_cursor(false);
         // SAFETY: releasing our own capture (a no-op when it is already gone).
         unsafe {
             let _ = ReleaseCapture();
         }
-        if coast && let Some(v) = l.release(self.seconds()) {
-            self.inertia = Some(v);
-            self.inertia_t = Instant::now();
+        if p.look_is_moving() {
             self.arm_anim_timer();
         } else {
             self.log_frame_counters("drag end");

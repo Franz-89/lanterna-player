@@ -308,6 +308,8 @@ pub(super) struct Shared {
     /// The next file of a cast, on its way to the TV (`hand_over.rs`). A leaf lock.
     pub(super) hand_over: Mutex<super::hand_over::HandOver>,
     pub(super) v360: Mutex<V360>,
+    /// The drag, coast and reset of the 360 look. A leaf lock: the view is changed after it is dropped.
+    pub(super) look: Mutex<crate::video360::look::LookMotion>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
     pub(super) v360_apply: Mutex<()>,
     /// Held while one of the options a screenshot changes for a moment (`still::is_still_option`) is read

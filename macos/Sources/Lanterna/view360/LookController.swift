@@ -3,11 +3,12 @@ import LanternaCore
 
 /// Interaction with 360 video: drag to look around (with inertia), zoom, keyboard turns, the animated
 /// reset, the 360 mode chosen from the menu, and what the compass shows. Everything runs on the main
-/// thread and talks to the player through its cheap view setters. The maths (drag to angles, inertia,
-/// the animated return) is the core's, shared with Windows and Linux.
+/// thread and talks to the player through its cheap view setters. The motion (drag to angles, inertia,
+/// the animated reset) is the core's, shared with Windows and Linux: this class passes the clock and shows what
+/// changed.
 ///
 /// Nothing runs while the view is still: a display link exists only during inertia and the reset
-/// animation.
+/// animation, and stops itself when the core says nothing moves any more.
 final class LookController: NSObject {
     private let player: () -> PlayerController?
     private let hasMedia: () -> Bool
@@ -33,16 +34,13 @@ final class LookController: NSObject {
     /// The manual choice from the menu for the current file (`nil`: the file decides).
     private(set) var choice: ProjectionOverride?
 
-    /// The drag running now: the core keeps its last point and the samples that become inertia.
-    private var drag: LookDrag?
-    private var inertia: LookInertia?
     private static let constants = lookConstants()
-    private var reset: (from: ViewState, to: ViewState, start: CFTimeInterval)?
     private var displayLink: CADisplayLink?
-    private var lastTick: CFTimeInterval = 0
     private var cursorPushed = false
-    /// Origin of the drag's sample times: seconds since the process clock at creation.
+    /// Origin of the clock the core's look runs on: seconds since the process clock at creation.
     private let epoch = ProcessInfo.processInfo.systemUptime
+
+    private var now: Double { ProcessInfo.processInfo.systemUptime - epoch }
 
     init(
         compass: OrientSphereView, player: @escaping () -> PlayerController?, hasMedia: @escaping () -> Bool,
@@ -64,7 +62,7 @@ final class LookController: NSObject {
     /// The current video is one the camera's motion data can level (the "Level horizon" menu item).
     var canLevel: Bool { hasMedia() && projection.canLevel }
 
-    var isDragging: Bool { drag != nil }
+    var isDragging: Bool { player()?.lookIsDragging() ?? false }
 
     // MARK: File and mode changes
 
@@ -139,8 +137,7 @@ final class LookController: NSObject {
 
     /// Stops everything that moves the view by itself.
     func cancelMotion() {
-        inertia = nil
-        reset = nil
+        player()?.lookCancel()
         stopLink()
     }
 
@@ -170,12 +167,9 @@ final class LookController: NSObject {
 
     /// Back to the initial direction and field of view, animated over 250 ms.
     func resetView() {
-        guard is360, let player = player(), let from = player.currentView() else { return }
+        guard is360, let player = player() else { return }
         cancelMotion()
-        let to = initialView(projection: projection)
-        guard from != to else { return }
-        reset = (from, to, CACurrentMediaTime())
-        startLink()
+        if player.lookReset(now: now) { startLink() }
     }
 
     // MARK: Drag
@@ -183,8 +177,8 @@ final class LookController: NSObject {
     /// The press on the video moved past the drag threshold: start looking around from the press point
     /// (window coordinates).
     func beginDrag(from point: CGPoint) {
-        cancelMotion()
-        drag = LookDrag.begin(x: Double(point.x), y: Double(-point.y))
+        stopLink()
+        player()?.lookBegin(x: Double(point.x), y: Double(-point.y))
         if !cursorPushed {
             NSCursor.closedHand.push()
             cursorPushed = true
@@ -193,30 +187,20 @@ final class LookController: NSObject {
 
     /// The pointer moved during a drag (window coordinates, y up; the core counts y downwards).
     func dragMoved(to point: CGPoint) {
-        guard let drag, let fov = player()?.currentView()?.fov else { return }
         let size = contentSize()
-        let now = ProcessInfo.processInfo.systemUptime - epoch
-        guard
-            let angles = drag.moved(
-                x: Double(point.x), y: Double(-point.y), now: now, fov: fov, width: Double(size.width), height: Double(size.height))
-        else { return }
-        rotate(angles.dyaw, angles.dpitch)
+        let moved = player()?.lookMove(x: Double(point.x), y: Double(-point.y), now: now, width: Double(size.width), height: Double(size.height))
+        if moved == true { syncCompass() }
     }
 
     /// Ends a drag. With `coast` the release speed becomes inertia. True when a drag was running.
     @discardableResult
     func endDrag(coast: Bool) -> Bool {
-        guard let finished = drag else { return false }
-        drag = nil
+        guard let player = player(), player.lookEnd(now: now, coast: coast) else { return false }
         if cursorPushed {
             NSCursor.pop()
             cursorPushed = false
         }
-        let now = ProcessInfo.processInfo.systemUptime - epoch
-        if coast, let v = finished.release(now: now) {
-            inertia = v
-            startLink()
-        }
+        if player.lookIsMoving() { startLink() }
         return true
     }
 
@@ -224,7 +208,6 @@ final class LookController: NSObject {
 
     private func startLink() {
         guard displayLink == nil, let created = link(self, #selector(tick(_:))) else { return }
-        lastTick = 0
         created.add(to: .main, forMode: .common)
         displayLink = created
     }
@@ -234,25 +217,11 @@ final class LookController: NSObject {
         displayLink = nil
     }
 
+    /// One frame of the coast or the reset: the core moves the view and says whether more frames are needed.
     @objc private func tick(_ link: CADisplayLink) {
-        let dt = lastTick == 0 ? link.duration : link.timestamp - lastTick
-        lastTick = link.timestamp
-        if let active = reset {
-            let progress = (CACurrentMediaTime() - active.start) / Self.constants.resetSeconds
-            if progress >= 1 {
-                reset = nil
-                player()?.resetViewNow()
-            } else {
-                player()?.setView(lookLerpView(from: active.from, to: active.to, t: Motion.easeOutCubic(progress)))
-            }
-            syncCompass()
-        }
-        if let v = inertia {
-            let step = lookInertiaStep(inertia: v, dt: dt)
-            rotate(step.travelled.dyaw, step.travelled.dpitch)
-            inertia = step.next
-        }
-        if reset == nil, inertia == nil { stopLink() }
+        let more = player()?.lookTick(now: now) ?? false
+        syncCompass()
+        if !more { stopLink() }
     }
 }
 

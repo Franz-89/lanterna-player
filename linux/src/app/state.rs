@@ -14,7 +14,7 @@ use crate::theme;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::media::profile::WindowLayout;
-use lanterna_core::{MediaProfile, Projection, ProjectionOverride, ViewState};
+use lanterna_core::{MediaProfile, Projection, ProjectionOverride};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
@@ -171,20 +171,14 @@ pub(crate) struct State {
     pub(crate) pip_hint_shown: bool,
     /// The 360 mode chosen from the menu for the open file (`None`: automatic).
     pub(crate) proj_choice: Option<ProjectionOverride>,
-    /// A drag on the video that turns a 360 view.
-    pub(crate) look: Option<lanterna_core::video360::look::LookDrag>,
     /// A drag that moves an enlarged picture: where the pointer was last.
     pub(crate) image_pan: Option<(f32, f32)>,
     /// A drag that turns or moves a 3D model.
     pub(crate) model_drag: Option<crate::model_mode::ModelDrag>,
     /// Whether the slideshow ran at the last state report (a change is told on screen).
     pub(crate) last_slideshow: bool,
-    /// The view keeps turning after a drag was released.
-    pub(crate) inertia: Option<lanterna_core::video360::look::Inertia>,
-    pub(crate) inertia_t: Instant,
-    pub(crate) inertia_ticking: bool,
-    /// The animated return to the initial view: where it starts and ends.
-    pub(crate) view_reset: Option<(ViewState, ViewState)>,
+    /// A tick callback runs the coast or the reset of the 360 view (the motion itself is the core's).
+    pub(crate) look_ticking: bool,
     /// The button went down on the orientation sphere (a click there resets the view).
     pub(crate) orient_pressed: bool,
     /// Scale of the touchpad pinch at the last step.
@@ -375,14 +369,10 @@ impl Controls {
                 projection: Projection::flat(),
                 proj_choice: None,
                 pip_hint_shown: false,
-                look: None,
                 image_pan: None,
                 model_drag: None,
                 last_slideshow: false,
-                inertia: None,
-                inertia_t: Instant::now(),
-                inertia_ticking: false,
-                view_reset: None,
+                look_ticking: false,
                 orient_pressed: false,
                 pinch_last: 1.0,
                 epoch: Instant::now(),
