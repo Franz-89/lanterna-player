@@ -433,10 +433,11 @@ impl PhotoEditor {
 
     /// Reads again where the picture lies, while the editor has something on it. `scale` is the one of the screen.
     pub fn follow_picture(&self, scale: f64) {
-        if self.with(|e| !e.flow.closed() && e.panel.needs_picture()) {
-            let place = self.link.player.edit_picture_rect();
-            self.with(|e| e.panel.set_picture(place, scale));
-        }
+        let player = &self.link.player;
+        self.with(|e| {
+            e.flow
+                .follow_picture(&mut e.panel, scale, || player.edit_picture_rect())
+        });
     }
 
     /// The button went down on the picture. Whether the editor takes it.

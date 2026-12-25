@@ -77,3 +77,99 @@ fn a_left_out_part_of_a_request_only_informs() {
         "a notice must not be an error: that would drop the file that plays"
     );
 }
+
+/// Collects what `drain` tells the interface about a failed open or play.
+fn failures_after(raw: Vec<Raw>) -> Vec<String> {
+    let bridge = Bridge::new();
+    let controller = Controller::new(
+        bridge.clone(),
+        Some,
+        Settings::default(),
+        std::env::temp_dir(),
+        false,
+        false,
+    );
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    controller.subscribe({
+        let seen = seen.clone();
+        move |_, update| match update {
+            Update::OpenFailed {
+                failure,
+                address,
+                message,
+            } => seen
+                .borrow_mut()
+                .push(format!("open {failure:?} {address} {message}")),
+            Update::PlayFailed { address, .. } => seen.borrow_mut().push(format!("play {address}")),
+            _ => {}
+        }
+    });
+    for r in raw {
+        bridge.push(r);
+    }
+    controller.drain();
+    seen.take()
+}
+
+#[test]
+fn a_relative_path_that_starts_with_address_is_a_file_failure() {
+    let seen = failures_after(vec![Raw::OpenFailed {
+        failure: OpenFailure::Refused,
+        address: false,
+        message: "cannot open address.mp4: not a file".into(),
+    }]);
+    assert_eq!(
+        seen,
+        ["open Refused false cannot open address.mp4: not a file"]
+    );
+}
+
+#[test]
+fn a_refused_address_is_told_apart_by_the_request_not_by_its_text() {
+    let seen = failures_after(vec![Raw::OpenFailed {
+        failure: OpenFailure::Refused,
+        address: true,
+        message: "x".into(),
+    }]);
+    assert_eq!(seen, ["open Refused true x"]);
+}
+
+#[test]
+fn an_open_that_failed_for_another_reason_reaches_the_interface_as_a_failure() {
+    let seen = failures_after(vec![Raw::OpenFailed {
+        failure: lanterna_core::CoreError::Io("disk".into()).open_failure(),
+        address: false,
+        message: "x".into(),
+    }]);
+    assert_eq!(seen, ["open Failed false x"]);
+}
+
+#[test]
+fn a_failure_to_play_keeps_the_address_flag() {
+    let seen = failures_after(vec![
+        Raw::PlayFailed {
+            address: true,
+            message: "x".into(),
+        },
+        Raw::PlayFailed {
+            address: false,
+            message: "y".into(),
+        },
+    ]);
+    assert_eq!(seen, ["play true", "play false"]);
+}
+
+#[test]
+fn a_model_refused_while_stepping_names_its_kind() {
+    let refused = lanterna_core::CoreError::UnsupportedModel {
+        feature: "Draco".into(),
+    };
+    assert!(matches!(
+        refusal_of(&refused),
+        Some(Raw::OpenFailed {
+            failure: OpenFailure::UnsupportedModel { .. },
+            ..
+        })
+    ));
+    assert!(refusal_of(&lanterna_core::CoreError::Io("x".into())).is_none());
+}

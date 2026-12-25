@@ -116,7 +116,7 @@ final class SubtitleIntegrationTests: XCTestCase {
         XCTAssertEqual(sync.progress, 0)
         XCTAssertEqual(controls.syncWorkingText, Strings.format(.subtitleSyncProgress, ["percent": "0"]))
         XCTAssertEqual(controls.syncMenuState.progress, 0)
-        sync.progress(percent: 40)
+        sync.progress(run: 0, percent: 40)
         settle()
         XCTAssertEqual(sync.progress, 40)
         XCTAssertEqual(controls.syncWorkingText, Strings.format(.subtitleSyncProgress, ["percent": "40"]))
@@ -131,18 +131,26 @@ final class SubtitleIntegrationTests: XCTestCase {
 
     func testAnswersOfAnotherFileOrAfterTheEndAreDropped() {
         let sync = controls.subtitleSync
-        sync.progress(percent: 50)
+        sync.progress(run: 0, percent: 50)
         sync.finished(outcome: .done(shiftMs: -2500, variable: false, losesStyling: false))
         settle()
         XCTAssertNil(sync.progress, "nothing runs: nothing shown")
         XCTAssertNil(controls.syncWorkingText)
         sync.beginRun(path: "/tmp/other.mkv")
-        sync.progress(percent: 50)
+        sync.progress(run: 0, percent: 50)
         settle()
         XCTAssertEqual(sync.progress, 0, "the run belongs to another file")
         sync.tracksChanged()
         settle()
         XCTAssertNil(sync.progress)
+    }
+
+    func testAPercentageOfAnEarlierRunOfTheSameFileIsDropped() {
+        let sync = controls.subtitleSync
+        sync.beginRun(path: "/tmp/a.mkv")
+        sync.progress(run: 7, percent: 50)
+        settle()
+        XCTAssertEqual(sync.progress, 0, "the core numbered another run")
     }
 
     func testANewFileCancelsTheRunAndForgetsTheSecondSubtitleSettings() {

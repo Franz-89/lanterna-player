@@ -4,8 +4,8 @@
 //! video. Built on GIO's own D-Bus API (no extra crates), on the main thread.
 //!
 //! Mirrors the Windows media overlay and the Mac's Now Playing: the same commands, "next" and
-//! "previous" enabled by the folder playlist, the title of the window, and a thumbnail at 10 % of the
-//! duration made by the core's generator off the main thread.
+//! "previous" enabled as the control bar has them, the title of the window, and a thumbnail made by the
+//! core's generator off the main thread. What the controls say and when comes from core's `now_playing`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use lanterna_core::media::address;
-use lanterna_core::media::profile::{Artwork, Renderer};
+use lanterna_core::media::now_playing::{self, ArtRequest, Facts, Status};
 use lanterna_core::{MediaInfo, MediaProfile, ThumbnailGenerator, engine::mpv::MpvLib};
 
 use crate::app::controller::{Controller, Update};
@@ -46,8 +46,6 @@ const APP_ID: &str = "io.github.franz_89.lanterna-player";
 const FLUSH_AFTER: Duration = Duration::from_millis(80);
 /// A position further than this from where the playback should be is a seek.
 const SEEK_JUMP_SECS: f64 = 1.0;
-/// Where the picture is taken, as a fraction of the duration (the Mac's choice).
-const ART_FRACTION: f64 = 0.1;
 /// Speeds the menu offers; the player's range as far as MPRIS is concerned.
 const MIN_RATE: f64 = 0.5;
 const MAX_RATE: f64 = 2.0;

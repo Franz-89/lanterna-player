@@ -151,7 +151,7 @@ impl App {
         let media = self
             .info
             .as_ref()
-            .filter(|_| self.has_media && !self.loading);
+            .filter(|_| self.has_media && !self.loading && !self.stepping);
         if self.remote.file.observe(media.map(|i| i.loaded_at)) {
             self.remote.thumbnail_requested = false;
         }
@@ -200,7 +200,7 @@ impl App {
         RemoteInput {
             title: self.title.clone(),
             has_media: self.has_media && self.info.is_some(),
-            loading: self.loading,
+            loading: self.loading || self.stepping,
             profile: self.profile,
             playback: self.st.clone(),
             tv: self.cast.mode.view().map(|v| TvView {

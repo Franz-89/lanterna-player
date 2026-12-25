@@ -125,6 +125,10 @@ struct IntroRig {
     scan: Arc<Fake>,
     rx: Receiver<IntroReport>,
     dir: tempfile::TempDir,
+    /// The open file started a lookup whose report has not been taken yet. It is always sent unless
+    /// something cancels the run first, and a mark cancels it: marking before it was taken would let
+    /// the test see it or not depending on the speed of the machine.
+    lookup_due: bool,
 }
 
 impl Deref for IntroRig {
@@ -155,7 +159,13 @@ impl IntroRig {
         let session = IntroSession::new(Arc::clone(&scan) as Arc<dyn IntroScanner>, report);
         let mut rig = Rig::new();
         rig.s.attach_intro(session.clone());
-        Self { rig, scan, rx, dir }
+        Self {
+            rig,
+            scan,
+            rx,
+            dir,
+            lookup_due: false,
+        }
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -178,6 +188,7 @@ impl IntroRig {
         let load = self.rig.load + 1;
         self.rig
             .open_file(load, &file.path, chapters, None, Some(&file));
+        self.lookup_due = audio && !self.rig.s.intro_wanted();
     }
 
     fn answer(&self, name: &str, found: Found) {
@@ -213,6 +224,18 @@ impl IntroRig {
 
     /// The user marks `from..to` in the open file.
     fn mark_range(&mut self, file: &IntroFile, from: f64, to: f64) {
+        // The report of the lookup the open started comes first: the mark would cancel it.
+        if std::mem::take(&mut self.lookup_due) {
+            let report = self.report();
+            assert!(
+                matches!(
+                    report,
+                    IntroReport::NoMark { .. } | IntroReport::Searched { .. }
+                ),
+                "{report:?}"
+            );
+            self.feed(report, Some(file));
+        }
         let out = self.rig.s.mark_intro_start(Some(file), from, &self.rig.f);
         assert_eq!(out, [Effect::Notice(Notice::IntroStartSet(from))]);
         let out = self.rig.s.mark_intro_end(Some(file), to, &self.rig.f);

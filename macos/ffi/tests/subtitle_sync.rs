@@ -205,7 +205,7 @@ struct Watch {
 }
 
 impl SubtitleSyncObserver for Watch {
-    fn progress(&self, percent: u8) {
+    fn progress(&self, _run: u64, percent: u8) {
         self.progress.lock().unwrap().push(percent);
     }
     fn ready(&self) {
@@ -298,10 +298,10 @@ fn spoken_clip_with_late_subtitle_is_synchronized_and_undone() {
         Some(cache.to_string_lossy().into_owned()),
         watch.clone(),
     );
-    assert!(sync.clone().start(path.clone(), "Synchronized".into()));
+    assert!(sync.start(path.clone(), "Synchronized".into()).is_some());
     assert!(sync.is_running());
     assert!(
-        !sync.clone().start(path.clone(), "Again".into()),
+        sync.start(path.clone(), "Again".into()).is_none(),
         "one run at a time"
     );
     let outcome = watch.wait(180).expect("the run did not finish");
@@ -361,7 +361,7 @@ fn without_ffmpeg_the_run_is_refused_at_once() {
         None,
         watch.clone(),
     );
-    assert!(sync.clone().start("/x/clip.mkv".into(), "x".into()));
+    assert_eq!(sync.start("/x/clip.mkv".into(), "x".into()), Some(0));
     assert_eq!(
         watch.wait(5),
         Some(SubtitleSyncOutcome::Refused {

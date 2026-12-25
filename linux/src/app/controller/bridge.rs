@@ -20,11 +20,17 @@ pub(crate) enum Raw {
     Error(String),
     /// Part of an open request was left out; what is opened goes on.
     OpenNotice(String),
-    UnsupportedCamera(String),
-    /// A 3D model needs a feature Lanterna cannot read yet: its name.
-    UnsupportedModel(String),
-    /// A 3D model is damaged or holds no triangles.
-    InvalidModel,
+    /// An open request failed (see [`Update::OpenFailed`]).
+    OpenFailed {
+        failure: OpenFailure,
+        address: bool,
+        message: String,
+    },
+    /// A file or address started and failed (see [`Update::PlayFailed`]).
+    PlayFailed {
+        address: bool,
+        message: String,
+    },
     /// A Blender file is being made ready in the background (`true`), or no longer is.
     Preparing(bool),
     Screenshot(bool),
@@ -218,7 +224,17 @@ impl PlayerListener for BridgeListener {
     }
 
     fn on_error(&self, message: String) {
-        self.0.push(Raw::Error(message));
+        self.0.push(Raw::PlayFailed {
+            address: false,
+            message,
+        });
+    }
+
+    fn on_address_error(&self, message: String) {
+        self.0.push(Raw::PlayFailed {
+            address: true,
+            message,
+        });
     }
 
     fn on_log_colors_unavailable(&self, file: String, reason: String) {
@@ -239,9 +255,10 @@ impl PlayerListener for BridgeListener {
     }
 
     fn on_model_refused(&self, feature: Option<String>) {
-        self.0.push(match feature {
-            Some(feature) => Raw::UnsupportedModel(feature),
-            None => Raw::InvalidModel,
+        self.0.push(Raw::OpenFailed {
+            failure: OpenFailure::for_model(feature),
+            address: false,
+            message: "3D model refused".into(),
         });
     }
 

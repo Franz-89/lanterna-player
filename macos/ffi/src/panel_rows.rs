@@ -1,12 +1,14 @@
 //! The rows of the panels that list rows (settings, statistics, picture information, phone remote), made by the core in
-//! the interface language, and the change of the settings a choice makes. The panel itself, its geometry and its
-//! keyboard are Swift's.
+//! the interface language, and the change of the settings a choice makes. The panel that shows them is
+//! [`crate::panel_bridge::PanelBridge`].
 
+use std::sync::Arc;
+
+use lanterna_core::engine::player::PlaybackStatistics;
 use lanterna_core::panels::settings::{self as core, ModelFacts, SettingsFacts};
-use lanterna_core::panels::{image_info, remote, statistics};
+use lanterna_core::panels::statistics;
 use lanterna_core::speech::model_policy::Placement;
 
-use crate::address::InfoRow;
 use crate::settings::Settings;
 use crate::speech::models::Why;
 use crate::speech::translate::reason_text;
@@ -83,92 +85,6 @@ pub enum RowId {
     RemoteCode,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
-pub enum PanelControl {
-    /// Previous and next arrows around the current value (long lists).
-    Stepper {
-        options: Vec<String>,
-        selected: u32,
-    },
-    /// All choices side by side (short lists).
-    Segmented {
-        options: Vec<String>,
-        selected: u32,
-        /// The choices that cannot be made now, by position; empty when all can.
-        disabled: Vec<bool>,
-        /// The saved choice when it differs from the one shown: choosing the shown one is then a change too.
-        stored: Option<u32>,
-    },
-    Toggle {
-        on: bool,
-    },
-    /// A value with a button that does something.
-    Action {
-        value: String,
-        button: String,
-        enabled: bool,
-    },
-    /// A value that only informs.
-    Info {
-        value: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct PanelRow {
-    pub id: RowId,
-    pub label: String,
-    pub hint: Option<String>,
-    /// Text that depends on the moment, one or more lines, in the place of the hint.
-    pub detail: Option<String>,
-    pub control: PanelControl,
-}
-
-impl From<core::Row> for PanelRow {
-    fn from(row: core::Row) -> Self {
-        let position = |i: usize| i as u32;
-        let control = match row.control {
-            core::Control::Stepper { options, selected } => PanelControl::Stepper {
-                options,
-                selected: position(selected),
-            },
-            core::Control::Segmented {
-                options,
-                selected,
-                disabled,
-                stored,
-            } => PanelControl::Segmented {
-                options,
-                selected: position(selected),
-                disabled,
-                stored: stored.map(position),
-            },
-            core::Control::Switch { on } => PanelControl::Toggle { on },
-            core::Control::Action {
-                value,
-                button,
-                enabled,
-            } => PanelControl::Action {
-                value,
-                button: button.to_owned(),
-                enabled,
-            },
-            core::Control::Info { value } => PanelControl::Info { value },
-        };
-        PanelRow {
-            id: row.id,
-            label: row.label.to_owned(),
-            hint: row.hint.map(str::to_owned),
-            detail: row.detail,
-            control,
-        }
-    }
-}
-
-fn exported(rows: Vec<core::Row>) -> Vec<PanelRow> {
-    rows.into_iter().map(Into::into).collect()
-}
-
 impl ModelAvailability {
     fn placed(self) -> Result<Placement, String> {
         match self {
@@ -182,12 +98,11 @@ impl ModelAvailability {
 }
 
 /// The rows of the settings on the Mac `hardware`; `speech_bytes` is what the speech models use on the disk.
-#[uniffi::export]
-pub fn settings_rows(
+pub(crate) fn settings_core_rows(
     settings: Settings,
     hardware: HardwareState,
     speech_bytes: u64,
-) -> Vec<PanelRow> {
+) -> Vec<core::Row> {
     let (light, accurate) = (hardware.light.placed(), hardware.accurate.placed());
     let card = if hardware.has_gpu {
         &*hardware.chip
@@ -214,7 +129,7 @@ pub fn settings_rows(
         updates: None,
         saves_beside_videos: true,
     };
-    exported(core::settings_rows(&settings.into_core(), &facts, &by_id))
+    core::settings_rows(&settings.into_core(), &facts, &by_id)
 }
 
 /// The settings after option `index` of `row` was chosen; `None` when that changes nothing, also for a button.
@@ -225,41 +140,30 @@ pub fn settings_after_choice(settings: Settings, row: RowId, index: u32) -> Opti
     core::apply_change(&mut settings, core::Change { row, index }).then(|| settings.into())
 }
 
-/// What the Statistics panel shows about the loaded file.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+/// What the Statistics panel shows about the loaded file: the readings of the player, which the panel words itself.
+#[derive(Debug, uniffi::Object)]
 pub struct StatisticsReading {
-    /// The source as the player knows it (an address with all its parts), to match a reading to the file on screen.
-    /// Never shown or copied: the rows have their own.
-    pub source: String,
-    pub rows: Vec<PanelRow>,
+    stats: PlaybackStatistics,
 }
 
-impl From<lanterna_core::engine::player::PlaybackStatistics> for StatisticsReading {
-    fn from(stats: lanterna_core::engine::player::PlaybackStatistics) -> Self {
-        StatisticsReading {
-            rows: exported(statistics::statistics_rows(Some(&stats), &by_id)),
-            source: stats.source,
-        }
+impl StatisticsReading {
+    pub(crate) fn new(stats: PlaybackStatistics) -> Arc<Self> {
+        Arc::new(Self { stats })
+    }
+
+    /// The rows of the Statistics panel: dashes before the first reading and while another file loads.
+    pub(crate) fn rows(reading: Option<&Self>) -> Vec<core::Row> {
+        statistics::statistics_rows(reading.map(|r| &r.stats), &by_id)
     }
 }
 
-/// The rows of the Statistics panel before the first reading and while another file loads: a dash for each fact.
 #[uniffi::export]
-pub fn empty_statistics_rows() -> Vec<PanelRow> {
-    exported(statistics::statistics_rows(None, &by_id))
-}
-
-/// The rows of the information panel of a picture.
-#[uniffi::export]
-pub fn image_info_rows(facts: Vec<InfoRow>) -> Vec<PanelRow> {
-    let facts: Vec<_> = facts.into_iter().map(Into::into).collect();
-    exported(image_info::image_info_rows(&facts, &by_id))
-}
-
-/// The rows of the phone remote panel: `clients` are the addresses of the connected phones.
-#[uniffi::export]
-pub fn phone_remote_rows(address: String, code: String, clients: Vec<String>) -> Vec<PanelRow> {
-    exported(remote::remote_rows(&address, &code, &clients, &by_id))
+impl StatisticsReading {
+    /// The source as the player knows it (an address with all its parts), to match a reading to the file on screen.
+    /// Never shown or copied: the rows have their own.
+    pub fn source(&self) -> String {
+        self.stats.source.clone()
+    }
 }
 
 #[cfg(test)]

@@ -23,12 +23,20 @@ struct MediaSnapshot: Equatable {
     /// The picture is in motion: the slideshow of pictures runs, or the clip of a motion photo plays.
     var slideshow = false
 
-    var playing: Bool { hasMedia && profile.playPause && !paused && !ended }
+    /// What the shared rules of the system controls (`NowPlayingFacts`) are asked about.
+    var facts: NowPlayingFacts {
+        NowPlayingFacts(
+            hasMedia: hasMedia, profile: profile, paused: paused, ended: ended, position: position,
+            duration: duration, speed: speed, canPrevious: hasPrevious, canNext: hasNext)
+    }
+
+    var controls: NowPlayingControls { nowPlayingControls(facts: facts) }
+
+    var playing: Bool { controls.status == .playing }
 
     /// The title shown for a file: its media title, else the file name.
     static func title(mediaTitle: String?, path: String) -> String {
-        if let mediaTitle, !mediaTitle.isEmpty { return mediaTitle }
-        return SourceName.display(path)
+        nowPlayingTitle(mediaTitle: mediaTitle, path: path)
     }
 }
 
@@ -46,8 +54,8 @@ enum NowPlayingModel {
             info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         }
         if s.profile.playPause { info[MPNowPlayingInfoPropertyPlaybackRate] = s.playing ? s.speed : 0.0 }
-        if let artist = s.artist, !artist.isEmpty { info[MPMediaItemPropertyArtist] = artist }
-        if let album = s.album, !album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = album }
+        if let artist = s.artist { info[MPMediaItemPropertyArtist] = artist }
+        if let album = s.album { info[MPMediaItemPropertyAlbumTitle] = album }
         if s.profile.timeline, s.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = s.duration }
         return info
     }
@@ -60,50 +68,12 @@ enum NowPlayingModel {
         }
     }
 
-    /// The clock the system extrapolates from is re-sent at least this often while playing.
-    static let heartbeat: TimeInterval = 5
-    /// A position this far from where playback should be counts as a seek.
-    static let seekTolerance = 1.5
-    /// Where the artwork is taken from, as a fraction of the duration.
-    static let artworkFraction = 0.1
     static let skipSeconds = 10.0
-
-    /// When the timeline was last sent.
-    struct Sent: Equatable {
-        var at: Date
-        var position: Double
-        var playing: Bool
-        var speed: Double
-    }
-
-    /// Whether the elapsed time must be sent again: the first time, on play/pause or speed changes,
-    /// on a seek, and as a heartbeat while playing. Not on every position update.
-    static func timelineDue(last: Sent?, now: Date, state s: MediaSnapshot) -> Bool {
-        guard s.profile.timeline else { return last == nil && s.hasMedia }
-        guard s.hasMedia else { return false }
-        guard let last else { return true }
-        let elapsed = now.timeIntervalSince(last.at)
-        let expected = last.playing ? last.position + elapsed * last.speed : last.position
-        return last.playing != s.playing || last.speed != s.speed
-            || abs(s.position - expected) > seekTolerance
-            || (s.playing && elapsed > heartbeat)
-    }
 
     /// The position a skip lands on, kept inside the file.
     static func skipTarget(from position: Double, by delta: Double, duration: Double) -> Double {
         let target = position + delta
         return duration > 0 ? min(max(0, target), duration) : max(0, target)
-    }
-
-    /// Where the artwork thumbnail is taken, nil when the file has no usable duration.
-    /// A file gets a picture for the system's player; an address only when the core allows previews for it, so the
-    /// second connection it needs is never made for a stream that cannot be read ahead.
-    static func wantsArtwork(path: String, previewAllowed: Bool) -> Bool {
-        !SourceName.isAddress(path) || previewAllowed
-    }
-
-    static func artworkSeconds(duration: Double) -> Double? {
-        duration > 0 ? duration * artworkFraction : nil
     }
 }
 

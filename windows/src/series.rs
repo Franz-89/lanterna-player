@@ -66,7 +66,7 @@ impl App {
             eof_reached: self.st.eof_reached,
             passthrough: self.passthrough_active(),
             has_media: self.has_media,
-            loading: self.loading,
+            loading: self.loading || self.stepping,
             series_profile: self.profile.series,
             pip: self.win.is_pip(),
             casting: self.cast_active(),

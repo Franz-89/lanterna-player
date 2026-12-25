@@ -46,10 +46,7 @@ pub fn setup_style() {
 /// Title of a loaded file: the one in its tags when it has one, else its name (what the window
 /// shows, and what the media controls show).
 pub fn media_title(info: &lanterna_core::MediaInfo) -> String {
-    info.title
-        .clone()
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| address::display_name(Path::new(&info.path)))
+    lanterna_core::media::now_playing::title(info.title.as_deref(), Path::new(&info.path))
 }
 
 /// The title of the window (and of the cast) for a file: a music file adds its artist.

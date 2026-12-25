@@ -50,6 +50,7 @@ pub use parts::{
 };
 pub use place::{PICTURE_FOLLOW, PICTURE_FOLLOW_EVERY, TIP_H, TIP_PAD, picture_width, tip_rect};
 pub use shape::{CropShape, Line};
+pub use view::{Spoken, newly_spoken};
 pub use words::{dropped_id, error_id, refusal_id, saved_text};
 
 use pointer::{Click, Held};

@@ -94,7 +94,7 @@ pub struct Model {
     /// Picture-in-Picture: the bar is the compact one.
     pub pip: bool,
     /// The 360 orientation sphere while the video is a sphere; `None` for a flat video.
-    pub orient: Option<OrientView>,
+    pub orient: Option<ViewState>,
     /// The pointer is over the orientation sphere.
     pub orient_hot: bool,
     /// The subtitles drawn by the layer while a 360 video plays (mpv's own would be projected

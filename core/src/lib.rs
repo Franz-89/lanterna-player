@@ -40,7 +40,7 @@ pub use engine::player::{
     Still, VOLUME_MAX, VOLUME_NORMAL, VolumeChange, mute_locked, step_volume,
     subtitle_pos_for_inset, volume_change, volume_limit, volume_locked, volume_unmutes,
 };
-pub use error::{CoreError, Result};
+pub use error::{CoreError, OpenFailure, Result};
 pub use image::{HdrScreen, ImageFormat, ImageViewState, InfoField, InfoRow, InfoValue};
 pub use library::playlist::{AbLoop, FolderPlaylist, Repeat};
 pub use library::recent::{RecentEntry, RecentList, same_recent_file};

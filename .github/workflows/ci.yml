@@ -254,7 +254,7 @@ jobs:
 
       - name: Upload the pictures of the GL checks
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gl-parity-macos
           path: gl-parity/macos
@@ -311,7 +311,7 @@ jobs:
         run: cargo test --locked --color never -- --test-threads=1
       - name: Upload the pictures of the GL checks
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gl-parity-linux
           path: gl-parity/linux
