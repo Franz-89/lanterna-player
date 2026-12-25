@@ -4,8 +4,43 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
 
+use flate2::Compression;
+use flate2::bufread::ZlibEncoder;
+
 use crate::image::convert::ico;
+use crate::image::edit::{PixelBuf, Samples};
 use crate::image::format::ImageFormat;
+
+/// What a file that holds a picture of one colour may take when compressed: its profile and other
+/// metadata, and [`PIXELS_A_BYTE`] of the picture for each byte.
+const FLAT_FILE: u64 = 256 * 1024;
+const PIXELS_A_BYTE: u64 = 16;
+
+/// Whether `pixels`, decoded from the file at `path`, are of one colour while the file holds far more
+/// than such a picture takes. FFmpeg gives a black frame, and no error, for some of what it skips.
+pub(super) fn is_missing(path: &Path, pixels: &PixelBuf) -> bool {
+    fn flat<T: PartialEq>(samples: &[T], channels: usize) -> bool {
+        // Each pixel is the one after it.
+        samples
+            .get(channels..)
+            .is_some_and(|next| *next == samples[..next.len()])
+    }
+    let one_colour = match pixels.samples() {
+        Samples::Eight(v) => flat(v, pixels.channels()),
+        Samples::Sixteen(v) => flat(v, pixels.channels()),
+    };
+    if !one_colour {
+        return false;
+    }
+    let count = u64::from(pixels.width()) * u64::from(pixels.height());
+    let most = FLAT_FILE + count / PIXELS_A_BYTE;
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let packed = ZlibEncoder::new(BufReader::new(file), Compression::fast());
+    let packed = std::io::copy(&mut packed.take(most + 1), &mut std::io::sink());
+    packed.is_ok_and(|bytes| bytes > most)
+}
 
 /// Whether the GIF, PSD or icon at `path` holds all of its first picture. A file that cannot be
 /// followed is left to its decoder.

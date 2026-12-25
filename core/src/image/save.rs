@@ -193,7 +193,7 @@ fn read_source(
         cancel,
         kept: None,
         whole: false,
-        grey_profiles: false,
+        converting: false,
     };
     Ok(read_source_file(path, &facts, &env)?)
 }
@@ -342,7 +342,7 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
         cancel,
         kept: None,
         whole: false,
-        grey_profiles: false,
+        converting: false,
     };
     let Source {
         pixels,

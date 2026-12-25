@@ -15,6 +15,7 @@ use crate::image::save::{Dropped, Profile, display_p3_icc};
 #[path = "../../../tests/common/heif.rs"]
 #[allow(dead_code, clippy::duplicate_mod)]
 mod heif_files;
+mod tiff;
 
 use heif_files::{Codec, Turned, heif};
 
@@ -1402,6 +1403,8 @@ fn only_what_the_file_holds_makes_it_unreadable() {
             Failure::Refused(Refusal::Unreadable(_))
         ));
     }
+    let choice = failure_of(CoreError::Unsupported("TIFF: a BigTIFF".into()));
+    assert!(matches!(choice, Failure::Refused(Refusal::Unsupported(_))));
 }
 
 #[test]

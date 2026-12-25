@@ -168,15 +168,22 @@ fn boxes(r: &mut Reader, start: u64, end: u64, depth: usize, steps: &mut usize) 
     None
 }
 
-fn tiff(r: &mut Reader) -> Option<Vec<u8>> {
+/// The version of a TIFF (43 for a BigTIFF, whose directory is not read), its byte order and the
+/// entries of its first directory.
+fn tiff_directory(r: &mut Reader) -> Option<(u16, Endian, Vec<u8>)> {
     let head = r.read(0, 8)?;
     let order = Endian::of_tiff(&head)?;
-    if order.u16(&head, 2)? != 42 {
-        return None;
+    let version = order.u16(&head, 2)?;
+    if version != 42 {
+        return Some((version, order, Vec::new()));
     }
     let ifd = u64::from(order.u32(&head, 4)?);
     let count = u64::from(order.u16(&r.read(ifd, 2)?, 0)?).min(MAX_ITEMS as u64);
-    let entries = r.read(ifd + 2, count * 12)?;
+    Some((version, order, r.read(ifd + 2, count * 12)?))
+}
+
+fn tiff(r: &mut Reader) -> Option<Vec<u8>> {
+    let (_, order, entries) = tiff_directory(r)?;
     for entry in entries.as_chunks::<12>().0 {
         if order.u16(entry, 0)? != TAG_ICC {
             continue;
@@ -188,4 +195,31 @@ fn tiff(r: &mut Reader) -> Option<Vec<u8>> {
             .flatten();
     }
     None
+}
+
+/// The version of the TIFF at `path` and the first number of each of the tags `wanted`, or where
+/// its numbers are when they do not fit the entry.
+pub(super) fn tiff_numbers<const N: usize>(
+    path: &Path,
+    wanted: [u16; N],
+) -> Option<(u16, [Option<u32>; N])> {
+    let file = File::open(path).ok()?;
+    let mut reader = Reader {
+        budget: Budget::new(file.metadata().ok()?.len()),
+        file,
+    };
+    let (version, order, entries) = tiff_directory(&mut reader)?;
+    let number = |tag: u16| {
+        let entries = entries.as_chunks::<12>().0.iter();
+        let entry = entries
+            .into_iter()
+            .find(|e| order.u16(*e, 0) == Some(tag))?;
+        // Two SHORTs fit.
+        if order.u16(entry, 2)? == 3 && order.u32(entry, 4)? <= 2 {
+            order.u16(entry, 8).map(u32::from)
+        } else {
+            order.u32(entry, 8)
+        }
+    };
+    Some((version, wanted.map(number)))
 }

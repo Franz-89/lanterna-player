@@ -17,7 +17,7 @@ use crate::convert::{Failure, Refusal};
 use crate::engine::mpv::MpvLib;
 use crate::error::CoreError;
 use crate::image::convert::{DECODER_STACK_BYTES, ONE_THREAD_DECODER, check_dimensions};
-use crate::image::decoder::{BROKEN_FRAME, Decoder, TIMED_OUT};
+use crate::image::decoder::{BROKEN_FRAME, Decoder, NOT_DECODED, TIMED_OUT};
 use crate::image::edit::{ColorSpace, PixelBuf, Samples};
 use crate::image::format::ImageFormat;
 use crate::image::save::{
@@ -273,13 +273,14 @@ fn read_picture(
     if cut_short(path, format) {
         return Err(unreadable("the file is cut short"));
     }
+    let by_core = matches!(format, ImageFormat::Jpeg | ImageFormat::Png);
     let env = Env {
         cache_dir: &kept.folder.0,
         mpv: lib,
         cancel,
         kept: Some(&kept.decoder),
         whole: true,
-        grey_profiles: true,
+        converting: true,
     };
     let Source {
         pixels,
@@ -295,7 +296,6 @@ fn read_picture(
     {
         Some(read) => read,
         None => {
-            let by_core = matches!(format, ImageFormat::Jpeg | ImageFormat::Png);
             if lib.is_none() && !by_core && !format.needs_conversion() {
                 return Err(Failure::Tool("libmpv is not available".into()));
             }
@@ -307,12 +307,20 @@ fn read_picture(
         let frame = u64::from(width) * u64::from(height) * 8 + SPARE;
         failure_after(error, frame, || free_space(&kept.folder.0))
     })?;
+    let animated = super::frames(path, &facts) > 1;
+    let pages = format == ImageFormat::Tiff && super::header::has_pages(path);
+    // The first of several pictures may well be blank, whatever the others hold.
+    if !by_core && !animated && !pages && super::whole::is_missing(path, &pixels) {
+        return Err(Failure::Refused(Refusal::Unsupported(
+            "the decoder gave a picture of one colour for a file that holds more".into(),
+        )));
+    }
     let mut found = Found {
         exif,
         lost: extras.lost.clone(),
     };
     found.lost.extend(text_lost);
-    if format == ImageFormat::Tiff && super::header::has_pages(path) {
+    if pages {
         found.lost.push(Dropped::OtherPictures);
     }
     // The print size of a PNG comes with its chunks.
@@ -339,7 +347,7 @@ fn read_picture(
     let sixteen = header.sixteen || matches!(pixels.samples(), Samples::Sixteen(_));
     Ok(Picture {
         sixteen,
-        animated: super::frames(path, &facts) > 1,
+        animated,
         pixels,
         space,
         profile,
@@ -403,13 +411,17 @@ pub(super) fn no_room(why: &str) -> bool {
     })
 }
 
-/// What a failed decode means for the file. Only what the file holds makes it unreadable.
+/// What a failed decode means for the file. Only what the file holds makes it unreadable, and what
+/// is not read by choice makes it one that cannot be converted.
 pub(super) fn failure_of(error: CoreError) -> Failure {
     match error {
         CoreError::Cancelled => Failure::Cancelled,
         CoreError::Io(why) if why == TIMED_OUT => Failure::Stalled,
         CoreError::Io(why) if why.contains("panicked") || why.contains("memory") => {
             Failure::Tool(why)
+        }
+        CoreError::Unsupported(why) if !why.starts_with(NOT_DECODED) => {
+            Failure::Refused(Refusal::Unsupported(why))
         }
         CoreError::Unsupported(why) | CoreError::Io(why) => unreadable(&why),
         other => Failure::Tool(other.to_string()),

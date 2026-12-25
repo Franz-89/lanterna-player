@@ -36,6 +36,7 @@ use crate::image::orientation::find_tiff_orientation;
 use crate::image::prepare;
 
 pub(super) mod containers;
+mod tiff_in;
 mod webp_in;
 
 /// The picture and what travels with it.
@@ -142,8 +143,9 @@ pub(in crate::image) struct Env<'a> {
     pub(in crate::image) kept: Option<&'a RefCell<Option<Decoder>>>,
     /// A JPEG that is cut short is an error, not read as far as it goes.
     pub(in crate::image) whole: bool,
-    /// Pictures with a grey profile are brought to sRGB, not refused.
-    pub(in crate::image) grey_profiles: bool,
+    /// The picture is read to be converted, not edited: one with a grey profile is brought to sRGB,
+    /// not refused, and what libmpv gives black without a word is read here or refused.
+    pub(in crate::image) converting: bool,
 }
 
 /// Reads the picture of `path`, whose content `facts` describes.
@@ -153,7 +155,10 @@ pub(in crate::image) fn read(path: &Path, facts: &Facts, env: &Env) -> Result<So
         ImageFormat::Jpeg => read_jpeg(path, env),
         ImageFormat::Png => read_png(path, env),
         format if format.needs_conversion() => read_converted(path, facts, env),
-        _ => read_with_mpv(path, &facts.sniffed, env),
+        _ => match read_black_tiff(path, &facts.sniffed, env) {
+            Some(read) => read,
+            None => read_with_mpv(path, &facts.sniffed, env),
+        },
     }?;
     // The EXIF of these is the file itself or lies in a box, and what a converter or libmpv made
     // from them does not carry it.
@@ -193,7 +198,7 @@ fn webp_source(path: &Path, pixels: PixelBuf, facts: &Facts, env: &Env) -> Resul
         space,
         profile,
         lost: profile_lost,
-    } = described(pixels, icc, None, env.grey_profiles)?;
+    } = described(pixels, icc, None, env.converting)?;
     Ok(Source {
         pixels: upright(pixels, facts.sniffed.orientation)?,
         space,
@@ -259,7 +264,7 @@ fn read_png(path: &Path, env: &Env) -> Result<Source> {
         space,
         profile,
         lost: profile_lost,
-    } = described(decoded.pixels, decoded.icc, decoded.cicp, env.grey_profiles)?;
+    } = described(decoded.pixels, decoded.icc, decoded.cicp, env.converting)?;
     let orientation = decoded
         .exif
         .as_deref()
@@ -321,7 +326,7 @@ fn read_jpeg(path: &Path, env: &Env) -> Result<Source> {
         space,
         profile,
         lost: profile_lost,
-    } = described(pixels, icc, None, env.grey_profiles)?;
+    } = described(pixels, icc, None, env.converting)?;
     let orientation = headers
         .exif
         .as_deref()
@@ -364,6 +369,32 @@ fn said_by_the_file(format: ImageFormat, mut cicp: [u8; 4]) -> [u8; 4] {
         cicp[1] = 13;
     }
     cicp
+}
+
+/// A TIFF that libmpv would give black, for a conversion; `None` for any other picture.
+fn read_black_tiff(path: &Path, sniffed: &Sniffed, env: &Env) -> Option<Result<Source>> {
+    if !env.converting || sniffed.format != ImageFormat::Tiff {
+        return None;
+    }
+    let pixels = tiff_in::read(path, env.cancel)?;
+    Some(pixels.and_then(|pixels| {
+        let icc = containers::icc_profile(path, ImageFormat::Tiff);
+        let Coloured {
+            pixels,
+            space,
+            profile,
+            lost: profile_lost,
+        } = described(pixels, icc, None, env.converting)?;
+        Ok(Source {
+            pixels: upright(pixels, sniffed.orientation)?,
+            space,
+            profile,
+            exif: None,
+            extras: Extras::default(),
+            text_lost: None,
+            profile_lost,
+        })
+    }))
 }
 
 fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
@@ -414,7 +445,7 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
         space,
         profile,
         lost: profile_lost,
-    } = described(decoded.pixels, icc, cicp, env.grey_profiles)?;
+    } = described(decoded.pixels, icc, cicp, env.converting)?;
     Ok(Source {
         pixels,
         space,

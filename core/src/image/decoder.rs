@@ -30,6 +30,8 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const TIMED_OUT: &str = "decoding the picture timed out";
 /// What the error of a frame that libmpv began to write and that cannot be read back starts with.
 pub(crate) const BROKEN_FRAME: &str = "the frame of the decoder is cut short";
+/// How the text of the `Unsupported` error starts when libmpv fails on a file, damaged most often.
+pub(crate) const NOT_DECODED: &str = "the picture cannot be decoded";
 static WORK: AtomicU64 = AtomicU64::new(0);
 
 /// A folder for the frame, removed when this goes.
@@ -293,7 +295,7 @@ fn play(
             MpvEvent::EndFile { reason, error } => {
                 if reason == EndFileReason::Error {
                     return Err(CoreError::Unsupported(format!(
-                        "the picture cannot be decoded: {}",
+                        "{NOT_DECODED}: {}",
                         error.unwrap_or_default()
                     )));
                 }
