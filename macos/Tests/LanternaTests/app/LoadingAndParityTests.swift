@@ -181,13 +181,13 @@ final class LoadingAndParityTests: XCTestCase {
 
     func testTheOpenSettingsPanelShowsAChangeMadeElsewhere() async throws {
         controls.toggleSettings()
-        let before = try XCTUnwrap(controls.settingsPanel?.panel?.model.rows)
+        let before = try XCTUnwrap(controls.settingsPanel?.panel?.content.scene)
         // Another player's settings stand for the changed ones, so that nothing is written to disk.
         let other = try player(Settings.forTests { $0.clearerDialogue = true })
         defer { other.shutdown() }
         controls.player = other
         controller.onSettingsChanged?()
-        XCTAssertNotEqual(controls.settingsPanel?.panel?.model.rows, before)
+        XCTAssertNotEqual(controls.settingsPanel?.panel?.content.scene, before)
         // The panel's slide ends before the window goes.
         controls.settingsPanel?.close()
         try await Task.sleep(nanoseconds: 600_000_000)

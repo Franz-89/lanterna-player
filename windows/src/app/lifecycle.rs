@@ -122,6 +122,7 @@ impl App {
             has_media: false,
             profile: MediaProfile::default(),
             loading,
+            stepping: false,
             engine_ready: false,
             folder: None,
             show_remaining: false,

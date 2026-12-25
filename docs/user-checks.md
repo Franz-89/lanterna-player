@@ -190,6 +190,8 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Generate a speech sample with `python tools/make-subtitle-sync-sample.py`, or use a local video with speech and a deliberately late SRT. Open `samples/subtitle-sync.mov`, load `samples/speech-late.srt`, then choose Subtitles ▸ "Sincronizza con l’audio". Check the shift notice and listen for each cue to appear as its speech clip starts. Reopen the video, check the synchronized track returns, then choose "Annulla la sincronizzazione" and check the late timing returns.
 - [ ] Start synchronization on a full-length film with embedded text subtitles. Check that the progress indicator appears immediately and updates during extraction and alignment. Reopen Subtitles and choose Cancel. Check the original is still selected. Try a mismatched subtitle and check that the refusal gives a reason and keeps the original selection.
 - [ ] Synchronize an ASS or VTT track and check the result notice mentions style and position loss. Select a generated or translated track, reopen the video, and check that it stays primary. Promote a secondary track to primary and check that reopening leaves the secondary slot empty.
+- [ ] Start a synchronization and press Cancel at the very end, when the percentage reaches 100: the original stays selected, or the synchronized track is selected and the Subtitles menu offers "Annulla la sincronizzazione" (Undo). Never a synchronized track with no Undo.
+- [ ] Start a synchronization, then at once choose another subtitle or audio track, and start it again on the same file: the pill of the first run does not jump back to its own percentage, only the new run shows.
 - [ ] Run the NAS regression with `LANTERNA_SYNC_MOVIES` pointing to the film folders and `LANTERNA_SYNC_SUBTITLES` pointing to the matching SRTs. Use `cargo test --release -p lanterna-core --test integration subtitle_sync_nas_films -- --ignored --nocapture`. Compare the printed offset, rate and run time for the original, shifted and drifted variants.
 
 ## Dual subtitles and audio synchronization on macOS
@@ -308,6 +310,8 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Keys: `C`, `0`–`9`, `,` and `.` (paused), `<` and `>`; the shortcuts panel lists them.
 - [ ] On Linux, with a file that has two subtitle tracks: the Subtitles menu shows Delay, Appearance, Second subtitle and Sync with audio in that order; picking a second track shows both lines (the second above the control bar's lift), its Delay and Position submenus move it, and the choice comes back when the file is reopened; for a translated subtitle, "Also show the original" shows the source language; the gear's Subtitles page has the same Second subtitle row.
 - [ ] On Linux, with a video whose subtitles are late: Sync with audio shows "Syncing subtitles (N%)" in the pill above the bar (or as a notice when the bar is hidden), Cancel stops it, a finished run says how far the subtitles moved and selects "Synchronized subtitles", Undo synchronization brings the original back, and the subtitle file on disk is unchanged. Changing file, track or closing the window stops the work.
+- [ ] On Linux, cancel a synchronization at the last moment, when the percentage reaches 100: either nothing changes, or the synchronized track is selected and Undo is offered.
+- [ ] On the Mac, start a synchronization on the same file, cancel it, start it again at once: the pill shows only the second run's percentage.
 
 ## Pictures, log colours and screenshots on macOS and Linux
 
@@ -350,6 +354,7 @@ Work on copies of your photos.
 - [ ] Save a copy and open it in another program: it looks as in the editor, upright, with date and camera. Then Overwrite on a copy of an iPhone, a Samsung and a Pixel photo: the question names what would be lost, or says why it is refused.
 - [ ] With unsaved changes press Next, open another panel, open a file from the file manager, close the window (on the Mac also Command+Q and Log Out): each asks first, and "keep editing" changes nothing.
 - [ ] Use the editor with the keyboard only, then with NVDA or Narrator, VoiceOver and Orca: every slider, tab and button has a name and says its value.
+- [ ] On Linux with Orca, open the Crop tab of the editor, then zoom, turn and resize the window: the crop frame follows the picture at once, not a moment late. With Orca or Narrator, ask to close with unsaved changes: the question is read once, and again only if its words change.
 - [ ] On a Mac with an HDR screen and on a real Linux PC with an Intel, AMD or NVIDIA card: the colours do not jump when the editor opens or closes, and saved copies match the preview.
 
 ## Pictures: associations, HDR, motion, 360 and touch
@@ -407,25 +412,33 @@ Short checks on real devices. Everything below should look and behave as before.
 
 ### Windows
 
+- [ ] Open a folder of videos, connect the phone and press Next on the phone twice quickly: only one file is skipped, and the phone shows nothing to press between the two files. Press Next twice quickly on the keyboard: it still steps twice. Click a row of the playlist panel: the phone waits for the new file too. Step through photos with the arrows: the bar, gear and menus do not dim between photos.
+- [ ] Open a damaged `.glb`, an unsupported camera RAW file and a missing path while a video plays: each shows its own notice and the video goes on.
 - [ ] Open a 360° video and drag the view: the picture follows the pointer; the shared shader gives the same picture as before.
 - [ ] With Narrator on, move over the control bar, the menus and the setup window: every control is read with its name, role and value.
 - [ ] Start an update download, disconnect the network for a minute (or stop the app), then start again: the download resumes and does not start from zero.
 - [ ] Start casting for the first time: the firewall question appears once and the cast works after answering it.
 - [ ] Sign out of Windows during a cast and sign in again: the TV does not keep playing from a dead session.
 - [ ] With generated subtitles on, switch the audio track twice quickly: the subtitles end up matching the final track.
+- [ ] Open a video, then press Win+K or open the volume flyout: the media panel shows its title, a picture of the video and the position. Open a picture: Play and Pause are greyed out. Set the speed to 2x: the position in the panel moves twice as fast. Open a 3D model: its still picture shows; open a song, then a video: the cover gives way to the frame, never the other way round.
 
 ### macOS
 
+- [ ] Press Next on the phone twice quickly (and click a playlist row): only one file is skipped, and the phone shows nothing to press until the new file has loaded, and the bar does not dim. Press Next on the last file without repeat: the phone is not left waiting.
 - [ ] Open the menus while a file is loading: they open, and the entries that need a loaded file are off.
 - [ ] Enter picture-in-picture: the small window has the same size as on Windows and Linux and keeps it after reopening.
+- [ ] Open a network stream whose length is unknown at first, with Control Center open: once the length is known the bar in Now Playing shows it without waiting for a pause or a seek.
 - [ ] Turn on automatic translation for the first time: the model download asks first and, once done, the translated subtitles appear.
 - [ ] Run `Lanterna a.mkv b.mkv` from Terminal: both files go to the playlist and the second one starts at the end of the first.
 
 ### Linux
 
+- [ ] Play a video with a media panel open (a phone, or the desktop's), then open a missing file: the error shows, the video goes on and the panel keeps its title and cover. Open a file named `address.mp4` that does not exist: the notice is the file one, not the network one.
 - [ ] With Orca on, move through the menus: each entry is read with its name and state.
 - [ ] In the Flatpak, open the subtitles row of the gear panel: it shows the same rows as the system build.
 - [ ] Play audio with a cover: the media panel of the desktop shows the cover picture.
+- [ ] Open a folder of three files and switch the repeat mode to the folder: on the last file the Next button of the desktop media panel (and the keyboard key) is available and plays the first; switch repeat off and it goes grey again. Do the same toggling shuffle.
+- [ ] Open a stream whose length is unknown at first: when the length is known the media panel shows it without seeking.
 - [ ] Set the sleep timer to suspend: the countdown shows, then the PC suspends and wakes without the player running again by itself.
 
 ### Level with Windows after 1.0.0
@@ -490,6 +503,20 @@ Run these on Windows, macOS and Linux with `samples/series/` (the checks above g
 - [ ] Open another file during a cast: the TV changes to the new file.
 - [ ] Close the app during a cast: the TV stops.
 - [ ] Use the TV remote (play, pause, volume, seek): the app shows the same state.
+
+## macOS: settings, statistics, picture information and phone remote paint the core's panel
+
+These four panels now take their rows, sizes, hit tests and VoiceOver items from the core, as on Windows and Linux. Look at them on a Mac, with the settings open in a window that is short enough to scroll and in one that is tall.
+
+- [ ] Statistics, picture information and the graphics card row show their value as dim wrapped text with no box; a long value shows whole and the row grows with it.
+- [ ] A switch with a hint (automatic translation, save subtitles next to the video): the hint sits 4 points under the label and wraps at the full width; the row is about 5 points taller than before; the switch and its click area are where the label is.
+- [ ] The footnote at the bottom of the settings is never cut off, also in the longest language.
+- [ ] A dimmed choice (translation model without an Apple chip, speech Accurate without a graphics card) and the disabled copy button of the statistics do not light up under the pointer, do not press and are skipped by the keyboard.
+- [ ] Page Up, Page Down, Home and End scroll the four panels. While one is open they no longer go to the previous or next chapter.
+- [ ] The phone remote panel: its link, code and phone rows are 2 to 4 points taller than before; the QR code is sharp (whole pixels) and the panel opens on the copy button.
+- [ ] VoiceOver: the order is close button, then the rows from top to bottom (a stepper reads its previous arrow, its value, then its next arrow; the picture and phone facts come last), with the same names and values as before; pressing a switch, an arrow or a choice through VoiceOver changes it.
+- [ ] Changing the interface language with the panel open relabels it and keeps the scroll and the keyboard focus.
+- [ ] Hover, press and the keyboard ring still look as before; Esc closes the panel; the statistics copy button still puts the report on the clipboard.
 
 ## 360 look and orientation sphere in core
 

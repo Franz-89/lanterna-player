@@ -1,16 +1,13 @@
 //! Windows subtitle menu actions and the background alignment worker.
 
-use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use lanterna_core::library::resume::SubtitlePrefs;
 use lanterna_core::media::tracks::sync::{
-    Correction, Refusal, SyncError, SyncRequest, Synced, spawn_worker, stepped_progress,
+    StartError, SyncEvent, SyncFacts, SyncFailure, SyncJob, SyncOutcome, SyncRunner,
+    can_sync_subtitles,
 };
-use lanterna_core::speech::source::is_image_codec;
-use lanterna_core::subtitles::source::audio_stream_index;
 use lanterna_core::{Player, TrackKind};
 
 use crate::app::App;
@@ -23,21 +20,13 @@ use crate::video::engine::{CoreEvent, Events};
 pub(crate) struct SubtitleUi {
     pub(crate) prefs: SubtitlePrefs,
     pub(crate) menu_file: Option<Instant>,
-    job: Option<Job>,
-}
-
-struct Job {
-    stop: Arc<AtomicBool>,
-    progress: u8,
+    runner: SyncRunner,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Event {
     Preferences { load: Instant, prefs: SubtitlePrefs },
-    Progress(Arc<AtomicBool>, u8),
-    Ready(Arc<AtomicBool>, SyncRequest, Synced),
-    Failed(Arc<AtomicBool>, SyncError),
-    Applied(Arc<AtomicBool>, Result<(Correction, bool), SyncError>),
+    Sync(SyncEvent),
     Undone(Instant, bool),
 }
 
@@ -78,16 +67,13 @@ impl App {
     pub(crate) fn subtitle_sync_menu_state(&self) -> SyncMenu {
         SyncMenu {
             enabled: self.can_sync_subtitles(),
-            progress: self.subtitle_sync.job.as_ref().map(|job| job.progress),
+            progress: self.subtitle_sync.runner.progress(),
             undo: self.subtitle_sync.prefs.can_undo_sync(),
         }
     }
 
     pub(crate) fn subtitle_sync_status(&self) -> Option<String> {
-        self.subtitle_sync
-            .job
-            .as_ref()
-            .map(|job| sync_progress(job.progress))
+        self.subtitle_sync.runner.progress().map(sync_progress)
     }
 
     /// Shows the progress in the bar's working pill, or as a notice when the pill is hidden.
@@ -103,14 +89,13 @@ impl App {
             && !self.loading
             && !self.cast_active()
             && self.info.as_ref().is_some_and(|info| {
-                !info.insta360_preview
-                    && Path::new(&info.path).is_absolute()
-                    && audio_stream_index(&info.tracks, self.st.audio_track).is_some()
-                    && info.tracks.iter().any(|track| {
-                        track.kind == TrackKind::Subtitle
-                            && Some(track.id) == self.st.subtitle_track
-                            && !is_image_codec(track.codec.as_deref())
-                    })
+                can_sync_subtitles(&SyncFacts {
+                    path: &info.path,
+                    tracks: &info.tracks,
+                    audio_track: self.st.audio_track,
+                    subtitle_track: self.st.subtitle_track,
+                    insta360_preview: info.insta360_preview,
+                })
             })
     }
 
@@ -158,73 +143,35 @@ impl App {
     }
 
     pub(crate) fn toggle_subtitle_sync(&mut self) {
-        if self.subtitle_sync.job.is_some() {
+        if self.subtitle_sync.runner.progress().is_some() {
             self.cancel_subtitle_sync(true);
             return;
         }
         if !self.can_sync_subtitles() || self.subtitle_sync.prefs.can_undo_sync() {
             return;
         }
-        let Some(info) = self.info.as_ref() else {
+        let (Some(info), Some(player)) = (self.info.as_ref(), self.engine.player()) else {
             return;
         };
-        let Some(ffmpeg) = crate::speech::procs::bundled_ffmpeg().filter(|p| p.is_file()) else {
-            self.osd(Osd::error(Key::SpeechErrorFfmpeg));
-            return;
+        let job = SyncJob {
+            path: info.path.clone(),
+            cache: self.speech.dirs().subtitles.join("sync"),
+            ffmpeg: crate::speech::procs::bundled_ffmpeg(),
         };
-        let path = info.path.clone();
-        let cache = self.speech.dirs().subtitles.join("sync");
-        let stop = Arc::new(AtomicBool::new(false));
-        self.subtitle_sync.job = Some(Job {
-            stop: Arc::clone(&stop),
-            progress: 0,
-        });
-        log::info!("subtitle sync: started");
-        self.show_sync_progress(0);
         let events = Arc::clone(&self.events);
-        self.engine.run("prepare subtitle sync", move |p| {
-            let request = match p.prepare_subtitle_sync(&path, cache) {
-                Ok(Some(request)) => request,
-                result => {
-                    if let Err(e) = result {
-                        log::warn!("subtitle sync preparation: {e}");
-                    }
-                    notify(&events, Event::Failed(stop, Refusal::TracksChanged.into()));
-                    return Ok(());
-                }
-            };
-            let progress = stepped_progress(&stop, {
-                let (stop, events) = (Arc::clone(&stop), Arc::clone(&events));
-                move |percent| notify(&events, Event::Progress(Arc::clone(&stop), percent))
-            });
-            let worker_events = Arc::clone(&events);
-            let worker_stop = Arc::clone(&stop);
-            let worker = spawn_worker(
-                {
-                    let (request, stop) = (request.clone(), Arc::clone(&stop));
-                    move || request.run(&ffmpeg, &stop, &progress)
-                },
-                move |result| {
-                    let event = match result {
-                        Ok(synced) => Event::Ready(worker_stop, request, synced),
-                        Err(error) => Event::Failed(worker_stop, error),
-                    };
-                    notify(&worker_events, event);
-                },
-            );
-            if let Err(error) = worker {
-                notify(&events, Event::Failed(stop, error));
-            }
-            Ok(())
+        let started = self.subtitle_sync.runner.start(player, job, move |event| {
+            notify(&events, Event::Sync(event))
         });
+        match started {
+            Ok(_) => self.show_sync_progress(0),
+            Err(StartError::MissingFfmpeg) => self.osd(Osd::error(Key::SpeechErrorFfmpeg)),
+            Err(StartError::Busy) => {}
+        }
     }
 
     pub(crate) fn cancel_subtitle_sync(&mut self, announce: bool) {
-        if let Some(job) = self.subtitle_sync.job.take() {
-            job.stop.store(true, Ordering::Relaxed);
-            if announce {
-                self.osd(Key::SubtitleSyncCancelled);
-            }
+        if self.subtitle_sync.runner.cancel() && announce {
+            self.osd(Key::SubtitleSyncCancelled);
         }
     }
 
@@ -247,69 +194,52 @@ impl App {
         });
     }
 
-    fn active_subtitle_sync(&self, stop: &Arc<AtomicBool>) -> bool {
-        self.subtitle_sync
-            .job
-            .as_ref()
-            .is_some_and(|job| Arc::ptr_eq(&job.stop, stop))
-    }
-
     pub(crate) fn on_subtitle_sync_event(&mut self, event: Event) {
         match event {
             Event::Preferences { load, prefs } if Some(load) == self.subtitle_load() => {
                 self.subtitle_sync.prefs = prefs;
             }
-            Event::Progress(stop, percent) if self.active_subtitle_sync(&stop) => {
-                if let Some(job) = self.subtitle_sync.job.as_mut() {
-                    job.progress = percent;
-                }
+            Event::Sync(SyncEvent::Progress(id, percent))
+                if self.subtitle_sync.runner.is_current(id) =>
+            {
                 self.show_sync_progress(percent);
             }
-            Event::Ready(stop, request, synced) if self.active_subtitle_sync(&stop) => {
+            Event::Sync(SyncEvent::Ready(id, ready))
+                if self.subtitle_sync.runner.is_current(id) =>
+            {
                 self.speech_tell(crate::speech::Input::UserChoseSubtitle);
-                let events = Arc::clone(&self.events);
                 let title = strings::text(Key::SubtitleSyncTrack).to_string();
+                // On the command queue, in order with the track picks and file loads asked for before.
                 self.engine.run("apply synchronized subtitles", move |p| {
-                    let result = (synced.correction, synced.loses_styling);
-                    let applied = match p.apply_subtitle_sync(&request, synced, title, &stop) {
-                        Ok(true) => Ok(result),
-                        Ok(false) => Err(Refusal::TracksChanged.into()),
-                        Err(e) => Err(SyncError::Failed(e.to_string())),
-                    };
-                    notify(&events, Event::Applied(stop, applied));
+                    ready.apply(p, title);
                     Ok(())
                 });
             }
-            Event::Failed(stop, error) if self.active_subtitle_sync(&stop) => {
-                self.subtitle_sync.job = None;
-                self.subtitle_sync_refused(&error);
+            Event::Sync(SyncEvent::Finished(id, SyncOutcome::Failed(failure)))
+                if !self.subtitle_sync.runner.was_cancelled(id) =>
+            {
+                self.subtitle_sync_refused(failure);
             }
-            Event::Applied(stop, correction) if self.active_subtitle_sync(&stop) => {
-                self.subtitle_sync.job = None;
-                if let Ok((correction, loses_styling)) = correction {
-                    log::info!(
-                        "subtitle sync: done, offset {} ms, ratio {:.6}",
-                        correction.shift_ms,
-                        correction.ratio
-                    );
-                    self.refresh_subtitle_sync_preferences();
-                    let key = if correction.variable {
-                        Key::SubtitleSyncVariable
-                    } else {
-                        Key::SubtitleSyncShifted
-                    };
-                    let mut message = strings::text_with(
-                        key,
-                        &[("value", &strings::delay_ms(correction.shift_ms))],
-                    );
-                    if loses_styling {
-                        message.push('\n');
-                        message.push_str(strings::text(Key::SubtitleSyncStyleLost));
-                    }
-                    self.osd(Osd::Message(message));
-                } else if let Err(error) = correction {
-                    self.subtitle_sync_refused(&error);
+            // Also after a cancel at the last moment: the player has the track, so the menu offers Undo.
+            // The cancel was answered already (or another file came), so nothing is said.
+            Event::Sync(SyncEvent::Finished(id, SyncOutcome::Done(applied))) => {
+                self.refresh_subtitle_sync_preferences();
+                if self.subtitle_sync.runner.was_cancelled(id) {
+                    return;
                 }
+                let correction = applied.correction;
+                let key = if correction.variable {
+                    Key::SubtitleSyncVariable
+                } else {
+                    Key::SubtitleSyncShifted
+                };
+                let mut message =
+                    strings::text_with(key, &[("value", &strings::delay_ms(correction.shift_ms))]);
+                if applied.loses_styling {
+                    message.push('\n');
+                    message.push_str(strings::text(Key::SubtitleSyncStyleLost));
+                }
+                self.osd(Osd::Message(message));
             }
             Event::Undone(load, undone) if Some(load) == self.subtitle_load() => {
                 if undone {
@@ -330,14 +260,13 @@ impl App {
         }
     }
 
-    fn subtitle_sync_refused(&mut self, error: &SyncError) {
-        log::warn!("subtitle sync: refused, {error}");
-        let reason = match error {
-            SyncError::Refused(Refusal::NoSpeech) => Key::SubtitleSyncNoSpeech,
-            SyncError::Refused(Refusal::CueRange) => Key::SubtitleSyncCueRange,
-            SyncError::Refused(Refusal::PoorMatch) => Key::SubtitleSyncPoorMatch,
-            SyncError::Refused(Refusal::TracksChanged) => Key::SubtitleSyncTracksChanged,
-            _ => Key::SubtitleSyncReadFailed,
+    fn subtitle_sync_refused(&mut self, failure: SyncFailure) {
+        let reason = match failure {
+            SyncFailure::NoSpeech => Key::SubtitleSyncNoSpeech,
+            SyncFailure::CueRange => Key::SubtitleSyncCueRange,
+            SyncFailure::PoorMatch => Key::SubtitleSyncPoorMatch,
+            SyncFailure::TracksChanged => Key::SubtitleSyncTracksChanged,
+            SyncFailure::ReadFailed => Key::SubtitleSyncReadFailed,
         };
         let message = strings::text_with(
             Key::SubtitleSyncRefused,

@@ -37,6 +37,9 @@ keys! {
     TranslationReasonServer => "translation_reason_server",
     TranslationReasonTimeout => "translation_reason_timeout",
     SpeechErrorUnavailable => "speech_error_unavailable",
+    SettingsClose => "settings_close",
+    PreviousValue => "mac_previous_value",
+    NextValue => "mac_next_value",
 }
 
 static TEXTS: RwLock<Option<HashMap<&'static str, &'static str>>> = RwLock::new(None);

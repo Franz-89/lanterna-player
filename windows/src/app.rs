@@ -294,6 +294,9 @@ pub struct App {
     pub(crate) has_media: bool,
     pub(crate) profile: MediaProfile,
     pub(crate) loading: bool,
+    /// Another file of the folder or list was asked for by a step and has not loaded: only the phone and the
+    /// series session wait for it (`loading` also greys the bar, the menus and the panels).
+    pub(crate) stepping: bool,
     pub(crate) engine_ready: bool,
     pub(crate) folder: Option<(usize, usize)>,
     pub(crate) show_remaining: bool,

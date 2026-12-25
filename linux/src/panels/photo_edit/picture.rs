@@ -5,11 +5,9 @@ use std::time::Instant;
 
 use adw::prelude::*;
 use gtk::glib;
-use lanterna_core::panels::photo_edit::{PICTURE_FOLLOW, PICTURE_FOLLOW_EVERY, SessionId};
+use lanterna_core::panels::photo_edit::{PICTURE_FOLLOW, PICTURE_FOLLOW_EVERY};
 
-use super::EditNews;
 use super::geometry::picture_margin;
-use crate::app::controller::Raw;
 use crate::app::state::{Inner, alive};
 
 impl Inner {
@@ -96,38 +94,20 @@ impl Inner {
         }
     }
 
-    /// Asks the player, on its own queue, where the picture lies.
+    /// Reads where the picture lies, while the editor has something on it. The place is one short lock of the
+    /// player, so it is read here and not on the player's queue.
     fn read_edit_picture(self: &Rc<Self>) {
-        let session = {
-            let mut edit = self.photo_edit.borrow_mut();
-            let Some(editing) = edit.open.as_mut() else {
-                return;
-            };
-            if std::mem::replace(&mut editing.picture_asked, true) {
-                return;
-            }
-            editing.session
-        };
-        let bridge = self.controller.bridge();
-        self.controller
-            .on_player("read the place of the picture", move |p| {
-                bridge.push(Raw::Edit(EditNews::Picture(session, p.edit_picture_rect())));
-            });
-    }
-
-    pub(super) fn on_edit_picture(self: &Rc<Self>, session: SessionId, rect: Option<[f64; 4]>) {
-        if !self.is_session(session) {
+        let Some(player) = self.controller.player() else {
             return;
-        }
-        if let Some(editing) = self.photo_edit.borrow_mut().open.as_mut() {
-            editing.picture_asked = false;
-        }
+        };
         let scale = self.edit_scale();
-        self.with_edit(|edit| {
-            edit.scale = scale;
-            edit.panel.set_picture(rect, scale);
+        let followed = self.with_flow(|flow, panel| {
+            flow.follow_picture(panel, scale, || player.edit_picture_rect())
         });
-        self.sync_crop_frame();
-        self.sync_edit_cursor();
+        if followed == Some(true) {
+            self.with_edit(|edit| edit.scale = scale);
+            self.sync_crop_frame();
+            self.sync_edit_cursor();
+        }
     }
 }

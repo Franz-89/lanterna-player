@@ -22,9 +22,9 @@ use gtk::glib;
 use lanterna_core::engine::player::PlaybackStatistics;
 use lanterna_core::library::resume::SubtitlePrefs;
 use lanterna_core::{
-    DeviceStep, DeviceWatch, EndReason, FilePrefs, InfoRow, MediaInfo, PlaybackState, Player,
-    PlayerListener, Projection, ProjectionOverride, RecentEntry, Repeat, Result as CoreResult,
-    SeekPrecision, Settings, Track, VOLUME_MAX, WindowGeometry, default_dirs,
+    DeviceStep, DeviceWatch, EndReason, FilePrefs, InfoRow, MediaInfo, OpenFailure, PlaybackState,
+    Player, PlayerListener, Projection, ProjectionOverride, RecentEntry, Repeat,
+    Result as CoreResult, SeekPrecision, Settings, Track, VOLUME_MAX, WindowGeometry, default_dirs,
 };
 
 use crate::empty_state::recent;
@@ -76,12 +76,20 @@ pub enum Update {
     /// Part of an open request was left out (an address among files, several addresses): said on
     /// the screen, loading and playback untouched.
     OpenNotice(String),
-    /// An unsupported camera RAW file was opened; the playing file stays untouched.
-    UnsupportedRaw(String),
-    /// A 3D model uses a feature Lanterna cannot read yet (its name); the playing file stays untouched.
-    UnsupportedModel(String),
-    /// A 3D model is damaged or holds no triangles; the playing file stays untouched.
-    InvalidModel,
+    /// An open request failed. When `failure.keeps_file()` the playing file stays untouched and
+    /// only the request is over; otherwise nothing plays any more. `address`: the request was a
+    /// network address (it gets the network notice). `message` is for the log.
+    OpenFailed {
+        failure: OpenFailure,
+        address: bool,
+        message: String,
+    },
+    /// A file or network address started and then failed: nothing plays any more. `message` is for
+    /// the log.
+    PlayFailed {
+        address: bool,
+        message: String,
+    },
     /// A Blender file is being made ready in the background (`true`), or no longer is: the playing file
     /// stays open and plays meanwhile.
     Preparing(bool),
@@ -378,9 +386,14 @@ impl Controller {
         self.notify(&Update::Failed(message));
     }
 
-    /// Something went wrong outside the listener (for example a file that cannot be opened).
-    pub fn report_error(&self, message: String) {
-        self.notify(&Update::Error(message));
+    /// A file that cannot be opened outside the player (for example a URI that is not a local
+    /// file): refused, the playing file stays.
+    pub fn report_open_refused(&self, message: String) {
+        self.notify(&Update::OpenFailed {
+            failure: OpenFailure::Refused,
+            address: false,
+            message,
+        });
     }
 
     /// Stops the command thread and the player. Settings are saved earlier, on window close.
@@ -460,11 +473,28 @@ impl Controller {
                     self.check_audio_device();
                     self.notify(&Update::Error(message))
                 }
-                Raw::UnsupportedCamera(_) if self.closing.get() => {}
-                Raw::UnsupportedCamera(maker) => self.notify(&Update::UnsupportedRaw(maker)),
-                Raw::UnsupportedModel(_) | Raw::InvalidModel if self.closing.get() => {}
-                Raw::UnsupportedModel(feature) => self.notify(&Update::UnsupportedModel(feature)),
-                Raw::InvalidModel => self.notify(&Update::InvalidModel),
+                Raw::OpenFailed { .. } | Raw::PlayFailed { .. } if self.closing.get() => {}
+                Raw::OpenFailed {
+                    failure,
+                    address,
+                    message,
+                } => {
+                    // A refusal leaves the file that plays tracked and its device in place.
+                    if !failure.keeps_file() {
+                        self.finish_recent();
+                        self.check_audio_device();
+                    }
+                    self.notify(&Update::OpenFailed {
+                        failure,
+                        address,
+                        message,
+                    })
+                }
+                Raw::PlayFailed { address, message } => {
+                    self.finish_recent();
+                    self.check_audio_device();
+                    self.notify(&Update::PlayFailed { address, message })
+                }
                 Raw::Preparing(_) if self.closing.get() => {}
                 Raw::Preparing(preparing) => self.notify(&Update::Preparing(preparing)),
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
@@ -660,12 +690,15 @@ fn switched(bridge: &Arc<Bridge>, moved: CoreResult<bool>) -> CoreResult<()> {
 /// What the interface is told when a 3D model is refused: the notice that says why. `None` for
 /// every other error.
 fn refusal_of(e: &lanterna_core::CoreError) -> Option<Raw> {
-    if let Some(feature) = e.unsupported_model_feature() {
-        Some(Raw::UnsupportedModel(feature.to_owned()))
-    } else if matches!(e, lanterna_core::CoreError::InvalidModel(_)) {
-        Some(Raw::InvalidModel)
-    } else {
-        None
+    match e.open_failure() {
+        failure @ (OpenFailure::UnsupportedModel { .. } | OpenFailure::InvalidModel) => {
+            Some(Raw::OpenFailed {
+                failure,
+                address: false,
+                message: e.to_string(),
+            })
+        }
+        _ => None,
     }
 }
 

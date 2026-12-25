@@ -242,7 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// A setting of the panel changed and was saved.
-    private func settingChanged(_ row: SettingsRowID) {
+    private func settingChanged(_ row: RowId) {
         switch row {
         case .rememberRecent:
             if controller?.settings?.rememberRecent == true {
