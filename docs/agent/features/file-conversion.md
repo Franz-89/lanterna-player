@@ -5,7 +5,7 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T07:52:50+01:00
+timestamp: 2026-12-25T08:09:53+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, core/examples/convert_bench.rs, windows/src/panels/convert.rs, windows/src/panels/convert/**, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**]
 src_hash: 71dc753fdd7e
 ---
@@ -78,6 +78,7 @@ RULES:
 - Each `Failure` and `Loss` has its text in `panels/text.rs` (`failure_id`, `loss_id`), with exhaustive matches; a full disk is said once, not for each file.
 - A source that cannot be read to its end makes no file (`Refused(Unreadable(reason))`, `Missing` when it is gone), though ffmpeg ends well; a damaged one that can be read is converted as far as it goes.
 - A full disk (`DiskFull` from the space check, a system error or ffmpeg) stops the batch: nothing more starts, what runs ends by itself. Every other failure, a panic included, is of its file alone.
+- A batch and the runs of a transcript or of film subtitles are independent: neither stops the other, and only the batch is asked about before quitting.
 - A cancelled batch keeps the files already made; those under way leave nothing.
 - No lock of a batch is held during work: `progress()` is read at each frame.
 - No existing file is replaced or removed, except a temporary file of a dead batch. `publish` claims the final name with `create_new`, then renames over that empty file; the data is never copied. A rename that fails is retried only while the claimed file is still empty. A claim is `Released` only when its file is gone or holds something else: one that cannot be removed stays listed, and clearing tries again.

@@ -13,7 +13,7 @@ use lanterna_core::media::intro::session::{
 };
 use lanterna_core::media::intro::{Found, IntroError, MarkInfo};
 use lanterna_core::media::tracks::Track;
-use lanterna_core::speech::source::{has_audio, selected_audio_stream};
+use lanterna_core::subtitles::source::{has_audio, selected_audio_stream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

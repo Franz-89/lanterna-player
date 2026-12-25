@@ -58,6 +58,15 @@ Playback and shortcuts: `docs/agent/features/input-shortcuts.md`, `playback-engi
 - **Sleep timer.** Menu ▸ Playback ▸ **Timer di spegnimento**, or **T** to cycle off, 15, 30, 60, 90 minutes, end of this file, end of the playlist, off. The action is chosen in the same submenu: pause (default), close Lanterna, suspend the PC, shut the PC down. The volume fades over the last 10 s, or the last 10 s of the file, and the volume is given back when the timer is turned off or the action is pause; the saved volume is never the faded one. Suspend and shutdown always start a 30 s countdown dialog ("Annulla", the default button, and "Esegui ora"; an OSD count each second); Enter, Space, Esc or Annulla keeps the PC on, and a cancel is never overridden by the 30 s running out. The end-of-file timer disables automatic advance; the end-of-playlist timer plays the files through.
 - For live verification, run with `--verbose` and look in `lanterna.log` for `skip: prompt`, `skip: seeking to`, `next episode: button shown`, `next episode: cancelled`, `next episode: playing now`, `sleep timer: set to`, `sleep timer: ended` and `sleep timer: countdown`; for the intro by sound `intro: start marked at`, `intro: marking`, `intro: marked ... searching the other episodes`, `intro: <file> -> Some(Found {...})` (one per episode), `intro: found in N of M other episodes`, `intro: offering a-b s`, `intro: mark of <folder> cleared`. The sample episodes come from `tools/make-samples.sh` (`samples/series/`, and `samples/series-intro/` for the intro).
 
+## Transcript of an audio file
+
+The rules are shared (`docs/core-spec.md`). On Windows:
+
+- The **Transcript** button of the audio bar, or the menu entry, opens the panel under the compact player: the window grows downwards, and moves up if the screen ends there. The lower edge resizes the panel; its height is remembered.
+- A button of the panel opens the spoken language menu and "Translate…" opens the languages. Tab goes from the bar into the panel; arrows, Page, Home, End, Enter, Space and Esc work there. After a mouse click the keys stay with the player.
+- **Save…** offers plain text and SRT as file types and opens in the folder of the audio file.
+- Screen readers get the lines and buttons, and are told when a text or a translation is ready. Code: `docs/agent/features/transcript-windows.md`.
+
 ## Pictures
 
 The picture rules are shared (`docs/core-spec.md`). On Windows:

@@ -9,6 +9,9 @@ final class ControlsView: NSView {
     let videoArea = VideoAreaView()
     /// The cover and the text of a file with the compact layout; only shown there.
     let audio = AudioView()
+    /// The panel under the compact player; on screen only while the window has it open.
+    let transcript = TranscriptView()
+    private(set) var audioPanelOpen = false
     let topBar = TopBarView()
     let bottomBar = BottomBarView()
     /// The skip button (bottom left for an intro or recap, bottom right for credits or a preview) and the
@@ -73,8 +76,9 @@ final class ControlsView: NSView {
     init() {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        for sub in [videoArea, audio, sphereSubtitles, topBar, bottomBar, skipPrompt, nextPrompt, compass, castStatus, working, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
+        for sub in [videoArea, audio, transcript, sphereSubtitles, topBar, bottomBar, skipPrompt, nextPrompt, compass, castStatus, working, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
         audio.isHidden = true
+        transcript.isHidden = true
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
         compass.alphaValue = 0
@@ -91,10 +95,25 @@ final class ControlsView: NSView {
         layoutChildren()
     }
 
+    /// The height the player draws in: the whole view, or its top while the panel is open under the compact player.
+    private var playerHeight: CGFloat {
+        guard isCompactLayout, !fullScreen, audioPanelOpen else { return bounds.height }
+        return coverInset + CGFloat(audioPlayerHeight(height: Double(bounds.height - coverInset), panel: true))
+    }
+
+    /// The window opened or closed the panel under the compact player.
+    func setAudioPanel(open: Bool) {
+        guard open != audioPanelOpen else { return }
+        audioPanelOpen = open
+        layoutChildren()
+    }
+
     private func layoutChildren() {
-        let w = bounds.width, h = bounds.height
+        let w = bounds.width, h = playerHeight
         topBar.frame = CGRect(x: 0, y: 0, width: w, height: Theme.topH)
         videoArea.frame = bounds
+        transcript.isHidden = !(audioPanelOpen && isCompactLayout && !fullScreen)
+        if !transcript.isHidden { transcript.frame = CGRect(x: 0, y: h, width: w, height: max(bounds.height - h, 0)) }
         sphereSubtitles.frame = CGRect(x: 0, y: 0, width: contentWidth, height: h)
         if isCompactLayout {
             audio.place(client: CGSize(width: w, height: h - coverInset), inset: coverInset, compact: !fullScreen)
@@ -157,6 +176,7 @@ final class ControlsView: NSView {
         settingsReservesSpace = reservesSpace
         settingsDims = dims
         audio.alphaValue = dims ? SettingsLayout.barDim(progress: progress) : 1
+        transcript.alphaValue = audio.alphaValue
         layoutChildren()
         if isShown { bottomBar.alphaValue = shownAlpha }
     }
@@ -167,7 +187,7 @@ final class ControlsView: NSView {
         let mode = barMode
         // The compact bar sits in the area below the title bar.
         let top = mode == .compact ? coverInset : 0
-        let space = BarSpace(windowWidth: bounds.width, windowHeight: bounds.height - top, freeWidth: contentWidth)
+        let space = BarSpace(windowWidth: bounds.width, windowHeight: playerHeight - top, freeWidth: contentWidth)
         var width = barRoom(space: space, mode: mode)
         // A picture without a timeline gets a bar as wide as its controls.
         if mode == .picture { width = bottomBar.imageBarWidth(available: width).rounded(.up) }
@@ -211,7 +231,7 @@ final class ControlsView: NSView {
         castStatus.set(castStatus.text, maxWidth: min(contentWidth - 16, Theme.osdW))
         castStatus.frame.origin = CGPoint(
             x: ((contentWidth - Theme.osdW) / 2).rounded(),
-            y: CastStatusView.top(areaHeight: bounds.height, pip: isPip, compact: isCompactLayout) + osd.extraHeight)
+            y: CastStatusView.top(areaHeight: playerHeight, pip: isPip, compact: isCompactLayout) + osd.extraHeight)
     }
 
     /// The core says whether the translation indicator is needed.
@@ -227,7 +247,7 @@ final class ControlsView: NSView {
         working.setText(workingText ?? Strings.text(.translateWorking))
         working.place(
             area: WorkingGeometry.area(
-                contentWidth: contentWidth, height: bounds.height, controlsShown: isShown, pip: isPip, compact: isCompactLayout,
+                contentWidth: contentWidth, height: playerHeight, controlsShown: isShown, pip: isPip, compact: isCompactLayout,
                 hasMedia: videoArea.hasMedia))
     }
 
@@ -365,6 +385,8 @@ final class ControlsView: NSView {
         for prompt in [nextPrompt, skipPrompt] where !prompt.isHidden {
             if let hit = prompt.hitTest(point) { return hit }
         }
+        // The panel takes the pointer whether the bar shows or not.
+        if !transcript.isHidden, let hit = transcript.hitTest(convert(point, from: superview)) { return hit }
         guard isShown else { return nil }
         let hit = super.hitTest(point)
         if isPip, let hit, hit.isDescendant(of: compass) { return nil }

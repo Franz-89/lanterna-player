@@ -16,7 +16,7 @@ use lanterna_core::media::intro::session::{
 use lanterna_core::media::intro::{
     EpisodeIdentity, Found, IntroError, MAX_MARK_SECONDS, MIN_MARK_SECONDS, MarkInfo,
 };
-use lanterna_core::speech::source::{has_audio, selected_audio_stream};
+use lanterna_core::subtitles::source::{has_audio, selected_audio_stream};
 
 use crate::speech_ctl::lc_track;
 use crate::*;

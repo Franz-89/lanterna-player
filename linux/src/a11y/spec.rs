@@ -3,8 +3,11 @@
 use super::*;
 use crate::input::text_of;
 use crate::panels::gear::GearRowKind;
+use crate::transcript::ui::{DESCRIBED_MARGIN, TranscriptView, message_text};
+use lanterna_core::common::time_format::format_clock;
 use lanterna_core::input::Platform;
 use lanterna_core::menu::ItemKind;
+use lanterna_core::panels::transcript::Part as TranscriptPart;
 
 // ---------------------------------------------------------------------------- what is exposed
 
@@ -54,6 +57,13 @@ pub enum Key {
     EditPane,
     /// A part of it; `PartId::CropFrame` is the frame over the picture.
     EditPart(PartId),
+    /// The transcript panel under the compact player.
+    Transcript,
+    TranscriptList,
+    /// Line `.0` of the transcript.
+    TranscriptLine(usize),
+    TranscriptMessage,
+    TranscriptButton(TranscriptPart),
 }
 
 /// The roles in use, with their UI Automation counterpart on Windows.
@@ -220,6 +230,13 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
             s.description = Some(i18n::compass_help(heading, fov));
             out.push(s);
         }
+    }
+    // The transcript is under no panel: one that is open covers it.
+    if panel.is_none()
+        && let Some(view) = &m.transcript
+        && let Some(area) = m.transcript_area(w, h)
+    {
+        transcript_specs(view, area, &mut out);
     }
     let at = m.panel_rect(w, h);
     match panel {
@@ -520,6 +537,81 @@ pub(super) fn playlist_specs(l: &PlaylistPanel, at: Rect, out: &mut Vec<Spec>) {
         item.focused = l.focus_visible && l.focus == PlaylistPart::File(index);
         item.selected = Some(index == l.current);
         out.push(item);
+    }
+}
+
+/// The transcript panel: the lines as a list (those in sight and around, the playing one
+/// selected), the message of the panel as text and then its buttons.
+pub(super) fn transcript_specs(view: &TranscriptView, at: Rect, out: &mut Vec<Spec>) {
+    let model = &view.model;
+    let title = i18n::text_named("transcript").unwrap_or_default();
+    out.push(Spec::new(Key::Transcript, None, Role::Group, title, at));
+    let parent = Some(Key::Transcript);
+    let focused = |part| model.focus_visible && model.focus == part;
+    if !model.is_empty() {
+        let list = model.list_rect();
+        out.push(Spec::new(
+            Key::TranscriptList,
+            parent,
+            Role::List,
+            title,
+            list,
+        ));
+        for index in model.described_lines(DESCRIBED_MARGIN) {
+            let Some(line) = model.line(index) else {
+                continue;
+            };
+            let time = format_clock(line.start);
+            let translation = line
+                .translation
+                .as_ref()
+                .filter(|_| model.translations_shown());
+            let name = match translation {
+                Some(translation) => format!("{time} {}\n{translation}", line.text),
+                None => format!("{time} {}", line.text),
+            };
+            // Relative to the list; a line scrolled out of it keeps no place.
+            let bounds = model
+                .part_rect(TranscriptPart::Line(index))
+                .map_or_else(Rect::default, |r| {
+                    Rect::new(r.x - list.x, r.y - list.y, r.w, r.h)
+                });
+            let mut item = Spec::new(
+                Key::TranscriptLine(index),
+                Some(Key::TranscriptList),
+                Role::ListItem,
+                name,
+                bounds,
+            );
+            item.focusable = true;
+            item.focused = focused(TranscriptPart::Line(index));
+            item.selected = Some(model.current() == Some(index));
+            out.push(item);
+        }
+    }
+    if let Some((message, r)) = model.message() {
+        out.push(Spec::new(
+            Key::TranscriptMessage,
+            parent,
+            Role::Label,
+            message_text(message),
+            r,
+        ));
+    }
+    for part in model.buttons() {
+        let Some(((_, name), r)) = view.button_texts(part).zip(model.part_rect(part)) else {
+            continue;
+        };
+        let key = Key::TranscriptButton(part);
+        let mut button = Spec::button(key, parent, name, r, focused(part));
+        button.enabled = model.enabled(part);
+        button.focusable = button.enabled;
+        button.description = view.why_off(part).map(str::to_string);
+        if part == TranscriptPart::ShowTranslations {
+            button.role = Role::Switch;
+            button.checked = Some(model.translations_shown());
+        }
+        out.push(button);
     }
 }
 

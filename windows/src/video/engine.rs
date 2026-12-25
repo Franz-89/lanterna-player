@@ -60,6 +60,10 @@ pub enum CoreEvent {
         Option<Box<lanterna_core::engine::player::PlaybackStatistics>>,
     ),
 
+    /// The save dialog of the transcript is done: whether the file was written, `None` when it
+    /// was cancelled.
+    TranscriptSaved(Option<bool>),
+
     /// An open request was refused before the playing file was touched (a folder, a path that
     /// vanished, no media in the selection): the old file still plays, so the shell keeps it.
     OpenRefused(String),

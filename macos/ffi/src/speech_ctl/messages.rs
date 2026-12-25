@@ -1,6 +1,6 @@
 //! The notices of the controller as the messages Swift words.
 
-use lanterna_core::speech::controller::{Notice, Severity};
+use lanterna_core::subtitles::controller::{Notice, Severity};
 
 use super::{SpeechMessage, SpeechSeverity};
 use crate::speech::translate::failure_text;
@@ -16,7 +16,7 @@ impl From<Severity> for SpeechSeverity {
     }
 }
 
-pub(super) fn message(notice: Notice) -> SpeechMessage {
+pub(crate) fn message(notice: Notice) -> SpeechMessage {
     match notice {
         Notice::GenerationStarting => SpeechMessage::Starting,
         Notice::GenerationDone => SpeechMessage::Done,

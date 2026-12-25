@@ -170,6 +170,7 @@ impl App {
                 }
                 CoreEvent::RemoteCommands => self.on_phone_remote_commands(),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
+                CoreEvent::TranscriptSaved(saved) => self.on_transcript_saved(saved),
                 CoreEvent::SubtitleSync(event) => self.on_subtitle_sync_event(event),
                 CoreEvent::Intro(event) => self.on_intro_event(event),
                 CoreEvent::Edit(news) => self.on_edit_news(news),
@@ -326,6 +327,10 @@ impl App {
         self.read_subtitle_preferences();
         self.series_loaded();
         self.set_layout(profile.layout, audio_width);
+        // A picture closes the panel of the player; one audio file after another keeps it.
+        if !compact {
+            self.close_audio_panel();
+        }
         self.sync_bar_set();
         self.sync_model_mode(was_compact);
         self.sync_orient();

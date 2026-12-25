@@ -55,6 +55,7 @@ pub fn set_texts(texts: HashMap<String, String>) {
         .chain(menu::text_ids(Platform::MacOs))
         .chain(controls::text_ids().iter().copied())
         .chain(panels::text_ids().iter().copied())
+        .chain(panels::transcript::text_ids().iter().copied())
         .chain(remote::text_ids())
         .filter_map(|name| {
             let text = texts.get(name)?;

@@ -10,10 +10,16 @@ use serde_json::Value;
 
 use super::SpeechError;
 use super::http::{Field, http_get, http_post_multipart};
+use super::request::Phrases;
 use super::srt::Cue;
 use crate::common::process::pcm::{PcmUse, pcm_args};
 #[cfg(test)]
 use crate::common::process::run_capture;
+use phrases::phrases;
+use wrap::wrap;
+
+mod phrases;
+mod wrap;
 
 /// What the server heard in one chunk; cue times are relative to the chunk.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +59,7 @@ pub const HALLUCINATIONS: &[&str] = &[
     "Sottotitoli a cura di QTSS",
     "[Musica]",
     "(music)",
+    "*music*",
 ];
 
 fn is_hallucination(text: &str) -> bool {
@@ -90,8 +97,15 @@ fn segment_cue(seg: &Value) -> Option<Cue> {
 }
 
 /// Parses a `verbose_json` answer: `segments[]` with seconds, or the older `transcription[]` with
-/// `offsets` in milliseconds. Empty and hallucinated segments are dropped.
-pub fn parse_transcript(body: &[u8]) -> Result<Transcript, SpeechError> {
+/// `offsets` in milliseconds. Empty and hallucinated segments are dropped. With `limits` the lines are
+/// those of a text read on its own (see [`phrases`]); without, the server's, where the ones longer
+/// than `max_line` that it could not cut are wrapped (see [`wrap`]). `limits` comes with the length of
+/// the chunk in seconds: no line is shaped past its end.
+pub fn parse_transcript(
+    body: &[u8],
+    max_line: Option<u32>,
+    limits: Option<(Phrases, f64)>,
+) -> Result<Transcript, SpeechError> {
     let json: Value =
         serde_json::from_slice(body).map_err(|e| SpeechError::Parse(e.to_string()))?;
     let list = json
@@ -109,12 +123,24 @@ pub fn parse_transcript(body: &[u8]) -> Result<Transcript, SpeechError> {
         .get("detected_language_probability")
         .and_then(Value::as_f64)
         .filter(|p| p.is_finite());
-    let mut segments: Vec<Cue> = list.iter().filter_map(segment_cue).collect();
-    // Other speech: a segment that is not itself one of the invented lines.
-    let other_speech = segments.iter().any(|c| !is_hallucination(&c.text));
-    let english_dialogue = other_speech && language.as_deref().is_some_and(|l| l == "en");
-    segments
-        .retain(|c| !is_hallucination(&c.text) || (english_dialogue && is_plain_speech(&c.text)));
+    let mut heard: Vec<(Cue, &Value)> = list
+        .iter()
+        .filter_map(|seg| Some((segment_cue(seg)?, seg)))
+        .collect();
+    let english = language.as_deref().is_some_and(|l| l == "en");
+    let segments = if let Some((limits, length)) = limits {
+        phrases(heard, english, limits, length)
+    } else {
+        // Other speech: a segment that is not itself one of the invented lines.
+        let other_speech = heard.iter().any(|(c, _)| !is_hallucination(&c.text));
+        heard.retain(|(c, _)| {
+            !is_hallucination(&c.text) || (other_speech && english && is_plain_speech(&c.text))
+        });
+        heard
+            .into_iter()
+            .flat_map(|(cue, seg)| wrap(cue, seg, max_line))
+            .collect()
+    };
     Ok(Transcript {
         language,
         language_probability,
@@ -123,14 +149,19 @@ pub fn parse_transcript(body: &[u8]) -> Result<Transcript, SpeechError> {
 }
 
 /// Recognizes one WAV chunk (16 kHz mono) on `whisper-server` at `127.0.0.1:<port>`. `language`
-/// is an ISO 639-1 code, or `None` to detect it.
+/// is an ISO 639-1 code, or `None` to detect it. A line ends between words only; `max_line` asks for
+/// lines up to that many characters, `None` leaves their length to the server. What the server could
+/// not cut is wrapped here, and `limits` shapes the lines (see [`parse_transcript`]).
 pub fn transcribe(
     port: u16,
     wav: &[u8],
     language: Option<&str>,
+    max_line: Option<u32>,
+    limits: Option<(Phrases, f64)>,
     timeout: Duration,
 ) -> Result<Transcript, SpeechError> {
-    let fields = [
+    let limit = max_line.map(|n| n.to_string());
+    let mut fields = vec![
         Field {
             name: "file",
             filename: Some("chunk.wav"),
@@ -143,10 +174,12 @@ pub fn transcribe(
             "language",
             language.filter(|l| !l.is_empty()).unwrap_or("auto"),
         ),
+        Field::text("split_on_word", "true"),
     ];
+    fields.extend(limit.as_deref().map(|n| Field::text("max_len", n)));
     let response =
         http_post_multipart(port, "/inference", &[], &fields, timeout)?.error_for_status()?;
-    parse_transcript(&response.body)
+    parse_transcript(&response.body, max_line, limits)
 }
 
 /// Waits until the server answers 200 (`/health`, else `/`), i.e. the model is loaded.

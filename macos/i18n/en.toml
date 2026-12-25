@@ -62,6 +62,10 @@ translation_unavailable = "Local translation is not available on this Mac: {reas
 translation_needs_gpu = "needs a Mac with {size} GB of memory"
 graphics_card_none = "No Apple chip: translation is not available on this Mac"
 translation_confirm_download = "To translate subtitles on this Mac, Lanterna downloads:\n{items}\nTotal {total} MB, saved in\n{folder}\nThe subtitles never leave this Mac."
+transcript_empty = "Get the text of this audio. Everything stays on this Mac."
+transcript_not_local = "Only files on this Mac can be transcribed"
+transcript_confirm_download = "To transcribe audio, Lanterna downloads on this Mac:\n{items}\nTotal {total} MB, saved in\n{folder}\nThe audio never leaves this Mac."
+transcript_confirm_translation = "To translate the text on this Mac, Lanterna downloads:\n{items}\nTotal {total} MB, saved in\n{folder}\nThe text never leaves this Mac."
 setting_translate_auto_hint = "Everything stays on this Mac."
 mac_translation_needs_apple_chip = "needs a Mac with an Apple chip"
 

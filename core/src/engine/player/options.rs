@@ -313,7 +313,7 @@ impl Player {
                     .flatten()
             })
             .collect();
-        crate::speech::sidecar::identical_copies(add, &external, skip)
+        crate::subtitles::sidecar::identical_copies(add, &external, skip)
     }
 
     /// Applies new settings at runtime. Preferred languages and the subtitle mode apply to the next

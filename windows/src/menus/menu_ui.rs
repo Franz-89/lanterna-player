@@ -1,10 +1,12 @@
 //! The context menu on the application side: building its state, anchoring it and running the
 //! chosen action.
 
+use lanterna_core::panels::transcript::Part;
+use lanterna_core::transcript::controller::Input;
 use lanterna_core::{Track, TrackKind};
 use windows::Win32::Foundation::{LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::Win32::UI::WindowsAndMessaging::{EndMenu, PostMessageW};
 
 use crate::app::{App, WM_FILE_PICKED, WM_MENU_REQUEST};
 use crate::controls::osd::Osd;
@@ -64,6 +66,51 @@ impl App {
             align_right: false,
             kind: MenuKind::Context,
         });
+    }
+
+    /// A choice of the transcript panel, above its button.
+    pub(crate) fn request_panel_menu(&mut self, part: Part, kind: MenuKind) {
+        let Some(r) = self.ui.as_ref().and_then(|u| u.transcript_part_px(part)) else {
+            return;
+        };
+        let mut tl = POINT {
+            x: r.x.round() as i32,
+            y: r.y.round() as i32,
+        };
+        let mut br = POINT {
+            x: r.right().round() as i32,
+            y: r.bottom().round() as i32,
+        };
+        // SAFETY: valid points for the conversion.
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut tl);
+            let _ = ClientToScreen(self.hwnd, &mut br);
+        }
+        self.post_menu_request(Anchor {
+            x: tl.x,
+            y: tl.y,
+            avoid: Some(RECT {
+                left: tl.x,
+                top: tl.y,
+                right: br.x,
+                bottom: br.y,
+            }),
+            align_right: false,
+            kind,
+        });
+    }
+
+    /// Takes a menu of the transcript panel off the screen, or out of the queue.
+    pub(crate) fn close_panel_menu(&mut self) {
+        if self.pending_menu.is_some_and(|a| a.kind.of_panel()) {
+            self.pending_menu = None;
+        }
+        if std::mem::take(&mut self.transcript.menu_open) {
+            // SAFETY: ends the menu of this thread, the only one that shows menus.
+            unsafe {
+                let _ = EndMenu();
+            }
+        }
     }
 
     /// Menu opening above the whole bar, horizontally aligned to `id`.
@@ -163,6 +210,7 @@ impl App {
             can_level: self.projection.can_level(),
             pip: self.win.is_pip(),
             casting: self.cast_active(),
+            transcript_open: self.win.panel_height.is_some(),
             // Windows offers to cast an address too, so nothing here depends on it.
             address: false,
             playlist_count: self.folder.map_or(0, |(_, count)| count),
@@ -259,6 +307,13 @@ impl App {
         let anchor = self.pending_menu.take()?;
         let entries = match anchor.kind {
             MenuKind::Cast => menu::build_cast(&self.cast_menu_state()),
+            MenuKind::SpokenLanguage => {
+                menu::build_spoken_languages(self.settings.speech_language.as_deref())
+            }
+            MenuKind::TranscriptLanguage => {
+                let controller = self.transcript.controller();
+                menu::build_transcript_languages(&controller.target(), controller.audio_language())
+            }
             MenuKind::Context => {
                 self.search_before_menu(false);
                 self.subtitle_sync.menu_file = self.info.as_ref().map(|info| info.loaded_at);
@@ -269,11 +324,13 @@ impl App {
             return None;
         }
         self.menu_open = true;
+        self.transcript.menu_open = anchor.kind.of_panel();
         Some((entries, anchor))
     }
 
     pub fn menu_closed(&mut self, action: Option<Action>) {
         self.menu_open = false;
+        self.transcript.menu_open = false;
         self.sync_volume_expand();
         self.sync_bar_tooltip();
         self.activity();
@@ -370,7 +427,9 @@ impl App {
             Action::ToggleKeepSubStyle => self.toggle_keep_sub_style(),
             Action::SpeechToggle => self.speech_toggle(crate::speech::Input::ToggleGeneration),
             Action::TranslateToggle => self.speech_toggle(crate::speech::Input::ToggleTranslation),
+            Action::ToggleTranscript => self.toggle_audio_panel(),
             Action::SpokenLanguage(language) => self.speech_set_language(language),
+            Action::TranscriptLanguage(code) => self.transcript_ask(Input::Translate(code)),
             Action::Repeat(mode) => self.set_repeat(mode),
             Action::PreviousFile => self.execute(Command::PreviousFile),
             Action::NextFile => self.execute(Command::NextFile),

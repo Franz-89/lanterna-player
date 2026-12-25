@@ -33,6 +33,10 @@ extension ControlsController {
         // A press takes the keyboard off the bar, which would otherwise stay up for as long as it has the focus.
         if event.type == .leftMouseDown || event.type == .rightMouseDown { clearBarFocus() }
         if event.type == .leftMouseDown { barPressed() }
+        if handleTranscript(event) {
+            activity()
+            return nil
+        }
         if event.type == .keyDown, hasMedia, series.handleKey(event) { return nil }
         if event.type == .keyDown, handleBarKey(event) { return nil }
         activity()
@@ -48,6 +52,7 @@ extension ControlsController {
         guard spent || pressesAControl else { return false }
         // The gear gives the keyboard back to its button: the mouse closed it, so the focus goes.
         clearBarFocus()
+        if window.audioPanel != nil { transcript.blur() }
         reschedule()
         return true
     }

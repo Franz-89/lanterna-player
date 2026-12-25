@@ -74,6 +74,16 @@ fn every_listed_text_is_in_every_language() {
 }
 
 #[test]
+fn the_words_for_a_run_that_ended_are_in_every_language() {
+    // Only said to a screen reader, so no panel asks for them.
+    for (code, catalog) in catalogs() {
+        for id in ["transcript_done", "transcript_translation_done"] {
+            assert!(catalog.contains_key(id), "{code}: {id}");
+        }
+    }
+}
+
+#[test]
 fn the_close_button_stays_inside_a_narrow_panel() {
     assert_eq!(close_rect(SETTINGS_W).right(), SETTINGS_W - SETTINGS_PAD);
     assert_eq!(close_rect(40.0).x, 0.0);

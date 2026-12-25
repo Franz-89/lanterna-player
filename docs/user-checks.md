@@ -2,6 +2,60 @@
 
 Things Claude cannot do alone: listen, use physical devices, or test the screen reader's voice. Check them off here when done; successful tests should then be recorded in the plan.
 
+## Transcript of an audio file
+
+Open an audio file with speech and press **Transcript** in the bar. Windows was tried on one PC with models already there and a stand-in model for the translation; the Mac and Linux apps have not been run at all.
+
+### Not tried by anyone yet
+
+- [ ] First use on a clean computer: the question names the engine, the model, their sizes and the folder; No downloads nothing; Yes shows the percentage, then the transcript starts. A film afterwards asks nothing. Cut the network during a download: the message is understandable and trying again works.
+- [ ] Translation with the real model (Hy-MT3): read the download question, then check that the text is good, and that every translation sits under its own line (for example an interview from 0:25 to 1:05, and a Korean or Japanese recording). No stray " /" at the end of lines.
+- [ ] Listen to the text of a few recordings: no invented or repeated words, times that match. A song or an instrumental says no speech was found, or nearly so.
+- [ ] After a transcript translation, open a film with automatic translation on: it starts as usual. Stop a film translation from the menu.
+- [ ] Narrator, VoiceOver and Orca read the lines, the message and the buttons, and say when a text or a translation is ready.
+- [ ] Cast with the panel open: the current line follows the TV, Translate and the spoken language are off, and a run at work stops with its text kept.
+- [ ] A real 200 % screen, and a move to a screen with another scale: the panel is sharp and nothing is cut.
+
+### Windows
+
+- [ ] With a recording of an hour or more, drag the window's width and the panel's lower edge by hand: smooth, and the list does not jump.
+- [ ] Save over a read-only file, and copy while another program holds the clipboard: an error shows and the old file stays.
+- [ ] Picture-in-picture and back with the panel open.
+
+### macOS
+
+- [ ] The Transcript button and menu entry show for audio files, not for video or pictures.
+- [ ] Open the panel near the lower edge of the screen, and on a second screen left of or below the main one: the window stays on screen and on that screen.
+- [ ] Drag the lower edge: it stops at the minimum and at the screen; quit and reopen, the height comes back. Drag only the width: the height does not change.
+- [ ] Full screen and back with the panel open; the next audio file keeps it; a video closes it.
+- [ ] On a long file, lines appear while it works, the current one is marked and followed, and scrolling by trackpad and wheel is smooth, without jumps while text arrives.
+- [ ] A file with no speech says so. Press Transcribe with no model, change file, then answer yes: nothing starts.
+- [ ] Translate, show and hide the translation, Stop, choose the spoken language; the translation language comes back after a restart.
+- [ ] Film subtitles still generate and translate, also after a transcript and while one is at work.
+- [ ] Copy; Save as plain text and SRT (the extension follows the pop-up, the folder is the audio's); saving where writing is not allowed shows an error and leaves the old file.
+- [ ] Tab from the bar into the panel and out, arrows, Page, Home, End, Space, Return, Esc; after a mouse click Space is pause again.
+- [ ] Clicks and double clicks on the panel neither move the window nor go full screen; the wheel does not change the volume; a right click does nothing unexpected.
+- [ ] Tooltips on buttons and on a cut message; change the interface language with the panel open.
+- [ ] On an Intel Mac, the panel says that the speech components are not available, not that the file cannot be transcribed.
+
+### Linux
+
+Try X11 and Wayland, and the Flatpak besides a build outside it (only that build can translate).
+
+- [ ] The compact bar has the Transcript button for audio only. Opening grows the window downwards; closing gives back the small height, which cannot be changed by hand.
+- [ ] Resize the open window: the panel follows, and the height comes back after reopening and restarting.
+- [ ] Wayland: tile the window with the panel open, also on a small screen: the panel takes what is left, nothing keeps resizing, and the tiled height is not remembered.
+- [ ] Maximize and full screen with the panel open, then back: hidden in full screen, back afterwards.
+- [ ] Start, Stop, Continue: the percentage shows, lines appear, the playing one is followed; a click on a line jumps there, also while casting.
+- [ ] The spoken language and Translate menus open at their buttons; keys return to the window when they close; a new file closes them.
+- [ ] Tooltips sit above the buttons; the message has one only when it is cut.
+- [ ] Wheel and touchpad over the panel scroll it, not the volume; a press or double click on it does not move the window, pause or go full screen.
+- [ ] Tab from the bar into the panel and out, arrows, Page, Home, End, Enter, Space, Esc; Left and Right seek; Esc returns to the Transcript button.
+- [ ] Copy; save as `.txt` and `.srt`. In the Flatpak the file appears where chosen, also when it replaces a longer one.
+- [ ] Flatpak: choosing a translation says why it cannot, and downloads nothing.
+- [ ] Film subtitles as before; open an audio file after a video and a video after an audio file while a run is at work.
+- [ ] Change the interface language with the panel open; open Settings over it.
+
 ## Start here: macOS and Linux level with Windows
 
 The checks for the features macOS and Linux got last, and for the fixes made on all three apps with them. The boxes to tick are in the linked sections.

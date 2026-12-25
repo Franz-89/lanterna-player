@@ -337,6 +337,8 @@ impl App {
         if outcome.changed {
             self.sync_bar();
         }
+        // The line of the transcript follows the TV.
+        self.transcript_position();
         outcome.changed
     }
 
