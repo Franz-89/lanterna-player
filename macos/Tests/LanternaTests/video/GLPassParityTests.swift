@@ -253,7 +253,7 @@ final class GLPassParityTests: XCTestCase {
         defer { pass.release() }
         let offscreen = try pass.prepare(
             projection: check.projection, videoWidth: Self.pictureSize.width, videoHeight: Self.pictureSize.height,
-            targetWidth: width, targetHeight: height, float: float)
+            targetWidth: width, targetHeight: height, halfFloat: float)
         paintCells(into: offscreen.fbo, width: offscreen.width, height: offscreen.height)
         try pass.draw(
             view: check.view, projection: check.projection, level: true, target: canvas.framebuffer, width: width,
@@ -307,7 +307,7 @@ final class GLPassParityTests: XCTestCase {
         defer { pass.release() }
         let offscreen = try pass.prepare(
             name: name, pictureWidth: Self.editPictureSize.width, pictureHeight: Self.editPictureSize.height,
-            surfaceWidth: UInt32(width), surfaceHeight: UInt32(height), float: float)
+            surfaceWidth: UInt32(width), surfaceHeight: UInt32(height), halfFloat: float)
         paintCells(into: offscreen.fbo, width: offscreen.width, height: offscreen.height)
         try pass.draw(target: canvas.framebuffer, width: width, height: height)
         return canvas.read()

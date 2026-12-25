@@ -81,7 +81,7 @@ impl SphereGlPass {
     }
 
     /// The framebuffer mpv draws the flat picture into for a video of `video_width` x `video_height` pixels shown on
-    /// a target of `target_width` x `target_height`, half-float when `float`.
+    /// a target of `target_width` x `target_height`, half-float when `half_float`.
     pub fn prepare(
         &self,
         projection: Projection,
@@ -89,7 +89,7 @@ impl SphereGlPass {
         video_height: u32,
         target_width: i32,
         target_height: i32,
-        float: bool,
+        half_float: bool,
     ) -> Result<GlOffscreen, LanternaError> {
         let projection = lc::Projection::from(projection);
         let size = sphere_source_size(
@@ -102,7 +102,7 @@ impl SphereGlPass {
             return Err(unsupported("the pass was released".into()));
         };
         // SAFETY: the app has the context current.
-        unsafe { pass.prepare(size, format_of(float)) }
+        unsafe { pass.prepare(size, format_of(half_float)) }
             .map(GlOffscreen::from)
             .map_err(unsupported)
     }
@@ -184,7 +184,7 @@ impl EditGlPass {
         picture_height: u32,
         surface_width: u32,
         surface_height: u32,
-        float: bool,
+        half_float: bool,
     ) -> Result<GlOffscreen, LanternaError> {
         let data = check_pass(
             &name,
@@ -196,7 +196,7 @@ impl EditGlPass {
             return Err(unsupported("the pass was released".into()));
         };
         // SAFETY: the app has the context current.
-        let made = unsafe { state.pass.prepare(&data, format_of(float)) };
+        let made = unsafe { state.pass.prepare(&data, format_of(half_float)) };
         state.data = Some(data);
         made.map(GlOffscreen::from).map_err(unsupported)
     }
