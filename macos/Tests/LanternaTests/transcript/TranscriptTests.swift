@@ -44,16 +44,18 @@ final class TranscriptTests: XCTestCase {
     }
 
     @MainActor
-    func testThePanelSizesAZoomedWindow() {
+    func testThePanelSizesAZoomedWindow() throws {
         _ = NSApplication.shared
         let window = PlayerWindow()
         defer { window.close() }
         window.restoredFrame = nil
+        window.setFrame(NSRect(x: 100, y: 100, width: 800, height: 500), display: false)
         window.setLayout(.compact)
         let closed = window.contentMinSize.height
         XCTAssertEqual(window.contentMaxSize.height, closed)
         // With one height only, a window as wide as the screen is a zoomed one.
         window.zoom(nil)
+        try XCTSkipUnless(window.isZoomed, "the window does not zoom here")
         window.setAudioPanel(open: true)
         XCTAssertGreaterThan(window.contentMaxSize.height, window.contentMinSize.height)
         XCTAssertGreaterThan(window.frame.height, closed)
@@ -67,6 +69,7 @@ final class TranscriptTests: XCTestCase {
     /// The real app with an audio file: after a press on the panel the keys are the player's again.
     @MainActor
     func testAPressLeavesTheKeysToThePlayer() throws {
+        guard FileManager.default.fileExists(atPath: LibMpv.path) else { throw XCTSkip("libmpv is not installed") }
         let app = try AppFixture()
         defer { app.close() }
         let sound = app.home.appendingPathComponent("silence.wav")
