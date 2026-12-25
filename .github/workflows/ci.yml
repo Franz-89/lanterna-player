@@ -301,7 +301,7 @@ jobs:
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         working-directory: linux
-        # Mesa's llvmpipe draws the GL checks of the passes (video/gl_parity.rs) on a surfaceless EGL context; the pictures
+        # Mesa's llvmpipe draws the GL checks of the passes (video/gl_passes.rs) on a surfaceless EGL context; the pictures
         # they compare are uploaded below.
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"

@@ -370,6 +370,15 @@ Work on copies of your photos.
 - [ ] I opens the information panel with the format, size, camera and exposure; a photo with a place says only that it has one, never the coordinates.
 - [ ] Touch and gestures: pinch a photo on a Mac trackpad and on a Linux touch screen or touchpad: the point under the fingers stays still. On Windows a touch screen has no pinch; the wheel and the bar buttons zoom.
 
+## Linux: 360 video and photo edit on the shared passes
+
+Only a real graphics card (not llvmpipe) shows what the software checks cannot: precision, speed and the window sharing the GL context with mpv. Try X11 and Wayland, and the offload path (`LANTERNA_VIDEO=offload`) besides the default one.
+
+- [ ] A 360 video in the window and in full screen: the picture is right side up, not mirrored, with the same colours as before; dragging with the mouse and the keys stays smooth, and so does the zoom.
+- [ ] Play a 360 video whose size differs from the window for a few seconds, then resize the window: the view always fills it. Open a flat video after a 360 one and back: no stripe or stale picture, and the 360 view still works.
+- [ ] A 360 screenshot (view and full frame) is upright and has the picture of the window.
+- [ ] Photo editor preview: crop, curves and colour changes show at once while dragging a slider, without stutter, in the window and in full screen; leaving the editor shows the plain picture.
+
 ## Items still open in the plan that depend on you
 
 - [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.

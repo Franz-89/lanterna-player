@@ -51,6 +51,9 @@ struct Built {
     program: glow::Program,
     vao: glow::VertexArray,
     places: Places,
+    /// The side of the largest offscreen picture: the context's texture limit (read once, when the
+    /// program is built) under [`MAX_SIDE`].
+    limit: i32,
 }
 
 /// The size of the offscreen picture mpv draws for `p`: a cubemap strip has its own, a video of
@@ -130,6 +133,10 @@ impl SpherePass {
         if self.broken {
             return Err("the 360 pass is not available".into());
         }
+        // The usual frame: nothing to make, so no GL call at all.
+        if let Some(held) = self.held(video, format) {
+            return Ok(held);
+        }
         // SAFETY: the caller promises a current context; the state read is written back.
         unsafe {
             let saved = SavedState::save(&self.gl, self.es);
@@ -142,6 +149,15 @@ impl SpherePass {
         }
     }
 
+    /// The offscreen picture when it already has the size and format `video` and `format` ask for.
+    fn held(&self, video: (u32, u32), format: Format) -> Option<Offscreen> {
+        let built = self.built.as_ref()?;
+        let target = self.target.as_ref()?;
+        let (w, h) = texture_size(video, built.limit as u32);
+        (target.size() == (w as i32, h as i32) && target.format() == format)
+            .then(|| target.offscreen())
+    }
+
     /// # Safety
     /// The context must be current.
     unsafe fn make(&mut self, video: (u32, u32), format: Format) -> Result<Offscreen, String> {
@@ -150,16 +166,11 @@ impl SpherePass {
             if self.built.is_none() {
                 self.built = Some(self.build()?);
             }
-            let limit = max_texture_size(&self.gl).min(MAX_SIDE);
-            let (w, h) = texture_size(video, limit as u32);
-            let wanted = (w as i32, h as i32);
-            let held = self
-                .target
-                .as_ref()
-                .is_some_and(|t| t.size() == wanted && t.format() == format);
-            if !held {
+            if self.held(video, format).is_none() {
+                let limit = self.built.as_ref().map_or(1, |b| b.limit);
+                let (w, h) = texture_size(video, limit as u32);
                 self.release_target();
-                self.target = Some(Target::new(&self.gl, wanted, format)?);
+                self.target = Some(Target::new(&self.gl, (w as i32, h as i32), format)?);
             }
         }
         self.target
@@ -304,6 +315,7 @@ impl SpherePass {
                     program,
                     vao,
                     places,
+                    limit: max_texture_size(gl).min(MAX_SIDE),
                 }),
                 Err(e) => {
                     gl.delete_program(program);

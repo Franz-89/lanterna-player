@@ -565,3 +565,50 @@ fn every_view_of_the_checks_shows_the_cells() {
         }
     });
 }
+
+#[test]
+fn a_second_prepare_with_the_same_input_returns_the_same_framebuffer() {
+    on_every_context(|name, context| {
+        let gl = &context.gl;
+        let data = edit_pass_for_checks((64, 64), &Adjustments::default(), SURFACE);
+        let video = (PICTURE.0 as u32, PICTURE.1 as u32);
+        // SAFETY: the context is current on this thread.
+        unsafe {
+            let mut sphere = SpherePass::new(context.proc(), Rows::Either).expect("a pass");
+            let first = sphere.prepare(video, Format::Rgba8).unwrap();
+            let canvas = Canvas::new(gl, 16, 16);
+            let spare = disturb(gl, &canvas);
+            let before = snapshot(gl);
+            assert_eq!(
+                sphere.prepare(video, Format::Rgba8).unwrap(),
+                first,
+                "{name}"
+            );
+            assert_eq!(
+                snapshot(gl),
+                before,
+                "{name}: the sphere pass touched the state"
+            );
+            let bigger = sphere
+                .prepare((video.0 * 2, video.1 * 2), Format::Rgba8)
+                .unwrap();
+            assert_ne!(
+                bigger.size, first.size,
+                "{name}: a new size makes a new picture"
+            );
+            sphere.free();
+
+            let mut edit = EditPreviewPass::new(context.proc()).expect("a pass");
+            let first = edit.prepare(&data, Format::Rgba8).unwrap();
+            assert_eq!(edit.prepare(&data, Format::Rgba8).unwrap(), first, "{name}");
+            assert_eq!(
+                snapshot(gl),
+                before,
+                "{name}: the edit pass touched the state"
+            );
+            edit.free();
+            gl.delete_texture(spare);
+            canvas.delete(gl);
+        }
+    });
+}

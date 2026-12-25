@@ -1,5 +1,5 @@
 //! Test support: a surfaceless EGL context (Mesa's llvmpipe in CI), the few GL calls the checks
-//! need, and the pictures the checks of the passes draw and compare.
+//! need, and the pictures the checks of the passes draw and compare with their references.
 
 use std::ffi::{CStr, c_void};
 use std::path::PathBuf;
@@ -378,37 +378,47 @@ pub(crate) fn borrowed_canvas(fbo: u32, size: (i32, i32)) -> Canvas {
     }
 }
 
-/// How two pictures differ.
+/// How a picture differs from its reference.
 #[derive(Debug)]
 pub(crate) struct Difference {
     /// The largest difference of a channel value.
     pub(crate) most: u8,
-    /// Channel values that are not equal, over all channel values.
+    /// The share of the pixels with a channel that differs by more than one step.
     pub(crate) share: f64,
 }
 
 pub(crate) fn difference(a: &[u8], b: &[u8]) -> Difference {
     assert_eq!(a.len(), b.len());
-    let (mut most, mut unequal) = (0u8, 0usize);
-    for (x, y) in a.iter().zip(b) {
-        let d = x.abs_diff(*y);
+    let (mut most, mut over) = (0u8, 0usize);
+    for (x, y) in a.chunks(4).zip(b.chunks(4)) {
+        let d = x
+            .iter()
+            .zip(y)
+            .map(|(p, q)| p.abs_diff(*q))
+            .max()
+            .unwrap_or(0);
         most = most.max(d);
-        unequal += usize::from(d != 0);
+        over += usize::from(d > 1);
     }
     Difference {
         most,
-        share: unequal as f64 / a.len().max(1) as f64,
+        share: over as f64 / (a.len() / 4).max(1) as f64,
     }
 }
 
-/// Where the checks write the old, the new and the difference picture: `LANTERNA_GL_PARITY_OUT`,
-/// else a folder under the temporary one.
-pub(crate) fn output_dir() -> PathBuf {
+/// Where the checks write the new, the reference and the difference picture:
+/// `LANTERNA_GL_PARITY_OUT`, else a folder under the temporary one.
+fn output_dir() -> PathBuf {
     let dir = std::env::var_os("LANTERNA_GL_PARITY_OUT")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("lanterna-gl-parity"));
     std::fs::create_dir_all(&dir).expect("an output folder");
     dir
+}
+
+/// The reference pictures of the checks, shared with the core's test fixtures.
+fn reference_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/gl_pass/linux")
 }
 
 /// Writes `pixels` (RGBA, first row at the bottom) as a PNG with the top row first.
@@ -425,12 +435,29 @@ fn write_png(path: &std::path::Path, size: (i32, i32), pixels: &[u8]) {
         .expect("a PNG");
 }
 
-/// Saves `name`-old, -new and -diff (the difference times 32, opaque) under [`output_dir`].
-pub(crate) fn save_comparison(name: &str, size: (i32, i32), old: &[u8], new: &[u8]) {
+/// Reads an 8-bit RGBA PNG as `write_png` writes it: RGBA, first row at the bottom.
+fn read_png(path: &std::path::Path) -> Result<((i32, i32), Vec<u8>), String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .map_err(|e| e.to_string())?;
+    let mut buffer = vec![0u8; reader.output_buffer_size().ok_or("a PNG too large")?];
+    let info = reader.next_frame(&mut buffer).map_err(|e| e.to_string())?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return Err(format!("{}: not an 8-bit RGBA picture", path.display()));
+    }
+    buffer.truncate(info.buffer_size());
+    let row = info.width as usize * 4;
+    let bottom_first: Vec<u8> = buffer.chunks(row).rev().flatten().copied().collect();
+    Ok(((info.width as i32, info.height as i32), bottom_first))
+}
+
+/// Saves `name`-new, -reference and -diff (the difference times 32, opaque) under [`output_dir`].
+fn save_comparison(name: &str, size: (i32, i32), reference: &[u8], new: &[u8]) {
     let dir = output_dir();
-    write_png(&dir.join(format!("{name}-old.png")), size, old);
     write_png(&dir.join(format!("{name}-new.png")), size, new);
-    let diff: Vec<u8> = old
+    write_png(&dir.join(format!("{name}-reference.png")), size, reference);
+    let diff: Vec<u8> = reference
         .chunks(4)
         .zip(new.chunks(4))
         .flat_map(|(a, b)| {
@@ -441,23 +468,39 @@ pub(crate) fn save_comparison(name: &str, size: (i32, i32), old: &[u8], new: &[u
     write_png(&dir.join(format!("{name}-diff.png")), size, &diff);
 }
 
-/// The most that two draws of the same picture through the same driver may differ: the old and the
-/// new pass compile the same text and set the same values, so the result is expected to be
-/// identical; one step of a channel is allowed for a driver that rounds a uniform differently, and
-/// no more than 0.1 percent of the values may differ at all.
-pub(crate) const MOST: u8 = 1;
-pub(crate) const SHARE: f64 = 0.001;
+/// The most that a pass may differ from its reference picture: llvmpipe of another Mesa version
+/// rounds a little differently, and the ES flavour differs from the desktop one by a step in the
+/// edit colours and curves. No channel may be off by more than [`MOST`], and no more than
+/// [`SHARE`] of the pixels by more than one step.
+pub(crate) const MOST: u8 = 3;
+pub(crate) const SHARE: f64 = 0.002;
 
-/// Fails unless `old` and `new` agree within [`MOST`] and [`SHARE`]; saves the pictures first, so
-/// they are there to look at also when it fails.
+/// Fails unless `new` agrees with the reference picture `name` within [`MOST`] and [`SHARE`]; the
+/// pictures are saved first, so they are there to look at also when it fails. With
+/// `LANTERNA_UPDATE_GOLDEN` set, the desktop flavour rewrites the reference instead (the ES one is
+/// still compared with it).
 #[track_caller]
-pub(crate) fn assert_same(name: &str, size: (i32, i32), old: &[u8], new: &[u8]) {
-    save_comparison(name, size, old, new);
-    let d = difference(old, new);
-    eprintln!("{name}: most {} share {:.5}", d.most, d.share);
+pub(crate) fn assert_matches_reference(name: &str, flavour: Flavour, size: (i32, i32), new: &[u8]) {
+    let path = reference_dir().join(format!("{name}.png"));
+    if flavour == Flavour::Core32 && std::env::var_os("LANTERNA_UPDATE_GOLDEN").is_some() {
+        std::fs::create_dir_all(reference_dir()).expect("a fixture folder");
+        write_png(&path, size, new);
+    }
+    let label = format!("{name}-{}", flavour.name());
+    let (reference_size, reference) = read_png(&path).unwrap_or_else(|e| {
+        save_comparison(&label, size, new, new);
+        panic!("{label}: no reference picture ({e}); LANTERNA_UPDATE_GOLDEN=1 writes it")
+    });
+    assert_eq!(
+        reference_size, size,
+        "{label}: the reference has another size"
+    );
+    save_comparison(&label, size, &reference, new);
+    let d = difference(&reference, new);
+    eprintln!("{label}: most {} share {:.5}", d.most, d.share);
     assert!(
         d.most <= MOST && d.share <= SHARE,
-        "{name}: the new pass differs from the old one: {d:?}"
+        "{label}: the picture differs from its reference: {d:?}"
     );
 }
 

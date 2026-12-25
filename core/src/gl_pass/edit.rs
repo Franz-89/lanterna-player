@@ -16,6 +16,8 @@ use crate::image::edit::{CURVE_TABLE_SIZE, EditPass, edit_pass_glsl};
 struct Built {
     program: glow::Program,
     vao: glow::VertexArray,
+    /// The context's texture limit, read once when the program is built.
+    limit: i32,
     tex: Option<glow::UniformLocation>,
     curves: Option<glow::UniformLocation>,
     target: Option<glow::UniformLocation>,
@@ -84,6 +86,10 @@ impl EditPreviewPass {
         if self.broken {
             return Err("the edit pass is not available".into());
         }
+        // The usual frame: the picture and the curves are as wanted, so no GL call at all.
+        if let Some(held) = self.held(data, format) {
+            return Ok(held);
+        }
         // SAFETY: the caller promises a current context; the state read is written back.
         unsafe {
             let saved = SavedState::save(&self.gl, self.es);
@@ -96,6 +102,24 @@ impl EditPreviewPass {
         }
     }
 
+    /// The size of the offscreen picture for `data`: its own, capped at the context's limit.
+    fn wanted(built: &Built, data: &EditPass) -> (i32, i32) {
+        let side = |v: u32| i32::try_from(v).unwrap_or(i32::MAX).clamp(1, built.limit);
+        (side(data.picture.0), side(data.picture.1))
+    }
+
+    /// The offscreen picture when it has the size and format `data` and `format` ask for and the
+    /// curve texture shows the table of `data`.
+    fn held(&self, data: &EditPass, format: Format) -> Option<Offscreen> {
+        let built = self.built.as_ref()?;
+        let target = self.target.as_ref()?;
+        let curves = self.curves.as_ref()?;
+        (target.size() == Self::wanted(built, data)
+            && target.format() == format
+            && Arc::ptr_eq(&curves.shown, &data.curves))
+        .then(|| target.offscreen())
+    }
+
     /// # Safety
     /// The context must be current.
     unsafe fn make(&mut self, data: &EditPass, format: Format) -> Result<Offscreen, String> {
@@ -104,9 +128,10 @@ impl EditPreviewPass {
             if self.built.is_none() {
                 self.built = Some(self.build()?);
             }
-            let limit = max_texture_size(&self.gl);
-            let side = |v: u32| i32::try_from(v).unwrap_or(i32::MAX).clamp(1, limit);
-            let wanted = (side(data.picture.0), side(data.picture.1));
+            let wanted = self
+                .built
+                .as_ref()
+                .map_or((1, 1), |b| Self::wanted(b, data));
             let held = self
                 .target
                 .as_ref()
@@ -291,6 +316,7 @@ impl EditPreviewPass {
             Ok(Built {
                 program,
                 vao,
+                limit: max_texture_size(gl),
                 tex: at("uTex"),
                 curves: at("uCurves"),
                 target: at("uTarget"),

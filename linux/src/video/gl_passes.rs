@@ -1,8 +1,10 @@
-//! The passes of core (`lanterna_core::gl_pass`) against the passes of this app, drawn on a software
-//! GL context (llvmpipe in CI): the same synthetic picture goes through the old pass and the new
-//! one, into two framebuffers of the same size, and the pixels are compared. Desktop GL 3.2 core
-//! and OpenGL ES 3.0 both run. The pictures are saved for a person to look at (see
-//! `gl_test::output_dir`), also when a comparison fails.
+//! The passes of the app on a software GL context (llvmpipe in CI): the sphere pass as the video
+//! paths use it (the wrapper in `view360::sphere` over core's pass) and the edit preview pass of
+//! `lanterna_core::gl_pass`. A synthetic picture goes through each, the result is compared with a
+//! reference picture kept in `core/tests/fixtures/gl_pass/linux` (see `gl_test::assert_matches_reference`),
+//! and the GL state each pass must give back is checked. Desktop GL 3.2 core and OpenGL ES 3.0 both
+//! run. The pictures are saved for a person to look at (see `gl_test::output_dir`), also when a
+//! comparison fails.
 
 use std::ffi::c_void;
 
@@ -15,23 +17,27 @@ use lanterna_core::video360::projection::{IDENTITY, Rotation};
 use lanterna_core::video360::shader::SphereUniforms;
 use lanterna_core::video360::view360::level_rotation;
 
-use super::edit_pass::EditPassGl;
 use super::gl_test::*;
-use crate::view360::sphere::SpherePass as OldSpherePass;
+use crate::view360::sphere::SpherePass as AppSpherePass;
 
 const TARGET: (i32, i32) = (320, 160);
 
-/// What the old pass is given for a check: the rotation that levels the picture, as the player
-/// hands it (the identity when the picture has none).
+/// The rotation that levels the picture of a check, as the player hands it (the identity when the
+/// picture has none).
 fn level_of(check: &SphereCheck) -> Rotation {
     level_rotation(&check.projection, true).unwrap_or(IDENTITY)
 }
 
-/// The old pass of this app: draws the synthetic picture through `flat` and projects it.
-fn old_sphere(context: &TestContext, case: &SphereCheck, video: (u32, u32)) -> Vec<u8> {
+fn proc(context: &TestContext) -> impl FnMut(&str) -> *const c_void + '_ {
+    |name| context.loader.address(name) as *const c_void
+}
+
+/// The sphere pass of the app draws the synthetic picture through its `flat` closure, as mpv would,
+/// and projects it. A stereo picture is one eye, as mpv crops it.
+fn app_sphere(context: &TestContext, case: &SphereCheck, video: (u32, u32)) -> Vec<u8> {
     let gl = &context.gl;
     let canvas = Canvas::new(gl, TARGET);
-    let mut pass = OldSpherePass::new(&context.loader).expect("the old pass");
+    let mut pass = AppSpherePass::new(&context.loader).expect("the pass");
     pass.render(
         (case.view, case.projection, level_of(case)),
         video,
@@ -43,57 +49,31 @@ fn old_sphere(context: &TestContext, case: &SphereCheck, video: (u32, u32)) -> V
             Ok(())
         },
     )
-    .expect("the old pass draws");
+    .expect("the pass draws");
     let pixels = canvas.read(gl);
     pass.free();
     canvas.delete(gl);
     pixels
 }
 
-fn proc(context: &TestContext) -> impl FnMut(&str) -> *const c_void + '_ {
-    |name| context.loader.address(name) as *const c_void
-}
-
-/// The new pass of core, given what the old one is given. A stereo picture is one eye, as mpv
-/// crops it for this app.
-fn new_sphere(context: &TestContext, case: &SphereCheck, video: (u32, u32)) -> Vec<u8> {
-    let gl = &context.gl;
-    let canvas = Canvas::new(gl, TARGET);
-    let u = SphereUniforms::new(&case.view, &case.projection, level_of(case), true);
-    // SAFETY: the context is current on this thread and `proc` answers for it.
-    unsafe {
-        let mut pass = SpherePass::new(proc(context), Rows::Either).expect("the new pass");
-        let source = sphere_source_size(&case.projection, video, TARGET);
-        let offscreen = pass.prepare(source, Format::Rgba8).expect("prepare");
-        paint_cells(gl, &borrowed_canvas(offscreen.fbo, offscreen.size));
-        pass.draw(&u, canvas.fbo, TARGET, case.flip).expect("draw");
-        let pixels = canvas.read(gl);
-        pass.free();
-        canvas.delete(gl);
-        pixels
-    }
-}
-
 #[test]
-fn the_new_sphere_pass_draws_what_the_old_one_does() {
+fn every_view_of_the_sphere_pass_matches_its_reference() {
     for flavour in Flavour::ALL {
         let Some(context) = context_or_skip(flavour) else {
             continue;
         };
         for case in sphere_checks() {
             // Every sample plays as one 1920 x 960 picture; the cubemap has its own size.
-            let video = (1920, 960);
-            let old = old_sphere(&context, &case, video);
-            let new = new_sphere(&context, &case, video);
-            let name = format!("sphere-{}-{}", case.name, flavour.name());
-            assert_same(&name, TARGET, &old, &new);
+            let pixels = app_sphere(&context, &case, (1920, 960));
+            let name = format!("sphere-{}", case.name);
+            assert_matches_reference(&name, flavour, TARGET, &pixels);
             assert!(
-                colours_in(&new) >= 3,
+                colours_in(&pixels) >= 3,
                 "{name}: the picture shows almost nothing"
             );
             if case.name == "equirect" {
                 // Looking 20 degrees right and 25 up: the blue cell of the top row.
-                let centre = pixel(&new, TARGET.0, TARGET.0 / 2, TARGET.1 / 2);
+                let centre = pixel(&pixels, TARGET.0, TARGET.0 / 2, TARGET.1 / 2);
                 let want = CHECK_CELLS[0][2];
                 assert!(
                     (0..3).all(|k| centre[k].abs_diff(want[k]) <= 8),
@@ -101,6 +81,43 @@ fn the_new_sphere_pass_draws_what_the_old_one_does() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn the_sphere_pass_of_the_app_frees_its_picture_on_request() {
+    for flavour in Flavour::ALL {
+        let Some(context) = context_or_skip(flavour) else {
+            continue;
+        };
+        let gl = &context.gl;
+        let case = &sphere_checks()[0];
+        let canvas = Canvas::new(gl, TARGET);
+        let mut pass = AppSpherePass::new(&context.loader).expect("the pass");
+        assert!(!pass.has_target(), "{}", flavour.name());
+        let draw = |pass: &mut AppSpherePass| {
+            pass.render(
+                (case.view, case.projection, level_of(case)),
+                (1920, 960),
+                canvas.fbo as i32,
+                TARGET,
+                false,
+                |fbo, w, h| {
+                    paint_cells(gl, &borrowed_canvas(fbo as u32, (w, h)));
+                    Ok(())
+                },
+            )
+        };
+        draw(&mut pass).expect("the first draw");
+        assert!(pass.has_target(), "{}", flavour.name());
+        pass.release_target();
+        assert!(!pass.has_target(), "{}", flavour.name());
+        // A draw makes the picture again; a new file generation leaves a working pass as it is.
+        draw(&mut pass).expect("the draw after the release");
+        pass.sync_generation(1);
+        assert!(!pass.is_broken(), "{}", flavour.name());
+        pass.free();
+        canvas.delete(gl);
     }
 }
 
@@ -167,7 +184,7 @@ fn disturb(gl: &Gl, canvas: &Canvas) {
 }
 
 #[test]
-fn the_new_sphere_pass_gives_the_gl_state_back() {
+fn the_sphere_pass_gives_the_gl_state_back() {
     for flavour in Flavour::ALL {
         let Some(context) = context_or_skip(flavour) else {
             continue;
@@ -180,8 +197,9 @@ fn the_new_sphere_pass_gives_the_gl_state_back() {
         let u = SphereUniforms::new(&case.view, &case.projection, level_of(case), true);
         // SAFETY: the context is current on this thread and `proc` answers for it.
         unsafe {
-            let mut pass = SpherePass::new(proc(&context), Rows::Either).expect("the new pass");
-            let offscreen = pass.prepare((1920, 960), Format::Rgba8).expect("prepare");
+            let mut pass = SpherePass::new(proc(&context), Rows::Either).expect("the pass");
+            let source = sphere_source_size(&case.projection, (1920, 960), TARGET);
+            let offscreen = pass.prepare(source, Format::Rgba8).expect("prepare");
             assert_eq!(state(gl), before, "{}: after prepare", flavour.name());
             paint_cells(gl, &borrowed_canvas(offscreen.fbo, offscreen.size));
             let mid = state(gl);
@@ -196,7 +214,7 @@ fn the_new_sphere_pass_gives_the_gl_state_back() {
 const SURFACE: (i32, i32) = (128, 128);
 
 #[test]
-fn the_new_edit_pass_draws_what_the_old_one_does() {
+fn every_edit_of_the_edit_pass_matches_its_reference() {
     for flavour in Flavour::ALL {
         let Some(context) = context_or_skip(flavour) else {
             continue;
@@ -209,36 +227,23 @@ fn the_new_edit_pass_draws_what_the_old_one_does() {
                     &adjustments,
                     (SURFACE.0 as u32, SURFACE.1 as u32),
                 );
-                let name = format!(
-                    "edit-{label}{}-{}",
-                    if flip { "-flip" } else { "" },
-                    flavour.name()
-                );
+                let name = format!("edit-{label}{}", if flip { "-flip" } else { "" });
                 let canvas = Canvas::new(gl, SURFACE);
-                let mut old = EditPassGl::new(&context.loader).expect("the old pass");
-                assert!(old.build(), "{name}: the old pass does not build");
-                old.draw(&data, canvas.fbo as i32, SURFACE, flip, |fbo, w, h| {
-                    paint_cells(gl, &borrowed_canvas(fbo as u32, (w, h)));
-                    Ok(())
-                })
-                .expect("a pass")
-                .expect("the old pass draws");
-                let before = canvas.read(gl);
-                old.free();
-                let other = Canvas::new(gl, SURFACE);
                 // SAFETY: the context is current on this thread and `proc` answers for it.
-                let after = unsafe {
-                    let mut pass = EditPreviewPass::new(proc(&context)).expect("the new pass");
+                let pixels = unsafe {
+                    let mut pass = EditPreviewPass::new(proc(&context)).expect("the pass");
                     let offscreen = pass.prepare(&data, Format::Rgba8).expect("prepare");
                     paint_cells(gl, &borrowed_canvas(offscreen.fbo, offscreen.size));
-                    pass.draw(&data, other.fbo, SURFACE, flip).expect("draw");
+                    pass.draw(&data, canvas.fbo, SURFACE, flip).expect("draw");
                     pass.free();
-                    other.read(gl)
+                    canvas.read(gl)
                 };
-                assert_same(&name, SURFACE, &before, &after);
-                assert!(colours_in(&after) >= 2, "{name}: the picture shows nothing");
+                assert_matches_reference(&name, flavour, SURFACE, &pixels);
+                assert!(
+                    colours_in(&pixels) >= 2,
+                    "{name}: the picture shows nothing"
+                );
                 canvas.delete(gl);
-                other.delete(gl);
             }
         }
         // A neutral edit leaves the cells where they are: the top left cell is the red one, in
@@ -247,7 +252,7 @@ fn the_new_edit_pass_draws_what_the_old_one_does() {
         let canvas = Canvas::new(gl, SURFACE);
         // SAFETY: as above.
         let pixels = unsafe {
-            let mut pass = EditPreviewPass::new(proc(&context)).expect("the new pass");
+            let mut pass = EditPreviewPass::new(proc(&context)).expect("the pass");
             let offscreen = pass.prepare(&data, Format::Rgba8).expect("prepare");
             paint_cells(gl, &borrowed_canvas(offscreen.fbo, offscreen.size));
             pass.draw(&data, canvas.fbo, SURFACE, false).expect("draw");
@@ -265,7 +270,7 @@ fn the_new_edit_pass_draws_what_the_old_one_does() {
 }
 
 #[test]
-fn the_new_edit_pass_gives_the_gl_state_back() {
+fn the_edit_pass_gives_the_gl_state_back() {
     for flavour in Flavour::ALL {
         let Some(context) = context_or_skip(flavour) else {
             continue;
@@ -277,13 +282,24 @@ fn the_new_edit_pass_gives_the_gl_state_back() {
         let before = state(gl);
         // SAFETY: the context is current on this thread and `proc` answers for it.
         unsafe {
-            let mut pass = EditPreviewPass::new(proc(&context)).expect("the new pass");
+            let mut pass = EditPreviewPass::new(proc(&context)).expect("the pass");
             let offscreen = pass.prepare(&data, Format::Rgba8).expect("prepare");
             assert_eq!(state(gl), before, "{}: after prepare", flavour.name());
             paint_cells(gl, &borrowed_canvas(offscreen.fbo, offscreen.size));
             let mid = state(gl);
             pass.draw(&data, canvas.fbo, SURFACE, false).expect("draw");
             assert_eq!(state(gl), mid, "{}: after draw", flavour.name());
+            // The next frame needs no GL call and gives the same picture.
+            assert_eq!(
+                pass.prepare(&data, Format::Rgba8).expect("prepare again"),
+                offscreen
+            );
+            assert_eq!(
+                state(gl),
+                mid,
+                "{}: after the second prepare",
+                flavour.name()
+            );
             pass.free();
         }
     }
