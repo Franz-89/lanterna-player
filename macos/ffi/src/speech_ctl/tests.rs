@@ -58,9 +58,10 @@ impl PlayerListener for Window {
     fn on_model_refused(&self, _: Option<String>) {}
 }
 
-struct Host {
+pub(crate) struct Host {
     settings: Mutex<Settings>,
-    said: Mutex<Vec<SpeechMessage>>,
+    pub(crate) said: Mutex<Vec<SpeechMessage>>,
+    pub(crate) changed: Mutex<Vec<bool>>,
 }
 
 impl SpeechHost for Host {
@@ -88,16 +89,20 @@ impl SpeechHost for Host {
     fn auto_ask(&self, _: u64, _: String, _: String) {}
     fn auto_withdraw(&self, _: u64) {}
     fn working_changed(&self, _: bool) {}
+    fn transcript_changed(&self, another_file: bool) {
+        lock(&self.changed).push(another_file);
+    }
+    fn transcript_announce(&self, _: String) {}
 }
 
 /// The number of the file load is one for the whole application: one player at a time.
 static ONE: Mutex<()> = Mutex::new(());
 
-struct Bench {
-    dir: tempfile::TempDir,
+pub(crate) struct Bench {
+    pub(crate) dir: tempfile::TempDir,
     player: Arc<Player>,
-    host: Arc<Host>,
-    controller: Arc<SpeechController>,
+    pub(crate) host: Arc<Host>,
+    pub(crate) controller: Arc<SpeechController>,
     window: Arc<Mutex<Option<Arc<SpeechController>>>>,
     loaded: mpsc::Receiver<MediaInfo>,
     tracks: Arc<Mutex<Vec<Track>>>,
@@ -113,7 +118,7 @@ impl Drop for Bench {
 }
 
 /// Ten seconds of silence.
-fn write_sound(path: &Path) {
+pub(crate) fn write_sound(path: &Path) {
     let samples = vec![0u8; 8000 * 2 * 10];
     let mut wav = b"RIFF".to_vec();
     wav.extend((36 + samples.len() as u32).to_le_bytes());
@@ -134,7 +139,7 @@ fn write_sound(path: &Path) {
     std::fs::write(path, wav).unwrap();
 }
 
-fn bench() -> Option<Bench> {
+pub(crate) fn bench() -> Option<Bench> {
     let mpv = std::env::var("LANTERNA_MPV_DLL")
         .unwrap_or_else(|_| "/opt/homebrew/lib/libmpv.2.dylib".into());
     if !Path::new(&mpv).exists() {
@@ -171,6 +176,7 @@ fn bench() -> Option<Bench> {
     let host = Arc::new(Host {
         settings: Mutex::new(settings),
         said: Mutex::default(),
+        changed: Mutex::default(),
     });
     let dirs = Dirs {
         models: dir.path().join("models"),
@@ -194,7 +200,7 @@ fn bench() -> Option<Bench> {
 
 impl Bench {
     /// Subtitles generated earlier for `media`, up to its first five seconds.
-    fn saved_for(&self, media: &Path) {
+    pub(crate) fn saved_for(&self, media: &Path) {
         let key = cache_key_for_file(media, 0, "auto").unwrap();
         let folder = self.dir.path().join("subtitles");
         let mut cache = SubtitleCache::open(&folder, &key, media);
@@ -206,7 +212,7 @@ impl Bench {
         cache.add_chunk((0.0, 5.0), vec![cue]).unwrap();
     }
 
-    fn open(&self, media: &Path) {
+    pub(crate) fn open(&self, media: &Path) {
         self.controller.opening();
         lock(&self.tracks).clear();
         self.player
@@ -217,12 +223,13 @@ impl Bench {
             path: info.path,
             duration: info.duration,
             speech: true,
+            transcript: true,
             tracks: info.tracks,
         });
         self.controller.state_changed();
     }
 
-    fn wait(&self, what: &str, done: impl Fn(&Bench) -> bool) {
+    pub(crate) fn wait(&self, what: &str, done: impl Fn(&Bench) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !done(self) {
             assert!(

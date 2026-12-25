@@ -27,7 +27,6 @@ fn video() -> BarFacts {
         gear_open: true,
         cast_available: false,
         casting: false,
-        transcript_available: false,
         transcript_open: false,
         fullscreen: false,
         show_remaining: true,

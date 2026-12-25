@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var startupNotice: String?
     /// The width of the audio window the user chose last time, kept next to the settings.
     let audioWidth = RememberedAudioWidth(directory: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
+    let audioPanelHeight = RememberedPanelHeight(directory: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
     /// The address sheet is on screen.
     var addressSheetOpen = false
     /// Counts the requests to open something: an answer or a lookup that belongs to an older one is dropped.
@@ -171,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func flushFiles() {
         AppSettingsFile.flush()
         audioWidth.flush()
+        audioPanelHeight.flush()
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { nowPlaying?.dockMenu() }
@@ -212,6 +214,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls.view.frame = root.bounds
         root.addSubview(controls.view)
         window.onAudioWidthChosen = { [audioWidth] width in audioWidth.save(width) }
+        window.rememberedPanelHeight = { [audioPanelHeight] in audioPanelHeight.height() }
+        window.onAudioPanelChosen = { [audioPanelHeight] height in audioPanelHeight.save(height) }
         controls.onSettingsProgress = { [weak self] progress in self?.empty.alphaValue = SettingsLayout.emptyDim(progress: progress) }
         controls.onLanguageChanged = { [weak self] in self?.languageChanged() }
         controls.onSettingChanged = { [weak self] row in self?.settingChanged(row) }

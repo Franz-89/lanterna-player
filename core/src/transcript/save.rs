@@ -58,11 +58,22 @@ pub fn suggested_name(media: &Path, format: Format) -> String {
 /// Writes `lines` to `path` as UTF-8, in the format of its extension; `translations` as in
 /// [`to_txt`] and [`to_srt`]. When the write fails, a file already there is left as it was.
 pub fn save(path: &Path, lines: &[Line], translations: bool) -> std::io::Result<()> {
-    let text = match format_of(path) {
+    let text = text_for(path, lines, translations);
+    write_atomic(path, text.as_bytes()).map_err(std::io::Error::other)
+}
+
+/// As [`save`], writing into the file itself: for a path lent by a file portal, where the folder
+/// holds nothing but that file and a temporary one beside it may never reach the disk. A write
+/// that fails can leave the file incomplete.
+pub fn save_in_place(path: &Path, lines: &[Line], translations: bool) -> std::io::Result<()> {
+    std::fs::write(path, text_for(path, lines, translations))
+}
+
+fn text_for(path: &Path, lines: &[Line], translations: bool) -> String {
+    match format_of(path) {
         Format::Txt => to_txt(lines, translations),
         Format::Srt => to_srt(lines, translations),
-    };
-    write_atomic(path, text.as_bytes()).map_err(std::io::Error::other)
+    }
 }
 
 #[cfg(test)]

@@ -52,7 +52,7 @@ fn the_messages_are_filled_and_an_unknown_failure_names_no_subtitles() {
     );
     assert_eq!(
         message_text(Message::Failed(Fail::Disk)),
-        "Could not transcribe the audio — Download failed: cannot write to the disk"
+        "Could not transcribe the audio — Cannot write to the disk: check the free space"
     );
     assert_eq!(
         message_text(Message::Failed(Fail::Unknown)),

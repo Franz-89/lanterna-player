@@ -5,9 +5,9 @@ description: The Win32 side of the transcript of an audio file - the window that
 tags: [speech, transcript, windows, panel, audio]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:00:52+01:00
+timestamp: 2026-12-25T02:47:53+01:00
 covers: [windows/src/transcript.rs, windows/src/transcript/**]
-src_hash: 05904fc58563
+src_hash: 2a6bdbc34d5b
 ---
 PURPOSE: show and drive the transcript (features/transcript) on Windows, under the compact audio player (features/audio-mode).
 ENTRY: `windows/src/transcript.rs` (`TranscriptUi`: the core `Controller`; `impl App`: `transcript_loaded/closed/state/event/surroundings`, `transcript_do`, `transcript_refresh`, `transcript_changed`, `transcript_outcome`)
@@ -35,9 +35,9 @@ RULES:
 - The message has a tooltip only when it is cut (`message_tooltip`).
 - The save dialog opens in the folder of the audio file.
 - UI Automation finds and invokes nothing of the panel under Settings or the playlist.
-- A file is told again for a late length only with the load number the controller counts by (`Loads`): while another opens, not at all.
+- A file is told again for a late length only with the load number the controller counts by (`shell::Loads`): while another opens, not at all. Load counting, news, the kept language and announcements are core `transcript::shell`.
 - A failure is said as `transcript_failed` and the reason in the words of the subtitles, none for an unknown one.
 GOTCHAS:
-- The save dialog blocks its thread, so the text to write is taken before it opens. With the panel closed meanwhile, the result shows as a pill over the player.
+- The save dialog blocks its thread, so the text to write is taken before it opens. With the panel closed meanwhile, the result shows as a pill over the player, with the severity of `Notice::severity` (a failure is an error).
 CHANGE: what happens when → core `transcript/controller`; what the panel shows → core `panels/transcript`; drawing → `transcript/draw.rs`. Verify: `cargo test -p lanterna transcript`; pictures with `LANTERNA_TRANSCRIPT_SHOTS=<folder> cargo test -p lanterna the_transcript_looks_right -- --ignored`; the time of a resize with `cargo test --release -p lanterna resizing_the_transcript -- --ignored --nocapture`.
 SEE: features/transcript, features/speech-ui-windows, features/audio-mode, features/accessibility, features/dialogs, features/menus

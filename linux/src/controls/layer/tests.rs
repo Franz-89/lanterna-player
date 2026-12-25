@@ -139,6 +139,7 @@ pub(crate) fn render_png(dir: &str) {
                 title: "A song title".into(),
                 details: "The Artist \u{b7} The Album".into(),
                 cover: None,
+                panel: false,
             }),
             ..Model::default()
         };

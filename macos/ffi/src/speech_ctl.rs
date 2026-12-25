@@ -3,6 +3,10 @@
 //! only draws: Swift reports the playback (`opening`, `loaded`, `tracks_changed`, `state_changed`),
 //! reads `menu_state`, and implements [`SpeechHost`] to show messages and questions.
 //!
+//! The transcript of an audio file (`crate::transcript`) lives here too: the two features share the runner,
+//! the events and the questions, each is told whether the other uses the models, and an event goes to the one
+//! that started its run.
+//!
 //! Threading: every method can be called from any thread; the host is called from any thread too and
 //! must hop to the main thread itself. What the controller asks for goes into a queue in the order it
 //! was decided, and one thread at a time carries it out with nothing locked, so the host may call back.
@@ -18,9 +22,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use lanterna_core as lc;
 use lanterna_core::speech::catalog;
 use lanterna_core::subtitles::controller::{
-    Abilities, Action, Controller, Input, Media, Playback, PlayerWork, Surroundings, TrackTitle,
+    Abilities, Action, Change, Controller, Input, Media, Notice, Playback, PlayerWork,
+    Surroundings, TrackTitle,
 };
 use lanterna_core::subtitles::driver::{Driver, PlayerJob};
+use lanterna_core::transcript::controller as transcript;
+use lanterna_core::transcript::controller::Owner;
+use lanterna_core::transcript::shell::keep_language;
 
 mod hardware;
 mod messages;
@@ -29,19 +37,23 @@ mod types;
 pub use hardware::*;
 pub use types::*;
 
+pub(crate) use messages::message as message_for;
+
 use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::platform::MacPlatform;
 use crate::speech::{
     self, AskKind, Dirs, Events, Fail, Phase, Question, SpeechEvent, TPhase, TranslateEvent,
 };
+use crate::transcript::{Panel, Saving, Transcription};
 use crate::{Player, Settings, Track};
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-struct State {
+pub(crate) struct State {
     controller: Controller,
+    pub(crate) transcript: Transcription,
     driver: Driver<MacPlatform>,
     panel_open: bool,
 }
@@ -49,9 +61,16 @@ struct State {
 /// What is to be done, in the order it was decided.
 #[derive(Default)]
 struct Todo {
-    actions: VecDeque<Action>,
+    actions: VecDeque<Task>,
     /// A thread is carrying one out, and goes on with the rest.
     busy: bool,
+}
+
+enum Task {
+    Subtitles(Action),
+    Transcript(transcript::Action),
+    /// The transcript is of another file now.
+    AnotherFile,
 }
 
 /// Whoever carries out the actions lets the next one do it, also after a panic.
@@ -66,11 +85,14 @@ impl Drop for Turn<'_> {
 /// A command for the player, with the title of the track it adds.
 type Job = (PlayerJob<MacPlatform>, String);
 
-struct Shared {
-    player: Arc<lc::Player>,
-    host: Arc<dyn SpeechHost>,
+pub(crate) struct Shared {
+    pub(crate) player: Arc<lc::Player>,
+    pub(crate) host: Arc<dyn SpeechHost>,
     events: Arc<Events>,
-    state: Mutex<State>,
+    pub(crate) state: Mutex<State>,
+    /// The panel of the transcript, while it is open. Locked before `state`, never after.
+    pub(crate) panel: Mutex<Option<Panel>>,
+    pub(crate) saving: Mutex<Option<Saving>>,
     todo: Mutex<Todo>,
     /// The thread that runs the commands for the player, in order: some take a while.
     jobs: Sender<Job>,
@@ -81,7 +103,7 @@ struct Shared {
 /// The speech features of one window.
 #[derive(uniffi::Object)]
 pub struct SpeechController {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
 }
 
 pub(crate) fn lc_track(t: &Track) -> lc::Track {
@@ -122,9 +144,12 @@ impl Shared {
                     recognition: catalog::whisper_runtime().is_some(),
                     measuring: false,
                 }),
+                transcript: Transcription::new(catalog::whisper_runtime().is_some()),
                 driver: Driver::new(platform, dirs),
                 panel_open: false,
             }),
+            panel: Mutex::default(),
+            saving: Mutex::default(),
             todo: Mutex::default(),
             jobs,
             questions: Mutex::default(),
@@ -145,7 +170,7 @@ impl Shared {
             while woken.recv().is_ok() {
                 let Some(shared) = weak.upgrade() else { return };
                 for event in shared.events.take() {
-                    quietly(|| shared.tell(Input::Event(event)));
+                    quietly(|| shared.on_event(event));
                 }
             }
         });
@@ -157,50 +182,184 @@ impl Shared {
         let mut state = lock(&self.state);
         self.surroundings(&mut state);
         let actions = state.controller.on(input);
-        self.done_with(state, actions);
+        self.queue(actions);
+        self.done_with(state);
+    }
+
+    /// Tells the transcript `input`, without the surroundings: the playback comes several times a second.
+    pub(crate) fn tell_transcript(&self, input: transcript::Input) {
+        let mut state = lock(&self.state);
+        self.on_transcript(&mut state, input);
+        self.done_with(state);
+    }
+
+    /// What the user asks of the transcript is judged by the surroundings of now.
+    pub(crate) fn ask_transcript(&self, input: transcript::Input) {
+        let mut state = lock(&self.state);
+        self.surroundings(&mut state);
+        self.on_transcript(&mut state, input);
+        self.done_with(state);
+    }
+
+    /// An event of a run goes to the feature that started it.
+    fn on_event(&self, event: SpeechEvent) {
+        match transcript::owner(&event) {
+            Owner::Subtitles => self.tell(Input::Event(event)),
+            Owner::Transcript => self.ask_transcript(transcript::Input::Event(event)),
+            Owner::Both => {
+                self.tell(Input::Event(event.clone()));
+                self.ask_transcript(transcript::Input::Event(event));
+            }
+        }
+    }
+
+    fn on_transcript(&self, state: &mut State, input: transcript::Input) {
+        let (another, actions) = state.transcript.on(input);
+        if actions
+            .iter()
+            .any(|a| matches!(a, transcript::Action::KeepTranscriptLanguage(_)))
+        {
+            // Into the settings at once: the next surroundings must carry it.
+            let mut settings = self.host.settings().into_core();
+            keep_language(&mut settings, &actions);
+            self.host.update_settings(Settings::from(settings));
+        }
+        let mut todo = lock(&self.todo);
+        if another {
+            todo.actions.push_back(Task::AnotherFile);
+        }
+        todo.actions
+            .extend(actions.into_iter().map(Task::Transcript));
+    }
+
+    /// Queues what the subtitle controller asks for, while it is still locked: the order is kept.
+    fn queue(&self, actions: Vec<Action>) {
+        let tasks = actions.into_iter().map(Task::Subtitles);
+        lock(&self.todo).actions.extend(tasks);
     }
 
     /// The settings, the panels, the language or the cast changed.
     fn surroundings_changed(&self) {
         let mut state = lock(&self.state);
         self.surroundings(&mut state);
-        self.done_with(state, Vec::new());
+        self.done_with(state);
     }
 
     fn surroundings(&self, state: &mut State) {
+        self.subtitle_surroundings(state);
+        self.transcript_surroundings(state);
+    }
+
+    fn subtitle_surroundings(&self, state: &mut State) {
         let settings = self.host.settings().into_core();
         let interface = self.host.interface_language();
+        state.transcript.reported_busy = state.transcript.controller.busy();
         let around = Surroundings {
             settings: &settings,
             interface: &interface,
             casting: self.host.cast_active(),
             panel_open: state.panel_open,
-            models_in_use: false,
+            models_in_use: state.transcript.reported_busy,
         };
         let actions = state.controller.on(Input::Surroundings(around));
         // Into the queue at once: what follows is decided on top of it.
-        lock(&self.todo).actions.extend(actions);
+        self.queue(actions);
     }
 
-    /// Queues `actions` while the controller is still locked, so that they keep their order, then
-    /// carries out what is queued.
-    fn done_with(&self, state: MutexGuard<State>, actions: Vec<Action>) {
-        lock(&self.todo).actions.extend(actions);
+    fn transcript_surroundings(&self, state: &mut State) {
+        let settings = self.host.settings().into_core();
+        let interface = self.host.interface_language();
+        state.transcript.reported_deleting = state.controller.deleting();
+        let around = transcript::Input::Surroundings {
+            settings: &settings,
+            interface: &interface,
+            casting: self.host.cast_active(),
+            models_deleting: state.transcript.reported_deleting,
+        };
+        self.on_transcript(state, around);
+    }
+
+    /// Tells each feature when the other one started or stopped using the models, then carries out what is
+    /// queued.
+    fn done_with(&self, mut state: MutexGuard<State>) {
+        if state.transcript.controller.busy() != state.transcript.reported_busy {
+            self.subtitle_surroundings(&mut state);
+        }
+        if state.controller.deleting() != state.transcript.reported_deleting {
+            self.transcript_surroundings(&mut state);
+        }
         drop(state);
         loop {
-            let action = {
+            let task = {
                 let mut todo = lock(&self.todo);
                 if todo.busy {
                     return;
                 }
-                let Some(action) = todo.actions.pop_front() else {
+                let Some(task) = todo.actions.pop_front() else {
                     return;
                 };
                 todo.busy = true;
-                action
+                task
             };
             let _turn = Turn(&self.todo);
-            self.act(action);
+            match task {
+                Task::Subtitles(action) => self.act(action),
+                Task::Transcript(action) => self.act_transcript(action),
+                Task::AnotherFile => self.host.transcript_changed(true),
+            }
+        }
+    }
+
+    fn ask(&self, question: Question) {
+        let id = self.next_question.fetch_add(1, Ordering::SeqCst);
+        let (answers, text) = (question.kind.into(), question.text.clone());
+        lock(&self.questions).insert(id, question);
+        self.host.ask(id, answers, text, None);
+    }
+
+    fn keep(&self, change: Change) {
+        let mut settings = self.host.settings().into_core();
+        change.apply(&mut settings);
+        self.host.update_settings(Settings::from(settings));
+    }
+
+    fn act_transcript(&self, action: transcript::Action) {
+        use transcript::Action as A;
+        let caller = lanterna_core::transcript::caller;
+        match action {
+            A::Recognise(request) => lock(&self.state)
+                .driver
+                .runner()
+                .recognise(request, caller()),
+            A::Translate(request) => lock(&self.state)
+                .driver
+                .runner()
+                .translate(request, caller()),
+            A::StopRecognition => lock(&self.state).driver.runner().stop_recognition(),
+            A::StopTranslation => lock(&self.state).driver.runner().stop_translation(),
+            A::LookUp(lookup) => lock(&self.state).driver.runner().look_up(lookup),
+            A::LookUpTranslation(lookup) => {
+                lock(&self.state)
+                    .driver
+                    .runner()
+                    .look_up_translation(lookup);
+            }
+            A::ReadCues { request, srt } => {
+                lock(&self.state).driver.runner().read_cues(request, srt);
+            }
+            A::Ask(question) => self.ask(question),
+            A::Announce(id) => self
+                .host
+                .transcript_announce(crate::strings::by_id(id).to_string()),
+            // Written when it was decided.
+            A::KeepTranscriptLanguage(_) => {}
+            A::KeepTurboSpeed(rtf) => self.keep(Change::TurboSpeed(rtf)),
+            A::KeepCpuCheck(check) => self.keep(Change::CpuCheck(check)),
+            A::ModelsBusy => self.host.message(
+                SpeechMessage::DeleteBusy,
+                Notice::ModelsBusy.severity().into(),
+            ),
+            A::Changed => self.host.transcript_changed(false),
         }
     }
 
@@ -219,7 +378,19 @@ impl Shared {
             self.surroundings(&mut state);
         }
         let actions = state.controller.on(Input::Playback(playback));
-        self.done_with(state, actions);
+        self.queue(actions);
+        let told = state
+            .transcript
+            .report(st.path.as_deref(), st.duration, st.audio_track);
+        if let Some(input) = told {
+            self.on_transcript(&mut state, input);
+        }
+        // While casting the position is the TV's: `transcript_position` gives it.
+        if !self.host.cast_active() {
+            let position = st.position;
+            self.on_transcript(&mut state, transcript::Input::Playback { position });
+        }
+        self.done_with(state);
     }
 
     fn act(&self, action: Action) {
@@ -229,18 +400,9 @@ impl Shared {
             Action::Notice(notice) => self
                 .host
                 .message(messages::message(notice), notice.severity().into()),
-            Action::Save(change) => {
-                let mut settings = self.host.settings().into_core();
-                change.apply(&mut settings);
-                self.host.update_settings(Settings::from(settings));
-            }
+            Action::Save(change) => self.keep(change),
             Action::RefreshSettings => self.host.settings_changed(),
-            Action::Ask(question) => {
-                let id = self.next_question.fetch_add(1, Ordering::SeqCst);
-                let (answers, text) = (question.kind.into(), question.text.clone());
-                lock(&self.questions).insert(id, question);
-                self.host.ask(id, answers, text, None);
-            }
+            Action::Ask(question) => self.ask(question),
             Action::AskAutomatic { id, source, target } => self.host.auto_ask(id, source, target),
             Action::WithdrawQuestion { id } => self.host.auto_withdraw(id),
             Action::ConfirmDelete => self
@@ -339,17 +501,22 @@ impl SpeechController {
     pub fn opening(&self) {
         let file = speech::file_changed();
         self.shared.tell(Input::Opening { file });
+        self.shared
+            .tell_transcript(transcript::Input::Opening { file });
     }
 
     /// The file asked for did not open, and the one before plays on. `loading`: yet another one is on
     /// its way.
     pub fn open_refused(&self, loading: bool) {
         self.shared.tell(Input::OpenRefused { loading });
+        self.shared
+            .tell_transcript(transcript::Input::OpenRefused { loading });
     }
 
     /// A file was loaded.
     pub fn loaded(&self, media: SpeechMedia) {
         let file = speech::file_changed();
+        let transcribed = self.transcript_media(&media);
         let media = Media {
             local: logic::is_local_file(&media.path),
             path: media.path,
@@ -357,23 +524,55 @@ impl SpeechController {
             speech: media.speech,
             tracks: media.tracks.iter().map(lc_track).collect(),
         };
-        let loading = false;
-        self.shared.tell(Input::Loaded {
+        let subtitles = Input::Loaded {
             file,
             media,
-            loading,
-        });
+            loading: false,
+        };
+        let audio = transcribed.media.transcript;
+        let told = transcript::Input::Loaded {
+            file,
+            media: transcribed.media.clone(),
+        };
+        let load = |shared: &Shared| {
+            let mut state = lock(&shared.state);
+            state.transcript.loaded = Some(transcribed);
+            state.transcript.files += 1;
+            shared.surroundings(&mut state);
+            shared.on_transcript(&mut state, told);
+            shared.done_with(state);
+            // Also when the controller sees nothing new: the panel forgot the lines.
+            shared.host.transcript_changed(false);
+        };
+        // The feature whose runs stop is told first: the other one may then start its own.
+        if audio {
+            self.shared.tell(subtitles);
+            load(&self.shared);
+        } else {
+            load(&self.shared);
+            self.shared.tell(subtitles);
+        }
     }
 
     /// Nothing is loaded any more.
     pub fn closed(&self) {
         let file = speech::file_changed();
         self.shared.tell(Input::Closed { file });
+        let mut state = lock(&self.shared.state);
+        state.transcript.loaded = None;
+        state.transcript.files += 1;
+        self.shared
+            .on_transcript(&mut state, transcript::Input::Closed { file });
+        self.shared.done_with(state);
+        self.shared.host.transcript_changed(false);
     }
 
     /// The track list of the loaded file changed.
     pub fn tracks_changed(&self, tracks: Vec<Track>) {
         let tracks: Vec<lc::Track> = tracks.iter().map(lc_track).collect();
+        if let Some(loaded) = lock(&self.shared.state).transcript.loaded.as_mut() {
+            loaded.tracks = tracks.clone();
+        }
         self.shared.tell(Input::Tracks(&tracks));
         self.shared.playback_changed();
     }
@@ -385,6 +584,7 @@ impl SpeechController {
 
     /// The window is closing: nothing may keep running.
     pub fn shutdown(&self) {
+        self.shared.tell_transcript(transcript::Input::Shutdown);
         self.shared.tell(Input::Shutdown);
     }
 
@@ -409,7 +609,8 @@ impl SpeechController {
 
     /// A question about the open file waits for its answer.
     pub fn asks(&self) -> bool {
-        lock(&self.shared.state).controller.asks()
+        let state = lock(&self.shared.state);
+        state.controller.asks() || state.transcript.controller.asks()
     }
 
     pub fn menu_state(&self) -> SpeechMenuState {
@@ -484,4 +685,4 @@ impl SpeechController {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

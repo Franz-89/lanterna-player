@@ -34,6 +34,44 @@ pub fn fit_audio_window_width(
     core::fit_width(remembered, default_width, min, max)
 }
 
+/// The remembered height of the panel under the player, raised to `min` when smaller; `None` when missing or
+/// not a number.
+#[uniffi::export]
+pub fn load_audio_panel_height(dir: String, min: u32) -> Option<u32> {
+    core::load_panel_height(Path::new(&dir), min)
+}
+
+/// Remembers the height of the panel in `dir`.
+#[uniffi::export]
+pub fn save_audio_panel_height(dir: String, height: u32) -> Res<()> {
+    Ok(core::save_panel_height(Path::new(&dir), height)?)
+}
+
+/// The height the panel opens with: `remembered` or `default_height`, never under `min` and never over `max`
+/// (the room on the screen), which wins when it is under `min`.
+#[uniffi::export]
+pub fn fit_audio_panel_height(
+    remembered: Option<u32>,
+    default_height: u32,
+    min: u32,
+    max: Option<u32>,
+) -> u32 {
+    core::fit_panel_height(remembered, default_height, min, max)
+}
+
+/// What the player leaves to the panel of a content `height` tall.
+#[uniffi::export]
+pub fn audio_panel_share(height: u32) -> u32 {
+    core::panel_share(height)
+}
+
+/// The height the player draws in, in a compact content `height` tall: with the panel open it keeps its own at
+/// the top.
+#[uniffi::export]
+pub fn audio_player_height(height: f64, panel: bool) -> f64 {
+    core::player_height(height as f32, panel).into()
+}
+
 /// The elements of the audio view: the block that holds them and, inside it, the cover and the text
 /// lines, all with `y` growing downwards.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
@@ -90,3 +128,6 @@ pub fn place_audio_window(current: GeoFrame, width: f64, height: f64, area: GeoF
         height: to.h.into(),
     }
 }
+
+#[cfg(test)]
+mod tests;

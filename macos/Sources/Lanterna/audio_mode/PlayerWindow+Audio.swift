@@ -31,7 +31,13 @@ extension PlayerWindow {
             fitToAudio()
         case .full:
             windowLayout = .full
+            // A picture or a video closes the panel of the player; one audio file after another keeps it.
+            if audioPanel != nil {
+                audioPanel = nil
+                onAudioPanelChanged?()
+            }
             audioFitPending = false
+            audioPanelPending = false
             liftAudioSizeLimits()
             // The next video is fitted again, inside the window the previous one had.
             restoredFrame = videoFrameBeforeAudio ?? restoredFrame
@@ -40,6 +46,16 @@ extension PlayerWindow {
             restoreVideoWindow()
             applyAspect()
         }
+    }
+
+    /// Opens the panel under the compact player, at the remembered height, or closes it: the window grows or
+    /// shrinks downward, also when zoomed; in full screen when that ends. Nothing happens in the other layouts.
+    func setAudioPanel(open: Bool) {
+        guard windowLayout == .compact, open != (audioPanel != nil) else { return }
+        audioPanel = open ? rememberedPanelHeight?() ?? CGFloat(Theme.audioPanelDefaultH) : nil
+        onAudioPanelChanged?()
+        audioPanelPending = true
+        fitToAudio()
     }
 
     /// The compact size's limits go away (the minimum and maximum content size of the audio window).
@@ -74,20 +90,25 @@ extension PlayerWindow {
         runDeferredFit()
     }
 
-    /// Gives the window the compact size at its current position.
+    /// Gives the window the compact size at its current position. A zoomed window keeps its size until it is not,
+    /// but for the height of a panel just opened or closed.
     private func fitToAudio() {
         guard windowLayout == .compact, !isPip else { return }
-        guard !styleMask.contains(.fullScreen), !isZoomed else {
+        let zoomed = isZoomed
+        guard !styleMask.contains(.fullScreen), !zoomed || audioPanelPending else {
             audioFitPending = true
             return
         }
-        audioFitPending = false
+        audioPanelPending = false
+        // The width of a zoomed window stays: what waits for the zoom to end still does.
+        if !zoomed { audioFitPending = false }
         let titleBar = titleBarHeight
-        let height = AudioGeometry.height(titleBar: titleBar)
-        contentMinSize = NSSize(width: Theme.audioWindowMinW, height: height)
-        contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: height)
         guard let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
-        let target = AudioGeometry.frame(current: frame, titleBar: titleBar, requestedWidth: audioWidth, area: area)
+        let limits = AudioGeometry.heightLimits(titleBar: titleBar, area: area, panelOpen: audioPanel != nil)
+        contentMinSize = NSSize(width: Theme.audioWindowMinW, height: limits.min)
+        contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: limits.max)
+        let target = AudioGeometry.frame(
+            current: frame, titleBar: titleBar, requestedWidth: zoomed ? frame.width : audioWidth, area: area, panel: audioPanel)
         if target != frame { sizeByApp { setFrame(target, display: true) } }
     }
 
@@ -96,8 +117,17 @@ extension PlayerWindow {
         if audioFitPending { fitToAudio() }
     }
 
-    /// The user let go of a window edge: in the audio window that is the width to remember.
+    /// The user let go of a window edge: in the audio window that is the width to remember, and the height of the
+    /// open panel when that changed.
     func noteDidEndLiveResize() {
+        let start = heightAtResizeStart
+        heightAtResizeStart = nil
+        if windowLayout == .compact, audioPanel != nil, !styleMask.contains(.fullScreen), !isZoomed, let start,
+            abs(contentLayoutRect.height - start) >= 0.5 {
+            let height = CGFloat(audioPanelShare(height: UInt32(max(contentLayoutRect.height, 0).rounded())))
+            audioPanel = height
+            onAudioPanelChosen?(height)
+        }
         guard windowLayout == .compact, let width = AudioGeometry.widthToRemember(
             layoutWidth: contentLayoutRect.width, fullScreen: styleMask.contains(.fullScreen), zoomed: isZoomed)
         else { return }

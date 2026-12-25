@@ -286,16 +286,17 @@ fn shows_transcript(facts: BarFacts) -> bool {
 }
 
 #[test]
-fn the_transcript_button_waits_for_an_app_with_the_panel() {
-    let audio = of(MediaKind::Audio);
-    assert!(!shows_transcript(audio));
-    assert!(!audio.usable(Transcript));
-    let ready = BarFacts {
-        transcript_available: true,
-        ..audio
-    };
+fn the_transcript_button_needs_an_open_audio_file() {
+    let ready = of(MediaKind::Audio);
     assert!(shows_transcript(ready));
     assert!(ready.usable(Transcript));
+    assert!(
+        !BarFacts {
+            has_media: false,
+            ..ready
+        }
+        .usable(Transcript)
+    );
     assert!(!ready.active(Transcript));
     assert!(
         BarFacts {
@@ -316,10 +317,7 @@ fn the_transcript_button_waits_for_an_app_with_the_panel() {
 
 #[test]
 fn a_video_bar_has_no_transcript_button() {
-    let video = BarFacts {
-        transcript_available: true,
-        ..of(MediaKind::Video)
-    };
+    let video = of(MediaKind::Video);
     assert!(!shows_transcript(video));
     assert!(!video.usable(Transcript));
 }

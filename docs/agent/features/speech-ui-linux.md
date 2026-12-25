@@ -5,13 +5,14 @@ description: The GTK4 side of generated and translated subtitles - the platform 
 tags: [speech, linux, gtk, flatpak, whisper, llama]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T00:30:16+01:00
+timestamp: 2026-12-25T01:32:39+01:00
 covers: [linux/src/speech/**]
-src_hash: 42467adc1587
+src_hash: 3afdd504abb5
 ---
 PURPOSE: give the shared speech runs (features/speech-generation, features/speech-translation) what they need from Linux, native or Flatpak, and show them in the GTK app: questions, the track in mpv and the menu/settings states. The differences from Windows are the engine search, the processor facts and the Flatpak rules.
 ENTRY: `linux/src/speech/mod.rs` (module root); `platform.rs` (`LinuxPlatform`: the core trait `Platform`); `speech_ui.rs` (`SpeechUi`: `Controller` + `Driver` of core `subtitles`; `impl Inner`, quick main-loop code), `speech_ui/words.rs` (notices, track titles, buttons), `speech_ui/indicator.rs`
 - in: `speech_tell(Input)`; helpers `speech_opening` (`begin_loading`), `speech_open_refused` (`end_loading_request`), `speech_loaded`, `speech_closed` (`reset_to_empty`), `speech_tracks_changed`, `speech_state`, `speech_surroundings_changed` (settings, panels, end of a cast), `speech_shutdown`
+- shared with the transcript (features/transcript-linux): `SpeechUi::runner`, `deleting`; `on_speech_event` gives each event to its owner; the `speech_*` load helpers tell both; `speech_surroundings_changed` tells the subtitles (`subtitle_surroundings`, `models_in_use`) and then the transcript; `speech_asks` covers both
 - out: `speech_do(Vec<Action>)`; read: `speech_menu_state`, `translate_menu_state`, `translation_original`, `models_view_for`, `speech_space`
 - hardware `gpu::read`; keys cleanup `keyring.rs`; words of a run `translate/texts.rs`
 FLOW:

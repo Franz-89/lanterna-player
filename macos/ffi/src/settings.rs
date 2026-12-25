@@ -136,6 +136,9 @@ pub struct Settings {
     /// Seconds each picture stays on screen during a slideshow (1..=3600).
     #[uniffi(default = 5)]
     pub slideshow_interval_secs: u32,
+    /// The language the transcript of an audio file was last translated into; `None` before the first time.
+    #[uniffi(default = None)]
+    pub transcript_language: Option<String>,
 }
 
 /// The model that recognizes the speech: automatic, accurate (large) or fast (small).
@@ -193,6 +196,7 @@ impl From<lc::Settings> for Settings {
             auto_next_episode: s.auto_next_episode,
             sleep_action: s.sleep_action.into(),
             slideshow_interval_secs: s.slideshow_interval_secs,
+            transcript_language: s.transcript_language,
         }
     }
 }
@@ -236,6 +240,7 @@ impl Settings {
             auto_next_episode: self.auto_next_episode,
             sleep_action: self.sleep_action.into(),
             slideshow_interval_secs: self.slideshow_interval_secs,
+            transcript_language: self.transcript_language,
             ..base
         }
     }

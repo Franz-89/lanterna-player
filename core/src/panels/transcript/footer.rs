@@ -20,6 +20,10 @@ use crate::speech::run::{Fail, Phase, TFail, TPhase};
 use crate::theme::{AUDIO_BUTTON_SIZE, AUDIO_PAD};
 use crate::transcript::controller::{Status, Translation, Unavailable};
 
+/// What a translation that failed for no known reason says: the words of the subtitles for it name
+/// subtitles.
+const TRANSLATION_FAILED: &str = "transcript_translation_failed";
+
 /// The words of a Stop with nothing beside it to be told from.
 const STOP: &str = "transcript_stop";
 
@@ -69,8 +73,22 @@ pub enum Notice {
     SaveFailed,
 }
 
+impl Message {
+    /// It is what Copy or Save came to, shown for a while in the place of the state.
+    pub fn is_notice(self) -> bool {
+        let notices = [
+            Notice::Copied,
+            Notice::CopyFailed,
+            Notice::Saved,
+            Notice::SaveFailed,
+        ];
+        notices.iter().any(|n| self == Message::Text(n.id()))
+    }
+}
+
 impl Notice {
-    fn id(self) -> &'static str {
+    /// The id of its words.
+    pub fn id(self) -> &'static str {
         match self {
             Notice::Copied => "transcript_copied",
             Notice::CopyFailed => "transcript_copy_failed",
@@ -79,23 +97,30 @@ impl Notice {
         }
     }
 
-    /// As long as the pills over the video stay: an error is read, a success glanced at.
-    pub(super) fn hold(self) -> Duration {
+    /// How it looks where an app says it itself, over the player.
+    pub fn severity(self) -> Severity {
         match self {
-            Notice::Copied | Notice::Saved => Severity::Info.hold(),
-            Notice::CopyFailed | Notice::SaveFailed => Severity::Error.hold(),
+            Notice::Copied | Notice::Saved => Severity::Info,
+            Notice::CopyFailed | Notice::SaveFailed => Severity::Error,
         }
     }
 
+    /// As long as the pills over the video stay: an error is read, a success glanced at.
+    pub(super) fn hold(self) -> Duration {
+        self.severity().hold()
+    }
+
     fn failed(self) -> bool {
-        matches!(self, Notice::CopyFailed | Notice::SaveFailed)
+        self.severity() == Severity::Error
     }
 }
 
 fn is_failure(message: Option<Message>) -> bool {
     matches!(
         message,
-        Some(Message::Failed(_) | Message::TranslationFailed(_))
+        Some(
+            Message::Failed(_) | Message::TranslationFailed(_) | Message::Text(TRANSLATION_FAILED)
+        )
     )
 }
 
@@ -144,6 +169,7 @@ fn message(status: Status, translation: Translation, has_lines: bool) -> Option<
                 Message::Percent("transcript_translating", percent)
             }
         }),
+        Translation::Failed(TFail::Unknown) => Some(Message::Text(TRANSLATION_FAILED)),
         Translation::Failed(fail) => Some(Message::TranslationFailed(fail)),
         _ => None,
     };
@@ -165,9 +191,9 @@ fn message(status: Status, translation: Translation, has_lines: bool) -> Option<
         Status::Unavailable(why) => Some(Message::Text(match why {
             Unavailable::NotLocal => "transcript_not_local",
             Unavailable::Casting => "transcript_casting",
-            Unavailable::NoAudio | Unavailable::UnknownLength | Unavailable::NoEngine => {
-                "transcript_unavailable"
-            }
+            Unavailable::NoAudio | Unavailable::UnknownLength => "transcript_unavailable",
+            // Nothing is wrong with the file.
+            Unavailable::NoEngine => "speech_error_unavailable",
         })),
         Status::Empty => Some(Message::Text("transcript_empty")),
         Status::Reading => Some(Message::Text("transcript_preparing")),

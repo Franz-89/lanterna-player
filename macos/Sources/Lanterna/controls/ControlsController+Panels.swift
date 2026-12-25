@@ -63,6 +63,7 @@ extension ControlsController {
             }
             speech.settingsOpenChanged(open)
             series.overlayChanged()
+            transcript.coverChanged()
             syncBar()
             reschedule()
         }
@@ -93,6 +94,7 @@ extension ControlsController {
     func refreshLanguage() {
         view.refreshLanguage()
         speech.languageChanged()
+        transcript.languageChanged()
         settingsPanel?.languageChanged()
         createdPhotoEdit?.languageChanged()
         gear?.languageChanged()

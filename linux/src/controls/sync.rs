@@ -54,8 +54,7 @@ impl Inner {
             gear_open,
             cast_available,
             casting,
-            transcript_available: false,
-            transcript_open: false,
+            transcript_open: crate::audio_mode::audio_panel_open(),
             fullscreen: self.window.is_fullscreen(),
             show_remaining: s.show_remaining,
         }

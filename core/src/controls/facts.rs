@@ -48,8 +48,6 @@ pub struct BarFacts {
     /// A TV is known.
     pub cast_available: bool,
     pub casting: bool,
-    /// The app has the transcript panel: without it neither the button nor the menu entry is offered.
-    pub transcript_available: bool,
     /// The transcript panel is open.
     pub transcript_open: bool,
     pub fullscreen: bool,
@@ -66,7 +64,6 @@ impl BarFacts {
             profile: self.profile,
             is_360: self.is_360,
             casting: self.casting,
-            transcript_available: self.transcript_available,
             has_previous: self.has_previous,
             has_next: self.has_next,
             slideshow: self.slideshow,
@@ -146,7 +143,7 @@ impl BarFacts {
             mode,
             pip_allowed: self.profile.pip,
             cast: self.cast_available,
-            transcript: self.transcript_available && self.profile.transcript,
+            transcript: self.profile.transcript,
             motion: self.can_motion,
             play_pause: self.profile.play_pause,
             timeline: self.profile.timeline,

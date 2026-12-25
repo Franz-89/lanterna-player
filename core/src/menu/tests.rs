@@ -1264,8 +1264,6 @@ fn transcript_entry(s: &MenuState) -> Option<Entry> {
 #[test]
 fn the_menu_offers_the_transcript_for_audio_only() {
     let mut audio = state(MediaKind::Audio);
-    assert_eq!(transcript_entry(&audio), None);
-    audio.facts.transcript_available = true;
     assert_eq!(
         transcript_entry(&audio),
         Some(Entry::check(
@@ -1280,9 +1278,10 @@ fn the_menu_offers_the_transcript_for_audio_only() {
         transcript_entry(&audio),
         Some(Entry::Item { checked: true, .. })
     ));
+    audio.facts.has_media = false;
+    assert_eq!(transcript_entry(&audio), None);
     for kind in [MediaKind::Video, MediaKind::Image, MediaKind::Model] {
-        let mut other = state(kind);
-        other.facts.transcript_available = true;
+        let other = state(kind);
         assert_eq!(transcript_entry(&other), None, "{kind:?}");
     }
 }

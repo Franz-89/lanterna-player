@@ -70,7 +70,9 @@ extension MainMenu {
         case .speechToggle: controls.speech.toggleGeneration()
         case .spokenLanguage(let code): controls.speech.setSpokenLanguage(code)
         case .translateToggle: controls.speech.toggleTranslation()
-        case .toggleTranscript, .transcriptLanguage: break
+        case .toggleTranscript: controls.toggleAudioPanel()
+        // Chosen only in the panel's own menu, which runs it itself.
+        case .transcriptLanguage: break
         case .secondarySubtitle(let id): controls.chooseSecondarySubtitle(id)
         case .showOriginalSubtitle(let id): controls.toggleOriginalSubtitle(id)
         case .secondaryDelay(let step): controls.changeSecondaryDelay(step: step.map(Int.init))

@@ -22,8 +22,6 @@ pub struct MenuFacts {
     pub pip: bool,
     /// The file plays on a TV.
     pub casting: bool,
-    /// The app has the transcript panel: without it the entry is left out.
-    pub transcript_available: bool,
     /// The transcript panel is open.
     pub transcript_open: bool,
     /// The file is a network address.
@@ -124,7 +122,7 @@ impl MenuFacts {
             playback_menu: open || !self.pip,
             video_menu: open,
             subtitles: open && p.subtitles,
-            transcript: open && p.transcript && self.transcript_available,
+            transcript: open && p.transcript,
             audio_tracks: open && self.audio_count > 0,
             volume: sound && !volume_locked(self.passthrough, self.casting),
             mute: sound && !mute_locked(self.passthrough, self.casting, self.muted),

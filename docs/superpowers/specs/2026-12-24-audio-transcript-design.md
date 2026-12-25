@@ -1,6 +1,6 @@
 # Audio transcript: design
 
-Status: waiting for the owner's approval. Target: the release after 1.0.0.
+Status: approved by the owner. Target: the release after 1.0.0.
 
 "Owner" marks a decision the owner stated or approved. "Call" marks a decision made here, open to correction.
 

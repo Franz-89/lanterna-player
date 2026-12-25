@@ -79,6 +79,7 @@ mod speech;
 mod speech_ctl;
 mod strings;
 mod subtitles;
+mod transcript;
 
 pub use about::*;
 pub use address::*;

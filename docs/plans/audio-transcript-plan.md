@@ -416,8 +416,8 @@ Neither can be built on the owner's Windows PC: CI compiles and tests them, and 
 - `gtk::FileDialog::save`, with the filters of `dialogs/open.rs`.
 - Same rules of ownership and order as Task 10.
 
-- [ ] Tests in `audio_mode/tests.rs`: `the_closed_window_keeps_its_height`, `an_open_panel_asks_for_its_height`, `a_smaller_window_shrinks_the_panel`
-- [ ] Implement, update the cards (`audio-mode`, `speech-ui-linux`, `features/transcript`), and commit `Linux: the transcript of an audio file`
+- [x] Tests in `audio_mode/tests.rs`: `the_closed_window_keeps_its_height`, `an_open_panel_asks_for_its_height`, `a_smaller_window_shrinks_the_panel`
+- [x] Implement, update the cards (`audio-mode`, `speech-ui-linux`, `features/transcript`), and commit `Linux: the transcript of an audio file`
 - [ ] CI passes; run the checks of Task 10 on a Linux machine, on Wayland too
 
 ### Task 12: macOS
@@ -429,17 +429,17 @@ Neither can be built on the owner's Windows PC: CI compiles and tests them, and 
 - `NSSavePanel` with the two types.
 - Same rules of ownership and order as Task 10.
 
-- [ ] Bridge tests: `the_transcript_reaches_swift`, `events_reach_their_owner`; Swift tests: `testClosedWindowKeepsItsHeight`, `testOpenPanelStaysOnScreen`
-- [ ] Implement, update the cards (`audio-mode`, `speech-ui-macos`, `features/transcript`), and commit `macOS: the transcript of an audio file`
+- [x] Bridge tests: `the_transcript_reaches_swift`, `events_reach_their_owner`; Swift tests: `testClosedWindowKeepsItsHeight`, `testOpenPanelStaysOnScreen`
+- [x] Implement, update the cards (`audio-mode`, `speech-ui-macos`, `features/transcript`), and commit `macOS: the transcript of an audio file`
 - [ ] CI passes; run the checks of Task 10 on a Mac
 
 ## Phase 6: Closing
 
 ### Task 13: Documents and last checks
 
-- [ ] `docs/agent/domain/parity-matrix.md`: the transcript, with the one difference (on Wayland the compositor decides position and height)
-- [ ] `docs/core-spec.md`, the three app specs and `docs/user-checks.md`: rules and human checks of the transcript
-- [ ] `README.md` and the release notes of the version that ships it
-- [ ] `python tools/agent_docs.py check --uncovered core windows macos linux shared libmpv site video tools .github` passes
+- [x] `docs/agent/domain/parity-matrix.md`: the transcript, with the one difference (on Wayland the compositor decides position and height)
+- [x] `docs/core-spec.md`, the three app specs and `docs/user-checks.md`: rules and human checks of the transcript
+- [x] `README.md` and the release notes of the version that ships it
+- [x] `python tools/agent_docs.py check --uncovered core windows macos linux shared libmpv site video tools .github` passes
 - [ ] The whole test set of CI passes on the three systems
 - [ ] The last pull request is merged into the development branch; tell the owner what still needs a check on a Mac and on a Linux machine

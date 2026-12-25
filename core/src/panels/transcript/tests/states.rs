@@ -23,7 +23,7 @@ fn statuses() -> Vec<State> {
         unavailable(Unavailable::NoAudio, "transcript_unavailable"),
         unavailable(Unavailable::UnknownLength, "transcript_unavailable"),
         unavailable(Unavailable::Casting, "transcript_casting"),
-        unavailable(Unavailable::NoEngine, "transcript_unavailable"),
+        unavailable(Unavailable::NoEngine, "speech_error_unavailable"),
         (
             Status::Empty,
             &[Start],
@@ -55,7 +55,7 @@ fn statuses() -> Vec<State> {
     ]
 }
 
-fn translations() -> [Translation; 6] {
+fn translations() -> [Translation; 7] {
     let working = |phase| Translation::Working { phase, percent: 7 };
     [
         Translation::None,
@@ -64,6 +64,7 @@ fn translations() -> [Translation; 6] {
         Translation::Partial,
         Translation::Ready,
         Translation::Failed(TFail::Engine),
+        Translation::Failed(TFail::Unknown),
     ]
 }
 
@@ -178,6 +179,8 @@ fn check(
             ..
         } => Some(Message::Percent("transcript_downloading", 7)),
         Translation::Working { .. } => Some(Message::Percent("transcript_translating", 7)),
+        // The words of the subtitles for an unknown failure name subtitles there are none of.
+        Translation::Failed(TFail::Unknown) => Some(Message::Text("transcript_translation_failed")),
         Translation::Failed(fail) => Some(Message::TranslationFailed(fail)),
         _ => None,
     };
@@ -193,6 +196,13 @@ fn check(
         _ => message,
     };
     assert_eq!(panel.message().map(|m| m.0), words, "{case}");
+    let message_id = match words {
+        Some(Message::Text(id) | Message::Percent(id, _)) => Some(id),
+        _ => None,
+    };
+    for id in ids.into_iter().chain(message_id) {
+        assert!(super::super::text_ids().contains(&id), "{case}: {id}");
+    }
     assert!(
         words.is_some() || !expected.is_empty(),
         "{case}: nothing shows"
