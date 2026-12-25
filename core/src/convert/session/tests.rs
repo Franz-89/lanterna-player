@@ -1487,3 +1487,30 @@ fn no_more_folders_are_asked_about_after_a_cancel() {
     }
     assert_eq!(lock(&held.asked).len(), 16);
 }
+
+#[test]
+fn a_folder_of_files_listed_by_path_does_not_give_up_a_check() {
+    let (mut bench, held) = held(None);
+    bench.files(&["real/song.m4a"]);
+    let name = bench.dir.path().join("r-link");
+    link(&bench.dir.path().join("real"), &name);
+    let out = bench.dir.path().join("c-out");
+    fs::create_dir(&out).unwrap();
+    bench.session.set_destination(Destination::Folder(out));
+    // Listed by the name it was added with: the folder is not resolved in time.
+    bench.session.patience = Duration::ZERO;
+    bench.session.add(&[name.join("song.m4a")]);
+    bench.session.poll();
+    assert_eq!(bench.session.start(), Start::Checking);
+    bench.session.drop_paths(&[name]);
+    let deadline = Instant::now() + LONGEST;
+    while bench.session.scanning > 0 {
+        assert!(Instant::now() < deadline, "a folder is not listed");
+        bench.session.poll();
+        thread::yield_now();
+    }
+    assert!(bench.session.checking.is_some());
+    assert_eq!(bench.session.files.len(), 1);
+    held.open("c-out");
+    held.open("r-link");
+}

@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T03:47:04+01:00
+timestamp: 2026-12-25T03:59:56+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, windows/src/panels/convert.rs, windows/src/panels/convert/**]
-src_hash: b032e5fe4586
+src_hash: e85148c8b329
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -57,7 +57,7 @@ CONTRACT: `Format::all_for(Kind::Video)` ends with every audio format (they give
 - `Reader::media` errors: missing → `Missing`; no audio or video (text, subtitles, playlist, folder, empty or unreadable header) → `NotMedia`; `scheme://` → `Network`.
 - `Format::id` and `Quality::id` values never change: the settings keep them.
 - Session list: a file is the same when its canonical folder (without the `\\?\` prefix) and its name are (case ignored on Windows and macOS), or when the path it is listed with is the same; a link and its target are two files. A file added by two names of one folder that takes too long to resolve may be listed twice: accepted. An `add` whose files are all listed already changes nothing: an ended batch, a pending check and the panel seeding stay. `add` counts addresses, 3D models, subtitles and unknown extensions as `refused`. `drop_paths` counts those their name rules out (address, 3D model, subtitle); any other name that is not convertible may be a folder, goes to the listing thread and is counted in neither, and a drop changes nothing (list, panel seeding, pending check) until a file is added. `add_folder` takes one level, the kinds in the list, or all when the list is empty or the folder has none of those, no name starting with a dot, nothing hidden or system (Windows attributes, macOS `UF_HIDDEN`).
-- `can_start`: choosing, no folder still being listed or (for 2 s) resolved, no check pending, and a kind in the list has a format offered; else `start` gives `Empty`. A file of a kind with no format stays in the list and the batch refuses it (`NotOffered`).
+- `can_start`: choosing, no folder still being listed or resolved (waited for until 2 s pass without an answer, 5 s at most in all), no check pending, and a kind in the list has a format offered; else `start` gives `Empty`. A file of a kind with no format stays in the list and the batch refuses it (`NotOffered`).
 - `View::groups[].choice` is what is saved, with the first format offered when the build cannot write that one; `saved` keeps the stored format until `choose`.
 - `start` gives `Checking` and then starts by itself or asks for a folder (`Started` only when no thread could be had for the check); it gives `NeedsFolder` at once when it already knows. `View::needs_folder` is true until the destination is set, when the chosen folder is not a directory or `is_writable` says no; for `Beside`, when `is_writable` says no to a source folder (never on Windows) or an earlier batch could write nothing into it (its files ended `CannotWrite` and none was made there).
 - A batch that was neither cancelled nor stopped by a full disk keeps files for another destination, in done with `needs_folder`: `Beside`, those of the folders that took none; a chosen folder where nothing was made, the failed ones if it is gone (`Summary::folder_gone`, asked by the batch), else those that ended `CannotWrite`. `set_destination` with a folder, or away from a chosen one, goes back to choosing with those files only.

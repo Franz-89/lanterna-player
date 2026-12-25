@@ -612,7 +612,13 @@ impl Session {
                 continue;
             }
             self.scanning -= 1;
-            if scan.files.iter().all(|(_, _, key)| self.keys.contains(key)) {
+            // By path too, as for `add`: a key may be of another name of the folder.
+            let named = self.listed_paths();
+            if scan
+                .files
+                .iter()
+                .all(|(path, _, key)| named.contains(path) || self.keys.contains(key))
+            {
                 continue;
             }
             if matches!(self.state, State::Done { .. }) {
