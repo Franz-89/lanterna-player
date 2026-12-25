@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::strings::Key;
+use crate::video::engine::step_outcome;
 use lanterna_core::media::profile::Artwork;
 
 impl App {
@@ -25,13 +26,20 @@ impl App {
         if self.profile.artwork == Artwork::Cover {
             self.clear_cover();
         }
+        // The file that is going must not take more commands (the phone's) until the new one has
+        // loaded or nothing loads.
+        self.stepping = true;
+        let events = std::sync::Arc::clone(&self.events);
         self.engine.run("change file", move |p| {
-            let changed = if forward {
+            let moved = if forward {
                 p.next_in_folder()
             } else {
                 p.previous_in_folder()
-            }?;
-            if changed && play {
+            };
+            if let Some(event) = step_outcome(&moved) {
+                events.push(event);
+            }
+            if moved? && play {
                 // mpv pauses at EOF in keep-open mode, including when the shell advances.
                 p.set_paused(false)?;
             }

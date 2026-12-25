@@ -13,7 +13,7 @@ use crate::theme;
 use crate::video::engine::CoreEvent;
 use crate::window;
 use lanterna_core::media::profile::{Artwork, WindowLayout};
-use lanterna_core::{EndReason, MediaInfo, MediaProfile, PlaybackState, Projection};
+use lanterna_core::{EndReason, MediaInfo, MediaProfile, OpenFailure, PlaybackState, Projection};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -60,9 +60,7 @@ impl App {
                 CoreEvent::Statistics(poll, stats) => self.on_statistics(&poll, stats.as_deref()),
                 CoreEvent::ImageInfo(token, path, rows) => self.on_image_info(&token, &path, rows),
                 CoreEvent::OpenNotice(text) => self.osd(Osd::warning(Osd::Message(text))),
-                CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
-                CoreEvent::UnsupportedRaw(maker) => self.on_unsupported_raw(&maker),
-                CoreEvent::ModelRefused(feature) => self.on_model_refused(feature.as_deref()),
+                CoreEvent::OpenRefused(failure, msg) => self.on_open_refused(&failure, &msg),
                 CoreEvent::Preparing(preparing) => self.on_file_preparing(preparing),
                 CoreEvent::FirstFrame => self.on_first_frame(),
                 CoreEvent::Ready => {
@@ -77,6 +75,7 @@ impl App {
                     log::error!("engine failed: {msg}");
                     self.series_closed();
                     self.loading = false;
+                    self.stepping = false;
                     self.speech_open_refused();
                     self.osd(Osd::error(Key::ErrorEngine));
                     self.after_media_change();
@@ -84,6 +83,7 @@ impl App {
                 CoreEvent::Insta360FullResolution { answer, stop } => {
                     crate::dialogs::ask_full_resolution(self.hwnd, answer, stop);
                 }
+                CoreEvent::NotOpened => self.stepping = false,
                 CoreEvent::Notice(key, severity) => {
                     self.osd(Osd::Flagged(severity, Box::new(key.into())))
                 }
@@ -136,6 +136,7 @@ impl App {
                 CoreEvent::PlaylistChanged { merged } => {
                     if merged && self.has_media {
                         self.loading = false;
+                        self.stepping = false;
                         self.speech_open_refused();
                     }
                     self.sync_playlist();
@@ -276,11 +277,9 @@ impl App {
         // The parts of a split recording are known only now.
         self.convert_hear();
         self.loading = false;
-        self.title = info
-            .title
-            .clone()
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| lanterna_core::media::address::display_name(Path::new(&info.path)));
+        self.stepping = false;
+        self.title =
+            lanterna_core::media::now_playing::title(info.title.as_deref(), Path::new(&info.path));
         self.sync_playlist();
         self.seek_shown = None;
         self.scrub = None;
@@ -408,9 +407,18 @@ impl App {
 
     /// An open request was refused while a file plays: that file keeps its title, controls and state;
     /// only the request is over, and the error is shown. With nothing playing, the empty state returns.
-    fn on_open_refused(&mut self, msg: &str) {
-        log::warn!("open refused: {msg}");
-        self.refuse_open(Osd::error(Key::ErrorOpen));
+    fn on_open_refused(&mut self, failure: &OpenFailure, msg: &str) {
+        log::warn!("open refused: {failure:?}: {msg}");
+        let notice = match failure {
+            OpenFailure::UnsupportedRaw { maker } => Osd::UnsupportedRaw(maker.clone()),
+            OpenFailure::UnsupportedModel { feature } => Osd::Message(strings::text_with(
+                Key::ModelUnsupported,
+                &[("feature", feature)],
+            )),
+            OpenFailure::InvalidModel => Osd::Message(strings::text(Key::ModelDamaged).to_string()),
+            OpenFailure::Refused | OpenFailure::Failed => Osd::Text(Key::ErrorOpen),
+        };
+        self.refuse_open(Osd::error(notice));
     }
 
     /// The first picture of the session is on screen.
@@ -432,15 +440,6 @@ impl App {
         }
     }
 
-    fn on_model_refused(&mut self, feature: Option<&str>) {
-        log::warn!("3D model refused: {feature:?}");
-        let text = match feature {
-            Some(feature) => strings::text_with(Key::ModelUnsupported, &[("feature", feature)]),
-            None => strings::text(Key::ModelDamaged).to_string(),
-        };
-        self.refuse_open(Osd::error(Osd::Message(text)));
-    }
-
     /// A Blender file is made ready in the background: the notice stays until it is, however long Blender
     /// takes, and goes when the file opened, failed or was given up for another.
     fn on_file_preparing(&mut self, preparing: bool) {
@@ -457,14 +456,10 @@ impl App {
         }
     }
 
-    fn on_unsupported_raw(&mut self, maker: &str) {
-        log::warn!("unsupported RAW format ({maker})");
-        self.refuse_open(Osd::error(Osd::UnsupportedRaw(maker.to_string())));
-    }
-
     fn refuse_open(&mut self, notice: Osd) {
         self.series_file_requested();
         self.loading = false;
+        self.stepping = false;
         self.speech_open_refused();
         self.osd(notice);
         self.after_media_change();
@@ -484,6 +479,7 @@ impl App {
         self.video_fit_pending = None;
         self.has_media = false;
         self.loading = false;
+        self.stepping = false;
         self.info = None;
         self.last_subtitle_track = None;
         self.last_secondary_subtitle_track = None;

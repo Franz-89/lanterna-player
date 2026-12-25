@@ -5,9 +5,9 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T22:30:03+01:00
+timestamp: 2026-12-25T15:28:25+01:00
 covers: [core/src/common/file_cache.rs, core/src/common/file_cache/**, core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs, core/src/common/latest.rs, core/src/common/latest/**]
-src_hash: 577c07701528
+src_hash: 4bc12acbb6c5
 ---
 PURPOSE: hovering the seek bar shows the frame at that time; the start screen's "Continue watching" rows, the audio window and OS now-playing artwork show a picture of the file (for a 3D model, the default view drawn by core's CPU renderer). One generator in core serves every app, so frames are cached on disk and reused across sessions.
 ENTRY: `ThumbnailGenerator::{new, thumbnail_at, cover_art, shutdown}` (`core/src/media/thumbnails.rs`); macOS FFI object of the same name (`macos/ffi/src/thumbnail.rs`); app workers `ThumbWorker` in `windows/src/controls/thumb.rs` and `linux/src/controls/thumb.rs`; Mac callers `macos/Sources/Lanterna/controls/SeekPreview.swift` (+ `ThumbnailLoader.swift`), `empty_state/RecentThumbnails.swift`, `video/ArtworkGenerator.swift`.
@@ -41,6 +41,7 @@ GOTCHAS:
 - `linux/src/controls/thumb.rs`: after libmpv or the generator failed to load the worker answers nothing and does not load libmpv again (`unavailable()`); a generator whose mpv failed later also sets it, which only hides seek previews (covers and models still work).
 - `linux/src/controls/thumb.rs` also holds a 48-texture LRU (`ThumbCache`) keyed by bucket.
 - `ThumbWorker::request_remote` makes the frame or cover the phone remote shows; the newest request wins and the core drops it if the file or the session changed (`RemoteThumbnail::is_current`).
+- Windows `ThumbWorker::request_art` makes the frame the system media controls show (features/media-session): its own slot, the newest wins, the result carries the request number and `take_art` hands it over; the file stays in the generator's cache folder.
 - A 3D model's profile has `Artwork::Frame`: recent rows (all apps), MPRIS art, Now Playing and the phone remote ask `thumbnail_at(path, 0)` like for a video and get the CPU still; its seek preview stays off (`seek_preview` false).
 CHANGE: new mpv option or filter → `ThumbnailGenerator::new` / worker; cache limits → `cache.rs` constants and `cache/tests.rs`; new consumer → own generator + decode on a background thread. Verify `cargo test -p lanterna-core media::thumbnails` (integration needs libmpv).
 SEE: features/network-playback, features/controls-bottom-bar, features/empty-state, features/audio-mode, features/media-session, features/camera-formats, integrations/libmpv-api

@@ -30,7 +30,8 @@
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `imageExtensions()`, `mediaKindOfPath(path:)`,
 //!   `mediaKinds()`, `openableFormats()`, `barMode(bar:framed:)`, `barLayout(params:volumeOpen:)`, `barControls(facts:)`,
-//!   `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `keyScopeForState(hasMedia:profile:)`,
+//!   `nowPlayingControls(facts:)`, `nowPlayingArt(profile:duration:hasPictureSize:isAddress:previewAllowed:)`, `nowPlayingTag(tag:)`,
+//!   `nowPlayingTitle(mediaTitle:path:)` and the object `NowPlayingTimeline`, `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `keyScopeForState(hasMedia:profile:)`,
 //!   `keepAwake(hasMedia:profile:paused:eofReached:slideshow:)`,
 //!   `commandForKey(key:mods:scope:)`, `resolveCommand(command:situation:)`,
 //!   `menuBarChord(command:)`, `shortcutGroups(modelOpen:)`, `contextMenuEntries(state:)`, `menuPartEntries(part:state:)`,
@@ -59,6 +60,7 @@ mod messages;
 mod mirror;
 mod model;
 mod model_render;
+mod now_playing;
 mod panel_rows;
 mod phone_remote;
 mod photo_edit;
@@ -104,6 +106,7 @@ pub use menu::*;
 pub use messages::*;
 pub use model::*;
 pub use model_render::*;
+pub use now_playing::*;
 pub use phone_remote::*;
 pub use photo_edit::*;
 pub use playback::*;
