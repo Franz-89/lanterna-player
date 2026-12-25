@@ -1,120 +1,56 @@
 //! Series playback on the Linux side: the skip button, the next-episode button and the sleep
-//! timer. The rules (which chapters skip, when the button appears, what the timer waits for) are in
-//! the core; this folder keeps the clock, shows the prompts and carries out the actions. Same
-//! behaviour as `windows/src/series.rs`.
+//! timer. The rules and the state are the core's `SeriesSession`; this folder tells it what
+//! happens (with the facts of the moment), runs the effects it returns (`effects`), draws the two
+//! buttons (`prompts`), keeps the question before the computer goes down (`power`) and the search
+//! for the intro (`intro`).
 
+mod effects;
 pub(crate) mod intro;
-mod next;
-pub(crate) use lanterna_core::media::file_end::{FileEnd, HeldEnd};
+mod power;
 pub(crate) mod prompts;
-mod skip;
-pub(crate) mod sleep;
 
-use std::cell::Cell;
+pub(crate) use lanterna_core::media::file_end::FileEnd;
+
+use std::path::Path;
 use std::rc::Rc;
-
-use adw::prelude::*;
 use std::time::{Duration, Instant};
 
+use adw::prelude::*;
 use gtk::glib;
+use lanterna_core::MediaInfo;
 use lanterna_core::MediaProfile;
-use lanterna_core::media::chapters::{ChapterKind, skip_segments};
-use lanterna_core::media::next_episode::{NextEpisode, trigger_position};
-use lanterna_core::media::prompts::{PromptFacts, TickPlan, prompts_allowed, tick_plan};
-use lanterna_core::media::skip::SkipTracker;
-use lanterna_core::media::sleep::{SleepAction, SleepTimer};
+use lanterna_core::media::prompts::{NextKey, PromptKeyAction, next_prompt_key};
+use lanterna_core::media::series_session::{Effect, Facts, OpenFile, SeriesSession, TICK_MS};
 
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
+use crate::controls::model::AbLoop;
+use crate::input::{Key, Mods};
 use crate::platform::power::{Power, SystemPower};
 
-/// How often the clock of this feature runs while a file or a timer needs it.
-const TICK: Duration = Duration::from_millis(250);
-
-pub(crate) use lanterna_core::media::skip::SkipShown;
-
-/// The countdown before suspend or shutdown, with its question on screen.
-pub(crate) struct PowerCountdown {
-    pub action: SleepAction,
-    /// Clock reading (ms) at which the PC goes down.
-    pub deadline_ms: u64,
-    pub dialog: adw::AlertDialog,
-    /// The application closed the question because the time ran out.
-    pub forced: Rc<Cell<bool>>,
-    pub expired: bool,
-    /// The load that was open when the timer fired: only another load counts as the user being
-    /// awake.
-    pub loaded_at: Option<Instant>,
-    /// The last whole second shown.
-    pub shown_secs: u32,
-}
-
 pub(crate) struct Series {
-    pub skip: SkipTracker,
-    pub next: NextEpisode,
-    pub sleep: SleepTimer,
-    pub power: Rc<dyn Power>,
-    pub countdown: Option<PowerCountdown>,
-    /// The sleep timer's fade is on: the player holds the user's volume and the fade's factor.
-    pub fading: bool,
-    pub skip_shown: SkipShown,
-    /// Text of the skip prompt's second line as last shown.
-    pub skip_message: Option<String>,
-    /// What an automatic skip skipped, for the undo message.
-    pub auto_kind: Option<ChapterKind>,
-    /// The following episode of the open file, when the next file of the playlist is one.
-    pub next_label: Option<String>,
-    pub next_shown: bool,
-    pub next_counting: bool,
-    /// The next episode was asked for from this file: it is never asked for twice.
-    pub next_started: bool,
-    /// The file ended while a question was open: the next one waits for the answer.
-    pub held_end: Option<HeldEnd>,
-    /// The sleep timer paused the file and the user has not resumed it.
-    pub sleep_hold: SleepHold,
-    /// Length and load of the open file, and whether it has a picture.
-    pub duration: f64,
-    pub loaded_at: Option<Instant>,
-    pub video: bool,
+    /// Everything the series features know: the buttons, the countdown, the sleep timer, the intro.
+    pub(crate) session: SeriesSession<Instant>,
+    power: Rc<dyn Power>,
+    /// The question before suspend or shutdown, while it is open.
+    dialog: Option<power::PowerDialog>,
     /// The clock, while something needs it.
-    pub timer: Option<glib::SourceId>,
+    timer: Option<glib::SourceId>,
     /// The countdown fill is being redrawn every frame.
-    pub animating: bool,
+    animating: bool,
     /// Whole minutes left of the timer as the gear last showed them.
-    pub shown_minutes: Option<u32>,
-    /// The intro of the series in the open folder: the mark, the answers and the workers.
-    pub intro: intro::IntroState,
+    shown_minutes: Option<u32>,
 }
 
 impl Series {
     pub(crate) fn new() -> Self {
-        Self::with_power(Rc::new(SystemPower::default()))
-    }
-
-    pub(crate) fn with_power(power: Rc<dyn Power>) -> Self {
         Self {
-            skip: SkipTracker::default(),
-            next: NextEpisode::new(None),
-            sleep: SleepTimer::default(),
-            power,
-            countdown: None,
-            fading: false,
-            skip_shown: SkipShown::Hidden,
-            skip_message: None,
-            auto_kind: None,
-            next_label: None,
-            next_shown: false,
-            next_counting: false,
-            next_started: false,
-            held_end: None,
-            sleep_hold: SleepHold::None,
-            duration: 0.0,
-            loaded_at: None,
-            video: false,
+            session: SeriesSession::default(),
+            power: Rc::new(SystemPower::default()),
+            dialog: None,
             timer: None,
             animating: false,
             shown_minutes: None,
-            intro: intro::IntroState::default(),
         }
     }
 }
@@ -125,165 +61,192 @@ impl Default for Series {
     }
 }
 
-/// Whether a load that reports `loaded` is another file than the one open when the countdown began
-/// (`counting`); late events of the same load are not.
-pub(crate) fn other_load(counting: Option<Instant>, loaded: Instant) -> bool {
-    counting != Some(loaded)
-}
-
-/// The load a request (a skip seek, the next episode, a power countdown) was decided for, after the
-/// same file reloaded as its Insta360 preview: a request for the load that is replaced follows it
-/// to the new one, any other stays as it is. A file the user reopens by hand is another load and
-/// reaches `series_loaded` instead.
-pub(crate) fn follow_preview(
-    decided_for: Option<Instant>,
-    replaced: Option<Instant>,
-    new: Instant,
-) -> Option<Instant> {
-    if decided_for == replaced {
-        Some(new)
-    } else {
-        decided_for
-    }
-}
-
-/// What the sleep timer's pause is doing to the next-episode countdown, the skips and the end of
-/// the file. The pause is asynchronous, so from the moment the timer fires until the player says it
-/// is paused the file still reads as playing: nothing may start a file then. Once paused, the hold
-/// lasts until the user resumes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum SleepHold {
-    #[default]
-    None,
-    /// The pause was asked for at this clock reading (ms) and is not reported yet.
-    Pausing(u64),
-    /// The file is paused by the sleep timer.
-    Paused,
-}
-
-/// How long a pause request may stay unreported before the hold is dropped (the user resumed in the
-/// meantime, or the file was already paused and resumed at once).
-const PAUSE_REPORT_MS: u64 = 2000;
-
-impl SleepHold {
-    pub(crate) fn is_held(self) -> bool {
-        self != Self::None
-    }
-
-    /// The hold after one beat: `paused` is what the player reports.
-    pub(crate) fn advance(self, paused: bool, now_ms: u64) -> Self {
-        match self {
-            Self::None => Self::None,
-            Self::Pausing(_) if paused => Self::Paused,
-            Self::Pausing(since) if now_ms.saturating_sub(since) >= PAUSE_REPORT_MS => Self::None,
-            Self::Pausing(since) => Self::Pausing(since),
-            Self::Paused if paused => Self::Paused,
-            Self::Paused => Self::None,
-        }
-    }
-}
-
 impl Inner {
     /// The clock of this feature, in milliseconds.
     pub(crate) fn series_now_ms(&self) -> u64 {
         self.s.borrow().epoch.elapsed().as_millis() as u64
     }
 
-    /// A new file is open: its skippable chapters, the next-episode trigger and the following episode.
-    pub(crate) fn series_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
-        let video = MediaProfile::for_info(info).series;
-        let segments = if video {
-            skip_segments(&info.chapters, info.duration)
-        } else {
-            Vec::new()
-        };
-        let trigger = video
-            .then(|| trigger_position(&segments, info.duration))
-            .flatten();
-        let mode = self.controller.settings().skip_intro;
-        {
-            let mut sr = self.series.borrow_mut();
-            sr.skip = SkipTracker::new(segments, mode);
-            sr.next = NextEpisode::new(trigger);
-            sr.next_counting = false;
-            sr.next_started = false;
-            sr.held_end = None;
-            sr.sleep_hold = SleepHold::None;
-            sr.auto_kind = None;
-            sr.duration = info.duration;
-            sr.loaded_at = Some(info.loaded_at);
-            sr.video = video;
+    /// What the app knows now, for every call into the session.
+    fn series_facts(&self) -> Facts {
+        let st = self.controller.state();
+        let settings = self.controller.settings();
+        let power = Rc::clone(&self.series.borrow().power);
+        let casting = self.cast_active();
+        let question_open = self.speech_asks();
+        let is_last = self.is_last_file();
+        let can_step = self.can_step_file(true);
+        let selection = self.plays_selection();
+        let s = self.s.borrow();
+        Facts {
+            now_ms: s.epoch.elapsed().as_millis() as u64,
+            position: st.position,
+            paused: st.paused,
+            eof_reached: st.eof_reached,
+            passthrough: st.audio_passthrough,
+            has_media: s.wanted,
+            loading: s.loading != 0,
+            series_profile: s.profile.series,
+            pip: crate::pip::is_pip(),
+            casting,
+            overlay_open: s.panel_open,
+            question_open,
+            is_last,
+            can_step,
+            selection,
+            repeat: self.controller.repeat(),
+            ab_loop: s.ab_loop != AbLoop::Off,
+            skip_mode: settings.skip_intro,
+            auto_next: settings.auto_next_episode,
+            sleep_action: settings.sleep_action,
+            can_suspend: power.can_suspend(),
+            can_shutdown: power.can_shutdown(),
         }
-        let awake = self
-            .series
-            .borrow()
-            .countdown
-            .as_ref()
-            .is_some_and(|c| other_load(c.loaded_at, info.loaded_at));
-        if awake {
-            self.end_countdown_cancelled("another file was opened");
-        }
-        self.series_hide_prompts();
-        self.intro_loaded();
-        self.series_playlist_changed();
-        self.series_ensure_timer();
+    }
+
+    /// Calls the session with the facts of the moment, runs the effects it returns once it is no
+    /// longer borrowed (an effect may call back), and starts the clock when it has work.
+    pub(crate) fn series_call(
+        self: &Rc<Self>,
+        call: impl FnOnce(&mut SeriesSession<Instant>, &Facts) -> Vec<Effect<Instant>>,
+    ) {
+        let facts = self.series_facts();
+        let effects = call(&mut self.series.borrow_mut().session, &facts);
+        self.run_effects(effects);
+        self.series_ensure_clock();
+    }
+
+    /// A new file is open.
+    pub(crate) fn series_loaded(self: &Rc<Self>, info: &MediaInfo) {
+        let series = MediaProfile::for_info(info).series;
+        let following = series.then(|| self.following_in_playlist()).flatten();
+        let intro = self.intro_file_of(info);
+        self.series_call(|s, f| {
+            let file = OpenFile {
+                load: info.loaded_at,
+                path: Path::new(&info.path),
+                series,
+                duration: info.duration,
+                chapters: &info.chapters,
+                intro: intro.as_ref(),
+            };
+            s.loaded(file, following, f)
+        });
     }
 
     /// The file went away (a failure, or nothing is open): no prompt, no chapters.
     pub(crate) fn series_closed(self: &Rc<Self>) {
-        {
-            let mut sr = self.series.borrow_mut();
-            sr.skip = SkipTracker::default();
-            sr.next = NextEpisode::new(None);
-            sr.next_label = None;
-            sr.next_counting = false;
-            sr.next_started = false;
-            sr.held_end = None;
-            sr.sleep_hold = SleepHold::None;
-            sr.auto_kind = None;
-            sr.loaded_at = None;
-            sr.video = false;
-        }
-        self.intro_closed();
-        // Whoever closes the file or whose file failed is awake.
-        self.end_countdown_cancelled("the file was closed");
-        // The file is gone: a fade in progress gives the volume back.
-        self.restore_volume();
-        self.series_hide_prompts();
+        self.series_call(|s, _| s.closed());
     }
 
-    /// The open Insta360 file reloaded as its LRV preview: the same file under a new load, which
-    /// keeps its skips, its next episode and a power countdown.
-    pub(crate) fn series_preview_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
-        let mut sr = self.series.borrow_mut();
-        let old = sr.loaded_at;
-        sr.loaded_at = Some(info.loaded_at);
-        if let Some(c) = sr.countdown.as_mut() {
-            c.loaded_at = follow_preview(c.loaded_at, old, info.loaded_at);
-        }
+    /// The open Insta360 file reloaded as its preview: the same file under a new load.
+    pub(crate) fn series_preview_loaded(&self, info: &MediaInfo) {
+        self.series
+            .borrow_mut()
+            .session
+            .preview_loaded(info.loaded_at);
     }
 
-    /// The playlist changed (a file opened, shuffle, repeat, rows added, removed or moved): is the
-    /// next file the following episode of this one?
+    /// Another file was asked for, or a request for one was refused.
+    pub(crate) fn series_file_requested(self: &Rc<Self>) {
+        self.series_call(|s, _| s.file_requested());
+    }
+
+    /// A TV plays now.
+    pub(crate) fn series_cast_started(self: &Rc<Self>) {
+        self.series_call(|s, _| s.cast_started());
+    }
+
+    /// The playlist changed (shuffle, rows added, removed or moved): is the next file still the
+    /// following episode of this one?
     pub(crate) fn series_playlist_changed(self: &Rc<Self>) {
         let following = self.following_episode();
-        let shown = {
-            let mut sr = self.series.borrow_mut();
-            sr.next.set_candidate(following.is_some());
-            sr.next_label = following;
-            sr.next_shown
+        self.series_call(|s, f| s.playlist_changed(following, f));
+    }
+
+    /// A setting the buttons depend on changed.
+    pub(crate) fn series_settings_changed(self: &Rc<Self>) {
+        self.series_call(|s, f| s.settings_changed(f));
+    }
+
+    /// The player paused or resumed, or reached or left the end of the file.
+    pub(crate) fn series_state_changed(self: &Rc<Self>) {
+        self.series_call(|s, f| s.state_changed(f));
+    }
+
+    /// A panel opened over the buttons.
+    pub(crate) fn series_prompts_covered(self: &Rc<Self>) {
+        self.series_call(|s, f| s.prompts_covered(f));
+    }
+
+    /// A file reached its end: what the playlist should do.
+    pub(crate) fn series_file_ended(self: &Rc<Self>) -> FileEnd {
+        let following = self.following_episode();
+        let mut end = FileEnd::Continue;
+        self.series_call(|s, f| {
+            let (decided, effects) = s.file_ended(following, f);
+            end = decided;
+            effects
+        });
+        end
+    }
+
+    /// The file being cast reached its end on the TV: whether the next one goes there now.
+    pub(crate) fn series_tv_ended(self: &Rc<Self>) -> bool {
+        let facts = self.series_facts();
+        let advanced = self.series.borrow_mut().session.tv_ended(&facts);
+        self.series_ensure_clock();
+        advanced
+    }
+
+    /// The skip key, or a click on the button.
+    pub(crate) fn skip_now(self: &Rc<Self>) {
+        self.series_call(|s, f| s.skip_now(f));
+    }
+
+    /// The next-episode button, or Enter.
+    pub(crate) fn next_play_now(self: &Rc<Self>) {
+        let following = self.following_episode();
+        self.series_call(|s, f| s.next_play_now(following, f));
+    }
+
+    /// Escape: the file plays to its end and playback stops there.
+    fn next_cancel(self: &Rc<Self>) {
+        self.series_call(|s, f| s.next_cancel(f));
+    }
+
+    /// Escape cancels the visible countdown, including with focus or in full screen. Enter plays
+    /// immediately when no other control has focus. True when the key was used.
+    pub(crate) fn next_prompt_key(self: &Rc<Self>, key: Key, mods: Mods, repeat: bool) -> bool {
+        let (has_focus, active) = {
+            let s = self.s.borrow();
+            (
+                s.focus.is_some(),
+                !s.panel_open && !s.popover_open && self.next_prompt_active(),
+            )
         };
-        if shown {
-            if self.series_prompts_allowed() {
-                let now = self.series_now_ms();
-                if !self.tick_next(now) {
-                    self.tick_skip(now);
-                }
-            } else {
-                self.series_hide_prompts();
+        let key = match key {
+            Key::Escape => Some(NextKey::Escape),
+            Key::Enter => Some(NextKey::Enter),
+            _ => None,
+        };
+        let modified = mods.primary || mods.alt || mods.shift;
+        match next_prompt_key(key, modified, repeat, has_focus, active) {
+            Some(PromptKeyAction::Cancel) => {
+                self.next_cancel();
+                true
             }
+            Some(PromptKeyAction::PlayNow) => {
+                self.next_play_now();
+                true
+            }
+            None => false,
         }
-        self.series_ensure_timer();
+    }
+
+    /// The next-episode button is on screen and can be pressed.
+    fn next_prompt_active(&self) -> bool {
+        self.layer.read(|m| m.bar.can_focus(WidgetId::NextPlay))
     }
 
     /// Whether the current file is the last one a step forward can reach.
@@ -295,11 +258,22 @@ impl Inner {
         )
     }
 
+    /// Whether the files of the playlist were chosen together.
+    pub(crate) fn plays_selection(&self) -> bool {
+        self.controller
+            .player()
+            .is_some_and(|p| p.plays_selection())
+    }
+
     /// The row text of the next file when it is the following episode of the current one.
-    pub(super) fn following_episode(&self) -> Option<String> {
-        if !self.series.borrow().video {
+    pub(crate) fn following_episode(&self) -> Option<String> {
+        if !self.s.borrow().profile.series {
             return None;
         }
+        self.following_in_playlist()
+    }
+
+    fn following_in_playlist(&self) -> Option<String> {
         let list = self.controller.player()?.playlist()?;
         let next = list.items().get(list.index() + 1)?;
         let current = list.current()?;
@@ -309,95 +283,45 @@ impl Inner {
         lanterna_core::library::series::playlist_label(next)
     }
 
-    /// Starts the clock when something needs it. It runs only while a skippable chapter, an armed
-    /// next-episode button, a visible prompt or the sleep timer has work to do.
-    pub(crate) fn series_ensure_timer(self: &Rc<Self>) {
-        if self.series.borrow().timer.is_some() || !self.series_needs_timer() {
+    /// Starts the clock when the session has work for it.
+    fn series_ensure_clock(self: &Rc<Self>) {
+        if self.series.borrow().timer.is_some() {
+            return;
+        }
+        let facts = self.series_facts();
+        if !self.series.borrow().session.needs_clock(&facts) {
             return;
         }
         let weak = Rc::downgrade(self);
-        let id = glib::timeout_add_local(TICK, move || match weak.upgrade() {
-            Some(inner) if inner.on_series_timer() => glib::ControlFlow::Continue,
-            _ => glib::ControlFlow::Break,
+        let id = glib::timeout_add_local(Duration::from_millis(TICK_MS), move || {
+            match weak.upgrade() {
+                Some(inner) if inner.on_series_timer() => glib::ControlFlow::Continue,
+                _ => glib::ControlFlow::Break,
+            }
         });
         self.series.borrow_mut().timer = Some(id);
     }
 
-    fn series_needs_timer(&self) -> bool {
-        let settings = self.controller.settings();
-        let sr = self.series.borrow();
-        let skipping = settings.skip_intro != lanterna_core::SkipMode::Never && !sr.skip.is_empty();
-        let next = settings.auto_next_episode
-            && sr.next.has_trigger()
-            && sr.next.is_candidate()
-            && !sr.next.is_cancelled();
-        let shown = sr.skip_shown != SkipShown::Hidden || sr.next_shown;
-        (self.s.borrow().wanted && (skipping || next || shown))
-            || sr.sleep.is_active()
-            || sr.countdown.is_some()
-            || sr.fading
-            || sr.held_end.is_some()
-    }
-
-    /// Whether the prompts over the video may show now.
-    pub(crate) fn series_prompts_allowed(&self) -> bool {
-        let eof = self.controller.state().eof_reached;
-        let s = self.s.borrow();
-        prompts_allowed(PromptFacts {
-            has_media: s.wanted,
-            loading: s.loading != 0,
-            series_profile: s.profile.series,
-            pip: crate::pip::is_pip(),
-            casting: self.cast_active(),
-            eof_reached: eof,
-            overlay_open: s.panel_open,
-            question_open: self.speech_asks(),
-        })
-    }
-
     /// One beat of the clock. Returns whether it keeps running.
     fn on_series_timer(self: &Rc<Self>) -> bool {
-        let now = self.series_now_ms();
-        self.tick_sleep(now);
-        let paused = self.controller.state().paused;
-        let held = {
-            let mut sr = self.series.borrow_mut();
-            sr.sleep_hold = sr.sleep_hold.advance(paused, now);
-            sr.sleep_hold.is_held()
-        };
-        if tick_plan(held, self.series_prompts_allowed()) == TickPlan::Prompts {
-            if !self.tick_next(now) {
-                self.tick_skip(now);
-            }
-        } else {
-            // Pausing is asynchronous, so while the sleep pause lasts no countdown or skip counts
-            // and the prompts stay away; hidden prompts do not use up the automatic skip or the
-            // countdown either.
-            {
-                let mut sr = self.series.borrow_mut();
-                sr.skip.hold(now);
-                sr.next.hold(now);
-            }
-            self.series_hide_prompts();
+        self.series_call(|s, f| s.tick(f));
+        let facts = self.series_facts();
+        // The gear shows the minutes left: it follows when a minute goes by.
+        let minutes = self
+            .series
+            .borrow()
+            .session
+            .sleep_minutes_left(facts.now_ms);
+        let changed =
+            std::mem::replace(&mut self.series.borrow_mut().shown_minutes, minutes) != minutes;
+        if changed && self.panel_open() {
+            self.refresh_gear();
         }
-        self.decide_held_end();
-        if !self.series_needs_timer() {
-            self.series.borrow_mut().timer = None;
-            return false;
+        if self.series.borrow().session.needs_clock(&facts) {
+            return true;
         }
-        true
-    }
-
-    /// Removes both prompts.
-    pub(crate) fn series_hide_prompts(self: &Rc<Self>) {
-        {
-            let mut sr = self.series.borrow_mut();
-            sr.skip_shown = SkipShown::Hidden;
-            sr.skip_message = None;
-            sr.next_shown = false;
-        }
-        self.set_prompt(WidgetId::Skip, None);
-        self.set_prompt(WidgetId::NextPlay, None);
+        self.series.borrow_mut().timer = None;
+        false
     }
 
     /// Shows, changes or removes one of the buttons above the bar.
@@ -454,16 +378,6 @@ impl Inner {
                 glib::ControlFlow::Break
             }
         });
-    }
-
-    /// The skip mode or the next-episode setting changed: the clock may have work again, and a
-    /// prompt that the new setting forbids goes.
-    pub(crate) fn series_settings_changed(self: &Rc<Self>) {
-        let now = self.series_now_ms();
-        if self.series_prompts_allowed() && !self.tick_next(now) {
-            self.tick_skip(now);
-        }
-        self.series_ensure_timer();
     }
 }
 

@@ -2,7 +2,7 @@
 //! never re-enters application code).
 
 mod open_files;
-mod picker;
+pub(crate) mod picker;
 pub(crate) use open_files::ask_full_resolution;
 pub use picker::{PickKind, pick_file, pick_folder, take_picked};
 

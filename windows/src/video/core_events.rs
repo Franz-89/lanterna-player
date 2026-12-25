@@ -44,7 +44,7 @@ impl App {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {
                         info.tracks.clone_from(&tracks);
-                        self.intro_state_changed();
+                        self.series_intro_changed();
                         self.speech_tracks_changed(&tracks);
                         self.refresh_gear();
                         self.sync_bar();
@@ -75,7 +75,7 @@ impl App {
                 }
                 CoreEvent::Failed(msg) => {
                     log::error!("engine failed: {msg}");
-                    self.series_file_gone("the engine failed");
+                    self.series_closed();
                     self.loading = false;
                     self.speech_open_refused();
                     self.osd(Osd::error(Key::ErrorEngine));
@@ -170,6 +170,7 @@ impl App {
                 }
                 CoreEvent::RemoteCommands => self.on_phone_remote_commands(),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
+                CoreEvent::TranscriptSaved(saved) => self.on_transcript_saved(saved),
                 CoreEvent::SubtitleSync(event) => self.on_subtitle_sync_event(event),
                 CoreEvent::Intro(event) => self.on_intro_event(event),
                 CoreEvent::Edit(news) => self.on_edit_news(news),
@@ -206,9 +207,8 @@ impl App {
         if let Some(id) = self.st.subtitle_track {
             self.last_subtitle_track = Some(id);
         }
-        // The pause the timer asked for arrived, or the user resumed a file that was already paused.
-        if self.st.paused || old.paused {
-            self.series.sleep_stopped = false;
+        if self.st.paused != old.paused || self.st.eof_reached != old.eof_reached {
+            self.series_state_changed();
         }
         if self.has_media && old.slideshow != self.st.slideshow {
             self.osd(if self.st.slideshow {
@@ -227,17 +227,13 @@ impl App {
             } else {
                 self.last_activity = Instant::now();
             }
-            if self.series.next_shown && self.series_prompts_allowed() {
-                let now = self.series_now_ms();
-                self.tick_next(now);
-            }
             self.schedule_idle();
         }
         if self.st.eof_reached && !old.eof_reached {
             self.show_cursor();
             self.show_controls();
         }
-        self.intro_state_changed();
+        self.series_intro_changed();
         self.speech_state();
         self.sync_integrations();
         if let Some((target, until)) = self.seek_shown
@@ -257,10 +253,10 @@ impl App {
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
             self.cast_file_loaded(&info.path);
+            let load = info.loaded_at;
             self.projection = info.projection;
             self.info = Some(info);
-            self.intro_closed();
-            self.series_rebuild_skip();
+            self.series_preview_loaded(load);
             self.osd(Osd::warning(Key::OsdInsta360Preview));
             return;
         }
@@ -326,6 +322,10 @@ impl App {
         self.read_subtitle_preferences();
         self.series_loaded();
         self.set_layout(profile.layout, audio_width);
+        // A picture closes the panel of the player; one audio file after another keeps it.
+        if !compact {
+            self.close_audio_panel();
+        }
         self.sync_bar_set();
         self.sync_model_mode(was_compact);
         self.sync_orient();
@@ -458,7 +458,7 @@ impl App {
     }
 
     fn refuse_open(&mut self, notice: Osd) {
-        self.end_countdown_cancelled("a file failed to open");
+        self.series_file_requested();
         self.loading = false;
         self.speech_open_refused();
         self.osd(notice);
@@ -474,9 +474,8 @@ impl App {
         self.subtitle_sync.prefs = Default::default();
         self.record_recent_progress();
         log::warn!("playback error: {msg}");
-        self.series_file_gone("the file failed or was closed");
+        self.series_closed();
         self.speech_closed();
-        self.intro_closed();
         self.video_fit_pending = None;
         self.has_media = false;
         self.loading = false;

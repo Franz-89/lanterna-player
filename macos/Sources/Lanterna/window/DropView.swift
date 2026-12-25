@@ -5,6 +5,12 @@ import LanternaCore
 /// amber outline while a drag is over it.
 final class DropView: NSView {
     var onDrop: (([URL]) -> Void)?
+    /// Asked for a drag at a point of the window: `nil` off a panel that takes files of its own, else whether it takes
+    /// these.
+    var panelTakes: ((NSPoint, [URL]) -> Bool?)?
+    var onPanelDrop: (([URL]) -> Void)?
+    /// What the drag over the window carries.
+    private var dragged: [URL] = []
     private let outline = CALayer()
 
     override init(frame: NSRect) {
@@ -42,9 +48,14 @@ final class DropView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard MediaFiles.pick(from: files(sender)) != nil else { return [] }
-        highlight(true)
-        return .copy
+        dragged = files(sender)
+        return draggingUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let takes = panelTakes?(sender.draggingLocation, dragged) ?? (MediaFiles.pick(from: dragged) != nil)
+        highlight(takes)
+        return takes ? .copy : []
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) { highlight(false) }
@@ -53,6 +64,10 @@ final class DropView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         highlight(false)
         let urls = files(sender)
+        if let takes = panelTakes?(sender.draggingLocation, urls) {
+            if takes { onPanelDrop?(urls) }
+            return takes
+        }
         guard MediaFiles.pick(from: urls) != nil else { return false }
         onDrop?(urls)
         return true

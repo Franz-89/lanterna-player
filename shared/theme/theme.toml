@@ -221,6 +221,9 @@ audio_min_w = 360
 # Compact audio window: width when nothing is remembered, and the narrowest it can be made.
 audio_window_default_w = 660
 audio_window_min_w = 432
+# Panel under the compact audio player: height when nothing is remembered, and the lowest it can be made.
+audio_panel_default_h = 320
+audio_panel_min_h = 160
 
 [window_ints]
 # ---- window

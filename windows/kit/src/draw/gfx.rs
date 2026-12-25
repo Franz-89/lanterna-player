@@ -5,11 +5,15 @@ mod canvas;
 mod device;
 mod fonts;
 mod panel;
+#[cfg(any(test, feature = "test-support"))]
+mod snapshot;
 
 pub use canvas::*;
 pub use device::*;
 pub use fonts::*;
 pub use panel::*;
+#[cfg(any(test, feature = "test-support"))]
+pub use snapshot::*;
 
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 

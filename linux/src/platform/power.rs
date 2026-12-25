@@ -12,7 +12,6 @@ use std::rc::Rc;
 
 use gtk::prelude::ToVariant;
 use gtk::{gio, glib};
-use lanterna_core::media::sleep::SleepAction;
 
 const DESTINATION: &str = "org.freedesktop.login1";
 const PATH: &str = "/org/freedesktop/login1";
@@ -37,17 +36,6 @@ pub trait Power {
     fn suspend(&self, done: Box<dyn FnOnce(io::Result<()>)>);
     /// Starts the power off without blocking; `done` gets the result when logind has answered.
     fn shutdown(&self, done: Box<dyn FnOnce(io::Result<()>)>);
-}
-
-impl dyn Power {
-    /// Whether the system can carry out `action` (pause and close always can).
-    pub fn can(&self, action: SleepAction) -> bool {
-        match action {
-            SleepAction::Pause | SleepAction::Close => true,
-            SleepAction::Suspend => self.can_suspend(),
-            SleepAction::Shutdown => self.can_shutdown(),
-        }
-    }
 }
 
 /// logind, asked once and the answers kept for the session.
@@ -160,16 +148,14 @@ pub mod fake {
     #[derive(Default)]
     pub struct RecordingPower {
         pub calls: RefCell<Vec<&'static str>>,
-        pub suspend_ok: bool,
-        pub shutdown_ok: bool,
     }
 
     impl Power for RecordingPower {
         fn can_suspend(&self) -> bool {
-            self.suspend_ok
+            false
         }
         fn can_shutdown(&self) -> bool {
-            self.shutdown_ok
+            false
         }
         fn suspend(&self, done: Box<dyn FnOnce(io::Result<()>)>) {
             self.calls.borrow_mut().push("suspend");

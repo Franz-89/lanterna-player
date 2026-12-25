@@ -325,6 +325,19 @@ impl App {
 
     /// Shows or hides the seek tooltip or a hovered bar-button tooltip according to the pointer.
     pub(crate) fn update_tooltip(&mut self) {
+        if let Some(view) = self.transcript_tooltip_view() {
+            self.thumb_wanted = None;
+            self.thumb_shown_for = None;
+            if self.last_tooltip.as_ref() != Some(&view) {
+                let v = view.clone();
+                self.with_ui(|ui| {
+                    ui.set_thumb(None)?;
+                    ui.set_tooltip(Some(v))
+                });
+                self.last_tooltip = Some(view);
+            }
+            return;
+        }
         let over_seek = self.controls_visible
             && self.mouse_inside
             && (matches!(self.drag, Drag::Seek(_))
@@ -352,6 +365,7 @@ impl App {
                 text,
                 chapter,
                 anchor_px: self.mouse.0 as f32,
+                above_px: None,
                 prompt: None,
                 with_thumb,
             };
@@ -391,6 +405,7 @@ impl App {
                 text,
                 chapter: None,
                 anchor_px,
+                above_px: None,
                 prompt: id.is_prompt().then_some(id),
                 with_thumb: false,
             };

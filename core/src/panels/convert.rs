@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::mem::discriminant;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::settings::{NoteHeights, NoteSetting, PanelTexts};
 use super::text::{failure_id, fill, loss_id};
@@ -17,7 +18,7 @@ use super::{clamp_scroll, close_rect, in_viewport, scroll_key_offset, viewport_h
 use crate::controls::Rect;
 use crate::convert::{
     Destination, Failure, Format, Group, Kind, Loss, Notice, Phase, Progress, Quality, Summary,
-    View,
+    View, Warning,
 };
 use crate::theme::{SETTINGS_CONTROL_H, SETTINGS_HEADER_H, SETTINGS_PAD};
 
@@ -26,6 +27,9 @@ const FOCUS_ROOM: f32 = 6.0;
 
 #[cfg(test)]
 mod tests;
+
+/// The least time between two redraws asked for by the session's threads.
+const FRAME: Duration = Duration::from_millis(16);
 
 /// Height of a format button and the space between two.
 const FORMAT_H: f32 = 32.0;
@@ -124,6 +128,8 @@ pub enum BlockId {
     Folder,
     CannotWrite,
     Warning(Loss),
+    /// What the new files are without, at the end of a batch.
+    Lost(Loss),
     /// Why Convert is greyed.
     Preparing,
     Count,
@@ -308,6 +314,14 @@ impl ConvertPanel {
                 .then_with(|| at(a).partial_cmp(&at(b)).unwrap_or(std::cmp::Ordering::Equal))
         });
         order
+    }
+
+    /// The name of the list of failed files: the heading above it.
+    pub fn failures_name(&self) -> &str {
+        self.blocks
+            .iter()
+            .find(|b| b.id == BlockId::FailedHeading)
+            .map_or_else(|| self.title(), |b| &b.text)
     }
 
     /// Gives the keyboard focus to a part, as a screen reader asks.
@@ -878,6 +892,15 @@ impl Page<'_> {
                 self.note(what, BlockKind::Note, text);
             }
         }
+        // What was warned of before the start, and what only the batch found out.
+        let mut lost = Vec::new();
+        for &(_, loss) in &summary.lost {
+            Warning::count(&mut lost, loss);
+        }
+        for Warning { loss, files } in lost {
+            let text = self.counted(loss_id(loss), files);
+            self.note(BlockId::Lost(loss), BlockKind::Warning, text);
+        }
         self.y += SECTION_GAP;
         if needs_folder {
             let text = self.text("convert_cannot_write");
@@ -948,6 +971,13 @@ pub fn finished_notice(
         ));
     }
     (said, failed > 0)
+}
+
+/// How long a wake-up of the session waits, when the session was last taken in less than a frame
+/// before.
+pub fn frame_wait(drawn: Option<Instant>, now: Instant) -> Option<Duration> {
+    let since = now.saturating_duration_since(drawn?);
+    (since < FRAME).then(|| FRAME - since)
 }
 
 /// `path` shortened in its middle until it `fits` a line: the name of the folder, at its end,

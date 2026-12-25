@@ -146,6 +146,9 @@ pub struct Settings {
     /// Where converted files go; `None` is beside their originals.
     #[uniffi(default = None)]
     pub convert_folder: Option<String>,
+    /// The language the transcript of an audio file was last translated into; `None` before the first time.
+    #[uniffi(default = None)]
+    pub transcript_language: Option<String>,
 }
 
 /// The model that recognizes the speech: automatic, accurate (large) or fast (small).
@@ -207,6 +210,7 @@ impl From<lc::Settings> for Settings {
             convert_picture: s.convert_picture,
             convert_video: s.convert_video,
             convert_folder: s.convert_folder.as_deref().map(path_string),
+            transcript_language: s.transcript_language,
         }
     }
 }
@@ -254,6 +258,7 @@ impl Settings {
             convert_picture: self.convert_picture,
             convert_video: self.convert_video,
             convert_folder: self.convert_folder.map(std::path::PathBuf::from),
+            transcript_language: self.transcript_language,
             ..base
         }
     }

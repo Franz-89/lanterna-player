@@ -1,10 +1,12 @@
 //! Generating and translating subtitles.
 
-use super::text::Ctx;
-use super::{Action, Entry, SpeechRun, TranslateRun};
-use crate::common::messages;
-use crate::media::tracks::PREFERRED_LANGUAGES;
-use crate::speech::source::TranslateAvail;
+use super::text::{Ctx, fill};
+use super::{Action, Entry, ItemKind, SpeechRun, TranslateRun};
+use crate::common::messages::{self, Word};
+use crate::input::Texts;
+use crate::media::tracks::{PREFERRED_LANGUAGES, canonical_language};
+use crate::speech::lang;
+use crate::subtitles::source::TranslateAvail;
 
 /// The entry that generates subtitles or stops that, the language of the speech, and the entry that translates the
 /// selected subtitles. Their labels say what they do now, so they carry no check.
@@ -35,7 +37,12 @@ fn running(c: &Ctx, action: Action, id: &'static str, percent: u8) -> Entry {
 }
 
 fn spoken_languages(c: &Ctx) -> Entry {
-    let chosen = c.s.speech.language.as_deref();
+    let items = language_choices(c, c.s.speech.language.as_deref());
+    Entry::submenu(c.text("menu_speech_language"), true, items)
+}
+
+/// Found out by listening, or one of the languages; `chosen` is checked.
+pub(super) fn language_choices(c: &Ctx, chosen: Option<&str>) -> Vec<Entry> {
     let mut items = vec![Entry::radio(
         Action::SpokenLanguage(None),
         c.text("speech_language_auto"),
@@ -49,7 +56,33 @@ fn spoken_languages(c: &Ctx) -> Entry {
             chosen == Some(*code),
         )
     }));
-    Entry::submenu(c.text("menu_speech_language"), true, items)
+    items
+}
+
+/// The languages of the "Translate…" button of the transcript panel.
+/// `target` is the controller's (`Controller::target`) and is checked; the language of the audio
+/// (`Controller::audio_language`) is there and off, with a label that says why.
+pub fn transcript_language_menu(text: Texts, target: &str, audio: Option<&str>) -> Vec<Entry> {
+    let checked = lang::transcript_target(target);
+    let entry = |code: &'static str| {
+        let language = canonical_language(code);
+        let name = messages::language_name(&|word: Word| text(word.id()), &language)
+            .map_or_else(|| code.to_string(), str::to_string);
+        let same = audio.is_some_and(|audio| lang::is_same_language(audio, code));
+        Entry::Item {
+            action: Action::TranscriptLanguage(code.to_string()),
+            label: match same {
+                true => fill(text, "transcript_same_language", "language", &name),
+                false => name,
+            },
+            detail: None,
+            keys: Vec::new(),
+            kind: ItemKind::Radio,
+            checked: checked == Some(code),
+            enabled: !same,
+        }
+    };
+    lang::TRANSCRIPT_TARGETS.into_iter().map(entry).collect()
 }
 
 /// When the subtitles cannot be translated the entry stays, greyed, and says why.

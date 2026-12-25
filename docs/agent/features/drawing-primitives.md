@@ -5,9 +5,9 @@ description: How the interface is drawn over the video on each platform (Direct2
 tags: [draw, animation, widgets, direct2d, coregraphics, gtk, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:45:40+01:00
+timestamp: 2026-12-25T12:23:34+01:00
 covers: [windows/src/draw.rs, windows/src/draw/**, windows/kit/src/draw.rs, windows/kit/src/draw/**, shared/icons/**, shared/build/icons.rs, macos/tools/gen-icons.py, macos/tools/test_gen_icons.py, macos/Sources/Lanterna/draw/**, linux/src/draw.rs, linux/src/draw/**]
-src_hash: cd56d094c0dd
+src_hash: e1389cd24ea0
 ---
 PURPOSE: everything over the video (bar, OSD, glyph, tooltip, panels, empty state, audio cover) is custom drawn, not native controls, so one design (glass surfaces, honey accent, hairline rims) reproduces on three platforms and costs almost nothing while playback runs. This card is the drawing toolkit, the bundled Material Symbols Rounded vector icons, and the animation model; what is drawn where belongs to the feature cards.
 ENTRY: Windows `Ui` (windows/src/draw.rs: geometry, widgets, state, `BarWidthCache`) + `Scene` (windows/src/draw/scene.rs: compositor layers, `present`) over kit `Gfx`/`Canvas`/`Panel` (windows/kit/src/draw/gfx/) and `icons` (windows/kit/src/draw/icons.rs, generated from `shared/icons/material/*.svg` by `shared/build/icons.rs`). macOS `GlassLayer`/`RimLayer`, `PanelPaint` (macos/Sources/Lanterna/draw/). Linux `Painter` (linux/src/draw/paint.rs) + `raster` textures, drawn by `controls/layer`.
@@ -34,5 +34,6 @@ GOTCHAS:
 - macOS has no separate widget layer in `draw/`: slider, buttons, glyph, OSD are views in controls/ (features/controls-bottom-bar, features/osd); `draw/` holds the glass recipe and the side-panel painting helpers (fills, strokes, focus ring, text boxes, scroll thumb, close button).
 - Windows draw also hosts empty-state and primary-button drawing in kit `draw/controls.rs` (lantern, honey face, switch, stepper) shared with settings controls.
 - The window frame and dialog drawing are elsewhere (features/window-management, features/dialogs).
+- Windows: a tooltip hangs over the bar, or over `TooltipView::above_px` when it names something else. kit `Gfx::snapshot` (`test-support`) draws into memory for tests that write pictures.
 CHANGE: new shared look (surface, control) → implement in kit `Canvas`/`controls.rs`, mirror in linux `paint.rs`/`raster.rs` (and add its `Key` if cached) and in macOS GlassLayer/PanelPaint with the same numbers. New animated thing → add a `Target` in both `anim.rs` files, drive it from the owner's timer, add a Motion curve on macOS. Verify: windows/kit draw/anim/tests.rs, draw/widgets/tests.rs, windows/src/draw/tests.rs, linux draw/anim/tests.rs.
 SEE: features/theme, features/controls-bottom-bar, features/osd, features/panels-scaffold, features/empty-state, features/audio-mode, features/accessibility, features/video-render-windows

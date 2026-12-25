@@ -16,12 +16,13 @@ final class SettingsController: NSObject {
     var shortcutsPanel: ShortcutsPanelView?
     var playlistPanel: PlaylistPanelView?
     var photoEditPanel: PhotoEditPanelView?
+    var convertPanel: ConvertPanelView?
     /// The app's resources folder, where `Licenses` lives.
     let resources: URL?
     private var link: CADisplayLink?
     private var animation: (from: Double, to: Double, start: CFTimeInterval)?
 
-    enum Content { case settings, about, shortcuts, playlist, statistics, remote, imageInfo, photoEdit }
+    enum Content { case settings, about, shortcuts, playlist, statistics, remote, imageInfo, photoEdit, convert }
 
     var isOpen = false
     /// What the open (or closing) panel shows.
@@ -56,6 +57,12 @@ final class SettingsController: NSObject {
     var onPhotoEditLeft: (() -> Void)?
     /// The interface language changed while the phone remote panel is shown: its rows are worded again.
     var onRemoteLanguageChanged: (() -> Void)?
+    /// The conversion panel stopped being shown: closed (`true`), or another panel took its place.
+    var onConvertLeft: ((Bool) -> Void)?
+    /// A key while the conversion panel is shown. Returns whether it took it.
+    var onConvertKey: ((NSEvent) -> Bool)?
+    /// The interface language changed while the conversion panel is shown, or with a session behind it.
+    var onConvertLanguageChanged: (() -> Void)?
     /// A row of the playlist panel was chosen: its index and the file it held when it was shown.
     var onPlayPlaylistItem: ((Int, String) -> Void)?
 
@@ -81,6 +88,7 @@ final class SettingsController: NSObject {
         case .shortcuts: shortcutsPanel
         case .playlist: playlistPanel
         case .photoEdit: photoEditPanel
+        case .convert: convertPanel
         }
     }
 
@@ -118,12 +126,14 @@ final class SettingsController: NSObject {
         let leavesStatistics = isOpen && content == .statistics && kind != .statistics
         let leavesImageInfo = isOpen && content == .imageInfo && kind != .imageInfo
         let leavesPhotoEdit = isOpen && content == .photoEdit && kind != .photoEdit
+        let leavesConvert = isOpen && content == .convert && kind != .convert
         defer {
+            if leavesConvert { onConvertLeft?(false) }
             if leavesStatistics { onStatisticsLeft?() }
             if leavesImageInfo { onImageInfoLeft?() }
             if leavesPhotoEdit { onPhotoEditLeft?() }
         }
-        for other in [panel, aboutPanel, shortcutsPanel, playlistPanel, photoEditPanel] as [NSView?] where other !== existing { other?.isHidden = true }
+        for other in [panel, aboutPanel, shortcutsPanel, playlistPanel, photoEditPanel, convertPanel] as [NSView?] where other !== existing { other?.isHidden = true }
         let wasOpen = isOpen
         content = kind
         isOpen = true
@@ -167,7 +177,9 @@ final class SettingsController: NSObject {
         let wasStatistics = content == .statistics
         let wasImageInfo = content == .imageInfo
         let wasPhotoEdit = content == .photoEdit
+        let wasConvert = content == .convert
         isOpen = false
+        if wasConvert { onConvertLeft?(true) }
         if wasStatistics { onStatisticsLeft?() }
         if wasImageInfo { onImageInfoLeft?() }
         if wasPhotoEdit { onPhotoEditLeft?() }
@@ -188,6 +200,7 @@ final class SettingsController: NSObject {
         }
         aboutPanel?.refreshLanguage()
         playlistPanel?.refreshLanguage()
+        onConvertLanguageChanged?()
         // The shortcuts are worded again in the new language.
         if shortcutsPanel != nil { rebuildShortcuts() }
     }
@@ -211,7 +224,9 @@ final class SettingsController: NSObject {
             playlistPanel.setSize(width: PlaylistPanelModel.width(forClient: host?.bounds.width ?? 0), height: height)
             place(playlistPanel)
         }
-        // The core lays its parts out again for the new height (`PhotoEditController.windowResized`).
+        if let convertPanel { place(convertPanel) }
+        // The core lays its parts out again for the new height (`PhotoEditController.windowResized`,
+        // `ConvertController.windowResized`).
         if let photoEditPanel { place(photoEditPanel) }
     }
 
@@ -223,6 +238,7 @@ final class SettingsController: NSObject {
         // The photo editor has its own keys (`PhotoEditController.handleKey`).
         guard isOpen, content != .photoEdit else { return false }
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        if content == .convert { return onConvertKey?(event) ?? false }
         if content == .about { return handleAboutKey(event) }
         if content == .shortcuts { return handleShortcutsKey(event) }
         if content == .playlist { return handlePlaylistKey(event) }
@@ -331,6 +347,7 @@ final class SettingsController: NSObject {
             shortcutsPanel?.isHidden = true
             playlistPanel?.isHidden = true
             photoEditPanel?.isHidden = true
+            convertPanel?.isHidden = true
         }
     }
 

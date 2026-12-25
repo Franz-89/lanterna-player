@@ -9,9 +9,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::{App, TIMER_CLICK, TIMER_IDLE, TIMER_THUMB};
 
+use crate::audio_mode::frame;
 use crate::controls::thumb::{CoverArt, ThumbRequest};
 use crate::draw::anim::Target;
 use crate::strings;
+use crate::theme;
 use crate::window;
 use lanterna_core::media::profile::{Artwork, WindowLayout};
 
@@ -66,12 +68,73 @@ impl App {
         self.after_geometry_change();
     }
 
+    /// Opens the panel under the compact player, at the remembered height: the window grows
+    /// downward. Nothing happens in the full layout.
+    pub(crate) fn open_audio_panel(&mut self) {
+        if !self.win.is_compact() || self.win.panel_height.is_some() {
+            return;
+        }
+        self.win.panel_remembered = self
+            .win
+            .panel_remembered
+            .or_else(|| frame::load_audio_panel_height(&self.config_dir));
+        let height = self
+            .win
+            .panel_remembered
+            .unwrap_or(theme::AUDIO_PANEL_DEFAULT_H);
+        self.apply_audio_panel(Some(height));
+    }
+
+    /// Closes the panel; a compact window shrinks back to the player.
+    pub(crate) fn close_audio_panel(&mut self) {
+        if self.win.panel_height.is_some() {
+            self.apply_audio_panel(None);
+        }
+    }
+
+    pub(crate) fn toggle_audio_panel(&mut self) {
+        if self.win.panel_height.is_some() {
+            self.close_audio_panel();
+        } else {
+            self.open_audio_panel();
+        }
+    }
+
+    /// Full screen and a window that is not normal take the new size when they end.
+    fn apply_audio_panel(&mut self, panel: Option<u32>) {
+        frame::set_panel(&mut self.win, panel);
+        // Also when a picture closes the panel and the window is no longer compact.
+        // Filled by `transcript_panel_toggled` below.
+        self.with_ui(|ui| {
+            ui.set_audio_panel(panel.is_some());
+            Ok(())
+        });
+        if !self.win.is_compact() {
+            self.transcript_panel_toggled();
+            return;
+        }
+        if !self.win.fullscreen {
+            if window::normal(self.hwnd) {
+                frame::fit_to_audio(self.hwnd, &mut self.win);
+            } else {
+                self.win.audio_size_pending = true;
+            }
+        }
+        self.after_geometry_change();
+        self.transcript_panel_toggled();
+        self.redraw_all();
+    }
+
     /// Brings the compact view and the bar of the compositor to the layout of the window and the bar set of the
     /// file.
     pub(crate) fn sync_layout(&mut self) {
-        let framed = self.win.is_compact() && !self.win.fullscreen && !self.win.audio_size_pending;
-        if let Some(ui) = &mut self.ui {
-            ui.set_layout(self.win.layout, self.profile.bar, framed);
+        let framed = self.win.is_compact_framed();
+        let Some(ui) = &mut self.ui else { return };
+        ui.set_layout(self.win.layout, self.profile.bar, framed);
+        // A UI layer built anew (lost graphics device, resume from sleep) has a blank panel.
+        if ui.set_audio_panel(self.win.panel_height.is_some()) {
+            self.transcript.tip = None;
+            self.transcript_refresh();
         }
     }
 

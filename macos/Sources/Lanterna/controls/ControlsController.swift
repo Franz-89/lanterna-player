@@ -30,6 +30,8 @@ final class ControlsController: NSObject {
         speech.onRowsChanged = { [weak self] in self?.settingsPanel?.refreshSpeechRows() }
         return speech
     }()
+    /// The panel under the compact player: made when the controls are.
+    private(set) lazy var transcript = TranscriptController(controls: self)
     /// Skippable chapters, the next-episode button and the sleep timer: made when the first file loads.
     private(set) lazy var series = SeriesController(controls: self)
     /// The open file's description. What the bar derives from it (chapter starts, whether it has subtitles) is worked
@@ -80,6 +82,8 @@ final class ControlsController: NSObject {
     /// Keeps the picture on screen while a conversion is put in place, and lets it go (`VideoRenderer`).
     var onHoldPicture: (() -> UInt64?)?
     var onReleasePicture: ((UInt64) -> Void)?
+    /// The computer is about to suspend or shut down: the settings and the resume position are saved, as at quit.
+    var onPowerDown: (() -> Void)?
     /// Delays of the current file in seconds, as the core remembers them.
     var subtitleDelay = 0.0
     var audioDelay = 0.0
@@ -140,6 +144,16 @@ final class ControlsController: NSObject {
         createdPhotoEdit = created
         return created
     }
+    /// File conversion: made the first time its panel opens.
+    private(set) var createdConvert: ConvertController?
+    var convert: ConvertController {
+        if let createdConvert { return createdConvert }
+        let created = ConvertController(controls: self)
+        createdConvert = created
+        return created
+    }
+    /// The start screen, whose button takes the focus back from a panel it opened, set by the app delegate.
+    weak var startScreen: EmptyStateView?
     /// The view the picture is drawn in (the photo editor takes some of its room), set by the app delegate.
     weak var pictureView: NSView?
     /// The phone remote control: made the first time the user opens it; nothing listens before.
@@ -204,6 +218,7 @@ final class ControlsController: NSObject {
         self.window = window
         super.init()
         window.acceptsMouseMovedEvents = true
+        window.onAudioPanelChanged = { [weak self] in self?.audioPanelChanged() }
         look.on360Changed = { [weak window] sphere in window?.setAspectLocked(!sphere) }
         look.subtitles360 = { [weak self] in self?.view.sphereSubtitles.subtitles = $0 }
         subtitleLift.onProgress = { [weak self] progress in self?.view.sphereSubtitles.progress = progress }
@@ -277,6 +292,7 @@ final class ControlsController: NSObject {
             speech.openRefused(loading: player?.loading ?? false)
             cast.fileLoaded(path: loaded.path)
             look.previewReplaced(loaded)
+            series.previewLoaded()
             if loaded.insta360Preview { osd(Strings.insta360Preview, severity: .warning) }
             return
         }
@@ -310,7 +326,7 @@ final class ControlsController: NSObject {
         abLoop = .off
         rotation = 0
         logColors = "off"
-        syncPlaylist()
+        syncPlaylist(tellSeries: false)
         series.fileLoaded(loaded)
         subtitleDelay = 0
         audioDelay = 0
@@ -360,6 +376,7 @@ final class ControlsController: NSObject {
         info?.tracks = tracks
         refreshGear(force: true)
         speech.tracksChanged(tracks)
+        series.introStateChanged()
     }
 
     /// Settings the speech features changed in the core (the measured speed, the accepted notice, the service).
@@ -451,8 +468,8 @@ final class ControlsController: NSObject {
 
     /// A file was asked for, or the request ended without one: what waits for a settled file follows.
     func loadingChanged() {
-        // Whoever opens a file is awake: no suspend or shut down after it.
-        if player?.loading == true { series.cancelCountdown() }
+        // Whoever asks for a file, or is refused one, is awake: no suspend or shut down after it.
+        series.fileRequested()
         series.loadingChanged()
         createdPhoneRemote?.refresh()
         syncBar()
@@ -477,7 +494,10 @@ final class ControlsController: NSObject {
         }
         if hasMedia, old.slideshow != new.slideshow { slideshowChanged(running: new.slideshow) }
         if new.eofReached, !old.eofReached, !cast.isActive { showControls() }
-        if hasMedia, old.paused != new.paused || old.eofReached != new.eofReached { series.stateChanged(old: old) }
+        if hasMedia {
+            if old.paused != new.paused || old.eofReached != new.eofReached { series.stateChanged() }
+            series.introStateChanged()
+        }
         if let settling, abs(new.position - settling.target) < 1 || Date() > settling.until { self.settling = nil }
         createdPhotoEdit?.followPicture()
         syncBar()
@@ -492,6 +512,7 @@ final class ControlsController: NSObject {
         syncBar()
         settingsPanel?.windowResized()
         createdPhotoEdit?.windowResized()
+        createdConvert?.windowResized()
         gear?.windowResized()
         subtitleLift.viewResized()
     }

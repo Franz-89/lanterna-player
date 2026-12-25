@@ -60,6 +60,10 @@ pub enum CoreEvent {
         Option<Box<lanterna_core::engine::player::PlaybackStatistics>>,
     ),
 
+    /// The save dialog of the transcript is done: whether the file was written, `None` when it
+    /// was cancelled.
+    TranscriptSaved(Option<bool>),
+
     /// An open request was refused before the playing file was touched (a folder, a path that
     /// vanished, no media in the selection): the old file still plays, so the shell keeps it.
     OpenRefused(String),
@@ -151,7 +155,7 @@ pub enum CoreEvent {
     Speech(crate::speech::SpeechEvent),
     SubtitleSync(crate::tracks::sync::Event),
     /// The intro of a series was marked or searched for.
-    Intro(crate::series::intro::Event),
+    Intro(lanterna_core::media::intro::session::IntroReport),
     /// Legacy online translation keys in Windows Credential Manager were removed.
     CredentialsCleaned,
     /// The photo editor: what became of its requests, and what the player says by itself.

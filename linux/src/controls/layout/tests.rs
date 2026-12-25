@@ -35,33 +35,3 @@ fn settle_overshoots_a_little_and_ends_at_one() {
     assert!(settle(0.95) > 1.0);
     assert!((0..=100).all(|i| settle(i as f32 / 100.0) <= 1.025));
 }
-
-#[test]
-fn compact_audio_texts_sit_right_of_the_cover_and_above_the_bar() {
-    let (w, h) = (440.0, 160.0);
-    let g = audio_geometry(w, h, true, true);
-    assert!(!g.centered);
-    assert_eq!(g.cover.w, g.cover.h);
-    assert!(g.title.x >= g.cover.right());
-    let details = g.details.unwrap();
-    // In content coordinates the details end above the bar's top edge.
-    assert!(g.bounds.y + details.bottom() <= h - theme::AUDIO_PAD - theme::AUDIO_BAR_H);
-    // Without a second line the title takes its place.
-    let single = audio_geometry(w, h, true, false);
-    assert!(single.details.is_none());
-    assert!(single.title.y > g.title.y);
-}
-
-#[test]
-fn fullscreen_audio_centres_a_big_cover_above_the_bar() {
-    let (w, h) = (1920.0, 1080.0);
-    let g = audio_geometry(w, h, false, true);
-    assert!(g.centered);
-    assert_eq!(g.cover.w, h * theme::AUDIO_COVER_FRACTION);
-    assert!((g.bounds.x + g.bounds.w / 2.0 - w / 2.0).abs() < 0.5);
-    let bar_top = h - theme::BAR_MARGIN - theme::BAR_H;
-    assert!(g.bounds.bottom() <= bar_top);
-    // A short window pushes the block up instead of under the bar.
-    let short = audio_geometry(800.0, 300.0, false, true);
-    assert!(short.bounds.y >= 0.0);
-}

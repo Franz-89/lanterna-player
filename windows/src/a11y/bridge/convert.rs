@@ -61,6 +61,7 @@ pub(crate) fn block_code(id: BlockId) -> i32 {
         BlockId::SoundOnly(kind) => 40 + group(kind),
         BlockId::Quality(kind) => 50 + group(kind),
         BlockId::Warning(loss) => 60 + loss as i32,
+        BlockId::Lost(loss) => 80 + loss as i32,
     }
 }
 
@@ -118,21 +119,6 @@ fn failures(panel: &ConvertPanel) -> Vec<ElemId> {
         .collect()
 }
 
-/// The heading above the list of failed files, which names it.
-fn list_name(panel: &ConvertPanel) -> String {
-    let top = panel
-        .parts()
-        .iter()
-        .find(|p| matches!(p.part, Part::Failure(_)))
-        .map_or(f32::MAX, |p| p.rect.y);
-    panel
-        .blocks()
-        .iter()
-        .filter(|b| b.kind == BlockKind::Heading && b.rect.y <= top)
-        .max_by(|a, b| a.rect.y.total_cmp(&b.rect.y))
-        .map_or_else(|| panel.title().to_string(), |b| b.text.clone())
-}
-
 impl App {
     pub(crate) fn convert_panel(&self) -> Option<&ConvertPanel> {
         self.ui.as_ref()?.convert_ref()
@@ -162,7 +148,7 @@ impl App {
                 i
             }
             ElemId::ConvertList => {
-                let mut i = Info::new(list_name(panel), Role::List, "ConvertFailures");
+                let mut i = Info::new(panel.failures_name(), Role::List, "ConvertFailures");
                 let rows: Vec<Rect> = panel
                     .parts()
                     .iter()

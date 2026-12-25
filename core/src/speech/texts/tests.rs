@@ -85,6 +85,7 @@ fn the_download_list_names_each_component_by_its_kind() {
     let dir = std::env::temp_dir().join("lanterna-texts-no-legacy");
     let message = confirm_download(
         &text,
+        Word::TranslationConfirmDownload,
         &[
             &catalog::LLAMA_SERVER,
             &catalog::HY_MT3_LIGHT,
@@ -120,7 +121,12 @@ fn an_old_model_on_disk_adds_the_deletion_note() {
     .unwrap();
     let en = catalog("en");
     let text = |word: Word| en[word.id()].as_str();
-    let message = confirm_download(&text, &[&catalog::HY_MT3_LIGHT], root.path());
+    let message = confirm_download(
+        &text,
+        Word::TranslationConfirmDownload,
+        &[&catalog::HY_MT3_LIGHT],
+        root.path(),
+    );
     assert!(
         message.ends_with("\nThe old translation model (3 MB) will be deleted once finished."),
         "{message}"
@@ -133,7 +139,9 @@ fn the_question_before_the_recognition_lists_the_parts_the_total_and_the_folder(
         let words = self::catalog(code);
         let text = |word: Word| words[word.id()].as_str();
         let folder = Path::new("/models/Lanterna");
-        let ask = |components: &[&Component]| confirm_recognition(&text, components, folder);
+        let ask = |components: &[&Component]| {
+            confirm_recognition(&text, Word::SpeechConfirmDownload, components, folder)
+        };
         let accurate = ask(&[&catalog::WHISPER_RUNTIME, &catalog::WHISPER_TURBO]);
         for part in ["20", "574", "594", "/models/Lanterna"] {
             assert!(accurate.contains(part), "{code}: {accurate}");

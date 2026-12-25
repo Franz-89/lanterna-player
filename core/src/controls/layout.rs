@@ -28,6 +28,8 @@ pub struct LayoutParams {
     pub pip_allowed: bool,
     /// The cast button may be shown.
     pub cast: bool,
+    /// The compact bar: the transcript button may be shown.
+    pub transcript: bool,
     /// Pictures: the motion button may be shown.
     pub motion: bool,
     /// Pictures: play / pause is shown.
@@ -48,6 +50,7 @@ impl Default for LayoutParams {
             mode: BarMode::Timeline,
             pip_allowed: true,
             cast: false,
+            transcript: false,
             motion: false,
             play_pause: true,
             timeline: true,
@@ -176,6 +179,7 @@ fn wanted(p: &LayoutParams) -> Vec<WidgetId> {
             (Elapsed, true),
             (Seek, true),
             (Total, true),
+            (Transcript, p.transcript),
             (Cast, p.cast),
         ],
         BarMode::Picture => &[
@@ -215,9 +219,17 @@ fn wanted(p: &LayoutParams) -> Vec<WidgetId> {
 /// The groups that leave a bar that is too narrow, first to last. What is in none of them always stays.
 const fn leaving_order(mode: BarMode) -> &'static [&'static [WidgetId]] {
     match mode {
-        BarMode::Timeline | BarMode::Compact => {
-            &[&[Pip], &[Cast], &[Total], &[Previous, Next], &[Elapsed]]
-        }
+        BarMode::Timeline => &[&[Pip], &[Cast], &[Total], &[Previous, Next], &[Elapsed]],
+        // The transcript button leaves last: nothing else on the bar closes its panel, and long
+        // recordings, with their wide times, are what it is most for.
+        BarMode::Compact => &[
+            &[Cast],
+            &[Total],
+            &[Previous, Next],
+            &[Elapsed],
+            &[Mute, Volume],
+            &[Transcript],
+        ],
         BarMode::Picture => &[
             &[Total],
             &[Elapsed],
@@ -278,6 +290,10 @@ pub fn bar_layout(p: &LayoutParams) -> BarLayout {
     for group in leaving_order(p.mode) {
         if row.needed(&shown) <= p.width + ROUNDING {
             break;
+        }
+        // Mute gives way only to the transcript button: without one it stays.
+        if group.contains(&Mute) && !shown.contains(&Transcript) {
+            continue;
         }
         shown.retain(|id| !group.contains(id));
     }

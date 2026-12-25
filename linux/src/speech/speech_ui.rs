@@ -1,5 +1,5 @@
 //! Generated and translated subtitles on the window side. What to do is decided by
-//! [`lanterna_core::speech::controller`]: this file tells it what happens, carries out what it asks
+//! [`lanterna_core::subtitles::controller`]: this file tells it what happens, carries out what it asks
 //! for, and owns the words (`words.rs`), the dialogs and the indicator (`indicator.rs`). Everything here is
 //! quick; the work runs on the threads of the core and only sends events.
 
@@ -12,12 +12,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gtk::glib;
 use lanterna_core::media::address;
 use lanterna_core::speech::catalog;
-use lanterna_core::speech::controller::{
+use lanterna_core::speech::model_policy;
+use lanterna_core::speech::runner::Runner;
+use lanterna_core::subtitles::controller::{
     Abilities, Action, Change, Controller, Input, Media, Notice, Playback, PlayerWork, Severity,
     Surroundings, Work,
 };
-use lanterna_core::speech::driver::Driver;
-use lanterna_core::speech::model_policy;
+use lanterna_core::subtitles::driver::Driver;
+use lanterna_core::transcript::controller::{Input as TranscriptInput, Owner, owner};
 use lanterna_core::{MediaInfo, MediaProfile, Settings};
 
 use crate::app::state::{Inner, alive};
@@ -35,7 +37,7 @@ use crate::speech::{
 use crate::theme;
 
 mod indicator;
-mod words;
+pub(crate) mod words;
 
 pub(crate) struct SpeechUi {
     controller: Controller,
@@ -71,6 +73,16 @@ impl SpeechUi {
 
     pub(crate) fn dirs(&self) -> &Dirs {
         self.driver.dirs()
+    }
+
+    /// The speech models are being deleted.
+    pub(crate) fn deleting(&self) -> bool {
+        self.controller.deleting()
+    }
+
+    /// The runner, which the subtitles and the transcript share.
+    pub(crate) fn runner(&mut self) -> &mut Runner<LinuxPlatform> {
+        self.driver.runner()
     }
 }
 
@@ -119,7 +131,14 @@ impl Inner {
             }
             return;
         }
-        self.speech_tell(Input::Event(event));
+        match owner(&event) {
+            Owner::Subtitles => self.speech_tell(Input::Event(event)),
+            Owner::Transcript => self.transcript_event(event),
+            Owner::Both => {
+                self.speech_tell(Input::Event(event.clone()));
+                self.transcript_event(event);
+            }
+        }
     }
 
     // ------------------------------------------------------------------ what happens
@@ -133,17 +152,31 @@ impl Inner {
 
     /// The settings, the panels or the cast changed.
     pub(crate) fn speech_surroundings_changed(self: &Rc<Self>) {
+        self.subtitle_surroundings();
+        self.transcript_surroundings();
+        // The words on the panel follow the settings also when nothing else changed.
+        self.transcript_refresh();
+    }
+
+    /// Tells the subtitles alone, also whether the transcript is at work.
+    pub(crate) fn subtitle_surroundings(self: &Rc<Self>) {
         let actions = self.speech_surroundings();
         self.speech_do(actions);
     }
 
     fn speech_surroundings(&self) -> Vec<Action> {
         let settings = self.controller.settings();
+        let busy = {
+            let mut transcript = self.transcript.borrow_mut();
+            transcript.reported_busy = transcript.busy();
+            transcript.reported_busy
+        };
         let around = Surroundings {
             settings: &settings,
             interface: i18n::language().code(),
             casting: self.cast_active(),
             panel_open: self.panel_open(),
+            models_in_use: busy,
         };
         self.speech
             .borrow_mut()
@@ -155,12 +188,14 @@ impl Inner {
     pub(crate) fn speech_opening(self: &Rc<Self>) {
         let file = speech::file_changed();
         self.speech_tell(Input::Opening { file });
+        self.transcript_tell(TranscriptInput::Opening { file });
     }
 
     /// The file asked for does not open: the one before plays on, if there was one.
     pub(crate) fn speech_open_refused(self: &Rc<Self>) {
         let loading = self.s.borrow().loading > 0;
         self.speech_tell(Input::OpenRefused { loading });
+        self.transcript_tell(TranscriptInput::OpenRefused { loading });
     }
 
     pub(crate) fn speech_loaded(self: &Rc<Self>, info: &MediaInfo) {
@@ -173,17 +208,26 @@ impl Inner {
         };
         let file = speech::file_changed();
         let loading = self.s.borrow().loading > 0;
-        self.speech_tell(Input::Loaded {
+        let loaded = Input::Loaded {
             file,
             media,
             loading,
-        });
+        };
+        // An audio file: the subtitles let go of the video's text first, and the other way round.
+        if MediaProfile::for_info(info).transcript {
+            self.speech_tell(loaded);
+            self.transcript_loaded(file, info);
+        } else {
+            self.transcript_loaded(file, info);
+            self.speech_tell(loaded);
+        }
     }
 
     /// Nothing is loaded any more.
     pub(crate) fn speech_closed(self: &Rc<Self>) {
         let file = speech::file_changed();
         self.speech_tell(Input::Closed { file });
+        self.transcript_closed(file);
     }
 
     pub(crate) fn speech_tracks_changed(self: &Rc<Self>) {
@@ -212,10 +256,12 @@ impl Inner {
             let actions = self.speech.borrow_mut().controller.on(input);
             self.speech_do(actions);
         }
+        self.transcript_state();
     }
 
     /// The window is closing: nothing may keep running.
     pub(crate) fn speech_shutdown(self: &Rc<Self>) {
+        self.transcript_shutdown();
         self.speech_tell(Input::Shutdown);
         self.speech.borrow_mut().closed = true;
     }
@@ -248,6 +294,10 @@ impl Inner {
                 Action::Working(_) => self.sync_working(),
             }
         }
+        let deleting = self.speech.borrow().deleting();
+        if deleting != self.transcript.borrow().reported_deleting {
+            self.transcript_surroundings();
+        }
     }
 
     /// On the player's command queue, after any file load queued before it, so a swap never
@@ -259,7 +309,7 @@ impl Inner {
             .on_player("generated subtitles", move |player| job.run(player, &title));
     }
 
-    fn speech_notice(self: &Rc<Self>, notice: Notice) {
+    pub(crate) fn speech_notice(self: &Rc<Self>, notice: Notice) {
         match notice.severity() {
             Severity::Info => self.osd(move || words::notice(notice), theme::OSD_HOLD),
             Severity::Warning => self.osd_warning(move || words::notice(notice)),
@@ -273,7 +323,7 @@ impl Inner {
         self.controller.update_settings(settings);
     }
 
-    fn speech_ask(&self, question: Question) {
+    pub(crate) fn speech_ask(&self, question: Question) {
         let text = question.text.clone();
         let buttons = words::buttons_for(question.kind);
         confirm::ask(&self.window, &text, buttons, move |yes| {
@@ -312,8 +362,14 @@ impl Inner {
     /// appear and nothing else would tell.
     fn speech_with_folder(self: &Rc<Self>, mut work: Work) -> Work {
         let (media, save, tell) = match &mut work {
-            Work::Generate(r) => (&r.media, &mut r.save_next_to_video, true),
-            Work::Translate(r) => (&r.media, &mut r.save_next_to_video, !r.silent),
+            Work::Generate {
+                request,
+                save_next_to_video,
+            } => (&request.media, save_next_to_video, true),
+            Work::Translate {
+                request,
+                save_next_to_video,
+            } => (&request.media, save_next_to_video, !request.silent),
             _ => return work,
         };
         if *save && !can_save_next_to(media) {
@@ -329,7 +385,7 @@ impl Inner {
 
     /// A question about the open file waits for its answer.
     pub(crate) fn speech_asks(&self) -> bool {
-        self.speech.borrow().controller.asks()
+        self.speech.borrow().controller.asks() || self.transcript.borrow().asks()
     }
 
     /// Bytes the speech models use on the disk.

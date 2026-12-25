@@ -81,7 +81,7 @@ pub struct Summary {
     /// Files that a cancel or a full disk left as they were: with `made`, `failed` and `skipped`
     /// they are the whole list.
     pub left: usize,
-    /// Nothing was made and the chosen folder is no longer there.
+    /// Some files failed and the chosen folder is no longer there.
     pub folder_gone: bool,
 }
 
@@ -500,8 +500,9 @@ impl End {
             Ok(journal) => Arc::new(journal),
             Err(e) => {
                 log::warn!("convert: cannot open a journal: {e}");
+                let failure = Failure::Tool(format!("cannot open a journal: {e}"));
                 for index in 0..shared.files.len() {
-                    shared.end(index, Outcome::Failed(Failure::CannotWrite));
+                    shared.end(index, Outcome::Failed(failure.clone()));
                 }
                 return;
             }
@@ -617,8 +618,7 @@ impl Drop for End {
         drop(board);
         // Asked here, so that the caller's thread never waits for the disk.
         if let Destination::Folder(folder) = &shared.dest {
-            summary.folder_gone =
-                summary.made.is_empty() && !summary.failed.is_empty() && !folder.is_dir();
+            summary.folder_gone = !summary.failed.is_empty() && !folder.is_dir();
         }
         let _ = catch_unwind(AssertUnwindSafe(|| shared.writer.close()));
         // The waker is the application's.
@@ -888,7 +888,8 @@ impl Shared {
         {
             return Err(Failure::DiskFull);
         }
-        let file = Unfinished::create(&job.reservation, journal)?;
+        let file = Unfinished::create(&job.reservation, journal)
+            .map_err(|failure| at_destination(source, failure))?;
         let on_time = |time: f64| {
             if let Some(seconds) = job.work.seconds.filter(|&s| s > 0.0) {
                 self.advance(job.index, (time / seconds) as f32);
@@ -902,6 +903,7 @@ impl Shared {
                 Failure::Tool(_) | Failure::Refused(Refusal::Unreadable(_)) if is_gone(source) => {
                     Failure::Missing
                 }
+                Failure::Tool(_) if !folder(&target).is_dir() => Failure::CannotWrite,
                 failure => failure,
             })?;
         // A program that ended well may have read only a part of it.
@@ -911,7 +913,11 @@ impl Shared {
         if self.cancelled() {
             return Err(Failure::Cancelled);
         }
-        Ok((file.publish()?, found))
+        Ok((
+            file.publish()
+                .map_err(|failure| at_destination(source, failure))?,
+            found,
+        ))
     }
 
     /// Lists the file `index` as under way.
@@ -971,6 +977,15 @@ impl Shared {
 /// Whether there is surely nothing at `path`.
 fn is_gone(path: &Path) -> bool {
     fs::metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+}
+
+/// What a failure to make or name the new file of `source` means: `Missing` is said of an
+/// original, so it stays only when that is gone too.
+fn at_destination(source: &Path, failure: Failure) -> Failure {
+    match failure {
+        Failure::Missing if !is_gone(source) => Failure::CannotWrite,
+        failure => failure,
+    }
 }
 
 fn panicked(panic: &(dyn Any + Send)) -> Failure {

@@ -21,6 +21,20 @@ use windows::core::{PCSTR, PWSTR, w};
 pub enum MenuKind {
     Context,
     Cast,
+    /// Only the languages the speech can be in.
+    SpokenLanguage,
+    /// Only the languages a transcript can be translated into.
+    TranscriptLanguage,
+}
+
+impl MenuKind {
+    /// A choice of the transcript panel, about the file it shows.
+    pub(crate) fn of_panel(self) -> bool {
+        matches!(
+            self,
+            MenuKind::SpokenLanguage | MenuKind::TranscriptLanguage
+        )
+    }
 }
 
 /// Where the menu opens.

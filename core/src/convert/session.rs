@@ -113,6 +113,16 @@ pub struct Warning {
     pub files: usize,
 }
 
+impl Warning {
+    /// Counts one more file with `loss`; `warnings` stay in the order the losses are first met.
+    pub(crate) fn count(warnings: &mut Vec<Warning>, loss: Loss) {
+        match warnings.iter_mut().find(|warning| warning.loss == loss) {
+            Some(warning) => warning.files += 1,
+            None => warnings.push(Warning { loss, files: 1 }),
+        }
+    }
+}
+
 /// What the settings keep.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Saved {
@@ -152,6 +162,8 @@ pub struct Session {
     capabilities: Option<Capabilities>,
     /// Folders of originals nothing could be written into.
     blocked: HashSet<PathBuf>,
+    /// See [`Session::set_lent_folders`].
+    lent: fn(&Path) -> bool,
     /// The last [`Session::start`] asked for a folder.
     asks: bool,
     /// The list is what opening the panel put there, and nothing was added to it since.
@@ -251,6 +263,7 @@ impl Session {
             state: State::Choosing,
             capabilities,
             blocked: HashSet::new(),
+            lent: |_| false,
             asks: false,
             seeded: false,
             seen: false,
@@ -263,6 +276,12 @@ impl Session {
     /// which may at that moment be waiting for the waker inside the session.
     pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
         self.shared.events.set_waker(waker);
+    }
+
+    /// Folders beside whose files nothing can be written, although the system says it can: what a
+    /// sandbox lends to show one file keeps new files to itself. `rule` goes by the path alone.
+    pub fn set_lent_folders(&mut self, rule: fn(&Path) -> bool) {
+        self.lent = rule;
     }
 
     /// Lists the files at `paths`, unless a batch is running. After the end of one they make a
@@ -354,9 +373,6 @@ impl Session {
         if self.running() || is_address(folder) {
             return;
         }
-        self.leave_done();
-        self.seeded = false;
-        self.checking = None;
         self.list_folders(vec![folder.to_path_buf()]);
     }
 
@@ -551,7 +567,11 @@ impl Session {
                 .map(|f| folder(&f.path).to_path_buf())
                 .collect(),
         };
-        if !chosen && folders.iter().any(|dir| self.blocked.contains(dir)) {
+        if !chosen
+            && folders
+                .iter()
+                .any(|dir| self.blocked.contains(dir) || (self.lent)(dir))
+        {
             self.asks = true;
             return Start::NeedsFolder;
         }
@@ -664,7 +684,13 @@ impl Session {
                 continue;
             }
             self.scanning -= 1;
-            if scan.files.iter().all(|(_, _, key)| self.keys.contains(key)) {
+            // By path too, as for `add`: a key may be of another name of the folder.
+            let named = self.listed_paths();
+            if scan
+                .files
+                .iter()
+                .all(|(path, _, key)| named.contains(path) || self.keys.contains(key))
+            {
                 continue;
             }
             if matches!(self.state, State::Done { .. }) {
@@ -773,8 +799,9 @@ impl Session {
                     }
                 }
             }
-            Some(_) if whole && summary.made.is_empty() => {
-                // A folder that is gone fails its files in other words.
+            // One that took some files and is still there can take the others.
+            Some(_) if whole && (summary.made.is_empty() || summary.folder_gone) => {
+                // A folder that is gone may fail its files in other words.
                 let gone = summary.folder_gone;
                 unwritten = summary
                     .failed
@@ -988,10 +1015,7 @@ fn count_losses(
         return;
     };
     for loss in work.lost {
-        match warnings.iter_mut().find(|warning| warning.loss == loss) {
-            Some(warning) => warning.files += 1,
-            None => warnings.push(Warning { loss, files: 1 }),
-        }
+        Warning::count(warnings, loss);
     }
 }
 
@@ -1040,7 +1064,7 @@ pub(super) fn converted(kind: MediaKind) -> bool {
     bar_kind(kind).is_some()
 }
 
-fn bar_kind(kind: MediaKind) -> Option<Kind> {
+pub(super) fn bar_kind(kind: MediaKind) -> Option<Kind> {
     // The bar tells a song, a picture, a video and a 3D model apart.
     match MediaProfile::for_kind(kind).bar {
         BarSet::Compact => Some(Kind::Audio),

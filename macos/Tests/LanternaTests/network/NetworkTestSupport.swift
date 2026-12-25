@@ -101,6 +101,9 @@ final class AppFixture {
         }
     }
 
+    /// What was said before no longer counts.
+    func announcedForget() { announced = [] }
+
     /// Runs the main loop until `condition` holds or `timeout` seconds pass.
     @discardableResult
     static func wait(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {

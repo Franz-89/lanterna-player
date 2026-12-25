@@ -97,7 +97,7 @@ impl<'a> Ctx<'a> {
     }
 }
 
-fn fill(text: Texts, id: &'static str, name: &str, value: &str) -> String {
+pub(super) fn fill(text: Texts, id: &'static str, name: &str, value: &str) -> String {
     format_template(text(id), &[(name, value)], TemplateMode::SinglePass)
 }
 
@@ -246,6 +246,8 @@ pub fn text_ids(platform: Platform) -> Vec<&'static str> {
         "subtitle_sync_cancel",
         "subtitle_sync_undo",
         "subtitles_none",
+        "transcript",
+        "transcript_same_language",
         "volume_passthrough",
         "intro_forget",
         "intro_mark_end",

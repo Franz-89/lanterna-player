@@ -13,6 +13,8 @@ final class EmptyStateView: NSView {
     private let name = NSTextField(labelWithString: Strings.appName)
     private let hint = NSTextField(labelWithString: Strings.emptyHint)
     private let button = EmptyButton()
+    /// "Convert…", beside the open button where conversion is offered.
+    private let convertButton: EmptyButton? = convertAvailable() ? EmptyButton(title: .convert, icon: nil) : nil
     private let rows = RecentRowsView()
     private let thumbnails = RecentThumbnails()
     /// The unfinished files offered under the button, newest first (already limited to five).
@@ -24,6 +26,18 @@ final class EmptyStateView: NSView {
     var onOpen: (() -> Void)? {
         get { button.onClick }
         set { button.onClick = newValue }
+    }
+
+    /// Called when the "Convert…" button is clicked.
+    var onConvert: (() -> Void)? {
+        get { convertButton?.onClick }
+        set { convertButton?.onClick = newValue }
+    }
+
+    /// Gives the "Convert…" button back to assistive technology, after the panel it opened closed.
+    func focusConvertButton() {
+        guard !isHidden, let convertButton else { return }
+        NSAccessibility.post(element: convertButton, notification: .focusedUIElementChanged)
     }
 
     /// A row of "Continue watching" was chosen.
@@ -49,10 +63,9 @@ final class EmptyStateView: NSView {
         // Windows rects: name (0, 142, W, 48), hint (16, 190, W - 32, 26), text centred in each.
         name.frame = centred(CGRect(x: 0, y: 142, width: Theme.emptyW, height: 48), name)
         hint.frame = centred(CGRect(x: 16, y: 190, width: Theme.emptyW - 32, height: 26), hint)
-        button.frame = CGRect(
-            x: (Theme.emptyW - Theme.emptyButtonW) / 2, y: Theme.emptyH - Theme.emptyButtonH - 40,
-            width: Theme.emptyButtonW, height: Theme.emptyButtonH)
+        placeButtons(blockWidth: Theme.emptyW, y: Theme.emptyH - Theme.emptyButtonH - 40, height: Theme.emptyButtonH)
         block.addSubview(button)
+        if let convertButton { block.addSubview(convertButton) }
         block.addSubview(rows)
         addSubview(lantern)
         addSubview(block)
@@ -66,6 +79,7 @@ final class EmptyStateView: NSView {
         hint.stringValue = Strings.emptyHint
         rows.refreshLanguage()
         button.refreshLanguage()
+        convertButton?.refreshLanguage()
         relayout()
     }
 
@@ -118,8 +132,7 @@ final class EmptyStateView: NSView {
         if rowsShown {
             let top = RecentRules.lanternSlot
             name.frame = centred(CGRect(x: 0, y: top, width: blockSize.width, height: RecentRules.titleH), name)
-            let w = min(Theme.emptyButtonW, blockSize.width)
-            button.frame = CGRect(x: (blockSize.width - w) / 2, y: top + RecentRules.buttonY, width: w, height: RecentRules.buttonH)
+            placeButtons(blockWidth: blockSize.width, y: top + RecentRules.buttonY, height: RecentRules.buttonH)
             // The small lantern's art starts at the top of the block, centred above the name.
             let g = Theme.lanternSize, k = Theme.lanternCompact
             lantern.scale = k
@@ -133,14 +146,21 @@ final class EmptyStateView: NSView {
         rows.setEntries([])
         name.frame = centred(CGRect(x: 0, y: 142, width: Theme.emptyW, height: 48), name)
         hint.frame = centred(CGRect(x: 16, y: 190, width: Theme.emptyW - 32, height: 26), hint)
-        button.frame = CGRect(
-            x: (Theme.emptyW - Theme.emptyButtonW) / 2, y: Theme.emptyH - Theme.emptyButtonH - 40,
-            width: Theme.emptyButtonW, height: Theme.emptyButtonH)
+        placeButtons(blockWidth: Theme.emptyW, y: Theme.emptyH - Theme.emptyButtonH - 40, height: Theme.emptyButtonH)
         let g = Theme.lanternSize
         let k = Self.lanternScale(blockTop: y)
         lantern.scale = k
         lantern.frame = CGRect(
             x: ((size.width - g) / 2).rounded(), y: (y + (Theme.lanternBase - g / 2) * (1 - k)).rounded(), width: g, height: g)
+    }
+
+    /// The open button, and the convert button beside it, in the middle of the block (where the core puts them).
+    private func placeButtons(blockWidth: CGFloat, y: CGFloat, height: CGFloat) {
+        let buttons = [button] + [convertButton].compactMap { $0 }
+        let places = startScreenButtons(blockW: Float(blockWidth), buttonW: Float(Theme.emptyButtonW), count: UInt32(buttons.count))
+        for (view, place) in zip(buttons, places) {
+            view.frame = CGRect(x: CGFloat(place.x), y: y, width: CGFloat(place.width), height: height)
+        }
     }
 
     /// Scale of the lantern for a block whose top is at `blockTop`: 1 when there is room, down to .55 so
@@ -152,7 +172,7 @@ final class EmptyStateView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        return hit === button || hit === rows ? hit : nil
+        return hit === button || hit === rows || (hit != nil && hit === convertButton) ? hit : nil
     }
 }
 
@@ -203,12 +223,13 @@ enum LanternArt {
     }
 }
 
-/// The "Apri file" button: 154 × 44 amber capsule with a 1 px rim, a folder symbol and the label in ink
-/// colour; pressed, it shrinks by 2 × 1.
+/// A button of the start screen ("Apri file", "Convert…"): 154 × 44 amber capsule with a 1 px rim, the label in ink
+/// colour with a symbol before it on the first; pressed, it shrinks by 2 × 1.
 final class EmptyButton: NSView {
     var onClick: (() -> Void)?
     private let icon = NSImageView()
-    private let label = NSTextField(labelWithString: Strings.openFile)
+    private let label: NSTextField
+    private let title: Key
     private var pressed = false { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
@@ -218,17 +239,21 @@ final class EmptyButton: NSView {
     /// The icon and label are drawn parts of the button: a click on them belongs to the button.
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
 
-    init() {
+    init(title: Key = .openFile, icon symbol: MaterialIcon? = .folder) {
+        self.title = title
+        label = NSTextField(labelWithString: Strings.text(title))
         super.init(frame: .zero)
         label.font = .systemFont(ofSize: Theme.fontBody, weight: .semibold)
         label.textColor = Theme.ink
-        icon.image = IconArt.image(.folder, size: Theme.panelIconSize)
-        icon.contentTintColor = Theme.ink
-        addSubview(icon)
+        if let symbol {
+            icon.image = IconArt.image(symbol, size: Theme.panelIconSize)
+            icon.contentTintColor = Theme.ink
+            addSubview(icon)
+        }
         addSubview(label)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel(Strings.openFile)
+        setAccessibilityLabel(Strings.text(title))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -240,17 +265,19 @@ final class EmptyButton: NSView {
 
     /// The label takes the new language; the icon and the label stay centred as a pair.
     func refreshLanguage() {
-        label.stringValue = Strings.openFile
-        setAccessibilityLabel(Strings.openFile)
+        label.stringValue = Strings.text(title)
+        setAccessibilityLabel(Strings.text(title))
         layoutContent()
     }
 
     private func layoutContent() {
         let newSize = bounds.size
         let textW = ceil(label.intrinsicContentSize.width), h = ceil(label.intrinsicContentSize.height)
-        let x = (newSize.width - (textW + 26)) / 2
+        // The symbol takes 18 points and 6 more to the text.
+        let lead: CGFloat = icon.superview == nil ? 0 : 24
+        let x = (newSize.width - (textW + lead + (lead > 0 ? 2 : 4))) / 2
         icon.frame = CGRect(x: x, y: 0, width: 18, height: newSize.height)
-        label.frame = CGRect(x: x + 24, y: (newSize.height - h) / 2, width: textW + 4, height: h)
+        label.frame = CGRect(x: x + lead, y: (newSize.height - h) / 2, width: textW + 4, height: h)
     }
 
     override func draw(_ dirtyRect: NSRect) {

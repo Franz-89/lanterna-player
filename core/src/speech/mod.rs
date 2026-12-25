@@ -1,17 +1,15 @@
-//! Generated and translated subtitles, the pure and std-only parts: the component catalog, the
-//! SRT model, the on-disk cache, the chunk planner and the clients of `whisper-server` and of the
+//! Recognition of speech and translation of text, for every feature that asks: the component catalog,
+//! the SRT model, the on-disk cache, the chunk planner and the clients of `whisper-server` and of the
 //! local chat server (`llama-server`); and, with the `pinned-download` feature, the worker threads
 //! of the two runs ([`worker`], [`translate_worker`]) over what an application gives them
-//! ([`platform`]).
+//! ([`platform`]), started through [`runner`]. What is asked is plain data ([`request`]). The module
+//! knows none of its callers.
 
-pub mod auto_translate;
 pub mod cache;
 pub mod catalog;
-pub mod controller;
 pub mod coord;
-#[cfg(feature = "pinned-download")]
-pub mod driver;
 pub mod events;
+pub mod follow;
 pub mod generation;
 pub mod hardware;
 pub mod http;
@@ -22,13 +20,16 @@ pub mod planner;
 #[cfg(feature = "pinned-download")]
 pub mod platform;
 pub mod process;
+pub mod request;
 pub mod run;
+pub mod runner;
 pub mod runtime;
 #[cfg(feature = "pinned-download")]
 mod server;
-pub mod sidecar;
 pub mod source;
 pub mod srt;
+#[cfg(test)]
+mod tests;
 pub mod texts;
 pub mod translate;
 #[cfg(feature = "pinned-download")]

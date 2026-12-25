@@ -112,7 +112,7 @@ impl ReplySender {
 static OPEN_QUESTIONS: AtomicUsize = AtomicUsize::new(0);
 
 /// Whether a run waits for the answer to a question.
-pub(super) fn question_open() -> bool {
+pub(crate) fn question_open() -> bool {
     OPEN_QUESTIONS.load(Ordering::SeqCst) > 0
 }
 

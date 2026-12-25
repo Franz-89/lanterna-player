@@ -112,16 +112,25 @@ fn confirm(
     )
 }
 
-/// What the confirmation of the recognition download says: the parts, the total and the folder.
-pub fn confirm_recognition(text: Lookup, components: &[&Component], folder: &Path) -> String {
-    let question = Word::SpeechConfirmDownload;
+/// What the confirmation of the recognition download says: `question` with the parts, the total and
+/// the folder.
+pub fn confirm_recognition(
+    text: Lookup,
+    question: Word,
+    components: &[&Component],
+    folder: &Path,
+) -> String {
     confirm(text, question, recognition_word, components, folder)
 }
 
-/// What the confirmation of the local translation download says: the parts, the total, the folder, and a
-/// note about deleting the old model when one is on disk.
-pub fn confirm_download(text: Lookup, components: &[&Component], folder: &Path) -> String {
-    let question = Word::TranslationConfirmDownload;
+/// What the confirmation of the local translation download says: `question` with the parts, the total
+/// and the folder, and a note about deleting the old model when one is on disk.
+pub fn confirm_download(
+    text: Lookup,
+    question: Word,
+    components: &[&Component],
+    folder: &Path,
+) -> String {
     let mut message = confirm(text, question, component_word, components, folder);
     if !catalog::legacy_translation_files(folder).is_empty() {
         let size = catalog::megabytes(catalog::legacy_translation_bytes(folder)).to_string();

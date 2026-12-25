@@ -52,6 +52,7 @@ use crate::app::{App, Unavailable, with_app};
 use crate::draw::widgets::WidgetId;
 use crate::panels::convert::{BlockId as ConvertBlockId, Part as ConvertPart};
 use crate::panels::settings::settings_panel::RowId;
+use lanterna_core::panels::transcript::Part;
 
 /// An element of the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -64,6 +65,14 @@ pub enum ElemId {
     Orient,
     AudioTitle,
     AudioDetails,
+    /// The transcript panel under the compact player.
+    TranscriptPane,
+    TranscriptList,
+    TranscriptMessage,
+    /// A button of the panel.
+    TranscriptButton(Part),
+    /// Line `.0` of the transcript.
+    TranscriptLine(usize),
     SettingsPane,
     SettingsClose,
     /// The control of settings row `.0`, resolved by stable [`RowId`].
@@ -101,6 +110,14 @@ pub enum ElemId {
 }
 
 impl ElemId {
+    /// The element of a part of the transcript panel.
+    pub(crate) fn of_part(part: Part) -> ElemId {
+        match part {
+            Part::Line(index) => ElemId::TranscriptLine(index),
+            part => ElemId::TranscriptButton(part),
+        }
+    }
+
     /// Unique number inside the window, for the runtime id.
     pub(crate) fn code(self) -> i32 {
         match self {
@@ -118,7 +135,7 @@ impl ElemId {
                 WidgetId::Cast => 109,
                 WidgetId::Fullscreen => 110,
                 WidgetId::OpenFile => 111,
-                WidgetId::Convert => 128,
+                WidgetId::Convert => 129,
                 WidgetId::Restore => 112,
                 WidgetId::Close => 113,
                 WidgetId::Skip => 114,
@@ -134,11 +151,29 @@ impl ElemId {
                 WidgetId::Turntable => 125,
                 WidgetId::Wireframe => 126,
                 WidgetId::Edit => 127,
+                WidgetId::Transcript => 128,
                 WidgetId::Recent(i) => 8000 + i32::from(i),
             },
             ElemId::Orient => 150,
             ElemId::AudioTitle => 151,
             ElemId::AudioDetails => 152,
+            ElemId::TranscriptPane => 160,
+            ElemId::TranscriptList => 161,
+            ElemId::TranscriptMessage => 162,
+            ElemId::TranscriptButton(part) => {
+                170 + match part {
+                    Part::Language => 0,
+                    Part::Start => 1,
+                    Part::Stop => 2,
+                    Part::Translate => 3,
+                    Part::StopTranslation => 4,
+                    Part::ShowTranslations => 5,
+                    Part::Copy => 6,
+                    Part::Save => 7,
+                    Part::Line(_) => 8,
+                }
+            }
+            ElemId::TranscriptLine(i) => i32::MIN / 2 + i as i32,
             ElemId::SettingsPane => 200,
             ElemId::SettingsClose => 201,
             ElemId::SettingRow(row) => 300 + row as i32,
@@ -533,6 +568,14 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
                 }
                 Ok(())
             }
+            ElemId::TranscriptButton(part) => {
+                query(|a| a.transcript_focus(part))?;
+                Ok(())
+            }
+            ElemId::TranscriptLine(index) => {
+                query(|a| a.transcript_focus(Part::Line(index)))?;
+                Ok(())
+            }
             ElemId::PlaylistClose | ElemId::PlaylistItem(_) => {
                 if !query(|a| a.uia_focus_playlist(self.id))? {
                     return Err(unavailable());
@@ -664,7 +707,10 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
     }
 
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
-        if matches!(self.id, ElemId::PlaylistItem(_)) {
+        if matches!(self.id, ElemId::TranscriptLine(_)) {
+            info_of(self.id)?;
+            Ok(element(self.hwnd, ElemId::TranscriptList))
+        } else if matches!(self.id, ElemId::PlaylistItem(_)) {
             info_of(self.id)?;
             Ok(element(self.hwnd, ElemId::PlaylistList))
         } else if matches!(self.id, ElemId::GearRow(_) | ElemId::EditPart(_)) {
@@ -761,6 +807,27 @@ pub fn raise_root_structure_changed(hwnd: HWND) {
             )
         } {
             log::debug!("cannot raise the window structure event: {e}");
+        }
+    }
+}
+
+/// The lines in sight, the buttons or the message of the transcript panel came or went.
+pub fn raise_transcript_changed(hwnd: HWND) {
+    if clients_are_listening() {
+        for id in [ElemId::TranscriptPane, ElemId::TranscriptList] {
+            let provider = element(hwnd.0 as isize, id);
+            // SAFETY: the provider outlives the event; invalidating all children needs no child
+            // runtime id.
+            if let Err(e) = unsafe {
+                UiaRaiseStructureChangedEvent(
+                    &provider,
+                    StructureChangeType_ChildrenInvalidated,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            } {
+                log::debug!("cannot raise the transcript change event: {e}");
+            }
         }
     }
 }

@@ -78,6 +78,11 @@ impl App {
             self.flush();
             return;
         }
+        if self.transcript_key(vk, mods, repeat) {
+            self.activity();
+            self.flush();
+            return;
+        }
         // Any key stops a coasting or returning 360 view.
         self.cancel_view_motion();
         // While speaker or volume slider has keyboard focus, arrows (and Home/End/PageUp/PageDown on the slider) step the volume.
@@ -128,6 +133,7 @@ impl App {
 
     pub(crate) fn focus_clear(&mut self) {
         self.focus_visible = false;
+        self.transcript_blur();
         if let Some(id) = self.focus.take()
             && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
         {
@@ -228,6 +234,15 @@ impl App {
         let current = self
             .focus
             .and_then(|f| order.iter().position(|id| *id == f));
+        // The transcript panel is between the last stop of the player and the first.
+        let past_end = match (current, backwards) {
+            (Some(i), false) => i + 1 == order.len(),
+            (Some(i), true) => i == 0,
+            (None, _) => backwards,
+        };
+        if past_end && self.transcript_enter(backwards) {
+            return;
+        }
         let next = match (current, backwards) {
             (None, false) => 0,
             (None, true) => order.len() - 1,
@@ -235,6 +250,27 @@ impl App {
             (Some(i), true) => (i + order.len() - 1) % order.len(),
         };
         self.set_focus(Some(order[next]));
+    }
+
+    /// Tab left the transcript panel: the player's first stop, or its last going `backwards`. False
+    /// when the player has none.
+    pub(crate) fn focus_bar_end(&mut self, backwards: bool) -> bool {
+        let Some(ui) = &self.ui else { return false };
+        let mut order = ui.bar.focus_order();
+        order.extend(ui.prompts.visible().map(|p| p.button.id));
+        let end = if backwards {
+            order.last()
+        } else {
+            order.first()
+        };
+        let Some(end) = end
+            .copied()
+            .filter(|_| self.controls_visible && self.has_media)
+        else {
+            return false;
+        };
+        self.set_focus(Some(end));
+        true
     }
 }
 
@@ -271,7 +307,7 @@ mod tests {
             reconciled_focus_target(WidgetId::NextPlay, false, true, true, &ui),
             Some(WidgetId::Skip)
         );
-        ui.clear_prompts();
+        ui.prompts = crate::series::prompts::Prompts::default();
         assert_eq!(
             reconciled_focus_target(WidgetId::NextPlay, false, true, true, &ui),
             Some(WidgetId::Fullscreen)

@@ -45,8 +45,7 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::ResetView => ("player.reset-view", None),
         Action::ToggleLevelHorizon => ("player.level-horizon", None),
         Action::OpenFile => ("player.open", None),
-        // There is no panel to open yet.
-        Action::Convert => ("player.disabled", None),
+        Action::Convert => ("player.convert", None),
         Action::VolumePassthrough => ("player.disabled", None),
         Action::OpenAddress => ("player.open-address", None),
         Action::ShowStatistics => ("player.statistics", None),
@@ -119,6 +118,8 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::CastSearch => ("player.cast-search", None),
         Action::SpeechToggle => ("player.speech-toggle", None),
         Action::TranslateToggle => ("player.translate-toggle", None),
+        Action::ToggleTranscript => ("player.transcript", None),
+        Action::TranscriptLanguage(code) => ("player.transcript-language", Some(code.to_variant())),
         Action::SpokenLanguage(code) => (
             "player.spoken-language",
             Some(code.clone().unwrap_or_default().to_variant()),
