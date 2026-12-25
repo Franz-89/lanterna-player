@@ -28,7 +28,7 @@ RULES:
 - Accessibility elements are kept by part (`TranscriptElement`) so VoiceOver keeps its place; its focus request goes to `transcriptFocus`, which scrolls the list and so brings further lines into the tree.
 - The tick timer runs only while the snapshot says `tickAfter`.
 - Every button has its whole words as tooltip and accessible name; the message has a tooltip only when it is cut; the words under a resting pointer follow the button or message.
-- Another file closes the panel's menu. A save keeps what the panel had when Save was pressed; with the panel closed meanwhile the outcome shows over the player.
+- Another file closes the panel's menu. A save keeps what the panel had when Save was pressed; with the panel closed meanwhile the outcome shows over the player, a failure as an error.
 - The save panel opens in the folder of the audio file, with a pop-up for plain text or SRT, and is not modal.
 GOTCHAS:
 - `TranscriptKey` and `TranscriptCommand` mirror the core: Swift has no rules of its own for them.

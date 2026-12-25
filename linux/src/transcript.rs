@@ -26,6 +26,7 @@ use lanterna_core::{MediaInfo, MediaProfile};
 
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
+use crate::controls::notice::Severity;
 use crate::input::text_of;
 use crate::speech::logic;
 use crate::{a11y, audio_mode, i18n, theme};
@@ -362,7 +363,10 @@ impl Inner {
         });
         if shown.is_none() {
             // The panel was closed meanwhile: the pill over the player says it.
-            self.osd(move || text.clone(), theme::OSD_HOLD);
+            match notice.severity() {
+                Severity::Info => self.osd(move || text.clone(), theme::OSD_HOLD),
+                _ => self.osd_error(move || text.clone()),
+            }
             return;
         }
         self.transcript_announce(&text);

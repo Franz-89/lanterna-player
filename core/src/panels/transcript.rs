@@ -44,6 +44,7 @@ const MAX_SIZE: f32 = 100_000.0;
 pub fn text_ids() -> &'static [&'static str] {
     &[
         "menu_speech_language",
+        "speech_error_unavailable",
         "speech_language_auto",
         "statistics_copy",
         "transcript",
@@ -70,6 +71,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "transcript_translate",
         "transcript_translating",
         "transcript_translation_done",
+        "transcript_translation_failed",
         "transcript_translation_show",
         "transcript_unavailable",
         "transcript_working",

@@ -12,6 +12,7 @@ mod ui;
 
 use std::time::Instant;
 
+use lanterna_core::controls::notice::Severity;
 use lanterna_core::panels::transcript::{Message, Notice, Outcome, Part, View};
 use lanterna_core::speech::run::SpeechEvent;
 use lanterna_core::subtitles::controller::{Change, Notice as SubtitleNotice};
@@ -314,7 +315,10 @@ impl App {
         let Some(view) = self.ui.as_mut().and_then(|u| u.transcript.as_mut()) else {
             // The panel was closed meanwhile: the pill over the player says it.
             let text = message_text(Message::Text(notice.id()));
-            self.osd(Osd::Message(text));
+            self.osd(match notice.severity() {
+                Severity::Info => Osd::Message(text),
+                severity => Osd::Flagged(severity, Box::new(Osd::Message(text))),
+            });
             self.flush();
             return;
         };

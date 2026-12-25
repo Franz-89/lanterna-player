@@ -36,7 +36,7 @@ Open an audio file with speech and press **Transcript** in the bar. Windows was 
 - [ ] Tab from the bar into the panel and out, arrows, Page, Home, End, Space, Return, Esc; after a mouse click Space is pause again.
 - [ ] Clicks and double clicks on the panel neither move the window nor go full screen; the wheel does not change the volume; a right click does nothing unexpected.
 - [ ] Tooltips on buttons and on a cut message; change the interface language with the panel open.
-- [ ] On an Intel Mac, the panel says why it cannot transcribe.
+- [ ] On an Intel Mac, the panel says that the speech components are not available, not that the file cannot be transcribed.
 
 ### Linux
 

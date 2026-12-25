@@ -5,9 +5,9 @@ description: The GTK side of the transcript of an audio file - the window that d
 tags: [speech, transcript, linux, gtk, panel, audio]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:50:31+01:00
+timestamp: 2026-12-25T02:47:53+01:00
 covers: [linux/src/transcript.rs, linux/src/transcript/**]
-src_hash: df17f725a577
+src_hash: 10079af61be3
 ---
 PURPOSE: show and drive the transcript (features/transcript) on Linux, under the compact audio player (features/audio-mode).
 ENTRY: `linux/src/transcript.rs` (`TranscriptUi` in `Inner::transcript`: the core `Controller`; `impl Inner`: `transcript_loaded/closed/state/event/surroundings`, `transcript_do`, `transcript_refresh`, `transcript_changed`, `toggle_transcript_panel`, `transcript_outcome`)
@@ -31,7 +31,7 @@ RULES:
 - Language and "Translate…" open core's menus in a popover of their own at the button (`popup_panel_menu`); another file or none closes it.
 - A path lent by the document portal (`portal::is_document`) is written in place (`save_in_place`); any other one atomically.
 - The extension of the name decides the format (TXT or SRT): GTK does not tell which filter was chosen.
-- The save dialog opens in the folder of the audio file; what is written is what the panel had when Save was pressed.
+- The save dialog opens in the folder of the audio file; what is written is what the panel had when Save was pressed. With the panel closed meanwhile, the result shows as a message over the player, a failure as an error (`Notice::severity`).
 GOTCHAS:
 - A screen reader cannot press a line or a button through AT-SPI (the objects offer no action): the keys and the layer's `activate` action reach them.
 CHANGE: what happens when → core `transcript/controller`; what the panel shows → core `panels/transcript`; drawing → `transcript/draw.rs`. Verify: `cargo test -p lanterna-core --lib transcript`; `cargo test -p lanterna-linux audio_mode` on Linux.

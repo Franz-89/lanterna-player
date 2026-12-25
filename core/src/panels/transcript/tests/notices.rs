@@ -29,6 +29,7 @@ fn a_notice_takes_the_place_of_the_state_for_its_time() {
     for (notice, id, severity) in ALL {
         let mut panel = panel(&all, Some(0), now);
         let list = panel.list_rect().h;
+        assert_eq!(notice.severity(), severity);
         panel.show_notice(notice, now, &mut wrapped);
         assert_eq!(words(&panel), Some(Message::Text(id)));
         let (_, rect) = panel.message().unwrap();
@@ -73,6 +74,11 @@ fn a_new_failure_takes_the_place_of_a_notice() {
             (stopped, Translation::None),
             (stopped, translation_failed),
             Message::TranslationFailed(TFail::Engine),
+        ),
+        (
+            (stopped, Translation::None),
+            (stopped, Translation::Failed(TFail::Unknown)),
+            Message::Text("transcript_translation_failed"),
         ),
         (
             (working, Translation::None),
