@@ -270,8 +270,20 @@ impl Batch {
         tools: Arc<Tools>,
         events: Arc<EventQueue<Event>>,
     ) -> Batch {
-        let writer = Arc::new(Ffmpeg::new(&tools));
         let limits = Limits::of_this_computer();
+        Batch::start_within(limits, files, choices, dest, tools, events)
+    }
+
+    /// [`Batch::start`] with `limits` in place of those of this computer.
+    pub fn start_within(
+        limits: Limits,
+        files: Vec<(PathBuf, Kind)>,
+        choices: Choices,
+        dest: Destination,
+        tools: Arc<Tools>,
+        events: Arc<EventQueue<Event>>,
+    ) -> Batch {
+        let writer = Arc::new(Ffmpeg::new(&tools));
         Batch::start_with(writer, limits, files, choices.into(), dest, tools, events)
     }
 
