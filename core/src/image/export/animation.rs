@@ -9,16 +9,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::convert::{Choice, Failure, Format, Loss, Refusal};
 use crate::image::convert::check_dimensions;
-use crate::image::edit::{ColorSpace, Samples};
+use crate::image::edit::Samples;
 use crate::image::format::ImageFormat;
 use crate::image::save::{
-    Carried, Found, OutputFormat, Profile, carry, classify, icc_of, light_exif, round_to_eight,
+    Carried, Followed, Found, OutputFormat, carry, follow, icc_of, light_exif, round_to_eight,
     turn_here,
 };
 
 use super::metadata::{self, losses};
-use super::write::{Indexed, ToSrgb, index, lzw, webp_frame};
-use super::{Looked, cut_short, look, picture_facts};
+use super::read::failure_of;
+use super::write::{Indexed, ToSrgb, holds_profile, index, lzw, webp_frame};
+use super::{Looked, look, picture_facts};
 
 mod source;
 #[cfg(test)]
@@ -78,9 +79,6 @@ pub(crate) fn convert_animation(
     if let Some((width, height)) = what.size {
         fits(choice.format, width, height)?;
     }
-    if format == ImageFormat::Png && cut_short(from, format) {
-        return Err(cut());
-    }
     let mut source = match format {
         ImageFormat::Gif => Source::gif(file)?,
         ImageFormat::Png => Source::png(file)?,
@@ -89,10 +87,16 @@ pub(crate) fn convert_animation(
     };
     let (width, height) = source.size;
     fits(choice.format, width, height)?;
-    let (space, profile) = match std::mem::take(&mut source.profile) {
-        (None, None) => (ColorSpace::srgb(), Profile::None),
-        (icc, cicp) => classify(icc, cicp).map_err(|e| unreadable(e.to_string()))?,
-    };
+    let (icc, cicp) = std::mem::take(&mut source.profile);
+    let Followed {
+        space,
+        profile,
+        followed,
+        lost: profile_lost,
+    } = follow(icc, cicp).map_err(failure_of)?;
+    let unmanaged = profile_lost
+        || source.other_colours
+        || !followed && !holds_profile(choice.format, &profile);
     let turned = (2..=8).contains(&orientation);
     let (new_width, new_height) = if orientation >= 5 && turned {
         (height, width)
@@ -175,7 +179,7 @@ pub(crate) fn convert_animation(
             animated: false,
             flattened: gif && frames.partial,
             shallower: what.sixteen,
-            unmanaged: false,
+            unmanaged,
         },
         choice.format,
     );

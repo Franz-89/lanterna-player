@@ -4,8 +4,10 @@
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 
-use crate::convert::Failure;
+use crate::convert::{Failure, Refusal};
 use crate::image::convert::MAX_SOURCE_BYTES;
+
+use crate::image::save::{Ended, GIF_END, PNG_END, has_other_colours};
 
 use super::{cut, unreadable, zeroed};
 
@@ -22,6 +24,10 @@ pub(super) struct Source {
     /// Frames drawn so far.
     pub(super) drawn: u32,
     pub(super) profile: Described,
+    /// The file says of its colours what is not followed ([`has_other_colours`]).
+    pub(super) other_colours: bool,
+    /// The file lacks the mark of its end: what else is wrong with it comes of that.
+    unended: bool,
     canvas: Vec<u8>,
     /// What is done to the canvas before the next frame.
     after: After,
@@ -38,11 +44,11 @@ enum After {
 
 enum Kind {
     Gif {
-        decoder: Box<::gif::Decoder<BufReader<File>>>,
+        decoder: Box<::gif::Decoder<BufReader<Ended>>>,
         frame: Vec<u8>,
     },
     Png {
-        reader: Box<png::Reader<BufReader<File>>>,
+        reader: Box<png::Reader<BufReader<Ended>>>,
         frames: u32,
         frame: Vec<u8>,
     },
@@ -86,6 +92,8 @@ impl Source {
             size,
             drawn: 0,
             profile,
+            other_colours: false,
+            unended: false,
             canvas: Vec::new(),
             after: After::Nothing,
             kind,
@@ -93,6 +101,8 @@ impl Source {
     }
 
     pub(super) fn gif(file: File) -> Result<Source, Failure> {
+        let file = Ended::new(file, GIF_END)?;
+        let unended = !file.is_whole();
         let mut options = ::gif::DecodeOptions::new();
         options.set_color_output(::gif::ColorOutput::Indexed);
         let decoder = options
@@ -103,10 +113,15 @@ impl Source {
             decoder: Box::new(decoder),
             frame: Vec::new(),
         };
-        Ok(Source::new(size, (None, None), kind))
+        Ok(Source {
+            unended,
+            ..Source::new(size, (None, None), kind)
+        })
     }
 
     pub(super) fn png(file: File) -> Result<Source, Failure> {
+        let file = Ended::new(file, PNG_END)?;
+        let unended = !file.is_whole();
         let mut decoder = png::Decoder::new(BufReader::new(file));
         decoder.set_transformations(
             png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
@@ -126,12 +141,17 @@ impl Source {
                 u8::from(c.is_video_full_range_image),
             ]
         });
+        let other_colours = has_other_colours(info);
         let kind = Kind::Png {
             reader: Box::new(reader),
             frames,
             frame: Vec::new(),
         };
-        Ok(Source::new(size, (icc, cicp), kind))
+        Ok(Source {
+            other_colours,
+            unended,
+            ..Source::new(size, (icc, cicp), kind)
+        })
     }
 
     pub(super) fn webp(file: File) -> Result<Source, Failure> {
@@ -158,6 +178,13 @@ impl Source {
     /// Draws the next frame and returns how long it is shown, in microseconds; `None` when there
     /// is no more. The size of the canvas was looked at before.
     pub(super) fn draw(&mut self) -> Result<Option<u64>, Failure> {
+        self.draw_next().map_err(|failure| match failure {
+            Failure::Refused(Refusal::Unreadable(_)) if self.unended => cut(),
+            failure => failure,
+        })
+    }
+
+    fn draw_next(&mut self) -> Result<Option<u64>, Failure> {
         let (width, height) = (self.size.0 as usize, self.size.1 as usize);
         if self.canvas.is_empty() {
             self.canvas = zeroed(width * height * 4)?;

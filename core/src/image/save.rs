@@ -49,15 +49,18 @@ mod xmp;
 
 pub(in crate::image) use exif::MAX_JPEG_EXIF;
 pub(crate) use extras::Extras;
+#[cfg(test)]
 pub(in crate::image) use integrity::is_complete;
-pub(in crate::image) use jpeg_in::{Headers as JpegHeaders, headers as jpeg_headers};
+pub(in crate::image) use integrity::{Ended, GIF_END, PNG_END};
+pub(in crate::image) use jpeg_in::{Headers as JpegHeaders, tolerant_headers as jpeg_headers};
 pub(in crate::image) use orient::turn_here;
+pub(in crate::image) use png_in::has_other_colours;
 pub(in crate::image) use policy::Facts;
 pub(crate) use profile::Profile;
-pub(in crate::image) use profile::classify;
 #[cfg(test)]
 pub(in crate::image) use profile::display_p3_icc;
 pub(in crate::image) use profile::for_jpeg as icc_of;
+pub(in crate::image) use profile::{Followed, follow};
 pub(in crate::image) use source::{
     Env, Source, light_exif, read as read_source_file, read_still_webp,
 };
@@ -353,6 +356,7 @@ pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditErr
         exif,
         extras,
         text_lost,
+        followed: _,
         profile_lost: _,
     } = read_source_file(original, &facts, &env)?;
     running()?;

@@ -144,6 +144,7 @@ fn picture_of(width: u32, height: u32, channels: usize, samples: Samples) -> Pic
         lost: Vec::new(),
         sixteen: false,
         animated: false,
+        followed: true,
         profile_lost: false,
     }
 }

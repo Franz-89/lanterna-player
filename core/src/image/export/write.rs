@@ -136,7 +136,8 @@ pub(crate) fn write(
             animated: picture.animated,
             flattened,
             shallower: (picture.sixteen || sixteen) && !(keeps_sixteen(format) && sixteen),
-            unmanaged: picture.profile_lost,
+            unmanaged: picture.profile_lost
+                || !picture.followed && !holds_profile(format, &picture.profile),
         },
         format,
     );
@@ -144,6 +145,19 @@ pub(crate) fn write(
         lost.push(Loss::Colours);
     }
     Ok(lost)
+}
+
+/// Whether a file of `format` says of its colours what `profile` does, also when it is not
+/// followed here.
+pub(super) fn holds_profile(format: Format, profile: &Profile) -> bool {
+    match profile {
+        Profile::None => true,
+        Profile::Icc(_) => matches!(
+            format,
+            Format::Jpg | Format::Png | Format::WebP | Format::Tiff
+        ),
+        Profile::Cicp(_) => format == Format::Png,
+    }
 }
 
 fn running(cancel: &AtomicBool) -> Result<(), Failure> {

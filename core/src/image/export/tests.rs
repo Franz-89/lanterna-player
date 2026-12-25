@@ -12,9 +12,14 @@ use crate::image::format::ImageFormat;
 use crate::image::orientation::{exif_tiff, find_tiff_orientation};
 use crate::image::save::{Dropped, Profile, display_p3_icc};
 
+mod colours;
+mod damage;
 #[path = "../../../tests/common/heif.rs"]
 #[allow(dead_code, clippy::duplicate_mod)]
 mod heif_files;
+#[path = "../../../tests/common/icc.rs"]
+#[allow(dead_code, clippy::duplicate_mod)]
+pub(super) mod icc;
 mod tiff;
 
 use heif_files::{Codec, Turned, heif};
@@ -578,6 +583,30 @@ fn with_segment(jpeg: &[u8], marker: u8, payload: &[u8]) -> Vec<u8> {
     out.extend(payload);
     out.extend(&jpeg[2..]);
     out
+}
+
+/// `png` with a chunk of this name and data right after its header.
+pub(super) fn with_png_chunk(png: &[u8], name: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut sum = flate2::Crc::new();
+    sum.update(name);
+    sum.update(data);
+    // The signature, and a header of 13 bytes.
+    let mut out = png[..33].to_vec();
+    out.extend((data.len() as u32).to_be_bytes());
+    out.extend(name);
+    out.extend(data);
+    out.extend(sum.sum().to_be_bytes());
+    out.extend(&png[33..]);
+    out
+}
+
+/// `png` with this ICC profile.
+pub(super) fn with_profile(png: &[u8], icc: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    packed.write_all(icc).unwrap();
+    let data = [b"a\0\0".as_slice(), &packed.finish().unwrap()].concat();
+    with_png_chunk(png, b"iCCP", &data)
 }
 
 #[test]

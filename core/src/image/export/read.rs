@@ -21,8 +21,8 @@ use crate::image::decoder::{BROKEN_FRAME, Decoder, NOT_DECODED, TIMED_OUT};
 use crate::image::edit::{ColorSpace, PixelBuf, Samples};
 use crate::image::format::ImageFormat;
 use crate::image::save::{
-    Carried, Dropped, Env, Extras, Found, OutputFormat, Profile, Source, carry, is_complete,
-    read_source_file, read_still_webp,
+    Carried, Dropped, Env, Extras, Found, OutputFormat, Profile, Source, carry, read_source_file,
+    read_still_webp,
 };
 
 /// How often a read looks whether it was cancelled.
@@ -56,7 +56,9 @@ pub(crate) struct Picture {
     pub sixteen: bool,
     /// The file has more pictures than this one.
     pub animated: bool,
-    /// The colour profile of the file could not be followed.
+    /// Whether `space` is what `profile` says: else the pixels are right only beside `profile`.
+    pub followed: bool,
+    /// What the file says of its colours was left out.
     pub profile_lost: bool,
 }
 
@@ -298,6 +300,7 @@ fn read_picture(
         exif,
         mut extras,
         text_lost,
+        followed,
         profile_lost,
     } = match (format == ImageFormat::Webp)
         .then(|| read_still_webp(path, &facts, &env))
@@ -365,15 +368,15 @@ fn read_picture(
         extras,
         format,
         lost: dropped,
+        followed,
         profile_lost,
     })
 }
 
 /// Whether a file whose decoder would give what there is as the whole picture is cut short. A JPEG
-/// is looked at where it is read.
+/// is looked at where it is read, and the decoder of PNG wants every row.
 pub(super) fn cut_short(path: &Path, format: ImageFormat) -> bool {
     match format {
-        ImageFormat::Png => !is_complete(path, format),
         ImageFormat::Gif | ImageFormat::Psd | ImageFormat::Ico => {
             !super::whole::is_whole(path, format)
         }

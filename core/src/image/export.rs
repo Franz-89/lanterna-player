@@ -25,7 +25,6 @@ mod tests;
 
 pub(crate) use animation::{convert_animation, is_kept, keeps};
 pub(crate) use metadata::{Held, will_lose};
-use read::cut_short;
 pub(crate) use read::{Picture, PictureReader};
 pub(crate) use write::{Encoders, fits, write};
 

@@ -206,6 +206,31 @@ pub(super) fn parse(profile: &[u8]) -> Result<ColorSpace, ProfileError> {
     ColorSpace::from_matrix(&mul(&srgb_d50, &colorants), transfer).ok_or(ProfileError::BadTag)
 }
 
+/// Whether the profile is a whole one for RGB pictures, which a program that knows tables and any
+/// curve can use, whether [`parse`] does or not.
+pub(crate) fn is_sound(profile: &[u8]) -> bool {
+    let whole = || {
+        let size = be32(profile, 0)? as usize;
+        let profile = profile.get(..size)?;
+        if profile.get(36..40)? != b"acsp" || profile.get(16..20)? != b"RGB " {
+            return None;
+        }
+        let has = |name| tag(profile, name).ok().map(|found| found.is_some());
+        if has(b"A2B0")? || has(b"A2B1")? {
+            return Some(());
+        }
+        for name in [b"rXYZ", b"gXYZ", b"bXYZ"] {
+            let data = tag(profile, name).ok()??;
+            (data.starts_with(b"XYZ ") && data.len() >= 20).then_some(())?;
+        }
+        for name in [b"rTRC", b"gTRC", b"bTRC"] {
+            Curve::read(tag(profile, name).ok()??).ok()?;
+        }
+        Some(())
+    };
+    whole().is_some()
+}
+
 /// The sRGB level of each of the `levels` levels of the pictures of a grey profile; `None` for a
 /// profile of another kind.
 pub(crate) fn grey_levels(profile: &[u8], levels: usize) -> Option<Result<Vec<u16>, ProfileError>> {

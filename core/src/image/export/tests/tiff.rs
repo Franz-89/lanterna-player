@@ -53,6 +53,11 @@ fn stored(kind: &Kind, x: usize, y: usize) -> Vec<u8> {
     let ycc = |kr: f64, kg: f64, kb: f64, more: f64| {
         (f64::from(r) * kr + f64::from(g) * kg + f64::from(b) * kb + more).round() as u8
     };
+    let [r, g, b] = if kind.extra == Some(1) {
+        [r, g, b].map(|c| ((u32::from(c) * u32::from(a) + 127) / 255) as u8)
+    } else {
+        [r, g, b]
+    };
     match (kind.photometric, kind.channels) {
         (0, 1) => vec![255 - r],
         (1, 1) => vec![r],
@@ -526,4 +531,35 @@ fn a_black_picture_of_a_file_that_holds_more_is_refused() {
     assert!(reader.read(&white, &running()).is_ok());
     let large = put(dir.path(), "large.bmp", &bmp(3_000, 2_000));
     assert!(reader.read(&large, &running()).is_ok());
+}
+
+#[test]
+fn colours_multiplied_by_the_alpha_are_divided_again() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let multiplied = Kind {
+        channels: 4,
+        extra: Some(1),
+        ..PLAIN
+    };
+    for tiles in [true, false] {
+        for bits in [8, 16] {
+            let kind = Kind {
+                tiles,
+                bits,
+                ..multiplied
+            };
+            let path = put(dir.path(), "a.tif", &tiff_of(kind, false));
+            assert_reads(&mut reader, &path, kind, &format!("{tiles} {bits}"), 2);
+        }
+    }
+    // Straight alpha is left as it is.
+    let kind = Kind {
+        extra: Some(2),
+        tiles: false,
+        ..multiplied
+    };
+    let path = put(dir.path(), "a.tif", &tiff_of(kind, false));
+    assert_reads(&mut reader, &path, kind, "straight", 0);
 }

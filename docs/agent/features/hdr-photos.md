@@ -5,12 +5,12 @@ description: JPEG and iPhone HEIC photos with a gain map (Ultra HDR, ISO 21496-1
 tags: [core, windows, macos, image, hdr, rendering]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T19:43:37+01:00
+timestamp: 2026-12-25T19:35:37+01:00
 covers: [core/src/image/hdr.rs, core/src/image/hdr/**, core/src/image/pq.rs, core/src/engine/player/hdr.rs, core/tests/integration/hdr.rs, core/tests/common/ultra_hdr.rs, windows/src/platform/hdr_screen.rs, windows/src/platform/hdr_screen/**]
-src_hash: ad45f24cb782
+src_hash: b1a373be2923
 ---
 PURPOSE: show on an HDR screen the light a phone recorded beside its SDR photo; neither mpv nor our FFmpeg applies a gain map. On an SDR screen nothing happens.
-ENTRY: `find_gain_map(path, &ImageMeta)` (core/src/image/hdr/find.rs), `render` (hdr/apply.rs), `Player::set_hdr_screen` (engine/player/hdr.rs); Windows `App::sync_hdr_screen` (windows/src/image_mode/hdr.rs); macOS `AppDelegate.syncHdrScreen`, `HDRPolicy.hdrScreen`, `GLRenderer.hdrPictureChanged`.
+ENTRY: `find_gain_map(path, &ImageMeta)` (core/src/image/hdr/find.rs; `find_gain_map_in` takes the format found by content, for what a copy loses), `render` (hdr/apply.rs), `Player::set_hdr_screen` (engine/player/hdr.rs); Windows `App::sync_hdr_screen` (windows/src/image_mode/hdr.rs); macOS `AppDelegate.syncHdrScreen`, `HDRPolicy.hdrScreen`, `GLRenderer.hdrPictureChanged`.
 FLOW:
 1. Load of a JPEG or HEIC: the detection worker (features/motion-photos) also looks for the map → `FileCtx.gain_map`, `ImageDetails.hdr`. mpv shows the SDR picture.
    A HEIC: the auxiliary item `heif::apple_gain_map` finds (image/heif.rs).

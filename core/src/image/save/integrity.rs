@@ -1,6 +1,8 @@
 //! Whether a JPEG or PNG file is whole: it ends the way its format says. A file that is cut short
 //! is still decoded as far as it goes and saved as a copy, but never over itself.
 
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::common::binary::bytes::{be16, be32};
@@ -8,8 +10,6 @@ use crate::common::binary::jpeg::{Marker, marker};
 use crate::image::convert::{MAX_SOURCE_BYTES, check_file_size};
 use crate::image::format::ImageFormat;
 
-/// Most segments, markers or chunks walked.
-const MAX_STEPS: usize = 1_000_000;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Whether the file at `path`, of `format`, is whole. Formats other than JPEG and PNG are never
@@ -30,13 +30,69 @@ pub(in crate::image) fn is_complete(path: &Path, format: ImageFormat) -> bool {
     }
 }
 
+/// The bytes that end a GIF and a PNG.
+pub(in crate::image) const GIF_END: &[u8] = b";";
+pub(in crate::image) const PNG_END: &[u8] = b"\0\0\0\0IEND\xAE\x42\x60\x82";
+
+/// A file and, after it, what it lacks of the mark its format ends with: that may be all that is
+/// missing. What is cut before the mark still ends too soon for its decoder.
+pub(in crate::image) struct Ended {
+    file: File,
+    /// Not read yet.
+    lacks: &'static [u8],
+    whole: bool,
+}
+
+impl Ended {
+    /// `end` is [`GIF_END`] or [`PNG_END`].
+    pub(in crate::image) fn new(mut file: File, end: &'static [u8]) -> std::io::Result<Self> {
+        let len = file.seek(SeekFrom::End(0))?;
+        let mut last = vec![0; end.len().min(len as usize)];
+        file.seek(SeekFrom::Start(len - last.len() as u64))?;
+        file.read_exact(&mut last)?;
+        file.seek(SeekFrom::Start(0))?;
+        // Fewer than five bytes are more likely the last ones of something else.
+        let there = (end.len().min(5)..=end.len())
+            .rev()
+            .find(|n| last.ends_with(&end[..*n]));
+        let lacks = &end[there.unwrap_or(0)..];
+        Ok(Ended {
+            file,
+            lacks,
+            whole: lacks.is_empty(),
+        })
+    }
+
+    /// Whether the file has the mark itself.
+    pub(in crate::image) fn is_whole(&self) -> bool {
+        self.whole
+    }
+}
+
+impl Read for Ended {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        match self.file.read(into)? {
+            0 => self.lacks.read(into),
+            read => Ok(read),
+        }
+    }
+}
+
+/// The decoder of PNG asks for it, and never uses it.
+impl Seek for Ended {
+    fn seek(&mut self, _to: SeekFrom) -> std::io::Result<u64> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// Whether the first picture of `data` has its end of image marker after all its scans.
 pub(super) fn jpeg_is_complete(data: &[u8]) -> bool {
     if !data.starts_with(&[0xFF, 0xD8]) {
         return false;
     }
     let mut pos = 2;
-    for _ in 0..MAX_STEPS {
+    // Each step moves forward.
+    loop {
         // Entropy-coded data runs to the next `0xFF`; a stuffed byte, a restart marker and a fill
         // byte in it are data.
         let Some(at) = data
@@ -70,7 +126,6 @@ pub(super) fn jpeg_is_complete(data: &[u8]) -> bool {
             Marker::Invalid => return false,
         }
     }
-    false
 }
 
 /// Where the scan header that starts at `pos` ends, when it lies in `data`.
@@ -86,7 +141,8 @@ fn png_is_complete(data: &[u8]) -> bool {
         return false;
     }
     let mut pos = PNG_SIGNATURE.len();
-    for _ in 0..MAX_STEPS {
+    // Each step moves forward.
+    loop {
         let Some(head) = data.get(pos..pos + 8) else {
             return false;
         };
@@ -103,5 +159,4 @@ fn png_is_complete(data: &[u8]) -> bool {
         }
         pos = next;
     }
-    false
 }

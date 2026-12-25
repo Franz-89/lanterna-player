@@ -281,6 +281,13 @@ fn a_jpeg_is_whole_when_its_scans_end_in_the_end_marker() {
     assert!(
         !jpeg_is_complete(&[]) && !jpeg_is_complete(&[0xFF, 0xD8]) && !jpeg_is_complete(b"GIF89a")
     );
+    // A picture of many megapixels with a restart marker after each block.
+    let one = scans(1, true);
+    let (before, end) = one.split_at(one.len() - 2);
+    let restarts: Vec<u8> = (0..1_200_000u32)
+        .flat_map(|i| [0x35, 0xFF, 0xD0 + (i % 8) as u8])
+        .collect();
+    assert!(jpeg_is_complete(&[before, &restarts, end].concat()));
     // A segment that claims more than the file has.
     assert!(!jpeg_is_complete(&[
         0xFF, 0xD8, 0xFF, 0xE1, 0xFF, 0xFF, 1, 2

@@ -23,7 +23,7 @@ use super::jpeg_in;
 use super::orient::upright;
 use super::png_in;
 use super::policy::Facts;
-use super::profile::{self, Profile};
+use super::profile::{self, Followed, Profile};
 use crate::engine::mpv::MpvLib;
 use crate::error::{CoreError, Result};
 use crate::image::Sniffed;
@@ -50,7 +50,9 @@ pub(in crate::image) struct Source {
     pub(in crate::image) extras: Extras,
     /// A text of the user is in the file but not in `exif`.
     pub(in crate::image) text_lost: Option<Dropped>,
-    /// The colour profile could not be followed and was left out.
+    /// Whether `space` is what `profile` says ([`Followed::followed`]).
+    pub(in crate::image) followed: bool,
+    /// What the file says of its colours was left out.
     pub(in crate::image) profile_lost: bool,
 }
 
@@ -59,19 +61,30 @@ struct Coloured {
     pixels: PixelBuf,
     space: ColorSpace,
     profile: Profile,
+    followed: bool,
     lost: bool,
 }
 
-/// What `icc` or `cicp` make of `pixels`. With `grey`, those of a grey profile are brought to sRGB
-/// instead of refusing the file; a grey profile that cannot be read, or one on a picture that is
-/// not grey, is left out.
+/// What `icc` or `cicp` make of `pixels`. When `converting`, only HDR refuses the file: those of a
+/// grey profile are brought to sRGB, and one that cannot be read, or is on a picture that is not
+/// grey, is left out.
 fn described(
     pixels: PixelBuf,
     icc: Option<Vec<u8>>,
     cicp: Option<[u8; 4]>,
-    grey: bool,
+    converting: bool,
 ) -> Result<Coloured> {
-    if grey && let Some(icc) = &icc {
+    if !converting {
+        let (space, profile) = profile::classify(icc, cicp)?;
+        return Ok(Coloured {
+            pixels,
+            space,
+            profile,
+            followed: true,
+            lost: false,
+        });
+    }
+    if let Some(icc) = &icc {
         let levels = match pixels.samples() {
             Samples::Eight(_) => 1 << 8,
             Samples::Sixteen(_) => 1 << 16,
@@ -85,16 +98,23 @@ fn described(
                 pixels,
                 space: ColorSpace::srgb(),
                 profile: Profile::None,
+                followed: true,
                 lost,
             });
         }
     }
-    let (space, profile) = profile::classify(icc, cicp)?;
+    let Followed {
+        space,
+        profile,
+        followed,
+        lost,
+    } = profile::follow(icc, cicp)?;
     Ok(Coloured {
         pixels,
         space,
         profile,
-        lost: false,
+        followed,
+        lost,
     })
 }
 
@@ -197,6 +217,7 @@ fn webp_source(path: &Path, pixels: PixelBuf, facts: &Facts, env: &Env) -> Resul
         pixels,
         space,
         profile,
+        followed,
         lost: profile_lost,
     } = described(pixels, icc, None, env.converting)?;
     Ok(Source {
@@ -206,6 +227,7 @@ fn webp_source(path: &Path, pixels: PixelBuf, facts: &Facts, env: &Env) -> Resul
         exif: meta::read_exif_tiff(path),
         extras: Extras::default(),
         text_lost: None,
+        followed,
         profile_lost,
     })
 }
@@ -258,13 +280,19 @@ fn is_shooting_only(format: ImageFormat) -> bool {
 
 fn read_png(path: &Path, env: &Env) -> Result<Source> {
     check_file_size(path, MAX_SOURCE_BYTES)?;
-    let decoded = png_in::read(path)?;
+    let decoded = if env.converting {
+        png_in::read_ended(path)?
+    } else {
+        png_in::read(path)?
+    };
     let Coloured {
         pixels,
         space,
         profile,
+        followed,
         lost: profile_lost,
     } = described(decoded.pixels, decoded.icc, decoded.cicp, env.converting)?;
+    let profile_lost = profile_lost || env.converting && decoded.other_colours;
     let orientation = decoded
         .exif
         .as_deref()
@@ -290,17 +318,22 @@ fn read_png(path: &Path, env: &Env) -> Result<Source> {
         exif: decoded.exif,
         extras,
         text_lost: None,
+        followed,
         profile_lost,
     })
 }
 
 fn read_jpeg(path: &Path, env: &Env) -> Result<Source> {
     check_file_size(path, MAX_SOURCE_BYTES)?;
-    let data = std::fs::read(path)?;
-    if env.whole && !jpeg_is_complete(&data) {
+    let mut data = std::fs::read(path)?;
+    if env.whole && !jpeg_is_complete(&data) && !end_jpeg(&mut data) {
         return Err(CoreError::Io("the file is cut short".into()));
     }
-    let mut headers = jpeg_in::headers(&data)?;
+    let mut headers = if env.converting {
+        jpeg_in::tolerant_headers(&data)?
+    } else {
+        jpeg_in::headers(&data)?
+    };
     check_dimensions(headers.width, headers.height)?;
     if !matches!(headers.components, 1 | 3) {
         return Err(CoreError::Unsupported(
@@ -308,15 +341,9 @@ fn read_jpeg(path: &Path, env: &Env) -> Result<Source> {
         ));
     }
     let icc = headers.icc.take();
+    let icc_damaged = headers.icc_damaged;
     let extras = Extras::of_jpeg(&mut headers);
-    let decoded = catch_unwind(AssertUnwindSafe(|| {
-        let mut reader =
-            image::ImageReader::with_format(Cursor::new(&data), image::ImageFormat::Jpeg);
-        reader.limits(image::Limits::no_limits());
-        reader.decode()
-    }))
-    .map_err(|_| CoreError::Io("the JPEG decoder panicked".into()))?
-    .map_err(|e| CoreError::Io(format!("JPEG: {e}")))?;
+    let decoded = decode_jpeg(&data)?;
     drop(data);
     let (width, height) = (decoded.width(), decoded.height());
     let rgb = decoded.into_rgb8().into_raw();
@@ -325,8 +352,10 @@ fn read_jpeg(path: &Path, env: &Env) -> Result<Source> {
         pixels,
         space,
         profile,
+        followed,
         lost: profile_lost,
     } = described(pixels, icc, None, env.converting)?;
+    let profile_lost = profile_lost || icc_damaged;
     let orientation = headers
         .exif
         .as_deref()
@@ -339,8 +368,40 @@ fn read_jpeg(path: &Path, env: &Env) -> Result<Source> {
         exif: headers.exif,
         extras,
         text_lost: None,
+        followed,
         profile_lost,
     })
+}
+
+/// The picture of a JPEG, whose decoder may panic.
+fn decode_jpeg(data: &[u8]) -> Result<image::DynamicImage> {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut reader =
+            image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Jpeg);
+        reader.limits(image::Limits::no_limits());
+        reader.decode()
+    }))
+    .map_err(|_| CoreError::Io("the JPEG decoder panicked".into()))?
+    .map_err(|e| CoreError::Io(format!("JPEG: {e}")))
+}
+
+/// Adds to the JPEG `data`, which has no end, what a decoder reads there: zeros, and the mark.
+/// Returns whether its scans are whole. What a decoder is given in their place does not then
+/// change the picture; where some of them is missing, it does.
+fn end_jpeg(data: &mut Vec<u8>) -> bool {
+    let len = data.len();
+    let mut sum_with = |filler: [u8; 2]| {
+        data.truncate(len);
+        data.extend(filler.repeat(64));
+        data.extend([0xFF, 0xD9]);
+        let decoded = decode_jpeg(data).ok()?;
+        let mut sum = flate2::Crc::new();
+        sum.update(decoded.as_bytes());
+        Some(sum.sum())
+    };
+    // Ones, whose bytes are stuffed, then zeros.
+    let ones = sum_with([0xFF, 0]);
+    ones.is_some() && ones == sum_with([0, 0])
 }
 
 /// The picture a converter made: a PNG or a JPEG in the cache.
@@ -371,6 +432,39 @@ fn said_by_the_file(format: ImageFormat, mut cicp: [u8; 4]) -> [u8; 4] {
     cicp
 }
 
+/// The colours of the TIFF at `path` as straight ones, when it says that they are stored multiplied
+/// by the alpha: a decoder gives them as they are.
+fn straight(path: &Path, pixels: PixelBuf) -> Result<PixelBuf> {
+    let extra = containers::tiff_numbers(path, [338]);
+    if pixels.channels() != 4 || !matches!(extra, Some((_, [Some(1)]))) {
+        return Ok(pixels);
+    }
+    fn divide<T: Copy + Into<u32> + TryFrom<u32>>(samples: &mut [T], most: T) {
+        for pixel in samples.as_chunks_mut::<4>().0 {
+            let alpha: u32 = pixel[3].into();
+            if alpha == 0 {
+                continue;
+            }
+            for c in &mut pixel[..3] {
+                let whole = (u64::from((*c).into()) * u64::from(most.into())
+                    + u64::from(alpha / 2))
+                    / u64::from(alpha);
+                *c = u32::try_from(whole)
+                    .ok()
+                    .and_then(|v| T::try_from(v).ok())
+                    .unwrap_or(most);
+            }
+        }
+    }
+    let (width, height) = (pixels.width(), pixels.height());
+    let mut samples = pixels.into_samples();
+    match &mut samples {
+        Samples::Eight(v) => divide(v, u8::MAX),
+        Samples::Sixteen(v) => divide(v, u16::MAX),
+    }
+    PixelBuf::new(width, height, 4, samples)
+}
+
 /// A TIFF that libmpv would give black, for a conversion; `None` for any other picture.
 fn read_black_tiff(path: &Path, sniffed: &Sniffed, env: &Env) -> Option<Result<Source>> {
     if !env.converting || sniffed.format != ImageFormat::Tiff {
@@ -378,11 +472,13 @@ fn read_black_tiff(path: &Path, sniffed: &Sniffed, env: &Env) -> Option<Result<S
     }
     let pixels = tiff_in::read(path, env.cancel)?;
     Some(pixels.and_then(|pixels| {
+        let pixels = straight(path, pixels)?;
         let icc = containers::icc_profile(path, ImageFormat::Tiff);
         let Coloured {
             pixels,
             space,
             profile,
+            followed,
             lost: profile_lost,
         } = described(pixels, icc, None, env.converting)?;
         Ok(Source {
@@ -392,6 +488,7 @@ fn read_black_tiff(path: &Path, sniffed: &Sniffed, env: &Env) -> Option<Result<S
             exif: None,
             extras: Extras::default(),
             text_lost: None,
+            followed,
             profile_lost,
         })
     }))
@@ -440,12 +537,18 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
     check_dimensions(decoded.pixels.width(), decoded.pixels.height())?;
     let icc = containers::icc_profile(path, format);
     let cicp = decoded.cicp.map(|cicp| said_by_the_file(format, cicp));
+    let pixels = if env.converting && format == ImageFormat::Tiff {
+        straight(path, decoded.pixels)?
+    } else {
+        decoded.pixels
+    };
     let Coloured {
         pixels,
         space,
         profile,
+        followed,
         lost: profile_lost,
-    } = described(decoded.pixels, icc, cicp, env.converting)?;
+    } = described(pixels, icc, cicp, env.converting)?;
     Ok(Source {
         pixels,
         space,
@@ -453,6 +556,7 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
         exif: meta::read_exif_tiff(path),
         extras: Extras::default(),
         text_lost: None,
+        followed,
         profile_lost,
     })
 }

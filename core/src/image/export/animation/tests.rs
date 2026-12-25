@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use super::{convert_animation, is_kept};
 use crate::convert::{Choice, Failure, Format, Loss, Quality, Refusal};
+use crate::image::export::tests::{icc, with_png_chunk, with_profile};
 use crate::image::export::{Encoders, PictureReader, picture_facts, will_lose, write};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -1035,6 +1036,106 @@ fn a_change_at_odd_places_arrives_where_it_is_in_a_webp() {
             let inside = (9..18).contains(&x) && (7..16).contains(&y);
             let got = frames[1].1[(y * 32 + x) * 4];
             assert_eq!(got > 128, inside, "{x},{y}: {got}");
+        }
+    }
+}
+
+#[test]
+fn an_animation_in_hdr_cannot_be_converted() {
+    let bench = Bench::new();
+    let plain = bench.path("plain.png");
+    apng(
+        &plain,
+        (8, 6),
+        0,
+        &[frame(RED, (1, 10)), frame(BLUE, (1, 10))],
+    );
+    let bytes = with_png_chunk(&fs::read(&plain).unwrap(), b"cICP", &[9, 16, 0, 1]);
+    let from = bench.bytes("pq.png", &bytes);
+    for format in [Format::Gif, Format::WebP] {
+        let got = convert(&from, format, &bench.path("out"));
+        assert!(
+            matches!(got, Err(Failure::Refused(Refusal::Unsupported(_)))),
+            "{got:?}"
+        );
+    }
+}
+
+#[test]
+fn a_profile_that_cannot_be_followed_does_not_stop_an_animation() {
+    let bench = Bench::new();
+    let plain = bench.path("plain.png");
+    apng(
+        &plain,
+        (8, 6),
+        0,
+        &[frame(RED, (1, 10)), frame(BLUE, (1, 10))],
+    );
+    let plain = fs::read(&plain).unwrap();
+    let tables = icc::profile(b"RGB ", &[(b"A2B0", vec![7; 64])]);
+    let grey = icc::profile(b"GRAY", &[(b"kTRC", icc::gamma_curve(2.2))]);
+    let cut = &tables[..tables.len() - 20];
+    for (profile, held) in [(&tables[..], true), (&grey, false), (cut, false)] {
+        let from = bench.bytes("a.png", &with_profile(&plain, profile));
+        let to = bench.path("a.webp");
+        let lost = convert(&from, Format::WebP, &to).unwrap();
+        let mut decoder =
+            image_webp::WebPDecoder::new(BufReader::new(File::open(&to).unwrap())).unwrap();
+        let written = decoder.icc_profile().unwrap();
+        if held {
+            assert_eq!((lost, written.as_deref()), (vec![], Some(profile)));
+        } else {
+            assert_eq!((lost, written), (vec![Loss::Metadata], None));
+        }
+        near(&read_webp(&to).1, 1, (3, 3), BLUE);
+        let to = bench.path("a.gif");
+        assert_eq!(convert(&from, Format::Gif, &to), Ok(vec![Loss::Metadata]));
+        assert_eq!(read_gif(&to).1[0].1[..4], RED);
+    }
+    // Primaries that are followed: red of BT.2020 is more than sRGB has, and white stays.
+    let from = bench.bytes("a.png", &with_png_chunk(&plain, b"cICP", &[9, 14, 0, 1]));
+    let to = bench.path("a.webp");
+    assert_eq!(convert(&from, Format::WebP, &to), Ok(Vec::new()));
+    let mut decoder =
+        image_webp::WebPDecoder::new(BufReader::new(File::open(&to).unwrap())).unwrap();
+    assert!(decoder.icc_profile().unwrap().is_some());
+}
+
+#[test]
+fn an_animation_without_its_end_mark_is_whole_and_a_cut_one_is_not() {
+    use ::gif::DisposalMethod::Keep;
+    let bench = Bench::new();
+    let full = [0, 0, 8, 6];
+    let gif = gif_bytes(8, 6, None, &[(full, 0, 10, Keep), (full, 1, 10, Keep)]);
+    let path = bench.path("a.png");
+    apng(
+        &path,
+        (8, 6),
+        1,
+        &[frame(RED, (1, 10)), frame(GREEN, (1, 10))],
+    );
+    let png = fs::read(&path).unwrap();
+    for (name, bytes, end) in [("a.gif", &gif, 1), ("a.png", &png, 12)] {
+        let from = bench.bytes(name, &bytes[..bytes.len() - end]);
+        for (format, name) in [(Format::WebP, "out.webp"), (Format::Gif, "out.gif")] {
+            let to = bench.path(name);
+            assert_eq!(convert(&from, format, &to), Ok(Vec::new()), "{name}");
+            let frames = match format {
+                Format::Gif => read_gif(&to).1,
+                _ => read_webp(&to).1,
+            };
+            assert_eq!(lasts(&frames).len(), 2, "{name}");
+            near(&frames, 1, (7, 5), GREEN);
+        }
+        // Into the data of the last frame, past the sums that follow it in a PNG.
+        let data = if name == "a.gif" { 2..6 } else { 10..14 };
+        for more in data {
+            let from = bench.bytes(name, &bytes[..bytes.len() - end - more]);
+            let got = convert(&from, Format::WebP, &bench.path("cut.webp"));
+            assert!(
+                matches!(got, Err(Failure::Refused(Refusal::Unreadable(_)))),
+                "{name} less {more}: {got:?}"
+            );
         }
     }
 }
