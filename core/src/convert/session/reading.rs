@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{canonical, convertible, key};
 use crate::common::priority;
@@ -84,26 +84,71 @@ pub(super) fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> bool {
 /// The most threads that ask about folders at once, for one call.
 const ASKERS: usize = 16;
 
-/// Where the answers about some folders are left, each with its folder.
-pub(super) type Answers<T> = Arc<Mutex<Vec<(PathBuf, T)>>>;
+/// What the threads of one call of [`ask`] share with who waits for them.
+pub(super) struct Asking<T> {
+    /// When the last answer came, or the call was made, and the answers not taken yet.
+    answers: Mutex<(Instant, Vec<(PathBuf, T)>)>,
+    /// Nobody waits any more: no further folder is asked about.
+    given_up: AtomicBool,
+}
+
+#[cfg(test)]
+impl<T> Asking<T> {
+    pub(super) fn waiting_to_be_taken(&self) -> usize {
+        lock(&self.answers).1.len()
+    }
+}
+
+/// A call of [`ask`] that is waited for: dropping it gives the call up.
+pub(super) struct Call<T> {
+    made: Instant,
+    asking: Arc<Asking<T>>,
+}
+
+impl<T> Call<T> {
+    /// The answers that came since the last time, each with its folder.
+    pub(super) fn take(&self) -> Vec<(PathBuf, T)> {
+        std::mem::take(&mut lock(&self.asking.answers).1)
+    }
+
+    /// Whether no answer has come for `quiet`, or the call was made `total` ago.
+    pub(super) fn late(&self, quiet: Duration, total: Duration) -> bool {
+        self.made.elapsed() >= total || lock(&self.asking.answers).0.elapsed() >= quiet
+    }
+
+    #[cfg(test)]
+    pub(super) fn watch(&self) -> Arc<Asking<T>> {
+        Arc::clone(&self.asking)
+    }
+}
+
+impl<T> Drop for Call<T> {
+    fn drop(&mut self) {
+        self.asking.given_up.store(true, Ordering::SeqCst);
+    }
+}
 
 /// Asks `question` about each of `folders`, on up to [`ASKERS`] threads that take from one queue,
 /// so that a folder on a disk that does not answer holds up one of them only. Each answer wakes
-/// the application, which is woken again after `limit` while some are missing. Nothing when no
-/// thread could be had.
+/// the application, which is woken again when the call turns [`Call::late`] with `limits` while
+/// some are missing. Nothing when no thread could be had.
 pub(super) fn ask<T: Send + 'static>(
     name: &'static str,
     shared: &Arc<Shared>,
     folders: Vec<PathBuf>,
-    limit: Duration,
+    (quiet, total): (Duration, Duration),
     question: impl Fn(&Path) -> T + Send + Sync + 'static,
-) -> Option<Answers<T>> {
-    let answers = Answers::default();
+) -> Option<Call<T>> {
+    let made = Instant::now();
+    let asking = Arc::new(Asking {
+        answers: Mutex::new((made, Vec::new())),
+        given_up: AtomicBool::new(false),
+    });
     let threads = folders.len().min(ASKERS);
     let queue = Arc::new(Mutex::new(VecDeque::from(folders)));
     let question = Arc::new(question);
-    // Each asker holds a sender: with the last one gone, nothing is waited for.
-    let (asking, ended) = channel::<()>();
+    // Each asker says when it has an answer; with the last one gone, nothing is waited for.
+    let (answered, answers) = channel::<()>();
     let mut started = false;
     for _ in 0..threads {
         let (shared, queue, question) = (
@@ -111,15 +156,20 @@ pub(super) fn ask<T: Send + 'static>(
             Arc::clone(&queue),
             Arc::clone(&question),
         );
-        let (answers, asking) = (Arc::clone(&answers), asking.clone());
+        let (asking, answered) = (Arc::clone(&asking), answered.clone());
         started |= spawn(name, move || {
-            let _asking = asking;
-            loop {
+            while !asking.given_up.load(Ordering::SeqCst) {
                 let Some(folder) = lock(&queue).pop_front() else {
                     return;
                 };
                 let answer = question(&folder);
-                lock(&answers).push((folder, answer));
+                {
+                    let mut left = lock(&asking.answers);
+                    left.0 = Instant::now();
+                    left.1.push((folder, answer));
+                }
+                // Nobody listens once the call is late.
+                let _ = answered.send(());
                 shared.wake();
             }
         });
@@ -127,14 +177,18 @@ pub(super) fn ask<T: Send + 'static>(
     if !started {
         return None;
     }
-    drop(asking);
+    drop(answered);
     let late = Arc::clone(shared);
     spawn("convert patience", move || {
-        if ended.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
-            late.wake();
+        loop {
+            match answers.recv_timeout(quiet.min(total.saturating_sub(made.elapsed()))) {
+                Ok(()) => {}
+                Err(RecvTimeoutError::Timeout) => return late.wake(),
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
         }
     });
-    Some(answers)
+    Some(Call { made, asking })
 }
 
 /// Starts the thread that reads the headers of the unread files, when there are some and none is

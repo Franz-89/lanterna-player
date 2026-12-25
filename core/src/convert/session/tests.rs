@@ -51,6 +51,19 @@ impl Held {
             .wait_timeout_while(open, LONGEST, |open| !open.contains(name.as_ref()));
     }
 
+    /// Waits until `count` folders have been asked about and held.
+    fn asked(&self, count: usize) {
+        let deadline = Instant::now() + LONGEST;
+        while lock(&self.asked).len() < count {
+            assert!(Instant::now() < deadline, "not asked");
+            thread::yield_now();
+        }
+    }
+
+    fn close(&self, name: &str) {
+        lock(&self.open).remove(name);
+    }
+
     fn open(&self, name: &str) {
         lock(&self.open).insert(name.to_string());
         self.opened.notify_all();
@@ -194,8 +207,8 @@ impl Bench {
         }
     }
     /// Where the check under way leaves its answers.
-    fn answers(&self) -> reading::Answers<bool> {
-        Arc::clone(&self.session.checking.as_ref().unwrap().answers)
+    fn answers(&self) -> Arc<reading::Asking<bool>> {
+        self.session.checking.as_ref().unwrap().call.watch()
     }
 
     fn done(&mut self) -> Summary {
@@ -1174,6 +1187,7 @@ fn an_answer_to_a_check_given_up_does_not_hide_the_next() {
             bench.settle();
             assert_eq!(bench.session.start(), Start::Checking);
             let old = bench.answers();
+            held.asked(1);
             bench.session.clear();
             bench.session.add(&files[1..]);
             bench.settle();
@@ -1273,9 +1287,9 @@ fn a_drop_that_adds_nothing_changes_nothing() {
     });
 }
 
-fn arrive(answers: &reading::Answers<bool>, count: usize) {
+fn arrive(answers: &reading::Asking<bool>, count: usize) {
     let deadline = Instant::now() + LONGEST;
-    while lock(answers).len() < count {
+    while answers.waiting_to_be_taken() < count {
         assert!(Instant::now() < deadline, "no answer arrives");
         thread::yield_now();
     }
@@ -1333,15 +1347,11 @@ fn a_folder_not_resolved_in_time_is_asked_about_again() {
     let (mut bench, held) = held(None);
     bench.session.patience = Duration::ZERO;
     let files = bench.files(&["r-dead/one.m4a", "r-dead/two.m4a"]);
-    for file in &files {
+    for (asked, file) in (1..).zip(&files) {
         bench.session.add(std::slice::from_ref(file));
+        held.asked(asked);
         bench.session.poll();
         assert!(bench.session.resolving.is_empty());
-    }
-    let deadline = Instant::now() + LONGEST;
-    while lock(&held.asked).len() < 2 {
-        assert!(Instant::now() < deadline, "not asked again");
-        thread::yield_now();
     }
 }
 
@@ -1375,4 +1385,105 @@ fn files_already_listed_change_nothing() {
         bench.session.drop_paths(&files[..1]);
         assert!(matches!(bench.settle().phase, Phase::Done(_)));
     });
+}
+
+#[test]
+fn a_listed_file_added_again_stays_once() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["r-disk/one.m4a", "r-disk/two.m4a"]);
+    held.open("r-disk");
+    bench.session.add(&files[..1]);
+    bench.settle();
+    // Listed by its resolved name; now the disk does not answer.
+    held.close("r-disk");
+    bench.session.patience = Duration::ZERO;
+    assert_eq!(bench.session.add(&files).new, 1);
+    assert_eq!(bench.session.files.len(), 2);
+}
+
+#[test]
+fn a_folder_listed_over_files_not_resolved_adds_them_once() {
+    let (mut bench, _held) = held(None);
+    let files = bench.files(&["r-disk/one.m4a", "r-disk/two.m4a"]);
+    bench.session.patience = Duration::ZERO;
+    bench.session.add(&files[..1]);
+    bench.session.drop_paths(&[bench.dir.path().join("r-disk")]);
+    bench.settle();
+    assert_eq!(bench.session.files.len(), 2);
+}
+
+/// Opens the folders `prefix`0…5 one after the other, over more than a second and a half.
+fn open_slowly(held: &Arc<Held>, prefix: &'static str) -> thread::JoinHandle<()> {
+    let held = Arc::clone(held);
+    thread::spawn(move || {
+        for n in 0..6 {
+            thread::sleep(Duration::from_millis(250));
+            held.open(&format!("{prefix}{n}"));
+        }
+    })
+}
+
+fn six_folders(bench: &Bench, prefix: &str) -> Vec<PathBuf> {
+    let names: Vec<String> = (0..6).map(|n| format!("{prefix}{n}/song.m4a")).collect();
+    bench.files(&names.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+#[test]
+fn slow_folders_that_keep_answering_are_waited_for() {
+    with_mpv(|lib| {
+        let (mut bench, held) = held(Some(lib));
+        let files = six_folders(&bench, "c-");
+        bench.session.add(&files);
+        bench.settle();
+        bench.session.check_limit = Duration::from_secs(1);
+        let opening = open_slowly(&held, "c-");
+        assert_eq!(bench.start(), Start::Started);
+        opening.join().unwrap();
+    });
+}
+
+#[test]
+fn folders_slow_to_resolve_are_waited_for_while_they_answer() {
+    let (mut bench, held) = held(None);
+    let files = six_folders(&bench, "r-");
+    bench.session.patience = Duration::from_secs(1);
+    let opening = open_slowly(&held, "r-");
+    bench.session.add(&files);
+    bench.settle();
+    assert_eq!(lock(&held.open).len(), 6);
+    opening.join().unwrap();
+}
+
+#[test]
+fn folders_are_not_resolved_for_longer_than_the_limit_in_all() {
+    let (mut bench, _held) = held(None);
+    let files = bench.files(&["r-dead/one.m4a"]);
+    bench.session.patience = Duration::from_secs(600);
+    bench.session.resolve_limit = Duration::from_millis(100);
+    bench.session.add(&files);
+    bench.settle();
+}
+
+#[test]
+fn no_more_folders_are_asked_about_after_a_cancel() {
+    let (mut bench, held) = held(None);
+    let files: Vec<PathBuf> = (0..40)
+        .map(|n| bench.dir.path().join(format!("c-{n}/song.m4a")))
+        .collect();
+    bench.session.add(&files);
+    bench.settle();
+    assert_eq!(bench.session.start(), Start::Checking);
+    let call = bench.answers();
+    held.asked(16);
+    bench.session.cancel();
+    for n in 0..40 {
+        held.open(&format!("c-{n}"));
+    }
+    // Every thread has ended once only the test holds the call.
+    let deadline = Instant::now() + LONGEST;
+    while Arc::strong_count(&call) > 1 {
+        assert!(Instant::now() < deadline, "still asking");
+        thread::yield_now();
+    }
+    assert_eq!(lock(&held.asked).len(), 16);
 }

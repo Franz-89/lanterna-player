@@ -10,13 +10,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::batch::{Batch, Event, Ffmpeg, Progress, Summary, Tools, Writer};
 use super::plan::{Loss, Plan, Task, plan_media};
 use super::read::{MediaFacts, is_address};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
-use crate::common::util::{canonical_media_path, folder, lock};
+use crate::common::util::{canonical_media_path, folder, lock, without_verbatim_prefix};
 use crate::media::formats::{MediaKind, SUBTITLE_EXTENSIONS, kind_of_path};
 use crate::media::profile::{BarSet, MediaProfile};
 
@@ -26,16 +26,18 @@ mod tests;
 
 #[cfg(test)]
 use reading::NO_THREADS;
-use reading::{Answers, Scan, Shared, look, spawn};
+use reading::{Call, Scan, Shared, look, spawn};
 
 /// The order of the groups.
 const KINDS: [Kind; 3] = [Kind::Audio, Kind::Picture, Kind::Video];
-/// How long Convert waits for a folder to be resolved: one on a disk that does not answer must
-/// not hold it.
+/// How long Convert waits for the next folder to be resolved: one on a disk that does not answer
+/// must not hold it.
 const PATIENCE: Duration = Duration::from_secs(2);
-/// How long the check of the destination waits for a folder before it counts as one that cannot
-/// be written.
+/// How long the check of the destination waits for the next folder to answer before those left
+/// count as ones that cannot be written.
 const CHECK_LIMIT: Duration = Duration::from_secs(5);
+/// How long Convert waits for the folders of one add to be resolved, however many answer.
+const RESOLVE_LIMIT: Duration = Duration::from_secs(5);
 
 /// What [`Session::add`] did with the paths. Those already listed are in neither count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -139,6 +141,7 @@ pub struct Session {
     /// The folders being resolved, for each [`Session::add`] that still waits.
     resolving: Vec<Resolving>,
     patience: Duration,
+    resolve_limit: Duration,
     state: State,
     capabilities: Option<Capabilities>,
     /// Folders of originals nothing could be written into.
@@ -167,18 +170,16 @@ enum State {
 /// The destination folders asked about by one press of Convert. The answers are its own: one
 /// given up takes its place with it.
 struct Check {
-    since: Instant,
     /// The folders not heard of yet.
     waits: HashSet<PathBuf>,
-    answers: Answers<bool>,
+    call: Call<bool>,
 }
 
 /// The folders of the files of one [`Session::add`], under way of being resolved.
 struct Resolving {
-    since: Instant,
     /// The files that wait for each folder, by the name they were added with.
     files: HashMap<PathBuf, Vec<(u64, PathBuf)>>,
-    answers: Answers<PathBuf>,
+    call: Call<PathBuf>,
 }
 
 struct Entry {
@@ -228,6 +229,7 @@ impl Session {
             check_limit: CHECK_LIMIT,
             resolving: Vec::new(),
             patience: PATIENCE,
+            resolve_limit: RESOLVE_LIMIT,
             state: State::Choosing,
             capabilities,
             blocked: HashSet::new(),
@@ -271,20 +273,21 @@ impl Session {
                 (path, kind, parent.clone(), key(parent, path))
             })
             .collect();
-        // By the name it was listed with too: a resolved key may spell the folder differently.
-        let named: HashSet<&Path> = self.files.iter().map(|file| file.path.as_path()).collect();
+        // By the path it was listed with too: its key may be of another name of the folder.
+        let named = self.listed_paths();
         if accepted
             .iter()
-            .all(|(path, _, _, key)| named.contains(path.as_path()) || self.keys.contains(key))
+            .all(|(path, _, _, key)| named.contains(*path) || self.keys.contains(key))
         {
             return added;
         }
         self.leave_done();
         self.seeded = false;
         self.checking = None;
+        let named = self.listed_paths();
         let mut listed: HashMap<PathBuf, Vec<(u64, PathBuf)>> = HashMap::new();
         for (path, kind, parent, key) in accepted {
-            if self.list_file(path.clone(), kind, key) {
+            if !named.contains(path) && self.list_file(path.clone(), kind, key) {
                 let file = (self.next_id - 1, path.clone());
                 listed.entry(parent).or_default().push(file);
                 added.new += 1;
@@ -301,35 +304,29 @@ impl Session {
             return;
         }
         let writer = Arc::clone(&self.writer);
-        let since = Instant::now();
-        let answers = reading::ask(
+        let call = reading::ask(
             "convert paths",
             &self.shared,
             files.keys().cloned().collect(),
-            self.patience,
+            (self.patience, self.resolve_limit),
             move |folder| writer.resolve(folder),
         );
-        if let Some(answers) = answers {
-            self.resolving.push(Resolving {
-                since,
-                files,
-                answers,
-            });
+        if let Some(call) = call {
+            self.resolving.push(Resolving { files, call });
         }
     }
 
     /// Takes in the folders resolved; those without an answer in time are forgotten.
     fn take_resolved(&mut self) {
         let mut resolving = std::mem::take(&mut self.resolving);
-        for call in &mut resolving {
-            let answers = std::mem::take(&mut *lock(&call.answers));
-            for (named, real) in answers {
-                if let Some(files) = call.files.remove(&named) {
+        for waiting in &mut resolving {
+            for (named, real) in waiting.call.take() {
+                if let Some(files) = waiting.files.remove(&named) {
                     self.rekey(files, &real);
                 }
             }
         }
-        resolving.retain(|call| !call.files.is_empty() && call.since.elapsed() < self.patience);
+        resolving.retain(|waiting| !waiting.files.is_empty() && !self.late(&waiting.call));
         self.resolving = resolving;
     }
 
@@ -522,37 +519,35 @@ impl Session {
             return Start::NeedsFolder;
         }
         let writer = Arc::clone(&self.writer);
-        let since = Instant::now();
-        let answers = reading::ask(
+        let call = reading::ask(
             "convert destination",
             &self.shared,
             folders.iter().cloned().collect(),
-            self.check_limit,
+            (self.check_limit, Duration::MAX),
             move |folder| writer.can_write(folder, chosen),
         );
-        let Some(answers) = answers else {
+        let Some(call) = call else {
             // The batch says it itself when it cannot write.
             self.begin();
             return Start::Started;
         };
         self.checking = Some(Check {
-            since,
             waits: folders,
-            answers,
+            call,
         });
         Start::Checking
     }
 
     /// Starts the batch once every folder of the check has said it can be written, or gives it up
-    /// at the first that cannot, or does not say in time.
+    /// at the first that cannot, or when no other says in time.
     fn take_checked(&mut self) -> Option<Notice> {
         let check = self.checking.as_mut()?;
         let mut refused = false;
-        for (folder, writable) in std::mem::take(&mut *lock(&check.answers)) {
+        for (folder, writable) in check.call.take() {
             refused |= check.waits.remove(&folder) && !writable;
         }
         let answered = check.waits.is_empty();
-        if refused || (!answered && check.since.elapsed() >= self.check_limit) {
+        if refused || (!answered && check.call.late(self.check_limit, Duration::MAX)) {
             self.checking = None;
             self.asks = true;
             return Some(Notice::CannotWrite);
@@ -623,8 +618,11 @@ impl Session {
             if matches!(self.state, State::Done { .. }) {
                 self.empty();
             }
+            let named = self.listed_paths();
             for (path, kind, key) in scan.files {
-                self.list_file(path, kind, key);
+                if !named.contains(&path) {
+                    self.list_file(path, kind, key);
+                }
             }
             self.seeded = false;
             self.checking = None;
@@ -699,7 +697,7 @@ impl Session {
             || self
                 .resolving
                 .iter()
-                .any(|call| call.since.elapsed() < self.patience)
+                .any(|waiting| !self.late(&waiting.call))
     }
 
     fn finish(&mut self, summary: Summary) {
@@ -768,6 +766,15 @@ impl Session {
         if dropped {
             self.recount();
         }
+    }
+
+    /// Whether Convert no longer waits for these folders to be resolved.
+    fn late(&self, call: &Call<PathBuf>) -> bool {
+        call.late(self.patience, self.resolve_limit)
+    }
+
+    fn listed_paths(&self) -> HashSet<PathBuf> {
+        self.files.iter().map(|file| file.path.clone()).collect()
     }
 
     /// Whether the file was not already listed.
@@ -1002,7 +1009,11 @@ pub(super) fn canonical(folder: &Path) -> PathBuf {
 /// What two paths of one file have in common: the canonical folder and the name. The file itself
 /// is not asked about, which would be too slow for a long list.
 fn key(folder: &Path, path: &Path) -> OsString {
-    let path = folder.join(path.file_name().unwrap_or_default());
+    let mut path = folder.join(path.file_name().unwrap_or_default());
+    // One spelling, whether the folder was resolved or not.
+    if let Some(plain) = path.to_str().and_then(without_verbatim_prefix) {
+        path = plain.into();
+    }
     if cfg!(any(windows, target_os = "macos")) {
         path.to_string_lossy().to_lowercase().into()
     } else {
