@@ -38,6 +38,12 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 - **Passthrough.** A settings switch sends compressed audio to an HDMI or S/PDIF receiver. While the output is really negotiated as a bitstream (and not while casting) the volume slider, speaker button, volume keys, menu and MPRIS volume do nothing and say "Volume is controlled by the receiver". If the system or Flatpak libmpv has no S/PDIF muxer, mpv decodes the audio instead, no bitstream is negotiated and the volume keeps working, as on Windows. If no device takes the bitstream (a refusing output, a receiver that is unplugged), the file plays decoded after a few seconds, with the volume unlocked; the next file tries the receiver again. A mute that was on can always be turned off.
 - **Statistics.** Video ▸ Statistics (Ctrl+I) opens a glass panel with the Windows rows in the same order, refreshed once per second only while it is open, with a Copy button and Esc to close. It stays open when the file changes and shows dashes until the new read arrives.
 
+## File conversion
+
+- **Open ▸ Convert…** and the "Convert…" button of the start screen open the panel of the Windows app: the same parts, texts, keys and order, drawn in the side slot, with every part and the list of failed files exposed to a screen reader. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+- A batch goes on with the panel closed, keeps the PC from suspending and ends with a notice; closing the window during one asks first. Files dropped on the panel are added to its list.
+- **Flatpak:** the sandbox only reads the host, so "beside the originals" is refused and the panel asks for a folder; the folder picked in the system dialog (the portal) is where the new files are written.
+
 ## Phone remote control
 
 - **Playback ▸ Phone remote control…** starts a session and opens a glass panel with the QR code of the pairing link, the link with a Copy button, the session code, and the connected phones with the Turn off button (same texts, order and states as Windows). The phone opens the page in its browser, with no app.

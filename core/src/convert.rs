@@ -1,0 +1,167 @@
+//! Converting files from one format to another, many at once.
+
+use crate::media::formats::{KindFormats, kind_of_path, openable};
+use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
+
+use crate::cast::transcode::parse_encoder_list;
+use crate::common::process::run_capture;
+
+mod audio;
+mod batch;
+mod failure;
+mod format;
+mod lanes;
+mod output;
+mod plan;
+mod read;
+mod session;
+
+pub use batch::{Batch, Event, Progress, Summary, Tools};
+pub use failure::*;
+pub use format::*;
+pub use lanes::Limits;
+pub use plan::{Lane, Loss};
+use plan::{Plan, Task, plan_media};
+pub use read::{AudioFacts, Cover, MediaFacts, Reader};
+pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
+
+#[cfg(test)]
+mod tests;
+
+// The helpers of the integration tests, loaded once for the unit tests that need the real libmpv.
+#[cfg(test)]
+#[path = "../tests/common/mpv.rs"]
+mod libmpv;
+#[cfg(test)]
+#[path = "../tests/common/paths.rs"]
+mod paths;
+
+/// Longest `ffmpeg` may take to list what it can do.
+const LIST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Where the converted files are written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    /// Each file next to its original.
+    Beside,
+    Folder(PathBuf),
+}
+
+/// What this build can write, asked once and remembered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    encoders: HashSet<String>,
+    muxers: HashSet<String>,
+}
+
+impl Capabilities {
+    /// Asks `ffmpeg` for its encoders and muxers, both at once. It waits for the program, so it is not
+    /// for the interface thread. A list that cannot be read is empty, and no format needing it is offered.
+    pub fn probe(ffmpeg: &Path) -> Capabilities {
+        let list = |option: &str| {
+            let args = ["-hide_banner", option].map(OsString::from);
+            match run_capture(ffmpeg, &args, LIST_TIMEOUT) {
+                Ok(out) => String::from_utf8_lossy(&out).into_owned(),
+                Err(e) => {
+                    log::warn!("convert: cannot run ffmpeg {option}: {e}");
+                    String::new()
+                }
+            }
+        };
+        let (encoders, muxers) = thread::scope(|scope| {
+            let muxers = scope.spawn(|| list("-muxers"));
+            (list("-encoders"), muxers.join().unwrap_or_default())
+        });
+        Capabilities::from_lists(&encoders, &muxers)
+    }
+
+    fn from_lists(encoders: &str, muxers: &str) -> Capabilities {
+        Capabilities {
+            encoders: parse_encoder_list(encoders),
+            muxers: parse_muxer_list(muxers),
+        }
+    }
+
+    /// The formats offered for files of `kind`: only what works today.
+    pub fn formats(&self, kind: Kind) -> Vec<Format> {
+        match kind {
+            Kind::Audio => Format::all_for(kind)
+                .iter()
+                .copied()
+                .filter(|&format| self.writes(format))
+                .collect(),
+            Kind::Picture | Kind::Video => Vec::new(),
+        }
+    }
+
+    /// Whether `format` can be written: the converter knows how, and the build has what it takes.
+    fn writes(&self, format: Format) -> bool {
+        let (encoder, muxer) = match format {
+            Format::Wav => ("pcm_s16le", "wav"),
+            _ => return false,
+        };
+        self.encoders.contains(encoder) && self.muxers.contains(muxer)
+    }
+}
+
+/// Muxer names from the output of `ffmpeg -muxers`.
+fn parse_muxer_list(text: &str) -> HashSet<String> {
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let flags = words.next()?;
+            let mut name = words.next()?;
+            // "  E  mp4    description": `E` for muxing, then `d` in a column of its own for a device.
+            if name == "d" {
+                name = words.next()?;
+            }
+            // The legend above the list reads " .E. = Muxing supported".
+            (flags.chars().all(|c| "DEd".contains(c)) && flags.contains('E') && name != "=")
+                .then_some(name)
+        })
+        .flat_map(|names| names.split(','))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The lane a file with `facts` runs in and the `ffmpeg` arguments a batch puts between its input
+/// and its output; `None` when a batch does not convert it.
+pub fn ffmpeg_step(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+) -> Option<(Lane, Vec<OsString>)> {
+    match plan_media(facts, choice, caps) {
+        Plan::Work(work) => match work.task {
+            Task::Ffmpeg(args) => Some((work.lane, args)),
+        },
+        Plan::Skip(_) | Plan::Refuse(_) => None,
+    }
+}
+
+/// The files that can be converted, by kind: what a picker of files to add offers.
+pub fn input_formats() -> Vec<KindFormats> {
+    let converted = |formats: &KindFormats| session::converted(formats.kind);
+    openable().into_iter().filter(converted).collect()
+}
+
+/// The kind of the file named `path`, or `None` when files of that name are never converted.
+pub fn kind_of(path: &Path) -> Option<Kind> {
+    kind_of_path(path).and_then(session::bar_kind)
+}
+
+/// Whether the apps offer conversion. Hidden in release builds; `LANTERNA_CONVERT=1` shows it.
+pub fn available() -> bool {
+    shown(
+        cfg!(debug_assertions),
+        std::env::var_os("LANTERNA_CONVERT").as_deref(),
+    )
+}
+
+fn shown(debug: bool, asked: Option<&OsStr>) -> bool {
+    debug || asked.is_some_and(|value| value == "1")
+}

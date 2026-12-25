@@ -131,12 +131,16 @@ impl Tree {
             e.pushed_now = None;
         }
 
-        // Playlist rows that scrolled away are not kept: with thousands of files the hidden objects
-        // would pile up for the life of the window.
+        // Playlist rows that scrolled away and failed files of a list that is gone are not kept: with
+        // thousands of files the hidden objects would pile up for the life of the window.
         self.nodes.retain(|(key, role), e| {
-            e.exposed
-                || !matches!(key, Key::PlaylistItem(_) | Key::TranscriptLine(_))
-                || wanted.contains(&(*key, *role))
+            let listed = matches!(
+                key,
+                Key::PlaylistItem(_)
+                    | Key::ConvertPart(ConvertPart::Failure(_))
+                    | Key::TranscriptLine(_)
+            );
+            e.exposed || !listed || wanted.contains(&(*key, *role))
         });
 
         // Links: each control's parent and next sibling, and each parent's first child.

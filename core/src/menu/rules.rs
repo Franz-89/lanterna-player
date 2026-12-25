@@ -44,6 +44,8 @@ pub struct MenuFacts {
     /// The sound goes to a receiver, which has the volume.
     pub passthrough: bool,
     pub muted: bool,
+    /// The app offers file conversion ([`crate::convert::available`]). A 3D model has no entry all the same.
+    pub convert: bool,
 }
 
 /// Which entries can be used.

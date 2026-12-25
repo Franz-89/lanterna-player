@@ -25,6 +25,7 @@ use crate::controls::bottom_bar::{BarMode, BarView, BottomBar};
 use crate::controls::thumb::Image;
 use crate::empty_state::empty;
 use crate::panels::about::about_panel::AboutPanel;
+use crate::panels::convert::ConvertPanel;
 use crate::panels::gear::gear_panel::GearPanel;
 use crate::panels::photo_edit::EditUi;
 use crate::panels::playlist::playlist_panel::PlaylistPanel;
@@ -85,6 +86,7 @@ pub struct SettingsUi {
     pub playlist: Option<PlaylistPanel>,
     pub gear: Option<GearPanel>,
     pub edit: Option<EditUi>,
+    pub convert: Option<ConvertPanel>,
     /// 0 hidden, 1 fully shown.
     pub(crate) t: f32,
 }
@@ -379,6 +381,13 @@ impl Ui {
         }) = self.widget_mut(WidgetId::OpenFile)
         {
             *label = crate::strings::open_file();
+        }
+        if let Some(Widget {
+            kind: Kind::TextButton { label },
+            ..
+        }) = self.widget_mut(WidgetId::Convert)
+        {
+            *label = crate::input::text_of("convert");
         }
         if let Some(settings) = &mut self.settings {
             settings.model.set_rows(rows);

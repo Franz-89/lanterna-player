@@ -101,6 +101,16 @@ The 3D model rules are shared (`docs/core-spec.md`). On Windows:
 - Drawn with Direct3D 11, in its own surface below the controls: no OpenGL driver is needed.
 - Setup registers `Lanterna.ModelFile` for every 3D extension: icon of the app, "Open with" and the Default apps page, never a default.
 
+## File conversion
+
+Offered by "Convert…" (menus, after "Open…", and a button of the start screen), for video, audio and picture files on this computer; today only songs can be converted, to WAV. The rules are in [core-spec.md](core-spec.md#file-conversion). On Windows:
+
+- A panel on the right, like the settings. It starts with the open file, or empty; files and folders dropped on it join the list (the pointer shows when a drop would do nothing, as during a batch), files dropped elsewhere open as usual. A folder gives the kinds already in the list, or everything that can be converted when it has none of those.
+- Opened with the pointer, the panel leaves Space and Enter to the player until Tab or an arrow shows its focus.
+- Closing the panel leaves the batch running, and the result is announced on screen. Closing the window during a batch asks first; a Windows shutdown does not wait.
+- Playback goes on undisturbed; the PC does not sleep during a batch, though the screen may turn off.
+- "Show in folder" opens the folder with the first new file selected; with a path too long for Explorer, the nearest folder it can open.
+
 ## Rejected approaches
 
 - **Prototyping the stack first, then keeping only the winner.** Video hosting, overlay composition, input routing through the disabled container, cursor hiding and fullscreen were validated with throwaway prototypes before the production code was written; the prototypes were removed.

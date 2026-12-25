@@ -1,0 +1,44 @@
+//! Why a file was not converted.
+
+use std::io;
+
+use super::Format;
+
+/// Why a file that was to be converted was not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The file is one that is never converted.
+    Refused(Refusal),
+    /// A file or a folder is not there.
+    Missing,
+    DiskFull,
+    CannotWrite,
+    /// The work stopped advancing and was ended.
+    Stalled,
+    /// What the converting program or the system said.
+    Tool(String),
+    Cancelled,
+}
+
+/// Why a file is never converted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    NotMedia,
+    NoSound,
+    Protected,
+    Network,
+    Unreadable(String),
+    NotOffered(Format),
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        use io::ErrorKind::*;
+        match error.kind() {
+            NotFound => Failure::Missing,
+            PermissionDenied | ReadOnlyFilesystem => Failure::CannotWrite,
+            StorageFull | QuotaExceeded => Failure::DiskFull,
+            _ => Failure::Tool(error.to_string()),
+        }
+    }
+}

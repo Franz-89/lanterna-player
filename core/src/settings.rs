@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cast::Quality;
 use crate::common::util::write_atomic;
+use crate::convert;
 use crate::error::{CoreError, Result};
 use crate::media::sleep::SleepAction;
 use crate::speech::{CpuCheck, ModelChoice, TranslationChoice};
@@ -27,6 +28,29 @@ where
 {
     let secs = u32::deserialize(deserializer)?;
     Ok(secs.clamp(SLIDESHOW_INTERVAL_MIN, SLIDESHOW_INTERVAL_MAX))
+}
+
+/// A path that is not text cannot be written in TOML, and one must not stop the whole save.
+fn not_text(path: &Option<PathBuf>) -> bool {
+    path.as_deref().and_then(Path::to_str).is_none()
+}
+
+/// A choice as the settings keep it, `format:quality`.
+fn choice_text(choice: convert::Choice) -> String {
+    format!("{}:{}", choice.format.id(), choice.quality.id())
+}
+
+/// The choice saved as `text` for files of `kind`, `default` when it cannot be read.
+fn choice_of(text: &str, kind: convert::Kind, default: convert::Choice) -> convert::Choice {
+    text.split_once(':')
+        .and_then(|(format, quality)| {
+            Some(convert::Choice {
+                format: convert::Format::from_id(format)
+                    .filter(|format| convert::Format::all_for(kind).contains(format))?,
+                quality: convert::Quality::from_id(quality)?,
+            })
+        })
+        .unwrap_or(default)
 }
 
 /// A TV that was found on the network once.
@@ -203,6 +227,15 @@ pub struct Settings {
     /// Legacy online translation keys in Windows Credential Manager have been removed.
     #[serde(default)]
     pub credentials_cleaned: bool,
+    /// What converting turns each audio file into, as `format:quality` (`mp3:high`).
+    pub convert_audio: String,
+    /// The same for pictures.
+    pub convert_picture: String,
+    /// The same for videos.
+    pub convert_video: String,
+    /// Where converted files go; `None` is beside their originals.
+    #[serde(skip_serializing_if = "not_text")]
+    pub convert_folder: Option<PathBuf>,
     /// TVs found before, most recent first (at most [`MAX_KNOWN_TVS`]): probed directly when the
     /// TV does not answer the network search.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -231,6 +264,7 @@ impl Settings {
     /// `LC_ALL`/`LANG` variables, then to `en` alone.
     pub fn for_language(language: Option<&str>) -> Settings {
         let langs = default_languages(language);
+        let convert = convert::Choices::default();
         Settings {
             audio_languages: langs.clone(),
             subtitle_languages: langs,
@@ -264,11 +298,49 @@ impl Settings {
             save_subtitles_next_to_video: true,
             translation_choice: TranslationChoice::default(),
             credentials_cleaned: false,
+            convert_audio: choice_text(convert.audio),
+            convert_picture: choice_text(convert.picture),
+            convert_video: choice_text(convert.video),
+            convert_folder: None,
             cast_known_tvs: Vec::new(),
             translation_cpu_check: None,
             window: None,
             preserved: Preserved::default(),
         }
+    }
+
+    /// What the conversion panel starts from.
+    pub fn convert_saved(&self) -> convert::Saved {
+        let default = convert::Choices::default();
+        convert::Saved {
+            choices: convert::Choices {
+                audio: choice_of(&self.convert_audio, convert::Kind::Audio, default.audio),
+                picture: choice_of(
+                    &self.convert_picture,
+                    convert::Kind::Picture,
+                    default.picture,
+                ),
+                video: choice_of(&self.convert_video, convert::Kind::Video, default.video),
+            },
+            folder: self.convert_folder.clone(),
+        }
+    }
+
+    /// Takes in what the conversion panel leaves. A choice that was not changed keeps its text,
+    /// which a newer version may have written.
+    pub fn keep_convert(&mut self, saved: &convert::Saved) {
+        let before = self.convert_saved().choices;
+        let now = saved.choices;
+        for (text, before, now) in [
+            (&mut self.convert_audio, before.audio, now.audio),
+            (&mut self.convert_picture, before.picture, now.picture),
+            (&mut self.convert_video, before.video, now.video),
+        ] {
+            if before != now {
+                *text = choice_text(now);
+            }
+        }
+        self.convert_folder.clone_from(&saved.folder);
     }
 
     /// Clamped slideshow interval duration (`1..=3600` seconds).

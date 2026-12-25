@@ -13,6 +13,9 @@ pub mod latest;
 pub mod messages;
 /// The curves of the interface's animations.
 pub mod motion;
+/// Priority a little below normal for background work.
+pub(crate) mod priority;
+pub use priority::lower_child;
 /// Running ffmpeg with a timeout or a cancel flag, and the hook that ties its children to the app.
 pub mod process;
 /// The rule of a resumed download, shared by every downloader.

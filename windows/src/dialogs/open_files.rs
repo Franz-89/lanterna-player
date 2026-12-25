@@ -137,6 +137,13 @@ impl App {
         self.flush();
     }
 
+    /// Dropped files go into the list of the conversion panel when they land on it, else they open.
+    pub fn files_dropped(&mut self, paths: Vec<PathBuf>, x: i32, y: i32) {
+        if !self.convert_drop(&paths, x, y) {
+            self.open_paths(paths);
+        }
+    }
+
     pub fn on_file_picked(&mut self) {
         match dialogs::take_picked() {
             Some((PickKind::Media, paths)) => self.open_paths(paths),
@@ -154,6 +161,10 @@ impl App {
                     );
                 }
             }
+            Some((
+                kind @ (PickKind::ConvertFiles | PickKind::ConvertFolder | PickKind::ConvertTarget),
+                paths,
+            )) => self.convert_picked(kind, paths),
             None => {}
         }
     }

@@ -155,7 +155,7 @@ fn names_say_what_a_click_does() {
             assert!(text_ids().contains(&name), "{name}");
         }
     }
-    for id in [Skip, NextPlay, OpenFile, Recent(0)] {
+    for id in [Skip, NextPlay, OpenFile, Convert, Recent(0)] {
         assert_eq!(playing.name(id, Platform::Linux), None);
     }
 }

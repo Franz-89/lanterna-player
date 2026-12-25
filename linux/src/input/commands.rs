@@ -168,8 +168,9 @@ impl Inner {
         };
         if !wanted {
             match cmd {
-                // The button of the empty state handles its own Space and Enter.
-                Command::ActivateFocused => return glib::Propagation::Proceed,
+                // The button of the empty state handles its own Space and Enter; a held key stops below, so it does not
+                // press the button again (as after closing a panel that button opened).
+                Command::ActivateFocused if !repeat => return glib::Propagation::Proceed,
                 // The only control there is: Tab reaches it, with the ring (keyboard navigation).
                 Command::MoveFocus { .. } => {
                     if self.empty.is_shown() {

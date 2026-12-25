@@ -144,6 +144,16 @@ final class ControlsController: NSObject {
         createdPhotoEdit = created
         return created
     }
+    /// File conversion: made the first time its panel opens.
+    private(set) var createdConvert: ConvertController?
+    var convert: ConvertController {
+        if let createdConvert { return createdConvert }
+        let created = ConvertController(controls: self)
+        createdConvert = created
+        return created
+    }
+    /// The start screen, whose button takes the focus back from a panel it opened, set by the app delegate.
+    weak var startScreen: EmptyStateView?
     /// The view the picture is drawn in (the photo editor takes some of its room), set by the app delegate.
     weak var pictureView: NSView?
     /// The phone remote control: made the first time the user opens it; nothing listens before.
@@ -502,6 +512,7 @@ final class ControlsController: NSObject {
         syncBar()
         settingsPanel?.windowResized()
         createdPhotoEdit?.windowResized()
+        createdConvert?.windowResized()
         gear?.windowResized()
         subtitleLift.viewResized()
     }

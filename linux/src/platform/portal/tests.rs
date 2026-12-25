@@ -114,3 +114,14 @@ fn a_lent_file_is_told_from_an_ordinary_one() {
     assert!(is_document(Path::new("/run/user/1000/doc/Ab12/photo.jpg")));
     assert!(!is_document(Path::new("/home/me/Pictures/photo.jpg")));
 }
+
+#[test]
+fn only_the_folder_of_a_lent_file_takes_no_new_file() {
+    let held = |dir: &str| holds_one_file(Path::new(dir), Path::new(RUNTIME));
+    assert!(held("/run/flatpak/doc/Ab12"));
+    assert!(held("/run/user/1000/doc/Cd34"));
+    // Inside a folder that was lent as a whole, what is written stays.
+    assert!(!held("/run/flatpak/doc/Ab12/Music"));
+    assert!(!held("/run/flatpak/doc"));
+    assert!(!held("/home/me/Music"));
+}

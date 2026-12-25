@@ -185,6 +185,8 @@ pub enum Action {
     OpenAddress,
     OpenRecent(PathBuf),
     ClearRecent,
+    /// Opens the panel that converts files.
+    Convert,
     OpenSettings,
     OpenAbout,
 }

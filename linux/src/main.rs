@@ -175,6 +175,8 @@ fn main() -> glib::ExitCode {
         // Whatever started the exit, the cleanup below has a deadline until it is done. It runs
         // before the speech cleanup too: a recognizer that does not die must not hold the exit.
         session_end::arm_deadline();
+        // A conversion leaves nothing half written.
+        app::state::stop_convert();
         // The recognizer of generated subtitles goes with the window.
         app::state::stop_speech();
         // The preview worker has its own mpv: stop it before anything else frees libmpv.

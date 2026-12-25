@@ -1,5 +1,6 @@
-//! Overlay panels: settings, about, shortcuts and playlist.
+//! Overlay panels: settings, about, shortcuts, playlist and conversion.
 pub mod about;
+pub(crate) mod convert;
 pub mod gear;
 pub(crate) mod image_info;
 pub(crate) mod overlay;

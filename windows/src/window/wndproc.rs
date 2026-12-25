@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, FillRect, GetStockObject, HBRUSH, HDC, ScreenToClient,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SNAPSHOT};
-use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+use windows::Win32::UI::Shell::{DragFinish, DragQueryPoint, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTCAPTION, HTCLIENT, IDC_ARROW,
     IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, LoadCursorW,
@@ -32,16 +32,18 @@ use windows::core::PCWSTR;
 use crate::a11y::uia;
 use crate::app::single;
 use crate::app::{
-    self, DEFER_CLOSE, DEFER_CORE, DEFER_EXTERNAL, DEFER_MODEL, DEFER_SIZE, TIMER_ANIM,
-    TIMER_BAR_TOOLTIP, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK,
-    TIMER_EDIT_FOLLOW, TIMER_EDIT_KEYS, TIMER_EDIT_TIP, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
+    self, DEFER_CLOSE, DEFER_CONVERT, DEFER_CONVERT_CLOSE, DEFER_CONVERT_STAY, DEFER_CORE,
+    DEFER_EXTERNAL, DEFER_MODEL, DEFER_SIZE, TIMER_ANIM, TIMER_BAR_TOOLTIP, TIMER_CAST_RECAST,
+    TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_CONVERT, TIMER_EDIT_FOLLOW,
+    TIMER_EDIT_KEYS, TIMER_EDIT_TIP, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
     TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_REBUILD, TIMER_REMOTE, TIMER_SERIES, TIMER_STATISTICS,
     TIMER_THUMB, TIMER_TRANSCRIPT, TIMER_TRANSCRIPT_TIP, TIMER_UPDATE, TIMER_VOLUME_COLLAPSE,
-    TIMER_WORKING, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST, WM_MODEL,
-    WM_RECENT_THUMBS, WM_THUMB, with_app,
+    TIMER_WORKING, Unavailable, WM_CONVERT, WM_CONVERT_CLOSE, WM_CONVERT_DROP, WM_EXTERNAL_REQUEST,
+    WM_FILE_PICKED, WM_MENU_REQUEST, WM_MODEL, WM_RECENT_THUMBS, WM_THUMB, with_app,
 };
 use crate::media_session::smtc::{self, WM_SMTC, WM_SMTC_THUMBNAIL};
 use crate::menus::menu;
+use crate::panels::convert::drop_target;
 use crate::platform::taskbar;
 use crate::platform::util::{hiword, loword, point_of, wheel_delta};
 use crate::theme;
@@ -319,6 +321,25 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 call_or_defer(DEFER_CORE, app::App::on_core_events);
                 LRESULT(0)
             }
+            WM_CONVERT => {
+                call_or_defer(DEFER_CONVERT, app::App::on_convert_wake);
+                LRESULT(0)
+            }
+            WM_CONVERT_DROP => {
+                call(|a| a.on_convert_drop());
+                LRESULT(0)
+            }
+            WM_CONVERT_CLOSE => {
+                let agreed = wp.0 != 0;
+                if let Err(Unavailable::Busy) = with_app(|a| a.on_convert_close_answer(agreed)) {
+                    app::defer(if agreed {
+                        DEFER_CONVERT_CLOSE
+                    } else {
+                        DEFER_CONVERT_STAY
+                    });
+                }
+                LRESULT(0)
+            }
             WM_FILE_PICKED => {
                 call(app::App::on_file_picked);
                 LRESULT(0)
@@ -386,6 +407,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 match wp.0 {
                     TIMER_ANIM => call(app::App::on_anim_timer),
                     TIMER_WORKING => call(app::App::on_working_timer),
+                    TIMER_CONVERT => call(app::App::on_convert_frame),
                     TIMER_REBUILD => call(app::App::on_rebuild_timer),
                     TIMER_IDLE => call(app::App::on_idle_timer),
                     TIMER_CLICK => call(app::App::on_click_timer),
@@ -518,25 +540,14 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 LRESULT(0)
             }
             WM_DROPFILES => {
-                use std::os::windows::ffi::OsStringExt;
-
                 let drop = HDROP(wp.0 as *mut c_void);
-                let count = DragQueryFileW(drop, u32::MAX, None);
-                let paths: Vec<_> = (0..count)
-                    .filter_map(|index| {
-                        let len = DragQueryFileW(drop, index, None) as usize;
-                        let mut buf = vec![0u16; len + 1];
-                        let n = DragQueryFileW(drop, index, Some(&mut buf)) as usize;
-                        (n > 0).then(|| {
-                            std::path::PathBuf::from(std::ffi::OsString::from_wide(
-                                &buf[..n.min(len)],
-                            ))
-                        })
-                    })
-                    .collect();
+                let paths = drop_target::dropped_paths(drop);
+                // Where the files were let go, in client pixels.
+                let mut at = windows::Win32::Foundation::POINT::default();
+                let _ = DragQueryPoint(drop, &mut at);
                 DragFinish(drop);
                 if !paths.is_empty() {
-                    call(|a| a.open_paths(paths));
+                    call(|a| a.files_dropped(paths, at.x, at.y));
                 }
                 LRESULT(0)
             }

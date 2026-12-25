@@ -1,6 +1,6 @@
 //! The floating control bar: model synchronisation and drawing. Its layout is core's.
 
-use crate::draw::gfx::{Canvas, Result};
+use crate::draw::gfx::{Align, Canvas, Result};
 use crate::draw::icons::Icon;
 use crate::draw::widgets::{Kind, Slider, Widget, WidgetId, track_segments};
 use crate::input::text_of;
@@ -477,6 +477,18 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
                 );
             }
         }
+        // Beside the Open button, which is the one the start screen is about: outlined, quieter.
+        Kind::TextButton { label } if w.id == WidgetId::Convert => {
+            let radius = r.h / 2.0;
+            let hot = if w.pressed {
+                theme::PRESSED_BG
+            } else {
+                theme::BUTTON_BG
+            };
+            c.fill_rrect(r, radius, hot);
+            c.stroke_rrect(r, radius, 1.5, theme::WARM);
+            c.label(label, r, Align::Center, theme::TEXT);
+        }
         Kind::TextButton { label } => {
             lanterna_kit::controls::draw_honey_face(c, r, false, w.pressed)?;
             let label_w = c.fonts.measure(label, &c.fonts.button);
@@ -522,9 +534,9 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
                     text,
                     r,
                     if *right_aligned {
-                        crate::draw::gfx::Align::Right
+                        Align::Right
                     } else {
-                        crate::draw::gfx::Align::Left
+                        Align::Left
                     },
                     color,
                 );

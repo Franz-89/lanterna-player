@@ -23,7 +23,10 @@
 //! - The photo editor: `Player.beginPhotoEdit()` gives a `BegunEdit`, from which the object `PhotoEditor` makes its panel
 //!   (`view()`, the pointer, the keys, `runRequests()`, `takeNews()`); `EditPassSource` and `editPassShader()` for the
 //!   preview.
-//! - Callback interfaces implemented in Swift: `PlayerListener`, `RenderHost` and `PhotoEditorHost`.
+//! - File conversion: the object `Converter(libmpvPath:ffmpegPath:cacheDir:settings:host:)`, the session and the model
+//!   of its panel (`scene()`, the pointer, the keys, `poll()`, `keep(settings:)`); `convertAvailable()` and
+//!   `convertInputFormats()`.
+//! - Callback interfaces implemented in Swift: `PlayerListener`, `RenderHost`, `PhotoEditorHost` and `ConvertHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `imageExtensions()`, `mediaKindOfPath(path:)`,
 //!   `mediaKinds()`, `openableFormats()`, `barMode(bar:framed:)`, `barLayout(params:volumeOpen:)`, `barControls(facts:)`,
@@ -41,6 +44,7 @@ mod audio_width;
 mod bar;
 mod chapters;
 mod controls;
+mod convert;
 mod error;
 mod functions;
 mod image_rules;
@@ -87,6 +91,7 @@ pub use audio_width::*;
 pub use bar::*;
 pub use cast::*;
 pub use controls::*;
+pub use convert::*;
 pub use error::*;
 pub use functions::*;
 pub use image_rules::*;

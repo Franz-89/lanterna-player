@@ -8,6 +8,7 @@ extension MainMenu {
     // MARK: Actions
 
     @objc func showAbout(_ sender: Any?) { controls.showAbout() }
+    @objc func showConvert(_ sender: Any?) { controls.showConvert() }
     @objc func openAddress(_ sender: Any?) { openAddressSheet() }
     @objc func showStatistics(_ sender: Any?) { controls.toggleStatistics() }
     @objc func showImageInfo(_ sender: Any?) { controls.toggleImageInfo() }
@@ -61,6 +62,7 @@ extension MainMenu {
         case .openAbout: showAbout(nil)
         case .openRecent(let path): openPath(path)
         case .clearRecent: recents.clear()
+        case .convert: showConvert(nil)
         case .markIntroStart: controls.series.markIntroStart()
         case .markIntroEnd: controls.series.markIntroEnd()
         case .clearIntro: controls.series.forgetIntro()

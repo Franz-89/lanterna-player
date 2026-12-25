@@ -102,6 +102,8 @@ impl App {
             photo_edit: Default::default(),
             address_dialog_open: false,
             about_open: false,
+            convert_open: false,
+            convert: Default::default(),
             shortcuts_open: false,
             playlist_open: false,
             gear_open: false,
@@ -331,7 +333,10 @@ impl App {
     }
 
     pub fn close_requested(&mut self) {
-        if self.shutting_down || self.leave_editor_for(App::close_requested) {
+        if self.shutting_down
+            || self.leave_editor_for(App::close_requested)
+            || self.convert_holds_close()
+        {
             return;
         }
         self.shutting_down = true;
@@ -343,6 +348,7 @@ impl App {
         self.hide_and_stop_timers();
         self.thumbs = None;
         self.integrations = integrations::Integrations::default();
+        self.convert_shutdown();
         self.cast_shutdown();
         self.speech_shutdown();
         self.cancel_subtitle_sync(false);
@@ -378,6 +384,8 @@ impl App {
             self.hide_and_stop_timers();
             self.thumbs = None;
             self.integrations = integrations::Integrations::default();
+            // A conversion is stopped, with no question and no wait.
+            self.convert_stop();
             // Jobs that start child processes are told to stop. The TV is told to stop in the
             // background and waited for below, inside the time of the loop that waits for the engine.
             self.cast.mode.quit();

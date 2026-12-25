@@ -5,7 +5,7 @@ description: The Win32 side of the transcript of an audio file - the window that
 tags: [speech, transcript, windows, panel, audio]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T02:47:53+01:00
+timestamp: 2026-12-25T08:09:53+01:00
 covers: [windows/src/transcript.rs, windows/src/transcript/**]
 src_hash: 2a6bdbc34d5b
 ---
@@ -34,7 +34,7 @@ RULES:
 - A line's focus ring lies inside its row (`line_ring`): the list is cut at the rows.
 - The message has a tooltip only when it is cut (`message_tooltip`).
 - The save dialog opens in the folder of the audio file.
-- UI Automation finds and invokes nothing of the panel under Settings or the playlist.
+- UI Automation finds and invokes nothing of the panel under a side panel (Settings, the playlist, the file conversion).
 - A file is told again for a late length only with the load number the controller counts by (`shell::Loads`): while another opens, not at all. Load counting, news, the kept language and announcements are core `transcript::shell`.
 - A failure is said as `transcript_failed` and the reason in the words of the subtitles, none for an unknown one.
 GOTCHAS:

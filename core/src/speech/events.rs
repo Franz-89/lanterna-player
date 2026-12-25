@@ -54,9 +54,9 @@ impl<E> EventQueue<E> {
     /// What to do when events are waiting (it must not run them inside the call: see
     /// [`EventQueue::take`]). Events queued before are announced at once.
     pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
-        let announce = !lock(&self.queue).is_empty();
         *lock(&self.waker) = Some(Box::new(waker));
-        if announce {
+        // Looked at only now: what was queued earlier found no waker to call.
+        if !lock(&self.queue).is_empty() {
             self.wake();
         }
     }

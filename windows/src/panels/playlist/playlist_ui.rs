@@ -173,6 +173,8 @@ impl App {
         } else if self.shortcuts_open {
             ui.shortcuts_mut()
                 .is_some_and(|m| m.pressed.take().is_some())
+        } else if self.convert_open {
+            ui.convert_mut().is_some_and(|m| m.pressed.take().is_some())
         } else if self.gear_open {
             ui.gear_mut().is_some_and(|m| m.pressed.take().is_some())
         } else {

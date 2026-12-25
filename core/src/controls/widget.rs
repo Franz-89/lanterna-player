@@ -51,6 +51,8 @@ pub enum WidgetId {
     NextPlay,
     /// The empty window: opens a file.
     OpenFile,
+    /// The empty window: opens the panel that converts files.
+    Convert,
     /// The empty window: a recent file, by its row.
     Recent(u8),
 }
@@ -86,7 +88,7 @@ impl WidgetId {
     ];
 
     pub const fn is_empty_state(self) -> bool {
-        matches!(self, Self::OpenFile | Self::Recent(_))
+        matches!(self, Self::OpenFile | Self::Convert | Self::Recent(_))
     }
 
     /// The buttons above the bar.

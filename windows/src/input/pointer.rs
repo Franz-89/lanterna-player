@@ -385,6 +385,7 @@ impl App {
             WidgetId::Restore => self.leave_pip(),
             WidgetId::Close => self.request_close(),
             WidgetId::OpenFile => self.execute(Command::OpenFile),
+            WidgetId::Convert => self.open_convert(),
             WidgetId::Recent(index) => self.open_recent(usize::from(index)),
             WidgetId::Elapsed | WidgetId::Total => {
                 if self.view_duration() > 0.0 {
