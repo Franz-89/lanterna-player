@@ -1,6 +1,6 @@
 //! Videos: what becomes of each stream, copied or encoded.
 
-use super::audio::sound_args;
+use super::audio::{no_decoder, sound_args};
 use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
 use super::read::{Colour, Cover, DolbyVision, MediaFacts, usual_tag};
@@ -50,7 +50,10 @@ const NOT_IN_MATROSKA: [&str; 2] = ["pcm_f32be", "pcm_f64be"];
 const NOT_IN_MOV: [&str; 5] = ["album_artist", "composer", "lyrics", "track", "disc"];
 /// The most pictures a second SVT-AV1 takes, and that count for the floor of the cap: more is mostly a
 /// mistake of the file.
-const MOST_FPS: f64 = 240.0;
+pub(super) const MOST_FPS: f64 = 240.0;
+/// From this average on `ffmpeg` may take the units of uneven times for the pictures a second, which are
+/// more than SVT-AV1 takes; below it goes by the average.
+const TOLD_FROM: f64 = 70.0;
 /// Whether VideoToolbox takes a level of quality, which it does only on Apple silicon. An Intel Mac
 /// encodes on the processor.
 const VIDEO_TOOLBOX_QUALITY: bool = !cfg!(all(target_os = "macos", target_arch = "x86_64"));
@@ -173,8 +176,8 @@ pub(crate) struct VideoEncode {
     pub encoder: Encoder,
     /// Of SVT-AV1 only.
     pub threads: Option<Threads>,
-    /// The pictures a second it is told, where `ffmpeg` would tell it more than it takes.
-    pub told_fps: Option<u32>,
+    /// Where it is not to be told what `ffmpeg` takes for the pictures a second.
+    pub told: Option<Told>,
     /// What a hardware encoder is asked for; SVT-AV1 makes AV1 whatever this says.
     pub codec: OutVideo,
     pub ten_bit: bool,
@@ -193,6 +196,27 @@ pub(crate) struct VideoEncode {
     pub hdr: Hdr,
     /// What the new picture is to say of its colours.
     pub colour: Colour,
+}
+
+/// The pictures a second an encoder is told, and those there are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Told {
+    pub fps: u32,
+    pub real: u32,
+}
+
+impl VideoEncode {
+    /// The bits a second of the source in the seconds of the encoder, which spreads a cap over the
+    /// pictures it is told: of fewer than there are, each would get more.
+    pub(super) fn told_bitrate(&self) -> Option<u64> {
+        let rate = self.source_bitrate?;
+        Some(match self.told {
+            Some(told) if told.fps < told.real => {
+                (u128::from(rate) * u128::from(told.fps) / u128::from(told.real)) as u64
+            }
+            _ => rate,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -406,12 +430,12 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
                     },
                     Encoder::Hardware(_) => None,
                 };
-                let told_fps = told_fps(chosen.encoder, picture.fps);
+                let told = told(chosen.encoder, picture.fps, facts.video_facts.counted_fps);
                 Some(VideoAction::Encode(VideoEncode {
                     hdr: range,
                     colour: colour_of(facts, range),
                     threads,
-                    told_fps,
+                    told,
                     ..encode(facts, picture, stream, size, chosen, choice.quality)
                 }))
             }
@@ -506,7 +530,7 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
         return Plan::Skip(Skip::SameFormat);
     }
     if let (Some(codec), []) = (&sound.unread, &sound.actions[..]) {
-        return Plan::Refuse(Refusal::Unreadable(format!("no decoder for {codec:?}")));
+        return Plan::Refuse(no_decoder(codec));
     }
 
     let lane = match &video {
@@ -607,12 +631,15 @@ fn encoded_bytes(facts: &MediaFacts, encode: &VideoEncode) -> u64 {
     let share = facts.bytes / 100 * percent + facts.bytes % 100 * percent / 100;
     let ceiling = quality::ceiling(
         encode.encoder,
-        encode.source_bitrate,
+        encode.told_bitrate(),
         encode.pixels_per_second,
     );
+    let slower = encode.told.map_or(1.0, |told| {
+        f64::from(told.real.max(told.fps)) / f64::from(told.fps)
+    });
     match ceiling.zip(facts.media.duration) {
         // A cast from `f64` stops at the largest number instead of wrapping.
-        Some((rate, seconds)) => share.min((rate as f64 * seconds / 8.0) as u64),
+        Some((rate, seconds)) => share.min((rate as f64 * slower * seconds / 8.0) as u64),
         None => share,
     }
 }
@@ -808,21 +835,18 @@ fn encode(
     quality: Quality,
 ) -> VideoEncode {
     let pixels = u64::from(picture.width) * u64::from(picture.height);
-    let fps = picture.fps.unwrap_or(USUAL_FPS).min(MOST_FPS);
-    let too_fast =
-        chosen.encoder == Encoder::SvtAv1 && picture.fps.is_some_and(|fps| fps > MOST_FPS);
+    let fps = facts.video_facts.counted_fps.map(f64::from).or(picture.fps);
+    let fps = fps.unwrap_or(USUAL_FPS).min(MOST_FPS);
     VideoEncode {
         stream,
         source_codec: picture.codec.clone(),
         encoder: chosen.encoder,
         threads: None,
-        told_fps: None,
+        told: None,
         codec: chosen.codec,
         ten_bit: chosen.ten_bit,
         quality,
-        // A cap is spread over the pictures a second the encoder is told, and a file that claims so
-        // many may have far fewer: they would get next to nothing.
-        source_bitrate: facts.video_facts.bitrate.filter(|_| !too_fast),
+        source_bitrate: facts.video_facts.bitrate,
         pixels_per_second: (pixels as f64 * fps).round() as u64,
         width,
         height,
@@ -833,14 +857,28 @@ fn encode(
     }
 }
 
-/// See [`VideoEncode::told_fps`]. Of a file that says no rate `ffmpeg` may take the units of its times
-/// for one.
-fn told_fps(encoder: Encoder, fps: Option<f64>) -> Option<u32> {
-    match (encoder, fps) {
-        (Encoder::Hardware(_), _) => None,
-        (Encoder::SvtAv1, Some(fps)) => (fps > MOST_FPS).then_some(MOST_FPS as u32),
-        (Encoder::SvtAv1, None) => Some(USUAL_FPS as u32),
+/// See [`VideoEncode::told`]: `fps` is what the file says of itself, `counted` what was found where that is
+/// not to be believed.
+fn told(encoder: Encoder, fps: Option<f64>, counted: Option<u32>) -> Option<Told> {
+    if encoder != Encoder::SvtAv1 {
+        return None;
     }
+    let Some(said) = fps else {
+        // `ffmpeg` may take the units of the times for a rate.
+        let usual = USUAL_FPS as u32;
+        return Some(Told {
+            fps: usual,
+            real: usual,
+        });
+    };
+    (said >= TOLD_FROM).then(|| {
+        // A cast from `f64` stops at the largest number instead of wrapping.
+        let real = counted.unwrap_or(said.round() as u32);
+        Told {
+            fps: real.min(MOST_FPS as u32),
+            real,
+        }
+    })
 }
 
 /// What becomes of the sound of a video.
@@ -866,9 +904,8 @@ fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities, copy: bool) ->
     for (track, stream) in facts.audio.iter().zip(&facts.media.audio) {
         let at = track.ff_index;
         let copy = copy && !facts.video_facts.copy_shows_more(at, choice.format);
-        // mpv reads Matroska by itself, and has no name for some codecs that `ffmpeg` does read.
         let matroska = matches!(facts.media.container, Container::Matroska | Container::WebM);
-        let reads = caps.decodes(&track.codec_name) || matroska && track.codec_name.is_empty();
+        let reads = caps.reads(facts, track);
         // What came out of Matroska goes back into it. Of other sources its muxer refuses what is
         // not read here, and no player was seen to play a copy.
         let copy = copy && (reads || matroska);

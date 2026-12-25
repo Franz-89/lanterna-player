@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::video::MOST_FPS;
 use super::{Failure, Format, Refusal};
 use crate::cast::media::{CastMedia, Container};
 use crate::engine::mpv::{Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
@@ -123,6 +124,9 @@ pub struct VideoFacts {
     /// Of the main video, as mpv names it (`yuv420p10`); `None` when nothing says.
     pub pixel_format: Option<String>,
     pub colour: Colour,
+    /// The pictures a second there are, counted where the header claims more than any encoder takes.
+    /// Matroska only.
+    pub counted_fps: Option<u32>,
     /// The main video is see-through, or may be.
     pub alpha: bool,
     /// Of MP4 and MOV; other containers' are not known.
@@ -648,9 +652,24 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
         video.cut = hidden.cut;
         video.in_parts = hidden.in_parts;
     }
-    if facts.media.video.is_none() {
-        return;
+    let matroska = matches!(facts.media.container, Container::Matroska | Container::WebM);
+    if matroska
+        && facts.audio.iter().any(|track| track.codec_name.is_empty())
+        && let Ok(mut file) = fs::File::open(path)
+    {
+        let names = matroska::sounds(&mut file, facts.bytes);
+        // One that mpv does not list would move the names.
+        if names.len() == facts.audio.len() {
+            for (track, name) in facts.audio.iter_mut().zip(names) {
+                if track.codec_name.is_empty() {
+                    track.codec_name = name;
+                }
+            }
+        }
     }
+    let Some(picture) = &facts.media.video else {
+        return;
+    };
     video.spherical = projection::detect(path).is_some();
     if let Some(found) = &mut video.dolby_vision
         && let Some(base) = fs::File::open(path)
@@ -666,11 +685,12 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
     {
         video.data = data::tracks(&mut file, facts.bytes);
     }
-    if matches!(facts.media.container, Container::Matroska | Container::WebM)
-        && let Ok(mut file) = fs::File::open(path)
-    {
+    if matroska && let Ok(mut file) = fs::File::open(path) {
         // The decoder reads the picture without it.
         video.alpha |= matroska::alpha(&mut file, facts.bytes);
+        if picture.fps.is_some_and(|fps| fps > MOST_FPS) {
+            video.counted_fps = matroska::pace(&mut file, facts.bytes);
+        }
     }
     if facts.media.container == Container::Matroska {
         video.attachments = fs::File::open(path)

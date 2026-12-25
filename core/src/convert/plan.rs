@@ -116,7 +116,7 @@ pub fn plan_media(
     if choice.format.is_video() || choice.format == Format::Gif {
         video::plan_video(facts, choice, caps, encoders)
     } else if caps.writes(choice.format) {
-        audio::plan(facts, choice, heard)
+        audio::plan(facts, choice, caps, heard)
     } else {
         Plan::Refuse(Refusal::NotOffered(choice.format))
     }

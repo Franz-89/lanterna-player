@@ -1810,3 +1810,25 @@ fn a_session_that_is_gone_no_longer_waits_for_the_card() {
         thread::yield_now();
     }
 }
+
+/// The panel may be open for hours before a batch starts.
+#[test]
+fn a_batch_asks_anew_how_much_memory_is_free() {
+    use crate::common::memory::Memory;
+    use crate::convert::video::memory::Room;
+    let old = Room {
+        processors: 0,
+        memory: Some(Memory { total: 1, free: 1 }),
+    };
+    let known = Known {
+        writer: Arc::new(Fake::default()),
+        capabilities: Capabilities {
+            room: old,
+            ..Fake::default().capabilities().unwrap()
+        },
+    };
+    let found = known.capabilities().unwrap();
+    assert_eq!(found.encoders, known.capabilities.encoders);
+    assert_eq!(found.room.processors, Room::now().processors);
+    assert_ne!(found.room.memory, old.memory);
+}

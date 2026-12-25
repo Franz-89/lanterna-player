@@ -1171,7 +1171,7 @@ impl Shared {
         // about them.
         let format = self.choice(*kind).format;
         if !format.is_video() && format != Format::Gif {
-            self.ask_about_the_track(source, heard, &mut facts)?;
+            self.ask_about_the_track(source, heard, capabilities, &mut facts)?;
         }
         let choice = self.choice(*kind);
         let encoders = match choice.format.is_video() {
@@ -1187,6 +1187,7 @@ impl Shared {
         &self,
         source: &Path,
         heard: Option<i64>,
+        capabilities: &Capabilities,
         facts: &mut MediaFacts,
     ) -> Result<(), Failure> {
         let Some(program) = &self.tools.ffmpeg else {
@@ -1196,7 +1197,7 @@ impl Shared {
             return Ok(());
         }
         let duration = facts.media.duration;
-        let chosen = audio::chosen(facts, heard);
+        let chosen = audio::chosen(facts, heard, capabilities);
         if let Some(track) = facts.audio.get_mut(chosen) {
             let said = start::ask(program, source, track.ff_index, duration, &self.cancel)?;
             track.delay = said.delay;

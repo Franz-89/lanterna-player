@@ -4835,6 +4835,24 @@ fn a_video_of_any_rate_goes_into_webm() {
             assert!(status.success());
             path
         };
+        // `rate` pictures a second at times of a clock of `ticks`, each up to one tick late.
+        let shaken = |rate: u32, ticks: u32| {
+            let path = dir.path().join(format!("shaken-{rate}.mov"));
+            let graph = format!(
+                "testsrc2=s=160x120:r={rate}:d=1,settb=1/{ticks},\
+                 setpts=floor(N*{ticks}/{rate})+mod(N*N*7\\,2)*gt({ticks}/{rate}\\,2)[v]"
+            );
+            let status = Command::new(&ffmpeg)
+                .args(["-nostdin", "-v", "error", "-filter_complex", &graph])
+                .args(["-map", "[v]", "-c:v", "mjpeg", "-fps_mode", "passthrough"])
+                .args(["-enc_time_base", &format!("1:{ticks}")])
+                .args(["-video_track_timescale", &ticks.to_string()])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            path
+        };
         let slow = made(30, "slow.mkv");
         let claims = dir.path().join("claims.mkv");
         run(&ffmpeg, &slow, &["-c", "copy", "-r:v", "1000"], &claims);
@@ -4844,6 +4862,11 @@ fn a_video_of_any_rate_goes_into_webm() {
             (claims, 30),
             // Its rate is told nowhere, and `ffmpeg` takes it for 90,000.
             (fixture("uneven.ts"), 30),
+            // Even on the whole, and not from one picture to the next.
+            (shaken(144, 1000), 144),
+            (shaken(108, 600), 108),
+            (shaken(200, 600), 200),
+            (shaken(240, 600), 240),
             (slow, 30),
         ] {
             let files = std::slice::from_ref(&source);
@@ -4936,6 +4959,54 @@ fn a_recording_that_turns_interlaced_shows_no_combs() {
             // The bar jumps a little within a row where the two halves meet.
             assert!(after.iter().all(|&n| n < 400), "{format:?}: {after:?}");
         }
+    });
+}
+
+/// Matroska names its codecs itself, and mpv has no name for one it does not know.
+#[test]
+fn a_track_of_a_codec_nobody_knows_is_left_out() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let film = long_film(&ffmpeg, dir.path());
+        let two = dir.path().join("two.mkv");
+        let args = ["-t", "2", "-map", "0:v", "-map", "0:a", "-map", "0:a"];
+        run(&ffmpeg, &film, &[&args[..], &["-c", "copy"]].concat(), &two);
+        let bytes = fs::read(&two).unwrap();
+        let names: Vec<usize> = (0..bytes.len() - 5)
+            .filter(|&at| &bytes[at..at + 5] == b"A_AAC")
+            .collect();
+        assert_eq!(names.len(), 2);
+        let mut wrong = Vec::new();
+        for (track, name) in [(0, b"A_XYZ"), (1, b"A_AC4")] {
+            let mut bytes = bytes.clone();
+            bytes[names[track]..names[track] + 5].copy_from_slice(name);
+            // Not named `.mkv`, so that High makes a new one.
+            let source = dir.path().join(format!("unknown{track}.mk3d"));
+            fs::write(&source, bytes).unwrap();
+            let files = std::slice::from_ref(&source);
+            for format in [
+                Format::Mp4,
+                Format::Mkv,
+                Format::WebM,
+                Format::Mp3,
+                Format::M4a,
+            ] {
+                let out = tempfile::tempdir().unwrap();
+                let summary = videos(&ffmpeg, &lib, files, format, Quality::High, out.path());
+                if !summary.failed.is_empty() {
+                    wrong.push(format!("{track} to {format:?}: {:?}", summary.failed));
+                    continue;
+                }
+                let made = &summary.made[0];
+                let said = header(&ffmpeg, made);
+                assert_eq!(said.matches("Audio: ").count(), 1, "{format:?}: {said}");
+                assert!((length_and_onset(&ffmpeg, made).0 - 2.0).abs() < 0.1);
+                if VIDEOS.contains(&format) {
+                    assert_eq!(lost(&summary), [Loss::SoundTracks], "{format:?}");
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     });
 }
 

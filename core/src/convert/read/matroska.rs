@@ -1,5 +1,6 @@
 //! What mpv does not say of a Matroska file: the fonts attached to it, as it lists attachments only when
-//! they are pictures, and whether its video is see-through.
+//! they are pictures, whether its video is see-through, how many pictures a second it really has, and
+//! what it calls a codec mpv has no name for.
 
 use std::io::{Read, Seek};
 
@@ -13,6 +14,41 @@ const ID_FILE_MIME_TYPE: u32 = 0x4660;
 const ID_FILE_NAME: u32 = 0x466E;
 const ID_VIDEO: u32 = 0xE0;
 const ID_ALPHA_MODE: u32 = 0x53C0;
+const ID_TIMESTAMP: u32 = 0xE7;
+const ID_SIMPLE_BLOCK: u32 = 0xA3;
+const ID_BLOCK_GROUP: u32 = 0xA0;
+const ID_BLOCK: u32 = 0xA1;
+const SOUND: u64 = 2;
+/// How many pictures are looked at to tell how many there are a second.
+const PACED: usize = 64;
+/// The codecs of sound `ffmpeg` knows in Matroska, but for PCM: how each name begins, and its own.
+const SOUNDS: [(&str, &str); 23] = [
+    ("A_AAC", "aac"),
+    ("A_AC3", "ac3"),
+    ("A_ALAC", "alac"),
+    ("A_ATRAC/AT1", "atrac1"),
+    ("A_DTS", "dts"),
+    ("A_EAC3", "eac3"),
+    ("A_FLAC", "flac"),
+    ("A_MLP", "mlp"),
+    ("A_MPEG/L1", "mp1"),
+    ("A_MPEG/L2", "mp2"),
+    ("A_MPEG/L3", "mp3"),
+    ("A_OPUS", "opus"),
+    ("A_QUICKTIME/QDMC", "qdmc"),
+    ("A_QUICKTIME/QDM2", "qdm2"),
+    ("A_REAL/14_4", "ra_144"),
+    ("A_REAL/28_8", "ra_288"),
+    ("A_REAL/ATRC", "atrac3"),
+    ("A_REAL/COOK", "cook"),
+    ("A_REAL/SIPR", "sipr"),
+    ("A_TRUEHD", "truehd"),
+    ("A_TTA1", "tta"),
+    ("A_VORBIS", "vorbis"),
+    ("A_WAVPACK4", "wavpack"),
+];
+/// Those whose name leaves the codec to what comes with it.
+const TOLD_ELSEWHERE: [&str; 3] = ["A_MS/ACM", "A_QUICKTIME", "A_PCM"];
 /// Longest `SeekHead`, MIME type and name that are read.
 const MAX_SEEK_HEAD: u64 = 16 * 1024;
 const MAX_TEXT: u64 = 1024;
@@ -41,6 +77,84 @@ pub(super) fn alpha<R: Read + Seek>(r: &mut R, len: u64) -> bool {
         .filter(|e| e.0 == ID_TRACK_ENTRY)
         .find_map(mode)
         .unwrap_or(false)
+}
+
+/// The codec of each sound track of the Matroska file in `r`, of `len` bytes, in their order: by the name
+/// `ffmpeg` has for it, else by that of the file, which no decoder has. Empty where the name does not
+/// tell.
+pub(super) fn sounds<R: Read + Seek>(r: &mut R, len: u64) -> Vec<String> {
+    let name = |(_, track): (u32, &[u8])| {
+        let of = |id| ebml_iter(track).take(256).find(|e| e.0 == id);
+        (uint(of(ID_TRACK_TYPE)?.1) == SOUND).then(|| {
+            let name = of(ID_CODEC_ID).map_or(&[][..], |e| e.1);
+            let name = String::from_utf8_lossy(&name[..name.len().min(64)]);
+            let name = name.trim_end_matches('\0');
+            let known = SOUNDS.iter().find(|(start, _)| name.starts_with(start));
+            match known {
+                Some((_, codec)) => codec.to_string(),
+                None if TOLD_ELSEWHERE.iter().any(|start| name.starts_with(start)) => String::new(),
+                None => name.to_string(),
+            }
+        })
+    };
+    let tracks = tracks(r, len).unwrap_or_default();
+    ebml_iter(&tracks)
+        .take(MAX_STEPS)
+        .filter(|e| e.0 == ID_TRACK_ENTRY)
+        .filter_map(name)
+        .collect()
+}
+
+/// How many pictures a second the first video of the Matroska file in `r`, of `len` bytes, has where it
+/// begins, by their times: never 0.
+pub(super) fn pace<R: Read + Seek>(r: &mut R, len: u64) -> Option<u32> {
+    let body = tracks(r, len)?;
+    let video = ebml_iter(&body)
+        .take(MAX_STEPS)
+        .filter(|e| e.0 == ID_TRACK_ENTRY)
+        .find(|(_, track)| ebml_iter(track).take(256).any(|e| e.0 == ID_VIDEO))?;
+    let number = ebml_iter(video.1)
+        .take(256)
+        .find(|e| e.0 == ID_TRACK_NUMBER)?;
+    // Numbers up to 126 take one byte, marked by its highest bit; larger ones are not looked for.
+    let number = 0x80 | u8::try_from(uint(number.1)).ok().filter(|&n| n < 127)?;
+
+    let (mut pos, end, _) = find_segment(r, len)?;
+    let (mut scale, mut cluster) = (1_000_000, 0);
+    let mut times = Vec::with_capacity(PACED);
+    for _ in 0..MAX_STEPS {
+        let Some(e) = ebml_at(r, pos, end).filter(|_| times.len() < PACED) else {
+            break;
+        };
+        let start = pos.checked_add(e.hdr)?;
+        if matches!(e.id, ID_CLUSTER | ID_BLOCK_GROUP) {
+            // What it holds comes next.
+            pos = start;
+            continue;
+        }
+        let Some(size) = e.size else { break };
+        match e.id {
+            ID_INFO => {
+                let info = read_at(r, start, size.min(MAX_SEEK_HEAD), len)?;
+                let said = ebml_iter(&info).find(|e| e.0 == ID_TIMESTAMP_SCALE);
+                scale = said.map_or(scale, |e| uint(e.1));
+            }
+            ID_TIMESTAMP => cluster = uint(&read_at(r, start, size.min(8), len)?) as i64,
+            ID_SIMPLE_BLOCK | ID_BLOCK if size > 4 => {
+                let head = read_at(r, start, 3, len)?;
+                if head[0] == number {
+                    let time = i16::from_be_bytes([head[1], head[2]]);
+                    times.push(cluster.saturating_add(i64::from(time)));
+                }
+            }
+            _ => {}
+        }
+        pos = start.checked_add(size)?;
+    }
+    let span = times.iter().max()?.abs_diff(*times.iter().min()?);
+    let seconds = span as f64 * scale as f64 / 1e9;
+    let pace = (times.len() - 1) as f64 / seconds;
+    (seconds > 0.0).then(|| (pace.round() as u32).max(1))
 }
 
 /// The body of the `Tracks` element, which comes before the clusters.
@@ -228,6 +342,73 @@ mod tests {
             assert_eq!(alpha(&mut Cursor::new(bytes), len), expected, "{mode:?}");
         }
         assert!(!alpha(&mut Cursor::new(b"nothing".to_vec()), 7));
+    }
+
+    #[test]
+    fn sounds_are_named_as_ffmpeg_does_or_as_the_file() {
+        let track = |kind: u8, codec: &str| {
+            let kind = element(ID_TRACK_TYPE, &[kind]);
+            let body = [kind, element(ID_CODEC_ID, codec.as_bytes())].concat();
+            element(ID_TRACK_ENTRY, &body)
+        };
+        let tracks = [
+            track(1, "V_VP9"),
+            track(2, "A_AAC/MPEG4/LC"),
+            track(2, "A_AC4"),
+            track(17, "S_TEXT/UTF8"),
+            track(2, "A_MS/ACM"),
+            track(2, "A_REAL/COOK"),
+        ];
+        let bytes = file(&element(ID_TRACKS, &tracks.concat()));
+        let len = bytes.len() as u64;
+        let found = sounds(&mut Cursor::new(bytes), len);
+        assert_eq!(found, ["aac", "A_AC4", "", "cook"]);
+        assert_eq!(sounds(&mut Cursor::new(b"nothing".to_vec()), 7), [""; 0]);
+    }
+
+    #[test]
+    fn the_pictures_a_second_are_counted() {
+        let video = [element(ID_TRACK_NUMBER, &[2]), element(ID_VIDEO, &[])].concat();
+        let tracks = element(ID_TRACKS, &element(ID_TRACK_ENTRY, &video));
+        let block = |id, track: u8, time: i16| {
+            let time = time.to_be_bytes();
+            element(id, &[0x80 | track, time[0], time[1], 0, 9, 9])
+        };
+        // Two clusters of ten pictures 40 ms apart, with a sound beside each.
+        let cluster = |at: u16| {
+            let mut body = element(ID_TIMESTAMP, &at.to_be_bytes());
+            for n in 0..10 {
+                body.extend(block(ID_SIMPLE_BLOCK, 1, n));
+                let picture = block(
+                    if n % 2 == 0 {
+                        ID_BLOCK
+                    } else {
+                        ID_SIMPLE_BLOCK
+                    },
+                    2,
+                    n * 40,
+                );
+                body.extend(match n % 2 {
+                    0 => element(ID_BLOCK_GROUP, &picture),
+                    _ => picture,
+                });
+            }
+            element(ID_CLUSTER, &body)
+        };
+        let of = |segment: &[Vec<u8>]| {
+            let bytes = file(&segment.concat());
+            let len = bytes.len() as u64;
+            pace(&mut Cursor::new(bytes), len)
+        };
+        assert_eq!(of(&[tracks.clone(), cluster(0), cluster(400)]), Some(25));
+        // In ticks of half as long.
+        let info = element(
+            ID_INFO,
+            &element(ID_TIMESTAMP_SCALE, &500_000u32.to_be_bytes()),
+        );
+        let faster = [info, tracks.clone(), cluster(0), cluster(400)];
+        assert_eq!(of(&faster), Some(50));
+        assert_eq!(of(&[tracks]), None);
     }
 
     #[test]

@@ -32,16 +32,18 @@ impl Room {
     }
 }
 
-/// MiB a run takes at each level from 1, at preset 8 and ten bits: whatever the size, and for a million
-/// pixels of the picture, its decoder included. Measured with the bundled `ffmpeg` from 720p to 8K.
-const TAKES: [(u64, u64); 6] = [
-    (307, 266),
-    (358, 338),
-    (512, 461),
-    (563, 635),
-    (666, 799),
-    (1894, 1167),
+/// MiB a run takes at each level from 1, at preset 8 and ten bits: whatever the size, for each million
+/// pixels of the picture up to 4K, and for each beyond, its decoder included. Measured with the bundled
+/// `ffmpeg` from 720p to 8K.
+const TAKES: [(u64, u64, u64); 6] = [
+    (320, 266, 220),
+    (410, 338, 258),
+    (550, 461, 386),
+    (563, 635, 540),
+    (666, 799, 726),
+    (1894, 1167, 1167),
 ];
+const UHD: u64 = 3840 * 2160;
 /// The level it chooses by itself on up to [`FEWER`] processors, and on more: the highest it has.
 const BY_ITSELF: usize = 5;
 const FEWER: usize = 12;
@@ -51,8 +53,9 @@ const FEWER: usize = 12;
 pub(super) fn threads((width, height): (u32, u32), ten_bit: bool, room: Room) -> Option<Threads> {
     let pixels = u64::from(width) * u64::from(height);
     let takes = |level: usize| {
-        let (always, by_pixels) = TAKES[level - 1];
-        let bytes = always * 1024 * 1024 + pixels * by_pixels * 1024 * 1024 / 1_000_000;
+        let (always, up_to_4k, beyond) = TAKES[level - 1];
+        let by_pixels = pixels.min(UHD) * up_to_4k + pixels.saturating_sub(UHD) * beyond;
+        let bytes = (always * 1_000_000 + by_pixels) * 1024 * 1024 / 1_000_000;
         // Eight bits took from 0.67 to 0.73 as much.
         if ten_bit { bytes } else { bytes / 4 * 3 }
     };

@@ -42,7 +42,7 @@ fn it_works_less_at_once_where_the_memory_asks_for_it() {
         (EIGHT_K, 22, 4),
         (EIGHT_K, 16, 3),
         (EIGHT_K, 12, 2),
-        (EIGHT_K, 10, 1),
+        (EIGHT_K, 9, 1),
     ] {
         let found = level(size, true, room(12, 32, free));
         assert_eq!(found, Some(Some(expected)), "{size:?} with {free}");
@@ -60,22 +60,30 @@ fn many_processors_take_more_by_themselves() {
 #[test]
 fn a_picture_too_large_for_the_computer_is_not_encoded() {
     assert_eq!(level(EIGHT_K, true, room(4, 8, 6)), None);
-    assert_eq!(level(EIGHT_K, true, room(12, 16, 7)), None);
+    assert_eq!(level(EIGHT_K, true, room(12, 12, 7)), None);
     assert_eq!(level(UHD, true, room(4, 4, 2)), None);
     // What is not free now can be made so where the computer has twice as much.
     assert_eq!(level(UHD, true, room(4, 8, 1)), Some(Some(1)));
     assert_eq!(level(HD, true, room(4, 4, 0)), Some(Some(1)));
+    // What a computer of 16 GB says it has.
+    let memory = Some(Memory {
+        total: 157 * GIB / 10,
+        free: 6 * GIB,
+    });
+    let processors = 12;
+    let found = level(EIGHT_K, true, Room { processors, memory });
+    assert_eq!(found, Some(Some(1)));
 }
 
 #[test]
 fn what_it_takes_is_no_less_than_what_was_measured() {
     // GiB of a run of the bundled `ffmpeg` with ten bits, reading HEVC of the same size: 1 thread and full.
-    for (size, least, full) in [(HD, 0.66, 1.99), (UHD, 2.43, 7.09)] {
+    for (size, least, full) in [(HD, 0.67, 1.99), (UHD, 2.46, 7.09), (EIGHT_K, 7.71, 24.4)] {
         for (free, measured) in [(0, least), (64, full)] {
             let taken = threads(size, true, room(12, 64, free)).unwrap().memory as f64;
             let taken = taken / GIB as f64;
             assert!(
-                taken >= measured && taken < measured * 1.4,
+                taken >= measured && taken < measured * if size == HD { 1.3 } else { 1.05 },
                 "{size:?}: {taken}"
             );
         }

@@ -798,7 +798,7 @@ fn into_av1() -> VideoPlan {
         source_codec: VideoCodec::H264,
         encoder: Encoder::SvtAv1,
         threads: None,
-        told_fps: None,
+        told: None,
         codec: OutVideo::H264,
         ten_bit: false,
         quality: Quality::Small,

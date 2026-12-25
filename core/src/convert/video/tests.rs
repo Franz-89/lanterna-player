@@ -490,7 +490,7 @@ fn the_encoder_is_told_what_it_needs_of_the_picture() {
             source_codec: VideoCodec::Mpeg2,
             encoder: Encoder::Hardware(HwEncoder::Amf),
             threads: None,
-            told_fps: None,
+            told: None,
             codec: OutVideo::H264,
             ten_bit: false,
             quality: Quality::Small,
@@ -1317,30 +1317,52 @@ fn svt_av1_works_as_much_at_once_as_the_memory_allows() {
     assert_eq!(without, Some(&Err(Refusal::NoMemory)));
 }
 
+/// The value of the argument `name` where the picture of `facts` goes into MP4 at Medium.
+fn asked_for(facts: &MediaFacts, encoders: &EncoderCaps, name: &str) -> Option<String> {
+    let work = work(facts, Format::Mp4, Quality::Medium, encoders);
+    let args = args::args(streams(&work), Host::Windows, true, false, &[]).output;
+    let at = args.iter().position(|arg| arg == name)?;
+    Some(args[at + 1].to_str().unwrap().to_string())
+}
+
 #[test]
-fn svt_av1_is_told_no_more_pictures_a_second_than_it_takes() {
-    let encoded = |fps, encoders| {
-        let mut facts = film();
-        picture(&mut facts).fps = fps;
-        let work = work(&facts, Format::Mp4, Quality::Medium, encoders);
-        streams(&work).encoded().unwrap().clone()
-    };
-    for (fps, told, capped) in [
-        (Some(25.0), None, true),
-        (Some(240.0), None, true),
-        (Some(480.0), Some(240), false),
-        (Some(1000.0), Some(240), false),
-        (None, Some(30), true),
+fn svt_av1_is_told_the_pictures_a_second_and_keeps_its_cap() {
+    let mut facts = film();
+    facts.video_facts.bitrate = Some(40_000_000);
+    for (fps, told, cap) in [
+        (Some(25.0), None, 60_000_000),
+        (Some(59.94), None, 60_000_000),
+        // From here on `ffmpeg` may take the units of uneven times for a rate.
+        (Some(70.0), Some(70), 60_000_000),
+        (Some(119.88), Some(120), 60_000_000),
+        (Some(240.0), Some(240), 60_000_000),
+        (Some(240.0009), Some(240), 60_000_000),
+        // Its second is half as long as the real one.
+        (Some(480.0), Some(240), 30_000_000),
+        (None, Some(30), 60_000_000),
     ] {
-        let by_processor = encoded(fps, &NONE);
-        assert_eq!(by_processor.told_fps, told, "{fps:?}");
-        assert_eq!(by_processor.source_bitrate.is_some(), capped, "{fps:?}");
-        let on_card = encoded(fps, &AMF);
+        picture(&mut facts).fps = fps;
+        let params = told.map(|told: u32| format!("fps-num={told}:fps-denom=1"));
         assert_eq!(
-            (on_card.told_fps, on_card.source_bitrate.is_some()),
-            (None, true)
+            asked_for(&facts, &NONE, "-svtav1-params"),
+            params,
+            "{fps:?}"
         );
+        let most = asked_for(&facts, &NONE, "-maxrate").unwrap();
+        // The bit rate goes by whole pictures.
+        let apart = most.parse::<u64>().unwrap().abs_diff(cap);
+        assert!(apart < 1000, "{fps:?}: {most}");
+        assert_eq!(asked_for(&facts, &AMF, "-svtav1-params"), None);
+        let on_card = asked_for(&facts, &AMF, "-maxrate");
+        assert_eq!(on_card.as_deref(), Some("60000000"), "{fps:?}");
     }
+    // One that only claims so many is told those it has.
+    picture(&mut facts).fps = Some(1000.0);
+    facts.video_facts.counted_fps = Some(30);
+    let params = asked_for(&facts, &NONE, "-svtav1-params");
+    assert_eq!(params.as_deref(), Some("fps-num=30:fps-denom=1"));
+    let most = asked_for(&facts, &NONE, "-maxrate");
+    assert_eq!(most.as_deref(), Some("60000000"));
 }
 
 #[test]

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
+use crate::cast::media::Container;
 use crate::common::process::run_capture;
 use crate::media::encoders::{EncoderCaps, parse_encoder_list};
 use video::memory::Room;
@@ -106,7 +107,22 @@ impl Capabilities {
         }
     }
 
-    /// Whether a track of `codec`, the name mpv gives it, can be read.
+    /// The same, with the memory that is free now. On macOS it runs a program.
+    fn with_room_now(&self) -> Capabilities {
+        Capabilities {
+            room: Room::now(),
+            ..self.clone()
+        }
+    }
+
+    /// Whether the sound track `track` of `facts` can be read.
+    fn reads(&self, facts: &MediaFacts, track: &AudioFacts) -> bool {
+        // Of Matroska a codec with no name is one that its own name does not tell.
+        let matroska = matches!(facts.media.container, Container::Matroska | Container::WebM);
+        self.decodes(&track.codec_name) || matroska && track.codec_name.is_empty()
+    }
+
+    /// Whether `codec`, by the name of the codec or of its decoder, can be read.
     fn decodes(&self, codec: &str) -> bool {
         self.decoders.is_empty() || self.decoders.contains(codec)
     }

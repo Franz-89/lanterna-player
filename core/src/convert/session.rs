@@ -1114,7 +1114,8 @@ impl Drop for Session {
     }
 }
 
-/// The writer of the session, which has already been asked what it can write.
+/// The writer of the session, which has already been asked what it can write. How much memory is free is
+/// asked for each batch.
 struct Known {
     writer: Arc<dyn Writer>,
     capabilities: Capabilities,
@@ -1122,7 +1123,7 @@ struct Known {
 
 impl Writer for Known {
     fn capabilities(&self) -> Result<Capabilities, Failure> {
-        Ok(self.capabilities.clone())
+        Ok(self.capabilities.with_room_now())
     }
 
     fn write(

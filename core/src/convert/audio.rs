@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
 use super::read::{AudioFacts, Chapter, MediaFacts, USUAL_TAGS, usual_tag};
-use super::{Choice, Format, Quality, Refusal};
+use super::{Capabilities, Choice, Format, Quality, Refusal};
 use crate::cast::media::{AudioCodec, Container};
 
 #[cfg(test)]
@@ -365,6 +365,11 @@ fn bits(speakers: u16) -> impl Iterator<Item = u16> {
         .filter(move |bit| speakers & bit != 0)
 }
 
+/// Why a file is refused whose sound is all of codecs like `codec`, that nothing here reads.
+pub(super) fn no_decoder(codec: &str) -> Refusal {
+    Refusal::Unreadable(format!("no decoder for {codec:?}"))
+}
+
 fn is_alac(codec: &AudioCodec) -> bool {
     matches!(codec, AudioCodec::Other(name) if name == "alac")
 }
@@ -407,17 +412,20 @@ fn muxer_args(format: Format) -> &'static [&'static str] {
 }
 
 /// Which track of `facts` is converted: the one of stream `heard` when the file has it, else the
-/// default one, else the first.
-pub(super) fn chosen(facts: &MediaFacts, heard: Option<i64>) -> usize {
-    heard
-        .and_then(|stream| {
-            facts
-                .audio
-                .iter()
-                .position(|track| track.ff_index == stream)
+/// default one, else the first. One that nothing reads, which nobody hears either, gives way to the
+/// next of these, and then to the first that can be read.
+pub(super) fn chosen(facts: &MediaFacts, heard: Option<i64>, caps: &Capabilities) -> usize {
+    let place = |stream| facts.audio.iter().position(|t| t.ff_index == stream);
+    let heard = heard.and_then(place);
+    let default = facts.media.audio.iter().position(|track| track.default);
+    let mut wanted = heard.into_iter().chain(default).chain(0..facts.audio.len());
+    let first = wanted.clone().next().unwrap_or(0);
+    wanted
+        .find(|&at| {
+            let track = facts.audio.get(at);
+            track.is_some_and(|track| caps.reads(facts, track))
         })
-        .or_else(|| facts.media.audio.iter().position(|track| track.default))
-        .unwrap_or(0)
+        .unwrap_or(first)
 }
 
 /// Puts silence before the sound of an encode, so that the new file begins where the source does.
@@ -456,9 +464,14 @@ fn earlier(chapters: &[Chapter], delay: Duration) -> Vec<Chapter> {
 }
 
 /// The plan for the sound of `facts` in the sound format of `choice`, of the track [`chosen`].
-pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Plan {
+pub(super) fn plan(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+    heard: Option<i64>,
+) -> Plan {
     let tracks = &facts.media.audio;
-    let chosen = chosen(facts, heard);
+    let chosen = chosen(facts, heard, caps);
     let (Some(track), Some(sound_facts)) = (tracks.get(chosen), facts.audio.get(chosen)) else {
         return Plan::Refuse(Refusal::NoSound);
     };
@@ -467,6 +480,9 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
         && (choice.quality == Quality::High || format.lossless())
     {
         return Plan::Skip(Skip::SameFormat);
+    }
+    if !caps.reads(facts, sound_facts) {
+        return Plan::Refuse(no_decoder(&sound_facts.codec_name));
     }
     let hidden = facts
         .video_facts

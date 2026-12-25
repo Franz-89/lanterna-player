@@ -225,15 +225,15 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quick
         encode.codec,
         encode.ten_bit,
         encode.quality,
-        encode.source_bitrate,
+        encode.told_bitrate(),
         Some(encode.pixels_per_second),
     ));
     let level = encode.threads.and_then(|threads| threads.level);
     let more: Vec<String> = [
         level.map(|level| format!("lp={level}")),
         encode
-            .told_fps
-            .map(|fps| format!("fps-num={fps}:fps-denom=1")),
+            .told
+            .map(|told| format!("fps-num={}:fps-denom=1", told.fps)),
     ]
     .into_iter()
     .flatten()

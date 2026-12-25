@@ -632,6 +632,42 @@ fn the_track_heard_is_taken_when_the_file_has_it() {
     assert_eq!(mapped(Some(9)), "0:2");
 }
 
+/// Nobody hears a track that has no decoder, so another one is what was meant.
+#[test]
+fn a_track_nothing_reads_gives_way_to_one_that_can_be_read() {
+    let mut facts = song_of(Container::Mp4, AudioCodec::Aac, "aac");
+    add_track(&mut facts, 2, 2, 44_100, true);
+    add_track(&mut facts, 3, 2, 44_100, false);
+    let mut caps = caps();
+    caps.decoders = ["aac".to_string()].into();
+    let mapped = |facts: &MediaFacts, heard| {
+        let choice = Choice {
+            format: Format::Mp3,
+            quality: Quality::High,
+        };
+        match plan_media(facts, choice, &caps, &EncoderCaps::default(), heard) {
+            Plan::Work(Work {
+                task: Task::Ffmpeg(args),
+                ..
+            }) => args[1].to_str().unwrap().to_owned(),
+            other => format!("{other:?}"),
+        }
+    };
+    for track in &mut facts.audio {
+        track.codec_name = "aac".into();
+    }
+    // The default one, then the one that is heard, then all.
+    facts.audio[1].codec_name = "ac4".into();
+    assert_eq!(mapped(&facts, None), "0:0");
+    assert_eq!(mapped(&facts, Some(2)), "0:0");
+    assert_eq!(mapped(&facts, Some(3)), "0:3");
+    facts.audio[0].codec_name = "ac4".into();
+    assert_eq!(mapped(&facts, Some(0)), "0:3");
+    facts.audio[2].codec_name = "ac4".into();
+    let refused = "Refuse(Unreadable(\"no decoder for \\\"ac4\\\"\"))";
+    assert_eq!(mapped(&facts, None), refused);
+}
+
 #[test]
 fn chapters_are_kept_where_the_format_has_them() {
     use Format::*;
