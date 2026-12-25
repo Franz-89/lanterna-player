@@ -108,7 +108,7 @@ impl<P: Platform> Driver<P> { pub fn runner(&mut self) -> &mut Runner<P>; /* new
 - [x] Run the random-order test on more seeds: `LANTERNA_SPEECH_SEEDS=2000 cargo test -p lanterna-core --lib subtitles::controller -- --test-threads=1`
 - [x] Cards: new `covers` for `speech-generation`, `speech-translation`, `speech-controller`; `system/architecture` and the core line in `AGENTS.md` name the two modules
 - [x] Commit `Core: recognition and translation in a module of their own`
-- [ ] Push and check that the macOS and Linux jobs of CI pass
+- [x] Push and check that the macOS and Linux jobs of CI pass
 
 ## Phase 2: Split-word fix
 
@@ -250,7 +250,7 @@ pub fn place(current: Rect, size: (f32, f32), area: Rect) -> Rect;
 
 - [x] Core tests with the numbers of today, taken from the tests of the three apps: compact and full screen, with and without details, at 432, 660 and 1920
 - [x] Implement, switch the three apps, remove their copies and the tests that only repeated them
-- [ ] Windows looks the same at 100% and 200%; CI passes on the three systems
+- [ ] Windows looks the same at 100% and 200% (done: tried at 150%, sizes at 100% and 200% compared by a test, CI on the three systems; open: a look on a real screen at 100% and 200%)
 - [x] Update the card `audio-mode` and commit `Audio window: positions and limits live once in core`
 
 ### Task 6: Window height and saving
@@ -418,7 +418,7 @@ Neither can be built on the owner's Windows PC: CI compiles and tests them, and 
 
 - [x] Tests in `audio_mode/tests.rs`: `the_closed_window_keeps_its_height`, `an_open_panel_asks_for_its_height`, `a_smaller_window_shrinks_the_panel`
 - [x] Implement, update the cards (`audio-mode`, `speech-ui-linux`, `features/transcript`), and commit `Linux: the transcript of an audio file`
-- [ ] CI passes; run the checks of Task 10 on a Linux machine, on Wayland too
+- [ ] CI passes; run the checks of Task 10 on a Linux machine, on Wayland too (done: CI; open: the checks)
 
 ### Task 12: macOS
 
@@ -431,7 +431,7 @@ Neither can be built on the owner's Windows PC: CI compiles and tests them, and 
 
 - [x] Bridge tests: `the_transcript_reaches_swift`, `events_reach_their_owner`; Swift tests: `testClosedWindowKeepsItsHeight`, `testOpenPanelStaysOnScreen`
 - [x] Implement, update the cards (`audio-mode`, `speech-ui-macos`, `features/transcript`), and commit `macOS: the transcript of an audio file`
-- [ ] CI passes; run the checks of Task 10 on a Mac
+- [ ] CI passes; run the checks of Task 10 on a Mac (done: CI; open: the checks)
 
 ## Phase 6: Closing
 
@@ -441,5 +441,5 @@ Neither can be built on the owner's Windows PC: CI compiles and tests them, and 
 - [x] `docs/core-spec.md`, the three app specs and `docs/user-checks.md`: rules and human checks of the transcript
 - [x] `README.md` and the release notes of the version that ships it
 - [x] `python tools/agent_docs.py check --uncovered core windows macos linux shared libmpv site video tools .github` passes
-- [ ] The whole test set of CI passes on the three systems
-- [ ] The last pull request is merged into the development branch; tell the owner what still needs a check on a Mac and on a Linux machine
+- [x] The whole test set of CI passes on the three systems
+- [x] The pull requests of the phases are merged into the development branch; tell the owner what still needs a check on a Mac and on a Linux machine
