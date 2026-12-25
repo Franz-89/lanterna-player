@@ -1,3 +1,4 @@
+import LanternaCore
 import MediaPlayer
 import XCTest
 @testable import Lanterna
