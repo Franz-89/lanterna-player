@@ -43,6 +43,8 @@ pub struct GenerationConfig<'a> {
     pub audio_index: u32,
     /// ISO 639-1 code the user fixed, or `None` to detect.
     pub language: Option<&'a str>,
+    /// The longest line wanted, in characters; `None` leaves it to the recognizer.
+    pub max_line: Option<u32>,
     pub model: WhisperModel,
     /// The playback position, as `f64` bits, kept up to date by the window.
     pub position: &'a AtomicU64,
@@ -131,9 +133,10 @@ pub trait GenerationRuntime {
         port: u16,
         wav: &[u8],
         language: Option<&str>,
+        max_line: Option<u32>,
         timeout: Duration,
     ) -> Result<Transcript, SpeechError> {
-        whisper::transcribe(port, wav, language, timeout)
+        whisper::transcribe(port, wav, language, max_line, timeout)
     }
 
     /// The clock the loop measures idle time and recognition speed with.
@@ -354,23 +357,28 @@ pub fn run_generation(
             .or(cache.locked_language())
             .map(str::to_string);
         let began = runtime.now();
-        let transcript =
-            match runtime.transcribe(server_port, &wav, language.as_deref(), TRANSCRIBE_TIMEOUT) {
-                Ok(t) => t,
-                Err(_) if stopped() => return GenerationOutcome::Cancelled,
-                Err(e) => {
-                    failures += 1;
-                    log::warn!("speech: recognition failed ({failures}): {e}");
-                    if failures >= 2 {
-                        return GenerationOutcome::Failed(GenerationFailure::Engine);
-                    }
-                    // Start the server again for the second try, on the processor.
-                    runtime.stop_server();
-                    runtime.fallback_to_cpu();
-                    port = None;
-                    continue;
+        let transcript = match runtime.transcribe(
+            server_port,
+            &wav,
+            language.as_deref(),
+            config.max_line,
+            TRANSCRIBE_TIMEOUT,
+        ) {
+            Ok(t) => t,
+            Err(_) if stopped() => return GenerationOutcome::Cancelled,
+            Err(e) => {
+                failures += 1;
+                log::warn!("speech: recognition failed ({failures}): {e}");
+                if failures >= 2 {
+                    return GenerationOutcome::Failed(GenerationFailure::Engine);
                 }
-            };
+                // Start the server again for the second try, on the processor.
+                runtime.stop_server();
+                runtime.fallback_to_cpu();
+                port = None;
+                continue;
+            }
+        };
         failures = 0;
         chunks += 1;
         let took = runtime.now().saturating_duration_since(began).as_secs_f64();

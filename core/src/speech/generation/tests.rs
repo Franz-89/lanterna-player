@@ -99,12 +99,14 @@ impl GenerationRuntime for Fake<'_> {
         port: u16,
         wav: &[u8],
         language: Option<&str>,
+        max_line: Option<u32>,
         timeout: Duration,
     ) -> Result<Transcript, SpeechError> {
         assert_eq!(
             (port, wav, timeout),
             (4000, &b"wav"[..], TRANSCRIBE_TIMEOUT)
         );
+        assert_eq!(max_line, None);
         self.languages.push(language.map(str::to_string));
         self.elapsed += self.recognition;
         let index = self.calls;
@@ -168,6 +170,7 @@ impl Setup {
             duration,
             audio_index: 0,
             language,
+            max_line: None,
             model,
             position: &self.position,
             stop: &self.stop,

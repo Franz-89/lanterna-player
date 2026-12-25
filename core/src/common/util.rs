@@ -44,7 +44,7 @@ pub(crate) fn folder(path: &Path) -> &Path {
 
 /// The folder of the application's own data: `%APPDATA%\Lanterna`, `~/Library/Application
 /// Support/Lanterna` or the XDG data directory.
-pub fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     dirs::data_dir().map_or_else(|| PathBuf::from(".lanterna"), |d| d.join("Lanterna"))
 }
 

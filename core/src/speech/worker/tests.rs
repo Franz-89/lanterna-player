@@ -44,6 +44,7 @@ fn config(fake: &Fake, handle: &Handle<<Fake as Platform>::Server>, duration: f6
         choice: ModelChoice::Auto,
         turbo_rtf: None,
         language: None,
+        max_line: None,
         position: Arc::default(),
         handle: handle.clone(),
         feed_run: feed.started(),

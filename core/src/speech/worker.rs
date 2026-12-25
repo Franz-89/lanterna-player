@@ -38,6 +38,8 @@ pub struct Config<P: Platform> {
     pub turbo_rtf: Option<f64>,
     /// ISO 639-1 code the user fixed, or `None` to detect.
     pub language: Option<String>,
+    /// The longest line wanted, in characters; `None` leaves it to the recognizer.
+    pub max_line: Option<u32>,
     /// The playback position, as `f64` bits, kept up to date by the window.
     pub position: Arc<AtomicU64>,
     /// What the window keeps to stop the run.
@@ -167,6 +169,7 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
         duration: cfg.duration,
         audio_index: cfg.audio_index,
         language: cfg.language.as_deref(),
+        max_line: cfg.max_line,
         model,
         position: &cfg.position,
         stop: &cfg.handle.stop,
