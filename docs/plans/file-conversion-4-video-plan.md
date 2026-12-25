@@ -37,7 +37,7 @@
 **Interfaces produced:** in `media::encoders`: `HwEncoder`, `HwSupport`, `EncoderCaps`, `OutVideo`, `Host`, `pixel_format`, `VAAPI_DEVICE`, `decode_args`, moved with their names; `pub fn shared_caps(ffmpeg: &Path) -> &'static EncoderCaps`, probed once for each run of Lanterna and used by casting too. `cast` re-exports what it exported.
 
 - [x] Move without changing any behaviour; `cast/transcode/tests.rs` and `cast/plan/tests.rs` pass with only their imports changed
-- [ ] `shared_caps` starts when the panel opens, in the background, so that Convert does not wait for it
+- [x] `shared_caps` starts in the background when the first video is listed: a video group shows its formats once it has answered, and Convert does not wait for it
 - [x] Commit `Encoders in a module of their own`
 
 ### Task 2: Quality of each encoder
@@ -61,9 +61,10 @@ Start values, constant quality rather than bitrate, with the fastest preset that
 - High must not make files much larger than the source: `-maxrate` is 1.5 times the bitrate of the source, where the encoder accepts it with constant quality. Tried: AMF at QP 20/22 made 42 MB from a source of 24 MB.
 - Tried on 2026-12-24: the options of AMF, Media Foundation and SVT-AV1 in the table are accepted, but AMF at 20/22 and Media Foundation at 80 made 7.0 and 8.5 MB from about 4 MB of source: expect to move High down. Compare AMF `-rc qvbr` too
 
-- [ ] Measure on what is here: AMF, Media Foundation and SVT-AV1 on Windows, VideoToolbox on the Mac, VA-API if the Linux machine has it. NVENC keeps the start values and is written down as not tried
-- [ ] Preset of each encoder: the fastest that reaches the target; times in the pull request
-- [ ] Tests that pin the arguments for each encoder and level; commit `Constant quality for each video encoder`
+- [x] Measure on Windows: AMF, Media Foundation and SVT-AV1. NVENC keeps the start values and is written down as not tried
+- [ ] Measure VideoToolbox on the Mac, and VA-API if the Linux machine has it; the times of every encoder in the pull request
+- [x] Preset of each encoder measured: the fastest that reaches the target (grainy film stays below it at High)
+- [x] Tests that pin the arguments for each encoder and level; commit `Constant quality for each video encoder`
 
 ## Phase 2: Stream by stream
 
@@ -88,9 +89,9 @@ pub(crate) fn plan_video(facts: &MediaFacts, choice: Choice, caps: &Capabilities
 - Lane: `Copy` when no video is encoded, even if sound is; `Hardware`; `Processor`.
 - Estimate of bytes: sum of the streams copied, plus target bitrate × seconds; for constant quality, the size of the source.
 
-- [ ] Table tests: every video codec × MP4, MKV, MOV, WebM × High, Medium, with the expected `Copy` or encoder; HDR10, HLG, Dolby Vision 5 and 8.1; with and without hardware
-- [ ] `medium_and_small_always_encode`, `the_reason_is_given_for_each_refusal`, `only_the_sound_is_encoded_when_only_the_sound_does_not_fit`
-- [ ] Implement, pass, commit `Convert: copy or encode each stream`
+- [x] Table tests: every video codec × MP4, MKV, MOV, WebM × High, Medium, with the expected `Copy` or encoder; HDR10, HLG, Dolby Vision 5 and 8.1; with and without hardware
+- [x] `medium_and_small_always_encode`, `the_reason_is_given_for_each_refusal`, `only_the_sound_is_encoded_when_only_the_sound_does_not_fit`
+- [x] Implement, pass, commit `Convert: copy or encode each stream`
 
 ### Task 4: The command
 
@@ -103,10 +104,10 @@ pub(crate) fn plan_video(facts: &MediaFacts, choice: Choice, caps: &Capabilities
 - Decoding on the graphics card: `decode_args` of casting when it is quicker. On a 1080p H.264 clip it was not (4.6 s with the processor, 5.1 s with the card), so it is measured here on 4K HEVC and chosen by size and codec.
 - A copy that `ffmpeg` refuses (broken timestamps, a stream the muxer rejects) is tried once more by encoding that file.
 
-- [ ] Measure decoding on the card and on the processor for 1080p and 4K, H.264 and HEVC; write the rule and its numbers
-- [ ] Round trips read back with `Reader`: `multi-audio-subs.mkv` to all formats (tracks, languages, chapters), `rotated-90.mp4` upright, `hevc10-hdr10-2160p.mp4` still HDR10, `mpeg2-interlaced.ts`, a clip with variable frame rate (sound and picture end within 50 ms of each other), an odd-sized clip
-- [ ] `360-equirect-mono.mp4` copied to MKV and MP4 is still opened as 360°
-- [ ] Implement, pass, commit `Convert: the command for a video`
+- [x] Measure decoding on the card and on the processor for 1080p and 4K, H.264 and HEVC; write the rule and its numbers
+- [x] Round trips read back with `Reader`, on clips the tests make: a video of many tracks to all formats (tracks, languages, chapters), an upright one, HDR10 still HDR10, an interlaced one, a clip with variable frame rate (sound and picture end within 50 ms of each other), an odd-sized clip
+- [x] A 360° video copied to MKV and MP4 is still opened as 360°
+- [x] Implement, pass, commit `Convert: the command for a video`
 
 ### Task 5: Two on the graphics card, and what can go wrong
 
@@ -116,10 +117,10 @@ pub(crate) fn plan_video(facts: &MediaFacts, choice: Choice, caps: &Capabilities
 - If it fails alone, SVT-AV1 takes over for MP4 and MKV; for MOV the file fails with its reason. The summary says how many were encoded without the graphics card.
 - While a video plays in Lanterna or is cast to a TV, the hardware lane runs one at a time.
 
-- [ ] Tests with a fake runner: `a_refused_session_is_tried_again_alone`, `a_broken_encoder_falls_back`, `mov_without_an_encoder_fails_with_its_reason`, `playback_leaves_room_on_the_card`
-- [ ] With real files: two 4K videos at once while a third plays, `frame-drop-count` no higher than without; the memory of the card does not run out
-- [ ] A file over 4 GB made from a long generated source, by copy; cancel in the middle of it answers within a second
-- [ ] Implement, pass, commit `Convert: two videos at once on the graphics card`
+- [x] Tests with a fake runner: `a_refused_session_is_tried_again_alone`, `a_broken_encoder_falls_back`, `mov_without_an_encoder_fails_with_its_reason`, `playback_leaves_room_on_the_card`
+- [x] With real files: two 4K videos at once while a third plays, `frame-drop-count` no higher than without; the memory of the card does not run out
+- [x] A file over 4 GB made from a long generated source, by copy; cancel in the middle of it answers within a second
+- [x] Implement, pass, commit `Convert: two videos at once on the graphics card`
 
 ### Task 6: GIF from a video
 
@@ -129,8 +130,8 @@ pub(crate) fn plan_video(facts: &MediaFacts, choice: Choice, caps: &Capabilities
 - Offered up to 60 seconds; longer gives `Refusal::TooLongForGif`. `palettegen` holds the frames in memory: 60 s × 12 frames × 480 × 270 × 4 bytes is about 370 MB, which counts as `Need::memory`.
 - `Lane::Processor`.
 
-- [ ] Tests: `a_minute_is_accepted_and_61_seconds_are_not`, `a_small_video_is_not_enlarged`, `an_upright_video_stays_upright`, and a round trip (duration within 0.1 s, loops for ever)
-- [ ] Implement, pass, commit `Convert: a GIF from a video`
+- [x] Tests: `a_minute_is_accepted_and_61_seconds_are_not`, `a_small_video_is_not_enlarged`, `an_upright_video_stays_upright`, and a round trip (duration within 0.1 s, loops for ever)
+- [x] Implement, pass, commit `Convert: a GIF from a video`
 
 ## Phase 3: Closing
 
@@ -138,9 +139,9 @@ pub(crate) fn plan_video(facts: &MediaFacts, choice: Choice, caps: &Capabilities
 
 **Files:** `core/src/panels/convert.rs`, `core/src/convert/session.rs`, `shared/i18n/*.toml`, the three apps where they show it
 
-- [ ] The video group says how many files are copied ("{count} without loss, in moments") once they are read
-- [ ] Texts translated by Codex: `convert_copied` "{count} without loss", `convert_lost_subtitle_style` "{count} will lose the style of the subtitles", `convert_lost_picture_subtitles` "{count} will lose subtitles made of pictures", `convert_lost_dolby_vision` "{count} will lose Dolby Vision and stay HDR", `convert_no_hardware` "This computer cannot encode this format", `convert_hdr_refused` "This format cannot keep HDR", `convert_dolby_refused` "This Dolby Vision video can only be copied", `convert_gif_too_long` "GIF is for videos up to 60 seconds", `convert_camera_360` "Original 360° camera files cannot be converted", `convert_without_card` "{count} encoded without the graphics card"
-- [ ] Commit `Convert: what the panel says about videos`
+- [x] The video group says how many files are copied (`convert_copied`) once they are read
+- [x] Texts translated by Codex: `convert_copied`, `convert_lost_subtitle_style`, `convert_lost_picture_subtitles`, `convert_lost_dolby_vision`, `convert_no_hardware`, `convert_hdr_refused`, `convert_dolby_refused`, `convert_gif_too_long`, `convert_camera_360`, `convert_without_card`
+- [x] Commit `Convert: what the panel says about videos`
 
 ### Task 8: Speed, real apps, documents, opening the feature
 
