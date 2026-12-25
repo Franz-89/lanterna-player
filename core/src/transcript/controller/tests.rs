@@ -17,6 +17,8 @@ use crate::speech::run::{
 use crate::speech::srt::Cue;
 
 mod random;
+#[cfg(feature = "pinned-download")]
+mod shared_runner;
 
 const SONG: &str = "/music/a.mp3";
 const S: u64 = FIRST_SESSION;
