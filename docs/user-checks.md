@@ -407,6 +407,8 @@ Short checks on real devices. Everything below should look and behave as before.
 
 ### Windows
 
+- [ ] Open a folder of videos, connect the phone and press Next on the phone twice quickly: only one file is skipped, and the phone shows nothing to press between the two files. Press Next twice quickly on the keyboard: it still steps twice. Click a row of the playlist panel: the phone waits for the new file too. Step through photos with the arrows: the bar, gear and menus do not dim between photos.
+- [ ] Open a damaged `.glb`, an unsupported camera RAW file and a missing path while a video plays: each shows its own notice and the video goes on.
 - [ ] Open a 360° video and drag the view: the picture follows the pointer; the shared shader gives the same picture as before.
 - [ ] With Narrator on, move over the control bar, the menus and the setup window: every control is read with its name, role and value.
 - [ ] Start an update download, disconnect the network for a minute (or stop the app), then start again: the download resumes and does not start from zero.
@@ -417,6 +419,7 @@ Short checks on real devices. Everything below should look and behave as before.
 
 ### macOS
 
+- [ ] Press Next on the phone twice quickly (and click a playlist row): only one file is skipped, and the phone shows nothing to press until the new file has loaded, and the bar does not dim. Press Next on the last file without repeat: the phone is not left waiting.
 - [ ] Open the menus while a file is loading: they open, and the entries that need a loaded file are off.
 - [ ] Enter picture-in-picture: the small window has the same size as on Windows and Linux and keeps it after reopening.
 - [ ] Open a network stream whose length is unknown at first, with Control Center open: once the length is known the bar in Now Playing shows it without waiting for a pause or a seek.
@@ -425,6 +428,7 @@ Short checks on real devices. Everything below should look and behave as before.
 
 ### Linux
 
+- [ ] Play a video with a media panel open (a phone, or the desktop's), then open a missing file: the error shows, the video goes on and the panel keeps its title and cover. Open a file named `address.mp4` that does not exist: the notice is the file one, not the network one.
 - [ ] With Orca on, move through the menus: each entry is read with its name and state.
 - [ ] In the Flatpak, open the subtitles row of the gear panel: it shows the same rows as the system build.
 - [ ] Play audio with a cover: the media panel of the desktop shows the cover picture.

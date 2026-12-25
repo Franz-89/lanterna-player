@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T15:27:52+01:00
+timestamp: 2026-12-25T16:03:55+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -17,6 +17,8 @@ RULES:
 - All three apps are always dark; no theme setting.
 - What a file offers (Picture-in-Picture, sleep timer, intro menu, bar, gear root, session title) is core's `MediaProfile` field on all three apps, and the compact bar only in the framed compact window is `BarSet::shown`; no app compares media kinds (features/media-formats).
 GOTCHAS:
+- Failed opens: Windows and Linux read core's `OpenFailure`; macOS classifies its typed `LanternaError` itself (a Swift-to-core mapping would cost more than the six-line `switch`). An address that is refused gets `ErrorOpen` on Windows, `AddressFailed` on Linux and `cannotOpen` on macOS (not unified). macOS checks a request before touching speech or subtitles, so a refused folder never signals them.
+- Going to another file is waited for by the phone and series on all three apps. Linux counts it in `loading`, which also greys the bar and menus for the load; Windows (`stepping`) and macOS (`stepFlag`) keep a separate flag so photos stepped with the arrows do not flash the bar. Linux's stepping to a refused model shows its notice but a step to a refused file or RAW shows none (kept as before).
 - Phone remote differences: Linux asks the same OK/Cancel question as Windows before every start, but has no public-network detection (nothing on Linux reports it; a blocking firewall zone is the user's). Windows has no guard for commands behind a dialog; Linux (and macOS) let only play/pause, seek, volume and mute act behind one and drop the rest; on Linux the Insta360 full-resolution question counts as a file loading, so there every phone command waits for the answer.
 - File conversion (features/file-conversion): the same panel, start screen button, drops and output on all three apps (songs to WAV), with the entry hidden in release builds on all three. By design: the Mac menu bar also lists "Convert…" in File and its start screen button takes no keyboard focus, as the open button beside it; in the Flatpak the originals are read-only, so Convert asks for a folder first.
 - Open gaps (fix on the named platform):

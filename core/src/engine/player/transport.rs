@@ -736,6 +736,7 @@ mod tests {
     fn a_missing_path_is_refused() {
         let err = require_file(Path::new("/definitely/not/here.mkv")).expect_err("missing");
         assert!(err.is_open_refused(), "{err}");
+        assert_eq!(err.open_failure(), crate::OpenFailure::Refused);
     }
 
     #[test]
@@ -758,6 +759,12 @@ mod tests {
         let err = check_playable_file(&r3d).unwrap_err();
         assert!(err.is_open_refused());
         assert_eq!(err.unsupported_raw_maker(), Some("RED"));
+        assert_eq!(
+            err.open_failure(),
+            crate::OpenFailure::UnsupportedRaw {
+                maker: "RED".into()
+            }
+        );
 
         let err_sel = first_playable([&r3d]).unwrap_err();
         assert_eq!(err_sel.unsupported_raw_maker(), Some("RED"));

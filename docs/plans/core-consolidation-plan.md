@@ -18,9 +18,9 @@
 - The steps from the chosen paths to the file to open stay in the apps: the shared pieces are core functions already, the 15 to 25 lines left per app differ on purpose, and one rule for them would need four switches to save about 20 lines per app.
 - macOS already tells a refusal from a failure by type; the bridge would grow by about 35 lines to save 10, so it stays.
 
-- [ ] One list of reasons for a failed open in core, used by Windows and Linux; no app reads the words of a message
-- [ ] Linux: an unexpected failure is no longer treated as a refusal
-- [ ] Linux: a file whose name starts with "address" gets the notice of a file; after a refusal the media controls show the playing file again
+- [x] One list of reasons for a failed open in core, used by Windows and Linux; no app reads the words of a message
+- [x] Linux: an unexpected failure is no longer treated as a refusal
+- [x] Linux: a file whose name starts with "address" gets the notice of a file; after a refusal the media controls show the playing file again
 - [ ] Merged
 
 ## 3. Subtitle sync runner
@@ -33,7 +33,7 @@
 
 - Not moved. The rules of the phone (`RemoteInput::state`, `RemoteInput::allow`, `FileWatch`) are core already; what is left is glue with the facts of each app. One table for the TV messages would remove about 126 lines, add about 95 and fix nothing.
 
-- [ ] Windows and macOS: going to another file of the folder or the playlist counts as loading, so a phone cannot act on a file that is still opening
+- [x] Windows and macOS: going to another file of the folder or the playlist counts as loading, so a phone cannot act on a file that is still opening
 - [ ] Merged
 
 ## 5. Photo editor
