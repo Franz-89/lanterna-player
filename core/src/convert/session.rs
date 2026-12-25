@@ -200,13 +200,53 @@ struct Open {
     keys: HashSet<OsString>,
     /// The folders not resolved yet, with the files of each.
     waits: HashMap<PathBuf, Vec<PathBuf>>,
-    /// Nothing once every folder is resolved, or when no other was in time.
+    /// The folders asked about last, and what waits for their names; nothing once they are all
+    /// resolved, or when no other was in time.
+    asked: HashSet<PathBuf>,
     call: Option<Call<PathBuf>>,
 }
 
 impl Open {
     fn holds(&self, file: &Entry) -> bool {
         self.paths.contains(&file.path) || self.keys.contains(&file.key)
+    }
+
+    /// The folders not resolved yet of the open files that a listed one may be: one not known to
+    /// be open that has the name of an open file, case ignored as the system does.
+    fn wanted(&self, files: &[Entry]) -> HashSet<PathBuf> {
+        if self.waits.is_empty() {
+            return HashSet::new();
+        }
+        let name = |path: &Path| key(Path::new(""), path);
+        let names: HashSet<OsString> = files
+            .iter()
+            .filter(|file| !self.holds(file))
+            .map(|file| name(&file.path))
+            .collect();
+        self.waits
+            .iter()
+            .filter(|(_, paths)| paths.iter().any(|path| names.contains(&name(path))))
+            .map(|(folder, _)| folder.clone())
+            .collect()
+    }
+}
+
+/// The open files `paths`, known by the names of their folders.
+fn opened(paths: Vec<PathBuf>, stream: i64) -> Open {
+    let mut keys = HashSet::new();
+    let mut waits: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    for path in &paths {
+        let parent = as_named(folder(path));
+        keys.insert(key(&parent, path));
+        waits.entry(parent).or_default().push(path.clone());
+    }
+    Open {
+        paths,
+        stream,
+        keys,
+        waits,
+        asked: HashSet::new(),
+        call: None,
     }
 }
 
@@ -337,6 +377,7 @@ impl Session {
             }
         }
         self.resolve(listed);
+        self.ask_open();
         look(&self.shared);
         added
     }
@@ -396,7 +437,8 @@ impl Session {
                 found |= open.keys.insert(key(&real, &path));
             }
         }
-        if open.waits.is_empty() || call.late(self.patience, self.resolve_limit) {
+        let answered = open.asked.iter().all(|f| !open.waits.contains_key(f));
+        if answered || call.late(self.patience, self.resolve_limit) {
             open.call = None;
         }
         if found {
@@ -567,8 +609,10 @@ impl Session {
     /// rather than the default one. It stands until the next call: make one right before
     /// [`Session::start`], as the person may have changed the track since the file was added.
     ///
-    /// A listed file is one of them by the name it was listed with, or by its folder: their
-    /// folders are resolved as those of the files added are, away from this thread.
+    /// A listed file is one of them by the name it was listed with, or by its folder: only a
+    /// listed file with the name of an open one can be that by another name of its folder, and
+    /// only then is the folder of the open one resolved, as those of the files added are, away
+    /// from this thread. One given up is asked again by [`Session::start`].
     pub fn set_open_file(&mut self, open: Option<(Vec<PathBuf>, Option<i64>)>) {
         let open = open.and_then(|(mut paths, stream)| {
             paths.retain(|path| !is_address(path));
@@ -581,33 +625,34 @@ impl Session {
             return;
         };
         match &mut self.open {
-            // Folders asked about are not asked again, unless they were given up.
-            Some(open) if open.paths == paths && (open.call.is_some() || open.waits.is_empty()) => {
+            Some(open) if open.paths == paths => {
                 if std::mem::replace(&mut open.stream, stream) == stream {
                     return;
                 }
             }
-            _ => self.open = Some(self.opened(paths, stream)),
+            _ => {
+                self.open = Some(opened(paths, stream));
+                self.ask_open();
+            }
         }
         self.recount();
     }
 
-    /// The open files `paths`, whose folders it has resolved.
-    fn opened(&self, paths: Vec<PathBuf>, stream: i64) -> Open {
-        let mut keys = HashSet::new();
-        let mut waits: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-        for path in &paths {
-            let parent = as_named(folder(path));
-            keys.insert(key(&parent, path));
-            waits.entry(parent).or_default().push(path.clone());
+    /// Has the folders of the open files resolved that a listed file may be in, unless they are
+    /// being asked about and may still answer in time.
+    fn ask_open(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let wanted = open.wanted(&self.files);
+        let under_way = open.call.as_ref().is_some_and(|call| !self.late(call));
+        if wanted.is_empty() || under_way && wanted.is_subset(&open.asked) {
+            return;
         }
-        let call = self.ask_resolved(waits.keys().cloned().collect());
-        Open {
-            paths,
-            stream,
-            keys,
-            waits,
-            call,
+        let call = self.ask_resolved(wanted.iter().cloned().collect());
+        if let Some(open) = &mut self.open {
+            open.asked = wanted;
+            open.call = call;
         }
     }
 
@@ -626,6 +671,8 @@ impl Session {
         if !self.can_start() {
             return Start::Empty;
         }
+        // Again, for a folder given up since it was asked.
+        self.ask_open();
         let chosen = self.saved.folder.is_some();
         let folders: HashSet<PathBuf> = match &self.saved.folder {
             Some(chosen) => HashSet::from([chosen.clone()]),
@@ -678,11 +725,10 @@ impl Session {
             return Some(Notice::CannotWrite);
         }
         // A listed file may be the open one by another name of its folder.
-        let told = self
-            .open
-            .as_ref()
-            .and_then(|open| open.call.as_ref())
-            .is_none_or(|call| self.late(call));
+        let told = self.open.as_ref().is_none_or(|open| {
+            open.call.as_ref().is_none_or(|call| self.late(call))
+                || open.wanted(&self.files).is_empty()
+        });
         // A folder still being listed may bring files whose folders were not asked about.
         if answered && told && self.scanning == 0 {
             self.checking = None;
@@ -768,6 +814,7 @@ impl Session {
             }
             self.seeded = false;
             self.checking = None;
+            self.ask_open();
             look(&self.shared);
         }
         self.take_resolved();

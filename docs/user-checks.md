@@ -413,6 +413,8 @@ A release build shows the "Convert…" entry only when started with `LANTERNA_CO
 - [ ] With the conversion panel open on that film, change its sound track, then press "Convert": the new file has the track chosen last.
 - [ ] Open some of the new files (MP3, M4A, Opus, FLAC) in Windows Media Player or Music: they play, seek, and show title and cover.
 - [ ] Copy the same files to a phone: they play, with their tags, cover and, for the audiobook, chapters.
+- [ ] Convert a file whose sound is HE-AAC v2 (stereo made from one channel, as some web radio recordings are) to WAV and to MP3: the new file is stereo, at the right speed and pitch, and as long as the original.
+- [ ] Convert the sound of a real TV recording (a TS with breaks in its signal) to M4A and to WAV: it converts, it is as long as the recording or the end says it was damaged, and the sound is still with the picture's times at the end.
 
 ## After the code audit: rules moved into core (all platforms)
 

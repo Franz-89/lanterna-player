@@ -1673,8 +1673,6 @@ fn the_open_file_is_told_without_waiting_for_a_folder_that_never_answers() {
     let before = Instant::now();
     hear_surround(&mut bench.session, spelled_otherwise(&files[0]));
     assert!(before.elapsed() < Duration::from_secs(5), "waited");
-    // Asked on another thread, as for the files added.
-    held.asked(2);
     assert!(surround_lost(&bench.session.view()));
     held.open("r-dead");
 }
@@ -1728,4 +1726,76 @@ fn the_losses_are_counted_again_when_a_file_is_resolved() {
     assert!(bench.session.view().warnings.is_empty());
     held.open("r-linked");
     bench.until(surround_lost);
+}
+
+#[test]
+fn an_open_file_no_listed_one_is_named_like_is_not_asked_about() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["music/song.m4a"]);
+    bench.session.add(&files);
+    bench.settle();
+    // Films open one after the other on a share that does not answer.
+    for n in 0..3 {
+        let film = bench.dir.path().join(format!("r-dead{n}/film.mkv"));
+        bench.session.set_open_file(Some((vec![film], Some(1))));
+    }
+    let before = Instant::now();
+    assert_eq!(bench.start(), Start::Started);
+    assert!(before.elapsed() < bench.session.patience, "waited");
+    assert!(lock(&held.asked).is_empty());
+}
+
+#[test]
+fn an_open_file_already_listed_by_its_name_is_not_asked_about() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["r-dead/song.m4a"]);
+    bench.session.patience = Duration::ZERO;
+    bench.session.add(&files);
+    held.asked(1);
+    hear_surround(&mut bench.session, files[0].clone());
+    // A question would be asked on another thread.
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(lock(&held.asked).len(), 1);
+    held.open("r-dead");
+}
+
+#[test]
+fn a_folder_of_the_open_file_given_up_is_asked_again_at_the_press() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["real/song.m4a"]);
+    let name = bench.dir.path().join("r-linked");
+    link(&bench.dir.path().join("real"), &name);
+    bench.session.add(&files);
+    bench.settle();
+    read_with_two_tracks(&mut bench.session);
+    bench.session.patience = Duration::from_millis(200);
+    hear_surround(&mut bench.session, name.join("song.m4a"));
+    held.asked(1);
+    thread::sleep(Duration::from_millis(300));
+    bench.session.poll();
+    bench.session.patience = LONGEST;
+    bench.session.resolve_limit = LONGEST;
+    assert_eq!(bench.session.start(), Start::Checking);
+    held.asked(2);
+    assert!(!bench.session.running());
+    held.open("r-linked");
+    bench.until(|view| !matches!(view.phase, Phase::Choosing));
+    assert!(bench.session.open.as_ref().unwrap().waits.is_empty());
+}
+
+#[test]
+fn a_folder_of_the_open_file_that_never_answers_holds_convert_for_the_limit_only() {
+    let (mut bench, held) = held(None);
+    let files = bench.files(&["real/song.m4a"]);
+    bench.session.add(&files);
+    bench.settle();
+    bench.session.patience = Duration::from_millis(200);
+    let open = bench.dir.path().join("r-dead/song.m4a");
+    bench.session.set_open_file(Some((vec![open], Some(1))));
+    held.asked(1);
+    let before = Instant::now();
+    assert_eq!(bench.session.start(), Start::Checking);
+    bench.until(|view| !matches!(view.phase, Phase::Choosing));
+    assert!(before.elapsed() < LONGEST / 2, "{:?}", before.elapsed());
+    held.open("r-dead");
 }
