@@ -122,6 +122,8 @@ fn memory(facts: &PictureFacts, format: Format, encoders: &Encoders) -> Option<u
         Format::Bmp => 10,
         // The colours under transparent pixels and the plane of transparency cost much.
         Format::WebP if clear => 46,
+        // What libwebp keeps grows with the detail.
+        Format::WebP => 11,
         _ => 8,
     };
     let base = if by_core { BUFFERS } else { MPV } + if svt { FFMPEG } else { 0 };
