@@ -7,11 +7,22 @@ extension MainMenu {
     func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
         recents.refresh()
+        // A right click is not something done for casting: before the first search it must not make macOS ask about
+        // the local network, so the search then waits for the Cast submenu (`menuWillOpen`).
+        let searches = controls.cast.maySearchUnasked
+        if searches { controls.cast.searchBeforeMenu(fromButton: false) }
         var state = menuState(withRecents: true)
         controls.checkRememberedDevice()
         state.audioDevices = player()?.audioDevices() ?? []
         fill(menu, MenuModel.contextMenu(state))
+        contextCastMenu = searches ? nil : menu.items.first { $0.title == Strings.text(.menuCast) }?.submenu
+        contextCastMenu?.delegate = self
         return menu
+    }
+
+    /// The Cast submenu of the context menu, opened before any search ran.
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu === contextCastMenu { controls.cast.searchBeforeMenu(fromButton: false) }
     }
 
     func fill(_ menu: NSMenu, _ entries: [MenuEntry]) {

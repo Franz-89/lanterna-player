@@ -15,13 +15,16 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
+use super::cover::{self, Pictures};
 use super::lanes::{self, Limits, Need};
 use super::output::{Journal, Names, Reservation, Unfinished};
 use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
 use super::read::Reader;
 use super::{Capabilities, Choice, Choices, Destination, Failure, Kind, Quality, Refusal};
 use crate::common::priority;
-use crate::common::process::{CANCELLED, DISK_FULL, STALLED, UNREADABLE, file_arg, run_progress};
+use crate::common::process::{
+    CANCELLED, DISK_FULL, STALLED, UNREADABLE, file_arg, run_progress, run_progress_fed,
+};
 use crate::common::util::{folder, free_space, lock};
 use crate::engine::mpv::MpvLib;
 use crate::speech::events::EventQueue;
@@ -94,7 +97,7 @@ pub(crate) trait Writer: Send + Sync {
     fn capabilities(&self) -> Result<Capabilities, Failure>;
 
     /// Does `task` from `source` into the file `output`, which is there and empty. `on_time` gets
-    /// the seconds written so far.
+    /// the seconds written so far. The result is what was found, only now, not to be in it.
     fn write(
         &self,
         task: &Task,
@@ -102,7 +105,7 @@ pub(crate) trait Writer: Send + Sync {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<(), Failure>;
+    ) -> Result<Vec<Loss>, Failure>;
 
     /// The room on the volume of `dir`, when the system says.
     fn free_space(&self, dir: &Path) -> Option<u64> {
@@ -111,11 +114,21 @@ pub(crate) trait Writer: Send + Sync {
 }
 
 /// The writer of audio and video.
-pub(super) struct Ffmpeg(pub(super) Option<PathBuf>);
+pub(super) struct Ffmpeg {
+    program: Option<PathBuf>,
+    pictures: Pictures,
+}
 
 impl Ffmpeg {
+    pub(super) fn new(program: Option<PathBuf>) -> Ffmpeg {
+        Ffmpeg {
+            program,
+            pictures: Pictures::default(),
+        }
+    }
+
     fn program(&self) -> Result<&Path, Failure> {
-        self.0
+        self.program
             .as_deref()
             .ok_or_else(|| Failure::Tool("ffmpeg is not available".into()))
     }
@@ -133,23 +146,49 @@ impl Writer for Ffmpeg {
         output: &Path,
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<(), Failure> {
-        let Task::Ffmpeg(between) = task;
+    ) -> Result<Vec<Loss>, Failure> {
+        let program = self.program()?;
+        let stall = stall_limit(fs::metadata(source).map_or(0, |m| m.len()));
+        let mut lost = Vec::new();
+        let mut input: Vec<Arc<[u8]>> = Vec::new();
+        let between = match task {
+            Task::Ffmpeg(args) => args,
+            Task::FfmpegFed {
+                args,
+                tags,
+                picture,
+            } => {
+                match picture {
+                    Some(picture) => {
+                        let (file, taken) = self
+                            .pictures
+                            .metadata(program, source, picture, stall, cancel)?;
+                        lost.extend((!taken).then_some(Loss::Cover));
+                        input.push(file);
+                    }
+                    None => input.push(cover::NO_PICTURE.as_bytes().into()),
+                }
+                input.push(cover::metadata_lines(tags).into_bytes().into());
+                args
+            }
+        };
         let mut args = vec![OsString::from("-i"), file_arg(source)];
         args.extend_from_slice(between);
         args.push(file_arg(output));
-        let stall = stall_limit(fs::metadata(source).map_or(0, |m| m.len()));
-        run_progress(self.program()?, &args, stall, cancel, on_time).map_err(|error| {
-            match error.as_str() {
-                CANCELLED => Failure::Cancelled,
-                STALLED => Failure::Stalled,
-                DISK_FULL => Failure::DiskFull,
-                _ => match error.strip_prefix(UNREADABLE) {
-                    Some(reason) => Failure::Refused(Refusal::Unreadable(reason.into())),
-                    None => Failure::Tool(error),
-                },
-            }
-        })
+        let run = match input.as_slice() {
+            [] => run_progress(program, &args, stall, cancel, on_time),
+            input => run_progress_fed(program, &args, input, stall, cancel, on_time),
+        };
+        run.map_err(|error| match error.as_str() {
+            CANCELLED => Failure::Cancelled,
+            STALLED => Failure::Stalled,
+            DISK_FULL => Failure::DiskFull,
+            _ => match error.strip_prefix(UNREADABLE) {
+                Some(reason) => Failure::Refused(Refusal::Unreadable(reason.into())),
+                None => Failure::Tool(error),
+            },
+        })?;
+        Ok(lost)
     }
 }
 
@@ -160,6 +199,22 @@ fn stall_limit(source_bytes: u64) -> Duration {
 /// Whether a file made to be smaller than the original is not.
 fn not_smaller(choice: Choice, original: u64, made: u64) -> bool {
     !choice.format.lossless() && choice.quality != Quality::High && made >= original
+}
+
+/// What was asked of the files of a batch.
+pub(crate) struct Chosen {
+    pub(crate) choices: Choices,
+    /// The place in the list of the open file, and the stream of its sound being heard.
+    pub(crate) heard: Option<(usize, i64)>,
+}
+
+impl From<Choices> for Chosen {
+    fn from(choices: Choices) -> Chosen {
+        Chosen {
+            choices,
+            heard: None,
+        }
+    }
 }
 
 /// A batch under way. Dropping it cancels it.
@@ -177,21 +232,21 @@ impl Batch {
         tools: Arc<Tools>,
         events: Arc<EventQueue<Event>>,
     ) -> Batch {
-        let writer = Arc::new(Ffmpeg(tools.ffmpeg.clone()));
+        let writer = Arc::new(Ffmpeg::new(tools.ffmpeg.clone()));
         let limits = Limits::of_this_computer();
-        Batch::start_with(writer, limits, files, choices, dest, tools, events)
+        Batch::start_with(writer, limits, files, choices.into(), dest, tools, events)
     }
 
     pub(crate) fn start_with(
         writer: Arc<dyn Writer>,
         limits: Limits,
         files: Vec<(PathBuf, Kind)>,
-        choices: Choices,
+        chosen: Chosen,
         dest: Destination,
         tools: Arc<Tools>,
         events: Arc<EventQueue<Event>>,
     ) -> Batch {
-        let (batch, end) = Batch::prepare(writer, limits, files, choices, dest, tools, events);
+        let (batch, end) = Batch::prepare(writer, limits, files, chosen, dest, tools, events);
         if let Err(e) = thread::Builder::new()
             .name("convert".into())
             .spawn(move || end.run())
@@ -207,7 +262,7 @@ impl Batch {
         writer: Arc<dyn Writer>,
         limits: Limits,
         files: Vec<(PathBuf, Kind)>,
-        choices: Choices,
+        chosen: Chosen,
         dest: Destination,
         tools: Arc<Tools>,
         events: Arc<EventQueue<Event>>,
@@ -218,7 +273,8 @@ impl Batch {
         };
         let shared = Arc::new(Shared {
             files,
-            choices,
+            choices: chosen.choices,
+            heard: chosen.heard,
             dest,
             tools,
             writer,
@@ -291,6 +347,8 @@ impl Drop for Batch {
 struct Shared {
     files: Vec<(PathBuf, Kind)>,
     choices: Choices,
+    /// The place in `files` of the open file, and the stream of its sound being heard.
+    heard: Option<(usize, i64)>,
     dest: Destination,
     tools: Arc<Tools>,
     writer: Arc<dyn Writer>,
@@ -641,7 +699,8 @@ impl Shared {
             reader.media(source, &self.cancel)
         });
         let capabilities = self.capabilities()?;
-        Ok(plan_media(&facts?, self.choice(*kind), capabilities))
+        let heard = self.heard.filter(|heard| heard.0 == index).map(|h| h.1);
+        Ok(plan_media(&facts?, self.choice(*kind), capabilities, heard))
     }
 
     fn convert(&self, job: Job, journal: &Journal) {
@@ -660,12 +719,12 @@ impl Shared {
             lock(&self.board).writing -= 1;
             self.news.notify_all();
             match written {
-                Ok(path) => {
+                Ok((path, found)) => {
                     let original = fs::metadata(&self.files[index].0).map_or(0, |m| m.len());
                     let made = fs::metadata(&path).map_or(0, |m| m.len());
                     let outcome = Outcome::Made {
                         not_smaller: not_smaller(self.choice(self.files[index].1), original, made),
-                        lost: job.work.lost.clone(),
+                        lost: [job.work.lost.as_slice(), &found].concat(),
                         path,
                     };
                     self.end(index, outcome);
@@ -681,8 +740,8 @@ impl Shared {
         self.work.notify_all();
     }
 
-    /// Writes the new file of `job` and returns its name.
-    fn write(&self, job: &Job, journal: &Journal) -> Result<PathBuf, Failure> {
+    /// Writes the new file of `job` and returns its name, with what the writer found lost.
+    fn write(&self, job: &Job, journal: &Journal) -> Result<(PathBuf, Vec<Loss>), Failure> {
         let source = &self.files[job.index].0;
         let target = job.reservation.target();
         let needed = job.work.bytes.unwrap_or(0).saturating_add(MARGIN);
@@ -699,7 +758,8 @@ impl Shared {
                 self.advance(job.index, (time / seconds) as f32);
             }
         };
-        self.writer
+        let found = self
+            .writer
             .write(&job.work.task, source, file.path(), &self.cancel, &on_time)
             .map_err(|failure| match failure {
                 // Removed, or on a disk that was taken out: the program says it in its own way.
@@ -715,7 +775,7 @@ impl Shared {
         if self.cancelled() {
             return Err(Failure::Cancelled);
         }
-        file.publish()
+        Ok((file.publish()?, found))
     }
 
     /// Lists the file `index` as under way.

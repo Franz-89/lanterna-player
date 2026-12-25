@@ -20,6 +20,8 @@ final class ControlsView: NSView {
     /// False while a panel covers the video: the buttons are laid out but not shown.
     private(set) var promptsAvailable = true
     let osd = OSDView()
+    /// The subtitles of a 360 video, drawn flat (mpv's own would be projected with the picture).
+    let sphereSubtitles = SphereSubtitleView()
     /// "Casting to <TV> · state", while the window is a remote control for a TV.
     let castStatus = CastStatusView()
     /// "Translating subtitles…", above the subtitle area, while an automatic translation is catching up.
@@ -71,7 +73,7 @@ final class ControlsView: NSView {
     init() {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        for sub in [videoArea, audio, topBar, bottomBar, skipPrompt, nextPrompt, compass, castStatus, working, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
+        for sub in [videoArea, audio, sphereSubtitles, topBar, bottomBar, skipPrompt, nextPrompt, compass, castStatus, working, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
         audio.isHidden = true
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
@@ -93,6 +95,7 @@ final class ControlsView: NSView {
         let w = bounds.width, h = bounds.height
         topBar.frame = CGRect(x: 0, y: 0, width: w, height: Theme.topH)
         videoArea.frame = bounds
+        sphereSubtitles.frame = CGRect(x: 0, y: 0, width: contentWidth, height: h)
         if isCompactLayout {
             audio.place(client: CGSize(width: w, height: h - coverInset), inset: coverInset, compact: !fullScreen)
         }
@@ -108,6 +111,7 @@ final class ControlsView: NSView {
     func setPip(_ on: Bool) {
         guard on != isPip else { return }
         isPip = on
+        sphereSubtitles.pip = on
         topBar.isHidden = on || isCompactLayout
         bottomBar.setMode(barMode)
         if on || isCompactLayout { compass.alphaValue = 0 } else if isShown { compass.alphaValue = 1 }

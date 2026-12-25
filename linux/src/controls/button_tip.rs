@@ -12,8 +12,14 @@ use lanterna_core::input::Platform;
 use std::rc::Rc;
 
 impl Inner {
-    /// The tooltip text of `id` now (the volume shows its percentage).
+    /// The tooltip text of `id` now (the volume shows its percentage, a button above the bar what a
+    /// screen reader adds to its name).
     fn bar_tooltip_text(&self, id: WidgetId) -> Option<String> {
+        if id.is_prompt() {
+            return self
+                .layer
+                .read(|m| m.bar.prompt(id).and_then(|p| p.help()).map(str::to_owned));
+        }
         let facts = self.bar_facts();
         if id == WidgetId::Volume {
             let volume = self
@@ -31,7 +37,8 @@ impl Inner {
     fn bar_tooltip_wanted(&self) -> Option<WidgetId> {
         let (hot, mouse) = {
             let s = self.s.borrow();
-            if !s.controls_visible
+            // The buttons above the bar are there while the bar is hidden.
+            if (!s.controls_visible && !s.hot.is_some_and(WidgetId::is_prompt))
                 || s.mouse.is_none()
                 || s.drag != Drag::None
                 || s.pressed.is_some()
@@ -118,6 +125,7 @@ impl Inner {
                 text,
                 chapter: None,
                 anchor_x,
+                prompt: id.is_prompt().then_some(id),
                 with_thumb: false,
                 thumb: None,
                 aspect: 1.0,

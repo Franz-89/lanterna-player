@@ -1,16 +1,19 @@
-//! Small helpers of the start screen: fitting a cover, row names and the hover and fade goals.
+//! Small helpers of the start screen: filling a thumbnail frame, row names and the hover and fade goals.
 
 use super::*;
 
-/// `texture` scaled to sit inside `r`, centred, keeping its proportions (a cover is square).
-pub(super) fn fit(r: Rect, texture: &gdk::Texture) -> Rect {
-    let (tw, th) = (
-        texture.width().max(1) as f32,
-        texture.height().max(1) as f32,
-    );
-    let k = (r.w / tw).min(r.h / th);
+/// A picture of `width` by `height` scaled to cover `frame`, centred, keeping its proportions; what
+/// sticks out of the frame is cropped when drawn.
+pub(super) fn fill(frame: Rect, width: f32, height: f32) -> Rect {
+    let (tw, th) = (width.max(1.0), height.max(1.0));
+    let k = (frame.w / tw).max(frame.h / th);
     let (w, h) = (tw * k, th * k);
-    Rect::new(r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0, w, h)
+    Rect::new(
+        frame.x + (frame.w - w) / 2.0,
+        frame.y + (frame.h - h) / 2.0,
+        w,
+        h,
+    )
 }
 
 /// What a screen reader says for a row: the file's name and how far in it is ("film.mkv, 42 %").

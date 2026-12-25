@@ -38,9 +38,6 @@ use super::plan::{
     AudioAction, CastError, CastPlan, EncoderCaps, HwEncoder, OutAudio, OutVideo, SubAction,
     VideoAction,
 };
-// The converter lists the encoders under this path.
-#[allow(unused_imports)]
-pub(crate) use crate::media::encoders::parse_encoder_list;
 use crate::media::encoders::{Host, decode_args, pixel_format};
 
 /// MIME type of a live video stream (MPEG-TS).

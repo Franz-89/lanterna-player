@@ -15,8 +15,8 @@ libraries (Contents/Frameworks), built from their official source releases by ma
 mpv carries one upstream patch (commit f32e7ef of mpv, a CAMetalLayer cast in video/out/mac/view.swift,
 macos/tools/patches/mpv-0.42.0-view-without-vulkan.patch); the other libraries are unmodified. libmpv,
 FFmpeg, libplacebo and FriBidi are under the GNU Lesser General Public License, version 2.1 or (at your
-option) any later version; you may replace them with your own builds. The full licence texts and the
-build notes are in this folder (README.txt describes them).
+option) any later version, and LAME under version 2.0 or later; you may replace them with your own builds. The
+full licence texts and the build notes are in this folder (README.txt describes them).
 
 Components (name, version, licence, source)
 -------------------------------------------
@@ -26,6 +26,11 @@ Built into libplacebo (from the commits its release pins; unmodified): glad (MIT
 generated loader), jinja and markupsafe (BSD-3-Clause, build-time code generators), fast_float (MIT /
 Apache-2.0 / BSL-1.0, header-only), Vulkan-Headers (Apache-2.0 / MIT, headers only). Their licence texts
 are in this folder.
+
+SVT-AV1 is distributed under the BSD-3-Clause-Clear licence, which grants no patent rights, together with the
+Alliance for Open Media Patent License 1.0 (SVT-AV1-PATENTS.md in this folder). It contains code of other
+authors (from dav1d, x264 and more): their notices are in SVT-AV1-NOTICES.txt. The LAME project is at
+https://lame.sourceforge.io/.
 
 Portions of this software are copyright (C) The FreeType Project (www.freetype.org). All rights reserved.
 

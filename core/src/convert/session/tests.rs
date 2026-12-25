@@ -31,7 +31,7 @@ impl Writer for Fake {
             let _ = gate.1.wait_timeout_while(open, LONGEST, |open| !*open);
         }
         Ok(Capabilities::from_lists(
-            " A....D pcm_s16le x\n",
+            " A....D pcm_s16le x\n A....D pcm_s24le x\n",
             "  E  wav x\n",
         ))
     }
@@ -43,7 +43,7 @@ impl Writer for Fake {
         output: &Path,
         cancel: &AtomicBool,
         _on_time: &(dyn Fn(f64) + Sync),
-    ) -> Result<(), Failure> {
+    ) -> Result<Vec<Loss>, Failure> {
         if let Some(started) = lock(&self.started).as_ref() {
             let _ = started.send(source.to_path_buf());
         }
@@ -66,7 +66,7 @@ impl Writer for Fake {
             return Err(Failure::Cancelled);
         }
         fs::write(output, b"made").unwrap();
-        Ok(())
+        Ok(Vec::new())
     }
 }
 
@@ -236,7 +236,9 @@ fn a_folder_adds_only_the_kinds_in_the_list() {
         !bench.session.view().can_start,
         "not while a folder is read"
     );
+    assert!(bench.session.view().scanning);
     let view = bench.until(|view| view.can_start);
+    assert!(!view.scanning);
     assert_eq!(counts(&view), [(Kind::Audio, 2)]);
 
     bench.session.clear();

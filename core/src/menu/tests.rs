@@ -1221,6 +1221,14 @@ fn convert_stands_after_open() {
 }
 
 #[test]
+fn the_compact_window_greys_convert() {
+    let mut s = with_convert(MediaKind::Video);
+    s.facts.pip = true;
+    let greyed = Some((false, false, String::new()));
+    assert_eq!(item(&menu(&s), &Action::Convert), greyed);
+}
+
+#[test]
 fn a_model_has_no_convert() {
     let s = with_convert(MediaKind::Model);
     assert_eq!(item(&menu(&s), &Action::Convert), None);
@@ -1231,4 +1239,30 @@ fn convert_is_absent_when_not_available() {
     for kind in [MediaKind::Video, MediaKind::Audio, MediaKind::Image] {
         assert_eq!(item(&menu(&state(kind)), &Action::Convert), None);
     }
+}
+
+#[test]
+fn gear_deps_differ_when_the_sleep_timer_changes() {
+    let deps = GearDeps {
+        speed: 1.0,
+        audio: Some(1),
+        subtitle: None,
+        secondary: None,
+        original: None,
+        chapter: None,
+        sleep: SleepMenu::default(),
+        casting: false,
+        rotation: 0,
+        projection: None,
+        is_360: false,
+        slideshow_interval_secs: 5,
+        model_layers: None,
+    };
+    assert_eq!(deps, deps.clone());
+    let mut timer = deps.clone();
+    timer.sleep.setting = SleepSetting::Minutes(30);
+    assert_ne!(deps, timer);
+    let mut original = deps.clone();
+    original.original = Some(3);
+    assert_ne!(deps, original);
 }

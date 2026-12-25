@@ -4,16 +4,31 @@ use super::*;
 use crate::cast::media::{
     AudioCodec, AudioStream, CastMedia, Container, Hdr, VideoCodec, VideoStream,
 };
-use crate::convert::read::{AudioFacts, Cover};
-use crate::convert::{Format, Quality};
+use crate::convert::read::{AudioFacts, Chapter, Cover};
+use crate::convert::{Format, Kind, Quality};
 
 /// What a WAV takes beyond its samples, at most.
 const ROOM: u64 = 64 * 1024;
 
 fn caps() -> Capabilities {
     Capabilities::from_lists(
-        " A....D pcm_s16le   PCM signed 16-bit little-endian\n",
-        "  E  wav             WAV / WAVE (Waveform Audio)\n",
+        " A....D pcm_s16le   PCM signed 16-bit little-endian\n \
+         A....D pcm_s24le   PCM signed 24-bit little-endian\n \
+         A....D pcm_s16be   PCM signed 16-bit big-endian\n \
+         A....D pcm_s24be   PCM signed 24-bit big-endian\n \
+         A....D libmp3lame  libmp3lame MP3\n \
+         A....D aac         AAC\n \
+         A....D flac        FLAC\n \
+         A....D alac        ALAC\n \
+         A....D libopus     libopus Opus\n \
+         A....D libvorbis   libvorbis\n",
+        "  E  wav             WAV / WAVE\n \
+          E  aiff            Audio IFF\n \
+          E  mp3             MP3\n \
+          E  ipod            iPod\n \
+          E  flac            raw FLAC\n \
+          E  opus            Ogg Opus\n \
+          E  ogg             Ogg\n",
     )
 }
 
@@ -28,7 +43,9 @@ fn add_track(facts: &mut MediaFacts, ff_index: i64, channels: u8, rate: u32, def
     });
     facts.audio.push(AudioFacts {
         ff_index,
+        codec_name: "flac".into(),
         sample_rate: rate,
+        layout: None,
         depth: 16,
         language: None,
         title: None,
@@ -47,11 +64,17 @@ fn song() -> MediaFacts {
         },
         audio: Vec::new(),
         cover: None,
-        chapters: 0,
+        tags: Vec::new(),
+        chapters: Vec::new(),
         bytes: 160_000,
     };
     add_track(&mut facts, 0, 2, 44_100, false);
     facts
+}
+
+fn chapters(starts: &[f64]) -> Vec<Chapter> {
+    let chapter = |&start| Chapter { start, title: None };
+    starts.iter().map(chapter).collect()
 }
 
 fn picture() -> VideoStream {
@@ -72,7 +95,7 @@ fn plan_to(facts: &MediaFacts, format: Format) -> Plan {
         format,
         quality: Quality::High,
     };
-    plan_media(facts, choice, &caps())
+    plan_media(facts, choice, &caps(), None)
 }
 
 fn work(facts: &MediaFacts) -> Work {
@@ -151,21 +174,263 @@ fn a_wav_is_skipped() {
     }
 }
 
+fn cover(codec: &str) -> Option<Cover> {
+    Some(Cover {
+        stream: Some("0:1".into()),
+        codec: codec.into(),
+    })
+}
+
+fn tag(name: &str, value: &str) -> (String, String) {
+    (name.into(), value.into())
+}
+
+/// The arguments of a plan, and the stream of the picture that goes in as a tag.
+fn arguments(facts: &MediaFacts, format: Format) -> (Vec<String>, Option<String>, Vec<Loss>) {
+    let Plan::Work(work) = plan_at(facts, format, Quality::Medium) else {
+        panic!("{format:?}");
+    };
+    let (args, picture) = match work.task {
+        Task::Ffmpeg(args) => (args, None),
+        Task::FfmpegFed { args, picture, .. } => (args, picture.map(|p| p.stream)),
+    };
+    let args = args.into_iter().map(|a| a.into_string().unwrap()).collect();
+    (args, picture, work.lost)
+}
+
+fn holds(args: &[String], run: &[&str]) -> bool {
+    args.windows(run.len()).any(|window| window == run)
+}
+
 #[test]
-fn a_cover_is_reported_lost() {
+fn a_cover_is_copied_taken_as_a_tag_or_reported_lost() {
     let mut facts = song();
-    facts.cover = Some(Cover {
-        ff_index: 1,
-        codec: "mjpeg".into(),
-    });
-    assert_eq!(work(&facts).lost, [Loss::Cover]);
+    facts.media.container = Container::Mp4;
+    facts.cover = cover("mjpeg");
+    for &format in Format::all_for(Kind::Audio) {
+        let (args, picture, lost) = arguments(&facts, format);
+        let copied = holds(&args, &["-c:v", "copy", "-disposition:v", "attached_pic"]);
+        let tag = holds(&args, &["-map_metadata:s:a", "1:g"]);
+        match format {
+            Format::Wav => assert!(!copied && !tag && lost == [Loss::Cover]),
+            Format::Opus | Format::Ogg => {
+                assert!(!copied && tag && lost.is_empty(), "{format:?}: {args:?}");
+                assert_eq!(picture.as_deref(), Some("0:1"));
+                assert!(holds(&args[..4], &["-f", "ffmetadata", "-i", "pipe:0"]));
+            }
+            _ => {
+                assert!(copied && !tag && lost.is_empty(), "{format:?}: {args:?}");
+                assert!(holds(&args, &["-map", "0:1"]) && !holds(&args, &["-vn"]));
+                assert_eq!(picture, None);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_picture_a_format_refuses_is_reported_lost() {
+    let mut facts = song();
+    facts.cover = cover("webp");
+    for format in [Format::M4a, Format::Alac, Format::Wav] {
+        assert_eq!(arguments(&facts, format).2, [Loss::Cover], "{format:?}");
+    }
+    assert!(arguments(&facts, Format::Mp3).2.is_empty());
+    facts.cover = cover("jpeg2000");
+    assert_eq!(arguments(&facts, Format::Opus).2, [Loss::Cover]);
+}
+
+#[test]
+fn a_picture_ffmpeg_does_not_see_is_reported_lost() {
+    let mut facts = song();
+    facts.cover = cover("png");
+    facts.cover.as_mut().unwrap().stream = None;
+    for &format in Format::all_for(Kind::Audio) {
+        if format != Format::Flac {
+            assert_eq!(arguments(&facts, format).2, [Loss::Cover], "{format:?}");
+        }
+    }
+}
+
+/// The tags set through the metadata file.
+fn fed(facts: &MediaFacts, format: Format) -> Vec<(String, String)> {
+    let Plan::Work(work) = plan_at(facts, format, Quality::Medium) else {
+        panic!("{format:?}");
+    };
+    match work.task {
+        Task::Ffmpeg(_) => Vec::new(),
+        Task::FfmpegFed { tags, .. } => tags,
+    }
+}
+
+#[test]
+fn a_wav_has_no_place_for_some_tags() {
+    let mut facts = song();
+    facts.media.container = Container::Mp4;
+    facts.tags = vec![tag("title", "a"), tag("track", "1"), tag("comment", "c")];
+    assert!(arguments(&facts, Format::Wav).2.is_empty());
+    for name in ["album_artist", "disc", "composer", "lyrics"] {
+        let mut facts = facts.clone();
+        facts.tags.push(tag(name, "x"));
+        assert_eq!(arguments(&facts, Format::Wav).2, [Loss::Tags], "{name}");
+        for format in [
+            Format::Mp3,
+            Format::M4a,
+            Format::Flac,
+            Format::Opus,
+            Format::Aiff,
+        ] {
+            assert!(arguments(&facts, format).2.is_empty(), "{name} {format:?}");
+        }
+    }
+}
+
+#[test]
+fn ogg_keeps_its_tags_on_the_stream() {
+    let mut facts = song();
+    facts.media.container = Container::Ogg;
+    let (args, ..) = arguments(&facts, Format::Mp3);
+    assert!(holds(&args, &["-map_metadata", "0:s:a:0"]), "{args:?}");
+    facts.media.container = Container::Flac;
+    let (args, ..) = arguments(&facts, Format::Mp3);
+    assert!(holds(&args, &["-map_metadata", "0"]), "{args:?}");
+}
+
+#[test]
+fn a_comment_kept_by_language_gets_its_plain_name() {
+    let mut facts = song();
+    facts.media.container = Container::Mp3;
+    facts.tags = vec![tag("comment-eng", "a=b"), tag("lyrics-XXX", "la")];
+    let plain = [tag("comment", "a=b"), tag("lyrics", "la")];
+    for format in [Format::M4a, Format::Flac, Format::Opus] {
+        let (args, _, lost) = arguments(&facts, format);
+        assert!(lost.is_empty(), "{format:?}: {lost:?}");
+        assert_eq!(fed(&facts, format), plain, "{format:?}");
+        assert!(holds(&args, &["-map_metadata", "1", "-map_metadata", "0"]));
+        for name in ["comment-eng=", "lyrics-XXX="] {
+            assert!(holds(&args, &["-metadata", name]), "{format:?}: {name}");
+        }
+    }
+    // A WAV has a place for the comment only.
+    assert_eq!(arguments(&facts, Format::Wav).2, [Loss::Tags]);
+    // ID3 writes them as it read them.
+    let (args, ..) = arguments(&facts, Format::Aiff);
+    assert!(fed(&facts, Format::Aiff).is_empty() && !holds(&args, &["-metadata"]));
+}
+
+#[test]
+fn no_text_of_a_tag_is_on_the_command_line() {
+    let mut facts = song();
+    facts.media.container = Container::Mp3;
+    let name = format!("comment-{}-eng", "d".repeat(40_000));
+    facts.tags = vec![
+        tag(&name, &"\"".repeat(40_000)),
+        tag("lyrics-eng", &"b".repeat(40_000)),
+        tag("title", &"\u{e0}".repeat(40_000)),
+    ];
+    for format in [Format::M4a, Format::Flac, Format::Opus, Format::Wav] {
+        let (args, ..) = arguments(&facts, format);
+        let length: usize = args.iter().map(String::len).sum();
+        assert!(length < 1_000, "{format:?}: {length}");
+    }
+}
+
+#[test]
+fn only_a_text_that_is_said_elsewhere_is_no_loss() {
+    let mut facts = song();
+    facts.media.container = Container::Mp3;
+    facts.tags = vec![tag("comment-eng", "hello"), tag("comment-ita", "ciao")];
+    assert_eq!(arguments(&facts, Format::M4a).2, [Loss::Tags]);
+    assert_eq!(fed(&facts, Format::M4a), [tag("comment", "hello")]);
+    assert!(arguments(&facts, Format::Flac).2.is_empty());
+    facts.tags = vec![tag("date", "2001"), tag("YEAR", "2001")];
+    assert!(arguments(&facts, Format::M4a).2.is_empty());
+}
+
+#[test]
+fn other_names_of_the_usual_tags_get_the_usual_one() {
+    let mut facts = song();
+    facts.media.container = Container::Mp4;
+    facts.tags = vec![
+        tag("UNSYNCEDLYRICS", "la"),
+        tag("YEAR", "2001"),
+        tag("comment-My note-eng", "note"),
+    ];
+    let usual = [
+        tag("comment", "note"),
+        tag("lyrics", "la"),
+        tag("date", "2001"),
+    ];
+    assert_eq!(fed(&facts, Format::M4a), usual);
+    assert!(arguments(&facts, Format::M4a).2.is_empty());
+    assert_eq!(fed(&facts, Format::Flac), [tag("comment", "note")]);
+    assert_eq!(fed(&facts, Format::Mp3), usual[1..]);
+    assert_eq!(arguments(&facts, Format::Wav).2, [Loss::Tags]);
+}
+
+#[test]
+fn what_is_not_ascii_is_set_from_what_was_read() {
+    let mut facts = song();
+    facts.tags = vec![tag("TITLE", "Citt\u{e0}"), tag("artist", "Plain")];
+    assert_eq!(fed(&facts, Format::Mp3), [tag("TITLE", "Citt\u{e0}")]);
+    assert!(arguments(&facts, Format::Mp3).2.is_empty());
+    // A byte that could not be read is told of.
+    facts.tags = vec![tag("genre", "R\u{fffd}ck")];
+    assert_eq!(arguments(&facts, Format::Mp3).2, [Loss::Tags]);
 }
 
 #[test]
 fn chapters_are_reported_lost() {
     let mut facts = song();
-    facts.chapters = 2;
+    facts.chapters = chapters(&[0.0, 5.0]);
     assert_eq!(work(&facts).lost, [Loss::Chapters]);
+}
+
+#[test]
+fn opus_and_ogg_get_their_chapters_as_comments() {
+    let mut facts = song();
+    facts.chapters = chapters(&[0.5, 3661.7]);
+    facts.chapters[1].title = Some("Two".into());
+    let comments = [
+        tag("CHAPTER001", "00:00:00.500"),
+        tag("CHAPTER002", "01:01:01.700"),
+        tag("CHAPTER002NAME", "Two"),
+    ];
+    for format in [Format::Opus, Format::Ogg] {
+        let (args, _, lost) = arguments(&facts, format);
+        assert!(lost.is_empty(), "{format:?}: {lost:?}");
+        assert!(holds(&args, &["-map_chapters", "-1"]), "{format:?}");
+        assert_eq!(fed(&facts, format), comments, "{format:?}");
+    }
+    // Only 999 can be numbered.
+    facts.chapters = chapters(&[0.0; 1000]);
+    assert_eq!(arguments(&facts, Format::Opus).2, [Loss::Chapters]);
+}
+
+#[test]
+fn the_language_of_the_track_is_said_where_a_format_holds_one() {
+    let mut facts = song();
+    facts.audio[0].language = Some("ita".into());
+    for &format in Format::all_for(Kind::Audio) {
+        // FLAC into FLAC at High is skipped.
+        facts.media.container = Container::Mp4;
+        let (args, ..) = arguments(&facts, format);
+        let stream = holds(&args, &["-metadata:s:a:0", "language=ita"]);
+        let file = holds(&args, &["-metadata", "language=ita"]);
+        match format {
+            Format::Opus | Format::Ogg => assert!(stream && !file, "{format:?}"),
+            Format::Flac | Format::Mp3 | Format::Aiff => assert!(file && !stream, "{format:?}"),
+            // M4A and ALAC keep that of the track themselves; WAV holds none.
+            _ => assert!(!file && !stream, "{format:?}"),
+        }
+    }
+    for nothing in ["und", "x y", ""] {
+        facts.audio[0].language = Some(nothing.into());
+        let (args, ..) = arguments(&facts, Format::Opus);
+        assert!(
+            !args.iter().any(|a| a.starts_with("language=")),
+            "{nothing:?}"
+        );
+    }
 }
 
 #[test]
@@ -192,7 +457,7 @@ fn a_file_without_sound_is_refused() {
 
 #[test]
 fn a_format_that_cannot_be_written_is_refused() {
-    for format in [Format::Mp3, Format::Jpg, Format::Mp4] {
+    for format in [Format::Jpg, Format::Mp4, Format::Gif] {
         assert_eq!(
             plan_to(&song(), format),
             Plan::Refuse(Refusal::NotOffered(format))
@@ -203,7 +468,7 @@ fn a_format_that_cannot_be_written_is_refused() {
         quality: Quality::High,
     };
     assert_eq!(
-        plan_media(&song(), choice, &Capabilities::default()),
+        plan_media(&song(), choice, &Capabilities::default(), None),
         Plan::Refuse(Refusal::NotOffered(Format::Wav))
     );
 }
@@ -254,4 +519,121 @@ fn an_absurd_estimate_does_not_overflow() {
     facts.media.audio[0].channels = u8::MAX;
     facts.audio[0].sample_rate = u32::MAX;
     assert_eq!(work(&facts).bytes, Some(u64::MAX));
+}
+
+/// A song of `codec` in `container`, with nothing else.
+fn song_of(container: Container, codec: AudioCodec, codec_name: &str) -> MediaFacts {
+    let mut facts = song();
+    facts.media.container = container;
+    facts.media.audio[0].codec = codec;
+    facts.audio[0].codec_name = codec_name.into();
+    facts
+}
+
+fn plan_at(facts: &MediaFacts, format: Format, quality: Quality) -> Plan {
+    plan_media(facts, Choice { format, quality }, &caps(), None)
+}
+
+#[test]
+fn a_file_in_the_chosen_format_is_skipped_unless_a_smaller_one_is_asked() {
+    use Format::*;
+    let other = |name: &str| AudioCodec::Other(name.into());
+    let skip = Plan::Skip(Skip::SameFormat);
+    for (format, container, codec, name) in [
+        (Mp3, Container::Mp3, AudioCodec::Mp3, "mp3"),
+        (M4a, Container::Mp4, AudioCodec::Aac, "aac"),
+        (Opus, Container::Ogg, AudioCodec::Opus, "opus"),
+        (Ogg, Container::Ogg, AudioCodec::Vorbis, "vorbis"),
+        (Flac, Container::Flac, AudioCodec::Flac, "flac"),
+        (Alac, Container::Mp4, other("alac"), "alac"),
+        (
+            Aiff,
+            Container::Other("aiff".into()),
+            AudioCodec::Pcm,
+            "pcm_s16be",
+        ),
+    ] {
+        let facts = song_of(container, codec, name);
+        assert_eq!(plan_at(&facts, format, Quality::High), skip, "{format:?}");
+        for quality in [Quality::Medium, Quality::Small] {
+            let again = plan_at(&facts, format, quality);
+            assert_eq!(again == skip, format.lossless(), "{format:?} {quality:?}");
+        }
+    }
+}
+
+#[test]
+fn the_codec_and_the_container_both_count() {
+    use Format::*;
+    let other = |name: &str| AudioCodec::Other(name.into());
+    for (format, container, codec, name) in [
+        (M4a, Container::Matroska, AudioCodec::Aac, "aac"),
+        (M4a, Container::Aac, AudioCodec::Aac, "aac"),
+        (M4a, Container::Mp4, other("alac"), "alac"),
+        (Alac, Container::Mp4, AudioCodec::Aac, "aac"),
+        (Ogg, Container::Ogg, AudioCodec::Opus, "opus"),
+        (Flac, Container::Ogg, AudioCodec::Flac, "flac"),
+        (Wav, Container::Wav, AudioCodec::Mp3, "mp3"),
+    ] {
+        let facts = song_of(container.clone(), codec, name);
+        let planned = plan_at(&facts, format, Quality::High);
+        assert!(
+            matches!(planned, Plan::Work(_)),
+            "{format:?} {container:?}: {planned:?}"
+        );
+    }
+    // A video is never in the format of a sound.
+    let mut facts = song_of(Container::Mp4, AudioCodec::Aac, "aac");
+    facts.media.video = Some(picture());
+    assert!(matches!(plan_at(&facts, M4a, Quality::High), Plan::Work(_)));
+}
+
+#[test]
+fn the_track_heard_is_taken_when_the_file_has_it() {
+    let mut facts = song_of(Container::Matroska, AudioCodec::Aac, "aac");
+    add_track(&mut facts, 2, 2, 44_100, true);
+    add_track(&mut facts, 3, 2, 44_100, false);
+    let mapped = |heard| {
+        let choice = Choice {
+            format: Format::Wav,
+            quality: Quality::High,
+        };
+        let Plan::Work(Work {
+            task: Task::Ffmpeg(args),
+            ..
+        }) = plan_media(&facts, choice, &caps(), heard)
+        else {
+            panic!("{heard:?}");
+        };
+        args[1].to_str().unwrap().to_owned()
+    };
+    assert_eq!(mapped(Some(3)), "0:3");
+    assert_eq!(mapped(Some(0)), "0:0");
+    assert_eq!(mapped(None), "0:2");
+    assert_eq!(mapped(Some(9)), "0:2");
+}
+
+#[test]
+fn chapters_are_kept_where_the_format_has_them() {
+    use Format::*;
+    let mut facts = song_of(Container::Matroska, AudioCodec::Wma, "wmav2");
+    facts.chapters = chapters(&[0.0, 5.0]);
+    for &format in Format::all_for(Kind::Audio) {
+        let Plan::Work(work) = plan_at(&facts, format, Quality::High) else {
+            panic!("{format:?}");
+        };
+        let kept = matches!(format, Mp3 | M4a | Alac | Opus | Ogg | Aiff);
+        assert_eq!(work.lost.is_empty(), kept, "{format:?}: {:?}", work.lost);
+        assert_eq!(work.lane, Lane::Light);
+    }
+}
+
+#[test]
+fn a_copy_is_no_bigger_than_its_source() {
+    let mut facts = song_of(Container::Matroska, AudioCodec::Aac, "aac");
+    facts.bytes = 1000;
+    let Plan::Work(work) = plan_at(&facts, Format::M4a, Quality::High) else {
+        panic!();
+    };
+    assert_eq!(work.bytes, Some(1000 + ROOM));
 }

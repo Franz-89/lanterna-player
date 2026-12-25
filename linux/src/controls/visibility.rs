@@ -96,6 +96,9 @@ impl Inner {
             in_use: in_use
                 || s.drag != Drag::None
                 || s.pressed.is_some()
+                || s.focus.is_some()
+                || s.look.is_some()
+                || s.orient_pressed
                 || s.image_pan.is_some()
                 || s.model_drag.is_some(),
             idle: s.last_activity.elapsed(),

@@ -70,6 +70,7 @@ impl App {
                 let fit = crate::app::VideoFit {
                     size: (1920, 1080),
                     center_on_monitor: false,
+                    forced: true,
                 };
                 if self.can_fit_video() {
                     self.video_fit_pending = None;

@@ -9,6 +9,8 @@ Address playback requires a build with the HTTP and HTTPS protocols and the HLS 
 
 `ffmpeg.exe` uses `pipe:1` for cast streams and subtitle extraction for casting and speech. The build omits `subfile` because Lanterna uses no byte-range input protocol for local files. Address playback only allows HTTP, HTTPS, TCP, TLS and the FFmpeg crypto wrapper for encrypted HLS.
 
+File conversion uses `ffmpeg.exe` with the encoders for MP3 (LAME), AAC, FLAC, ALAC, Opus, Vorbis, 16 and 24-bit PCM, AV1 (SVT-AV1, assembled with nasm), GIF and MP4 subtitles, and the muxers for MP3, FLAC, M4A, Opus, OGG, WAV, AIFF, MKV, MOV, MP4, WebM, GIF and an image pipe. LAME, libogg, libvorbis, Opus and SVT-AV1 are static libraries inside `avcodec`, so the set of DLLs does not depend on them. The recipe checks that every encoder and muxer is present.
+
 ## Rebuild
 
 1. Install [MSYS2](https://www.msys2.org) and open the **UCRT64** shell.
