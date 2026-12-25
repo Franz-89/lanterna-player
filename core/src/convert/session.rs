@@ -10,12 +10,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use super::batch::{Batch, Event, Ffmpeg, Progress, Summary, Tools, Writer};
 use super::plan::{Loss, Plan, Task, plan_media};
 use super::read::{MediaFacts, is_address};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
-use crate::common::util::{canonical_media_path, folder, is_writable, lock};
+use crate::common::util::{canonical_media_path, folder, lock};
 use crate::media::formats::{MediaKind, SUBTITLE_EXTENSIONS, kind_of_path};
 use crate::media::profile::{BarSet, MediaProfile};
 
@@ -29,6 +30,9 @@ use reading::{Scan, Shared, look, spawn};
 
 /// The order of the groups.
 const KINDS: [Kind; 3] = [Kind::Audio, Kind::Picture, Kind::Video];
+/// How long Convert waits for a folder to be resolved: one on a disk that does not answer must
+/// not hold it.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 /// What [`Session::add`] did with the paths. Those already listed are in neither count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -55,7 +59,12 @@ pub enum Start {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
-    Finished { made: usize, failed: usize },
+    Finished {
+        made: usize,
+        failed: usize,
+    },
+    /// The check of the destination refused it, and the batch did not start.
+    CannotWrite,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,8 +89,8 @@ pub struct View {
     /// The destination cannot take the new files, as [`Session::start`] or the end of a batch
     /// found: another one is to be chosen.
     pub needs_folder: bool,
-    /// A folder is still being listed, or the destination checked: nothing can be started until
-    /// then.
+    /// A folder is still being listed or, for a moment, resolved, or the destination is being
+    /// checked: nothing can be started until then.
     pub scanning: bool,
 }
 
@@ -121,10 +130,14 @@ pub struct Session {
     list: u64,
     /// Folders still being listed.
     scanning: usize,
-    /// The destination check of a [`Session::start`] that waits for it.
-    checking: Option<u64>,
-    /// The checks asked for, so that the answer to one given up is not taken for the next.
-    checks: u64,
+    /// The folders a [`Session::start`] still waits to hear about, with whether each was chosen.
+    checking: Option<HashSet<(PathBuf, bool)>>,
+    /// The folders a thread is asking about, of this start or of one given up: none is asked
+    /// about twice at once.
+    checks_out: HashSet<(PathBuf, bool)>,
+    /// The folders a thread is resolving, by the name the files were added with.
+    resolving: HashMap<PathBuf, Resolving>,
+    patience: Duration,
     state: State,
     capabilities: Option<Capabilities>,
     /// Folders of originals nothing could be written into.
@@ -148,6 +161,12 @@ enum State {
         /// The originals that wait for another destination.
         unwritten: HashSet<PathBuf>,
     },
+}
+
+/// A folder under way of being resolved, and the listed files that wait for it.
+struct Resolving {
+    since: Instant,
+    files: Vec<(u64, PathBuf)>,
 }
 
 struct Entry {
@@ -194,7 +213,9 @@ impl Session {
             list: 0,
             scanning: 0,
             checking: None,
-            checks: 0,
+            checks_out: HashSet::new(),
+            resolving: HashMap::new(),
+            patience: PATIENCE,
             state: State::Choosing,
             capabilities,
             blocked: HashSet::new(),
@@ -231,7 +252,7 @@ impl Session {
         self.seeded = false;
         self.checking = None;
         let mut folders = HashMap::new();
-        let mut listed = Vec::new();
+        let mut listed: HashMap<PathBuf, Vec<(u64, PathBuf)>> = HashMap::new();
         for (path, kind) in accepted {
             // By the name of the folder, until it is resolved.
             let parent = folders.entry(folder(path)).or_insert_with_key(|parent| {
@@ -239,13 +260,32 @@ impl Session {
             });
             let key = key(parent, path);
             if self.list_file(path.clone(), kind, key) {
-                listed.push((self.next_id - 1, path.clone()));
+                let file = (self.next_id - 1, path.clone());
+                listed.entry(parent.clone()).or_default().push(file);
+                added.new += 1;
             }
         }
-        added.new = listed.len();
-        reading::resolve(&self.shared, self.list, listed);
+        self.resolve(listed);
         look(&self.shared);
         added
+    }
+
+    /// Has the folders of the files just listed resolved, those not already under way.
+    fn resolve(&mut self, listed: HashMap<PathBuf, Vec<(u64, PathBuf)>>) {
+        let mut new = Vec::new();
+        for (named, files) in listed {
+            let waiting = self.resolving.entry(named).or_insert_with_key(|named| {
+                new.push(named.clone());
+                Resolving {
+                    since: Instant::now(),
+                    files: Vec::new(),
+                }
+            });
+            waiting.files.extend(files);
+        }
+        for named in reading::resolve(&self.shared, &self.writer, new, self.patience) {
+            self.resolving.remove(&named);
+        }
     }
 
     /// Lists, once they are found, the files of `folder` whose kind is already in the list; of
@@ -255,14 +295,14 @@ impl Session {
             return;
         }
         self.leave_done();
+        self.seeded = false;
+        self.checking = None;
         self.list_folders(vec![folder.to_path_buf()]);
     }
 
-    /// Lists the folders among `paths` on another thread. A list that was converted gives way
-    /// only once one is found.
+    /// Lists the folders among `paths` on another thread. Nothing changes until files are
+    /// found.
     fn list_folders(&mut self, paths: Vec<PathBuf>) {
-        self.seeded = false;
-        self.checking = None;
         let done = matches!(self.state, State::Done { .. });
         let kinds: Vec<Kind> = KINDS
             .into_iter()
@@ -270,17 +310,12 @@ impl Session {
             .collect();
         let (shared, list) = (Arc::clone(&self.shared), self.list);
         let listing = spawn("convert folder", move || {
-            let folders: Vec<PathBuf> = paths.into_iter().filter(|path| path.is_dir()).collect();
-            let files = folders
+            let files = paths
                 .iter()
+                .filter(|path| path.is_dir())
                 .flat_map(|folder| reading::scan(folder, &kinds))
                 .collect();
-            let folders = !folders.is_empty();
-            lock(&shared.inbox).scans.push(Scan {
-                list,
-                folders,
-                files,
-            });
+            lock(&shared.inbox).scans.push(Scan { list, files });
             shared.wake();
         });
         self.scanning += usize::from(listing);
@@ -289,15 +324,7 @@ impl Session {
     /// Whether dropping `paths` on the panel would do anything, as far as their names tell: no
     /// disk is asked.
     pub fn takes(&self, paths: &[PathBuf]) -> bool {
-        !self.running()
-            && paths.iter().any(|path| {
-                // A name of no kind Lanterna knows may be a folder's.
-                let never = kind_of_path(path).is_some_and(|kind| !converted(kind))
-                    || path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                        SUBTITLE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())
-                    });
-                !is_address(path) && !never
-            })
+        !self.running() && paths.iter().any(|path| !never_converted(path))
     }
 
     /// What was dropped on the panel: folders are listed as by [`Session::add_folder`], after
@@ -306,12 +333,16 @@ impl Session {
         if self.running() {
             return Added::default();
         }
-        // A path with no kind of its own may be a folder, which only the disk can tell.
-        let (files, others): (Vec<PathBuf>, Vec<PathBuf>) = paths
+        let (never, others): (Vec<PathBuf>, Vec<PathBuf>) = paths
             .iter()
             .cloned()
-            .partition(|path| convertible(path).is_some() || is_address(path));
-        let added = self.add(&files);
+            .partition(|path| never_converted(path));
+        // A path with no kind of its own may be a folder, which only the disk can tell.
+        let (files, others): (Vec<PathBuf>, Vec<PathBuf>) = others
+            .into_iter()
+            .partition(|path| convertible(path).is_some());
+        let mut added = self.add(&files);
+        added.refused += never.len();
         if !others.is_empty() {
             self.list_folders(others);
         }
@@ -324,11 +355,14 @@ impl Session {
     pub fn panel_opened(&mut self, current: Option<&Path>) {
         let new = match &self.state {
             State::Running(_) => false,
-            State::Done { unwritten, .. } => self.seen && unwritten.is_empty(),
+            State::Done { unwritten, .. } => {
+                self.seen && unwritten.is_empty() && self.scanning == 0
+            }
             State::Choosing => {
                 !self.asks
                     && self.checking.is_none()
-                    && (self.seeded || (self.files.is_empty() && self.scanning == 0))
+                    && self.scanning == 0
+                    && (self.seeded || self.files.is_empty())
             }
         };
         if !new {
@@ -366,6 +400,10 @@ impl Session {
         self.keys.clear();
         self.blocked.clear();
         self.checking = None;
+        // Their threads are still out, and are not doubled.
+        for waiting in self.resolving.values_mut() {
+            waiting.files.clear();
+        }
         self.state = State::Choosing;
         self.asks = false;
         self.seeded = false;
@@ -428,32 +466,30 @@ impl Session {
         if !self.can_start() {
             return Start::Empty;
         }
-        let chosen = self.saved.folder.clone();
-        let parents: HashSet<PathBuf> = match chosen {
-            Some(_) => HashSet::new(),
+        let folders: HashSet<(PathBuf, bool)> = match &self.saved.folder {
+            Some(chosen) => HashSet::from([(chosen.clone(), true)]),
             None => self
                 .files
                 .iter()
-                .map(|f| folder(&f.path).to_path_buf())
+                .map(|f| (folder(&f.path).to_path_buf(), false))
                 .collect(),
         };
-        if parents.iter().any(|dir| self.blocked.contains(dir)) {
+        if folders
+            .iter()
+            .any(|(dir, chosen)| !chosen && self.blocked.contains(dir))
+        {
             self.asks = true;
             return Start::NeedsFolder;
         }
-        self.checks += 1;
-        let (shared, ticket) = (Arc::clone(&self.shared), self.checks);
-        let checking = spawn("convert destination", move || {
-            let writable = match &chosen {
-                Some(chosen) => chosen.is_dir() && is_writable(chosen),
-                None => parents.iter().all(|dir| is_writable(dir)),
-            };
-            lock(&shared.inbox).checked = Some((ticket, writable));
-            shared.wake();
-        });
-        if checking {
-            self.checking = Some(ticket);
+        let new: Vec<_> = folders.difference(&self.checks_out).cloned().collect();
+        self.checks_out.extend(new.iter().cloned());
+        let unasked = reading::check(&self.shared, &self.writer, new);
+        if unasked.is_empty() {
+            self.checking = Some(folders);
             return Start::Checking;
+        }
+        for folder in unasked {
+            self.checks_out.remove(&folder);
         }
         // The batch says it itself when it cannot write.
         self.begin();
@@ -505,7 +541,7 @@ impl Session {
                 arrived,
                 std::mem::take(&mut inbox.scans),
                 std::mem::take(&mut inbox.resolved),
-                inbox.checked.take(),
+                std::mem::take(&mut inbox.checked),
             )
         };
         // A header may have been taken in before it was known what the formats lose.
@@ -517,32 +553,45 @@ impl Session {
                 continue;
             }
             self.scanning -= 1;
-            if scan.folders && matches!(self.state, State::Done { .. }) {
+            if scan.files.is_empty() {
+                continue;
+            }
+            if matches!(self.state, State::Done { .. }) {
                 self.empty();
             }
-            // A drop with no folder in it leaves the end of a batch as it was.
+            let mut new = false;
             for (path, kind, key) in scan.files {
-                self.list_file(path, kind, key);
+                new |= self.list_file(path, kind, key);
             }
-            look(&self.shared);
-        }
-        for (list, keys) in resolved {
-            if list == self.list {
-                self.rekey(keys);
+            if new {
+                self.seeded = false;
+                self.checking = None;
+                look(&self.shared);
             }
         }
-        if let Some((ticket, writable)) = checked
-            && self.checking == Some(ticket)
-        {
-            self.checking = None;
-            if writable {
-                self.begin();
-            } else {
+        for (named, real) in resolved {
+            if let Some(waited) = self.resolving.remove(&named) {
+                self.rekey(waited.files, &real);
+            }
+        }
+        let mut notices = Vec::new();
+        for (asked, writable) in checked {
+            self.checks_out.remove(&asked);
+            if let Some(waits) = &mut self.checking
+                && waits.remove(&asked)
+                && !writable
+            {
+                self.checking = None;
                 self.asks = true;
+                notices.push(Notice::CannotWrite);
             }
+        }
+        // A folder still being listed may bring files whose folders were not asked about.
+        if self.scanning == 0 && self.checking.as_ref().is_some_and(HashSet::is_empty) {
+            self.checking = None;
+            self.begin();
         }
         self.take_read();
-        let mut notices = Vec::new();
         for event in events {
             if let Event::Finished(summary) = event {
                 notices.push(Notice::Finished {
@@ -584,7 +633,7 @@ impl Session {
             can_start: self.can_start(),
             ready: self.capabilities.is_some(),
             needs_folder: self.needs_folder(),
-            scanning: self.scanning > 0 || self.checking.is_some(),
+            scanning: self.waiting(),
         }
     }
 
@@ -595,6 +644,21 @@ impl Session {
     /// Whether a batch is under way, or has ended and [`Session::poll`] has not said so.
     pub fn running(&self) -> bool {
         matches!(self.state, State::Running(_))
+    }
+
+    /// Whether a batch is under way or about to start: closing the application would stop it.
+    pub fn busy(&self) -> bool {
+        self.running() || self.checking.is_some()
+    }
+
+    /// What [`View::scanning`] says.
+    fn waiting(&self) -> bool {
+        self.scanning > 0
+            || self.checking.is_some()
+            || self
+                .resolving
+                .values()
+                .any(|folder| !folder.files.is_empty() && folder.since.elapsed() < self.patience)
     }
 
     fn finish(&mut self, summary: Summary) {
@@ -640,17 +704,15 @@ impl Session {
         }
     }
 
-    /// Takes the keys of the files whose folder has another name once resolved, and drops those
-    /// that turn out to be listed already.
-    fn rekey(&mut self, keys: Vec<(u64, OsString)>) {
-        if !matches!(self.state, State::Choosing) {
-            return;
-        }
+    /// Names `files` by the resolved name of their folder, `real`, and drops those that turn out
+    /// to be listed already. A batch under way has its own list: the change is for the next.
+    fn rekey(&mut self, files: Vec<(u64, PathBuf)>, real: &Path) {
         let mut dropped = false;
-        for (id, key) in keys {
+        for (id, path) in files {
             let Ok(at) = self.files.binary_search_by_key(&id, |file| file.id) else {
                 continue;
             };
+            let key = key(real, &path);
             if self.files[at].key == key {
                 continue;
             }
@@ -786,8 +848,7 @@ impl Session {
 
     fn can_start(&self) -> bool {
         matches!(self.state, State::Choosing)
-            && self.scanning == 0
-            && self.checking.is_none()
+            && !self.waiting()
             && KINDS
                 .into_iter()
                 .any(|kind| self.count(kind) > 0 && !self.offered(kind).is_empty())
@@ -875,12 +936,23 @@ fn bar_kind(kind: MediaKind) -> Option<Kind> {
     }
 }
 
+/// Whether the name alone says that `path` is never converted: one of no kind Lanterna knows may
+/// be a folder's.
+fn never_converted(path: &Path) -> bool {
+    is_address(path)
+        || kind_of_path(path).is_some_and(|kind| !converted(kind))
+        || path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| SUBTITLE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// The kind of a file that can be converted.
 fn convertible(path: &Path) -> Option<Kind> {
     bar_kind(kind_of_path(path)?)
 }
 
-fn canonical(folder: &Path) -> PathBuf {
+pub(super) fn canonical(folder: &Path) -> PathBuf {
     canonical_media_path(folder)
         .or_else(|_| std::path::absolute(folder))
         .unwrap_or_else(|_| folder.to_path_buf())

@@ -72,10 +72,13 @@ fn show(file: &Path) -> windows::core::Result<()> {
             if let Some(Err(e)) = failed {
                 log::warn!("cannot select a file in its folder: {e}");
             }
-            folders
-                .iter()
-                .find(|folder| folder.is_dir())
-                .map_or(Ok(()), |folder| open(folder))
+            match folders.iter().find(|folder| folder.is_dir()) {
+                Some(folder) => open(folder),
+                None => {
+                    log::warn!("cannot show a file: none of its folders is there");
+                    Ok(())
+                }
+            }
         }
     };
     drop(apartment);

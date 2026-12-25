@@ -853,3 +853,41 @@ fn a_greyed_part_is_found_under_the_pointer() {
     assert_eq!(panel.hit(x, y), None);
     assert_eq!(panel.under(x, y), Some(Part::Convert));
 }
+
+#[test]
+fn the_focus_ring_of_every_part_is_inside_what_is_drawn() {
+    // How far the ring is drawn around a part.
+    const RING: f32 = 5.0;
+    for (view, height) in [
+        (choosing(), HEIGHT),
+        (choosing(), 260.0),
+        (done(summary()), 200.0),
+    ] {
+        let mut panel = ConvertPanel::new(view, SETTINGS_W, height, texts());
+        let parts = panel.parts().len();
+        for key in [PanelKey::Tab { backwards: false }, PanelKey::Up] {
+            for _ in 0..parts {
+                panel.key(key);
+                if panel.focus == Part::Close {
+                    continue;
+                }
+                let r = part(&panel, panel.focus).rect;
+                assert!(
+                    r.y - RING >= SETTINGS_HEADER_H && r.bottom() + RING <= height - 8.0,
+                    "{:?} {r:?}",
+                    panel.focus
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_destination_refused_has_a_notice() {
+    set_language("en");
+    let said = "Lanterna cannot write in this folder. Choose another one.";
+    assert_eq!(
+        finished_notice(Notice::CannotWrite, &t),
+        (said.to_string(), true)
+    );
+}

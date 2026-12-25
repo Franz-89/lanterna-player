@@ -285,6 +285,10 @@ impl App {
         let notices: Vec<Notice> = session.poll();
         self.convert_sync();
         for notice in notices {
+            // The open panel shows it, and announces it with what it shows.
+            if notice == Notice::CannotWrite && self.convert_open {
+                continue;
+            }
             let (text, problem) = finished_notice(notice, &text_of);
             if self.convert_open {
                 self.uia_announce(&text);
@@ -455,10 +459,11 @@ impl App {
         true
     }
 
-    /// Whether closing the window has to wait for the user: a batch runs and has not been given up.
+    /// Whether closing the window has to wait for the user: a batch runs, or is about to, and has
+    /// not been given up.
     pub(crate) fn convert_holds_close(&mut self) -> bool {
-        let running = self.convert.session.as_ref().is_some_and(Session::running);
-        if !running || self.convert.agreed {
+        let busy = self.convert.session.as_ref().is_some_and(Session::busy);
+        if !busy || self.convert.agreed {
             return false;
         }
         if self.convert.asking {

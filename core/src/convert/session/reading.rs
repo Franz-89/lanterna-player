@@ -4,15 +4,17 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use super::{canonical, convertible, key};
 use crate::common::priority;
-use crate::common::util::{folder, lock};
-use crate::convert::batch::{Event, Tools};
+use crate::common::util::lock;
+use crate::convert::batch::{Event, Tools, Writer};
 use crate::convert::plan::{Plan, plan_media};
 use crate::convert::read::{MediaFacts, Reader};
 use crate::convert::{Capabilities, Choice, Kind, Quality};
@@ -32,10 +34,10 @@ pub(super) struct Shared {
 pub(super) struct Inbox {
     pub(super) capabilities: Option<Capabilities>,
     pub(super) scans: Vec<Scan>,
-    /// The keys of listed files once their folders are resolved, with the list they are of.
-    pub(super) resolved: Vec<(u64, Vec<(u64, OsString)>)>,
-    /// The answer to a destination check: its ticket, and whether it can be written.
-    pub(super) checked: Option<(u64, bool)>,
+    /// The folders resolved, each with the name it was asked by.
+    pub(super) resolved: Vec<(PathBuf, PathBuf)>,
+    /// The destination folders asked about, each with whether it can be written.
+    pub(super) checked: Vec<((PathBuf, bool), bool)>,
     /// What was found in a file; nothing when it could not be read.
     pub(super) read: Vec<(u64, Option<MediaFacts>)>,
     pub(super) unread: VecDeque<(u64, PathBuf, Kind)>,
@@ -46,8 +48,6 @@ pub(super) struct Inbox {
 /// The files of the folders asked for at once.
 pub(super) struct Scan {
     pub(super) list: u64,
-    /// Some of what was asked for is a folder.
-    pub(super) folders: bool,
     pub(super) files: Vec<(PathBuf, Kind, OsString)>,
 }
 
@@ -85,32 +85,79 @@ pub(super) fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> bool {
     started.is_ok()
 }
 
-/// Resolves the folders of the files just listed, so that a file reached by two names is found
-/// to be one.
-pub(super) fn resolve(shared: &Arc<Shared>, list: u64, files: Vec<(u64, PathBuf)>) {
-    if files.is_empty() {
-        return;
-    }
-    let shared = Arc::clone(shared);
-    spawn("convert paths", move || {
-        let mut folders = HashMap::new();
-        let keys: Vec<(u64, OsString)> = files
-            .iter()
-            .filter_map(|(id, path)| {
-                let (real, named) = folders.entry(folder(path)).or_insert_with_key(|parent| {
-                    let named =
-                        std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf());
-                    (canonical(parent), named)
-                });
-                let resolved = key(real, path);
-                (resolved != key(named, path)).then_some((*id, resolved))
-            })
+/// The folders by the volume their name starts with: one thread asks about each, so that a disk
+/// that does not answer holds up only its own.
+fn by_volume<T>(folders: Vec<T>, path: impl Fn(&T) -> &Path) -> Vec<Vec<T>> {
+    let mut volumes: HashMap<PathBuf, Vec<T>> = HashMap::new();
+    for folder in folders {
+        let volume = path(&folder)
+            .components()
+            .take_while(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
             .collect();
-        if !keys.is_empty() {
-            lock(&shared.inbox).resolved.push((list, keys));
-            shared.wake();
+        volumes.entry(volume).or_default().push(folder);
+    }
+    volumes.into_values().collect()
+}
+
+/// Resolves `folders`, so that a file reached by two names is found to be one; the application is
+/// woken again after `patience` while some have not answered. Returns those no thread could be
+/// had for.
+pub(super) fn resolve(
+    shared: &Arc<Shared>,
+    writer: &Arc<dyn Writer>,
+    folders: Vec<PathBuf>,
+    patience: Duration,
+) -> Vec<PathBuf> {
+    let mut unasked = Vec::new();
+    for volume in by_volume(folders, |folder| folder) {
+        let (shared, writer) = (Arc::clone(shared), Arc::clone(writer));
+        let theirs = volume.clone();
+        let started = spawn("convert paths", move || {
+            // Dropped when this thread ends, which ends the wait.
+            let (_alive, ended) = channel::<()>();
+            let late = Arc::clone(&shared);
+            spawn("convert patience", move || {
+                if ended.recv_timeout(patience) == Err(RecvTimeoutError::Timeout) {
+                    late.wake();
+                }
+            });
+            for folder in theirs {
+                let real = writer.resolve(&folder);
+                lock(&shared.inbox).resolved.push((folder, real));
+                shared.wake();
+            }
+        });
+        if !started {
+            unasked.extend(volume);
         }
-    });
+    }
+    unasked
+}
+
+/// Asks whether new files can go into `folders`. Returns those no thread could be had for.
+pub(super) fn check(
+    shared: &Arc<Shared>,
+    writer: &Arc<dyn Writer>,
+    folders: Vec<(PathBuf, bool)>,
+) -> Vec<(PathBuf, bool)> {
+    let mut unasked = Vec::new();
+    for volume in by_volume(folders, |(folder, _)| folder) {
+        let (shared, writer) = (Arc::clone(shared), Arc::clone(writer));
+        let theirs = volume.clone();
+        let started = spawn("convert destination", move || {
+            for (folder, chosen) in theirs {
+                let writable = writer.can_write(&folder, chosen);
+                lock(&shared.inbox)
+                    .checked
+                    .push(((folder, chosen), writable));
+                shared.wake();
+            }
+        });
+        if !started {
+            unasked.extend(volume);
+        }
+    }
+    unasked
 }
 
 /// Starts the thread that reads the headers of the unread files, when there are some and none is

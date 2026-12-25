@@ -22,7 +22,7 @@ use super::read::Reader;
 use super::{Capabilities, Choice, Choices, Destination, Failure, Kind, Quality, Refusal};
 use crate::common::priority;
 use crate::common::process::{CANCELLED, DISK_FULL, STALLED, UNREADABLE, file_arg, run_progress};
-use crate::common::util::{folder, free_space, lock};
+use crate::common::util::{folder, free_space, is_writable, lock};
 use crate::engine::mpv::MpvLib;
 use crate::speech::events::EventQueue;
 
@@ -105,6 +105,16 @@ pub(crate) trait Writer: Send + Sync {
         cancel: &AtomicBool,
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<(), Failure>;
+
+    /// Whether new files can go into `folder`; a `chosen` one has to be there.
+    fn can_write(&self, folder: &Path, chosen: bool) -> bool {
+        (!chosen || folder.is_dir()) && is_writable(folder)
+    }
+
+    /// The one name of `folder`, whichever way it is reached.
+    fn resolve(&self, folder: &Path) -> PathBuf {
+        super::session::canonical(folder)
+    }
 
     /// The room on the volume of `dir`, when the system says.
     fn free_space(&self, dir: &Path) -> Option<u64> {

@@ -21,6 +21,9 @@ use crate::convert::{
 };
 use crate::theme::{SETTINGS_CONTROL_H, SETTINGS_HEADER_H, SETTINGS_PAD};
 
+/// Room left above and below a part, inside what scrolls, for the ring of its focus.
+const FOCUS_ROOM: f32 = 6.0;
+
 #[cfg(test)]
 mod tests;
 
@@ -476,10 +479,10 @@ impl ConvertPanel {
             self.scroll = 0.0;
         } else if stops.last() == Some(&p.part) && top - max >= SETTINGS_HEADER_H {
             self.scroll = max;
-        } else if top - self.scroll < SETTINGS_HEADER_H {
-            self.scroll = top - SETTINGS_HEADER_H;
-        } else if bottom - self.scroll > self.height - BOTTOM_GAP {
-            self.scroll = bottom - self.height + BOTTOM_GAP;
+        } else if top - self.scroll < SETTINGS_HEADER_H + FOCUS_ROOM {
+            self.scroll = top - SETTINGS_HEADER_H - FOCUS_ROOM;
+        } else if bottom - self.scroll > self.height - BOTTOM_GAP - FOCUS_ROOM {
+            self.scroll = bottom - self.height + BOTTOM_GAP + FOCUS_ROOM;
         }
         self.scroll_by(0.0);
     }
@@ -496,7 +499,7 @@ impl ConvertPanel {
             widths: &mut self.widths,
             setting: self.laid_in,
             width: (self.width - 2.0 * SETTINGS_PAD).max(0.0),
-            y: SETTINGS_HEADER_H,
+            y: SETTINGS_HEADER_H + FOCUS_ROOM,
             parts: Vec::new(),
             blocks: Vec::new(),
         };
@@ -925,12 +928,16 @@ impl Page<'_> {
     }
 }
 
-/// The notice that a batch ended while the panel was closed, and whether something went wrong.
+/// The notice that a batch ended, or did not start, while the panel was closed, and whether
+/// something went wrong.
 pub fn finished_notice(
     notice: Notice,
     text: &dyn Fn(&'static str) -> &'static str,
 ) -> (String, bool) {
-    let Notice::Finished { made, failed } = notice;
+    let (made, failed) = match notice {
+        Notice::Finished { made, failed } => (made, failed),
+        Notice::CannotWrite => return (text("convert_cannot_write").to_owned(), true),
+    };
     let mut said = fill(text, "convert_done", &[("count", &made.to_string())]);
     if failed > 0 {
         said.push_str(" · ");
