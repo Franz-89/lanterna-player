@@ -5,9 +5,9 @@ description: How each app starts (player thread, first window, first file), rece
 tags: [startup, lifecycle, single-instance, session-end, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T02:51:38+01:00
+timestamp: 2026-12-25T04:14:08+01:00
 covers: [windows/src/app/**, windows/src/app.rs, macos/Sources/Lanterna/app/**, macos/Tests/LanternaTests/app/**, linux/src/app/**, linux/src/app.rs, windows/src/main.rs, macos/Sources/Lanterna/main.swift, linux/src/main.rs, macos/Tests/LanternaTests/platform/CommandLineRequestTests.swift]
-src_hash: fb3d9a18eb92
+src_hash: 44f5dbeffde4
 ---
 PURPOSE: get the first frame on screen fast, then wire the player, open the file the user asked for, route later "open" requests to the one running instance, and persist settings, window frame and resume position however the app ends. Each platform's app object also holds the central state/controller that other features talk to.
 ENTRY: Windows windows/src/main.rs (main, run) → windows/src/app.rs (App, with_app, defer) + windows/src/app/lifecycle.rs (App::new, init_ui, close_requested, end_session, save_settings), windows/src/app/single.rs (claim, send, decode), windows/src/app/integrations.rs; macOS macos/Sources/Lanterna/main.swift → app/Startup.swift, app/AppDelegate.swift (prepare, playerReady, shutdownPlayer, remember), app/AppDelegate+Open.swift (open), app/SessionEnd.swift; Linux linux/src/main.rs (main, show) → linux/src/app/startup.rs (Startup), app/session_end.rs, app/controller.rs (Controller), app/state.rs (Controls).
@@ -42,7 +42,7 @@ GOTCHAS:
 - Instances with different `--profile-dir` do not hand off to each other (key = hash of the profile).
 - Windows GPU loss after resume: `on_display_or_power_change` redraws, `rebuild_ui` retries with 0.5 s doubling to 8 s, closes any stale overlay, resets `volume_expand_wanted` / `volume_collapse_armed`, restores the compact layout, PiP or the bar set of the profile (`sync_layout`) and the bar model (`sync_bar`) before `after_geometry_change` reconciles focus, restores the widget focus highlight according to `focus_visible`, and calls `sync_volume_expand` against the current pointer/focus.
 - macOS `Startup.Ready.openError`: the player can be fine while the first file fails; `engineFailed` makes every later open show the engine error. `CommandArguments.swift` holds `Geometry` window-size helpers as well as `parseArguments`, which returns every file argument (`files`) and the `--measure` flag.
-- Linux: renderer must be released with the GL context current before the player stops; `connect_shutdown` order is cast, deadline, speech, previews, desktop, video, startup thread, controller. GTK ≥ 4.22 always registers with the session manager, no property needed.
+- Linux: renderer must be released with the GL context current before the player stops; a close request asks first about a batch of conversions; `connect_shutdown` order is cast, deadline, conversion, speech, previews, desktop, video, startup thread, controller. GTK ≥ 4.22 always registers with the session manager, no property needed.
 - Linux `#![allow(dead_code)]` in controller.rs: it exposes more commands than the window uses.
 - Windows app/ also holds the animation timer (`animation.rs`) and which-panel/redraw logic (`draw.rs`); Linux `controller/` splits bridge (core listener → main loop, only newest playback state kept), worker (commands queued off the main thread so mpv never blocks the UI), commands, settings, recent_files.
 - macOS: the end-of-file handler asks `controls.series.fileEnded()` first and only runs the folder-repeat logic when it says carry on; `remember()` saves `series.rememberedVolume` so a fade in progress never saves a lowered volume.

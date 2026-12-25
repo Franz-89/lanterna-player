@@ -544,6 +544,7 @@ impl Inner {
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());
+        plain("convert", true, |i| i.open_convert());
         plain("playlist", true, |i| i.toggle_playlist());
         plain("screenshot", true, |i| i.execute(Command::Screenshot));
         plain("subtitle-sync", true, |i| i.toggle_subtitle_sync());

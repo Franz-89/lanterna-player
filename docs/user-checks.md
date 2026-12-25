@@ -25,6 +25,17 @@ A release build shows the entry only when started with the environment variable 
 - [ ] Narrator or NVDA: every choice, the progress and the list of failed files are spoken.
 - [ ] Shut Windows down during a batch: it does not wait, and no half-written file is left that looks finished.
 
+## File conversion (Linux)
+
+Nothing of the Linux panel has been run on a screen. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+
+- [ ] Start screen, "Convert…" (mouse, then Tab and Enter): the panel opens, looks like the Windows one in a wide, a short and a narrow window, and closing it with Esc gives the focus back to the button. Space still pauses the film while no control has the focus; holding Enter or Space acts once.
+- [ ] Add songs with "Add files" and "Add a folder", convert to WAV beside them and into a chosen folder, then "Show in folder": the file manager opens with the first new file selected.
+- [ ] Drag files over the panel (added, or refused by the pointer during a batch and for subtitles only) and over the film (opened).
+- [ ] During a long batch: the PC does not suspend; with the panel closed a notice appears at the end; closing the window asks, "No" keeps the batch and "Yes" closes leaving no half-written file.
+- [ ] Orca: every choice, the progress bar and the list of failed files are spoken.
+- [ ] Flatpak: add files with the picker and by drag, press Convert with "beside the originals": it asks for a folder; choose one and check the new files are there on the host. Repeat with a chosen folder kept from an earlier start.
+
 ## Casting to TV (3.L)
 
 - [ ] On Windows, macOS and Linux, cast a video to a real TV, press pause and right after it stop casting: the TV stops, it does not go on playing or stay on the paused picture. Cast to the same TV again at once: the new cast starts (it may wait a few seconds for the first one to close) and shows no error.

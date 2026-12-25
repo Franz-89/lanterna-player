@@ -28,13 +28,6 @@ pub(super) fn row_name(entry: &RecentEntry) -> String {
 /// What choosing a row of Continue watching does.
 pub(super) type OpenRecent = Rc<dyn Fn(RecentEntry)>;
 
-/// A part of the start screen the pointer or the keyboard can reach.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Part {
-    Button,
-    Row(usize),
-}
-
 /// The pointer is at `(x, y)`: the button lights up over it, and a row over it.
 pub(super) fn hover_at(weak: &glib::WeakRef<Empty>, x: f32, y: f32) {
     let Some(this) = weak.upgrade() else { return };
@@ -43,7 +36,9 @@ pub(super) fn hover_at(weak: &glib::WeakRef<Empty>, x: f32, y: f32) {
         Some(Part::Row(i)) => Some(i),
         _ => None,
     };
-    if this.imp().hover_row.replace(row) != row {
+    let convert = part == Some(Part::Convert);
+    let changed = this.imp().hover_row.replace(row) != row;
+    if this.imp().hover_convert.replace(convert) != convert || changed {
         this.queue_draw();
     }
     set_goal(weak, if part == Some(Part::Button) { 1.0 } else { 0.0 });

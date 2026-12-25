@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::convert::{
@@ -398,6 +399,7 @@ fn done_lists_the_failures() {
     );
     assert_eq!(says(&panel, "Files converted: 2"), 1);
     assert_eq!(says(&panel, "Not converted: 2"), 1);
+    assert_eq!(panel.failures_name(), "Not converted: 2");
     let first = part(&panel, Part::Failure(0));
     assert_eq!(first.text, "broken.mp3");
     assert_eq!(first.detail, "The file is no longer there");
@@ -890,4 +892,15 @@ fn a_destination_refused_has_a_notice() {
         finished_notice(Notice::CannotWrite, &t),
         (said.to_string(), true)
     );
+}
+
+#[test]
+fn the_session_is_taken_in_at_most_once_a_frame() {
+    let t0 = Instant::now();
+    assert_eq!(frame_wait(None, t0), None);
+    assert_eq!(
+        frame_wait(Some(t0), t0 + Duration::from_millis(6)),
+        Some(Duration::from_millis(10))
+    );
+    assert_eq!(frame_wait(Some(t0), t0 + FRAME), None);
 }

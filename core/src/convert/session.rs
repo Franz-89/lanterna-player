@@ -146,6 +146,8 @@ pub struct Session {
     capabilities: Option<Capabilities>,
     /// Folders of originals nothing could be written into.
     blocked: HashSet<PathBuf>,
+    /// See [`Session::set_lent_folders`].
+    lent: fn(&Path) -> bool,
     /// The last [`Session::start`] asked for a folder.
     asks: bool,
     /// The list is what opening the panel put there, and nothing was added to it since.
@@ -233,6 +235,7 @@ impl Session {
             state: State::Choosing,
             capabilities,
             blocked: HashSet::new(),
+            lent: |_| false,
             asks: false,
             seeded: false,
             seen: false,
@@ -245,6 +248,12 @@ impl Session {
     /// which may at that moment be waiting for the waker inside the session.
     pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
         self.shared.events.set_waker(waker);
+    }
+
+    /// Folders beside whose files nothing can be written, although the system says it can: what a
+    /// sandbox lends to show one file keeps new files to itself. `rule` goes by the path alone.
+    pub fn set_lent_folders(&mut self, rule: fn(&Path) -> bool) {
+        self.lent = rule;
     }
 
     /// Lists the files at `paths`, unless a batch is running. After the end of one they make a
@@ -514,7 +523,11 @@ impl Session {
                 .map(|f| folder(&f.path).to_path_buf())
                 .collect(),
         };
-        if !chosen && folders.iter().any(|dir| self.blocked.contains(dir)) {
+        if !chosen
+            && folders
+                .iter()
+                .any(|dir| self.blocked.contains(dir) || (self.lent)(dir))
+        {
             self.asks = true;
             return Start::NeedsFolder;
         }

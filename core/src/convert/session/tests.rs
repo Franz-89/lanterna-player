@@ -1514,3 +1514,20 @@ fn a_folder_of_files_listed_by_path_does_not_give_up_a_check() {
     held.open("c-out");
     held.open("r-link");
 }
+
+#[test]
+fn a_folder_lent_for_one_file_is_not_one_to_write_beside_it() {
+    let mut bench = Bench::ready(None);
+    bench.session.add(&bench.files(&["lent/song.m4a"]));
+    bench.settle();
+    bench
+        .session
+        .set_lent_folders(|folder| folder.ends_with("lent"));
+    // The system says it takes files; the application knows they would not stay.
+    assert_eq!(bench.session.start(), Start::NeedsFolder);
+    assert!(bench.session.view().needs_folder);
+    let out = bench.dir.path().join("out");
+    fs::create_dir(&out).unwrap();
+    bench.session.set_destination(Destination::Folder(out));
+    assert_eq!(bench.session.start(), Start::Checking);
+}

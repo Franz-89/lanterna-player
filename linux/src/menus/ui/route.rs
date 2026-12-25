@@ -45,8 +45,7 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::ResetView => ("player.reset-view", None),
         Action::ToggleLevelHorizon => ("player.level-horizon", None),
         Action::OpenFile => ("player.open", None),
-        // There is no panel to open yet.
-        Action::Convert => ("player.disabled", None),
+        Action::Convert => ("player.convert", None),
         Action::VolumePassthrough => ("player.disabled", None),
         Action::OpenAddress => ("player.open-address", None),
         Action::ShowStatistics => ("player.statistics", None),

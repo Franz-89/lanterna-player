@@ -49,12 +49,15 @@ mod imp {
         pub ticking: Cell<bool>,
         pub last_tick: Cell<Option<Instant>>,
         pub on_open: RefCell<Option<Rc<dyn Fn()>>>,
+        pub on_convert: RefCell<Option<Rc<dyn Fn()>>>,
+        pub hover_convert: Cell<bool>,
+        pub pressed_convert: Cell<bool>,
         /// The rows of Continue watching, newest first (all of them: the window shows what fits).
         pub entries: RefCell<Vec<RecentEntry>>,
         pub images: RefCell<HashMap<(PathBuf, u64), gdk::Texture>>,
         pub hover_row: Cell<Option<usize>>,
         pub pressed_row: Cell<Option<usize>>,
-        /// The part with the keyboard focus: 0 is the button, `n` the row `n - 1`.
+        /// The part with the keyboard focus, by its place in Tab order (see `part_of`).
         pub focus_item: Cell<usize>,
         pub on_open_recent: RefCell<Option<OpenRecent>>,
     }
@@ -71,7 +74,13 @@ mod imp {
             // To a screen reader the empty state is its button ("Apri file", as on Windows); the
             // action lets assistive technology press it as Space and Enter do.
             klass.set_accessible_role(gtk::AccessibleRole::Button);
-            klass.install_action("empty.open", None, |this, _, _| this.activate_open());
+            klass.install_action("empty.open", None, |this, _, _| {
+                if this.focused_part() == Part::Convert {
+                    this.activate_part(Part::Convert);
+                } else {
+                    this.activate_open();
+                }
+            });
         }
     }
 
@@ -130,14 +139,19 @@ mod imp {
                 Font::EMPTY_HINT,
                 theme::TEXT_DIM,
             );
-            self.draw_button(&p, l.button, self.focus_index() == 0);
+            let (open, convert) = self.obj().button_rects();
+            self.draw_button(&p, open, self.focus_index() == 0);
+            if let Some(convert) = convert {
+                self.draw_convert(&p, convert);
+            }
         }
     }
 
     impl Empty {
         /// The part with the keyboard focus, kept on a row that is still shown.
         pub fn focus_index(&self) -> usize {
-            clamp_focus(self.focus_item.get(), self.shown_rows().len())
+            let beside = usize::from(lanterna_core::convert::available());
+            clamp_focus(self.focus_item.get(), self.shown_rows().len() + beside)
         }
 
         /// The rows that fit in the window now.
@@ -176,7 +190,7 @@ mod imp {
                 theme::TEXT_DIM,
             );
             let keyboard = self.obj().has_visible_focus();
-            let focus = self.focus_index();
+            let focus = self.obj().focused_part();
             let images = self.images.borrow();
             for (i, (r, entry)) in l.rows.iter().zip(rows).enumerate() {
                 let bg = if self.pressed_row.get() == Some(i) {
@@ -187,7 +201,7 @@ mod imp {
                     theme::BUTTON_BG
                 };
                 p.fill_rrect(*r, 6.0, bg);
-                if keyboard && focus == i + 1 {
+                if keyboard && focus == Part::Row(i) {
                     p.focus(*r, 6.0);
                 }
                 let thumb_h = (r.h - 6.0).max(1.0);
@@ -217,7 +231,41 @@ mod imp {
                     );
                 }
             }
-            self.draw_button(p, l.button, keyboard && focus == 0);
+            let (open, convert) = self.obj().button_rects();
+            self.draw_button(p, open, keyboard && focus == Part::Button);
+            if let Some(convert) = convert {
+                self.draw_convert(p, convert);
+            }
+        }
+
+        /// The quieter button beside the first.
+        fn draw_convert(&self, p: &Painter, r: Rect) {
+            let face = if self.pressed_convert.get() {
+                r.inflate(-2.0, -1.0)
+            } else {
+                r
+            };
+            let radius = face.h / 2.0;
+            let fill = if self.pressed_convert.get() {
+                theme::PRESSED_BG
+            } else if self.hover_convert.get() {
+                theme::HOVER_BG
+            } else {
+                theme::BUTTON_BG
+            };
+            p.fill_rrect(face, radius, fill);
+            p.stroke_rrect(face, radius, p.hairline, theme::BUTTON_BORDER);
+            p.text(
+                crate::input::text_of("convert"),
+                r,
+                Align::Center,
+                Font::BUTTON,
+                theme::TEXT,
+            );
+            let obj = self.obj();
+            if obj.has_visible_focus() && obj.focused_part() == Part::Convert {
+                p.focus(r, r.h / 2.0);
+            }
         }
 
         fn draw_button(&self, p: &Painter, r: Rect, focused: bool) {
@@ -303,6 +351,11 @@ impl Empty {
         *self.imp().on_open.borrow_mut() = Some(Rc::new(on_open));
     }
 
+    /// What "Convert" beside the button does.
+    pub fn set_on_convert(&self, on_convert: impl Fn() + 'static) {
+        *self.imp().on_convert.borrow_mut() = Some(Rc::new(on_convert));
+    }
+
     /// Where everything sits now.
     fn recent_now(&self) -> Option<RecentLayout> {
         let rows = visible_rows(
@@ -312,17 +365,34 @@ impl Empty {
         recent_layout(self.width() as f32, self.height() as f32, rows)
     }
 
-    fn button_rect(&self) -> Rect {
+    /// The button that opens a file and the one of "Convert", when conversion is offered.
+    fn button_rects(&self) -> (Rect, Option<Rect>) {
+        let (w, h) = (self.width() as f32, self.height() as f32);
+        let convert = lanterna_core::convert::available();
         match self.recent_now() {
-            Some(l) => l.button,
-            None => layout(self.width() as f32, self.height() as f32).button,
+            Some(l) => split_buttons(l.button, l.block.x, l.block.w, convert),
+            None => {
+                let width = theme::EMPTY_W.min((w - 20.0).max(1.0));
+                split_buttons(layout(w, h).button, (w - width) / 2.0, width, convert)
+            }
         }
+    }
+
+    fn focused_part(&self) -> Part {
+        part_of(
+            self.imp().focus_index(),
+            lanterna_core::convert::available(),
+        )
     }
 
     /// The button or the row at a point of the widget.
     fn part_at(&self, x: f32, y: f32) -> Option<Part> {
-        if self.button_rect().contains(x, y) {
+        let (open, convert) = self.button_rects();
+        if open.contains(x, y) {
             return Some(Part::Button);
+        }
+        if convert.is_some_and(|r| r.contains(x, y)) {
+            return Some(Part::Convert);
         }
         self.recent_now()?
             .rows
@@ -333,10 +403,14 @@ impl Empty {
 
     /// The part with the keyboard focus (the button when that row is not shown any more).
     fn focused_rect(&self) -> Rect {
-        let item = self.imp().focus_index();
-        match (item, self.recent_now()) {
-            (n, Some(l)) if n > 0 => l.rows.get(n - 1).copied().unwrap_or(l.button),
-            _ => self.button_rect(),
+        let (open, convert) = self.button_rects();
+        match self.focused_part() {
+            Part::Button => open,
+            Part::Convert => convert.unwrap_or(open),
+            Part::Row(i) => self
+                .recent_now()
+                .and_then(|l| l.rows.get(i).copied())
+                .unwrap_or(open),
         }
     }
 
@@ -358,15 +432,28 @@ impl Empty {
     fn activate_part(&self, part: Part) {
         match part {
             Part::Button => self.activate_open(),
+            Part::Convert => {
+                let convert = self.imp().on_convert.borrow().clone();
+                if let Some(convert) = convert {
+                    convert();
+                }
+            }
             Part::Row(i) => self.activate_row(i),
         }
     }
 
     /// Space and Enter: what the part with the focus does.
     fn activate_focus(&self) {
-        match self.imp().focus_index() {
-            0 => self.activate_open(),
-            n => self.activate_row(n - 1),
+        self.activate_part(self.focused_part());
+    }
+
+    /// Gives the keyboard focus back to "Convert".
+    pub fn focus_convert(&self) {
+        if lanterna_core::convert::available() {
+            self.imp().focus_item.set(1);
+            self.grab_focus();
+            self.sync_accessible_name();
+            self.queue_draw();
         }
     }
 
@@ -430,7 +517,7 @@ impl Empty {
     /// Tab and Shift+Tab: the focus ring goes from the button to the rows and round again.
     pub fn move_focus(&self, backwards: bool) {
         let imp = self.imp();
-        let parts = 1 + imp.shown_rows().len();
+        let parts = parts(imp.shown_rows().len(), lanterna_core::convert::available());
         let next = if !self.has_focus() {
             if backwards { parts - 1 } else { 0 }
         } else if backwards {
@@ -447,7 +534,7 @@ impl Empty {
     /// Up and Down: from the button to the first row, and from row to row; the ends do not wrap.
     fn step_focus(&self, down: bool) {
         let imp = self.imp();
-        let last = imp.shown_rows().len();
+        let last = parts(imp.shown_rows().len(), lanterna_core::convert::available()) - 1;
         let now = imp.focus_index();
         let next = if down {
             (now + 1).min(last)
@@ -465,11 +552,12 @@ impl Empty {
     /// The accessible name follows the part with the focus: "Open file" or the name of the row.
     fn sync_accessible_name(&self) {
         let imp = self.imp();
-        let name = match imp.focus_index() {
-            0 => i18n::open_file().to_owned(),
-            n => imp
+        let name = match self.focused_part() {
+            Part::Button => i18n::open_file().to_owned(),
+            Part::Convert => crate::input::text_of("convert").to_owned(),
+            Part::Row(i) => imp
                 .shown_rows()
-                .get(n - 1)
+                .get(i)
                 .map_or_else(|| i18n::open_file().to_owned(), row_name),
         };
         self.update_property(&[gtk::accessible::Property::Label(&name)]);
@@ -492,6 +580,7 @@ impl Empty {
                 set_goal(&weak, 0.0);
                 if let Some(this) = weak.upgrade() {
                     this.imp().hover_row.set(None);
+                    this.imp().hover_convert.set(false);
                     this.queue_draw();
                 }
             }
@@ -508,6 +597,7 @@ impl Empty {
                     let imp = this.imp();
                     match this.part_at(x as f32, y as f32) {
                         Some(Part::Button) => imp.pressed.set(true),
+                        Some(Part::Convert) => imp.pressed_convert.set(true),
                         Some(Part::Row(i)) => imp.pressed_row.set(Some(i)),
                         None => {}
                     }
@@ -520,8 +610,11 @@ impl Empty {
             move |_, _, x, y| {
                 if let Some(this) = weak.upgrade() {
                     let imp = this.imp();
+                    let beside = imp.pressed_convert.replace(false);
                     let went_down = if imp.pressed.replace(false) {
                         Some(Part::Button)
+                    } else if beside {
+                        Some(Part::Convert)
                     } else {
                         imp.pressed_row.take().map(Part::Row)
                     };
@@ -540,6 +633,7 @@ impl Empty {
             move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.imp().pressed.set(false);
+                    this.imp().pressed_convert.set(false);
                     this.imp().pressed_row.set(None);
                     this.queue_draw();
                 }

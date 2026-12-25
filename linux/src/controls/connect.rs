@@ -273,6 +273,10 @@ impl Inner {
             let weak = weak.clone();
             move || alive(&weak, |i| i.open_dialog())
         });
+        self.empty.set_on_convert({
+            let weak = weak.clone();
+            move || alive(&weak, |i| i.open_convert())
+        });
         self.empty.set_on_open_recent({
             let weak = weak.clone();
             move |entry| {
@@ -284,10 +288,31 @@ impl Inner {
         });
         let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         drop.set_types(&[gdk::FileList::static_type(), gio::File::static_type()]);
+        // Over the panel that converts files the pointer says whether a drop would do anything.
+        let drag = {
+            let weak = weak.clone();
+            move |target: &gtk::DropTarget, x: f64, y: f64| {
+                let mut action = gdk::DragAction::COPY;
+                alive(&weak, |i| {
+                    action = i.convert_drag(target.value(), x as f32, y as f32)
+                });
+                action
+            }
+        };
+        drop.connect_enter(drag.clone());
+        drop.connect_motion(drag);
+        self.convert_watch_drops(&drop);
         drop.connect_drop({
             let weak = weak.clone();
-            move |_, value, _, _| {
+            move |_, value, x, y| {
                 let (paths, count) = open::dropped_paths(value);
+                let mut on_panel = false;
+                alive(&weak, |i| {
+                    on_panel = i.convert_drop(&paths, x as f32, y as f32)
+                });
+                if on_panel {
+                    return true;
+                }
                 let picked = open::files_to_open(&paths);
                 let accepted = !picked.is_empty();
                 alive(&weak, |i| {
