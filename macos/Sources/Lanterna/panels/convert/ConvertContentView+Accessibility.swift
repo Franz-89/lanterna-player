@@ -91,6 +91,7 @@ extension ConvertContentView {
         var failed: [ConvertElement] = []
         var listAt: Int?
         var listFrame = CGRect.null
+        let viewport = CGRect(shown.viewport)
         for id in shown.order {
             let element: ConvertElement
             if let known = elements[id] {
@@ -101,7 +102,9 @@ extension ConvertContentView {
                 elements[id] = element
             }
             if let part = parts[id] {
-                let frame = screenFrame(of: CGRect(part.rect))
+                // What is scrolled out of sight is not framed outside the panel; the close button does not scroll.
+                let rect = CGRect(part.rect)
+                let frame = screenFrame(of: part.kind == .close ? rect : ConvertRules.seen(rect, in: viewport))
                 element.update(part, frame: frame)
                 if part.kind == .failure {
                     if listAt == nil { listAt = top.count }
@@ -110,7 +113,8 @@ extension ConvertContentView {
                     continue
                 }
             } else if let block = blocks[id] {
-                element.update(block, frame: screenFrame(of: CGRect(block.rect)))
+                let rect = ConvertRules.seen(CGRect(block.rect), in: viewport)
+                element.update(block, frame: screenFrame(of: rect))
             }
             element.setAccessibilityParent(self)
             top.append(element)

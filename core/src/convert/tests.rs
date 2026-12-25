@@ -190,3 +190,14 @@ fn the_inputs_are_videos_songs_and_pictures() {
         [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
     );
 }
+
+#[test]
+fn the_name_of_a_file_says_its_kind() {
+    let kind = |name: &str| kind_of(Path::new(name));
+    assert_eq!(kind("a.MP3"), Some(Kind::Audio));
+    assert_eq!(kind("a.jpg"), Some(Kind::Picture));
+    assert_eq!(kind("a.mkv"), Some(Kind::Video));
+    // A 3D model is never converted.
+    assert_eq!(kind("a.glb"), None);
+    assert_eq!(kind("a"), None);
+}

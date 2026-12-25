@@ -9,6 +9,7 @@ mod photo_edit;
 mod playlist;
 mod settings;
 mod shortcuts;
+mod transcript;
 
 pub(crate) use self::convert::{block_code as convert_block_code, part_code as convert_code};
 use self::gear::gear_elem_children;
@@ -90,6 +91,7 @@ impl App {
                     }
                     out.extend(ui.bar.a11y_order().into_iter().map(ElemId::Bar));
                 }
+                out.extend(self.transcript_roots());
                 if self.orient_state().is_some() {
                     out.push(ElemId::Orient);
                 }
@@ -106,6 +108,7 @@ impl App {
                 }
                 out
             }
+            ElemId::TranscriptPane | ElemId::TranscriptList => self.transcript_children(id),
             ElemId::AboutPane => {
                 let Some(a) = self.about_ref() else {
                     return Vec::new();
@@ -232,6 +235,10 @@ impl App {
     pub fn uia_parent(&self, id: ElemId) -> Option<ElemId> {
         match id {
             ElemId::Root => None,
+            ElemId::TranscriptList | ElemId::TranscriptMessage | ElemId::TranscriptButton(_) => {
+                Some(ElemId::TranscriptPane)
+            }
+            ElemId::TranscriptLine(_) => Some(ElemId::TranscriptList),
             ElemId::SettingsClose => Some(ElemId::SettingsPane),
             ElemId::SettingRow(_) | ElemId::SettingSegment(_, _) => self
                 .ui
@@ -262,6 +269,7 @@ impl App {
             | ElemId::Orient
             | ElemId::AudioTitle
             | ElemId::AudioDetails
+            | ElemId::TranscriptPane
             | ElemId::SettingsPane
             | ElemId::AboutPane
             | ElemId::PlaylistPane
@@ -293,6 +301,15 @@ impl App {
                 Some(info)
             }
             ElemId::EditPane | ElemId::EditPart(_) => self.edit_info(id),
+            ElemId::TranscriptPane
+            | ElemId::TranscriptList
+            | ElemId::TranscriptMessage
+            | ElemId::TranscriptButton(_)
+            | ElemId::TranscriptLine(_)
+                if !self.overlay_hides_bar() =>
+            {
+                self.transcript_info(id)
+            }
             _ if self.settings_open && self.about_open => self.about_info(id),
             _ if self.settings_open && self.shortcuts_open => self.shortcuts_info(id),
             _ if self.settings_open && self.playlist_open => self.playlist_info(id),
@@ -410,7 +427,9 @@ impl App {
                 }
             }
         }
-        self.hit(p.x, p.y).map(ElemId::Bar)
+        self.hit(p.x, p.y)
+            .map(ElemId::Bar)
+            .or_else(|| self.transcript_elem_at(p.x, p.y))
     }
 
     pub fn uia_focus(&mut self) -> Option<ElemId> {
@@ -454,6 +473,11 @@ impl App {
                     Stop::Row(i) => s.model.rows().get(i).map(|r| ElemId::SettingRow(r.id)),
                 });
         }
+        if self.transcript_has_keys()
+            && let Some(view) = self.ui.as_ref().and_then(|u| u.transcript.as_ref())
+        {
+            return Some(ElemId::of_part(view.model.focus));
+        }
         self.focus.map(ElemId::Bar)
     }
 
@@ -496,6 +520,10 @@ impl App {
             ElemId::EditPart(part) => {
                 self.edit_info(id).is_some_and(|i| i.invoke) && self.edit_press(part)
             }
+            ElemId::TranscriptButton(part) => self.uia_invoke_transcript(part),
+            ElemId::TranscriptLine(index) => {
+                self.uia_invoke_transcript(lanterna_core::panels::transcript::Part::Line(index))
+            }
             ElemId::AboutClose => self.about_click(about_panel::Part::Close),
             ElemId::AboutLicences => self.about_click(about_panel::Part::Licences),
             ElemId::AboutNotices => self.about_click(about_panel::Part::Notices),
@@ -516,6 +544,19 @@ impl App {
 
     pub fn uia_toggle(&mut self, id: ElemId) -> bool {
         let done = match id {
+            ElemId::Bar(WidgetId::Transcript) => {
+                let usable = self
+                    .bar_info(WidgetId::Transcript)
+                    .is_some_and(|i| i.enabled);
+                if usable {
+                    self.toggle_audio_panel();
+                }
+                usable
+            }
+            ElemId::TranscriptButton(part) => {
+                self.transcript_info(id).is_some_and(|i| i.toggle.is_some())
+                    && self.uia_invoke_transcript(part)
+            }
             ElemId::Bar(WidgetId::Subtitles) => {
                 let usable = self
                     .bar_info(WidgetId::Subtitles)
@@ -604,6 +645,9 @@ impl App {
                 .is_some_and(|i| self.settings_click(Part::Segment(i, usize::from(j)))),
             ElemId::PlaylistItem(index) => {
                 self.playlist_activate(playlist_panel::Part::File(index))
+            }
+            ElemId::TranscriptLine(index) => {
+                self.uia_invoke_transcript(lanterna_core::panels::transcript::Part::Line(index))
             }
             ElemId::GearRow(_) => {
                 self.gear_info(id).is_some_and(|i| i.selected.is_some()) && self.uia_invoke_gear(id)

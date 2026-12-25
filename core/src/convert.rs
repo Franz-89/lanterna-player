@@ -1,6 +1,6 @@
 //! Converting files from one format to another, many at once.
 
-use crate::media::formats::{KindFormats, openable};
+use crate::media::formats::{KindFormats, kind_of_path, openable};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::common::process::run_capture;
-use crate::media::encoders::parse_encoder_list;
+use crate::media::encoders::{EncoderCaps, parse_encoder_list};
 
 mod audio;
 mod batch;
@@ -27,7 +27,8 @@ pub use batch::{Batch, Event, Progress, Summary, Tools};
 pub use failure::*;
 pub use format::*;
 pub use lanes::Limits;
-pub use plan::Loss;
+pub use plan::{Lane, Loss};
+use plan::{Plan, Task, plan_media};
 pub use read::{AudioFacts, Chapter, Cover, DolbyVision, MediaFacts, Reader, VideoFacts};
 pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
 
@@ -139,10 +140,32 @@ fn parse_muxer_list(text: &str) -> HashSet<String> {
         .collect()
 }
 
+/// The lane a file with `facts` runs in and the `ffmpeg` arguments a batch puts between its input
+/// and its output; `None` when a batch does not convert it. The arguments are `None` where a batch
+/// does more than run one such command, as for a video or a file whose tags it writes itself.
+pub fn ffmpeg_step(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+) -> Option<(Lane, Option<Vec<OsString>>)> {
+    match plan_media(facts, choice, caps, &EncoderCaps::default(), None) {
+        Plan::Work(work) => match work.task {
+            Task::Ffmpeg(args) => Some((work.lane, Some(args))),
+            Task::FfmpegFed { .. } | Task::Video(_) | Task::Gif(_) => Some((work.lane, None)),
+        },
+        Plan::Skip(_) | Plan::Refuse(_) => None,
+    }
+}
+
 /// The files that can be converted, by kind: what a picker of files to add offers.
 pub fn input_formats() -> Vec<KindFormats> {
     let converted = |formats: &KindFormats| session::converted(formats.kind);
     openable().into_iter().filter(converted).collect()
+}
+
+/// The kind of the file named `path`, or `None` when files of that name are never converted.
+pub fn kind_of(path: &Path) -> Option<Kind> {
+    kind_of_path(path).and_then(session::bar_kind)
 }
 
 /// Whether the apps offer conversion. Hidden in release builds; `LANTERNA_CONVERT=1` shows it.

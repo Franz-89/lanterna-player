@@ -69,6 +69,16 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 - Not supported: HDR files play tone-mapped to SDR in both video paths (the app gives mpv an 8-bit framebuffer GTK treats as sRGB, and the core sets no HDR option).
 - Real HDR output would need a float or 10-bit framebuffer tagged PQ/BT.2020 through GTK's colour-state API and Wayland colour management (GNOME 48 or later with HDR on, a GTK that enables it, a real HDR screen). None of this can be tested in the VM, so it is not built.
 
+## Transcript of an audio file
+
+The rules are shared (`docs/core-spec.md`). On Linux:
+
+- The **Transcript** button of the audio bar, or the menu entry in the compact window, opens the panel under the player: the window grows downwards. Resizing the window resizes the panel; its height is remembered, except a tiled one. On Wayland the compositor places the window and may give it less height, and the panel takes what is there.
+- A button of the panel opens the spoken language menu and "Translate…" opens the languages. Tab goes from the bar into the panel; arrows, Page, Home, End, Enter, Space and Esc work there. After a mouse click the keys stay with the player.
+- **Save…** opens the system's dialog in the folder of the audio file. The extension of the name decides between plain text and SRT. In the Flatpak a file chosen through the portal is written in place.
+- A screen reader reads the lines and buttons but cannot press them: use the keys. Copy always reports success, since the clipboard reports no failure.
+- The Flatpak transcribes but cannot translate: it has no translation engine (see above). Code: `docs/agent/features/transcript-linux.md`.
+
 ## Pictures
 
 The picture rules are shared (`docs/core-spec.md`). On Linux:

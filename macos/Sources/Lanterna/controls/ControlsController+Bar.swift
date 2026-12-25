@@ -22,6 +22,7 @@ extension ControlsController {
             hasSubtitles: hasSubtitleTracks,
             subtitlesOn: state.subtitleTrack != nil,
             gearOpen: gearOpen,
+            transcriptOpen: window.audioPanel != nil,
             castAvailable: cast.isAvailable && !SourceName.isAddress(state.path ?? ""),
             casting: cast.isActive,
             fullscreen: window.styleMask.contains(.fullScreen),
@@ -34,6 +35,7 @@ extension ControlsController {
 
     func syncBar() {
         view.setCastStatus(CastModel.statusText(cast.session))
+        followCastInTranscript()
         bar.apply(barModel)
         reconcileBarFocus()
         refreshBarTooltip()
@@ -55,6 +57,7 @@ extension ControlsController {
             guard let self else { return }
             toggleGear(byKeyboard: keyboardActivation)
         }
+        bar.onTranscript = { [weak self] in self?.toggleAudioPanel() }
         bar.onPip = { [weak self] in self?.togglePip() }
         bar.volumeMayOpen = { [weak self] in
             guard let self else { return false }

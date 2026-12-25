@@ -27,6 +27,16 @@ import Testing
         #expect(ConvertRules.percent(1) == 100)
     }
 
+    @Test func whatIsScrolledOutOfSightIsFramedOnTheEdge() {
+        let viewport = CGRect(x: 0, y: 60, width: 360, height: 400)
+        func seen(_ y: CGFloat) -> CGRect { ConvertRules.seen(CGRect(x: 10, y: y, width: 100, height: 40), in: viewport) }
+        #expect(seen(100) == CGRect(x: 10, y: 100, width: 100, height: 40))
+        #expect(seen(40) == CGRect(x: 10, y: 60, width: 100, height: 20))
+        #expect(seen(440) == CGRect(x: 10, y: 440, width: 100, height: 20))
+        #expect(seen(-100) == CGRect(x: 10, y: 60, width: 100, height: 0))
+        #expect(seen(900) == CGRect(x: 10, y: 460, width: 100, height: 0))
+    }
+
     @Test func showInFolderFallsBackToTheNearestFolderThatIsThere() {
         let folders: Set<String> = ["/", "/music"]
         func target(_ file: String, there: Set<String> = []) -> ConvertRules.Reveal? {

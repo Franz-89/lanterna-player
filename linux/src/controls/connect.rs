@@ -80,6 +80,9 @@ impl Inner {
                     if i.layer.read(|m| m.panel_open) {
                         return;
                     }
+                    if i.transcript_activate_focused() {
+                        return;
+                    }
                     let focus = i.s.borrow().focus;
                     if let Some(id) = focus {
                         i.activate(id);

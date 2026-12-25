@@ -18,7 +18,7 @@ use super::{clamp_scroll, close_rect, in_viewport, scroll_key_offset, viewport_h
 use crate::controls::Rect;
 use crate::convert::{
     Destination, Failure, Format, Group, Kind, Loss, Notice, Phase, Progress, Quality, Summary,
-    View,
+    View, Warning,
 };
 use crate::theme::{SETTINGS_CONTROL_H, SETTINGS_HEADER_H, SETTINGS_PAD};
 
@@ -128,6 +128,8 @@ pub enum BlockId {
     Folder,
     CannotWrite,
     Warning(Loss),
+    /// What the new files are without, at the end of a batch.
+    Lost(Loss),
     /// Why Convert is greyed.
     Preparing,
     Count,
@@ -889,6 +891,15 @@ impl Page<'_> {
                 let text = self.counted(id, count);
                 self.note(what, BlockKind::Note, text);
             }
+        }
+        // What was warned of before the start, and what only the batch found out.
+        let mut lost = Vec::new();
+        for &(_, loss) in &summary.lost {
+            Warning::count(&mut lost, loss);
+        }
+        for Warning { loss, files } in lost {
+            let text = self.counted(loss_id(loss), files);
+            self.note(BlockId::Lost(loss), BlockKind::Warning, text);
         }
         self.y += SECTION_GAP;
         if needs_folder {

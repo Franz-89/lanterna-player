@@ -136,7 +136,9 @@ impl Tree {
         self.nodes.retain(|(key, role), e| {
             let listed = matches!(
                 key,
-                Key::PlaylistItem(_) | Key::ConvertPart(ConvertPart::Failure(_))
+                Key::PlaylistItem(_)
+                    | Key::ConvertPart(ConvertPart::Failure(_))
+                    | Key::TranscriptLine(_)
             );
             e.exposed || !listed || wanted.contains(&(*key, *role))
         });

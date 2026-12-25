@@ -20,6 +20,8 @@ final class ConvertController: NSObject {
     private var fromStart = false
     /// The open panel already said that the destination cannot be written.
     private var refusedSaid = false
+    /// The picker on screen: there is one at a time.
+    private var shownPicker: NSOpenPanel?
 
     init(controls: ControlsController) {
         self.controls = controls
@@ -105,6 +107,8 @@ final class ConvertController: NSObject {
         guard let converter else { return }
         playbackChanged()
         hold(converter.running())
+        // What was agreed holds for the batch it was asked about.
+        if !converter.busy() { agreed = false }
         guard let panel, let scene = converter.scene() else { return }
         panel.show(scene)
         let refused = scene.blocks.contains { $0.id == "block CannotWrite" }
@@ -142,9 +146,8 @@ final class ConvertController: NSObject {
         let chooser = FilterPopUp(panel: picker, filters: ConvertRules.filters())
         picker.accessoryView = chooser.view
         picker.isAccessoryViewDisclosed = true
-        picker.begin { [weak self] response in
+        present(picker) { [weak self] in
             _ = chooser
-            guard response == .OK else { return }
             self?.added { $0.add(paths: picker.urls.map(\.path)) }
         }
     }
@@ -156,8 +159,7 @@ final class ConvertController: NSObject {
         if controls.hasMedia, let path = controls.info?.path, !SourceName.isAddress(path) {
             picker.directoryURL = URL(fileURLWithPath: path).deletingLastPathComponent()
         }
-        picker.begin { [weak self] response in
-            guard response == .OK else { return }
+        present(picker) { [weak self] in
             self?.added { $0.addFolders(paths: picker.urls.map(\.path)) }
         }
     }
@@ -166,9 +168,20 @@ final class ConvertController: NSObject {
         let picker = folderPicker(.convertChooseFolder)
         picker.canCreateDirectories = true
         if let start { picker.directoryURL = URL(fileURLWithPath: start, isDirectory: true) }
-        picker.begin { [weak self] response in
-            guard response == .OK, let folder = picker.url else { return }
+        present(picker) { [weak self] in
+            guard let folder = picker.url else { return }
             self?.added { $0.setFolder(path: folder.path) }
+        }
+    }
+
+    /// Shows `picker` unless one is on screen already, which comes to the front then, and runs `chosen` when the user
+    /// picks something.
+    private func present(_ picker: NSOpenPanel, chosen: @escaping () -> Void) {
+        if let shownPicker { return shownPicker.makeKeyAndOrderFront(nil) }
+        shownPicker = picker
+        picker.begin { [weak self] response in
+            self?.shownPicker = nil
+            if response == .OK { chosen() }
         }
     }
 
@@ -304,6 +317,18 @@ final class ConvertController: NSObject {
             then()
         }
         return true
+    }
+
+    /// A log out or shut down: a batch is given up without asking, so that nothing holds the session.
+    func giveUp() {
+        // The question holds the end of the app, also when its batch has ended meanwhile.
+        if asking, let sheet = window.attachedSheet { window.endSheet(sheet) }
+        guard converter?.busy() == true else { return }
+        agreed = true
+        // The app removes the unfinished file as it ends. Should it go on after all, the batch ends as a stopped one,
+        // and says so.
+        converter?.cancel()
+        sync()
     }
 
     /// The app ends: a batch is cancelled and its unfinished file removed, and nothing is asked of the session again.

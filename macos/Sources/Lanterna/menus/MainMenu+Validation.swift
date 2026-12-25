@@ -10,7 +10,8 @@ extension MainMenu {
         let info = controls.info
         return MenuFacts(
             hasMedia: controls.hasMedia, loading: player()?.loading ?? false, profile: controls.profile, is360: controls.look.is360,
-            canLevel: controls.look.canLevel, pip: window.isPip, casting: controls.cast.isActive, address: playsAddress,
+            canLevel: controls.look.canLevel, pip: window.isPip, casting: controls.cast.isActive,
+            transcriptOpen: window.audioPanel != nil, address: playsAddress,
             playlistCount: playlistCount, hasPrevious: controls.canStep(forward: false), hasNext: controls.canStep(forward: true),
             slideshow: controls.state.slideshow, canMotion: controls.motionOffered, model: controls.modelState, canRepeatAb: controls.canRepeatAb,
             chapterCount: UInt32(clamping: info?.chapters.count ?? 0),
@@ -61,6 +62,8 @@ extension MainMenu {
         state.hasMedia = controls.hasMedia
         state.loading = player()?.loading ?? false
         state.profile = controls.profile
+        let facts = self.facts
+        state.transcriptOpen = facts.transcriptOpen
         state.audio = items(.audio)
         state.audioCurrent = controls.state.audioTrack
         state.subtitles = items(.subtitle)

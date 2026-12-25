@@ -1,7 +1,7 @@
 //! Where a converted file goes: its name, the temporary file it is written to and the list that
 //! lets a later batch remove what a dead one left.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
@@ -30,6 +30,8 @@ const JOURNAL_TRIES: u32 = 8;
 /// How often, and how far apart, the last rename is tried: a virus scanner may hold the new file.
 const RENAME_TRIES: u32 = 8;
 const RENAME_PAUSE: Duration = Duration::from_millis(40);
+/// How long a journal waits for a folder it lists, on a disk that may come back.
+const AWAY_LIMIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Hands out names in list order, so that a batch always gives the same ones.
 #[derive(Debug, Default)]
@@ -405,7 +407,8 @@ fn clear_dead(dir: &Path) {
 
 /// Removes what a journal lists and was left behind, then the journal itself: the temporary files,
 /// and the claimed names that are still empty. It stays when one of them cannot be removed, so that
-/// a later batch tries again. The caller holds its lock.
+/// a later batch tries again, and while the folder of one is not there, for [`AWAY_LIMIT`] from the
+/// last line of the journal. The caller holds its lock.
 fn clear(file: &mut File, journal: &Path) {
     let text = match read_all(file) {
         Ok(text) => text,
@@ -430,17 +433,34 @@ fn clear(file: &mut File, journal: &Path) {
     let temporary = unfinished
         .iter()
         .filter(|path| path.file_name().is_some_and(is_unfinished_name));
-    let empty = claimed.iter().filter(|path| is_empty_file(path));
-    let mut left = false;
-    for path in temporary.chain(empty).filter(|path| path.is_absolute()) {
-        if let Err(e) = fs::remove_file(path)
+    let listed = temporary
+        .map(|path| (path, false))
+        .chain(claimed.iter().map(|path| (path, true)));
+    // Asked once each: a list may be long and its disk slow to say no.
+    let mut folders = HashMap::new();
+    let (mut left, mut away) = (false, false);
+    for (path, claim) in listed.filter(|(path, _)| path.is_absolute()) {
+        let there = folders
+            .entry(folder(path))
+            .or_insert_with_key(|folder| folder.is_dir());
+        if !*there {
+            away = true;
+        } else if (!claim || is_empty_file(path))
+            && let Err(e) = fs::remove_file(path)
             && e.kind() != io::ErrorKind::NotFound
         {
             log::warn!("convert: cannot remove {}: {e}", path.display());
             left = true;
         }
     }
-    if !left && let Err(e) = fs::remove_file(journal) {
+    let expired = || {
+        let age = file.metadata().and_then(|m| m.modified());
+        age.is_ok_and(|then| then.elapsed().is_ok_and(|age| age > AWAY_LIMIT))
+    };
+    if !left
+        && (!away || expired())
+        && let Err(e) = fs::remove_file(journal)
+    {
         log::warn!("convert: cannot remove {}: {e}", journal.display());
     }
 }

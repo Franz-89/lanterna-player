@@ -21,18 +21,22 @@ use super::process::{
 use super::run::{AskKind, Question, SpeechEvent};
 use super::runtime::{self, Resolution, RuntimeKind};
 use crate::common::download::{FetchError, remove_stale_parts, sha256_file};
+use crate::common::messages::Word;
 
 /// A sentence a run shows; the application words it in the interface language.
 #[derive(Debug, Clone, Copy)]
 pub enum Sentence<'a> {
     /// The question before the download of the recognition: the parts, the total and the folder.
     ConfirmRecognition {
+        /// The words of the question, which the feature that asked chose.
+        question: Word,
         components: &'a [&'static Component],
         folder: &'a Path,
     },
     /// The question before the download of the translation; it also says that the old model goes when
     /// there is one on the disk.
     ConfirmTranslation {
+        question: Word,
         components: &'a [&'static Component],
         folder: &'a Path,
     },
@@ -266,6 +270,6 @@ impl EnginePlan {
 }
 
 #[cfg(test)]
-pub(super) mod fake;
+pub(crate) mod fake;
 #[cfg(test)]
 mod tests;

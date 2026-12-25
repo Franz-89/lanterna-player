@@ -213,7 +213,7 @@ fn an_input_that_could_not_be_read_is_told_from_a_damaged_one() {
         "Input/output error",
         "Invalid argument",
     ] {
-        let said = read_error(demuxing(reason).as_bytes());
+        let said = read_error(demuxing(reason).as_bytes(), &[]);
         assert_eq!(said.as_deref(), Some(reason));
     }
     // What damaged content gives, which is converted as far as it goes.
@@ -222,11 +222,11 @@ fn an_input_that_could_not_be_read_is_told_from_a_damaged_one() {
         "Cannot allocate memory",
         "Not yet implemented in FFmpeg, patches welcome",
     ] {
-        assert_eq!(read_error(demuxing(reason).as_bytes()), None);
+        assert_eq!(read_error(demuxing(reason).as_bytes(), &[]), None);
     }
     let named = b"[out#0/wav @ 01] Error during demuxing: Permission denied\n\
         file:a] Error during demuxing: x.flac: Invalid data found\n";
-    assert_eq!(read_error(named), None);
+    assert_eq!(read_error(named, &[]), None);
 }
 
 #[test]
@@ -928,4 +928,28 @@ fn the_pictures_of_a_run_are_told_and_may_end_it() {
         told.last().is_some_and(|&time| time > 0.5 && time < 0.6),
         "{told:?}"
     );
+}
+
+#[test]
+fn an_older_ffmpeg_says_a_read_error_after_the_name_of_the_input() {
+    // A name with the words of a failure in it.
+    let input = "file:/m/Input/output error: Permission denied.flac";
+    let args = ["-i", input, "-vn", "file:/m/out.wav"].map(OsString::from);
+    for reason in ["Input/output error", "Permission denied", "I/O error"] {
+        let said = format!("{input}: {reason}\r\n[flac @ 02] invalid residual\r\n");
+        let said = read_error(said.as_bytes(), &args);
+        assert_eq!(said.as_deref(), Some(reason));
+    }
+    for other in [
+        // Damaged content.
+        format!("{input}: Invalid data found when processing input\n"),
+        // The name alone, or as a part of another line.
+        format!("{input}\n"),
+        format!("Error opening input file {input}: x\n"),
+        format!("[flac @ 02] {input}: Input/output error\n"),
+        // Not the input.
+        "file:/m/out.wav: Input/output error\n".to_string(),
+    ] {
+        assert_eq!(read_error(other.as_bytes(), &args), None, "{other}");
+    }
 }

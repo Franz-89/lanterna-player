@@ -172,6 +172,10 @@ impl Bar {
                 ..Widget::new(WidgetId::Total, label())
             },
             Widget::new(
+                WidgetId::Transcript,
+                icon(Icon::Transcript, PANEL_ICON_SIZE),
+            ),
+            Widget::new(
                 WidgetId::Subtitles,
                 icon(Icon::ClosedCaption, PANEL_ICON_SIZE),
             ),

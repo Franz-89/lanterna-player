@@ -656,3 +656,21 @@ fn a_copy_is_no_bigger_than_its_source() {
     };
     assert_eq!(work.bytes, Some(1000 + ROOM));
 }
+
+#[test]
+fn a_step_by_hand_is_what_the_batch_runs() {
+    let step = |format| {
+        let choice = Choice {
+            format,
+            quality: Quality::High,
+        };
+        crate::convert::ffmpeg_step(&song(), choice, &caps())
+    };
+    let planned = work(&song());
+    let Task::Ffmpeg(args) = planned.task else {
+        panic!("{planned:?}");
+    };
+    assert_eq!(step(Format::Wav), Some((planned.lane, Some(args))));
+    // What a batch does not convert has no step.
+    assert_eq!(step(Format::Jpg), None);
+}

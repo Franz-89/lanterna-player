@@ -77,12 +77,16 @@ impl Platform for WindowsPlatform {
 
     fn text(&self, sentence: Sentence) -> String {
         match sentence {
-            Sentence::ConfirmRecognition { components, folder } => {
-                texts::confirm_recognition(&strings::word, components, folder)
-            }
-            Sentence::ConfirmTranslation { components, folder } => {
-                translate::confirm_text(components, folder)
-            }
+            Sentence::ConfirmRecognition {
+                question,
+                components,
+                folder,
+            } => texts::confirm_recognition(&strings::word, question, components, folder),
+            Sentence::ConfirmTranslation {
+                question,
+                components,
+                folder,
+            } => translate::confirm_text(question, components, folder),
             // Every PC has an engine to download; this is for a release that has not published it.
             Sentence::NoTranslationEngine => strings::text(Key::SpeechErrorUnavailable).to_string(),
             Sentence::CannotTranslate { why, .. } => translate::unavailable_reason_text(why),

@@ -61,6 +61,7 @@ pub(crate) fn block_code(id: BlockId) -> i32 {
         BlockId::SoundOnly(kind) => 40 + group(kind),
         BlockId::Quality(kind) => 50 + group(kind),
         BlockId::Warning(loss) => 60 + loss as i32,
+        BlockId::Lost(loss) => 80 + loss as i32,
     }
 }
 

@@ -99,6 +99,63 @@ final class ConvertViewTests: XCTestCase {
         XCTAssertTrue(before.first === elements.first)
     }
 
+    /// A batch that runs with files that failed, as no converter without tools can get to.
+    private func failedScene(share: Double) -> ConvertScene {
+        func part(_ id: String, _ kind: ConvertPartKind, y: Double, text: String, detail: String = "") -> ConvertScenePart {
+            ConvertScenePart(
+                id: id, kind: kind, rect: LayoutRect(x: 20, y: y, width: 320, height: 56), text: text, detail: detail,
+                name: text, selected: false, enabled: true, primary: false, hovered: false, pressed: false,
+                focused: false, joined: false)
+        }
+        return ConvertScene(
+            title: "Convert", failuresName: "Failed files",
+            viewport: LayoutRect(x: 0, y: 64, width: 360, height: 700), scroll: 0, maxScroll: 40,
+            parts: [
+                part("part Close", .close, y: 12, text: "Close"),
+                part("part Failure(0)", .failure, y: 120, text: "a.mp3", detail: "The file is missing."),
+                // Below the viewport.
+                part("part Failure(1)", .failure, y: 900, text: "b.mp3", detail: "The disk is full."),
+            ],
+            blocks: [
+                ConvertSceneBlock(
+                    id: "block Progress", kind: .progress(share: share),
+                    rect: LayoutRect(x: 20, y: 80, width: 320, height: 8), text: "Progress", shown: "Progress")
+            ],
+            order: ["part Close", "block Progress", "part Failure(0)", "part Failure(1)"], frames: [], focus: nil)
+    }
+
+    func testFailuresAreAListAndTheProgressFollows() throws {
+        let (window, panel) = mountTestPanel(ConvertPanelView(scene: failedScene(share: 0.25)))
+        // A window made in code is otherwise released by closing it, a second time when the test lets go of it.
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = panel.content
+        func paint() throws {
+            content.cacheDisplay(
+                in: content.bounds, to: try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds)))
+        }
+        let elements = try XCTUnwrap(content.accessibilityChildren() as? [ConvertElement])
+        XCTAssertEqual(elements.map(\.id), ["part Close", "block Progress", "failures"])
+        // The close button stands above the viewport, so its frame is not cut to it.
+        let close = content.screenFrame(of: CGRect(x: 20, y: 12, width: 320, height: 56))
+        XCTAssertEqual(elements[0].accessibilityFrame(), close)
+        let bar = elements[1]
+        XCTAssertEqual(bar.accessibilityRole(), .progressIndicator)
+        XCTAssertEqual(bar.accessibilityValue() as? NSNumber, 25)
+        let list = elements[2]
+        XCTAssertEqual(list.accessibilityRole(), .list)
+        XCTAssertEqual(list.accessibilityLabel(), "Failed files")
+        let items = try XCTUnwrap(list.accessibilityChildren() as? [ConvertElement])
+        XCTAssertEqual(items.map { $0.accessibilityLabel() }, ["a.mp3", "b.mp3"])
+        // The one scrolled out of sight is framed on the edge of the viewport, not below the panel.
+        let edge = content.screenFrame(of: CGRect(x: 20, y: 764, width: 320, height: 0))
+        XCTAssertEqual(items.last?.accessibilityFrame(), edge)
+        try paint()
+        panel.show(failedScene(share: 0.5))
+        XCTAssertEqual(bar.accessibilityValue() as? NSNumber, 50)
+        try paint()
+    }
+
     func testThePanelTakesTheSettingsPlaceAndSaysWhenItLeaves() throws {
         let window = PlayerWindow()
         defer { window.close() }

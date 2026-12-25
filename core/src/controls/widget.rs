@@ -14,6 +14,8 @@ pub enum WidgetId {
     Elapsed,
     Seek,
     Total,
+    /// The compact window: opens or closes the text of the speech.
+    Transcript,
     Subtitles,
     /// Pictures: switches between the whole picture and its actual size.
     Zoom,
@@ -57,7 +59,7 @@ pub enum WidgetId {
 
 impl WidgetId {
     /// The controls of the bar, in the order that decides which one takes the focus of a control that goes away.
-    pub const BAR: [WidgetId; 24] = [
+    pub const BAR: [WidgetId; 25] = [
         WidgetId::Previous,
         WidgetId::PlayPause,
         WidgetId::Next,
@@ -66,6 +68,7 @@ impl WidgetId {
         WidgetId::Elapsed,
         WidgetId::Seek,
         WidgetId::Total,
+        WidgetId::Transcript,
         WidgetId::Subtitles,
         WidgetId::Zoom,
         WidgetId::Rotate,
@@ -107,6 +110,7 @@ impl WidgetId {
         matches!(
             self,
             Self::Subtitles
+                | Self::Transcript
                 | Self::Motion
                 | Self::Slideshow
                 | Self::Info

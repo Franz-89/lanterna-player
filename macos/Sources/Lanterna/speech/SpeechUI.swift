@@ -46,6 +46,9 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     func shutdown() { controller?.shutdown() }
 
+    /// The core's controller: the transcript panel talks to it directly.
+    var core: SpeechController? { controller }
+
     // MARK: What the player reports (any thread)
 
     func opening() { controller?.opening() }
@@ -59,7 +62,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     func loaded(_ info: MediaInfo) {
         controller?.loaded(media: SpeechMedia(
             path: info.path, duration: info.duration,
-            speech: info.profile.speech, tracks: info.tracks))
+            speech: info.profile.speech, transcript: info.profile.transcript, tracks: info.tracks))
     }
 
     func tracksChanged(_ tracks: [Track]) { controller?.tracksChanged(tracks: tracks) }
@@ -122,6 +125,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         merged.speechTurboRtf = speech.speechTurboRtf
         merged.translateAuto = speech.translateAuto
         merged.translateNeverAsk = speech.translateNeverAsk
+        merged.transcriptLanguage = speech.transcriptLanguage
         return merged
     }
 
@@ -195,6 +199,14 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     func workingChanged(visible: Bool) {
         DispatchQueue.main.async { [self] in controls.setWorking(visible) }
+    }
+
+    func transcriptChanged(anotherFile: Bool) {
+        DispatchQueue.main.async { [self] in controls.transcript.changed(anotherFile: anotherFile) }
+    }
+
+    func transcriptAnnounce(text: String) {
+        DispatchQueue.main.async { [self] in Announcer.say(text, from: controls.view) }
     }
 
     /// The questions that are on screen (main thread).

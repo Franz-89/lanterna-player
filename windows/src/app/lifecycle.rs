@@ -75,6 +75,8 @@ impl App {
             working_timer: false,
             win,
             audio_resize_start: None,
+            panel_drag: None,
+            in_move_loop: false,
             center_first_video,
             video_fit_pending: None,
             integrations: integrations::Integrations::default(),
@@ -83,6 +85,7 @@ impl App {
             remote: crate::phone_remote::PhoneRemote::default(),
             speech,
             subtitle_sync: crate::tracks::sync::SubtitleUi::default(),
+            transcript: crate::transcript::TranscriptUi::new(),
             pending_menu: None,
             menu_open: false,
             repeat: Repeat::Off,
@@ -441,6 +444,12 @@ impl App {
             let dir = self.config_dir.clone();
             self.engine.run("save audio width", move |_| {
                 lanterna_core::common::audio_window::save_width(&dir, width)
+            });
+        }
+        if let Some(height) = self.win.panel_remembered {
+            let dir = self.config_dir.clone();
+            self.engine.run("save audio panel height", move |_| {
+                lanterna_core::common::audio_window::save_panel_height(&dir, height)
             });
         }
     }
