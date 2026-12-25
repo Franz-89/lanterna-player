@@ -171,8 +171,7 @@ fn a_wav_is_skipped() {
 
 fn cover(codec: &str) -> Option<Cover> {
     Some(Cover {
-        ff_index: Some(1),
-        nth: 0,
+        stream: Some("0:1".into()),
         codec: codec.into(),
     })
 }
@@ -188,7 +187,7 @@ fn arguments(facts: &MediaFacts, format: Format) -> (Vec<String>, Option<String>
     };
     let (args, picture) = match work.task {
         Task::Ffmpeg(args) => (args, None),
-        Task::FfmpegWithPicture { args, picture } => (args, Some(picture.stream)),
+        Task::FfmpegFed { args, picture, .. } => (args, picture.map(|p| p.stream)),
     };
     let args = args.into_iter().map(|a| a.into_string().unwrap()).collect();
     (args, picture, work.lost)
@@ -236,15 +235,26 @@ fn a_picture_a_format_refuses_is_reported_lost() {
 }
 
 #[test]
-fn an_attachment_without_a_number_is_taken_by_its_place() {
+fn a_picture_ffmpeg_does_not_see_is_reported_lost() {
     let mut facts = song();
     facts.cover = cover("png");
-    facts.cover.as_mut().unwrap().ff_index = None;
-    let (args, ..) = arguments(&facts, Format::Mp3);
-    assert!(
-        holds(&args, &["-map", "0:disp:attached_pic:0?"]),
-        "{args:?}"
-    );
+    facts.cover.as_mut().unwrap().stream = None;
+    for &format in Format::all_for(Kind::Audio) {
+        if format != Format::Flac {
+            assert_eq!(arguments(&facts, format).2, [Loss::Cover], "{format:?}");
+        }
+    }
+}
+
+/// The tags set through the metadata file.
+fn fed(facts: &MediaFacts, format: Format) -> Vec<(String, String)> {
+    let Plan::Work(work) = plan_at(facts, format, Quality::Medium) else {
+        panic!("{format:?}");
+    };
+    match work.task {
+        Task::Ffmpeg(_) => Vec::new(),
+        Task::FfmpegFed { tags, .. } => tags,
+    }
 }
 
 #[test]
@@ -284,25 +294,83 @@ fn ogg_keeps_its_tags_on_the_stream() {
 fn a_comment_kept_by_language_gets_its_plain_name() {
     let mut facts = song();
     facts.media.container = Container::Mp3;
-    facts.tags = vec![tag("comment-eng", "a=b\nc"), tag("lyrics-xxx", "la")];
+    facts.tags = vec![tag("comment-eng", "a=b"), tag("lyrics-XXX", "la")];
+    let plain = [tag("comment", "a=b"), tag("lyrics", "la")];
     for format in [Format::M4a, Format::Flac, Format::Opus] {
         let (args, _, lost) = arguments(&facts, format);
         assert!(lost.is_empty(), "{format:?}: {lost:?}");
-        for pair in ["comment=a=b\nc", "comment-eng=", "lyrics=la", "lyrics-xxx="] {
-            assert!(holds(&args, &["-metadata", pair]), "{format:?}: {pair}");
+        assert_eq!(fed(&facts, format), plain, "{format:?}");
+        assert!(holds(&args, &["-map_metadata", "1", "-map_metadata", "0"]));
+        for name in ["comment-eng=", "lyrics-XXX="] {
+            assert!(holds(&args, &["-metadata", name]), "{format:?}: {name}");
         }
     }
     // A WAV has a place for the comment only.
     assert_eq!(arguments(&facts, Format::Wav).2, [Loss::Tags]);
     // ID3 writes them as it read them.
     let (args, ..) = arguments(&facts, Format::Aiff);
-    assert!(!holds(&args, &["-metadata"]), "{args:?}");
+    assert!(fed(&facts, Format::Aiff).is_empty() && !holds(&args, &["-metadata"]));
+}
 
-    // Too long for a command line: a format without the name by language loses it.
-    facts.tags = vec![tag("lyrics-eng", &"a".repeat(40_000))];
+#[test]
+fn no_text_of_a_tag_is_on_the_command_line() {
+    let mut facts = song();
+    facts.media.container = Container::Mp3;
+    let name = format!("comment-{}-eng", "d".repeat(40_000));
+    facts.tags = vec![
+        tag(&name, &"\"".repeat(40_000)),
+        tag("lyrics-eng", &"b".repeat(40_000)),
+        tag("title", &"\u{e0}".repeat(40_000)),
+    ];
+    for format in [Format::M4a, Format::Flac, Format::Opus, Format::Wav] {
+        let (args, ..) = arguments(&facts, format);
+        let length: usize = args.iter().map(String::len).sum();
+        assert!(length < 1_000, "{format:?}: {length}");
+    }
+}
+
+#[test]
+fn only_a_text_that_is_said_elsewhere_is_no_loss() {
+    let mut facts = song();
+    facts.media.container = Container::Mp3;
+    facts.tags = vec![tag("comment-eng", "hello"), tag("comment-ita", "ciao")];
     assert_eq!(arguments(&facts, Format::M4a).2, [Loss::Tags]);
-    let (args, _, lost) = arguments(&facts, Format::Flac);
-    assert!(lost.is_empty() && !holds(&args, &["-metadata"]));
+    assert_eq!(fed(&facts, Format::M4a), [tag("comment", "hello")]);
+    assert!(arguments(&facts, Format::Flac).2.is_empty());
+    facts.tags = vec![tag("date", "2001"), tag("YEAR", "2001")];
+    assert!(arguments(&facts, Format::M4a).2.is_empty());
+}
+
+#[test]
+fn other_names_of_the_usual_tags_get_the_usual_one() {
+    let mut facts = song();
+    facts.media.container = Container::Mp4;
+    facts.tags = vec![
+        tag("UNSYNCEDLYRICS", "la"),
+        tag("YEAR", "2001"),
+        tag("comment-My note-eng", "note"),
+    ];
+    let usual = [
+        tag("comment", "note"),
+        tag("lyrics", "la"),
+        tag("date", "2001"),
+    ];
+    assert_eq!(fed(&facts, Format::M4a), usual);
+    assert!(arguments(&facts, Format::M4a).2.is_empty());
+    assert_eq!(fed(&facts, Format::Flac), [tag("comment", "note")]);
+    assert_eq!(fed(&facts, Format::Mp3), usual[1..]);
+    assert_eq!(arguments(&facts, Format::Wav).2, [Loss::Tags]);
+}
+
+#[test]
+fn what_is_not_ascii_is_set_from_what_was_read() {
+    let mut facts = song();
+    facts.tags = vec![tag("TITLE", "Citt\u{e0}"), tag("artist", "Plain")];
+    assert_eq!(fed(&facts, Format::Mp3), [tag("TITLE", "Citt\u{e0}")]);
+    assert!(arguments(&facts, Format::Mp3).2.is_empty());
+    // A byte that could not be read is told of.
+    facts.tags = vec![tag("genre", "R\u{fffd}ck")];
+    assert_eq!(arguments(&facts, Format::Mp3).2, [Loss::Tags]);
 }
 
 #[test]

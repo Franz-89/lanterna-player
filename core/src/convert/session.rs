@@ -16,7 +16,7 @@ use super::plan::{Loss, Plan, Task, plan_media};
 use super::read::{MediaFacts, is_address};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
 use crate::common::util::{canonical_media_path, folder, is_writable, lock};
-use crate::media::formats::{MediaKind, kind_of_path};
+use crate::media::formats::kind_of_path;
 
 mod reading;
 #[cfg(test)]
@@ -666,12 +666,7 @@ impl Writer for Known {
 
 /// The kind of a file that can be converted.
 fn convertible(path: &Path) -> Option<Kind> {
-    match kind_of_path(path)? {
-        MediaKind::Audio => Some(Kind::Audio),
-        MediaKind::Image => Some(Kind::Picture),
-        MediaKind::Video => Some(Kind::Video),
-        MediaKind::Model => None,
-    }
+    kind_of_path(path)?.converted_as()
 }
 
 fn canonical(folder: &Path) -> PathBuf {

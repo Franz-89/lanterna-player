@@ -4,7 +4,7 @@ use std::ffi::OsString;
 
 use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
-use super::read::{AudioFacts, MediaFacts, USUAL_TAGS, tag_name};
+use super::read::{AudioFacts, MediaFacts, USUAL_TAGS, usual_tag};
 use super::{Choice, Format, Quality, Refusal};
 use crate::cast::media::{AudioCodec, Container};
 
@@ -15,8 +15,8 @@ mod tests;
 const WAV_TAGS: [&str; 7] = [
     "title", "artist", "album", "track", "date", "genre", "comment",
 ];
-/// The longest text given to `ffmpeg` on its command line, which Windows bounds.
-const LONGEST_ARGUMENT: usize = 30_000;
+/// The longest name of a tag that is removed on the command line, which Windows bounds.
+const LONGEST_NAME: usize = 200;
 /// Room in an estimate for headers, tags and the padding of an encoder.
 const OVERHEAD: u64 = 64 * 1024;
 
@@ -407,10 +407,7 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
         facts.chapters > 0 && matches!(format, Format::Flac | Format::Ogg | Format::Wav);
     let cover = facts.cover.as_ref().and_then(|cover| {
         let mime = cover::mime(&cover.codec).filter(|_| cover::keeps(format, &cover.codec))?;
-        let stream = match cover.ff_index {
-            Some(index) => format!("0:{index}"),
-            None => format!("0:disp:attached_pic:{}?", cover.nth),
-        };
+        let stream = cover.stream.clone()?;
         Some(Picture { stream, mime })
     });
     // Opus and OGG take theirs as a tag, which a metadata file brings.
@@ -419,6 +416,7 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
         _ => (None, cover),
     };
     let tags = tags(facts, format);
+    let fed = tagged.is_some() || !tags.set.is_empty();
     let mut lost = Vec::new();
     let cover_lost = facts.cover.is_some() && tagged.is_none() && copied.is_none();
     lost.extend(cover_lost.then_some(Loss::Cover));
@@ -429,7 +427,7 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
 
     let mut args: Vec<OsString> = Vec::new();
     let mut add = |values: &[&str]| args.extend(values.iter().map(OsString::from));
-    if tagged.is_some() {
+    if fed {
         add(&["-f", "ffmetadata", "-i", "pipe:0"]);
     }
     add(&["-map", &format!("0:{}", sound_facts.ff_index)]);
@@ -441,8 +439,14 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
         Container::Ogg => format!("0:s:a:{chosen}"),
         _ => "0".into(),
     };
+    // The first to give a tag wins.
+    if !tags.set.is_empty() {
+        add(&["-map_metadata", "1"]);
+    }
     add(&["-map_metadata", &origin]);
-    if tagged.is_some() {
+    // Ogg writes what its stream says before what the file says, and the stream would otherwise
+    // keep what the source's says.
+    if fed && matches!(format, Format::Opus | Format::Ogg) {
         add(&["-map_metadata:s:a", "1:g"]);
     }
     if copied.is_none() {
@@ -456,8 +460,8 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
         // The kind of picture, which ID3 and FLAC read from here.
         add(&["-metadata:s:v", "comment=Cover (front)"]);
     }
-    for value in &tags.args {
-        add(&["-metadata", value]);
+    for name in &tags.dropped {
+        add(&["-metadata", &format!("{name}=")]);
     }
     add(&["-threads", "1"]);
     args.extend(muxer_args(format).iter().map(OsString::from));
@@ -466,53 +470,100 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice) -> Plan {
         lost,
         seconds: facts.media.duration,
         bytes,
-        task: match tagged {
-            Some(picture) => Task::FfmpegWithPicture { args, picture },
-            None => Task::Ffmpeg(args),
+        task: if fed {
+            Task::FfmpegFed {
+                args,
+                tags: tags.set,
+                picture: tagged,
+            }
+        } else {
+            Task::Ffmpeg(args)
         },
     })
 }
 
 /// What becomes of the tags of a source.
 struct Tags {
-    /// `name=value` pairs to set besides those `ffmpeg` carries over; an empty value removes.
-    args: Vec<String>,
+    /// Those to set over what `ffmpeg` carries over.
+    set: Vec<(String, String)>,
+    /// The names to leave out.
+    dropped: Vec<String>,
     /// Some of the usual tags will not be in the new file.
     lost: bool,
 }
 
-/// A comment or lyrics that ID3 keeps by language get their plain name, except where ID3 is
-/// written again; then what `format` has no place for is looked for.
+/// A tag under another name than the usual one gets that name where `format` needs it. What is
+/// not ASCII is set from what the reader decoded, as `ffmpeg` copies bytes that are no UTF-8 as
+/// they are. Then what `format` has no place for is looked for.
 fn tags(facts: &MediaFacts, format: Format) -> Tags {
-    let id3 = matches!(format, Format::Mp3 | Format::Aiff);
-    let mut args = Vec::new();
-    let mut renamed = Vec::new();
-    for plain in ["comment", "lyrics"] {
-        if id3 || facts.tags.iter().any(|(name, _)| name == plain) {
-            continue;
-        }
-        let by_language = facts
-            .tags
-            .iter()
-            .find(|(name, value)| tag_name(name) == plain && value.len() <= LONGEST_ARGUMENT);
-        if let Some((name, value)) = by_language {
-            args.extend([format!("{plain}={value}"), format!("{name}=")]);
-            renamed.push(plain);
-        }
-    }
     let held: &[&str] = match format {
         Format::Wav => &WAV_TAGS,
         _ => &USUAL_TAGS,
     };
-    let lost = facts.tags.iter().any(|(name, _)| {
-        let tag = tag_name(name);
-        // By its language, only ID3 and the formats of Vorbis comments and FLAC keep it.
-        let named = name == tag
-            || renamed.contains(&tag)
-            || !matches!(format, Format::M4a | Format::Alac | Format::Wav);
-        !held.contains(&tag) || !named
+    // Whether `format` writes a tag under `name` so that it says the same.
+    let writes = |name: &str, tag: &str| {
+        name.eq_ignore_ascii_case(tag)
+            || !matches!(format, Format::M4a | Format::Alac | Format::Wav)
+    };
+    let mut set = Vec::new();
+    let mut dropped = Vec::new();
+    let mut renamed = Vec::new();
+    for tag in ["comment", "lyrics", "date"] {
+        if facts.tags.iter().any(|(n, _)| n.eq_ignore_ascii_case(tag)) {
+            continue;
+        }
+        let other = facts
+            .tags
+            .iter()
+            .enumerate()
+            .filter(|(_, (name, _))| {
+                usual_tag(name) == Some(tag)
+                    // ID3 writes languages as it read them, Vorbis comments their own names.
+                    && match name.contains('-') {
+                        true => !matches!(format, Format::Mp3 | Format::Aiff),
+                        false => !matches!(format, Format::Flac | Format::Opus | Format::Ogg),
+                    }
+            })
+            // One without a description first.
+            .min_by_key(|(_, (name, _))| name.matches('-').count() > 1);
+        if let Some((at, (name, value))) = other {
+            renamed.push(at);
+            set.push((tag.to_string(), value.clone()));
+            // `=` would end the name on the command line.
+            if name.len() <= LONGEST_NAME && !name.contains('=') {
+                dropped.push(name.clone());
+            }
+        }
+    }
+    // The reader has the tags of the first stream of an Ogg file only.
+    let several = facts.media.container == Container::Ogg && facts.audio.len() > 1;
+    for (at, (name, value)) in facts.tags.iter().enumerate() {
+        if !several && !value.is_ascii() && !renamed.contains(&at) {
+            set.push((name.clone(), value.clone()));
+        }
+    }
+    let kept: Vec<bool> = facts
+        .tags
+        .iter()
+        .enumerate()
+        .map(|(at, (name, _))| {
+            usual_tag(name).is_some_and(|tag| {
+                held.contains(&tag) && (renamed.contains(&at) || writes(name, tag))
+            })
+        })
+        .collect();
+    // One that says what a kept one says is not lost.
+    let said = |tag, value: &String| {
+        facts
+            .tags
+            .iter()
+            .zip(&kept)
+            .any(|((name, other), &kept)| kept && usual_tag(name) == tag && other == value)
+    };
+    let lost = facts.tags.iter().zip(&kept).any(|((name, value), &kept)| {
+        value.contains(char::REPLACEMENT_CHARACTER) || !kept && !said(usual_tag(name), value)
     });
-    Tags { args, lost }
+    Tags { set, dropped, lost }
 }
 
 /// The estimate for a file holding `sound`, from the duration; `None` without one worth trusting.

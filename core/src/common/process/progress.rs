@@ -176,15 +176,15 @@ pub(crate) fn run_progress(
     cancel: &AtomicBool,
     on_time: &(dyn Fn(f64) + Sync),
 ) -> Result<(), String> {
-    run_progress_fed(program, args, None, stall, cancel, on_time)
+    run_progress_fed(program, args, &[], stall, cancel, on_time)
 }
 
-/// Like [`run_progress`], and `input`, when there is one, is written to the standard input of
-/// ffmpeg, for an argument `pipe:0`.
+/// Like [`run_progress`], and the parts of `input`, when there are some, are written one after
+/// the other to the standard input of ffmpeg, for an argument `pipe:0`.
 pub(crate) fn run_progress_fed(
     program: &Path,
     args: &[OsString],
-    input: Option<Arc<[u8]>>,
+    input: &[Arc<[u8]>],
     stall: Duration,
     cancel: &AtomicBool,
     on_time: &(dyn Fn(f64) + Sync),
@@ -196,8 +196,8 @@ pub(crate) fn run_progress_fed(
     cmd.args(LEADING)
         .args(args)
         .stdin(match input {
-            Some(_) => Stdio::piped(),
-            None => Stdio::null(),
+            [] => Stdio::null(),
+            _ => Stdio::piped(),
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -209,9 +209,10 @@ pub(crate) fn run_progress_fed(
     let out = child.0.stdout.take().ok_or("no stdout")?;
     let err = child.0.stderr.take().ok_or("no stderr")?;
     // On a thread: ffmpeg may not take it all before it has something to say.
-    let feeding = input.zip(child.0.stdin.take()).map(|(input, mut stdin)| {
+    let feeding = child.0.stdin.take().map(|mut stdin| {
+        let input = input.to_vec();
         // It fails only when ffmpeg has ended, which says why itself.
-        thread::spawn(move || stdin.write_all(&input))
+        thread::spawn(move || input.iter().try_for_each(|part| stdin.write_all(part)))
     });
     let (send, reports) = mpsc::channel();
     let out_thread = thread::spawn(move || read_progress(out, &send));

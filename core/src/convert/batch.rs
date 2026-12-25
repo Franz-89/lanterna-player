@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use super::cover::Pictures;
+use super::cover::{self, Pictures};
 use super::lanes::{self, Limits, Need};
 use super::output::{Journal, Names, Reservation, Unfinished};
 use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
@@ -150,21 +150,33 @@ impl Writer for Ffmpeg {
         let program = self.program()?;
         let stall = stall_limit(fs::metadata(source).map_or(0, |m| m.len()));
         let mut lost = Vec::new();
-        let (between, input) = match task {
-            Task::Ffmpeg(args) => (args, None),
-            Task::FfmpegWithPicture { args, picture } => {
-                let (file, taken) = self
-                    .pictures
-                    .metadata(program, source, picture, stall, cancel)?;
-                lost.extend((!taken).then_some(Loss::Cover));
-                (args, Some(file))
+        let mut input: Vec<Arc<[u8]>> = Vec::new();
+        let between = match task {
+            Task::Ffmpeg(args) => args,
+            Task::FfmpegFed {
+                args,
+                tags,
+                picture,
+            } => {
+                match picture {
+                    Some(picture) => {
+                        let (file, taken) = self
+                            .pictures
+                            .metadata(program, source, picture, stall, cancel)?;
+                        lost.extend((!taken).then_some(Loss::Cover));
+                        input.push(file);
+                    }
+                    None => input.push(cover::NO_PICTURE.as_bytes().into()),
+                }
+                input.push(cover::metadata_lines(tags).into_bytes().into());
+                args
             }
         };
         let mut args = vec![OsString::from("-i"), file_arg(source)];
         args.extend_from_slice(between);
         args.push(file_arg(output));
-        let run = match input {
-            None => run_progress(program, &args, stall, cancel, on_time),
+        let run = match input.as_slice() {
+            [] => run_progress(program, &args, stall, cancel, on_time),
             input => run_progress_fed(program, &args, input, stall, cancel, on_time),
         };
         run.map_err(|error| match error.as_str() {

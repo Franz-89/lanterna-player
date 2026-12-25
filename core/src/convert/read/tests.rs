@@ -82,8 +82,7 @@ fn a_song_gives_codec_rate_channels_and_cover() {
         assert_eq!(
             facts.cover,
             Some(Cover {
-                ff_index: Some(1),
-                nth: 0,
+                stream: Some("0:1".into()),
                 codec: "mjpeg".into()
             })
         );

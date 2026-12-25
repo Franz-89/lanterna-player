@@ -49,11 +49,12 @@ pub struct Work {
 pub enum Task {
     /// The arguments of `ffmpeg` between the input and the output.
     Ffmpeg(Vec<OsString>),
-    /// The same, where `args` also read a metadata file from the standard input, made of a
-    /// picture of the source.
-    FfmpegWithPicture {
+    /// The same, where `args` also read a metadata file from the standard input, holding `tags`
+    /// and, made of a picture of the source, its cover.
+    FfmpegFed {
         args: Vec<OsString>,
-        picture: Picture,
+        tags: Vec<(String, String)>,
+        picture: Option<Picture>,
     },
 }
 

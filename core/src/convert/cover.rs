@@ -3,25 +3,31 @@
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Read};
 use std::path::Path;
+use std::process::ChildStdout;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::{Failure, Format};
-use crate::common::process::{CANCELLED, file_arg, run_pipe_cancellable};
+use crate::common::priority;
+use crate::common::process::{CANCELLED, children, file_arg, run_pipe_spawned};
 use crate::common::util::lock;
 
 #[cfg(test)]
 mod tests;
 
 /// The largest picture that is put in a comment.
-const LIMIT: u64 = 10 * 1024 * 1024;
+const LIMIT: u64 = 32 * 1024 * 1024;
+/// The most the metadata files remembered may take together; one of a picture of [`LIMIT`] takes
+/// some 45 MiB.
+const BUDGET: usize = 64 * 1024 * 1024;
 /// How many pictures are remembered.
 const REMEMBERED: usize = 8;
-/// A metadata file that says nothing, for a picture that could not be taken.
-const NO_PICTURE: &str = ";FFMETADATA1\n";
+/// What a metadata file starts with; alone it says nothing.
+pub(crate) const NO_PICTURE: &str = ";FFMETADATA1\n";
 
 /// A picture that goes into the new file through a metadata file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,14 +105,30 @@ pub(crate) fn metadata_file(picture: &str) -> String {
     let mut text = String::with_capacity(picture.len() + 64);
     text.push_str(NO_PICTURE);
     text.push_str("METADATA_BLOCK_PICTURE=");
-    for c in picture.chars() {
+    escape(&mut text, picture);
+    text.push('\n');
+    text
+}
+
+/// The lines of a metadata file that set `tags`.
+pub(crate) fn metadata_lines(tags: &[(String, String)]) -> String {
+    let mut text = String::new();
+    for (name, value) in tags {
+        escape(&mut text, name);
+        text.push('=');
+        escape(&mut text, value);
+        text.push('\n');
+    }
+    text
+}
+
+fn escape(text: &mut String, part: &str) {
+    for c in part.chars() {
         if matches!(c, '=' | ';' | '#' | '\\' | '\n' | '\r') {
             text.push('\\');
         }
         text.push(c);
     }
-    text.push('\n');
-    text
 }
 
 /// The width and height a PNG or JPEG says it has; zeros, for unknown, for any other picture.
@@ -135,15 +157,15 @@ fn dimensions(image: &[u8]) -> (u32, u32) {
     (0, 0)
 }
 
-/// A picture and its metadata file.
-type Made = (Vec<u8>, Arc<[u8]>);
+/// What tells a picture from another, without keeping it: its length, a hash and its type.
+type Picked = (usize, u64, &'static str);
 
 /// The metadata files of the pictures taken so far, so that the songs of an album that share one
 /// have it encoded once.
 #[derive(Default)]
 pub(crate) struct Pictures {
     /// The latest last.
-    made: Mutex<VecDeque<Made>>,
+    made: Mutex<VecDeque<(Picked, Arc<[u8]>)>>,
 }
 
 impl Pictures {
@@ -174,11 +196,18 @@ impl Pictures {
             "pipe:1",
         ];
         args.extend(rest.map(OsString::from));
-        let taken = run_pipe_cancellable(program, &args, timeout, cancel, |mut out| {
+        let read = |mut out: ChildStdout| {
             let mut image = Vec::new();
             out.by_ref().take(LIMIT + 1).read_to_end(&mut image)?;
             io::copy(&mut out, &mut io::sink())?;
             Ok(image)
+        };
+        // At the priority of the run that follows.
+        let taken = run_pipe_spawned(program, &args, timeout, cancel, read, |command| {
+            priority::lower_child(command);
+            let child = command.spawn()?;
+            children::adopt(&child);
+            Ok(child)
         });
         match taken {
             Ok(image) if !image.is_empty() && image.len() as u64 <= LIMIT => {
@@ -195,19 +224,23 @@ impl Pictures {
         }
     }
 
-    fn remembered(&self, image: Vec<u8>, mime: &str) -> Arc<[u8]> {
+    fn remembered(&self, image: Vec<u8>, mime: &'static str) -> Arc<[u8]> {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(&image);
+        let picked = (image.len(), hasher.finish(), mime);
         // Held while encoding, so that songs that start together do not all do it.
         let mut made = lock(&self.made);
-        if let Some((_, text)) = made.iter().find(|(known, _)| *known == image) {
+        if let Some((_, text)) = made.iter().find(|(known, _)| *known == picked) {
             return Arc::clone(text);
         }
         let (width, height) = dimensions(&image);
-        let file = metadata_file(&vorbis_picture(&image, mime, width, height));
-        let text: Arc<[u8]> = file.into_bytes().into();
-        if made.len() == REMEMBERED {
+        let block = vorbis_picture(&image, mime, width, height);
+        drop(image);
+        let text: Arc<[u8]> = metadata_file(&block).into_bytes().into();
+        made.push_back((picked, Arc::clone(&text)));
+        while made.len() > REMEMBERED || made.iter().map(|m| m.1.len()).sum::<usize>() > BUDGET {
             made.pop_front();
         }
-        made.push_back((image, Arc::clone(&text)));
         text
     }
 }

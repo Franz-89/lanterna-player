@@ -41,6 +41,9 @@ const OPTIONS: [(&str, &str); 15] = [
 const LOAD_LIMIT: Duration = Duration::from_secs(15);
 /// Longest wait for what only a decoder knows.
 const DECODE_LIMIT: Duration = Duration::from_secs(2);
+/// The attachments of a Matroska file that `ffmpeg` takes for pictures, by their codecs.
+const ATTACHED: [&str; 4] = ["mjpeg", "png", "gif", "tiff"];
+
 /// The tags a user is told of when the new file cannot hold them.
 pub(super) const USUAL_TAGS: [&str; 11] = [
     "title",
@@ -82,8 +85,8 @@ pub struct MediaFacts {
     pub audio: Vec<AudioFacts>,
     /// The front cover when the file says which of its pictures that is, else the first.
     pub cover: Option<Cover>,
-    /// The tags of [`USUAL_TAGS`] that have a text, by the names of `ffmpeg` in lower case. One
-    /// kept by language, as ID3 does, ends in `-` and three letters.
+    /// The tags [`usual_tag`] knows that have a text, by the names the file gives them. A byte
+    /// that is no UTF-8 reads as U+FFFD.
     pub tags: Vec<(String, String)>,
     pub chapters: usize,
     pub bytes: u64,
@@ -108,10 +111,8 @@ pub struct AudioFacts {
 /// The picture attached to a sound file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cover {
-    /// `None` for an attachment of a Matroska file, which mpv does not number.
-    pub ff_index: Option<i64>,
-    /// Its place among the pictures of the file.
-    pub nth: usize,
+    /// What `-map` takes it out of the file with; `None` when `ffmpeg` does not see it.
+    pub stream: Option<String>,
     pub codec: String,
 }
 
@@ -277,16 +278,7 @@ impl Load<'_> {
         if format == "w64" {
             media.container = Container::Other(format);
         }
-        let cover = tracks
-            .iter()
-            .filter(|t| flag(t, "albumart"))
-            .enumerate()
-            .min_by_key(|(_, track)| rank(track))
-            .map(|(nth, track)| Cover {
-                ff_index: track.get("ff-index").and_then(MpvNode::as_i64),
-                nth,
-                codec: text(track, "codec").unwrap_or_default().to_string(),
-            });
+        let cover = cover(tracks);
         if media.video.is_none() && media.audio.is_empty() {
             return Err(not_media());
         }
@@ -394,6 +386,35 @@ impl Load<'_> {
     }
 }
 
+/// The picture of `tracks` that serves as the cover: one `ffmpeg` sees, then the one [`rank`]
+/// prefers.
+fn cover(tracks: &[MpvNode]) -> Option<Cover> {
+    // mpv numbers no attachment, so those are counted as `ffmpeg` does.
+    let mut attached = 0;
+    let pictures = tracks.iter().filter(|t| flag(t, "albumart")).map(|track| {
+        let codec = text(track, "codec").unwrap_or_default();
+        let stream = match track.get("ff-index").and_then(MpvNode::as_i64) {
+            Some(index) => Some(format!("0:{index}")),
+            None if ATTACHED.contains(&codec) => {
+                attached += 1;
+                // Optional, so that a picture it does not find after all fails no file.
+                Some(format!("0:disp:attached_pic:{}?", attached - 1))
+            }
+            None => None,
+        };
+        (
+            rank(track),
+            Cover {
+                stream,
+                codec: codec.to_string(),
+            },
+        )
+    });
+    pictures
+        .min_by_key(|(rank, cover)| (cover.stream.is_none(), *rank))
+        .map(|(_, cover)| cover)
+}
+
 /// How well a picture track serves as the cover, the lowest best: one that says it is the front,
 /// then an attachment named as one, then any.
 fn rank(track: &MpvNode) -> u8 {
@@ -417,25 +438,33 @@ fn usual_tags(metadata: &MpvNode) -> Vec<(String, String)> {
     entries
         .iter()
         .filter_map(|(name, value)| {
-            let name = name.to_ascii_lowercase();
             let value = value.as_str().filter(|value| !value.is_empty())?;
-            USUAL_TAGS
-                .contains(&tag_name(&name))
-                .then(|| (name, value.to_string()))
+            usual_tag(name).map(|_| (name.clone(), value.to_string()))
         })
         .collect()
 }
 
-/// `name` without the language ID3 keeps a comment or lyrics by.
-pub(super) fn tag_name(name: &str) -> &str {
-    match name.rsplit_once('-') {
-        Some((tag @ ("comment" | "lyrics"), language))
-            if language.len() == 3 && language.bytes().all(|b| b.is_ascii_alphabetic()) =>
-        {
-            tag
-        }
-        _ => name,
+/// Which of [`USUAL_TAGS`] `name` is, in any case. Another name of one counts, as does a comment
+/// or lyrics kept by language, with or without a description, as ID3 keeps them; what iTunes
+/// keeps in comments for itself does not.
+pub(super) fn usual_tag(name: &str) -> Option<&'static str> {
+    let name = name.to_ascii_lowercase();
+    let known = |name: &str| USUAL_TAGS.into_iter().find(|&tag| tag == name);
+    match name.as_str() {
+        "unsyncedlyrics" => return known("lyrics"),
+        "year" => return known("date"),
+        _ => {}
     }
+    if let Some(tag) = known(&name) {
+        return Some(tag);
+    }
+    let (tag, rest) = name.split_once('-')?;
+    let (description, language) = rest.rsplit_once('-').unwrap_or(("", rest));
+    let by_language = matches!(tag, "comment" | "lyrics")
+        && language.len() == 3
+        && language.bytes().all(|b| b.is_ascii_alphabetic())
+        && !description.starts_with("itun");
+    known(tag).filter(|_| by_language)
 }
 
 /// Closes an instance that does not let go of its file on a thread of its own: closing waits for

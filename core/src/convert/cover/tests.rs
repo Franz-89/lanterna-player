@@ -96,6 +96,22 @@ fn each_format_keeps_the_pictures_it_can_hold() {
 }
 
 #[test]
+fn tag_lines_are_escaped() {
+    let tags = [("a=b".into(), "c;d\r\n".into())];
+    assert_eq!(metadata_lines(&tags), "a\\=b=c\\;d\\\r\\\n\n");
+}
+
+#[test]
+fn what_is_remembered_of_the_pictures_stays_within_its_budget() {
+    let pictures = Pictures::default();
+    for n in 0..3 {
+        pictures.remembered(vec![n; LIMIT as usize], "image/png");
+        let held: usize = lock(&pictures.made).iter().map(|m| m.1.len()).sum();
+        assert!(held > LIMIT as usize && held <= BUDGET, "{held}");
+    }
+}
+
+#[test]
 fn a_picture_taken_again_is_not_encoded_again() {
     let pictures = Pictures::default();
     let first = pictures.remembered(PNG.to_vec(), "image/png");
