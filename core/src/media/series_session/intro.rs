@@ -60,6 +60,8 @@ pub(super) struct IntroState {
     session: Option<IntroSession>,
     /// The open file.
     path: Option<PathBuf>,
+    /// The open file has series features: only then it can have an intro.
+    series: bool,
     /// An intro found by sound is on the skip button of the open file.
     applied: bool,
     /// The intro of the open file was looked up, or is not to be.
@@ -73,8 +75,19 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
         self.intro.session = Some(session);
     }
 
-    pub(super) fn intro_loaded(&mut self, path: &Path, file: Option<&IntroFile>, f: &Facts) {
+    pub(super) fn is_open_path(&self, path: &Path) -> bool {
+        self.intro.path.as_deref() == Some(path)
+    }
+
+    pub(super) fn intro_loaded(
+        &mut self,
+        path: &Path,
+        series: bool,
+        file: Option<&IntroFile>,
+        f: &Facts,
+    ) {
         self.intro.path = Some(path.to_path_buf());
+        self.intro.series = series;
         self.intro.applied = false;
         self.intro.looked_up = false;
         let Some(session) = &self.intro.session else {
@@ -100,7 +113,10 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
     /// The open file still waits for its lookup (its audio track is known only after it loaded). The app
     /// asks this before it makes an [`IntroFile`] for [`Self::intro_state_changed`]: the state ticks often.
     pub fn intro_wanted(&self) -> bool {
-        self.load.is_some() && self.intro.session.is_some() && !self.intro.looked_up
+        self.load.is_some()
+            && self.intro.series
+            && self.intro.session.is_some()
+            && !self.intro.looked_up
     }
 
     /// The playback state or the tracks changed.

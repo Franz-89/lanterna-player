@@ -162,14 +162,17 @@ fn an_action_the_system_cannot_do_is_not_started() {
 }
 
 #[test]
-fn another_file_withdraws_the_countdown_but_the_same_load_and_the_preview_do_not() {
+fn another_file_withdraws_the_countdown_but_the_preview_and_the_same_file_again_do_not() {
     let mut r = asked(SleepAction::Suspend);
     r.open_as(LOAD, &[], None);
     assert!(r.take().is_empty());
     r.s.preview_loaded(2);
     r.open_as(2, &[], None);
     assert!(r.take().is_empty());
+    // The preview failed: the original is back under a third load.
     r.open_as(3, &[], None);
+    assert!(r.take().is_empty());
+    r.open_file(4, Path::new("/show/e2.mkv"), &[], None, None);
     assert_eq!(r.take(), cancelled(1));
 }
 

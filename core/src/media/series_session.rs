@@ -118,14 +118,23 @@ impl<L: Copy + PartialEq> SeriesSession<L> {
         self.skip = SkipTracker::new(self.chapters.clone(), f.skip_mode);
         self.duration = file.duration;
         self.load = Some(file.load);
-        // Whoever opens another file is awake; a late event of the load open since is not that.
-        let other = |c: &PowerCountdown<L>| c.load != Some(file.load);
-        if self.countdown.as_ref().is_some_and(other) {
+        // Whoever opens another file is awake. The same file loaded again is not that: the original comes
+        // back by itself when its preview fails (one opened again by hand came through `file_requested`).
+        let same_file = self.is_open_path(file.path);
+        if let Some(c) = self.countdown.as_mut()
+            && same_file
+        {
+            c.load = Some(file.load);
+        } else if self
+            .countdown
+            .as_ref()
+            .is_some_and(|c| c.load != Some(file.load))
+        {
             self.cancel_power("another file was opened");
         }
         self.hide_prompts();
         self.set_following(following);
-        self.intro_loaded(file.path, file.intro, f);
+        self.intro_loaded(file.path, file.series, file.intro, f);
         self.take()
     }
 

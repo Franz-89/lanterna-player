@@ -272,6 +272,23 @@ fn the_lookup_waits_for_the_audio_track_then_applies_the_answer_once() {
 }
 
 #[test]
+fn a_file_without_series_features_never_waits_for_a_lookup() {
+    let mut ir = IntroRig::new();
+    let path = ir.path("song");
+    let file = OpenFile {
+        load: 1,
+        path: &path,
+        series: false,
+        duration: 40.0,
+        chapters: &[],
+        intro: None,
+    };
+    let out = ir.rig.s.loaded(file, None, &ir.rig.f);
+    assert!(out.is_empty());
+    assert!(!ir.rig.s.intro_wanted());
+}
+
+#[test]
 fn an_intro_chapter_wins_and_nothing_is_looked_up() {
     let mut ir = IntroRig::new();
     *ir.scan.saved.lock().unwrap() = Some(mark("m1"));
