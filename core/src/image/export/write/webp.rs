@@ -64,7 +64,7 @@ fn partition_limit(width: u32, height: u32) -> i32 {
     match megapixels {
         0..17 => 0,
         17..26 => 55,
-        26..50 => 60,
+        26..45 => 60,
         _ => 70,
     }
 }

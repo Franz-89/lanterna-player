@@ -5,7 +5,7 @@ description: How core loads and drives libmpv through its C client API: dynamic 
 tags: [libmpv, ffi, unsafe, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T19:40:23+01:00
+timestamp: 2026-12-25T21:22:47+01:00
 covers: [core/src/engine/mpv.rs, core/src/engine/mpv/node.rs, core/src/engine/mpv/tests.rs, core/tests/common/mpv.rs]
 src_hash: 04da326da38b
 ---
@@ -24,7 +24,7 @@ DATA:
 - Errors: negative return codes become `CoreError::Mpv { code, message }` (text from `mpv_error_string`).
 CONTRACT:
 - Library file per platform: Windows `libmpv-2.dll` beside the exe (plus FFmpeg DLLs, `ffmpeg.exe`); macOS `Contents/Frameworks/libmpv.2.dylib` (release) or Homebrew's in debug (`macos/Sources/Lanterna/video/LibMpv.swift`); Linux `libmpv.so.2` from the system or the Flatpak (`linux/src/app/startup.rs` `libmpv_path`).
-- Env `LANTERNA_MPV_DLL` overrides the path in macOS, Linux and core tests. Windows loads the DLL alongside the executable. Tests look in `vendor/libmpv`, then Homebrew/system paths (`core/tests/common/mpv.rs` `dll`), and skip with `SKIPPED:` when absent (`missing_tool`; with `LANTERNA_REQUIRE_TOOLS` set the test fails instead); `run_mpv(secs, f)` serialises tests and fails one that hangs.
+- Env `LANTERNA_MPV_DLL` overrides the path in macOS, Linux and core tests. Windows loads the DLL alongside the executable. Tests look in `vendor/libmpv`, then Homebrew/system paths (`core/tests/common/mpv.rs` `dll`, also for the unit tests), and skip with `SKIPPED:` when absent (`missing_tool`; with `LANTERNA_REQUIRE_TOOLS` set the test fails instead); `run_mpv(secs, f)` serialises tests and fails one that hangs.
 - Needs libmpv client API major version >= 2 (checked in `core/tests/integration/playback.rs`). Release builds are LGPL (`-Dgpl=false`): see system/release-ci, system/build-macos, system/build-linux.
 RULES:
 - A synchronous command or property call waits for mpv's playback thread, which is busy for about 100 ms after FILE_LOADED (decoders, audio output): read in the `on_preloaded` hook or observe instead. `blocking_calls_since_event` counts such calls of the current thread since `wait_event` last returned, for tests.

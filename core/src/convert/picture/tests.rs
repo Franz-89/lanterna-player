@@ -142,8 +142,8 @@ fn the_memory_is_not_under_what_was_measured_and_lets_two_photos_run() {
     photo.size = Some((8000, 6000));
     for (format, peak) in [
         (Format::Jpg, 178),
-        // One as detailed as leaves all over.
-        (Format::WebP, 631),
+        // One of noise.
+        (Format::WebP, 757),
         (Format::Avif, 1474),
     ] {
         assert!(mib(&photo, format) >= peak, "{format:?}");

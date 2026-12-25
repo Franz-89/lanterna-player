@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::Dropped;
 use super::alpha;
 use super::extras::Extras;
-use super::integrity::jpeg_is_complete;
+use super::integrity::{all_scans_begin, jpeg_is_complete};
 use super::jpeg_in;
 use super::orient::upright;
 use super::png_in;
@@ -212,7 +212,7 @@ fn webp_source(path: &Path, pixels: PixelBuf, facts: &Facts, env: &Env) -> Resul
     if env.cancel.load(Ordering::Relaxed) {
         return Err(CoreError::Cancelled);
     }
-    let icc = containers::icc_profile(path, ImageFormat::Webp);
+    let (icc, left_out) = containers::icc_profile(path, ImageFormat::Webp);
     let Coloured {
         pixels,
         space,
@@ -228,7 +228,7 @@ fn webp_source(path: &Path, pixels: PixelBuf, facts: &Facts, env: &Env) -> Resul
         extras: Extras::default(),
         text_lost: None,
         followed,
-        profile_lost,
+        profile_lost: profile_lost || left_out,
     })
 }
 
@@ -389,6 +389,10 @@ fn decode_jpeg(data: &[u8]) -> Result<image::DynamicImage> {
 /// Returns whether its scans are whole. What a decoder is given in their place does not then
 /// change the picture; where some of them is missing, it does.
 fn end_jpeg(data: &mut Vec<u8>) -> bool {
+    // Between two scans of a progressive JPEG nothing is cut: what is there is only coarser.
+    if !all_scans_begin(data) {
+        return false;
+    }
     let len = data.len();
     let mut sum_with = |filler: [u8; 2]| {
         data.truncate(len);
@@ -473,7 +477,7 @@ fn read_black_tiff(path: &Path, sniffed: &Sniffed, env: &Env) -> Option<Result<S
     let pixels = tiff_in::read(path, env.cancel)?;
     Some(pixels.and_then(|pixels| {
         let pixels = straight(path, pixels)?;
-        let icc = containers::icc_profile(path, ImageFormat::Tiff);
+        let (icc, left_out) = containers::icc_profile(path, ImageFormat::Tiff);
         let Coloured {
             pixels,
             space,
@@ -489,7 +493,7 @@ fn read_black_tiff(path: &Path, sniffed: &Sniffed, env: &Env) -> Option<Result<S
             extras: Extras::default(),
             text_lost: None,
             followed,
-            profile_lost,
+            profile_lost: profile_lost || left_out,
         })
     }))
 }
@@ -535,7 +539,7 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
         }
     }?;
     check_dimensions(decoded.pixels.width(), decoded.pixels.height())?;
-    let icc = containers::icc_profile(path, format);
+    let (icc, left_out) = containers::icc_profile(path, format);
     let cicp = decoded.cicp.map(|cicp| said_by_the_file(format, cicp));
     let pixels = if env.converting && format == ImageFormat::Tiff {
         straight(path, decoded.pixels)?
@@ -557,7 +561,7 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
         extras: Extras::default(),
         text_lost: None,
         followed,
-        profile_lost,
+        profile_lost: profile_lost || left_out,
     })
 }
 

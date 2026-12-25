@@ -38,10 +38,10 @@ mod tests;
 // The helpers of the integration tests, loaded once for the unit tests that need the real libmpv.
 #[cfg(test)]
 #[path = "../tests/common/mpv.rs"]
-mod libmpv;
+pub(crate) mod libmpv;
 #[cfg(test)]
 #[path = "../tests/common/paths.rs"]
-mod paths;
+pub(crate) mod paths;
 
 /// Longest `ffmpeg` may take to list what it can do.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);

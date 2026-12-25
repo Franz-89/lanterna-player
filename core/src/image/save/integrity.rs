@@ -6,7 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::common::binary::bytes::{be16, be32};
-use crate::common::binary::jpeg::{Marker, marker};
+use crate::common::binary::jpeg::{Marker, is_frame, marker};
 use crate::image::convert::{MAX_SOURCE_BYTES, check_file_size};
 use crate::image::format::ImageFormat;
 
@@ -87,6 +87,48 @@ impl Seek for Ended {
 
 /// Whether the first picture of `data` has its end of image marker after all its scans.
 pub(super) fn jpeg_is_complete(data: &[u8]) -> bool {
+    walk(data, |_, _| {})
+}
+
+/// Whether the scans of `data` that begin bring every coefficient of every component to its last
+/// bit. A JPEG cut between two of its scans has all that they bring, and lacks others.
+pub(super) fn all_scans_begin(data: &[u8]) -> bool {
+    // The components, and the coefficients each still lacks.
+    let mut lacks: Vec<(u8, u64)> = Vec::new();
+    let mut progressive = false;
+    walk(data, |code, payload| {
+        if is_frame(code) && lacks.is_empty() {
+            progressive = matches!(code, 0xC2 | 0xC6 | 0xCA | 0xCE);
+            let components = payload.get(6..).unwrap_or_default().as_chunks::<3>().0;
+            lacks.extend(components.iter().map(|c| (c[0], u64::MAX)));
+        }
+        let Some((&count, rest)) = payload.split_first().filter(|_| code == 0xDA) else {
+            return;
+        };
+        let Some((components, &[first, last, bits, ..])) =
+            rest.split_at_checked(2 * usize::from(count))
+        else {
+            return;
+        };
+        let brought = if !progressive {
+            u64::MAX
+        } else if bits & 0x0F == 0 && first <= last && last < 64 {
+            u64::MAX >> (63 - (last - first)) << first
+        } else {
+            0
+        };
+        for (id, lacks) in &mut lacks {
+            if components.iter().step_by(2).any(|c| c == id) {
+                *lacks &= !brought;
+            }
+        }
+    });
+    !lacks.is_empty() && lacks.iter().all(|(_, lacks)| *lacks == 0)
+}
+
+/// Gives `on` the code and the payload of each segment and scan header of the first picture of
+/// `data`, and returns whether its end of image marker comes after them.
+fn walk(data: &[u8], mut on: impl FnMut(u8, &[u8])) -> bool {
     if !data.starts_with(&[0xFF, 0xD8]) {
         return false;
     }
@@ -102,29 +144,32 @@ pub(super) fn jpeg_is_complete(data: &[u8]) -> bool {
             return false;
         };
         pos += at;
-        match marker(&data[pos..]) {
-            Marker::Fill => pos += 1,
-            Marker::Standalone(_) | Marker::Terminal(0x00) => pos += 2,
+        let (code, next) = match marker(&data[pos..]) {
+            Marker::Fill => {
+                pos += 1;
+                continue;
+            }
+            Marker::Standalone(_) | Marker::Terminal(0x00) => {
+                pos += 2;
+                continue;
+            }
             Marker::Terminal(0xD9) => return true,
             // A scan header is a segment that `marker` does not measure.
-            Marker::Terminal(_) => {
-                let Some(next) = scan_header_end(data, pos) else {
-                    return false;
-                };
-                pos = next;
-            }
-            Marker::Segment { payload, .. } => {
-                let Some(next) = usize::try_from(payload)
+            Marker::Terminal(code) => (code, scan_header_end(data, pos)),
+            Marker::Segment { code, payload } => {
+                let next = usize::try_from(payload)
                     .ok()
                     .and_then(|p| pos.checked_add(4 + p))
-                    .filter(|n| *n <= data.len())
-                else {
-                    return false;
-                };
-                pos = next;
+                    .filter(|n| *n <= data.len());
+                (code, next)
             }
             Marker::Invalid => return false,
-        }
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        on(code, data.get(pos + 4..next).unwrap_or_default());
+        pos = next;
     }
 }
 

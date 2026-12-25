@@ -5,9 +5,9 @@ description: GitHub workflows (CI, DCO, Linux, release, pages, whisper-runtime),
 tags: [ci, release, github-actions, libmpv, whisper]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T19:40:23+01:00
+timestamp: 2026-12-25T21:22:47+01:00
 covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, tools/check-versions.sh, tools/gen-rust-notices.py, tools/test_gen_rust_notices.py, CONTRIBUTING.md]
-src_hash: 6e7b3a0cbe88
+src_hash: 87fba167d6fc
 ---
 PURPOSE: Every PR is built and tested on the three platforms; a merge to `main` with a new version creates the GitHub release as a draft (Windows installer, macOS DMG and library sources, two signed Flatpak bundles), which the owner signs and publishes with `windows/installer/sign-release.ps1`; service builds publish the libmpv bundle and the speech engines the apps download. This card is the map of those pipelines.
 ENTRY: `.github/workflows/ci.yml`, `dco.yml`, `linux.yml`, `release.yml`, `pages.yml`, `whisper-runtime.yml`; `windows/installer/sign-release.ps1`; `libmpv/build-libmpv.sh`; `CONTRIBUTING.md`
@@ -52,7 +52,7 @@ GOTCHAS:
 - After a run that failed while collecting the output, delete `out/libmpv-2.dll` in the cache before running again: the collect step only runs when a package was rebuilt or the DLL is missing.
 - The Windows jobs of CI and release cannot run `core/tests/rendering.rs`, `cast_controller`, `core/tests/integration`, or `windows/setup/tests/lifecycle.rs`: run them locally before a release.
 - `macos` CI skips `FileAssociationTests`.
-- `core/tests/convert.rs` skips itself without libmpv or FFmpeg, as in the `linux` job; the conversion steps of the `windows` and `macos` jobs set `LANTERNA_REQUIRE_TOOLS`, which makes a missing tool a failure.
+- `core/tests/convert.rs` skips itself without libmpv or FFmpeg, as in the `linux` job; the conversion steps and the core library tests of the `windows` and `macos` jobs set `LANTERNA_REQUIRE_TOOLS`, which makes a missing tool a failure.
 - libmpv build on macOS is cached with `actions/cache` and saved right after the build so later failures keep it.
 - The release `linux` job runs when a release is due or on manual dispatch; a dispatch with `publish` off (or from a branch other than `main`) never tags or creates a release.
 - GitHub Pages names a deployment after its commit: a second deploy of the same commit reports success and leaves the old site. So `pages.yml` must not run on a push to `main`, whose merge commit is the one the `release: published` run deploys. If the site still shows the previous version after a release, deploy from a commit that was never deployed; running the job again changes nothing.

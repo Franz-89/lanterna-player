@@ -123,7 +123,7 @@ fn memory(facts: &PictureFacts, format: Format, encoders: &Encoders) -> Option<u
         // The colours under transparent pixels and the plane of transparency cost much.
         Format::WebP if clear => 46,
         // What libwebp keeps grows with the detail.
-        Format::WebP => 11,
+        Format::WebP => 14,
         _ => 8,
     };
     let base = if by_core { BUFFERS } else { MPV } + if svt { FFMPEG } else { 0 };
@@ -142,7 +142,7 @@ fn animation_memory(facts: &PictureFacts, format: Format, pixels: u64) -> u64 {
         // The changed part and its indices.
         Format::Gif => 6,
         // With transparency the colours under it are made up, and it is a plane of its own.
-        _ if facts.transparent == Some(false) => 12,
+        _ if facts.transparent == Some(false) => 14,
         _ => 46,
     };
     let file = if facts.format == ImageFormat::Webp {

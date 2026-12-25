@@ -17,6 +17,12 @@ struct Kind {
     big_endian: bool,
     /// What the extra sample is.
     extra: Option<u16>,
+    /// Samples after those, that say nothing of what they are.
+    more: usize,
+    /// Differences are stored.
+    differences: bool,
+    /// Half the colours, each way.
+    halved: bool,
 }
 
 const PLAIN: Kind = Kind {
@@ -28,6 +34,9 @@ const PLAIN: Kind = Kind {
     tiles: true,
     big_endian: false,
     extra: None,
+    more: 0,
+    differences: false,
+    halved: false,
 };
 const JPEG: Kind = Kind {
     compression: 7,
@@ -58,7 +67,7 @@ fn stored(kind: &Kind, x: usize, y: usize) -> Vec<u8> {
     } else {
         [r, g, b]
     };
-    match (kind.photometric, kind.channels) {
+    let mut out = match (kind.photometric, kind.channels) {
         (0, 1) => vec![255 - r],
         (1, 1) => vec![r],
         (1, 2) => vec![r, a],
@@ -70,15 +79,21 @@ fn stored(kind: &Kind, x: usize, y: usize) -> Vec<u8> {
             ycc(0.5, -0.418_688, -0.081_312, 128.0),
         ],
         _ => vec![r; kind.channels],
-    }
+    };
+    out.extend((0..kind.more).map(|n| ((x * 71 + y * 113) % 251 + n) as u8));
+    out
 }
 
 /// The JPEG of `samples`, which are written as they are, whatever they mean.
-fn jpeg_of(samples: &[u8], width: usize, height: usize, channels: usize) -> Vec<u8> {
+fn jpeg_of(samples: &[u8], width: usize, height: usize, channels: usize, halved: bool) -> Vec<u8> {
     use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
     let mut out = Vec::new();
     let mut encoder = Encoder::new(&mut out, 100);
-    encoder.set_sampling_factor(SamplingFactor::F_1_1);
+    encoder.set_sampling_factor(if halved {
+        SamplingFactor::F_2_2
+    } else {
+        SamplingFactor::F_1_1
+    });
     let kind = if channels == 1 {
         ColorType::Luma
     } else {
@@ -133,7 +148,8 @@ fn tiff_of(kind: Kind, shared: bool) -> Vec<u8> {
         }
     };
     let (across, down) = if kind.tiles { (32, 32) } else { (WIDTH, 16) };
-    let planes = if kind.planar { kind.channels } else { 1 };
+    let per_pixel = kind.channels + kind.more;
+    let planes = if kind.planar { per_pixel } else { 1 };
     let mut tables = Vec::new();
     let mut chunks = Vec::new();
     for plane in 0..planes {
@@ -156,10 +172,10 @@ fn tiff_of(kind: Kind, shared: bool) -> Vec<u8> {
                         }
                     }
                 }
-                let channels = if kind.planar { 1 } else { kind.channels };
+                let channels = if kind.planar { 1 } else { per_pixel };
                 chunks.push(match kind.compression {
                     7 => {
-                        let whole = jpeg_of(&samples, across, rows, channels);
+                        let whole = jpeg_of(&samples, across, rows, channels, kind.halved);
                         if shared {
                             let (found, rest) = without_tables(&whole);
                             tables = found;
@@ -169,16 +185,27 @@ fn tiff_of(kind: Kind, shared: bool) -> Vec<u8> {
                         }
                     }
                     compression => {
+                        let mut wide: Vec<u16> =
+                            samples.iter().map(|v| u16::from(*v) * 257).collect();
+                        if kind.differences {
+                            for row in samples.chunks_mut(across * channels) {
+                                for at in (channels..row.len()).rev() {
+                                    row[at] = row[at].wrapping_sub(row[at - channels]);
+                                }
+                            }
+                            for row in wide.chunks_mut(across * channels) {
+                                for at in (channels..row.len()).rev() {
+                                    row[at] = row[at].wrapping_sub(row[at - channels]);
+                                }
+                            }
+                        }
                         let bytes: Vec<u8> = match kind.bits {
                             1 => samples
                                 .chunks(8)
                                 .map(|p| p.iter().fold(0, |byte, v| byte << 1 | v >> 7))
                                 .collect(),
                             8 => samples,
-                            _ => samples
-                                .iter()
-                                .flat_map(|v| short(u16::from(*v) * 257))
-                                .collect(),
+                            _ => wide.iter().flat_map(|v| short(*v)).collect(),
                         };
                         match compression {
                             5 => weezl::encode::Encoder::with_tiff_size_switch(
@@ -220,10 +247,10 @@ fn tiff_of(kind: Kind, shared: bool) -> Vec<u8> {
     let mut tags: Vec<Entry> = vec![
         (256, shorts(&[WIDTH as u16])),
         (257, shorts(&[HEIGHT as u16])),
-        (258, shorts(&vec![kind.bits; kind.channels])),
+        (258, shorts(&vec![kind.bits; per_pixel])),
         (259, shorts(&[kind.compression])),
         (262, shorts(&[kind.photometric])),
-        (277, shorts(&[kind.channels as u16])),
+        (277, shorts(&[per_pixel as u16])),
         (284, shorts(&[if kind.planar { 2 } else { 1 }])),
     ];
     if kind.tiles {
@@ -236,11 +263,28 @@ fn tiff_of(kind: Kind, shared: bool) -> Vec<u8> {
         tags.push((278, shorts(&[16])));
         tags.push((279, longs(&lengths)));
     }
-    if let Some(extra) = kind.extra {
-        tags.push((338, shorts(&[extra])));
+    let extra: Vec<u16> = kind.extra.into_iter().chain(vec![0; kind.more]).collect();
+    if !extra.is_empty() {
+        tags.push((338, shorts(&extra)));
+    }
+    if kind.differences {
+        tags.push((317, shorts(&[2])));
     }
     if kind.photometric == 6 {
-        tags.push((530, shorts(&[1, 1])));
+        tags.push((530, shorts(&[if kind.halved { 2 } else { 1 }; 2])));
+        // As libtiff has them.
+        let rationals = |v: &[[u32; 2]]| {
+            (
+                5u16,
+                v.len(),
+                v.iter().flatten().flat_map(|v| long(*v)).collect(),
+            )
+        };
+        tags.push((529, rationals(&[[299, 1000], [587, 1000], [114, 1000]])));
+        tags.push((
+            532,
+            rationals(&[[0, 1], [255, 1], [128, 1], [255, 1], [128, 1], [255, 1]]),
+        ));
     }
     if shared {
         tags.push((347, (7, tables.len(), tables)));
@@ -339,6 +383,10 @@ fn tiffs_in_tiles_or_with_jpeg_inside_are_read() {
         photometric: 6,
         ..JPEG
     };
+    let halved = Kind {
+        halved: true,
+        ..jpeg_ycc
+    };
     let kinds = [
         ("tiles", PLAIN, false),
         (
@@ -418,12 +466,98 @@ fn tiffs_in_tiles_or_with_jpeg_inside_are_read() {
         ("tiles, JPEG", JPEG, true),
         ("tiles, JPEG, YCbCr", jpeg_ycc, false),
         ("tiles, JPEG, grey", jpeg_grey, false),
+        ("tiles, JPEG, half the colours", halved, true),
+        ("strips, JPEG, half the colours", strips(halved), true),
     ];
     for (name, kind, shared) in kinds {
         let path = put(dir.path(), "a.tif", &tiff_of(kind, shared));
         let within = if kind.compression == 7 { 5 } else { 0 };
         assert_reads(&mut reader, &path, kind, name, within);
     }
+}
+
+/// Samples that say nothing of what they are lie between the colours, and count for the differences.
+#[test]
+fn tiffs_that_store_differences_are_read_whatever_samples_they_have() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let clear = Kind {
+        channels: 4,
+        extra: Some(2),
+        ..PLAIN
+    };
+    let differences = Kind {
+        compression: 5,
+        differences: true,
+        ..PLAIN
+    };
+    let another = Kind {
+        more: 1,
+        ..differences
+    };
+    let kinds = [
+        ("tiles, differences", differences),
+        (
+            "tiles, differences, deflate",
+            Kind {
+                compression: 8,
+                ..another
+            },
+        ),
+        (
+            "tiles, differences, deflate, 16 bit, big endian",
+            Kind {
+                compression: 8,
+                bits: 16,
+                big_endian: true,
+                more: 2,
+                ..another
+            },
+        ),
+        (
+            "tiles, planes, LZW",
+            Kind {
+                planar: true,
+                compression: 5,
+                ..PLAIN
+            },
+        ),
+        ("tiles, differences, a sample more", another),
+        (
+            "tiles, differences, samples more, 16 bit, big endian",
+            Kind {
+                bits: 16,
+                big_endian: true,
+                more: 3,
+                ..another
+            },
+        ),
+        (
+            "tiles, differences, alpha and more",
+            Kind {
+                more: 1,
+                differences: true,
+                ..clear
+            },
+        ),
+        (
+            "tiles, planes, a sample more",
+            Kind {
+                planar: true,
+                ..another
+            },
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, kind) in kinds {
+        let path = put(dir.path(), "a.tif", &tiff_of(kind, false));
+        let read = || assert_reads(&mut reader, &path, kind, name, 0);
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).is_err() {
+            wrong.push(name);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 #[test]
@@ -562,4 +696,164 @@ fn colours_multiplied_by_the_alpha_are_divided_again() {
     };
     let path = put(dir.path(), "a.tif", &tiff_of(kind, false));
     assert_reads(&mut reader, &path, kind, "straight", 0);
+}
+
+/// A page with a margin of one colour, in tiles that go past its edges.
+#[test]
+fn a_flat_tile_of_lzw_is_read_past_the_edge() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let lzw = |bits, photometric, channels| Kind {
+        compression: 5,
+        bits,
+        photometric,
+        channels,
+        ..PLAIN
+    };
+    for kind in [
+        lzw(8, 2, 3),
+        lzw(16, 2, 3),
+        lzw(8, 1, 1),
+        lzw(8, 0, 1),
+        lzw(1, 0, 1),
+        lzw(1, 1, 1),
+    ] {
+        let mut bytes = tiff_of(kind, false);
+        let row = (32 * kind.channels * usize::from(kind.bits)).div_ceil(8);
+        let flat = weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8)
+            .encode(&vec![255; row * 32])
+            .unwrap();
+        // Every tile is this one.
+        let at = bytes.len() as u32;
+        bytes.extend(&flat);
+        for (tag, value) in [(324, at), (325, flat.len() as u32)] {
+            let entry = entry(&mut bytes, tag);
+            let count = u32::from_le_bytes(entry[4..8].try_into().unwrap()) as usize;
+            let list = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+            for one in bytes[list..list + count * 4].as_chunks_mut::<4>().0 {
+                *one = value.to_le_bytes();
+            }
+        }
+        let path = put(dir.path(), "a.tif", &bytes);
+        let name = format!("{} bits of {}", kind.bits, kind.photometric);
+        let got = reader
+            .read(&path, &running())
+            .unwrap_or_else(|why| panic!("{name}: {why:?}"));
+        let wanted = if kind.photometric == 0 { 0 } else { 255 };
+        for (x, y) in [(0, 0), (WIDTH - 1, 0), (50, 40), (WIDTH - 1, HEIGHT - 1)] {
+            assert_eq!(seen(&got, x, y), [wanted, wanted, wanted, 255], "{name}");
+        }
+        // One that is really cut is still not whole.
+        let list = u32::from_le_bytes(entry(&mut bytes, 325)[8..12].try_into().unwrap()) as usize;
+        bytes[list..list + 4].copy_from_slice(&(flat.len() as u32 / 2).to_le_bytes());
+        let why = refusal(&mut reader, dir.path(), &bytes);
+        assert!(matches!(why, Refusal::Unreadable(_)), "{name}: {why:?}");
+    }
+}
+
+/// The entry of `tag` in the directory of a little-endian TIFF.
+fn entry(tiff: &mut [u8], tag: u16) -> &mut [u8] {
+    let directory = u32::from_le_bytes(tiff[4..8].try_into().unwrap()) as usize;
+    let entries = tiff[directory + 2..].as_chunks_mut::<12>().0;
+    entries
+        .iter_mut()
+        .find(|e| e[..2] == tag.to_le_bytes())
+        .unwrap()
+}
+
+fn refusal(reader: &mut PictureReader, dir: &Path, bytes: &[u8]) -> Refusal {
+    let path = put(dir, "a.tif", bytes);
+    match reader.read(&path, &running()).map(|p| p.format) {
+        Err(Failure::Refused(why)) => why,
+        got => panic!("{got:?}"),
+    }
+}
+
+/// One that made room for what the file says would end the whole program.
+#[test]
+fn a_tiff_that_lies_about_its_sizes_takes_no_memory_for_them() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let ycc = Kind {
+        photometric: 6,
+        ..JPEG
+    };
+    let lying = |tag, count: u32| {
+        let mut bytes = tiff_of(ycc, true);
+        entry(&mut bytes, tag)[4..8].copy_from_slice(&count.to_le_bytes());
+        bytes
+    };
+    for tag in [529, 532, 258, 324, 325, 347, 530] {
+        for count in [u32::MAX, 0x1000_0000, 0x10_0000] {
+            let why = refusal(&mut reader, dir.path(), &lying(tag, count));
+            assert!(
+                matches!(why, Refusal::Unreadable(_)),
+                "{tag} {count}: {why:?}"
+            );
+        }
+    }
+    // A pixel of 65,535 samples, all of 8 bits, in tiles as wide as they may be.
+    let mut wide = tiff_of(PLAIN, false);
+    entry(&mut wide, 277)[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
+    let bits = entry(&mut wide, 258);
+    bits[4..8].copy_from_slice(&1u32.to_le_bytes());
+    bits[8..12].copy_from_slice(&8u32.to_le_bytes());
+    let mut extra = tiff_of(Kind { more: 9, ..PLAIN }, false);
+    entry(&mut extra, 322)[8..10].copy_from_slice(&64u16.to_le_bytes());
+    for bytes in [wide, extra, tiff_of(Kind { more: 9, ..PLAIN }, false)] {
+        refusal(&mut reader, dir.path(), &bytes);
+    }
+    // Nothing divided by zero is a weight.
+    let mut nothing = tiff_of(ycc, true);
+    let at = u32::from_le_bytes(entry(&mut nothing, 529)[8..12].try_into().unwrap()) as usize;
+    nothing[at + 4..at + 8].fill(0);
+    let why = refusal(&mut reader, dir.path(), &nothing);
+    assert!(matches!(why, Refusal::Unsupported(_)), "{why:?}");
+}
+
+#[test]
+fn a_jpeg_that_is_not_of_the_size_of_its_part_is_refused() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let strips = Kind {
+        tiles: false,
+        ..JPEG
+    };
+    // One strip, of 16 rows as `said` in the directory and as `real` in the JPEG.
+    let one_strip = |said: usize, real: (usize, usize)| {
+        let mut bytes = tiff_of(strips, false);
+        let samples = vec![90; real.0 * real.1 * 3];
+        let jpeg = jpeg_of(&samples, real.0, real.1, 3, false);
+        let at = bytes.len() as u32;
+        for (tag, value) in [
+            (256, said as u32),
+            (257, 16),
+            (273, at),
+            (279, jpeg.len() as u32),
+        ] {
+            let entry = entry(&mut bytes, tag);
+            entry[2..4].copy_from_slice(&4u16.to_le_bytes());
+            entry[4..8].copy_from_slice(&1u32.to_le_bytes());
+            entry[8..12].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend(jpeg);
+        bytes
+    };
+    let path = put(dir.path(), "a.tif", &one_strip(300, (300, 16)));
+    assert!(reader.read(&path, &running()).is_ok());
+    for (name, bytes) in [
+        (
+            "wider than the decoder takes",
+            one_strip(16_400, (16_400, 16)),
+        ),
+        ("narrower than the strip", one_strip(300, (200, 16))),
+        ("wider than the strip", one_strip(300, (400, 16))),
+        ("higher than the strip", one_strip(300, (300, 2000))),
+    ] {
+        let why = refusal(&mut reader, dir.path(), &bytes);
+        assert!(matches!(why, Refusal::Unsupported(_)), "{name}: {why:?}");
+    }
 }

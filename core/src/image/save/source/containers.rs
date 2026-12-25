@@ -21,22 +21,34 @@ const MAX_PROFILE: u64 = 8 * 1024 * 1024;
 struct Reader {
     file: File,
     budget: Budget,
+    /// There is a profile, and it is not taken.
+    left_out: bool,
 }
 
 impl Reader {
     fn read(&mut self, at: u64, n: u64) -> Option<Vec<u8>> {
         self.budget.read_at(&mut self.file, at, n)
     }
+
+    fn profile(&mut self, at: u64, len: u64) -> Option<Vec<u8>> {
+        let profile = (len <= MAX_PROFILE).then(|| self.read(at, len)).flatten();
+        self.left_out = profile.is_none();
+        profile
+    }
 }
 
-/// The profile of the picture in `path`, when its container carries one.
-pub(super) fn icc_profile(path: &Path, format: ImageFormat) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
-    let mut reader = Reader {
-        budget: Budget::new(file.metadata().ok()?.len()),
-        file,
+/// The profile of the picture in `path`, when its container carries one, and whether it carries one
+/// that is not taken: too large, or not all in the file.
+pub(super) fn icc_profile(path: &Path, format: ImageFormat) -> (Option<Vec<u8>>, bool) {
+    let Ok((file, len)) = File::open(path).and_then(|f| f.metadata().map(|m| (f, m.len()))) else {
+        return (None, false);
     };
-    match format {
+    let mut reader = Reader {
+        budget: Budget::new(len),
+        file,
+        left_out: false,
+    };
+    let profile = match format {
         ImageFormat::Webp => webp(&mut reader),
         ImageFormat::Avif | ImageFormat::Heif => {
             let len = reader.budget.len();
@@ -44,7 +56,8 @@ pub(super) fn icc_profile(path: &Path, format: ImageFormat) -> Option<Vec<u8>> {
         }
         ImageFormat::Tiff => tiff(&mut reader),
         _ => None,
-    }
+    };
+    (profile, reader.left_out)
 }
 
 /// Whether the HEIF or AVIF file at `path` has an auxiliary picture that is not an alpha plane
@@ -67,6 +80,7 @@ pub(in crate::image::save) fn has_auxiliary_picture(
     let mut reader = Reader {
         budget: Budget::new(len),
         file,
+        left_out: false,
     };
     // An alpha plane is not a picture of its own that is lost.
     let mut known = ALPHA_NAMES.to_vec();
@@ -123,9 +137,7 @@ fn webp(r: &mut Reader) -> Option<Vec<u8>> {
         let header = r.read(at, 8)?;
         let size = u64::from(le32(&header, 4)?);
         if &header[..4] == b"ICCP" {
-            return (size <= MAX_PROFILE)
-                .then(|| r.read(at + 8, size))
-                .flatten();
+            return r.profile(at + 8, size);
         }
         // The picture data ends the places a profile can be.
         if matches!(&header[..4], b"VP8 " | b"VP8L" | b"ALPH") {
@@ -157,9 +169,7 @@ fn boxes(r: &mut Reader, start: u64, end: u64, depth: usize, steps: &mut usize) 
                 let kind = r.read(body, 4)?;
                 if matches!(&kind[..], b"prof" | b"rICC") {
                     let len = box_end.checked_sub(body + 4)?;
-                    return (len <= MAX_PROFILE)
-                        .then(|| r.read(body + 4, len))
-                        .flatten();
+                    return r.profile(body + 4, len);
                 }
             }
             _ => {}
@@ -190,9 +200,7 @@ fn tiff(r: &mut Reader) -> Option<Vec<u8>> {
         }
         let len = u64::from(order.u32(entry, 4)?);
         let at = u64::from(order.u32(entry, 8)?);
-        return (len > 4 && len <= MAX_PROFILE)
-            .then(|| r.read(at, len))
-            .flatten();
+        return if len > 4 { r.profile(at, len) } else { None };
     }
     None
 }
@@ -207,6 +215,7 @@ pub(super) fn tiff_numbers<const N: usize>(
     let mut reader = Reader {
         budget: Budget::new(file.metadata().ok()?.len()),
         file,
+        left_out: false,
     };
     let (version, order, entries) = tiff_directory(&mut reader)?;
     let number = |tag: u16| {

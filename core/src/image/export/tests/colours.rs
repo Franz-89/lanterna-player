@@ -335,3 +335,38 @@ fn colours_told_by_numbers_alone_are_said_to_be_lost() {
         assert_eq!(lost, wanted, "{name}");
     }
 }
+
+/// More than is taken of a file (8 MB).
+#[test]
+fn a_profile_too_large_to_be_taken_is_said_to_be_lost() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let large = profile(b"RGB ", &[(b"A2B0", vec![7; 9 << 20])]);
+    let plain = put(
+        dir.path(),
+        "plain.png",
+        &png(16, 8, png::ColorType::Rgb, png::BitDepth::Eight),
+    );
+    let mut picture = reader.read(&plain, &running()).unwrap();
+    picture.profile = Profile::Icc(large.clone());
+    picture.followed = false;
+    let colr = [b"prof".as_slice(), &large].concat();
+    let heic = heif_files::coloured_heif(Codec::Hevc, true, upright(), Some(&colr));
+    let mut files = vec![("a.heic", put(dir.path(), "a.heic", &heic))];
+    for (name, format) in [("a.tiff", Format::Tiff), ("a.webp", Format::WebP)] {
+        let path = dir.path().join(name);
+        let high = Choice {
+            format,
+            quality: Quality::High,
+        };
+        write(&picture, high, &Encoders::default(), &path, &running()).unwrap();
+        files.push((name, path));
+    }
+    for (name, path) in files {
+        let read = reader.read(&path, &running()).unwrap();
+        assert!(read.profile == Profile::None, "{name}");
+        let (_, lost) = written(&mut reader, &read, Format::Png, dir.path());
+        assert_eq!(lost, [Loss::Metadata], "{name}");
+    }
+}

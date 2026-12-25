@@ -768,6 +768,30 @@ fn each_loss_is_said_in_words_of_its_own() {
     }
 }
 
+/// A song without some tags and a picture without some information are told with the same words.
+#[test]
+fn two_losses_of_the_same_words_are_one_line() {
+    let of = |loss, files| Warning { loss, files };
+    let mut view = choosing();
+    view.warnings = vec![of(Loss::Tags, 2), of(Loss::Cover, 1), of(Loss::Metadata, 3)];
+    let before = panel(view);
+    let lost = [Loss::Metadata, Loss::Tags, Loss::Cover, Loss::Tags];
+    let after = panel(done(Summary {
+        lost: lost.map(|loss| (PathBuf::from("a"), loss)).to_vec(),
+        ..summary()
+    }));
+    for (panel, files) in [(before, 5), (after, 3)] {
+        let line = format!("Without some information: {files}");
+        assert_eq!(says(&panel, &line), 1, "{line}");
+        assert_eq!(says(&panel, "Without the cover: 1"), 1);
+        let blocks = panel.blocks();
+        let lines = blocks
+            .iter()
+            .filter(|b| b.text.starts_with("Without some information"));
+        assert_eq!(lines.count(), 1);
+    }
+}
+
 /// Every loss, one after the other. A new one does not compile until it has its place here, and
 /// so is asked for its words below.
 fn loss_after(loss: Option<Loss>) -> Option<Loss> {

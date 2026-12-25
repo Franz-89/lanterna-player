@@ -30,23 +30,17 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn libmpv() -> Option<Arc<MpvLib>> {
-    let vendored = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../vendor/libmpv")
-        .join(if cfg!(windows) {
-            "libmpv-2.dll"
-        } else {
-            "libmpv.so.2"
-        });
-    let path = std::env::var_os("LANTERNA_MPV_DLL")
-        .map(PathBuf::from)
-        .into_iter()
-        .chain([vendored])
-        .find(|p| p.is_file());
-    if path.is_none() {
-        eprintln!("SKIPPED: no libmpv (LANTERNA_MPV_DLL)");
+pub(super) fn libmpv() -> Option<Arc<MpvLib>> {
+    crate::convert::libmpv::dll().map(|path| MpvLib::load(&path).unwrap())
+}
+
+pub(super) fn ffmpeg() -> Option<PathBuf> {
+    // The one of a Linux system may lack what the tests ask for.
+    if cfg!(target_os = "linux") && std::env::var_os("LANTERNA_TEST_FFMPEG").is_none() {
+        eprintln!("SKIPPED: no bundled ffmpeg (LANTERNA_TEST_FFMPEG)");
+        return None;
     }
-    MpvLib::load(&path?).ok()
+    crate::convert::paths::ffmpeg()
 }
 
 fn running() -> AtomicBool {

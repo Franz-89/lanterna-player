@@ -3,20 +3,57 @@
 use super::*;
 use crate::image::save::is_complete;
 
+fn progressive(width: u16, height: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut out, 90);
+    encoder.set_progressive(true);
+    let pixels = rgb(width.into(), height.into());
+    encoder
+        .encode(&pixels, width, height, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    out
+}
+
+/// What is there decodes without a fault: the picture is only coarser, or without a colour.
+#[test]
+fn a_jpeg_cut_between_two_scans_is_not_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(None, &dir.path().join("cache"));
+    let bytes = progressive(200, 120);
+    let scans: Vec<usize> = bytes
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| *w == [0xFF, 0xDA])
+        .map(|(at, _)| at)
+        .collect();
+    assert!(scans.len() > 4, "{scans:?}");
+    for (number, at) in scans.iter().enumerate().skip(1) {
+        // Before the scan, and before the tables that may precede it.
+        let tables = bytes[scans[number - 1] + 2..*at]
+            .windows(2)
+            .position(|w| w == [0xFF, 0xC4]);
+        let starts = tables.map(|t| scans[number - 1] + 2 + t);
+        for cut in starts.into_iter().chain([*at]) {
+            let path = put(dir.path(), "a.jpg", &bytes[..cut]);
+            let got = reader.read(&path, &running()).map(|p| p.format);
+            assert!(
+                matches!(got, Err(Failure::Refused(Refusal::Unreadable(_)))),
+                "scan {number}, {cut}: {got:?}"
+            );
+        }
+    }
+    let path = put(dir.path(), "a.jpg", &bytes[..bytes.len() - 2]);
+    assert!(reader.read(&path, &running()).is_ok());
+}
+
 #[test]
 fn a_picture_without_its_end_mark_is_whole() {
     let dir = tempfile::tempdir().unwrap();
     let mut reader = PictureReader::new(None, &dir.path().join("cache"));
-    let mut progressive = Vec::new();
-    let mut encoder = jpeg_encoder::Encoder::new(&mut progressive, 90);
-    encoder.set_progressive(true);
-    encoder
-        .encode(&rgb(200, 120), 200, 120, jpeg_encoder::ColorType::Rgb)
-        .unwrap();
     let png = png(200, 120, png::ColorType::Rgb, png::BitDepth::Eight);
     for (name, bytes, end) in [
         ("a.jpg", jpeg(200, 120), 2),
-        ("b.jpg", progressive, 2),
+        ("b.jpg", progressive(200, 120), 2),
         ("a.png", png, 12),
     ] {
         let path = put(dir.path(), name, &bytes);

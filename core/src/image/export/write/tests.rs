@@ -1,14 +1,13 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use super::super::tests::{ffmpeg, libmpv};
 use super::super::{Picture, PictureReader, picture_facts, will_lose};
 use super::{Encoders, Raster, Want, avif, fits, write};
 use crate::convert::{Choice, Failure, Format, Loss, Quality, Refusal};
-use crate::engine::mpv::MpvLib;
 use crate::image::edit::{ColorSpace, PixelBuf, Samples};
 use crate::image::format::ImageFormat;
 use crate::image::meta;
@@ -31,43 +30,6 @@ const FORMATS: [Format; 9] = [
     Format::Tga,
     Format::Qoi,
 ];
-
-fn vendored(name: &str) -> Option<PathBuf> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../vendor/libmpv")
-        .join(name);
-    path.is_file().then_some(path)
-}
-
-fn libmpv() -> Option<Arc<MpvLib>> {
-    let path = std::env::var_os("LANTERNA_MPV_DLL")
-        .map(PathBuf::from)
-        .filter(|p| p.is_file())
-        .or_else(|| {
-            vendored(if cfg!(windows) {
-                "libmpv-2.dll"
-            } else {
-                "libmpv.so.2"
-            })
-        });
-    let lib = path.and_then(|path| MpvLib::load(&path).ok());
-    if lib.is_none() {
-        eprintln!("SKIPPED: no libmpv (LANTERNA_MPV_DLL)");
-    }
-    lib
-}
-
-fn ffmpeg() -> Option<PathBuf> {
-    let found = vendored(if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    });
-    if found.is_none() {
-        eprintln!("SKIPPED: no ffmpeg in vendor/libmpv");
-    }
-    found
-}
 
 fn encoders() -> Encoders {
     Encoders::probe(ffmpeg().as_deref())
@@ -1495,7 +1457,6 @@ fn an_av1_encoder_is_not_started_once_cancelled() {
     );
 }
 
-/// The search by green finds what a look at every entry finds, the first of equals.
 /// A picture as detailed as leaves or grass, alike at every size.
 fn leaves(width: u32, height: u32) -> Picture {
     let hash = |x: u32, y: u32| {
@@ -1539,7 +1500,7 @@ fn a_large_detailed_webp_takes_no_longer_for_each_pixel_than_a_small_one() {
         each
     };
     let small = seconds(4000, 3000);
-    for (width, height) in [(5700, 3800), (6000, 4000), (8000, 6000)] {
+    for (width, height) in [(5700, 3800), (6000, 4000), (8000, 6000), (8200, 6060)] {
         let large = seconds(width, height);
         assert!(
             large < small * 1.6,
@@ -1548,6 +1509,7 @@ fn a_large_detailed_webp_takes_no_longer_for_each_pixel_than_a_small_one() {
     }
 }
 
+/// The search by green finds what a look at every entry finds, the first of equals.
 #[test]
 fn the_nearest_palette_colour_is_that_of_a_look_at_all() {
     let mut state = 1u32;

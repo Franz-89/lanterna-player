@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use super::{convert_animation, is_kept};
 use crate::convert::{Choice, Failure, Format, Loss, Quality, Refusal};
-use crate::image::export::tests::{icc, with_png_chunk, with_profile};
+use crate::image::export::tests::{ffmpeg, icc, with_png_chunk, with_profile};
 use crate::image::export::{Encoders, PictureReader, picture_facts, will_lose, write};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -879,18 +879,7 @@ fn shown_by_ffmpeg(ffmpeg: &Path, path: &Path) -> Vec<image::RgbaImage> {
 /// index that is transparent.
 #[test]
 fn a_hole_that_opens_in_a_gif_is_seen_by_ffmpeg() {
-    let name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    let ffmpeg = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../vendor/libmpv")
-        .join(name);
-    if !ffmpeg.is_file() {
-        eprintln!("SKIPPED: no ffmpeg in vendor/libmpv");
-        return;
-    }
+    let Some(ffmpeg) = ffmpeg() else { return };
     let bench = Bench::new();
     let from = bench.path("a.png");
     let hole = Frame {
@@ -935,18 +924,7 @@ fn a_hole_that_opens_in_a_gif_is_seen_by_ffmpeg() {
 #[test]
 fn what_the_first_frame_of_a_gif_does_not_cover_is_clear_for_ffmpeg() {
     use ::gif::DisposalMethod::Keep;
-    let name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    let ffmpeg = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../vendor/libmpv")
-        .join(name);
-    if !ffmpeg.is_file() {
-        eprintln!("SKIPPED: no ffmpeg in vendor/libmpv");
-        return;
-    }
+    let Some(ffmpeg) = ffmpeg() else { return };
     let bench = Bench::new();
     let frames = [([4, 4, 8, 4], 0, 10, Keep), ([4, 4, 8, 4], 1, 10, Keep)];
     let from = bench.bytes("a.gif", &gif_bytes(16, 12, None, &frames));
