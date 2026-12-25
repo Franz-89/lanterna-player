@@ -68,6 +68,17 @@ pub(crate) fn keeps(format: Format, codec: &str) -> bool {
     }
 }
 
+/// Whether a picture of `bytes` is small enough for a file of `format`: the block of a FLAC is
+/// under 16 MiB, and a tag of Opus and OGG takes [`LIMIT`].
+pub(crate) fn fits(format: Format, bytes: u64) -> bool {
+    match format {
+        // Some 40 bytes of the block say what the picture is.
+        Format::Flac => bytes < (16 << 20) - 40,
+        Format::Opus | Format::Ogg => bytes <= LIMIT,
+        _ => true,
+    }
+}
+
 /// The value of `METADATA_BLOCK_PICTURE`: the picture block of FLAC for a front cover, in base64.
 pub(crate) fn vorbis_picture(image: &[u8], mime: &str, width: u32, height: u32) -> String {
     let length = |bytes: &[u8]| u32::try_from(bytes.len()).unwrap_or(u32::MAX);

@@ -51,6 +51,8 @@ pub(crate) fn plan_picture(facts: &PictureFacts, choice: Choice, encoders: &Enco
         lane: Lane::Light,
         lost: export::will_lose(facts, format),
         seconds: animation.then_some(1.0),
+        // The check for a damaged source is of one sound track alone.
+        whole: None,
         bytes,
         task: Task::Picture {
             choice,

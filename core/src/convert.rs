@@ -28,7 +28,7 @@ pub use failure::*;
 pub use format::*;
 pub use lanes::Limits;
 pub use plan::{Lane, Loss};
-use plan::{Plan, Task, plan_media};
+use plan::{Plan, plan_media};
 pub use read::{AudioFacts, Chapter, Cover, MediaFacts, Reader};
 pub use session::{Added, Group, Notice, Phase, Saved, Session, Start, View, Warning};
 
@@ -148,19 +148,30 @@ fn parse_muxer_list(text: &str) -> HashSet<String> {
         .collect()
 }
 
-/// The lane a file with `facts` runs in and the `ffmpeg` arguments a batch puts between its input
-/// and its output; `None` when a batch does not convert it.
+/// One run of `ffmpeg` as a batch makes it.
+pub struct Step {
+    pub lane: Lane,
+    /// What stands between the input and the output.
+    pub args: Vec<OsString>,
+    /// What it is given on its standard input; empty for most files.
+    pub input: Vec<u8>,
+}
+
+/// The run a batch makes for `source`, a file with `facts`; `None` when a batch does not convert
+/// it, and the failure of taking out a cover that goes in with the input, which a run of `ffmpeg`
+/// does here. It leaves out what a batch knows of an open file and what it asks before planning:
+/// the default sound track is taken, never the one heard, and nothing is known of a track that
+/// starts later than its file or has samples of more than 24 bits.
 pub fn ffmpeg_step(
     facts: &MediaFacts,
     choice: Choice,
     caps: &Capabilities,
-) -> Option<(Lane, Vec<OsString>)> {
+    ffmpeg: &Path,
+    source: &Path,
+) -> Result<Option<Step>, Failure> {
     match plan_media(facts, choice, caps, None) {
-        Plan::Work(work) => match work.task {
-            Task::Ffmpeg(args) => Some((work.lane, args)),
-            Task::FfmpegFed { .. } | Task::Picture { .. } => None,
-        },
-        Plan::Skip(_) | Plan::Refuse(_) => None,
+        Plan::Work(work) => batch::step(ffmpeg, source, work).map(Some),
+        Plan::Skip(_) | Plan::Refuse(_) => Ok(None),
     }
 }
 

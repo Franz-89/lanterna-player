@@ -278,6 +278,8 @@ impl Inner {
             s.last_activity = Instant::now();
             first
         };
+        // The parts of a split recording are known only now.
+        self.convert_hear();
         self.sync_playlist();
         if first || !self.s.borrow().controls_visible {
             // The video appears now: no fade, and no flash of a header that was fully visible.
@@ -436,6 +438,7 @@ impl Inner {
         }
         self.speech_state();
         self.intro_state_changed();
+        self.convert_sound_state(st.path.as_deref(), st.audio_track);
         self.sync_bar();
         self.sync_working();
     }

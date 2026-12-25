@@ -31,6 +31,8 @@ pub enum Refusal {
     /// A side or the number of pixels is beyond what the format holds (`convert_too_large`).
     TooLarge,
     NotOffered(Format),
+    /// The new file would be larger than its format can say.
+    TooLong,
 }
 
 impl From<io::Error> for Failure {

@@ -29,6 +29,7 @@ pub(super) fn failure_id(failure: &Failure) -> &'static str {
             Refusal::Network => "convert_local_only",
             Refusal::TooLarge => "convert_too_large",
             Refusal::NotOffered(_) => "convert_error",
+            Refusal::TooLong => "convert_too_long",
         },
         Failure::Missing => "convert_file_missing",
         Failure::DiskFull => "convert_disk_full",
@@ -51,6 +52,7 @@ pub(super) fn loss_id(loss: Loss) -> &'static str {
         Loss::Metadata => "convert_lost_metadata",
         Loss::Depth => "convert_lost_depth",
         Loss::Colours => "convert_gif_colours",
+        Loss::Damaged => "convert_lost_damaged",
     }
 }
 
@@ -100,6 +102,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_lost_chapters",
         "convert_lost_clip",
         "convert_lost_cover",
+        "convert_lost_damaged",
         "convert_lost_depth",
         "convert_lost_hdr",
         "convert_lost_metadata",
@@ -123,6 +126,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_start",
         "convert_title",
         "convert_too_large",
+        "convert_too_long",
         "convert_unreadable",
         "convert_videos",
         "edit_auto_white",

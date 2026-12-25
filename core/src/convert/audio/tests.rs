@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::time::Duration;
 
 use super::*;
-use crate::convert::Quality;
+use crate::convert::{Kind, Quality};
 
 fn track(codec_name: &str, rate: u32, depth: u8) -> AudioFacts {
     AudioFacts {
@@ -435,4 +435,16 @@ fn chapters_move_with_a_sound_that_starts_later() {
         earlier(&chapters, Duration::from_millis(500)),
         [chapter(0.0, "begun"), chapter(59.5, "whole")]
     );
+}
+
+#[test]
+fn only_an_aiff_has_a_size_it_cannot_pass() {
+    let most = u64::from(u32::MAX);
+    assert!(!past_limit(Format::Aiff, most));
+    assert!(past_limit(Format::Aiff, most + 1));
+    for &format in Format::all_for(Kind::Audio) {
+        if format != Format::Aiff {
+            assert!(!past_limit(format, most + 1), "{format:?}");
+        }
+    }
 }

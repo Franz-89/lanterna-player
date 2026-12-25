@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::time::Duration;
 
 use super::cover::{self, Picture};
-use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
+use super::plan::{Lane, Loss, Plan, Skip, Task, Whole, Work};
 use super::read::{AudioFacts, Chapter, MediaFacts, USUAL_TAGS, usual_tag};
 use super::{Choice, Format, Quality, Refusal};
 use crate::cast::media::{AudioCodec, Container};
@@ -21,6 +21,8 @@ const WAV_TAGS: [&str; 7] = [
 const LONGEST_NAME: usize = 200;
 /// The most chapters Vorbis comments can number.
 const MOST_CHAPTERS: usize = 999;
+/// The most chapters the table of contents of an ID3 tag can list.
+const MOST_ID3_CHAPTERS: usize = 255;
 /// Room in an estimate for headers, tags and the padding of an encoder.
 const OVERHEAD: u64 = 64 * 1024;
 
@@ -404,6 +406,14 @@ fn muxer_args(format: Format) -> &'static [&'static str] {
     }
 }
 
+/// Whether a file of `bytes` is more than `format` can say the size of. The sizes in an AIFF have
+/// 32 bits, and `ffmpeg` writes a larger one with them wrapped and ends well. Every other format of
+/// sound has a header for any size (WAV takes that of RF64, M4A that of 64 bits) or no size of the
+/// whole file.
+pub(super) fn past_limit(format: Format, bytes: u64) -> bool {
+    format == Format::Aiff && bytes > u64::from(u32::MAX)
+}
+
 /// Which track of `facts` is converted: the one of stream `heard` when the file has it, else the
 /// default one, else the first.
 pub(super) fn chosen(facts: &MediaFacts, heard: Option<i64>) -> usize {
@@ -485,6 +495,8 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     // The muxers of FLAC and WAV write no chapters.
     let chapters_lost = match format {
         Format::Flac | Format::Wav => !facts.chapters.is_empty(),
+        // The table of contents of ID3 counts its chapters in one byte.
+        Format::Mp3 | Format::Aiff => facts.chapters.len() > MOST_ID3_CHAPTERS,
         _ => commented && facts.chapters.len() > MOST_CHAPTERS,
     };
     let cover = facts.cover.as_ref().and_then(|cover| {
@@ -510,11 +522,21 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     };
     let fed = tagged.is_some() || !tags.set.is_empty() || !sections.is_empty();
     let mut lost = Vec::new();
-    let cover_lost = facts.cover.is_some() && tagged.is_none() && copied.is_none();
+    // A picture too large is still asked for: `ffmpeg` or the taking out leaves it out.
+    let too_large = facts
+        .cover
+        .as_ref()
+        .and_then(|cover| cover.bytes)
+        .is_some_and(|bytes| !cover::fits(format, bytes));
+    let cover_lost = facts.cover.is_some() && (too_large || tagged.is_none() && copied.is_none());
     lost.extend(cover_lost.then_some(Loss::Cover));
     lost.extend(tags.lost.then_some(Loss::Tags));
     lost.extend(chapters_lost.then_some(Loss::Chapters));
     let bytes = estimate(facts, &sound);
+    // Before hours are written for nothing. What has no estimate is measured after the run.
+    if bytes.is_some_and(|bytes| past_limit(format, bytes.saturating_sub(OVERHEAD))) {
+        return Plan::Refuse(Refusal::TooLong);
+    }
     lost.extend(sound.lost);
 
     let mut args: Vec<OsString> = Vec::new();
@@ -581,6 +603,7 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
         lane: Lane::Light,
         lost,
         seconds: facts.media.duration,
+        whole: whole(facts, sound_facts.ff_index),
         bytes,
         task: if fed {
             Task::FfmpegFed {
@@ -606,8 +629,8 @@ struct Tags {
 }
 
 /// A tag under another name than the usual one gets that name where `format` needs it. What is
-/// not ASCII is set from what the reader decoded, as `ffmpeg` copies bytes that are no UTF-8 as
-/// they are. Then what `format` has no place for is looked for.
+/// not ASCII, or has several values, is set from what the reader decoded, as `ffmpeg` copies bytes
+/// that are no UTF-8 as they are. Then what `format` has no place for is looked for.
 fn tags(facts: &MediaFacts, format: Format) -> Tags {
     let held: &[&str] = match format {
         Format::Wav => &WAV_TAGS,
@@ -621,7 +644,7 @@ fn tags(facts: &MediaFacts, format: Format) -> Tags {
     let mut set = Vec::new();
     let mut dropped = Vec::new();
     let mut renamed = Vec::new();
-    for tag in ["comment", "lyrics", "date"] {
+    for tag in ["comment", "lyrics", "date", "album_artist"] {
         if facts.tags.iter().any(|(n, _)| n.eq_ignore_ascii_case(tag)) {
             continue;
         }
@@ -651,7 +674,9 @@ fn tags(facts: &MediaFacts, format: Format) -> Tags {
     // The reader has the tags of the first stream of an Ogg file only.
     let several = facts.media.container == Container::Ogg && facts.audio.len() > 1;
     for (at, (name, value)) in facts.tags.iter().enumerate() {
-        if !several && !value.is_ascii() && !renamed.contains(&at) {
+        // Several values are one with `;`, and `ffmpeg` carries over the first only.
+        let decoded = !value.is_ascii() || value.contains(';');
+        if !several && decoded && !renamed.contains(&at) {
             set.push((name.clone(), value.clone()));
         }
     }
@@ -673,9 +698,10 @@ fn tags(facts: &MediaFacts, format: Format) -> Tags {
             .zip(&kept)
             .any(|((name, other), &kept)| kept && usual_tag(name) == tag && other == value)
     };
-    let lost = facts.tags.iter().zip(&kept).any(|((name, value), &kept)| {
-        value.contains(char::REPLACEMENT_CHARACTER) || !kept && !said(usual_tag(name), value)
-    });
+    let lost = facts.tags_cut
+        || facts.tags.iter().zip(&kept).any(|((name, value), &kept)| {
+            value.contains(char::REPLACEMENT_CHARACTER) || !kept && !said(usual_tag(name), value)
+        });
     Tags { set, dropped, lost }
 }
 
@@ -706,6 +732,30 @@ fn is_language(code: &str) -> bool {
     (2..=35).contains(&code.len())
         && code != "und"
         && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// The length of the sound of `facts` as its container says it, when that can be held against what
+/// comes out: a song of one track in a container that counts its samples. A table of an MP3 may be
+/// missing, a Matroska or WebM file lasts as long as the longest of its streams, a recording (TS)
+/// often begins in the middle of a packet, and the sound of a video may end before its picture.
+fn whole(facts: &MediaFacts, stream: i64) -> Option<Whole> {
+    // A FLAC cut without encoding keeps the count of the whole in its header, and the chapters of
+    // an MP4 may be said to go on past its sound.
+    let end_tells = match &facts.media.container {
+        Container::Flac => false,
+        Container::Mp4 => facts.chapters.is_empty(),
+        Container::Wav | Container::Ogg => true,
+        Container::Other(name) if name == "aiff" || name == "w64" => true,
+        _ => return None,
+    };
+    if facts.media.video.is_some() || facts.media.audio.len() != 1 {
+        return None;
+    }
+    Some(Whole {
+        seconds: facts.media.duration?,
+        stream,
+        end_tells,
+    })
 }
 
 /// The estimate for a file holding `sound`, from the duration; `None` without one worth trusting.

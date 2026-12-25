@@ -876,7 +876,7 @@ impl Panel {
     }
 
     fn convert(&mut self) -> Summary {
-        // The folders are resolved and the destination is checked on other threads.
+        // The folders of what was added are asked about on a thread of their own.
         self.until(|session| session.view().can_start);
         assert_eq!(self.session.start(), Start::Checking);
         self.until(|session| matches!(session.view().phase, Phase::Done(_)));
@@ -900,13 +900,31 @@ fn the_track_being_heard_is_taken() {
         // the start. The first stream is the picture.
         panel
             .session
-            .set_open_file(Some((std::slice::from_ref(&file), Some(1))));
+            .set_open_file(Some((vec![file.clone()], Some(1))));
         panel
             .session
-            .set_open_file(Some((std::slice::from_ref(&file), Some(3))));
+            .set_open_file(Some((vec![file.clone()], Some(3))));
         let summary = panel.convert();
         assert_eq!(summary.failed, []);
         assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[2]]);
+    });
+}
+
+#[test]
+fn a_film_whose_second_track_is_heard_becomes_an_m4a_of_it() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("film.mkv");
+        film(&ffmpeg, &file, &TRACKS, Some(0), &[]);
+        let mut panel = Panel::new(&ffmpeg, &lib);
+        panel.session.add(std::slice::from_ref(&file));
+        panel.session.choose(Kind::Video, Format::M4a);
+        panel
+            .session
+            .set_open_file(Some((vec![file.clone()], Some(2))));
+        let summary = panel.convert();
+        assert_eq!(summary.failed, []);
+        assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[1]]);
     });
 }
 
@@ -922,7 +940,7 @@ fn a_later_part_of_the_open_recording_takes_the_track_heard() {
         panel.session.add(&parts[1..]);
         panel.session.choose(Kind::Video, Format::Wav);
         // The recording is open from its first part, which is not in the list.
-        panel.session.set_open_file(Some((&parts, Some(3))));
+        panel.session.set_open_file(Some((parts.to_vec(), Some(3))));
         let summary = panel.convert();
         assert_eq!(summary.failed, []);
         assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[2]]);
@@ -941,7 +959,9 @@ fn the_default_track_is_taken_for_other_files() {
         panel.session.add(&files);
         panel.session.choose(Kind::Video, Format::Wav);
         // A stream the file does not have, as of a track that comes from another file.
-        panel.session.set_open_file(Some((&files[2..], Some(9))));
+        panel
+            .session
+            .set_open_file(Some((files[2..].to_vec(), Some(9))));
         let summary = panel.convert();
         assert_eq!(summary.failed, []);
         let tones: Vec<_> = summary.made.iter().map(|m| tone_of(&ffmpeg, m)).collect();
@@ -1952,6 +1972,21 @@ fn a_cover_of_the_largest_size_is_kept_and_one_byte_more_is_not() {
                 assert!(picture == kept.then(|| image.clone()), "{what}");
             }
         }
+        // A picture block of FLAC is under 16 MiB, 42 bytes of which say what the picture is.
+        let most = (16 << 20) - 1 - 42;
+        for (size, kept) in [(most, true), (most + 1, false)] {
+            image.resize(size, 0);
+            fs::write(&cover, &image).unwrap();
+            let source = dir.path().join(format!("{size}.mka"));
+            attached(&ffmpeg, &sound, &[(&cover, "jpeg")], &source);
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, Format::Flac, out.path());
+            assert_eq!(summary.failed, [], "{size}");
+            let expected: &[Loss] = if kept { &[] } else { &[Loss::Cover] };
+            assert_eq!(lost(&summary), expected, "{size}");
+            let picture = picture_of(&ffmpeg, &summary.made[0]);
+            assert!(picture == kept.then(|| image.clone()), "{size}");
+        }
     });
 }
 
@@ -2827,5 +2862,179 @@ fn an_animated_gif_becomes_a_webp_and_back() {
                 assert_eq!(frames_of(&ffmpeg, &source, 160), 20, "{format:?}");
             }
         }
+    });
+}
+
+/// Writes zeros over the part of `file` between two fifths of its length.
+fn spoil(file: &Path, from: usize, to: usize) {
+    let mut bytes = fs::read(file).unwrap();
+    let length = bytes.len();
+    bytes[length * from / 5..length * to / 5].fill(0);
+    fs::write(file, bytes).unwrap();
+}
+
+#[test]
+fn a_source_damaged_in_the_middle_is_converted_and_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 10);
+        let source = dir.path().join("song.flac");
+        run(&ffmpeg, &sound, &["-c:a", "flac"], &source);
+        for format in offered(&ffmpeg) {
+            if format == Format::Flac {
+                continue;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(
+                (summary.made.len(), lost(&summary)),
+                (1, vec![]),
+                "{format:?}"
+            );
+        }
+        spoil(&source, 2, 3);
+        for format in offered(&ffmpeg) {
+            if format == Format::Flac {
+                continue;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(lost(&summary), [Loss::Damaged], "{format:?}");
+        }
+    });
+}
+
+#[test]
+fn a_copy_that_ends_early_is_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 10);
+        // Samples that a WAV takes as they are, with the table of them ahead of them.
+        let source = dir.path().join("song.mov");
+        let args = ["-c:a", "copy", "-movflags", "+faststart"];
+        run(&ffmpeg, &sound, &args, &source);
+        let out = tempfile::tempdir().unwrap();
+        let summary = made_from(&ffmpeg, &lib, &source, Format::Wav, out.path());
+        assert_eq!((summary.made.len(), lost(&summary)), (1, vec![]));
+        let bytes = fs::read(&source).unwrap();
+        fs::write(&source, &bytes[..bytes.len() / 2]).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let summary = made_from(&ffmpeg, &lib, &source, Format::Wav, out.path());
+        assert_eq!(summary.failed, []);
+        assert_eq!(lost(&summary), [Loss::Damaged]);
+    });
+}
+
+/// What stands after the sound of many a file, and a header that says more than the file holds,
+/// as a cut without encoding leaves it, are no damage.
+#[test]
+fn a_tag_after_the_sound_and_a_cut_flac_are_not_damaged() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 10);
+        let whole = dir.path().join("whole.flac");
+        run(&ffmpeg, &sound, &["-c:a", "flac"], &whole);
+        let mut tagged = fs::read(&whole).unwrap();
+        tagged.extend(b"TAG");
+        tagged.resize(tagged.len() + 125, 0);
+        let v1 = dir.path().join("v1.flac");
+        fs::write(&v1, tagged).unwrap();
+        // Its header still says ten seconds.
+        let cut = dir.path().join("cut.flac");
+        run(&ffmpeg, &whole, &["-t", "4", "-c", "copy"], &cut);
+        for source in [v1, cut] {
+            for format in [Format::Wav, Format::M4a] {
+                if !offered(&ffmpeg).contains(&format) {
+                    continue;
+                }
+                let out = tempfile::tempdir().unwrap();
+                let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+                assert_eq!(summary.failed, [], "{source:?} {format:?}");
+                assert_eq!(lost(&summary), [], "{source:?} {format:?}");
+            }
+        }
+    });
+}
+
+/// An ID3v2.4 text frame of UTF-8.
+fn id3_frame(id: &str, text: &str) -> Vec<u8> {
+    let mut frame = id.as_bytes().to_vec();
+    frame.extend(id3_size(text.len() + 1));
+    frame.extend([0, 0, 3]);
+    frame.extend(text.as_bytes());
+    frame
+}
+
+fn id3_size(n: usize) -> [u8; 4] {
+    [21, 14, 7, 0].map(|shift| ((n >> shift) & 0x7F) as u8)
+}
+
+/// An MP3 of `sound` whose only tag is an ID3v2.4 of `frames`.
+fn mp3_tagged_with(ffmpeg: &Path, sound: &Path, frames: &[Vec<u8>], output: &Path) {
+    let plain = output.with_extension("plain.mp3");
+    let args = ["-c:a", "libmp3lame", "-id3v2_version", "0"];
+    run(ffmpeg, sound, &args, &plain);
+    let body = frames.concat();
+    let mut tagged = b"ID3\x04\0\0".to_vec();
+    tagged.extend(id3_size(body.len()));
+    tagged.extend(body);
+    tagged.extend(fs::read(plain).unwrap());
+    fs::write(output, tagged).unwrap();
+}
+
+#[test]
+fn every_value_of_a_tag_of_several_is_kept() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let source = dir.path().join("song.mp3");
+        let frames = [
+            id3_frame("TPE1", "Alice\0Bob\0Carol"),
+            id3_frame("TCOM", "Ren\u{e9}\0Zo\u{eb}"),
+            id3_frame("TIT2", "One title"),
+        ];
+        mp3_tagged_with(&ffmpeg, &sound, &frames, &source);
+        let mut reader = Reader::new(&lib).unwrap();
+        let expected = [
+            ("artist", "Alice;Bob;Carol"),
+            ("composer", "Ren\u{e9};Zo\u{eb}"),
+            ("title", "One title"),
+        ];
+        assert_eq!(tags_of(&mut reader, &source), owned(&expected));
+        for format in [Format::Mp3, Format::M4a, Format::Flac, Format::Aiff] {
+            if !offered(&ffmpeg).contains(&format) {
+                continue;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(lost(&summary), [], "{format:?}");
+            let made = tags_of(&mut reader, &summary.made[0]);
+            for &(name, value) in &expected {
+                let tag = (name.to_string(), value.to_string());
+                assert!(made.contains(&tag), "{format:?}: {made:?}");
+            }
+        }
+    });
+}
+
+/// `ffmpeg` names a genre given by its number, so the others cannot be put beside it.
+#[test]
+fn values_that_cannot_be_joined_are_told_lost() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let source = dir.path().join("song.mp3");
+        let frames = [id3_frame("TCON", "17\0Field recording")];
+        mp3_tagged_with(&ffmpeg, &sound, &frames, &source);
+        let out = tempfile::tempdir().unwrap();
+        let summary = made_from(&ffmpeg, &lib, &source, Format::Flac, out.path());
+        assert_eq!(lost(&summary), [Loss::Tags]);
     });
 }

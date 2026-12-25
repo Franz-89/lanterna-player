@@ -21,6 +21,7 @@ use lc::panels::settings::{NoteSetting, PanelTexts};
 use lc::panels::{PanelKey, Scroll, viewport_height};
 use lc::theme::{SETTINGS_HEADER_H, SETTINGS_W};
 
+use crate::player::Player;
 use crate::strings::by_id;
 use crate::sync::lock_unpoisoned;
 use crate::*;
@@ -192,6 +193,8 @@ struct State {
     pointer: Option<(f32, f32)>,
     /// When the session was last taken in.
     drawn: Option<Instant>,
+    /// The player with a file open, while the panel is shown.
+    player: Option<Arc<lc::Player>>,
 }
 
 impl State {
@@ -218,8 +221,20 @@ impl State {
         std::mem::replace(&mut panel.hot, hot) != hot
     }
 
+    /// Tells the session which sound track of the open file is heard: the one that is converted.
+    fn hear(&mut self) {
+        let heard = self.player.as_ref().and_then(|p| p.heard_audio());
+        if let Some(session) = self.session.as_mut() {
+            session.set_open_file(heard);
+        }
+    }
+
     /// Does what the core can do of `outcome`; the rest is for the app.
     fn apply(&mut self, outcome: Outcome) -> Option<ConvertAction> {
+        // The person may have changed the track since the file was listed.
+        if matches!(outcome, Outcome::Convert) {
+            self.hear();
+        }
         let session = self.session.as_mut()?;
         match outcome {
             Outcome::None => {}
@@ -423,6 +438,7 @@ impl Converter {
                 panel: None,
                 pointer: None,
                 drawn: None,
+                player: None,
             }),
             host,
         })
@@ -446,10 +462,21 @@ impl Converter {
         });
     }
 
+    /// The panel was opened, or the open file or its sound track changed: the track `player` is
+    /// playing is the one converted. `None` with no file open.
+    pub fn hear(&self, player: Option<Arc<Player>>) {
+        self.with(|s| {
+            s.player = player.map(|p| Arc::clone(&p.inner));
+            s.hear();
+            s.sync();
+        });
+    }
+
     /// The panel is gone; a batch goes on.
     pub fn close(&self) {
         self.with(|s| {
             s.panel = None;
+            s.player = None;
             if let Some(session) = s.session.as_mut() {
                 session.panel_closed();
             }
@@ -698,6 +725,7 @@ impl Converter {
     pub fn shutdown(&self) {
         let session = self.with(|s| {
             s.panel = None;
+            s.player = None;
             s.session.take()
         });
         drop(session);
