@@ -1,7 +1,10 @@
+use std::sync::atomic::AtomicBool;
+
 use super::*;
 use crate::cast::media::{AudioStream, CastMedia, SubtitleStream, VideoStream};
-use crate::convert::read::{AudioFacts, Cover, DolbyVision, VideoFacts};
-use crate::convert::{Capabilities, Quality};
+use crate::convert::read::{AudioFacts, Cover, DolbyVision, Reader, VideoFacts};
+use crate::convert::{Capabilities, Quality, libmpv, paths};
+use crate::engine::mpv::MpvLib;
 use crate::media::encoders::HwSupport;
 
 fn caps() -> Capabilities {
@@ -589,6 +592,8 @@ fn subtitles_are_kept_as_each_format_takes_them() {
         SubCodec::MovText,
         SubCodec::Pgs,
         SubCodec::WebVtt,
+        // What mpv calls the WebVTT of WebM and of Matroska.
+        SubCodec::Other("webvtt-webm".into()),
     ] {
         add_subtitles(&mut facts, codec);
     }
@@ -605,7 +610,14 @@ fn subtitles_are_kept_as_each_format_takes_them() {
     assert_eq!(
         of(Format::Mkv),
         (
-            vec![(10, Copy), (11, Copy), (12, Srt), (13, Copy), (14, Copy)],
+            vec![
+                (10, Copy),
+                (11, Copy),
+                (12, Srt),
+                (13, Copy),
+                (14, Copy),
+                (15, Copy)
+            ],
             vec![]
         )
     );
@@ -613,14 +625,26 @@ fn subtitles_are_kept_as_each_format_takes_them() {
         assert_eq!(
             of(format),
             (
-                vec![(10, MovText), (11, MovText), (12, Copy), (14, MovText)],
+                vec![
+                    (10, MovText),
+                    (11, MovText),
+                    (12, Copy),
+                    (14, MovText),
+                    (15, MovText)
+                ],
                 vec![Loss::SubtitleStyle, Loss::PictureSubtitles]
             )
         );
     }
     assert_eq!(
         of(Format::WebM).0,
-        [(10, WebVtt), (11, WebVtt), (12, WebVtt), (14, Copy)]
+        [
+            (10, WebVtt),
+            (11, WebVtt),
+            (12, WebVtt),
+            (14, Copy),
+            (15, Copy)
+        ]
     );
 }
 
@@ -644,22 +668,11 @@ fn what_the_new_file_cannot_hold_is_named() {
     );
     assert_eq!(
         of(Format::Mp4),
-        (
-            Some("0:3".into()),
-            vec![Loss::OtherVideos, Loss::SubtitleStyle]
-        )
+        (Some("0:3".into()), vec![Loss::OtherVideos])
     );
     assert_eq!(
         of(Format::Mov),
-        (
-            None,
-            vec![
-                Loss::OtherVideos,
-                Loss::Spherical,
-                Loss::SubtitleStyle,
-                Loss::Cover
-            ]
-        )
+        (None, vec![Loss::OtherVideos, Loss::Spherical, Loss::Cover])
     );
 }
 
@@ -830,6 +843,45 @@ fn style_is_lost_only_where_there_is_one() {
     for format in [Format::Mp4, Format::Mov, Format::WebM] {
         assert_eq!(work(&facts, format, Quality::High, &AMF).lost, []);
     }
+    // Fonts give a style to subtitles, so without any they are no loss.
+    facts.video_facts.attachments = 2;
+    for format in [Format::Mp4, Format::Mov, Format::WebM] {
+        assert_eq!(
+            work(&facts, format, Quality::High, &AMF).lost,
+            [Loss::SubtitleStyle]
+        );
+    }
+    assert_eq!(work(&facts, Format::Mkv, Quality::High, &AMF).lost, []);
+    facts.media.subtitles.clear();
+    for format in [Format::Mp4, Format::Mov, Format::WebM] {
+        assert_eq!(work(&facts, format, Quality::High, &AMF).lost, []);
+    }
+}
+
+#[test]
+fn the_webvtt_of_a_webm_file_is_kept() {
+    let file = paths::repo_root().join("core/tests/fixtures/convert/webvtt.webm");
+    libmpv::run_mpv(60, move |dll| {
+        let lib = MpvLib::load(&dll).unwrap();
+        let facts = Reader::new(&lib)
+            .unwrap()
+            .media(&file, &AtomicBool::new(false))
+            .unwrap();
+        for (format, to) in [
+            (Format::Mkv, SubtitleTo::Copy),
+            (Format::WebM, SubtitleTo::Copy),
+            (Format::Mp4, SubtitleTo::MovText),
+            (Format::Mov, SubtitleTo::MovText),
+        ] {
+            let work = work(&facts, format, Quality::Medium, &AMF);
+            let kept: Vec<_> = streams(&work).subtitles.iter().map(|s| s.to).collect();
+            assert_eq!(
+                (kept, work.lost.as_slice()),
+                (vec![to], &[][..]),
+                "{format:?}"
+            );
+        }
+    });
 }
 
 #[test]

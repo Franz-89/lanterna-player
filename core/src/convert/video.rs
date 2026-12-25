@@ -235,7 +235,7 @@ fn plan_on(
     lost.extend(sound.lost);
     let subtitles = subtitles(&facts.media, format, &mut lost);
     // Fonts are what gives subtitles their style, and only Matroska holds them.
-    if format != Format::Mkv && facts.video_facts.attachments > 0 {
+    if format != Format::Mkv && facts.video_facts.attachments > 0 && !subtitles.is_empty() {
         lost.push(Loss::SubtitleStyle);
     }
     let cover = facts.cover.as_ref().and_then(|cover| {
@@ -577,7 +577,11 @@ fn subtitles(media: &CastMedia, format: Format, lost: &mut Vec<Loss>) -> Vec<Sub
         let Some(stream) = subtitle.ff_index.filter(|_| !subtitle.external) else {
             continue;
         };
-        let codec = &subtitle.codec;
+        // mpv has a name of its own for the WebVTT that WebM defines, in either container.
+        let codec = match &subtitle.codec {
+            SubCodec::Other(name) if name == "webvtt-webm" => &SubCodec::WebVtt,
+            codec => codec,
+        };
         let other = match codec {
             SubCodec::Other(name) => name.as_str(),
             _ => "",
@@ -585,7 +589,7 @@ fn subtitles(media: &CastMedia, format: Format, lost: &mut Vec<Loss>) -> Vec<Sub
         let pictures = subtitle.is_image() || other == "xsub";
         // What Matroska takes beside the kinds known here, and what of it is plain text.
         let matroska_only = matches!(other, "hdmv_text_subtitle" | "arib_caption");
-        let text = subtitle.is_text() || other == "text";
+        let text = subtitle.is_text() || *codec == SubCodec::WebVtt || other == "text";
         let held = match format {
             Format::Mkv => text || subtitle.is_image() || matroska_only,
             _ => text,
