@@ -447,6 +447,7 @@ struct GifWriter {
     /// What a viewer has on screen before the next frame.
     screen: Vec<u8>,
     part: Vec<u8>,
+    first: bool,
 }
 
 fn gif_failure(e: ::gif::EncodingError) -> Failure {
@@ -476,6 +477,7 @@ impl GifWriter {
             width: width as usize,
             screen: zeroed(width as usize * height as usize * 4)?,
             part: Vec::new(),
+            first: true,
         })
     }
 
@@ -499,6 +501,9 @@ impl GifWriter {
             w: 1,
             h: 1,
         });
+        // What the first frame does not cover is painted black by `ffmpeg` when the frame has no
+        // index that is transparent.
+        let uncovered = std::mem::take(&mut self.first) && area.w * area.h * 4 < self.screen.len();
         self.part.clear();
         for row in area.rows(width) {
             let new = current[row.clone()].as_chunks::<4>().0;
@@ -515,7 +520,7 @@ impl GifWriter {
             colours_lost,
             // A decoder such as `ffmpeg`'s clears a frame taken away only if it has an index
             // that is transparent.
-        } = index(&self.part, 4, area.w, goes.is_some(), cancel)?;
+        } = index(&self.part, 4, area.w, goes.is_some() || uncovered, cancel)?;
         let buffer = lzw(&indices, cancel)?;
         self.encoder
             .write_lzw_pre_encoded_frame(&::gif::Frame {

@@ -902,6 +902,41 @@ fn a_hole_that_opens_in_a_gif_is_seen_by_ffmpeg() {
     }
 }
 
+/// A first frame that leaves part of the canvas out must still leave it clear: without a
+/// transparent index `ffmpeg` paints the rest black.
+#[test]
+fn what_the_first_frame_of_a_gif_does_not_cover_is_clear_for_ffmpeg() {
+    use ::gif::DisposalMethod::Keep;
+    let name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    let ffmpeg = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../vendor/libmpv")
+        .join(name);
+    if !ffmpeg.is_file() {
+        eprintln!("SKIPPED: no ffmpeg in vendor/libmpv");
+        return;
+    }
+    let bench = Bench::new();
+    let frames = [([4, 4, 8, 4], 0, 10, Keep), ([4, 4, 8, 4], 1, 10, Keep)];
+    let from = bench.bytes("a.gif", &gif_bytes(16, 12, None, &frames));
+    let to = bench.path("out.gif");
+    assert_eq!(convert(&from, Format::Gif, &to), Ok(Vec::new()));
+    let made = shown_by_ffmpeg(&ffmpeg, &to);
+    assert_eq!(made.len(), 2);
+    for (at, (frame, colour)) in made.iter().zip([RED, GREEN]).enumerate() {
+        for (x, y, got) in frame.enumerate_pixels() {
+            if (4..12).contains(&x) && (4..8).contains(&y) {
+                assert_eq!(got.0, colour, "frame {at} at {x},{y}");
+            } else {
+                assert_eq!(got[3], 0, "frame {at} at {x},{y}: {got:?}");
+            }
+        }
+    }
+}
+
 /// Frames are turned without `rayon`: in a process of its own, its pool is never made.
 #[test]
 fn a_turned_animation_is_turned_on_the_worker_thread() {
