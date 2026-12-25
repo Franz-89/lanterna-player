@@ -5,9 +5,9 @@ description: Publishes playback to the OS media controls (SMTC, MPRIS, Now Playi
 tags: [media-keys, smtc, mpris, now-playing]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T15:40:27+01:00
+timestamp: 2026-12-25T16:33:10+01:00
 covers: [core/src/media/now_playing.rs, core/src/media/now_playing/**, windows/src/media_session.rs, windows/src/media_session/**, linux/src/media_session.rs, linux/src/media_session/**, macos/Sources/Lanterna/media_session/NowPlaying.swift, macos/Sources/Lanterna/media_session/NowPlayingModel.swift, macos/Tests/LanternaTests/media_session/NowPlayingTests.swift]
-src_hash: f19ecc8d5a98
+src_hash: a4b2b2a04e22
 ---
 PURPOSE: keyboard media keys, lock screen, Control Center / GNOME / Windows flyout show title, cover, position and drive the player (play, pause, next, previous, seek). Same behaviour on three OS APIs: core's `media::now_playing` holds the rules (status, enabled buttons, when the timeline is re-sent, cleaned tags, title, which picture), each app feeds it facts and talks to its OS.
 ENTRY:
