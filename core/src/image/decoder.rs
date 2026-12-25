@@ -21,8 +21,12 @@ use crate::image::save::png_in::{self, Decoded};
 
 /// The hook in which the video track is chosen.
 const HOOK: &str = "on_preloaded";
+/// The hook in which the decoder can still be asked about the picture it decoded.
+const LAST_HOOK: &str = "on_unload";
 /// How long one picture may take.
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// What the error of a picture that took longer says.
+pub(crate) const TIMED_OUT: &str = "decoding the picture timed out";
 static WORK: AtomicU64 = AtomicU64::new(0);
 
 /// A folder for the frame, removed when this goes.
@@ -57,13 +61,16 @@ pub(crate) enum Which {
     /// Another picture of a HEIF file that is put together from tiles. mpv gives its track no item,
     /// so it is found by its size, which is not the main one's.
     Joined((u32, u32)),
+    /// As `Joined`, told apart by its place among the pictures put together from tiles, in the
+    /// order the file lists them: its size may be the main one's.
+    Group(usize),
 }
 
 /// The track of mpv's `list` that holds `which`.
 fn track_of(list: &MpvNode, which: Which) -> Option<i64> {
     let number = |t: &MpvNode, name: &str| t.get(name).and_then(MpvNode::as_i64);
     let is = |t: &MpvNode| match which {
-        Which::Main => false,
+        Which::Main | Which::Group(_) => false,
         Which::Item(item) => number(t, "src-id") == Some(i64::from(item)),
         Which::Joined((width, height)) => {
             number(t, "src-id").is_none()
@@ -73,7 +80,11 @@ fn track_of(list: &MpvNode, which: Which) -> Option<i64> {
     };
     let video = |t: &&MpvNode| t.get("type").and_then(MpvNode::as_str) == Some("video");
     let mut tracks = list.as_array()?.iter().filter(video);
-    number(tracks.find(|t| is(t))?, "id")
+    let track = match which {
+        Which::Group(nth) => tracks.filter(|t| number(t, "src-id").is_none()).nth(nth),
+        _ => tracks.find(|t| is(t)),
+    };
+    number(track?, "id")
 }
 
 /// The first frame of the picture `which` of `path`, decoded by libmpv: `upright`, or its pixels as
@@ -123,24 +134,57 @@ impl Decoder {
         sniffed: &Sniffed,
         cancel: &AtomicBool,
     ) -> Result<Decoded> {
+        Ok(self.frame(path, sniffed, Which::Main, true, cancel)?.0)
+    }
+
+    /// As [`decode`] of another picture of `path`, its pixels as they are stored; `sniffed` says
+    /// the turn and the mirror of that picture. A gray picture is written with the levels it is
+    /// stored with: the number that comes with it, the bits of its samples, says that those are of
+    /// the limited range.
+    pub(crate) fn decode_stored(
+        &mut self,
+        path: &Path,
+        sniffed: &Sniffed,
+        which: Which,
+        cancel: &AtomicBool,
+    ) -> Result<(Decoded, Option<u32>)> {
+        self.mpv.set_property_string("video-rotate", "no")?;
+        let decoded = self.frame(path, sniffed, which, false, cancel);
+        // Both hold for the files loaded after this one.
+        self.mpv.set_property_string("video-rotate", "0")?;
+        self.mpv.set_property_string("vid", "auto")?;
+        decoded
+    }
+
+    fn frame(
+        &mut self,
+        path: &Path,
+        sniffed: &Sniffed,
+        which: Which,
+        upright: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(Decoded, Option<u32>)> {
         if cancel.load(Ordering::Relaxed) {
             return Err(CoreError::Cancelled);
         }
         while !matches!(self.mpv.wait_event(Duration::ZERO), MpvEvent::None) {}
-        play(&self.mpv, path, sniffed, Which::Main, true, cancel)?;
+        let limited = play(&self.mpv, path, sniffed, which, upright, cancel)?;
         // Idle, libmpv has closed its video output, so the frame is whole.
         let began = Instant::now();
         while !self.mpv.get_property_bool("idle-active")? {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CoreError::Cancelled);
+            }
             if began.elapsed() > TIMEOUT {
-                return Err(CoreError::Io("decoding the picture timed out".into()));
+                return Err(CoreError::Io(TIMED_OUT.into()));
             }
             std::thread::sleep(Duration::from_millis(1));
         }
-        let decoded = read_frame(&self.folder.0, sniffed, Which::Main, true);
+        let decoded = read_frame(&self.folder.0, sniffed, which, upright);
         for entry in std::fs::read_dir(&self.folder.0)?.flatten() {
             std::fs::remove_file(entry.path())?;
         }
-        decoded
+        Ok((decoded?, limited))
     }
 }
 
@@ -182,10 +226,29 @@ fn start(lib: &Arc<MpvLib>, folder: &Path, upright: bool, kept: bool) -> Result<
         let _ = mpv.set_property_string("zimg-threads", "1");
     }
     mpv.hook_add(HOOK, 1)?;
+    if kept {
+        mpv.hook_add(LAST_HOOK, 1)?;
+    }
     Ok(mpv)
 }
 
-/// Has `mpv`, made by [`start`], write the frame of the picture `which` of `path`.
+/// The bits of the samples of the picture `mpv` holds, when it is a gray one of the limited range.
+fn limited_gray(mpv: &Mpv) -> Option<u32> {
+    let said = |name: &str| {
+        mpv.get_property_string(&format!("video-dec-params/{name}"))
+            .ok()
+    };
+    if said("colorlevels")? != "limited" {
+        return None;
+    }
+    // `gray`, `gray10`, `gray12`.
+    let format = said("pixelformat")?;
+    let bits = format.strip_prefix("gray")?;
+    Some(bits.parse().unwrap_or(8))
+}
+
+/// Has `mpv`, made by [`start`], write the frame of the picture `which` of `path`. On a kept one,
+/// says what [`limited_gray`] does of that picture.
 fn play(
     mpv: &Mpv,
     path: &Path,
@@ -193,7 +256,7 @@ fn play(
     which: Which,
     upright: bool,
     cancel: &AtomicBool,
-) -> Result<()> {
+) -> Result<Option<u32>> {
     let mut filters = Vec::new();
     if which == Which::Main
         && let Some(tiles) = sniffed.tiles
@@ -212,6 +275,7 @@ fn play(
     mpv.set_property_string("vf", &filters.join(","))?;
     mpv.command(&["loadfile", text(path)?, "replace"])?;
     let began = Instant::now();
+    let mut limited = None;
     loop {
         match mpv.wait_event(Duration::from_millis(50)) {
             MpvEvent::EndFile { reason, error } => {
@@ -221,11 +285,13 @@ fn play(
                         error.unwrap_or_default()
                     )));
                 }
-                return Ok(());
+                return Ok(limited);
             }
             MpvEvent::Shutdown => return Err(CoreError::Shutdown),
-            MpvEvent::Hook { id, .. } => {
-                if which != Which::Main {
+            MpvEvent::Hook { id, name } => {
+                if name == LAST_HOOK {
+                    limited = limited_gray(mpv);
+                } else if which != Which::Main {
                     let list = mpv.get_property_node("track-list")?;
                     let track = track_of(&list, which).ok_or_else(|| {
                         CoreError::Unsupported("the decoder does not find the picture".into())
@@ -240,7 +306,7 @@ fn play(
             return Err(CoreError::Cancelled);
         }
         if began.elapsed() > TIMEOUT {
-            return Err(CoreError::Io("decoding the picture timed out".into()));
+            return Err(CoreError::Io(TIMED_OUT.into()));
         }
     }
 }

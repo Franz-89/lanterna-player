@@ -223,25 +223,75 @@ type Entry = (u16, u16, u64, Vec<u8>);
 /// The entries of the first directory of a TIFF-like file,
 /// with the byte order and whether it is a BigTIFF.
 fn directory(file: &mut File, h: &[u8]) -> Option<(Vec<Entry>, Endian, bool)> {
+    let (order, big, at) = tiff_start(h)?;
+    let (entries, _) = directory_at(file, order, big, at)?;
+    Some((entries, order, big))
+}
+
+/// Directories of a TIFF looked at for further pages.
+const MAX_PAGES: usize = 64;
+
+/// Whether the TIFF at `path` has a page after the first: a further directory that is not a
+/// smaller version of a picture, a thumbnail or a transparency mask.
+pub(super) fn has_pages(path: &Path) -> bool {
+    let more = || {
+        let mut file = File::open(path).ok()?;
+        let head = read_at(&mut file, 0, 16).or_else(|| read_at(&mut file, 0, 8))?;
+        let (order, big, at) = tiff_start(&head)?;
+        let (_, mut next) = directory_at(&mut file, order, big, at)?;
+        for _ in 0..MAX_PAGES {
+            if next == 0 {
+                break;
+            }
+            let (entries, after) = directory_at(&mut file, order, big, next)?;
+            let value = |wanted: u16| {
+                let (_, kind, _, value) = entries.iter().find(|e| e.0 == wanted)?;
+                if *kind == 3 {
+                    order.u16(value, 0).map(u32::from)
+                } else {
+                    order.u32(value, 0)
+                }
+            };
+            let reduced = value(254).is_some_and(|v| v & 0b101 != 0) || value(255) == Some(2);
+            // Where the JPEG of a thumbnail starts.
+            if !reduced && value(513).is_none() && value(256).is_some() {
+                return Some(true);
+            }
+            next = after;
+        }
+        Some(false)
+    };
+    more().unwrap_or(false)
+}
+
+/// The byte order of a TIFF-like file, whether it is a BigTIFF and where its first directory is.
+fn tiff_start(h: &[u8]) -> Option<(Endian, bool, u64)> {
     let order =
         Endian::of_tiff(h).or_else(|| h.starts_with(b"II\xBC").then_some(Endian::Little))?;
     let big = order.u16(h, 2)? == 43;
-    let long = |bytes: &[u8]| -> Option<u64> {
-        let (a, b) = (order.u32(bytes, 0)?, order.u32(bytes, 4)?);
-        Some(match order {
-            Endian::Little => u64::from(b) << 32 | u64::from(a),
-            Endian::Big => u64::from(a) << 32 | u64::from(b),
-        })
-    };
     let at = if big {
-        long(h.get(8..16)?)?
+        long(order, h.get(8..16)?)?
     } else {
         order.u32(h, 4)?.into()
     };
+    Some((order, big, at))
+}
+
+/// The eight bytes of a number of a BigTIFF.
+fn long(order: Endian, bytes: &[u8]) -> Option<u64> {
+    let (a, b) = (order.u32(bytes, 0)?, order.u32(bytes, 4)?);
+    Some(match order {
+        Endian::Little => u64::from(b) << 32 | u64::from(a),
+        Endian::Big => u64::from(a) << 32 | u64::from(b),
+    })
+}
+
+/// The entries of the directory at `at`, and where the next one is; 0 for none.
+fn directory_at(file: &mut File, order: Endian, big: bool, at: u64) -> Option<(Vec<Entry>, u64)> {
     let (count_len, entry_len) = if big { (8, 20) } else { (2, 12) };
     let count_bytes = read_at(file, at, count_len)?;
     let count = if big {
-        long(&count_bytes)?
+        long(order, &count_bytes)?
     } else {
         order.u16(&count_bytes, 0)?.into()
     };
@@ -251,13 +301,21 @@ fn directory(file: &mut File, h: &[u8]) -> Option<(Vec<Entry>, Endian, bool)> {
     for entry in entries.chunks_exact(entry_len as usize) {
         let (tag, kind) = (order.u16(entry, 0)?, order.u16(entry, 2)?);
         let (values, value) = if big {
-            (long(&entry[4..12])?, &entry[12..])
+            (long(order, &entry[4..12])?, &entry[12..])
         } else {
             (order.u32(entry, 4)?.into(), &entry[8..])
         };
         out.push((tag, kind, values, value.to_vec()));
     }
-    Some((out, order, big))
+    let after = at.checked_add(count_len + count * entry_len)?;
+    let next = read_at(file, after, if big { 8 } else { 4 }).and_then(|b| {
+        if big {
+            long(order, &b)
+        } else {
+            order.u32(&b, 0).map(u64::from)
+        }
+    });
+    Some((out, next.unwrap_or(0)))
 }
 
 fn tiff(file: &mut File, h: &[u8]) -> Option<Header> {

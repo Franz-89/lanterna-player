@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::Dropped;
+use super::alpha;
 use super::extras::Extras;
 use super::integrity::jpeg_is_complete;
 use super::jpeg_in;
@@ -246,7 +247,13 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
                 Some(decoder) => decoder,
                 None => Decoder::start(lib, env.cache_dir)?,
             };
-            let decoded = decoder.decode(path, sniffed, env.cancel);
+            let decoded = decoder
+                .decode(path, sniffed, env.cancel)
+                .and_then(|mut decoded| {
+                    let pixels = &mut decoded.pixels;
+                    alpha::join(&mut decoder, path, sniffed, env.cancel, pixels)?;
+                    Ok(decoded)
+                });
             // One that failed may still hold a picture half decoded: the next starts anew.
             if decoded.is_ok() {
                 *kept = Some(decoder);

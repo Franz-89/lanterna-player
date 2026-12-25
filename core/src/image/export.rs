@@ -14,6 +14,7 @@ use super::save::{
 
 mod header;
 mod read;
+mod whole;
 
 #[cfg(test)]
 mod tests;
@@ -70,6 +71,9 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
     // The decisions of a save, on what the headers give: the same as [`Picture::lost`].
     let (exif, text_lost) = light_exif(path, &looked.facts);
     lost.extend(text_lost);
+    if format == ImageFormat::Tiff && header::has_pages(path) {
+        lost.push(Dropped::OtherPictures);
+    }
     let size = header.size.unwrap_or((1, 1));
     let same_geometry = looked.facts.sniffed.orientation == 1;
     let Carried { dropped, .. } = carry(

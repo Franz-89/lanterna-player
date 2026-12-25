@@ -30,6 +30,7 @@ use crate::image::meta::Exif;
 use crate::image::motion::{MotionSource, find_motion};
 use png::text_metadata::ITXtChunk;
 
+mod alpha;
 mod error;
 mod exif;
 mod extras;

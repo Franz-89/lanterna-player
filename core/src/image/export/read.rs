@@ -2,6 +2,7 @@
 //! one file after another. The work runs on one thread of its own, which a cancel can leave.
 
 use std::cell::RefCell;
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -11,12 +12,13 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::common::priority;
+use crate::common::util::free_space;
 use crate::convert::{Failure, Refusal};
 use crate::engine::mpv::MpvLib;
 use crate::error::CoreError;
-use crate::image::convert::{DECODER_STACK_BYTES, ONE_THREAD_DECODER};
-use crate::image::decoder::Decoder;
-use crate::image::edit::{ColorSpace, PixelBuf};
+use crate::image::convert::{DECODER_STACK_BYTES, ONE_THREAD_DECODER, check_dimensions};
+use crate::image::decoder::{Decoder, TIMED_OUT};
+use crate::image::edit::{ColorSpace, PixelBuf, Samples};
 use crate::image::format::ImageFormat;
 use crate::image::save::{
     Carried, Dropped, Env, Extras, Found, OutputFormat, Profile, Source, carry, is_complete,
@@ -29,8 +31,12 @@ const LOOK: Duration = Duration::from_millis(20);
 const PATIENCE: Duration = Duration::from_millis(700);
 /// What the folders of the readers are called, before the process and a number.
 const FOLDER: &str = "picture-reader-";
-/// A folder of a reader that nothing touched for this long is from a run that was killed.
+/// The file in the folder of a reader that is locked as long as its program runs.
+const LOCK: &str = "lock";
+/// A folder of a reader without that file that nothing touched for this long is left over.
 const STALE: Duration = Duration::from_secs(24 * 3600);
+/// Room a frame needs beyond its samples.
+const SPARE: u64 = 16 * 1024 * 1024;
 
 /// Everything a new file can carry over.
 pub(crate) struct Picture {
@@ -48,11 +54,27 @@ pub(crate) struct Picture {
     pub lost: Vec<Dropped>,
 }
 
+impl Picture {
+    /// Whether every pixel is opaque. libmpv gives an alpha channel also to pictures that have no
+    /// transparency (a lossless WebP), so the number of channels does not say.
+    pub fn opaque(&self) -> bool {
+        if self.pixels.channels() != 4 {
+            return true;
+        }
+        match self.pixels.samples() {
+            Samples::Eight(v) => v.iter().skip(3).step_by(4).all(|a| *a == u8::MAX),
+            Samples::Sixteen(v) => v.iter().skip(3).step_by(4).all(|a| *a == u16::MAX),
+        }
+    }
+}
+
 /// Kept by a worker: one silent libmpv, started at the first picture that needs it.
 pub(crate) struct PictureReader {
     lib: Option<Arc<MpvLib>>,
     cache_dir: PathBuf,
     worker: Option<Worker>,
+    /// What says the free space of a volume.
+    pub(super) free_space: fn(&Path) -> Option<u64>,
 }
 
 /// The thread that reads, and what it keeps between pictures.
@@ -70,7 +92,7 @@ struct Kept {
 }
 
 /// A folder of one reader, removed when this goes.
-struct Folder(PathBuf);
+struct Folder(PathBuf, Option<File>);
 
 impl Folder {
     fn new(parent: &Path) -> std::io::Result<Self> {
@@ -84,7 +106,12 @@ impl Folder {
         ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir(&path)?;
-        Ok(Self(path))
+        // Locked before it has its name, or another reader could take it for left over.
+        let new = path.join("lock.new");
+        let lock = File::create(&new)?;
+        lock.try_lock().map_err(std::io::Error::from)?;
+        std::fs::rename(&new, path.join(LOCK))?;
+        Ok(Self(path, Some(lock)))
     }
 
     /// Removes what the converters made of the last picture. libmpv's folder stays: it empties it
@@ -94,7 +121,8 @@ impl Folder {
             return;
         };
         for entry in entries.flatten() {
-            if !entry.file_name().to_string_lossy().starts_with("decode-") {
+            let name = entry.file_name();
+            if name != LOCK && !name.to_string_lossy().starts_with("decode-") {
                 let _ = std::fs::remove_dir_all(entry.path())
                     .or_else(|_| std::fs::remove_file(entry.path()));
             }
@@ -104,6 +132,7 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
+        drop(self.1.take());
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -114,12 +143,18 @@ fn sweep(parent: &Path) {
         return;
     };
     for entry in entries.flatten() {
-        let stale = entry.file_name().to_string_lossy().starts_with(FOLDER)
-            && entry
+        if !entry.file_name().to_string_lossy().starts_with(FOLDER) {
+            continue;
+        }
+        let left_over = match File::open(entry.path().join(LOCK)) {
+            // Free when the program that held it is gone.
+            Ok(lock) => lock.try_lock().is_ok(),
+            Err(_) => entry
                 .metadata()
                 .and_then(|m| m.modified())
-                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > STALE));
-        if stale {
+                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > STALE)),
+        };
+        if left_over {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -133,6 +168,7 @@ impl PictureReader {
             lib: mpv,
             cache_dir: cache_dir.to_path_buf(),
             worker: None,
+            free_space,
         }
     }
 
@@ -165,9 +201,10 @@ impl PictureReader {
         let (done, ended) = mpsc::sync_channel(1);
         pool.spawn({
             let (lib, path, stop) = (self.lib.clone(), path.to_path_buf(), Arc::clone(&stop));
+            let free_space = self.free_space;
             move || {
                 let read = catch_unwind(AssertUnwindSafe(|| {
-                    read_picture(&path, lib.as_ref(), &kept, &stop)
+                    read_picture(&path, lib.as_ref(), &kept, &stop, free_space)
                 }))
                 .unwrap_or_else(|_| {
                     // Whatever libmpv was doing is not to be built on.
@@ -211,14 +248,22 @@ fn read_picture(
     lib: Option<&Arc<MpvLib>>,
     kept: &Kept,
     cancel: &AtomicBool,
+    free_space: fn(&Path) -> Option<u64>,
 ) -> Result<Picture, Failure> {
     // Opened first, so that a file that is gone or closed to us says so.
-    std::fs::File::open(path).map_err(|e| match e.kind() {
+    File::open(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => Failure::Missing,
         _ => Failure::Refused(Refusal::Unreadable(e.to_string())),
     })?;
-    let facts = super::look(path).map_err(Failure::Refused)?.facts;
+    let looked = super::look(path).map_err(Failure::Refused)?;
+    let facts = looked.facts;
     let format = facts.sniffed.format;
+    let declared = looked.jpeg.and_then(|jpeg| jpeg.size);
+    let declared = declared.or_else(|| super::header::read(path, format).size);
+    // Before anything decodes a picture that could not be held.
+    if let Some((width, height)) = declared {
+        check_dimensions(width, height).map_err(failure_of)?;
+    }
     if cut_short(path, format) {
         return Err(unreadable("the file is cut short"));
     }
@@ -240,16 +285,26 @@ fn read_picture(
         exif,
         extras,
         text_lost,
-    } = read_source_file(path, &facts, &env).map_err(|error| match error {
-        CoreError::Cancelled => Failure::Cancelled,
-        CoreError::Unsupported(why) | CoreError::Io(why) => unreadable(&why),
-        other => Failure::Tool(other.to_string()),
+    } = read_source_file(path, &facts, &env).map_err(|error| {
+        // The system's reason is lost on the way up, and a converter gives none: a volume that
+        // cannot take the frame is asked itself.
+        let (width, height) = declared.unwrap_or((0, 0));
+        let frame = u64::from(width) * u64::from(height) * 8 + SPARE;
+        let full = free_space(&kept.folder.0).is_some_and(|free| free < frame);
+        if full && !matches!(error, CoreError::Cancelled) {
+            Failure::DiskFull
+        } else {
+            failure_of(error)
+        }
     })?;
     let mut found = Found {
         exif,
         lost: extras.lost.clone(),
     };
     found.lost.extend(text_lost);
+    if format == ImageFormat::Tiff && super::header::has_pages(path) {
+        found.lost.push(Dropped::OtherPictures);
+    }
     let size = (pixels.width(), pixels.height());
     let same_geometry = facts.sniffed.orientation == 1;
     // No limit of one format: what a new file cannot hold is for its writer.
@@ -278,15 +333,31 @@ fn cut_short(path: &Path, format: ImageFormat) -> bool {
     match format {
         ImageFormat::Png => !is_complete(path, format),
         // Eight bytes end the pixels of a QOI file.
+        ImageFormat::Gif | ImageFormat::Psd | ImageFormat::Ico => {
+            !super::whole::is_whole(path, format)
+        }
         ImageFormat::Qoi => {
             let mut end = [0; 8];
-            let read = std::fs::File::open(path).and_then(|mut file| {
+            let read = File::open(path).and_then(|mut file| {
                 file.seek(SeekFrom::End(-8))?;
                 file.read_exact(&mut end)
             });
             read.is_err() || end != [0, 0, 0, 0, 0, 0, 0, 1]
         }
         _ => false,
+    }
+}
+
+/// What a failed decode means for the file. Only what the file holds makes it unreadable.
+pub(super) fn failure_of(error: CoreError) -> Failure {
+    match error {
+        CoreError::Cancelled => Failure::Cancelled,
+        CoreError::Io(why) if why == TIMED_OUT => Failure::Stalled,
+        CoreError::Io(why) if why.contains("panicked") || why.contains("memory") => {
+            Failure::Tool(why)
+        }
+        CoreError::Unsupported(why) | CoreError::Io(why) => unreadable(&why),
+        other => Failure::Tool(other.to_string()),
     }
 }
 

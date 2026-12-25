@@ -198,8 +198,12 @@ fn inside(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The files under `dir`.
+/// The files in `dir`, but for the locks the readers hold.
 fn files(dir: &Path) -> Vec<PathBuf> {
-    inside(dir).into_iter().filter(|p| p.is_file()).collect()
+    inside(dir)
+        .into_iter()
+        .filter(|p| p.is_file() && p.file_name().is_some_and(|n| n != "lock"))
+        .collect()
 }
 
 fn facts(path: &Path) -> PictureFacts {
@@ -250,6 +254,7 @@ fn a_cut_file_fails_with_a_reason() {
             "a.png",
             png(200, 120, png::ColorType::Rgb, png::BitDepth::Eight),
         ),
+        ("a.ico", ico(64, 64)),
     ];
     if lib.is_some() {
         cut.extend([
@@ -259,6 +264,8 @@ fn a_cut_file_fails_with_a_reason() {
             ("a.tif", tiff(200, 120)),
             ("a.tga", tga(200, 120)),
             ("a.qoi", qoi(200, 120)),
+            ("a.gif", gif(200, 120)),
+            ("a.psd", psd(200, 120)),
         ]);
     }
     for (name, bytes) in cut {
@@ -272,6 +279,18 @@ fn a_cut_file_fails_with_a_reason() {
         }
     }
     assert_eq!(files(&cache), [] as [PathBuf; 0]);
+    // Whole, the hand-made ones are read.
+    if lib.is_some() {
+        for (name, bytes) in [("w.gif", gif(20, 12)), ("w.psd", psd(20, 12))] {
+            let path = put(dir.path(), name, &bytes);
+            let got = reader.read(&path, &running()).unwrap();
+            assert_eq!(
+                (got.pixels.width(), got.pixels.height()),
+                (20, 12),
+                "{name}"
+            );
+        }
+    }
     // The reader still reads after them.
     let whole = put(dir.path(), "whole.jpg", &jpeg(8, 8));
     assert!(reader.read(&whole, &running()).is_ok());
@@ -775,4 +794,470 @@ fn large_frames_are_whole_from_a_kept_libmpv() {
             "{round}"
         );
     }
+}
+
+/// A GIF of one frame whose pixels are written as literal codes.
+fn gif(width: u16, height: u16) -> Vec<u8> {
+    let mut out = b"GIF89a".to_vec();
+    out.extend(width.to_le_bytes());
+    out.extend(height.to_le_bytes());
+    out.extend([0xF7, 0, 0]);
+    out.extend((0..=255u8).flat_map(|v| [v, v, v]));
+    out.push(0x2C);
+    out.extend([0; 4]);
+    out.extend(width.to_le_bytes());
+    out.extend(height.to_le_bytes());
+    out.extend([0, 8]);
+    // Codes of 9 bits: a clear code often enough that they do not grow.
+    let (mut data, mut bits, mut held) = (Vec::new(), 0u32, 0u32);
+    let mut put = |code: u32| {
+        bits |= code << held;
+        held += 9;
+        while held >= 8 {
+            data.push(bits as u8);
+            bits >>= 8;
+            held -= 8;
+        }
+    };
+    for i in 0..u32::from(width) * u32::from(height) {
+        if i % 200 == 0 {
+            put(256);
+        }
+        put(i % 256);
+    }
+    put(257);
+    put(0);
+    for block in data.chunks(255) {
+        out.push(block.len() as u8);
+        out.extend(block);
+    }
+    out.extend([0, 0x3B]);
+    out
+}
+
+/// A PSD of 8 bit RGB, not compressed.
+fn psd(width: u32, height: u32) -> Vec<u8> {
+    let mut out = b"8BPS\0\x01\0\0\0\0\0\0\0\x03".to_vec();
+    out.extend(height.to_be_bytes());
+    out.extend(width.to_be_bytes());
+    out.extend([0, 8, 0, 3]);
+    // No colour data, resources or layers, and no compression.
+    out.extend([0; 14]);
+    out.resize(out.len() + (width * height * 3) as usize, 120);
+    out
+}
+
+/// An icon of one PNG.
+fn ico(width: u32, height: u32) -> Vec<u8> {
+    let picture = png(width, height, png::ColorType::Rgba, png::BitDepth::Eight);
+    let mut out = vec![
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        width as u8,
+        height as u8,
+        0,
+        0,
+        1,
+        0,
+        32,
+        0,
+    ];
+    out.extend((picture.len() as u32).to_le_bytes());
+    out.extend(22u32.to_le_bytes());
+    out.extend(picture);
+    out
+}
+
+/// The alpha of the pixel (`x`, `y`) of `picture` in 8 bits.
+fn alpha_at(picture: &Picture, x: u32, y: u32) -> i32 {
+    assert_eq!(picture.pixels.channels(), 4, "no alpha channel");
+    channel_at(picture, x, y, 3)
+}
+
+fn channel_at(picture: &Picture, x: u32, y: u32, channel: usize) -> i32 {
+    let pixels = &picture.pixels;
+    let at = (y * pixels.width() + x) as usize * pixels.channels() + channel;
+    match pixels.samples() {
+        Samples::Eight(v) => i32::from(v[at]),
+        Samples::Sixteen(v) => (i32::from(v[at]) + 128) / 257,
+    }
+}
+
+/// The alpha the AVIF pictures of the tests have: none on the left, then more towards the right.
+fn wanted_alpha(x: u32) -> u8 {
+    if x < 64 { 0 } else { (x * 2) as u8 }
+}
+
+/// A 128 x 128 AVIF of one colour with that alpha, as near lossless as the encoder goes.
+fn alpha_avif() -> Vec<u8> {
+    let pixels: Vec<rgb::RGBA8> = (0..128 * 128)
+        .map(|i| rgb::RGBA8::new(200, 100, 50, wanted_alpha(i % 128)))
+        .collect();
+    ravif::Encoder::new()
+        .with_quality(100.0)
+        .with_alpha_quality(100.0)
+        .with_speed(8)
+        .with_alpha_color_mode(ravif::AlphaColorMode::UnassociatedDirty)
+        .encode_rgba(imgref::Img::new(&pixels[..], 128, 128))
+        .unwrap()
+        .avif_file
+}
+
+#[test]
+fn a_transparent_avif_arrives_transparent() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    for (name, bytes, colour) in [
+        ("straight.avif", alpha_avif(), [200, 100, 50]),
+        ("premultiplied.avif", premultiplied_avif(), [150, 150, 150]),
+    ] {
+        let path = put(dir.path(), name, &bytes);
+        assert_eq!(facts(&path).transparent, Some(true), "{name}");
+        let got = reader.read(&path, &running()).unwrap();
+        assert!(!got.opaque(), "{name}");
+        for x in [0, 20, 63, 64, 90, 127] {
+            let wanted = i32::from(wanted_alpha(x));
+            assert_eq!(alpha_at(&got, x, 50), wanted, "{name}: alpha at {x}");
+        }
+        // The colour is straight, also where it was stored multiplied by the alpha.
+        for x in [70, 100, 127] {
+            for (channel, wanted) in colour.into_iter().enumerate() {
+                let off = (channel_at(&got, x, 50, channel) - wanted).abs();
+                assert!(
+                    off <= 3,
+                    "{name}: {channel} at {x} is off by {off} ({:?})",
+                    [0, 1, 2].map(|c| channel_at(&got, x, 50, c))
+                );
+            }
+        }
+    }
+}
+
+/// A 128 x 128 AVIF of one gray with that alpha, the gray stored multiplied by it.
+fn premultiplied_avif() -> Vec<u8> {
+    let full = rav1e::prelude::PixelRange::Full;
+    let alpha = |x: usize| wanted_alpha(x as u32);
+    let color = gray_av1(128, full, |x| {
+        ((150 * u32::from(alpha(x)) + 127) / 255) as u8
+    });
+    let mut bytes = Vec::new();
+    avif_serialize::Aviffy::new()
+        .premultiplied_alpha(true)
+        .write(
+            &mut bytes,
+            &color,
+            Some(&gray_av1(128, full, alpha)),
+            128,
+            128,
+            8,
+        )
+        .unwrap();
+    bytes
+}
+
+/// One gray plane of `side` x `side` as AV1, without loss.
+fn gray_av1(
+    side: usize,
+    range: rav1e::prelude::PixelRange,
+    value: impl Fn(usize) -> u8,
+) -> Vec<u8> {
+    use rav1e::prelude::*;
+    let encoder = EncoderConfig {
+        width: side,
+        height: side,
+        bit_depth: 8,
+        chroma_sampling: ChromaSampling::Cs400,
+        pixel_range: range,
+        still_picture: true,
+        quantizer: 0,
+        speed_settings: SpeedSettings::from_preset(8),
+        ..EncoderConfig::default()
+    };
+    let mut context: Context<u8> = Config::new()
+        .with_encoder_config(encoder)
+        .with_threads(1)
+        .new_context()
+        .unwrap();
+    let mut frame = context.new_frame();
+    let plane: Vec<u8> = (0..side * side).map(|i| value(i % side)).collect();
+    frame.planes[0].copy_from_raw_u8(&plane, side, 1);
+    context.send_frame(frame).unwrap();
+    context.flush();
+    let mut data = Vec::new();
+    loop {
+        match context.receive_packet() {
+            Ok(packet) => data.extend(packet.data),
+            Err(EncoderStatus::LimitReached) => return data,
+            Err(EncoderStatus::Encoded) => {}
+            Err(why) => panic!("{why}"),
+        }
+    }
+}
+
+#[test]
+fn a_limited_range_alpha_is_stretched_to_full() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    // 16 is none and 235 is all of it.
+    let limited = rav1e::prelude::PixelRange::Limited;
+    let color = gray_av1(64, limited, |_| 126);
+    let alpha = gray_av1(64, limited, |x| if x < 32 { 16 } else { 235 });
+    let mut bytes = Vec::new();
+    avif_serialize::Aviffy::new()
+        .write(&mut bytes, &color, Some(&alpha), 64, 64, 8)
+        .unwrap();
+    let path = put(dir.path(), "a.avif", &bytes);
+    let got = PictureReader::new(Some(lib), &dir.path().join("cache"))
+        .read(&path, &running())
+        .unwrap();
+    assert_eq!((alpha_at(&got, 5, 5), alpha_at(&got, 60, 5)), (0, 255));
+}
+
+/// A HEIC whose alpha plane is made as `map` says.
+fn alpha_heic(tiles: bool, turned: Turned, grid: bool, size: (u32, u32)) -> Vec<u8> {
+    heif_files::gain_map_heif(
+        tiles,
+        turned,
+        heif_files::GainMap {
+            name: "urn:mpeg:hevc:2015:auxid:1",
+            headroom: heif_files::Headroom::None,
+            grid,
+            size,
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn a_heic_gets_its_alpha_turned_like_its_colour() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    // The plane is a quarter of the picture: nothing on its stored left half, all on the right.
+    for grid in [false, true] {
+        for turned in Turned::all() {
+            let bytes = alpha_heic(grid, turned, grid, heif_files::MAP);
+            let path = put(dir.path(), "a.heic", &bytes);
+            let got = reader.read(&path, &running()).unwrap();
+            let (w, h) = (got.pixels.width(), got.pixels.height());
+            assert_eq!((w, h), turned.seen().dimensions(), "{grid} {turned:?}");
+            // Where the stored left and right halves are on screen.
+            let stored_right = |x: u32, y: u32| {
+                let (mut x, mut y) = match turned.mirror {
+                    Some(0) => (x, h - 1 - y),
+                    Some(_) => (w - 1 - x, y),
+                    None => (x, y),
+                };
+                let (mut width, mut height) = (w, h);
+                for _ in 0..turned.left_turns {
+                    (x, y) = (height - 1 - y, x);
+                    std::mem::swap(&mut width, &mut height);
+                }
+                x >= width / 2
+            };
+            for (x, y) in [
+                (100, 100),
+                (w - 100, 100),
+                (100, h - 100),
+                (w - 100, h - 100),
+            ] {
+                let wanted = if stored_right(x, y) { 255 } else { 0 };
+                assert_eq!(alpha_at(&got, x, y), wanted, "{grid} {turned:?} {x},{y}");
+            }
+        }
+    }
+}
+
+/// A plane of tiles as large as the picture cannot be told from it by size.
+#[test]
+fn an_alpha_of_tiles_the_size_of_the_picture_is_the_right_one() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    for tiles in [true, false] {
+        let bytes = alpha_heic(tiles, upright(), true, heif_files::STORED);
+        let path = put(dir.path(), "a.heic", &bytes);
+        let got = reader.read(&path, &running()).unwrap();
+        // The plane is the luma of the colour, its left and right halves changed over.
+        for (x, y) in [(50, 50), (650, 50), (150, 450), (1150, 750)] {
+            let other = (x + 600) % 1200;
+            let green = channel_at(&got, other, y, 1);
+            let off = (alpha_at(&got, x, y) - green).abs();
+            assert!(off <= 4, "{tiles} {x},{y}: {off}");
+        }
+    }
+}
+
+#[test]
+fn an_opaque_alpha_channel_is_told_from_the_pixels() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(None, &dir.path().join("cache"));
+    let mut read = |color, value: u8| {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, 2, 2);
+        encoder.set_color(color);
+        let mut writer = encoder.write_header().unwrap();
+        let samples = if color == png::ColorType::Rgba {
+            16
+        } else {
+            12
+        };
+        let mut data = vec![255u8; samples];
+        data[samples - 1] = value;
+        writer.write_image_data(&data).unwrap();
+        writer.finish().unwrap();
+        let path = put(dir.path(), "a.png", &out);
+        reader.read(&path, &running()).unwrap().opaque()
+    };
+    assert!(read(png::ColorType::Rgba, 255));
+    assert!(!read(png::ColorType::Rgba, 254));
+    assert!(read(png::ColorType::Rgb, 0));
+}
+
+/// `tiff` with a second directory of these `(tag, value)` entries after it.
+fn two_pages(extra: &[(u16, u32)]) -> Vec<u8> {
+    let mut out = tiff(6, 4);
+    let next = 8 + 2 + 10 * 12;
+    let at = out.len() as u32;
+    out[next..next + 4].copy_from_slice(&at.to_le_bytes());
+    let mut entries = vec![(256, 6), (257, 4)];
+    entries.extend(extra);
+    entries.sort_unstable();
+    out.extend((entries.len() as u16).to_le_bytes());
+    for (tag, value) in entries {
+        out.extend(tag.to_le_bytes());
+        out.extend(4u16.to_le_bytes());
+        out.extend(1u32.to_le_bytes());
+        out.extend(value.to_le_bytes());
+    }
+    out.extend([0; 4]);
+    out
+}
+
+#[test]
+fn the_later_pages_of_a_tiff_are_told_as_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = libmpv();
+    let mut reader = PictureReader::new(lib.clone(), &dir.path().join("cache"));
+    for (name, bytes, lost) in [
+        ("one.tif", tiff(6, 4), false),
+        ("two.tif", two_pages(&[]), true),
+        ("page.tif", two_pages(&[(254, 2)]), true),
+        ("small.tif", two_pages(&[(254, 1)]), false),
+        ("mask.tif", two_pages(&[(254, 4)]), false),
+        ("old.tif", two_pages(&[(255, 2)]), false),
+        ("thumbnail.tif", two_pages(&[(513, 8)]), false),
+    ] {
+        let path = put(dir.path(), name, &bytes);
+        let wanted: &[Dropped] = if lost { &[Dropped::OtherPictures] } else { &[] };
+        assert_eq!(facts(&path).lost, wanted, "{name}");
+        if lib.is_some() {
+            assert_eq!(
+                reader.read(&path, &running()).unwrap().lost,
+                wanted,
+                "{name}"
+            );
+        }
+        // The editor says what it said.
+        assert!(
+            crate::image::save::will_lack(&path, &Default::default())
+                .unwrap()
+                .is_empty(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_full_cache_is_not_taken_for_a_bad_file() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(Some(lib), &dir.path().join("cache"));
+    let path = put(dir.path(), "a.webp", &WEBP[..30]);
+    assert!(matches!(
+        reader.read(&path, &running()),
+        Err(Failure::Refused(Refusal::Unreadable(_)))
+    ));
+    reader.free_space = |_| Some(0);
+    assert_eq!(
+        reader.read(&path, &running()).err(),
+        Some(Failure::DiskFull)
+    );
+}
+
+#[test]
+fn only_what_the_file_holds_makes_it_unreadable() {
+    use super::read::failure_of;
+    use crate::error::CoreError;
+    let io = |why: &str| CoreError::Io(why.into());
+    for (error, wanted) in [
+        (io(decoder::TIMED_OUT), Failure::Stalled),
+        (CoreError::Cancelled, Failure::Cancelled),
+    ] {
+        assert_eq!(failure_of(error), wanted);
+    }
+    for error in [
+        io("image decoder panicked"),
+        io("the JPEG decoder panicked"),
+        io("PNG: not enough memory"),
+        CoreError::Mpv {
+            code: -1,
+            message: "no start".into(),
+        },
+        CoreError::Shutdown,
+    ] {
+        assert!(matches!(failure_of(error), Failure::Tool(_)));
+    }
+    for error in [
+        io("PNG: unexpected end"),
+        CoreError::Unsupported("the picture cannot be decoded".into()),
+    ] {
+        assert!(matches!(
+            failure_of(error),
+            Failure::Refused(Refusal::Unreadable(_))
+        ));
+    }
+}
+
+#[test]
+fn a_picture_declared_too_large_is_refused_before_it_is_decoded() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut huge = bmp(1, 1);
+    huge[18..22].copy_from_slice(&30_000u32.to_le_bytes());
+    huge[22..26].copy_from_slice(&20_000u32.to_le_bytes());
+    let path = put(dir.path(), "a.bmp", &huge);
+    let got = PictureReader::new(Some(lib), &dir.path().join("cache")).read(&path, &running());
+    assert!(
+        matches!(
+            &got,
+            Err(Failure::Refused(Refusal::Unreadable(why))) if why.contains("limit")
+        ),
+        "{:?}",
+        got.err()
+    );
+}
+
+#[test]
+fn a_reader_removes_what_a_dead_one_left_and_nothing_of_a_living_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let picture = put(dir.path(), "a.jpg", &jpeg(8, 8));
+    let mut living = PictureReader::new(None, &cache);
+    living.read(&picture, &running()).unwrap();
+    let mine = inside(&cache);
+    // As a killed program leaves it: its lock is free.
+    let dead = cache.join("picture-reader-1-0");
+    std::fs::create_dir(&dead).unwrap();
+    put(&dead, "lock", b"");
+    put(&dead, "frame.png", b"left");
+    let mut next = PictureReader::new(None, &cache);
+    next.read(&picture, &running()).unwrap();
+    assert!(!dead.exists());
+    assert!(mine.iter().all(|p| p.exists()), "{mine:?}");
 }
