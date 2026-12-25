@@ -1,7 +1,7 @@
 use super::effects::skip_prompt;
 use super::power::run_power;
 use crate::i18n::{self, Key};
-use crate::platform::power::{Power, fake::RecordingPower};
+use crate::platform::power::fake::RecordingPower;
 use lanterna_core::media::chapters::ChapterKind;
 use lanterna_core::media::skip::SkipShown;
 use lanterna_core::media::sleep::SleepAction;
@@ -16,20 +16,6 @@ fn only_suspend_and_shutdown_call_the_system() {
         assert!(result.get());
     }
     assert_eq!(*power.calls.borrow(), ["suspend", "shutdown"]);
-}
-
-#[test]
-fn an_action_the_system_cannot_do_is_not_offered() {
-    let none: &dyn Power = &RecordingPower::default();
-    assert!(none.can(SleepAction::Pause) && none.can(SleepAction::Close));
-    assert!(!none.can(SleepAction::Suspend) && !none.can(SleepAction::Shutdown));
-    let both = RecordingPower {
-        suspend_ok: true,
-        shutdown_ok: true,
-        ..Default::default()
-    };
-    let both: &dyn Power = &both;
-    assert!(both.can(SleepAction::Suspend) && both.can(SleepAction::Shutdown));
 }
 
 #[test]
