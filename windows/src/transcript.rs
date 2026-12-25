@@ -21,7 +21,7 @@ use lanterna_core::transcript;
 use lanterna_core::transcript::controller::{Action, Controller, Input, Media};
 use lanterna_core::{MediaInfo, MediaProfile, SeekPrecision};
 
-use crate::app::App;
+use crate::app::{App, Drag};
 use crate::controls::osd::Osd;
 use crate::draw::widgets::WidgetId;
 use crate::menus::menu::MenuKind;
@@ -382,6 +382,14 @@ impl App {
             crate::a11y::uia::raise_transcript_changed(self.hwnd);
         }
         self.transcript_timer();
+        // Under a pointer at rest there may be another line now, or no button any more.
+        if self.mouse_inside
+            && !self.overlay_hides_bar()
+            && self.drag == Drag::None
+            && self.pressed.is_none()
+        {
+            self.transcript_hover(Some(self.mouse));
+        }
         self.update_tooltip();
         self.flush();
     }

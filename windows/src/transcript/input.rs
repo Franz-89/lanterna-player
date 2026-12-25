@@ -202,8 +202,6 @@ impl App {
             let by = -(delta as f32) / 120.0 * WHEEL_DIP;
             view.measured(|model, measure| model.scroll_by(by, Instant::now(), measure));
         }
-        // What is under the pointer is another line now.
-        self.transcript_hover(Some(at));
         self.transcript_changed();
         true
     }

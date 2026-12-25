@@ -5,9 +5,9 @@ description: The Win32 side of the transcript of an audio file - the window that
 tags: [speech, transcript, windows, panel, audio]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T00:25:44+01:00
+timestamp: 2026-12-25T01:00:52+01:00
 covers: [windows/src/transcript.rs, windows/src/transcript/**]
-src_hash: 474655e93015
+src_hash: 05904fc58563
 ---
 PURPOSE: show and drive the transcript (features/transcript) on Windows, under the compact audio player (features/audio-mode).
 ENTRY: `windows/src/transcript.rs` (`TranscriptUi`: the core `Controller`; `impl App`: `transcript_loaded/closed/state/event/surroundings`, `transcript_do`, `transcript_refresh`, `transcript_changed`, `transcript_outcome`)

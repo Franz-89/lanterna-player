@@ -74,6 +74,17 @@ fn tolerates_preamble_fences_blank_lines_and_wrapped_lines() {
 }
 
 #[test]
+fn a_separator_with_nothing_beside_it_is_dropped() {
+    let got = parse_batch("1. Uno /\n2. / Due\n3. Tre / quattro /\n4. 1/2", 4).unwrap();
+    assert_eq!(got, ["Uno", "Due", "Tre\nquattro", "1/2"]);
+    assert_eq!(parse_batch("Ciao /", 1).unwrap(), ["Ciao"]);
+    assert!(matches!(
+        parse_batch("1. a\n2. /", 2),
+        Err(SpeechError::BadBatch(_))
+    ));
+}
+
+#[test]
 fn a_single_line_may_come_back_unnumbered() {
     assert_eq!(parse_batch("Ciao a tutti", 1).unwrap(), ["Ciao a tutti"]);
     assert!(matches!(
