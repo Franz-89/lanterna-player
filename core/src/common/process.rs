@@ -13,7 +13,9 @@ pub mod children;
 pub(crate) mod pcm;
 pub mod pdeathsig;
 mod progress;
-pub(crate) use progress::{file_arg, run_progress, run_progress_fed};
+mod wait;
+pub(crate) use progress::{file_arg, run_progress, run_progress_fed, time_to_read};
+use wait::{Countdown, Ending, Reaped};
 
 pub(crate) const STDERR_LIMIT: u64 = 64 * 1024;
 pub(crate) const PROBE_STDERR_LIMIT: u64 = 1024 * 1024;
@@ -33,6 +35,10 @@ pub(crate) const CANCELLED: &str = "cancelled";
 
 /// What [`run_progress`] says when the work stopped advancing.
 pub(crate) const STALLED: &str = "stalled";
+
+/// What [`run_progress`] says when the work stopped advancing and the process does not end either: it
+/// was left behind, with its output open.
+pub(crate) const STUCK: &str = "stuck";
 
 /// What [`run_progress`] says when a volume it was writing to has no room left.
 pub(crate) const DISK_FULL: &str = "disk full";
@@ -88,8 +94,12 @@ pub(crate) fn run_pipe_spawned<T: Send + 'static>(
     read: impl FnOnce(std::process::ChildStdout) -> std::io::Result<T> + Send + 'static,
     spawn: impl FnOnce(&mut Command) -> std::io::Result<Child>,
 ) -> std::result::Result<T, String> {
-    let (status, stdout, stderr) =
-        run_pipes(program, args, timeout, cancel, STDERR_LIMIT, read, spawn)?;
+    let limits = Limits {
+        timeout,
+        stderr: STDERR_LIMIT,
+        ending: Ending::KILL,
+    };
+    let (status, stdout, stderr) = run_pipes(program, args, limits, cancel, read, spawn)?;
     if status.success() {
         stdout
     } else {
@@ -107,12 +117,16 @@ pub(crate) fn run_stderr_cancellable(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> std::result::Result<String, String> {
+    let limits = Limits {
+        timeout,
+        stderr: PROBE_STDERR_LIMIT,
+        ending: Ending::KILL,
+    };
     run_pipes(
         program,
         args,
-        timeout,
+        limits,
         cancel,
-        PROBE_STDERR_LIMIT,
         |mut out| std::io::copy(&mut out, &mut std::io::sink()),
         spawn_adopted,
     )
@@ -132,12 +146,19 @@ type PipeOutput<T> = (
     String,
 );
 
+/// What bounds a run of [`run_pipes`].
+struct Limits {
+    timeout: Duration,
+    /// The bytes of stderr that are kept.
+    stderr: u64,
+    ending: Ending,
+}
+
 fn run_pipes<T: Send + 'static>(
     program: &Path,
     args: &[OsString],
-    timeout: Duration,
+    limits: Limits,
     cancel: &AtomicBool,
-    stderr_limit: u64,
     read: impl FnOnce(std::process::ChildStdout) -> std::io::Result<T> + Send + 'static,
     spawn: impl FnOnce(&mut Command) -> std::io::Result<Child>,
 ) -> std::result::Result<PipeOutput<T>, String> {
@@ -155,34 +176,33 @@ fn run_pipes<T: Send + 'static>(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child =
-        spawn(&mut cmd).map_err(|e| format!("cannot run {}: {e}", program.display()))?;
-    let out = child.stdout.take().ok_or("no stdout")?;
-    let err = child.stderr.take().ok_or("no stderr")?;
+    let mut child = Reaped::new(
+        spawn(&mut cmd).map_err(|e| format!("cannot run {}: {e}", program.display()))?,
+        limits.ending,
+    );
+    let out = child.child().stdout.take().ok_or("no stdout")?;
+    let err = child.child().stderr.take().ok_or("no stderr")?;
     let out_thread = thread::spawn(move || read(out));
-    let err_thread = thread::spawn(move || read_stderr(err, stderr_limit));
-    let deadline = Instant::now() + timeout;
+    let err_thread = thread::spawn(move || read_stderr(err, limits.stderr));
+    let mut countdown = Countdown::new(limits.timeout, Instant::now());
     let status = loop {
-        match child.try_wait() {
+        match child.child().try_wait() {
             Ok(Some(status)) => break Ok(status),
-            Ok(None) if cancel.load(Ordering::SeqCst) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(CANCELLED.to_string());
-            }
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(format!("timed out after {} s", timeout.as_secs_f32()));
+            Ok(None) if cancel.load(Ordering::SeqCst) => break Err(CANCELLED.to_string()),
+            Ok(None) if countdown.over(Instant::now()) => {
+                break Err(format!(
+                    "timed out after {} s",
+                    limits.timeout.as_secs_f32()
+                ));
             }
             Ok(None) => thread::sleep(Duration::from_millis(10)),
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(e.to_string());
-            }
+            Err(e) => break Err(e.to_string()),
         }
     };
+    // The readers of one that does not end go on for as long as it does.
+    if !child.end() {
+        return Err(status.err().unwrap_or_else(|| STUCK.into()));
+    }
     let stdout = out_thread
         .join()
         .map_err(|_| "ffmpeg output reader failed".to_string())

@@ -22,6 +22,8 @@ struct Call<'a> {
     way: Way,
     /// How many are running on the card, this one included.
     together: usize,
+    /// Whether the decoder of the card may be used.
+    decoder: bool,
     on_time: &'a dyn Fn(f64),
 }
 
@@ -39,6 +41,8 @@ struct Lab {
     on_card: AtomicUsize,
     /// Every write, in the order they started, with how many there were on the card.
     calls: Mutex<Vec<(String, Way, usize)>>,
+    /// Every write, in the order they started, with whether it might use the decoder of the card.
+    decoders: Mutex<Vec<(String, bool)>>,
 }
 
 impl Lab {
@@ -50,6 +54,7 @@ impl Lab {
             asked: AtomicUsize::new(0),
             on_card: AtomicUsize::new(0),
             calls: Mutex::default(),
+            decoders: Mutex::default(),
         })
     }
 
@@ -140,10 +145,13 @@ impl Writer for Lab {
             calls.push((name.to_string(), way, together));
             together
         };
+        let decoder = !plan.spares_decoder;
+        lock(&self.decoders).push((name.to_string(), decoder));
         let call = Call {
             name,
             way,
             together,
+            decoder,
             on_time,
         };
         let done = (self.script)(self, call);
@@ -295,7 +303,7 @@ fn an_encoder_that_hangs_is_not_used_again() {
     with_mpv(|mut bench| {
         for (format, made) in [(Format::Mp4, 3), (Format::Mov, 0)] {
             let lab = Lab::new(|_, call| match call.way {
-                Way::Card => Err(Unmade::Hung),
+                Way::Card => Err(Unmade::Hung { decoding: false }),
                 _ => Ok(()),
             });
             let lab = Lab::whose_card(lab, |_| Ok(false));
@@ -324,7 +332,7 @@ fn a_disk_that_does_not_answer_is_not_put_down_to_the_card() {
         for (works, asked) in [(true, 1), (false, 0)] {
             for format in [Format::Mp4, Format::Mov] {
                 let lab = Lab::new(move |_, call| match (call.name, works) {
-                    ("a", true) => Err(Unmade::Hung),
+                    ("a", true) => Err(Unmade::Hung { decoding: false }),
                     ("a", false) => Err(Failure::Stalled.into()),
                     _ => Ok(()),
                 });
@@ -347,16 +355,86 @@ fn a_disk_that_does_not_answer_is_not_put_down_to_the_card() {
 }
 
 #[test]
+fn a_decoder_that_hangs_is_done_without() {
+    with_mpv(|mut bench| {
+        let lab = Lab::new(|_, call| match call.decoder {
+            true => Err(Unmade::Hung { decoding: true }),
+            false => Ok(()),
+        });
+        let files = films(&bench, &["a", "b", "c", "d"], FILM);
+        let mut chosen = into(Format::Mov);
+        chosen.playing = true;
+        let _batch = start(&bench, &lab, files, chosen);
+        let summary = bench.summary();
+        assert_eq!(summary.failed, []);
+        assert_eq!((summary.made.len(), summary.without_card), (4, 0));
+        // Two files find it out, whichever start first, and the others do not try.
+        let decoders = lock(&lab.decoders);
+        let with: Vec<bool> = decoders.iter().map(|call| call.1).collect();
+        assert_eq!(with, [true, false, true, false, false, false]);
+        assert_eq!(decoders[0].0, decoders[1].0);
+        assert_eq!(decoders[2].0, decoders[3].0);
+        assert_eq!(lab.asked.load(Ordering::SeqCst), 2);
+    });
+}
+
+#[test]
+fn a_file_that_hangs_without_the_decoder_too_has_no_third_turn() {
+    with_mpv(|mut bench| {
+        let lab = Lab::new(|_, call| match call.name {
+            "a" => Err(Unmade::Hung {
+                decoding: call.decoder,
+            }),
+            _ => Ok(()),
+        });
+        let files = films(&bench, &["a", "b"], FILM);
+        let source = files[0].0.clone();
+        let mut chosen = into(Format::Mov);
+        chosen.playing = true;
+        let _batch = start(&bench, &lab, files, chosen);
+        let summary = bench.summary();
+        assert_eq!(summary.failed, [(source, Failure::Stalled)]);
+        assert_eq!((summary.made.len(), summary.without_card), (1, 0));
+        let mut decoders = lock(&lab.decoders).clone();
+        decoders.sort_by(|a, b| a.0.cmp(&b.0));
+        let all = [("a", true), ("a", false), ("b", true)].map(|(n, d)| (n.to_string(), d));
+        assert_eq!(decoders, all);
+    });
+}
+
+#[test]
+fn a_process_that_does_not_end_gives_the_card_up() {
+    with_mpv(|mut bench| {
+        let lab = Lab::new(|_, call| match call.way {
+            Way::Card => Err(Unmade::Stuck),
+            _ => Ok(()),
+        });
+        let files = films(&bench, &["a", "b", "c"], FILM);
+        let mut chosen = into(Format::Mp4);
+        chosen.playing = true;
+        let _batch = start(&bench, &lab, files, chosen);
+        let summary = bench.summary();
+        assert_eq!((summary.made.len(), summary.without_card), (3, 3));
+        assert_eq!(lab.on_the_card(), [1]);
+        // It is not tried: that process holds it still.
+        assert_eq!(lab.asked.load(Ordering::SeqCst), 0);
+    });
+}
+
+#[test]
 fn a_cancel_does_not_wait_for_the_card_to_be_tried() {
     with_mpv(|mut bench| {
         let (send, receive) = channel();
-        let lab = Lab::whose_card(Lab::new(|_, _| Err(Unmade::Hung)), move |cancel| {
-            send.send(()).unwrap();
-            while !cancel.load(Ordering::SeqCst) {
-                thread::sleep(Duration::from_millis(2));
-            }
-            Err(Failure::Cancelled)
-        });
+        let lab = Lab::whose_card(
+            Lab::new(|_, _| Err(Unmade::Hung { decoding: false })),
+            move |cancel| {
+                send.send(()).unwrap();
+                while !cancel.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                Err(Failure::Cancelled)
+            },
+        );
         let files = films(&bench, &["a", "b"], FILM);
         let mut chosen = into(Format::Mov);
         chosen.playing = true;

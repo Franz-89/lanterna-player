@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicUsize;
 use std::thread;
 use std::time::Instant;
 
+use super::super::tests::NOT_KILLED;
 use super::*;
 
 #[test]
@@ -414,17 +415,137 @@ fn a_panic_of_the_listener_does_not_leave_ffmpeg_running() {
 
 /// Any program that stays for some seconds and says nothing.
 fn idle() -> Reaped {
-    let mut cmd = if cfg!(windows) {
-        let ping = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32\\PING.EXE");
-        let mut cmd = Command::new(ping);
-        cmd.args(["-n", "8", "127.0.0.1"]);
-        cmd
-    } else {
-        let mut cmd = Command::new("sleep");
-        cmd.arg("8");
-        cmd
+    let (program, args) = super::super::tests::idle();
+    let child = Command::new(program)
+        .args(args)
+        .stdout(Stdio::null())
+        .spawn();
+    Reaped::new(child.unwrap(), Ending::KILL)
+}
+
+#[test]
+fn a_run_that_does_not_end_is_left_behind() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("in.wav");
+    silence(&source, 5);
+    for (stall, cancelled, why) in [(300, false, STUCK), (60_000, true, CANCELLED)] {
+        let out = dir.path().join(format!("{why}.wav"));
+        // At the pace of the sound: 5 seconds, longer than it is waited for.
+        let a = to_wav(&["-re"], file_arg(&source), &out);
+        let stall = Duration::from_millis(stall);
+        let cancel = AtomicBool::new(false);
+        let start = Instant::now();
+        let result = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(300));
+                cancel.store(cancelled, Ordering::SeqCst);
+            });
+            run_ended_by(NOT_KILLED, &ffmpeg, &a, &[], stall, &cancel, &|_| {})
+        });
+        assert_eq!(result, Err(why.to_string()));
+        assert!(start.elapsed() < Duration::from_secs(3));
+        // It ends by itself in the end, and lets go of its file.
+        while std::fs::remove_file(&out).is_err() && out.exists() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// A run seen by its times: one that may stand still for a minute.
+fn watched(rewrites: bool) -> (Watch, Instant) {
+    let patience = Patience {
+        stall: Duration::from_secs(60),
+        rewrites,
     };
-    Reaped(cmd.stdout(Stdio::null()).spawn().unwrap())
+    let start = Instant::now();
+    (Watch::new(patience, start), start)
+}
+
+const HALF: Duration = Duration::from_millis(500);
+const HOUR: Duration = Duration::from_secs(3600);
+
+#[test]
+fn the_time_asleep_is_no_stall() {
+    // In the queue since before the sleep, one that came after it, or none at all.
+    for waiting in [Some(true), Some(false), None] {
+        let (mut watch, start) = watched(false);
+        watch.turn(start + HALF);
+        let at = start + HALF;
+        assert!(!watch.stands_still(Report {
+            at,
+            values: written(20)
+        }));
+        // Fifty seconds without anything that moves, then the lid is closed.
+        let mut now = at;
+        for _ in 0..100 {
+            now += HALF;
+            watch.turn(now);
+            assert!(!watch.stands_still(Report {
+                at: now,
+                values: written(20)
+            }));
+        }
+        let before = now;
+        now += HOUR;
+        watch.turn(now);
+        assert!(!watch.is_silent(now));
+        if let Some(before_it) = waiting {
+            let at = if before_it { before } else { now };
+            assert!(!watch.stands_still(Report {
+                at,
+                values: written(20)
+            }));
+        }
+        assert!(!watch.is_silent(now), "{waiting:?}");
+        // The whole minute is there again, and no more than that.
+        let awake = now;
+        while now - awake < Duration::from_secs(59) {
+            now += HALF;
+            watch.turn(now);
+            assert!(!watch.is_silent(now));
+            assert!(!watch.stands_still(Report {
+                at: now,
+                values: written(20)
+            }));
+        }
+        now = awake + Duration::from_secs(60);
+        watch.turn(now);
+        assert!(watch.stands_still(Report {
+            at: now,
+            values: written(20)
+        }));
+    }
+}
+
+#[test]
+fn the_time_asleep_does_not_count_for_the_rewrite_or_the_exit() {
+    let (mut watch, start) = watched(true);
+    // 60 seconds, and 2 to read and write 10 MB.
+    assert!(!watch.stands_still(Report {
+        at: start,
+        values: written(10)
+    }));
+    let turns = |watch: &mut Watch, from: Instant, seconds: u32| {
+        (1..=2 * seconds).for_each(|n| watch.turn(from + HALF * n));
+        from + HALF * (2 * seconds)
+    };
+    let now = turns(&mut watch, start, 50) + HOUR;
+    watch.turn(now);
+    assert!(!watch.is_silent(now));
+    let now = turns(&mut watch, now, 61);
+    assert!(!watch.is_silent(now));
+    let now = turns(&mut watch, now, 1);
+    assert!(watch.is_silent(now));
+
+    let (mut watch, start) = watched(false);
+    watch.output_ended(start);
+    let now = turns(&mut watch, start, 50) + HOUR;
+    watch.turn(now);
+    assert!(!watch.does_not_exit(now));
+    let now = turns(&mut watch, now, 60);
+    assert!(watch.does_not_exit(now));
 }
 
 #[test]
@@ -438,7 +559,7 @@ fn a_child_that_closes_its_output_and_hangs_is_stalled() {
         rewrites: false,
     };
     let never = AtomicBool::new(false);
-    let result = watch(&mut child.0, &reports, patience, &never, &|_| {});
+    let result = watch(child.child(), &reports, patience, &never, &|_| {});
     assert_eq!(result, Err(STALLED.to_string()));
     assert!(start.elapsed() < Duration::from_secs(4));
 }
@@ -469,7 +590,7 @@ fn given_up_after(
         rewrites,
     };
     let start = Instant::now();
-    let result = watch(&mut child.0, &reports, patience, &cancel, &|_| {});
+    let result = watch(child.child(), &reports, patience, &cancel, &|_| {});
     let took = start.elapsed();
     drop(kept);
     drop(reports);

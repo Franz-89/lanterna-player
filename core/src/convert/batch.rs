@@ -27,8 +27,8 @@ use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Q
 use super::{audio, start};
 use crate::common::priority;
 use crate::common::process::{
-    CANCELLED, DISK_FULL, ENCODER, MUXER, STALLED, UNREADABLE, WORDLESS, file_arg, run_progress,
-    run_progress_fed,
+    CANCELLED, DISK_FULL, ENCODER, MUXER, STALLED, STUCK, UNREADABLE, WORDLESS, file_arg,
+    run_progress, run_progress_fed, time_to_read,
 };
 use crate::common::util::{folder, free_space, is_writable, lock};
 use crate::engine::mpv::MpvLib;
@@ -44,15 +44,17 @@ const MARGIN: u64 = 64 * 1024 * 1024;
 const CHANGED_EVERY: Duration = Duration::from_millis(100);
 /// Longest a dropped batch waits for the files being written to be removed.
 const DROP_LIMIT: Duration = Duration::from_secs(1);
-/// How long ffmpeg may stand still, and take a picture out.
+/// How long ffmpeg may stand still, and take a picture out. Time asleep does not count.
 const STALL: Duration = Duration::from_secs(60);
 /// The most a file under way counts for, as its duration is only a guess.
 const PART: f32 = 0.99;
 /// The most turns a file takes, each with an output of its own: a copy the muxer refuses; the encode of
 /// it on the graphics card, refused beside another file; the same alone; the same without the data
 /// tracks; and that by the processor. A turn that reads with the decoder of the card may run `ffmpeg`
-/// twice.
+/// twice, and one more is taken when that decoder hangs: a file that meets it all ends before the last.
 const MOST_TURNS: usize = 5;
+/// How many times the decoder of the card may hang in a batch before it is left alone.
+const MOST_DECODER_HANGS: usize = 2;
 /// The most the whole batch counts for until it has ended.
 const NEARLY: f32 = 0.999;
 
@@ -114,8 +116,14 @@ pub(crate) enum Unmade {
     /// The encoder of the picture could not be opened, or gave up, in its words. They do not tell
     /// a card that is busy from one that cannot do it.
     Encoder(String),
-    /// The run that encodes stopped advancing: the encoder hangs, or a disk does not answer.
-    Hung,
+    /// The run that encodes stopped advancing: the encoder or the decoder of the card hangs, or a
+    /// disk does not answer.
+    Hung {
+        /// It read with the decoder of the card.
+        decoding: bool,
+    },
+    /// The same, and the process does not end either.
+    Stuck,
 }
 
 impl From<Failure> for Unmade {
@@ -129,7 +137,7 @@ impl From<Unmade> for Failure {
         match unmade {
             Unmade::Failed(failure) => failure,
             Unmade::Refused(words) | Unmade::Encoder(words) => Failure::Tool(words),
-            Unmade::Hung => Failure::Stalled,
+            Unmade::Hung { .. } | Unmade::Stuck => Failure::Stalled,
         }
     }
 }
@@ -262,12 +270,13 @@ impl Writer for Ffmpeg {
                 args
             }
         };
+        let stall = stall_of_a_sound(fs::metadata(source).map_or(0, |m| m.len()));
         let mut args = vec![OsString::from("-i"), file_arg(source)];
         args.extend_from_slice(between);
         args.push(file_arg(output));
         let run = match input.as_slice() {
-            [] => run_progress(program, &args, STALL, cancel, on_time),
-            input => run_progress_fed(program, &args, input, STALL, cancel, on_time),
+            [] => run_progress(program, &args, stall, cancel, on_time),
+            input => run_progress_fed(program, &args, input, stall, cancel, on_time),
         };
         run.map_err(unmade)?;
         Ok(lost)
@@ -307,7 +316,9 @@ impl Ffmpeg {
             .iter()
             .map(|(file, mime)| (file.path.as_str(), *mime))
             .collect();
+        let mut decoding = false;
         without_the_card_if_it_fails(decodes_on_card(plan), |on_card| {
+            decoding = on_card;
             let between = args(plan, Host::CURRENT, on_card, matrix, &files);
             let mut line = between.input;
             line.extend([OsString::from("-i"), file_arg(source)]);
@@ -315,12 +326,19 @@ impl Ffmpeg {
             line.push(file_arg(output));
             run_progress(program, &line, STALL, cancel, on_time)
         })
-        .map_err(|error| match error == STALLED {
-            true => Unmade::Hung,
-            false => unmade(error),
+        .map_err(|error| match error.as_str() {
+            STALLED => Unmade::Hung { decoding },
+            STUCK => Unmade::Stuck,
+            _ => unmade(error),
         })?;
         Ok(lost)
     }
+}
+
+/// How long a run that takes the sound of `bytes` of source may stand still. The sound of a film may
+/// start late or end early, and nothing moves in the reports while the rest is read.
+fn stall_of_a_sound(bytes: u64) -> Duration {
+    STALL + time_to_read(bytes)
 }
 
 /// `run`, given whether to read with the card's decoder, made again without it when that run fails.
@@ -340,7 +358,7 @@ fn without_the_card_if_it_fails(
 /// Whether a run failed for none of the reasons that would make a second one end the same way, nor
 /// for what a muxer refuses or an encoder cannot do.
 fn is_of_the_tool(error: &str) -> bool {
-    ![CANCELLED, STALLED, DISK_FULL].contains(&error)
+    ![CANCELLED, STALLED, STUCK, DISK_FULL].contains(&error)
         && ![UNREADABLE, MUXER, ENCODER]
             .iter()
             .any(|start| error.starts_with(start))
@@ -360,7 +378,7 @@ fn unmade(error: String) -> Unmade {
     }
     Unmade::Failed(match error.as_str() {
         CANCELLED => Failure::Cancelled,
-        STALLED => Failure::Stalled,
+        STALLED | STUCK => Failure::Stalled,
         DISK_FULL => Failure::DiskFull,
         _ => match after(UNREADABLE) {
             Some(reason) => Failure::Refused(Refusal::Unreadable(reason)),
@@ -614,6 +632,8 @@ struct Queue {
     one_on_card: bool,
     /// The encoder of the card hangs: it gets no other file.
     card_hangs: bool,
+    /// How many times its decoder has hung.
+    decoder_hangs: usize,
     /// The disk is full: nothing more is started.
     stopped: bool,
 }
@@ -918,6 +938,11 @@ impl Shared {
             {
                 let mut job = queue.waiting.remove(next);
                 job.turns += 1;
+                if queue.decoder_hangs >= MOST_DECODER_HANGS
+                    && let Task::Video(plan) = &mut job.work.task
+                {
+                    plan.spare_the_decoder();
+                }
                 for other in &mut queue.running {
                     other.shared = true;
                 }
@@ -1111,16 +1136,27 @@ impl Shared {
                     without_card(plan)?
                 }
             }
-            Unmade::Hung if on_card => {
-                // Another file may have found it out meanwhile.
-                let hangs = lock(&self.queue).card_hangs;
-                if !hangs && self.card_works(plan)? {
+            Unmade::Hung { .. } | Unmade::Stuck if on_card => {
+                // A process that does not end still holds the card, and another file may have found it
+                // out meanwhile.
+                let hangs = matches!(unmade, Unmade::Stuck) || lock(&self.queue).card_hangs;
+                if hangs || !self.card_works(plan)? {
+                    log::warn!("convert: the card hangs on {name}, it is left alone");
+                    lock(&self.queue).card_hangs = true;
+                    without_card(plan)?
+                } else if matches!(unmade, Unmade::Hung { decoding: true }) {
+                    log::warn!("convert: trying {name} again without the card's decoder: it hangs");
+                    lock(&self.queue).decoder_hangs += 1;
+                    let mut plan = plan.clone();
+                    plan.spare_the_decoder();
+                    Work {
+                        task: Task::Video(plan),
+                        ..job.work.clone()
+                    }
+                } else {
                     log::warn!("convert: {name} stopped advancing, and not for the card");
                     return Err(unmade.into());
                 }
-                log::warn!("convert: the encoder of the card hangs on {name}, it is left alone");
-                lock(&self.queue).card_hangs = true;
-                without_card(plan)?
             }
             _ => return Err(unmade.into()),
         };

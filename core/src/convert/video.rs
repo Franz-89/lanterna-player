@@ -75,6 +75,8 @@ pub(crate) struct VideoPlan {
     pub more_pictures: Vec<Picture>,
     /// The cover, when it is kept: Matroska takes it as an attachment, the others as a stream.
     pub cover: Option<Picture>,
+    /// The decoder of the card is left alone, as it has hung.
+    pub spares_decoder: bool,
     /// What is done when the muxer refuses this plan: encoding what it copies, and after that, or
     /// where there is nothing to encode, leaving out the data tracks; `None` where neither changes it.
     pub retry: Option<Box<Work>>,
@@ -88,6 +90,16 @@ impl VideoPlan {
         match &self.video {
             Some(VideoAction::Encode(encode)) => Some(encode),
             _ => None,
+        }
+    }
+
+    /// Leaves the decoder of the card alone, here and in what takes the place of this plan.
+    pub(super) fn spare_the_decoder(&mut self) {
+        self.spares_decoder = true;
+        if let Some(retry) = &mut self.retry
+            && let Task::Video(plan) = &mut retry.task
+        {
+            plan.spare_the_decoder();
         }
     }
 
@@ -474,6 +486,7 @@ fn plan_streams(asked: &Asked, encoders: &EncoderCaps, keep: Keep) -> Plan {
             data: telemetry,
             cover,
             more_pictures,
+            spares_decoder: false,
             retry: None,
             without_card: None,
         })),

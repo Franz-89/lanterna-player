@@ -767,6 +767,7 @@ fn into_webm(video: VideoAction) -> VideoPlan {
         data: Vec::new(),
         cover: None,
         more_pictures: Vec::new(),
+        spares_decoder: false,
         retry: None,
         without_card: None,
     }
@@ -810,6 +811,13 @@ fn written(plan: VideoPlan, cancel: bool) -> Option<Result<Vec<Loss>, Unmade>> {
     let task = Task::Video(Box::new(plan));
     let cancel = AtomicBool::new(cancel);
     Some(Ffmpeg::new(Some(ffmpeg)).write(&task, &source, &output, &cancel, &|_| {}))
+}
+
+#[test]
+fn a_sound_may_come_after_much_that_is_not_one() {
+    // The rest of a film is read to its end after the last of its sound, and nothing is reported.
+    assert_eq!(stall_of_a_sound(0), Duration::from_secs(60));
+    assert_eq!(stall_of_a_sound(3_000_000_000), Duration::from_secs(360));
 }
 
 #[test]

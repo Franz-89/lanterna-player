@@ -1,6 +1,7 @@
 use super::*;
 use crate::cast::media::{AudioCodec, Container, Hdr, SubCodec, VideoCodec};
 use crate::convert::Quality;
+use crate::convert::plan::{Lane, Task, Work};
 use crate::convert::read::{Cover, DolbyVision, MediaFacts};
 use crate::convert::video::tests::{
     AMF, MF, NONE, add_sound, add_subtitles, film, of_codec, of_size, picture, streams, work,
@@ -258,6 +259,25 @@ fn the_card_reads_only_the_hevc_above_1080p_that_it_encodes() {
     // The processor encodes these, and reads them too.
     assert!(!on_card(Hevc, 3840, 2160, Format::WebM, AMF));
     assert!(!on_card(Hevc, 3840, 2160, Format::Mp4, NONE));
+    // Nor where it has hung, in this way of making the file or in the next.
+    let mut facts = of_codec(Hevc);
+    picture(&mut facts).width = 3840;
+    picture(&mut facts).height = 2160;
+    let mut large = plan(&facts, Format::Mp4, Quality::Medium, &AMF);
+    let next = Work {
+        lane: Lane::Hardware,
+        lost: Vec::new(),
+        seconds: None,
+        bytes: None,
+        task: Task::Video(Box::new(large.clone())),
+    };
+    large.retry = Some(Box::new(next));
+    large.spare_the_decoder();
+    assert!(!decodes_on_card(&large));
+    let Task::Video(next) = large.retry.unwrap().task else {
+        panic!("not a video");
+    };
+    assert!(!decodes_on_card(&next));
 }
 
 #[test]

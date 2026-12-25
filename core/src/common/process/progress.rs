@@ -10,9 +10,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::wait::{Ending, Reaped, Turns};
 use super::{
-    CANCELLED, DISK_FULL, ENCODER, MUXER, STALLED, STDERR_LIMIT, UNREADABLE, WORDLESS, pdeathsig,
-    spawn_adopted,
+    CANCELLED, DISK_FULL, ENCODER, MUXER, STALLED, STDERR_LIMIT, STUCK, UNREADABLE, WORDLESS,
+    pdeathsig, spawn_adopted,
 };
 use crate::common::priority;
 
@@ -33,15 +34,9 @@ const POLL: Duration = Duration::from_millis(20);
 /// What the slowest disk reads and writes in a second, in bytes.
 const SLOWEST_BYTES: f64 = 10_000_000.0;
 
-/// A child that is ended and reaped with its owner, so that no way out of a run leaves it behind.
-struct Reaped(Child);
-
-impl Drop for Reaped {
-    fn drop(&mut self) {
-        // Both do nothing to a child already waited for.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
+/// How long the slowest disk takes to read, or to write, `bytes`.
+pub(crate) fn time_to_read(bytes: u64) -> Duration {
+    Duration::from_secs_f64(bytes as f64 / SLOWEST_BYTES)
 }
 
 /// The values of `-progress` that show whether the work advances. `out_time_ms` is left out: despite
@@ -109,7 +104,66 @@ impl Patience {
             true => 2 * seen.total_size.unwrap_or(0),
             false => 0,
         };
-        self.stall + Duration::from_secs_f64(bytes as f64 / SLOWEST_BYTES)
+        self.stall + time_to_read(bytes)
+    }
+}
+
+/// What a run is known to have done, and since when it has not moved.
+struct Watch {
+    patience: Patience,
+    seen: Progress,
+    /// When a value changed last.
+    moved: Instant,
+    /// When a report came last.
+    heard: Instant,
+    /// When the computer woke last: what came before that says nothing of how long ago it was.
+    awake: Instant,
+    turns: Turns,
+}
+
+impl Watch {
+    fn new(patience: Patience, now: Instant) -> Watch {
+        Watch {
+            patience,
+            seen: Progress::default(),
+            moved: now,
+            heard: now,
+            awake: now,
+            turns: Turns::new(now),
+        }
+    }
+
+    /// Begins a turn of the loop, before what came in it is looked at.
+    fn turn(&mut self, now: Instant) {
+        if self.turns.slept(now) {
+            (self.moved, self.heard, self.awake) = (now, now, now);
+        }
+    }
+
+    /// Takes a report: whether the run stands still for too long.
+    fn stands_still(&mut self, Report { at, values }: Report) -> bool {
+        // It may have waited in the queue since before a sleep.
+        let at = at.max(self.awake);
+        self.heard = at;
+        if values != self.seen {
+            (self.seen, self.moved) = (values, at);
+        }
+        at.saturating_duration_since(self.moved) >= self.patience.stall
+    }
+
+    /// Whether it says nothing for too long.
+    fn is_silent(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.heard) >= self.patience.silence(&self.seen)
+    }
+
+    /// The output has ended, which counts as an advance: the exit has the whole limit.
+    fn output_ended(&mut self, now: Instant) {
+        self.moved = now;
+    }
+
+    /// Whether the exit takes too long.
+    fn does_not_exit(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.moved) >= self.patience.stall
     }
 }
 
@@ -265,7 +319,8 @@ fn read_error(stderr: &[u8]) -> Option<String> {
 }
 
 /// Runs ffmpeg to the end. No total limit: it is stopped when `out_time_us`, `frame` and
-/// `total_size` all stand still for `stall` ([`STALLED`]), or when `cancel` is set ([`CANCELLED`]). With
+/// `total_size` all stand still for `stall` ([`STALLED`], or [`STUCK`] when the process then does not
+/// end), or when `cancel` is set ([`CANCELLED`]). Time asleep does not count. With
 /// `+faststart` the silence of the pass that moves the index has the time to read and write the file.
 /// `on_time` gets the seconds written so far, each time they grow, on the calling thread.
 ///
@@ -293,6 +348,18 @@ pub(crate) fn run_progress_fed(
     cancel: &AtomicBool,
     on_time: &(dyn Fn(f64) + Sync),
 ) -> Result<(), String> {
+    run_ended_by(Ending::KILL, program, args, input, stall, cancel, on_time)
+}
+
+fn run_ended_by(
+    ending: Ending,
+    program: &Path,
+    args: &[OsString],
+    input: &[Arc<[u8]>],
+    stall: Duration,
+    cancel: &AtomicBool,
+    on_time: &(dyn Fn(f64) + Sync),
+) -> Result<(), String> {
     if cancel.load(Ordering::SeqCst) {
         return Err(CANCELLED.into());
     }
@@ -307,13 +374,14 @@ pub(crate) fn run_progress_fed(
         .stderr(Stdio::piped());
     pdeathsig::die_with_parent(&mut cmd);
     priority::lower_child(&mut cmd);
-    let mut child = Reaped(
+    let mut child = Reaped::new(
         spawn_adopted(&mut cmd).map_err(|e| format!("cannot run {}: {e}", program.display()))?,
+        ending,
     );
-    let out = child.0.stdout.take().ok_or("no stdout")?;
-    let err = child.0.stderr.take().ok_or("no stderr")?;
+    let out = child.child().stdout.take().ok_or("no stdout")?;
+    let err = child.child().stderr.take().ok_or("no stderr")?;
     // On a thread: ffmpeg may not take it all before it has something to say.
-    let feeding = child.0.stdin.take().map(|mut stdin| {
+    let feeding = child.child().stdin.take().map(|mut stdin| {
         let input = input.to_vec();
         // It fails only when ffmpeg has ended, which says why itself.
         thread::spawn(move || input.iter().try_for_each(|part| stdin.write_all(part)))
@@ -325,9 +393,15 @@ pub(crate) fn run_progress_fed(
         stall,
         rewrites: args.iter().any(|arg| arg == "+faststart"),
     };
-    let status = watch(&mut child.0, &reports, patience, cancel, on_time);
-    // Ends what `watch` left running, so that the pipes close.
-    drop(child);
+    let status = watch(child.child(), &reports, patience, cancel, on_time);
+    // Ends what `watch` left running, so that the pipes close. The threads of one that does not end go
+    // on for as long as it does.
+    if !child.end() {
+        return Err(match status {
+            Err(error) if error != STALLED => error,
+            _ => STUCK.into(),
+        });
+    }
     let _ = out_thread.join();
     if let Some(feeding) = feeding {
         let _ = feeding.join();
@@ -365,9 +439,7 @@ fn watch(
     cancel: &AtomicBool,
     on_time: &(dyn Fn(f64) + Sync),
 ) -> Result<ExitStatus, String> {
-    let mut seen = Progress::default();
-    let mut moved = Instant::now();
-    let mut heard = moved;
+    let mut watch = Watch::new(patience, Instant::now());
     let mut told = None;
     let mut reporting = true;
     loop {
@@ -375,38 +447,37 @@ fn watch(
             return Err(CANCELLED.into());
         }
         if reporting {
-            match reports.recv_timeout(POLL) {
-                // By the time each report came: a slow `on_time` leaves some queued.
-                Ok(Report { at, values }) if values != seen => {
-                    (seen, moved, heard) = (values, at, at);
-                    if let Some(time) = values.seconds()
+            let news = reports.recv_timeout(POLL);
+            let now = Instant::now();
+            watch.turn(now);
+            match news {
+                Ok(report) => {
+                    if watch.stands_still(report) {
+                        return Err(STALLED.into());
+                    }
+                    if let Some(time) = report.values.seconds()
                         && told.is_none_or(|told| time > told)
                     {
                         told = Some(time);
                         on_time(time);
                     }
                 }
-                Ok(Report { at, .. }) => {
-                    heard = at;
-                    if at.duration_since(moved) >= patience.stall {
-                        return Err(STALLED.into());
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) if heard.elapsed() >= patience.silence(&seen) => {
+                Err(RecvTimeoutError::Timeout) if watch.is_silent(now) => {
                     return Err(STALLED.into());
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                // The end of the output counts as an advance: the exit has the whole limit.
                 Err(RecvTimeoutError::Disconnected) => {
                     reporting = false;
-                    moved = Instant::now();
+                    watch.output_ended(now);
                 }
             }
         } else {
+            let now = Instant::now();
+            watch.turn(now);
             // The output has ended, so the exit is a moment away, unless the program hangs.
             match child.try_wait().map_err(|e| e.to_string())? {
                 Some(status) => return Ok(status),
-                None if moved.elapsed() >= patience.stall => return Err(STALLED.into()),
+                None if watch.does_not_exit(now) => return Err(STALLED.into()),
                 None => thread::sleep(Duration::from_millis(1)),
             }
         }

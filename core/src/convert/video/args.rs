@@ -25,11 +25,13 @@ fn add(args: &mut Vec<OsString>, values: &[&str]) {
 }
 
 /// Whether the decoder of the graphics card is used for this picture: where reading it there was
-/// measured to be quicker than on the processor.
+/// measured to be quicker than on the processor, unless it has hung.
 pub(in crate::convert) fn decodes_on_card(plan: &VideoPlan) -> bool {
     match &plan.video {
         Some(VideoAction::Encode(encode)) => {
-            matches!(encode.encoder, Encoder::Hardware(_)) && quicker_on_card(encode)
+            matches!(encode.encoder, Encoder::Hardware(_))
+                && quicker_on_card(encode)
+                && !plan.spares_decoder
         }
         _ => false,
     }

@@ -109,3 +109,46 @@ fn run_capture_kills_a_slow_process_and_returns_output_of_a_fast_one() {
     assert!(t.elapsed() < Duration::from_secs(3));
     stopper.join().unwrap();
 }
+
+/// Any program that stays for some seconds, and its arguments.
+pub(super) fn idle() -> (std::path::PathBuf, Vec<OsString>) {
+    if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:/Windows".into());
+        let ping = Path::new(&root).join("System32").join("PING.EXE");
+        (ping, ["-n", "8", "127.0.0.1"].map(OsString::from).to_vec())
+    } else {
+        ("sleep".into(), vec!["8".into()])
+    }
+}
+
+/// As with a process inside a driver, which the system ends only when that returns.
+pub(super) const NOT_KILLED: Ending = Ending {
+    kill: |_| Ok(()),
+    patience: Duration::from_millis(300),
+};
+
+#[test]
+fn a_process_that_does_not_end_is_left_behind() {
+    let (program, args) = idle();
+    for cancelled in [false, true] {
+        let cancel = AtomicBool::new(false);
+        let limits = Limits {
+            timeout: Duration::from_millis(if cancelled { 60_000 } else { 300 }),
+            stderr: STDERR_LIMIT,
+            ending: NOT_KILLED,
+        };
+        let read =
+            |mut out: std::process::ChildStdout| std::io::copy(&mut out, &mut std::io::sink());
+        let start = Instant::now();
+        let result = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(300));
+                cancel.store(cancelled, Ordering::SeqCst);
+            });
+            run_pipes(&program, &args, limits, &cancel, read, spawn_adopted)
+        });
+        let why = result.map(|_| ()).unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(3), "{why}");
+        assert_eq!(why == CANCELLED, cancelled, "{why}");
+    }
+}
