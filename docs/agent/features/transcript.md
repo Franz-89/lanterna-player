@@ -5,7 +5,7 @@ description: The text of an audio file with its translation - the state machine 
 tags: [speech, transcript, audio, srt, state-machine, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:23:24+01:00
+timestamp: 2026-12-25T01:47:32+01:00
 covers: [core/src/transcript/**, core/src/panels/transcript.rs, core/src/panels/transcript/**]
 src_hash: 6e0317ecb6df
 ---
@@ -15,7 +15,7 @@ ENTRY: core/src/transcript/controller.rs (`Controller::on`, the entry, the recog
 - what the runs are asked with: transcript/mod.rs `caller` (the words of the download questions, "lines of a transcript" for the prompt, `phrases` of at most 120 wide and 12 s, nothing saved on completion)
 - phrases: core/src/transcript/lines.rs (`Line`, `join`, `line_at`, `to_txt`, `to_srt`)
 - saving: core/src/transcript/save.rs (`Format`, `format_of`, `suggested_name`, `save`, `save_in_place` for a portal path)
-- around the controller: core/src/transcript/shell.rs (`Loads`, `news`, `keep_language`, `worth_saying`): used by the Linux app; the Windows app has its own of the same rules in `windows/src/transcript.rs`
+- around the controller: core/src/transcript/shell.rs (`Loads`, `news`, `keep_language`, `worth_saying`): used by the Windows and Linux apps
 - panel: core/src/panels/transcript.rs (`TranscriptPanel`, `View`, `Part`, `Outcome`, `PanelKey`, `Message`, `Label`, `Notice`, `View::of`)
 FLOW:
 1. The app reports `Input::Surroundings` (settings, interface language, casting, `models_deleting`) when they change, the file (`Opening`, `Loaded`, `OpenRefused`, `Closed` with the number of `events::file_changed`), the audio stream, the position, the buttons and the events that `owner` gives to the transcript. There is no driver: the app carries `Recognise`, `Translate`, the stops, the lookups and `ReadCues` out with `speech::runner::Runner`, keeps `KeepTurboSpeed` and `KeepCpuCheck` in the settings, says `ModelsBusy` with the words of the subtitles' `Notice::ModelsBusy`, and draws the read-only answers again on `Changed`.
