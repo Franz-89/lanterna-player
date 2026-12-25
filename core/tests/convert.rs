@@ -2737,6 +2737,33 @@ fn a_recording_whose_clock_jumps_becomes_a_short_aiff() {
     });
 }
 
+/// An old library holds MP3 files whose picture is no picture: the song is made without it.
+#[test]
+fn a_cover_that_is_no_picture_is_left_out_and_told() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("noise.wav");
+        noise(&sound, 2);
+        let mut picture = b"\0image/jpeg\0\x03\0".to_vec();
+        picture.resize(3000, 0x5A);
+        let mut frame = b"APIC".to_vec();
+        frame.extend(id3_size(picture.len()));
+        frame.extend([0, 0]);
+        frame.extend(picture);
+        let source = dir.path().join("song.mp3");
+        mp3_tagged_with(&ffmpeg, &sound, &[frame], &source);
+        for format in [Format::M4a, Format::Flac, Format::Aiff, Format::Alac] {
+            if !offered(&ffmpeg).contains(&format) {
+                continue;
+            }
+            let out = tempfile::tempdir().unwrap();
+            let summary = made_from(&ffmpeg, &lib, &source, format, out.path());
+            assert_eq!(summary.failed, [], "{format:?}");
+            assert_eq!(lost(&summary), [Loss::Cover], "{format:?}");
+        }
+    });
+}
+
 /// An ID3v2.4 text frame of UTF-8.
 fn id3_frame(id: &str, text: &str) -> Vec<u8> {
     let mut frame = id.as_bytes().to_vec();

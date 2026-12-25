@@ -12,6 +12,8 @@ mod tests;
 
 /// The longest text frame read.
 const LONGEST: u32 = 64 * 1024;
+/// The most text frames read take together: a tag made to fill the memory is cut there.
+const TEXT: u32 = 1 << 20;
 /// The most frames of a tag, or chunks of an AIFF, that are looked at.
 const MOST: usize = 1000;
 /// What a picture frame holds beside its picture, about: the encoding, the type of the picture and
@@ -151,6 +153,7 @@ fn read_tag(file: &mut BufReader<File>, found: &mut Id3, pictures: &mut usize) -
         };
         body.skip(rest)?;
     }
+    let mut text = TEXT;
     for _ in 0..MOST {
         let (id, size, format) = if version == 2 {
             let [a, b, c, x, y, z] = body.bytes()?;
@@ -189,10 +192,12 @@ fn read_tag(file: &mut BufReader<File>, found: &mut Id3, pictures: &mut usize) -
             _ => 0,
         };
         match wanted {
-            Some(&(_, _, tag)) if closed == 0 && size <= LONGEST => {
+            Some(&(_, _, tag)) if closed == 0 && size <= LONGEST.min(text) => {
+                text -= size;
                 let data = body.vec(size)?;
-                let values = values(&plain_data(version, format, data));
-                if values.len() > 1 {
+                let (values, first_empty) = values(&plain_data(version, format, data));
+                // `ffmpeg` gives nothing for a frame whose first value is empty.
+                if values.len() > 1 || first_empty && !values.is_empty() {
                     found.several.push((tag, values));
                 }
             }
@@ -222,10 +227,12 @@ fn plain_data(version: u8, format: u8, mut data: Vec<u8>) -> Vec<u8> {
     data
 }
 
-/// The values of the data of a text frame: its encoding, then strings that a zero ends.
-fn values(data: &[u8]) -> Vec<String> {
+/// The values of the data of a text frame (its encoding, then strings that a zero ends), and
+/// whether the first string is empty. What holds a control character is what was left in the frame
+/// past its end, and no value.
+fn values(data: &[u8]) -> (Vec<String>, bool) {
     let Some((&encoding, text)) = data.split_first() else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let mut values: Vec<String> = match encoding {
         0 => text
@@ -260,9 +267,10 @@ fn values(data: &[u8]) -> Vec<String> {
         }
         _ => Vec::new(),
     };
-    // What ends the last string, and padding.
-    values.retain(|value| !value.is_empty());
-    values
+    let first_empty = values.first().is_some_and(String::is_empty);
+    // What ends the last string, and padding, leave empty ones.
+    values.retain(|value| !value.is_empty() && !value.contains(char::is_control));
+    (values, first_empty)
 }
 
 /// A number of seven bits a byte.

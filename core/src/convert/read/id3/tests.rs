@@ -144,3 +144,29 @@ fn a_broken_tag_says_what_stands_before_the_fault() {
     assert_eq!(scanned(&whole[..whole.len() - 4]).several, artist);
     assert_eq!(scanned(&whole[..24]), Id3::default());
 }
+
+#[test]
+fn a_tag_full_of_text_is_read_only_so_far() {
+    let value = "a\0".repeat(30_000);
+    let mut data = vec![3];
+    data.extend(value.as_bytes());
+    let body: Vec<u8> = (0..40).flat_map(|_| frame(4, "TPE1", 0, &data)).collect();
+    let read = scanned(&tag(4, 0, &body)).several;
+    // Some 1 MiB of the 2.4 MiB.
+    assert_eq!(read.len(), 17);
+}
+
+#[test]
+fn what_is_left_after_the_end_of_a_value_is_no_value() {
+    let body = frame(4, "TIT2", 0, b"\x03Song\0\x01\x02junk");
+    assert_eq!(scanned(&tag(4, 0, &body)), Id3::default());
+}
+
+#[test]
+fn values_after_an_empty_first_one_are_not_dropped_in_silence() {
+    let body = frame(4, "TPE1", 0, b"\x03\0Bob");
+    assert_eq!(
+        scanned(&tag(4, 0, &body)).several,
+        [owned("artist", &["Bob"])]
+    );
+}
