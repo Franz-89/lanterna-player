@@ -379,6 +379,15 @@ Only a real graphics card (not llvmpipe) shows what the software checks cannot: 
 - [ ] A 360 screenshot (view and full frame) is upright and has the picture of the window.
 - [ ] Photo editor preview: crop, curves and colour changes show at once while dragging a slider, without stutter, in the window and in full screen; leaving the editor shows the plain picture.
 
+## macOS: 360 video and photo edit on the shared passes
+
+The software checks of CI cannot show the HDR layer, the speed or the layer sharing the GL context with mpv. Use a Mac with an HDR (EDR) display and an HDR 360 file, besides an ordinary one.
+
+- [ ] A 360 video in the window and in full screen, SDR and then HDR on the EDR display: the picture is right side up, not mirrored, with the same colours and brightness as before; dragging with the mouse and the keys stays smooth, and so does the zoom. A 360 video wider than 8192 pixels is as sharp when zoomed in fully as before.
+- [ ] Play a 360 video for a few seconds, then resize the window, pause and drag: the view always fills it and redraws while paused. Open a flat video after a 360 one and back: no stripe or stale picture, and the 360 view still works.
+- [ ] A 360 screenshot (view and full frame) is upright and has the picture of the window, also while the video is paused and also on the EDR display.
+- [ ] Photo editor preview: crop, curves and colour changes show at once while dragging a slider, without stutter, in the window and in full screen, also on the EDR display; leaving the editor shows the plain picture.
+
 ## Items still open in the plan that depend on you
 
 - [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.

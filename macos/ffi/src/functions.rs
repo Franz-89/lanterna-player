@@ -115,14 +115,6 @@ pub fn initial_view(projection: Projection) -> ViewState {
     lc::ViewState::initial(&projection.into()).into()
 }
 
-/// The fragment shader of the 360 projection for a desktop OpenGL 3.2 core context (GLSL 150), with
-/// its `#version` line: the one text of the maths all three apps share. The uniforms it declares
-/// (`uTex`, `uSize`, `uTarget`, `uYaw` ... `uEac`) are the app's to upload.
-#[uniffi::export]
-pub fn sphere_fragment_shader() -> String {
-    lc::video360::shader::GL.to_owned()
-}
-
 /// The other lens file of an Insta360 pair (`_00_` <-> `_10_`), whether or not it exists; `None` for any other file.
 #[uniffi::export]
 pub fn insta360_twin_of(path: String) -> Option<String> {

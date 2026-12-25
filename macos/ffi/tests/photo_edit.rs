@@ -231,18 +231,3 @@ fn a_photo_is_changed_undone_and_saved_as_a_copy() {
     player.end_photo_edit().unwrap();
     player.shutdown();
 }
-
-#[test]
-fn no_pass_is_there_for_a_player_that_draws_by_itself() {
-    let Some(mpv) = mpv_path() else { return };
-    let dir = tempfile::tempdir().unwrap();
-    let (app, player) = open_photo(mpv, dir.path());
-    let source = EditPassSource::new();
-    assert_eq!(source.pass(Arc::clone(&player), 640, 400), None);
-    let editor = begin(&app, &player);
-    assert_eq!(source.pass(Arc::clone(&player), 640, 400), None);
-    editor.end(true);
-    editor.run_requests();
-    assert!(editor.view().closed);
-    player.shutdown();
-}

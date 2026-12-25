@@ -12,7 +12,8 @@ use crate::video360::offscreen::texture_size;
 use crate::video360::projection::Projection;
 use crate::video360::shader::{GL, GL_WITH_FLIP, GLES_WITH_FLIP, SphereUniforms};
 
-/// Largest side of the offscreen picture: a sphere at this size already outresolves any window.
+/// Largest side of the offscreen picture unless the host says otherwise
+/// ([`SpherePass::with_max_side`]): a sphere at this size already outresolves any window.
 const MAX_SIDE: i32 = 8192;
 
 /// How the rows of the targets of a pass run.
@@ -52,7 +53,7 @@ struct Built {
     vao: glow::VertexArray,
     places: Places,
     /// The side of the largest offscreen picture: the context's texture limit (read once, when the
-    /// program is built) under [`MAX_SIDE`].
+    /// program is built) under the pass's own cap.
     limit: i32,
 }
 
@@ -74,6 +75,8 @@ pub struct SpherePass {
     gl: glow::Context,
     es: bool,
     rows: Rows,
+    /// The cap on the side of the offscreen picture, under the context's texture limit.
+    max_side: i32,
     built: Option<Built>,
     target: Option<Target>,
     /// The pass cannot work (shader or framebuffer failed): the picture is drawn flat.
@@ -98,10 +101,20 @@ impl SpherePass {
             gl,
             es,
             rows,
+            max_side: MAX_SIDE,
             built: None,
             target: None,
             broken: false,
         })
+    }
+
+    /// Sets the cap on the side of the offscreen picture (8192 by default); the context's own
+    /// texture limit applies under it. A host that has always used the whole limit passes
+    /// `i32::MAX`. Call it before the first `prepare`.
+    #[must_use]
+    pub fn with_max_side(mut self, side: i32) -> Self {
+        self.max_side = side.max(1);
+        self
     }
 
     /// True after a failure (shader or framebuffer): the host draws the flat picture.
@@ -315,7 +328,7 @@ impl SpherePass {
                     program,
                     vao,
                     places,
-                    limit: max_texture_size(gl).min(MAX_SIDE),
+                    limit: max_texture_size(gl).min(self.max_side),
                 }),
                 Err(e) => {
                     gl.delete_program(program);
@@ -323,5 +336,31 @@ impl SpherePass {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sphere_source_size;
+    use crate::video360::gopro::EacLayout;
+    use crate::video360::projection::Projection;
+
+    #[test]
+    fn a_cubemap_strip_has_the_size_of_its_layout() {
+        let mut p = Projection::flat();
+        let layout = EacLayout::max_5k();
+        p.eac = Some(layout);
+        assert_eq!(
+            sphere_source_size(&p, (5248, 2624), (800, 600)),
+            layout.frame_size()
+        );
+    }
+
+    #[test]
+    fn a_video_keeps_its_size_and_one_of_unknown_size_takes_the_targets() {
+        let p = Projection::flat();
+        assert_eq!(sphere_source_size(&p, (1920, 960), (800, 600)), (1920, 960));
+        assert_eq!(sphere_source_size(&p, (0, 960), (800, 600)), (800, 600));
+        assert_eq!(sphere_source_size(&p, (0, 0), (0, -3)), (1, 1));
     }
 }

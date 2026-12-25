@@ -230,6 +230,35 @@ fn the_sphere_pass_shows_the_face_the_view_looks_at() {
 }
 
 #[test]
+fn the_offscreen_picture_stays_under_the_cap_the_host_sets() {
+    on_every_context(|name, context| {
+        // SAFETY: the context is current on this thread.
+        unsafe {
+            let mut pass = SpherePass::new(context.proc(), Rows::BottomUp)
+                .expect("a pass")
+                .with_max_side(64);
+            let offscreen = pass.prepare((200, 100), Format::Rgba8).expect("offscreen");
+            assert_eq!(offscreen.size, (64, 32), "{name}");
+            pass.free();
+            // A cap above the context's limit leaves the limit in charge.
+            let mut pass = SpherePass::new(context.proc(), Rows::BottomUp)
+                .expect("a pass")
+                .with_max_side(i32::MAX);
+            let offscreen = pass.prepare((20_000, 100), Format::Rgba8);
+            if let Ok(o) = offscreen {
+                assert_eq!(o.size.0, gl_limit(context).min(20_000), "{name}");
+            }
+            pass.free();
+        }
+    });
+}
+
+fn gl_limit(context: &Context) -> i32 {
+    // SAFETY: the context is current on this thread.
+    unsafe { context.gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE) }
+}
+
+#[test]
 fn the_flip_decides_which_row_is_the_top_of_the_picture() {
     on_every_context(|name, context| {
         for rows in [Rows::BottomUp, Rows::Either] {

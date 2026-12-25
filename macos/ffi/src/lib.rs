@@ -21,8 +21,11 @@
 //!   `ModelRenderer`: `ModelRenderer(host:)` (context current), `draw(player:fbo:width:height:now:)` draws the open 3D
 //!   model into a framebuffer, `clearScene()`, `release()`.
 //! - The photo editor: `Player.beginPhotoEdit()` gives a `BegunEdit`, from which the object `PhotoEditor` makes its panel
-//!   (`view()`, the pointer, the keys, `runRequests()`, `takeNews()`); `EditPassSource` and `editPassShader()` for the
-//!   preview.
+//!   (`view()`, the pointer, the keys, `runRequests()`, `takeNews()`).
+//! - The OpenGL passes of core over mpv's picture, on the context that is current: `SphereGlPass(host:)` (the 360
+//!   sphere: `prepare`, `draw`, `release`) and `EditGlPass()` (the photo edit preview: `prepare(host:player:...)`,
+//!   `draw`, `release`), with `GlOffscreen`; `glCheckSpheres()`, `glCheckEdits()`, `glCheckCells()` and
+//!   `EditGlPass.prepareCheck(...)` are for the tests.
 //! - File conversion: the object `Converter(libmpvPath:ffmpegPath:cacheDir:settings:host:)`, the session and the model
 //!   of its panel (`scene()`, the pointer, the keys, `poll()`, `keep(settings:)`); `convertAvailable()` and
 //!   `convertInputFormats()`.

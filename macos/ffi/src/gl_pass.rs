@@ -1,5 +1,5 @@
-//! The passes of core (`lanterna_core::gl_pass`) for Swift, with the views and edits the checks draw them on. The
-//! app does not run them yet: `GLPassParityTests` compares them with the Swift passes. Every method needs the
+//! The passes of core (`lanterna_core::gl_pass`) for Swift, with the views and edits the checks draw them on. The app's
+//! `SpherePass` and `EditPassDrawer` wrap them; `GLPassTests` draws the checks through them. Every method needs the
 //! OpenGL context of the target current on the calling thread.
 
 use std::ffi::c_void;
@@ -12,7 +12,7 @@ use lc::video360::shader::SphereUniforms;
 
 use crate::error::LanternaError;
 use crate::listener::RenderHost;
-use crate::photo_edit::{EditCurves, EditPass, EditUniform};
+use crate::player::Player;
 use crate::sync::lock_unpoisoned;
 use crate::view360::{Projection, ViewState};
 
@@ -38,8 +38,8 @@ fn unsupported(message: String) -> LanternaError {
     LanternaError::Unsupported { message }
 }
 
-fn format_of(float: bool) -> Format {
-    if float {
+fn format_of(half_float: bool) -> Format {
+    if half_float {
         Format::Rgba16f
     } else {
         Format::Rgba8
@@ -62,8 +62,9 @@ pub struct SphereGlPass {
 
 #[uniffi::export]
 impl SphereGlPass {
-    /// Builds the pass on the current context, resolving GL functions through `host`. Targets have their first row at
-    /// the bottom, as the layer's have.
+    /// Builds the pass on the current context, resolving GL functions through `host`, which is not kept. Targets have
+    /// their first row at the bottom, as the layer's have. The offscreen picture is capped only by the context's
+    /// texture limit.
     #[uniffi::constructor]
     pub fn new(host: Arc<dyn RenderHost>) -> Result<Arc<SphereGlPass>, LanternaError> {
         // SAFETY: the app calls this with its context current on this thread, and `get_proc_address` returns the
@@ -74,7 +75,8 @@ impl SphereGlPass {
                 Rows::BottomUp,
             )
         }
-        .map_err(unsupported)?;
+        .map_err(unsupported)?
+        .with_max_side(i32::MAX);
         Ok(Arc::new(SphereGlPass {
             pass: Mutex::new(Some(OnGlThread(pass))),
         }))
@@ -146,39 +148,83 @@ impl SphereGlPass {
     }
 }
 
-/// What the edit pass of `EditGlPass` draws.
+/// What `EditGlPass` holds while a picture is edited.
 struct EditState {
     pass: EditPreviewPass,
-    data: Option<lc::image::edit::EditPass>,
+    /// The pass of the frame `prepare` was given, which `draw` draws again.
+    data: lc::image::edit::EditPass,
 }
 
-/// The edit preview pass on the context that is current.
-#[derive(uniffi::Object)]
+/// The edit preview pass on the context that is current. It holds nothing until a picture is edited: resolving the
+/// context's GL functions takes hundreds of calls into the app, too many for every frame of a video.
+#[derive(Default, uniffi::Object)]
 pub struct EditGlPass {
     state: Mutex<Option<OnGlThread<EditState>>>,
 }
 
+impl EditGlPass {
+    /// Makes the pass (the first time) and its textures for `data`, and keeps it for `draw`.
+    fn make(
+        &self,
+        host: &dyn RenderHost,
+        data: lc::image::edit::EditPass,
+        half_float: bool,
+    ) -> Result<GlOffscreen, LanternaError> {
+        let mut guard = lock_unpoisoned(&self.state);
+        let state = match guard.take() {
+            Some(OnGlThread(EditState { pass, .. })) => EditState { pass, data },
+            None => {
+                // SAFETY: as `SphereGlPass::new`.
+                let pass = unsafe {
+                    EditPreviewPass::new(|name| {
+                        host.get_proc_address(name.to_string()) as usize as *const c_void
+                    })
+                }
+                .map_err(unsupported)?;
+                EditState { pass, data }
+            }
+        };
+        let OnGlThread(state) = guard.insert(OnGlThread(state));
+        // SAFETY: the app has the context current.
+        unsafe { state.pass.prepare(&state.data, format_of(half_float)) }
+            .map(GlOffscreen::from)
+            .map_err(unsupported)
+    }
+}
+
 #[uniffi::export]
 impl EditGlPass {
-    /// Builds the pass on the current context, resolving GL functions through `host`.
+    /// Needs no context and makes no GL object.
     #[uniffi::constructor]
-    pub fn new(host: Arc<dyn RenderHost>) -> Result<Arc<EditGlPass>, LanternaError> {
-        // SAFETY: as `SphereGlPass::new`.
-        let pass = unsafe {
-            EditPreviewPass::new(|name| {
-                host.get_proc_address(name.to_string()) as usize as *const c_void
-            })
-        }
-        .map_err(unsupported)?;
-        Ok(Arc::new(EditGlPass {
-            state: Mutex::new(Some(OnGlThread(EditState { pass, data: None }))),
-        }))
+    pub fn new() -> Arc<EditGlPass> {
+        Arc::default()
     }
 
-    /// The framebuffer mpv draws the picture into, for the edit check `name` (see `glCheckEdits`) of a picture of
-    /// `picture_width` x `picture_height` pixels shown on a surface of `surface_width` x `surface_height`.
+    /// The framebuffer mpv draws the picture into, for the edit `player` has open on a surface of `surface_width` x
+    /// `surface_height` pixels, half-float when `half_float`. GL functions are resolved through `host`, which is not
+    /// kept. `None`, with everything the pass held freed, while no picture is edited: the caller draws the picture as
+    /// always.
     pub fn prepare(
         &self,
+        host: Arc<dyn RenderHost>,
+        player: Arc<Player>,
+        surface_width: u32,
+        surface_height: u32,
+        half_float: bool,
+    ) -> Result<Option<GlOffscreen>, LanternaError> {
+        let Some(data) = player.inner.edit_pass(surface_width, surface_height) else {
+            self.release();
+            return Ok(None);
+        };
+        self.make(host.as_ref(), data, half_float).map(Some)
+    }
+
+    /// Like `prepare`, for the edit check `name` (see `glCheckEdits`) of a picture of `picture_width` x
+    /// `picture_height` pixels, with no player: only the checks use it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_check(
+        &self,
+        host: Arc<dyn RenderHost>,
         name: String,
         picture_width: u32,
         picture_height: u32,
@@ -191,14 +237,7 @@ impl EditGlPass {
             (picture_width, picture_height),
             (surface_width, surface_height),
         )?;
-        let mut guard = lock_unpoisoned(&self.state);
-        let Some(OnGlThread(state)) = guard.as_mut() else {
-            return Err(unsupported("the pass was released".into()));
-        };
-        // SAFETY: the app has the context current.
-        let made = unsafe { state.pass.prepare(&data, format_of(half_float)) };
-        state.data = Some(data);
-        made.map(GlOffscreen::from).map_err(unsupported)
+        self.make(host.as_ref(), data, half_float)
     }
 
     /// Draws the picture mpv put into the offscreen framebuffer, edited as `prepare` said, into framebuffer `target`
@@ -206,16 +245,13 @@ impl EditGlPass {
     pub fn draw(&self, target: u32, width: i32, height: i32) -> Result<(), LanternaError> {
         let mut guard = lock_unpoisoned(&self.state);
         let Some(OnGlThread(state)) = guard.as_mut() else {
-            return Err(unsupported("the pass was released".into()));
-        };
-        let Some(data) = state.data.as_ref() else {
             return Err(unsupported("the pass was not prepared".into()));
         };
         // SAFETY: the app has the context current.
-        unsafe { state.pass.draw(data, target, (width, height), false) }.map_err(unsupported)
+        unsafe { state.pass.draw(&state.data, target, (width, height), false) }.map_err(unsupported)
     }
 
-    /// Frees every GL object. Call it with the context current.
+    /// Frees every GL object; `prepare` makes them again. Call it with the context current.
     pub fn release(&self) {
         if let Some(OnGlThread(mut state)) = lock_unpoisoned(&self.state).take() {
             // SAFETY: the app has the context current.
@@ -266,39 +302,6 @@ pub fn gl_check_edits() -> Vec<String> {
         .into_iter()
         .map(|(name, _)| name.to_owned())
         .collect()
-}
-
-/// The data the Swift edit pass draws for the edit check `name`, as `EditPassSource` gives it (the curves always
-/// come with it).
-#[uniffi::export]
-pub fn gl_check_edit_data(
-    name: String,
-    picture_width: u32,
-    picture_height: u32,
-    surface_width: u32,
-    surface_height: u32,
-) -> Result<EditPass, LanternaError> {
-    let pass = check_pass(
-        &name,
-        (picture_width, picture_height),
-        (surface_width, surface_height),
-    )?;
-    Ok(EditPass {
-        width: pass.picture.0,
-        height: pass.picture.1,
-        uniforms: pass
-            .uniforms
-            .iter()
-            .map(|(name, value)| EditUniform {
-                name: (*name).to_owned(),
-                value: *value,
-            })
-            .collect(),
-        curves: Some(EditCurves {
-            width: lc::image::edit::CURVE_TABLE_SIZE as u32,
-            pixels: pass.curves.iter().flat_map(|v| v.to_ne_bytes()).collect(),
-        }),
-    })
 }
 
 /// The colours of the synthetic picture the checks draw: four columns, two rows, red green blue and so on, as

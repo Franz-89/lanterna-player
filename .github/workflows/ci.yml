@@ -250,7 +250,7 @@ jobs:
         # machine, and the runner's image does not know some extensions (.m2p, .mka, .ogm, .tp) as
         # the developer's Mac does: run it locally before a release.
         # The interface string tables, theme values and icon paths are generated and not in git (build.sh makes them too).
-        # GLPassParityTests draws the old and the new GL passes and saves the pictures it compares there.
+        # GLPassTests draws the sphere and edit passes of the app and saves the pictures it compares there.
         env:
           LANTERNA_GL_PARITY_OUT: ${{ github.workspace }}/gl-parity/macos
         run: |

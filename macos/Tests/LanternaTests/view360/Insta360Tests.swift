@@ -69,39 +69,11 @@ import Testing
         #expect(p.canLevel)
     }
 
-    @Test func eacIsASphereWhoseSourceSizeComesFromItsLayout() {
+    @Test func eacIsASphereThatCannotBeLevelled() {
         var p = Look360Defaults.flat
         p.kind = .eac
         p.eac = EacLayout(stripWidth: 4096, height: 1344, core: 1312, margin: 16, overlap: 64)
         #expect(p.isSphere && !p.canLevel)
-        let fallback = CGSize(width: 5248, height: 2624)
-        #expect(SpherePass.sourceSize(projection: p, fallback: fallback) == CGSize(width: 8192, height: 1344))
-        #expect(SpherePass.sourceSize(projection: Look360Defaults.flat, fallback: fallback) == fallback)
-        #expect(textureSize(width: 8192, height: 1344, limit: 4096) == TextureSize(width: 4096, height: 672))
-    }
-
-    @Test func lensDistortionIsPaddedToFiveCoefficients() {
-        var lens = FisheyeLens(u: 0.25, v: 0.5, radius: 0.5, yaw: 0, pitch: 0, roll: 0, halfFov: 100, k: [])
-        #expect(SpherePass.distortion(lens) == [0, 0, 0, 0, 0])
-        lens.k = [0.1, -0.2, 0.3, 0, 0.5]
-        #expect(SpherePass.distortion(lens) == [0.1, -0.2, 0.3, 0, 0.5])
-        lens.k = [0.1, 0.2]
-        #expect(SpherePass.distortion(lens) == [0.1, 0.2, 0, 0, 0])
-    }
-
-    @Test func theLevelRotationIsTheIdentityWhenOffOrMissing() {
-        let lens = FisheyeLens(u: 0.25, v: 0.5, radius: 0.5, yaw: 0, pitch: 0, roll: 0, halfFov: 100, k: [])
-        let tilt: [Double] = [0, -1, 0, 1, 0, 0, 0, 0, 1]
-        var p = SpherePass.Parameters(
-            view: ViewState(yaw: 0, pitch: 0, roll: 0, fov: 90), stereo: .mono, coverageH: 360, coverageV: 180,
-            lenses: DualFisheye(first: lens, second: lens, level: tilt), pose: tilt, level: true)
-        #expect(SpherePass.levelRotation(p) == tilt)
-        p.level = false
-        #expect(SpherePass.levelRotation(p) == [1, 0, 0, 0, 1, 0, 0, 0, 1])
-        p.level = true
-        p.lenses = DualFisheye(first: lens, second: lens, level: nil)
-        p.pose = nil
-        #expect(SpherePass.levelRotation(p) == [1, 0, 0, 0, 1, 0, 0, 0, 1])
     }
 
     @Test func thePoseOfAPanoramaLevelsAnEquirectangularPictureAndOnlyWhenItIsThere() {
@@ -120,10 +92,6 @@ import Testing
             p.kind = kind
             #expect(!p.canLevel, "\(kind)")
         }
-        p.kind = .equirectangular
-        let view = ViewState(yaw: 0, pitch: 0, roll: 0, fov: 90)
-        #expect(SpherePass.levelRotation(SpherePass.Parameters(view: view, projection: p, level: true)) == tilt)
-        #expect(SpherePass.levelRotation(SpherePass.Parameters(view: view, projection: p, level: false)) == [1, 0, 0, 0, 1, 0, 0, 0, 1])
     }
 
     @Test func theMiddleOfACropIsOnlyUsedForEquirectangularPictures() {
@@ -140,9 +108,5 @@ import Testing
         #expect(p.centre.h == 0)
         p.kind = .dualFisheye
         #expect(p.centre.h == 0 && p.centre.v == 0)
-        // Without a crop the shader gets no offset at all.
-        let view = ViewState(yaw: 0, pitch: 0, roll: 0, fov: 90)
-        let whole = SpherePass.Parameters(view: view, projection: Look360Defaults.flat, level: true)
-        #expect(whole.centerH == 0 && whole.centerV == 0 && whole.pose == nil)
     }
 }
