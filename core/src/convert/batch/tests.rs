@@ -29,7 +29,9 @@ const LONGEST: Duration = Duration::from_secs(30);
 /// What the fake writer does is told by the name of the source: `fail`, `full`, `vanish` (the
 /// source is removed under it), `removed` (the same, and it says it has made the file), `panic`, `wait`
 /// (writes a part, then waits for a cancel), `late` (waits for a cancel, then says it has made the
-/// file), `stuck` (does not heed a cancel), `step` (reports the times it is sent); any other is made.
+/// file), `stuck` (does not heed a cancel), `step` (reports the times it is sent), `eject` (the folder
+/// written into is removed, and it says it has made the file), `unplug` (the same, and it fails),
+/// `both` (source and folder are removed); any other is made.
 #[derive(Default)]
 struct Fake {
     room: Option<u64>,
@@ -94,6 +96,16 @@ impl Writer for Fake {
                 return Err(Failure::Cancelled);
             }
             "removed" => fs::remove_file(source).unwrap(),
+            gone @ ("eject" | "unplug" | "both") => {
+                if gone == "both" {
+                    fs::remove_file(source).unwrap();
+                }
+                fs::remove_dir_all(output.parent().unwrap()).unwrap();
+                return match gone {
+                    "unplug" => Err(Failure::Tool("cannot write the output".into())),
+                    _ => Ok(()),
+                };
+            }
             "late" => wait_for_cancel(),
             "stuck" => thread::sleep(Duration::from_secs(5)),
             "step" => {
@@ -715,7 +727,12 @@ fn a_journal_that_cannot_be_opened_fails_every_file() {
     );
     let failed = bench.summary().failed;
     assert_eq!(failed.len(), 2);
-    assert!(failed.iter().all(|(_, why)| *why == Failure::CannotWrite));
+    // The chosen folder has no part in it.
+    assert!(
+        failed
+            .iter()
+            .all(|(_, why)| matches!(why, Failure::Tool(_)))
+    );
 }
 
 #[test]
@@ -862,5 +879,34 @@ fn a_full_disk_lets_the_file_under_way_end() {
         );
         assert_eq!((summary.left, summary.cancelled), (2, false));
         assert_all_counted(&summary, 4);
+    });
+}
+
+#[test]
+fn a_chosen_folder_that_disappears_is_not_taken_for_a_missing_original() {
+    with_mpv(|mut bench| {
+        for (name, lost) in [
+            ("eject", Failure::CannotWrite),
+            ("unplug", Failure::CannotWrite),
+            ("both", Failure::Missing),
+        ] {
+            let files = bench.songs(&["first", name, "later"]);
+            let out = bench.path(name);
+            fs::create_dir(&out).unwrap();
+            let dest = Destination::Folder(out);
+            bench.seen.clear();
+            let _batch = bench.start_to(files, Fake::default(), 1, dest);
+            let summary = bench.summary();
+            assert_eq!(summary.made.len(), 1, "{name}: {summary:?}");
+            assert_eq!(
+                summary.failed,
+                [
+                    (bench.path(&format!("{name}.m4a")), lost),
+                    (bench.path("later.m4a"), Failure::CannotWrite),
+                ],
+                "{name}"
+            );
+            assert!(summary.folder_gone, "{name}");
+        }
     });
 }

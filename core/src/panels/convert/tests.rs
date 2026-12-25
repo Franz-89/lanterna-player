@@ -904,3 +904,31 @@ fn the_session_is_taken_in_at_most_once_a_frame() {
     );
     assert_eq!(frame_wait(Some(t0), t0 + FRAME), None);
 }
+
+#[test]
+fn done_says_what_the_new_files_are_without() {
+    let of = |name: &str, loss| (PathBuf::from(name), loss);
+    let panel = panel(done(Summary {
+        lost: vec![
+            of("a.m4a", Loss::Chapters),
+            of("b.m4a", Loss::Cover),
+            of("b.m4a", Loss::Chapters),
+        ],
+        skipped: 1,
+        ..summary()
+    }));
+    let blocks = panel.blocks();
+    let at = |id| blocks.iter().position(|b| b.id == id).unwrap();
+    let chapters = &blocks[at(BlockId::Lost(Loss::Chapters))];
+    assert_eq!(chapters.text, "Without the chapters: 2");
+    assert_eq!(chapters.kind, BlockKind::Warning);
+    assert_eq!(
+        blocks[at(BlockId::Lost(Loss::Cover))].text,
+        "Without the cover: 1"
+    );
+    // After the counts, in the order they are met, and before the buttons.
+    assert!(at(BlockId::Skipped) < at(BlockId::Lost(Loss::Chapters)));
+    assert!(at(BlockId::Lost(Loss::Chapters)) < at(BlockId::Lost(Loss::Cover)));
+    let cover = &blocks[at(BlockId::Lost(Loss::Cover))];
+    assert!(cover.rect.bottom() <= part(&panel, Part::ShowFolder).rect.y);
+}

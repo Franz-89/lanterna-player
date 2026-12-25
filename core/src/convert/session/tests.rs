@@ -1531,3 +1531,59 @@ fn a_folder_lent_for_one_file_is_not_one_to_write_beside_it() {
     bench.session.set_destination(Destination::Folder(out));
     assert_eq!(bench.session.start(), Start::Checking);
 }
+
+#[test]
+fn a_chosen_folder_lost_after_some_files_were_made_takes_the_rest_elsewhere() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        bench
+            .session
+            .add(&bench.files(&["one.m4a", "unplug.m4a", "two.m4a"]));
+        choose_folder(&mut bench, "disk");
+        let summary = run(&mut bench);
+        assert_eq!((summary.made.len(), summary.failed.len()), (1, 2));
+        assert!(bench.session.view().needs_folder);
+        let out = choose_folder(&mut bench, "out");
+        let view = bench.session.view();
+        assert_eq!(view.phase, Phase::Choosing);
+        assert_eq!(counts(&view), [(Kind::Audio, 2)]);
+        // `unplug` would take this one away too.
+        assert_eq!(bench.start(), Start::Started);
+        bench.done();
+        assert!(!out.exists());
+    });
+}
+
+#[test]
+fn an_added_folder_with_nothing_keeps_the_end() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        bench.session.add(&bench.files(&["a.m4a"]));
+        let summary = run(&mut bench);
+        let empty = bench.dir.path().join("empty");
+        fs::create_dir(&empty).unwrap();
+        bench.session.add_folder(&empty);
+        assert_eq!(bench.settle().phase, Phase::Done(summary));
+        bench.files(&["more/b.m4a"]);
+        bench.session.add_folder(&bench.dir.path().join("more"));
+        let view = bench.settle();
+        assert_eq!(view.phase, Phase::Choosing);
+        assert_eq!(counts(&view), [(Kind::Audio, 1)]);
+    });
+}
+
+#[test]
+fn what_is_read_only_by_the_batch_is_told_at_its_end() {
+    with_mpv(|lib| {
+        let mut bench = Bench::ready(Some(lib));
+        // Convert does not wait for the folders, so nothing is polled before the start.
+        bench.session.patience = Duration::ZERO;
+        bench.session.add(&bench.files(&["a.m4a", "b.m4a"]));
+        // No header has been taken in: the panel had nothing to warn of.
+        assert!(bench.session.view().warnings.is_empty());
+        assert_eq!(bench.session.start(), Start::Checking);
+        assert!(bench.session.view().warnings.is_empty());
+        let summary = bench.done();
+        assert_eq!(summary.lost.len(), 2);
+    });
+}
