@@ -13,14 +13,21 @@ use super::save::{
 };
 
 mod header;
+mod metadata;
 mod read;
 mod whole;
+mod write;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) use metadata::Held;
+#[cfg_attr(not(test), expect(unused_imports))]
+pub(crate) use metadata::will_lose;
 #[cfg_attr(not(test), expect(unused_imports))]
 pub(crate) use read::{Picture, PictureReader};
+#[expect(unused_imports)]
+pub(crate) use write::{Encoders, fits, write};
 
 /// What the headers of a picture file say, for warnings and for the memory its conversion needs.
 pub struct PictureFacts {
@@ -35,6 +42,8 @@ pub struct PictureFacts {
     pub frames: u32,
     /// What a new file will not have, as far as the headers tell.
     pub lost: Vec<Dropped>,
+    /// The metadata a new file can take, as far as the headers tell.
+    pub(crate) held: Held,
     pub bytes: u64,
 }
 
@@ -45,12 +54,17 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
         .len();
     let looked = look(path)?;
     let format = looked.facts.sniffed.format;
+    let (iptc, comments) = looked
+        .jpeg
+        .as_ref()
+        .map_or((false, false), |jpeg| (jpeg.iptc, jpeg.comments));
     let (mut header, mut lost) = match looked.jpeg {
         Some(jpeg) => (
             header::Header {
                 size: jpeg.size,
                 transparent: Some(false),
                 sixteen: false,
+                ..header::Header::default()
             },
             jpeg.lost,
         ),
@@ -61,13 +75,7 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
     if !upright && looked.facts.sniffed.orientation >= 5 {
         header.size = header.size.map(|(w, h)| (h, w));
     }
-    let mut frames = 1;
-    if looked.facts.sniffed.animated {
-        frames = looked.facts.sniffed.frame_count.unwrap_or(2).max(2);
-    } else if format == ImageFormat::JpegXl && convert::jxl_header(path).is_some_and(|h| h.animated)
-    {
-        frames = 2;
-    }
+    let frames = frames(path, &looked.facts);
     // The decisions of a save, on what the headers give: the same as [`Picture::lost`].
     let (exif, text_lost) = light_exif(path, &looked.facts);
     lost.extend(text_lost);
@@ -76,13 +84,21 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
     }
     let size = header.size.unwrap_or((1, 1));
     let same_geometry = looked.facts.sniffed.orientation == 1;
-    let Carried { dropped, .. } = carry(
+    let Carried { dropped, exif, xmp } = carry(
         path,
         &looked.facts,
         OutputFormat::Png,
         (size, same_geometry),
         Found { exif, lost },
     );
+    let held = Held {
+        exif: exif.map(|block| block.len()),
+        xmp: xmp.map(|packet| packet.len()),
+        iptc,
+        comments,
+        texts: header.texts,
+        density: header.density,
+    };
     Ok(PictureFacts {
         format,
         size: header.size,
@@ -90,8 +106,22 @@ pub(crate) fn picture_facts(path: &Path) -> Result<PictureFacts, Refusal> {
         sixteen: header.sixteen,
         frames,
         lost: dropped,
+        held,
         bytes,
     })
+}
+
+/// How many pictures the file of `facts` shows: 1 for a still, at least 2 for an animation.
+fn frames(path: &Path, facts: &Facts) -> u32 {
+    if facts.sniffed.animated {
+        facts.sniffed.frame_count.unwrap_or(2).max(2)
+    } else if facts.sniffed.format == ImageFormat::JpegXl
+        && convert::jxl_header(path).is_some_and(|h| h.animated)
+    {
+        2
+    } else {
+        1
+    }
 }
 
 /// A file that is a picture to convert.
@@ -104,6 +134,8 @@ struct Looked {
 struct Jpeg {
     size: Option<(u32, u32)>,
     lost: Vec<Dropped>,
+    iptc: bool,
+    comments: bool,
 }
 
 /// What the picture at `path` is, or why it is not converted.
@@ -131,6 +163,8 @@ fn look(path: &Path) -> Result<Looked, Refusal> {
         let mut found = Jpeg {
             size: None,
             lost: Vec::new(),
+            iptc: false,
+            comments: false,
         };
         if let Some(mut headers) = jpeg_head(path) {
             if headers.components == 4 {
@@ -139,7 +173,10 @@ fn look(path: &Path) -> Result<Looked, Refusal> {
                 );
             }
             found.size = Some((headers.width, headers.height));
-            found.lost = Extras::of_jpeg(&mut headers).lost;
+            let extras = Extras::of_jpeg(&mut headers);
+            found.iptc = extras.iptc.is_some();
+            found.comments = !extras.comments.is_empty();
+            found.lost = extras.lost;
         }
         jpeg = Some(found);
     }

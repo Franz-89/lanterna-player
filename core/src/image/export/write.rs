@@ -1,0 +1,518 @@
+//! A picture written as a file of the chosen format, on the calling thread. The pixels are made
+//! what the format takes (its depth, grey or colour, white under what it cannot show through, sRGB
+//! when it has no profile), the metadata it holds goes with them, and what does not is told.
+
+use std::borrow::Cow;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::convert::{Choice, Failure, Format, Loss, Quality, Refusal};
+use crate::error::CoreError;
+use crate::image::convert::png_out::{Ancillary, ColorProfile, PngSpec, PngWriter};
+use crate::image::edit::{ColorSpace, Samples, Transfer};
+use crate::image::save::{
+    MAX_JPEG_EXIF, MAX_XMP, Metadata, Profile, icc_of, insert_segments, round_to_eight,
+};
+
+use super::Picture;
+use super::metadata::{self, Held, keeps_sixteen, losses, pixels_per_metre};
+use super::read::no_room;
+
+mod avif;
+mod gif;
+mod tiff;
+mod webp;
+
+#[cfg(test)]
+mod tests;
+
+/// What the writers need besides the picture.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Encoders {
+    /// The `ffmpeg` whose SVT-AV1 writes AVIF; without one, or without that encoder in it, `ravif`
+    /// does, which is slower and stops at 24 megapixels.
+    pub ffmpeg: Option<PathBuf>,
+}
+
+/// Whether a file of `format` can hold a picture of this size.
+pub(crate) fn fits(format: Format, (width, height): (u32, u32)) -> Result<(), Refusal> {
+    let holds = match format {
+        Format::WebP => width.max(height) <= 16_383,
+        Format::Jpg | Format::Gif | Format::Tga => width.max(height) <= 65_535,
+        Format::Avif => avif::fits((width, height)),
+        _ => true,
+    };
+    if holds {
+        Ok(())
+    } else {
+        Err(Refusal::TooLarge)
+    }
+}
+
+/// Writes `picture` to the file `to`, which is replaced, and says what of the source is not in it.
+/// After an error `to` is not to be used.
+pub(crate) fn write(
+    picture: &Picture,
+    choice: Choice,
+    encoders: &Encoders,
+    to: &Path,
+    cancel: &AtomicBool,
+) -> Result<Vec<Loss>, Failure> {
+    let format = choice.format;
+    let quality = choice.quality;
+    let size = (picture.pixels.width(), picture.pixels.height());
+    fits(format, size).map_err(Failure::Refused)?;
+    running(cancel)?;
+    let transparent = !picture.opaque();
+    let mut flattened = false;
+    let mut colours = false;
+    match format {
+        Format::Jpg => {
+            flattened = transparent;
+            put(to, &jpeg(picture, quality)?)?;
+        }
+        Format::Png => png(picture, to)?,
+        Format::WebP => {
+            let raster = Raster::of(picture, Want::default());
+            put(to, &webp::encode(picture, &raster, quality, cancel)?)?;
+        }
+        Format::Avif => put(to, &avif::encode(picture, quality, encoders, cancel)?)?,
+        Format::Tiff => tiff::write(picture, to)?,
+        Format::Bmp => {
+            flattened = transparent;
+            put(to, &bmp(picture)?)?;
+        }
+        Format::Tga | Format::Qoi => {
+            let raster = Raster::of(picture, Want::srgb());
+            put(to, &plain(&raster, format)?)?;
+        }
+        Format::Gif => {
+            let raster = Raster::of(picture, Want::srgb());
+            let gif = gif::encode(&raster)?;
+            flattened = gif.partial_alpha;
+            colours = gif.colours_lost;
+            put(to, &gif.bytes)?;
+        }
+        _ => return Err(Failure::Refused(Refusal::NotOffered(format))),
+    }
+    running(cancel)?;
+    let sixteen = matches!(picture.pixels.samples(), Samples::Sixteen(_));
+    let mut lost = losses(
+        &metadata::Source {
+            dropped: &picture.lost,
+            held: Held::of(picture),
+            animated: picture.animated,
+            flattened,
+            shallower: (picture.sixteen || sixteen) && !(keeps_sixteen(format) && sixteen),
+        },
+        format,
+    );
+    if colours {
+        lost.push(Loss::Colours);
+    }
+    Ok(lost)
+}
+
+fn running(cancel: &AtomicBool) -> Result<(), Failure> {
+    if cancel.load(Ordering::Relaxed) {
+        Err(Failure::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+fn put(to: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    std::fs::write(to, bytes).map_err(Failure::from)
+}
+
+/// The failure of a writer that reports the system's error as text.
+fn written(error: CoreError) -> Failure {
+    let CoreError::Io(why) = error else {
+        return Failure::Tool(error.to_string());
+    };
+    let code = why
+        .rsplit_once("(os error ")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .and_then(|(code, _)| code.parse().ok());
+    match code {
+        _ if no_room(&why) => Failure::DiskFull,
+        Some(code) => io::Error::from_raw_os_error(code).into(),
+        None => Failure::Tool(why),
+    }
+}
+
+/// What a format takes of the pixels. The default is 8 bit colour in the picture's own colour
+/// space, with its transparency when it has any.
+#[derive(Clone, Copy, Debug, Default)]
+struct Want {
+    /// 16 bit samples stay so.
+    sixteen: bool,
+    /// Transparency is laid over white.
+    white: bool,
+    /// The file says nothing of its colours, so they become sRGB.
+    srgb: bool,
+    /// A grey picture is written with one channel.
+    grey: bool,
+}
+
+impl Want {
+    fn srgb() -> Self {
+        Want {
+            srgb: true,
+            ..Want::default()
+        }
+    }
+}
+
+/// Pixels as an encoder takes them: 1 (grey), 2 (grey and alpha), 3 or 4 channels.
+struct Raster<'a> {
+    width: u32,
+    height: u32,
+    channels: usize,
+    data: Cow<'a, Samples>,
+}
+
+impl<'a> Raster<'a> {
+    fn of(picture: &'a Picture, want: Want) -> Self {
+        let pixels = &picture.pixels;
+        let (width, height, from) = (pixels.width(), pixels.height(), pixels.channels());
+        let alpha = !want.white && !picture.opaque();
+        let convert = want
+            .srgb
+            .then(|| ToSrgb::new(&picture.space, pixels.samples()))
+            .flatten();
+        let sixteen = want.sixteen && matches!(pixels.samples(), Samples::Sixteen(_));
+        let grey = want.grey && !sixteen && picture.profile == Profile::None && is_grey(picture);
+        let channels = if grey { 1 } else { 3 } + usize::from(alpha);
+        let same_depth = sixteen || matches!(pixels.samples(), Samples::Eight(_));
+        let flatten = want.white && !picture.opaque();
+        if channels == from && same_depth && convert.is_none() && !flatten {
+            return Raster {
+                width,
+                height,
+                channels,
+                data: Cow::Borrowed(pixels.samples()),
+            };
+        }
+        let make = |px: [u16; 4]| {
+            let [mut r, mut g, mut b, a] = px;
+            if want.white && a != u16::MAX {
+                [r, g, b] = [r, g, b].map(|c| over_white(c, a));
+            }
+            if let Some(convert) = &convert {
+                [r, g, b] = convert.apply([r, g, b]);
+            }
+            let colours = if grey { 1 } else { 3 };
+            ([r, g, b, a], colours)
+        };
+        let count = width as usize * height as usize * channels;
+        let data = match pixels.samples() {
+            Samples::Eight(v) => {
+                let wide = |c: u8| u16::from(c) * 257;
+                let mut out = Vec::with_capacity(count);
+                for p in v.chunks_exact(from) {
+                    let a = if from == 4 { wide(p[3]) } else { u16::MAX };
+                    let (px, colours) = make([wide(p[0]), wide(p[1]), wide(p[2]), a]);
+                    out.extend(px[..colours].iter().map(|c| round_to_eight(*c)));
+                    if alpha {
+                        out.push(round_to_eight(px[3]));
+                    }
+                }
+                Samples::Eight(out)
+            }
+            Samples::Sixteen(v) => {
+                let pixel = |p: &[u16]| {
+                    let a = if from == 4 { p[3] } else { u16::MAX };
+                    make([p[0], p[1], p[2], a])
+                };
+                if sixteen {
+                    let mut out = Vec::with_capacity(count);
+                    for p in v.chunks_exact(from) {
+                        let (px, colours) = pixel(p);
+                        out.extend_from_slice(&px[..colours]);
+                        if alpha {
+                            out.push(px[3]);
+                        }
+                    }
+                    Samples::Sixteen(out)
+                } else {
+                    let mut out = Vec::with_capacity(count);
+                    for p in v.chunks_exact(from) {
+                        let (px, colours) = pixel(p);
+                        out.extend(px[..colours].iter().map(|c| round_to_eight(*c)));
+                        if alpha {
+                            out.push(round_to_eight(px[3]));
+                        }
+                    }
+                    Samples::Eight(out)
+                }
+            }
+        };
+        Raster {
+            width,
+            height,
+            channels,
+            data: Cow::Owned(data),
+        }
+    }
+
+    /// The samples of a raster that was not asked for 16 bits.
+    fn bytes(&self) -> &[u8] {
+        match self.data.as_ref() {
+            Samples::Eight(v) => v,
+            Samples::Sixteen(_) => unreachable!("16 bit samples were not asked for"),
+        }
+    }
+}
+
+/// A colour of straight alpha `a` over white.
+fn over_white(c: u16, a: u16) -> u16 {
+    let (c, a, max) = (u64::from(c), u64::from(a), u64::from(u16::MAX));
+    ((c * a + max * (max - a) + max / 2) / max) as u16
+}
+
+fn is_grey(picture: &Picture) -> bool {
+    let channels = picture.pixels.channels();
+    let grey = |p: &[u16]| p[0] == p[1] && p[1] == p[2];
+    match picture.pixels.samples() {
+        Samples::Eight(v) => v
+            .chunks_exact(channels)
+            .all(|p| p[0] == p[1] && p[1] == p[2]),
+        Samples::Sixteen(v) => v.chunks_exact(channels).all(grey),
+    }
+}
+
+/// Whether two colour spaces give the same numbers, within what profiles round.
+fn same_space(a: &ColorSpace, b: &ColorSpace) -> bool {
+    let (m, n) = (a.to_srgb(), b.to_srgb());
+    a.transfer() == b.transfer()
+        && m.iter()
+            .flatten()
+            .zip(n.iter().flatten())
+            .all(|(x, y)| (x - y).abs() < 0.002)
+}
+
+/// The colours of one space turned into those of sRGB, through tables of linear light.
+struct ToSrgb {
+    linear: Vec<f32>,
+    matrix: [[f32; 3]; 3],
+    encoded: Vec<u16>,
+}
+
+impl ToSrgb {
+    /// `None` when the space is sRGB already.
+    fn new(space: &ColorSpace, samples: &Samples) -> Option<Self> {
+        if same_space(space, &ColorSpace::srgb()) {
+            return None;
+        }
+        let max = f32::from(u16::MAX);
+        let levels = match samples {
+            Samples::Eight(_) => u16::from(u8::MAX),
+            Samples::Sixteen(_) => u16::MAX,
+        };
+        let linear = (0..=levels)
+            .map(|v| space.transfer().decode(f32::from(v) / f32::from(levels)))
+            .collect();
+        let encoded = (0..=u16::MAX)
+            .map(|v| (Transfer::Srgb.encode(f32::from(v) / max) * max + 0.5) as u16)
+            .collect();
+        Some(Self {
+            linear,
+            matrix: space.to_srgb(),
+            encoded,
+        })
+    }
+
+    fn apply(&self, rgb: [u16; 3]) -> [u16; 3] {
+        // A source of 8 bits comes scaled to 16, and has a table of 256.
+        let at = |v: u16| {
+            if self.linear.len() == 256 {
+                usize::from(v / 257)
+            } else {
+                usize::from(v)
+            }
+        };
+        let light = rgb.map(|v| self.linear[at(v)]);
+        self.matrix.map(|row| {
+            let v = row[0] * light[0] + row[1] * light[1] + row[2] * light[2];
+            self.encoded[(v.clamp(0.0, 1.0) * f32::from(u16::MAX) + 0.5) as usize]
+        })
+    }
+}
+
+/// The blocks of metadata no longer than `most`.
+fn within(block: &Option<Vec<u8>>, most: usize) -> Option<&[u8]> {
+    block.as_deref().filter(|block| block.len() <= most)
+}
+
+fn jpeg(picture: &Picture, quality: Quality) -> Result<Vec<u8>, Failure> {
+    use jpeg_encoder::{ColorType, Encoder, PixelDensity, PixelDensityUnit, SamplingFactor};
+    let raster = Raster::of(
+        picture,
+        Want {
+            white: true,
+            grey: true,
+            ..Want::default()
+        },
+    );
+    let (quality, sampling) = match quality {
+        Quality::High => (92, SamplingFactor::F_1_1),
+        Quality::Medium => (82, SamplingFactor::F_2_2),
+        Quality::Small => (68, SamplingFactor::F_2_2),
+    };
+    let mut out = Vec::new();
+    let mut encoder = Encoder::new(&mut out, quality);
+    encoder.set_sampling_factor(sampling);
+    if let Some((x, y)) = pixels_per_metre(&picture.extras.png) {
+        let inch = |v: u32| ((u64::from(v) * 254 + 5000) / 10_000).clamp(1, 65_535) as u16;
+        encoder.set_density(PixelDensity {
+            density: (inch(x), inch(y)),
+            unit: PixelDensityUnit::Inches,
+        });
+    }
+    let colour = match raster.channels {
+        1 => ColorType::Luma,
+        _ => ColorType::Rgb,
+    };
+    encoder
+        .encode(
+            raster.bytes(),
+            raster.width as u16,
+            raster.height as u16,
+            colour,
+        )
+        .map_err(|e| Failure::Tool(format!("JPEG encoder: {e}")))?;
+    let icc = icc_of(&picture.profile);
+    insert_segments(
+        out,
+        Metadata {
+            exif: within(&picture.exif, MAX_JPEG_EXIF),
+            icc: icc.as_deref(),
+            xmp: within(&picture.xmp, MAX_XMP),
+            iptc: picture.extras.iptc.as_deref(),
+            comments: &picture.extras.comments,
+        },
+    )
+    .map_err(|e| Failure::Tool(e.to_string()))
+}
+
+fn png(picture: &Picture, to: &Path) -> Result<(), Failure> {
+    let raster = Raster::of(
+        picture,
+        Want {
+            sixteen: true,
+            grey: true,
+            ..Want::default()
+        },
+    );
+    let color = match raster.channels {
+        1 => png::ColorType::Grayscale,
+        2 => png::ColorType::GrayscaleAlpha,
+        3 => png::ColorType::Rgb,
+        _ => png::ColorType::Rgba,
+    };
+    let depth = match raster.data.as_ref() {
+        Samples::Eight(_) => png::BitDepth::Eight,
+        Samples::Sixteen(_) => png::BitDepth::Sixteen,
+    };
+    let profile = match &picture.profile {
+        Profile::None => ColorProfile::None,
+        Profile::Icc(icc) => ColorProfile::Icc(icc),
+        Profile::Cicp(cicp) => ColorProfile::Cicp(*cicp),
+    };
+    let chunks = &picture.extras.png;
+    let mut ancillary = Ancillary {
+        latin1: chunks.latin1.clone(),
+        compressed: chunks.compressed.clone(),
+        international: chunks.international.clone(),
+        pixel_dims: chunks.pixel_dims,
+    };
+    if let Some(xmp) = &picture.xmp {
+        ancillary
+            .international
+            .push(png::text_metadata::ITXtChunk::new(
+                "XML:com.adobe.xmp",
+                String::from_utf8_lossy(xmp),
+            ));
+    }
+    let spec = PngSpec {
+        width: raster.width,
+        height: raster.height,
+        color,
+        depth,
+        profile,
+        exif: picture.exif.as_deref(),
+        animation: None,
+    };
+    let mut writer = PngWriter::create_packed(to, spec, ancillary).map_err(written)?;
+    match raster.data.as_ref() {
+        Samples::Eight(bytes) => writer.write_frame(bytes, None),
+        Samples::Sixteen(values) => writer.write_streamed(|out| {
+            let mut bytes = Vec::new();
+            for values in values.chunks(32 * 1024) {
+                bytes.clear();
+                bytes.extend(values.iter().flat_map(|v| v.to_be_bytes()));
+                out.write_all(&bytes)?;
+            }
+            Ok(())
+        }),
+    }
+    .map_err(written)?;
+    writer.finish().map_err(written)
+}
+
+fn encoder_error(e: image::ImageError) -> Failure {
+    Failure::Tool(format!("picture encoder: {e}"))
+}
+
+fn colour_type(raster: &Raster) -> image::ExtendedColorType {
+    match raster.channels {
+        4 => image::ExtendedColorType::Rgba8,
+        _ => image::ExtendedColorType::Rgb8,
+    }
+}
+
+fn bmp(picture: &Picture) -> Result<Vec<u8>, Failure> {
+    let raster = Raster::of(
+        picture,
+        Want {
+            white: true,
+            ..Want::srgb()
+        },
+    );
+    let mut out = Vec::new();
+    image::codecs::bmp::BmpEncoder::new(&mut out)
+        .encode(
+            raster.bytes(),
+            raster.width,
+            raster.height,
+            colour_type(&raster),
+        )
+        .map_err(encoder_error)?;
+    // The header of the file, then the size of the information header, the sides, the planes, the
+    // depth, the compression and the size of the pixels come before the print size.
+    if let Some((x, y)) = pixels_per_metre(&picture.extras.png)
+        && let Some(at) = out.get_mut(38..46)
+    {
+        at[..4].copy_from_slice(&x.to_le_bytes());
+        at[4..].copy_from_slice(&y.to_le_bytes());
+    }
+    Ok(out)
+}
+
+/// A TGA or a QOI file.
+fn plain(raster: &Raster, format: Format) -> Result<Vec<u8>, Failure> {
+    use image::ImageEncoder;
+    let mut out = Vec::new();
+    let (data, width, height) = (raster.bytes(), raster.width, raster.height);
+    let colour = colour_type(raster);
+    match format {
+        Format::Tga => {
+            image::codecs::tga::TgaEncoder::new(&mut out).write_image(data, width, height, colour)
+        }
+        _ => image::codecs::qoi::QoiEncoder::new(&mut out).write_image(data, width, height, colour),
+    }
+    .map_err(encoder_error)?;
+    Ok(out)
+}

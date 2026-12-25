@@ -13,7 +13,7 @@ use crate::image::orientation::{exif_tiff, find_tiff_orientation};
 use crate::image::save::{Dropped, Profile, display_p3_icc};
 
 #[path = "../../../tests/common/heif.rs"]
-#[allow(dead_code)]
+#[allow(dead_code, clippy::duplicate_mod)]
 mod heif_files;
 
 use heif_files::{Codec, Turned, heif};

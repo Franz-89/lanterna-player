@@ -67,6 +67,20 @@ impl PngWriter {
         spec: PngSpec<'_>,
         ancillary: Ancillary,
     ) -> Result<Self> {
+        Self::start(out, spec, ancillary, false)
+    }
+
+    /// Like [`create_with`](Self::create_with) for a file that is kept: it takes longer to write
+    /// and is smaller.
+    pub(in crate::image) fn create_packed(
+        out: &Path,
+        spec: PngSpec<'_>,
+        ancillary: Ancillary,
+    ) -> Result<Self> {
+        Self::start(out, spec, ancillary, true)
+    }
+
+    fn start(out: &Path, spec: PngSpec<'_>, ancillary: Ancillary, packed: bool) -> Result<Self> {
         let file = File::create(out)?;
         let mut info = png::Info::with_size(spec.width, spec.height);
         info.color_type = spec.color;
@@ -82,7 +96,12 @@ impl PngWriter {
 
         let mut encoder = png::Encoder::with_info(BufWriter::new(file), info)
             .map_err(|e| CoreError::Io(e.to_string()))?;
-        encoder.set_compression(png::Compression::Fast);
+        if packed {
+            encoder.set_deflate_compression(png::DeflateCompression::Level(3));
+            encoder.set_filter(png::Filter::Adaptive);
+        } else {
+            encoder.set_compression(png::Compression::Fast);
+        }
 
         if let Some(anim) = spec.animation {
             encoder

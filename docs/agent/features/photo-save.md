@@ -5,14 +5,14 @@ description: How core reads a picture at full resolution, runs the editor chain 
 tags: [core, image, editor, save, exif, xmp, files]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T01:17:40+01:00
+timestamp: 2026-12-25T03:26:01+01:00
 covers: [core/src/image/save.rs, core/src/image/save/**, core/examples/picture_encoders.rs, core/examples/picture_encoders/**]
-src_hash: 1b396ef2e1ad
+src_hash: 2eeb8a4d7625
 ---
 PURPOSE: turn a photo and its `Adjustments` into a file. The original is the user's own: every doubt ends in a refusal with the file untouched, and what the new file lacks is always reported.
 ENTRY: the reading (`source::read`, `Facts`, `carry`) is shared with picture conversion (features/file-conversion): `Env::kept` gives it a libmpv kept between pictures and `Env::whole` refuses a cut JPEG, both off for the editor. `save(&SaveRequest, &AtomicBool)` → `Saved` (path, format, size, `dropped`, identity); `copy_proposal(path, stays_beside)` → folder, free `-edited` name and format for a save dialog, `None` when the copy can go beside the picture; `can_edit`, `can_overwrite` → `Refusal` with the reason for the apps; `will_lack(path, &Adjustments)` → what the new file will lack, for a warning before an overwrite (save.rs, policy.rs).
 - `save/alpha.rs` joins the alpha plane of a HEIC or AVIF to its colour, only for a caller that keeps a `Decoder` (picture conversion). The editor does not: such a picture is read opaque and what it saves has no transparency.
-- `core/examples/picture_encoders.rs` compares picture encoders (JPEG, WebP, AVIF, PNG) on one thread: time, size at equal SSIM, alpha, odd sizes. Release build; `--long` for every picture and level, AVIF read back by `ffmpeg`, libjpeg-turbo behind `picture-trial-turbojpeg` (cmake, nasm). Its encoders are dev-dependencies or optional: none is in the product.
+- `core/examples/picture_encoders.rs` compares picture encoders (JPEG, WebP, AVIF, PNG) on one thread: time, size at equal SSIM, alpha, odd sizes. Release build; `--long` for every picture and level, AVIF read back by `ffmpeg`, libjpeg-turbo behind `picture-trial-turbojpeg` (cmake, nasm). `jpeg-encoder`, libwebp, `ravif`, `rav1e` and `avif-serialize` are the product's too (features/file-conversion); the others are dev-dependencies or optional.
 - `picture_encoders/svt_avif.rs` makes AVIF through the SVT-AV1 of an `ffmpeg` with `libsvtav1`: netpbm in, a fragmented MP4 out whose `mdat` is the AV1 data (`image2pipe` wraps AV1 in AVIF, which the build cannot), `avif-serialize` around it. SVT-AV1 has 4:2:0 only, no ICC, nothing under about 3 pixels in all or over 16384×8704; its alpha is not monochrome as AVIF asks (`rav1e` makes one that is, much slower). An EXIF item in two extents, which a bare TIFF block gives the crate (and `ravif`), stops `ffmpeg` from opening the file: pass it with the 4 byte offset in front (`tiff_item`). Neither `ravif` nor `rav1e` can stop inside a picture; only the `ffmpeg` process can be killed.
 FLOW: facts of the file → refusals → temporary file beside the target → source.rs reads the upright pixels, colour space and EXIF → `Chain::render` → jpeg_out.rs or png_out.rs → flush → copy under a new name, a rename onto the file the user chose (`Mode::Chosen`), or the replacement shared with the rotation (`rotate_file::install`).
 RULES:
@@ -23,6 +23,7 @@ RULES:
 - The folder of a file lent by a document portal is a view of that file: a new file there never reaches the host, so the app says `stays_beside = false` and the proposal has no folder.
 - A read-only file system (EROFS) is `NotWritable` like a missing permission.
 - Sources: JPEG and PNG in core; JPEG XL, SVG, ICO, JPEG XR, JP2 and RAW through prepare.rs; the rest through a headless libmpv (`vo=image`, core/src/image/decoder.rs, shared with the HDR rendering), which turns the picture upright (one in tiles with a filter that also names its colours, as features/image-formats says ∴ HDR in tiles is refused like any other) but does not apply the profile ∴ containers.rs reads the ICC of WebP, AVIF, HEIF and TIFF. EXR, Radiance, DPX, PFM and HDR video colours are not editable.
+- A TIFF has no code points: the gamma 2.2 libmpv puts on a grey one is ignored (`save/source.rs`), and it is read as sRGB.
 - EXIF is changed in place so that maker note offsets stay valid: orientation 1, new sizes, no thumbnail, no Live Photo identifier. RAW, TIFF, JPEG XL, JPEG XR and JP2 get a small new block from an allow-list (meta/exif/shooting.rs). GPS stays.
 - XMP (xmp.rs) is edited by name in plain well-formed XML: orientation, sizes, no `crs:`. A packet about a gain map, a clip or an extended part, or one the parser does not take, is left out whole.
 - IPTC captions, comments and PNG texts stay. A HEIC gain map that is recognised is `Dropped::GainMap` and does not count as another picture. What is left out is in `Saved::dropped`; `carry` in save.rs decides it for `save` and `will_lack` alike.

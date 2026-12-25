@@ -47,6 +47,7 @@ mod source;
 mod target;
 mod xmp;
 
+pub(in crate::image) use exif::MAX_JPEG_EXIF;
 pub(crate) use extras::Extras;
 pub(in crate::image) use integrity::is_complete;
 pub(in crate::image) use jpeg_in::{Headers as JpegHeaders, headers as jpeg_headers};
@@ -54,6 +55,7 @@ pub(in crate::image) use policy::Facts;
 pub(crate) use profile::Profile;
 #[cfg(test)]
 pub(in crate::image) use profile::display_p3_icc;
+pub(in crate::image) use profile::for_jpeg as icc_of;
 pub(in crate::image) use source::{Env, Source, light_exif, read as read_source_file};
 
 #[cfg(test)]
@@ -64,7 +66,8 @@ pub use policy::{OutputFormat, Refusal, can_edit, can_overwrite};
 
 pub use crate::image::rotate_file::FileIdentity;
 
-use jpeg_out::{MAX_XMP, Metadata, QUALITY, encode_jpeg};
+pub(in crate::image) use jpeg_out::{MAX_XMP, Metadata, insert_segments, round_to_eight};
+use jpeg_out::{QUALITY, encode_jpeg};
 use target::{Temporary, free_copy_name, is_same_picture, publish_at, publish_copy, publish_over};
 
 /// Where the edited picture goes.

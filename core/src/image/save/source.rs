@@ -263,7 +263,12 @@ fn read_with_mpv(path: &Path, sniffed: &Sniffed, env: &Env) -> Result<Source> {
     }?;
     check_dimensions(decoded.pixels.width(), decoded.pixels.height())?;
     let icc = containers::icc_profile(path, format);
-    let (space, profile) = profile::classify(icc, decoded.cicp)?;
+    // A TIFF has no code points: the gamma 2.2 libmpv puts on a grey one is its own guess, and
+    // the file says nothing, which is read as sRGB like every other.
+    let cicp = decoded
+        .cicp
+        .filter(|cicp| !(format == ImageFormat::Tiff && cicp[1] == 4));
+    let (space, profile) = profile::classify(icc, cicp)?;
     Ok(Source {
         pixels: decoded.pixels,
         space,

@@ -60,6 +60,19 @@ pub enum Skip {
 pub enum Loss {
     Cover,
     Chapters,
+    /// Transparent pixels are laid over white, or are only on or off.
+    Transparency,
+    /// The gain map of an HDR photo.
+    Hdr,
+    /// The clip of a motion or Live Photo.
+    Clip,
+    /// Only the first picture of an animation is there.
+    Animation,
+    Metadata,
+    /// More than 8 bits for each sample become 8.
+    Depth,
+    /// Colours beyond the 256 of a GIF.
+    Colours,
 }
 
 /// The plan for a file holding `facts`. A format the build cannot write is refused.

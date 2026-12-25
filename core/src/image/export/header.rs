@@ -27,6 +27,10 @@ pub(super) struct Header {
     pub(super) size: Option<(u32, u32)>,
     pub(super) transparent: Option<bool>,
     pub(super) sixteen: bool,
+    /// Text chunks of a PNG, before its picture data.
+    pub(super) texts: bool,
+    /// A print size of a PNG, with its unit.
+    pub(super) density: bool,
 }
 
 impl Header {
@@ -35,6 +39,7 @@ impl Header {
             size,
             transparent: Some(transparent),
             sixteen,
+            ..Self::default()
         }
     }
 
@@ -138,6 +143,7 @@ fn png(h: &[u8]) -> Option<Header> {
     let size = be32(h, 16).zip(be32(h, 20));
     let (depth, color) = (*h.get(24)?, *h.get(25)?);
     let mut alpha = matches!(color, 4 | 6);
+    let (mut texts, mut density) = (false, false);
     // A palette or a colour made transparent is said before the picture data.
     let mut at = 8;
     for _ in 0..MAX_STEPS {
@@ -148,9 +154,18 @@ fn png(h: &[u8]) -> Option<Header> {
             break;
         }
         alpha |= name == b"tRNS";
+        let data = h.get(at + 8..).unwrap_or_default();
+        // The XMP packet is told apart from the texts.
+        texts |= matches!(name, b"tEXt" | b"zTXt" | b"iTXt")
+            && !data.starts_with(b"XML:com.adobe.xmp\0");
+        density |= name == b"pHYs" && data.get(8) == Some(&1);
         at = at.checked_add(12 + be32(h, at)? as usize)?;
     }
-    Some(Header::new(size, alpha, depth == 16))
+    Some(Header {
+        texts,
+        density,
+        ..Header::new(size, alpha, depth == 16)
+    })
 }
 
 /// Whether a graphic control extension before the first frame names a transparent colour.
@@ -419,6 +434,7 @@ fn jpeg_2000(h: &[u8]) -> Option<Header> {
             size,
             transparent: None,
             sixteen: depth > 8,
+            ..Header::default()
         });
     }
     // The start of the codestream: the size less the offset of the picture, and the first depth.

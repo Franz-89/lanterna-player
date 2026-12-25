@@ -5,9 +5,9 @@ description: How the Linux app builds, installs and ships: Cargo and GTK4 depend
 tags: [linux, build, flatpak, gtk4]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-24T17:06:34+01:00
+timestamp: 2026-12-25T03:26:01+01:00
 covers: [linux/Cargo.toml, linux/Cargo.lock, linux/build.rs, linux/flatpak/**, linux/data/**, linux/tools/**, linux/src/tests.rs]
-src_hash: ffeaa8930f94
+src_hash: 95cb672c32b1
 ---
 PURPOSE: Build `lanterna` (GTK 4 + libadwaita, Rust) on Linux, install it for one user or as a Flatpak, publish the Flatpak through Lanterna's own GPG-signed repository, and develop it from a Mac in a Fedora VM. Targets Fedora GNOME on Wayland first.
 ENTRY: `cd linux && cargo build --release` → `linux/target/release/lanterna`; `linux/tools/install-local.sh`; `flatpak-builder ... linux/flatpak/io.github.franz_89.lanterna-player.yml`; `linux/flatpak/build-repo.sh`; `linux/tools/vm/vm.sh`
@@ -46,7 +46,7 @@ GOTCHAS:
 - `linux/src/tests.rs` tests `parse_displayed` (video size from mpv's width/height/rotation properties).
 - VM timings only compare versions with each other: the GPU is virtual and decoding is software.
 - The manifest uses a local `dir` source; a Flathub submission (on hold: Flathub's policy forbids AI-generated manifests and rejects very young projects) would replace it with a git source (url, tag, commit) of a release.
-- The core builds `meshopt` (C++ through `cc`), so Linux needs a C++ compiler besides the C one (the Flatpak SDK has it); `draco-core` and `basisu` are pure Rust.
+- The core builds libwebp (C, `libwebp-sys` through `cc`) and `meshopt` (C++ through `cc`), so Linux needs a C++ compiler besides the C one (the Flatpak SDK has it); `draco-core` and `basisu` are pure Rust.
 - `linux/Cargo.toml` depends on `serde_json` (the remote page's words); it is already in `cargo-sources.json` through the core.
 CHANGE: new GTK/crate dependency → `linux/Cargo.toml`, regenerate `cargo-sources.json`, add the system package to CI and README. New runtime library → new Flatpak module with checksum and a licence `install` line. New MIME type → desktop file `MimeType` (it only offers Lanterna in "Open With"; never add a default handler), the AppStream `<mediatype>` list and `platform/mime.rs`; a type shared-mime-info does not have also goes in `data/<app id>.xml` (the tests check it matches the table). Verify with `cd linux && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked -- --test-threads=1`, and a Flatpak build when the manifest changes.
 SEE: system/brand-icons, system/architecture, system/release-ci, system/shared-generators, integrations/libmpv-api, integrations/libmpv-render, integrations/external-services

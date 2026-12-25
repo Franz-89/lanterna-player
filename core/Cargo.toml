@@ -27,7 +27,7 @@ png = "0.18"
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 rawler = "0.8"
 # Decodes the embedded picture of a camera file, to match the tones of the developed one to it.
-image = { version = "0.25", default-features = false, features = ["jpeg", "ico"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "ico", "bmp", "tga", "qoi"] }
 rayon = "1"
 # WebP textures of 3D models (pure Rust; the build has it already through resvg).
 image-webp = "0.2"
@@ -37,6 +37,18 @@ gltf = { version = "1.4", default-features = false, features = ["names", "extens
 draco-core = { version = "=2.5.1", default-features = false, features = ["decoder", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
 # The meshopt decoders of glTF files (C++, written for untrusted input); only the decoding functions are linked.
 meshopt = { version = "0.7", default-features = false }
+# The encoders of converted pictures: JPEG, WebP (libwebp, C, built through `cc`), GIF with its
+# palette, LZW for TIFF, and AVIF (the container and the alpha around the SVT-AV1 of `ffmpeg`, or
+# `ravif` for the whole file). No assembler: it would need nasm.
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+libwebp-sys = { version = "0.14", default-features = false, features = ["std"] }
+gif = { version = "0.14", default-features = false, features = ["std"] }
+weezl = "0.1"
+ravif = { version = "0.13", default-features = false }
+imgref = "1"
+rgb = "0.8"
+avif-serialize = "0.8"
+rav1e = { version = "0.8", default-features = false }
 # KTX2 textures (Basis Universal ETC1S and UASTC, zstd) transcoded to RGBA8; pure Rust.
 basisu = "=0.1.1"
 # Blender files saved with zstd compression (a run of frames and a seek table); the decoder only, written for untrusted input.
@@ -77,15 +89,6 @@ picture-trial-turbojpeg = ["dep:turbojpeg"]
 tempfile = "3.27.0"
 # Test files of the compressed glTF formats are made by encoding small meshes of our own.
 draco-core = { version = "=2.5.1", default-features = false, features = ["encoder", "decoder", "edgebreaker_valence_encode", "edgebreaker_valence_decode"] }
-# The encoders compared by `examples/picture_encoders.rs`; none of them is in the product.
-jpeg-encoder = { version = "0.7", features = ["simd"] }
-libwebp-sys = "0.14"
-ravif = { version = "0.13", default-features = false }
-imgref = "1"
-rgb = "0.8"
-# The AVIF container and the alpha channel around the SVT-AV1 of the bundled `ffmpeg`.
-avif-serialize = "0.8"
-rav1e = { version = "0.8", default-features = false }
 
 # The tests of the optional download run with the plain `cargo test -p lanterna-core`: the `ureq` ones on
 # Linux and macOS, the ones with a fake transport everywhere.

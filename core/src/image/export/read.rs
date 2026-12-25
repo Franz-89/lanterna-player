@@ -52,6 +52,10 @@ pub(crate) struct Picture {
     pub format: ImageFormat,
     /// What of the file is not in this.
     pub lost: Vec<Dropped>,
+    /// The file has more than 8 bits for each sample, whether or not the pixels here do.
+    pub sixteen: bool,
+    /// The file has more pictures than this one.
+    pub animated: bool,
 }
 
 impl Picture {
@@ -258,8 +262,8 @@ fn read_picture(
     let looked = super::look(path).map_err(Failure::Refused)?;
     let facts = looked.facts;
     let format = facts.sniffed.format;
-    let declared = looked.jpeg.and_then(|jpeg| jpeg.size);
-    let declared = declared.or_else(|| super::header::read(path, format).size);
+    let header = super::header::read(path, format);
+    let declared = looked.jpeg.and_then(|jpeg| jpeg.size).or(header.size);
     // Before anything decodes a picture that could not be held.
     if let Some((width, height)) = declared {
         check_dimensions(width, height).map_err(failure_of)?;
@@ -308,7 +312,10 @@ fn read_picture(
         (size, same_geometry),
         found,
     );
+    let sixteen = header.sixteen || matches!(pixels.samples(), Samples::Sixteen(_));
     Ok(Picture {
+        sixteen,
+        animated: super::frames(path, &facts) > 1,
         pixels,
         space,
         profile,

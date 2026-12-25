@@ -50,7 +50,7 @@ pub(super) fn classify(
 }
 
 /// The ICC profile to put in a JPEG for `profile`: the one it has, or a generated Display P3 one.
-pub(super) fn for_jpeg(profile: &Profile) -> Option<Vec<u8>> {
+pub(in crate::image) fn for_jpeg(profile: &Profile) -> Option<Vec<u8>> {
     match profile {
         Profile::None => None,
         Profile::Icc(icc) => Some(icc.clone()),
