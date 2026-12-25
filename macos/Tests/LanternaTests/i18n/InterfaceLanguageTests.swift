@@ -60,7 +60,7 @@ final class InterfaceLanguageRowTests: XCTestCase {
     }
 
     private func uiItems(_ settings: Settings) -> [PanelItem] {
-        let bridge = PanelBridge.settings(settings: settings, hardware: testHardware(), speechBytes: 0, height: 4000, host: PanelHostImpl())
+        let bridge = PanelBridge.settings(settings: settings, hardware: testHardware(), speechBytes: 0, height: 4000, host: PanelTextMeasure())
         return bridge.scene().items.filter { $0.name == Strings.text(.settingUiLanguage) && $0.role == .text }
     }
 
@@ -95,7 +95,7 @@ final class InterfaceLanguageRowTests: XCTestCase {
         Strings.setLanguage(.de)
         Strings.handOverTexts()
         let bridge = PanelBridge.settings(
-            settings: settings("de"), hardware: testHardware(), speechBytes: 0, height: 4000, host: PanelHostImpl())
+            settings: settings("de"), hardware: testHardware(), speechBytes: 0, height: 4000, host: PanelTextMeasure())
         let items = bridge.scene().items
         let ui = items.first { $0.name == Strings.text(.settingUiLanguage, in: .de) }
         let audio = items.first { $0.name == Strings.text(.settingAudioLanguage, in: .de) && $0.role == .text }

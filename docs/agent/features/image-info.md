@@ -5,9 +5,9 @@ description: What a picture file or a 3D model says about itself (EXIF, XMP; for
 tags: [image, exif, xmp, metadata, panel, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T17:04:43+01:00
+timestamp: 2026-12-25T17:42:37+01:00
 covers: [core/src/image/info.rs, core/src/image/meta.rs, core/src/image/meta/**, core/src/engine/player/image_info.rs, windows/src/panels/image_info.rs, windows/src/panels/image_info/**, macos/Sources/Lanterna/panels/image_info/**, macos/Tests/LanternaTests/panels/image_info/**, linux/src/panels/image_info.rs, linux/src/panels/image_info/**]
-src_hash: 2dc9eeb3a575
+src_hash: 160f506f9b66
 ---
 PURPOSE: read the metadata of a picture without decoding it (or the facts of an open 3D model), say it in rows an app only has to label, and show them in a panel.
 ENTRY: `Player::image_info` (core/src/engine/player/image_info.rs) → `Option<Vec<InfoRow>>`; it answers for an open 3D model too (the name stays: the panel, the FFI and the apps are the picture ones, reused). `image::meta::read(path)` → `ImageMeta { exif, xmp, size, content_id }` (size from JPEG and PNG headers only, `content_id` from an iPhone's MakerNote, features/motion-photos), for any code that needs the XMP packets.

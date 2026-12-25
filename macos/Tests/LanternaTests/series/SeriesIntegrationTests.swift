@@ -826,7 +826,7 @@ final class SeriesIntegrationTests: XCTestCase {
 
     func testTheSettingsPanelHasTheTwoRowsAndTheirChoicesAreApplied() {
         let bridge = PanelBridge.settings(
-            settings: settings, hardware: testHardware(), speechBytes: 0, height: 4000, host: PanelHostImpl())
+            settings: settings, hardware: testHardware(), speechBytes: 0, height: 4000, host: PanelTextMeasure())
         let items = bridge.scene().items
         XCTAssertTrue(items.contains { $0.name == Strings.text(.settingSkipIntro) })
         XCTAssertTrue(items.contains { $0.name == Strings.text(.settingAutoNext) && $0.role == .checkBox })

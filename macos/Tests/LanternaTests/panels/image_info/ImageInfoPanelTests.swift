@@ -24,7 +24,7 @@ import Testing
     }
 
     private func mounted(_ facts: [InfoRow]) -> SettingsPanelView {
-        let bridge = PanelBridge.imageInfo(facts: facts, height: 800, host: PanelHostImpl())
+        let bridge = PanelBridge.imageInfo(facts: facts, height: 800, host: PanelTextMeasure())
         return mountTestPanel(SettingsPanelView(bridge: bridge)).1
     }
 

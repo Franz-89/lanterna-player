@@ -203,7 +203,7 @@ final class AddressIntegrationTests: XCTestCase {
 
     /// What the open settings panel shows.
     private func shownScene() -> PanelScene {
-        app.controls.settingsPanel?.panel?.content.scene ?? PanelBridge.statistics(height: 800, host: PanelHostImpl()).scene()
+        app.controls.settingsPanel?.panel?.content.scene ?? PanelBridge.statistics(height: 800, host: PanelTextMeasure()).scene()
     }
 
     /// The facts of the statistics, in order: the dim texts of the rows that only inform.

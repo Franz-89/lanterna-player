@@ -4,9 +4,9 @@ import LanternaCore
 extension SettingsController {
     /// The host the panels of rows ask for the height of their texts, after the core was given the texts of the
     /// interface language.
-    func panelHost() -> PanelHostImpl {
+    func panelHost() -> PanelTextMeasure {
         Strings.handOverTexts()
-        return PanelHostImpl()
+        return PanelTextMeasure()
     }
 
     /// Shows the playback statistics in the panel's place (over the settings, the About panel or the playlist when

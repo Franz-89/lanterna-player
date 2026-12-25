@@ -8,7 +8,7 @@ import Testing
     private func mounted(clients: [String] = []) -> SettingsPanelView {
         let qr = PhoneQr(size: 33, modules: [Bool](repeating: false, count: 33 * 33))
         let bridge = PanelBridge.remote(
-            address: "http://192.168.1.5:4000/r/abc/", code: "abc", qr: qr, clients: clients, height: 800, host: PanelHostImpl())
+            address: "http://192.168.1.5:4000/r/abc/", code: "abc", qr: qr, clients: clients, height: 800, host: PanelTextMeasure())
         return mountTestPanel(SettingsPanelView(bridge: bridge)).1
     }
 

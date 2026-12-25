@@ -1,6 +1,8 @@
 import AppKit
 import LanternaCore
 
+@testable import Lanterna
+
 /// Puts `panel` in an offscreen titled window, where the real panel sits: 12 from the top and right edges of a
 /// 1000 by 800 content area, 360 by 776. Returns the window (keep it alive for the test) and the laid out panel.
 @MainActor
@@ -44,5 +46,5 @@ func testHardware() -> HardwareState {
 
 /// The panel of the settings, `height` points tall, measured by the app's own host.
 func testSettingsBridge(_ settings: Settings = testSettings(), height: CGFloat = 776) -> PanelBridge {
-    PanelBridge.settings(settings: settings, hardware: testHardware(), speechBytes: 0, height: Double(height), host: PanelHostImpl())
+    PanelBridge.settings(settings: settings, hardware: testHardware(), speechBytes: 0, height: Double(height), host: PanelTextMeasure())
 }

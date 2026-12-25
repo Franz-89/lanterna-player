@@ -6,7 +6,7 @@ import Testing
 
 @Suite @MainActor struct StatisticsPanelTests {
     private func mounted() -> SettingsPanelView {
-        let bridge = PanelBridge.statistics(height: 800, host: PanelHostImpl())
+        let bridge = PanelBridge.statistics(height: 800, host: PanelTextMeasure())
         let (_, view) = mountTestPanel(SettingsPanelView(bridge: bridge))
         return view
     }
