@@ -41,6 +41,8 @@ mod media {
 mod convert {
     pub use lanterna_core::convert::Quality;
 }
+// The converter asks it for more than the measurements do.
+#[allow(dead_code)]
 #[path = "../src/convert/video/quality.rs"]
 mod quality;
 

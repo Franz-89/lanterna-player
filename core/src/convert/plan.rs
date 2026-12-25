@@ -58,7 +58,7 @@ pub(crate) enum Task {
         picture: Option<Picture>,
     },
     /// What becomes of each stream of a video.
-    Video(VideoPlan),
+    Video(Box<VideoPlan>),
 }
 
 /// Why a file needs no conversion.
@@ -83,6 +83,10 @@ pub enum Loss {
     SubtitleStyle,
     /// Subtitles made of pictures, which the new file cannot hold.
     PictureSubtitles,
+    /// Other subtitles the new file cannot hold, such as the captions of television.
+    Subtitles,
+    /// The new file does not say that its picture is a sphere.
+    Spherical,
 }
 
 /// The plan for a file holding `facts`. A format the build cannot write is refused. `heard` is

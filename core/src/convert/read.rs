@@ -13,6 +13,7 @@ use crate::engine::mpv::{Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::error::CoreError;
 use crate::video360::projection;
 
+mod dolby;
 mod matroska;
 #[cfg(test)]
 mod tests;
@@ -102,7 +103,7 @@ pub struct VideoFacts {
     pub interlaced: bool,
     /// Degrees clockwise the picture is turned by to be shown: 0, 90, 180 or 270.
     pub rotation: u16,
-    /// Files attached to a Matroska file that are not pictures.
+    /// Fonts attached to a Matroska file.
     pub attachments: usize,
     /// The file says its picture is a sphere.
     pub spherical: bool,
@@ -112,6 +113,8 @@ pub struct VideoFacts {
     pub other_videos: usize,
     /// Of the file's name, in lower case, without the dot.
     pub extension: String,
+    /// Of the main video, as mpv names it (`yuv420p10`); `None` when nothing says.
+    pub pixel_format: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +122,8 @@ pub struct DolbyVision {
     pub profile: u8,
     /// A player that does not know Dolby Vision shows the right colours.
     pub has_base: bool,
+    /// Those colours are not HDR.
+    pub sdr_base: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -351,7 +356,10 @@ impl Load<'_> {
                 bitrate: bitrate(track),
             });
         }
-        let video_facts = self.video_facts(tracks, &media, &audio, bytes);
+        let mut video_facts = self.video_facts(tracks, &media, &audio, bytes);
+        video_facts.pixel_format = pixel_format
+            .filter(|_| media.video.is_some())
+            .map(str::to_string);
         Ok(MediaFacts {
             media,
             audio,
@@ -387,8 +395,10 @@ impl Load<'_> {
             .and_then(|profile| u8::try_from(profile).ok())
             .map(|profile| DolbyVision {
                 profile,
-                // Profile 10 has a base only in some of its kinds, which mpv does not tell apart.
+                // Until the record of the file is read: profile 10 has a base only in some of its
+                // kinds, which mpv does not tell apart.
                 has_base: !matches!(profile, 5 | 10),
+                sdr_base: false,
             });
         VideoFacts {
             dolby_vision,
@@ -483,6 +493,14 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
         return;
     }
     video.spherical = projection::detect(path).is_some();
+    if let Some(found) = &mut video.dolby_vision
+        && let Some(base) = fs::File::open(path)
+            .ok()
+            .and_then(|mut file| dolby::compatibility(&mut file, facts.bytes))
+    {
+        found.has_base = base != 0;
+        found.sdr_base = base == 2;
+    }
     if facts.media.container == Container::Matroska {
         video.attachments = fs::File::open(path)
             .map_or(0, |mut file| matroska::attachments(&mut file, facts.bytes));

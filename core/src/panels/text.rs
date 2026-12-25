@@ -53,7 +53,9 @@ pub(super) fn loss_id(loss: Loss) -> &'static str {
         | Loss::OtherVideos
         | Loss::DolbyVision
         | Loss::SubtitleStyle
-        | Loss::PictureSubtitles => "convert_lost_tags",
+        | Loss::PictureSubtitles
+        | Loss::Subtitles
+        | Loss::Spherical => "convert_lost_tags",
     }
 }
 

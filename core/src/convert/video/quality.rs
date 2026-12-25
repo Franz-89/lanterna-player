@@ -34,6 +34,21 @@ fn cap(source_bitrate: Option<u64>, pixels_per_second: Option<u64>) -> Option<u6
     Some(rate.saturating_add(rate / 2).max(floor))
 }
 
+/// The most bits a second `encoder` lets the video have, when it holds a cap at all.
+pub(crate) fn ceiling(
+    encoder: Encoder,
+    source_bitrate: Option<u64>,
+    pixels_per_second: u64,
+) -> Option<u64> {
+    let cap = cap(source_bitrate, Some(pixels_per_second));
+    match encoder {
+        Encoder::Hardware(HwEncoder::Amf) => amf_cap(cap),
+        Encoder::Hardware(HwEncoder::Nvenc) => cap,
+        Encoder::SvtAv1 => cap.map(|rate| rate.min(SVT_MAX_RATE)),
+        Encoder::Hardware(_) => None,
+    }
+}
+
 /// The cap as AMF takes it.
 fn amf_cap(cap: Option<u64>) -> Option<u64> {
     cap.filter(|&cap| cap <= AMF_MAX_RATE)

@@ -1,4 +1,4 @@
-//! The files attached to a Matroska file, which mpv lists only when they are pictures.
+//! The fonts attached to a Matroska file: mpv lists attachments only when they are pictures.
 
 use std::io::{Read, Seek};
 
@@ -9,12 +9,13 @@ use crate::common::binary::read_at;
 const ID_ATTACHMENTS: u32 = 0x1941_A469;
 const ID_ATTACHED_FILE: u32 = 0x61A7;
 const ID_FILE_MIME_TYPE: u32 = 0x4660;
-/// Longest `SeekHead` and MIME type that are read.
+const ID_FILE_NAME: u32 = 0x466E;
+/// Longest `SeekHead`, MIME type and name that are read.
 const MAX_SEEK_HEAD: u64 = 16 * 1024;
-const MAX_MIME: u64 = 256;
+const MAX_TEXT: u64 = 1024;
 
-/// How many files other than pictures (fonts, as a rule) are attached to the Matroska file in `r`,
-/// of `len` bytes; 0 when it is not one or cannot be read. Only headers are read, not the files.
+/// How many fonts are attached to the Matroska file in `r`, of `len` bytes; 0 when it is not one
+/// or cannot be read. Only headers are read, not the files.
 pub(super) fn attachments<R: Read + Seek>(r: &mut R, len: u64) -> usize {
     find(r, len).map_or(0, |(start, end)| count(r, start, end))
 }
@@ -68,7 +69,7 @@ fn count<R: Read + Seek>(r: &mut R, start: u64, end: u64) -> usize {
         else {
             break;
         };
-        if file.id == ID_ATTACHED_FILE && !is_picture(r, pos + file.hdr, next) {
+        if file.id == ID_ATTACHED_FILE && is_font(r, pos + file.hdr, next) {
             found += 1;
         }
         pos = next;
@@ -76,7 +77,8 @@ fn count<R: Read + Seek>(r: &mut R, start: u64, end: u64) -> usize {
     found
 }
 
-fn is_picture<R: Read + Seek>(r: &mut R, mut pos: u64, end: u64) -> bool {
+/// Whether the attached file between `pos` and `end` says by its type or its name that it is a font.
+fn is_font<R: Read + Seek>(r: &mut R, mut pos: u64, end: u64) -> bool {
     for _ in 0..16 {
         let Some(e) = ebml_at(r, pos, end) else {
             break;
@@ -84,9 +86,22 @@ fn is_picture<R: Read + Seek>(r: &mut R, mut pos: u64, end: u64) -> bool {
         let (Some(size), Some(start)) = (e.size, pos.checked_add(e.hdr)) else {
             break;
         };
-        if e.id == ID_FILE_MIME_TYPE {
-            return size <= MAX_MIME
-                && read_at(r, start, size, end).is_some_and(|mime| mime.starts_with(b"image/"));
+        if matches!(e.id, ID_FILE_MIME_TYPE | ID_FILE_NAME) && size <= MAX_TEXT {
+            let font = read_at(r, start, size, end).is_some_and(|text| {
+                let text = String::from_utf8_lossy(&text).to_ascii_lowercase();
+                let text = text.trim_end_matches('\0');
+                match e.id {
+                    ID_FILE_MIME_TYPE => ["font", "truetype", "opentype"]
+                        .iter()
+                        .any(|kind| text.contains(kind)),
+                    _ => [".ttf", ".otf", ".ttc"]
+                        .iter()
+                        .any(|end| text.ends_with(end)),
+                }
+            });
+            if font {
+                return true;
+            }
         }
         let Some(next) = start.checked_add(size) else {
             break;
@@ -115,7 +130,12 @@ mod tests {
     }
 
     fn attached(mime: &str) -> Vec<u8> {
-        let mut body = element(ID_FILE_MIME_TYPE, mime.as_bytes());
+        named("file", mime)
+    }
+
+    fn named(name: &str, mime: &str) -> Vec<u8> {
+        let mut body = element(ID_FILE_NAME, name.as_bytes());
+        body.extend(element(ID_FILE_MIME_TYPE, mime.as_bytes()));
         body.extend(element(0x465C, &[0; 40]));
         element(ID_ATTACHED_FILE, &body)
     }
@@ -136,18 +156,21 @@ mod tests {
             attached("font/ttf"),
             attached("image/jpeg"),
             attached("application/x-truetype-font"),
+            attached("text/plain"),
         ]
         .concat();
         element(ID_ATTACHMENTS, &files)
     }
 
     #[test]
-    fn attached_files_other_than_pictures_are_counted() {
+    fn attached_fonts_are_counted() {
         let mut segment = three();
         segment.extend(element(ID_CLUSTER, &[0; 8]));
         assert_eq!(counted(file(&segment)), 2);
         assert_eq!(counted(file(&element(ID_CLUSTER, &[0; 8]))), 0);
         assert_eq!(counted(b"not a Matroska file at all".to_vec()), 0);
+        let by_name = named("Sign.OTF", "application/octet-stream");
+        assert_eq!(counted(file(&element(ID_ATTACHMENTS, &by_name))), 1);
     }
 
     #[test]

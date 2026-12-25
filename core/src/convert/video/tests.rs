@@ -17,7 +17,7 @@ fn caps_without(left_out: &str) -> Capabilities {
             .map(|name| format!("{head} {name}  description\n"))
             .collect::<String>()
     };
-    let mut encoders = lines(" A....D", &["aac", "libopus"]);
+    let mut encoders = lines(" A....D", &["aac", "libopus", "flac"]);
     encoders.push_str(&lines(" V....D", &["libsvtav1"]));
     let muxers = lines("  E", &["mp4", "matroska", "mov", "webm", "gif"]);
     Capabilities::from_lists(&encoders, &muxers)
@@ -54,6 +54,7 @@ fn film() -> MediaFacts {
         video_facts: VideoFacts {
             bitrate: Some(7_000_000),
             extension: "avi".into(),
+            pixel_format: Some("yuv420p".into()),
             ..VideoFacts::default()
         },
     };
@@ -113,7 +114,11 @@ fn of_range(hdr: Hdr) -> MediaFacts {
 
 fn dolby(profile: u8, has_base: bool) -> MediaFacts {
     let mut facts = of_range(Hdr::DolbyVision);
-    facts.video_facts.dolby_vision = Some(DolbyVision { profile, has_base });
+    facts.video_facts.dolby_vision = Some(DolbyVision {
+        profile,
+        has_base,
+        sdr_base: false,
+    });
     facts
 }
 
@@ -415,6 +420,8 @@ fn a_picture_too_large_or_too_small_for_h264_goes_to_another_encoder() {
         ))
     };
     assert_eq!(mp4(4096, 4096, AMF), "h264_amf");
+    // A side is cut to even before it is measured.
+    assert_eq!(mp4(4097, 2160, AMF), "h264_amf");
     assert_eq!(mp4(4098, 2160, AMF), "hevc_amf");
     assert_eq!(mp4(2160, 4098, AMF), "hevc_amf");
     assert_eq!(mp4(8194, 4320, AMF), "svt-10");
@@ -422,15 +429,22 @@ fn a_picture_too_large_or_too_small_for_h264_goes_to_another_encoder() {
     // AMF never comes back from HEVC this narrow.
     assert_eq!(mp4(1920, 126, AMF), "svt-10");
     let nvenc = NONE.with(HwEncoder::Nvenc, HwSupport::FULL);
-    assert_eq!(mp4(145, 1080, nvenc), "h264_nvenc");
-    assert_eq!(mp4(144, 1080, nvenc), "svt-10");
+    assert_eq!(mp4(146, 1080, nvenc), "h264_nvenc");
+    assert_eq!(mp4(145, 1080, nvenc), "svt-10");
     assert_eq!(mp4(64, 64, MF), "h264_mf");
     assert_eq!(mp4(62, 64, MF), "svt-10");
     // Media Foundation takes over where AMF cannot.
     let both = EncoderCaps::new(HwSupport::FULL, HwSupport::NONE, HwSupport::FULL);
     assert_eq!(mp4(96, 96, both), "h264_mf");
-    // A size nothing says is taken to be fine.
-    assert_eq!(mp4(0, 0, AMF), "h264_amf");
+    // A size nothing says, or too small to cut to even, is no size to encode.
+    for (width, height) in [(0, 0), (1920, 1), (1, 1080)] {
+        for encoders in [AMF, NONE] {
+            assert_eq!(
+                mp4(width, height, encoders),
+                "Unreadable(\"no picture size\")"
+            );
+        }
+    }
     assert_eq!(
         word(&plan(&of_size(126, 126), Format::Mov, Quality::High, &AMF)),
         "NeedsHardware"
@@ -502,7 +516,14 @@ fn only_the_sound_is_encoded_when_only_the_sound_does_not_fit() {
     add_sound(&mut facts, AudioCodec::DtsHd, "dts");
     let mp4 = work(&facts, Format::Mp4, Quality::High, &AMF);
     let plan = streams(&mp4);
-    assert_eq!(plan.video, Some(VideoAction::Copy { stream: 0 }));
+    assert_eq!(
+        plan.video,
+        Some(VideoAction::Copy {
+            stream: 0,
+            codec: VideoCodec::H264,
+            dolby_vision: None,
+        })
+    );
     assert_eq!(plan.audio[0], AudioAction::Copy { stream: 1 });
     assert!(matches!(
         plan.audio[1],
@@ -608,6 +629,7 @@ fn what_the_new_file_cannot_hold_is_named() {
     let mut facts = film();
     facts.video_facts.other_videos = 1;
     facts.video_facts.attachments = 2;
+    facts.video_facts.spherical = true;
     facts.cover = Some(Cover {
         stream: Some("0:3".into()),
         codec: "mjpeg".into(),
@@ -631,7 +653,12 @@ fn what_the_new_file_cannot_hold_is_named() {
         of(Format::Mov),
         (
             None,
-            vec![Loss::OtherVideos, Loss::SubtitleStyle, Loss::Cover]
+            vec![
+                Loss::OtherVideos,
+                Loss::Spherical,
+                Loss::SubtitleStyle,
+                Loss::Cover
+            ]
         )
     );
 }
@@ -655,10 +682,24 @@ fn channels_that_are_folded_are_said_once() {
 
 #[test]
 fn the_estimate_is_the_source_for_a_video_encoded_and_else_what_is_copied() {
-    let facts = of_codec(VideoCodec::Mpeg2);
-    let encoded = work(&facts, Format::Mp4, Quality::High, &AMF);
-    assert_eq!(encoded.bytes, Some(10_000_000));
-    assert_eq!(encoded.seconds, Some(10.0));
+    let mut old = of_codec(VideoCodec::Mpeg2);
+    for (quality, bytes) in [
+        (Quality::High, 10_000_000),
+        (Quality::Medium, 6_000_000),
+        (Quality::Small, 3_500_000),
+    ] {
+        for encoders in [AMF, MF] {
+            let encoded = work(&old, Format::Mp4, quality, &encoders);
+            assert_eq!(encoded.bytes, Some(bytes), "{quality:?}");
+            assert_eq!(encoded.seconds, Some(10.0));
+        }
+    }
+    // Never more than the cap allows: 1.5 times 2 Mbit/s for ten seconds, where one is given.
+    old.video_facts.bitrate = Some(2_000_000);
+    let of = |encoders| work(&old, Format::Mp4, Quality::High, &encoders).bytes;
+    assert_eq!(of(AMF), Some(3_750_000));
+    assert_eq!(of(NONE), Some(3_750_000));
+    assert_eq!(of(MF), Some(10_000_000));
     let copied = work(&film(), Format::Mkv, Quality::High, &AMF);
     assert_eq!(copied.bytes, Some(10_000_000));
     // 192 kbit/s of DTS give way to 256 kbit/s of AAC.
@@ -668,4 +709,220 @@ fn the_estimate_is_the_source_for_a_video_encoded_and_else_what_is_copied() {
     assert_eq!(mixed.bytes, Some(10_000_000 + (256_000 - 192_000) * 10 / 8));
     facts.media.duration = None;
     assert_eq!(work(&facts, Format::Mp4, Quality::High, &AMF).bytes, None);
+}
+
+/// A film in `codec`, of `depth` bits and the pixel format `pixels`.
+fn of_pixels(codec: VideoCodec, depth: u8, pixels: Option<&str>) -> MediaFacts {
+    let mut facts = of_codec(codec);
+    picture(&mut facts).bit_depth = depth;
+    facts.video_facts.pixel_format = pixels.map(Into::into);
+    facts
+}
+
+#[test]
+fn mp4_copies_only_what_common_devices_play() {
+    use VideoCodec::*;
+    const H: &str = "h264_amf";
+    const C: &str = "copy";
+    const S: &str = "svt";
+    // MP4, MKV, MOV, WebM at High.
+    let table = [
+        (H264, 8, Some("yuv420p"), [C, C, C, S]),
+        (H264, 8, Some("yuvj420p"), [C, C, C, S]),
+        (H264, 8, Some("nv12"), [C, C, C, S]),
+        // Unknown is taken to fit.
+        (H264, 8, None, [C, C, C, S]),
+        (H264, 10, Some("yuv420p10"), [H, C, C, "svt-10"]),
+        (H264, 8, Some("yuv422p"), [H, C, C, S]),
+        (H264, 8, Some("yuv444p"), [H, C, C, S]),
+        (H264, 8, Some("gbrp"), [H, C, C, S]),
+        (Hevc, 10, Some("yuv420p10"), [C, C, C, "svt-10"]),
+        (Hevc, 10, Some("p010"), [C, C, C, "svt-10"]),
+        (Hevc, 10, Some("yuv422p10"), [H, C, C, "svt-10"]),
+        (Hevc, 12, Some("yuv420p12"), [H, C, C, "svt-10"]),
+        (Other("mjpeg".into()), 8, Some("yuvj422p"), [H, C, H, S]),
+        (Other("dnxhd".into()), 8, Some("yuv422p"), [H, C, H, S]),
+    ];
+    for (codec, depth, pixels, expected) in table {
+        let facts = of_pixels(codec.clone(), depth, pixels);
+        assert_eq!(
+            words(&facts, Quality::High, &AMF),
+            expected,
+            "{codec:?} {depth} {pixels:?}"
+        );
+    }
+}
+
+#[test]
+fn the_plan_says_what_the_writer_needs_of_the_file() {
+    let mut facts = dolby(8, true);
+    let work = work(&facts, Format::Mkv, Quality::High, &AMF);
+    let plan = streams(&work);
+    assert_eq!(plan.format, Format::Mkv);
+    assert_eq!(plan.source, Container::Avi);
+    assert_eq!(
+        plan.video,
+        Some(VideoAction::Copy {
+            stream: 0,
+            codec: VideoCodec::Hevc,
+            dolby_vision: facts.video_facts.dolby_vision,
+        })
+    );
+    facts.media.container = Container::Matroska;
+    let mp4 = self::work(&facts, Format::Mp4, Quality::High, &AMF);
+    assert_eq!(streams(&mp4).source, Container::Matroska);
+}
+
+#[test]
+fn dolby_vision_over_normal_colours_is_encoded_as_them() {
+    let mut facts = dolby(8, true);
+    if let Some(dolby) = &mut facts.video_facts.dolby_vision {
+        dolby.sdr_base = true;
+    }
+    assert_eq!(
+        words(&facts, Quality::Medium, &AMF),
+        ["h264_amf", "h264_amf", "h264_amf", "svt-10"]
+    );
+    assert_eq!(
+        words(&facts, Quality::Medium, &NONE),
+        ["svt-10", "svt-10", "NeedsHardware", "svt-10"]
+    );
+    let work = work(&facts, Format::Mp4, Quality::Medium, &AMF);
+    assert_eq!(work.lost, [Loss::DolbyVision]);
+    let Some(VideoAction::Encode(encode)) = &streams(&work).video else {
+        panic!("not encoded");
+    };
+    assert_eq!(encode.hdr, Hdr::Sdr);
+}
+
+#[test]
+fn a_gopro_360_original_is_refused() {
+    let mut facts = film();
+    facts.video_facts.extension = "360".into();
+    for format in [Format::Mp4, Format::Mkv] {
+        assert_eq!(
+            word(&plan(&facts, format, Quality::High, &AMF)),
+            "Camera360"
+        );
+    }
+}
+
+#[test]
+fn the_sphere_is_lost_only_in_mov() {
+    let mut facts = film();
+    facts.video_facts.spherical = true;
+    for quality in [Quality::High, Quality::Medium] {
+        for format in [Format::Mp4, Format::Mkv, Format::WebM] {
+            assert_eq!(work(&facts, format, quality, &AMF).lost, [], "{format:?}");
+        }
+        let mov = work(&facts, Format::Mov, quality, &AMF);
+        assert_eq!(mov.lost, [Loss::Spherical]);
+    }
+}
+
+#[test]
+fn style_is_lost_only_where_there_is_one() {
+    let mut facts = film();
+    add_subtitles(&mut facts, SubCodec::Srt);
+    for format in [Format::Mp4, Format::Mov, Format::WebM] {
+        assert_eq!(work(&facts, format, Quality::High, &AMF).lost, []);
+    }
+}
+
+#[test]
+fn only_the_subtitles_matroska_takes_are_copied_into_it() {
+    let other = |name: &str| SubCodec::Other(name.into());
+    let mut facts = film();
+    for codec in [
+        SubCodec::DvbSub,
+        SubCodec::VobSub,
+        other("text"),
+        other("hdmv_text_subtitle"),
+        other("arib_caption"),
+        other("eia_608"),
+        other("dvb_teletext"),
+        other("xsub"),
+    ] {
+        add_subtitles(&mut facts, codec);
+    }
+    let of = |format| {
+        let work = work(&facts, format, Quality::High, &AMF);
+        let kept: Vec<_> = streams(&work)
+            .subtitles
+            .iter()
+            .map(|s| (s.stream, s.to))
+            .collect();
+        (kept, work.lost)
+    };
+    use SubtitleTo::*;
+    assert_eq!(
+        of(Format::Mkv),
+        (
+            [10, 11, 12, 13, 14].map(|at| (at, Copy)).to_vec(),
+            vec![Loss::Subtitles, Loss::PictureSubtitles]
+        )
+    );
+    assert_eq!(
+        of(Format::Mp4),
+        (
+            vec![(12, MovText)],
+            vec![Loss::PictureSubtitles, Loss::Subtitles]
+        )
+    );
+}
+
+#[test]
+fn pcm_that_matroska_refuses_becomes_flac() {
+    for (name, copied) in [
+        ("pcm_s16le", true),
+        ("pcm_f64le", true),
+        ("pcm_mulaw", true),
+        ("pcm_s8", false),
+        ("pcm_f32be", false),
+        ("pcm_bluray", false),
+    ] {
+        let mut facts = film();
+        facts.media.audio[0].codec = AudioCodec::Pcm;
+        facts.audio[0].codec_name = name.into();
+        let work = work(&facts, Format::Mkv, Quality::High, &AMF);
+        match &streams(&work).audio[0] {
+            AudioAction::Copy { .. } => assert!(copied, "{name}"),
+            AudioAction::Encode { args, .. } => {
+                assert!(!copied, "{name}");
+                assert_eq!(args[..2], ["-c:a", "flac"], "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn tags_that_mp4_and_mov_drop_are_said() {
+    let of = |name: &str, format| {
+        let mut facts = film();
+        facts.tags = vec![("title".into(), "t".into()), (name.into(), "x".into())];
+        work(&facts, format, Quality::High, &AMF).lost
+    };
+    for name in ["album_artist", "COMPOSER", "lyrics", "track", "disc"] {
+        assert_eq!(of(name, Format::Mov), [Loss::Tags], "{name}");
+        assert_eq!(of(name, Format::Mp4), [], "{name}");
+    }
+    for name in ["ARTIST", "album", "date", "genre", "comment"] {
+        assert_eq!(of(name, Format::Mov), [], "{name}");
+    }
+    // Under another name neither writes it.
+    for name in ["unsyncedlyrics", "year", "comment-eng"] {
+        assert_eq!(of(name, Format::Mp4), [Loss::Tags], "{name}");
+        assert_eq!(of(name, Format::Mkv), [], "{name}");
+    }
+}
+
+#[test]
+fn a_frame_rate_past_240_does_not_raise_the_floor() {
+    let mut facts = of_codec(VideoCodec::Mpeg2);
+    picture(&mut facts).fps = Some(90_000.0);
+    let work = work(&facts, Format::Mp4, Quality::High, &AMF);
+    let Some(VideoAction::Encode(encode)) = &streams(&work).video else {
+        panic!("not encoded");
+    };
+    assert_eq!(encode.pixels_per_second, 1920 * 1080 * 240);
 }

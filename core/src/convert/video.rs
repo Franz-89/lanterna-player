@@ -2,7 +2,7 @@
 
 use super::audio::sound_args;
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
-use super::read::MediaFacts;
+use super::read::{DolbyVision, MediaFacts, usual_tag};
 use super::{Capabilities, Choice, Format, Quality, Refusal};
 use crate::cast::media::{
     AudioCodec, CastMedia, Container, Hdr, SubCodec, VideoCodec, VideoStream,
@@ -19,11 +19,11 @@ mod quality;
 use quality::Encoder;
 
 /// Extensions of the originals of 360° cameras, which hold two lenses side by side or apart.
-const CAMERA_360: [&str; 2] = ["insv", "osv"];
+const CAMERA_360: [&str; 3] = ["insv", "osv", "360"];
 /// The widest or tallest H.264 that common players take.
 const H264_MOST: u32 = 4096;
 const HEVC_MOST: u32 = 8192;
-/// The PCM that QuickTime and Matroska hold as it is.
+/// The PCM that QuickTime holds as it is.
 const PCM: [&str; 9] = [
     "pcm_u8",
     "pcm_s16le",
@@ -35,8 +35,14 @@ const PCM: [&str; 9] = [
     "pcm_f32le",
     "pcm_f32be",
 ];
-/// PCM of discs, which no file we write holds.
-const DISC_PCM: [&str; 2] = ["pcm_bluray", "pcm_dvd"];
+/// What the muxer of Matroska takes beside [`PCM`].
+const MATROSKA_PCM: [&str; 3] = ["pcm_f64le", "pcm_alaw", "pcm_mulaw"];
+/// PCM of [`PCM`] that it does not take.
+const NOT_IN_MATROSKA: [&str; 2] = ["pcm_f32be", "pcm_f64be"];
+/// The usual tags the muxer of MOV writes no more.
+const NOT_IN_MOV: [&str; 5] = ["album_artist", "composer", "lyrics", "track", "disc"];
+/// The most pictures a second that count for the floor of the cap: more is a mistake of the file.
+const MOST_FPS: f64 = 240.0;
 /// Whether VideoToolbox takes a level of quality, which it does only on Apple silicon. An Intel Mac
 /// encodes on the processor.
 const VIDEO_TOOLBOX_QUALITY: bool = !cfg!(all(target_os = "macos", target_arch = "x86_64"));
@@ -44,9 +50,13 @@ const VIDEO_TOOLBOX_QUALITY: bool = !cfg!(all(target_os = "macos", target_arch =
 const USUAL_FPS: f64 = 30.0;
 
 /// What becomes of each stream of a video. Attachments, chapters and tags need no decision here: the
-/// first are kept in Matroska only, the others everywhere.
+/// first are kept in Matroska only, the others wherever the format has a place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VideoPlan {
+    /// What is written, which the name of the temporary file does not say.
+    pub format: Format,
+    /// The container of the source: some need help to be copied (AVI says no times).
+    pub source: Container,
     /// `None` for a file of a video that holds only sound.
     pub video: Option<VideoAction>,
     /// Every sound track, in the order of the file.
@@ -59,7 +69,11 @@ pub(crate) struct VideoPlan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum VideoAction {
-    Copy { stream: i64 },
+    Copy {
+        stream: i64,
+        codec: VideoCodec,
+        dolby_vision: Option<DolbyVision>,
+    },
     Encode(VideoEncode),
 }
 
@@ -76,12 +90,13 @@ pub(crate) struct VideoEncode {
     pub source_bitrate: Option<u64>,
     pub pixels_per_second: u64,
     /// The size as the file holds the picture, before it is turned, with an odd side cut by one.
+    /// Neither is ever 0.
     pub width: u32,
     pub height: u32,
     /// Degrees clockwise to turn the pixels by.
     pub rotation: u16,
     pub deinterlace: bool,
-    /// The range of the source, which the new picture keeps.
+    /// The range the new picture keeps: that of the source, or of the base under Dolby Vision.
     pub hdr: Hdr,
 }
 
@@ -154,32 +169,43 @@ fn plan_on(
             let Some(stream) = picture.ff_index else {
                 return Plan::Refuse(Refusal::Unreadable("no stream number".into()));
             };
-            if choice.quality == Quality::High && copies_video(format, &picture.codec) {
-                Some(VideoAction::Copy { stream })
+            let pixels = facts.video_facts.pixel_format.as_deref();
+            if choice.quality == Quality::High && copies_video(format, picture, pixels) {
+                Some(VideoAction::Copy {
+                    stream,
+                    codec: picture.codec.clone(),
+                    dolby_vision: facts.video_facts.dolby_vision,
+                })
             } else {
                 let has_base = facts.video_facts.dolby_vision.is_none_or(|d| d.has_base);
                 if !has_base {
                     return Plan::Refuse(Refusal::DolbyVisionOnly);
                 }
+                // Under Dolby Vision over normal colours there is no HDR to keep.
+                let sdr_base = facts.video_facts.dolby_vision.is_some_and(|d| d.sdr_base);
+                let range = if sdr_base { Hdr::Sdr } else { picture.hdr };
                 if format == Format::Gif {
-                    return match picture.hdr {
+                    return match range {
                         Hdr::Sdr => not_offered,
                         _ => Plan::Refuse(Refusal::Hdr),
                     };
+                }
+                // 4:2:0 takes even sides only, and the limits are of what is encoded.
+                let size = (picture.width & !1, picture.height & !1);
+                if size.0 == 0 || size.1 == 0 {
+                    return Plan::Refuse(Refusal::Unreadable("no picture size".into()));
                 }
                 let machine = Machine {
                     caps,
                     encoders,
                     video_toolbox,
                 };
-                match machine.encoder(picture, format) {
-                    Ok(chosen) => Some(VideoAction::Encode(encode(
-                        facts,
-                        picture,
-                        stream,
-                        chosen,
-                        choice.quality,
-                    ))),
+                let deep = picture.bit_depth > 8;
+                match machine.encoder(range, deep, size, format) {
+                    Ok(chosen) => Some(VideoAction::Encode(VideoEncode {
+                        hdr: range,
+                        ..encode(facts, picture, stream, size, chosen, choice.quality)
+                    })),
                     Err(refusal) => return Plan::Refuse(refusal),
                 }
             }
@@ -192,6 +218,13 @@ fn plan_on(
     }
     if matches!(video, Some(VideoAction::Encode(_))) && facts.video_facts.dolby_vision.is_some() {
         lost.push(Loss::DolbyVision);
+    }
+    // The muxer of MOV writes no mark of a sphere.
+    if format == Format::Mov && facts.video_facts.spherical {
+        lost.push(Loss::Spherical);
+    }
+    if loses_tags(facts, format) {
+        lost.push(Loss::Tags);
     }
     let Some(sound) = sound(facts, choice, caps) else {
         return not_offered;
@@ -220,8 +253,7 @@ fn plan_on(
         new
     });
 
-    let encoded_video = matches!(video, Some(VideoAction::Encode(_)));
-    let untouched = !encoded_video
+    let untouched = !matches!(video, Some(VideoAction::Encode(_)))
         && sound
             .actions
             .iter()
@@ -235,9 +267,12 @@ fn plan_on(
         Some(VideoAction::Encode(_)) => Lane::Hardware,
         _ => Lane::Copy,
     };
-    // Every encoder works to a level of quality, so the size of an encoded video is guessed to be
+    // Every encoder works to a level of quality, so the size of an encoded video is guessed from
     // that of the source. Else it is what is copied: the source, with the sound that is replaced.
-    let bytes = if encoded_video || untouched {
+    // A guess too low only finds a full disk later; one too high refuses a file that would fit.
+    let bytes = if let Some(VideoAction::Encode(encode)) = &video {
+        Some(encoded_bytes(facts, encode))
+    } else if untouched {
         Some(facts.bytes)
     } else {
         facts.media.duration.map(|seconds| {
@@ -254,20 +289,63 @@ fn plan_on(
         lost,
         seconds: facts.media.duration,
         bytes,
-        task: Task::Video(VideoPlan {
+        task: Task::Video(Box::new(VideoPlan {
+            format,
+            source: facts.media.container.clone(),
             video,
             audio: sound.actions,
             subtitles,
             cover,
-        }),
+        })),
     })
 }
 
-/// The codecs a video is copied in, at High: what the format holds and common devices play.
-fn copies_video(format: Format, codec: &VideoCodec) -> bool {
+/// What a video of this size is guessed to take once encoded: a share of the source by the level,
+/// and no more than the cap allows where there is one.
+fn encoded_bytes(facts: &MediaFacts, encode: &VideoEncode) -> u64 {
+    let percent = match encode.quality {
+        Quality::High => 100,
+        Quality::Medium => 60,
+        Quality::Small => 35,
+    };
+    let share = facts.bytes / 100 * percent + facts.bytes % 100 * percent / 100;
+    let ceiling = quality::ceiling(
+        encode.encoder,
+        encode.source_bitrate,
+        encode.pixels_per_second,
+    );
+    match ceiling.zip(facts.media.duration) {
+        // A cast from `f64` stops at the largest number instead of wrapping.
+        Some((rate, seconds)) => share.min((rate as f64 * seconds / 8.0) as u64),
+        None => share,
+    }
+}
+
+/// Whether a usual tag of the source has no place in the video container `format`.
+fn loses_tags(facts: &MediaFacts, format: Format) -> bool {
+    let mov = format == Format::Mov;
+    if !mov && format != Format::Mp4 {
+        return false;
+    }
+    facts.tags.iter().any(|(name, _)| {
+        // Under another name than the usual one neither of the two writes it.
+        usual_tag(name)
+            .is_some_and(|tag| !name.eq_ignore_ascii_case(tag) || mov && NOT_IN_MOV.contains(&tag))
+    })
+}
+
+/// Whether a video is copied, at High: the format holds its codec and common devices play it.
+/// `pixels` is its pixel format, when known.
+fn copies_video(format: Format, picture: &VideoStream, pixels: Option<&str>) -> bool {
     use VideoCodec::*;
+    let codec = &picture.codec;
     match format {
-        Format::Mp4 => matches!(codec, H264 | Hevc | Av1),
+        Format::Mp4 => match codec {
+            H264 => picture.bit_depth <= 8 && !pixels.is_some_and(full_chroma),
+            Hevc => picture.bit_depth <= 10 && !pixels.is_some_and(full_chroma),
+            Av1 => true,
+            _ => false,
+        },
         Format::Mov => match codec {
             H264 | Hevc => true,
             Other(name) => name == "prores",
@@ -277,6 +355,14 @@ fn copies_video(format: Format, codec: &VideoCodec) -> bool {
         Format::WebM => matches!(codec, Vp8 | Vp9 | Av1),
         _ => false,
     }
+}
+
+/// Whether the pixel format keeps more colour than 4:2:0: 4:2:2, 4:4:4 or red, green and blue.
+fn full_chroma(pixels: &str) -> bool {
+    ["422", "444"].iter().any(|kind| pixels.contains(kind))
+        || ["gbr", "rgb", "bgr", "nv16", "nv20", "nv24", "p21", "p41"]
+            .iter()
+            .any(|start| pixels.starts_with(start))
 }
 
 /// The same for a sound track, `name` being that of its decoder.
@@ -290,10 +376,14 @@ fn copies_audio(format: Format, codec: &AudioCodec, name: &str) -> bool {
             Other(other) => other == "alac",
             _ => pcm,
         },
-        Format::Mkv => !DISC_PCM.contains(&name),
+        Format::Mkv => *codec != Pcm || matroska_pcm(name),
         Format::WebM => matches!(codec, Opus | Vorbis),
         _ => false,
     }
+}
+
+fn matroska_pcm(name: &str) -> bool {
+    (PCM.contains(&name) || MATROSKA_PCM.contains(&name)) && !NOT_IN_MATROSKA.contains(&name)
 }
 
 /// An encoder and what it is asked to make.
@@ -311,14 +401,19 @@ struct Machine<'a> {
 }
 
 impl Machine<'_> {
-    /// What encodes `picture` for `format`: for WebM always SVT-AV1; for HDR, HEVC of 10 bits
+    /// What encodes a picture of `range` and `size`, `deep` when of more than 8 bits, for `format`: for WebM always SVT-AV1; for HDR, HEVC of 10 bits
     /// by hardware; else H.264 by hardware, or HEVC where that cannot take the picture. SVT-AV1
     /// stands in for hardware in MP4 and MKV.
-    fn encoder(&self, picture: &VideoStream, format: Format) -> Result<Chosen, Refusal> {
-        let hdr = picture.hdr != Hdr::Sdr;
-        let deep = picture.bit_depth > 8;
+    fn encoder(
+        &self,
+        range: Hdr,
+        deep: bool,
+        (width, height): (u32, u32),
+        format: Format,
+    ) -> Result<Chosen, Refusal> {
+        let hdr = range != Hdr::Sdr;
         let hardware = |codec, ten_bit| {
-            self.hardware(codec, ten_bit, picture.width, picture.height)
+            self.hardware(codec, ten_bit, width, height)
                 .map(|encoder| Chosen {
                     encoder: Encoder::Hardware(encoder),
                     codec,
@@ -365,11 +460,7 @@ impl Machine<'_> {
         if width.max(height) > most {
             return None;
         }
-        // A size nothing says is left for the encoder to judge.
-        let small = match width.min(height) {
-            0 => u32::MAX,
-            small => small,
-        };
+        let small = width.min(height);
         HwEncoder::PREFERRED.into_iter().find(|&encoder| {
             let support = self.encoders.support(encoder);
             let works = match codec {
@@ -397,12 +488,12 @@ fn encode(
     facts: &MediaFacts,
     picture: &VideoStream,
     stream: i64,
+    (width, height): (u32, u32),
     chosen: Chosen,
     quality: Quality,
 ) -> VideoEncode {
     let pixels = u64::from(picture.width) * u64::from(picture.height);
-    // 4:2:0 takes even sides only.
-    let even = |side: u32| side & !1;
+    let fps = picture.fps.unwrap_or(USUAL_FPS).min(MOST_FPS);
     VideoEncode {
         stream,
         encoder: chosen.encoder,
@@ -410,9 +501,9 @@ fn encode(
         ten_bit: chosen.ten_bit,
         quality,
         source_bitrate: facts.video_facts.bitrate,
-        pixels_per_second: (pixels as f64 * picture.fps.unwrap_or(USUAL_FPS)).round() as u64,
-        width: even(picture.width),
-        height: even(picture.height),
+        pixels_per_second: (pixels as f64 * fps).round() as u64,
+        width,
+        height,
         rotation: facts.video_facts.rotation,
         deinterlace: facts.video_facts.interlaced,
         hdr: picture.hdr,
@@ -444,15 +535,22 @@ fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities) -> Option<Soun
             sounds.actions.push(AudioAction::Copy { stream: at });
             continue;
         }
-        let sound = sound_args(track, &stream.codec, stream.channels, choice, choice.format);
+        // At High what Matroska refuses of PCM stays without loss.
+        let container = match choice.format {
+            Format::Mkv if choice.quality == Quality::High && stream.codec == AudioCodec::Pcm => {
+                Format::Flac
+            }
+            format => format,
+        };
+        let sound = sound_args(track, &stream.codec, stream.channels, choice, container);
         if sound.copied {
             sounds.actions.push(AudioAction::Copy { stream: at });
             continue;
         }
-        let encoder = if choice.format == Format::WebM {
-            "libopus"
-        } else {
-            "aac"
+        let encoder = match container {
+            Format::WebM => "libopus",
+            Format::Flac => "flac",
+            _ => "aac",
         };
         if !caps.encoders.contains(encoder) {
             return None;
@@ -476,14 +574,30 @@ fn subtitles(media: &CastMedia, format: Format, lost: &mut Vec<Loss>) -> Vec<Sub
             continue;
         };
         let codec = &subtitle.codec;
+        let other = match codec {
+            SubCodec::Other(name) => name.as_str(),
+            _ => "",
+        };
+        let pictures = subtitle.is_image() || other == "xsub";
+        // What Matroska takes beside the kinds known here, and what of it is plain text.
+        let matroska_only = matches!(other, "hdmv_text_subtitle" | "arib_caption");
+        let text = subtitle.is_text() || other == "text";
+        let held = match format {
+            Format::Mkv => text || subtitle.is_image() || matroska_only,
+            _ => text,
+        };
+        if !held {
+            lost.push(if pictures {
+                Loss::PictureSubtitles
+            } else {
+                Loss::Subtitles
+            });
+            continue;
+        }
         let to = match format {
             // Matroska has no place for the text of MP4.
             Format::Mkv if *codec == SubCodec::MovText => SubtitleTo::Srt,
             Format::Mkv => SubtitleTo::Copy,
-            _ if !subtitle.is_text() => {
-                lost.push(Loss::PictureSubtitles);
-                continue;
-            }
             Format::WebM if *codec == SubCodec::WebVtt => SubtitleTo::Copy,
             Format::WebM => SubtitleTo::WebVtt,
             _ if *codec == SubCodec::MovText => SubtitleTo::Copy,

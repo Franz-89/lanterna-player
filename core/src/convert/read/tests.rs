@@ -606,6 +606,7 @@ fn a_video_says_how_it_is_turned_scanned_and_shown() {
             .collect();
         assert_eq!(facts[0].extension, "mp4");
         assert_eq!(facts[0].other_videos, 0);
+        assert_eq!(facts[0].pixel_format.as_deref(), Some("yuv420p"));
         // The header says it.
         assert!((6_000_000..7_000_000).contains(&facts[0].bitrate.unwrap()));
         assert_eq!(
