@@ -103,3 +103,20 @@ fn unknown_memory_runs_alone() {
     assert_eq!(next(&[unknown], &[small], &twelve()), None);
     assert_eq!(next(&[small], &[unknown], &twelve()), None);
 }
+
+#[test]
+fn the_memory_is_an_eighth_of_the_computers_within_its_bounds() {
+    const G: u64 = 1 << 30;
+    let of = |total, free| budget(Some(total * G), Some(free * G));
+    assert_eq!(of(4, 3), G);
+    assert_eq!(of(8, 6), G);
+    assert_eq!(of(16, 10), 2 * G);
+    assert_eq!(of(32, 20), 4 * G);
+    assert_eq!(of(128, 100), 4 * G);
+    // Never over half of what is free, and never under 1 GiB.
+    assert_eq!(of(32, 6), 3 * G);
+    assert_eq!(of(32, 1), G);
+    assert_eq!(budget(None, Some(32 * G)), G);
+    assert_eq!(budget(Some(32 * G), None), G);
+    assert_eq!(budget(None, None), G);
+}

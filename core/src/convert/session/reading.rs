@@ -1,7 +1,7 @@
 //! What a session does on other threads: the folders it lists and resolves and the headers it
 //! reads, and the inbox they leave their results in.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -308,23 +308,32 @@ pub(super) fn scan(dir: &Path, kinds: &[Kind]) -> Vec<(PathBuf, Kind, OsString)>
             })
         })
         .collect();
+    // The clip of a Live Photo goes with its photo, which says it is left behind: it is left out
+    // before the kinds are looked at, as the photo may not be of them.
+    let mut photos: HashMap<OsString, Vec<PathBuf>> = HashMap::new();
+    for (path, kind, _) in &files {
+        if *kind == Kind::Picture {
+            photos.entry(stem_of(path)).or_default().push(path.clone());
+        }
+    }
+    files.retain(|(path, kind, _)| {
+        *kind != Kind::Video
+            || !photos.get(&stem_of(path)).is_some_and(|named| {
+                photos_beside(path, named)
+                    .iter()
+                    .any(|photo| clip_belongs_to(path, photo))
+            })
+    });
     if files.iter().any(|(_, kind, _)| kinds.contains(kind)) {
         files.retain(|(_, kind, _)| kinds.contains(kind));
     }
-    // The clip of a Live Photo goes with its photo, which says it is left behind.
-    let photos: Vec<PathBuf> = files
-        .iter()
-        .filter(|(_, kind, _)| *kind == Kind::Picture)
-        .map(|(path, ..)| path.clone())
-        .collect();
-    files.retain(|(path, kind, _)| {
-        *kind != Kind::Video
-            || !photos_beside(path, &photos)
-                .iter()
-                .any(|photo| clip_belongs_to(path, photo))
-    });
     files.sort_by(|a, b| a.0.cmp(&b.0));
     files
+}
+
+/// The name of `path` without its extension, in one case, as [`photos_beside`] compares it.
+fn stem_of(path: &Path) -> OsString {
+    path.file_stem().unwrap_or_default().to_ascii_lowercase()
 }
 
 /// A name starting with a dot, or what the system marks as hidden or its own.

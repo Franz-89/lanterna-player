@@ -22,7 +22,7 @@ use crate::image::edit::{ColorSpace, PixelBuf, Samples};
 use crate::image::format::ImageFormat;
 use crate::image::save::{
     Carried, Dropped, Env, Extras, Found, OutputFormat, Profile, Source, carry, is_complete,
-    read_source_file,
+    read_source_file, read_still_webp,
 };
 
 /// How often a read looks whether it was cancelled.
@@ -273,10 +273,6 @@ fn read_picture(
     if cut_short(path, format) {
         return Err(unreadable("the file is cut short"));
     }
-    let by_core = matches!(format, ImageFormat::Jpeg | ImageFormat::Png);
-    if lib.is_none() && !by_core && !format.needs_conversion() {
-        return Err(Failure::Tool("libmpv is not available".into()));
-    }
     let env = Env {
         cache_dir: &kept.folder.0,
         mpv: lib,
@@ -293,7 +289,20 @@ fn read_picture(
         mut extras,
         text_lost,
         profile_lost,
-    } = read_source_file(path, &facts, &env).map_err(|error| {
+    } = match (format == ImageFormat::Webp)
+        .then(|| read_still_webp(path, &facts, &env))
+        .flatten()
+    {
+        Some(read) => read,
+        None => {
+            let by_core = matches!(format, ImageFormat::Jpeg | ImageFormat::Png);
+            if lib.is_none() && !by_core && !format.needs_conversion() {
+                return Err(Failure::Tool("libmpv is not available".into()));
+            }
+            read_source_file(path, &facts, &env)
+        }
+    }
+    .map_err(|error| {
         let (width, height) = declared.unwrap_or((0, 0));
         let frame = u64::from(width) * u64::from(height) * 8 + SPARE;
         failure_after(error, frame, || free_space(&kept.folder.0))

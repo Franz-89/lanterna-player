@@ -1,12 +1,12 @@
 //! Which files of a batch are converted at the same time.
 
 use super::plan::Lane;
+use crate::common::memory;
 
 #[cfg(test)]
 mod tests;
 
-/// The working memory the pictures being converted may take together.
-const MEMORY: u64 = 1024 * 1024 * 1024;
+const GIB: u64 = 1024 * 1024 * 1024;
 /// The most workers for pictures and songs: more is slower.
 const MOST_LIGHT: usize = 8;
 
@@ -23,18 +23,33 @@ pub struct Limits {
     pub memory: u64,
 }
 
+/// The memory the pictures may take on a PC with `total` bytes of which `free` are free: an
+/// eighth of it, from 1 to 4 GiB, and not over half of what is free unless that is under 1 GiB.
+/// What the system does not say counts as 1 GiB.
+fn budget(total: Option<u64>, free: Option<u64>) -> u64 {
+    let (Some(total), Some(free)) = (total, free) else {
+        return GIB;
+    };
+    (total / 8).clamp(GIB, 4 * GIB).min((free / 2).max(GIB))
+}
+
 impl Limits {
+    /// The limits of this computer, with the memory `budget` gives for what is free now.
     pub fn of_this_computer() -> Limits {
-        Limits::for_processors(std::thread::available_parallelism().map_or(1, |n| n.get()))
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+        Limits {
+            memory: budget(memory::physical(), memory::free()),
+            ..Limits::for_processors(processors)
+        }
     }
 
-    /// The limits for `n` logical processors.
+    /// The limits for `n` logical processors, with 1 GiB for the pictures.
     pub fn for_processors(n: usize) -> Limits {
         Limits {
             light: (n / 2).clamp(1, MOST_LIGHT),
             hardware: 2,
             processor: 2,
-            memory: MEMORY,
+            memory: GIB,
         }
     }
 }

@@ -2699,7 +2699,8 @@ fn thirty_mixed_pictures_go_to_every_format() {
     });
 }
 
-/// The time 30 photos of 12 megapixels take, from JPEG (core reads it) and from WebP (libmpv).
+/// The time 30 photos of 12 megapixels take, from JPEG and from WebP; with `TIMED_FILE`, 30 copies
+/// of that file instead, and with `TIMED_TARGET` to that format only.
 #[test]
 #[ignore = "measures"]
 fn time_of_thirty_pictures() {
@@ -2709,29 +2710,48 @@ fn time_of_thirty_pictures() {
         let cache = dir.path().join("cache");
         let png = dir.path().join("a.png");
         photo(4032, 3024, false).save(&png).unwrap();
+        let file = std::env::var_os("TIMED_FILE").map(PathBuf::from);
+        let only = std::env::var("TIMED_TARGET").ok();
         let choice = |format| Choice {
             format,
             quality: Quality::High,
         };
-        for source in [Format::Jpg, Format::WebP] {
-            let made = dir.path().join(format!("source-{}", source.id()));
-            let summary = convert_pictures(
-                choice(source),
-                &tools,
-                &cache,
-                std::slice::from_ref(&png),
-                &made,
-            );
+        let sources = match &file {
+            Some(_) => vec![None],
+            None => vec![Some(Format::Jpg), Some(Format::WebP)],
+        };
+        for source in sources {
+            let name = source.map_or("given", Format::id);
+            let made = dir.path().join(format!("source-{name}"));
+            let original = match source {
+                Some(source) => convert_pictures(
+                    choice(source),
+                    &tools,
+                    &cache,
+                    std::slice::from_ref(&png),
+                    &made,
+                )
+                .made
+                .remove(0),
+                None => {
+                    fs::create_dir_all(&made).unwrap();
+                    file.clone().unwrap()
+                }
+            };
+            let extension = original.extension().unwrap().to_owned();
             let files: Vec<PathBuf> = (0..30)
                 .map(|i| {
-                    let path = made.join(format!("p{i:02}.{}", source.extension()));
-                    fs::copy(&summary.made[0], &path).unwrap();
+                    let path = made.join(format!("p{i:02}")).with_extension(&extension);
+                    fs::copy(&original, &path).unwrap();
                     path
                 })
                 .collect();
             for target in [Format::Jpg, Format::WebP, Format::Avif] {
-                let dest = dir.path().join(format!("{}-{}", source.id(), target.id()));
-                let quality = if source == target {
+                if only.as_deref().is_some_and(|only| only != target.id()) {
+                    continue;
+                }
+                let dest = dir.path().join(format!("{name}-{}", target.id()));
+                let quality = if source == Some(target) {
                     Quality::Medium
                 } else {
                     Quality::High
@@ -2744,7 +2764,7 @@ fn time_of_thirty_pictures() {
                 let summary = convert_pictures(choice, &tools, &cache, &files, &dest);
                 let took = started.elapsed();
                 assert_eq!(summary.made.len(), 30, "{:?}", summary.failed);
-                println!("30 {source:?} to {target:?}: {took:?}");
+                println!("30 {name} to {target:?}: {took:?}");
             }
         }
     });

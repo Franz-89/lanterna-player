@@ -56,7 +56,9 @@ pub(crate) use profile::Profile;
 #[cfg(test)]
 pub(in crate::image) use profile::display_p3_icc;
 pub(in crate::image) use profile::for_jpeg as icc_of;
-pub(in crate::image) use source::{Env, Source, light_exif, read as read_source_file};
+pub(in crate::image) use source::{
+    Env, Source, light_exif, read as read_source_file, read_still_webp,
+};
 
 #[cfg(test)]
 mod tests;

@@ -1521,6 +1521,25 @@ fn the_clip_of_a_live_photo_is_not_a_video() {
 }
 
 #[test]
+fn the_clip_of_a_live_photo_is_not_a_video_of_a_list_of_videos() {
+    const STILL: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-live.jpg");
+    const CLIP: &[u8] = include_bytes!("../../../tests/fixtures/image/motion-clip.mov");
+    let mut bench = Bench::ready(None);
+    bench.session.add(&bench.files(&["a.mp4"]));
+    let folder = tempfile::tempdir().unwrap();
+    for (name, bytes) in [
+        ("IMG_1.JPG", STILL),
+        ("img_1.mov", CLIP),
+        ("IMG_2.mov", CLIP),
+    ] {
+        fs::write(folder.path().join(name), bytes).unwrap();
+    }
+    bench.session.add_folder(folder.path());
+    bench.settle();
+    assert_eq!(counts(&bench.session.view()), [(Kind::Video, 2)]);
+}
+
+#[test]
 fn what_a_picture_loses_is_said_without_libmpv() {
     let mut bench = Bench::ready(None);
     let files = bench.files(&["clear.png"]);

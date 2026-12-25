@@ -13,7 +13,7 @@ use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::Dropped;
 use super::alpha;
@@ -36,6 +36,7 @@ use crate::image::orientation::find_tiff_orientation;
 use crate::image::prepare;
 
 pub(super) mod containers;
+mod webp_in;
 
 /// The picture and what travels with it.
 pub(in crate::image) struct Source {
@@ -163,6 +164,45 @@ pub(in crate::image) fn read(path: &Path, facts: &Facts, env: &Env) -> Result<So
         source.text_lost = shooting.text_left_out.then_some(Dropped::Exif);
     }
     Ok(source)
+}
+
+/// A still WebP decoded by libwebp, which `export` reads this way: it takes half the time of
+/// libmpv and gives the same colours. `None` for an animation and for one libwebp does not
+/// decode, which are read as [`read`] does.
+pub(in crate::image) fn read_still_webp(
+    path: &Path,
+    facts: &Facts,
+    env: &Env,
+) -> Option<Result<Source>> {
+    if facts.sniffed.animated || check_file_size(path, MAX_SOURCE_BYTES).is_err() {
+        return None;
+    }
+    let data = std::fs::read(path).ok()?;
+    let pixels = webp_in::decode(&data)?;
+    drop(data);
+    Some(webp_source(path, pixels, facts, env))
+}
+
+fn webp_source(path: &Path, pixels: PixelBuf, facts: &Facts, env: &Env) -> Result<Source> {
+    if env.cancel.load(Ordering::Relaxed) {
+        return Err(CoreError::Cancelled);
+    }
+    let icc = containers::icc_profile(path, ImageFormat::Webp);
+    let Coloured {
+        pixels,
+        space,
+        profile,
+        lost: profile_lost,
+    } = described(pixels, icc, None, env.grey_profiles)?;
+    Ok(Source {
+        pixels: upright(pixels, facts.sniffed.orientation)?,
+        space,
+        profile,
+        exif: meta::read_exif_tiff(path),
+        extras: Extras::default(),
+        text_lost: None,
+        profile_lost,
+    })
 }
 
 /// The EXIF block `read` would find for the picture of `path` without decoding it, and what the

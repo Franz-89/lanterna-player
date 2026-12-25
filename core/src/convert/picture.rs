@@ -81,21 +81,28 @@ fn memory(facts: &PictureFacts, format: Format, encoders: &Encoders) -> Option<u
     let (width, height) = facts.size?;
     let pixels = u64::from(width) * u64::from(height);
     let depth = if facts.sixteen { 2 } else { 1 };
-    let by_core = matches!(facts.format, ImageFormat::Jpeg | ImageFormat::Png);
+    let webp = facts.format == ImageFormat::Webp && facts.frames == 1;
+    let by_core = webp || matches!(facts.format, ImageFormat::Jpeg | ImageFormat::Png);
     // Not known is taken for there.
     let clear = facts.transparent != Some(false);
     // The decoded picture, which stays until the file is written.
-    let held = if by_core && !clear { 3 } else { 4 } * depth;
+    let held = if by_core && !webp && !clear { 3 } else { 4 } * depth;
     let reading = if by_core {
-        // A turned picture is copied, and one of 16 bits is read through a second buffer.
+        // A turned picture is copied, and one of 16 bits is read through a second buffer; so is
+        // a lossless WebP, whose file is in memory as well.
         2 * held
     } else if facts.format.needs_conversion() {
         // Camera files and the like, made into a PNG first.
         48
     } else {
-        // libmpv, and the plane of transparency of a HEIC or AVIF, decoded on its own.
-        let joined = matches!(facts.format, ImageFormat::Heif | ImageFormat::Avif);
-        21 * depth + if joined && clear { 4 } else { 0 }
+        // libmpv, which holds more for the tiles of a HEIC; transparency adds to it, as a
+        // plane decoded on its own (HEIC, AVIF) or a fourth channel copied.
+        let per_sample = if facts.format == ImageFormat::Heif {
+            18
+        } else {
+            16
+        };
+        (per_sample + if clear { 5 } else { 0 }) * depth
     };
     let svt = format == Format::Avif && encoders.takes_svt((width, height));
     // What the writing takes besides the decoded picture.
@@ -111,7 +118,8 @@ fn memory(facts: &PictureFacts, format: Format, encoders: &Encoders) -> Option<u
         _ => 8,
     };
     let base = if by_core { BUFFERS } else { MPV } + if svt { FFMPEG } else { 0 };
-    Some(base + pixels * reading.max(held + writing))
+    let file = if webp { facts.bytes } else { 0 };
+    Some(base + file + pixels * reading.max(held + writing))
 }
 
 /// The picture readers of a batch: each worker takes one for a file and gives it back, so that

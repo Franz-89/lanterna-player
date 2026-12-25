@@ -152,3 +152,103 @@ fn the_memory_is_not_under_what_was_measured_and_lets_two_photos_run() {
         assert!(mib(&clear, format) >= peak, "{format:?}");
     }
 }
+
+#[test]
+fn what_libmpv_reads_takes_what_was_measured_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut facts = facts_of(dir.path(), "a.png", false);
+    let mut takes = |format, size: (u32, u32), transparent, sixteen| {
+        facts.format = format;
+        facts.size = Some(size);
+        facts.transparent = Some(transparent);
+        facts.sixteen = sixteen;
+        memory(&facts, Format::Jpg, &Encoders::default()).unwrap() >> 20
+    };
+    let (phone, iphone, large) = ((4032, 3024), (8064, 6048), (8000, 6000));
+    // The peaks measured into JPG, in MiB, and not much more.
+    for (format, size, transparent, sixteen, peak) in [
+        (ImageFormat::Heif, phone, false, false, 213),
+        (ImageFormat::Heif, iphone, false, false, 834),
+        (ImageFormat::Tiff, large, false, false, 572),
+        (ImageFormat::Avif, large, false, false, 667),
+        (ImageFormat::Avif, large, true, false, 928),
+        (ImageFormat::Tiff, large, false, true, 1408),
+        (ImageFormat::Tiff, large, true, true, 1874),
+    ] {
+        let taken = takes(format, size, transparent, sixteen);
+        assert!(taken >= peak, "{format:?} {taken} < {peak}");
+        assert!(taken <= peak * 7 / 5, "{format:?} {taken} > {peak}");
+    }
+    // Six phone photos in HEIC run together in a budget of 2 GiB.
+    assert!(takes(ImageFormat::Heif, phone, false, false) * 6 <= 2048);
+}
+
+/// The folders of the readers that are running.
+fn readers_of(cache: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(cache)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("picture-reader-"))
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn readers_are_kept_from_file_to_file_and_are_no_more_than_work_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("a.png");
+    image::RgbImage::new(64, 64).save(&source).unwrap();
+    let cache = dir.path().join("cache");
+    let readers = Readers::new(None, &cache);
+    let convert = |name: String| {
+        let choice = Choice {
+            format: Format::Jpg,
+            quality: Quality::High,
+        };
+        let cancel = AtomicBool::new(false);
+        let to = dir.path().join(name);
+        readers
+            .convert(&source, choice, &Encoders::default(), &to, &cancel)
+            .unwrap();
+    };
+    convert("first".into());
+    let first = readers_of(&cache);
+    assert_eq!(first.len(), 1);
+    for i in 0..3 {
+        convert(format!("again{i}"));
+    }
+    assert_eq!(readers_of(&cache), first);
+    std::thread::scope(|scope| {
+        for worker in 0..3 {
+            let convert = &convert;
+            scope.spawn(move || (0..5).for_each(|i| convert(format!("{worker}-{i}"))));
+        }
+    });
+    assert!(readers_of(&cache).len() <= 3, "{:?}", readers_of(&cache));
+    readers.close();
+    assert_eq!(readers_of(&cache), Vec::<String>::new());
+}
+
+#[test]
+fn a_still_webp_takes_what_was_measured_of_it_and_an_animated_one_that_of_libmpv() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut facts = facts_of(dir.path(), "a.png", false);
+    facts.format = ImageFormat::Webp;
+    facts.size = Some((8000, 6000));
+    let mib =
+        |facts: &PictureFacts| memory(facts, Format::Jpg, &Encoders::default()).unwrap() >> 20;
+    // The peaks into JPG, in MiB, of a file of so many bytes: lossless opaque, lossless and
+    // lossy with transparency.
+    for (transparent, bytes, peak) in [
+        (false, 55_217_786, 430),
+        (true, 76_562_882, 450),
+        (true, 32_838_566, 380),
+    ] {
+        (facts.transparent, facts.bytes) = (Some(transparent), bytes);
+        let taken = mib(&facts);
+        assert!(taken >= peak && taken <= peak * 7 / 5, "{taken} for {peak}");
+    }
+    facts.frames = 2;
+    assert!(mib(&facts) > 900);
+}

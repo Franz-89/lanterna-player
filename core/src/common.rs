@@ -10,6 +10,7 @@ pub mod http;
 /// The slot of a worker that only wants the newest request.
 pub mod latest;
 /// Interface texts assembled from values (times, speeds, sizes, labels).
+pub(crate) mod memory;
 pub mod messages;
 /// The curves of the interface's animations.
 pub mod motion;

@@ -321,11 +321,106 @@ fn cmyk_is_refused_with_its_reason() {
 fn without_libmpv_such_a_picture_is_the_tools_failure() {
     let dir = tempfile::tempdir().unwrap();
     let mut reader = PictureReader::new(None, &dir.path().join("cache"));
-    let path = put(dir.path(), "a.webp", &WEBP);
+    let path = put(dir.path(), "a.bmp", &bmp(8, 8));
     assert!(matches!(
         reader.read(&path, &running()),
         Err(Failure::Tool(why)) if why.contains("libmpv")
     ));
+}
+
+/// A WebP of 96 x 64 with smooth colours and noise, `channels` of 3 or 4, lossy unless
+/// `lossless`.
+#[allow(unsafe_code)]
+fn webp_of(channels: usize, lossless: bool) -> Vec<u8> {
+    let (width, height) = (96_usize, 64_usize);
+    let mut data = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = [
+                (x * 2 + y % 3) as u8,
+                (y * 3) as u8,
+                if x < 48 { 40 } else { 200 },
+                (255 - x) as u8,
+            ];
+            data.extend_from_slice(&pixel[..channels]);
+        }
+    }
+    let (w, h, stride) = (width as i32, height as i32, (width * channels) as i32);
+    let mut out = std::ptr::null_mut();
+    // SAFETY: `data` holds `height` rows of `stride` bytes, and what libwebp gives is copied
+    // and freed once.
+    unsafe {
+        let size = match (channels, lossless) {
+            (3, false) => libwebp_sys::WebPEncodeRGB(data.as_ptr(), w, h, stride, 90.0, &mut out),
+            (3, true) => libwebp_sys::WebPEncodeLosslessRGB(data.as_ptr(), w, h, stride, &mut out),
+            (_, false) => libwebp_sys::WebPEncodeRGBA(data.as_ptr(), w, h, stride, 90.0, &mut out),
+            _ => libwebp_sys::WebPEncodeLosslessRGBA(data.as_ptr(), w, h, stride, &mut out),
+        };
+        assert!(size > 0);
+        let webp = std::slice::from_raw_parts(out, size).to_vec();
+        libwebp_sys::WebPFree(out.cast());
+        webp
+    }
+}
+
+#[test]
+fn a_still_webp_is_read_without_libmpv() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = PictureReader::new(None, &dir.path().join("cache"));
+    for (name, channels, lossless) in [("a.webp", 3, false), ("b.webp", 4, true)] {
+        let path = put(dir.path(), name, &webp_of(channels, lossless));
+        let picture = reader.read(&path, &running()).unwrap();
+        assert_eq!((picture.pixels.width(), picture.pixels.height()), (96, 64));
+        assert_eq!(picture.pixels.channels(), channels, "{name}");
+    }
+}
+
+#[test]
+fn a_still_webp_has_the_colours_libmpv_gives_it() {
+    let Some(lib) = libmpv() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    std::fs::create_dir(&cache).unwrap();
+    let mut reader = PictureReader::new(Some(lib.clone()), &cache);
+    for (name, channels, lossless) in [
+        ("lossy.webp", 3, false),
+        ("lossless.webp", 3, true),
+        ("clear.webp", 4, false),
+        ("clear-lossless.webp", 4, true),
+    ] {
+        let path = put(dir.path(), name, &webp_of(channels, lossless));
+        let sniffed = crate::image::sniff(&path).unwrap();
+        let (which, cancel) = (decoder::Which::Main, running());
+        let theirs = decoder::decode(&lib, &path, &sniffed, which, true, &cache, &cancel).unwrap();
+        let ours = reader.read(&path, &cancel).unwrap();
+        assert_eq!(ours.space, ColorSpace::srgb(), "{name}");
+        assert_eq!(ours.profile, Profile::None, "{name}");
+        let (Samples::Eight(a), Samples::Eight(b)) =
+            (ours.pixels.samples(), theirs.pixels.samples())
+        else {
+            panic!("{name}: not 8 bit");
+        };
+        let (n, m) = (ours.pixels.channels(), theirs.pixels.channels());
+        assert_eq!(a.len() / n, b.len() / m, "{name}");
+        // The two enlarge the chroma differently, which shows at the sharp edge in the middle and
+        // nowhere else; a matrix or a range taken for another would move every pixel.
+        for c in 0..n.min(m) {
+            let (mut sum, mut worst) = (0_i64, 0);
+            for (i, (p, q)) in a.chunks_exact(n).zip(b.chunks_exact(m)).enumerate() {
+                let by = i32::from(p[c]) - i32::from(q[c]);
+                sum += i64::from(by);
+                if !(44..52).contains(&(i % 96)) {
+                    worst = worst.max(by.abs());
+                }
+            }
+            let shift = sum as f64 / (96.0 * 64.0);
+            let most = if lossless { 0 } else { 8 };
+            assert!(
+                shift.abs() < 0.5 && worst <= most,
+                "{name} {c}: {shift} {worst}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use std::fs;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Barrier, Mutex};
+use std::sync::{Barrier, Condvar, Mutex};
 use std::time::Instant;
 
 use super::*;
@@ -42,7 +42,14 @@ struct Fake {
     together: Option<Barrier>,
     /// How many writes are running, and the most there have been.
     busy: Option<Arc<(AtomicUsize, AtomicUsize)>>,
+    /// The writes wait for a song and a picture to be in one at the same moment.
+    meet: Option<Arc<Meeting>>,
 }
+
+/// The extensions of the sources being written, and whether a song and a picture have been there
+/// together.
+#[derive(Default)]
+struct Meeting(Mutex<(Vec<String>, bool)>, Condvar);
 
 impl Writer for Fake {
     fn capabilities(&self) -> Result<Capabilities, Failure> {
@@ -72,6 +79,19 @@ impl Writer for Fake {
             busy.1.fetch_max(now, Ordering::SeqCst);
             thread::sleep(Duration::from_millis(30));
             busy.0.fetch_sub(1, Ordering::SeqCst);
+        }
+        if let Some(meet) = &self.meet {
+            let kind = source.extension().unwrap().to_string_lossy().into_owned();
+            let mut now = lock(&meet.0);
+            now.0.push(kind.clone());
+            now.1 |= now.0.iter().any(|k| k == "m4a") && now.0.iter().any(|k| k == "png");
+            meet.1.notify_all();
+            let (mut now, _) = meet
+                .1
+                .wait_timeout_while(now, Duration::from_secs(5), |now| !now.1)
+                .unwrap();
+            let at = now.0.iter().position(|k| *k == kind).unwrap();
+            now.0.remove(at);
         }
         let wait_for_cancel = || {
             let deadline = Instant::now() + LONGEST;
@@ -923,17 +943,72 @@ fn pictures(bench: &Bench, names: &[&str]) -> Vec<(PathBuf, Kind)> {
 fn pictures_and_songs_share_the_workers() {
     with_mpv(|mut bench| {
         let busy: Arc<(AtomicUsize, AtomicUsize)> = Arc::default();
-        let mut files = bench.songs(&["a", "b", "c"]);
-        files.extend(pictures(&bench, &["d", "e", "f"]));
+        let met: Arc<Meeting> = Arc::default();
+        let mut files = bench.songs(&["a"]);
+        files.extend(pictures(&bench, &["d"]));
+        files.extend(bench.songs(&["b", "c"]));
+        files.extend(pictures(&bench, &["e", "f"]));
         let fake = Fake {
             busy: Some(Arc::clone(&busy)),
+            meet: Some(Arc::clone(&met)),
             ..Fake::default()
         };
         let _batch = bench.start(files, fake, 2);
         let summary = bench.summary();
         assert_eq!(summary.made.len(), 6, "{:?}", summary.failed);
         assert_eq!(busy.1.load(Ordering::SeqCst), 2);
+        assert!(lock(&met.0).1, "no song was written beside a picture");
     });
+}
+
+#[test]
+fn a_cancel_during_a_batch_of_pictures_leaves_nothing() {
+    let mut bench = Bench::new(None);
+    let files = pictures(&bench, &["wait", "a", "b"]);
+    let sources = bench.listing();
+    let (started, seen) = channel();
+    let fake = Fake {
+        started: Mutex::new(Some(started)),
+        ..Fake::default()
+    };
+    let batch = bench.start(files, fake, 1);
+    seen.recv_timeout(LONGEST).unwrap();
+    batch.cancel();
+    let summary = bench.summary();
+    assert!(summary.cancelled);
+    assert_eq!((summary.made.len(), summary.left), (0, 3));
+    assert_eq!(bench.listing(), sources);
+}
+
+#[test]
+fn a_picture_changed_since_the_list_read_it_is_read_again() {
+    let mut bench = Bench::new(None);
+    let path = bench.path("a.jpg");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([9, 9, 9]))
+        .save(&path)
+        .unwrap();
+    let stale = Arc::new(picture_facts(&path).unwrap());
+    // Now it is a PNG, which to JPG is converted and not skipped.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(64, 64, image::Rgb([9, 9, 9]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    fs::write(&path, png.into_inner()).unwrap();
+    let chosen = Chosen {
+        read: HashMap::from([(0, stale)]),
+        ..wav().into()
+    };
+    let _batch = Batch::start_with(
+        Arc::new(Fake::default()),
+        Limits::for_processors(1),
+        vec![(path, Kind::Picture)],
+        chosen,
+        Destination::Beside,
+        bench.tools(),
+        Arc::clone(&bench.events),
+    );
+    let summary = bench.summary();
+    assert_eq!((summary.made.len(), summary.skipped), (1, 0), "{summary:?}");
 }
 
 #[test]
