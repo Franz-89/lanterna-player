@@ -197,6 +197,9 @@ impl App {
             // A new file is starting (playlist jump, auto-advance, open): the loop belongs to the old one.
             self.ab_loop = AbLoop::Off;
         }
+        if old.audio_track != self.st.audio_track || old.path != self.st.path {
+            self.convert_hear();
+        }
         if old.audio_track != self.st.audio_track || old.subtitle_track != self.st.subtitle_track {
             log::debug!(
                 "selected tracks: audio {:?}, subtitle {:?}",
@@ -275,6 +278,8 @@ impl App {
         self.cast_file_loaded(&info.path);
         self.speech_loaded(&info);
         self.has_media = true;
+        // The parts of a split recording are known only now.
+        self.convert_hear();
         self.loading = false;
         self.title = info
             .title

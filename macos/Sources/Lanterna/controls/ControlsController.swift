@@ -325,6 +325,8 @@ final class ControlsController: NSObject {
         logColors = "off"
         syncPlaylist()
         series.fileLoaded(loaded)
+        // The parts of a split recording are known only now.
+        createdConvert?.soundChanged()
         subtitleDelay = 0
         audioDelay = 0
         checkRememberedDevice()
@@ -480,6 +482,7 @@ final class ControlsController: NSObject {
         localState = new
         if hasMedia, let path = new.path, SourceName.isAddress(path) { preview.stateChanged(new) }
         speech.stateChanged()
+        if old.path != new.path || old.audioTrack != new.audioTrack { createdConvert?.soundChanged() }
         // A new file is starting (playlist jump, auto-advance, open): the loop belonged to the old one.
         if abLoop != .off, old.path != new.path { abLoop = .off }
         // The local pause that goes with casting is not the user's: no glyph, and the TV's state rules the bar.

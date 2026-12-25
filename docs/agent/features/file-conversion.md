@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T10:39:38+01:00
+timestamp: 2026-12-25T10:56:26+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/fixtures/convert/**, core/examples/convert_bench.rs, windows/src/panels/convert.rs, windows/src/panels/convert/**, linux/src/panels/convert.rs, linux/src/panels/convert/**, macos/ffi/src/convert.rs, macos/ffi/src/convert/**, macos/Sources/Lanterna/panels/convert/**, macos/Tests/LanternaTests/panels/convert/**]
-src_hash: 0a58ad4a579c
+src_hash: 5d1eff75ab33
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)
@@ -21,7 +21,7 @@ ENTRY: core/src/convert.rs (`lanterna_core::convert`)
 - `convert/batch.rs`: `Batch::start(files, choices, destination, tools, events)`, `cancel()`, `progress()` → `Progress`; `Tools`, `Event::{Changed, Finished}`, `Summary`; `Writer` (crate only, what tests replace)
 - `convert/lanes.rs`: `Limits::{of_this_computer, for_processors}`; `next(waiting, running, limits)` (crate only, pure)
 - `convert/session.rs`: `Session::new(tools, saved)`, `set_waker`, `set_lent_folders(rule)` (folders nothing new would stay in, although they look writable), `add` → `Added`, `add_folder`, `drop_paths` (files added, folders listed), `takes(paths)` (whether a drop would do anything, by the names alone), `panel_opened(current file)` / `panel_closed`, `clear`, `choose`, `set_quality`, `set_destination`, `set_open_file`, `start` → `Start`, `cancel`, `poll` → `Notice`, `view` → `View` (`Phase`, `Group`, `Warning`, `ready`, `needs_folder`, `scanning`), `saved` → `Saved`, `running`, `busy` (running or being checked: what a close question asks)
-- core/src/engine/player.rs `Player::heard_audio` → the files of what is open (every part of a split recording) and the stream of its sound track being heard, what `set_open_file` takes.
+- core/src/engine/player.rs `Player::heard_audio` → the files of what is open (every part of a split recording) and the stream of its sound track being heard, what `set_open_file` takes. Each app tells it when the panel opens, right before `Session::start`, and when the file or its sound track changes while the panel is shown (`hear` in `windows/src/panels/convert.rs`, `linux/src/panels/convert/ui.rs` and `macos/ffi/src/convert.rs`; on the Mac `Converter::hear(player)` keeps the player for the press of Convert).
 - `convert/session/reading.rs` (private): the threads of a session (folder listing and resolving, header reading) and the inbox they fill
 - `convert/start.rs` (private): `ask(ffmpeg, source, stream, duration, cancel)` → `Said`: how long after its file a sound track starts, and whether its samples take more than 24 bits
 - `convert/read.rs`: `Reader::new(lib)`, `Reader::media(path, cancel)` → `MediaFacts` (`CastMedia`, `AudioFacts` per audio track, `Cover`, tags, chapters, bytes)

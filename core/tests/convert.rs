@@ -931,6 +931,24 @@ fn the_track_being_heard_is_taken() {
 }
 
 #[test]
+fn a_film_whose_second_track_is_heard_becomes_an_m4a_of_it() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("film.mkv");
+        film(&ffmpeg, &file, &TRACKS, Some(0), &[]);
+        let mut panel = Panel::new(&ffmpeg, &lib);
+        panel.session.add(std::slice::from_ref(&file));
+        panel.session.choose(Kind::Video, Format::M4a);
+        panel
+            .session
+            .set_open_file(Some((std::slice::from_ref(&file), Some(2))));
+        let summary = panel.convert();
+        assert_eq!(summary.failed, []);
+        assert_eq!(tone_of(&ffmpeg, &summary.made[0]), [TRACKS[1]]);
+    });
+}
+
+#[test]
 fn a_later_part_of_the_open_recording_takes_the_track_heard() {
     with_tools(|ffmpeg, lib| {
         let dir = tempfile::tempdir().unwrap();

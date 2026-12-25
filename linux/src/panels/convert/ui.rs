@@ -39,6 +39,19 @@ enum Sources {
     Drop,
 }
 
+/// What `Player::heard_audio` says: the files of what is open and the stream of its sound being
+/// heard.
+type Heard = Option<(Vec<PathBuf>, Option<i64>)>;
+
+/// Tells the session which sound track of the open file is heard: the one that is converted.
+fn hear(session: &mut Session, heard: Heard) {
+    session.set_open_file(
+        heard
+            .as_ref()
+            .map(|(paths, stream)| (paths.as_slice(), *stream)),
+    );
+}
+
 /// Runs `f` on the window, on the main loop.
 fn on_window(f: impl FnOnce(&Rc<Inner>)) {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
@@ -76,6 +89,37 @@ impl Inner {
                 .read(|m| matches!(m.panel, Some(Panel::Convert(_))))
     }
 
+    fn convert_heard(&self) -> Heard {
+        let wanted = self.s.borrow().wanted;
+        self.controller.player().filter(|_| wanted)?.heard_audio()
+    }
+
+    /// The open file or its sound track changed: the open panel says what a conversion of it
+    /// loses with that track.
+    pub(crate) fn convert_hear(self: &Rc<Self>) {
+        if !self.convert_showing() {
+            return;
+        }
+        let heard = self.convert_heard();
+        self.with_session(|session| hear(session, heard));
+        self.convert_sync();
+    }
+
+    /// The same when the player's state says another file or track.
+    pub(crate) fn convert_sound_state(self: &Rc<Self>, path: Option<&str>, track: Option<i64>) {
+        let changed = {
+            let sound = &mut self.convert.borrow_mut().sound;
+            let changed = sound.0.as_deref() != path || sound.1 != track;
+            if changed {
+                *sound = (path.map(str::to_owned), track);
+            }
+            changed
+        };
+        if changed {
+            self.convert_hear();
+        }
+    }
+
     /// The menu entry and the button of the start screen.
     pub(crate) fn open_convert(self: &Rc<Self>) {
         if crate::pip::is_pip() || self.convert_showing() || !lanterna_core::convert::available() {
@@ -93,8 +137,10 @@ impl Inner {
         let from_start = self.empty.is_shown();
         // Opened from a button that has the keyboard focus, the panel shows its own.
         let keyboard = from_start && self.empty.has_visible_focus();
+        let heard = self.convert_heard();
         let view = self.with_session(|session| {
             session.panel_opened(current.as_deref());
+            hear(session, heard);
             session.view()
         });
         let texts = settings::panel_texts(&self.layer);
@@ -275,7 +321,10 @@ impl Inner {
                 self.convert_keep();
             }
             Outcome::Convert => {
+                // The person may have changed the track since the file was listed.
+                let heard = self.convert_heard();
                 self.with_session(|s| {
+                    hear(s, heard);
                     s.start();
                 });
                 self.convert_keep();

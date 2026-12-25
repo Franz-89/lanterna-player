@@ -773,8 +773,8 @@ impl Shared {
         Ok(plan_media(&facts, self.choice(*kind), capabilities, heard))
     }
 
-    /// Asks `ffmpeg` about the track to convert, for when it starts, of a file where that can be after the file does: one
-    /// with a picture or with other tracks. A song is not asked about.
+    /// Asks `ffmpeg` when the track to convert starts, in a file where that can be later than the file itself does: one
+    /// with a picture or with more tracks. A song is not asked about.
     fn ask_about_the_track(
         &self,
         source: &Path,
