@@ -21,22 +21,39 @@ pub(crate) enum Encoder {
 
 /// The most `-maxrate` SVT-AV1 accepts, in bits a second.
 const SVT_MAX_RATE: u64 = 100_000_000;
-/// The most AMF is given as a cap: its buffer is twice the cap, and ffmpeg takes up to `i32::MAX`.
-const AMF_MAX_RATE: u64 = 1_000_000_000;
+/// Above this AMF is given no cap: older cards silently fall back to a low default.
+const AMF_MAX_RATE: u64 = 100_000_000;
+/// A cap is never under one bit a second for this many pixels shown a second (0.05 bit a pixel):
+/// a very thin source keeps its quality in a less efficient format.
+const PIXELS_PER_BIT: u64 = 20;
+
+/// The cap of the output, from the bitrate of the source.
+fn cap(source_bitrate: Option<u64>, pixels_per_second: Option<u64>) -> Option<u64> {
+    let rate = source_bitrate.filter(|&rate| rate > 0)?;
+    let floor = pixels_per_second.unwrap_or(0) / PIXELS_PER_BIT;
+    Some(rate.saturating_add(rate / 2).max(floor))
+}
+
+/// The cap as AMF takes it.
+fn amf_cap(cap: Option<u64>) -> Option<u64> {
+    cap.filter(|&cap| cap <= AMF_MAX_RATE)
+}
 
 /// The arguments that follow `-c:v <name>`. `ten_bit` HEVC is Main10, and the frames go in as the
 /// caller gives them. Media Foundation takes 8 bit only.
 ///
-/// `source_bitrate` (bits a second) caps the output at 1.5 times as much where the encoder holds a cap
+/// `source_bitrate` (bits a second) caps the output at 1.5 times as much, and no lower than
+/// `pixels_per_second` (width x height x pictures a second) asks, where the encoder holds a cap
 /// together with a level of quality: AMF (peak-constrained VBR with a floor on the QP; constant QP
-/// without it), NVENC and SVT-AV1. Media Foundation and VA-API ignore a cap in their quality modes,
-/// and VideoToolbox is given none.
+/// without it, or above 100 Mbit/s), NVENC and SVT-AV1. Media Foundation and VA-API ignore a cap in
+/// their quality modes, and VideoToolbox is given none.
 pub(crate) fn quality_args(
     encoder: Encoder,
     out: OutVideo,
     ten_bit: bool,
     quality: Quality,
     source_bitrate: Option<u64>,
+    pixels_per_second: Option<u64>,
 ) -> Vec<OsString> {
     // The value of High, Medium or Small.
     let pick = |levels: [u32; 3]| {
@@ -46,14 +63,11 @@ pub(crate) fn quality_args(
             Quality::Small => 2,
         }]
     };
-    let cap = source_bitrate
-        .filter(|&rate| rate > 0)
-        .map(|rate| rate.saturating_add(rate / 2));
+    let cap = cap(source_bitrate, pixels_per_second);
     let (mut line, cap) = match encoder {
         // The floor is the QP of the P frames of constant QP: about the same bytes.
-        Encoder::Hardware(HwEncoder::Amf) => match cap {
+        Encoder::Hardware(HwEncoder::Amf) => match amf_cap(cap) {
             Some(cap) => {
-                let cap = cap.min(AMF_MAX_RATE);
                 let buffer = cap * 2;
                 let floor = pick([22, 28, 33]);
                 (

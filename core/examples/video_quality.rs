@@ -421,7 +421,7 @@ fn score(o: &Options, out: &Path, source: &Path, ten_bit: bool) -> Result<Score,
                 .ok()
         })
         .collect();
-    let white = if ten_bit { 1023.0 } else { 255.0 };
+    let white = if ten_bit { 940.0 } else { 235.0 };
     let share = averages.iter().sum::<f64>() / averages.len() as f64 / white;
     Ok(Score {
         ssim: value("[ssim@all", "All:"),
@@ -430,6 +430,16 @@ fn score(o: &Options, out: &Path, source: &Path, ten_bit: bool) -> Result<Score,
         // The error of the clamped pictures is all in the dark pixels: per dark pixel it is that much more.
         dark: value("[psnr@dark", "y:") + 10.0 * share.log10(),
     })
+}
+
+/// The pixels a clip shows in a second.
+fn pixels_per_second(hdr4k: bool, clip: &str) -> u64 {
+    let size = if hdr4k { 3840 * 2160 } else { 1920 * 1080 };
+    size * if matches!(clip, "screen" | "sport") {
+        30
+    } else {
+        24
+    }
 }
 
 /// Makes the work folder, or takes one this example made; never one with other files in it.
@@ -529,8 +539,14 @@ fn main() {
                         Encoder::SvtAv1 => "libsvtav1",
                     };
                     if o.tries.is_empty() {
-                        let args: Vec<OsString> =
-                            quality_args(encoder, out_video, ten_bit, level, Some(bitrate));
+                        let args: Vec<OsString> = quality_args(
+                            encoder,
+                            out_video,
+                            ten_bit,
+                            level,
+                            Some(bitrate),
+                            Some(pixels_per_second(o.hdr4k, clip_name)),
+                        );
                         candidates.push(Candidate {
                             label: id.clone(),
                             encoder: name,

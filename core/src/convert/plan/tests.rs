@@ -49,6 +49,7 @@ fn add_track(facts: &mut MediaFacts, ff_index: i64, channels: u8, rate: u32, def
         depth: 16,
         language: None,
         title: None,
+        bitrate: None,
     });
 }
 
@@ -67,6 +68,7 @@ fn song() -> MediaFacts {
         tags: Vec::new(),
         chapters: Vec::new(),
         bytes: 160_000,
+        video_facts: Default::default(),
     };
     add_track(&mut facts, 0, 2, 44_100, false);
     facts
@@ -193,6 +195,7 @@ fn arguments(facts: &MediaFacts, format: Format) -> (Vec<String>, Option<String>
     let (args, picture) = match work.task {
         Task::Ffmpeg(args) => (args, None),
         Task::FfmpegFed { args, picture, .. } => (args, picture.map(|p| p.stream)),
+        Task::Video(_) => panic!("sound only"),
     };
     let args = args.into_iter().map(|a| a.into_string().unwrap()).collect();
     (args, picture, work.lost)
@@ -259,6 +262,7 @@ fn fed(facts: &MediaFacts, format: Format) -> Vec<(String, String)> {
     match work.task {
         Task::Ffmpeg(_) => Vec::new(),
         Task::FfmpegFed { tags, .. } => tags,
+        Task::Video(_) => panic!("sound only"),
     }
 }
 

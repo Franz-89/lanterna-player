@@ -29,6 +29,14 @@ pub enum Refusal {
     Network,
     Unreadable(String),
     NotOffered(Format),
+    /// The format needs a video encoder of the graphics card or the system, and there is none.
+    NeedsHardware,
+    /// The format cannot keep HDR here, and HDR is never turned into normal colours.
+    Hdr,
+    /// Dolby Vision with no base of normal colours: it can only be copied.
+    DolbyVisionOnly,
+    /// An original of a 360° camera.
+    Camera360,
 }
 
 impl From<io::Error> for Failure {

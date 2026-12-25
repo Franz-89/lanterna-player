@@ -4,6 +4,7 @@ use std::ffi::OsString;
 
 use super::cover::Picture;
 use super::read::MediaFacts;
+use super::video::VideoPlan;
 use super::{Capabilities, Choice, Refusal, audio};
 
 #[cfg(test)]
@@ -11,7 +12,7 @@ mod tests;
 
 /// The group of workers a file runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Only sound is planned yet.
+// Videos are planned and not offered yet.
 #[cfg_attr(not(test), expect(dead_code))]
 pub enum Lane {
     /// Pictures and songs.
@@ -46,7 +47,7 @@ pub struct Work {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Task {
+pub(crate) enum Task {
     /// The arguments of `ffmpeg` between the input and the output.
     Ffmpeg(Vec<OsString>),
     /// The same, where `args` also read a metadata file from the standard input, holding `tags`
@@ -56,6 +57,8 @@ pub enum Task {
         tags: Vec<(String, String)>,
         picture: Option<Picture>,
     },
+    /// What becomes of each stream of a video.
+    Video(VideoPlan),
 }
 
 /// Why a file needs no conversion.
@@ -72,6 +75,14 @@ pub enum Loss {
     Channels,
     /// Some of the usual tags, such as the composer, have no place in the new file.
     Tags,
+    /// Only the main one of several videos is kept.
+    OtherVideos,
+    /// The picture stays HDR without what Dolby Vision adds to it.
+    DolbyVision,
+    /// Subtitles lose their style, or the fonts they are written in.
+    SubtitleStyle,
+    /// Subtitles made of pictures, which the new file cannot hold.
+    PictureSubtitles,
 }
 
 /// The plan for a file holding `facts`. A format the build cannot write is refused. `heard` is

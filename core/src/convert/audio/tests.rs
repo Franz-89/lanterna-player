@@ -12,6 +12,7 @@ fn track(codec_name: &str, rate: u32, depth: u8) -> AudioFacts {
         depth,
         language: None,
         title: None,
+        bitrate: None,
     }
 }
 

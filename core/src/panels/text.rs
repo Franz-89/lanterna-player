@@ -27,7 +27,12 @@ pub(super) fn failure_id(failure: &Failure) -> &'static str {
             Refusal::NoSound => "convert_no_sound",
             Refusal::Protected => "convert_protected",
             Refusal::Network => "convert_local_only",
-            Refusal::NotOffered(_) => "convert_error",
+            // Videos are not offered yet, so their reasons have no words.
+            Refusal::NotOffered(_)
+            | Refusal::NeedsHardware
+            | Refusal::Hdr
+            | Refusal::DolbyVisionOnly
+            | Refusal::Camera360 => "convert_error",
         },
         Failure::Missing => "convert_file_missing",
         Failure::DiskFull => "convert_disk_full",
@@ -42,7 +47,13 @@ pub(super) fn loss_id(loss: Loss) -> &'static str {
         Loss::Cover => "convert_lost_cover",
         Loss::Chapters => "convert_lost_chapters",
         // A fold into fewer channels has no text of its own.
-        Loss::Tags | Loss::Channels => "convert_lost_tags",
+        // Nor have those only a video has.
+        Loss::Tags
+        | Loss::Channels
+        | Loss::OtherVideos
+        | Loss::DolbyVision
+        | Loss::SubtitleStyle
+        | Loss::PictureSubtitles => "convert_lost_tags",
     }
 }
 

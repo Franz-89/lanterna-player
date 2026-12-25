@@ -1,0 +1,671 @@
+use super::*;
+use crate::cast::media::{AudioStream, CastMedia, SubtitleStream, VideoStream};
+use crate::convert::read::{AudioFacts, Cover, DolbyVision, VideoFacts};
+use crate::convert::{Capabilities, Quality};
+use crate::media::encoders::HwSupport;
+
+fn caps() -> Capabilities {
+    caps_without("")
+}
+
+/// What the bundled ffmpeg has, less the encoder or muxer `left_out`.
+fn caps_without(left_out: &str) -> Capabilities {
+    let lines = |head: &str, names: &[&str]| {
+        names
+            .iter()
+            .filter(|&&name| name != left_out)
+            .map(|name| format!("{head} {name}  description\n"))
+            .collect::<String>()
+    };
+    let mut encoders = lines(" A....D", &["aac", "libopus"]);
+    encoders.push_str(&lines(" V....D", &["libsvtav1"]));
+    let muxers = lines("  E", &["mp4", "matroska", "mov", "webm", "gif"]);
+    Capabilities::from_lists(&encoders, &muxers)
+}
+
+const NONE: EncoderCaps = EncoderCaps::new(HwSupport::NONE, HwSupport::NONE, HwSupport::NONE);
+const AMF: EncoderCaps = EncoderCaps::new(HwSupport::FULL, HwSupport::NONE, HwSupport::NONE);
+const MF: EncoderCaps = EncoderCaps::new(HwSupport::NONE, HwSupport::NONE, HwSupport::FULL);
+
+/// Ten seconds of 1080p H.264 at 24 pictures a second with AAC sound, in an AVI file.
+fn film() -> MediaFacts {
+    let mut facts = MediaFacts {
+        media: CastMedia {
+            container: Container::Avi,
+            duration: Some(10.0),
+            video: Some(VideoStream {
+                ff_index: Some(0),
+                codec: VideoCodec::H264,
+                profile: None,
+                bit_depth: 8,
+                width: 1920,
+                height: 1080,
+                fps: Some(24.0),
+                hdr: Hdr::Sdr,
+            }),
+            audio: Vec::new(),
+            subtitles: Vec::new(),
+        },
+        audio: Vec::new(),
+        cover: None,
+        tags: Vec::new(),
+        chapters: Vec::new(),
+        bytes: 10_000_000,
+        video_facts: VideoFacts {
+            bitrate: Some(7_000_000),
+            extension: "avi".into(),
+            ..VideoFacts::default()
+        },
+    };
+    add_sound(&mut facts, AudioCodec::Aac, "aac");
+    facts
+}
+
+fn add_sound(facts: &mut MediaFacts, codec: AudioCodec, codec_name: &str) {
+    let ff_index = 1 + facts.audio.len() as i64;
+    facts.media.audio.push(AudioStream {
+        id: ff_index,
+        ff_index: Some(ff_index),
+        codec,
+        channels: 2,
+        default: false,
+    });
+    facts.audio.push(AudioFacts {
+        ff_index,
+        codec_name: codec_name.into(),
+        sample_rate: 48_000,
+        layout: None,
+        depth: 16,
+        language: None,
+        title: None,
+        bitrate: Some(192_000),
+    });
+}
+
+fn add_subtitles(facts: &mut MediaFacts, codec: SubCodec) {
+    let ff_index = 10 + facts.media.subtitles.len() as i64;
+    facts.media.subtitles.push(SubtitleStream {
+        id: ff_index,
+        ff_index: Some(ff_index),
+        codec,
+        external: false,
+        external_path: None,
+        default: false,
+    });
+}
+
+fn picture(facts: &mut MediaFacts) -> &mut VideoStream {
+    facts.media.video.as_mut().expect("a film has a picture")
+}
+
+fn of_codec(codec: VideoCodec) -> MediaFacts {
+    let mut facts = film();
+    picture(&mut facts).codec = codec;
+    facts
+}
+
+fn of_range(hdr: Hdr) -> MediaFacts {
+    let mut facts = of_codec(VideoCodec::Hevc);
+    picture(&mut facts).hdr = hdr;
+    picture(&mut facts).bit_depth = 10;
+    facts
+}
+
+fn dolby(profile: u8, has_base: bool) -> MediaFacts {
+    let mut facts = of_range(Hdr::DolbyVision);
+    facts.video_facts.dolby_vision = Some(DolbyVision { profile, has_base });
+    facts
+}
+
+fn of_size(width: u32, height: u32) -> MediaFacts {
+    let mut facts = of_codec(VideoCodec::Mpeg2);
+    picture(&mut facts).width = width;
+    picture(&mut facts).height = height;
+    facts
+}
+
+fn plan(facts: &MediaFacts, format: Format, quality: Quality, encoders: &EncoderCaps) -> Plan {
+    plan_video(facts, Choice { format, quality }, &caps(), encoders)
+}
+
+fn work(facts: &MediaFacts, format: Format, quality: Quality, encoders: &EncoderCaps) -> Work {
+    match plan(facts, format, quality, encoders) {
+        Plan::Work(work) => work,
+        other => panic!("{format:?} {quality:?}: no work: {other:?}"),
+    }
+}
+
+fn streams(work: &Work) -> &VideoPlan {
+    match &work.task {
+        Task::Video(plan) => plan,
+        other => panic!("not a video: {other:?}"),
+    }
+}
+
+/// What becomes of the picture, in a word: `copy`, the encoder with `-10` for ten bits, or why the
+/// file is not converted.
+fn word(plan: &Plan) -> String {
+    let work = match plan {
+        Plan::Work(work) => work,
+        Plan::Skip(_) => return "skip".into(),
+        Plan::Refuse(refusal) => return format!("{refusal:?}"),
+    };
+    let Task::Video(plan) = &work.task else {
+        return "not a video".into();
+    };
+    match &plan.video {
+        None => "none".into(),
+        Some(VideoAction::Copy { .. }) => "copy".into(),
+        Some(VideoAction::Encode(encode)) => {
+            let name = match encode.encoder {
+                Encoder::Hardware(hardware) => hardware.ffmpeg_name(encode.codec),
+                Encoder::SvtAv1 => "svt",
+            };
+            format!("{name}{}", if encode.ten_bit { "-10" } else { "" })
+        }
+    }
+}
+
+fn words(facts: &MediaFacts, quality: Quality, encoders: &EncoderCaps) -> [String; 4] {
+    [Format::Mp4, Format::Mkv, Format::Mov, Format::WebM]
+        .map(|format| word(&plan(facts, format, quality, encoders)))
+}
+
+#[test]
+fn each_codec_is_copied_where_the_table_says_and_else_encoded() {
+    use VideoCodec::*;
+    const H: &str = "h264_amf";
+    const C: &str = "copy";
+    const S: &str = "svt";
+    // MP4, MKV, MOV, WebM at High.
+    let table = [
+        (H264, [C, C, C, S]),
+        (Hevc, [C, C, C, S]),
+        (Vp8, [H, C, H, C]),
+        (Vp9, [H, C, H, C]),
+        (Av1, [C, C, H, C]),
+        (Mpeg2, [H, C, H, S]),
+        (Mpeg4Part2, [H, C, H, S]),
+        (Vc1, [H, C, H, S]),
+        (Wmv, [H, C, H, S]),
+        (Other("prores".into()), [H, C, C, S]),
+        (Other("theora".into()), [H, C, H, S]),
+    ];
+    for (codec, high) in table {
+        let facts = of_codec(codec.clone());
+        assert_eq!(words(&facts, Quality::High, &AMF), high, "{codec:?}");
+    }
+}
+
+#[test]
+fn medium_and_small_always_encode() {
+    use VideoCodec::*;
+    for codec in [H264, Hevc, Vp8, Vp9, Av1, Mpeg2, Other("prores".into())] {
+        let facts = of_codec(codec);
+        for quality in [Quality::Medium, Quality::Small] {
+            assert_eq!(
+                words(&facts, quality, &AMF),
+                ["h264_amf", "h264_amf", "h264_amf", "svt"]
+            );
+            let work = work(&facts, Format::Mp4, quality, &AMF);
+            assert_eq!(
+                streams(&work).audio,
+                [AudioAction::Encode {
+                    stream: 1,
+                    args: [
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        if quality == Quality::Medium {
+                            "192k"
+                        } else {
+                            "128k"
+                        }
+                    ]
+                    .map(Into::into)
+                    .to_vec()
+                }]
+            );
+        }
+    }
+}
+
+#[test]
+fn without_hardware_the_processor_makes_av1_and_mov_is_not_made() {
+    let facts = of_codec(VideoCodec::Mpeg2);
+    assert_eq!(
+        words(&facts, Quality::High, &NONE),
+        ["svt-10", "copy", "NeedsHardware", "svt"]
+    );
+    // Software H.264 encoders are never used.
+    let linux = EncoderCaps::linux(HwSupport::NONE, HwSupport::H264_ONLY, HwSupport::H264_ONLY);
+    assert_eq!(
+        word(&plan(&facts, Format::Mp4, Quality::High, &linux)),
+        "svt-10"
+    );
+}
+
+#[test]
+fn each_kind_of_hardware_is_used() {
+    let facts = of_codec(VideoCodec::Mpeg2);
+    let only = |encoder| NONE.with(encoder, HwSupport::FULL);
+    for (encoder, name) in [
+        (HwEncoder::Amf, "h264_amf"),
+        (HwEncoder::Nvenc, "h264_nvenc"),
+        (HwEncoder::Vaapi, "h264_vaapi"),
+        (HwEncoder::MediaFoundation, "h264_mf"),
+        (HwEncoder::VideoToolbox, "h264_videotoolbox"),
+    ] {
+        let plan = plan(&facts, Format::Mp4, Quality::High, &only(encoder));
+        assert_eq!(word(&plan), name);
+    }
+}
+
+#[test]
+fn video_toolbox_is_left_alone_where_it_takes_no_level_of_quality() {
+    let facts = of_codec(VideoCodec::Mpeg2);
+    let choice = Choice {
+        format: Format::Mp4,
+        quality: Quality::High,
+    };
+    let mac = NONE.with(HwEncoder::VideoToolbox, HwSupport::FULL);
+    let on_intel = plan_on(&facts, choice, &caps(), &mac, false);
+    assert_eq!(word(&on_intel), "svt-10");
+}
+
+#[test]
+fn hdr_stays_hdr() {
+    for hdr in [Hdr::Hdr10, Hdr::Hlg] {
+        let facts = of_range(hdr);
+        assert_eq!(
+            words(&facts, Quality::High, &AMF),
+            ["copy", "copy", "copy", "svt-10"]
+        );
+        assert_eq!(
+            words(&facts, Quality::Medium, &AMF),
+            ["hevc_amf-10", "hevc_amf-10", "hevc_amf-10", "svt-10"]
+        );
+        for encoders in [
+            NONE,
+            MF,
+            EncoderCaps::new(HwSupport::H264_ONLY, HwSupport::NONE, HwSupport::NONE),
+        ] {
+            assert_eq!(
+                words(&facts, Quality::Medium, &encoders),
+                ["svt-10", "svt-10", "Hdr", "svt-10"],
+                "{encoders:?}"
+            );
+        }
+        let medium = work(&facts, Format::Mp4, Quality::Medium, &AMF);
+        let Some(VideoAction::Encode(encode)) = &streams(&medium).video else {
+            panic!("not encoded");
+        };
+        assert_eq!(encode.hdr, hdr);
+    }
+}
+
+#[test]
+fn dolby_vision_with_a_base_is_encoded_and_said_to_be_lost() {
+    let facts = dolby(8, true);
+    assert_eq!(
+        words(&facts, Quality::High, &AMF),
+        ["copy", "copy", "copy", "svt-10"]
+    );
+    assert_eq!(
+        words(&facts, Quality::Medium, &AMF),
+        ["hevc_amf-10", "hevc_amf-10", "hevc_amf-10", "svt-10"]
+    );
+    assert_eq!(words(&facts, Quality::Medium, &NONE)[2], "Hdr");
+    let copy = work(&facts, Format::Mp4, Quality::High, &AMF);
+    assert_eq!(copy.lost, []);
+    let encoded = work(&facts, Format::Mp4, Quality::Medium, &AMF);
+    assert_eq!(encoded.lost, [Loss::DolbyVision]);
+}
+
+#[test]
+fn dolby_vision_without_a_base_is_only_copied() {
+    let facts = dolby(5, false);
+    assert_eq!(
+        words(&facts, Quality::High, &AMF),
+        ["copy", "copy", "copy", "DolbyVisionOnly"]
+    );
+    for encoders in [AMF, NONE] {
+        assert_eq!(
+            words(&facts, Quality::Medium, &encoders),
+            ["DolbyVisionOnly"; 4]
+        );
+    }
+}
+
+#[test]
+fn the_reason_is_given_for_each_refusal() {
+    let refusal = |facts: &MediaFacts, format, quality, encoders| match plan(
+        facts, format, quality, &encoders,
+    ) {
+        Plan::Refuse(refusal) => Some(refusal),
+        _ => None,
+    };
+    let old = of_codec(VideoCodec::Mpeg2);
+    assert_eq!(
+        refusal(&old, Format::Mov, Quality::High, NONE),
+        Some(Refusal::NeedsHardware)
+    );
+    let hdr = of_range(Hdr::Hdr10);
+    assert_eq!(
+        refusal(&hdr, Format::Mov, Quality::Small, NONE),
+        Some(Refusal::Hdr)
+    );
+    assert_eq!(
+        refusal(&hdr, Format::Gif, Quality::High, AMF),
+        Some(Refusal::Hdr)
+    );
+    let only_dolby = dolby(5, false);
+    for format in [Format::Gif, Format::WebM] {
+        assert_eq!(
+            refusal(&only_dolby, format, Quality::High, AMF),
+            Some(Refusal::DolbyVisionOnly)
+        );
+    }
+    // Not written yet.
+    assert_eq!(
+        refusal(&old, Format::Gif, Quality::High, AMF),
+        Some(Refusal::NotOffered(Format::Gif))
+    );
+    let mut sound_only = film();
+    sound_only.media.video = None;
+    assert_eq!(
+        refusal(&sound_only, Format::Gif, Quality::High, AMF),
+        Some(Refusal::NotOffered(Format::Gif))
+    );
+    for extension in ["insv", "osv"] {
+        let mut camera = film();
+        camera.video_facts.extension = extension.into();
+        for format in [Format::Mp4, Format::Mkv, Format::Gif] {
+            assert_eq!(
+                refusal(&camera, format, Quality::High, AMF),
+                Some(Refusal::Camera360)
+            );
+        }
+    }
+    let choice = Choice {
+        format: Format::Mp4,
+        quality: Quality::Medium,
+    };
+    for left_out in ["mp4", "aac"] {
+        assert_eq!(
+            plan_video(&old, choice, &caps_without(left_out), &AMF),
+            Plan::Refuse(Refusal::NotOffered(Format::Mp4)),
+            "{left_out}"
+        );
+    }
+    assert_eq!(
+        plan_video(&old, choice, &caps_without("libsvtav1"), &NONE),
+        Plan::Refuse(Refusal::NeedsHardware)
+    );
+}
+
+#[test]
+fn a_picture_too_large_or_too_small_for_h264_goes_to_another_encoder() {
+    let mp4 = |width, height, encoders| {
+        word(&plan(
+            &of_size(width, height),
+            Format::Mp4,
+            Quality::High,
+            &encoders,
+        ))
+    };
+    assert_eq!(mp4(4096, 4096, AMF), "h264_amf");
+    assert_eq!(mp4(4098, 2160, AMF), "hevc_amf");
+    assert_eq!(mp4(2160, 4098, AMF), "hevc_amf");
+    assert_eq!(mp4(8194, 4320, AMF), "svt-10");
+    assert_eq!(mp4(1920, 128, AMF), "h264_amf");
+    // AMF never comes back from HEVC this narrow.
+    assert_eq!(mp4(1920, 126, AMF), "svt-10");
+    let nvenc = NONE.with(HwEncoder::Nvenc, HwSupport::FULL);
+    assert_eq!(mp4(145, 1080, nvenc), "h264_nvenc");
+    assert_eq!(mp4(144, 1080, nvenc), "svt-10");
+    assert_eq!(mp4(64, 64, MF), "h264_mf");
+    assert_eq!(mp4(62, 64, MF), "svt-10");
+    // Media Foundation takes over where AMF cannot.
+    let both = EncoderCaps::new(HwSupport::FULL, HwSupport::NONE, HwSupport::FULL);
+    assert_eq!(mp4(96, 96, both), "h264_mf");
+    // A size nothing says is taken to be fine.
+    assert_eq!(mp4(0, 0, AMF), "h264_amf");
+    assert_eq!(
+        word(&plan(&of_size(126, 126), Format::Mov, Quality::High, &AMF)),
+        "NeedsHardware"
+    );
+}
+
+#[test]
+fn ten_bits_of_sdr_become_eight_in_h264_and_stay_in_hevc() {
+    let mut facts = of_codec(VideoCodec::Vp9);
+    picture(&mut facts).bit_depth = 10;
+    let work = work(&facts, Format::Mp4, Quality::High, &AMF);
+    assert_eq!(word(&Plan::Work(work.clone())), "h264_amf");
+    assert_eq!(work.lost, []);
+    picture(&mut facts).width = 5120;
+    assert_eq!(
+        word(&plan(&facts, Format::Mp4, Quality::High, &AMF)),
+        "hevc_amf-10"
+    );
+    assert_eq!(
+        word(&plan(&facts, Format::WebM, Quality::Medium, &AMF)),
+        "svt-10"
+    );
+}
+
+#[test]
+fn the_encoder_is_told_what_it_needs_of_the_picture() {
+    let mut facts = of_size(1921, 1079);
+    facts.video_facts.rotation = 90;
+    facts.video_facts.interlaced = true;
+    let work = work(&facts, Format::Mp4, Quality::Small, &AMF);
+    assert_eq!(
+        streams(&work).video,
+        Some(VideoAction::Encode(VideoEncode {
+            stream: 0,
+            encoder: Encoder::Hardware(HwEncoder::Amf),
+            codec: OutVideo::H264,
+            ten_bit: false,
+            quality: Quality::Small,
+            source_bitrate: Some(7_000_000),
+            pixels_per_second: 1921 * 1079 * 24,
+            width: 1920,
+            height: 1078,
+            rotation: 90,
+            deinterlace: true,
+            hdr: Hdr::Sdr,
+        }))
+    );
+}
+
+#[test]
+fn the_lane_follows_what_is_encoded() {
+    let lane =
+        |facts: &MediaFacts, format, encoders| work(facts, format, Quality::High, &encoders).lane;
+    assert_eq!(lane(&film(), Format::Mkv, AMF), Lane::Copy);
+    let mut vorbis = film();
+    vorbis.media.audio[0].codec = AudioCodec::Vorbis;
+    assert_eq!(lane(&vorbis, Format::Mp4, AMF), Lane::Copy);
+    let old = of_codec(VideoCodec::Mpeg2);
+    assert_eq!(lane(&old, Format::Mp4, AMF), Lane::Hardware);
+    assert_eq!(lane(&old, Format::Mp4, NONE), Lane::Processor);
+    let mut silent = film();
+    silent.media.video = None;
+    assert_eq!(lane(&silent, Format::Mp4, NONE), Lane::Copy);
+}
+
+#[test]
+fn only_the_sound_is_encoded_when_only_the_sound_does_not_fit() {
+    let mut facts = film();
+    add_sound(&mut facts, AudioCodec::DtsHd, "dts");
+    let mp4 = work(&facts, Format::Mp4, Quality::High, &AMF);
+    let plan = streams(&mp4);
+    assert_eq!(plan.video, Some(VideoAction::Copy { stream: 0 }));
+    assert_eq!(plan.audio[0], AudioAction::Copy { stream: 1 });
+    assert!(matches!(
+        plan.audio[1],
+        AudioAction::Encode { stream: 2, .. }
+    ));
+    assert_eq!(mp4.lane, Lane::Copy);
+}
+
+#[test]
+fn sound_is_copied_where_the_table_says() {
+    use AudioCodec::*;
+    // MP4, MKV, MOV, WebM.
+    let table = [
+        (Aac, "aac", [true, true, true, false]),
+        (Mp3, "mp3", [true, true, false, false]),
+        (Ac3, "ac3", [true, true, true, false]),
+        (Eac3, "eac3", [true, true, false, false]),
+        (Other("alac".into()), "alac", [false, true, true, false]),
+        (Pcm, "pcm_s16le", [false, true, true, false]),
+        (Pcm, "pcm_bluray", [false, false, false, false]),
+        (Opus, "opus", [false, true, false, true]),
+        (Vorbis, "vorbis", [false, true, false, true]),
+        (TrueHd, "truehd", [false, true, false, false]),
+    ];
+    for (codec, name, copied) in table {
+        let mut facts = film();
+        facts.media.audio[0].codec = codec;
+        facts.audio[0].codec_name = name.into();
+        let found = [Format::Mp4, Format::Mkv, Format::Mov, Format::WebM].map(|format| {
+            let work = work(&facts, format, Quality::High, &AMF);
+            matches!(streams(&work).audio[0], AudioAction::Copy { .. })
+        });
+        assert_eq!(found, copied, "{name}");
+    }
+}
+
+#[test]
+fn a_file_that_is_already_what_is_asked_is_skipped() {
+    let mut facts = film();
+    facts.media.container = Container::Mp4;
+    facts.video_facts.extension = "mp4".into();
+    let of = |facts: &MediaFacts, format, quality| word(&plan(facts, format, quality, &AMF));
+    assert_eq!(of(&facts, Format::Mp4, Quality::High), "skip");
+    assert_eq!(of(&facts, Format::Mp4, Quality::Medium), "h264_amf");
+    assert_eq!(of(&facts, Format::Mov, Quality::High), "copy");
+    // Its sound does not fit, so there is something to do.
+    facts.media.audio[0].codec = AudioCodec::Vorbis;
+    assert_eq!(of(&facts, Format::Mp4, Quality::High), "copy");
+    // A Matroska file under another name.
+    let mut facts = film();
+    facts.media.container = Container::Matroska;
+    facts.video_facts.extension = "mp4".into();
+    assert_eq!(of(&facts, Format::Mp4, Quality::High), "copy");
+    assert_eq!(of(&facts, Format::Mkv, Quality::High), "copy");
+}
+
+#[test]
+fn subtitles_are_kept_as_each_format_takes_them() {
+    let mut facts = film();
+    for codec in [
+        SubCodec::Srt,
+        SubCodec::Ass,
+        SubCodec::MovText,
+        SubCodec::Pgs,
+        SubCodec::WebVtt,
+    ] {
+        add_subtitles(&mut facts, codec);
+    }
+    let of = |format| {
+        let work = work(&facts, format, Quality::High, &AMF);
+        let kept: Vec<_> = streams(&work)
+            .subtitles
+            .iter()
+            .map(|s| (s.stream, s.to))
+            .collect();
+        (kept, work.lost)
+    };
+    use SubtitleTo::*;
+    assert_eq!(
+        of(Format::Mkv),
+        (
+            vec![(10, Copy), (11, Copy), (12, Srt), (13, Copy), (14, Copy)],
+            vec![]
+        )
+    );
+    for format in [Format::Mp4, Format::Mov] {
+        assert_eq!(
+            of(format),
+            (
+                vec![(10, MovText), (11, MovText), (12, Copy), (14, MovText)],
+                vec![Loss::SubtitleStyle, Loss::PictureSubtitles]
+            )
+        );
+    }
+    assert_eq!(
+        of(Format::WebM).0,
+        [(10, WebVtt), (11, WebVtt), (12, WebVtt), (14, Copy)]
+    );
+}
+
+#[test]
+fn what_the_new_file_cannot_hold_is_named() {
+    let mut facts = film();
+    facts.video_facts.other_videos = 1;
+    facts.video_facts.attachments = 2;
+    facts.cover = Some(Cover {
+        stream: Some("0:3".into()),
+        codec: "mjpeg".into(),
+    });
+    let of = |format| {
+        let work = work(&facts, format, Quality::High, &AMF);
+        (streams(&work).cover.clone(), work.lost)
+    };
+    assert_eq!(
+        of(Format::Mkv),
+        (Some("0:3".into()), vec![Loss::OtherVideos])
+    );
+    assert_eq!(
+        of(Format::Mp4),
+        (
+            Some("0:3".into()),
+            vec![Loss::OtherVideos, Loss::SubtitleStyle]
+        )
+    );
+    assert_eq!(
+        of(Format::Mov),
+        (
+            None,
+            vec![Loss::OtherVideos, Loss::SubtitleStyle, Loss::Cover]
+        )
+    );
+}
+
+#[test]
+fn channels_that_are_folded_are_said_once() {
+    let mut facts = film();
+    facts.media.audio.clear();
+    facts.audio.clear();
+    for i in 0..2 {
+        add_sound(&mut facts, AudioCodec::Ac3, "ac3");
+        facts.media.audio[i].channels = 8;
+        facts.audio[i].layout = Some("7.1".into());
+    }
+    add_sound(&mut facts, AudioCodec::Flac, "flac");
+    facts.media.audio[2].channels = 16;
+    facts.audio[2].layout = Some("hexadecagonal".into());
+    let work = work(&facts, Format::Mp4, Quality::Medium, &AMF);
+    assert_eq!(work.lost, [Loss::Channels]);
+}
+
+#[test]
+fn the_estimate_is_the_source_for_a_video_encoded_and_else_what_is_copied() {
+    let facts = of_codec(VideoCodec::Mpeg2);
+    let encoded = work(&facts, Format::Mp4, Quality::High, &AMF);
+    assert_eq!(encoded.bytes, Some(10_000_000));
+    assert_eq!(encoded.seconds, Some(10.0));
+    let copied = work(&film(), Format::Mkv, Quality::High, &AMF);
+    assert_eq!(copied.bytes, Some(10_000_000));
+    // 192 kbit/s of DTS give way to 256 kbit/s of AAC.
+    let mut facts = film();
+    facts.media.audio[0].codec = AudioCodec::Dts;
+    let mixed = work(&facts, Format::Mp4, Quality::High, &AMF);
+    assert_eq!(mixed.bytes, Some(10_000_000 + (256_000 - 192_000) * 10 / 8));
+    facts.media.duration = None;
+    assert_eq!(work(&facts, Format::Mp4, Quality::High, &AMF).bytes, None);
+}

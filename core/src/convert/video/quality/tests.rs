@@ -7,7 +7,7 @@ const LEVELS: [Quality; 3] = [Quality::High, Quality::Medium, Quality::Small];
 /// The arguments of the three levels, each as one line.
 fn lines(encoder: Encoder, out: OutVideo, ten_bit: bool, bitrate: Option<u64>) -> [String; 3] {
     LEVELS.map(|quality| {
-        quality_args(encoder, out, ten_bit, quality, bitrate)
+        quality_args(encoder, out, ten_bit, quality, bitrate, None)
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect::<Vec<_>>()
@@ -162,9 +162,45 @@ fn the_cap_stays_within_what_each_encoder_takes() {
     let huge = Some(u64::MAX);
     let svt = &lines(Encoder::SvtAv1, H264, false, huge)[0];
     assert!(svt.ends_with(" -maxrate 100000000"), "{svt}");
-    let amf = &lines(hardware(HwEncoder::Amf), H264, false, huge)[0];
-    assert!(
-        amf.contains(" -b:v 1000000000 -maxrate 1000000000 -bufsize 2000000000 "),
-        "{amf}"
-    );
+}
+
+/// The line of High for a source of `bitrate` showing `pixels` a second.
+fn high(encoder: Encoder, bitrate: Option<u64>, pixels: Option<u64>) -> String {
+    quality_args(encoder, H264, false, Quality::High, bitrate, pixels)
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 1080p at 24 pictures a second.
+const FILM: u64 = 1920 * 1080 * 24;
+
+#[test]
+fn a_thin_source_has_a_cap_of_a_twentieth_of_a_bit_for_each_pixel_shown() {
+    for encoder in [hardware(HwEncoder::Nvenc), Encoder::SvtAv1] {
+        let line = high(encoder, Some(500_000), Some(FILM));
+        assert!(line.ends_with(" -maxrate 2488320"), "{line}");
+        // A source above it keeps its own.
+        let line = high(encoder, Some(8_000_000), Some(FILM));
+        assert!(line.ends_with(" -maxrate 12000000"), "{line}");
+        // Without the bitrate of the source there is no cap to raise.
+        let line = high(encoder, None, Some(FILM));
+        assert!(!line.contains("-maxrate"), "{line}");
+    }
+    let line = high(hardware(HwEncoder::Amf), Some(500_000), Some(FILM));
+    assert!(line.contains(" -b:v 2488320 -maxrate 2488320 "), "{line}");
+}
+
+#[test]
+fn amf_is_given_constant_quality_above_a_cap_of_100_mbit() {
+    let amf = hardware(HwEncoder::Amf);
+    let line = high(amf, Some(66_666_666), None);
+    assert!(line.contains(" -maxrate 99999999 "), "{line}");
+    let line = high(amf, Some(66_666_668), None);
+    assert!(line.starts_with("-rc cqp "), "{line}");
+    assert_eq!(high(amf, Some(u64::MAX), None), high(amf, None, None));
+    // The floor too: 8K at 120 pictures a second asks more.
+    let line = high(amf, Some(1_000_000), Some(7680 * 4320 * 120));
+    assert!(line.starts_with("-rc cqp "), "{line}");
 }

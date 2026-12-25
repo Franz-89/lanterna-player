@@ -11,7 +11,9 @@ use super::{Failure, Refusal};
 use crate::cast::media::{CastMedia, Container};
 use crate::engine::mpv::{Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::error::CoreError;
+use crate::video360::projection;
 
+mod matroska;
 #[cfg(test)]
 mod tests;
 
@@ -90,6 +92,33 @@ pub struct MediaFacts {
     pub tags: Vec<(String, String)>,
     pub chapters: Vec<Chapter>,
     pub bytes: u64,
+    pub video_facts: VideoFacts,
+}
+
+/// What a conversion needs to know of a video beyond [`CastMedia`], whose `video` is the main one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoFacts {
+    pub dolby_vision: Option<DolbyVision>,
+    pub interlaced: bool,
+    /// Degrees clockwise the picture is turned by to be shown: 0, 90, 180 or 270.
+    pub rotation: u16,
+    /// Files attached to a Matroska file that are not pictures.
+    pub attachments: usize,
+    /// The file says its picture is a sphere.
+    pub spherical: bool,
+    /// Bits a second of the main video; `None` when nothing says and the duration is a guess.
+    pub bitrate: Option<u64>,
+    /// Videos beside the main one, pictures aside.
+    pub other_videos: usize,
+    /// Of the file's name, in lower case, without the dot.
+    pub extension: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DolbyVision {
+    pub profile: u8,
+    /// A player that does not know Dolby Vision shows the right colours.
+    pub has_base: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +142,8 @@ pub struct AudioFacts {
     pub depth: u8,
     pub language: Option<String>,
     pub title: Option<String>,
+    /// Bits a second, when the header says.
+    pub bitrate: Option<u64>,
 }
 
 /// The picture attached to a sound file.
@@ -159,7 +190,9 @@ impl Reader {
         let target = absolute.to_str().ok_or_else(|| {
             Failure::Refused(Refusal::Unreadable("the name is not valid UTF-8".into()))
         })?;
-        self.load(target, metadata.len(), cancel, limit)
+        let mut facts = self.load(target, metadata.len(), cancel, limit)?;
+        file_facts(&mut facts, &absolute);
+        Ok(facts)
     }
 
     /// Loads `target`, which has passed the checks, reads it and lets go of it.
@@ -315,8 +348,10 @@ impl Load<'_> {
                 depth: self.depth(track, stream.id)?,
                 language: text(track, "lang").map(str::to_string),
                 title: text(track, "title").map(str::to_string),
+                bitrate: bitrate(track),
             });
         }
+        let video_facts = self.video_facts(tracks, &media, &audio, bytes);
         Ok(MediaFacts {
             media,
             audio,
@@ -324,7 +359,48 @@ impl Load<'_> {
             tags,
             chapters,
             bytes,
+            video_facts,
         })
+    }
+
+    /// What only the main video of `media` says; read after its wait for a decoder.
+    fn video_facts(
+        &mut self,
+        tracks: &[MpvNode],
+        media: &CastMedia,
+        audio: &[AudioFacts],
+        bytes: u64,
+    ) -> VideoFacts {
+        if media.video.is_none() {
+            return VideoFacts::default();
+        }
+        let videos = || {
+            tracks
+                .iter()
+                .filter(|t| text(t, "type") == Some("video") && !flag(t, "albumart"))
+        };
+        let Some(main) = videos().next() else {
+            return VideoFacts::default();
+        };
+        let number = |key: &str| main.get(key).and_then(MpvNode::as_i64);
+        let dolby_vision = number("dolby-vision-profile")
+            .and_then(|profile| u8::try_from(profile).ok())
+            .map(|profile| DolbyVision {
+                profile,
+                // Profile 10 has a base only in some of its kinds, which mpv does not tell apart.
+                has_base: !matches!(profile, 5 | 10),
+            });
+        VideoFacts {
+            dolby_vision,
+            interlaced: self
+                .mpv
+                .get_property_string("video-frame-info/interlaced")
+                .is_ok_and(|value| value == "yes"),
+            rotation: number("demux-rotation").map_or(0, |d| d.rem_euclid(360) as u16),
+            bitrate: bitrate(main).or_else(|| bitrate_left(media, audio, bytes)),
+            other_videos: videos().skip(1).filter(|t| !flag(t, "image")).count(),
+            ..VideoFacts::default()
+        }
     }
 
     fn depth(&mut self, track: &MpvNode, id: i64) -> Result<u8, Failure> {
@@ -394,6 +470,53 @@ impl Load<'_> {
         while self.mpv.wait_event(Duration::ZERO) != MpvEvent::None {}
         self.mpv.set_property_string("aid", "auto").is_ok()
     }
+}
+
+/// What the name of the file and its container say beyond what mpv does.
+fn file_facts(facts: &mut MediaFacts, path: &Path) {
+    let video = &mut facts.video_facts;
+    video.extension = path
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if facts.media.video.is_none() {
+        return;
+    }
+    video.spherical = projection::detect(path).is_some();
+    if facts.media.container == Container::Matroska {
+        video.attachments = fs::File::open(path)
+            .map_or(0, |mut file| matroska::attachments(&mut file, facts.bytes));
+    }
+}
+
+fn bitrate(track: &MpvNode) -> Option<u64> {
+    track
+        .get("demux-bitrate")
+        .and_then(MpvNode::as_i64)
+        .and_then(|rate| u64::try_from(rate).ok())
+        .filter(|&rate| rate > 0)
+}
+
+/// The bitrate of the video from the size of the file less its sound. A sound track that says no
+/// bitrate counts for 64 kbit/s a channel, a low figure: the video then comes out a little high.
+fn bitrate_left(media: &CastMedia, audio: &[AudioFacts], bytes: u64) -> Option<u64> {
+    // These say how long they are, if at all, by a guess.
+    if matches!(
+        media.container,
+        Container::Mpeg | Container::Mp3 | Container::Aac | Container::Other(_)
+    ) {
+        return None;
+    }
+    let seconds = media.duration?;
+    let sound: u64 = audio
+        .iter()
+        .zip(&media.audio)
+        .map(|(track, stream)| track.bitrate.unwrap_or(64_000 * u64::from(stream.channels)))
+        .sum();
+    // A cast from `f64` stops at the largest number instead of wrapping.
+    ((bytes as f64 * 8.0 / seconds) as u64)
+        .checked_sub(sound)
+        .filter(|&rate| rate > 0)
 }
 
 /// The picture of `tracks` that serves as the cover: one `ffmpeg` sees, then the one [`rank`]

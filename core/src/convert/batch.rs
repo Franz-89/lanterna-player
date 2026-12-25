@@ -152,6 +152,8 @@ impl Writer for Ffmpeg {
         let mut lost = Vec::new();
         let mut input: Vec<Arc<[u8]>> = Vec::new();
         let between = match task {
+            // Nothing plans one yet.
+            Task::Video(_) => return Err(Failure::Tool("videos cannot be written yet".into())),
             Task::Ffmpeg(args) => args,
             Task::FfmpegFed {
                 args,
