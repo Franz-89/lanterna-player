@@ -321,3 +321,12 @@ fn what_cannot_be_read_as_a_picture_is_not_offered() {
     let planned = plan_media(&film(), choice, &without, &AMF, None);
     assert_eq!(planned, Plan::Refuse(not_offered));
 }
+
+#[test]
+fn a_gif_of_an_hdr_video_loses_the_hdr() {
+    for range in [Hdr::Hdr10, Hdr::Hlg] {
+        assert_eq!(work(&hdr(range, None)).0.lost, [Loss::Hdr], "{range:?}");
+    }
+    // Under Dolby Vision over normal colours there was none.
+    assert_eq!(work(&hdr(Hdr::DolbyVision, Some((8, Some(2))))).0.lost, []);
+}

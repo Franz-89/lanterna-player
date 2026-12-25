@@ -17,6 +17,8 @@ fn group(kind: Kind, format: Format) -> Group {
             format,
             quality: Quality::High,
         },
+        waiting: false,
+        copied: 0,
     }
 }
 

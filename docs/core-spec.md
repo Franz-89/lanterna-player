@@ -15,10 +15,12 @@ Two or more files opened in one go (Open dialog, drop, file manager, command lin
 
 ## File conversion
 
-"Convert…" (menus and a button of the start screen) opens a panel that turns many files at once into another format. **Today it converts songs to WAV** (16-bit); pictures and videos can be listed, but no format is offered for them yet. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
+"Convert…" (menus and a button of the start screen) opens a panel that turns many files at once into another format. **Today it converts songs and videos** (the sound formats below; videos also to MP4, MKV, MOV, WebM and GIF); pictures can be listed, but no format is offered for them yet. A release build shows the entry only when started with `LANTERNA_CONVERT=1`.
 
 - **The list.** It starts with the open file, or empty. Files are added with the file picker, by folder (its own files, not those of its subfolders) or by dropping them on the panel; a file added twice is listed once. Only files on this computer: web addresses, subtitles and 3D models are refused.
-- **What a song becomes.** The sound of its default track. A song already in WAV is skipped. The cover and chapters are lost, and the panel says for how many files before the start. Title, artist, album, date, genre, track and comment are kept; album artist, composer, disc, lyrics, performer and publisher have no place in a WAV file, and the tags of Ogg and Opus files are not carried over: neither is warned about. A video gives nothing yet.
+- **What a song becomes.** See [Conversion of sound](#conversion-of-sound).
+- **What a video becomes.** MP4, MKV, MOV, WebM, GIF, or only its sound. At High, what already fits the new format is copied, and the panel says how many files need no encoding at all. The rest is encoded by the graphics card, or by the processor (AV1) in MP4, MKV and WebM where the card cannot; HDR is never turned into normal colours, except in a GIF, which has no other. While the computer is asked what its card encodes, the videos show "Getting ready…". A file a format cannot take is listed at the end with the reason. A GIF is of a video of 60 seconds at most, 480 wide at most, without sound.
+- **What a video loses** is told before the start and counted at the end: subtitle styles, subtitles made of pictures or of another kind, the mark of forced ones, Dolby Vision, HDR (GIF), the 360 mark, camera data, other video tracks, and what sound can lose. At the end it also says how many were encoded without the graphics card, where the computer has one.
 - **Where.** Beside each original, or in a folder the user chooses. A new file never replaces one: a name already taken gets " (2)", " (3)" and so on. Originals are only read. When a folder cannot be written the panel asks for another one.
 - **The batch.** Several files at once (half of the logical processors, at most 8), at a priority a little below normal; the computer does not sleep by itself. A file that fails is listed with its reason and the others go on; a full disk stops the batch. Cancel keeps the files already made and removes the unfinished ones, and so does the next batch after a crash.
 - **The panel is not needed** while the batch runs: closed, the result is announced on screen. Closing the window asks first; the end of the session (log out, shutdown) stops the batch without asking.
@@ -47,7 +49,7 @@ The image viewer opens still pictures and animations in the player window, with 
 
 ## Conversion of sound
 
-Songs and the sound of videos can be saved as new files; the originals are only read. No app shows the conversion panel yet, and the "Convert…" entry is not in release builds.
+Songs and the sound of videos can be saved as new files; the originals are only read.
 
 - **Formats.** MP3, M4A (AAC), FLAC, ALAC, Opus, OGG (Vorbis), WAV and AIFF, as far as the app's `ffmpeg` can write them. A video gives its sound.
 - **Quality.** High, Medium or Small for the formats that lose something: MP3 at the variable qualities 0, 2 and 5 of LAME, M4A at 256, 192 and 128 kbit/s, Opus at 192, 128 and 80 kbit/s (these two figures are for stereo and follow the number of channels), OGG at the qualities 8, 6 and 3. FLAC, ALAC, WAV and AIFF have no choice.

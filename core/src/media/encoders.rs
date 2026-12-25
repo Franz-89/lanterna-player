@@ -2,9 +2,9 @@
 //! for them. Shared by everything that re-encodes video.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -18,7 +18,7 @@ pub(crate) use probe::{ProbeCase, parse_encoder_list};
 /// closes, also when nothing works. Slow the first time: call it from a worker. Callers that ask while that
 /// probe runs wait for it.
 pub fn shared_caps(ffmpeg: &Path) -> &'static EncoderCaps {
-    CACHE.get(ffmpeg, EncoderCaps::probe)
+    CACHE.get(ffmpeg, EncoderCaps::try_probe)
 }
 
 /// Like [`shared_caps`], but `None` as soon as `cancel` is set. A probe under way goes on for whoever asks
@@ -27,40 +27,60 @@ pub(crate) fn shared_caps_unless(
     ffmpeg: &Path,
     cancel: &AtomicBool,
 ) -> Option<&'static EncoderCaps> {
-    CACHE.get_unless(ffmpeg, cancel, EncoderCaps::probe)
+    CACHE.get_unless(ffmpeg, cancel, EncoderCaps::try_probe)
 }
 
 static CACHE: CapsCache = CapsCache::new();
 
+/// What is said while the encoders of an `ffmpeg` could not be listed.
+static NOT_LISTED: EncoderCaps =
+    EncoderCaps::new(HwSupport::NONE, HwSupport::NONE, HwSupport::NONE);
+
+/// The answer for one `ffmpeg`, locked while it is being found out.
+type Found = Mutex<Option<&'static EncoderCaps>>;
+
 /// One result for each `ffmpeg`. The list is locked only to find an entry, never while probing.
-struct CapsCache(Mutex<Vec<(PathBuf, &'static OnceLock<EncoderCaps>)>>);
+struct CapsCache(Mutex<Vec<(PathBuf, &'static Found)>>);
 
 impl CapsCache {
     const fn new() -> CapsCache {
         CapsCache(Mutex::new(Vec::new()))
     }
 
-    fn get(&self, ffmpeg: &Path, probe: impl FnOnce(&Path) -> EncoderCaps) -> &'static EncoderCaps {
+    /// A probe that gives nothing is not kept: the next call tries again.
+    fn get<P: Into<Option<EncoderCaps>>>(
+        &self,
+        ffmpeg: &Path,
+        probe: impl FnOnce(&Path) -> P,
+    ) -> &'static EncoderCaps {
         let entry = {
             let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
             match known.iter().find(|(path, _)| path == ffmpeg) {
                 Some((_, entry)) => *entry,
                 None => {
                     // Lives as long as the program; there are very few ffmpeg paths in one run.
-                    let entry: &'static OnceLock<EncoderCaps> = Box::leak(Box::default());
+                    let entry: &'static Found = Box::leak(Box::default());
                     known.push((ffmpeg.to_path_buf(), entry));
                     entry
                 }
             }
         };
-        entry.get_or_init(|| probe(ffmpeg))
+        let mut found = entry.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(caps) = *found {
+            return caps;
+        }
+        match probe(ffmpeg).into() {
+            // Kept like the entry.
+            Some(caps) => found.insert(Box::leak(Box::new(caps))),
+            None => &NOT_LISTED,
+        }
     }
 
-    fn get_unless(
+    fn get_unless<P: Into<Option<EncoderCaps>>>(
         &'static self,
         ffmpeg: &Path,
         cancel: &AtomicBool,
-        probe: impl FnOnce(&Path) -> EncoderCaps + Send + 'static,
+        probe: impl FnOnce(&Path) -> P + Send + 'static,
     ) -> Option<&'static EncoderCaps> {
         let (send, found) = mpsc::channel();
         let path = ffmpeg.to_path_buf();
@@ -293,6 +313,14 @@ impl EncoderCaps {
             openh264,
             vt,
         }
+    }
+
+    /// Whether a graphics card, or what stands for one in the system, encodes here.
+    pub(crate) fn has_card(&self) -> bool {
+        HwEncoder::PREFERRED.into_iter().any(|encoder| {
+            let support = self.support(encoder);
+            !encoder.is_software() && (support.h264 || support.hevc)
+        })
     }
 
     pub fn support(&self, encoder: HwEncoder) -> HwSupport {

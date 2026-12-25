@@ -87,6 +87,15 @@ pub(crate) struct VideoPlan {
 }
 
 impl VideoPlan {
+    /// Whether the picture and every sound track go as they are.
+    pub(super) fn copies_all(&self) -> bool {
+        self.encoded().is_none()
+            && self
+                .audio
+                .iter()
+                .all(|action| matches!(action, AudioAction::Copy { .. }))
+    }
+
     /// The picture that is encoded again, when one is.
     pub(super) fn encoded(&self) -> Option<&VideoEncode> {
         match &self.video {

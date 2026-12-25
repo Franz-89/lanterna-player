@@ -291,7 +291,7 @@ fn a_probe_under_way_does_not_hold_back_another_ffmpeg() {
     cache.get(Path::new("slow"), |_| {
         // Both would deadlock here if a probe kept the list of results locked.
         assert!(std::ptr::eq(
-            cache.get(Path::new("known"), |_| unreachable!()),
+            cache.get(Path::new("known"), |_| -> EncoderCaps { unreachable!() }),
             known
         ));
         cache.get(Path::new("other"), |_| EncoderCaps::default());
@@ -332,4 +332,23 @@ fn the_shared_caps_of_an_ffmpeg_that_cannot_run_are_empty() {
     let missing = Path::new("/nonexistent/ffmpeg-for-shared-caps");
     assert_eq!(*shared_caps(missing), EncoderCaps::default());
     assert!(std::ptr::eq(shared_caps(missing), shared_caps(missing)));
+}
+
+#[test]
+fn a_list_that_cannot_be_had_is_asked_for_again() {
+    let cache = CapsCache::new();
+    let ffmpeg = Path::new("busy/ffmpeg");
+    assert_eq!(*cache.get(ffmpeg, |_| None), EncoderCaps::default());
+    let amf = EncoderCaps::default().with(HwEncoder::Amf, HwSupport::FULL);
+    assert_eq!(*cache.get(ffmpeg, |_| Some(amf)), amf);
+    assert_eq!(*cache.get(ffmpeg, |_| None), amf);
+}
+
+#[test]
+fn a_card_is_an_encoder_that_is_not_the_processor() {
+    assert!(!EncoderCaps::default().has_card());
+    for encoder in HwEncoder::PREFERRED {
+        let caps = EncoderCaps::default().with(encoder, HwSupport::H264_ONLY);
+        assert_eq!(caps.has_card(), !encoder.is_software(), "{encoder:?}");
+    }
 }

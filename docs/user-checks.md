@@ -80,6 +80,7 @@ A release build shows the entry only when started with the environment variable 
 - [ ] Add songs from a USB stick and pull it out during a long batch: those files fail with a reason, the others go on, and no half-written file is left that looks finished.
 - [ ] A release build started from Explorer: no console window flashes during a batch, and it takes about as long as `convert_bench` measures (see `docs/agent/features/file-conversion.md`).
 - [ ] With the interface in Spanish, Brazilian Portuguese or Russian: the three quality buttons show whole words.
+- [ ] Videos: convert a phone clip to MP4 (the panel says it is without loss), MKV, WebM, GIF, and an HDR clip to MP4 (still HDR on an HDR screen) and to GIF (as bright as in the player).
 - [ ] Narrator or NVDA: every choice, the progress and the list of failed files are spoken.
 - [ ] Shut Windows down during a batch: it does not wait, and no half-written file is left that looks finished.
 

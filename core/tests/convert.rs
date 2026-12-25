@@ -884,6 +884,15 @@ impl Panel {
         panel
     }
 
+    /// Chooses once the format is offered: those of a video wait to hear about the graphics card.
+    fn choose(&mut self, kind: Kind, format: Format) {
+        self.until(|session| {
+            let view = session.view();
+            view.groups.iter().any(|g| g.kind == kind && !g.waiting)
+        });
+        self.session.choose(kind, format);
+    }
+
     fn until(&mut self, wanted: impl Fn(&Session) -> bool) {
         let deadline = Instant::now() + self.longest;
         loop {
@@ -919,7 +928,7 @@ fn the_track_being_heard_is_taken() {
         film(&ffmpeg, &file, &TRACKS, Some(1), &[]);
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(std::slice::from_ref(&file));
-        panel.session.choose(Kind::Video, Format::Wav);
+        panel.choose(Kind::Video, Format::Wav);
         // The person changes the track after the file was added: what counts is what is heard at
         // the start. The first stream is the picture.
         panel
@@ -944,7 +953,7 @@ fn a_later_part_of_the_open_recording_takes_the_track_heard() {
         }
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(&parts[1..]);
-        panel.session.choose(Kind::Video, Format::Wav);
+        panel.choose(Kind::Video, Format::Wav);
         // The recording is open from its first part, which is not in the list.
         panel.session.set_open_file(Some((&parts, Some(3))));
         let summary = panel.convert();
@@ -963,7 +972,7 @@ fn the_default_track_is_taken_for_other_files() {
         film(&ffmpeg, &files[2], &TRACKS, Some(1), &[]);
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(&files);
-        panel.session.choose(Kind::Video, Format::Wav);
+        panel.choose(Kind::Video, Format::Wav);
         // A stream the file does not have, as of a track that comes from another file.
         panel.session.set_open_file(Some((&files[2..], Some(9))));
         let summary = panel.convert();
@@ -981,6 +990,8 @@ fn a_silent_video_is_refused() {
         film(&ffmpeg, &file, &[], None, &[]);
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(std::slice::from_ref(&file));
+        // Only its sound is asked for: the picture alone would make a video.
+        panel.choose(Kind::Video, Format::Wav);
         let summary = panel.convert();
         assert_eq!(summary.failed, [(file, Failure::Refused(Refusal::NoSound))]);
         assert_eq!(files_in(dir.path()), 1);
@@ -1006,7 +1017,7 @@ fn video_and_song_with_one_name_get_two_names() {
         );
         let mut panel = Panel::new(&ffmpeg, &lib);
         panel.session.add(&files);
-        panel.session.choose(Kind::Video, Format::Mp3);
+        panel.choose(Kind::Video, Format::Mp3);
         panel.session.choose(Kind::Audio, Format::Mp3);
         // Or the song is in the format already.
         panel.session.set_quality(Kind::Audio, Quality::Medium);
@@ -1069,7 +1080,7 @@ fn a_video_keeps_its_title_chapters_and_cover() {
                 let out = tempfile::tempdir().unwrap();
                 let mut panel = Panel::new(&ffmpeg, &lib);
                 panel.session.add(std::slice::from_ref(&file));
-                panel.session.choose(Kind::Video, format);
+                panel.choose(Kind::Video, format);
                 panel
                     .session
                     .set_destination(Destination::Folder(out.path().into()));
@@ -1115,7 +1126,7 @@ fn a_track_that_begins_with_a_few_samples_is_converted() {
             let out = tempfile::tempdir().unwrap();
             let mut panel = Panel::new(&ffmpeg, &lib);
             panel.session.add(std::slice::from_ref(&file));
-            panel.session.choose(Kind::Video, format);
+            panel.choose(Kind::Video, format);
             panel
                 .session
                 .set_destination(Destination::Folder(out.path().into()));
@@ -1142,7 +1153,7 @@ fn the_title_of_a_track_does_not_take_the_place_of_that_of_the_video() {
             let out = tempfile::tempdir().unwrap();
             let mut panel = Panel::new(&ffmpeg, &lib);
             panel.session.add(std::slice::from_ref(&file));
-            panel.session.choose(Kind::Video, format);
+            panel.choose(Kind::Video, format);
             panel
                 .session
                 .set_destination(Destination::Folder(out.path().into()));
@@ -1175,7 +1186,7 @@ fn a_track_that_cannot_be_read_does_not_stop_the_others() {
             let out = tempfile::tempdir().unwrap();
             let mut panel = Panel::new(&ffmpeg, &lib);
             panel.session.add(std::slice::from_ref(&file));
-            panel.session.choose(Kind::Video, format);
+            panel.choose(Kind::Video, format);
             panel
                 .session
                 .set_destination(Destination::Folder(out.path().into()));
@@ -1210,7 +1221,7 @@ fn speed_of_the_sound_of_a_film() {
             let mut panel = Panel::new(&ffmpeg, &lib);
             panel.longest = Duration::from_secs(900);
             panel.session.add(std::slice::from_ref(&film));
-            panel.session.choose(Kind::Video, format);
+            panel.choose(Kind::Video, format);
             panel
                 .session
                 .set_destination(Destination::Folder(out.path().into()));
@@ -2306,7 +2317,7 @@ fn are_near(found: &[f64], wanted: &[f64]) -> bool {
 /// Converts the video `file` to `format` at `quality` into `out`, and the new file.
 fn sound_of(panel: &mut Panel, file: &Path, choice: Choice, out: &Path) -> PathBuf {
     panel.session.add(std::slice::from_ref(&file.to_path_buf()));
-    panel.session.choose(Kind::Video, choice.format);
+    panel.choose(Kind::Video, choice.format);
     panel.session.set_quality(Kind::Video, choice.quality);
     let dest = Destination::Folder(out.to_path_buf());
     panel.session.set_destination(dest);
@@ -3861,10 +3872,21 @@ fn first_picture(ffmpeg: &Path, path: &Path) -> (usize, Vec<u8>) {
 
 /// Converts `source` to a GIF in `out`, which loses nothing that is told of.
 fn made_gif(ffmpeg: &Path, lib: &Arc<MpvLib>, source: &Path, out: &Path) -> PathBuf {
+    made_gif_losing(ffmpeg, lib, source, out, &[])
+}
+
+fn made_gif_losing(
+    ffmpeg: &Path,
+    lib: &Arc<MpvLib>,
+    source: &Path,
+    out: &Path,
+    lost: &[Loss],
+) -> PathBuf {
     let files = [source.to_path_buf()];
     let summary = videos(ffmpeg, lib, &files, Format::Gif, Quality::High, out);
     assert_eq!(summary.failed, []);
-    assert_eq!((summary.lost, summary.not_smaller), (Vec::new(), 0));
+    let told: Vec<Loss> = summary.lost.iter().map(|(_, loss)| *loss).collect();
+    assert_eq!((told.as_slice(), summary.not_smaller), (lost, 0));
     summary.made[0].clone()
 }
 
@@ -4292,7 +4314,8 @@ fn the_colours_of_a_gif_of_an_hdr_video_are_brought_to_normal_ones() {
             let facts = reader.media(&source, &AtomicBool::new(false)).unwrap();
             let peak = if hlg { 1000 } else { 10_000 };
             assert_eq!(facts.video_facts.peak_nits, Some(peak));
-            let out = made_gif(&ffmpeg, &lib, &source, dir.path());
+            let lost = [Loss::Hdr];
+            let out = made_gif_losing(&ffmpeg, &lib, &source, dir.path(), &lost);
             let (width, pixels) = first_picture(&ffmpeg, &out);
             let row = pixels.len() / width / 3 / 2;
             let seen: Vec<[u8; 3]> = (0..7)

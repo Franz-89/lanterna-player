@@ -121,6 +121,8 @@ pub enum BlockId {
     Group(Kind),
     /// Why a group offers no format.
     GroupNote(Kind),
+    /// How many videos need no encoding.
+    Copied,
     /// The line above the audio formats of a video.
     SoundOnly(Kind),
     Quality(Kind),
@@ -139,6 +141,7 @@ pub enum BlockId {
     Made,
     Skipped,
     NotSmaller,
+    WithoutCard,
     Left,
     FailedHeading,
     More,
@@ -751,7 +754,7 @@ impl Page<'_> {
             HEADING_H,
             heading.clone(),
         );
-        if !ready {
+        if !ready || group.waiting {
             let text = self.text("convert_preparing");
             self.note(BlockId::GroupNote(group.kind), BlockKind::Note, text);
             return;
@@ -777,9 +780,16 @@ impl Page<'_> {
             self.block(id, BlockKind::Line, LINE_H, label.clone());
             self.formats(group, &only_sound, &[&heading, &label]);
         }
-        if !group.choice.format.has_quality(group.kind) {
-            return;
+        if group.choice.format.has_quality(group.kind) {
+            self.quality(group, &heading);
         }
+        if group.copied > 0 {
+            let text = self.counted("convert_copied", group.copied);
+            self.note(BlockId::Copied, BlockKind::Note, text);
+        }
+    }
+
+    fn quality(&mut self, group: &Group, heading: &str) {
         let label = self.text("convert_quality");
         let id = BlockId::Quality(group.kind);
         self.block(id, BlockKind::Line, LINE_H, label.clone());
@@ -788,7 +798,7 @@ impl Page<'_> {
             .enumerate()
             .map(|(i, &(_, id))| {
                 let text = self.text(id);
-                let name = self.spoken(&[&heading, &label, &text]);
+                let name = self.spoken(&[heading, &label, &text]);
                 (Part::Quality(group.kind, i), text, name)
             })
             .collect();
@@ -884,6 +894,11 @@ impl Page<'_> {
                 BlockId::NotSmaller,
                 "convert_not_smaller",
                 summary.not_smaller,
+            ),
+            (
+                BlockId::WithoutCard,
+                "convert_without_card",
+                summary.without_card,
             ),
             (BlockId::Left, "convert_left", summary.left),
         ] {

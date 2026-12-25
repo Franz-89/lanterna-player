@@ -95,8 +95,36 @@ fn a_format_is_offered_with_its_encoder_and_muxer() {
     let caps = Capabilities::from_lists(ENCODERS, MUXERS);
     assert_eq!(caps.formats(Kind::Audio), [Format::Wav]);
     assert_eq!(caps.formats(Kind::Picture), []);
-    // Of a video only the sound can be written yet.
-    assert_eq!(caps.formats(Kind::Video), [Format::Wav]);
+    // The pictures of a video, and its sound alone.
+    assert_eq!(caps.formats(Kind::Video), [Format::Mp4, Format::Wav]);
+}
+
+#[test]
+fn a_video_format_is_offered_with_what_it_takes() {
+    use Format::*;
+    let encoders = [
+        " A....D aac x",
+        " A....D libopus x",
+        " V....D libsvtav1 x",
+        " V....D gif x",
+    ];
+    let muxers = "  E  mp4 x\n  E  matroska x\n  E  mov x\n  E  webm x\n  E  gif x\n";
+    let offered = |encoders: &[&str], muxers: &str| {
+        Capabilities::from_lists(&encoders.join("\n"), muxers).formats(Kind::Video)
+    };
+    assert_eq!(offered(&encoders, muxers), [Mp4, Mkv, Mov, WebM, Gif]);
+    // A WebM holds Opus, and AV1 where nothing can be copied.
+    for gone in ["libopus", "libsvtav1"] {
+        let left: Vec<&str> = encoders
+            .iter()
+            .copied()
+            .filter(|e| !e.contains(gone))
+            .collect();
+        assert_eq!(offered(&left, muxers), [Mp4, Mkv, Mov, Gif], "{gone}");
+    }
+    let without_aac: Vec<&str> = encoders[1..].to_vec();
+    assert_eq!(offered(&without_aac, muxers), [WebM, Gif]);
+    assert_eq!(offered(&encoders, "  E  matroska x\n"), [Mkv]);
 }
 
 #[test]

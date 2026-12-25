@@ -56,6 +56,8 @@ pub(crate) fn block_code(id: BlockId) -> i32 {
         BlockId::Left => 12,
         BlockId::FailedHeading => 13,
         BlockId::More => 14,
+        BlockId::Copied => 15,
+        BlockId::WithoutCard => 16,
         BlockId::Group(kind) => 20 + group(kind),
         BlockId::GroupNote(kind) => 30 + group(kind),
         BlockId::SoundOnly(kind) => 40 + group(kind),

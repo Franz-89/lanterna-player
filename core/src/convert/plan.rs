@@ -94,6 +94,8 @@ pub enum Loss {
     Forced,
     /// Data tracks the new file cannot hold, such as the telemetry of a camera.
     Data,
+    /// The picture is brought from HDR to normal colours.
+    Hdr,
 }
 
 /// The plan for a file holding `facts`. A format the build cannot write is refused. `encoders` are

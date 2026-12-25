@@ -144,10 +144,13 @@ pub(super) fn plan(facts: &MediaFacts, caps: &Capabilities) -> Plan {
         .saturating_mul(4)
         .saturating_add(pixels.saturating_mul(DECODER * deep))
         .saturating_add(PROGRAM);
-    let lost = match facts.video_facts.other_videos {
-        0 => Vec::new(),
-        _ => vec![Loss::OtherVideos],
-    };
+    let mut lost = Vec::new();
+    if facts.video_facts.other_videos > 0 {
+        lost.push(Loss::OtherVideos);
+    }
+    if curve.is_some() {
+        lost.push(Loss::Hdr);
+    }
     Plan::Work(Work {
         lane: Lane::Processor,
         lost,

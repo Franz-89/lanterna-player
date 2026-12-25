@@ -136,6 +136,12 @@ impl EncoderCaps {
     /// encode (timeout 10 s), all at the same time. Takes a fraction of a second; the UI should cache the
     /// result. An `ffmpeg` that cannot run gives no encoders at all.
     pub fn probe(ffmpeg: &Path) -> EncoderCaps {
+        EncoderCaps::try_probe(ffmpeg).unwrap_or_default()
+    }
+
+    /// [`EncoderCaps::probe`], with nothing when the encoders could not even be listed, as on a
+    /// computer too busy to answer in time.
+    pub(super) fn try_probe(ffmpeg: &Path) -> Option<EncoderCaps> {
         let list = match run_capture(
             ffmpeg,
             &["-hide_banner", "-encoders"].map(OsString::from),
@@ -144,7 +150,7 @@ impl EncoderCaps {
             Ok(out) => String::from_utf8_lossy(&out).into_owned(),
             Err(e) => {
                 log::warn!("cast: cannot list the encoders: {e}");
-                return EncoderCaps::default();
+                return None;
             }
         };
         let cases = probe_cases(&parse_encoder_list(&list));
@@ -165,6 +171,6 @@ impl EncoderCaps {
         });
         let caps = caps_from_results(&results);
         log::info!("cast: encoders {caps:?}");
-        caps
+        Some(caps)
     }
 }

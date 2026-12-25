@@ -38,6 +38,8 @@ fn group(kind: Kind, count: usize, format: Format) -> Group {
             format,
             quality: Quality::High,
         },
+        waiting: false,
+        copied: 0,
     }
 }
 
@@ -966,4 +968,111 @@ fn done_says_what_the_new_files_are_without() {
     assert!(at(BlockId::Lost(Loss::Chapters)) < at(BlockId::Lost(Loss::Cover)));
     let cover = &blocks[at(BlockId::Lost(Loss::Cover))];
     assert!(cover.rect.bottom() <= part(&panel, Part::ShowFolder).rect.y);
+}
+
+/// The variant after `loss`: a new one does not compile until it is walked too.
+fn next_loss(loss: Loss) -> Option<Loss> {
+    use Loss::*;
+    Some(match loss {
+        Cover => Chapters,
+        Chapters => Channels,
+        Channels => Tags,
+        Tags => OtherVideos,
+        OtherVideos => DolbyVision,
+        DolbyVision => SubtitleStyle,
+        SubtitleStyle => PictureSubtitles,
+        PictureSubtitles => Subtitles,
+        Subtitles => Spherical,
+        Spherical => Forced,
+        Forced => Data,
+        Data => Hdr,
+        Hdr => return None,
+    })
+}
+
+/// The same for the reasons a file is never converted.
+fn next_refusal(refusal: &Refusal) -> Option<Refusal> {
+    use Refusal::*;
+    Some(match refusal {
+        Colours => NotMedia,
+        NotMedia => NoSound,
+        NoSound => Protected,
+        Protected => Network,
+        Network => Unreadable(String::new()),
+        Unreadable(_) => NotOffered(Format::Mp4),
+        NotOffered(_) => NeedsHardware,
+        NeedsHardware => Hdr,
+        Hdr => DolbyVisionOnly,
+        DolbyVisionOnly => Camera360,
+        Camera360 => TooLongForGif,
+        TooLongForGif => return None,
+    })
+}
+
+#[test]
+fn every_loss_has_words_of_its_own() {
+    set_language("en");
+    let mut said = Vec::new();
+    for loss in std::iter::successors(Some(Loss::Cover), |&loss| next_loss(loss)) {
+        let id = loss_id(loss);
+        assert!(!said.contains(&id), "{loss:?} says {id}");
+        assert!(t(id).contains("{count}"), "{loss:?}: {}", t(id));
+        said.push(id);
+    }
+}
+
+#[test]
+fn every_refusal_has_words_of_its_own() {
+    set_language("en");
+    for refusal in std::iter::successors(Some(Refusal::Colours), next_refusal) {
+        let id = failure_id(&Failure::Refused(refusal.clone()));
+        // A format this build cannot write is not offered, so it is only met by chance.
+        let vague = matches!(refusal, Refusal::NotOffered(_));
+        assert_eq!(id == "convert_error", vague, "{refusal:?}: {id}");
+        assert_ne!(t(id), id, "{refusal:?}");
+    }
+}
+
+#[test]
+fn a_group_that_waits_for_the_card_says_so() {
+    let mut view = choosing();
+    view.groups = vec![Group {
+        formats: Vec::new(),
+        waiting: true,
+        ..group(Kind::Video, 1, Format::Mp4)
+    }];
+    view.can_start = false;
+    let panel = panel(view);
+    assert_eq!(says(&panel, "Getting ready…"), 1);
+    assert!(!ids(&panel).iter().any(|p| matches!(p, Part::Format(..))));
+}
+
+#[test]
+fn the_videos_copied_are_said_in_their_group() {
+    let copied = |count| {
+        let mut view = choosing();
+        view.groups[2].copied = count;
+        panel(view)
+    };
+    let panel = copied(3);
+    let blocks = panel.blocks();
+    let note = blocks.iter().find(|b| b.id == BlockId::Copied).unwrap();
+    assert_eq!(note.text, "Without loss: 3");
+    let at = |id| blocks.iter().find(|b| b.id == id).unwrap().rect.y;
+    assert!(at(BlockId::Copied) > at(BlockId::Quality(Kind::Video)));
+    assert!(at(BlockId::Copied) < at(BlockId::SaveIn));
+    assert!(!copied(0).blocks().iter().any(|b| b.id == BlockId::Copied));
+}
+
+#[test]
+fn the_end_says_what_was_encoded_without_the_card() {
+    let ended = |without_card| {
+        shown(&panel(done(Summary {
+            without_card,
+            ..summary()
+        })))
+    };
+    let text = "Encoded without the graphics card: 2".to_string();
+    assert!(ended(2).contains(&text));
+    assert!(!ended(0).iter().any(|t| t.starts_with("Encoded without")));
 }

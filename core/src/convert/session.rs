@@ -95,8 +95,8 @@ pub struct View {
     /// The destination cannot take the new files, as [`Session::start`] or the end of a batch
     /// found: another one is to be chosen.
     pub needs_folder: bool,
-    /// A folder is still being listed or, for a moment, resolved, or the destination is being
-    /// checked: nothing can be started until then.
+    /// A folder is still being listed or, for a moment, resolved, the graphics card is being asked
+    /// what it encodes, or the destination is being checked: nothing can be started until then.
     pub scanning: bool,
 }
 
@@ -106,6 +106,11 @@ pub struct Group {
     pub count: usize,
     pub formats: Vec<Format>,
     pub choice: Choice,
+    /// No format is offered yet: what the graphics card encodes is not known. Only videos wait.
+    pub waiting: bool,
+    /// How many of its files go into the chosen format without being encoded; 0 until all are
+    /// read.
+    pub copied: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +164,11 @@ pub struct Session {
     resolve_limit: Duration,
     state: State,
     capabilities: Option<Capabilities>,
+    /// What the graphics card encodes, asked once there is a video.
+    encoders: Option<EncoderCaps>,
+    asked_encoders: bool,
+    /// Set when the session goes: nothing waits for the answer about the card any more.
+    gone: Arc<AtomicBool>,
     /// Folders of originals nothing could be written into.
     blocked: HashSet<PathBuf>,
     /// See [`Session::set_lent_folders`].
@@ -172,6 +182,8 @@ pub struct Session {
     /// What the chosen formats lose, of the files read so far: counted as they arrive and again
     /// when a choice changes, as [`Session::view`] is called at each frame.
     warnings: Vec<Warning>,
+    /// How many of the videos read so far are copied, counted with `warnings`.
+    copied: usize,
 }
 
 enum State {
@@ -251,13 +263,40 @@ impl Session {
             resolve_limit: RESOLVE_LIMIT,
             state: State::Choosing,
             capabilities,
+            encoders: None,
+            asked_encoders: false,
+            gone: Arc::default(),
             blocked: HashSet::new(),
             lent: |_| false,
             asks: false,
             seeded: false,
             seen: false,
             warnings: Vec::new(),
+            copied: 0,
         }
+    }
+
+    /// Asks on another thread what the graphics card encodes, once, when the list has a video.
+    fn ask_encoders(&mut self) {
+        if self.asked_encoders || self.count(Kind::Video) == 0 {
+            return;
+        }
+        self.asked_encoders = true;
+        let (shared, writer) = (Arc::clone(&self.shared), Arc::clone(&self.writer));
+        let gone = Arc::clone(&self.gone);
+        let asking = spawn("convert encoders", move || {
+            let encoders = writer.encoders(&gone).unwrap_or_default();
+            lock(&shared.inbox).encoders = Some(encoders);
+            shared.wake();
+        });
+        if !asking {
+            self.encoders = Some(EncoderCaps::default());
+        }
+    }
+
+    /// Whether the videos of the list wait to be told what can be done with them.
+    fn awaits_encoders(&self) -> bool {
+        self.encoders.is_none() && self.count(Kind::Video) > 0
     }
 
     /// Calls `waker`, from any thread, when [`Session::poll`] has something to take in. It must
@@ -418,6 +457,11 @@ impl Session {
     /// first one, one the user added nothing to, and the one after a batch whose end was seen.
     /// A batch under way or being checked, and files that wait for a folder, stay.
     pub fn panel_opened(&mut self, current: Option<&Path>) {
+        // None found may be a computer that was too busy to answer.
+        if self.encoders == Some(EncoderCaps::default()) {
+            self.asked_encoders = false;
+            self.ask_encoders();
+        }
         let new = match &self.state {
             State::Running(_) => false,
             State::Done { unwritten, .. } => {
@@ -470,6 +514,7 @@ impl Session {
         self.asks = false;
         self.seeded = false;
         self.warnings.clear();
+        self.copied = 0;
     }
 
     /// What the files of `kind` become, when that format is offered.
@@ -670,8 +715,13 @@ impl Session {
             }
             (arrived, std::mem::take(&mut inbox.scans))
         };
+        let answer = lock(&self.shared.inbox).encoders.take();
+        let answered = answer.is_some();
+        if answered {
+            self.encoders = answer;
+        }
         // A header may have been taken in before it was known what the formats lose.
-        if arrived {
+        if arrived || answered {
             self.recount();
         }
         for scan in scans {
@@ -731,6 +781,11 @@ impl Session {
                     count,
                     formats: self.offered(kind),
                     choice: self.choice(kind),
+                    waiting: kind == Kind::Video && self.awaits_encoders(),
+                    copied: match kind {
+                        Kind::Video if self.all_read(kind) => self.copied,
+                        _ => 0,
+                    },
                 })
             })
             .collect();
@@ -767,14 +822,19 @@ impl Session {
     fn waiting(&self) -> bool {
         self.scanning > 0
             || self.checking.is_some()
+            || self.awaits_encoders()
             || self
                 .resolving
                 .iter()
                 .any(|waiting| !self.late(&waiting.call))
     }
 
-    fn finish(&mut self, summary: Summary) {
+    fn finish(&mut self, mut summary: Summary) {
         self.seen = false;
+        // With no card that could have done it there is nothing to tell.
+        if !self.encoders.is_some_and(|encoders| encoders.has_card()) {
+            summary.without_card = 0;
+        }
         // A retry would leave out the files that a cancel or a full disk never let start.
         let whole = !summary.cancelled
             && summary.left == 0
@@ -868,6 +928,10 @@ impl Session {
             kind,
             read: None,
         });
+        // Not for the others, which may be thousands.
+        if kind == Kind::Video {
+            self.ask_encoders();
+        }
         true
     }
 
@@ -892,7 +956,7 @@ impl Session {
     /// Keeps what the reader has found and counts what those files lose.
     fn take_read(&mut self) {
         let read = std::mem::take(&mut lock(&self.shared.inbox).read);
-        let choices = self.choices();
+        let chosen = self.chosen();
         for (id, facts) in read {
             // A file that is no longer listed has none. One that was being read when the looking
             // stopped and started again is read twice, and counted once.
@@ -900,11 +964,10 @@ impl Session {
                 && self.files[at].read.is_none()
             {
                 self.files[at].read = Some(facts);
-                count_losses(
-                    &mut self.warnings,
+                count(
+                    (&mut self.warnings, &mut self.copied),
                     &self.files[at],
-                    &choices,
-                    self.capabilities.as_ref(),
+                    &chosen,
                     self.open.as_ref(),
                 );
             }
@@ -915,16 +978,32 @@ impl Session {
     fn recount(&mut self) {
         self.take_read();
         self.warnings.clear();
-        let choices = self.choices();
+        self.copied = 0;
+        let chosen = self.chosen();
         for file in &self.files {
-            count_losses(
-                &mut self.warnings,
+            count(
+                (&mut self.warnings, &mut self.copied),
                 file,
-                &choices,
-                self.capabilities.as_ref(),
+                &chosen,
                 self.open.as_ref(),
             );
         }
+    }
+
+    /// What the plans of the panel are made with.
+    fn chosen(&self) -> Planning {
+        Planning {
+            choices: self.choices(),
+            capabilities: self.capabilities.clone(),
+            encoders: self.encoders,
+        }
+    }
+
+    /// Whether every listed file of `kind` has been read, or could not be.
+    fn all_read(&self, kind: Kind) -> bool {
+        self.files
+            .iter()
+            .all(|file| file.kind != kind || file.read.is_some())
     }
 
     /// What each kind of file becomes.
@@ -941,6 +1020,9 @@ impl Session {
     }
 
     fn offered(&self, kind: Kind) -> Vec<Format> {
+        if kind == Kind::Video && self.encoders.is_none() {
+            return Vec::new();
+        }
         self.capabilities
             .as_ref()
             .map_or_else(Vec::new, |caps| caps.formats(kind))
@@ -983,39 +1065,49 @@ impl Session {
     }
 }
 
-/// Adds to `warnings` what the chosen format and quality lose of `file`, once it has been read.
-fn count_losses(
-    warnings: &mut Vec<Warning>,
+/// What the panel plans a file with, to say what becomes of it.
+struct Planning {
+    choices: Choices,
+    capabilities: Option<Capabilities>,
+    encoders: Option<EncoderCaps>,
+}
+
+/// Adds to `warnings` what the chosen format and quality lose of `file`, once it has been read,
+/// and to `copied` a video that needs no encoding.
+fn count(
+    (warnings, copied): (&mut Vec<Warning>, &mut usize),
     file: &Entry,
-    choices: &Choices,
-    capabilities: Option<&Capabilities>,
+    planning: &Planning,
     open: Option<&(Vec<OsString>, i64)>,
 ) {
-    let (Some(Some(facts)), Some(capabilities)) = (&file.read, capabilities) else {
+    let (Some(Some(facts)), Some(capabilities)) = (&file.read, &planning.capabilities) else {
         return;
     };
-    let choice = match file.kind {
-        Kind::Audio => choices.audio,
-        Kind::Picture => choices.picture,
-        Kind::Video => choices.video,
+    let (choice, encoders) = match file.kind {
+        Kind::Audio => (planning.choices.audio, EncoderCaps::default()),
+        Kind::Picture => (planning.choices.picture, EncoderCaps::default()),
+        Kind::Video => match planning.encoders {
+            Some(encoders) => (planning.choices.video, encoders),
+            None => return,
+        },
     };
     let heard = open
         .filter(|(keys, _)| keys.contains(&file.key))
         .map(|&(_, stream)| stream);
-    // No format of video is offered yet, so the graphics card is not asked about.
-    let encoders = EncoderCaps::default();
     let Plan::Work(work) = plan_media(facts, choice, capabilities, &encoders, heard) else {
         return;
     };
     for loss in work.lost {
         Warning::count(warnings, loss);
     }
+    *copied += usize::from(matches!(&work.task, Task::Video(plan) if plan.copies_all()));
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         // The application is not woken for a session that is gone.
         self.shared.events.set_waker(|| {});
+        self.gone.store(true, Ordering::SeqCst);
         self.stop_looking();
         // A batch that is running is dropped with the state: cancelled, and waited for briefly.
     }

@@ -34,6 +34,8 @@ pub(super) struct Shared {
 #[derive(Default)]
 pub(super) struct Inbox {
     pub(super) capabilities: Option<Capabilities>,
+    /// What the graphics card encodes, when an answer has come.
+    pub(super) encoders: Option<EncoderCaps>,
     pub(super) scans: Vec<Scan>,
     /// What was found in a file; nothing when it could not be read.
     pub(super) read: Vec<(u64, Option<MediaFacts>)>,
@@ -242,10 +244,12 @@ fn read_headers(shared: &Shared, mpv: &Arc<MpvLib>, stop: &AtomicBool) {
             Err(_) if stop.load(Ordering::SeqCst) => return,
             Err(_) => None,
         };
-        // Only a file that may lose something changes what is shown.
-        let news = facts
-            .as_ref()
-            .is_some_and(|facts| may_lose(facts, kind, &capabilities));
+        // Only a file that may lose something changes what is shown, and any video: whether it is
+        // copied is said once all are read.
+        let news = kind == Kind::Video
+            || facts
+                .as_ref()
+                .is_some_and(|facts| may_lose(facts, kind, &capabilities));
         lock(&shared.inbox).read.push((id, facts));
         if news {
             shared.wake();

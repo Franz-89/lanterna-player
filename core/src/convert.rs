@@ -92,7 +92,6 @@ impl Capabilities {
     /// The formats offered for files of `kind`: only what works today.
     pub fn formats(&self, kind: Kind) -> Vec<Format> {
         match kind {
-            // Of the formats of a video only those of its sound can be written yet.
             Kind::Audio | Kind::Video => Format::all_for(kind)
                 .iter()
                 .copied()
@@ -114,6 +113,13 @@ impl Capabilities {
             // Both depths, which of the two depending on the source.
             Format::Wav => (&["pcm_s16le", "pcm_s24le"], "wav"),
             Format::Aiff => (&["pcm_s16be", "pcm_s24be"], "aiff"),
+            // The sound that is not copied; for the picture there may be the graphics card.
+            Format::Mp4 => (&["aac"], "mp4"),
+            Format::Mkv => (&["aac"], "matroska"),
+            Format::Mov => (&["aac"], "mov"),
+            // AV1 by the processor wherever the picture is not copied.
+            Format::WebM => (&["libopus", "libsvtav1"], "webm"),
+            Format::Gif => (&["gif"], "gif"),
             _ => return false,
         };
         encoders.iter().all(|&name| self.encoders.contains(name)) && self.muxers.contains(muxer)

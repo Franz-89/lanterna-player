@@ -34,6 +34,8 @@ pub(crate) fn test_panel(phase: Phase, height: f32) -> ConvertPanel {
                 format: Format::Wav,
                 quality: Quality::High,
             },
+            waiting: false,
+            copied: 0,
         }],
         destination: Destination::Beside,
         warnings: Vec::new(),

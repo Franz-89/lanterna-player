@@ -27,14 +27,14 @@ pub(super) fn failure_id(failure: &Failure) -> &'static str {
             Refusal::NoSound => "convert_no_sound",
             Refusal::Protected => "convert_protected",
             Refusal::Network => "convert_local_only",
-            // Videos are not offered yet, so their reasons have no words.
-            Refusal::NotOffered(_)
-            | Refusal::NeedsHardware
-            | Refusal::Hdr
-            | Refusal::DolbyVisionOnly
-            | Refusal::Camera360
-            | Refusal::TooLongForGif
-            | Refusal::Colours => "convert_error",
+            Refusal::NeedsHardware => "convert_no_hardware",
+            Refusal::Hdr => "convert_hdr_refused",
+            Refusal::DolbyVisionOnly => "convert_dolby_refused",
+            Refusal::Camera360 => "convert_camera_360",
+            Refusal::TooLongForGif => "convert_gif_too_long",
+            Refusal::Colours => "convert_colours_refused",
+            // A format the build cannot write is not offered.
+            Refusal::NotOffered(_) => "convert_error",
         },
         Failure::Missing => "convert_file_missing",
         Failure::DiskFull => "convert_disk_full",
@@ -48,17 +48,17 @@ pub(super) fn loss_id(loss: Loss) -> &'static str {
     match loss {
         Loss::Cover => "convert_lost_cover",
         Loss::Chapters => "convert_lost_chapters",
-        // A fold into fewer channels has its own text; those only a video has do not yet.
         Loss::Channels => "convert_lost_channels",
-        Loss::Tags
-        | Loss::OtherVideos
-        | Loss::DolbyVision
-        | Loss::SubtitleStyle
-        | Loss::PictureSubtitles
-        | Loss::Subtitles
-        | Loss::Spherical
-        | Loss::Data
-        | Loss::Forced => "convert_lost_tags",
+        Loss::Tags => "convert_lost_tags",
+        Loss::OtherVideos => "convert_lost_other_videos",
+        Loss::DolbyVision => "convert_lost_dolby_vision",
+        Loss::SubtitleStyle => "convert_lost_subtitle_style",
+        Loss::PictureSubtitles => "convert_lost_picture_subtitles",
+        Loss::Subtitles => "convert_lost_subtitles",
+        Loss::Spherical => "convert_lost_360",
+        Loss::Forced => "convert_lost_forced",
+        Loss::Data => "convert_lost_camera_data",
+        Loss::Hdr => "convert_lost_hdr",
     }
 }
 
@@ -91,23 +91,39 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_again",
         "convert_audio",
         "convert_beside",
+        "convert_camera_360",
         "convert_cannot_write",
         "convert_choose_folder",
+        "convert_colours_refused",
+        "convert_copied",
         "convert_disk_full",
+        "convert_dolby_refused",
         "convert_done",
         "convert_empty",
         "convert_error",
         "convert_failed",
         "convert_file_missing",
+        "convert_gif_too_long",
+        "convert_hdr_refused",
         "convert_high",
         "convert_left",
         "convert_local_only",
+        "convert_lost_360",
+        "convert_lost_camera_data",
         "convert_lost_channels",
         "convert_lost_chapters",
         "convert_lost_cover",
+        "convert_lost_dolby_vision",
+        "convert_lost_forced",
+        "convert_lost_hdr",
+        "convert_lost_other_videos",
+        "convert_lost_picture_subtitles",
+        "convert_lost_subtitle_style",
+        "convert_lost_subtitles",
         "convert_lost_tags",
         "convert_medium",
         "convert_more",
+        "convert_no_hardware",
         "convert_no_sound",
         "convert_not_smaller",
         "convert_nothing_to_write",
@@ -125,6 +141,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_title",
         "convert_unreadable",
         "convert_videos",
+        "convert_without_card",
         "edit_auto_white",
         "edit_black",
         "edit_channel_all",
