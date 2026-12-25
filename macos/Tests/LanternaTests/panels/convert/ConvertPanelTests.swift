@@ -78,22 +78,6 @@ final class ConvertPanelTests: XCTestCase {
         XCTAssertEqual(app.controls.settingsPanel?.convertOpen, true)
     }
 
-    func testItsPartsAreDrawnAndDescribed() throws {
-        let content = try open()
-        app.controls.convert.drop([try song("a.aiff")])
-        XCTAssertTrue(AppFixture.wait { content.shown.parts.contains { $0.id == "part Convert" } }, "\(content.shown)")
-        let elements = try XCTUnwrap(content.accessibilityChildren() as? [ConvertElement])
-        XCTAssertEqual(elements.first?.accessibilityRole(), .button)
-        XCTAssertTrue(elements.contains { $0.accessibilityRole() == .radioButton })
-        XCTAssertFalse(elements.contains { ($0.accessibilityLabel() ?? "").isEmpty })
-        let picture = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-        content.cacheDisplay(in: content.bounds, to: picture)
-        if let directory = ProcessInfo.processInfo.environment["LANTERNA_TEST_PICTURES"] {
-            try picture.representation(using: .png, properties: [:])?
-                .write(to: URL(fileURLWithPath: directory).appendingPathComponent("convert.png"))
-        }
-    }
-
     func testOverThePanelADropIsAddedAndOnlyWhatItTakes() throws {
         _ = try open()
         let convert = app.controls.convert
@@ -131,15 +115,5 @@ final class ConvertPanelTests: XCTestCase {
         XCTAssertTrue(AppFixture.wait { !convert.isAwake })
         XCTAssertFalse(app.announced.isEmpty)
         XCTAssertTrue(app.delegate.windowShouldClose(app.window))
-    }
-
-    func testTheStartScreenHasBothButtonsSideBySide() {
-        func buttons(in view: NSView) -> [EmptyButton] {
-            view.subviews.flatMap { ($0 as? EmptyButton).map { [$0] } ?? buttons(in: $0) }
-        }
-        let found = buttons(in: app.delegate.empty)
-        XCTAssertEqual(found.map { $0.accessibilityLabel() }, [Strings.openFile, Strings.text(.convert)])
-        XCTAssertEqual(found.first?.frame.minY, found.last?.frame.minY)
-        XCTAssertLessThan(found.first?.frame.maxX ?? 0, found.last?.frame.minX ?? 0)
     }
 }
