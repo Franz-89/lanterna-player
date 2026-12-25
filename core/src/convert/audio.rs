@@ -114,9 +114,11 @@ pub(crate) fn sound_args(
         Format::Ogg => high && *codec == AudioCodec::Vorbis,
         Format::Flac => *codec == AudioCodec::Flac,
         Format::Alac => is_alac(codec),
-        Format::Wav => track.codec_name == pcm,
+        Format::Wav => *codec == AudioCodec::Pcm && track.codec_name == pcm,
         // AIFF does not say every layout, so a copy could move channels.
-        Format::Aiff => track.codec_name == pcm && placed.filter.is_none(),
+        Format::Aiff => {
+            *codec == AudioCodec::Pcm && track.codec_name == pcm && placed.filter.is_none()
+        }
         _ => false,
     };
     // A copy of these cannot be given the silence of a late start, and each has an encoder that
@@ -466,7 +468,13 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     {
         return Plan::Skip(Skip::SameFormat);
     }
-    let mut sound = sound_args(sound_facts, &track.codec, track.channels, choice, format);
+    let hidden = facts
+        .video_facts
+        .copy_shows_more(sound_facts.ff_index, format);
+    // Of a codec no format holds, nothing is copied.
+    let unheld = AudioCodec::Other(String::new());
+    let codec = if hidden { &unheld } else { &track.codec };
+    let mut sound = sound_args(sound_facts, codec, track.channels, choice, format);
     let delay = sound_facts.delay;
     if !sound.copied && !delay.is_zero() {
         delayed(&mut sound.args, delay);

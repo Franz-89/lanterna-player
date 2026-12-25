@@ -3309,15 +3309,16 @@ fn picture_times(ffmpeg: &Path, path: &Path) -> Vec<f64> {
             "showinfo",
             "-fps_mode",
             "passthrough",
-            // Not the frame rate: pictures closer together than that would stop the encoder.
+            // Not the frame rate: pictures closer together than that would stop the encoder. MJPEG stops
+            // at two of one time too.
             "-enc_time_base:v",
             "demux",
         ])
         .args([
             "-c:v",
-            "mjpeg",
+            "png",
             "-pix_fmt",
-            "yuvj420p",
+            "rgb24",
             "-f",
             "image2pipe",
             "pipe:1",
@@ -4601,6 +4602,158 @@ fn what_was_cut_out_of_a_clip_does_not_come_back() {
                     assert!(picture(&ffmpeg, &made, 40, &scratch) == shown, "{what}");
                 }
             }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// The boxes of `bytes` one after the other: the kind of each, and all of it.
+fn boxes(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + 8 <= bytes.len() {
+        let size = number(bytes, at) as usize;
+        found.push((
+            bytes[at + 4..at + 8].try_into().unwrap(),
+            &bytes[at..at + size],
+        ));
+        at += size;
+    }
+    found
+}
+
+fn number(bytes: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap())
+}
+
+fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let size = (body.len() as u32 + 8).to_be_bytes();
+    [&size[..], kind, body].concat()
+}
+
+/// The MP4 or MOV file `whole` with other edit lists in its tracks, as an editor writes them that keeps
+/// what it cuts: it shows only `parts`, a start and a length in seconds each. The header of `whole` is at
+/// its end, so that no sample moves.
+fn showing(whole: &Path, parts: &[(f64, f64)], path: &Path) {
+    let inner = |bytes: &[u8], kind: &[u8; 4]| {
+        let found = boxes(&bytes[8..]).into_iter().find(|b| &b.0 == kind);
+        found.map(|b| b.1.to_vec())
+    };
+    let bytes = fs::read(whole).unwrap();
+    let mut out = Vec::new();
+    for (kind, all) in boxes(&bytes) {
+        if &kind != b"moov" {
+            out.extend(all);
+            continue;
+        }
+        let scale = number(&inner(all, b"mvhd").unwrap(), 20);
+        let seconds: f64 = parts.iter().map(|part| part.1).sum();
+        let length = ((seconds * f64::from(scale)) as u32).to_be_bytes();
+        let mut moov = Vec::new();
+        for (kind, all) in boxes(&all[8..]) {
+            let mut all = all.to_vec();
+            if &kind == b"mvhd" {
+                all[24..28].copy_from_slice(&length);
+            }
+            if &kind == b"trak" {
+                let clock = inner(&inner(&all, b"mdia").unwrap(), b"mdhd").unwrap();
+                let ticks = f64::from(number(&clock, 20));
+                // What the only part of the whole one starts with is for the decoder.
+                let elst = inner(&inner(&all, b"edts").unwrap(), b"elst").unwrap();
+                let first = f64::from(number(&elst, elst.len() - 8));
+                let mut list = [0u32.to_be_bytes(), (parts.len() as u32).to_be_bytes()].concat();
+                for (start, seconds) in parts {
+                    let length = (seconds * f64::from(scale)) as u32;
+                    let row = [length, (first + start * ticks) as u32, 0x1_0000];
+                    list.extend(row.iter().flat_map(|n| n.to_be_bytes()));
+                }
+                let edts = boxed(b"edts", &boxed(b"elst", &list));
+                let mut trak = Vec::new();
+                for (kind, all) in boxes(&all[8..]) {
+                    match &kind {
+                        b"tkhd" => trak.extend([&all[..28], &length, &all[32..], &edts].concat()),
+                        b"edts" => {}
+                        _ => trak.extend(all),
+                    }
+                }
+                all = boxed(b"trak", &trak);
+            }
+            moov.extend(all);
+        }
+        out.extend(boxed(b"moov", &moov));
+    }
+    fs::write(path, out).unwrap();
+}
+
+/// A clip of which several parts are shown, with something cut out between them or not: no copy says
+/// that, in any format, as it brings back what a decoder is given before each part.
+#[test]
+fn a_clip_of_several_parts_is_as_long_as_they_are() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let six = [0.2, 0.68, 1.16, 1.64, 2.12, 2.6].map(|start| (start, 0.2));
+        // Written again with their headers at the end, and sound of the rate it is measured by.
+        let av1 = moving(&ffmpeg, dir.path(), "aac");
+        let wholes =
+            [("hevc", fixture("upright-bframes.mov")), ("av1", av1)].map(|(name, file)| {
+                let whole = dir.path().join(name).with_extension("mp4");
+                let args = ["-c:v", "copy", "-c:a", "aac", "-ar", "48000"];
+                run(&ffmpeg, &file, &args, &whole);
+                whole
+            });
+        let mut wrong = Vec::new();
+        for whole in &wholes {
+            for (name, parts, pictures) in [
+                ("middle", &[(0.0, 1.0), (2.0, 1.0)][..], 50),
+                ("touching", &[(0.0, 1.0), (1.0, 1.0)], 50),
+                ("six", &six, 30),
+            ] {
+                let stem = whole.file_stem().unwrap().to_string_lossy();
+                let source = dir.path().join(format!("{stem}-{name}.mov"));
+                showing(whole, parts, &source);
+                let files = std::slice::from_ref(&source);
+                for format in [Format::Mkv, Format::Mp4, Format::M4a] {
+                    let out = tempfile::tempdir().unwrap();
+                    let summary = videos(&ffmpeg, &lib, files, format, Quality::High, out.path());
+                    let Some(made) = only_made(&summary, format) else {
+                        continue;
+                    };
+                    let seconds = f64::from(pictures) / 25.0;
+                    let sound = length_and_onset(&ffmpeg, &made).0;
+                    if (sound - seconds).abs() > 0.06 {
+                        wrong.push(format!(
+                            "{stem} {name} to {format:?}: {sound} s of {seconds}"
+                        ));
+                    }
+                    if format == Format::M4a {
+                        continue;
+                    }
+                    let times = picture_times(&ffmpeg, &made);
+                    // `ffmpeg` gives pictures around a joint in a source with B-frames times up to three
+                    // pictures late: none goes back, and none is lost.
+                    let even = times
+                        .windows(2)
+                        .all(|t| (-0.001..0.17).contains(&(t[1] - t[0])));
+                    let ends = (times[times.len() - 1] - times[0] + 0.04 - seconds).abs() < 0.13;
+                    if times.len() != pictures as usize || !even || !ends {
+                        wrong.push(format!(
+                            "{stem} {name} to {format:?}: {} pictures of {pictures}: {times:?}",
+                            times.len()
+                        ));
+                    }
+                }
+            }
+        }
+        // A file of sound alone has such a list too.
+        let (sound, source) = (dir.path().join("sound.mp4"), dir.path().join("spoken.mp4"));
+        run(&ffmpeg, &wholes[1], &["-vn", "-c", "copy"], &sound);
+        showing(&sound, &[(0.0, 1.0), (2.0, 1.0)], &source);
+        let files = std::slice::from_ref(&source);
+        let out = tempfile::tempdir().unwrap();
+        let summary = videos(&ffmpeg, &lib, files, Format::Mkv, Quality::High, out.path());
+        let seconds = length_and_onset(&ffmpeg, &summary.made[0]).0;
+        if (seconds - 2.0).abs() > 0.06 {
+            wrong.push(format!("sound alone: {seconds} s of 2"));
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     });

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Failure, Refusal};
+use super::{Failure, Format, Refusal};
 use crate::cast::media::{CastMedia, Container};
 use crate::engine::mpv::{Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::error::CoreError;
@@ -128,12 +128,27 @@ pub struct VideoFacts {
     /// Of MP4 and MOV; other containers' are not known.
     pub data: DataTracks,
     /// The stream numbers of the videos and sound tracks of which the file holds more than it shows, as
-    /// a clip cut on a phone does. MP4 and MOV only.
+    /// a clip cut on a phone does, of one part each. MP4 and MOV only, with or without a picture.
     pub cut: Vec<i64>,
+    /// Of those shown in several parts, and of those that do not say clearly what is shown.
+    pub in_parts: Vec<i64>,
     /// The pictures of the file beside [`MediaFacts::cover`].
     pub more_pictures: Vec<Cover>,
     /// The stream numbers of the subtitles marked as forced.
     pub forced_subtitles: Vec<i64>,
+}
+
+impl VideoFacts {
+    /// Whether a copy of `stream` into `format` would bring back what the file does not show. Only the
+    /// likes of MP4 say which part of a track is shown; of a track of several no copy is right, as it
+    /// repeats before each part what a decoder needs there.
+    pub(super) fn copy_shows_more(&self, stream: i64, format: Format) -> bool {
+        let says = matches!(
+            format,
+            Format::Mp4 | Format::Mov | Format::M4a | Format::Alac
+        );
+        self.in_parts.contains(&stream) || !says && self.cut.contains(&stream)
+    }
 }
 
 pub use data::DataTracks;
@@ -626,6 +641,13 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
         .extension()
         .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
+    if facts.media.container == Container::Mp4
+        && let Ok(mut file) = fs::File::open(path)
+    {
+        let hidden = edits::hidden(&mut file, facts.bytes);
+        video.cut = hidden.cut;
+        video.in_parts = hidden.in_parts;
+    }
     if facts.media.video.is_none() {
         return;
     }
@@ -643,7 +665,6 @@ fn file_facts(facts: &mut MediaFacts, path: &Path) {
         && let Ok(mut file) = fs::File::open(path)
     {
         video.data = data::tracks(&mut file, facts.bytes);
-        video.cut = edits::cut(&mut file, facts.bytes);
     }
     if matches!(facts.media.container, Container::Matroska | Container::WebM)
         && let Ok(mut file) = fs::File::open(path)

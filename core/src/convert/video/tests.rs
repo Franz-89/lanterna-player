@@ -1224,7 +1224,7 @@ fn what_was_cut_out_is_not_copied_into_a_format_that_would_show_it() {
     let mut facts = of_codec(VideoCodec::Av1);
     facts.media.container = Container::Mp4;
     add_sound(&mut facts, AudioCodec::Opus, "opus");
-    let of = |cut: &[i64]| {
+    let of = |facts: &MediaFacts, cut: &[i64]| {
         let mut facts = facts.clone();
         facts.video_facts.cut = cut.to_vec();
         [Format::Mp4, Format::Mkv, Format::Mov, Format::WebM].map(|format| {
@@ -1245,11 +1245,18 @@ fn what_was_cut_out_is_not_copied_into_a_format_that_would_show_it() {
         .map(|(picture, sound)| (picture.to_string(), sound.to_vec()))
     };
     let whole = expect(("copy", [true, true]), ("copy", [false, true]));
-    assert_eq!(of(&[]), whole);
+    assert_eq!(of(&facts, &[]), whole);
     let picture = expect(("h264_amf", [true, true]), ("svt", [false, true]));
-    assert_eq!(of(&[0]), picture);
+    assert_eq!(of(&facts, &[0]), picture);
     let sound = expect(("copy", [true, false]), ("copy", [false, false]));
-    assert_eq!(of(&[2]), sound);
+    assert_eq!(of(&facts, &[2]), sound);
+    // One of several parts is copied nowhere.
+    facts.video_facts.in_parts = vec![0, 1, 2];
+    let parts = ["h264_amf", "h264_amf", "h264_amf", "svt"];
+    assert_eq!(
+        of(&facts, &[]),
+        parts.map(|name| (name.into(), vec![false; 2]))
+    );
 
     // What has no loss is given none.
     for (codec, name) in [
