@@ -258,6 +258,8 @@ pub fn text_ids() -> &'static [&'static str] {
         "setting_auto_next_hint",
         "setting_auto_update",
         "setting_auto_update_hint",
+        "setting_cast_auto_search",
+        "setting_cast_auto_search_hint",
         "setting_cast_quality",
         "setting_cast_quality_hint",
         "setting_graphics_card",

@@ -24,6 +24,7 @@ RULES:
 - Interface language options come from core `ui_language::UI_LANGUAGES`; index 0 = automatic (`uiLanguage = nil`).
 - No automatic-update rows (no updater on Mac), no processor-check row: translation needs an Apple chip (`mac_translation_needs_apple_chip`).
 - Speech/translation rows show the effective choice for this Mac's hardware (`HardwareState`), with a reason when a model is unavailable; choosing the shown Automatic replaces a saved model that cannot run (core `Control::Segmented.stored`).
+- `castAutoSearch` is a switch above `castQuality` for `castAutoSearch` (mirrored field); a change calls `CastController.autoSearchChanged` through `settingChanged` (features/cast-ui-macos).
 - `saveSubtitles` is a switch right after `translateAuto` for `saveSubtitlesNextToVideo` (mirrored field); it needs no `settingChanged` side effect.
 - Options that cannot be chosen are dimmed, skipped when stepping and take no pointer; PageUp, PageDown, Home and End scroll the panels.
 GOTCHAS:

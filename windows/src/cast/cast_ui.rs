@@ -81,7 +81,7 @@ impl App {
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_CAST_SEARCH, SEARCH_EVERY_MS, None);
         }
-        if !self.cast_active() && !self.shutting_down {
+        if self.settings.cast_auto_search && !self.cast_active() && !self.shutting_down {
             self.search_for_tvs();
         }
     }
@@ -96,9 +96,10 @@ impl App {
         });
     }
 
-    /// The list is about to open: search again unless the last search is recent.
+    /// The list is about to open: search again unless the last search is recent. The context menu also opens for
+    /// other reasons than casting, so it searches only when Lanterna may look for TVs by itself.
     pub(crate) fn search_before_menu(&mut self, from_button: bool) {
-        if self.cast_active() {
+        if self.cast_active() || !(from_button || self.settings.cast_auto_search) {
             return;
         }
         let age = if from_button {
@@ -124,6 +125,7 @@ impl App {
                 .collect(),
             casting: self.cast_active(),
             searching: self.cast.mode.tvs.is_searching(),
+            never_searched: self.cast.mode.tvs.never_searched(),
         }
     }
 

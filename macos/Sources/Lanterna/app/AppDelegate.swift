@@ -252,6 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 systemRecents.clear()
             }
         case .clearerDialogue: controls.clearerDialogueNotice()
+        case .castAutoSearch: controls.cast.autoSearchChanged()
         case .windowSize:
             // The open video takes the new size; a model keeps the window as the user has it.
             guard controls.hasMedia, let info = controls.info, info.profile.renderer != .model else { break }

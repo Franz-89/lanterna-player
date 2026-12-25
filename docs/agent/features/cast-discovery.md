@@ -31,7 +31,7 @@ RULES:
 GOTCHAS:
 - `host_ip` only accepts an IPv4 literal host in the stored location; a name makes the probe skip that TV.
 - A TV without a UDN is never remembered (identity would be the URL, which changes).
-- Search timing (first search after launch, every 5 min, refresh before a list opens) is per app, not in core.
+- Search timing (first search after launch, every 5 min, refresh before a list opens) is per app, not in core. `Settings::cast_auto_search` off stops every search the user did not ask for; the remembered TVs are not contacted either, because only a search probes them.
 CHANGE: new TV quirk → `core/src/cast/device.rs` (table) + `core/src/cast/device/tests.rs`; new search rule → `discovery.rs` + `discovery/tests.rs`; adapter filter → the app's own card.
 - verify: `cargo test -p lanterna-core cast::discovery cast::device`
 SEE: features/cast-session, features/cast-http-transcode (uses `DeviceProfile` in `decide`), integrations/dlna-upnp (SSDP, description, SOAP), features/cast-ui-windows, features/cast-ui-macos, features/cast-ui-linux, features/settings-core

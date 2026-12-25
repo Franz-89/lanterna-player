@@ -44,7 +44,7 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
     /// The cast button is shown: a TV is known and a file is loaded.
     var isAvailable: Bool { controls.hasMedia && !snapshot.devices.isEmpty }
 
-    var menuState: CastMenuState { CastMenuState(devices: snapshot.devices, casting: isActive, searching: snapshot.searching) }
+    var menuState: CastMenuState { CastMenuState(devices: snapshot.devices, casting: isActive, searching: snapshot.searching, neverSearched: lastSearch == nil) }
 
     // MARK: Search
 
@@ -62,12 +62,12 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
 
     private func searchTimerFired() {
         searchPeriodically()
-        if !isActive { search() }
+        if controls.castAutoSearch, !isActive { search() }
     }
 
     private func searchPeriodically() {
         searchTimer = Timer.scheduledTimer(withTimeInterval: Self.searchEvery, repeats: true) { [weak self] _ in
-            guard let self, !isActive else { return }
+            guard let self, controls.castAutoSearch, !isActive else { return }
             search()
         }
     }
@@ -79,9 +79,14 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         if searchTimer == nil { searchPeriodically() }
     }
 
-    /// Whether a search may run without the user asking for casting: one ran already, or a TV is remembered, so
-    /// macOS has asked about the local network.
-    var maySearchUnasked: Bool { lastSearch != nil || !controls.rememberedTvs.isEmpty }
+    /// Whether a search may run without the user asking for casting: the setting allows it, and one ran already or a
+    /// TV is remembered, so macOS has asked about the local network.
+    var maySearchUnasked: Bool { controls.castAutoSearch && (lastSearch != nil || !controls.rememberedTvs.isEmpty) }
+
+    /// The setting that lets Lanterna look for TVs by itself changed: turned on, it looks at once.
+    func autoSearchChanged() {
+        if controls.castAutoSearch, !isActive { search() }
+    }
 
     var searchesPeriodically: Bool { searchTimer?.isValid == true && (searchTimer?.timeInterval ?? 0) > 0 }
 
