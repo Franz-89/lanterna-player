@@ -5,9 +5,9 @@ description: The Mac side of the transcript of an audio file - the bridge that h
 tags: [speech, transcript, macos, panel, audio, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T02:05:49+01:00
+timestamp: 2026-12-25T02:12:38+01:00
 covers: [macos/ffi/src/transcript.rs, macos/ffi/src/transcript/**, macos/Sources/Lanterna/transcript/**, macos/Tests/LanternaTests/transcript/**]
-src_hash: 81953a4121ea
+src_hash: 62fadf4d983f
 ---
 PURPOSE: show and drive the transcript (features/transcript) on macOS, under the compact audio player (features/audio-mode).
 ENTRY: `macos/ffi/src/transcript.rs` (`Transcription`: the core `Controller` with the rules of core `transcript::shell`; `Panel`: core `TranscriptPanel`; `SpeechController::transcript_*`; records `TranscriptSnapshot`, `TranscriptCommand`; callback `TextMeasurer`)
