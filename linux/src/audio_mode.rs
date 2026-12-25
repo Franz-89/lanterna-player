@@ -114,10 +114,14 @@ pub fn open_panel_height(remembered: Option<u32>, screen: Option<i32>, top: i32)
     )
 }
 
-/// The panel height to remember from a window `height` tall: none before the window has had the
-/// asked height (`settled`), nor for one too low to be a choice.
-pub fn user_panel_height(height: i32, top: i32, settled: bool) -> Option<u32> {
-    Some(panel_room(height, top)).filter(|h| settled && *h >= theme::AUDIO_PANEL_MIN_H)
+/// The panel height to remember from a window `height` tall on a `screen` tall: none before the
+/// window has had the asked height (`settled`), nor for one too low to be a choice, nor for one
+/// past the room the panel is asked within. That is a full-screen or maximized window whose size
+/// came a frame apart from its state.
+pub fn user_panel_height(height: i32, top: i32, settled: bool, screen: Option<i32>) -> Option<u32> {
+    let most = screen.map(|h| panel_room(h - theme::WORK_MARGIN_H, top));
+    Some(panel_room(height, top))
+        .filter(|h| settled && *h >= theme::AUDIO_PANEL_MIN_H && most.is_none_or(|most| *h <= most))
 }
 
 /// The panel is open (it shows only in the compact window, not in full screen).
@@ -360,11 +364,12 @@ pub fn hold_audio_size(window: &adw::ApplicationWindow, header: &adw::HeaderBar)
     if !audio_panel_open() || is_tiled(window) {
         return;
     }
+    let screen = monitor_size(window).map(|m| m.1);
     AUDIO.with(|a| {
         let mut a = a.borrow_mut();
         if a.asked == Some(h) {
             a.settled = true;
-        } else if let Some(height) = user_panel_height(h, top, a.settled) {
+        } else if let Some(height) = user_panel_height(h, top, a.settled, screen) {
             a.panel_height = Some(height);
         }
     });

@@ -331,7 +331,8 @@ impl Inner {
     pub(crate) fn toggle_transcript_panel(self: &Rc<Self>) {
         if audio_mode::audio_panel_open() {
             self.close_transcript_panel();
-        } else if audio_mode::audio_compact(&self.window) {
+        } else {
+            // Full screen and a maximized window take the new size when they end.
             self.set_transcript_panel(true);
         }
     }

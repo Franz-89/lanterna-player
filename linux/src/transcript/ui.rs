@@ -212,6 +212,8 @@ impl Inner {
 
     /// The pointer moved, or left the panel or the window (`None`).
     pub(crate) fn transcript_hover(self: &Rc<Self>, at: Option<(f32, f32)>) {
+        // Under Settings or the playlist the panel takes no pointer.
+        let at = at.filter(|_| !self.panel_open());
         let point = at.and_then(|(x, y)| self.transcript_point(x, y));
         let widget: gtk::Widget = self.layer.clone().upcast();
         let Some((old, hot, on_message)) = self.layer.read(|m| {
@@ -303,6 +305,8 @@ impl Inner {
         // Neither a click that pauses nor a drag of the window.
         gesture.set_state(gtk::EventSequenceState::Claimed);
         self.cancel_click();
+        // The keys are the player's again, also after a press on nothing or on a button that is off.
+        self.focus_clear();
         self.layer.with(|m| {
             if let Some(view) = m.transcript.as_mut() {
                 view.model.pressed = view.model.hit(px, py);
@@ -414,6 +418,8 @@ impl Inner {
         if self.panel_open() || self.transcript_area().is_none() || self.transcript_has_keys() {
             return false;
         }
+        // The ring of the bar goes first: afterwards it would take the panel's with it.
+        self.focus_clear();
         let entered = self
             .transcript_view(|view, measure| {
                 view.model.key(PanelKey::Tab { backwards }, measure);
@@ -421,7 +427,6 @@ impl Inner {
             })
             .unwrap_or(false);
         if entered {
-            self.focus_clear();
             self.transcript_changed();
         }
         entered

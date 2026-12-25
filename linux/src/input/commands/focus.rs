@@ -2,11 +2,22 @@
 
 use super::*;
 
+/// Tab from the stop `current` of the `len` of the bar goes on to the transcript panel, which is
+/// between the last stop and the first: past either end, and `backwards` with no ring.
+fn leaves_the_bar(current: Option<usize>, len: usize, backwards: bool) -> bool {
+    match (current, backwards) {
+        (Some(i), false) => i + 1 == len,
+        (Some(i), true) => i == 0,
+        (None, _) => backwards,
+    }
+}
+
 impl Inner {
     // ------------------------------------------------------------------ keyboard focus
 
-    /// Takes the focus ring off the control that has it.
+    /// Takes the focus ring off the control that has it, of the bar or of the transcript panel.
     pub(crate) fn focus_clear(self: &Rc<Self>) {
+        self.transcript_blur();
         let Some(id) = self.s.borrow_mut().focus.take() else {
             return;
         };
@@ -29,7 +40,6 @@ impl Inner {
             order.first()
         };
         let Some(&id) = end else { return false };
-        self.transcript_blur();
         self.focus_on(id);
         true
     }
@@ -60,13 +70,10 @@ impl Inner {
             .borrow()
             .focus
             .and_then(|f| order.iter().position(|id| *id == f));
-        // Past the last control of the bar (or back past the first) the keys go to the transcript
-        // panel, when it is on screen.
-        let edge = if backwards { 0 } else { order.len() - 1 };
-        if current == Some(edge) && self.transcript_enter(backwards) {
+        // The keys go to the transcript panel when it is on screen.
+        if leaves_the_bar(current, order.len(), backwards) && self.transcript_enter(backwards) {
             return;
         }
-        self.transcript_blur();
         let next = match (current, backwards) {
             (None, false) => 0,
             (None, true) => order.len() - 1,
@@ -76,3 +83,6 @@ impl Inner {
         self.focus_on(order[next]);
     }
 }
+
+#[cfg(test)]
+mod tests;

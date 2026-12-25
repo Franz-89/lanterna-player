@@ -40,9 +40,9 @@ fn an_open_panel_asks_for_its_height() {
     let room = 480 - theme::WORK_MARGIN_H - 47 - 160;
     assert_eq!(open_panel_height(Some(900), Some(480), 47), room as u32);
     // Only a height the user gave after the window took the asked one is theirs.
-    assert_eq!(user_panel_height(600, 47, true), Some(393));
-    assert_eq!(user_panel_height(600, 47, false), None);
-    assert_eq!(user_panel_height(250, 47, true), None);
+    assert_eq!(user_panel_height(600, 47, true, screen), Some(393));
+    assert_eq!(user_panel_height(600, 47, false, screen), None);
+    assert_eq!(user_panel_height(250, 47, true, screen), None);
 }
 
 #[test]
@@ -51,4 +51,16 @@ fn a_smaller_window_shrinks_the_panel() {
     assert_eq!(panel_room(400, 47), 193);
     assert_eq!(held_height(400, 47, true), None);
     assert_eq!(panel_room(150, 47), 0);
+}
+
+#[test]
+fn a_full_screen_or_maximized_height_is_not_the_users() {
+    // The window may be given such a height a frame before or after it says which state it is in.
+    let screen = Some(1080);
+    assert_eq!(user_panel_height(1080, 47, true, screen), None);
+    assert_eq!(user_panel_height(1048, 47, true, screen), None);
+    // The most the panel is ever asked with.
+    let most = 1080 - theme::WORK_MARGIN_H;
+    assert_eq!(user_panel_height(most, 47, true, screen), Some(777));
+    assert_eq!(user_panel_height(1080, 47, true, None), Some(873));
 }
