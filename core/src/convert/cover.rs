@@ -181,6 +181,57 @@ fn dimensions(image: &[u8]) -> (u32, u32) {
     (0, 0)
 }
 
+/// The picture that `-map stream` gives of `source`, taken out by a short run of `ffmpeg`; `None`
+/// when it could not be taken or is over [`LIMIT`].
+pub(crate) fn take(
+    program: &Path,
+    source: &Path,
+    stream: &str,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Option<Vec<u8>>, Failure> {
+    let mut args: Vec<OsString> = ["-nostdin", "-hide_banner", "-v", "error", "-i"]
+        .map(OsString::from)
+        .to_vec();
+    args.push(file_arg(source));
+    let rest = [
+        "-map",
+        stream,
+        "-c",
+        "copy",
+        "-frames:v",
+        "1",
+        "-f",
+        "image2pipe",
+        "pipe:1",
+    ];
+    args.extend(rest.map(OsString::from));
+    let read = |mut out: ChildStdout| {
+        let mut image = Vec::new();
+        out.by_ref().take(LIMIT + 1).read_to_end(&mut image)?;
+        io::copy(&mut out, &mut io::sink())?;
+        Ok(image)
+    };
+    // At the priority of the run that follows.
+    let taken = run_pipe_spawned(program, &args, timeout, cancel, read, |command| {
+        priority::lower_child(command);
+        let child = command.spawn()?;
+        children::adopt(&child);
+        Ok(child)
+    });
+    match taken {
+        Ok(image) if !image.is_empty() && image.len() as u64 <= LIMIT => Ok(Some(image)),
+        Err(e) if e == CANCELLED => Err(Failure::Cancelled),
+        // A source that cannot be read fails in the run that follows.
+        taken => {
+            if let Err(e) = taken {
+                log::warn!("convert: cannot take a picture out: {e}");
+            }
+            Ok(None)
+        }
+    }
+}
+
 /// What tells a picture from another, without keeping it: its length, a hash and its type.
 type Picked = (usize, u64, &'static str);
 
@@ -204,48 +255,12 @@ impl Pictures {
         timeout: Duration,
         cancel: &AtomicBool,
     ) -> Result<(Arc<[u8]>, bool), Failure> {
-        let mut args: Vec<OsString> = ["-nostdin", "-hide_banner", "-v", "error", "-i"]
-            .map(OsString::from)
-            .to_vec();
-        args.push(file_arg(source));
-        let rest = [
-            "-map",
-            &picture.stream,
-            "-c",
-            "copy",
-            "-frames:v",
-            "1",
-            "-f",
-            "image2pipe",
-            "pipe:1",
-        ];
-        args.extend(rest.map(OsString::from));
-        let read = |mut out: ChildStdout| {
-            let mut image = Vec::new();
-            out.by_ref().take(LIMIT + 1).read_to_end(&mut image)?;
-            io::copy(&mut out, &mut io::sink())?;
-            Ok(image)
-        };
-        // At the priority of the run that follows.
-        let taken = run_pipe_spawned(program, &args, timeout, cancel, read, |command| {
-            priority::lower_child(command);
-            let child = command.spawn()?;
-            children::adopt(&child);
-            Ok(child)
-        });
-        match taken {
-            Ok(image) if !image.is_empty() && image.len() as u64 <= LIMIT => {
-                Ok((self.remembered(image, picture.mime), true))
-            }
-            Err(e) if e == CANCELLED => Err(Failure::Cancelled),
-            // A source that cannot be read fails in the run that follows.
-            taken => {
-                if let Err(e) = taken {
-                    log::warn!("convert: cannot take a picture out: {e}");
-                }
-                Ok((NO_PICTURE.as_bytes().into(), false))
-            }
-        }
+        Ok(
+            match take(program, source, &picture.stream, timeout, cancel)? {
+                Some(image) => (self.remembered(image, picture.mime), true),
+                None => (NO_PICTURE.as_bytes().into(), false),
+            },
+        )
     }
 
     fn remembered(&self, image: Vec<u8>, mime: &'static str) -> Arc<[u8]> {

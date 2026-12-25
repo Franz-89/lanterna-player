@@ -17,6 +17,7 @@ use crate::convert::plan::{Plan, plan_media};
 use crate::convert::read::{MediaFacts, Reader};
 use crate::convert::{Capabilities, Choice, Kind, Quality};
 use crate::engine::mpv::MpvLib;
+use crate::media::encoders::EncoderCaps;
 use crate::media::formats::is_accepted_media_file;
 use crate::speech::events::EventQueue;
 
@@ -149,7 +150,7 @@ fn may_lose(facts: &MediaFacts, kind: Kind, capabilities: &Capabilities) -> bool
             .any(|quality| {
                 let choice = Choice { format, quality };
                 let loses = |heard| {
-                    matches!(plan_media(facts, choice, capabilities, heard),
+                    matches!(plan_media(facts, choice, capabilities, &EncoderCaps::default(), heard),
                         Plan::Work(work) if !work.lost.is_empty())
                 };
                 loses(None) || facts.audio.iter().any(|track| loses(Some(track.ff_index)))

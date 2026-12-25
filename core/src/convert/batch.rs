@@ -10,7 +10,7 @@ use std::fs;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -20,14 +20,17 @@ use super::lanes::{self, Limits, Need};
 use super::output::{Journal, Names, Reservation, Unfinished};
 use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
 use super::read::{MediaFacts, Reader};
-use super::{Capabilities, Choice, Choices, Destination, Failure, Kind, Quality, Refusal};
+use super::video::VideoPlan;
+use super::video::args::{args, decodes_on_card};
+use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Quality, Refusal};
 use super::{audio, start};
 use crate::common::priority;
 use crate::common::process::{
-    CANCELLED, DISK_FULL, STALLED, UNREADABLE, file_arg, run_progress, run_progress_fed,
+    CANCELLED, DISK_FULL, MUXER, STALLED, UNREADABLE, file_arg, run_progress, run_progress_fed,
 };
 use crate::common::util::{folder, free_space, lock};
 use crate::engine::mpv::MpvLib;
+use crate::media::encoders::{EncoderCaps, Host, shared_caps};
 use crate::speech::events::EventQueue;
 
 #[cfg(test)]
@@ -108,6 +111,11 @@ pub(crate) trait Writer: Send + Sync {
         on_time: &(dyn Fn(f64) + Sync),
     ) -> Result<Vec<Loss>, Failure>;
 
+    /// What the graphics card encodes. Slow the first time; asked only for a video.
+    fn encoders(&self) -> EncoderCaps {
+        EncoderCaps::default()
+    }
+
     /// The room on the volume of `dir`, when the system says.
     fn free_space(&self, dir: &Path) -> Option<u64> {
         free_space(dir)
@@ -140,6 +148,12 @@ impl Writer for Ffmpeg {
         self.program().map(Capabilities::probe)
     }
 
+    fn encoders(&self) -> EncoderCaps {
+        self.program
+            .as_deref()
+            .map_or_else(EncoderCaps::default, |program| *shared_caps(program))
+    }
+
     fn write(
         &self,
         task: &Task,
@@ -153,8 +167,9 @@ impl Writer for Ffmpeg {
         let mut lost = Vec::new();
         let mut input: Vec<Arc<[u8]>> = Vec::new();
         let between = match task {
-            // Nothing plans one yet.
-            Task::Video(_) => return Err(Failure::Tool("videos cannot be written yet".into())),
+            Task::Video(plan) => {
+                return self.video(program, plan, source, output, cancel, on_time);
+            }
             Task::Ffmpeg(args) => args,
             Task::FfmpegFed {
                 args,
@@ -184,17 +199,139 @@ impl Writer for Ffmpeg {
             [] => run_progress(program, &args, stall, cancel, on_time),
             input => run_progress_fed(program, &args, input, stall, cancel, on_time),
         };
-        run.map_err(|error| match error.as_str() {
-            CANCELLED => Failure::Cancelled,
-            STALLED => Failure::Stalled,
-            DISK_FULL => Failure::DiskFull,
-            _ => match error.strip_prefix(UNREADABLE) {
-                Some(reason) => Failure::Refused(Refusal::Unreadable(reason.into())),
-                None => Failure::Tool(error),
-            },
-        })?;
+        run.map_err(failure)?;
         Ok(lost)
     }
+}
+
+impl Ffmpeg {
+    /// Writes the video of `plan`, trying again without the decoder of the graphics card when that
+    /// run fails, and by encoding when the container refuses what was to be copied.
+    fn video(
+        &self,
+        program: &Path,
+        plan: &VideoPlan,
+        source: &Path,
+        output: &Path,
+        cancel: &AtomicBool,
+        on_time: &(dyn Fn(f64) + Sync),
+    ) -> Result<Vec<Loss>, Failure> {
+        let stall = video_stall_limit(plan.format, fs::metadata(source).map_or(0, |m| m.len()));
+        let mut lost = Vec::new();
+        // Matroska takes its cover from a file of its own.
+        let attached = match &plan.cover {
+            Some(picture) if plan.format == Format::Mkv => {
+                let taken = cover::take(program, source, &picture.stream, stall, cancel)?;
+                let attached = taken.and_then(|image| Attached::write(&image, picture.mime).ok());
+                lost.extend(attached.is_none().then_some(Loss::Cover));
+                attached
+            }
+            _ => None,
+        };
+        let run = |plan: &VideoPlan, on_card: bool| {
+            let attached = attached.as_ref().map(|file| file.path.as_str());
+            let between = args(plan, Host::CURRENT, on_card, attached);
+            let mut line = between.input;
+            line.extend([OsString::from("-i"), file_arg(source)]);
+            line.extend(between.output);
+            line.push(file_arg(output));
+            run_progress(program, &line, stall, cancel, on_time)
+        };
+        let with_card = |plan: &VideoPlan| {
+            let on_card = decodes_on_card(plan);
+            let done = run(plan, on_card);
+            match done {
+                Err(error) if on_card && is_of_the_tool(&error) => {
+                    log::warn!("convert: trying again without the card's decoder: {error}");
+                    run(plan, false)
+                }
+                done => done,
+            }
+        };
+        let mut done = with_card(plan);
+        if let (Err(error), Some(retry)) = (&done, &plan.retry)
+            && error.starts_with(MUXER)
+        {
+            log::warn!("convert: cannot copy, encoding instead: {error}");
+            lost.extend(&retry.lost);
+            done = with_card(&retry.plan);
+        }
+        done.map_err(failure)?;
+        Ok(lost)
+    }
+}
+
+/// Whether a run failed for none of the reasons that would make a second one end the same way, nor
+/// for what a muxer refuses.
+fn is_of_the_tool(error: &str) -> bool {
+    ![CANCELLED, STALLED, DISK_FULL].contains(&error)
+        && ![UNREADABLE, MUXER]
+            .iter()
+            .any(|start| error.starts_with(start))
+}
+
+fn failure(error: String) -> Failure {
+    match error.as_str() {
+        CANCELLED => Failure::Cancelled,
+        STALLED => Failure::Stalled,
+        DISK_FULL => Failure::DiskFull,
+        _ => match error.strip_prefix(UNREADABLE) {
+            Some(reason) => Failure::Refused(Refusal::Unreadable(reason.into())),
+            None => Failure::Tool(match error.strip_prefix(MUXER) {
+                Some(words) => words.into(),
+                None => error,
+            }),
+        },
+    }
+}
+
+/// A cover in a file of its own, in a folder of its own, both removed with this. `ffmpeg` names the
+/// attachment after what follows the last `/`.
+struct Attached {
+    folder: PathBuf,
+    path: String,
+}
+
+impl Attached {
+    fn write(image: &[u8], mime: &str) -> io::Result<Attached> {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "lanterna-cover-{}-{}",
+            std::process::id(),
+            MADE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&folder)?;
+        let extension = match mime {
+            "image/jpeg" => "jpg",
+            other => other.trim_start_matches("image/"),
+        };
+        let file = folder.join(format!("cover.{extension}"));
+        let mut path = file.to_string_lossy().into_owned();
+        if cfg!(windows) {
+            path = path.replace('\\', "/");
+        }
+        let attached = Attached { folder, path };
+        fs::write(&file, image)?;
+        Ok(attached)
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        if let Err(e) = fs::remove_dir_all(&self.folder) {
+            log::warn!("convert: cannot remove a cover taken out: {e}");
+        }
+    }
+}
+
+/// The stall limit of a video. The pass that moves the index of an MP4 or MOV to the front reads
+/// and writes the whole new file, up to half as large again as the source, and reports nothing.
+fn video_stall_limit(format: Format, source_bytes: u64) -> Duration {
+    let passes = match format {
+        Format::Mp4 | Format::Mov => 3,
+        _ => 1,
+    };
+    stall_limit(source_bytes.saturating_mul(passes))
 }
 
 fn stall_limit(source_bytes: u64) -> Duration {
@@ -707,8 +844,16 @@ impl Shared {
         let open = self.heard.as_ref().filter(|(at, _)| at.contains(&index));
         let heard = open.map(|&(_, stream)| stream);
         let mut facts = facts?;
-        self.ask_about_the_track(source, heard, &mut facts)?;
-        Ok(plan_media(&facts, self.choice(*kind), capabilities, heard))
+        // A video keeps the times of its tracks, so nothing is asked about them.
+        if !self.choice(*kind).format.is_video() {
+            self.ask_about_the_track(source, heard, &mut facts)?;
+        }
+        let choice = self.choice(*kind);
+        let encoders = match choice.format.is_video() {
+            true => self.writer.encoders(),
+            false => EncoderCaps::default(),
+        };
+        Ok(plan_media(&facts, choice, capabilities, &encoders, heard))
     }
 
     /// Asks `ffmpeg` about the track to convert, for when it starts, of a file where that can be after the file does: one

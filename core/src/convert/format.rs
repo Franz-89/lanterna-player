@@ -107,6 +107,11 @@ impl Format {
         }
     }
 
+    /// Whether the format holds a picture that moves, with its sound.
+    pub(crate) const fn is_video(self) -> bool {
+        matches!(self, Format::Mp4 | Format::Mkv | Format::Mov | Format::WebM)
+    }
+
     /// Whether the format loses nothing, so there is no quality to choose.
     pub const fn lossless(self) -> bool {
         matches!(

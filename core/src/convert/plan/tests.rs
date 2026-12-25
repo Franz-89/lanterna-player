@@ -6,6 +6,7 @@ use crate::cast::media::{
 };
 use crate::convert::read::{AudioFacts, Chapter, Cover};
 use crate::convert::{Format, Kind, Quality};
+use crate::media::encoders::EncoderCaps;
 
 /// What a WAV takes beyond its samples, at most.
 const ROOM: u64 = 64 * 1024;
@@ -99,7 +100,7 @@ fn plan_to(facts: &MediaFacts, format: Format) -> Plan {
         format,
         quality: Quality::High,
     };
-    plan_media(facts, choice, &caps(), None)
+    plan_media(facts, choice, &caps(), &EncoderCaps::default(), None)
 }
 
 fn work(facts: &MediaFacts) -> Work {
@@ -474,7 +475,13 @@ fn a_format_that_cannot_be_written_is_refused() {
         quality: Quality::High,
     };
     assert_eq!(
-        plan_media(&song(), choice, &Capabilities::default(), None),
+        plan_media(
+            &song(),
+            choice,
+            &Capabilities::default(),
+            &EncoderCaps::default(),
+            None
+        ),
         Plan::Refuse(Refusal::NotOffered(Format::Wav))
     );
 }
@@ -537,7 +544,13 @@ fn song_of(container: Container, codec: AudioCodec, codec_name: &str) -> MediaFa
 }
 
 fn plan_at(facts: &MediaFacts, format: Format, quality: Quality) -> Plan {
-    plan_media(facts, Choice { format, quality }, &caps(), None)
+    plan_media(
+        facts,
+        Choice { format, quality },
+        &caps(),
+        &EncoderCaps::default(),
+        None,
+    )
 }
 
 #[test]
@@ -607,7 +620,7 @@ fn the_track_heard_is_taken_when_the_file_has_it() {
         let Plan::Work(Work {
             task: Task::Ffmpeg(args),
             ..
-        }) = plan_media(&facts, choice, &caps(), heard)
+        }) = plan_media(&facts, choice, &caps(), &EncoderCaps::default(), heard)
         else {
             panic!("{heard:?}");
         };

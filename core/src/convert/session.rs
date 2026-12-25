@@ -16,6 +16,7 @@ use super::plan::{Loss, Plan, Task, plan_media};
 use super::read::{MediaFacts, is_address};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Format, Kind, Limits, Quality};
 use crate::common::util::{canonical_media_path, folder, is_writable, lock};
+use crate::media::encoders::EncoderCaps;
 use crate::media::formats::kind_of_path;
 use crate::media::profile::{BarSet, MediaProfile};
 
@@ -654,7 +655,9 @@ fn count_losses(
     let heard = open
         .filter(|(keys, _)| keys.contains(&file.key))
         .map(|&(_, stream)| stream);
-    let Plan::Work(work) = plan_media(facts, choice, capabilities, heard) else {
+    // No format of video is offered yet, so the graphics card is not asked about.
+    let encoders = EncoderCaps::default();
+    let Plan::Work(work) = plan_media(facts, choice, capabilities, &encoders, heard) else {
         return;
     };
     for loss in work.lost {

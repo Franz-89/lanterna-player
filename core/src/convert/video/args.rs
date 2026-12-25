@@ -1,0 +1,220 @@
+//! The `ffmpeg` arguments of a video plan.
+
+use std::ffi::OsString;
+use std::path::Path;
+
+use super::super::Format;
+use super::quality::{Encoder, quality_args};
+use super::{AudioAction, VideoAction, VideoEncode, VideoPlan};
+use crate::cast::media::{Container, VideoCodec};
+use crate::media::encoders::{Host, HwEncoder, OutVideo, VAAPI_DEVICE, decode_args, pixel_format};
+
+#[cfg(test)]
+mod tests;
+
+/// What `ffmpeg` is given before the input and after it; the output follows.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(in crate::convert) struct Args {
+    pub input: Vec<OsString>,
+    pub output: Vec<OsString>,
+}
+
+fn add(args: &mut Vec<OsString>, values: &[&str]) {
+    args.extend(values.iter().map(OsString::from));
+}
+
+/// Whether the decoder of the graphics card is used for this picture: where reading it there was
+/// measured to be quicker than on the processor.
+pub(in crate::convert) fn decodes_on_card(plan: &VideoPlan) -> bool {
+    match &plan.video {
+        Some(VideoAction::Encode(encode)) => {
+            matches!(encode.encoder, Encoder::Hardware(_)) && quicker_on_card(encode)
+        }
+        _ => false,
+    }
+}
+
+/// Measured with AMF on a Ryzen 5 3600 and an RX 6700 XT, seconds by processor and card: H.264 was
+/// quicker on the processor (1080p 4.1 and 7.0, 4K 10.4 and 13.5), as was HEVC at 1080p (4.9 and
+/// 9.5 at 8 bit, 3.2 both at 10 bit). HEVC at 4K was a tie at 15 Mbit/s (6.3 and 6.4) and quicker
+/// on the card at 60 Mbit/s (11.5 and 7.0; two at once 17.8 and 15.1).
+fn quicker_on_card(encode: &VideoEncode) -> bool {
+    encode.source_codec == VideoCodec::Hevc
+        && u64::from(encode.width) * u64::from(encode.height) > 1920 * 1088
+}
+
+/// The arguments of `plan`. `on_card` reads the picture with the decoder of the graphics card.
+/// `attached` is the file of the cover that Matroska takes as an attachment, its path written with
+/// `/` and its name the one the new file is to say.
+pub(in crate::convert) fn args(
+    plan: &VideoPlan,
+    host: Host,
+    on_card: bool,
+    attached: Option<&str>,
+) -> Args {
+    let mut input = Vec::new();
+    let mut output = Vec::new();
+    let format = plan.format;
+    let quicktime = matches!(format, Format::Mp4 | Format::Mov);
+
+    let copied = matches!(plan.video, Some(VideoAction::Copy { .. }));
+    // AVI says no times, which a copy needs.
+    if copied && plan.source == Container::Avi {
+        add(&mut input, &["-fflags", "+genpts"]);
+    }
+    if let Some(VideoAction::Encode(encode)) = &plan.video
+        && let Encoder::Hardware(hardware) = encode.encoder
+    {
+        if on_card {
+            input.extend(
+                decode_args(host, Some(hardware), false)
+                    .into_iter()
+                    .map(OsString::from),
+            );
+        } else if hardware == HwEncoder::Vaapi {
+            // The encoder needs the device whoever decodes.
+            add(&mut input, &VAAPI_DEVICE);
+        }
+    }
+
+    // The mark of a sphere and the record of Dolby Vision go into MP4 only when asked.
+    let dolby = matches!(
+        plan.video,
+        Some(VideoAction::Copy {
+            dolby_vision: Some(_),
+            ..
+        })
+    );
+    let unofficial = format == Format::Mp4 && (plan.spherical || dolby);
+
+    let video = plan.video.as_ref().map(|action| match action {
+        VideoAction::Copy { stream, .. } | VideoAction::Encode(VideoEncode { stream, .. }) => {
+            *stream
+        }
+    });
+    if let Some(stream) = video {
+        add(&mut output, &["-map", &format!("0:{stream}")]);
+    }
+    // The cover is a picture stream of its own, after the video.
+    let cover_at = usize::from(video.is_some());
+    let cover = plan.cover.as_ref().filter(|_| format != Format::Mkv);
+    if let Some(cover) = cover {
+        add(&mut output, &["-map", &cover.stream]);
+    }
+    for action in &plan.audio {
+        let (AudioAction::Copy { stream } | AudioAction::Encode { stream, .. }) = action;
+        add(&mut output, &["-map", &format!("0:{stream}")]);
+    }
+    for subtitle in &plan.subtitles {
+        add(&mut output, &["-map", &format!("0:{}", subtitle.stream)]);
+    }
+    if format == Format::Mkv {
+        // The fonts.
+        add(&mut output, &["-map", "0:t?", "-c:t", "copy"]);
+    }
+
+    match &plan.video {
+        Some(VideoAction::Copy { codec, .. }) => {
+            add(&mut output, &["-c:v:0", "copy"]);
+            if quicktime && *codec == VideoCodec::Hevc {
+                add(&mut output, &["-tag:v:0", "hvc1"]);
+            }
+        }
+        Some(VideoAction::Encode(encode)) => encoded(&mut output, encode, quicktime),
+        None => {}
+    }
+    if cover.is_some() {
+        let codec = format!("-c:v:{cover_at}");
+        let disposition = format!("-disposition:v:{cover_at}");
+        add(&mut output, &[&codec, "copy", &disposition, "attached_pic"]);
+    }
+    for (n, action) in plan.audio.iter().enumerate() {
+        match action {
+            AudioAction::Copy { .. } => add(&mut output, &[&format!("-c:a:{n}"), "copy"]),
+            // Names and values in turn.
+            AudioAction::Encode { args, .. } => {
+                for pair in args.as_chunks::<2>().0 {
+                    let mut name = pair[0].clone();
+                    name.push(format!(":{n}"));
+                    output.extend([name, pair[1].clone()]);
+                }
+            }
+        }
+    }
+    for (n, subtitle) in plan.subtitles.iter().enumerate() {
+        add(&mut output, &[&format!("-c:s:{n}"), subtitle.to.codec()]);
+    }
+    if let (Some(path), Some(cover), Format::Mkv) = (attached, &plan.cover, format) {
+        add(&mut output, &["-attach", path]);
+        let name = Path::new(path).file_name().unwrap_or_default();
+        let of_it = format!("-metadata:s:m:filename:{}", name.to_string_lossy());
+        add(&mut output, &[&of_it, &format!("mimetype={}", cover.mime)]);
+    }
+    if unofficial {
+        add(&mut output, &["-strict", "unofficial"]);
+    }
+    let muxer = match format {
+        Format::Mp4 => "mp4",
+        Format::Mov => "mov",
+        Format::WebM => "webm",
+        _ => "matroska",
+    };
+    // A pass of its own that moves the index to the front, for playing from a network disk.
+    if quicktime {
+        add(&mut output, &["-movflags", "+faststart"]);
+    }
+    add(&mut output, &["-f", muxer]);
+    Args { input, output }
+}
+
+/// The arguments of the encoded picture.
+fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, quicktime: bool) {
+    let name = match encode.encoder {
+        Encoder::Hardware(hardware) => hardware.ffmpeg_name(encode.codec),
+        Encoder::SvtAv1 => "libsvtav1",
+    };
+    add(output, &["-c:v:0", name]);
+    output.extend(quality_args(
+        encode.encoder,
+        encode.codec,
+        encode.ten_bit,
+        encode.quality,
+        encode.source_bitrate,
+        Some(encode.pixels_per_second),
+    ));
+    let mut filters = Vec::new();
+    // One picture for each pair of fields: the frame rate does not change.
+    if encode.deinterlace {
+        filters.push("bwdif=mode=send_frame".to_string());
+    }
+    // The encoders take even sides only. A turn is applied before this by `ffmpeg` itself, which
+    // also takes it out of the header.
+    filters.push("crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0".into());
+    let pixels = match encode.encoder {
+        Encoder::Hardware(hardware) => pixel_format(hardware, encode.ten_bit),
+        Encoder::SvtAv1 if encode.ten_bit => "yuv420p10le",
+        Encoder::SvtAv1 => "yuv420p",
+    };
+    // Media Foundation marks a full range as limited without converting it.
+    if encode.encoder == Encoder::Hardware(HwEncoder::MediaFoundation) {
+        filters.push("scale=out_range=limited".into());
+    }
+    filters.push(format!("format={pixels}"));
+    if encode.encoder == Encoder::Hardware(HwEncoder::Vaapi) {
+        filters.push("hwupload".into());
+    }
+    add(output, &["-filter:v:0", &filters.join(",")]);
+    // The times of the source as they are: with the time base of the frame rate, which the encoder
+    // would take, pictures that come closer together than that are dropped.
+    add(
+        output,
+        &["-fps_mode:v:0", "vfr", "-enc_time_base:v:0", "demux"],
+    );
+    // The Dolby Vision data is not carried over to AV1.
+    if encode.encoder == Encoder::SvtAv1 {
+        add(output, &["-dolbyvision:v:0", "0"]);
+    }
+    if quicktime && encode.encoder != Encoder::SvtAv1 && encode.codec == OutVideo::Hevc {
+        add(output, &["-tag:v:0", "hvc1"]);
+    }
+}

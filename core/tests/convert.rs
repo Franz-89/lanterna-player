@@ -10,13 +10,14 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use lanterna_core::cast::Container;
+use lanterna_core::cast::{Container, Hdr};
 use lanterna_core::convert::{
     Batch, Capabilities, Choice, Choices, Destination, Event, Failure, Format, Kind, Limits, Loss,
-    Notice, Phase, Quality, Reader, Refusal, Saved, Session, Start, Summary, Tools,
+    MediaFacts, Notice, Phase, Quality, Reader, Refusal, Saved, Session, Start, Summary, Tools,
 };
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::speech::events::EventQueue;
+use lanterna_core::video360::projection;
 
 mod common;
 
@@ -2537,5 +2538,460 @@ fn a_late_flac_of_32_bits_is_copied() {
         assert!(line.contains("s32") && !line.contains(" bit)"), "{line}");
         let scratch = dir.path().join("scratch.wav");
         assert!(samples(&ffmpeg, &made, &scratch) == samples(&ffmpeg, &wav, &scratch));
+    });
+}
+
+/// Converts `files`, videos all, to `format` in the folder `dest`.
+fn videos(
+    ffmpeg: &Path,
+    lib: &Arc<MpvLib>,
+    files: &[PathBuf],
+    format: Format,
+    quality: Quality,
+    dest: &Path,
+) -> Summary {
+    let events = EventQueue::new();
+    let (wake, woken) = channel();
+    events.set_waker(move || {
+        let _ = wake.send(());
+    });
+    let cache = tempfile::tempdir().unwrap();
+    let choices = Choices {
+        video: Choice { format, quality },
+        ..Choices::default()
+    };
+    let tools = Arc::new(Tools {
+        ffmpeg: Some(ffmpeg.to_path_buf()),
+        mpv: Some(Arc::clone(lib)),
+        cache_dir: cache.path().to_path_buf(),
+    });
+    let files = files.iter().map(|f| (f.clone(), Kind::Video)).collect();
+    let dest = Destination::Folder(dest.to_path_buf());
+    let _batch = Batch::start(files, choices, dest, tools, Arc::clone(&events));
+    let deadline = Instant::now() + LONGEST;
+    loop {
+        for event in events.take() {
+            if let Event::Finished(summary) = event {
+                return summary;
+            }
+        }
+        assert!(Instant::now() < deadline, "the batch does not end");
+        let _ = woken.recv_timeout(Duration::from_millis(5));
+    }
+}
+
+/// The one file `summary` made; `None`, with a line, when this computer cannot encode for `format`.
+#[track_caller]
+fn only_made(summary: &Summary, format: Format) -> Option<PathBuf> {
+    if let [(_, Failure::Refused(Refusal::NeedsHardware | Refusal::Hdr))] = summary.failed[..] {
+        eprintln!("SKIPPED: nothing here encodes for {format:?}");
+        return None;
+    }
+    assert_eq!(summary.failed, [], "{format:?}");
+    assert_eq!(summary.made.len(), 1, "{format:?}");
+    Some(summary.made[0].clone())
+}
+
+/// What `ffmpeg` says of the file `path`.
+fn header(ffmpeg: &Path, path: &Path) -> String {
+    let said = Command::new(ffmpeg)
+        .args(["-hide_banner", "-i"])
+        .arg(path)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&said.stderr).into_owned()
+}
+
+/// The sample `name`, or `None` with a line when it was not made.
+fn sample(name: &str) -> Option<PathBuf> {
+    common::paths::sample_or_skip(name, false).then(|| common::paths::sample(name, false))
+}
+
+const VIDEOS: [Format; 4] = [Format::Mp4, Format::Mkv, Format::Mov, Format::WebM];
+
+/// The sample of several tracks, with a second kind of subtitles, a forced one, a font, a cover and
+/// chapters.
+fn dressed_video(ffmpeg: &Path, sample: &Path, dir: &Path) -> PathBuf {
+    let chapters = dir.join("chapters.txt");
+    fs::write(&chapters, chapter_list(&[0, 5000])).unwrap();
+    let srt = dir.join("forced.srt");
+    fs::write(&srt, "1\n00:00:01,000 --> 00:00:03,000\nForced\n\n").unwrap();
+    let cover = jpeg(ffmpeg, dir);
+    let font = dir.join("font.ttf");
+    fs::write(&font, b"not really a font").unwrap();
+    // Not named `.mkv`, so that High converts it into one.
+    let path = dir.join("dressed.mk3d");
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(sample)
+        .arg("-i")
+        .arg(&srt)
+        .args(["-f", "ffmetadata", "-i"])
+        .arg(&chapters)
+        .args(["-map", "0", "-map", "1", "-map_chapters", "2", "-c", "copy"])
+        .args(["-metadata:s:s:1", "language=eng"])
+        .args(["-disposition:s:1", "forced"])
+        .args(["-metadata:s:a:1", "title=Original"])
+        .arg("-attach")
+        .arg(&cover)
+        .args(["-attach"])
+        .arg(&font)
+        .args(["-metadata:s:t:0", "mimetype=image/jpeg"])
+        .args([
+            "-metadata:s:t:1",
+            "mimetype=application/x-truetype-font",
+            "-f",
+            "matroska",
+        ])
+        .arg(&path);
+    assert!(command.status().unwrap().success());
+    path
+}
+
+#[test]
+fn a_video_with_many_tracks_keeps_them_in_every_format() {
+    let Some(sample) = sample("multi-audio-subs.mkv") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dressed_video(&ffmpeg, &sample, dir.path());
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        let before = reader.media(&source, &cancel).unwrap();
+        assert_eq!((before.audio.len(), before.media.subtitles.len()), (2, 2));
+        assert_eq!(before.video_facts.attachments, 1);
+        let languages = |facts: &MediaFacts| -> Vec<Option<String>> {
+            facts.audio.iter().map(|a| a.language.clone()).collect()
+        };
+        for format in VIDEOS {
+            let out = dir.path().join(format.id());
+            fs::create_dir(&out).unwrap();
+            let summary = videos(
+                &ffmpeg,
+                &lib,
+                std::slice::from_ref(&source),
+                format,
+                Quality::High,
+                &out,
+            );
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            let after = reader.media(&made, &cancel).unwrap();
+            assert_eq!(languages(&after), languages(&before), "{format:?}");
+            assert_eq!(after.media.subtitles.len(), 2, "{format:?}");
+            let starts: Vec<f64> = after.chapters.iter().map(|c| c.start).collect();
+            assert_eq!(starts.len(), 2, "{format:?}");
+            assert!((starts[1] - 5.0).abs() < 0.2, "{format:?}: {starts:?}");
+            let said = header(&ffmpeg, &made);
+            assert_eq!(said.matches("(forced)").count() > 0, format != Format::Mov);
+            let kept = matches!(format, Format::Mkv | Format::Mp4);
+            assert_eq!(after.cover.is_some(), kept, "{format:?}: {said}");
+            let fonts = usize::from(format == Format::Mkv);
+            assert_eq!(after.video_facts.attachments, fonts, "{format:?}: {said}");
+            if format == Format::Mkv {
+                assert!(said.contains("filename        : cover.jpg"), "{said}");
+                assert!(said.contains("title           : Original"), "{said}");
+                assert_eq!(lost(&summary), []);
+            } else {
+                assert!(lost(&summary).contains(&Loss::SubtitleStyle));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_video_filmed_upright_is_upright() {
+    let Some(source) = sample("rotated-90.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        for (format, quality, rotation, size) in [
+            // Copied, the mark of the turn stays in the header.
+            (Format::Mkv, Quality::High, 270, (1920, 1080)),
+            (Format::Mp4, Quality::Small, 0, (1080, 1920)),
+        ] {
+            let out = dir.path().join(quality.id());
+            fs::create_dir(&out).unwrap();
+            let files = std::slice::from_ref(&source);
+            let summary = videos(&ffmpeg, &lib, files, format, quality, &out);
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            let after = reader.media(&made, &cancel).unwrap();
+            let picture = after.media.video.unwrap();
+            assert_eq!(after.video_facts.rotation, rotation, "{quality:?}");
+            assert_eq!((picture.width, picture.height), size, "{quality:?}");
+        }
+    });
+}
+
+#[test]
+fn hdr_stays_hdr_and_interlaced_and_odd_pictures_are_put_right() {
+    let samples = [
+        sample("hevc10-hdr10-2160p.mp4"),
+        sample("mpeg2-interlaced.ts"),
+    ];
+    let [Some(hdr), Some(interlaced)] = samples else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        let short = dir.path().join("hdr.mp4");
+        run(&ffmpeg, &hdr, &["-t", "1", "-c", "copy"], &short);
+        let odd = dir.path().join("odd.mkv");
+        let args = [
+            "-t",
+            "1",
+            "-an",
+            "-filter:v",
+            "scale=641:359:out_range=full,format=yuvj444p",
+            "-c:v",
+            "mjpeg",
+        ];
+        run(&ffmpeg, &interlaced, &args, &odd);
+        for (source, size, range) in [
+            (&short, (3840, 2160), Hdr::Hdr10),
+            (&interlaced, (480, 272), Hdr::Sdr),
+            (&odd, (640, 358), Hdr::Sdr),
+        ] {
+            let name = source.file_stem().unwrap().to_string_lossy().into_owned();
+            let out = dir.path().join(format!("out-{name}"));
+            fs::create_dir(&out).unwrap();
+            let files = std::slice::from_ref(source);
+            let summary = videos(&ffmpeg, &lib, files, Format::Mp4, Quality::Medium, &out);
+            let Some(made) = only_made(&summary, Format::Mp4) else {
+                continue;
+            };
+            let after = reader.media(&made, &cancel).unwrap();
+            assert!(!after.video_facts.interlaced, "{name}");
+            let picture = after.media.video.unwrap();
+            assert_eq!((picture.width, picture.height), size, "{name}");
+            assert_eq!(picture.hdr, range, "{name}");
+            if range == Hdr::Hdr10 {
+                let said = header(&ffmpeg, &made);
+                for part in ["smpte2084", "Mastering display", "Content light"] {
+                    assert!(said.contains(part), "no {part}: {said}");
+                }
+            }
+        }
+    });
+}
+
+/// When the last packet of the stream `kind` (`v` or `a`) of `path` ends.
+fn ends_at(ffmpeg: &Path, path: &Path, kind: &str) -> f64 {
+    let map = format!("0:{kind}:0");
+    let said = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-progress", "pipe:1", "-nostats"])
+        .arg("-i")
+        .arg(path)
+        .args(["-map", &map, "-c", "copy", "-f", "matroska", "-y"])
+        .arg(if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&said.stdout).into_owned();
+    let last = said
+        .lines()
+        .filter_map(|line| line.strip_prefix("out_time_us="))
+        .next_back()
+        .unwrap();
+    last.parse::<f64>().unwrap() / 1e6
+}
+
+#[test]
+fn a_variable_frame_rate_keeps_picture_and_sound_together() {
+    let Some(sample) = sample("h264-1080p.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        // Two seconds of pictures that come alternately close together and far apart.
+        let source = dir.path().join("phone.mkv");
+        let args = [
+            "-t",
+            "4",
+            "-filter:v",
+            "scale=640:360,setpts='if(lt(N,60),N*2,120+(N-60)/2)/60/TB',format=nv12",
+            "-fps_mode:v",
+            "passthrough",
+            "-enc_time_base:v",
+            "1/600",
+            "-c:v",
+            "mjpeg",
+            "-c:a",
+            "copy",
+        ];
+        let flat = dir.path().join("flat.mkv");
+        run(&ffmpeg, &sample, &args, &flat);
+        // Filmed upright, as a phone says it.
+        let mut command = Command::new(&ffmpeg);
+        command
+            .args(["-nostdin", "-v", "error", "-display_rotation", "90", "-i"])
+            .arg(&flat)
+            .args(["-c", "copy"])
+            .arg(&source);
+        assert!(command.status().unwrap().success());
+        let picture = ends_at(&ffmpeg, &source, "v");
+        let sound = ends_at(&ffmpeg, &source, "a");
+        let summary = videos(
+            &ffmpeg,
+            &lib,
+            std::slice::from_ref(&source),
+            Format::Mp4,
+            Quality::Medium,
+            dir.path(),
+        );
+        let Some(made) = only_made(&summary, Format::Mp4) else {
+            return;
+        };
+        let after = (ends_at(&ffmpeg, &made, "v"), ends_at(&ffmpeg, &made, "a"));
+        assert!((after.0 - picture).abs() < 0.05, "{after:?}, {picture}");
+        assert!((after.1 - sound).abs() < 0.05, "{after:?}, {sound}");
+        let mut reader = Reader::new(&lib).unwrap();
+        let facts = reader.media(&made, &AtomicBool::new(false)).unwrap();
+        let picture = facts.media.video.unwrap();
+        assert_eq!((picture.width, picture.height), (360, 640));
+        assert_eq!(facts.video_facts.rotation, 0);
+    });
+}
+
+#[test]
+fn a_copied_sphere_is_still_a_sphere() {
+    let Some(source) = sample("360-equirect-mono.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        for format in [Format::Mkv, Format::Mp4] {
+            let out = dir.path().join(format.id());
+            fs::create_dir(&out).unwrap();
+            // The sample is an MP4 already, which High would skip.
+            let copy = dir.path().join("sphere.mkv");
+            let args = ["-c", "copy"];
+            run(&ffmpeg, &source, &args, &copy);
+            let files = std::slice::from_ref(if format == Format::Mp4 {
+                &copy
+            } else {
+                &source
+            });
+            let summary = videos(&ffmpeg, &lib, files, format, Quality::High, &out);
+            let made = only_made(&summary, format).unwrap();
+            assert!(projection::detect(&made).is_some(), "{format:?}");
+        }
+    });
+}
+
+#[test]
+fn a_late_sound_stays_late_in_a_ts_that_starts_at_ten_hours() {
+    let Some(sample) = sample("h264-1080p.mp4") else {
+        return;
+    };
+    with_tools(move |ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("late.ts");
+        let mut command = Command::new(&ffmpeg);
+        command
+            .args(["-nostdin", "-v", "error", "-t", "4", "-i"])
+            .arg(&sample)
+            .args(["-itsoffset", "1.5", "-t", "2.5", "-i"])
+            .arg(&sample)
+            .args(["-map", "0:v", "-map", "1:a", "-c", "copy"])
+            .args(["-output_ts_offset", "36000"])
+            .arg(&source);
+        assert!(command.status().unwrap().success());
+        for (quality, format) in [(Quality::High, Format::Mp4), (Quality::Small, Format::Mkv)] {
+            let files = std::slice::from_ref(&source);
+            let summary = videos(&ffmpeg, &lib, files, format, quality, dir.path());
+            let Some(made) = only_made(&summary, format) else {
+                continue;
+            };
+            let ends = (ends_at(&ffmpeg, &made, "v"), ends_at(&ffmpeg, &made, "a"));
+            // The sound is heard from 1.5 s to 2.5 s; moved to the start it would end at 1.
+            assert!((ends.0 - 4.0).abs() < 0.2, "{format:?}: {ends:?}");
+            assert!((ends.1 - 2.5).abs() < 0.2, "{format:?}: {ends:?}");
+        }
+    });
+}
+
+/// A subtitle of pictures: one blue dot shown for a second.
+fn picture_subtitle(path: &Path) {
+    let mut sup = Vec::new();
+    let mut segment = |at: u32, kind: u8, data: &[u8]| {
+        sup.extend(b"PG");
+        sup.extend((at * 90_000).to_be_bytes());
+        sup.extend(0u32.to_be_bytes());
+        sup.push(kind);
+        sup.extend((data.len() as u16).to_be_bytes());
+        sup.extend(data);
+    };
+    // The composition of a new epoch, its window, palette and object.
+    let shown = [
+        0, 64, 0, 48, 0x10, 0, 0, 0x80, 0, 0, 1, 0, 0, 0, 0, 0, 8, 0, 8,
+    ];
+    let window = [1, 0, 0, 8, 0, 8, 0, 1, 0, 1];
+    segment(1, 0x16, &shown);
+    segment(1, 0x17, &window);
+    segment(1, 0x14, &[0, 0, 1, 41, 240, 110, 255]);
+    segment(1, 0x15, &[0, 0, 0, 0xC0, 0, 0, 7, 0, 1, 0, 1, 1, 0, 0]);
+    segment(1, 0x80, &[]);
+    segment(2, 0x16, &[0, 64, 0, 48, 0x10, 0, 1, 0, 0, 0, 0]);
+    segment(2, 0x17, &window);
+    segment(2, 0x80, &[]);
+    fs::write(path, sup).unwrap();
+}
+
+#[test]
+fn six_sound_tracks_and_ten_subtitles_go_into_mp4() {
+    with_tools(|ffmpeg, lib| {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain.mkv");
+        film(&ffmpeg, &plain, &[0, 1, 2, 3, 4, 5], None, &[]);
+        let srt = dir.path().join("a.srt");
+        fs::write(&srt, "1\n00:00:00,000 --> 00:00:01,000\nWords\n\n").unwrap();
+        let sup = dir.path().join("a.sup");
+        picture_subtitle(&sup);
+        let font = dir.path().join("font.ttf");
+        fs::write(&font, b"not really a font").unwrap();
+        let source = dir.path().join("many.mkv");
+        let mut command = Command::new(&ffmpeg);
+        command
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(&plain)
+            .arg("-i")
+            .arg(&srt)
+            .arg("-i")
+            .arg(&sup)
+            .args(["-map", "0"]);
+        for i in 0..10 {
+            command.args(["-map", if i < 7 { "1" } else { "2" }]);
+        }
+        command
+            .args(["-c", "copy", "-attach"])
+            .arg(&font)
+            .args(["-metadata:s:t:0", "mimetype=application/x-truetype-font"])
+            .arg(&source);
+        assert!(command.status().unwrap().success());
+        let mut reader = Reader::new(&lib).unwrap();
+        let cancel = AtomicBool::new(false);
+        let before = reader.media(&source, &cancel).unwrap();
+        assert_eq!((before.audio.len(), before.media.subtitles.len()), (6, 10));
+        let files = std::slice::from_ref(&source);
+        let summary = videos(&ffmpeg, &lib, files, Format::Mp4, Quality::High, dir.path());
+        let Some(made) = only_made(&summary, Format::Mp4) else {
+            return;
+        };
+        let after = reader.media(&made, &cancel).unwrap();
+        assert_eq!((after.audio.len(), after.media.subtitles.len()), (6, 7));
+        let lost = lost(&summary);
+        for loss in [Loss::PictureSubtitles, Loss::SubtitleStyle] {
+            assert!(lost.contains(&loss), "{loss:?}: {lost:?}");
+        }
     });
 }

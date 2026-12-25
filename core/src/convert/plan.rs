@@ -4,16 +4,15 @@ use std::ffi::OsString;
 
 use super::cover::Picture;
 use super::read::MediaFacts;
-use super::video::VideoPlan;
+use super::video::{self, VideoPlan};
 use super::{Capabilities, Choice, Refusal, audio};
+use crate::media::encoders::EncoderCaps;
 
 #[cfg(test)]
 mod tests;
 
 /// The group of workers a file runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Videos are planned and not offered yet.
-#[cfg_attr(not(test), expect(dead_code))]
 pub enum Lane {
     /// Pictures and songs.
     Light,
@@ -90,16 +89,19 @@ pub enum Loss {
     Spherical,
 }
 
-/// The plan for a file holding `facts`. A format the build cannot write is refused. `heard` is
-/// the stream of the sound track the person is hearing, when this is the file that is open.
+/// The plan for a file holding `facts`. A format the build cannot write is refused. `encoders` are
+/// those of the graphics card, which only a video needs. `heard` is the stream of the sound track
+/// the person is hearing, when this is the file that is open.
 pub fn plan_media(
     facts: &MediaFacts,
     choice: Choice,
     caps: &Capabilities,
+    encoders: &EncoderCaps,
     heard: Option<i64>,
 ) -> Plan {
-    // Only the formats of sound can be written yet.
-    if caps.writes(choice.format) {
+    if choice.format.is_video() {
+        video::plan_video(facts, choice, caps, encoders)
+    } else if caps.writes(choice.format) {
         audio::plan(facts, choice, heard)
     } else {
         Plan::Refuse(Refusal::NotOffered(choice.format))

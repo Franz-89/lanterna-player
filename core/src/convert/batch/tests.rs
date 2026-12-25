@@ -5,7 +5,12 @@ use std::sync::{Barrier, Mutex};
 use std::time::Instant;
 
 use super::*;
+use crate::cast::media::{Container, Hdr, VideoCodec};
+use crate::convert::paths;
+use crate::convert::video::quality::Encoder;
+use crate::convert::video::{Retry, VideoAction, VideoEncode};
 use crate::convert::{Format, Refusal, libmpv};
+use crate::media::encoders::OutVideo;
 
 /// A second of sound with two chapters, so that a WAV of it has a loss to report.
 const SONG: &[u8] = include_bytes!("../../../tests/fixtures/convert/chapters.m4a");
@@ -737,6 +742,93 @@ fn a_journal_that_cannot_be_opened_fails_every_file() {
 fn the_stall_limit_grows_with_the_source() {
     assert_eq!(stall_limit(0), Duration::from_secs(60));
     assert_eq!(stall_limit(3_000_000_000), Duration::from_secs(360));
+}
+
+#[test]
+fn the_index_moved_to_the_front_is_allowed_for() {
+    let size = 5_000_000_000;
+    let mkv = video_stall_limit(Format::Mkv, size);
+    assert_eq!(mkv, stall_limit(size));
+    assert_eq!(video_stall_limit(Format::WebM, size), mkv);
+    // The whole file read and written again at the end, at 10 MB a second each way.
+    assert!(video_stall_limit(Format::Mp4, size) >= Duration::from_secs(1500));
+    assert!(video_stall_limit(Format::Mov, size) >= Duration::from_secs(1500));
+}
+
+/// A plan that copies H.264 into WebM, which its muxer refuses, and falls back on AV1.
+fn refused_copy() -> VideoPlan {
+    let plan = |video| VideoPlan {
+        format: Format::WebM,
+        source: Container::Mp4,
+        spherical: false,
+        video: Some(video),
+        audio: Vec::new(),
+        subtitles: Vec::new(),
+        cover: None,
+        retry: None,
+    };
+    let encoded = plan(VideoAction::Encode(VideoEncode {
+        stream: 0,
+        source_codec: VideoCodec::H264,
+        encoder: Encoder::SvtAv1,
+        codec: OutVideo::H264,
+        ten_bit: false,
+        quality: Quality::Small,
+        source_bitrate: None,
+        pixels_per_second: 640 * 360 * 30,
+        width: 640,
+        height: 360,
+        rotation: 0,
+        deinterlace: false,
+        hdr: Hdr::Sdr,
+    }));
+    let mut copy = plan(VideoAction::Copy {
+        stream: 0,
+        codec: VideoCodec::H264,
+        dolby_vision: None,
+    });
+    copy.retry = Some(Box::new(Retry {
+        plan: encoded,
+        lost: vec![Loss::Tags],
+    }));
+    copy
+}
+
+#[test]
+fn a_refused_copy_is_tried_again_by_encoding() {
+    let ffmpeg = paths::repo_root().join("vendor/libmpv/ffmpeg.exe");
+    let sample = paths::sample("h264-1080p.mp4", false);
+    if !ffmpeg.is_file() || !sample.is_file() {
+        eprintln!("SKIPPED: the bundled ffmpeg or the sample is missing");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("short.mp4");
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-nostdin", "-v", "error", "-t", "1", "-i"])
+        .arg(&sample)
+        .args(["-c", "copy"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let output = dir.path().join("out.tmp");
+    let writer = Ffmpeg::new(Some(ffmpeg));
+    let write = |plan: VideoPlan, cancel: bool| {
+        let task = Task::Video(Box::new(plan));
+        let cancel = AtomicBool::new(cancel);
+        writer.write(&task, &source, &output, &cancel, &|_| {})
+    };
+    assert_eq!(write(refused_copy(), false), Ok(vec![Loss::Tags]));
+    assert!(fs::metadata(&output).unwrap().len() > 0);
+    // Without a second way it fails, in the words of ffmpeg.
+    let mut alone = refused_copy();
+    alone.retry = None;
+    match write(alone, false) {
+        Err(Failure::Tool(words)) => assert!(!words.starts_with(MUXER), "{words}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(write(refused_copy(), true), Err(Failure::Cancelled));
 }
 
 #[test]

@@ -1,13 +1,14 @@
 use std::sync::atomic::AtomicBool;
 
 use super::*;
+use crate::cast::media::SubCodec;
 use crate::cast::media::{AudioStream, CastMedia, SubtitleStream, VideoStream};
 use crate::convert::read::{AudioFacts, Cover, DolbyVision, Reader, VideoFacts};
 use crate::convert::{Capabilities, Quality, libmpv, paths};
 use crate::engine::mpv::MpvLib;
 use crate::media::encoders::HwSupport;
 
-fn caps() -> Capabilities {
+pub(super) fn caps() -> Capabilities {
     caps_without("")
 }
 
@@ -26,12 +27,15 @@ fn caps_without(left_out: &str) -> Capabilities {
     Capabilities::from_lists(&encoders, &muxers)
 }
 
-const NONE: EncoderCaps = EncoderCaps::new(HwSupport::NONE, HwSupport::NONE, HwSupport::NONE);
-const AMF: EncoderCaps = EncoderCaps::new(HwSupport::FULL, HwSupport::NONE, HwSupport::NONE);
-const MF: EncoderCaps = EncoderCaps::new(HwSupport::NONE, HwSupport::NONE, HwSupport::FULL);
+pub(super) const NONE: EncoderCaps =
+    EncoderCaps::new(HwSupport::NONE, HwSupport::NONE, HwSupport::NONE);
+pub(super) const AMF: EncoderCaps =
+    EncoderCaps::new(HwSupport::FULL, HwSupport::NONE, HwSupport::NONE);
+pub(super) const MF: EncoderCaps =
+    EncoderCaps::new(HwSupport::NONE, HwSupport::NONE, HwSupport::FULL);
 
 /// Ten seconds of 1080p H.264 at 24 pictures a second with AAC sound, in an AVI file.
-fn film() -> MediaFacts {
+pub(super) fn film() -> MediaFacts {
     let mut facts = MediaFacts {
         media: CastMedia {
             container: Container::Avi,
@@ -65,7 +69,7 @@ fn film() -> MediaFacts {
     facts
 }
 
-fn add_sound(facts: &mut MediaFacts, codec: AudioCodec, codec_name: &str) {
+pub(super) fn add_sound(facts: &mut MediaFacts, codec: AudioCodec, codec_name: &str) {
     let ff_index = 1 + facts.audio.len() as i64;
     facts.media.audio.push(AudioStream {
         id: ff_index,
@@ -88,7 +92,7 @@ fn add_sound(facts: &mut MediaFacts, codec: AudioCodec, codec_name: &str) {
     });
 }
 
-fn add_subtitles(facts: &mut MediaFacts, codec: SubCodec) {
+pub(super) fn add_subtitles(facts: &mut MediaFacts, codec: SubCodec) {
     let ff_index = 10 + facts.media.subtitles.len() as i64;
     facts.media.subtitles.push(SubtitleStream {
         id: ff_index,
@@ -100,11 +104,11 @@ fn add_subtitles(facts: &mut MediaFacts, codec: SubCodec) {
     });
 }
 
-fn picture(facts: &mut MediaFacts) -> &mut VideoStream {
+pub(super) fn picture(facts: &mut MediaFacts) -> &mut VideoStream {
     facts.media.video.as_mut().expect("a film has a picture")
 }
 
-fn of_codec(codec: VideoCodec) -> MediaFacts {
+pub(super) fn of_codec(codec: VideoCodec) -> MediaFacts {
     let mut facts = film();
     picture(&mut facts).codec = codec;
     facts
@@ -127,7 +131,7 @@ fn dolby(profile: u8, has_base: bool) -> MediaFacts {
     facts
 }
 
-fn of_size(width: u32, height: u32) -> MediaFacts {
+pub(super) fn of_size(width: u32, height: u32) -> MediaFacts {
     let mut facts = of_codec(VideoCodec::Mpeg2);
     picture(&mut facts).width = width;
     picture(&mut facts).height = height;
@@ -138,14 +142,19 @@ fn plan(facts: &MediaFacts, format: Format, quality: Quality, encoders: &Encoder
     plan_video(facts, Choice { format, quality }, &caps(), encoders)
 }
 
-fn work(facts: &MediaFacts, format: Format, quality: Quality, encoders: &EncoderCaps) -> Work {
+pub(super) fn work(
+    facts: &MediaFacts,
+    format: Format,
+    quality: Quality,
+    encoders: &EncoderCaps,
+) -> Work {
     match plan(facts, format, quality, encoders) {
         Plan::Work(work) => work,
         other => panic!("{format:?} {quality:?}: no work: {other:?}"),
     }
 }
 
-fn streams(work: &Work) -> &VideoPlan {
+pub(super) fn streams(work: &Work) -> &VideoPlan {
     match &work.task {
         Task::Video(plan) => plan,
         other => panic!("not a video: {other:?}"),
@@ -154,7 +163,7 @@ fn streams(work: &Work) -> &VideoPlan {
 
 /// What becomes of the picture, in a word: `copy`, the encoder with `-10` for ten bits, or why the
 /// file is not converted.
-fn word(plan: &Plan) -> String {
+pub(super) fn word(plan: &Plan) -> String {
     let work = match plan {
         Plan::Work(work) => work,
         Plan::Skip(_) => return "skip".into(),
@@ -335,9 +344,10 @@ fn dolby_vision_with_a_base_is_encoded_and_said_to_be_lost() {
 #[test]
 fn dolby_vision_without_a_base_is_only_copied() {
     let facts = dolby(5, false);
+    // MOV would take the copy and drop the record that says what the colours are.
     assert_eq!(
         words(&facts, Quality::High, &AMF),
-        ["copy", "copy", "copy", "DolbyVisionOnly"]
+        ["copy", "copy", "DolbyVisionOnly", "DolbyVisionOnly"]
     );
     for encoders in [AMF, NONE] {
         assert_eq!(
@@ -484,6 +494,7 @@ fn the_encoder_is_told_what_it_needs_of_the_picture() {
         streams(&work).video,
         Some(VideoAction::Encode(VideoEncode {
             stream: 0,
+            source_codec: VideoCodec::Mpeg2,
             encoder: Encoder::Hardware(HwEncoder::Amf),
             codec: OutVideo::H264,
             ten_bit: false,
@@ -662,7 +673,8 @@ fn what_the_new_file_cannot_hold_is_named() {
     });
     let of = |format| {
         let work = work(&facts, format, Quality::High, &AMF);
-        (streams(&work).cover.clone(), work.lost)
+        let cover = streams(&work).cover.as_ref().map(|c| c.stream.clone());
+        (cover, work.lost)
     };
     assert_eq!(
         of(Format::Mkv),
@@ -982,4 +994,58 @@ fn a_frame_rate_past_240_does_not_raise_the_floor() {
         panic!("not encoded");
     };
     assert_eq!(encode.pixels_per_second, 1920 * 1080 * 240);
+}
+
+#[test]
+fn a_plan_that_copies_has_one_that_encodes_to_fall_back_on() {
+    let mut facts = of_codec(VideoCodec::Hevc);
+    picture(&mut facts).hdr = Hdr::DolbyVision;
+    facts.video_facts.dolby_vision = Some(DolbyVision {
+        profile: 8,
+        has_base: true,
+        sdr_base: false,
+    });
+    let copy = work(&facts, Format::Mkv, Quality::High, &AMF);
+    assert_eq!(copy.lost, []);
+    let retry = streams(&copy).retry.as_deref().expect("a second way");
+    assert_eq!(retry.lost, [Loss::DolbyVision]);
+    assert!(matches!(retry.plan.video, Some(VideoAction::Encode(_))));
+    assert!(
+        matches!(retry.plan.audio[..], [AudioAction::Encode { .. }]),
+        "{:?}",
+        retry.plan.audio
+    );
+    assert_eq!(retry.plan.retry, None);
+    // Nothing copied, or no way to encode: there is none.
+    let small = work(&facts, Format::Mkv, Quality::Small, &AMF);
+    assert_eq!(streams(&small).retry, None);
+    facts.video_facts.dolby_vision = Some(DolbyVision {
+        profile: 5,
+        has_base: false,
+        sdr_base: false,
+    });
+    let only = work(&facts, Format::Mkv, Quality::High, &AMF);
+    assert_eq!(streams(&only).retry, None);
+}
+
+#[test]
+fn mov_writes_no_record_of_dolby_vision() {
+    let mut facts = of_codec(VideoCodec::Hevc);
+    picture(&mut facts).hdr = Hdr::DolbyVision;
+    let mut vision = DolbyVision {
+        profile: 8,
+        has_base: true,
+        sdr_base: false,
+    };
+    facts.video_facts.dolby_vision = Some(vision);
+    let mov = work(&facts, Format::Mov, Quality::High, &AMF);
+    assert_eq!(word(&Plan::Work(mov.clone())), "copy");
+    assert_eq!(mov.lost, [Loss::DolbyVision]);
+    assert_eq!(work(&facts, Format::Mp4, Quality::High, &AMF).lost, []);
+    vision.has_base = false;
+    facts.video_facts.dolby_vision = Some(vision);
+    assert_eq!(
+        plan(&facts, Format::Mov, Quality::High, &AMF),
+        Plan::Refuse(Refusal::DolbyVisionOnly)
+    );
 }

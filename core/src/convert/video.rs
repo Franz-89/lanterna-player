@@ -1,22 +1,25 @@
 //! Videos: what becomes of each stream, copied or encoded.
 
 use super::audio::sound_args;
+use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
 use super::read::{DolbyVision, MediaFacts, usual_tag};
 use super::{Capabilities, Choice, Format, Quality, Refusal};
-use crate::cast::media::{
-    AudioCodec, CastMedia, Container, Hdr, SubCodec, VideoCodec, VideoStream,
-};
+use crate::cast::media::{AudioCodec, Container, Hdr, VideoCodec, VideoStream};
 use crate::media::encoders::{EncoderCaps, HwEncoder, OutVideo};
 
+pub(super) mod args;
+mod subtitles;
 #[cfg(test)]
 mod tests;
 
-// Its arguments are not asked for yet.
-#[allow(dead_code)]
-mod quality;
+pub(super) mod quality;
 
 use quality::Encoder;
+pub(crate) use subtitles::SubtitleAction;
+#[cfg(test)]
+use subtitles::SubtitleTo;
+use subtitles::subtitles;
 
 /// Extensions of the originals of 360° cameras, which hold two lenses side by side or apart.
 const CAMERA_360: [&str; 3] = ["insv", "osv", "360"];
@@ -66,8 +69,19 @@ pub(crate) struct VideoPlan {
     pub audio: Vec<AudioAction>,
     /// The subtitles that are kept, in the order of the file.
     pub subtitles: Vec<SubtitleAction>,
-    /// What `-map` takes the cover out of the file with, when it is kept.
-    pub cover: Option<String>,
+    /// The cover, when it is kept: Matroska takes it as an attachment, the others as a stream.
+    pub cover: Option<Picture>,
+    /// What is done when `ffmpeg` cannot write what this plan copies; `None` when it copies
+    /// nothing, or where encoding is refused too.
+    pub retry: Option<Box<Retry>>,
+}
+
+/// The same video with every stream encoded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Retry {
+    pub plan: VideoPlan,
+    /// What it loses and the copy does not.
+    pub lost: Vec<Loss>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +98,7 @@ pub(crate) enum VideoAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VideoEncode {
     pub stream: i64,
+    pub source_codec: VideoCodec,
     pub encoder: Encoder,
     /// What a hardware encoder is asked for; SVT-AV1 makes AV1 whatever this says.
     pub codec: OutVideo,
@@ -115,22 +130,7 @@ pub(crate) enum AudioAction {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SubtitleAction {
-    pub stream: i64,
-    pub to: SubtitleTo,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SubtitleTo {
-    Copy,
-    Srt,
-    MovText,
-    WebVtt,
-}
-
 /// The plan of a video in the video format of `choice`.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn plan_video(
     facts: &MediaFacts,
     choice: Choice,
@@ -146,6 +146,41 @@ fn plan_on(
     caps: &Capabilities,
     encoders: &EncoderCaps,
     video_toolbox: bool,
+) -> Plan {
+    let plan_with = |copy| plan_streams(facts, choice, caps, encoders, video_toolbox, copy);
+    let mut plan = plan_with(true);
+    if let Plan::Work(work) = &mut plan
+        && let Task::Video(video) = &mut work.task
+        && copies_any(video)
+        && let Plan::Work(again) = plan_with(false)
+        && let Task::Video(other) = again.task
+    {
+        let lost = again
+            .lost
+            .into_iter()
+            .filter(|loss| !work.lost.contains(loss))
+            .collect();
+        video.retry = Some(Box::new(Retry { plan: *other, lost }));
+    }
+    plan
+}
+
+fn copies_any(plan: &VideoPlan) -> bool {
+    matches!(plan.video, Some(VideoAction::Copy { .. }))
+        || plan
+            .audio
+            .iter()
+            .any(|action| matches!(action, AudioAction::Copy { .. }))
+}
+
+/// The plan itself. Without `copy`, the picture and every sound track are encoded.
+fn plan_streams(
+    facts: &MediaFacts,
+    choice: Choice,
+    caps: &Capabilities,
+    encoders: &EncoderCaps,
+    video_toolbox: bool,
+    copy: bool,
 ) -> Plan {
     let format = choice.format;
     let extension = facts.video_facts.extension.as_str();
@@ -173,7 +208,15 @@ fn plan_on(
                 return Plan::Refuse(Refusal::Unreadable("no stream number".into()));
             };
             let pixels = facts.video_facts.pixel_format.as_deref();
-            if choice.quality == Quality::High && copies_video(format, picture, pixels) {
+            // MOV writes no record of Dolby Vision, without which a picture with no base shows
+            // wrong colours.
+            let unreadable_copy = format == Format::Mov
+                && facts.video_facts.dolby_vision.is_some_and(|d| !d.has_base);
+            if copy
+                && choice.quality == Quality::High
+                && copies_video(format, picture, pixels)
+                && !unreadable_copy
+            {
                 Some(VideoAction::Copy {
                     stream,
                     codec: picture.codec.clone(),
@@ -219,7 +262,12 @@ fn plan_on(
     if facts.video_facts.other_videos > 0 {
         lost.push(Loss::OtherVideos);
     }
-    if matches!(video, Some(VideoAction::Encode(_))) && facts.video_facts.dolby_vision.is_some() {
+    let dolby_dropped = match video {
+        Some(VideoAction::Encode(_)) => true,
+        Some(VideoAction::Copy { .. }) => format == Format::Mov,
+        None => false,
+    };
+    if dolby_dropped && facts.video_facts.dolby_vision.is_some() {
         lost.push(Loss::DolbyVision);
     }
     // The muxer of MOV writes no mark of a sphere.
@@ -229,7 +277,7 @@ fn plan_on(
     if loses_tags(facts, format) {
         lost.push(Loss::Tags);
     }
-    let Some(sound) = sound(facts, choice, caps) else {
+    let Some(sound) = sound(facts, choice, caps, copy) else {
         return not_offered;
     };
     lost.extend(sound.lost);
@@ -244,7 +292,9 @@ fn plan_on(
             Format::Mp4 => matches!(cover.codec.as_str(), "mjpeg" | "png"),
             _ => false,
         };
-        cover.stream.clone().filter(|_| kept)
+        let mime = cover::mime(&cover.codec).filter(|_| kept)?;
+        let stream = cover.stream.clone()?;
+        Some(Picture { stream, mime })
     });
     if facts.cover.is_some() && cover.is_none() {
         lost.push(Loss::Cover);
@@ -261,7 +311,7 @@ fn plan_on(
             .actions
             .iter()
             .all(|action| matches!(action, AudioAction::Copy { .. }));
-    if untouched && choice.quality == Quality::High && is_already(facts, format) {
+    if copy && untouched && choice.quality == Quality::High && is_already(facts, format) {
         return Plan::Skip(Skip::SameFormat);
     }
 
@@ -300,6 +350,7 @@ fn plan_on(
             audio: sound.actions,
             subtitles,
             cover,
+            retry: None,
         })),
     })
 }
@@ -500,6 +551,7 @@ fn encode(
     let fps = picture.fps.unwrap_or(USUAL_FPS).min(MOST_FPS);
     VideoEncode {
         stream,
+        source_codec: picture.codec.clone(),
         encoder: chosen.encoder,
         codec: chosen.codec,
         ten_bit: chosen.ten_bit,
@@ -524,7 +576,7 @@ struct Sounds {
 }
 
 /// `None` when a track needs an encoder the build has not.
-fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities) -> Option<Sounds> {
+fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities, copy: bool) -> Option<Sounds> {
     let mut sounds = Sounds {
         actions: Vec::new(),
         lost: Vec::new(),
@@ -533,7 +585,8 @@ fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities) -> Option<Soun
     };
     for (track, stream) in facts.audio.iter().zip(&facts.media.audio) {
         let at = track.ff_index;
-        if choice.quality == Quality::High
+        if copy
+            && choice.quality == Quality::High
             && copies_audio(choice.format, &stream.codec, &track.codec_name)
         {
             sounds.actions.push(AudioAction::Copy { stream: at });
@@ -546,7 +599,10 @@ fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities) -> Option<Soun
             }
             format => format,
         };
-        let sound = sound_args(track, &stream.codec, stream.channels, choice, container);
+        // Of a codec no format holds, nothing is copied.
+        let unheld = AudioCodec::Other(String::new());
+        let codec = if copy { &stream.codec } else { &unheld };
+        let sound = sound_args(track, codec, stream.channels, choice, container);
         if sound.copied {
             sounds.actions.push(AudioAction::Copy { stream: at });
             continue;
@@ -568,55 +624,6 @@ fn sound(facts: &MediaFacts, choice: Choice, caps: &Capabilities) -> Option<Soun
         });
     }
     Some(sounds)
-}
-
-/// The subtitles `format` keeps, naming in `lost` what it cannot.
-fn subtitles(media: &CastMedia, format: Format, lost: &mut Vec<Loss>) -> Vec<SubtitleAction> {
-    let mut kept = Vec::new();
-    for subtitle in &media.subtitles {
-        let Some(stream) = subtitle.ff_index.filter(|_| !subtitle.external) else {
-            continue;
-        };
-        // mpv has a name of its own for the WebVTT that WebM defines, in either container.
-        let codec = match &subtitle.codec {
-            SubCodec::Other(name) if name == "webvtt-webm" => &SubCodec::WebVtt,
-            codec => codec,
-        };
-        let other = match codec {
-            SubCodec::Other(name) => name.as_str(),
-            _ => "",
-        };
-        let pictures = subtitle.is_image() || other == "xsub";
-        // What Matroska takes beside the kinds known here, and what of it is plain text.
-        let matroska_only = matches!(other, "hdmv_text_subtitle" | "arib_caption");
-        let text = subtitle.is_text() || *codec == SubCodec::WebVtt || other == "text";
-        let held = match format {
-            Format::Mkv => text || subtitle.is_image() || matroska_only,
-            _ => text,
-        };
-        if !held {
-            lost.push(if pictures {
-                Loss::PictureSubtitles
-            } else {
-                Loss::Subtitles
-            });
-            continue;
-        }
-        let to = match format {
-            // Matroska has no place for the text of MP4.
-            Format::Mkv if *codec == SubCodec::MovText => SubtitleTo::Srt,
-            Format::Mkv => SubtitleTo::Copy,
-            Format::WebM if *codec == SubCodec::WebVtt => SubtitleTo::Copy,
-            Format::WebM => SubtitleTo::WebVtt,
-            _ if *codec == SubCodec::MovText => SubtitleTo::Copy,
-            _ => SubtitleTo::MovText,
-        };
-        if format != Format::Mkv && *codec == SubCodec::Ass {
-            lost.push(Loss::SubtitleStyle);
-        }
-        kept.push(SubtitleAction { stream, to });
-    }
-    kept
 }
 
 /// Whether the file is of `format` already, by its name and its container.
