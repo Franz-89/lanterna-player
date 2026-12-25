@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::time::Duration;
 
 use super::*;
 use crate::convert::Quality;
@@ -13,6 +14,8 @@ fn track(codec_name: &str, rate: u32, depth: u8) -> AudioFacts {
         language: None,
         title: None,
         bitrate: None,
+        delay: Duration::ZERO,
+        over_24_bits: false,
     }
 }
 
@@ -404,4 +407,33 @@ fn a_video_container_takes_the_sound_that_suits_it() {
         let sound = sound_args(&source, &AudioCodec::Ac3, 2, choice, container);
         assert_eq!(sound.args[1], OsString::from(encoder), "{container:?}");
     }
+}
+
+#[test]
+fn the_silence_follows_the_filter_that_places_the_channels() {
+    let silence = "asetpts=PTS-STARTPTS,adelay=0.500000s:all=1";
+    let half = Duration::from_millis(500);
+    let mut args = Vec::new();
+    delayed(&mut args, half);
+    assert_eq!(args, ["-filter:a", silence]);
+    let mut args = ["-filter:a", "pan=stereo"].map(OsString::from).to_vec();
+    delayed(&mut args, half);
+    assert_eq!(args, ["-filter:a", &format!("pan=stereo,{silence}")]);
+}
+
+#[test]
+fn chapters_move_with_a_sound_that_starts_later() {
+    let chapter = |start, title: &str| Chapter {
+        start,
+        title: Some(title.into()),
+    };
+    let chapters = [
+        chapter(0.0, "over"),
+        chapter(0.2, "begun"),
+        chapter(60.0, "whole"),
+    ];
+    assert_eq!(
+        earlier(&chapters, Duration::from_millis(500)),
+        [chapter(0.0, "begun"), chapter(59.5, "whole")]
+    );
 }

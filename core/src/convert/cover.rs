@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Read};
 use std::path::Path;
@@ -11,6 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::read::Chapter;
 use super::{Failure, Format};
 use crate::common::priority;
 use crate::common::process::{CANCELLED, children, file_arg, run_pipe_spawned};
@@ -118,6 +120,28 @@ pub(crate) fn metadata_lines(tags: &[(String, String)]) -> String {
         text.push('=');
         escape(&mut text, value);
         text.push('\n');
+    }
+    text
+}
+
+/// The sections of a metadata file that set `chapters`, the last of which ends at `end` seconds.
+/// They follow its tags.
+pub(crate) fn chapter_sections(chapters: &[Chapter], end: f64) -> String {
+    // A cast from `f64` takes what is below zero for zero.
+    let ms = |seconds: f64| (seconds * 1000.0).round() as u64;
+    let mut text = String::new();
+    for (i, chapter) in chapters.iter().enumerate() {
+        let start = ms(chapter.start);
+        let end = ms(chapters.get(i + 1).map_or(end, |next| next.start)).max(start);
+        let _ = write!(
+            text,
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART={start}\nEND={end}\n"
+        );
+        if let Some(title) = &chapter.title {
+            text.push_str("title=");
+            escape(&mut text, title);
+            text.push('\n');
+        }
     }
     text
 }

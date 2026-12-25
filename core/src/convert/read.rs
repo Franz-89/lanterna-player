@@ -149,6 +149,11 @@ pub struct AudioFacts {
     pub title: Option<String>,
     /// Bits a second, when the header says.
     pub bitrate: Option<u64>,
+    /// How long after the file the track starts, when that is late enough to matter. The reader
+    /// leaves it zero: only `ffmpeg` says it.
+    pub delay: Duration,
+    /// The samples take more than 24 bits. Left false by the reader, as `delay` is.
+    pub over_24_bits: bool,
 }
 
 /// The picture attached to a sound file.
@@ -354,6 +359,8 @@ impl Load<'_> {
                 language: text(track, "lang").map(str::to_string),
                 title: text(track, "title").map(str::to_string),
                 bitrate: bitrate(track),
+                delay: Duration::ZERO,
+                over_24_bits: false,
             });
         }
         let mut video_facts = self.video_facts(tracks, &media, &audio, bytes);

@@ -19,8 +19,9 @@ use super::cover::{self, Pictures};
 use super::lanes::{self, Limits, Need};
 use super::output::{Journal, Names, Reservation, Unfinished};
 use super::plan::{Lane, Loss, Plan, Task, Work, plan_media};
-use super::read::Reader;
+use super::read::{MediaFacts, Reader};
 use super::{Capabilities, Choice, Choices, Destination, Failure, Kind, Quality, Refusal};
+use super::{audio, start};
 use crate::common::priority;
 use crate::common::process::{
     CANCELLED, DISK_FULL, STALLED, UNREADABLE, file_arg, run_progress, run_progress_fed,
@@ -158,6 +159,7 @@ impl Writer for Ffmpeg {
             Task::FfmpegFed {
                 args,
                 tags,
+                sections,
                 picture,
             } => {
                 match picture {
@@ -171,6 +173,7 @@ impl Writer for Ffmpeg {
                     None => input.push(cover::NO_PICTURE.as_bytes().into()),
                 }
                 input.push(cover::metadata_lines(tags).into_bytes().into());
+                input.push(sections.as_bytes().into());
                 args
             }
         };
@@ -206,8 +209,8 @@ fn not_smaller(choice: Choice, original: u64, made: u64) -> bool {
 /// What was asked of the files of a batch.
 pub(crate) struct Chosen {
     pub(crate) choices: Choices,
-    /// The place in the list of the open file, and the stream of its sound being heard.
-    pub(crate) heard: Option<(usize, i64)>,
+    /// The places in the list of what is open, and the stream of its sound being heard.
+    pub(crate) heard: Option<(Vec<usize>, i64)>,
 }
 
 impl From<Choices> for Chosen {
@@ -349,8 +352,8 @@ impl Drop for Batch {
 struct Shared {
     files: Vec<(PathBuf, Kind)>,
     choices: Choices,
-    /// The place in `files` of the open file, and the stream of its sound being heard.
-    heard: Option<(usize, i64)>,
+    /// The places in `files` of what is open, and the stream of its sound being heard.
+    heard: Option<(Vec<usize>, i64)>,
     dest: Destination,
     tools: Arc<Tools>,
     writer: Arc<dyn Writer>,
@@ -701,8 +704,35 @@ impl Shared {
             reader.media(source, &self.cancel)
         });
         let capabilities = self.capabilities()?;
-        let heard = self.heard.filter(|heard| heard.0 == index).map(|h| h.1);
-        Ok(plan_media(&facts?, self.choice(*kind), capabilities, heard))
+        let open = self.heard.as_ref().filter(|(at, _)| at.contains(&index));
+        let heard = open.map(|&(_, stream)| stream);
+        let mut facts = facts?;
+        self.ask_about_the_track(source, heard, &mut facts)?;
+        Ok(plan_media(&facts, self.choice(*kind), capabilities, heard))
+    }
+
+    /// Asks `ffmpeg` about the track to convert, for when it starts, of a file where that can be after the file does: one
+    /// with a picture or with other tracks. A song is not asked about.
+    fn ask_about_the_track(
+        &self,
+        source: &Path,
+        heard: Option<i64>,
+        facts: &mut MediaFacts,
+    ) -> Result<(), Failure> {
+        let Some(program) = &self.tools.ffmpeg else {
+            return Ok(());
+        };
+        if facts.media.video.is_none() && facts.audio.len() < 2 {
+            return Ok(());
+        }
+        let duration = facts.media.duration;
+        let chosen = audio::chosen(facts, heard);
+        if let Some(track) = facts.audio.get_mut(chosen) {
+            let said = start::ask(program, source, track.ff_index, duration, &self.cancel)?;
+            track.delay = said.delay;
+            track.over_24_bits = said.over_24_bits;
+        }
+        Ok(())
     }
 
     fn convert(&self, job: Job, journal: &Journal) {

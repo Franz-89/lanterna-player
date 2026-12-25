@@ -46,10 +46,9 @@ pub(super) fn loss_id(loss: Loss) -> &'static str {
     match loss {
         Loss::Cover => "convert_lost_cover",
         Loss::Chapters => "convert_lost_chapters",
-        // A fold into fewer channels has no text of its own.
-        // Nor have those only a video has.
+        // A fold into fewer channels has its own text; those only a video has do not yet.
+        Loss::Channels => "convert_lost_channels",
         Loss::Tags
-        | Loss::Channels
         | Loss::OtherVideos
         | Loss::DolbyVision
         | Loss::SubtitleStyle
@@ -99,6 +98,7 @@ pub fn text_ids() -> &'static [&'static str] {
         "convert_high",
         "convert_left",
         "convert_local_only",
+        "convert_lost_channels",
         "convert_lost_chapters",
         "convert_lost_cover",
         "convert_lost_tags",

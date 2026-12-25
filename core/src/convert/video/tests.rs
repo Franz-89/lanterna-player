@@ -83,6 +83,8 @@ fn add_sound(facts: &mut MediaFacts, codec: AudioCodec, codec_name: &str) {
         language: None,
         title: None,
         bitrate: Some(192_000),
+        delay: std::time::Duration::ZERO,
+        over_24_bits: false,
     });
 }
 

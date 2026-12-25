@@ -12,6 +12,8 @@ pub(super) struct FileCtx {
     /// The first file of an EDL timeline, and the optional start of the part explicitly opened.
     pub(super) joined_path: Option<String>,
     pub(super) joined_start: Option<f64>,
+    /// The parts of a joined recording, else empty.
+    pub(super) joined_parts: Vec<PathBuf>,
     pub(super) carry_speed: bool,
     pub(super) repeat: Repeat,
     pub(super) shuffle: bool,

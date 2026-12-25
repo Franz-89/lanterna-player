@@ -107,7 +107,7 @@ pub struct Session {
     limits: Limits,
     saved: Saved,
     /// The open file, as `keys` tell it, and the stream of the sound track being heard.
-    open: Option<(OsString, i64)>,
+    open: Option<(Vec<OsString>, i64)>,
     /// In the order they were added, so with growing `id`.
     files: Vec<Entry>,
     /// What makes each listed file the same as another path.
@@ -301,14 +301,19 @@ impl Session {
         }
     }
 
-    /// Which file is open in the player, with the `ffmpeg` stream of the sound track being heard;
-    /// `None` when nothing is open. Of that file, converted for its sound, that track is taken
-    /// rather than the default one. It stands until the next call: make one right before
+    /// Which files the player has open (every part of a split recording), with the `ffmpeg` stream
+    /// of the sound track being heard; `None` when nothing is open. Of those files, converted for
+    /// their sound, that track is taken rather than the default one. It stands until the next call: make one right before
     /// [`Session::start`], as the person may have changed the track since the file was added.
-    pub fn set_open_file(&mut self, open: Option<(&Path, Option<i64>)>) {
-        let open = open
-            .filter(|(path, _)| !is_address(path))
-            .and_then(|(path, stream)| Some((key(&canonical(folder(path)), path), stream?)));
+    pub fn set_open_file(&mut self, open: Option<(&[PathBuf], Option<i64>)>) {
+        let open = open.and_then(|(paths, stream)| {
+            let keys: Vec<_> = paths
+                .iter()
+                .filter(|path| !is_address(path))
+                .map(|path| key(&canonical(folder(path)), path))
+                .collect();
+            Some((keys, stream?))
+        });
         if self.open != open {
             self.open = open;
             self.recount();
@@ -351,9 +356,10 @@ impl Session {
             .map(|file| (file.path.clone(), file.kind))
             .collect();
         let choices = self.choices();
-        let heard = self.open.as_ref().and_then(|(open, stream)| {
-            let at = self.files.iter().position(|file| file.key == *open)?;
-            Some((at, *stream))
+        let heard = self.open.as_ref().map(|(open, stream)| {
+            let places = self.files.iter().enumerate();
+            let at = places.filter(|(_, file)| open.contains(&file.key));
+            (at.map(|(at, _)| at).collect(), *stream)
         });
         self.state = State::Running(Batch::start_with(
             writer,
@@ -635,7 +641,7 @@ fn count_losses(
     file: &Entry,
     choices: &Choices,
     capabilities: Option<&Capabilities>,
-    open: Option<&(OsString, i64)>,
+    open: Option<&(Vec<OsString>, i64)>,
 ) {
     let (Some(Some(facts)), Some(capabilities)) = (&file.read, capabilities) else {
         return;
@@ -646,7 +652,7 @@ fn count_losses(
         Kind::Video => choices.video,
     };
     let heard = open
-        .filter(|(key, _)| *key == file.key)
+        .filter(|(keys, _)| keys.contains(&file.key))
         .map(|&(_, stream)| stream);
     let Plan::Work(work) = plan_media(facts, choice, capabilities, heard) else {
         return;

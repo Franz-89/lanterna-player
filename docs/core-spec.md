@@ -33,6 +33,19 @@ The image viewer opens still pictures and animations in the player window, with 
 - **Power.** A still picture lets the display sleep; a slideshow, a playing animation or a motion clip keeps it awake like a video.
 - **Not supported.** Casting a picture to a TV; JPEG XR outside Windows; reading a gain map inside AVIF, or inside a HEIC that is not an iPhone's; HDR output on Linux; editing animations, EXR, Radiance, DPX and PFM.
 
+## Conversion of sound
+
+Songs and the sound of videos can be saved as new files; the originals are only read. No app shows the conversion panel yet, and the "Convert…" entry is not in release builds.
+
+- **Formats.** MP3, M4A (AAC), FLAC, ALAC, Opus, OGG (Vorbis), WAV and AIFF, as far as the app's `ffmpeg` can write them. A video gives its sound.
+- **Quality.** High, Medium or Small for the formats that lose something: MP3 at the variable qualities 0, 2 and 5 of LAME, M4A at 256, 192 and 128 kbit/s, Opus at 192, 128 and 80 kbit/s (these two figures are for stereo and follow the number of channels), OGG at the qualities 8, 6 and 3. FLAC, ALAC, WAV and AIFF have no choice.
+- **What is left as it is.** A file already in the chosen format is skipped at High, and at any quality of a lossless one. Where the sound is already what the format holds, it is copied and not encoded again.
+- **Which track.** Of the file that is open in the player, every part of a split recording included, the sound track being heard; of any other file the default track, else the first. A video with no sound is not converted.
+- **Where.** Beside the original or in a chosen folder, under the same name; a name that is taken gets a number. No file is replaced.
+- **What the new file keeps.** The usual tags, the cover, the chapters and the language of the track.
+- **What can be lost,** told before the start and counted at the end: the cover (WAV, and pictures a format cannot hold), the chapters (FLAC and WAV), sound channels (MP3 has two at most; another format that cannot hold a layout folds it into 5.1) and some information (tags a format has no place for).
+- **A sound that starts after the picture** gets silence up to its start, so the new file lasts as long as the film and its chapters fall where they do in the film. A lossless sound is encoded for this, sample for sample, not copied. Where the sound is copied, no silence can be added: MP3 and OGG at High keep the copy, as encoding again would lose quality, and their chapters move to the sound; M4A, ALAC and Opus keep the start of an MKV or MP4; the copy of a TS is shorter by the delay, as is that of a FLAC which only a copy keeps whole (32-bit samples, or channels a new FLAC cannot hold). A track that starts past the first minute or the first 100 MB of its file may not be found, and then gets no silence. A sound that starts before the picture is not cut.
+
 ## File associations
 
 Every app registers Lanterna for the video, audio and picture extensions of the core lists so that it is offered in "Open with" and in the system's default-apps list. Lanterna never makes itself the default for a type and never changes the user's choice. SVG, SVGZ and PSD, which another program normally edits, are in "Open with" only on Windows.

@@ -1,6 +1,8 @@
 //! The plan of a file that becomes sound only, and the `ffmpeg` arguments of a sound track.
 
+use std::borrow::Cow;
 use std::ffi::OsString;
+use std::time::Duration;
 
 use super::cover::{self, Picture};
 use super::plan::{Lane, Loss, Plan, Skip, Task, Work};
@@ -117,6 +119,16 @@ pub(crate) fn sound_args(
         Format::Aiff => track.codec_name == pcm && placed.filter.is_none(),
         _ => false,
     };
+    // A copy of these cannot be given the silence of a late start, and each has an encoder that
+    // keeps every sample. A new FLAC folds what has no layout here and stops at 24 bits, so such
+    // a source is copied all the same.
+    let silenced = !track.delay.is_zero()
+        && match format {
+            Format::Wav | Format::Aiff => true,
+            Format::Flac => !placed.folded && !track.over_24_bits,
+            _ => false,
+        };
+    let copied = copied && !silenced;
     let out = if copied { channels } else { placed.channels };
     let rate = if copied {
         track.sample_rate
@@ -392,19 +404,59 @@ fn muxer_args(format: Format) -> &'static [&'static str] {
     }
 }
 
-/// The plan for the sound of `facts` in the sound format of `choice`: that of the track `heard`
-/// when the file has it, else of the default track, else of the first one.
-pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Plan {
-    let tracks = &facts.media.audio;
-    let chosen = heard
+/// Which track of `facts` is converted: the one of stream `heard` when the file has it, else the
+/// default one, else the first.
+pub(super) fn chosen(facts: &MediaFacts, heard: Option<i64>) -> usize {
+    heard
         .and_then(|stream| {
             facts
                 .audio
                 .iter()
                 .position(|track| track.ff_index == stream)
         })
-        .or_else(|| tracks.iter().position(|track| track.default))
-        .unwrap_or(0);
+        .or_else(|| facts.media.audio.iter().position(|track| track.default))
+        .unwrap_or(0)
+}
+
+/// Puts silence before the sound of an encode, so that the new file begins where the source does.
+/// The times are set anew, as `ffmpeg` counts those of some files (TS) from the first track it is
+/// asked for.
+fn delayed(args: &mut Vec<OsString>, delay: Duration) {
+    let silence = format!(
+        "asetpts=PTS-STARTPTS,adelay={:.6}s:all=1",
+        delay.as_secs_f64()
+    );
+    // After a filter that places the channels, which then works on the samples of the source.
+    match args.iter().position(|arg| arg == "-filter:a") {
+        Some(at) => {
+            let placing = &mut args[at + 1];
+            placing.push(",");
+            placing.push(silence);
+        }
+        None => args.extend(["-filter:a".into(), silence.into()]),
+    }
+}
+
+/// The chapters of a sound that begins `delay` later than they are counted from; those over by then
+/// are left out.
+fn earlier(chapters: &[Chapter], delay: Duration) -> Vec<Chapter> {
+    let delay = delay.as_secs_f64();
+    let ends = chapters.iter().skip(1).map(|next| next.start);
+    chapters
+        .iter()
+        .zip(ends.chain([f64::INFINITY]))
+        .filter(|&(_, end)| end > delay)
+        .map(|(chapter, _)| Chapter {
+            start: (chapter.start - delay).max(0.0),
+            title: chapter.title.clone(),
+        })
+        .collect()
+}
+
+/// The plan for the sound of `facts` in the sound format of `choice`, of the track [`chosen`].
+pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Plan {
+    let tracks = &facts.media.audio;
+    let chosen = chosen(facts, heard);
     let (Some(track), Some(sound_facts)) = (tracks.get(chosen), facts.audio.get(chosen)) else {
         return Plan::Refuse(Refusal::NoSound);
     };
@@ -414,7 +466,18 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     {
         return Plan::Skip(Skip::SameFormat);
     }
-    let sound = sound_args(sound_facts, &track.codec, track.channels, choice, format);
+    let mut sound = sound_args(sound_facts, &track.codec, track.channels, choice, format);
+    let delay = sound_facts.delay;
+    if !sound.copied && !delay.is_zero() {
+        delayed(&mut sound.args, delay);
+    }
+    // A copy cannot be given silence, and these formats do not say when their sound starts: the
+    // chapters move to where the sound now is.
+    let moved = sound.copied && !delay.is_zero() && matches!(format, Format::Mp3 | Format::Ogg);
+    let chapters = match moved {
+        true => Cow::Owned(earlier(&facts.chapters, delay)),
+        false => Cow::Borrowed(&facts.chapters[..]),
+    };
     // Opus and OGG keep chapters as comments, which are written here: the muxer of Opus rounds
     // the seconds of a time and keeps its fraction, which puts many a chapter a second late, and
     // that of Vorbis writes none.
@@ -436,9 +499,16 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     };
     let mut tags = tags(facts, format);
     if commented {
-        tags.set.extend(chapter_comments(&facts.chapters));
+        tags.set.extend(chapter_comments(&chapters));
     }
-    let fed = tagged.is_some() || !tags.set.is_empty();
+    // Those `ffmpeg` carries over keep the times of the source.
+    let sections = if moved && !commented && !chapters.is_empty() {
+        let end = facts.media.duration.unwrap_or(0.0) - delay.as_secs_f64();
+        cover::chapter_sections(&chapters, end)
+    } else {
+        String::new()
+    };
+    let fed = tagged.is_some() || !tags.set.is_empty() || !sections.is_empty();
     let mut lost = Vec::new();
     let cover_lost = facts.cover.is_some() && tagged.is_none() && copied.is_none();
     lost.extend(cover_lost.then_some(Loss::Cover));
@@ -489,6 +559,9 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
     if commented {
         add(&["-map_chapters", "-1"]);
     }
+    if !sections.is_empty() {
+        add(&["-map_chapters", "1"]);
+    }
     if let Some(language) = sound_facts.language.as_deref().filter(|l| is_language(l)) {
         // Set by hand: a metadata file takes the place of what the track says of itself in Opus
         // and OGG, and the muxers of the others write only what is said of the whole file.
@@ -513,6 +586,7 @@ pub(super) fn plan(facts: &MediaFacts, choice: Choice, heard: Option<i64>) -> Pl
             Task::FfmpegFed {
                 args,
                 tags: tags.set,
+                sections,
                 picture: tagged,
             }
         } else {

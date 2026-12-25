@@ -51,10 +51,11 @@ pub(crate) enum Task {
     /// The arguments of `ffmpeg` between the input and the output.
     Ffmpeg(Vec<OsString>),
     /// The same, where `args` also read a metadata file from the standard input, holding `tags`
-    /// and, made of a picture of the source, its cover.
+    /// and, made of a picture of the source, its cover, with the chapters of `sections` after them.
     FfmpegFed {
         args: Vec<OsString>,
         tags: Vec<(String, String)>,
+        sections: String,
         picture: Option<Picture>,
     },
     /// What becomes of each stream of a video.

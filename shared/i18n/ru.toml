@@ -856,4 +856,5 @@ convert_local_only = "Можно преобразовывать только ф�
 convert_error = "Не удалось выполнить преобразование"
 convert_lost_cover = "Потеря обложки: {count}"
 convert_lost_chapters = "Потеря глав: {count}"
+convert_lost_channels = "Будет меньше каналов звука: {count}"
 convert_lost_tags = "Потеря части данных: {count}"

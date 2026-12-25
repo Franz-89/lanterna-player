@@ -88,8 +88,9 @@ fn the_sound_being_heard_is_told_by_its_stream() {
                     .is_some_and(|heard| heard.1 == Some(stream))
             });
         }
-        let path = f.player.heard_audio().unwrap().0;
-        assert!(path.ends_with("multi-audio-subs.mkv"), "{path:?}");
+        let paths = f.player.heard_audio().unwrap().0;
+        assert_eq!(paths.len(), 1, "{paths:?}");
+        assert!(paths[0].ends_with("multi-audio-subs.mkv"), "{paths:?}");
         f.player.shutdown();
     });
 }
