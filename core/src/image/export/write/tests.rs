@@ -1493,3 +1493,37 @@ fn an_av1_encoder_is_not_started_once_cancelled() {
         Err(RecvTimeoutError::Disconnected)
     );
 }
+
+/// The search by green finds what a look at every entry finds, the first of equals.
+#[test]
+fn the_nearest_palette_colour_is_that_of_a_look_at_all() {
+    let mut state = 1u32;
+    let mut random = move |under: u32| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 16) % under
+    };
+    for round in 0..200 {
+        let entries = 1 + random(256) as usize;
+        // Few values in some rounds, so that distances and whole entries are equal.
+        let step = [1, 16, 64, 128][round % 4];
+        let palette: Vec<u8> = (0..entries * 3)
+            .map(|_| (random(256) / step * step) as u8)
+            .collect();
+        let nearest = super::gif::Nearest::new(&palette);
+        for _ in 0..500 {
+            let colour = [0; 3].map(|_: i32| (random(256) / step * step) as i32);
+            let all = palette.as_chunks::<3>().0.iter().enumerate();
+            let (wanted, _) = all
+                .min_by_key(|(_, p)| {
+                    let [r, g, b] = [0, 1, 2].map(|c| colour[c] - i32::from(p[c]));
+                    3 * r * r + 6 * g * g + b * b
+                })
+                .unwrap();
+            assert_eq!(
+                usize::from(nearest.of(colour)),
+                wanted,
+                "{palette:?} {colour:?}"
+            );
+        }
+    }
+}

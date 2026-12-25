@@ -5,9 +5,9 @@ description: Converting video, audio and picture files to other formats - the ou
 tags: [convert, formats, ffmpeg]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-25T14:30:17+01:00
+timestamp: 2026-12-25T14:57:16+01:00
 covers: [core/src/convert.rs, core/src/convert/**, core/src/panels/convert.rs, core/src/panels/convert/**, core/tests/convert.rs, core/tests/convert_limits.rs, core/tests/fixtures/convert/**, core/src/image/export.rs, core/src/image/export/**, windows/src/panels/convert.rs, windows/src/panels/convert/**, core/src/common/memory.rs]
-src_hash: 37d1184b72f8
+src_hash: bc8ae147dca1
 ---
 PURPOSE: the user turns files into other formats by choosing a format and a quality for each kind of file (audio, pictures, video), with no other settings; the originals are only read.
 ENTRY: core/src/convert.rs (`lanterna_core::convert`)

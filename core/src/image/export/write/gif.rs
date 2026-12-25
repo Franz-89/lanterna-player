@@ -211,10 +211,11 @@ fn learnt(bins: &[Bin], room: usize, cancel: &AtomicBool) -> Result<Vec<u8>, Fai
     for _ in 0..REFINEMENTS {
         running(cancel)?;
         let mut near = vec![Bin::default(); palette.len() / 3];
+        let nearest = Nearest::new(&palette);
         for bins in bins.chunks(BINS_AT_ONCE) {
             running(cancel)?;
             for bin in bins {
-                near[usize::from(nearest(&palette, bin.mean().map(i32::from)))].add(bin);
+                near[usize::from(nearest.of(bin.mean().map(i32::from)))].add(bin);
             }
         }
         for (entry, near) in palette.as_chunks_mut::<3>().0.iter_mut().zip(&near) {
@@ -276,15 +277,50 @@ fn cut(mut bins: Vec<Bin>, room: usize, cancel: &AtomicBool) -> Result<Vec<u8>, 
         .collect())
 }
 
-fn nearest(palette: &[u8], colour: [i32; 3]) -> u8 {
-    let distance = |p: &[u8]| {
-        let [r, g, b] = [0, 1, 2].map(|c| colour[c] - i32::from(p[c]));
-        // The eye weighs green most and blue least.
-        3 * r * r + 6 * g * g + b * b
-    };
-    let best = palette.as_chunks::<3>().0.iter().enumerate();
-    best.min_by_key(|(_, p)| distance(*p))
-        .map_or(0, |(i, _)| i as u8)
+/// The palette in the order of its greens, for the search of the nearest colour.
+pub(super) struct Nearest {
+    /// Green, red, blue and the index in the palette.
+    by_green: Vec<([i32; 3], u8)>,
+}
+
+impl Nearest {
+    pub(super) fn new(palette: &[u8]) -> Self {
+        let entries = palette.as_chunks::<3>().0.iter().enumerate();
+        let mut by_green: Vec<([i32; 3], u8)> = entries
+            .map(|(i, p)| ([p[1].into(), p[0].into(), p[2].into()], i as u8))
+            .collect();
+        by_green.sort_unstable_by_key(|(colour, _)| colour[0]);
+        Nearest { by_green }
+    }
+
+    /// The index of the entry nearest to the red, green and blue of `colour`; of those as near,
+    /// the first of the palette.
+    pub(super) fn of(&self, [r, g, b]: [i32; 3]) -> u8 {
+        let mut best = (i32::MAX, 0);
+        // The eye weighs green most and blue least. The greens are looked at from the one of the
+        // colour outwards, each way until green alone is farther than the best.
+        let mut look = |&([green, red, blue], index): &([i32; 3], u8)| {
+            let green = 6 * (g - green) * (g - green);
+            if green > best.0 {
+                return false;
+            }
+            let found = (
+                green + 3 * (r - red) * (r - red) + (b - blue) * (b - blue),
+                index,
+            );
+            best = best.min(found);
+            true
+        };
+        let from = self.by_green.partition_point(|(colour, _)| colour[0] < g);
+        let (under, over) = self.by_green.split_at(from);
+        over.iter().take_while(|entry| look(entry)).for_each(drop);
+        under
+            .iter()
+            .rev()
+            .take_while(|entry| look(entry))
+            .for_each(drop);
+        best.1
+    }
 }
 
 /// Fills `indices` with the palette colour of each pixel that is seen; the others stay.
@@ -297,6 +333,7 @@ fn dither(
     cancel: &AtomicBool,
 ) -> Result<(), Failure> {
     let mut cache = vec![u16::MAX; 1 << (3 * CACHE_BITS)];
+    let nearest = Nearest::new(palette);
     // The error owed to the row being done and to the next, in sixteenths, with a pixel to spare
     // on each side.
     let mut here = vec![[0i32; 3]; width + 2];
@@ -325,7 +362,7 @@ fn dither(
             });
             if cache[cell] == u16::MAX {
                 let middle = wanted.map(|v| (v >> shift << shift) + (1 << shift >> 1));
-                cache[cell] = u16::from(nearest(palette, middle));
+                cache[cell] = u16::from(nearest.of(middle));
             }
             let index = cache[cell] as u8;
             out[x] = index;
