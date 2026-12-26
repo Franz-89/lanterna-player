@@ -658,3 +658,14 @@ fn a_clearing_that_races_the_publishing_loses_no_file() {
         }
     }
 }
+
+#[test]
+fn two_writers_with_one_process_id_and_count_get_two_temporary_names() {
+    let stem = OsStr::new(&"a".repeat(STEM_BYTES)).to_os_string();
+    let [first, second] = [(); 2].map(|()| temporary_name(&stem, u32::MAX, 0));
+    assert_ne!(first, second);
+    for name in [first, second] {
+        assert!(is_unfinished_name(&name), "{name:?}");
+        assert!(name.len() <= 255, "{}", name.len());
+    }
+}

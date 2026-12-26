@@ -141,14 +141,8 @@ impl Unfinished {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let dir = std::path::absolute(folder(&reservation.target()))?;
         loop {
-            let mut name = OsString::from(".");
-            name.push(&reservation.stem);
-            name.push(format!(
-                ".{}-{}{UNFINISHED_SUFFIX}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
-            let path = dir.join(name);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(temporary_name(&reservation.stem, std::process::id(), n));
             // A file that is there already is not this batch's, so it must not be listed.
             if fs::symlink_metadata(&path).is_ok() {
                 continue;
@@ -263,6 +257,17 @@ impl Unfinished {
             log::warn!("convert: cannot update the journal: {e}");
         }
     }
+}
+
+/// The name of a temporary file of the process `pid`, with a random part: process ids repeat, in
+/// a sandbox from one run to the next, and a journal that is cleared late may list the file of a
+/// process with the same one. `n`, the files made before, stands in should the system give none.
+fn temporary_name(stem: &OsStr, pid: u32, n: u64) -> OsString {
+    let mut name = OsString::from(".");
+    name.push(stem);
+    let part = getrandom::u64().unwrap_or(n);
+    name.push(format!(".{pid}-{part:016x}{UNFINISHED_SUFFIX}"));
+    name
 }
 
 /// Whether `path` is a regular file, not a link, with nothing in it.
@@ -555,7 +560,7 @@ fn put_back(aside: &Path, path: &Path) -> io::Result<()> {
     }
 }
 
-/// `.<name>.<pid>-<n>.converting.tmp`, the name [`Unfinished`] gives its file.
+/// `.<name>.<pid>-<random>.converting.tmp`, the name [`temporary_name`] makes.
 fn is_unfinished_name(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
     let Some((stem, numbers)) = name
@@ -566,8 +571,9 @@ fn is_unfinished_name(name: &OsStr) -> bool {
         return false;
     };
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
     !stem.is_empty()
         && numbers
             .split_once('-')
-            .is_some_and(|(pid, n)| digits(pid) && digits(n))
+            .is_some_and(|(pid, part)| digits(pid) && hex(part))
 }
