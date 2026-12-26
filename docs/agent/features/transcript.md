@@ -5,9 +5,9 @@ description: The text of an audio file with its translation - the state machine 
 tags: [speech, transcript, audio, srt, state-machine, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-26T11:41:20+01:00
+timestamp: 2026-12-26T12:26:46+01:00
 covers: [core/src/transcript/**, core/src/panels/transcript.rs, core/src/panels/transcript/**]
-src_hash: a787eab2da2b
+src_hash: 61e25cf377f1
 ---
 PURPOSE: the text of an audio file (interview, podcast, voice memo) with its translation, to read while listening, copy and save; over the recognition and translation of `core/src/speech`, the same for the three apps.
 ENTRY: core/src/transcript/controller.rs (`Controller::on`, the entry, the recognition, `status`, `lines`, `current`, `can_save`, `busy`, `asks`), controller/types.rs (`Input`, `Action`, `Media`, `Status`, `Unavailable`, `Translation`, `FIRST_SESSION`, `Owner`, `owner`)

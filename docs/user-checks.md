@@ -29,7 +29,7 @@ Open an audio file with speech and press **Transcript** in the bar. Windows was 
 - [ ] Drag the lower edge: it stops at the minimum and at the screen; quit and reopen, the height comes back. Drag only the width: the height does not change.
 - [ ] Full screen and back with the panel open; the next audio file keeps it; a video closes it. (done: the next file keeps it, a video closes it; open: full screen)
 - [ ] On a long file, lines appear while it works, the current one is marked and followed, and scrolling by trackpad and wheel is smooth, without jumps while text arrives.
-- [ ] A file with no speech says so. Press Transcribe with no model, change file, then answer yes: nothing starts. (done: a file opened while the question is on screen loads and ends the run; open: a file with no speech)
+- [ ] A file with no speech says so. Press Transcribe with no model and open another file while the question is on screen: the question closes, the file loads and nothing starts. (open: a file with no speech)
 - [ ] Translate, show and hide the translation, Stop, choose the spoken language; the translation language comes back after a restart. (done: Translate and what it shows; open: the rest)
 - [ ] Film subtitles still generate and translate, also after a transcript and while one is at work.
 - [ ] Copy; Save as plain text and SRT (the extension follows the pop-up, the folder is the audio's); saving where writing is not allowed shows an error and leaves the old file. (done: Copy, plain text in the folder of the audio; open: SRT and a folder that cannot be written)

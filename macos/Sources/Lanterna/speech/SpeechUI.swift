@@ -151,11 +151,13 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     func ask(id: UInt64, answers: SpeechAnswers, text: String, link: String?) {
         Self.outsideTheMainQueue { [self] in
-            let yes = Self.runQuestion(text: text, answers: answers, link: link)
+            let yes = runQuestion(.run(id), text: text, answers: answers, link: link)
             controller?.answer(id: id, yes: yes)
             closeWithdrawn()
         }
     }
+
+    func askWithdraw(id: UInt64) { withdraw(.run(id)) }
 
     func confirmDelete(megabytes: UInt64) {
         Self.outsideTheMainQueue { [self] in
@@ -183,27 +185,29 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
                 return
             }
             #endif
-            guard !isWithdrawn(id) else {
+            guard !isWithdrawn(.offer(id)) else {
                 controller?.answerAuto(id: id, yes: false, never: false)
                 return
             }
             let alert = Self.autoAlert(source: source, target: target)
-            openQuestions[id] = alert
+            openQuestions[.offer(id)] = alert
             controls.dismissTransient()
             let answer = ConfirmDialog.askWithCheck(alert)
-            openQuestions[id] = nil
+            openQuestions[.offer(id)] = nil
             controller?.answerAuto(id: id, yes: answer.agreed, never: answer.checked)
             closeWithdrawn()
         }
     }
 
-    func autoWithdraw(id: UInt64) {
+    func autoWithdraw(id: UInt64) { withdraw(.offer(id)) }
+
+    private func withdraw(_ question: Asked) {
         // Noted at once: the question may still be on its way to the screen.
-        lock.withLock { _ = withdrawn.insert(id) }
+        lock.withLock { _ = withdrawn.insert(question) }
         DispatchQueue.main.async { [self] in closeWithdrawn() }
     }
 
-    private func isWithdrawn(_ id: UInt64) -> Bool { lock.withLock { withdrawn.contains(id) } }
+    private func isWithdrawn(_ question: Asked) -> Bool { lock.withLock { withdrawn.contains(question) } }
 
     /// Closes the question on screen when it was withdrawn. One that lies under another question waits: it is
     /// looked at again when that one is answered.
@@ -242,10 +246,15 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         DispatchQueue.main.async { [self] in Announcer.say(text, from: controls.view) }
     }
 
+    /// A question the core may take back: that of a run, or the offer to translate. Each has numbers of its own.
+    private enum Asked: Hashable {
+        case run(UInt64), offer(UInt64)
+    }
+
     /// The questions that are on screen (main thread).
-    private var openQuestions: [UInt64: NSAlert] = [:]
-    /// The offers the core took back (under the lock).
-    private var withdrawn: Set<UInt64> = []
+    private var openQuestions: [Asked: NSAlert] = [:]
+    /// The questions the core took back (under the lock).
+    private var withdrawn: Set<Asked> = []
 
     /// The alert of the offer: "The subtitles of this video are in {source}. ... {target} ...", with the box.
     @MainActor
@@ -318,7 +327,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     /// Shows a question of a run and returns the answer. The buttons are the ones of the Windows dialog.
     @MainActor
-    static func runQuestion(text: String, answers: SpeechAnswers, link: String?) -> Bool {
+    private func runQuestion(_ asked: Asked, text: String, answers: SpeechAnswers, link: String?) -> Bool {
         #if DEBUG
         // `LANTERNA_DEBUG_SPEECH=1`: questions are answered yes without a dialog (checks with nobody at the keyboard).
         if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] != nil {
@@ -331,6 +340,10 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         case .download: buttons = .download
         case .ok: buttons = .okCancel
         }
-        return ConfirmDialog.ask(text, buttons: buttons, link: link)
+        guard !isWithdrawn(asked) else { return false }
+        let alert = ConfirmDialog.makeAlert(text, buttons: buttons, link: link)
+        openQuestions[asked] = alert
+        defer { openQuestions[asked] = nil }
+        return alert.runModal() == .alertFirstButtonReturn
     }
 }
