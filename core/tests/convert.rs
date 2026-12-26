@@ -25,9 +25,29 @@ use common::paths::ffmpeg;
 
 const LONGEST: Duration = Duration::from_secs(120);
 
+/// The log beside what a failed test prints: it has the command lines of `ffmpeg` that failed and all
+/// they said, and which encoders work.
+struct Printed;
+
+impl log::Log for Printed {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record) {
+        eprintln!("{}: {}", record.level(), record.args());
+    }
+
+    fn flush(&self) {}
+}
+
 /// Runs `body` with the real tools.
 fn with_tools(body: impl FnOnce(PathBuf, Arc<MpvLib>) + Send + 'static) {
     let Some(ffmpeg) = ffmpeg() else { return };
+    // Only the first test of the process sets it.
+    if log::set_logger(&Printed).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
+    }
     common::mpv::run_mpv(600, |dll| body(ffmpeg, MpvLib::load(&dll).unwrap()));
 }
 

@@ -253,6 +253,14 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quick
     // The encoders take even sides only.
     filters.push("crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0".into());
     let mut colour = encode.colour;
+    // Media Foundation marks a full range as limited without converting it.
+    let limited = encode.encoder == Encoder::Hardware(HwEncoder::MediaFoundation);
+    if limited && colour.unscaled {
+        colour.range = Some("tv");
+    }
+    // The encoders write what the frames say, and AMF makes it up when they say nothing. Before any
+    // scaler, which refuses the names it does not know, and marks by itself what it changes.
+    filters.extend(set_colours(colour));
     // Red, green and blue become luma and chroma by the matrix a player takes for this size.
     if colour.rgb {
         let small = encode.width < 1280 && encode.height <= 576;
@@ -266,17 +274,10 @@ fn encoded(output: &mut Vec<OsString>, encode: &VideoEncode, matrix: bool, quick
         Encoder::SvtAv1 if encode.ten_bit => "yuv420p10le",
         Encoder::SvtAv1 => "yuv420p",
     };
-    // Media Foundation marks a full range as limited without converting it.
-    let limited = encode.encoder == Encoder::Hardware(HwEncoder::MediaFoundation);
-    if limited {
-        if !colour.unscaled {
-            filters.push("scale=out_range=limited".into());
-        }
+    if limited && !colour.unscaled {
+        filters.push("scale=out_range=limited".into());
         colour.range = Some("tv");
     }
-    // The encoders write what the frames say, and AMF makes it up when they say nothing. Before the
-    // change of format, so that the scaler meets no name it does not know.
-    filters.extend(set_colours(colour));
     if !colour.unscaled {
         filters.push(format!("format={pixels}"));
     }

@@ -141,7 +141,7 @@ fn an_encoded_picture_is_made_even_and_keeps_its_times() {
     has(
         &output(&facts, Format::Mp4, Quality::High, &MF),
         &[
-            "-filter:v:0 bwdif=mode=send_frame:deint=interlaced,crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_range=limited,setparams=range=tv,format=nv12",
+            "-filter:v:0 bwdif=mode=send_frame:deint=interlaced,crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,scale=out_range=limited,format=nv12",
         ],
     );
     has(
@@ -152,6 +152,29 @@ fn an_encoded_picture_is_made_even_and_keeps_its_times() {
             "-dolbyvision:v:0 0",
         ],
     );
+}
+
+/// The scaler refuses frames whose names it does not know, whatever it is asked to do.
+#[test]
+fn the_colours_are_said_before_any_scaler() {
+    let mut facts = film();
+    facts.video_facts.colour = Colour {
+        range: Some("pc"),
+        primaries: Some("bt709"),
+        transfer: Some("bt709"),
+        ..Colour::default()
+    };
+    let said = "setparams=range=pc:color_primaries=bt709:color_trc=bt709";
+    let line = output(&facts, Format::Mp4, Quality::Small, &MF);
+    let limited = format!("{said},scale=out_range=limited,format=nv12 ");
+    assert!(line.contains(&limited), "{line}");
+    facts.video_facts.colour.rgb = true;
+    let line = output(&facts, Format::Mp4, Quality::Small, &AMF);
+    assert!(
+        line.contains(&format!("{said},scale=out_color_matrix=")),
+        "{line}"
+    );
+    assert!(line.contains(":out_range=tv,format=nv12"), "{line}");
 }
 
 #[test]

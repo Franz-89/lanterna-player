@@ -535,6 +535,15 @@ fn run_ended_by(
         let _ = feeding.join();
     }
     let (stderr, ended) = err_thread.join().unwrap_or_default();
+    let failed = match &status {
+        Ok(status) => !status.success(),
+        Err(error) => error == STALLED,
+    };
+    // The error is one line, and the cause is often another.
+    if failed {
+        let said = String::from_utf8_lossy(&stderr);
+        log::warn!("ffmpeg failed ({status:?}): {args:?}\n{}", said.trim_end());
+    }
     let status = status?;
     if says_disk_full(&stderr) {
         return Err(DISK_FULL.into());
