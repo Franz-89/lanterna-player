@@ -26,7 +26,7 @@ mod tests;
 /// Nothing is shown or heard, and nothing but the file itself is opened: `access-references`
 /// covers playlists, EDL, cue sheets, segments and linked files, and the empty protocol list what
 /// FFmpeg would open on its own, as for a concat script.
-const OPTIONS: [(&str, &str); 15] = [
+const OPTIONS: [(&str, &str); 16] = [
     ("vo", "null"),
     ("ao", "null"),
     ("pause", "yes"),
@@ -44,6 +44,8 @@ const OPTIONS: [(&str, &str); 15] = [
     ("audio-display", "no"),
     ("access-references", "no"),
     ("demuxer-lavf-o", "protocol_whitelist=none"),
+    // One picture is wanted: more threads would hold more of them, and read many videos slower.
+    ("vd-lavc-threads", "1"),
 ];
 
 const LOAD_LIMIT: Duration = Duration::from_secs(15);

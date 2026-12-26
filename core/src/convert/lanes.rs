@@ -12,8 +12,9 @@ const GIFS: u64 = GIB;
 /// The most workers for pictures and songs: a caution, not a measure, as no computer with more
 /// than 12 logical processors was tried.
 const MOST_LIGHT: usize = 32;
-/// What a video holds while it is read: 356 MiB were measured for one of 4K in HEVC.
-const VIDEO_READ: u64 = 400 * 1024 * 1024;
+/// What a video may hold while it is read, rounded up from one of 8K in HEVC, 194 MiB; one of 4K
+/// takes 65.
+const VIDEO_READ: u64 = 200 * 1024 * 1024;
 
 /// The logical processors two videos need to be encoded by SVT-AV1 at once.
 const ENOUGH_FOR_TWO: usize = 8;
@@ -31,7 +32,7 @@ pub struct Limits {
     pub av1: usize,
     /// Bytes of memory for these together.
     pub av1_memory: u64,
-    /// Bytes of working memory for the pictures.
+    /// Bytes of working memory for the pictures; it also sets how many videos are read at once.
     pub memory: u64,
     /// Bytes of working memory for the GIFs made of videos.
     pub gif_memory: u64,
@@ -70,9 +71,7 @@ impl Limits {
             gif_memory: GIFS,
         }
     }
-}
 
-impl Limits {
     /// How many videos may be read at once, within the memory of the pictures.
     pub(crate) fn video_reads(&self) -> usize {
         let fit = usize::try_from(self.memory / VIDEO_READ).unwrap_or(usize::MAX);

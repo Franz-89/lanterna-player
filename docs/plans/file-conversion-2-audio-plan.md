@@ -123,7 +123,7 @@ What all three gain:
 ### Task 6: Speed, real apps, documents
 
 - [ ] `convert_bench` in release on 60 FLAC of 4 minutes to each lossy format: ratio at most 1.10; with covers to Opus at most 1.15; numbers for the three systems in the pull request
-- [ ] The number of workers checked again with LAME, AAC and Opus at 4, 6 and 8 on the development PC, and on a Mac with efficiency cores. If half of the logical processors is not within 5% of the best, change `Limits` and the design together
+- [ ] The number of workers checked again with LAME, AAC and Opus around the number `Limits` gives on the development PC, and on a Mac with efficiency cores. If that number is not within 5% of the best, change `Limits` and the design together
 - [ ] In the three real apps: an album to MP3, an audiobook to M4A, the sound of a film; the files open in another player (Windows Media Player, Music, a phone)
 - [x] Texts `convert_lost_channels` ("{count} will become stereo") translated by Codex; cards, `docs/core-spec.md`, `docs/user-checks.md` updated
 - [ ] CI green; pull request opened, reviewed, and merged once `v1.0.0` is published

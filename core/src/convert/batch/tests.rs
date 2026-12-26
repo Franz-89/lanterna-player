@@ -1764,7 +1764,7 @@ fn held_reads(bench: &Bench, videos: usize, songs: usize) -> (Batch, Receiver<us
     };
     let limits = Limits {
         light: 4,
-        memory: 800 << 20,
+        memory: 400 << 20,
         ..Limits::for_processors(1)
     };
     let batch = Batch::start_with(

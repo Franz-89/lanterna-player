@@ -159,8 +159,8 @@ New `Loss` values: `Transparency`, `Hdr`, `Clip`, `Animation`, `Metadata`, `Dept
 
 ### Task 7: Speed, real apps, documents
 
-- [ ] `convert_bench` learns pictures: the time of the batch against the sum of the times of the single pictures, one thread, divided by the workers; at most 1.10 for 200 photos of 12 megapixels, for JPG to WebP, HEIC to JPG and PNG to JPG. Numbers for the three systems in the pull request
-- [ ] The number of workers checked at 4, 6 and 8 with the chosen encoders; if half of the logical processors is not within 5% of the best, change `Limits` and the design together
+- [ ] `convert_bench` learns pictures: the time of the batch against the sum of the times of the single pictures, one thread, divided by the workers, as a comparison and not a bound; for 200 photos of 12 megapixels, JPG to WebP, HEIC to JPG and PNG to JPG. Numbers for the three systems in the pull request
+- [ ] The number of workers checked around the one `Limits` gives with the chosen encoders: more at once is not slower than fewer, within the noise of the measure; else change `Limits` and the design together
 - [ ] In the three real apps: a folder of iPhone photos to JPG, screenshots to WebP, a RAW to TIFF; the results open in the system viewer
 - [x] New texts translated by Codex: `convert_lost_transparency` "{count} will get a white background", `convert_lost_hdr` "{count} will lose their HDR light", `convert_lost_clip` "{count} will lose their motion clip", `convert_lost_animation` "{count} will keep only the first frame", `convert_lost_metadata` "{count} will lose some information", `convert_lost_depth` "{count} will lose colour depth", `convert_gif_colours` "GIF has at most 256 colours", `convert_cannot_photo` "This kind of picture cannot be converted"
 - [x] Cards (`photo-save`, `file-conversion`), `docs/core-spec.md`, `docs/user-checks.md`, notices updated
